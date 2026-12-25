@@ -446,6 +446,7 @@ fn release_threshold_and_actual_payment_can_differ() {
         ResourceDefinition {
             initial: 8.,
             maximum: 12.,
+            promoted_maximum: None,
             threshold: 9.,
             cost: Some(3.),
             dynamic_key: None,

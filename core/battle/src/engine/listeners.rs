@@ -77,12 +77,15 @@ impl<'a> Hook<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct CalculatedDamage<'e> {
     pub actor: usize,
+    pub victim: usize,
     pub action: &'e str,
     pub amount: f64,
+    pub real: bool,
 }
 
 type DamageFn<F> = fn(&mut State<'_, F>, IndependentId, CalculatedDamage<'_>) -> Result<(), String>;
 type DeathFn<F> = fn(&mut State<'_, F>, IndependentId, usize, &str) -> Result<bool, String>;
+type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize);
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
@@ -90,10 +93,13 @@ pub(super) enum Subscription<'a, F> {
     ModifierClock(BattleEvent),
     Damage(IndependentId, DamageFn<F>),
     AfterDeath(IndependentId, DeathFn<F>),
+    TurnClock(IndependentId, TickFn<F>),
 }
 
 #[derive(Clone)]
 pub(super) struct Registry<'a, F> {
+    /// 参演角色的属性查询与类型化监听共用一份只读索引，分支会话共享。
+    pub(super) performers: std::sync::Arc<performers::Index<'a>>,
     effects: Vec<EffectWatch<'a>>,
     pub(super) persistent: Vec<RequestWatch<'a>>,
     ordered: Vec<OrderedWatch<'a>>,
@@ -102,12 +108,14 @@ pub(super) struct Registry<'a, F> {
     pub(super) by_event: [EventHooks; BattleEvent::COUNT],
     damage: Vec<(IndependentId, DamageFn<F>)>,
     after_death: Vec<(IndependentId, DeathFn<F>)>,
+    turn_clock: Vec<(IndependentId, TickFn<F>)>,
 }
 
 impl<'a, F> Registry<'a, F> {
     pub(super) fn new(
         scenario: &'a Scenario,
-        units: &[state::CombatUnit<'a>],
+        units: &mut [state::CombatUnit<'a>],
+        modifiers: &modifier_index::ModifierIndex<'_>,
     ) -> Result<Self, String>
     where
         F: DamageFormula,
@@ -140,6 +148,7 @@ impl<'a, F> Registry<'a, F> {
             ticks_modifiers: false,
         }; BattleEvent::COUNT];
         let mut registry = Self {
+            performers: std::sync::Arc::new(performers::bind(scenario, units, modifiers)?),
             effects: vec![],
             persistent: vec![],
             ordered: vec![],
@@ -148,6 +157,7 @@ impl<'a, F> Registry<'a, F> {
             by_event,
             damage: Vec::new(),
             after_death: Vec::new(),
+            turn_clock: Vec::new(),
         };
         if !mechanics.turn_ticks_on_actor.is_empty() {
             registry.register(Subscription::ModifierClock(BattleEvent::ActionEnd));
@@ -202,6 +212,16 @@ impl<'a, F> Registry<'a, F> {
                         &rule.owner,
                         action,
                         "persistent follow-up",
+                    )?,
+                ),
+                PersistentResponse::ExtraTurnSkill { action } => (
+                    RequestKind::ExtraTurn,
+                    State::<F>::request_action_index(
+                        actions,
+                        &rule.owner,
+                        action,
+                        ActionKind::Skill,
+                        "persistent extra-turn skill",
                     )?,
                 ),
                 PersistentResponse::FreeUltimate { action } => (
@@ -269,7 +289,9 @@ impl<'a, F> Registry<'a, F> {
                 ordered,
                 needs_enemy_target: matches!(
                     rule.response,
-                    PersistentResponse::FollowUp { .. } | PersistentResponse::FreeUltimate { .. }
+                    PersistentResponse::FollowUp { .. }
+                        | PersistentResponse::FreeUltimate { .. }
+                        | PersistentResponse::ExtraTurnSkill { .. }
                 ),
                 running: false,
             });
@@ -288,6 +310,7 @@ impl<'a, F> Registry<'a, F> {
             }
             Subscription::Damage(id, f) => self.damage.push((id, f)),
             Subscription::AfterDeath(id, f) => self.after_death.push((id, f)),
+            Subscription::TurnClock(id, f) => self.turn_clock.push((id, f)),
             Subscription::Trigger(t) => {
                 let index = self.hooks.len();
                 let next = std::mem::replace(&mut self.by_event[t.event as usize].first, index);
@@ -349,6 +372,13 @@ impl<F> State<'_, F> {
         }
         Ok(false)
     }
+
+    pub(super) fn notify_turn_clock(&mut self, actor: usize) {
+        for i in 0..self.listeners.turn_clock.len() {
+            let (owner, callback) = self.listeners.turn_clock[i];
+            callback(self, owner, actor);
+        }
+    }
 }
 
 /// 直接响应借用场景中的效果列表。每轮复查从第一项开始，按登记顺序执行。
@@ -393,9 +423,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 普通事件可以先申请同一动作。持续监听与事件共用一份排队和执行状态。
     pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
+        if request.target_policy == state::TargetPolicy::ReplayUltimate {
+            return None;
+        }
         if !matches!(
             request.kind,
-            RequestKind::FollowUp | RequestKind::InsertEffects | RequestKind::FreeUltimate
+            RequestKind::FollowUp
+                | RequestKind::InsertEffects
+                | RequestKind::FreeUltimate
+                | RequestKind::ExtraTurn
         ) || request.summon.is_some()
         {
             return None;

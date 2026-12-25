@@ -9,6 +9,16 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 合并给定的自然弱点、实时植入与全属性覆盖。选敌可传空切片，削韧先校验必需输入。
+    pub(in crate::engine) fn matches_weakness(
+        &self,
+        target: usize,
+        element: Element,
+        natural: &[Element],
+    ) -> bool {
+        natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element)
+    }
+
     /// 自然弱点随入场实例固定，仅附加弱点发生变化时重建观测。
     pub(in crate::engine) fn refresh_weaknesses(
         &self,
@@ -28,7 +38,8 @@ impl<F: DamageFormula> State<'_, F> {
             .mechanics
             .natural_weaknesses
             .get(self.units[owner].spec.id)
-            .map(|elements| elements.as_slice())?;
+            .map(|elements| elements.as_slice())
+            .or_else(|| self.weakness_override(owner).is_some().then_some(&[][..]))?;
         Some(WeaknessState::compose(
             natural,
             self.attached_weaknesses(owner),
@@ -55,6 +66,12 @@ impl<F: DamageFormula> State<'_, F> {
                     .as_ref()
                     .filter(move |_| !self.units[owner].ally)
                     .map(|f| f.rule.weakness),
+            )
+            .chain(
+                Element::ALL
+                    .iter()
+                    .copied()
+                    .filter(move |_| self.weakness_override(owner).is_some()),
             )
     }
 }

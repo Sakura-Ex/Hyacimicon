@@ -11,6 +11,8 @@ mod hits;
 mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
+mod unit_actions;
+pub(super) use unit_actions::SkillAttack;
 mod values;
 mod weakness;
 pub(super) use events::Source;
@@ -70,6 +72,49 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
+    fn make_unit_ready(&mut self, unit: usize) -> Result<(), String> {
+        if let Some(axis) = self.units[unit].axis {
+            self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
+            self.axes[axis].remaining = 0.;
+        }
+        Ok(())
+    }
+
+    /// 先绑定施放时的有效轴，再直接归零。时间线和观测共用本次同刻优先顺序。
+    fn advance_with_summons(&mut self, owner: usize) -> Result<(), String> {
+        let current = self.turn.map(state::NaturalTurn::axis);
+        let sprite = self
+            .owned_memosprite(owner)
+            .and_then(|i| self.units[i].axis);
+        let group = self.units[owner]
+            .axis
+            .into_iter()
+            .chain(
+                self.summons
+                    .iter()
+                    .filter_map(|s| (self.axes[s.axis].unit() == owner).then_some(s.axis)),
+            )
+            .chain(sprite)
+            .filter(|&i| Some(i) != current && self.axes[i].active(&self.units))
+            .collect::<Vec<_>>();
+        for &i in &group {
+            self.check_enemy_spawn_axis(self.axes[i].unit(), 0., self.axes[i].speed)?;
+            self.axes[i].remaining = 0.;
+        }
+        self.ready_group.retain(|i| !group.contains(i));
+        self.ready_group.splice(..0, group);
+        Ok(())
+    }
+
+    /// 休眠模板再次启用时使用原速度，独立于前一次召唤的加速和同刻排期。
+    fn retire_summon_bonuses(&mut self, index: usize) {
+        let summon = &mut self.summons[index];
+        summon.speed_links.clear();
+        self.axes[summon.axis].speed = summon.base_speed;
+        self.ready_group.retain(|&i| i != summon.axis);
+    }
+
     fn shift_axis(
         &mut self,
         _actor: usize,
@@ -89,6 +134,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
             self.axes[axis].remaining = distance;
+            // 推离行动点就撤销原有顺序，此后普通拉条到零也无法恢复这次优先权。
+            if distance > 0. {
+                self.ready_group.retain(|&i| i != axis);
+                if let AxisKind::Normal(unit) = self.axes[axis].kind {
+                    let remove: Vec<_> = self.units[unit.0]
+                        .modifiers
+                        .instances
+                        .iter()
+                        .filter(|m| {
+                            m.values
+                                .iter()
+                                .any(|&(p, v)| p == Property::RemoveOnDelay && v > 0.)
+                        })
+                        .map(|m| (m.state.id, m.source_index))
+                        .collect();
+                    for (key, source) in remove {
+                        self.remove_modifier_from_targets(
+                            _actor,
+                            key,
+                            Some(source),
+                            None,
+                            Targets::One(Some(unit.0)),
+                        )?;
+                    }
+                }
+            }
         }
         #[cfg(feature = "diagnostics")]
         self.emit(
@@ -298,11 +369,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.effect_depth -= 1;
         result?;
         self.refresh_ordered()?;
-        if !self.speed_targets.is_empty()
+        if (!self.speed_targets.is_empty()
+            || self.summons.iter().any(|s| !s.speed_links.is_empty()))
             && matches!(
                 effect,
                 Effect::AddModifier { .. }
                     | Effect::TransferModifier { .. }
+                    | Effect::RedistributeModifier { .. }
                     | Effect::RemoveModifier { .. }
                     | Effect::RevokeModifier { .. }
                     | Effect::SetHpFraction { .. }
@@ -369,11 +442,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.attack.guarded_target = self.event.target;
             }
+            Effect::PreventDeathByHealer { ratio, flat } => {
+                self.prevent_death_by_healer(actor, action, ratio, flat)?
+            }
             Effect::PreventDeathHeal { fraction } => {
                 self.prevent_death_heal(action, fraction, false)?
             }
             Effect::PreventDeathHealBeforeDispel { fraction } => {
                 self.prevent_death_heal(action, fraction, true)?
+            }
+            Effect::RedistributeModifier { ref id, from_exit } => {
+                self.redistribute_modifier(actor, action, id, from_exit)?;
             }
             Effect::TransferModifier { ref id, target } => {
                 self.transfer_modifier(actor, action, id, target)?;
@@ -469,6 +548,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.axes[axis].remaining = DISTANCE;
                     self.axes[axis].next_shift = 0.;
                     self.axes[axis].dormant = !active;
+                    if !active {
+                        self.retire_summon_bonuses(index);
+                    }
                     trace!(
                         self,
                         if active {
@@ -493,6 +575,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 // 插入的即时副本借用动作，保留场上同类召唤物的自然回合。
                 if self.turn.map(state::NaturalTurn::axis) == Some(axis) {
                     self.axes[axis].dormant = true;
+                    self.retire_summon_bonuses(i.0);
                     trace!(
                         self,
                         "summon_despawn",
@@ -504,7 +587,188 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
             }
+            Effect::PerformerArea { technique } => {
+                self.unit_attack(actor, action, SkillAttack::Area { technique })?
+            }
+            Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
+            Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::ExtraMoment { punchlines } => {
+                if !punchlines.is_finite()
+                    || punchlines < 0.
+                    || self.input.mechanics.aha_moment.is_none()
+                {
+                    return Err("invalid extra moment".into());
+                }
+                self.independents.extra_moments.push_back(punchlines);
+            }
+            Effect::GainBanger { amount } => self.gain_banger(actor, amount)?,
+            Effect::GiveBanger { target, amount } => {
+                self.for_each_effect_target(actor, action, target, |state, i| {
+                    state.gain_banger(i, amount)
+                })?;
+            }
+            Effect::RequestElation {
+                target,
+                punchlines,
+                promoted_multiplier,
+                promoted_share,
+            } => {
+                self.for_each_effect_target(actor, action, target, |state, i| {
+                    state.request_elation(actor, i, punchlines, promoted_multiplier, promoted_share)
+                })?;
+            }
+            Effect::ReplayUltimateOrExtraTurn => self.replay_ultimate_or_extra_turn()?,
+            Effect::ElationAdditionalDamage {
+                element,
+                ratio,
+                target,
+                highest_banger,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation additional ratio".into());
+                }
+                let points = if highest_banger {
+                    self.highest_banger()
+                } else {
+                    self.banger(actor)
+                };
+                self.elation_hit_at(
+                    actor,
+                    action,
+                    element,
+                    (ratio, points),
+                    DamageSequence::Additional {
+                        counts_as_hit: false,
+                    },
+                    target,
+                )?;
+            }
+            Effect::SplitElationDamage { element, ratio } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid split elation ratio".into());
+                }
+                if self.ensure_attack(actor, action)? {
+                    let count = self
+                        .targets(actor, action, Target::AllEnemies)?
+                        .as_mut_slice()
+                        .len();
+                    if count > 0 {
+                        self.elation_hit(
+                            actor,
+                            action,
+                            element,
+                            ratio / count as f64,
+                            DamageSequence::Attack(1),
+                            Target::AllEnemies,
+                        )?;
+                    }
+                }
+            }
+            Effect::BoostMomentSpeed { amount } => self.boost_moment_speed(amount)?,
+            Effect::AdvanceMoment { fraction } => {
+                if !(0.0..=1.).contains(&fraction) {
+                    return Err("invalid moment advance".into());
+                }
+                let (index, axis) = self
+                    .axes
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, axis)| {
+                        axis.id == MOMENT_AXIS && matches!(axis.kind, AxisKind::Independent(_))
+                    })
+                    .ok_or("missing moment axis")?;
+                axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
+                #[cfg(feature = "diagnostics")]
+                self.emit(
+                    "advance",
+                    actor,
+                    Some(Source::Axis(index)),
+                    Some(action),
+                    Some(self.axes[index].remaining),
+                    None,
+                );
+                #[cfg(not(feature = "diagnostics"))]
+                let _ = index;
+            }
+            Effect::EmanatorDamage { ratio } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid emanator ratio".into());
+                }
+                if let Some((source, element, alias)) = self.emanator_hit()? {
+                    self.attack_type_aliases
+                        .push((source, AttackType::Elation, alias));
+                    let result = self.elation_hit(
+                        source,
+                        action,
+                        element,
+                        ratio,
+                        DamageSequence::Additional {
+                            counts_as_hit: false,
+                        },
+                        Target::AllEnemies,
+                    );
+                    self.attack_type_aliases.pop();
+                    result?;
+                }
+            }
+            Effect::ElationDamage {
+                element,
+                ratio,
+                target,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation ratio".into());
+                }
+                if self.ensure_attack(actor, action)? {
+                    self.elation_hit(
+                        actor,
+                        action,
+                        element,
+                        ratio,
+                        DamageSequence::Attack(1),
+                        target,
+                    )?;
+                }
+            }
+            Effect::SplitMomentDamage { ratio } => {
+                let (total, ratio) = if let Some(cast) = self.independents.active_elation {
+                    cast.split.unwrap_or((0., ratio))
+                } else {
+                    (
+                        self.independents
+                            .moment_damage
+                            .ok_or("damage split outside moment")?,
+                        ratio,
+                    )
+                };
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid moment share".into());
+                }
+                let mut targets = self.targets(actor, action, Target::AllEnemies)?;
+                let count = targets.as_mut_slice().len();
+                if let Some(share) = AhaMoment::split_damage(total, ratio, count) {
+                    let amount = finite(share, "moment share")?;
+                    let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
+                    let result = targets.try_for_each(|victim| {
+                        if self.units[victim].alive() {
+                            self.resolve_hit(
+                                actor.into(),
+                                victim,
+                                action,
+                                DamageResult::plain(amount),
+                            )?;
+                        }
+                        Ok::<_, String>(())
+                    });
+                    self.damage_attack_type = saved;
+                    result?;
+                }
+            }
+            Effect::Linked { event } => self.linked_event(actor, event)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
+            Effect::SummonMemospriteAtHp { ref id, fraction } => {
+                self.summon_memosprite_at_hp(actor, id, Some(fraction))?;
+            }
             Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
             Effect::RandomInteger { ref key, min, max } => {
                 let value = f64::from(self.draw_effect_integer(actor, action, min, max)?);
@@ -631,6 +895,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(amount),
                     None,
                 );
+            }
+            Effect::CriticalAdditionalDamage {
+                element,
+                ratio,
+                crit_damage,
+            } => {
+                if !ratio.is_finite() || ratio < 0. || !crit_damage.is_finite() || crit_damage < 0.
+                {
+                    return Err("invalid critical additional damage".into());
+                }
+                self.with_damage_element(
+                    actor,
+                    action,
+                    DamageElement::Fixed { element },
+                    AttackType::Pursued,
+                    |state| {
+                        let base =
+                            finite(state.scale(actor, Scale::Attack)? * ratio, "base damage")?;
+                        state.critical_additional_damage(actor, action, base, crit_damage)
+                    },
+                )?;
             }
             Effect::AdditionalDamage {
                 from_context,
@@ -759,6 +1044,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             Effect::AttackFinish => self.finish_attack_marker(actor, action)?,
+            Effect::AttackSegment { ref effects } => {
+                if self.ensure_attack(actor, action)? {
+                    let opened = self.begin_segment();
+                    self.apply_effects(actor, action, effects)?;
+                    self.end_segment(actor, action, opened)?;
+                }
+            }
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
@@ -829,6 +1121,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
 
+            Effect::PreselectedVolley {
+                ref count,
+                ref opening,
+                ref effects,
+            } => {
+                let count = self.evaluate(actor, count)?;
+                if !(0.0..=f64::from(u8::MAX)).contains(&count) || count.fract() != 0.0 {
+                    return Err("volley count must be an integer in 0..=255".into());
+                }
+                let mut targets = Vec::with_capacity(count as usize);
+                for _ in 0..count as u8 {
+                    let Some(i) = self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+                    else {
+                        break;
+                    };
+                    targets.push(i);
+                }
+                self.apply_effects(actor, action, opening)?;
+                self.for_each_active(actor, targets.into_iter().enumerate(), |state, (n, i)| {
+                    if state.selectable(actor, i) {
+                        state.apply_to_context_target(actor, action, i, n + 1, effects)?;
+                    }
+                    Ok(())
+                })?;
+            }
             Effect::DynamicBounce {
                 ref hits,
                 selection,
@@ -926,14 +1243,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref remaining_av,
             } => {
                 let av = self.evaluate(actor, remaining_av)?;
-                if self.units[actor]
-                    .ultimate_resource
-                    .is_some_and(|b| b.dynamic_key() == Some(key))
+                if self.units[actor].dynamic_values.resolve(key).is_some()
+                    || self.units[actor]
+                        .ultimate_resource
+                        .is_some_and(|b| b.dynamic_key() == Some(key))
                 {
                     return Err(format!("timer conflicts with resource {key:?}"));
                 }
                 self.set_timer(actor, key, speed, av, None)?;
                 self.store_dynamic_value(actor, actor, key, av)?;
+            }
+            Effect::SetTimerSpeed { ref key, ref speed } => {
+                let speed = self.evaluate(actor, speed)?;
+                self.set_timer_speed(actor, key, speed)?;
+            }
+            Effect::ActImmediately => self.make_unit_ready(actor)?,
+            Effect::MakeTargetReady { target } => {
+                for recipient in self.targets(actor, action, target)? {
+                    self.make_unit_ready(recipient)?;
+                }
             }
             Effect::SetDynamicValue {
                 ref key,
@@ -1023,10 +1351,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
                 self.heal_targets(actor, action, target, base)?;
             }
+            Effect::SetMemospriteHp { ref amount, target } => {
+                let points = self.evaluate(actor, amount)?;
+                self.set_memosprite_hp(actor, action, target, points)?;
+            }
+            Effect::SupplyMemospriteHp { ref amount, target } => {
+                let points = self.evaluate(actor, amount)?;
+                self.supply_memosprite_hp(actor, action, target, points)?;
+            }
             Effect::DynamicHeal { ref amount, target } => {
                 let base = self.evaluate(actor, amount)?;
                 self.heal_targets(actor, action, target, base)?;
             }
+            Effect::ForceDefeatSelf => self.force_defeat_self(actor, action)?,
             Effect::SetHpFraction { fraction, target } => {
                 self.set_hp_fraction(actor, action, target, fraction)?;
             }
@@ -1113,6 +1450,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.activate_ultimate(actor, recipient, action)
                 })?;
             }
+            Effect::RecoverSkillPoints {
+                amount,
+                ref reserve,
+                cap,
+            } => self.recover_skill_points(actor, action, amount, reserve, cap)?,
+            Effect::RefillSkillPoints { ref reserve } => {
+                if self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    self.units[i].ally == self.units[actor].ally
+                        && self.is_participating_character(i)
+                }) {
+                    self.refill_skill_points(actor, action, reserve)?;
+                }
+            }
             Effect::SkillPoints { ref amount } => {
                 let points = self.evaluate(actor, amount)?;
                 self.change_points(
@@ -1135,6 +1485,38 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         matches!(effect, Effect::AdvanceNext { .. }),
                         self.self_summon(target),
                     )?;
+                }
+            }
+            Effect::AdvanceWithSummons {
+                target,
+                ref excluded,
+                ref after,
+            } => {
+                for recipient in self.targets(actor, action, target)? {
+                    if excluded
+                        .iter()
+                        .any(|id| id == self.units[recipient].spec.id)
+                    {
+                        continue;
+                    }
+                    self.advance_with_summons(recipient)?;
+                    let Some(id) = after.as_ref().filter(|_| {
+                        self.units[recipient]
+                            .axis
+                            .is_some_and(|axis| self.ready_group.contains(&axis))
+                    }) else {
+                        continue;
+                    };
+                    let saved = self.context_target.replace(recipient);
+                    let result = self.add_modifier(
+                        actor,
+                        action,
+                        id,
+                        &crate::expression::Expression::Constant { value: 1. },
+                        Target::ContextTarget,
+                    );
+                    self.context_target = saved;
+                    result?;
                 }
             }
             Effect::AdvanceAxes {
@@ -1174,7 +1556,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             unit.id
                         ));
                     }
-                    if unit.summon().is_none() {
+                    if let Some(i) = unit.summon() {
+                        self.summons[i.0].base_speed = value;
+                    } else {
                         self.units[recipient].unmodified_speed = value;
                         self.units[recipient].modifiers.speed_dirty = true;
                     }
@@ -1211,6 +1595,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                     self.end_segment(actor, action, segment)?;
                 }
+            }
+            Effect::DynamicInstantDot {
+                element,
+                ref ratio,
+                target,
+            } => {
+                let ratio = self.evaluate(actor, ratio)?;
+                self.apply_effect_inner(
+                    actor,
+                    action,
+                    &Effect::InstantDot {
+                        element,
+                        ratio,
+                        target,
+                    },
+                )?;
             }
             Effect::InstantDot {
                 element,
@@ -1495,6 +1895,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.apply_effects(actor, action, on_queued)?;
                 }
             }
+            Effect::RequestReactiveFollowUp {
+                action: ref id,
+                prefer_source,
+            } => self.request_reactive_follow_up(actor, id, prefer_source)?,
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {

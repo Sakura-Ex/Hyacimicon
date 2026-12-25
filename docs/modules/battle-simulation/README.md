@@ -2,6 +2,12 @@
 
 [`battle-core`](../../../core/battle/src/lib.rs) 接收明确的参战单位、波次、动作、效果和战斗参数。调用方提供随机种子。战斗返回胜负、停止原因、耗时和单位状态，节点收益与跨场资源由调用方处理。
 
+## 规则与执行
+
+[场景模型](../../../core/battle/src/model.rs)定义动作、监听器和联动接口。建场时通过 `Bindings` 读取规则，独立引擎使用[空规则集](../../../core/battle/src/empty.rs)。[战斗会话](../../../core/battle/src/engine/session.rs)按分支复制联动状态。
+
+手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。回放加载会拒绝依赖外部角色配置的场景。
+
 ## 运行示例
 
 在仓库根目录执行。下列场景都随代码提供。

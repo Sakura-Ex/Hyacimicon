@@ -141,6 +141,56 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<std::borrow::Cow<'a, ElementProfiles>, String> {
         let m = &input.mechanics;
         Self::validate_status_links(m)?;
+        for id in m
+            .supply_only_memosprites
+            .iter()
+            .chain(m.memosprite_lethal_guards.keys())
+        {
+            if !m.memosprites.iter().any(|s| s.unit.id == *id) {
+                return Err(format!("unknown memosprite {id:?} in HP rules"));
+            }
+        }
+        if m.memosprite_lethal_guards
+            .values()
+            .any(|v| !v.is_finite() || *v <= 0.)
+        {
+            return Err("invalid memosprite lethal guard ratio".into());
+        }
+        for (id, rule) in &m.breath_sequences {
+            let sprite = m
+                .memosprites
+                .iter()
+                .find(|s| &s.unit.id == id)
+                .ok_or_else(|| format!("unknown memosprite {id:?} in breath sequence"))?;
+            if !(rule.cost_fraction > 0. && rule.cost_fraction <= 1.)
+                || rule.breath == rule.finish
+                || rule.limit == 0
+                || !m.dynamic_values.get(&sprite.owner).is_some_and(|values| {
+                    values.contains_key(&rule.ardor) && values.contains_key(&rule.turns)
+                })
+            {
+                return Err(format!("invalid breath sequence for {id:?}"));
+            }
+            for (key, kind) in [
+                (&rule.breath, ActionKind::Skill),
+                (&rule.claw, ActionKind::Basic),
+                (&rule.finish, ActionKind::Skill),
+            ] {
+                let mut actions = sprite.unit.actions.iter().filter(|a| a.id == *key);
+                if !actions.next().is_some_and(|a| {
+                    a.kind == kind
+                        && a.sp_cost == 0
+                        && a.energy_cost == 0.
+                        && a.sp_gain == 0
+                        && a.energy_gain == 0.
+                }) || actions.next().is_some()
+                {
+                    return Err(format!(
+                        "expected unique cost-free breath action {id:?}/{key:?}"
+                    ));
+                }
+            }
+        }
         let mut profiles = std::borrow::Cow::Borrowed(&m.element_profiles);
         for (id, rules) in &m.memosprite_inheritance {
             if !m.memosprites.iter().any(|s| s.unit.id == *id) {
@@ -292,6 +342,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         owner: usize,
         id: &str,
     ) -> Result<(), String> {
+        self.summon_memosprite_at_hp(owner, id, None)
+    }
+
+    /// 先继承生命上限，再应用召唤时的生命比例，避免入场引发额外的耗血或治疗。
+    pub(in crate::engine) fn summon_memosprite_at_hp(
+        &mut self,
+        owner: usize,
+        id: &str,
+        fraction: Option<f64>,
+    ) -> Result<(), String> {
+        if fraction.is_some_and(|v| !(v > 0. && v <= 1.)) {
+            return Err("invalid memosprite entry HP fraction".into());
+        }
         let m = &self.input.mechanics;
         let (template, sprite) = m
             .memosprites
@@ -356,8 +419,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             unit.modifiers.set_inheritance(values);
         }
+        if let Some(ratio) = fraction {
+            unit.hp = unit.health.max_hp * ratio;
+        }
         let actor = self.enter_unit(unit);
         self.sync_sprite_hp(owner);
+        self.character_sprite_enter(owner, actor);
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);
         }
@@ -415,6 +482,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.status_links.is_empty() {
             self.unbind_status_links(actor)?;
         }
+        self.character_sprite_exit(actor)?;
         let event = BattleEvent::MemospriteExit;
         if self.listeners.observes(event) {
             let owner = self

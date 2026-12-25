@@ -1,6 +1,69 @@
 //! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
 use super::*;
 
+/// 4.8 自动选敌的单攻评分来源。旧场景沿用以削韧为主的评分。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum SingleAttackScoring {
+    /// BasePp_Sam_SingleAttack 按韧性和弱点评分。
+    #[default]
+    Toughness,
+    /// 植入弱点的扩散攻击。综合敌人强度、弱点、锁韧、击破状态和可选邻位数。
+    ImplantBlast,
+    /// BasePp_Common_SingleAttack 按当前生命比例及敌人强度评分。
+    Health,
+    /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。
+    HealthWithDotBonus,
+    /// 生命比例越高分值越高，再乘敌人强度系数。
+    HighHealth,
+    /// 普通单攻评分另加一成强敌优先分。
+    HealthWithStrength,
+    /// 七成生命时得分最高，适用于终结技的单攻项。
+    MidHealth,
+    /// 七成生命时得分最高，乘强度系数后另加两成强敌优先分。
+    MidHealthWithStrength,
+    /// 单攻和弱点按百分比计，邻位直接乘第三项。强敌每档额外增加指定分值。
+    HealthWithNeighborFactor { strength: u8 },
+}
+
+/// 自动治疗的选招依据。手动操作仍可指定任意合法目标。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AutoHeal {
+    /// 最低生命比例达到阈值或更低时施放。
+    AtMost(f64),
+    /// 以最低生命比例在折线各点间插值，与普通单攻的最高分比较。
+    CompareAttack {
+        curve: Vec<(f64, f64)>,
+        attack: String,
+    },
+}
+
+/// 扩散与单攻共用的自动选敌评分。权重依次为单攻、弱点击破和邻位。
+/// 默认按百分比计算，HealthWithNeighborFactor 直接读取邻位倍率。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BlastScoring {
+    /// 攻击元素，用于匹配目标的天然与植入弱点。
+    pub element: crate::elements::Element,
+    /// 单攻项的算法，独立的强敌加分可以在单攻权重为零时生效。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub single: SingleAttackScoring,
+    pub weights: [u8; 3],
+    /// 后台默认选敌对当前生命最低者额外加一分。
+    pub prefer_lowest_hp: bool,
+}
+
+impl BlastScoring {
+    /// 大丽花与击破扩散选择器共用的单攻、邻位权重。
+    pub(crate) const BREAK: [u8; 3] = [20, 0, 80];
+    /// 翡翠的弱点击破、邻位权重，固定分占三成。
+    pub const WEAK_BREAK: [u8; 3] = [0, 30, 40];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -31,6 +94,8 @@ pub enum TargetArea {
     /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
     AllIncludingUnselectable,
     Row(BattleRow),
+    /// 间接效果覆盖我方指定排的存活单位，含该排忆灵与暂时不可选者。
+    RowIncludingUnselectable(BattleRow),
     /// 指定排的我方阵容角色，排除动态入场的忆灵。
     RosterRow(BattleRow),
     /// 间接效果覆盖该排所有存活阵容角色，包含暂时不可选者，排除忆灵。
@@ -41,6 +106,8 @@ pub enum TargetArea {
     },
     /// 按 Scenario.allies 的稳定下标指定友方，包括后援。
     Ally(usize),
+    /// 按队员下标施加间接效果，可覆盖暂时不可选的队友和后援，排除界外单位。
+    AllyIncludingUnselectable(usize),
     /// 指定队员及其同排左右各一格。选中后援时只作用于本人。
     AllyBlast(usize),
     /// 以当前选中的友方为中心，包含本人及同排左右各一格。
@@ -77,7 +144,15 @@ pub enum TargetOrder {
     LowestShield,
     /// 按当前生命值的绝对点数从高到低排列。
     HighestHp,
+    /// 先取最高敌人等级，再取当前生命最高者。同分时等概率抽取一人。
+    StrongestRandom,
     HighestMaxHp,
+    /// 从可选敌人中选一个击破扩散中心。邻位占 0.8，属性削韧与敌人强度占 0.2。
+    /// 开启后台偏好时，当前生命最低的首名候选额外加 1 分。
+    BreakBlast {
+        element: crate::elements::Element,
+        prefer_lowest_hp: bool,
+    },
     HighestAttack,
     Fastest,
     Random,
@@ -125,9 +200,14 @@ impl TargetSelection {
     pub(crate) fn validate(self) -> Result<(), String> {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
+            || (matches!(self.order, TargetOrder::BreakBlast { .. })
+                && (friendly || self.area != TargetArea::All || self.count != Some(1)))
             || (matches!(
                 self.order,
-                TargetOrder::HighestScore | TargetOrder::WeightedScore | TargetOrder::LowestShield
+                TargetOrder::HighestScore
+                    | TargetOrder::WeightedScore
+                    | TargetOrder::LowestShield
+                    | TargetOrder::StrongestRandom
             ) && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly
@@ -144,7 +224,9 @@ impl TargetSelection {
                     || matches!(
                         self.area,
                         TargetArea::Ally(_)
+                            | TargetArea::AllyIncludingUnselectable(_)
                             | TargetArea::RosterRow(_)
+                            | TargetArea::RowIncludingUnselectable(_)
                             | TargetArea::RosterRowIncludingUnselectable(_)
                             | TargetArea::AllyBlast(_)
                             | TargetArea::ContextAllyBlast
@@ -194,6 +276,42 @@ impl Scenario {
     }
 }
 
+impl EnemyScore {
+    /// 分段允许留空、留间隔或共用端点。按下界检查交叠，保留输入的声明顺序。
+    fn validate_scores(&self) -> Result<(), &'static str> {
+        let mut ranges = self.ranges.clone();
+        ranges.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut previous = f64::NEG_INFINITY;
+        for [lo, hi, start, end] in ranges {
+            if ![lo, hi, start, end].into_iter().all(f64::is_finite)
+                || lo >= hi
+                || !(hi - lo).is_finite()
+                || !((end - start) * (hi - lo)).is_finite()
+            {
+                return Err("invalid enemy score range");
+            }
+            if lo < previous {
+                return Err("overlapping enemy score ranges");
+            }
+            previous = hi;
+        }
+        // 校验各档强度和邻位组合，防止有限分值相加后溢出。
+        for strength in self.strength {
+            for neighbors in self.neighbors {
+                let base = strength + neighbors;
+                if !base.is_finite()
+                    || self.ranges.iter().any(|&[_, _, start, end]| {
+                        !(base + start).is_finite() || !(base + end).is_finite()
+                    })
+                {
+                    return Err("non-finite enemy score");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Mechanics {
     pub(crate) fn uses_instance_resistance(
         &self,
@@ -220,6 +338,17 @@ impl Mechanics {
         !self.roster_only.contains(&index)
     }
 
+    /// 后援和界外不占前后台格。仅未显式站位时按面板确定排。
+    pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
+        if !self.participates(index) {
+            return None;
+        }
+        match self.ally_positions.get(index) {
+            Some(BattlePosition::Support | BattlePosition::Beyond) => None,
+            _ => Some(self.ally_row(index)),
+        }
+    }
+
     pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
         if let Some(BattlePosition::Line { row, .. }) = self.ally_positions.get(index) {
             *row
@@ -229,20 +358,57 @@ impl Mechanics {
                 .map_or(BattleRow::Front, |p| p.row)
         }
     }
-    pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
-        let resolve = |owner: &str| {
-            let mut matches = allies
-                .iter()
-                .chain(self.memosprites.iter().map(|s| &s.unit))
-                .filter(|u| u.id == owner);
-            let unit = matches
-                .next()
-                .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
-            if matches.next().is_some() {
-                return Err(format!("ambiguous ally target owner {owner:?}"));
+
+    /// 选敌与选友动作均须唯一归属于一名队员或忆灵。
+    fn target_owner<'a>(&'a self, allies: &'a [Unit], owner: &str) -> Result<&'a Unit, String> {
+        let mut matches = allies
+            .iter()
+            .chain(self.memosprites.iter().map(|s| &s.unit))
+            .filter(|u| u.id == owner);
+        let unit = matches
+            .next()
+            .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
+        if matches.next().is_some() {
+            return Err(format!("ambiguous ally target owner {owner:?}"));
+        }
+        Ok(unit)
+    }
+
+    /// 标记优先、强敌优先和分段评分共用同一套动作与状态引用检查。
+    fn validate_enemy_binding(&self, unit: &Unit, id: &str, modifier: &str) -> Result<(), String> {
+        let owner = &unit.id;
+        if owner.is_empty()
+            || id.is_empty()
+            || unit.actions.iter().filter(|a| a.id == id).count() != 1
+            || self
+                .ally_target_actions
+                .get(owner)
+                .is_some_and(|ids| ids.contains(id))
+        {
+            return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
+        }
+        if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
+            return Err(format!("unknown enemy target modifier {modifier:?}"));
+        }
+        Ok(())
+    }
+
+    /// 诊断文件读入和直接建场共用选敌评分的引用与数值检查。
+    pub(crate) fn validate_enemy_scores(&self, allies: &[Unit]) -> Result<(), String> {
+        for (owner, actions) in &self.enemy_scores {
+            let unit = self.target_owner(allies, owner)?;
+            for (id, rule) in actions {
+                self.validate_enemy_binding(unit, id, &rule.modifier)?;
+                rule.validate_scores()
+                    .map_err(|error| format!("{error} for {owner:?}/{id:?}"))?;
             }
-            Ok::<_, String>(unit)
-        };
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
+        self.validate_enemy_scores(allies)?;
+        let resolve = |owner: &str| self.target_owner(allies, owner);
         for (owner, rule) in &self.assist_skills {
             let unit = resolve(owner)?;
             let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
@@ -286,10 +452,31 @@ impl Mechanics {
                 let action = actions
                     .next()
                     .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
-                if actions.next().is_some() || matches!(action.kind, ActionKind::FollowUp) {
+                if actions.next().is_some()
+                    || matches!(action.kind, ActionKind::FollowUp | ActionKind::Elation)
+                {
                     return Err(format!(
                         "expected a unique selectable ally target action {owner:?}/{id:?}"
                     ));
+                }
+            }
+        }
+        for (owner, actions) in &self.ally_preferences {
+            for (id, p) in actions {
+                if !self
+                    .ally_target_actions
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(id))
+                    || p.random_bonus
+                        .is_some_and(|bonus| !bonus.is_finite() || p.promoted.is_some())
+                    || p.weights
+                        .values()
+                        .any(|w| !(w + p.random_bonus.unwrap_or_default()).is_finite())
+                    || p.promoted.as_ref().is_some_and(|(target, w)| {
+                        !(p.weights.get(target).copied().unwrap_or_default() + w).is_finite()
+                    })
+                {
+                    return Err(format!("invalid ally preference {owner:?}/{id:?}"));
                 }
             }
         }
@@ -305,24 +492,67 @@ impl Mechanics {
                 }
             }
         }
+        for (owner, thresholds) in &self.auto_skip_below_sp {
+            let unit = resolve(owner)?;
+            for id in thresholds.keys() {
+                let modifier = self
+                    .auto_skip_with_modifier
+                    .get(owner)
+                    .and_then(|m| m.get(id));
+                if unit.actions.iter().filter(|a| a.id == *id).count() != 1
+                    || !modifier.is_some_and(|key| self.modifier_definitions.contains_key(key))
+                {
+                    return Err(format!("invalid automatic skip threshold {owner:?}/{id:?}"));
+                }
+            }
+        }
+        let validate_blast = |owner: &str, id: &str| -> Result<(), String> {
+            let unit = resolve(owner)?;
+            if id.is_empty()
+                || unit.actions.iter().filter(|a| a.id == id).count() != 1
+                || self
+                    .ally_target_actions
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(id))
+            {
+                return Err(format!("invalid break blast action {owner:?}/{id:?}"));
+            }
+            Ok(())
+        };
+        for (owner, actions) in &self.break_blast_targets {
+            for (id, rule) in actions {
+                validate_blast(owner, id)?;
+                // 独立加分项可以令扩散战技总权重超过一百，此时固定分为零。
+                if rule.weights.into_iter().map(u16::from).sum::<u16>() > 100
+                    && !self
+                        .auto_blast_attacks
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                {
+                    return Err(format!("invalid blast weights {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, actions) in &self.auto_blast_attacks {
+            for (id, rule) in actions {
+                if rule.by_sp.is_empty()
+                    || rule.by_sp.iter().any(|v| !v.is_finite())
+                    || !self.break_blast_targets.get(owner).is_some_and(|scores| {
+                        scores.contains_key(id) && scores.contains_key(&rule.attack)
+                    })
+                {
+                    return Err(format!("invalid automatic blast attack {owner:?}/{id:?}"));
+                }
+            }
+        }
         for (owner, bindings) in self
             .enemy_target_modifiers
             .iter()
             .chain(&self.strong_enemy_targets)
         {
             let unit = resolve(owner)?;
-            let friendly = self.ally_target_actions.get(owner);
             for (id, modifier) in bindings {
-                if owner.is_empty()
-                    || id.is_empty()
-                    || unit.actions.iter().filter(|a| a.id == *id).count() != 1
-                    || friendly.is_some_and(|ids| ids.contains(id))
-                {
-                    return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
-                }
-                if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
-                    return Err(format!("unknown enemy target modifier {modifier:?}"));
-                }
+                self.validate_enemy_binding(unit, id, modifier)?;
             }
         }
         Ok(())

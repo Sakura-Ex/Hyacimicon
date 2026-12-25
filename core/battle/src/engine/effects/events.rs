@@ -34,6 +34,13 @@ impl<F: DamageFormula> State<'_, F> {
         source: Source,
         action: &str,
     ) -> Result<(), String> {
+        if matches!(source, Source::Axis(_)) {
+            match event {
+                BattleEvent::ActionStart => self.character_before(None, false),
+                BattleEvent::ActionEnd => self.character_end(None)?,
+                _ => {}
+            }
+        }
         self.dispatch_event(
             event,
             Some(source),
@@ -127,7 +134,8 @@ impl<F: DamageFormula> State<'_, F> {
             );
         }
         let event = BattleEvent::BeforeBeingAttacked;
-        if !self.listeners.observes(event) {
+        let first = BattleEvent::BeforeFirstHit;
+        if !self.listeners.observes(event) && !self.listeners.observes(first) {
             return Ok(true);
         }
         if let Source::Unit(actor) = attacker {
@@ -136,6 +144,19 @@ impl<F: DamageFormula> State<'_, F> {
                 || self.attack.targets.contains(&recipient)
             {
                 return Ok(true);
+            }
+        }
+        let context = EventContext {
+            source: Some(attacker),
+            target: Some(recipient),
+            change: self
+                .attack_snapshot()
+                .map_or(EventResult::None, EventResult::Attack),
+        };
+        if self.listeners.observes(first) {
+            self.dispatch_event(first, Some(attacker), Some(action), None, context)?;
+            if !self.units[recipient].alive() || !self.listeners.observes(event) {
+                return Ok(self.units[recipient].alive());
             }
         }
         trace!(
@@ -147,27 +168,16 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None,
         );
-        self.dispatch_event(
-            event,
-            Some(recipient.into()),
-            Some(action),
-            None,
-            EventContext {
-                source: Some(attacker),
-                target: Some(recipient),
-                change: self
-                    .attack_snapshot()
-                    .map_or(EventResult::None, EventResult::Attack),
-            },
-        )?;
+        self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
         Ok(self.units[recipient].alive())
     }
 
     /// 本人受击响应和旁观者共用同一份逐目标名单。
     pub(in crate::engine) fn observes_received_attack(&self) -> bool {
-        [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
-            .into_iter()
-            .any(|event| self.listeners.observes(event))
+        self.has_hit_healing
+            || [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
+                .into_iter()
+                .any(|event| self.listeners.observes(event))
     }
 
     pub(in crate::engine) fn dispatch_received_attack(
@@ -203,6 +213,9 @@ impl<F: DamageFormula> State<'_, F> {
             },
             context,
         )?;
+        if self.has_hit_healing && self.units[recipient].alive() {
+            self.resolve_hit_healing(recipient)?;
+        }
         if self.units[recipient].alive() {
             self.dispatch_event(
                 BattleEvent::UnitAttacked,
@@ -318,6 +331,11 @@ impl<F: DamageFormula> State<'_, F> {
                 self.acting_unit() == Some(i)
                     && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
             });
+        if event == BattleEvent::TurnEnd || tick_turn {
+            if let Some(actor) = unit {
+                self.notify_turn_clock(actor);
+            }
+        }
         if !self.listeners.observes(event) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
             self.limits.boundary(event);
@@ -386,6 +404,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut expired = vec![];
             let mut any_expired = false;
             let mut deferred_hp = Vec::new();
+            let mut energy = Vec::new();
             let turn_events = [BattleEvent::TurnStart, BattleEvent::TurnEnd];
             for owner in 0..self.units.len() {
                 let unit = &mut self.units[owner];
@@ -394,7 +413,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
-                let mut record = |_id: ModifierId| {
+                let mut record = |_id: ModifierId, amount: u8| {
+                    if amount > 0 {
+                        energy.push((owner, _id, amount));
+                    }
                     #[cfg(feature = "diagnostics")]
                     if self.trace {
                         expired.push((Source::Unit(owner), _id));
@@ -435,13 +457,16 @@ impl<F: DamageFormula> State<'_, F> {
             for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
                     s.modifiers
-                        .tick(event, subject, subject_axis == Some(s.axis), |_id| {
+                        .tick(event, subject, subject_axis == Some(s.axis), |_id, _| {
                             #[cfg(feature = "diagnostics")]
                             if self.trace {
                                 expired.push((TraceAxis(s.axis), _id));
                             }
                         });
                 }
+            }
+            for (owner, id, amount) in energy {
+                self.grant_full_hp_energy(owner, id, amount)?;
             }
             #[cfg(feature = "diagnostics")]
             {
@@ -837,7 +862,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.pending_phases.push(target);
                 return Ok(());
             }
-            self.resolve_death(target, context, action)?;
+            self.resolve_death(target, context, action, true)?;
             if self.units[target].ally && !self.units[target].alive() {
                 self.retire_after_death(target)?;
             }
@@ -877,12 +902,33 @@ impl<F: DamageFormula> State<'_, F> {
         self.notify_hp_change(target, Some(target.into()), _action)
     }
 
-    /// 进入无法战斗后先结算死亡监听，再处理复活或最终退场。
+    /// 对应 ForceKill 的静默死亡并允许复活。直接归零，保留复活次数消耗和召唤物清理。
+    pub(super) fn force_defeat_self(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        if !self.units[actor].alive() {
+            return Ok(());
+        }
+        self.units[actor].hp = 0.;
+        self.sync_sprite_hp(actor);
+        self.refresh_ordered()?;
+        self.sync_speeds()?;
+        let context = EventContext {
+            target: Some(actor),
+            ..Default::default()
+        };
+        self.resolve_death(actor, context, action, false)?;
+        if self.units[actor].ally && !self.units[actor].alive() {
+            self.retire_after_death(actor)?;
+        }
+        Ok(())
+    }
+
+    /// 普通死亡先通知监听器，静默死亡与普通死亡共用复活和退场处理。
     fn resolve_death(
         &mut self,
         target: usize,
         context: EventContext,
         action: &str,
+        notify_death: bool,
     ) -> Result<(), String> {
         // 施加者死亡后移除伤害监听。已经占据的生命由目标自身持有。
         if self.occupation_owner == Some(target) {
@@ -898,13 +944,15 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.cancel_inserts_on_death(target);
-        self.dispatch_event(
-            BattleEvent::Death,
-            Some(target.into()),
-            Some(action),
-            None,
-            context,
-        )?;
+        if notify_death {
+            self.dispatch_event(
+                BattleEvent::Death,
+                Some(target.into()),
+                Some(action),
+                None,
+                context,
+            )?;
+        }
         self.units[target].shields = Default::default();
         if self.units[target].revivals_left > 0 && !self.units[target].alive() {
             if !self.notify_independent_death(target, action)? {

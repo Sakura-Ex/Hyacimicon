@@ -1,5 +1,6 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use crate::engine::*;
+use crate::modifiers::{HealingSnapshot, HealingTrigger};
 
 fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
     if finite(value, name)? < 0.0 {
@@ -119,7 +120,106 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(true)
     }
 
+    /// 致命伤害先尝试消耗已有余额。随后损血事件按保留一点生命后的实际损失记账。
+    pub(in crate::engine) fn pay_front_guard(
+        &mut self,
+        recipient: usize,
+        action: &str,
+    ) -> Result<bool, String> {
+        let rules = &self.input.mechanics.front_lethal_guards;
+        if rules.is_empty()
+            || !self.is_participating_character(recipient)
+            || !self.units[recipient].on_row(BattleRow::Front)
+        {
+            return Ok(false);
+        }
+        for (owner, ally) in self.input.participants() {
+            let Some(rule) = rules.get(&ally.id) else {
+                continue;
+            };
+            let unit = &self.units[owner];
+            if !unit.alive() {
+                continue;
+            }
+            let values = &unit.dynamic_values;
+            let Some((&balance, &used)) = values.get(&rule.resource).zip(values.get(&rule.used))
+            else {
+                return Err(format!(
+                    "missing front lethal guard variables for {:?}",
+                    ally.id
+                ));
+            };
+            if used != 0. || balance < rule.cost {
+                continue;
+            }
+            self.write_dynamic_value(owner, owner, &rule.used, 1.)?;
+            self.write_dynamic_value(owner, owner, &rule.resource, balance - rule.cost)?;
+            self.apply_effects(owner, action, &rule.after_payment)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// 对护盾结算后的伤害和主动耗血共用代偿判定。只让在场的其他忆灵承担超额部分。
+    pub(in crate::engine) fn lethal_guard(
+        &self,
+        recipient: usize,
+        requested: f64,
+    ) -> Option<(usize, f64)> {
+        let unit = &self.units[recipient];
+        let guards = &self.input.mechanics.memosprite_lethal_guards;
+        if guards.is_empty()
+            || !unit.ally
+            || requested < unit.hp
+            || !unit.alive()
+            || self.protected_allies.contains(&(recipient, None))
+        {
+            return None;
+        }
+        self.field.side(true).iter().copied().find_map(|i| {
+            let guard = &self.units[i];
+            if i == recipient || !guard.alive() {
+                return None;
+            }
+            let ratio = guards.get(guard.spec.id)?;
+            Some((i, (requested - (unit.hp - 1.).max(0.)) * ratio))
+        })
+    }
+
+    /// 代偿直接消耗守护者的生命，避免多个守护者互相转移同一笔损失。
+    pub(in crate::engine) fn pay_guard_cost(
+        &mut self,
+        guard: usize,
+        action: &str,
+        amount: f64,
+    ) -> Result<(), String> {
+        finite(amount, "lethal guard HP cost")?;
+        self.apply_hp_cost(guard, action, guard, amount, 0.)
+    }
+
     fn pay_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        requested: f64,
+        minimum_hp: f64,
+    ) -> Result<(), String> {
+        let guard = self.lethal_guard(recipient, requested);
+        let floor = if guard.is_some() {
+            minimum_hp.max(1.)
+        } else {
+            minimum_hp
+        };
+        self.apply_hp_cost(actor, action, recipient, requested, floor)?;
+        if let Some((i, amount)) = guard.filter(|(i, _)| self.units[*i].alive()) {
+            self.pay_guard_cost(i, action, amount)?;
+        }
+        Ok(())
+    }
+
+    /// 结算已确定保留生命下限的耗血，并派发实付点数。
+    fn apply_hp_cost(
         &mut self,
         actor: usize,
         action: &str,
@@ -194,6 +294,76 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 按角色资源同步存活忆灵的生命。该同步与主动耗血、受到治疗分别结算。
+    pub(super) fn set_memosprite_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        points: f64,
+    ) -> Result<(), String> {
+        if !points.is_finite() || points <= 0. {
+            return Err("expected positive memosprite HP".into());
+        }
+        self.for_each_effect_target(actor, action, target, |state, i| {
+            let unit = &mut state.units[i];
+            if !state
+                .input
+                .mechanics
+                .memosprites
+                .iter()
+                .any(|s| s.unit.id == unit.spec.id)
+            {
+                return Err(format!("expected memosprite HP target {:?}", unit.spec.id));
+            }
+            let hp = points.min(unit.health.recoverable_hp_cap);
+            if hp != unit.hp {
+                unit.hp = hp;
+                state.sync_restored_hp(i)?;
+                state.notify_hp_change(i, Some(actor.into()), action)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// 补给按实得点数结算，沿用可恢复上限、生命同步与生命变化通知。
+    pub(super) fn supply_memosprite_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        points: f64,
+    ) -> Result<(), String> {
+        nonnegative(points, "memosprite HP supply")?;
+        self.for_each_effect_target(actor, action, target, |state, i| {
+            let unit = &mut state.units[i];
+            if !state
+                .input
+                .mechanics
+                .supply_only_memosprites
+                .contains(unit.spec.id)
+            {
+                return Err(format!("unexpected HP supply target {:?}", unit.spec.id));
+            }
+            let actual = points.min((unit.health.recoverable_hp_cap - unit.hp).max(0.));
+            if actual > 0. {
+                unit.hp += actual;
+                state.sync_restored_hp(i)?;
+                trace!(
+                    state,
+                    "restore_hp",
+                    actor,
+                    Some(i),
+                    Some(action),
+                    Some(actual),
+                    None
+                );
+                state.notify_hp_change(i, Some(actor.into()), action)?;
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn heal_targets(
         &mut self,
         actor: usize,
@@ -205,6 +375,25 @@ impl<F: DamageFormula> State<'_, F> {
         self.for_each_effect_target(actor, action, target, |state, recipient| {
             state.heal_one(actor, action, recipient, base)
         })
+    }
+
+    /// 按救援者实时面板治疗濒死目标。直接定位归零实例，使其能在恢复可选前接受治疗。
+    pub(super) fn prevent_death_by_healer(
+        &mut self,
+        actor: usize,
+        action: &str,
+        ratio: f64,
+        flat: f64,
+    ) -> Result<(), String> {
+        let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
+            return Err("rescue requires before_incapacitation".into());
+        };
+        if self.units[recipient].pending_zero {
+            self.dispel_on_revival(recipient)?;
+            let base = self.scale(actor, Scale::MaxHp)? * ratio + flat;
+            self.heal_one(actor, action, recipient, base)?;
+        }
+        Ok(())
     }
 
     pub(super) fn prevent_death_heal(
@@ -262,19 +451,177 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         base: f64,
     ) -> Result<(), String> {
+        let snapshot = self.capture_healing(actor, base)?;
+        self.apply_healing(actor, action, recipient, snapshot)
+    }
+
+    /// 保存来源生命换算后的基础量及治疗属性。刷新时使用新面板。
+    pub(super) fn capture_healing(
+        &self,
+        actor: usize,
+        base: f64,
+    ) -> Result<HealingSnapshot, String> {
         let modifiers = &self.units[actor].modifiers;
-        let low_hp_bonus = modifiers.delta(Property::HealingBonusBelowHalf)?;
-        let missing = 1. - self.units[recipient].hp / self.units[recipient].health.max_hp;
-        let outgoing = self.total(actor, Attribute::HealingBonus)?
-            + missing * modifiers.delta(Property::HealingBonusPerMissingHpRatio)?;
+        Ok(HealingSnapshot {
+            base: nonnegative(base, "base healing")?,
+            outgoing: self.total(actor, Attribute::HealingBonus)?,
+            below_half: modifiers.delta(Property::HealingBonusBelowHalf)?,
+            below_thirty: modifiers.delta(Property::HealingBonusBelowThirtyPercent)?,
+            per_missing: modifiers.delta(Property::HealingBonusPerMissingHpRatio)?,
+        })
+    }
+
+    /// 在持有者的自然回合结算持续治疗。来源退场后沿用所存面板。
+    pub(in crate::engine) fn tick_healing(&mut self, recipient: usize) -> Result<(), String> {
+        let ticks: Vec<_> = self.units[recipient]
+            .modifiers
+            .instances
+            .iter_mut()
+            .filter_map(|m| {
+                let HealingTrigger::Turn { ticked } = &mut m.healing.as_mut()?.trigger else {
+                    return None;
+                };
+                *ticked = true;
+                Some((m.source_index, m.state.id))
+            })
+            .collect();
+        for (actor, id) in ticks {
+            if !self.units[recipient].alive() {
+                break;
+            }
+            // 前一跳的治疗事件可能已经移除或刷新同一目标的下一项持续治疗。
+            let Some(snapshot) = self.units[recipient]
+                .modifiers
+                .instances
+                .iter()
+                .find_map(|m| {
+                    let tick = m.healing.as_ref()?;
+                    if !matches!(tick.trigger, HealingTrigger::Turn { ticked: true })
+                        || m.source_index != actor
+                        || m.state.id != id
+                    {
+                        return None;
+                    }
+                    let mut snapshot = tick.snapshot;
+                    snapshot.base *= f64::from(m.state.stacks);
+                    Some(snapshot)
+                })
+            else {
+                continue;
+            };
+            self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+        }
+        Ok(())
+    }
+
+    /// 整次攻击结束后按来源依次治疗。最后一次治疗及其回调结束后才移除状态。
+    pub(super) fn resolve_hit_healing(&mut self, recipient: usize) -> Result<(), String> {
+        let marks: Vec<_> = self.units[recipient]
+            .modifiers
+            .instances
+            .iter()
+            .filter_map(|m| {
+                matches!(m.healing.as_ref()?.trigger, HealingTrigger::Hit { .. })
+                    .then_some((m.source_index, m.state.id))
+            })
+            .collect();
+        for (actor, id) in marks {
+            if !self.units[recipient].alive() {
+                break;
+            }
+            let find = |m: &crate::modifiers::ModifierInstance<'_>| {
+                m.source_index == actor && m.state.id == id
+            };
+            let Some(heal) = self.units[recipient]
+                .modifiers
+                .instances
+                .iter_mut()
+                .find(|m| find(m))
+                .and_then(|m| m.healing.as_mut())
+            else {
+                continue;
+            };
+            if let HealingTrigger::Hit {
+                remaining: Some(left),
+                ..
+            } = &mut heal.trigger
+            {
+                if *left == 0 {
+                    continue;
+                }
+                *left -= 1;
+            }
+            let snapshot = heal.snapshot;
+            self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+            if self.units[recipient].modifiers.instances.iter().any(|m| {
+                find(m)
+                    && matches!(
+                        m.healing.as_ref().map(|h| h.trigger),
+                        Some(HealingTrigger::Hit {
+                            remaining: Some(0),
+                            ..
+                        })
+                    )
+            }) {
+                self.remove_modifier_from_targets(
+                    actor,
+                    id,
+                    Some(actor),
+                    None,
+                    super::Targets::One(Some(recipient)),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 在状态耗尽、到期或被驱散后按持有者当前生命判定固定回能。
+    pub(super) fn grant_full_hp_energy(
+        &mut self,
+        recipient: usize,
+        id: ModifierId,
+        amount: u8,
+    ) -> Result<(), String> {
+        let unit = &self.units[recipient];
+        if unit.alive() && unit.hp >= unit.health.max_hp {
+            self.change_energy(
+                recipient,
+                recipient,
+                self.modifier_index[id].name,
+                f64::from(amount),
+                resources::ResourceOrigin::FixedEffect,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 直接治疗和持续治疗共用锁血、溢出、有效治疗与事件通知。
+    fn apply_healing(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        snapshot: HealingSnapshot,
+    ) -> Result<(), String> {
+        if self
+            .input
+            .mechanics
+            .supply_only_memosprites
+            .contains(self.units[recipient].spec.id)
+        {
+            return Ok(());
+        }
         let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
         let unit = &self.units[recipient];
-        let outgoing = if unit.hp <= unit.health.max_hp * 0.5 {
-            outgoing + low_hp_bonus
-        } else {
-            outgoing
-        };
-        let raw = math::heal(base, outgoing, incoming)?;
+        let missing = 1. - unit.hp / unit.health.max_hp;
+        let mut outgoing = snapshot.outgoing + missing * snapshot.per_missing;
+        if unit.hp <= unit.health.max_hp * 0.5 {
+            outgoing += snapshot.below_half;
+        }
+        if unit.hp <= unit.health.max_hp * 0.3 {
+            outgoing += snapshot.below_thirty;
+        }
+        let raw = math::heal(snapshot.base, outgoing, incoming)?;
         if self.convert_support(recipient, action, raw)? {
             return Ok(());
         }

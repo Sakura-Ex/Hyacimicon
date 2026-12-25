@@ -282,7 +282,7 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err("participant_roster requires a modifier effect".into());
             }
             Target::EnemyField => return Err("enemy_field requires a dynamic value write".into()),
-            Target::EnemyAuraRecipients | Target::DefeatedSelf => {
+            Target::TeamAuraRecipients | Target::EnemyAuraRecipients | Target::DefeatedSelf => {
                 return Err("target requires a compatible modifier effect".into());
             }
             Target::EventSource => self
@@ -303,6 +303,10 @@ impl<F: DamageFormula> State<'_, F> {
                 .filter(|&i| self.can_use_bound_target(actor, action, i)),
             Target::SelfUnit => self.units[actor].alive().then_some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
+            Target::AbilityTargetMemosprite => self
+                .bound_target
+                .filter(|&i| self.can_use_bound_target(actor, action, i))
+                .and_then(|i| self.owned_memosprite(i)),
             Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
             Target::EnemyLowestHp => self
@@ -357,6 +361,7 @@ impl<F: DamageFormula> State<'_, F> {
 /// 选招与攻击预告共用能直接确定落点的攻击类型。
 pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     match effect {
+        Effect::PerformerArea { .. } => Some(Target::AllEnemies),
         Effect::Damage {
             hits: 1.., target, ..
         }
@@ -367,6 +372,7 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
             hits: 1.., target, ..
         }
         | Effect::ElementalDamage { target, .. }
+        | Effect::ElationDamage { target, .. }
         | Effect::TraitDamage { target, .. }
         | Effect::FixedDamage { target }
         | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
@@ -420,6 +426,10 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::DynamicInstantDot {
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::InstantDot {
                 target: Target::AbilityTarget,
                 ..
@@ -461,6 +471,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
             | Effect::LinkedAttackInstance { effects, .. }
+            | Effect::AttackSegment { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
                 bound_enemy_hit(effects, depth + 1, include_area)
             }

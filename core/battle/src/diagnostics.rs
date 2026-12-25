@@ -69,8 +69,8 @@ pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
 impl ScenarioFile {
     /// 解析开发 JSON，拆出附加信息并构造战斗配置。
     ///
-    /// 参数 bytes 为完整 UTF-8 JSON。此入口处理文件结构；静态规则与引用
-    /// 由资料编译和组装方保证。文件解析失败时返回具体错误。
+    /// 参数 bytes 为完整 UTF-8 JSON。此入口检查文件结构和自动选敌评分，
+    /// 其余静态规则与引用由资料编译和组装方保证。解析失败时返回具体错误。
     pub fn from_slice(bytes: &[u8]) -> Result<Self, String> {
         let scenario_json::UniqueValue(mut value) =
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
@@ -105,7 +105,8 @@ impl ScenarioFile {
                 .transpose()
                 .map_err(|e| e.to_string())?;
         }
-        let battle = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let battle: Scenario = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        battle.mechanics.validate_enemy_scores(&battle.allies)?;
         Ok(Self {
             battle,
             provenance,

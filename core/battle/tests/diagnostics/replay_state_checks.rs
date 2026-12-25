@@ -12,6 +12,18 @@ use battle_core::{
 use common::{action, damage, scenario, unit};
 use serde_json::{json, Value};
 
+#[test]
+fn core_rejects_roster_inputs_instead_of_dropping_rules() {
+    let s = scenario(vec![unit("actor", 100.)], vec![vec![unit("foe", 80.)]]);
+    let mut value = serde_json::to_value(&s).unwrap();
+    serde_json::from_value::<Scenario>(value.clone()).unwrap();
+    value["mechanics"]["characters"] = json!({});
+    let err = serde_json::from_value::<Scenario>(value)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("characters"), "{err}");
+}
+
 fn run(file: &ScenarioFile, checks: Value) -> Result<Value, String> {
     let script: ReplayScript = serde_json::from_value(checks).map_err(|e| e.to_string())?;
     Ok(serde_json::to_value(replay(file, 42, &script)?).unwrap())

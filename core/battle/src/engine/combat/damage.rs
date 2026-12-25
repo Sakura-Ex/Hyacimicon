@@ -57,7 +57,7 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 base,
                 (hits, false, None),
-                can_crit,
+                (can_crit, None),
                 target,
             ),
             DamageSequence::Additional { counts_as_hit } => self.damage_sequence::<true>(
@@ -65,10 +65,28 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 base,
                 (1, counts_as_hit, None),
-                can_crit,
+                (can_crit, None),
                 target,
             ),
         }
+    }
+
+    /// 固定暴击参数只传给这一笔附伤，嵌套监听产生的新命中沿用各自动作的面板。
+    pub(in crate::engine) fn critical_additional_damage(
+        &mut self,
+        actor: usize,
+        action: &str,
+        base: f64,
+        crit_damage: f64,
+    ) -> Result<(), String> {
+        self.damage_sequence::<true>(
+            actor,
+            action,
+            base,
+            (1, false, None),
+            (true, Some(crit_damage)),
+            Target::ContextTarget,
+        )
     }
 
     /// 动态段已在外层选好全部目标，逐人求值后交给同一段结算。
@@ -85,7 +103,7 @@ impl<F: DamageFormula> State<'_, F> {
             action,
             base,
             (1, false, Some(batch)),
-            can_crit,
+            (can_crit, None),
             Target::ContextTarget,
         )
     }
@@ -97,13 +115,13 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         base: f64,
         hits: (u8, bool, Option<&mut DamageBatch>),
-        can_crit: bool,
+        critical: (bool, Option<f64>),
         target: Target,
     ) -> Result<(), String> {
         if self.is_linked_actor(actor) {
-            self.damage_targets::<ADDITIONAL, true>(actor, action, base, hits, can_crit, target)
+            self.damage_targets::<ADDITIONAL, true>(actor, action, base, hits, critical, target)
         } else {
-            self.damage_targets::<ADDITIONAL, false>(actor, action, base, hits, can_crit, target)
+            self.damage_targets::<ADDITIONAL, false>(actor, action, base, hits, critical, target)
         }
     }
 
@@ -113,7 +131,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         base: f64,
         (hits, counts_as_hit, mut outer): (u8, bool, Option<&mut DamageBatch>),
-        can_crit: bool,
+        (can_crit, fixed_crit_damage): (bool, Option<f64>),
         target: Target,
     ) -> Result<(), String> {
         let factor = if self.units[actor].ally && !self.is_opening_event(actor) {
@@ -172,6 +190,11 @@ impl<F: DamageFormula> State<'_, F> {
                         .delta(Property::DamageBonusAgainstElite)?;
                 }
                 let direct = !ADDITIONAL && self.event_depth == 0;
+                let record = if direct {
+                    self.character_before_hit(actor, action, &mut attacker.damage_bonus)
+                } else {
+                    None
+                };
                 let attack_type = self.hit_attack_type(actor);
                 if can_crit {
                     attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
@@ -210,8 +233,15 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
                 }
+                if attack_type == AttackType::Elation {
+                    self.elation_hit_stats(&mut attacker);
+                }
+                if let Some(damage) = fixed_crit_damage {
+                    attacker.crit_rate = 1.;
+                    attacker.crit_damage = damage;
+                }
                 let (mut input, retention) =
-                    self.hit_input(victim, base, &attacker, self.damage_element)?;
+                    self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
                 if ultimate {
                     input.vulnerability += self.units[victim]
                         .modifiers
@@ -240,8 +270,13 @@ impl<F: DamageFormula> State<'_, F> {
                     action,
                     &mut result,
                     |state, target, hit| {
-                        let (mut input, retention) =
-                            state.hit_input(target, base, &attacker, state.damage_element)?;
+                        let (mut input, retention) = state.hit_input(
+                            Some(actor),
+                            target,
+                            base,
+                            &attacker,
+                            state.damage_element,
+                        )?;
                         if ultimate {
                             input.vulnerability += state.units[target]
                                 .modifiers
@@ -267,6 +302,10 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
+                // 原目标分摊后的伤害在扣盾扣血、派发受击和死亡事件前入账。
+                if let Some(index) = record {
+                    self.character_record_hit(index, victim, result.amount);
+                }
                 self.stage_hit(
                     batch,
                     actor.into(),
@@ -517,12 +556,26 @@ impl<F: DamageFormula> State<'_, F> {
         finite(general + bonus, "combined resistance penetration")
     }
 
-    /// Compose the source panel for the specified element with active outgoing bonuses.
+    /// 传统召唤物沿用主人面板，只有该轴实际出手时计入额外无视防御。
+    fn attack_defense_ignore(&self, actor: usize) -> Result<f64, String> {
+        let mut value = self.total(actor, Attribute::DefenseIgnore)?;
+        if self
+            .current_summon
+            .is_some_and(|id| self.axes[self.summons[id.0].axis].unit() == actor)
+        {
+            value += self.units[actor]
+                .modifiers
+                .delta(Property::SummonDefenseIgnore)?;
+        }
+        finite(value, "attack defense ignore")
+    }
+
+    /// 合并攻击者的实时面板与对应属性的增益。
     fn attack_stats(&self, actor: usize, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
         stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
-        stats.defense_ignore = self.total(actor, Attribute::DefenseIgnore)?;
+        stats.defense_ignore = self.attack_defense_ignore(actor)?;
         stats.resistance_penetration = self.resistance_penetration(actor, element)?;
         stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
         self.element_stats(stats, self.units[self.roster_index(actor)].spec.id, element)
@@ -583,6 +636,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// Combine source inputs with the target's state and retained damage factor.
     pub(in crate::engine) fn hit_input(
         &self,
+        actor: Option<usize>,
         victim: usize,
         base: f64,
         attacker: &Stats,
@@ -605,7 +659,11 @@ impl<F: DamageFormula> State<'_, F> {
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus
                 + unit.modifiers.delta(Property::DamageBonusTaken)?,
-            vulnerability: self.target_vulnerability(victim, false)?,
+            vulnerability: self.target_vulnerability(victim, false)?
+                + match actor {
+                    Some(i) => self.total(i, Attribute::OutgoingVulnerability)?,
+                    None => 0.,
+                },
             toughness_broken: unit.toughness_broken,
             damage_reduction: 1.0 - retention,
             independent_multiplier: attacker.independent_multiplier,
@@ -702,8 +760,10 @@ impl<F: DamageFormula> State<'_, F> {
             ),
         };
         let defense = self.effective_defense(victim)?;
-        let mut vulnerability = self.target_vulnerability(victim, true)?;
-        if matches!(phase, BreakPhase::Periodic) && element.supports_dot() {
+        let mut vulnerability = self.target_vulnerability(victim, true)?
+            + self.total(actor, Attribute::OutgoingVulnerability)?;
+        let periodic = matches!(phase, BreakPhase::Periodic) && element.supports_dot();
+        if periodic {
             vulnerability += unit.modifiers.delta(Property::DotVulnerability)?;
         }
         let attacker = self.units[actor].spec.stats;
@@ -714,14 +774,18 @@ impl<F: DamageFormula> State<'_, F> {
             defense,
             defense_reduction: self.total(actor, Attribute::DefenseReduction)?
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
-            defense_ignore: self.total(actor, Attribute::DefenseIgnore)?,
+            defense_ignore: self.attack_defense_ignore(actor)?,
             resistance: self.resistance(victim, resistance)?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: 0.0,
             vulnerability,
             toughness_broken: broken,
             damage_reduction: 0.0,
-            independent_multiplier: 1.0,
+            independent_multiplier: if periodic {
+                1. + self.team_dot_bonus(actor)?
+            } else {
+                1.
+            },
             crit_damage: 0.0,
         };
         let amount = self
@@ -776,8 +840,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.notify_calculated_damage(listeners::CalculatedDamage {
                 actor,
+                victim,
                 action,
                 amount,
+                real,
             })?;
         }
         if self.attack.guarded_target == Some(victim)
@@ -789,8 +855,15 @@ impl<F: DamageFormula> State<'_, F> {
         let target = &mut self.units[victim];
         let (absorbed, broken) = target.shields.absorb(amount);
         let incoming = amount - absorbed;
-        let hp_loss = if incoming >= target.hp && self.protected_allies.contains(&(victim, None)) {
-            // 同一行动内已免死一次，后续致死段保留一点生命，不重复治疗。
+        let guard = self.lethal_guard(victim, incoming);
+        let protected = guard.is_some()
+            || (incoming >= self.units[victim].hp
+                && self.units[victim].alive()
+                && (self.protected_allies.contains(&(victim, None))
+                    || self.pay_front_guard(victim, action)?));
+        let target = &mut self.units[victim];
+        let hp_loss = if protected {
+            // 代偿、资源保命或同一行动内已免死时保留一点生命。
             let before = target.hp;
             target.hp = before.min(1.);
             before - target.hp
@@ -801,6 +874,9 @@ impl<F: DamageFormula> State<'_, F> {
         };
         // 同段余下的分摊份额不会再次触发致命伤害。
         let died = hp_loss > 0. && target.hp == 0.0;
+        if let Some((i, cost)) = guard {
+            self.pay_guard_cost(i, action, cost)?;
+        }
         trace!(
             self,
             match kind {

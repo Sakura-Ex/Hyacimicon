@@ -535,7 +535,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let source = self.units[actor].spec.id;
         let book = &mut self.units[victim].modifiers;
-        let _stacks = book.apply(
+        let instance = book.apply(
             key,
             (actor, source),
             s.stacks,
@@ -543,6 +543,7 @@ impl<F: DamageFormula> State<'_, F> {
             values,
             None,
         );
+        let _stacks = instance.state.stacks;
         book.attach_break_tick(key, actor, element, s.per_stack, self.actions)?;
         self.has_normal_turn_start_end = true;
         self.listeners
@@ -562,6 +563,9 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.dispatch_debuff(actor, action, victim)?;
+        if kind == StatusKind::Control {
+            self.control_applied(actor, victim, action)?;
+        }
         Ok(())
     }
 

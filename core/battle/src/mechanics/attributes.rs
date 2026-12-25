@@ -20,6 +20,8 @@ pub enum Attribute {
     Resistance,
     ResistancePenetration,
     Vulnerability,
+    /// 仅持有者造成伤害时计入受击方易伤区的加成。
+    OutgoingVulnerability,
     DamageReduction,
     IndependentMultiplier,
     IncomingHealingBonus,
@@ -30,6 +32,7 @@ pub enum Attribute {
     BreakEfficiency,
     SuperBreakBonus,
     BreakVulnerability,
+    Elation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

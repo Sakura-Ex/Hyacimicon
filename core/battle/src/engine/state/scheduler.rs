@@ -134,13 +134,25 @@ impl PendingQueue {
         });
     }
 
+    /// 重放排队至出队期间占用同一个连播名额，额外回合替代项也算在内。
+    pub(in crate::engine) fn has_pending_replay(&self, actor: usize) -> bool {
+        self.turns
+            .iter()
+            .any(|(_, p)| p.actor == actor && p.target_policy == TargetPolicy::ReplayUltimate)
+    }
+
     pub(in crate::engine) fn has_ultimate(&self, actor: usize) -> bool {
         self.turns
             .iter()
             .any(|(_, p)| p.actor == actor && p.kind == RequestKind::Ultimate)
     }
-    pub(in crate::engine) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
-        self.abilities.iter().any(|(_, p)| {
+    /// 统计本人同一动作尚未执行的追击，排除召唤物和其他插入行动。
+    pub(in crate::engine) fn follow_ups(
+        &self,
+        actor: usize,
+        action: ActionId,
+    ) -> impl Iterator<Item = &Pending> {
+        self.abilities.iter().map(|(_, p)| p).filter(move |p| {
             p.kind == RequestKind::FollowUp
                 && p.actor == actor
                 && p.summon.is_none()
@@ -148,9 +160,23 @@ impl PendingQueue {
         })
     }
 
+    pub(in crate::engine) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
+        self.follow_ups(actor, action).next().is_some()
+    }
+
+    /// 持续监听的预选回合按招式去重，其他来源的额外回合仍可独立排队。
+    pub(in crate::engine) fn has_extra_skill_turn(&self, actor: usize, action: ActionId) -> bool {
+        self.turns.iter().any(|(_, p)| {
+            p.kind == RequestKind::ExtraTurn && p.actor == actor && p.action == Some(action)
+        })
+    }
+
     pub(in crate::engine) fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter};
         match request.target_policy {
+            TargetPolicy::ResumeTurn => self.turns.iter().any(|(_, p)| {
+                p.actor == request.actor && p.target_policy == TargetPolicy::ResumeTurn
+            }),
             _ if request.kind == RequestKind::InsertEffects => {
                 self.abilities.iter().any(|(_, p)| {
                     p.kind == request.kind && p.actor == request.actor && p.action == request.action

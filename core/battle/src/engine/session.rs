@@ -401,14 +401,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<Self, String> {
         let weights = &input.mechanics.challenge_weights;
         if !weights.is_empty() {
-            let mut ids = std::collections::BTreeSet::new();
-            for enemy in input.waves.iter().flatten() {
-                if !ids.insert(&enemy.id)
-                    || !weights.contains_key(&enemy.id)
-                    || (weights[&enemy.id] > 0
-                        && (!enemy.initial_hp.is_finite() || enemy.initial_hp <= 0.))
-                {
-                    return Err(format!("invalid challenge weight roster at {}", enemy.id));
+            // 跨波同名敌人共用单只权重，进度仍逐个实例累计。同波编号必须唯一。
+            let mut ids = std::collections::BTreeMap::new();
+            for (wave, enemies) in input.waves.iter().enumerate() {
+                for enemy in enemies {
+                    if ids.insert(&enemy.id, wave) == Some(wave)
+                        || !weights.contains_key(&enemy.id)
+                        || (weights[&enemy.id] > 0
+                            && (!enemy.initial_hp.is_finite() || enemy.initial_hp <= 0.))
+                    {
+                        return Err(format!("invalid challenge weight roster at {}", enemy.id));
+                    }
                 }
             }
             if ids.len() != weights.len() || weights.values().all(|&w| w == 0) {
@@ -503,6 +506,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
         if let Err(error) = self.advance_inner(cancel, false) {
+            self.discard_extra_turns();
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
@@ -645,6 +649,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .or_else(|| self.state.forced_insert());
         let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
+            self.discard_extra_turns();
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
@@ -799,7 +804,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
     }
 
-    /// 额外回合的结束监听须等待已插入的终结技。普通终结技本身只结束插入动作。
+    /// 完成动作和跳过选招都在此登记收尾。等插入的终结技和结束监听结清后，
+    /// 再弹出本层回合，恢复外层持有人和累计耗点。
     fn close_extra_turn(&mut self, actor: usize) {
         // 即使没有结束监听，也要保留最后一刻的终结技插入机会。
         debug_assert!(self.state.closing_extra_turn.is_none());
@@ -852,8 +858,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
         }
-        let (point, actor) = if automatic || actor.is_some_and(|i| self.state.is_automatic_actor(i))
-        {
+        let automatic_turn = actor.is_some_and(|i| {
+            self.state.is_automatic_actor(i) || self.state.units[i].modifiers.automatic_turn()
+        });
+        let (point, actor) = if automatic || automatic_turn {
             if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
                 return self.execute_choice(point, Some(choice), None);
             }
@@ -895,8 +903,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.conclude(Outcome::Incomplete, termination, cleared);
     }
 
+    /// 终局或执行失败时丢弃所有未完成的额外回合，保留中断时的战果，跳过结束监听。
+    fn discard_extra_turns(&mut self) {
+        self.state.closing_extra_turn = None;
+        self.state.extra_turns.clear();
+    }
+
     /// 保存本次结算的结果。终局可能打断尚未触发 TurnEnd 的自然回合。
     fn conclude(&mut self, outcome: Outcome, termination: Termination, cleared: usize) {
+        self.discard_extra_turns();
         #[cfg(feature = "diagnostics")]
         if let Some(actor) = self
             .state
@@ -1170,6 +1185,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.refill_queue()? {
             return Ok(());
         }
+        // 转阶段、换波和补位已经完成。续放属于已开始的行动，即使只剩最后一次额度也要结清。
+        if let Some(paused) = self.state.independents.paused_moment.take() {
+            return self.state.resume_moment(paused);
+        }
         if self.state.apply_ready_effects()?
             || self.notify_follow_up_recovery()?
             || self.state.check_persistent_requests()?
@@ -1197,6 +1216,49 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
+        // 变身最后一个回合在开始阶段耗尽本轮额度时，结束监听照常执行。
+        // 最后一击单独计数，有下一轮可用时才补上。
+        if let Some(form) =
+            self.state.form.as_ref().filter(|f| {
+                can_start && !closing && (f.lethal || (f.remaining == 0 && !f.selecting))
+            })
+        {
+            let closing = form.selecting.then_some(form.entity);
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
+            self.phase = Phase::Boundary(InsertWindow::Open);
+            self.state.finish_form()?;
+            if let Some(actor) = closing {
+                self.close_extra_turn(actor);
+            }
+            return Ok(());
+        }
+        if can_start {
+            if !self.state.independents.requested_elation.is_empty() {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.phase = Phase::Boundary(InsertWindow::Open);
+                return self.state.act_requested_elation();
+            }
+            if !self.state.independents.extra_moments.is_empty() {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.phase = Phase::Boundary(InsertWindow::Open);
+                return self.state.act_extra_moment();
+            }
+            if let Some((actor, index)) = self.state.pending_performance()? {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.phase = Phase::Boundary(InsertWindow::Open);
+                return self.state.act(actor, index, CastMode::Moment, None);
+            }
+        }
+        // 换波和补位已结清。续射在目标出现时入队，执行时再检查动作额度。
+        self.state.resume_unit_actions()?;
         // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
         if !can_start {
             if self.cycle_allows_insert() {
@@ -1230,25 +1292,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
-        // 变身最后一个回合在开始阶段耗尽本轮额度时，结束监听照常执行。
-        // 最后一击单独计数，有下一轮可用时才补上。
-        if let Some(form) = self
-            .state
-            .form
-            .as_ref()
-            .filter(|f| !closing && (f.lethal || (f.remaining == 0 && !f.selecting)))
-        {
-            let closing = form.selecting.then_some(form.entity);
-            if self.stop_before_action(cancel) {
-                return Ok(());
-            }
-            self.phase = Phase::Boundary(InsertWindow::Open);
-            self.state.finish_form()?;
-            if let Some(actor) = closing {
-                self.close_extra_turn(actor);
-            }
-            return Ok(());
-        }
         if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());
@@ -1321,6 +1364,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Some(actor) = ending {
             self.state
                 .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
+            let owner = self.state.extra_turns.pop().map(|turn| turn.owner);
+            debug_assert_eq!(owner, Some(actor));
             // 监听可能致死、触发亡语、扣除行动值或改变行动权限。
             self.phase = Phase::Boundary(window);
             return Ok(());

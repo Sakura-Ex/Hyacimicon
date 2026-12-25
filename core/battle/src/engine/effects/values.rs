@@ -1,6 +1,7 @@
 //! 写入动态变量，读取表达式与运行时条件。
 use crate::engine::*;
 use crate::expression::Expression;
+use crate::model::performers::ResourceId;
 
 fn compare(l: f64, comparison: Comparison, r: f64) -> bool {
     match comparison {
@@ -33,12 +34,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 清理标记时仍能访问刚耗尽一条生命、尚未结算下一阶段的同一敌人。
         let mut targets = if target == Target::EnemyField {
-            self.field
-                .side(!self.units[actor].ally)
-                .iter()
-                .copied()
-                .filter(|&i| self.units[i].alive() || self.pending_phases.contains(&i))
-                .collect()
+            self.enemy_field(actor, true)
         } else {
             self.state_targets(actor, action, target)?
         };
@@ -82,8 +78,15 @@ impl<F: DamageFormula> State<'_, F> {
         key: &str,
         amount: f64,
     ) -> Result<(), String> {
+        if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
+            return self.write_resource(_actor, recipient, id, amount);
+        }
         let amount = match self.units[recipient].ultimate_resource {
-            Some(balance) if balance.dynamic_key() == Some(key) => balance.clamp(amount),
+            Some(balance) if balance.dynamic_key() == Some(key) => {
+                balance.clamp(&self.units[recipient], amount, || {
+                    self.elation_promoted(recipient)
+                })
+            }
             _ => amount,
         };
         let values = &mut self.units[recipient].dynamic_values;
@@ -100,6 +103,73 @@ impl<F: DamageFormula> State<'_, F> {
             None,
         );
         Ok(())
+    }
+
+    /// 付款、角色事件和场景效果共用的写入顺序。仅诊断和奖励动作需要资源名称。
+    pub(in crate::engine) fn write_resource(
+        &mut self,
+        _actor: usize,
+        recipient: usize,
+        id: ResourceId,
+        amount: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[recipient];
+        let rule = unit.value_rules.iter().find(|rule| rule.id == id).copied();
+        let amount = match unit.ultimate_resource {
+            Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
+                balance.clamp(unit, amount, || self.elation_promoted(recipient))
+            }
+            _ => amount,
+        };
+        let values = &mut self.units[recipient].dynamic_values;
+        let old = values.replace(id, amount);
+        trace!(
+            self,
+            "dynamic_value",
+            _actor,
+            Some(recipient),
+            Some(self.units[recipient].dynamic_values.name(id)),
+            Some(amount),
+            None
+        );
+        let Some(rule) = rule.filter(|_| old != amount) else {
+            return Ok(());
+        };
+        // 奖励可再次写入变量或造成伤害，先让嵌套效果看到本次写入和新面板。
+        if rule.damage_bonus {
+            self.units[recipient].modifiers.currency_wars_revision += 1;
+        }
+        if rule
+            .extend_buffs
+            .is_some_and(|trigger| trigger(old, amount))
+        {
+            self.extend_buffs(recipient);
+        }
+        if let Some(on_gain) = rule.on_gain {
+            let unit = &self.units[recipient];
+            if amount > old && unit.alive() {
+                let values = self.performer_values(recipient);
+                let effects = on_gain(&values, old, amount);
+                self.apply_effects(recipient, unit.dynamic_values.name(id), &effects)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn extend_buffs(&mut self, i: usize) {
+        for m in &mut self.units[i].modifiers.instances {
+            if m.dot.is_some()
+                || m.break_tick.is_some()
+                || self.modifier_index[m.state.id]
+                    .status
+                    .is_some_and(|s| s.kind != StatusKind::Buff)
+            {
+                continue;
+            }
+            if let Some(left) = &mut m.state.remaining_ticks {
+                *left = left.saturating_add(1);
+            }
+        }
     }
 
     fn team_damage_to_enemy(&self, actor: usize) -> bool {
@@ -129,6 +199,13 @@ impl<F: DamageFormula> State<'_, F> {
         target: &Target,
         matches: impl Fn(&state::CombatUnit<'_>) -> bool,
     ) -> Result<bool, String> {
+        // 濒死回调内本人仍持有状态，和 state_targets 对零血实例的写入范围一致。
+        if *target == Target::SelfUnit
+            && self.units[actor].pending_zero
+            && self.event.target == Some(actor)
+        {
+            return Ok(matches(&self.units[actor]));
+        }
         let context = if *target == Target::ContextTarget {
             Some(
                 self.context_target
@@ -142,6 +219,9 @@ impl<F: DamageFormula> State<'_, F> {
             let selected = match target {
                 Target::SelfUnit => i == actor,
                 Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
+                Target::AbilityTargetMemosprite => {
+                    Some(i) == self.bound_target.and_then(|t| self.owned_memosprite(t))
+                }
                 Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
                 Target::ActionCaster => Some(i) == self.action_caster(),
                 Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
@@ -166,6 +246,19 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<bool, String> {
         Ok(match condition {
             Condition::SkillTargetsSelf => self.skill_targets_ally(actor)?,
+            Condition::AbilityTargetIsMemosprite => self
+                .bound_target
+                .is_some_and(|i| self.units[i].alive() && self.memosprite_owner(i).is_some()),
+            Condition::HasSummon { target } => {
+                let owner = self.expression_target(actor, *target)?;
+                self.units[owner].alive()
+                    && (self.memosprite_owner(owner).is_some()
+                        || self.owned_memosprite(owner).is_some()
+                        || self.summons.iter().any(|s| {
+                            let axis = &self.axes[s.axis];
+                            axis.unit() == owner && axis.active(&self.units)
+                        }))
+            }
             Condition::NoReadyEnemy => !self.active_axes().any(|(axis, a)| {
                 a.remaining == 0.
                     && a.is_enemy(&self.units)
@@ -190,6 +283,19 @@ impl<F: DamageFormula> State<'_, F> {
                 matches!(self.reaction, Some(Reaction::FrontAttacked))
                     && self.units[actor].ally
                     && self.finished_hit_list().is_some()
+            }
+            Condition::EnemyAttackHitFrontCharacter => {
+                self.event
+                    .source
+                    .and_then(Source::unit)
+                    .is_some_and(|i| !self.units[i].ally)
+                    && self.units[actor].ally
+                    && self.finished_hit_list().is_some_and(|targets| {
+                        targets.iter().any(|&i| {
+                            self.is_participating_character(i)
+                                && self.units[i].on_row(BattleRow::Front)
+                        })
+                    })
             }
             Condition::AttackHitSelf => self
                 .finished_hit_list()
@@ -279,9 +385,27 @@ impl<F: DamageFormula> State<'_, F> {
                         && compare(unit.hp, *comparison, unit.health.max_hp * fraction)
                 })
             }
+            Condition::CanRescue => self.can_rescue(actor),
             Condition::CanFollowUp => {
                 self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
             }
+            Condition::EventSourceIsEnemy => {
+                self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    !self.is_opening_event(i) && self.units[i].ally != self.units[actor].ally
+                })
+            }
+            Condition::CurrentActorInTeam => self
+                .extra_turns
+                .last()
+                .map(|turn| turn.owner)
+                .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
+                .is_some_and(|i| self.units[i].ally == self.units[actor].ally),
+            Condition::TurnRosterSpentAtLeast { amount } => self
+                .extra_turns
+                .last()
+                .map(|turn| turn.roster_spent)
+                .or_else(|| self.turn.map(|_| self.natural_roster_spent))
+                .is_some_and(|spent| spent >= *amount),
             Condition::EventSourceInTeam => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     !self.is_opening_event(i) && self.units[i].ally == self.units[actor].ally
@@ -295,7 +419,34 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::AfterFirstWave => self.wave > 0,
             Condition::HasSelectableEnemy => self.has_selectable_enemy(actor),
             Condition::HasLivingEnemy => self.has_living_enemy(actor),
+            Condition::ElationPromoted => self.elation_promoted(actor),
+            Condition::HasAhaMoment => self.input.mechanics.aha_moment.is_some(),
             Condition::ExtraTurn => self.in_extra_turn(actor),
+            Condition::HasBanger => self.banger(actor) > 0.,
+            Condition::AbilityTargetIsSelf => self.bound_target == Some(actor),
+            Condition::CanFundFollowUp {
+                action,
+                available,
+                cost,
+            } => {
+                let spec = &self.units[actor].spec;
+                let id =
+                    Self::follow_up_index(&spec.actions, spec.id, action, "reserved follow-up")?;
+                if *cost == 0 {
+                    return Err(format!("invalid follow-up reservation {action:?}"));
+                }
+                let queued = self.pending.follow_ups(actor, id).count();
+                self.evaluate(actor, available)? >= (queued + 1) as f64 * f64::from(*cost)
+            }
+            Condition::HasPendingReplay => self
+                .action_caster()
+                .is_some_and(|i| self.pending.has_pending_replay(i)),
+            Condition::HasElationSkill { target } => {
+                self.any_status_target(actor, target, |u| self.elation_skill(u.spec.id).is_some())?
+            }
+            Condition::IsFreeUltimate => self
+                .current_action
+                .is_some_and(|a| a.mode == CastMode::FreeUltimate),
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
             }
@@ -309,6 +460,9 @@ impl<F: DamageFormula> State<'_, F> {
                 let index = match target {
                     Target::SelfUnit => Some(actor),
                     Target::OwnedMemosprite => self.owned_memosprite(actor),
+                    Target::AbilityTargetMemosprite => {
+                        self.bound_target.and_then(|t| self.owned_memosprite(t))
+                    }
                     Target::MemospriteOwner => self.memosprite_owner(actor),
                     Target::ActionCaster => self.action_caster(),
                     Target::AbilityTarget => self.bound_target,
@@ -431,7 +585,7 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// Read current weaknesses for a target that can still receive effects.
+    /// 属性削韧和显式弱点条件要求提供自然弱点，覆盖全部弱点时可直接判定。
     pub(super) fn target_has_weakness(
         &self,
         target: Option<usize>,
@@ -441,17 +595,16 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(target) = target.filter(|&index| self.units[index].alive()) else {
             return Ok(false);
         };
+        if self.weakness_override(target).is_some() {
+            return Ok(true);
+        }
+        let id = self.units[target].spec.id;
         let natural = self
             .input
             .mechanics
             .natural_weaknesses
-            .get(self.units[target].spec.id)
-            .ok_or_else(|| {
-                format!(
-                    "missing natural weaknesses for {scope} target {:?}",
-                    self.units[target].spec.id
-                )
-            })?;
-        Ok(natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element))
+            .get(id)
+            .ok_or_else(|| format!("missing natural weaknesses for {scope} target {id:?}"))?;
+        Ok(self.matches_weakness(target, element, natural))
     }
 }

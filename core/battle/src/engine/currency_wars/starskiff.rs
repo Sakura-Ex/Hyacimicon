@@ -198,7 +198,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let (input, retention) =
-                self.hit_input(victim, config.fire_base_damage, &attacker, fire)?;
+                self.hit_input(None, victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;
             *original = amount;
             self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;

@@ -11,9 +11,9 @@
 pub enum InsertAction {
     /// `PROG_Default` 已接入。
     Normal = 0,
-    /// `StartElationTime` 预留，调度顺序待核对。
+    /// `StartElationTime` 有相关机制，调度顺序待核对。
     StartMoment = 50,
-    /// `RestartElationTime` 预留，调度顺序待核对。
+    /// `RestartElationTime` 已接入换波与转阶段续放。跨队列次序待核对。
     RestartMoment = 51,
     /// `Summon_Activity` 有相关机制，调度顺序待核对。
     SummonActivity = 100,
@@ -21,7 +21,7 @@ pub enum InsertAction {
     Assist = 101,
     /// `Character_ChainSkill` 已接入。
     Chain = 102,
-    /// `ElationTime` 预留，调度顺序待核对。
+    /// `ElationTime` 有相关机制，调度顺序待核对。
     Moment = 150,
     /// `Windfury` 待设计。
     Windfury = 200,
@@ -45,7 +45,7 @@ pub enum InsertAbility {
     EnemyForceKill = 34,
     /// `MonsterChangePhase` 有相关机制，调度顺序待核对。
     EnemyChangePhase = 35,
-    /// `UseElationSkill` 预留，调度顺序待核对。
+    /// `UseElationSkill` 有相关机制，调度顺序待核对。
     ElationSkill = 44,
     /// `AvatarReviveSelf` 已接入。
     RecoverSelf = 45,
@@ -197,7 +197,7 @@ pub enum SpecialSkillPoint {
 pub enum AutoUltimate {
     /// `PROG_Default` 待设计。
     Default = 0,
-    /// `OnlyBuff` 待设计。
+    /// `OnlyBuff` 用于云璃本体和前台的格挡终结技。
     Buff = 10,
     /// `DamageAndBuff` 待设计。
     DamageAndBuff = 20,
@@ -283,35 +283,35 @@ pub enum BattleArea {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum EnterBattle {
-    /// `GlobalBuffInit` 可通过开场监听器登记。
+    /// `GlobalBuffInit` 已接入银狼 LV.999 的防火墙监听。
     GlobalBuff = -93,
-    /// `ServantCreate` 可通过开场监听器登记。
+    /// `ServantCreate` 已接入阿格莱雅秘技的衣匠创建。
     CreateMemosprite = -92,
     /// `DefineHPSharedGroup` 待设计。
     SharedHp = -91,
-    /// `LevelBuff` 可通过开场监听器登记。
+    /// `LevelBuff` 已接入千冶·刃的淬刀分配。
     StageBuff = -90,
-    /// `CharacterBeforeBattle` 可通过开场监听器登记。
+    /// `CharacterBeforeBattle` 已接入图鉴前五位的对应开场效果。
     BeforeBattle = -85,
     /// `CharacterBuffAdv` 待设计。
     EarlyBuff = -81,
-    /// `CharacterBuff` 可通过开场监听器登记。
+    /// `CharacterBuff` 已接入图鉴前三十一位的对应开场增益。
     CharacterBuff = -80,
-    /// `CharacterLateBuff` 可通过开场监听器登记。
+    /// `CharacterLateBuff` 已接入砂金开场护盾。
     LateBuff = -79,
     /// `StanceBreak` 待设计。
     StanceBreak = -70,
-    /// `AvatarDamage` 可通过开场监听器登记。
+    /// `AvatarDamage` 已接入前三十一位的对应开场攻击或申请，实际施放按各自动作结算。
     CharacterDamage = -60,
     /// `FeverBreak` 待设计。
     FeverBreak = -59,
-    /// `AvatarInsertAbility` 可通过开场监听器登记。
+    /// `AvatarInsertAbility` 已接入翡翠后台签约、昔涟开波追击、姬子·启行和银狼 LV.999 秘技、爻光领域及后台罗刹结界的申请。
     CharacterInsert = -55,
     /// `MonsterDamage` 待设计。
     EnemyDamage = -50,
     /// `MonsterInsertAbility` 待设计。
     EnemyInsert = -45,
-    /// `PROG_Default` 可通过开场监听器登记。
+    /// `PROG_Default` 已接入寒鸦的开场速度快照。
     Default = 0,
     /// `AvatarLateExcute` 待设计。
     LateCharacter = 10001,
@@ -333,7 +333,8 @@ pub enum FatalRescue {
     SelfRescue = -80,
     /// `AvatarReviveOthers` 已接入。
     AllyRescue = -70,
-    /// `CastoriceReviveOthers` 待设计。
+    /// `CastoriceReviveOthers` 遐蝶全局技「月茧」在角色自救和队友救援后响应，
+    /// 使本次行动中仍受到致命攻击的我方角色保留 1 点生命。
     CastoriceRescue = -69,
     /// `RogueBuff` 待设计。
     RogueBuff = -60,
