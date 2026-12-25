@@ -149,13 +149,11 @@ impl RunState {
         self.traits.moon_lord.as_mut().unwrap().progress = progress;
     }
 
-    /// 按补给、常驻招募、契约的发放顺序预留重复获得阿哈的返金。
-    /// 没有本体时第一张先入场，四费阶段先补满愿力，七费按普通招募处理。
-    pub(crate) fn checked_entry_gold(
+    /// 依发放顺序预演招募。无本体时先补回本体，四费先补愿力，五费重复获取才返金。
+    pub(crate) fn checked_recruit_gold(
         &self,
         gold: u32,
-        supply: Option<CharacterId>,
-        boss: Option<CharacterId>,
+        recruits: impl IntoIterator<Item = CharacterId>,
     ) -> Option<u32> {
         let Some(lord) = &self.traits.moon_lord else {
             return Some(gold);
@@ -166,11 +164,7 @@ impl RunState {
         let mut body = lord.body.is_some();
         let mut power = lord.progress.power;
         let mut total = gold;
-        for ch in supply
-            .into_iter()
-            .chain(self.recurring_recruits.iter().copied())
-            .chain(boss)
-        {
+        for ch in recruits {
             if ch != lord.rules.aha {
                 continue;
             }

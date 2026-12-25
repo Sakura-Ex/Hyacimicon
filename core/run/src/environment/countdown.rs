@@ -61,6 +61,17 @@ impl RunState {
         }
     }
 
+    /// 结算前读取本次到期的礼物，用于按实际发放顺序预检入场招募。
+    pub(crate) fn due_gift(&self, steps: u8) -> &[CrystalReward] {
+        match self.environment.as_ref().map(|active| &active.effect) {
+            Some(Effect::Gift {
+                remaining,
+                contents,
+            }) if (1..=steps).contains(remaining) => contents,
+            _ => &[],
+        }
+    }
+
     /// 推进倒计时前为首领入场预留余额。礼物到账后再单独发放入场金币。
     pub(crate) fn advance_environment_countdown(
         &mut self,
