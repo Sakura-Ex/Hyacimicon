@@ -145,11 +145,13 @@ impl Scenario {
             m.resources.remove(id);
             m.automatic_allies.remove(id);
             m.resource_forms.remove(id);
+            m.resource_overflow.remove(id);
             m.ultimate_priority.remove(id);
             m.support_costs.remove(id);
             m.ally_target_actions.remove(id);
             m.enemy_target_modifiers.remove(id);
             m.skill_point_substitutes.remove(id);
+            m.free_skill_modifiers.remove(id);
             m.basic_enhancements.remove(id);
         }
         Ok(converted)
@@ -283,14 +285,9 @@ impl TeamLinkSetup<'_> {
         pair: &TwinDragonsBuild,
         paths: &[ImbibitorLunaePath],
     ) -> Result<(), String> {
-        use std::collections::btree_map::Entry;
         let effects = twin_dragons::charge_effects(lineup, pair, paths)?;
         let m = &mut self.mechanics;
-        let values = m.dynamic_values.entry(pair.companion.clone()).or_default();
-        let Entry::Vacant(entry) = values.entry(twin_dragons::CHARGE.into()) else {
-            return Err("conflicting twin dragons charge".into());
-        };
-        entry.insert(twin_dragons::INITIAL_CHARGE);
+        // 充能初值随腾荒的私有变量登记。此处核对双方后再安装行动监听。
         for (subject, effects) in [&pair.imbibitor, &pair.companion].into_iter().zip(effects) {
             m.register_trigger(listener(
                 &pair.companion,

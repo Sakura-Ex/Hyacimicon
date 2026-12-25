@@ -1,7 +1,7 @@
-//! 本体 1504。TurnBasedGameData@dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、
+//! 本体 1504。4.8.0 TurnBasedGameData@1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
 //! AvatarSkillTreeConfig 和 Avatar_Ashveil_00_Ability。技能等级由组装入口校验。
 use crate::{
-    characters::{attack_hit, n, set, var},
+    characters::{attack_hit, n, set, skill_growth_steps, var},
     dynamic_scope::DynamicScope,
     elements::Element,
     expression::Expression as Expr,
@@ -11,19 +11,31 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
+use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-const SPENT: &str = "ashveil.spent";
-pub(crate) const FOLLOW_BONUS: &str = "ashveil.follow_bonus";
-const DEFENSE: &str = "ashveil.defense";
-const TEAM: &str = "ashveil.team";
-const INSERT_CRIT: &str = "ashveil.insert_crit";
-const ATTACK: &str = "ashveil.e4";
-const EARNED: &str = "ashveil.e6";
-const BASIC: &str = "ashveil.basic";
-const INSERT: &str = "ashveil.in_follow";
-const USED: &str = "ashveil.round_used";
+/// 本体与后台共用动作和饲饵。持久变量只登记充能与婪酣，其他计数随施放结束清除。
+pub(crate) const SKILL: ActionKey = ActionKey::new("ashveil.skill");
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("ashveil.ultimate");
+pub(crate) const FOLLOW_UP: ActionKey = ActionKey::new("ashveil.follow_up");
+pub(crate) const ENHANCED_FOLLOW_UP: ActionKey = ActionKey::new("ashveil.enhanced_follow_up");
+pub(crate) const BAIT: ModifierKey = ModifierKey::new("ashveil.bait");
+pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "ashveil.charge");
+pub(crate) const GLUTTONY: VariableKey = VariableKey::new(1, "ashveil.gluttony");
+const WAS_BAIT: VariableKey = VariableKey::new(4, "was_bait");
+const SPENT: VariableKey = VariableKey::new(2, "ashveil.spent");
+pub(crate) const FOLLOW_BONUS: ModifierKey = ModifierKey::new("ashveil.follow_bonus");
+const DEFENSE: ModifierKey = ModifierKey::new("ashveil.defense");
+const TEAM: ModifierKey = ModifierKey::new("ashveil.team");
+const INSERT_CRIT: ModifierKey = ModifierKey::new("ashveil.insert_crit");
+const ATTACK: ModifierKey = ModifierKey::new("ashveil.e4");
+const EARNED: ModifierKey = ModifierKey::new("ashveil.e6");
+const BASIC: ActionKey = ActionKey::new("ashveil.basic");
+const INSERT: ModifierKey = ModifierKey::new("ashveil.in_follow");
+const USED: VariableKey = VariableKey::new(3, "ashveil.round_used");
+const PENDING: ModifierKey = ModifierKey::new("ashveil.pending");
+pub(crate) const ENHANCED_PENDING: ModifierKey = ModifierKey::new("ashveil.enhanced_pending");
 
+/// 本体和后台按各自的等级、星级与行迹配置共用技能流程。
 pub(crate) struct Rules<'a> {
     pub input: &'a CharacterBuild,
     pub cap: u8,
@@ -33,19 +45,19 @@ pub(crate) struct Rules<'a> {
     pub insert_crit: Option<f64>,
 }
 
+/// 战技和天赋从一倍起算，终结技在同一成长曲线上取两倍。
 fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    1. + 0.1 * f64::from(steps) + 0.025 * f64::from(steps.saturating_sub(5).min(4))
+    1. + 0.1 * skill_growth_steps(level)
 }
 
-fn scoped(key: &str) -> Expr {
+fn scoped(key: VariableKey) -> Expr {
     Expr::ScopedVariable {
         scope: DynamicScope::Ability,
         key: key.into(),
     }
 }
 
-fn record(key: &str, value: Expr) -> Effect {
+fn record(key: VariableKey, value: Expr) -> Effect {
     Effect::SetScopedDynamicValue {
         scope: DynamicScope::Ability,
         key: key.into(),
@@ -53,6 +65,7 @@ fn record(key: &str, value: Expr) -> Effect {
     }
 }
 
+/// 隔离每次施放的旧饵命中标志、当前轮次和二魂累计消耗。
 pub(crate) fn scope(effects: Vec<Effect>) -> Vec<Effect> {
     vec![Effect::WithDynamicScope {
         scope: DynamicScope::Ability,
@@ -64,10 +77,11 @@ fn all(conditions: Vec<Condition>) -> Condition {
     Condition::All { conditions }
 }
 
+/// 仅撤销本人施加的饲饵，再将新饵附到本次指定的目标上。
 fn transfer() -> [Effect; 2] {
     [
-        remove(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
-        apply(ASHVEIL_BAIT, AbilityTarget),
+        remove(BAIT, Target::EnemyAuraRecipients),
+        apply(BAIT, AbilityTarget),
     ]
 }
 
@@ -85,7 +99,7 @@ pub(crate) fn times(a: Expr, b: f64) -> Expr {
     }
 }
 
-fn has(id: &str, target: Target) -> Condition {
+fn has(id: ModifierKey, target: Target) -> Condition {
     Condition::HasModifier {
         id: id.into(),
         target,
@@ -108,7 +122,7 @@ pub(crate) fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
-pub(crate) fn apply(id: &str, target: Target) -> Effect {
+pub(crate) fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
@@ -116,7 +130,7 @@ pub(crate) fn apply(id: &str, target: Target) -> Effect {
     }
 }
 
-fn remove(id: &str, target: Target) -> Effect {
+pub(crate) fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -140,14 +154,20 @@ pub(crate) fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 
-fn follow(id: &str) -> Effect {
-    Effect::RequestUniqueFollowUp {
-        action: id.into(),
-        inherit_primary: false,
-    }
+/// 立即申请追击，同一动作等待期间合并请求。饲饵暂不可选或本人受控时保留标记，
+/// 由持续监听在可出手后重试，避免把本次追击转给没有饲饵的敌人。
+fn follow(id: ActionKey, pending: ModifierKey) -> Vec<Effect> {
+    vec![
+        apply(pending, SelfUnit),
+        Effect::RequestUniqueFollowUp {
+            action: id.into(),
+            inherit_primary: false,
+        },
+    ]
 }
 
-pub(crate) fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+/// 创建零收支动作，普攻、战技和终结技在各自入口补充费用与收益。
+pub(crate) fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -166,6 +186,7 @@ pub(crate) fn repeat(count: u32, effects: Vec<Effect>) -> Effect {
     }
 }
 
+/// 按施放者回能效率恢复能量。队友命中饲饵的固定回能另行结算。
 pub(crate) fn energy(amount: f64) -> Effect {
     Effect::RegenerateEnergy {
         amount: n(amount),
@@ -177,15 +198,13 @@ pub(crate) fn energy(amount: f64) -> Effect {
 fn bait_present() -> Condition {
     Condition::Any {
         conditions: vec![
-            has(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
-            Condition::PhasingEnemyHasModifier {
-                id: ASHVEIL_BAIT.into(),
-            },
+            has(BAIT, Target::EnemyAuraRecipients),
+            Condition::PhasingEnemyHasModifier { id: BAIT.into() },
         ],
     }
 }
 
-// 饲饵仍在时保留原目标。补位敌人也立即受到全场减防。
+/// 饲饵仍在时保留原目标。补位敌人也立即受到全场减防。
 pub(crate) fn mark() -> Vec<Effect> {
     vec![
         when(
@@ -198,30 +217,35 @@ pub(crate) fn mark() -> Vec<Effect> {
                     count: Some(1),
                     ..TargetSelection::new(TargetSide::Opposing)
                 },
-                effects: vec![apply(ASHVEIL_BAIT, ContextTarget)],
+                effects: vec![apply(BAIT, ContextTarget)],
             }],
         ),
         apply(DEFENSE, Target::EnemyAuraRecipients),
     ]
 }
 
+/// 强化追击开始时清空本次的婪酣消耗记录。
 pub(crate) fn reset_spent() -> Effect {
     record(SPENT, n(0.))
 }
 
+/// 每完成一次扣款便记录四层，供二魂在收尾时计算返还。
 pub(crate) fn record_spent() -> Effect {
     record(SPENT, add(scoped(SPENT), n(4.)))
 }
 
+/// 每轮重新检查可用婪酣，计入前一轮击杀时获得的层数。
 pub(crate) fn can_spend() -> Condition {
-    enough(var(ASHVEIL_GLUTTONY), 4.)
+    enough(var(GLUTTONY.name()), 4.)
 }
 
+/// 在追加命中前扣除四层婪酣，调用方随后刷新追击增伤。
 pub(crate) fn spend_four() -> Effect {
-    set(ASHVEIL_GLUTTONY, add(var(ASHVEIL_GLUTTONY), n(-4.)))
+    set(GLUTTONY.name(), add(var(GLUTTONY.name()), n(-4.)))
 }
 
 impl Rules<'_> {
+    /// 构造一次雷属性命中。追加伤害的削韧值为零时不发起击破结算。
     pub(crate) fn hit(
         &self,
         ratio: f64,
@@ -239,16 +263,16 @@ impl Rules<'_> {
         )
     }
 
-    // 上限只限制现有层数。六魂按每次获得量累计，消耗时保留。
+    /// 上限只限制现有层数。六魂按每次获得量累计，消耗时保留。
     pub(crate) fn gain(&self, amount: f64) -> Vec<Effect> {
         self.gain_layers(n(amount))
     }
 
     fn gain_layers(&self, amount: Expr) -> Vec<Effect> {
         let mut effects = vec![set(
-            ASHVEIL_GLUTTONY,
+            GLUTTONY.name(),
             Expr::Minimum {
-                left: Box::new(add(var(ASHVEIL_GLUTTONY), amount.clone())),
+                left: Box::new(add(var(GLUTTONY.name()), amount.clone())),
                 right: Box::new(n(f64::from(self.cap))),
             },
         )];
@@ -265,6 +289,7 @@ impl Rules<'_> {
         effects
     }
 
+    /// 二魂按本次强化追击的累计消耗统一取整，返还也计入六魂。
     pub(crate) fn refund(&self) -> Effect {
         when(
             enough(scoped(SPENT), 4.),
@@ -274,13 +299,14 @@ impl Rules<'_> {
         )
     }
 
+    /// 先记录原有饲饵，再转移标记。旧饵触发附伤，实际消耗战技点时再返还。
     pub(crate) fn skill(&self, main: f64, extra: f64, sp_cost: u8) -> Action {
         // 在转移前记录旧饲饵。第一段后回能，第二段后才判定附伤与返还。
-        let mut new_bait = vec![record("was_bait", n(0.))];
+        let mut new_bait = vec![record(WAS_BAIT, n(0.))];
         new_bait.extend(transfer());
         let mut effects = vec![Effect::Conditional {
-            condition: has(ASHVEIL_BAIT, AbilityTarget),
-            then_effects: vec![record("was_bait", n(1.))],
+            condition: has(BAIT, AbilityTarget),
+            then_effects: vec![record(WAS_BAIT, n(1.))],
             else_effects: new_bait,
         }];
         if self.gain_on_cast {
@@ -295,13 +321,14 @@ impl Rules<'_> {
                 amount: n(f64::from(sp_cost)),
             });
         }
-        effects.push(when(enough(scoped("was_bait"), 1.), bonus_hit));
+        effects.push(when(enough(scoped(WAS_BAIT), 1.), bonus_hit));
         Action {
             sp_cost,
-            ..action(ASHVEIL_SKILL, ActionKind::Skill, scope(effects))
+            ..action(SKILL, ActionKind::Skill, scope(effects))
         }
     }
 
+    /// 终结技分二十段，结算后请求一次免费强化追击并补满充能。
     pub(crate) fn ultimate(
         &self,
         mut effects: Vec<Effect>,
@@ -322,24 +349,30 @@ impl Rules<'_> {
         ));
         effects.push(when(
             bait_present(),
-            vec![follow(ASHVEIL_ENHANCED_FOLLOW_UP)],
+            follow(ENHANCED_FOLLOW_UP, ENHANCED_PENDING),
         ));
-        effects.push(set(ASHVEIL_CHARGE, n(3.)));
+        effects.push(set(CHARGE.name(), n(3.)));
         Action {
             energy_cost: cost,
-            ..action(ASHVEIL_ULTIMATE, ActionKind::Ultimate, effects)
+            ..action(ULTIMATE, ActionKind::Ultimate, effects)
         }
     }
 
+    /// 普通追击和本体强化追击的起手均为十段。仅普通追击扣费，首段后回能。
     pub(crate) fn follow_hits(
         &self,
         ratio: f64,
         energy_gain: f64,
         spend_charge: bool,
     ) -> Vec<Effect> {
-        let mut effects = vec![];
+        let pending = if spend_charge {
+            PENDING
+        } else {
+            ENHANCED_PENDING
+        };
+        let mut effects = vec![remove(pending, SelfUnit)];
         if spend_charge {
-            effects.push(set(ASHVEIL_CHARGE, add(var(ASHVEIL_CHARGE), n(-1.))));
+            effects.push(set(CHARGE.name(), add(var(CHARGE.name()), n(-1.))));
         }
         let hit = self.hit(ratio / 10., 0.5, AttackType::Insert, AbilityTarget);
         effects.extend(hit.clone());
@@ -347,10 +380,13 @@ impl Rules<'_> {
         effects
     }
 
-    pub(crate) fn modifiers(&self, reduction: f64) -> BTreeMap<String, ModifierDefinition> {
+    /// 登记饲饵、全场减防和星魂效果。每次婪酣变化时重新计算追击增伤。
+    pub(crate) fn modifiers(&self, reduction: f64) -> BTreeMap<ModifierKey, ModifierDefinition> {
         let eid = self.input.eidolons;
         let mut modifiers = BTreeMap::new();
-        modifiers.insert(ASHVEIL_BAIT.into(), status(vec![]));
+        modifiers.insert(BAIT, status(vec![]));
+        modifiers.insert(PENDING, status(vec![]));
+        modifiers.insert(ENHANCED_PENDING, status(vec![]));
         let mut defense = vec![bonus(Property::DefenseReductionTaken, reduction)];
         if eid >= 1 {
             defense.extend([
@@ -361,7 +397,7 @@ impl Rules<'_> {
         if eid >= 6 {
             defense.push(bonus(Property::Bonus(Attribute::Resistance), -0.2));
             modifiers.insert(
-                EARNED.into(),
+                EARNED,
                 ModifierDefinition {
                     stack_mode: StackMode::AddBySource,
                     max_stacks: 30,
@@ -369,10 +405,10 @@ impl Rules<'_> {
                 },
             );
         }
-        modifiers.insert(DEFENSE.into(), status(defense));
+        modifiers.insert(DEFENSE, status(defense));
         if eid >= 4 {
             modifiers.insert(
-                ATTACK.into(),
+                ATTACK,
                 ModifierDefinition {
                     lifetime: Some(Lifetime {
                         event: BattleEvent::TurnEnd,
@@ -385,51 +421,60 @@ impl Rules<'_> {
         }
         if let Some((base, per_layer)) = self.follow_bonus {
             modifiers.insert(
-                FOLLOW_BONUS.into(),
+                FOLLOW_BONUS,
                 status(vec![PropertyChange {
                     property: Property::InsertDamageBonus,
-                    value: add(n(base), times(var(ASHVEIL_GLUTTONY), per_layer)),
+                    value: add(n(base), times(var(GLUTTONY.name()), per_layer)),
                 }]),
             );
         }
         if let Some(crit) = self.insert_crit {
-            modifiers.insert(TEAM.into(), status(vec![bonus(Property::CritDamage, 0.4)]));
+            modifiers.insert(TEAM, status(vec![bonus(Property::CritDamage, 0.4)]));
             modifiers.insert(
-                INSERT_CRIT.into(),
+                INSERT_CRIT,
                 status(vec![bonus(Property::InsertCritDamage, crit)]),
             );
         }
         modifiers
     }
 
+    /// 光环包含暂不可选的队友。忆灵从主人继承面板暴伤，只直接施加追击暴伤。
+    fn aura(change: fn(ModifierKey, Target) -> Effect) -> Effect {
+        Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::AllIncludingUnselectable,
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![
+                change(INSERT_CRIT, ContextTarget),
+                when(
+                    Condition::ContextTargetIsCharacter,
+                    vec![change(TEAM, ContextTarget)],
+                ),
+            ],
+        }
+    }
+
+    /// 入场与本人复活共用追击增伤及全队暴伤光环。
     pub(crate) fn opening(&self) -> Vec<Effect> {
         let mut opening = vec![];
         if self.follow_bonus.is_some() {
             opening.push(apply(FOLLOW_BONUS, SelfUnit));
         }
         if self.insert_crit.is_some() {
-            opening.push(apply(INSERT_CRIT, AllAllies));
-            // 忆灵从主人继承面板暴伤。
-            for row in [BattleRow::Front, BattleRow::Back] {
-                opening.push(Effect::WithTargets {
-                    selection: TargetSelection {
-                        area: TargetArea::RosterRow(row),
-                        ..TargetSelection::new(TargetSide::Friendly)
-                    },
-                    effects: vec![apply(TEAM, ContextTarget)],
-                });
-            }
+            opening.push(Self::aura(apply));
         }
         opening
     }
 
+    /// 本人倒下时撤销仍在场的饲饵、减防和队伍暴伤。
     pub(crate) fn cleanup(&self) -> Vec<Effect> {
         let mut cleanup = vec![
-            remove(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
+            remove(BAIT, Target::EnemyAuraRecipients),
             remove(DEFENSE, Target::EnemyAuraRecipients),
         ];
         if self.insert_crit.is_some() {
-            cleanup.extend([remove(TEAM, AllAllies), remove(INSERT_CRIT, AllAllies)]);
+            cleanup.push(Self::aura(remove));
         }
         cleanup
     }
@@ -452,15 +497,31 @@ impl Rules<'_> {
         }
     }
 
-    pub(crate) fn memosprite_enter(&self) -> Trigger {
-        self.trigger(
+    /// 给中途入场的忆灵和复活后清除了状态的角色补回暴伤。
+    pub(crate) fn aura_triggers(&self) -> [Trigger; 2] {
+        let sprite = self.trigger(
             BattleEvent::MemospriteEnter,
             None,
             vec![apply(INSERT_CRIT, Target::EventTarget)],
-        )
+        );
+        let revive = self.trigger(
+            BattleEvent::Revive,
+            None,
+            vec![when(
+                all(vec![
+                    Condition::EventTargetInTeam,
+                    Condition::EventTargetIsCharacter,
+                ]),
+                vec![
+                    apply(TEAM, Target::EventTarget),
+                    apply(INSERT_CRIT, Target::EventTarget),
+                ],
+            )],
+        );
+        [sprite, revive]
     }
 
-    // 按整次攻击命中的旧标记判定。每次命中饲饵的攻击回能，待执行的同名追击合并。
+    /// 按整次攻击命中的旧标记判定。每次命中饲饵的攻击回能，待执行的同名追击合并。
     pub(crate) fn on_attack(&self, hit_bait: Condition) -> Trigger {
         self.trigger(
             BattleEvent::AttackCompleted,
@@ -473,8 +534,8 @@ impl Rules<'_> {
                         target: SelfUnit,
                     },
                     when(
-                        all(vec![enough(var(ASHVEIL_CHARGE), 1.), bait_present()]),
-                        vec![follow(ASHVEIL_FOLLOW_UP)],
+                        all(vec![enough(var(CHARGE.name()), 1.), bait_present()]),
+                        follow(FOLLOW_UP, PENDING),
                     ),
                 ],
             )],
@@ -493,6 +554,7 @@ impl Rules<'_> {
         }
     }
 
+    /// 本体强化追击逐轮锁定当前饲饵，额外命中结束后统一结算婪酣。
     fn insert(&self, talent: f64, ultimate: f64, enhanced: bool) -> Action {
         let mut effects = vec![];
         if self.input.traces.b1 {
@@ -520,7 +582,7 @@ impl Rules<'_> {
                             selection: TargetSelection::new(TargetSide::Opposing),
                             effects: vec![when(
                                 all(vec![
-                                    has(ASHVEIL_BAIT, ContextTarget),
+                                    has(BAIT, ContextTarget),
                                     Condition::Not {
                                         condition: Box::new(enough(scoped(USED), 1.)),
                                     },
@@ -541,47 +603,51 @@ impl Rules<'_> {
             effects.push(self.refund());
         }
         if enhanced {
-            action(
-                ASHVEIL_ENHANCED_FOLLOW_UP,
-                ActionKind::FollowUp,
-                scope(effects),
-            )
+            action(ENHANCED_FOLLOW_UP, ActionKind::FollowUp, scope(effects))
         } else {
-            action(ASHVEIL_FOLLOW_UP, ActionKind::FollowUp, effects)
+            action(FOLLOW_UP, ActionKind::FollowUp, effects)
         }
     }
 }
 
+/// 绑定观测槽、修饰表和自动选敌标记，拒绝覆盖其他角色或场景已有的同名配置。
 pub(crate) fn register_rules(
     scene: &mut CharacterSetup<'_>,
-    modifiers: BTreeMap<String, ModifierDefinition>,
+    modifiers: BTreeMap<ModifierKey, ModifierDefinition>,
     charge: f64,
-    bait_actions: &[&str],
+    bait_actions: &[ActionKey],
 ) -> Result<(), String> {
     if scene.has_ultimate_resource()
         || scene.has_enemy_targets()
-        || modifiers.keys().any(|id| scene.modifier_id_in_use(id))
-        || scene.value(ASHVEIL_CHARGE).is_some()
-        || scene.value(ASHVEIL_GLUTTONY).is_some()
+        || modifiers
+            .keys()
+            .any(|id| scene.modifier_id_in_use(id.name()))
+        || scene.value(CHARGE.name()).is_some()
+        || scene.value(GLUTTONY.name()).is_some()
     {
         return Err(format!("conflicting Ashveil rules for {:?}", scene.owner()));
     }
     for action in bait_actions {
-        scene.prefer_enemy(action, ASHVEIL_BAIT);
+        scene.prefer_enemy(action.name(), BAIT.name());
     }
-    for id in [ASHVEIL_FOLLOW_UP, ASHVEIL_ENHANCED_FOLLOW_UP] {
-        scene.set_insert_ability_priority(id, InsertAbilityPriority::Attack);
+    for (id, pending) in [(FOLLOW_UP, PENDING), (ENHANCED_FOLLOW_UP, ENHANCED_PENDING)] {
+        scene.set_insert_ability_priority(id.name(), InsertAbilityPriority::Attack);
+        scene.add_persistent_listener(
+            all(vec![has(pending, SelfUnit), has(BAIT, AllEnemies)]),
+            PersistentResponse::FollowUp { action: id.into() },
+        );
     }
-    scene.set_value(ASHVEIL_CHARGE.into(), charge);
-    scene.set_value(ASHVEIL_GLUTTONY.into(), 0.);
+    scene.set_variable(CHARGE, charge)?;
+    scene.set_variable(GLUTTONY, 0.)?;
     for (id, definition) in modifiers {
         scene
-            .register_modifier(&id, definition, None)
+            .register_modifier(id.name(), definition, None)
             .map_err(|_| format!("conflicting Ashveil rules for {:?}", scene.owner()))?;
     }
     Ok(())
 }
 
+/// 组装本体 1504 和货币战争前台共用的常规技能、秘技、行迹和星魂。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -603,7 +669,7 @@ pub(crate) fn install(
     let owner = scene.owner();
     let mut modifiers = r.modifiers(skill * 0.2);
     if input.traces.b1 {
-        modifiers.insert(INSERT.into(), status(vec![]));
+        modifiers.insert(INSERT, status(vec![]));
     }
 
     let mut opening = r.opening();
@@ -618,27 +684,25 @@ pub(crate) fn install(
         r.trigger(BattleEvent::EnemyReinforced, None, mark()),
         r.trigger(BattleEvent::EnemyPhaseChanged, None, mark()),
         r.trigger(BattleEvent::EnemyDefeated, None, defeated),
-        r.on_attack(Condition::TeammateAttackHitModifier {
-            id: ASHVEIL_BAIT.into(),
-        }),
+        r.on_attack(Condition::TeammateAttackHitModifier { id: BAIT.into() }),
         r.trigger(BattleEvent::Death, Some(owner), r.cleanup()),
         r.trigger(BattleEvent::Revive, Some(owner), revive),
     ];
     if r.insert_crit.is_some() {
-        triggers.push(r.memosprite_enter());
+        triggers.extend(r.aura_triggers());
     }
     register_rules(
         scene,
         modifiers,
         if input.technique { 3. } else { 2. },
-        &[
-            BASIC,
-            ASHVEIL_SKILL,
-            ASHVEIL_ULTIMATE,
-            ASHVEIL_FOLLOW_UP,
-            ASHVEIL_ENHANCED_FOLLOW_UP,
-        ],
+        &[SKILL, ULTIMATE, FOLLOW_UP, ENHANCED_FOLLOW_UP],
     )?;
+    // 普攻按生命、强度和雷弱点击破评分。战技和终结技的饲饵加分为 50 × 100，
+    // 超过普通单攻的最高分；原饵不可选时再从可选敌人中比较单攻分。
+    scene.prefer_common_attack(BASIC, Element::Thunder, [20, 40], false);
+    for action in [SKILL, ULTIMATE] {
+        scene.prefer_common_attack(action, Element::Thunder, [100, 0], false);
+    }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
         scene.add_opening(
@@ -648,8 +712,9 @@ pub(crate) fn install(
     }
     scene.add_triggers(triggers);
     scene.set_actions(vec![
-        r.basic(basic),
+        // 自动行动优先对饲饵使用战技，战技点不足时按普攻评分另选目标。
         r.skill(skill, skill * 0.5, 1),
+        r.basic(basic),
         Action {
             energy_gain: 5.,
             ..r.ultimate(

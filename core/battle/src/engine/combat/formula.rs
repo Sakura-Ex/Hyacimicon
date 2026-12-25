@@ -104,8 +104,27 @@ impl DamageFormula for StandardDamage {
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn calculate_damage(
         &mut self,
-        hit: HitContext<'_>,
+        mut hit: HitContext<'_>,
     ) -> Result<DamageResult, String> {
+        // 装备按攻击来源实时读取。忆灵沿用主人件数，实际增幅取自出手者身上的光环。
+        let modifiers = &self.units[hit.actor].modifiers;
+        if modifiers.tracks_equipment_damage {
+            let owner = if self.is_participating_character(hit.actor) {
+                self.roster_index(hit.actor)
+            } else {
+                self.memosprite_owner(hit.actor).unwrap_or(hit.actor)
+            };
+            if let Some(&count) = self.units[owner]
+                .dynamic_values
+                .get(CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT)
+            {
+                let pieces = count.min(3.) as u8;
+                if pieces > 0 {
+                    hit.factor *=
+                        1. + modifiers.delta(Property::EquipmentDamageBonus { pieces })?;
+                }
+            }
+        }
         let mut rng = HitRng {
             criticals: &mut self.criticals,
             lucky_hits: &mut self.lucky_hits,

@@ -2,6 +2,16 @@
 use super::*;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
+    /// 先登记回合持有人，开始监听内触发的动作也能读取本回合归属。
+    fn open_extra_turn(&mut self, actor: usize) -> Result<(), String> {
+        self.state.extra_turns.push(state::ExtraTurn {
+            owner: actor,
+            roster_spent: 0,
+        });
+        self.state
+            .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)
+    }
+
     pub(super) fn start_form_turn(&mut self, automatic: bool) -> Result<(), String> {
         let actor = self.state.begin_form_turn()?;
         trace!(
@@ -13,8 +23,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             None,
             None
         );
-        self.state
-            .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+        self.open_extra_turn(actor)?;
         // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
         if !self.can_start_action()
             || self.state.has_ready_request()
@@ -62,8 +71,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        self.state
-            .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+        self.open_extra_turn(actor)?;
         let active = self.settle_turn_start(actor, cancel)?;
         if matches!(self.phase, Phase::Finished(..)) {
             return Ok(false);
@@ -156,6 +164,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             None
         };
         let mut primary = request.primary_target;
+        let replay = request.target_policy == state::TargetPolicy::ReplayUltimate;
+        if replay {
+            primary = primary.filter(|&i| {
+                self.state.selectable(actor, i) && self.state.accepts_primary(actor, skill, i)
+            });
+        }
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
             primary = self.state.ordered_target(i, primary)?;
             if primary.is_none() {
@@ -206,6 +220,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         } else if !self.state.affordable(actor, skill, mode) {
+            if replay {
+                return self.state.request_replay_turn(actor);
+            }
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }

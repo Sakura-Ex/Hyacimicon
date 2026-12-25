@@ -1,8 +1,5 @@
 use super::*;
-use crate::characters::{
-    destruction::phainon,
-    remembrance::{aglaea::Aglaea, cyrene},
-};
+use crate::characters::{destruction::phainon, remembrance::cyrene};
 use crate::elements::Element;
 use std::collections::BTreeMap;
 
@@ -34,51 +31,16 @@ impl Memosprite {
 }
 
 impl CharacterSetup<'_> {
-    /// 单人入口可能没有预先建立玩法面板，按各自的实际阵位补齐。
-    pub(crate) fn prepare_aglaea_panel(&mut self, eidolons: u8) -> Result<(), String> {
-        let m = &mut self.mechanics;
-        if m.currency_wars.is_empty() {
-            m.currency_wars = (0..self.allies.len())
-                .map(|i| CurrencyWarsPanel {
-                    row: m.ally_row(i),
-                    ..Default::default()
-                })
-                .collect();
-            // 首次启用玩法面板时，先前由本体入口安装的衣匠也需要主人的面板。
-            for sprite in &mut m.memosprites {
-                if sprite.currency_wars.is_some()
-                    || !m.characters.aglaea.contains_key(&sprite.owner)
-                    || sprite.unit.id != Aglaea::sprite_id(&sprite.owner)
-                {
-                    continue;
-                }
-                let owner = self
-                    .allies
-                    .iter()
-                    .position(|unit| unit.id == sprite.owner)
-                    .ok_or_else(|| format!("missing Garmentmaker owner {:?}", sprite.owner))?;
-                sprite.inherit_panel(&m.currency_wars[owner]);
+    /// 只允许当前主人登记自身的联动配置。
+    pub(crate) fn register_link(&mut self, build: LinkBuild) -> Result<(), String> {
+        let id = &self.allies[self.index].id;
+        match self.mechanics.characters.links.entry(id.clone()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(build);
+                Ok(())
             }
+            _ => Err(format!("duplicate link for {id:?}")),
         }
-        let row = m.ally_row(self.index);
-        let panel = m
-            .currency_wars
-            .get_mut(self.index)
-            .ok_or("missing Aglaea panel")?;
-        panel.row = row;
-        panel.eidolons = eidolons;
-        Ok(())
-    }
-
-    pub(crate) fn has_aglaea(&self) -> bool {
-        self.mechanics.characters.aglaea.contains_key(self.owner())
-    }
-
-    pub(crate) fn set_aglaea(&mut self, build: AglaeaBuild, stars: Option<u8>) {
-        self.mechanics
-            .characters
-            .aglaea
-            .insert(self.allies[self.index].id.clone(), (build, stars));
     }
 
     pub(crate) fn bind_resource_form(&mut self, form: UltimateForm) {
@@ -196,6 +158,36 @@ impl CharacterSetup<'_> {
             })
     }
 
+    /// 登记一次前台保命。用当前角色的资源余额和使用标记判定，支付后同步忆灵状态。
+    pub(crate) fn set_front_lethal_guard(
+        &mut self,
+        resource: VariableKey,
+        used: VariableKey,
+        cost: f64,
+        after_payment: Vec<Effect>,
+    ) -> Result<(), String> {
+        let owner = self.owner().to_owned();
+        if !cost.is_finite()
+            || cost <= 0.
+            || resource.name() == used.name()
+            || self.value(resource.name()).is_none()
+            || self.value(used.name()).is_none()
+            || self.mechanics.front_lethal_guards.contains_key(&owner)
+        {
+            return Err(format!("invalid front lethal guard for {owner:?}"));
+        }
+        self.mechanics.front_lethal_guards.insert(
+            owner,
+            FrontLethalGuard {
+                resource: resource.into(),
+                used: used.into(),
+                cost,
+                after_payment,
+            },
+        );
+        Ok(())
+    }
+
     pub(crate) fn memosprite_conflict(&self, id: &str) -> bool {
         self.mechanics
             .memosprites
@@ -267,6 +259,24 @@ pub(crate) struct MemospriteSetup<'a> {
 }
 
 impl MemospriteSetup<'_> {
+    /// 让本忆灵通过专用补给恢复生命，普通治疗跳过它的结算和事件。
+    pub(crate) fn set_supply_only(&mut self) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics.supply_only_memosprites.insert(id);
+    }
+
+    /// 本忆灵在场时，按指定倍率承担其他友方保留一点生命所需的超额损血。
+    pub(crate) fn set_lethal_guard(&mut self, ratio: f64) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics.memosprite_lethal_guards.insert(id, ratio);
+    }
+
+    /// 为当前忆灵登记整套吐息规则。每段结束后按生命、主人资源和已完成回合数更新可选动作。
+    pub(crate) fn set_breath_sequence(&mut self, sequence: BreathSequence) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics.breath_sequences.insert(id, sequence);
+    }
+
     /// 忆灵的预选额外回合按自己的动作登记，主人和同名其他忆灵分别调度。
     pub(crate) fn set_extra_turn_priority(&mut self, action: &str, priority: InsertActionPriority) {
         let id = self.mechanics.memosprites[self.index].unit.id.clone();

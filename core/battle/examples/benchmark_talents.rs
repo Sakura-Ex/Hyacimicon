@@ -1,9 +1,8 @@
-//! 对比角色机制组装与重复模拟。场景指纹和固定种子结果在计时区间外计算。
+//! 对比前台刃的整队组装与重复模拟。场景指纹和固定种子结果在计时区间外计算。
 use battle_core::{
     diagnostics::ScenarioFile,
-    elements::{Element, ElementProfile},
     engine::simulate,
-    model::{Effect, HpCost, Scenario, Target},
+    model::{CharacterBuild, Scenario, TeamBuild},
 };
 use sha2::{Digest, Sha256};
 use std::{hint::black_box, time::Instant};
@@ -15,32 +14,18 @@ fn base() -> Scenario {
     let hero = &mut s.allies[0];
     hero.stats.max_hp = 28306.0;
     hero.initial_hp = 288.0;
-    hero.actions[0].effects.insert(
-        0,
-        Effect::ConsumeHp {
-            target: Target::SelfUnit,
-            cost: HpCost::Max { ratio: 0.45 },
-            minimum_hp: 0.0,
-        },
-    );
+    hero.actions.clear();
     let foe = &mut s.waves[0][0];
     foe.stats.max_hp = 5000000.0;
     foe.initial_hp = foe.stats.max_hp;
-    for id in ["hero", "enemy"] {
-        s.mechanics.element_profiles.insert(
-            id.into(),
-            ElementProfile {
-                damage_bonus: [(Element::Wind, 0.0)].into(),
-                resistance: [(Element::Wind, 0.0)].into(),
-            },
-        );
-    }
     s
 }
 
 fn prepare(base: &Scenario, stars: u8) -> Scenario {
     let mut s = base.clone();
-    s.add_blade_front_talents("hero", stars).unwrap();
+    let mut blade = CharacterBuild::new("hero", 120502);
+    blade.stars = stars;
+    s.install_lineup(&[blade], TeamBuild::default()).unwrap();
     s
 }
 

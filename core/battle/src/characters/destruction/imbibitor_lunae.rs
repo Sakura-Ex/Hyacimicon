@@ -1,5 +1,7 @@
-//! 4.7 Avatar_DanHengIL_00_Ability，AvatarSkillConfig 121301–12，
-//! AvatarRankConfig 121301–06，AvatarSkillTreeConfig 1213101–03。
+//! 丹恒·饮月（1213）的逐次强化、逆鳞、星魂和额外星魂。
+//!
+//! 依据 4.8.0（1d1c113d0）的 Avatar_DanHengIL_00_Ability、ComplexSkillAI、
+//! AvatarSkillConfig、AvatarRankConfig、AvatarExRankConfig 和 AvatarSkillTreeConfig。
 use crate::{
     characters::{attack_damage, attack_toughness, skill_growth_steps as growth},
     elements::Element,
@@ -9,29 +11,52 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
-pub(crate) const SCALES: &str = "imbibitor_lunae.scales";
-const HEART: &str = "imbibitor_lunae.heart";
-const ROAR: &str = "imbibitor_lunae.roar";
-const RESIST: &str = "imbibitor_lunae.control_res";
-const WEAK: &str = "imbibitor_lunae.weak_crit";
-const CHARGE: &str = "imbibitor_lunae.e6";
-const PIERCE: &str = "imbibitor_lunae.penetration";
-const SPENT: &str = "imbibitor_lunae.spent";
-const EX_ATTACK: &str = "imbibitor_lunae.ex_rank";
+/// 腾荒按队员实例与此动作键监听饮月终结技。
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("imbibitor_lunae.ultimate");
+const ENHANCE: ActionKey = ActionKey::new("imbibitor_lunae.skill");
+const CANCEL: ActionKey = ActionKey::new("imbibitor_lunae.cancel");
+
+/// 普攻以强化次数区分动作。上限随队伍战技点容量和逆鳞上限变化。
+#[derive(Clone, Copy)]
+struct BasicKey(u8);
+
+impl From<BasicKey> for String {
+    fn from(BasicKey(cost): BasicKey) -> Self {
+        format!("imbibitor_lunae.basic.{cost}")
+    }
+}
+
+/// 逆鳞由战技点替代规则优先扣除。
+const SCALES: ModifierKey = ModifierKey::new("imbibitor_lunae.scales");
+const HEART: ModifierKey = ModifierKey::new("imbibitor_lunae.heart");
+const ROAR: ModifierKey = ModifierKey::new("imbibitor_lunae.roar");
+const RESIST: ModifierKey = ModifierKey::new("imbibitor_lunae.control_res");
+const WEAK: ModifierKey = ModifierKey::new("imbibitor_lunae.weak_crit");
+const CHARGE: VariableKey = VariableKey::new(0, "imbibitor_lunae.e6");
+const PIERCE: ModifierKey = ModifierKey::new("imbibitor_lunae.penetration");
+const SPENT: VariableKey = VariableKey::new(1, "imbibitor_lunae.spent");
+const EX_ATTACK: ActionKey = ActionKey::new("imbibitor_lunae.ex_rank");
 const EX_ATTACK_COST: f64 = 5.;
-const EX_BONUS: &str = "imbibitor_lunae.ex_bonus";
+const EX_BONUS: ModifierKey = ModifierKey::new("imbibitor_lunae.ex_bonus");
 const IMG: Element = Element::Imaginary;
 
 /// 玩法提供强化档位、基础倍率乘数和每点固定追加倍率。
 pub(crate) struct Rules {
+    /// 在本体三层与额外星魂一层之外增加的逆鳞容量。
     pub extra_cap: u8,
+    /// 终结技额外获得的逆鳞，与二魂叠加。
     pub ultimate_extra: u8,
+    /// 三次强化之后仍可预览的档数，由共享战技点上限和逆鳞容量决定。
     pub extra_costs: u8,
+    /// 超过三点的每一点给主目标增加的固定攻击力倍率。
     pub main_per_point: f64,
+    /// 超过三点的每一点给每名副目标增加的固定攻击力倍率。
     pub splash_per_point: f64,
+    /// 强化普攻基础倍率的星级系数，先乘此值再加超额部分。
     pub enhanced_multiplier: f64,
+    /// 每层叱咤的暴击伤害系数。
     pub skill_multiplier: f64,
-    pub opening: Vec<Effect>,
+    /// 玩法专属的回合、行动结束、消耗和受击监听。
     pub triggers: Vec<Trigger>,
 }
 
@@ -45,7 +70,6 @@ impl Default for Rules {
             splash_per_point: 0.,
             enhanced_multiplier: 1.,
             skill_multiplier: 1.,
-            opening: vec![],
             triggers: vec![],
         }
     }
@@ -55,7 +79,7 @@ fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn add(id: &str, stacks: f64) -> Effect {
+fn add(id: ModifierKey, stacks: f64) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         stacks: n(stacks),
@@ -63,11 +87,12 @@ fn add(id: &str, stacks: f64) -> Effect {
     }
 }
 
+/// 增加逆鳞，由修饰定义限制层数。
 pub(crate) fn gain_scales(amount: f64) -> Effect {
     add(SCALES, amount)
 }
 
-fn remove(id: &str) -> Effect {
+fn remove(id: ModifierKey) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         from_any_source: false,
@@ -105,6 +130,7 @@ fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
+/// 逐目标应用虚数弱点暴伤，结算后立即移除，避免影响同段的其他目标。
 fn hit(
     input: &CharacterBuild,
     target: Target,
@@ -131,7 +157,7 @@ fn hit(
     effects
 }
 
-// 同段的主目标和扩散目标共用一次叠层时点。
+/// 同段的主目标和扩散目标共用一次亢心叠层时点。
 fn segment(
     input: &CharacterBuild,
     mut effects: Vec<Effect>,
@@ -140,6 +166,20 @@ fn segment(
     other: (f64, f64),
     all: bool,
 ) -> Vec<Effect> {
+    effects.push(segment_hits(input, kind, main, other, all));
+    effects.push(add(HEART, if input.eidolons >= 1 { 2. } else { 1. }));
+    effects
+}
+
+/// 按主副目标分别结算一段的倍率与削韧。全体攻击按主目标标记选择倍率。
+pub(crate) fn segment_hits(
+    input: &CharacterBuild,
+    kind: AttackType,
+    main: (f64, f64),
+    other: (f64, f64),
+    all: bool,
+) -> Effect {
+    let mut effects = vec![];
     if all {
         effects.push(area(
             TargetArea::All,
@@ -164,11 +204,11 @@ fn segment(
             ));
         }
     }
-    effects.push(add(HEART, if input.eidolons >= 1 { 2. } else { 1. }));
-    effects
+    Effect::AttackSegment { effects }
 }
 
-fn basic(input: &CharacterBuild, rules: &Rules, cost: u8) -> Action {
+/// 第四次强化起使用 Skill14，最后四段覆盖其他全部敌人。
+fn basic(input: &CharacterBuild, rules: &Rules, key @ BasicKey(cost): BasicKey) -> Action {
     let tier = cost.min(3);
     let level = input.levels.basic + u8::from(input.eidolons >= 3);
     let growth = 1. + 0.2 * f64::from(level - 1);
@@ -179,7 +219,8 @@ fn basic(input: &CharacterBuild, rules: &Rules, cost: u8) -> Action {
     };
     let extra = f64::from(cost - tier);
     let mut effects = vec![];
-    let pierce = input.eidolons >= 6 && tier == 3;
+    // Rank06_ImaginaryPenetrate 的命中与移除回调都按技能名匹配 Skill13。
+    let pierce = input.eidolons >= 6 && cost == 3;
     if pierce {
         effects.push(add(PIERCE, 1.));
     }
@@ -224,7 +265,7 @@ fn basic(input: &CharacterBuild, rules: &Rules, cost: u8) -> Action {
     }
     effects.push(Effect::AttackFinish);
     Action {
-        id: format!("imbibitor_lunae.basic.{cost}"),
+        id: key.into(),
         kind: ActionKind::Basic,
         sp_cost: cost,
         sp_gain: u8::from(cost == 0),
@@ -234,6 +275,7 @@ fn basic(input: &CharacterBuild, rules: &Rules, cost: u8) -> Action {
     }
 }
 
+/// 终结技三段扩散后获得逆鳞，二魂额外获得一层并使行动提前。
 fn ultimate(input: &CharacterBuild, rules: &Rules) -> Action {
     let level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 5);
     let factor = 1. + growth(level) / 15.;
@@ -260,7 +302,7 @@ fn ultimate(input: &CharacterBuild, rules: &Rules) -> Action {
         });
     }
     Action {
-        id: "imbibitor_lunae.ultimate".into(),
+        id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -300,20 +342,22 @@ fn request_ex_attack() -> Effect {
     )
 }
 
-// AvatarExRankConfig 121301。实际出手才扣累计点数，排队期间继续累计。
+/// 额外星魂追击在出手时扣除累计点数。六段全体攻击同时视为普攻。
 fn ex_attack(input: &CharacterBuild) -> Action {
     let mut hits = vec![];
     for weight in [0.16, 0.16, 0.16, 0.16, 0.16, 0.2] {
-        hits.push(area(
-            TargetArea::All,
-            hit(
-                input,
-                ContextTarget,
-                AttackType::Insert,
-                5. * weight,
-                10. * weight,
-            ),
-        ));
+        hits.push(Effect::AttackSegment {
+            effects: vec![area(
+                TargetArea::All,
+                hit(
+                    input,
+                    ContextTarget,
+                    AttackType::Insert,
+                    5. * weight,
+                    10. * weight,
+                ),
+            )],
+        });
         hits.push(add(HEART, if input.eidolons >= 1 { 2. } else { 1. }));
     }
     Action {
@@ -346,14 +390,14 @@ fn ex_attack(input: &CharacterBuild) -> Action {
 
 fn register(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     property: Option<(Property, Expr)>,
     max_stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties: property
                     .into_iter()
@@ -372,6 +416,7 @@ fn register(
         .map_err(|id| format!("conflicting Imbibitor Lunae modifier {id:?}"))
 }
 
+/// 安装本体，强化上限为三次。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -379,19 +424,19 @@ pub(crate) fn install(
     install_with(scene, input, Rules::default())
 }
 
+/// 共用基础动作与养成，玩法通过规则补充倍率、上限和事件监听。
 pub(crate) fn install_with(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     rules: Rules,
 ) -> Result<(), String> {
     let owner = scene.owner().to_owned();
-    let enhance = "imbibitor_lunae.skill";
-    let cancel = "imbibitor_lunae.cancel";
     let selection = BasicEnhancement {
-        enhance: enhance.into(),
-        cancel: cancel.into(),
+        enhance: ENHANCE.into(),
+        cancel: CANCEL.into(),
     };
-    if scene.has_ultimate_resource() || !scene.register_basic_enhancement(SCALES, selection) {
+    if scene.has_ultimate_resource() || !scene.register_basic_enhancement(SCALES.name(), selection)
+    {
         return Err(format!(
             "conflicting Imbibitor Lunae resources for {owner:?}"
         ));
@@ -441,12 +486,7 @@ pub(crate) fn install_with(
             1,
             Some(3),
         )?;
-        if scene.value(SPENT).is_some() {
-            return Err(format!(
-                "conflicting Imbibitor Lunae spend counter for {owner:?}"
-            ));
-        }
-        scene.set_value(SPENT.into(), 0.);
+        scene.set_variable(SPENT, 0.)?;
         let payment = set_spent(Expr::Add {
             left: Box::new(spent()),
             right: Box::new(Expr::Event {
@@ -511,10 +551,7 @@ pub(crate) fn install_with(
         register(scene, WEAK, Some((Property::CritDamage, n(0.24))), 1, None)?;
     }
     if input.eidolons >= 6 {
-        if scene.value(CHARGE).is_some() {
-            return Err(format!("conflicting Imbibitor Lunae charge for {owner:?}"));
-        }
-        scene.set_value(CHARGE.into(), 0.);
+        scene.set_variable(CHARGE, 0.)?;
         register(
             scene,
             PIERCE,
@@ -559,7 +596,7 @@ pub(crate) fn install_with(
     let max_cost = 3u8
         .checked_add(rules.extra_costs)
         .ok_or("too many enhanced basic tiers")?;
-    let control = |id: &str| Action {
+    let control = |id: ActionKey| Action {
         id: id.into(),
         kind: ActionKind::Skill,
         sp_cost: 0,
@@ -569,26 +606,40 @@ pub(crate) fn install_with(
         effects: vec![],
     };
     // 自动优先强化，其次确认当前普攻。取消留给手动选择。
-    let mut actions = vec![control(enhance)];
-    actions.extend((0..=max_cost).map(|cost| basic(input, &rules, cost)));
-    actions.push(control(cancel));
-    actions.push(ultimate(input, &rules));
+    let mut actions = vec![control(ENHANCE)];
+    for cost in 0..=max_cost {
+        let key = BasicKey(cost);
+        let (single, weights) = match cost {
+            0 => (SingleAttackScoring::HighHealth, [20, 40, 0]),
+            1 => (SingleAttackScoring::HealthWithStrength, [20, 40, 0]),
+            _ => (SingleAttackScoring::MidHealthWithStrength, [5, 5, 70]),
+        };
+        let action = basic(input, &rules, key);
+        scene.score_enemy_attack(&action, IMG, weights, single);
+        actions.push(action);
+    }
+    // Ultra_Common_SingleAttack 的分值为普通生命曲线的十倍，权重为 0.1。
+    let ultimate = ultimate(input, &rules);
+    scene.score_enemy_attack(&ultimate, IMG, [50, 0, 50], SingleAttackScoring::MidHealth);
+    actions.push(control(CANCEL));
+    actions.push(ultimate);
     if input.ex_rank {
         actions.push(ex_attack(input));
-        scene.set_insert_ability_priority(EX_ATTACK, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(EX_ATTACK.name(), InsertAbilityPriority::Attack);
     }
     scene.set_actions(actions);
-    opening.extend(rules.opening);
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
         scene.add_opening(
             priority::EnterBattle::CharacterDamage,
             vec![
                 gain_scales(1.),
-                area(
-                    TargetArea::All,
-                    hit(input, ContextTarget, AttackType::Maze, 1.2, 0.),
-                ),
+                Effect::AttackSegment {
+                    effects: vec![area(
+                        TargetArea::All,
+                        hit(input, ContextTarget, AttackType::Maze, 1.2, 0.),
+                    )],
+                },
                 Effect::AttackFinish,
             ],
         );

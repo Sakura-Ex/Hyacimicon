@@ -1,6 +1,9 @@
-//! 4.7 S2 帕姆王。62560 绑定 BattleEvent_GridFight_Origin_100502_00。
+//! 4.8.0 S2 帕姆王（604202）。档案 6042 仅提供面板，战斗使用后台事件 62560。
+//!
+//! 星级参数取自 `TurnBasedGameData@1d1c113d0` 的 GridFightRoleStar 和
+//! GridFightBackBESkillConfig。事件沿用 4.7 目录下的 BattleEvent_GridFight_Origin_100502_00。
 use crate::{
-    characters::attack_hit,
+    characters::{attack_hit, n},
     elements::Element,
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::{Attribute, Layer, Read},
@@ -8,28 +11,41 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 
-const RECORD: &str = "pam.record_damage";
-const SNAPSHOT: &str = "pam.record_damage_snapshot";
-const COUNT: &str = "pam.targets";
-const BONUS: &str = "pam.record_ratio_bonus";
+/// 开拓意志累计的有效伤害，已乘记录比例。
+const RECORD: VariableKey = VariableKey::new(0, "pam.record_damage");
+/// 终结技末段量子命中后冻结的真伤总额。
+const SNAPSHOT: VariableKey = VariableKey::new(1, "pam.record_damage_snapshot");
+/// 真伤出手时的存活敌人数。
+const COUNT: VariableKey = VariableKey::new(2, "pam.targets");
+/// 植入物给记录比例增加的绝对值。
+const BONUS: VariableKey = VariableKey::new(3, "pam.record_ratio_bonus");
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
+const SKILL: ActionKey = ActionKey::new("pam.skill");
+const ULTIMATE: ActionKey = ActionKey::new("pam.ultimate");
+const SPEED: ModifierKey = ModifierKey::new("pam.speed");
+const VULNERABILITY: ModifierKey = ModifierKey::new("pam.vulnerability");
+
+/// 由运营层传入的两件专属植入物，均提高后台强度。
+const POWER: u32 = 353201;
+const PRIVILEGE: u32 = 353202;
+
+/// 按施加者区分不同星级的修饰定义，保留场景原名。
+fn scoped(key: ModifierKey, owner: &str) -> String {
+    format!("{}/{owner}", key.name())
 }
 
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
+/// 读取帕姆王本人的记录或结算快照。
+fn var(key: VariableKey) -> Expr {
+    crate::characters::var(key.name())
 }
 
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
-    }
+/// 将计算结果写回本人的变量槽。
+fn set(key: VariableKey, value: Expr) -> Effect {
+    crate::characters::set(key.name(), value)
 }
 
-fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Action {
+/// 按星级拆分每段量子伤害和削韧。战技在攻击结束后挂易伤，终结技在结束前结算真伤。
+fn attack(input: &CharacterBuild, i: usize, ultimate: bool, owner: &str) -> Action {
     // Skill02 前五段各 15%，Skill03 前十段各 5%，末段补足倍率和削韧。
     let (ratio, stance, kind, repeats, part, last) = if ultimate {
         (
@@ -59,10 +75,11 @@ fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Act
     }];
     effects.extend(hit(last));
     if ultimate {
-        // Phase02 最后一段量子伤害也计入快照。按真伤出手时的存活名单均分。
+        // EqualSplitInTargets 在末段之后重新选人。目标序号从 1 开始，最后一个即人数。
+        // 全灭时人数保留 0，真伤表达式在选人前求值，故除数至少为 1。
         effects.extend([
             set(SNAPSHOT, var(RECORD)),
-            set(COUNT, n(1.)),
+            set(COUNT, n(0.)),
             Effect::WithEnemyTargets {
                 selection: EnemyTargetSelection::All,
                 effects: vec![set(
@@ -75,7 +92,11 @@ fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Act
             Effect::TrueDamage {
                 amount: Expr::Divide {
                     left: var(SNAPSHOT).into(),
-                    right: var(COUNT).into(),
+                    right: Expr::Maximum {
+                        left: n(1.).into(),
+                        right: var(COUNT).into(),
+                    }
+                    .into(),
                 },
                 target: Target::AllEnemies,
             },
@@ -88,7 +109,7 @@ fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Act
         effects.extend([
             Effect::AttackFinish,
             Effect::AddModifier {
-                id: debuff.into(),
+                id: scoped(VULNERABILITY, owner),
                 target: Target::AllEnemies,
                 stacks: n(1.),
             },
@@ -99,12 +120,7 @@ fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Act
         ]);
     }
     Action {
-        id: if ultimate {
-            "pam.ultimate"
-        } else {
-            "pam.skill"
-        }
-        .into(),
+        id: if ultimate { ULTIMATE } else { SKILL }.into(),
         kind: if ultimate {
             ActionKind::Ultimate
         } else {
@@ -118,15 +134,11 @@ fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Act
     }
 }
 
+/// 累计我方对敌的非真伤，含护盾吸收量，扣除溢出。每次命中读取当前植入物加成。
 fn record(rate: f64) -> Effect {
-    // PassiveSkillP01 扣除溢出，保留护盾吸收量。353201 的加成随装备动态变化。
     let ratio = Expr::Add {
         left: n(rate).into(),
-        right: Expr::VariableOrDefault {
-            key: BONUS.into(),
-            default: 0.,
-        }
-        .into(),
+        right: var(BONUS).into(),
     };
     let gain = Expr::Multiply {
         left: Expr::Event {
@@ -157,6 +169,10 @@ fn record(rate: f64) -> Effect {
     }
 }
 
+/// 安装后台面板、植入物、锁血、开拓意志与自动技能。
+///
+/// 星级生命与速度取自有效面板。353202 的临时换装和 353201 的节点开拓力由运营结算。
+/// 星级超出一至三星、面板缺失或同名变量和修饰已占用时返回错误。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -172,27 +188,22 @@ pub(crate) fn install(
     scene
         .set_panel_base(Some(front_base), Some(back_base), 0.25, 0.)
         .map_err(|_| "missing Pam panel")?;
-    // 两件植入物都提供 ExtraBackPowerAddedRatio1。353202 的临时换装由运营完成。
-    let enhanced_record = input.equipment_ids.contains(&353201);
+    // 每件装备各加一次后台强度。353201 的监听按施加者与能力替换，同名效果只装一次。
+    let enhanced_record = input.equipment_ids.contains(&POWER);
     for &id in &input.equipment_ids {
-        if matches!(id, 353201 | 353202) {
+        if matches!(id, POWER | PRIVILEGE) {
             scene.add_back_strength(0.2);
         }
     }
-    if enhanced_record {
-        scene.set_value(BONUS.into(), 0.2);
-    }
+    scene.set_variable(BONUS, if enhanced_record { 0.2 } else { 0. })?;
     for key in [RECORD, SNAPSHOT, COUNT] {
-        if scene.set_value(key.into(), 0.).is_some() {
-            return Err(format!("conflicting Pam variable {key} for {owner}"));
-        }
+        scene.set_variable(key, 0.)?;
     }
-    let speed = format!("pam.speed/{owner}");
-    let debuff = format!("pam.vulnerability/{owner}");
-    let mut register = |id: &str, change, lifetime| -> Result<(), String> {
+    let mut register = |key: ModifierKey, change, lifetime| -> Result<(), String> {
+        let id = scoped(key, &owner);
         scene
             .register_modifier(
-                id,
+                &id,
                 ModifierDefinition {
                     properties: vec![change],
                     stack_mode: StackMode::ReplaceBySource,
@@ -204,7 +215,7 @@ pub(crate) fn install(
             .map_err(|id| format!("conflicting Pam modifier {id}"))
     };
     register(
-        &debuff,
+        VULNERABILITY,
         PropertyChange {
             property: Property::Vulnerability,
             value: n([0.3, 0.4, 0.6][i]),
@@ -217,7 +228,7 @@ pub(crate) fn install(
     )?;
     // StageAbility 的 ExtraSpeedAddedRatio3 读取 Skill02 第四项减一。
     register(
-        &speed,
+        SPEED,
         PropertyChange {
             property: Property::Conversion {
                 target: Attribute::Speed,
@@ -245,7 +256,7 @@ pub(crate) fn install(
         duration: 0,
     };
     let boost = Effect::AddModifier {
-        id: speed,
+        id: scoped(SPEED, &owner),
         target: Target::SelfUnit,
         stacks: n(1.),
     };
@@ -271,8 +282,11 @@ pub(crate) fn install(
             },
         ));
     }
+    // 4.8 的 Base_GridFight_BE_DefaultAttack 偏好当前生命最低者，沿用默认选敌。
+    // 两招均命中全体。满能量即进入自动终结技队列，按 DamageAfterHeal 排序。
     scene.set_automatic();
-    scene.add_action(attack(input, i, false, &debuff));
-    scene.add_action(attack(input, i, true, &debuff));
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
+    scene.add_action(attack(input, i, false, &owner));
+    scene.add_action(attack(input, i, true, &owner));
     Ok(())
 }

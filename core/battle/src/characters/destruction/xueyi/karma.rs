@@ -1,5 +1,5 @@
-//! 4.7 Avatar_Xueyi / GridFight_S2_Xueyi 的 Passive_AddCount 和 PassiveAtk_Insert02。
-use super::{apply, growth, n, remove, Rules, TECHNIQUE};
+//! 4.8.0（1d1c113d0） Avatar_Xueyi / GridFight_S2_Xueyi 的 Passive_AddCount 和 PassiveAtk_Insert02。
+use super::{apply, growth, n, remove, Rules, BASIC, SKILL, TECHNIQUE, ULTIMATE};
 use crate::{
     characters::attack_damage,
     elements::Element,
@@ -9,15 +9,15 @@ use crate::{
 };
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-const KARMA: &str = "xueyi.karma";
-const OVERFLOW: &str = "xueyi.karma_overflow";
-const FOLLOW: &str = "xueyi.follow_up";
-const E1: &str = "xueyi.follow_up_bonus";
+const KARMA: VariableKey = VariableKey::new(0, "xueyi.karma");
+const OVERFLOW: VariableKey = VariableKey::new(1, "xueyi.karma_overflow");
+const FOLLOW: ActionKey = ActionKey::new("xueyi.follow_up");
+const E1: ModifierKey = ModifierKey::new("xueyi.follow_up_bonus");
 
-fn var(key: &str) -> Expr {
+fn var(key: VariableKey) -> Expr {
     Expr::Variable { key: key.into() }
 }
-fn set(key: &str, value: Expr) -> Effect {
+fn set(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,
@@ -52,7 +52,7 @@ fn ready(cap: f64) -> Effect {
     )
 }
 
-// 排队期间仍可收到其他攻击。先用原层数求溢出，追击真正执行时才扣层。
+/// 排队期间仍可收到其他攻击。先用原层数求溢出，追击真正执行时才扣层。
 fn gain(amount: Expr, cap: f64, b3: bool) -> Vec<Effect> {
     let sum = Expr::Add {
         left: var(KARMA).into(),
@@ -90,6 +90,7 @@ fn gain(amount: Expr, cap: f64, b3: bool) -> Vec<Effect> {
     effects
 }
 
+/// 自身按整次攻击累计的实际削韧计层，队友按是否削韧分档。
 fn on_attack(rules: &Rules, cap: f64, b3: bool) -> (Effect, Effect) {
     let loss = Expr::Event {
         field: EventValue::ToughnessLoss,
@@ -130,6 +131,7 @@ fn on_attack(rules: &Rules, cap: f64, b3: bool) -> (Effect, Effect) {
     )
 }
 
+/// 追击开始时清空恶报，完成全部命中后再把第三行迹保留的溢出转回恶报。
 fn follow_up(input: &CharacterBuild, rules: &Rules) -> Action {
     // AvatarSkillConfig 121404。
     let level = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
@@ -202,6 +204,7 @@ fn follow_up(input: &CharacterBuild, rules: &Rules) -> Action {
     }
 }
 
+/// 登记恶报与溢出槽，恢复可选目标或行动权限后复查满层追击。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -209,16 +212,12 @@ pub(super) fn install(
 ) -> Result<(), String> {
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
     let action = follow_up(input, rules);
-    if scene.value(KARMA).is_some() || scene.value(OVERFLOW).is_some() {
-        return Err(format!(
-            "conflicting Xueyi resources for {:?}",
-            scene.owner()
-        ));
-    }
+    scene.set_variable(KARMA, 0.)?;
+    scene.set_variable(OVERFLOW, 0.)?;
     if input.eidolons >= 1 {
         scene
             .register_modifier(
-                E1,
+                E1.name(),
                 ModifierDefinition {
                     properties: vec![PropertyChange {
                         property: Property::InsertDamageBonus,
@@ -232,8 +231,6 @@ pub(super) fn install(
             )
             .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))?;
     }
-    scene.set_value(KARMA.into(), 0.);
-    scene.set_value(OVERFLOW.into(), 0.);
     let owner = scene.owner().to_owned();
     let trigger = |event, effects| Trigger {
         owner: owner.clone(),
@@ -247,7 +244,7 @@ pub(super) fn install(
     };
     let (own, ally) = on_attack(rules, cap, input.traces.b3);
     // 秘技也使用追击队列，按动作 ID 区分秘技和天赋。
-    for id in ["xueyi.basic", "xueyi.skill", "xueyi.ultimate"]
+    for id in [BASIC, SKILL, ULTIMATE]
         .into_iter()
         .chain(input.technique.then_some(TECHNIQUE))
     {
@@ -270,6 +267,6 @@ pub(super) fn install(
         },
     );
     scene.add_action(action);
-    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     Ok(())
 }

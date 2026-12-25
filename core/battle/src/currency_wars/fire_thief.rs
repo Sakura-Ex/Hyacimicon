@@ -1,11 +1,13 @@
-//! 4.7 S2 盗火行者。GridFight_Origin_300202_StageAbility、图鉴 traits-030。
+//! 4.8.0（1d1c113d0）S2 盗火行者。GridFight_Origin_300202_StageAbility、图鉴 traits-030。
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     model::*,
 };
 
-const STOLEN: &str = "fire_thief.stolen";
+/// 盗取进度与本体和后台的私有槽分开登记，变身结束时交还白厄。
+const STOLEN: VariableKey = VariableKey::new(11, "fire_thief.stolen");
+const ATTACK: ActionKey = ActionKey::new("fire_thief.attack");
 
 fn number(value: f64) -> Expr {
     Expr::Constant { value }
@@ -13,7 +15,7 @@ fn number(value: f64) -> Expr {
 
 fn attack(flame: f64, cap: f64) -> Action {
     Action {
-        id: "fire_thief.attack".into(),
+        id: ATTACK.into(),
         kind: ActionKind::FollowUp,
         sp_cost: 0,
         sp_gain: 0,
@@ -48,6 +50,7 @@ fn attack(flame: f64, cap: f64) -> Action {
     }
 }
 
+/// 激活羁绊后登记独立进度槽，已有同名值或槽位冲突时向装配方返回错误。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     build: &CharacterBuild,
@@ -65,6 +68,7 @@ pub(crate) fn install(
     {
         return Ok(());
     }
+    scene.set_variable(STOLEN, 0.)?;
     let back = scene.row() == BattleRow::Back;
     let enhanced = back && build.eidolons >= 2;
     if back {
@@ -74,9 +78,8 @@ pub(crate) fn install(
         let base = scene.ensure_base_speed(94.);
         scene.add_speed(base * 0.02 * flame);
     }
-    scene.set_value(STOLEN.into(), 0.);
     let id = scene.add_fire_thief(
-        STOLEN,
+        STOLEN.name(),
         back,
         200. * (1. + 0.01 * flame),
         attack(flame, if enhanced { 28. } else { 18. }),
@@ -88,14 +91,14 @@ pub(crate) fn install(
     };
     if !back {
         // 由本体在交接前启用、归队后停用。昔涟续期时保留召唤物的行动进度。
-        scene.link_fire_thief(STOLEN, control(true, false), control(false, false))?;
+        scene.link_fire_thief(STOLEN.name(), control(true, false), control(false, false))?;
     } else if enhanced {
         let owner = scene.owner().to_owned();
         scene.add_trigger(Trigger {
             event: BattleEvent::ActionEnd,
             owner: owner.clone(),
             subject: Some(owner),
-            action: Some("phainon.back.skill".into()),
+            action: Some(super::characters::destruction::phainon::BACK_SKILL.into()),
             uses: 0,
             expires_on: None,
             duration: 0,

@@ -1,4 +1,4 @@
-//! 寒鸦 4.7。攻击10，关闭暴击和幸运一击，按实际施放次数核对承负。
+//! 寒鸦 4.8。攻击10，关闭暴击和幸运一击，按实际施放次数核对承负。
 use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{
@@ -171,6 +171,42 @@ fn hitting_a_different_enemy_does_not_count() {
     let r = manual(&s, ActionKind::Skill, "f1");
     assert_eq!(r.ally_skill_points, 2);
     close(loss(&r, "f0"), 10.);
+}
+
+#[test]
+fn automatic_back_skill_prefers_lower_current_hp_at_equal_rank() {
+    let mut s = war(1, 0, 0., 2);
+    s.waves[0][0].stats.max_hp = 200_000.;
+    s.waves[0][1].initial_hp = 90_000.;
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, "f0"), 105.);
+    close(90_000. - state(&r, "f1").hp, 168.);
+}
+
+#[test]
+fn back_skill_keeps_elite_priority_over_low_hp() {
+    let mut s = war(1, 0, 0., 2);
+    s.waves[0][0].initial_hp = 60_000.;
+    s.mechanics.elite_enemies.insert("f1".into());
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, "f1"), 168.);
+    close(60_000. - state(&r, "f0").hp, 105.);
+}
+
+#[test]
+fn invalid_enemy_score_is_rejected_before_the_first_command() {
+    for invalid in [0, 1, 2, 3] {
+        let mut s = war(1, 0, 0., 2);
+        let rules = s.mechanics.enemy_scores.get_mut("h").unwrap();
+        let rule = rules.get_mut("hanya.back.skill").unwrap();
+        match invalid {
+            0 => rule.strength[1] = f64::NAN,
+            1 => rule.ranges = vec![[1., 1., 0., 1.]],
+            2 => rule.ranges.push([1., 3., 0., 1.]),
+            _ => rule.modifier = "missing".into(),
+        }
+        assert!(BattleSession::new(&s, 42).is_err());
+    }
 }
 
 #[test]

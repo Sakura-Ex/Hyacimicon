@@ -1,14 +1,16 @@
 //! 阿格莱雅与当前衣匠的战斗规则。单位索引只在本场有效，重新召唤时绑定新实例。
+use super::weaving_keys as key;
 use crate::{characters::n, elements::Element, mechanics::attributes::Attribute, model::*};
 
 const COUNTDOWN_SPEED: f64 = 100.;
-const ACTIONS: [(&str, ActionKind); 4] = [
-    (AGLAEA_BASIC, ActionKind::Basic),
-    (AGLAEA_SKILL, ActionKind::Skill),
-    (AGLAEA_ENHANCED_BASIC, ActionKind::Basic),
-    (AGLAEA_ULTIMATE, ActionKind::Ultimate),
+const ACTIONS: [(ActionKey, ActionKind); 4] = [
+    (key::BASIC, ActionKind::Basic),
+    (key::SKILL, ActionKind::Skill),
+    (key::ENHANCED, ActionKind::Basic),
+    (key::ULTIMATE, ActionKind::Ultimate),
 ];
 
+/// 每位主人独立保存当前衣匠、织线目标、速度层数与二魂的连续行动层数。
 #[derive(Clone)]
 pub(crate) struct Aglaea {
     owner: usize,
@@ -20,6 +22,7 @@ pub(crate) struct Aglaea {
     pierce: u8,
 }
 
+/// 一次攻击组的结算结果。先结算回能与织线附伤，再检查当前衣匠能否叠层。
 pub(crate) struct AttackGroupOutcome {
     pub energy: f64,
     pub extra_target: Option<usize>,
@@ -28,27 +31,25 @@ pub(crate) struct AttackGroupOutcome {
 
 impl Aglaea {
     pub(crate) const ELEMENT: Element = Element::Thunder;
-    pub(crate) const TRACE: &str = "aglaea.trace";
-    pub(crate) const TECHNIQUE: &str = "aglaea.technique";
-    pub(crate) const EXIT: &str = "garmentmaker.exit";
+    pub(crate) const SPRITE_SUFFIX: &str = "garmentmaker";
 
     pub(crate) fn sprite_id(owner: &str) -> String {
-        format!("{owner}/garmentmaker")
+        format!("{owner}/{}", Self::SPRITE_SUFFIX)
     }
 
     pub(crate) fn owner_action(action: &Action) -> bool {
-        ACTIONS.iter().any(|&(id, _)| action.id == id)
+        ACTIONS.iter().any(|&(id, _)| action.id == id.name())
     }
 
     pub(crate) fn sprite_action(action: &Action) -> bool {
-        action.id == GARMENTMAKER_SKILL
+        action.id == key::SPRITE_SKILL.name()
     }
 
     pub(crate) fn valid_actions(owner: &[Action], sprite: &[Action]) -> bool {
         owner.len() == ACTIONS.len()
             && ACTIONS
                 .iter()
-                .all(|&(id, kind)| owner.iter().any(|a| a.id == id && a.kind == kind))
+                .all(|&(id, kind)| owner.iter().any(|a| a.id == id.name() && a.kind == kind))
             && matches!(sprite, [a] if Self::sprite_action(a) && a.kind == ActionKind::Skill)
     }
 
@@ -124,11 +125,11 @@ impl Aglaea {
         self.supreme
     }
 
-    pub(crate) fn allows(&self, actor: usize, action: &str) -> bool {
+    pub(crate) fn allows(&self, actor: usize, action: ActionKey) -> bool {
         actor != self.owner
             || match action {
-                AGLAEA_ENHANCED_BASIC => self.supreme(),
-                AGLAEA_BASIC | AGLAEA_SKILL => !self.supreme(),
+                key::ENHANCED => self.supreme(),
+                key::BASIC | key::SKILL => !self.supreme(),
                 _ => true,
             }
     }
@@ -167,27 +168,23 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn preferred_target(&self, actor: usize, action: &str) -> Option<usize> {
-        if self.member(actor)
-            && matches!(
-                action,
-                AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC | GARMENTMAKER_SKILL
-            )
-        {
+    pub(crate) fn preferred_target(&self, actor: usize, action: ActionKey) -> Option<usize> {
+        if self.member(actor) && matches!(action, key::BASIC | key::ENHANCED | key::SPRITE_SKILL) {
             self.mark
         } else {
             None
         }
     }
 
+    /// 自动战技在没有衣匠时召唤，已有衣匠时暂按生命低于一半治疗。
     pub(crate) fn auto(
         &self,
         actor: usize,
-        action: &str,
+        action: ActionKey,
         hp: impl FnOnce(usize) -> (f64, f64),
     ) -> bool {
         self.owner != actor
-            || action != AGLAEA_SKILL
+            || action != key::SKILL
             || self.sprite.is_none_or(|i| {
                 let (current, maximum) = hp(i);
                 current < maximum * 0.5
@@ -198,6 +195,7 @@ impl Aglaea {
         self.sprite = Some(sprite);
     }
 
+    /// 解除当前实例与姿态，按行迹保留速度层数，返回离场回能。
     pub(crate) fn exit(&mut self) -> f64 {
         self.supreme = false;
         self.sprite = None;
@@ -213,13 +211,13 @@ impl Aglaea {
         kind == StatusKind::Control && self.sprite == Some(actor) && self.supreme()
     }
 
-    pub(crate) fn heal_ratio(&self, actor: usize, action: &str) -> Option<f64> {
+    pub(crate) fn heal_ratio(&self, actor: usize, action: ActionKey) -> Option<f64> {
         if actor != self.owner {
             return None;
         }
         match action {
-            AGLAEA_SKILL => Some(self.build.skill_heal_ratio()),
-            AGLAEA_ULTIMATE => Some(1.),
+            key::SKILL => Some(self.build.skill_heal_ratio()),
+            key::ULTIMATE => Some(1.),
             _ => None,
         }
     }
@@ -232,8 +230,8 @@ impl Aglaea {
     }
 
     /// 终结技每次重新计满一条，战技沿用已有的到期时点。
-    pub(crate) fn after_cast(&mut self, action: &str, summoned: bool) -> (bool, Option<f64>) {
-        let ultimate = action == AGLAEA_ULTIMATE;
+    pub(crate) fn after_cast(&mut self, action: ActionKey, summoned: bool) -> (bool, Option<f64>) {
+        let ultimate = action == key::ULTIMATE;
         let reset = ultimate && self.sprite.is_some();
         self.supreme |= reset;
         (ultimate || summoned, reset.then_some(COUNTDOWN_SPEED))
@@ -271,10 +269,15 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn mark_on_attack(&mut self, actor: usize, action: &str, target: Option<usize>) {
+    pub(crate) fn mark_on_attack(
+        &mut self,
+        actor: usize,
+        action: ActionKey,
+        target: Option<usize>,
+    ) {
         if self.owner == actor
             && self.sprite.is_some()
-            && matches!(action, AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC)
+            && matches!(action, key::BASIC | key::ENHANCED)
         {
             self.mark = target;
         }
@@ -283,15 +286,12 @@ impl Aglaea {
     pub(crate) fn after_attack_group(
         &self,
         actor: usize,
-        action: &str,
+        action: ActionKey,
         targets: &[usize],
     ) -> Option<AttackGroupOutcome> {
         if self.sprite.is_none()
             || !self.member(actor)
-            || !matches!(
-                action,
-                AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC | GARMENTMAKER_SKILL
-            )
+            || !matches!(action, key::BASIC | key::ENHANCED | key::SPRITE_SKILL)
         {
             return None;
         }
@@ -339,11 +339,11 @@ impl Aglaea {
     pub(crate) fn pair_bonus(
         &self,
         actor: usize,
-        action: &str,
+        action: ActionKey,
         speed: impl FnOnce() -> f64,
         extra: impl FnOnce() -> f64,
     ) -> Option<f64> {
-        if action != AGLAEA_ENHANCED_BASIC || !self.member(actor) || !self.supreme() {
+        if action != key::ENHANCED || !self.member(actor) || !self.supreme() {
             return None;
         }
         let speed = speed();
@@ -361,7 +361,7 @@ impl Aglaea {
         Some(speed_bonus + extra())
     }
 
-    pub(crate) fn sprite_energy(&self, actor: usize, action: &str) -> Option<f64> {
-        (self.sprite == Some(actor) && action == GARMENTMAKER_SKILL).then_some(10.)
+    pub(crate) fn sprite_energy(&self, actor: usize, action: ActionKey) -> Option<f64> {
+        (self.sprite == Some(actor) && action == key::SPRITE_SKILL).then_some(10.)
     }
 }

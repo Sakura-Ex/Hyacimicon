@@ -1,4 +1,5 @@
-//! 4.7 S2，GridFight_Origin_300102_StageAbility。
+//! 4.8.0 S2 双龙吟。羁绊参数取自 130010202，充能按
+//! `GridFight_Origin_300102_StageAbility` 的行动结束回调结算。
 use crate::{
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
@@ -6,13 +7,19 @@ use crate::{
 };
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-pub(crate) const CHARGE: &str = "twin_dragons.charge";
+/// 充能由后台腾荒持有，槽 0 留给龙灵部署标记。
+pub(crate) const CHARGE: VariableKey = VariableKey::new(1, "twin_dragons.charge");
 pub(crate) const INITIAL_CHARGE: f64 = 8.;
+const THRESHOLD: f64 = 12.;
 
+/// 运营已激活的双龙吟。战斗按实例绑定，沿用备战确定的装备和站位。
 #[derive(Clone, Debug)]
 pub struct TwinDragonsBuild {
+    /// 饮月的参战实例 ID。
     pub imbibitor: String,
+    /// 后台腾荒的参战实例 ID。
     pub companion: String,
+    /// 本关基础攻击力，用于计算合击的虚数和物理伤害。
     pub level_base_attack: f64,
 }
 
@@ -50,6 +57,7 @@ fn allies(area: TargetArea, effects: Vec<Effect>) -> Effect {
 fn front(effects: Vec<Effect>) -> Effect {
     allies(TargetArea::Row(BattleRow::Front), effects)
 }
+/// 先计入本次行动，再扣除一次合击的消耗。饮月从 11 点充到 13 点时保留 1 点。
 fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
     let current = || Expr::Variable { key: CHARGE.into() };
     let set = |value| Effect::SetDynamicValue {
@@ -62,6 +70,14 @@ fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
         element,
         target: AllEnemies,
     };
+    // 合击来自羁绊。按受盾者的生命上限封顶，避免借用监听者腾荒的护盾量加成。
+    let joint_shield = mul(
+        Expr::TargetHealth {
+            target: ContextTarget,
+            field: TargetHealthField::MaxHp,
+        },
+        shield,
+    );
     // Origin 300102 的虚数段为 5×10% + 50%，物理段为 4×25%。
     let joint = Effect::AttackInstance {
         effects: vec![
@@ -77,31 +93,23 @@ fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
             front(vec![Effect::LayeredShield {
                 key: 300102,
                 mode: ShieldMode::Replace,
-                amount: mul(
-                    Expr::TargetHealth {
-                        target: ContextTarget,
-                        field: TargetHealthField::MaxHp,
-                    },
-                    shield,
-                ),
-                max_total: n(f64::MAX),
-                duration_turns: 3,
+                amount: joint_shield.clone(),
+                max_total: joint_shield,
+                // 合击与 MCommon_Protect_Shield 都未指定时限，后一次合击覆盖旧盾。
+                duration_turns: 0,
                 target: ContextTarget,
             }]),
         ],
     };
     vec![
-        set(Expr::Minimum {
-            left: plus(current(), points).into(),
-            right: n(12.).into(),
-        }),
+        set(plus(current(), points)),
         when(
             Condition::Compare {
                 left: current(),
                 comparison: Comparison::GreaterEqual,
-                right: n(12.),
+                right: n(THRESHOLD),
             },
-            vec![set(n(0.)), joint],
+            vec![set(plus(current(), -THRESHOLD)), joint],
         ),
     ]
 }
@@ -128,7 +136,8 @@ pub(crate) fn charge_effects(
     if !damage.is_finite() || damage <= 0. {
         return Err("invalid twin dragons level base attack".into());
     }
-    let shield = 0.3 * if summon { [1.25, 1.35, 1.5][star] } else { 1. };
+    // MCommon_Protect_Shield 的 MDF_ShowValue 先相加基础比例与召唤赋能，再乘目标生命上限。
+    let shield = 0.3 + if summon { [0.25, 0.35, 0.5][star] } else { 0. };
     // 引擎的传统召唤物 ActionEnd 以主人为主体，龙灵和腾荒共用一次 +1。
     Ok([charge(2., damage, shield), charge(1., damage, shield)])
 }

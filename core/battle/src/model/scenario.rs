@@ -3,6 +3,63 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 按施放者和动作单独启用的选友规则。空配置沿用动作原有的候选与评分。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
+pub struct AllyActionRule {
+    /// 主人可选时将忆灵合并到主人，手动与自动共用。
+    pub merge_memosprite: bool,
+    /// 自动施放要求的自身状态与最低战技点。
+    pub required_status: Option<(String, u8)>,
+    /// 自动回能只选择其他尚未满能的队友。
+    pub needs_energy: bool,
+    /// 依次检查本人施加的目标状态，按登记顺序先加分再乘倍率。
+    pub score_modifiers: Vec<(String, f64, f64)>,
+}
+
+/// 自动选敌评分。强度依次为普通、精英、首领，邻位依次为零至两人。
+/// 层数按本人施加的状态读取，各区间左闭右开，区间内线性插值。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct EnemyScore {
+    /// 后台默认攻击给当前生命最低的可选敌人加一分，同血量取首位。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub prefer_lowest_hp: bool,
+    pub strength: [f64; 3],
+    pub neighbors: [f64; 3],
+    pub modifier: String,
+    /// 每项依次为层数下界、上界、起始分值和结束分值。
+    pub ranges: Vec<[f64; 4]>,
+}
+
+/// 自动战技将最佳扩散目标得分与战技点加分相加，再与普攻最高分比较。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct AutoBlastAttack {
+    /// 参与比较的普攻，沿用该动作的单攻评分。
+    pub attack: String,
+    /// 从零点起各档战技点的加分。超出表长时沿用末档。
+    pub by_sp: Vec<f64>,
+}
+
+/// 自动选招时，用当前战技点和带标记的敌人数给群攻评分，再与最佳单攻比较。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct AutoMarkedAttack {
+    /// 参与比较的单攻动作，沿用该动作的选敌评分。
+    pub attack: String,
+    /// 每名可选敌人至多贡献一次标记。
+    pub modifier: String,
+    /// 从零点起的基础分，已包含战技点权重。超过表长时使用末档。
+    pub by_sp: Vec<f64>,
+    /// 从零名起的标记加分，超过表长时使用末档。
+    pub by_count: Vec<f64>,
+}
+
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
 /// 充能须减少 `remaining`。释放须减少 `resource`，且 `remaining` 只能持平或减少。
 /// 次数耗尽后，若执行者存活、仍有目标和剩余充能，自动释放一次再收尾。
@@ -17,6 +74,42 @@ pub struct ChargeSequence {
     pub resource: String,
     pub release_at: u8,
     pub finish: Vec<Effect>,
+}
+
+/// 由队员支付资源，为一名前台角色抵挡一次致命伤害。费用按扣血前余额判定。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct FrontLethalGuard {
+    /// 守护者支付费用的变量名。
+    pub resource: String,
+    /// 守护者的整场使用标记，首次保护后置为一。
+    pub used: String,
+    /// 本次保护需要并扣除的资源点数。
+    pub cost: f64,
+    /// 支付后由守护者同步关联状态。
+    pub after_payment: Vec<Effect>,
+}
+
+/// 忆灵在同一攻击内连续消耗生命施放战技，或以普攻结束。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BreathSequence {
+    /// 可以重复施放的战技。
+    pub breath: String,
+    /// 主动结束连击的普攻。
+    pub claw: String,
+    /// 生命不足且主人无替代资源时取代战技的终演。
+    pub finish: String,
+    /// 主人持有的替代资源键。
+    pub ardor: String,
+    /// 单次战技消耗的生命上限比例。
+    pub cost_fraction: f64,
+    /// 主人记录的忆灵已完成回合数。
+    pub turns: String,
+    /// 到达最后一回合时，战技必须连续施放至终演。
+    pub limit: u8,
 }
 
 /// 一次终结技锁定首选敌人，两种子动作各消耗一段，耗尽后自动执行尾击。
@@ -213,6 +306,17 @@ pub(crate) struct DynamicValueRule {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// 仅用于自动选择友方的评分。升格时为指定实例叠加额外权重。
+pub struct AllyPreference {
+    pub weights: BTreeMap<String, f64>,
+    pub promoted: Option<(String, f64)>,
+    /// 按目标输出权重抽取一人后增加的分数，手动指定时跳过抽取。
+    pub random_bonus: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
     /// 按施放者实例登记独占操控的终结技。
@@ -275,6 +379,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub skill_point_substitutes: std::collections::BTreeMap<String, String>,
+    /// 持有指定状态时战技免付战技点，状态的消耗时机由角色动作定义。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub free_skill_modifiers: BTreeMap<String, String>,
     /// 有限敌人队列的在场槽位数。启用时容量须为正，所有敌人按顺序列在唯一一波中。
     #[cfg_attr(
         feature = "diagnostics",
@@ -298,6 +408,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub mind_control_resistant: std::collections::BTreeSet<String>,
+    /// 自妨候补实例。可互妨时仍参加互妨抽取，其他自妨候选为空时参加自妨抽取。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub mind_control_fallback: std::collections::BTreeSet<String>,
     /// 受控怪魅惑技能的伤害段数。按敌方实例 ID 配置，缺省一段。
     #[cfg_attr(
         feature = "diagnostics",
@@ -344,6 +460,30 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub memosprites: Vec<Memosprite>,
+    /// 通过专用补给恢复生命、免疫普通治疗的忆灵实例编号。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub supply_only_memosprites: std::collections::BTreeSet<String>,
+    /// 代偿其他友方致命损血的忆灵及其耗血倍率，按忆灵实例编号索引。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub memosprite_lethal_guards: BTreeMap<String, f64>,
+    /// 按守护者实例编号登记。多个守护者按队伍顺序检查，本次仅支付一份费用。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub front_lethal_guards: BTreeMap<String, FrontLethalGuard>,
+    /// 按忆灵实例编号登记的连续吐息选招规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub breath_sequences: BTreeMap<String, BreathSequence>,
     /// 按忆灵、状态和方向配置共享或复制规则。
     #[cfg_attr(
         feature = "diagnostics",
@@ -490,6 +630,9 @@ pub struct Mechanics {
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+    /// 各实例的私有变量布局。初值统一取自 dynamic_values，旧场景按名称访问。
+    #[cfg_attr(feature = "diagnostics", serde(skip))]
+    pub(crate) variable_keys: BTreeMap<String, Vec<crate::model::VariableKey>>,
     /// Empty uses one cycle of max_av. Otherwise their sum must equal max_av.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub cycles: Vec<f64>,
@@ -545,6 +688,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub request_only_actions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// 允许手动选择所有可选友方，自动操作按施放者与招式读取偏好。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub ally_preferences: BTreeMap<String, BTreeMap<String, AllyPreference>>,
+    /// 施放者实例和动作对应的额外选友规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub ally_action_rules: BTreeMap<String, BTreeMap<String, AllyActionRule>>,
     /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
     #[cfg_attr(
         feature = "diagnostics",
@@ -557,6 +712,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub strong_enemy_targets: BTreeMap<String, BTreeMap<String, String>>,
+    /// 按队员与动作登记自动选敌的属性和评分权重，仅在省略主目标时使用。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub break_blast_targets: BTreeMap<String, BTreeMap<String, BlastScoring>>,
+    /// 按施放者和动作登记的分段选敌评分。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub enemy_scores: BTreeMap<String, BTreeMap<String, EnemyScore>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -588,12 +755,42 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub turn_ticks_on_actor: std::collections::BTreeSet<String>,
+    /// 这些单位在我方行动期间暂缓自动终结技，保留手动插入窗口。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub auto_wait_for_team_action: std::collections::BTreeSet<String>,
     /// 自动选招时，持有指定状态的队员跳过对应招式。手动操作仍可刷新。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub auto_skip_with_modifier: BTreeMap<String, BTreeMap<String, String>>,
+    /// 限制同单位、同动作的状态跳过规则。战技点低于阈值时才跳过，达到阈值时可刷新。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_skip_below_sp: BTreeMap<String, BTreeMap<String, u8>>,
+    /// 按施放者和群攻动作登记自动评分，手动选招与额外施放不读取该表。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_marked_attacks: BTreeMap<String, BTreeMap<String, AutoMarkedAttack>>,
+    /// 按施放者和动作登记扩散战技的自动选招规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_blast_attacks: BTreeMap<String, BTreeMap<String, AutoBlastAttack>>,
+    /// 以当前最低生命比例为依据，按施放者与动作分别配置自动治疗。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_healing: BTreeMap<String, BTreeMap<String, AutoHeal>>,
     /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
     #[cfg_attr(
         feature = "diagnostics",
@@ -673,6 +870,12 @@ pub struct Mechanics {
     )]
     #[cfg_attr(feature = "diagnostics", serde(rename = "ultimate_forms"))]
     pub resource_forms: std::collections::BTreeMap<String, UltimateForm>,
+    /// 按角色实例登记额外容量所需的修饰与生效时的终结技资源上限。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub resource_overflow: BTreeMap<String, (String, f64)>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -805,6 +1008,18 @@ impl Scenario {
                         "invalid dynamic ultimate threshold for {id:?} ({key:?})"
                     ));
                 }
+            }
+        }
+        for (id, (modifier, maximum)) in &self.mechanics.resource_overflow {
+            if !maximum.is_finite()
+                || !self
+                    .mechanics
+                    .resources
+                    .get(id)
+                    .is_some_and(|r| *maximum > r.maximum)
+                || !self.mechanics.modifier_definitions.contains_key(modifier)
+            {
+                return Err(format!("invalid ultimate resource overflow for {id:?}"));
             }
         }
         for (id, form) in &self.mechanics.resource_forms {
@@ -957,9 +1172,11 @@ impl Default for Mechanics {
             enemy_phases: Default::default(),
             mind_control: None,
             mind_control_resistant: Default::default(),
+            mind_control_fallback: Default::default(),
             mind_control_hits: Default::default(),
             mind_control_excluded: Default::default(),
             skill_point_substitutes: Default::default(),
+            free_skill_modifiers: Default::default(),
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
             charge_sequences: BTreeMap::new(),
@@ -974,6 +1191,10 @@ impl Default for Mechanics {
             shield_bonuses: Default::default(),
             enemy_spawn_delay_ratios: Vec::new(),
             memosprites: vec![],
+            supply_only_memosprites: Default::default(),
+            memosprite_lethal_guards: Default::default(),
+            front_lethal_guards: Default::default(),
+            breath_sequences: Default::default(),
             memosprite_status_links: vec![],
             memosprite_inheritance: Default::default(),
             traditional_summons: vec![],
@@ -1000,6 +1221,7 @@ impl Default for Mechanics {
             base_speed: Default::default(),
             base_defense: Default::default(),
             dynamic_values: Default::default(),
+            variable_keys: Default::default(),
             cycles: vec![],
             ally_damage_factor: 1.0,
             ally_damage_percent: Vec::new(),
@@ -1010,13 +1232,22 @@ impl Default for Mechanics {
             ally_target_actions: Default::default(),
             request_only_actions: Default::default(),
             ally_target_weights: Default::default(),
+            ally_preferences: Default::default(),
+            ally_action_rules: Default::default(),
             strong_enemy_targets: Default::default(),
+            break_blast_targets: Default::default(),
+            enemy_scores: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_actor: Default::default(),
+            auto_wait_for_team_action: Default::default(),
             auto_skip_with_modifier: Default::default(),
+            auto_skip_below_sp: Default::default(),
+            auto_marked_attacks: Default::default(),
+            auto_blast_attacks: Default::default(),
+            auto_healing: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),
             automatic_allies: Default::default(),
@@ -1032,6 +1263,7 @@ impl Default for Mechanics {
             toughness_recovery: Default::default(),
             resources: Default::default(),
             resource_forms: Default::default(),
+            resource_overflow: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,

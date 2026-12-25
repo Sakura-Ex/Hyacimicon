@@ -24,6 +24,8 @@ pub(super) struct Independents {
     pub(super) moment_speed: f64,
     pub(super) performers: Vec<usize>,
     pub(super) bangers: Vec<(usize, f64, u8)>,
+    pub(super) requested_elation: std::collections::VecDeque<elation::RequestedElation>,
+    pub(super) active_elation: Option<elation::RequestedElation>,
     pub(super) moment_damage: Option<f64>,
     pub(super) paused_moment: Option<elation::PausedMoment>,
     pub(super) extra_moments: std::collections::VecDeque<f64>,

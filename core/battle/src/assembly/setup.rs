@@ -41,7 +41,7 @@ pub(crate) struct CharacterSetup<'a> {
     pub(super) allies: &'a mut [Unit],
     pub(super) mechanics: &'a mut Mechanics,
     pub(super) waves: &'a [Vec<Unit>],
-    skill_point_maximum: &'a mut u8,
+    skill_point_maximum: u8,
     pub(super) moment: &'a mut Option<AhaMoment>,
     after_install: &'a mut AfterInstall,
 }
@@ -69,7 +69,7 @@ impl Scenario {
             allies: &mut self.allies,
             mechanics: &mut self.mechanics,
             waves: &self.waves,
-            skill_point_maximum: &mut self.ally_skill_points.maximum,
+            skill_point_maximum: self.ally_skill_points.maximum,
             moment,
             after_install,
         })
@@ -104,6 +104,19 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
         self.mechanics.ally_row(index)
+    }
+
+    /// 取得最终排内的零基站位。未显式排阵时沿用战斗初始化的同排顺序。
+    pub(crate) fn line_slot(&self, index: usize) -> Option<usize> {
+        let row = self.line_row(index)?;
+        match self.mechanics.ally_positions.get(index) {
+            Some(crate::model::BattlePosition::Line { slot, .. }) => Some(*slot),
+            _ => Some(
+                (0..index)
+                    .filter(|&i| self.line_row(i) == Some(row))
+                    .count(),
+            ),
+        }
     }
 
     pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
@@ -294,12 +307,43 @@ impl CharacterSetup<'_> {
             .copied()
     }
 
+    /// 登记当前持有者的私有变量和场景初值。同名变量或重复槽号会在写入前报错。
+    pub(crate) fn set_variable(&mut self, key: VariableKey, value: f64) -> Result<(), String> {
+        let owner = self.owner().to_owned();
+        if self.value(key.name()).is_some() {
+            return Err(format!("duplicate variable {owner:?}/{}", key.name()));
+        }
+        let keys = self
+            .mechanics
+            .variable_keys
+            .entry(owner.clone())
+            .or_default();
+        if keys
+            .iter()
+            .any(|k| k.index() == key.index() || k.name() == key.name())
+        {
+            return Err(format!("duplicate variable binding {owner:?}/{key:?}"));
+        }
+        keys.push(key);
+        self.set_value(key.into(), value);
+        Ok(())
+    }
+
     pub(crate) fn set_value(&mut self, key: String, value: f64) -> Option<f64> {
         self.mechanics
             .dynamic_values
             .entry(self.allies[self.index].id.clone())
             .or_default()
             .insert(key, value)
+    }
+
+    /// 将指定招式留给插入请求，普通和额外回合的选招列表都排除该招式。
+    pub(crate) fn request_only(&mut self, action: crate::model::ActionKey) {
+        self.mechanics
+            .request_only_actions
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into());
     }
 
     pub(crate) fn set_automatic(&mut self) {
@@ -339,11 +383,8 @@ impl CharacterSetup<'_> {
         }
     }
 
-    pub(crate) fn increase_skill_point_maximum(&mut self, amount: u8) -> Result<u8, String> {
-        *self.skill_point_maximum = self
-            .skill_point_maximum
-            .checked_add(amount)
-            .ok_or("skill point maximum overflow")?;
-        Ok(*self.skill_point_maximum)
+    /// 返回所有留场角色的容量加成生效后的战技点上限。
+    pub(crate) fn skill_point_maximum(&self) -> u8 {
+        self.skill_point_maximum
     }
 }

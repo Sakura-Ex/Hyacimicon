@@ -1,11 +1,12 @@
-//! 4.7 S2 characters-002（131402）。数据仓库 8f992be
-//! data/encyclopedia/character_details.json，后台技能 13140201xx 至 13140204xx、星魂。
-//! 监听和伤害顺序据 TurnBasedGameData dfdfe3337 的
-//! BattleEvent_GridFight_S2_Jade_00_Ability.json，行号均对应该版本。
-//! 星级面板、行迹、光锥与每魂基础修正由组装方提供。未实测的时序见各处注释。
+//! 货币战争 S2 后台翡翠（131402）。4.8.0 1d1c113d0 的 GridFightRoleStar、
+//! GridFightBackBESkillConfig、GridFightBackRoleRank 和 BattleEvent_GridFight_S2_Jade_00_Ability。
+//! 签约与续约按当时的前台阵位选人，天赋充能与追击申请沿用本体规则。
 pub(crate) mod assembly;
 use crate::{
-    characters::{attack_damage, erudition::jade},
+    characters::{
+        attack_damage,
+        erudition::jade::{self, ENHANCED, PAWN},
+    },
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -17,9 +18,31 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-const ENHANCED: &str = "jade.enhanced";
-const PAWN: &str = "jade.pawn";
-const IN_FOLLOW: &str = "jade.in_follow_up";
+/// 后台天赋在攻击收尾前保持执行标记，避免自身追击重复充能。
+const IN_FOLLOW: VariableKey = VariableKey::new(3, "jade.in_follow_up");
+const SPEED: ModifierKey = ModifierKey::new("speed");
+const COLLECTOR: ModifierKey = ModifierKey::new("collector");
+const PAWN_BUFF: ModifierKey = ModifierKey::new("pawn");
+const E1: ModifierKey = ModifierKey::new("e1");
+const E2: ModifierKey = ModifierKey::new("e2");
+const E3: ModifierKey = ModifierKey::new("e3");
+const E4: ModifierKey = ModifierKey::new("e4");
+const E5: ModifierKey = ModifierKey::new("e5");
+const E6: ModifierKey = ModifierKey::new("e6");
+
+/// 后台状态随翡翠实例隔离。组装与效果使用同一规则生成原有场景名称。
+#[derive(Clone, Copy)]
+struct ScopedModifier<'a> {
+    owner: &'a str,
+    key: ModifierKey,
+}
+
+impl ScopedModifier<'_> {
+    fn id(self) -> String {
+        format!("cw/jade/{}/{}", self.owner, self.key.name())
+    }
+}
+
 const QUANTUM: DamageElement = DamageElement::Fixed {
     element: Element::Quantum,
 };
@@ -37,7 +60,7 @@ struct Rates {
 }
 
 // docs/game-data/currency-wars-character-data.md，玩法 ID 131402。
-pub(crate) fn strength(stars: u8) -> Result<(f64, f64), String> {
+fn strength(stars: u8) -> Result<(f64, f64), String> {
     match stars {
         1 => Ok((100., 200.)),
         2 => Ok((160., 320.)),
@@ -69,7 +92,7 @@ impl Rates {
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
-fn var(key: &str) -> Expr {
+fn var(key: VariableKey) -> Expr {
     Expr::Variable { key: key.into() }
 }
 fn add(left: Expr, right: Expr) -> Expr {
@@ -78,7 +101,7 @@ fn add(left: Expr, right: Expr) -> Expr {
         right: Box::new(right),
     }
 }
-fn set(key: &str, value: Expr) -> Effect {
+fn set(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,
@@ -99,27 +122,27 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ScopedModifier<'_>, target: Target) -> Effect {
     Effect::AddModifier {
-        id: id.into(),
+        id: id.id(),
         target,
         stacks: n(1.),
     }
 }
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ScopedModifier<'_>, target: Target) -> Effect {
     Effect::RemoveModifier {
-        id: id.into(),
+        id: id.id(),
         target,
         from_any_source: false,
     }
 }
-fn has(id: &str, target: Target) -> Condition {
+fn has(id: ScopedModifier<'_>, target: Target) -> Condition {
     Condition::HasModifier {
-        id: id.into(),
+        id: id.id(),
         target,
     }
 }
-fn missing(id: &str, target: Target) -> Condition {
+fn missing(id: ScopedModifier<'_>, target: Target) -> Condition {
     Condition::Not {
         condition: Box::new(has(id, target)),
     }
@@ -153,7 +176,7 @@ fn group(side: TargetSide, area: TargetArea, effects: Vec<Effect>) -> Effect {
 
 fn basic(r: &Rates) -> Action {
     Action {
-        id: JADE_BASIC.into(),
+        id: jade::BASIC.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
         sp_gain: 0,
@@ -174,7 +197,7 @@ fn basic(r: &Rates) -> Action {
     }
 }
 
-fn ultimate(r: &Rates, energy: f64, ignore: Option<&str>) -> Action {
+fn ultimate(r: &Rates, energy: f64, ignore: Option<ScopedModifier<'_>>) -> Action {
     // 暂按重置为两次处理，终结技自己的收尾充能可以触发强化追击。
     let mut effects = vec![set(ENHANCED, n(2.))];
     if let Some(id) = ignore {
@@ -182,7 +205,7 @@ fn ultimate(r: &Rates, energy: f64, ignore: Option<&str>) -> Action {
     }
     effects.push(damage(r.ultimate, AttackType::Ultimate, Target::AllEnemies));
     Action {
-        id: JADE_ULTIMATE.into(),
+        id: jade::ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -192,7 +215,12 @@ fn ultimate(r: &Rates, energy: f64, ignore: Option<&str>) -> Action {
     }
 }
 
-fn follow_up(r: &Rates, pawn: &str, boost: Option<&str>, crit: Option<&str>) -> Action {
+fn follow_up(
+    r: &Rates,
+    pawn: ScopedModifier<'_>,
+    boost: Option<ScopedModifier<'_>>,
+    crit: Option<ScopedModifier<'_>>,
+) -> Action {
     // “立即获得”按本次伤害已享受新层处理。计数同步封顶，用于二魂阈值。
     let mut effects = vec![
         jade::spend_charge(),
@@ -238,7 +266,7 @@ fn follow_up(r: &Rates, pawn: &str, boost: Option<&str>, crit: Option<&str>) -> 
     // 2203、3017、3134：攻击收尾时 InPursuedAttack 仍在，六魂附伤不吃一魂追击增伤。
     effects.extend([Effect::AttackFinish, set(IN_FOLLOW, n(0.))]);
     Action {
-        id: JADE_FOLLOW_UP.into(),
+        id: jade::FOLLOW_UP.into(),
         kind: ActionKind::FollowUp,
         sp_cost: 0,
         sp_gain: 0,
@@ -293,18 +321,18 @@ fn charge(compensate: bool) -> Effect {
     )
 }
 
-pub(crate) struct JadeBack {
-    pub(crate) variables: BTreeMap<String, f64>,
-    pub(crate) modifiers: BTreeMap<String, ModifierDefinition>,
-    pub(crate) actions: [Action; 3],
-    pub(crate) opening: Vec<Effect>,
-    pub(crate) triggers: Vec<Trigger>,
-    pub(crate) charged: (Condition, PersistentResponse),
+struct JadeBack {
+    scores: BTreeMap<String, f64>,
+    modifiers: BTreeMap<ModifierKey, ModifierDefinition>,
+    actions: [Action; 3],
+    opening: Vec<Effect>,
+    triggers: Vec<Trigger>,
+    charged: (Condition, PersistentResponse),
 }
 
-// dfdfe3337 ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Jade_00_ComplexSkillAI.json
-// 168–229。首段缺省 xmin 暂取 0，按端点线性插值。未覆盖的区间不推断分数。
-fn collector_score(input: JadeTargetScore) -> Option<f64> {
+/// 1d1c113d0 ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Jade_00_ComplexSkillAI.json
+/// 168–229。首段缺省 xmin 暂取 0，按端点线性插值。未覆盖的区间不推断分数。
+fn collector_score(input: &AllyScore) -> Option<f64> {
     let weight = input.max_skill_tag_weight;
     if !(0.0..=6.0).contains(&weight) {
         return None;
@@ -317,35 +345,28 @@ fn collector_score(input: JadeTargetScore) -> Option<f64> {
     Some((10.0 + weight * 590.0 / 6.0) * factor)
 }
 
-pub(crate) fn back(
+fn back<'a>(
     owner: &str,
     stars: u8,
-    collector: Option<usize>,
     energy: f64,
     eid: u8,
-    scores: &BTreeMap<String, JadeTargetScore>,
+    scores: impl Iterator<Item = (&'a String, &'a AllyScore)>,
 ) -> Result<JadeBack, String> {
     let r = Rates::at(stars)?;
-    let mut variables = BTreeMap::from([
-        (jade::CHARGE.into(), 0.),
-        (ENHANCED.into(), 0.),
-        (PAWN.into(), 0.),
-        (IN_FOLLOW.into(), 0.),
-    ]);
-    for (id, &input) in scores {
+    let mut collector_scores = BTreeMap::new();
+    for (id, input) in scores {
         let score = collector_score(input)
             .ok_or_else(|| format!("unsupported Jade AI inputs for {id:?}: {input:?}"))?;
-        variables.insert(target_score_key(id), score);
+        collector_scores.insert(id.clone(), score);
     }
     let mut modifiers = BTreeMap::new();
-    let mut register = |name: &str, definition| {
-        let id = format!("cw/jade/{owner}/{name}");
-        modifiers.insert(id.clone(), definition);
-        id
+    let mut register = |key: ModifierKey, definition| {
+        modifiers.insert(key, definition);
+        ScopedModifier { owner, key }
     };
     // 行动速度随基本区速度动态变化。额外区转化是否也受倍率影响待实测。
     let speed = register(
-        "speed",
+        SPEED,
         status(vec![PropertyChange {
             property: Property::Conversion {
                 target: Attribute::Speed,
@@ -372,10 +393,10 @@ pub(crate) fn back(
             bonus(Property::CritDamage, r.collector_crit),
         ])
     };
-    let contract = register("collector", collector_status.clone());
+    let contract = register(COLLECTOR, collector_status.clone());
     // Stats 提供入场攻击力。暂以此为百分比加攻基数，待账号白值接入后核对。
     let pawn = register(
-        "pawn",
+        PAWN_BUFF,
         ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks: 99,
@@ -385,31 +406,30 @@ pub(crate) fn back(
             ])
         },
     );
-    let mut opening = vec![apply(&speed, Target::SelfUnit)];
-    let mut sign = vec![apply(&contract, Target::ContextTarget)];
-    let boost =
-        (eid >= 1).then(|| register("e1", status(vec![bonus(Property::DamageBonus, 0.32)])));
+    let mut opening = vec![apply(speed, Target::SelfUnit)];
+    let mut sign = vec![apply(contract, Target::ContextTarget)];
+    let boost = (eid >= 1).then(|| register(E1, status(vec![bonus(Property::DamageBonus, 0.32)])));
     let crit = (eid >= 2).then(|| {
         register(
-            "e2",
+            E2,
             status(vec![bonus(Property::Bonus(Attribute::CritRate), 0.18)]),
         )
     });
-    for rank in [3, 5] {
+    for (rank, key) in [(3, E3), (5, E5)] {
         if eid >= rank {
             let id = register(
-                &format!("e{rank}"),
+                key,
                 status(vec![bonus(
                     Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus),
                     0.03,
                 )]),
             );
-            opening.push(apply(&id, Target::AllAllies));
+            opening.push(apply(id, Target::AllAllies));
         }
     }
     let ignore = (eid >= 4).then(|| {
         register(
-            "e4",
+            E4,
             ModifierDefinition {
                 lifetime: Some(Lifetime {
                     event: BattleEvent::TurnEnd,
@@ -422,7 +442,7 @@ pub(crate) fn back(
     });
     // 1237–1320：仅其他收债人扣血，每次攻击先扣一次，再按存活命中名单附伤。
     let front_attack = when(
-        has(&contract, Target::EventSource),
+        has(contract, Target::EventSource),
         vec![
             Effect::ConsumeHp {
                 cost: HpCost::Max { ratio: 0.02 },
@@ -444,11 +464,11 @@ pub(crate) fn back(
             Property::ElementResistancePenetration(Element::Quantum),
             0.20,
         ));
-        let id = register("e6", own);
-        sign.push(apply(&id, Target::SelfUnit));
-        on_loss.push(remove(&id, Target::SelfUnit));
+        let id = register(E6, own);
+        sign.push(apply(id, Target::SelfUnit));
+        on_loss.push(remove(id, Target::SelfUnit));
         Effect::Conditional {
-            condition: has(&id, Target::SelfUnit),
+            condition: has(id, Target::SelfUnit),
             then_effects: vec![
                 contract_damage(&r),
                 when(outside_follow.clone(), vec![charge(true)]),
@@ -460,27 +480,21 @@ pub(crate) fn back(
     };
 
     // 68–72、410–422、3421–3447：开战与每个回合开始检查前台契约。
-    // 直接在监听中施加免费用的自动战技。指定人仅覆盖开战选人，重签重新选存活前台。
-    let select = |area, order| Effect::WithTargets {
+    // Add01_Common_RandomWeight01 的 0.001 权重暂只用于最高分并列时破同分。
+    let automatic = Effect::WithTargets {
         selection: TargetSelection {
-            area,
-            order,
+            area: TargetArea::RosterRow(BattleRow::Front),
+            order: if !collector_scores.is_empty() {
+                TargetOrder::HighestScore
+            } else {
+                TargetOrder::Formation
+            },
             count: Some(1),
             ..TargetSelection::new(TargetSide::Friendly)
         },
-        effects: sign.clone(),
+        effects: sign,
     };
-    // Add01_Common_RandomWeight01 的 0.001 权重暂只用于最高分并列时破同分。
-    let order = if scores.is_empty() {
-        TargetOrder::Formation
-    } else {
-        TargetOrder::HighestScore
-    };
-    let automatic = select(TargetArea::RosterRow(BattleRow::Front), order);
-    if let Some(i) = collector {
-        opening.push(select(TargetArea::Ally(i), TargetOrder::Formation));
-    }
-    let absent = missing(&contract, Target::AllAllies);
+    let absent = missing(contract, Target::AllAllies);
     let mut retry = on_loss.clone();
     retry.push(automatic);
     let renew = when(absent.clone(), retry);
@@ -496,13 +510,13 @@ pub(crate) fn back(
         effects,
     };
     Ok(JadeBack {
-        variables,
+        scores: collector_scores,
         modifiers,
         charged: jade::charged_watch(),
         actions: [
             basic(&r),
-            ultimate(&r, energy, ignore.as_deref()),
-            follow_up(&r, &pawn, boost.as_deref(), crit.as_deref()),
+            ultimate(&r, energy, ignore),
+            follow_up(&r, pawn, boost, crit),
         ],
         opening,
         triggers: vec![
@@ -512,7 +526,7 @@ pub(crate) fn back(
             trigger(
                 BattleEvent::Death,
                 Some(owner),
-                vec![remove(&contract, Target::AllAllies)],
+                vec![remove(contract, Target::AllAllies)],
             ),
             trigger(BattleEvent::AttackCompleted, None, vec![front_attack]),
             trigger(BattleEvent::AttackCompleted, Some(owner), vec![self_attack]),

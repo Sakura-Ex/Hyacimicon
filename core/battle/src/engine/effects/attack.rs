@@ -8,9 +8,11 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Damage { .. }
+            | Effect::AttackSegment { .. }
             | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
             | Effect::ElationDamage { .. }
+            | Effect::SplitElationDamage { .. }
             | Effect::PerformerSequence
             | Effect::PerformerArea { .. }
             | Effect::DynamicDamage { .. }
@@ -19,6 +21,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }
             | Effect::DynamicBounce { .. }
+            | Effect::PreselectedVolley { .. }
     )
 }
 
@@ -36,10 +39,13 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
     match effect {
         Effect::AttackFinish
         | Effect::AdditionalDamage { .. }
+        | Effect::CriticalAdditionalDamage { .. }
+        | Effect::ElationAdditionalDamage { .. }
         | Effect::AdditionalBreakDamage { .. }
         | Effect::Toughness { .. }
         | Effect::DynamicToughness { .. }
         | Effect::DynamicElementalToughness { .. }
+        | Effect::FixedElementalToughness { .. }
         | Effect::ElementalToughness { .. }
         | Effect::ImaginaryToughness { .. }
         // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。
@@ -421,10 +427,11 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 每个手动标记各结算一组。先结算角色奖励，再通知 AfterAttack 和本组受击者。
+    /// 每组先结算超击破和角色奖励，再通知 AfterAttack 和本组受击者。
     fn finish_attack_group(&mut self, actor: usize, action: &str) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
+        self.finish_group_super_breaks(actor, action)?;
         self.character_attack_group_end(actor, action)?;
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
         self.attack.any_insert_hit |= insert_hit;

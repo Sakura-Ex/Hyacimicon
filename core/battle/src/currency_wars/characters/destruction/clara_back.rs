@@ -1,9 +1,14 @@
-//! 4.7 S2 后台 110702。dfdfe3337 的 GridFightRoleStar、GridFightBackBESkillConfig、
+//! 克拉拉 S2 后台 110702。4.8.0（1d1c113d0）的 GridFightRoleStar、GridFightBackBESkillConfig、
 //! GridFightBackRoleRank、GridFightRankAttachment、GridFightClaraEnhance。
-//! 行号对应 BattleEvent_GridFight_S2_Klara_00_Ability.json，参数由同名 Config 绑定。
+//! 行为依据 BattleEvent_GridFight_S2_Klara_00_Ability.json，参数由同名 Config 绑定。
 use super::clara_front::Upgrades;
 use crate::{
-    characters::{attack_hit, destruction::clara::register},
+    characters::{
+        attack_hit,
+        destruction::clara::{
+            apply, change as bonus, register, CHARGE, ENHANCED, MARK, SKILL, ULTIMATE,
+        },
+    },
     elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -15,31 +20,18 @@ use crate::{
 };
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
 
-const SKILL: &str = "clara.skill";
-const ULTIMATE: &str = "clara.ultimate";
-const COUNTER: &str = "clara.enhanced";
-const MARK: &str = "clara.mark";
-const CHARGE: &str = "clara.charge";
-const PASSIVE: &str = "clara.back.passive";
-const TEAM: &str = "clara.back.team";
-const BOOST: &str = "clara.back.counter_bonus";
-const LUCK: &str = "clara.back.luck";
-const VULNERABLE: &str = "clara.back.vulnerability";
-const DEFENSE: &str = "clara.back.defense";
+const PASSIVE: ModifierKey = ModifierKey::new("clara.back.passive");
+const TEAM: ModifierKey = ModifierKey::new("clara.back.team");
+const BOOST: ModifierKey = ModifierKey::new("clara.back.counter_bonus");
+const LUCK: ModifierKey = ModifierKey::new("clara.back.luck");
+const VULNERABLE: ModifierKey = ModifierKey::new("clara.back.vulnerability");
+const DEFENSE: ModifierKey = ModifierKey::new("clara.back.defense");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -56,13 +48,6 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 
-fn bonus(property: Property, amount: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(amount),
-    }
-}
-
 fn set_charge(value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: CHARGE.into(),
@@ -71,17 +56,23 @@ fn set_charge(value: Expr) -> Effect {
     }
 }
 
+/// 敌方整次攻击结束后再检查剩余次数，群攻和多段命中共用一次入队。
 fn counter_request() -> Effect {
     let charge = Expr::Variable { key: CHARGE.into() };
     Effect::Conditional {
-        condition: Condition::Compare {
-            left: charge.clone(),
-            comparison: Comparison::Greater,
-            right: n(0.),
+        condition: Condition::All {
+            conditions: vec![
+                Condition::EnemyAttackHitFront,
+                Condition::Compare {
+                    left: charge.clone(),
+                    comparison: Comparison::Greater,
+                    right: n(0.),
+                },
+            ],
         },
         then_effects: vec![Effect::RequestCounterOnAllyAttacked {
-            action: COUNTER.into(),
-            // 1969–2009。原攻击者失效时，从存活敌人中随机补选。
+            action: ENHANCED.into(),
+            // 原攻击者失效时，从存活敌人中随机补选。
             on_invalid: CounterFallback::RandomEnemy,
             on_queued: vec![set_charge(Expr::Subtract {
                 left: charge.into(),
@@ -119,7 +110,7 @@ fn group(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
-// 2558–2749。群伤循环次数随改造增加，标记追伤固定四段，按总弹数均摊。
+/// 群伤循环次数随改造增加，标记追伤固定四段，按总弹数均摊。
 fn skill(input: &CharacterBuild, ratio: f64, upgrades: &Upgrades) -> Action {
     let missiles = 4. + upgrades.extra;
     let marked = Effect::Conditional {
@@ -151,7 +142,7 @@ fn skill(input: &CharacterBuild, ratio: f64, upgrades: &Upgrades) -> Action {
             target: SelfUnit,
         },
     ];
-    // 2753–2902。两种减益在全部伤害结束后各施加一次。
+    // 两种减益在全部伤害结束后各施加一次。
     if upgrades.vulnerability > 0. {
         effects.push(apply(VULNERABLE, AllEnemies));
     }
@@ -172,6 +163,7 @@ fn skill(input: &CharacterBuild, ratio: f64, upgrades: &Upgrades) -> Action {
     }
 }
 
+/// 后台终结技刷新四次强化反击，六魂另加两次。改造 2004 随后追加免费战技。
 fn ultimate(input: &CharacterBuild, upgrades: &Upgrades, cost: f64) -> Action {
     let mut effects = vec![set_charge(n(if input.eidolons >= 6 { 6. } else { 4. }))];
     if upgrades.auto_skill {
@@ -190,19 +182,20 @@ fn ultimate(input: &CharacterBuild, upgrades: &Upgrades, cost: f64) -> Action {
     }
 }
 
+/// 后台反击在伤害前叠加幸运一击增益，完成主目标和虚影伤害后挂标。
 fn counter(input: &CharacterBuild, upgrades: &Upgrades, ratio: f64) -> Action {
     let mut effects = vec![apply(BOOST, SelfUnit)];
     if upgrades.luck > 0. {
         effects.push(apply(LUCK, SelfUnit));
     }
     if upgrades.energy > 0. {
-        // 1286–1301 使用 AddValue，计入能量恢复效率。
+        // 使用 AddValue，计入能量恢复效率。
         effects.push(Effect::RegenerateEnergy {
             amount: n(upgrades.energy),
             target: SelfUnit,
         });
     }
-    // 1318–1546。虚影基础倍率并入主目标和相邻命中。各相邻目标再受一段，
+    // 虚影基础倍率并入主目标和相邻命中。各相邻目标再受一段，
     // 并从各自的位置向两侧扩散，允许中心目标再次受击。
     let extra = upgrades.coordinated;
     let insert = AttackType::Insert;
@@ -222,7 +215,7 @@ fn counter(input: &CharacterBuild, upgrades: &Upgrades, ratio: f64) -> Action {
         Effect::AttackFinish,
     ]);
     Action {
-        id: COUNTER.into(),
+        id: ENHANCED.into(),
         kind: ActionKind::FollowUp,
         effects,
         energy_cost: 0.,
@@ -232,6 +225,7 @@ fn counter(input: &CharacterBuild, upgrades: &Upgrades, ratio: f64) -> Action {
     }
 }
 
+/// 后台由战斗事件自动施放群攻和终结技，强化反击按前台受击事件登记。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -244,13 +238,15 @@ pub(crate) fn install(
     let owner = scene.owner().to_owned();
     let base_strength = [200., 320., 2000.][i];
     scene.set_panel_base(Some(base_strength), Some(base_strength), 2.25, 0.1)?;
-    if scene.has_ultimate_resource() || scene.value(CHARGE).is_some() {
+    if scene.has_ultimate_resource() {
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
-    scene.set_value(CHARGE.into(), 0.);
+    scene.set_variable(CHARGE, 0.)?;
     scene.set_automatic();
+    // 4.8 后台默认攻击只参与选敌，群攻仍覆盖全体敌人。
+    scene.prefer_common_attack(SKILL, Element::Physical, [0, 20], true);
     register(scene, MARK, status(vec![]))?;
-    // 191–210。Skill02 第四项是后台速度倍率，读取基本区后写入额外区。
+    // Skill02 第四项是后台速度倍率，读取基本区后写入额外区。
     let mut passive = vec![PropertyChange {
         property: Property::Conversion {
             target: Attribute::Speed,
@@ -308,14 +304,10 @@ pub(crate) fn install(
         ]);
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
-    scene.set_insert_ability_priority(COUNTER, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(ENHANCED.name(), InsertAbilityPriority::Attack);
     scene.add_triggers([
         trigger(BattleEvent::Revive, Some(&owner), opening),
-        trigger(
-            BattleEvent::AfterFrontTargetAttacked,
-            None,
-            vec![counter_request()],
-        ),
+        trigger(BattleEvent::AttackCompleted, None, vec![counter_request()]),
     ]);
 
     // GridFightTraitMazebuffS2 110000031–042。天命模组使用同一改造的二级参数。

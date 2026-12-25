@@ -17,7 +17,8 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// ByBaseDamage 用关卡基础量和目标防御面板，不叠加触发者的输出乘区。
+    /// `ByBaseDamage` 按关卡基础量结算，主目标和分摊者各自提供防御、抗性与易伤。
+    /// 触发者保留命中和击杀归属，伤害公式排除其输出加成，包括花火「谜诡」提供的易伤。
     pub(super) fn trait_hit(
         &mut self,
         actor: usize,
@@ -53,7 +54,7 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     state.record_attack_recipient(actor, victim, target);
                     let (input, retention) =
-                        state.hit_input(victim, amount, &attacker, Some(element))?;
+                        state.hit_input(None, victim, amount, &attacker, Some(element))?;
                     let damage = math::damage_with_retention(&input, false, retention)?;
                     let mut hit = DamageResult::plain(damage);
                     state.split_hit(
@@ -64,7 +65,7 @@ impl<F: DamageFormula> State<'_, F> {
                         &mut hit,
                         |state, target, _| {
                             let (input, retention) =
-                                state.hit_input(target, amount, &attacker, Some(element))?;
+                                state.hit_input(None, target, amount, &attacker, Some(element))?;
                             math::damage_with_retention(&input, false, retention)
                         },
                     )?;
@@ -86,6 +87,26 @@ impl<F: DamageFormula> State<'_, F> {
         sequence: DamageSequence,
         target: Target,
     ) -> Result<(), String> {
+        self.elation_hit_at(
+            actor,
+            action,
+            element,
+            (ratio, self.elation_points(actor)),
+            sequence,
+            target,
+        )
+    }
+
+    /// 固定本段使用的笑点或好活当赏，面板及目标防御仍在命中时读取。
+    pub(super) fn elation_hit_at(
+        &mut self,
+        actor: usize,
+        action: &str,
+        element: Element,
+        (ratio, points): (f64, f64),
+        sequence: DamageSequence,
+        target: Target,
+    ) -> Result<(), String> {
         let moment = self
             .input
             .mechanics
@@ -95,7 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
         let base = finite(
             moment.hit_base(
                 ratio,
-                self.elation_multiplier(actor, self.elation_points(actor)),
+                self.elation_multiplier(actor, points),
                 self.extra_moment_multiplier(actor, sequence),
                 self.total(actor, Attribute::Elation)?,
             ),

@@ -1,7 +1,81 @@
-//! 一次终结技内的连续操作。每次提交仅执行所选效果，不经过回合或插入队列。
+//! 同一次行动内的连续操作。每次提交仅执行所选效果，沿用外层行动和攻击帧。
 use super::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 读取当前忆灵与主人共享的施放条件。主人资源优先于生命阈值。
+    pub(super) fn breath_skill(&self, actor: usize, rule: &'a BreathSequence) -> &'a str {
+        let unit = &self.units[actor];
+        let charged = self
+            .memosprite_owner(actor)
+            .is_some_and(|owner| self.sequence_value(owner, &rule.ardor) > 0.);
+        if charged || unit.hp > unit.health.max_hp * rule.cost_fraction {
+            &rule.breath
+        } else {
+            &rule.finish
+        }
+    }
+
+    /// 已完成倒数第二个回合时，下一次行动必须连续施放至终演。
+    pub(super) fn can_end_breath(&self, actor: usize, rule: &BreathSequence) -> bool {
+        self.memosprite_owner(actor).is_some_and(|owner| {
+            self.sequence_value(owner, &rule.turns) + 1. < f64::from(rule.limit)
+        })
+    }
+
+    /// 初次选招与连续施放使用相同的生命、替代资源和回合限制。
+    pub(in crate::engine) fn breath_allows(&self, actor: usize, skill: &Action) -> bool {
+        let Some(rule) = self
+            .input
+            .mechanics
+            .breath_sequences
+            .get(self.units[actor].spec.id)
+        else {
+            return true;
+        };
+        if skill.id == rule.claw {
+            return self.can_end_breath(actor, rule);
+        }
+        skill.kind != ActionKind::Skill || skill.id == self.breath_skill(actor, rule)
+    }
+
+    /// 只在可重复的战技进入连续操作，首招选普攻或终演时按普通回合结算。
+    pub(super) fn breath_sequence(
+        &self,
+        actor: usize,
+        action: ActionId,
+    ) -> Option<&'a BreathSequence> {
+        let unit = &self.units[actor];
+        self.input
+            .mechanics
+            .breath_sequences
+            .get(unit.spec.id)
+            .filter(|rule| unit.spec.actions.get(action).id == rule.breath)
+    }
+
+    /// 手动可用普攻结束，自动选择当前可用的战技。子动作复用外层吐息的攻击帧。
+    pub(super) fn advance_breath(
+        &mut self,
+        mut segment: Segment,
+        rule: &'a BreathSequence,
+        choice: Option<ActionId>,
+    ) -> Result<(), String> {
+        let actor = segment.actor;
+        let skill = self.units[actor].spec.actions.get(segment.action);
+        let selected = match choice {
+            Some(id) => id,
+            None => self.sequence_action(actor, self.breath_skill(actor, rule))?,
+        };
+        let child = self.units[actor].spec.actions.get(selected);
+        self.combo_segment(actor, &skill.id, &child.effects)?;
+        if selected == segment.action && self.units[actor].alive() && self.has_segment_target(actor)
+        {
+            segment.index += 1;
+            self.segment = Some(segment);
+            return Ok(());
+        }
+        self.finish_action(actor, skill, None)
+    }
+
     /// 返回当前终结技的定目标连击配置，普通动作与独立追击不进入子动作选择。
     pub(in crate::engine) fn combo(
         &self,
@@ -34,6 +108,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.segment.is_some_and(|s| {
             self.charge_sequence(s.actor, s.action).is_some()
                 || self.combo(s.actor, s.action).is_some()
+                || self.breath_sequence(s.actor, s.action).is_some()
         })
     }
 
@@ -96,6 +171,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         choice: Option<ActionId>,
     ) -> Result<(), String> {
         let mut segment = self.segment.take().ok_or("missing sequence")?;
+        if let Some(rule) = self.breath_sequence(segment.actor, segment.action) {
+            return self.advance_breath(segment, rule, choice);
+        }
         if let Some(rule) = self.combo(segment.actor, segment.action) {
             let actor = segment.actor;
             let id = if let Some(id) = choice {

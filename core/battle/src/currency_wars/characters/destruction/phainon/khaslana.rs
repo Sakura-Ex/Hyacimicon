@@ -8,19 +8,21 @@ use crate::{
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
-const SKILL: &str = "phainon.back.skill";
-const COUNT: &str = "phainon.back.targets";
-const DAMAGE: &str = "phainon.back.damage";
+pub(crate) const SKILL: ActionKey = ActionKey::new("phainon.back.skill");
+const FORM: ModifierKey = ModifierKey::new("phainon.back.form");
+const TEAM: ModifierKey = ModifierKey::new("phainon.back.team");
+const COUNT: VariableKey = VariableKey::new(0, "phainon.back.targets");
+const DAMAGE: VariableKey = VariableKey::new(1, "phainon.back.damage");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn var(key: &str) -> Expr {
+fn var(key: VariableKey) -> Expr {
     Expr::Variable { key: key.into() }
 }
 
-fn set(key: &str, value: Expr) -> Effect {
+fn set(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,
@@ -81,11 +83,16 @@ fn skill(input: &CharacterBuild, i: usize) -> Action {
     }
 }
 
+/// 队伍增益按施加者区分，阵亡时撤回，复活时重新施加。六魂按每次攻击独立累计。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     i: usize,
 ) -> Result<(), String> {
+    scene.set_variable(COUNT, 0.)?;
+    if input.eidolons >= 6 {
+        scene.set_variable(DAMAGE, 0.)?;
+    }
     scene.disable_energy();
     scene.add_action(skill(input, i));
     let owner = scene.owner().to_owned();
@@ -132,8 +139,8 @@ pub(super) fn install(
             ));
         }
     }
-    let form_id = format!("phainon.back.form/{owner}");
-    let team_id = format!("phainon.back.team/{owner}");
+    let form_id = format!("{}/{owner}", FORM.name());
+    let team_id = format!("{}/{owner}", TEAM.name());
     for (id, properties) in [(&form_id, form), (&team_id, team)] {
         scene
             .register_modifier(

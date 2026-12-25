@@ -1,6 +1,7 @@
-//! 4.7.0 dfdfe3337，AvatarSkillConfig 151101..104、151129，AvatarSkillTreeConfig
+//! 4.8 1d1c113d0，AvatarSkillConfig 151101..104、151129，AvatarSkillTreeConfig
 //! 1511101..103，Avatar_Nihilux_10_Ability 的 Skill21、PointB2 和 PointB3。
 //! GridFight 覆写保留普通招式。151121 用作 Skill21 独立追击的本地动作 ID。
+//! 两种形态的 Skill01 新增选敌阵型，Skill02 仍为 FriendSelect，排除自身和忆灵。
 pub(crate) mod assembly;
 use crate::{
     elements::Element,
@@ -14,33 +15,73 @@ pub(crate) mod debt;
 mod rules;
 
 use std::collections::BTreeMap;
-pub const AHA_EMANATOR: &str = "aha.emanator";
-pub const AHA_MANIFOLD: &str = "aha.manifold";
-pub const AHA_THRESHOLD: &str = "aha.threshold";
-pub const AHA_CRIT: &str = "aha.crit";
-pub const AHA_BASIC: &str = "151101";
-pub const AHA_SKILL: &str = "151102";
-pub const AHA_ULTIMATE: &str = "151103";
-pub const AHA_FOLLOW_UP: &str = "151121";
 
-/// 3701511 试用等级，三行迹，零星魂。基础伤害沿用 AhaMoment 中的组装值。
+/// 阿哈本体与玩法形态共用的动作、状态和变量键。
+pub(crate) mod aha_keys {
+    use crate::model::{ActionKey, ModifierKey, VariableKey};
+
+    /// 令使状态。
+    pub(crate) const EMANATOR: ModifierKey = ModifierKey::new("aha.emanator");
+    /// 万相状态。
+    pub(crate) const MANIFOLD: ModifierKey = ModifierKey::new("aha.manifold");
+    /// 本轮笑点奖励的领取标记。
+    pub(crate) const THRESHOLD: VariableKey = VariableKey::new(0, "aha.threshold");
+    /// 上次终结技后是否已因队友治疗或护盾获得愿望。
+    pub(super) const SUPPORT_USED: VariableKey = VariableKey::new(1, "aha.support_used");
+    /// 天赋的全队暴击伤害加成。
+    pub(crate) const CRIT: ModifierKey = ModifierKey::new("aha.crit");
+    /// 普攻。
+    pub(crate) const BASIC: ActionKey = ActionKey::new("151101");
+    /// 指定令使的战技。
+    pub(crate) const SKILL: ActionKey = ActionKey::new("151102");
+    /// 终结技。
+    pub(crate) const ULTIMATE: ActionKey = ActionKey::new("151103");
+    /// 战技触发的独立追击。
+    pub(crate) const FOLLOW_UP: ActionKey = ActionKey::new("151121");
+    /// 本体按欢愉技等级结算的压轴。
+    pub(super) const FINALE: ActionKey = ActionKey::new("151120");
+}
+
+/// 令使状态的诊断名称。
+pub const AHA_EMANATOR: &str = aha_keys::EMANATOR.name();
+/// 万相状态的诊断名称。
+pub const AHA_MANIFOLD: &str = aha_keys::MANIFOLD.name();
+/// 笑点奖励领取标记的诊断名称。
+pub const AHA_THRESHOLD: &str = aha_keys::THRESHOLD.name();
+/// 天赋暴伤加成的诊断名称。
+pub const AHA_CRIT: &str = aha_keys::CRIT.name();
+/// 普攻的诊断名称。
+pub const AHA_BASIC: &str = aha_keys::BASIC.name();
+/// 战技的诊断名称。
+pub const AHA_SKILL: &str = aha_keys::SKILL.name();
+/// 终结技的诊断名称。
+pub const AHA_ULTIMATE: &str = aha_keys::ULTIMATE.name();
+/// 战技追击的诊断名称。
+pub const AHA_FOLLOW_UP: &str = aha_keys::FOLLOW_UP.name();
+
+/// 整队组装生成的阿哈配置。技能等级已含星魂加级，基础伤害由队伍的阿哈时刻提供。
 #[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
     derive(serde::Deserialize, serde::Serialize),
-    serde(default, deny_unknown_fields)
+    serde(deny_unknown_fields)
 )]
 pub struct AhaBuild {
+    /// 星魂数决定入场愿力、万相档位、队友好活当赏和首次终结技奖励。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub eidolons: u8,
     pub basic_level: u8,
     pub elation_level: u8,
     pub skill_level: u8,
     pub ultimate_level: u8,
     pub talent_level: u8,
-    pub initial_wish: f64,
-    pub initial_punchlines: f64,
+    /// 追击时追加令使伤害并回复战技点。
     pub point_b1: bool,
+    /// 每次终结技后，首次获得队友治疗或护盾时增加愿望。
     pub point_b2: bool,
+    /// 开场行动提前，并按速度档位提高欢愉度。
     pub point_b3: bool,
+    /// 按队员实例编号记录令使追加伤害的属性。
     pub ally_elements: BTreeMap<String, Element>,
     /// 组装方提供含装备修正的 DamageCarry 权重，同权重按编队顺序。
     pub carry_weights: BTreeMap<String, f64>,
@@ -48,26 +89,7 @@ pub struct AhaBuild {
     pub break_damage: Option<BreakDamage>,
 }
 
-impl Default for AhaBuild {
-    fn default() -> Self {
-        Self {
-            basic_level: 5,
-            elation_level: 10,
-            skill_level: 8,
-            ultimate_level: 8,
-            talent_level: 8,
-            initial_wish: 0.,
-            initial_punchlines: 0.,
-            point_b1: true,
-            point_b2: true,
-            point_b3: true,
-            ally_elements: BTreeMap::new(),
-            carry_weights: BTreeMap::new(),
-            break_damage: None,
-        }
-    }
-}
-
+/// 星神上阵时登记的完整配置，基础形态和货币战争形态共用。
 #[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -75,44 +97,50 @@ impl Default for AhaBuild {
     serde(deny_unknown_fields)
 )]
 pub struct AhaStar {
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub full: Option<AhaBuild>,
+    /// 本体技能、行迹、队友元素与选人权重。
+    pub build: AhaBuild,
+    /// 星神的队员实例编号。
     pub owner: String,
+    /// 在参演者之后施放的压轴动作编号。
     pub finale: String,
+    /// 货币战争形态启用扩展万相，允许后台参演者受提拔。
     pub extended_manifold: bool,
 
+    /// 玩法形态额外赋予令使的欢愉度。
     pub emanator_elation: f64,
+    /// 玩法形态额外赋予令使的暴击伤害。
     pub emanator_crit_damage: f64,
 }
 
-const B2: &str = "aha.support_used";
+/// 组装时一次安装本体动作、状态、变量、开场效果和事件监听。
 pub(crate) struct BaseKit {
     pub actions: Vec<Action>,
-    pub modifiers: Vec<(String, ModifierDefinition)>,
-    pub variables: Vec<(String, f64)>,
+    pub modifiers: Vec<(ModifierKey, ModifierDefinition)>,
+    pub variables: Vec<(VariableKey, f64)>,
     pub opening: Vec<Effect>,
     pub triggers: Vec<Trigger>,
 }
 
+/// 将固定数值写入效果表达式。
 fn value(value: f64) -> Expr {
     Expr::Constant { value }
 }
+/// 为阿哈本人增加一点愿望。
 fn wish() -> Effect {
     Effect::UltimateResource {
         amount: value(1.),
         target: Target::SelfUnit,
     }
 }
+/// 记录本次终结技前的援助奖励是否已领取。
 fn support_used(n: f64) -> Effect {
     Effect::SetDynamicValue {
-        key: B2.into(),
+        key: aha_keys::SUPPORT_USED.into(),
         value: value(n),
         target: Target::SelfUnit,
     }
 }
+/// 以阿哈为持有者监听事件，由调用方限定事件主体和动作。
 fn trigger(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
@@ -125,20 +153,22 @@ fn trigger(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
         effects,
     }
 }
-pub(crate) fn wish_after(owner: &str, id: &str) -> Trigger {
+/// 指定动作完成时为施放者增加一点愿望。
+pub(crate) fn wish_after(owner: &str, id: ActionKey) -> Trigger {
     Trigger {
         subject: Some(owner.into()),
         action: Some(id.into()),
         ..trigger(owner, BattleEvent::ActionEnd, vec![wish()])
     }
 }
+/// 构造全局唯一增益，指定计时事件时按持有者的三次事件计时。
 fn buff(
-    id: &str,
+    id: ModifierKey,
     stats: &[(Attribute, f64)],
     tick: Option<BattleEvent>,
-) -> (String, ModifierDefinition) {
+) -> (ModifierKey, ModifierDefinition) {
     (
-        id.into(),
+        id,
         ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
@@ -157,14 +187,16 @@ fn buff(
         },
     )
 }
-fn apply(id: &str, target: Target) -> Effect {
+/// 向指定目标施加一层阿哈增益。
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         stacks: value(1.),
         target,
     }
 }
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+/// 按普攻回点、战技耗点的规则构造本体动作。
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -175,6 +207,7 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
         effects,
     }
 }
+/// 构造一段量子欢愉伤害，启用韧性时追加对应削韧。
 fn segment(build: &AhaBuild, ratio: f64, amount: f64, target: Target) -> Vec<Effect> {
     let element = Element::Quantum;
     let mut effects = vec![Effect::ElationDamage {
@@ -196,6 +229,7 @@ fn segment(build: &AhaBuild, ratio: f64, amount: f64, target: Target) -> Vec<Eff
     effects
 }
 
+/// 按一至十五级查表，将百分数换成倍率。
 fn growth(level: u8) -> f64 {
     [
         20., 22., 24., 26., 28., 30., 32.5, 35., 37.5, 40., 42., 44., 46., 48., 50.,
@@ -203,31 +237,57 @@ fn growth(level: u8) -> f64 {
         / 100.
 }
 
-pub(crate) fn base_finale(level: u8) -> Result<Action, String> {
-    if !(1..=15).contains(&level) {
+/// 本体压轴的十级倍率和基础分摊比例。
+pub(crate) fn base_finale() -> Finale {
+    Finale {
+        id: aha_keys::FINALE,
+        ratio: 0.6,
+        share: 0.2,
+    }
+}
+/// 压轴动作和愿望触发器共用同一个动作键。
+pub(crate) struct Finale {
+    pub id: ActionKey,
+    /// 十级欢愉技的量子属性群攻倍率。
+    pub ratio: f64,
+    /// 群攻后按本次时刻累计伤害分摊的比例。
+    pub share: f64,
+}
+
+impl Finale {
+    /// 两种形态共用 Skill04_Phase02。群攻按等级成长，四魂将原分摊比例乘以 1.25。
+    pub(crate) fn action(self, build: &AhaBuild) -> Action {
+        let Self { id, ratio, share } = self;
+        let ratio = ratio * (growth(build.elation_level) / growth(10));
+        let share = if build.eidolons >= 4 {
+            share * 1.25
+        } else {
+            share
+        };
+        Action {
+            id: id.into(),
+            kind: ActionKind::Elation,
+            sp_cost: 0,
+            sp_gain: 0,
+            energy_cost: 0.,
+            energy_gain: 0.,
+            effects: vec![
+                Effect::ElationDamage {
+                    element: Element::Quantum,
+                    ratio,
+                    target: Target::AllEnemies,
+                },
+                Effect::SplitMomentDamage { ratio: share },
+            ],
+        }
+    }
+}
+
+/// 由加级后的技能等级和行迹构造本体，压轴由各形态单独安装。
+pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
+    if !(1..=15).contains(&b.elation_level) {
         return Err("invalid elation level".into());
     }
-    Ok(finale("151120".into(), 1.5 * growth(level), 0.2))
-}
-pub(crate) fn finale(id: String, ratio: f64, share: f64) -> Action {
-    Action {
-        id,
-        kind: ActionKind::Elation,
-        sp_cost: 0,
-        sp_gain: 0,
-        energy_cost: 0.,
-        energy_gain: 0.,
-        effects: vec![
-            Effect::ElationDamage {
-                element: Element::Quantum,
-                ratio,
-                target: Target::AllEnemies,
-            },
-            Effect::SplitMomentDamage { ratio: share },
-        ],
-    }
-}
-pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
     if !(1..=10).contains(&b.basic_level)
         || [b.skill_level, b.ultimate_level, b.talent_level]
             .iter()
@@ -239,7 +299,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
     let skill = growth(b.skill_level);
     let ult = 0.4 + growth(b.ultimate_level) * 4.;
     let basic = action(
-        AHA_BASIC,
+        aha_keys::BASIC,
         ActionKind::Basic,
         segment(
             b,
@@ -249,18 +309,18 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         ),
     );
     let cast = action(
-        AHA_SKILL,
+        aha_keys::SKILL,
         ActionKind::Skill,
         vec![
             Effect::RemoveModifier {
-                id: AHA_EMANATOR.into(),
+                id: aha_keys::EMANATOR.into(),
                 target: Target::AllAllies,
                 from_any_source: true,
             },
-            apply(AHA_EMANATOR, Target::AbilityTarget),
+            apply(aha_keys::EMANATOR, Target::AbilityTarget),
             Effect::Request {
                 kind: RequestKind::FollowUp,
-                action: Some(AHA_FOLLOW_UP.into()),
+                action: Some(aha_keys::FOLLOW_UP.into()),
                 target: Target::SelfUnit,
             },
         ],
@@ -271,7 +331,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         hit.push(Effect::SkillPoints { amount: value(1.) });
     }
     let follow = action(
-        AHA_FOLLOW_UP,
+        aha_keys::FOLLOW_UP,
         ActionKind::FollowUp,
         vec![Effect::WithAttackTypeAlias {
             original: AttackType::Elation,
@@ -281,7 +341,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
     );
     let mut effects = vec![
         Effect::AdvanceMoment { fraction: 0.2 },
-        apply(AHA_MANIFOLD, Target::SelfUnit),
+        apply(aha_keys::MANIFOLD, Target::SelfUnit),
     ];
     effects.extend(segment(b, ult, 20., Target::AllEnemies));
     effects.push(Effect::Repeat {
@@ -292,7 +352,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         }],
     });
     let ultimate = action(
-        AHA_ULTIMATE,
+        aha_keys::ULTIMATE,
         ActionKind::Ultimate,
         vec![Effect::WithAttackTypeAlias {
             original: AttackType::Elation,
@@ -301,14 +361,14 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         }],
     );
     let mut triggers = vec![
-        wish_after(owner, AHA_BASIC),
-        wish_after(owner, AHA_SKILL),
+        wish_after(owner, aha_keys::BASIC),
+        wish_after(owner, aha_keys::SKILL),
         trigger(
             owner,
             BattleEvent::TurnStart,
             vec![Effect::Conditional {
                 condition: Condition::HasModifier {
-                    id: AHA_EMANATOR.into(),
+                    id: aha_keys::EMANATOR.into(),
                     target: Target::EventSource,
                 },
                 then_effects: vec![wish()],
@@ -316,9 +376,13 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
             }],
         ),
     ];
-    let mut opening = vec![Effect::GainPunchlines {
-        amount: b.initial_punchlines,
-    }];
+    let mut opening = Vec::new();
+    if b.eidolons >= 1 {
+        opening.push(Effect::UltimateResource {
+            amount: value(5.),
+            target: Target::SelfUnit,
+        });
+    }
     if b.point_b3 {
         opening.push(Effect::Advance {
             fraction: 0.3,
@@ -338,7 +402,9 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
                             },
                             Condition::EventSourceIsTeammate,
                             Condition::Compare {
-                                left: Expr::Variable { key: B2.into() },
+                                left: Expr::Variable {
+                                    key: aha_keys::SUPPORT_USED.into(),
+                                },
                                 comparison: Comparison::Equal,
                                 right: value(0.),
                             },
@@ -351,29 +417,55 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         }
         triggers.push(Trigger {
             subject: Some(owner.into()),
-            action: Some(AHA_ULTIMATE.into()),
+            action: Some(aha_keys::ULTIMATE.into()),
             ..trigger(owner, BattleEvent::ActionEnd, vec![support_used(0.)])
         });
     }
+    // 151131 SkillAeon 的 OnAfterSkillUse 只在本场首次终结技后发放六魂奖励。
+    if b.eidolons >= 6 {
+        triggers.push(Trigger {
+            subject: Some(owner.into()),
+            action: Some(aha_keys::ULTIMATE.into()),
+            uses: 1,
+            ..trigger(
+                owner,
+                BattleEvent::ActionEnd,
+                vec![
+                    Effect::GainPunchlines { amount: 100. },
+                    Effect::AdvanceMoment { fraction: 1. },
+                ],
+            )
+        });
+    }
+    // AvatarSkillConfig 151129 的第二级由二魂解锁。
+    let (crit, ignore) = if b.eidolons >= 2 {
+        (0.20, 0.60)
+    } else {
+        (0.12, 0.30)
+    };
     Ok(BaseKit {
         actions: vec![cast, basic, ultimate, follow],
         modifiers: vec![
-            buff(AHA_EMANATOR, &[(Attribute::Elation, skill * 0.5)], None),
             buff(
-                AHA_MANIFOLD,
+                aha_keys::EMANATOR,
+                &[(Attribute::Elation, skill * 0.5)],
+                None,
+            ),
+            buff(
+                aha_keys::MANIFOLD,
                 &[
-                    (Attribute::CritRate, 0.12),
-                    (Attribute::DefenseIgnore, 0.30),
+                    (Attribute::CritRate, crit),
+                    (Attribute::DefenseIgnore, ignore),
                 ],
                 Some(BattleEvent::TurnStart),
             ),
             buff(
-                AHA_CRIT,
+                aha_keys::CRIT,
                 &[(Attribute::CritDamage, growth(b.talent_level))],
                 Some(BattleEvent::TurnEnd),
             ),
         ],
-        variables: vec![(AHA_THRESHOLD.into(), 0.), (B2.into(), 0.)],
+        variables: vec![(aha_keys::THRESHOLD, 0.), (aha_keys::SUPPORT_USED, 0.)],
         opening,
         triggers,
     })

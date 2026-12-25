@@ -1,4 +1,4 @@
-//! 内置自动战斗。只读战况和候选，返回选招与目标。会话负责操作权和执行。
+//! 内置自动战斗。选招只读战况，执行时按需从目标随机流抽选加分者。
 //! 角色用场景配置提供偏好。外部策略可以独立选择任何合法操作。
 use super::*;
 
@@ -63,6 +63,68 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = self.runtime_actor_index(op.actor);
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(op.action);
+        let rules = &self.input.mechanics;
+        if let Some(rule) = self.ally_action_rule(actor, action) {
+            if let Some((id, minimum)) = &rule.required_status {
+                if self.sp[self.side(actor)] < *minimum
+                    || !self.modifier_index.has(&unit.modifiers, id)
+                {
+                    return false;
+                }
+            }
+            if rule.needs_energy
+                && !self.candidates(actor, true).any(|i| {
+                    self.accepts_primary(actor, action, i) && self.can_restore_ally_energy(actor, i)
+                })
+            {
+                return false;
+            }
+        }
+        if action.kind == ActionKind::Ultimate
+            && rules.auto_wait_for_team_action.contains(unit.spec.id)
+            && self.condition(actor, &Condition::CurrentActorInTeam) == Ok(true)
+        {
+            return false;
+        }
+        if let Some(rule) = rules
+            .auto_blast_attacks
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            let scores = &rules.break_blast_targets[unit.spec.id];
+            let points = usize::from(self.sp[self.side(actor)]);
+            let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
+            let basic = self
+                .candidates(actor, !unit.ally)
+                .map(|i| self.common_attack_score(i, scores[&rule.attack]).0)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let Ok(Some((_, skill))) = self.best_blast(actor, scores[&action.id]) else {
+                return false;
+            };
+            if skill + bonus < basic {
+                return false;
+            }
+        }
+        if let Some(rule) = rules
+            .auto_marked_attacks
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if !self.prefer_marked_attack(actor, rule) {
+                return false;
+            }
+        }
+        if let Some(rule) = self
+            .input
+            .mechanics
+            .auto_healing
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if !self.should_heal(actor, rule) {
+                return false;
+            }
+        }
         if self
             .basic_enhancement(actor)
             .is_some_and(|rule| action.id == rule.cancel)
@@ -77,7 +139,15 @@ impl<F: DamageFormula> State<'_, F> {
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))
         {
-            if self.modifier_index.has(&unit.modifiers, id) {
+            let threshold = self
+                .input
+                .mechanics
+                .auto_skip_below_sp
+                .get(unit.spec.id)
+                .and_then(|actions| actions.get(&action.id));
+            if threshold.is_none_or(|&limit| self.sp[self.side(actor)] < limit)
+                && self.modifier_index.has(&unit.modifiers, id)
+            {
                 return false;
             }
         }
@@ -85,6 +155,71 @@ impl<F: DamageFormula> State<'_, F> {
             && self
                 .ally_choice(actor, action)
                 .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
+    }
+
+    /// 只统计可选敌人，在一次遍历中同时求出单攻最高分。平分沿用动作登记顺序。
+    fn prefer_marked_attack(&self, actor: usize, rule: &AutoMarkedAttack) -> bool {
+        let unit = &self.units[actor];
+        let Some(&scoring) = self
+            .input
+            .mechanics
+            .break_blast_targets
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&rule.attack))
+        else {
+            return false;
+        };
+        let mut marked = 0;
+        let mut best = f64::NEG_INFINITY;
+        for target in self.candidates(actor, !unit.ally) {
+            if self
+                .modifier_index
+                .has(&self.units[target].modifiers, &rule.modifier)
+            {
+                marked += 1;
+            }
+            best = best.max(self.common_attack_score(target, scoring).0);
+        }
+        let points = usize::from(self.sp[self.side(actor)]);
+        let base = rule.by_sp.get(points).or_else(|| rule.by_sp.last());
+        let bonus = rule.by_count.get(marked).or_else(|| rule.by_count.last());
+        matches!((base, bonus), (Some(a), Some(b)) if best.is_finite() && a + b >= best)
+    }
+
+    /// 与实际选人使用同一批候选，按当前生命比较治疗与普攻。平分沿用动作注册顺序。
+    fn should_heal(&self, actor: usize, rule: &AutoHeal) -> bool {
+        let unit = &self.units[actor];
+        let Some(i) = self.lowest_hp_target(actor, unit.ally) else {
+            return false;
+        };
+        let patient = &self.units[i];
+        let hp = patient.hp / patient.health.max_hp;
+        match rule {
+            AutoHeal::AtMost(limit) => hp <= *limit,
+            AutoHeal::CompareAttack { curve, attack } => {
+                let Some(score) = curve.windows(2).find_map(|pair| {
+                    let (x, y) = pair[0];
+                    let (end, value) = pair[1];
+                    (x <= hp && hp <= end && x < end)
+                        .then(|| y + (value - y) * (hp - x) / (end - x))
+                }) else {
+                    return false;
+                };
+                let Some(&scoring) = self
+                    .input
+                    .mechanics
+                    .break_blast_targets
+                    .get(unit.spec.id)
+                    .and_then(|actions| actions.get(attack))
+                else {
+                    return false;
+                };
+                score > 0.
+                    && self
+                        .candidates(actor, !unit.ally)
+                        .all(|target| self.common_attack_score(target, scoring).0 <= score)
+            }
+        }
     }
 
     /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
@@ -139,7 +274,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 调用方省略主目标时沿用内置选人。显式指定时由执行入口校验。
     pub(super) fn default_primary(
-        &self,
+        &mut self,
         actor: usize,
         action: &Action,
         summon: bool,
@@ -155,6 +290,33 @@ impl<F: DamageFormula> State<'_, F> {
             return self.preferred_ally(actor, action);
         }
         let preferred = if !summon && self.units[actor].ally {
+            if let Some(rule) = self
+                .input
+                .mechanics
+                .enemy_scores
+                .get(self.units[actor].spec.id)
+                .and_then(|actions| actions.get(&action.id))
+            {
+                return self.scored_primary(actor, rule);
+            }
+            if let Some(&rule) = self
+                .input
+                .mechanics
+                .break_blast_targets
+                .get(self.units[actor].spec.id)
+                .and_then(|actions| actions.get(&action.id))
+            {
+                if matches!(
+                    rule.single,
+                    SingleAttackScoring::Health
+                        | SingleAttackScoring::HealthWithNeighborFactor { .. }
+                ) {
+                    if let Some(marked) = self.preferred_enemy(actor, action) {
+                        return Ok(Some(marked));
+                    }
+                }
+                return self.break_blast_target(actor, rule);
+            }
             self.preferred_enemy(actor, action)
         } else {
             None
@@ -164,20 +326,77 @@ impl<F: DamageFormula> State<'_, F> {
             .or_else(|| self.lowest_hp_target(actor, !self.units[actor].ally)))
     }
 
-    fn preferred_ally(&self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
-        let Some(weights) = self.front_weights(actor, action) else {
-            return Ok(self.lowest_hp_target(actor, true));
+    /// 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
+    fn can_restore_ally_energy(&self, actor: usize, target: usize) -> bool {
+        let unit = &self.units[target];
+        actor != target && unit.energy < unit.spec.max_energy
+    }
+
+    fn preferred_ally(&mut self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
+        let rule = self.ally_action_rule(actor, action);
+        let needs_energy = rule.is_some_and(|r| r.needs_energy);
+        let preference = self
+            .input
+            .mechanics
+            .ally_preferences
+            .get(self.units[actor].spec.id)
+            .and_then(|a| a.get(&action.id));
+        let promoted = preference
+            .and_then(|p| p.promoted.as_ref())
+            .filter(|_| self.elation_promoted(actor));
+        let random = if let Some(bonus) = preference.and_then(|p| p.random_bonus) {
+            let mut ids: Vec<_> = self
+                .candidates(actor, true)
+                .filter(|&i| self.accepts_primary(actor, action, i))
+                .filter(|&i| !needs_energy || self.can_restore_ally_energy(actor, i))
+                .collect();
+            if ids.is_empty() {
+                return Ok(None);
+            }
+            Some((self.draw_by_score(actor, &action.id, &mut ids)?, bonus))
+        } else {
+            None
         };
+        let weights = self
+            .front_weights(actor, action)
+            .or_else(|| preference.map(|p| &p.weights));
+        if weights.is_none() && rule.is_none() {
+            return Ok(self.lowest_hp_target(actor, true));
+        }
         let mut best = None;
         for i in self.candidates(actor, true) {
-            if !self.accepts_primary(actor, action, i) {
+            if !self.accepts_primary(actor, action, i)
+                || (needs_energy && !self.can_restore_ally_energy(actor, i))
+            {
                 continue;
             }
             let weight = weights
-                .get(self.units[i].spec.id)
+                .and_then(|w| w.get(self.units[i].spec.id))
                 .copied()
                 .unwrap_or_default();
-            let score = (weight, self.total(i, Attribute::Attack)?);
+            let weight = weight
+                + promoted
+                    .filter(|(owner, _)| owner == self.units[i].spec.id)
+                    .map_or(0., |(_, bonus)| *bonus);
+            let mut weight = weight
+                + random
+                    .filter(|(target, _)| *target == i)
+                    .map_or(0., |(_, bonus)| bonus);
+            if let Some(rule) = rule {
+                for (id, add, multiply) in &rule.score_modifiers {
+                    if self
+                        .modifier_index
+                        .resolve(id)
+                        .is_some_and(|key| self.units[i].modifiers.has_source(key, actor))
+                    {
+                        weight = (weight + add) * multiply;
+                    }
+                }
+            }
+            let score = (
+                finite(weight, "ally score")?,
+                self.total(i, Attribute::Attack)?,
+            );
             if best.is_none_or(|(previous, _)| score > previous) {
                 best = Some((score, i));
             }

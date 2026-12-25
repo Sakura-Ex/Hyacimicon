@@ -1,11 +1,12 @@
-//! 4.7 S2 后台 150402。dfdfe3337 GridFightBackBESkillConfig、GridFightRoleStar、
+//! 4.8.0 S2 后台 150402。1d1c113d0 GridFightBackBESkillConfig、GridFightRoleStar、
 //! GridFightBackRoleRank 和 GridFightRankSkillModify。行号对应
 //! BattleEvent_GridFight_S2_Ashveil_00_Ability.json，动态参数由同名 Config 绑定。
 pub(crate) mod assembly;
 use crate::{
     characters::hunt::ashveil::{
-        action, apply, bonus, can_spend, energy, mark, record_spent, repeat, reset_spent, scope,
-        spend_four, status, times, when, Rules, FOLLOW_BONUS,
+        action, apply, bonus, can_spend, energy, mark, record_spent, remove, repeat, reset_spent,
+        scope, spend_four, status, times, when, Rules, BAIT, ENHANCED_FOLLOW_UP, ENHANCED_PENDING,
+        FOLLOW_BONUS, FOLLOW_UP, SKILL, ULTIMATE,
     },
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -15,30 +16,31 @@ use crate::{
 use std::collections::BTreeMap;
 use Target::{AllEnemies, SelfUnit};
 
-const PASSIVE: &str = "ashveil.passive";
+const PASSIVE: ModifierKey = ModifierKey::new("ashveil.passive");
 
+/// 按星级组装后的后台面板和技能配置。
 pub(crate) struct Kit {
     pub front: f64,
     pub back: f64,
     pub charge: f64,
-    pub modifiers: BTreeMap<String, ModifierDefinition>,
-    pub bait_actions: [&'static str; 2],
+    pub modifiers: BTreeMap<ModifierKey, ModifierDefinition>,
+    pub bait_actions: [ActionKey; 3],
     pub actions: Vec<Action>,
     pub opening: Vec<Effect>,
     pub triggers: Vec<Trigger>,
 }
 
+/// 普通追击在出手时花费充能，首段后回能一次，整次攻击结束后增加婪酣。
 fn normal(r: &Rules<'_>, main: f64) -> Action {
-    // 1836、2145–2269。在出手时花费，首段后只回一次能量，攻击收尾后叠层。
     let mut effects = r.follow_hits(main, 10., true);
     effects.push(Effect::AttackFinish);
     effects.extend(r.gain(2.));
-    action(ASHVEIL_FOLLOW_UP, ActionKind::FollowUp, effects)
+    action(FOLLOW_UP, ActionKind::FollowUp, effects)
 }
 
+/// 强化追击首击三段，每轮消耗四层婪酣追加群攻，尾击再结算一次完整天赋伤害。
 fn enhanced(r: &Rules<'_>, main: f64, feast: f64, enemies: u32) -> Action {
-    // 2995、5157–5544。首击三段，尾击另算一次完整天赋伤害。
-    let mut effects = Vec::new();
+    let mut effects = vec![remove(ENHANCED_PENDING, SelfUnit)];
     for fraction in [0.334, 0.333, 0.333] {
         effects.extend(r.hit(
             main * fraction,
@@ -77,9 +79,10 @@ fn enhanced(r: &Rules<'_>, main: f64, feast: f64, enemies: u32) -> Action {
         effects.push(r.refund());
         effects = scope(effects);
     }
-    action(ASHVEIL_ENHANCED_FOLLOW_UP, ActionKind::FollowUp, effects)
+    action(ENHANCED_FOLLOW_UP, ActionKind::FollowUp, effects)
 }
 
+/// 按后台技能表读取倍率。三星的战技附伤与强化追击追加伤害分别取 20 和 3.6。
 pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Result<Kit, String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
@@ -121,7 +124,7 @@ pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Re
             ));
         }
     }
-    modifiers.insert(PASSIVE.into(), status(passive));
+    modifiers.insert(PASSIVE, status(passive));
     let mut opening = vec![apply(PASSIVE, SelfUnit)];
     opening.extend(r.opening());
     // 961–1128、9716–9789。退场和转阶段都先增加两层婪酣，再补回饲饵与减防。
@@ -130,26 +133,24 @@ pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Re
     enemy_transition.extend(mark());
     let mut revive = opening.clone();
     revive.extend(mark());
-    let triggers = vec![
+    let mut triggers = vec![
         r.trigger(BattleEvent::WaveStart, None, mark()),
         r.trigger(BattleEvent::EnemyReinforced, None, mark()),
         r.trigger(BattleEvent::EnemyDefeated, None, enemy_transition.clone()),
         r.trigger(BattleEvent::EnemyPhaseChanged, None, enemy_transition),
         // 796–890。只看前台本次攻击命中的旧标记。无充能仍固定回能。
-        r.on_attack(Condition::FrontAttackHitModifier {
-            id: ASHVEIL_BAIT.into(),
-        }),
-        r.memosprite_enter(),
+        r.on_attack(Condition::FrontAttackHitModifier { id: BAIT.into() }),
         r.trigger(BattleEvent::Death, Some(&input.owner), r.cleanup()),
         r.trigger(BattleEvent::Revive, Some(&input.owner), revive),
     ];
+    triggers.extend(r.aura_triggers());
     Ok(Kit {
         front: [100., 160., 220.][i],
         back: [200., 320., 2000.][i],
         // 1148–1176 直接读取 SkillP01 前两项，覆盖后台面板显示的 3/5。
         charge: 2.,
         modifiers,
-        bait_actions: [ASHVEIL_SKILL, ASHVEIL_FOLLOW_UP],
+        bait_actions: [SKILL, ULTIMATE, FOLLOW_UP],
         actions: vec![
             // 463–519、618。旧饵附伤使用独立倍率，后台不消耗战技点。
             r.skill(main, extra, 0),

@@ -663,3 +663,102 @@ fn auto_uses_skill_when_one_skill_point_is_available() {
         close(state(&simulate(&s, 42).unwrap(), "k").energy, energy);
     }
 }
+
+#[test]
+fn every_rank_forks_before_choosing_the_follow_up_target_and_spends_one_charge() {
+    for id in [1005, 100502] {
+        for rank in 0..=6 {
+            let mut b = build(id);
+            b.eidolons = rank;
+            let mut s = scene(b, 3);
+            // 排除开场魅惑行动，固定第二次行动为卡芙卡追击。
+            s.mechanics
+                .mind_control_excluded
+                .extend(["f0".into(), "f1".into(), "f2".into()]);
+            ally_hit(&mut s, 400.);
+            s.max_actions = 2;
+            let mut original = BattleSession::new(&s, 42).unwrap();
+            let d = super::next_decision(&mut original);
+            close(super::observed(&d, "k").dynamic_values["kafka.charge"], 2.);
+            let fork = original.fork().unwrap();
+            let run =
+                |session, t| super::play_steps(&s, session, &[(1, ActionKind::Basic, Some(t))]);
+            let left = run(fork, "f0");
+            let right = run(original, "f2");
+            for r in [&left, &right] {
+                assert_eq!(
+                    state(r, "k").dynamic_values["kafka.charge"],
+                    1.,
+                    "id={id} rank={rank} k={:?}",
+                    state(r, "k")
+                );
+                close(state(r, "k").energy, 10.);
+            }
+            close(state(&left, "f0").hp, state(&right, "f2").hp);
+            close(state(&left, "f2").hp, state(&right, "f0").hp);
+            close(state(&left, "f1").hp, state(&right, "f1").hp);
+            assert_eq!(state(&left, "f1").hp < 1e6, id == 100502);
+        }
+    }
+}
+
+#[test]
+fn boss_and_fallback_filtering_distinguish_self_harm_from_exclusion() {
+    for ordinary in [true, false] {
+        let mut s = control_scene(1, 3);
+        for id in ["f0", "f1", "f2"] {
+            s.mechanics.boss_enemies.insert(id.into());
+        }
+        s.mechanics.mind_control_fallback.insert("f0".into());
+        s.mechanics.mind_control_excluded.insert("f2".into());
+        if !ordinary {
+            s.mechanics.mind_control_excluded.insert("f1".into());
+        }
+        for seed in 0..8 {
+            let r = simulate(&s, seed).unwrap();
+            for id in ["f0", "f1", "f2"] {
+                let has = |key| state(&r, id).modifiers.iter().any(|m| m.id == key);
+                assert_eq!(
+                    has(KAFKA_MIND_BOMB),
+                    id == if ordinary { "f1" } else { "f0" }
+                );
+                assert!(!has(KAFKA_MIND_CONTROL));
+            }
+        }
+    }
+}
+
+#[test]
+fn self_harm_fallback_is_still_eligible_for_mutual_control() {
+    let mut s = control_scene(1, 2);
+    s.mechanics.mind_control_fallback.insert("f0".into());
+    s.mechanics.boss_enemies.insert("f1".into());
+    let r = simulate(&s, 42).unwrap();
+    assert!(state(&r, "f0")
+        .modifiers
+        .iter()
+        .any(|m| m.id == KAFKA_MIND_CONTROL));
+    assert!(state(&r, "f1").hp < 1e6);
+}
+
+#[test]
+fn reconfiguring_a_monster_replaces_control_class_and_hit_count() {
+    let mut s = control_scene(1, 2);
+    let m = &mut s.mechanics;
+    let hits = std::num::NonZeroU8::new(3);
+    for uid in 300303..=300305 {
+        m.configure_kafka_enemy("f0", 123, uid, 4, hits);
+        assert!(m.mind_control_resistant.contains("f0"));
+        assert!(m.mind_control_fallback.contains("f0"));
+        assert!(!m.mind_control_hits.contains_key("f0"));
+        m.configure_kafka_enemy("f0", 123, 1, 1, hits);
+        assert_eq!(m.mind_control_hits["f0"], 3);
+        assert!(!m.mind_control_fallback.contains("f0"));
+        assert!(!m.mind_control_resistant.contains("f0"));
+        assert!(!m.mind_control_excluded.contains("f0"));
+        m.configure_kafka_enemy("f0", 3012033, uid, 1, hits);
+        assert!(m.mind_control_excluded.contains("f0"));
+        assert!(!m.mind_control_hits.contains_key("f0"));
+        assert!(!m.mind_control_fallback.contains("f0"));
+    }
+}

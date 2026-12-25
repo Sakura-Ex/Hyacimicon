@@ -43,6 +43,34 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 保留已走距离。跨单位实时转化可能依赖另一名角色的状态。
     pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
+        for summon in &mut self.summons {
+            if summon.speed_links.is_empty() {
+                continue;
+            }
+            let axis = &mut self.axes[summon.axis];
+            let book = &self.units[axis.unit()].modifiers;
+            let mut bonus = 0.;
+            summon.speed_links.retain(|&(key, source)| {
+                let Some(status) = book
+                    .instances
+                    .iter()
+                    .find(|m| m.state.id == key && m.source_index == source && m.link.is_none())
+                else {
+                    return false;
+                };
+                for &(property, value) in &status.values {
+                    if property == Property::SummonSpeedAddedRatio {
+                        bonus += value * f64::from(status.state.stacks);
+                    }
+                }
+                true
+            });
+            let speed = summon.base_speed * (1. + bonus);
+            if speed <= 0. || !speed.is_finite() || !(DISTANCE / speed).is_finite() {
+                return Err(format!("invalid modified speed for summon {:?}", axis.id));
+            }
+            axis.speed = speed;
+        }
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
             let book = &self.units[actor].modifiers;
@@ -114,8 +142,8 @@ impl<F: DamageFormula> State<'_, F> {
                 let source = self.character_attribute(owner, stat)
                     + self.shield_attribute(owner, stat)
                     + bonus(owner);
-                value +=
-                    share * self.modified_attribute(owner, stat, Read::Total, parent, source)?;
+                value += share
+                    * self.modified_attribute::<false>(owner, stat, Read::Total, parent, source)?;
             }
             total += value;
         }
@@ -129,7 +157,7 @@ impl<F: DamageFormula> State<'_, F> {
         stat: Attribute,
         path: Option<&Path<'_>>,
     ) -> Result<f64, String> {
-        let value = self.attribute(owner, stat, Read::Total, path)?;
+        let value = self.attribute::<true>(owner, stat, Read::Total, path)?;
         Ok(match stat {
             Attribute::EnergyRegenRate | Attribute::IndependentMultiplier => value - 1.0,
             _ => value,
@@ -149,7 +177,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn total(&self, actor: usize, stat: Attribute) -> Result<f64, String> {
-        self.attribute(actor, stat, Read::Total, None)
+        self.attribute::<false>(actor, stat, Read::Total, None)
     }
 
     pub(super) fn evaluate(&self, owner: usize, value: &Expression) -> Result<f64, String> {
@@ -164,7 +192,7 @@ impl<F: DamageFormula> State<'_, F> {
         read: Read,
         path: Option<&Path<'_>>,
     ) -> Result<f64, String> {
-        let value = self.attribute(actor, stat, read, path)?;
+        let value = self.attribute::<false>(actor, stat, read, path)?;
         if stat == Attribute::DamageReduction {
             let retention = self.formula.retention(actor);
             if retention != 1.0 {
@@ -258,6 +286,12 @@ impl<F: DamageFormula> State<'_, F> {
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?].energy)
                 }
+                TargetValue::MaxToughness(target) => {
+                    let i = self.expression_target(owner, target)?;
+                    let unit = &self.units[i];
+                    self.checked_gauge(i, unit.toughness, "target toughness")?
+                        .ok_or_else(|| format!("missing max_toughness for {}", unit.spec.id))
+                }
                 TargetValue::Toughness(target, ratio) => {
                     let i = self.expression_target(owner, target)?;
                     let unit = &self.units[i];
@@ -274,9 +308,14 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
+    /// 按表达式所属单位解析单个绑定目标，缺失或传入群体选择器时报错。
+    pub(super) fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
         match target {
             Target::SelfUnit => Ok(owner),
+            Target::AbilityTargetMemosprite => self
+                .bound_target
+                .and_then(|i| self.owned_memosprite(i))
+                .ok_or_else(|| "missing ability target's living memosprite".into()),
             Target::OwnedMemosprite => self
                 .owned_memosprite(owner)
                 .ok_or_else(|| "missing living memosprite".into()),
@@ -345,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    fn attribute(
+    fn attribute<const INHERITING: bool>(
         &self,
         actor: usize,
         stat: Attribute,
@@ -376,6 +415,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Attribute::EffectRes
             | Attribute::ControlRes
             | Attribute::SuperBreakBonus
+            | Attribute::OutgoingVulnerability
             | Attribute::BreakVulnerability => 0.0,
             Attribute::Taunt => stats.taunt,
             Attribute::DefenseReduction => stats.defense_reduction,
@@ -391,7 +431,7 @@ impl<F: DamageFormula> State<'_, F> {
         let base =
             base + self.character_attribute(actor, stat) + self.shield_attribute(actor, stat);
         let base = base + self.field_attribute(actor, stat, parent)?;
-        let value = self.modified_attribute(actor, stat, read, parent, base)?;
+        let value = self.modified_attribute::<INHERITING>(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
             if let Some(rule) = self.listeners.performers.critical.get(&actor) {
                 return rule.adjust(stat, value, &self.performer_values(actor), &|| {
@@ -399,7 +439,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let raw = stats.crit_rate
                         + self.character_attribute(actor, crit)
                         + self.shield_attribute(actor, crit);
-                    self.modified_attribute(actor, crit, read, parent, raw)
+                    self.modified_attribute::<INHERITING>(actor, crit, read, parent, raw)
                 });
             }
         }
@@ -422,7 +462,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 结算时直接使用承伤倍率，避免很小的倍率经两次相减后丢失。
     pub(super) fn damage_retention(&self, actor: usize) -> Result<f64, String> {
         let unit = &self.units[actor];
-        let base = self.modified_attribute(
+        let base = self.modified_attribute::<false>(
             actor,
             Attribute::DamageReduction,
             Read::Total,
@@ -437,10 +477,10 @@ impl<F: DamageFormula> State<'_, F> {
         let base = self
             .weakness_override(actor)
             .map_or(base, |adjust| adjust(base));
-        self.modified_attribute(actor, Attribute::Resistance, Read::Total, None, base)
+        self.modified_attribute::<false>(actor, Attribute::Resistance, Read::Total, None, base)
     }
 
-    fn modified_attribute(
+    fn modified_attribute<const INHERITING: bool>(
         &self,
         actor: usize,
         stat: Attribute,
@@ -487,6 +527,14 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
+            if INHERITING
+                && instance
+                    .values
+                    .iter()
+                    .any(|&(p, v)| p == Property::ExcludeFromInheritance && v > 0.)
+            {
+                continue;
+            }
             let stacks = f64::from(instance.state.stacks);
             for &(property, value) in &instance.values {
                 if property.attribute() == Some(stat)
@@ -495,8 +543,11 @@ impl<F: DamageFormula> State<'_, F> {
                     match property {
                         Property::AttackAddedRatio => delta += base_attack() * value * stacks,
                         Property::VulnerabilityOnce => delta += value,
+                        Property::VulnerabilityPerGroup { size } => {
+                            delta += value * f64::from(instance.state.stacks / size);
+                        }
                         Property::AttackBonusIfEffectHit { threshold_percent } => {
-                            let hit = self.attribute(
+                            let hit = self.attribute::<INHERITING>(
                                 actor,
                                 Attribute::EffectHit,
                                 Read::Total,
@@ -506,7 +557,21 @@ impl<F: DamageFormula> State<'_, F> {
                                 delta += base_attack() * value * stacks;
                             }
                         }
+                        Property::ZeroDefense if value > 0. => return Ok(0.),
                         Property::DefenseAddedRatio => defense_ratio += value * stacks,
+                        Property::OverflowCritDamage => {
+                            if read == Read::Basic {
+                                continue;
+                            }
+                            let rate = self.attribute::<INHERITING>(
+                                actor,
+                                Attribute::CritRate,
+                                Read::Basic,
+                                Some(&path),
+                            )?;
+                            // 层数提高暴击率，溢出部分只转化一次。
+                            delta += (rate - 1.).max(0.) * value;
+                        }
                         Property::SpeedAddedRatio => {
                             delta += value * unit.modifiers.base_speed * stacks
                         }

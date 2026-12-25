@@ -197,7 +197,7 @@ pub enum SpecialSkillPoint {
 pub enum AutoUltimate {
     /// `PROG_Default` 待设计。
     Default = 0,
-    /// `OnlyBuff` 待设计。
+    /// `OnlyBuff` 用于云璃本体和前台的格挡终结技。
     Buff = 10,
     /// `DamageAndBuff` 待设计。
     DamageAndBuff = 20,
@@ -333,7 +333,8 @@ pub enum FatalRescue {
     SelfRescue = -80,
     /// `AvatarReviveOthers` 已接入。
     AllyRescue = -70,
-    /// `CastoriceReviveOthers` 待设计。
+    /// `CastoriceReviveOthers` 遐蝶全局技「月茧」在角色自救和队友救援后响应，
+    /// 使本次行动中仍受到致命攻击的我方角色保留 1 点生命。
     CastoriceRescue = -69,
     /// `RogueBuff` 待设计。
     RogueBuff = -60,

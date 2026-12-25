@@ -35,7 +35,7 @@ fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
     for (id, properties, turns, max_stacks) in definitions {
         scene
             .register_modifier(
-                id,
+                id.name(),
                 ModifierDefinition {
                     stack_mode: if max_stacks > 1 {
                         StackMode::AddBySource
@@ -104,18 +104,22 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         ]);
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
-    let mut listen = |event, subject, action: Option<&str>, effects| {
+    let mut listen = |event, subject, action: Option<ActionKey>, effects| {
         scene.add_trigger(Trigger {
             owner: owner.clone(),
             event,
             subject,
-            action: action.map(str::to_owned),
+            action: action.map(String::from),
             uses: 0,
             effects,
             expires_on: None,
             duration: 0,
         })
     };
+    // 一魂在本体发动终结技时生效。实体继承增益，归队后本体继续计算剩余持续时间。
+    if b.eidolons >= 1 {
+        listen(BeforeSkillUse, me.clone(), Some(ULTIMATE), vec![apply(E1)]);
+    }
     if b.technique {
         listen(WaveStart, None, None, vec![request(TECHNIQUE)]);
     }
@@ -149,7 +153,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     );
     if b.traces.b2 {
         // 战斗开始提供的护盾也能触发；每个自然回合重新开放一次。
-        listen(TurnStart, None, None, vec![set(B2_USED, n(0.))]);
+        listen(TurnEnd, None, None, vec![set(B2_USED, n(0.))]);
         for event in [Heal, ShieldGained] {
             listen(
                 event,
@@ -165,11 +169,28 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
                 )],
             );
         }
+        // SkillTree02_SubListener 只在队友施技期间开放，首次回能即关闭。
+        listen(
+            BeforeSkillUse,
+            None,
+            None,
+            vec![when(
+                Condition::EventSourceIsTeammate,
+                vec![set(ENERGY_READY, n(1.))],
+            )],
+        );
+        listen(ActionEnd, None, None, vec![set(ENERGY_READY, n(0.))]);
         listen(
             EnergyGained,
             me.clone(),
             None,
-            vec![when(Condition::EventSourceIsTeammate, vec![flame(1.)])],
+            vec![when(
+                all(vec![
+                    Condition::EventSourceIsTeammate,
+                    at_least(ENERGY_READY, 1.),
+                ]),
+                vec![set(ENERGY_READY, n(0.)), flame(1.)],
+            )],
         );
     }
     // 退回本次实际到账的普通能量，保留独立结算的火种。

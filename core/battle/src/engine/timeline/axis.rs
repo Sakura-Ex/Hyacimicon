@@ -72,7 +72,10 @@ impl<'a> Axis<'a> {
         }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        !self.dormant && self.owner_present(units)
+        !self.dormant
+            && self.owner_present(units)
+            && !matches!(self.kind, AxisKind::Normal(id)
+                if units[id.0].modifiers.restricted(Permission::Timeline))
     }
 
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {
@@ -96,6 +99,10 @@ impl<'a> Axis<'a> {
 #[derive(Clone)]
 pub(in crate::engine) struct SummonAxis<'a> {
     pub axis: usize,
+    /// 召唤物自行改速时更新，主人加速结束后恢复到这个值。
+    pub base_speed: f64,
+    /// 记录施加时在场的召唤轴所关联的主人状态与施加者。
+    pub speed_links: Vec<(ModifierId, usize)>,
     pub action: &'a Action,
     pub modifiers: ModifierBook<'a>,
 }
@@ -108,8 +115,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis<'a>)> {
-        self.field.axes()[1..]
+        let ready = &self.ready_group;
+        ready
             .iter()
+            .filter(|&&i| self.axes[i].remaining == 0.)
+            .chain(self.field.axes()[1..].iter().filter(|&&i| {
+                ready.is_empty() || self.axes[i].remaining != 0. || !ready.contains(&i)
+            }))
             .map(|&i| (i, &self.axes[i]))
             .filter(|(_, axis)| axis.active(&self.units))
     }

@@ -214,6 +214,16 @@ impl<'a, F> Registry<'a, F> {
                         "persistent follow-up",
                     )?,
                 ),
+                PersistentResponse::ExtraTurnSkill { action } => (
+                    RequestKind::ExtraTurn,
+                    State::<F>::request_action_index(
+                        actions,
+                        &rule.owner,
+                        action,
+                        ActionKind::Skill,
+                        "persistent extra-turn skill",
+                    )?,
+                ),
                 PersistentResponse::FreeUltimate { action } => (
                     RequestKind::FreeUltimate,
                     State::<F>::request_action_index(
@@ -279,7 +289,9 @@ impl<'a, F> Registry<'a, F> {
                 ordered,
                 needs_enemy_target: matches!(
                     rule.response,
-                    PersistentResponse::FollowUp { .. } | PersistentResponse::FreeUltimate { .. }
+                    PersistentResponse::FollowUp { .. }
+                        | PersistentResponse::FreeUltimate { .. }
+                        | PersistentResponse::ExtraTurnSkill { .. }
                 ),
                 running: false,
             });
@@ -411,9 +423,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 普通事件可以先申请同一动作。持续监听与事件共用一份排队和执行状态。
     pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
+        if request.target_policy == state::TargetPolicy::ReplayUltimate {
+            return None;
+        }
         if !matches!(
             request.kind,
-            RequestKind::FollowUp | RequestKind::InsertEffects | RequestKind::FreeUltimate
+            RequestKind::FollowUp
+                | RequestKind::InsertEffects
+                | RequestKind::FreeUltimate
+                | RequestKind::ExtraTurn
         ) || request.summon.is_some()
         {
             return None;

@@ -38,7 +38,7 @@ pub(super) struct ActiveAction<'a> {
     by_summon: bool,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
-    definition: &'a Action,
+    pub(super) definition: &'a Action,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -140,6 +140,7 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
+            | Effect::AttackSegment { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
             Effect::Conditional {
                 then_effects,
@@ -164,7 +165,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map(|a| a.actor)
     }
 
-    /// 普攻从自身状态抵扣，返回实际战技点费用和抵扣状态的位置。
+    /// 先检查战技免耗，再计算强化普攻抵扣。返回实付点数和需要扣层的状态位置。
     pub(super) fn sp_payment(
         &self,
         actor: usize,
@@ -172,6 +173,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
     ) -> (u8, Option<usize>) {
         let cost = mode.sp_cost(action);
+        if cost > 0 && action.kind == ActionKind::Skill {
+            let unit = &self.units[actor];
+            if self
+                .input
+                .mechanics
+                .free_skill_modifiers
+                .get(unit.spec.id)
+                .is_some_and(|key| self.modifier_index.has(&unit.modifiers, key))
+            {
+                return (0, None);
+            }
+        }
         if cost == 0 || action.kind != ActionKind::Basic {
             return (cost, None);
         }
@@ -261,6 +274,56 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_if_new(request, None).map(|_| ())
     }
 
+    /// 使用当前动作的原始定义排队，监听者可以与施放者不同。
+    pub(super) fn replay_ultimate_or_extra_turn(&mut self) -> Result<(), String> {
+        let active = self
+            .current_action
+            .filter(|a| a.kind == ActionKind::Ultimate)
+            .ok_or("replay requires an ultimate")?;
+        let actor = active.actor;
+        if !self.units[actor].alive() || self.pending.has_pending_replay(actor) {
+            return Ok(());
+        }
+        if !self.affordable(actor, active.definition, CastMode::FreeUltimate) {
+            return self.request_replay_turn(actor);
+        }
+        let index = self.units[actor]
+            .spec
+            .actions
+            .find(&active.definition.id, |a| {
+                std::ptr::eq(a, active.definition)
+            })
+            .ok_or("missing replay action")?;
+        self.enqueue_if_new(
+            Pending {
+                actor,
+                kind: RequestKind::FreeUltimate,
+                summon: None,
+                action: Some(index),
+                primary_target: self.bound_target,
+                target_policy: state::TargetPolicy::ReplayUltimate,
+            },
+            Some(InsertActionPriority::Chain),
+        )?;
+        Ok(())
+    }
+
+    /// 原终结技受限时，沿用连播优先级和待执行标记。
+    pub(super) fn request_replay_turn(&mut self, actor: usize) -> Result<(), String> {
+        self.enqueue_if_new(
+            Pending {
+                actor,
+                kind: RequestKind::ExtraTurn,
+                summon: None,
+                action: None,
+                primary_target: None,
+                target_policy: state::TargetPolicy::ReplayUltimate,
+            },
+            Some(InsertActionPriority::Chain),
+        )
+        .map(|_| ())
+    }
+
     /// 没有预选动作时，顺序由发起回合的技能或玩法明确给出。
     pub(super) fn request_extra_turn(
         &mut self,
@@ -304,6 +367,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let w = self.listeners.persistent[index];
             if (request.kind == RequestKind::FollowUp
                 && self.pending.has_follow_up(w.actor, w.action))
+                || (request.kind == RequestKind::ExtraTurn
+                    && self.pending.has_extra_skill_turn(w.actor, w.action))
                 || !self.watch_can_cast(index)?
             {
                 return Ok(false);
@@ -454,6 +519,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 开战监听和传统召唤物都以主人为 actor，出队时由主人施放。
+    /// 全队增益和覆盖不可选队员的全队光环都无需绑定主目标。
     pub(super) fn request_area_skill(&mut self, actor: usize, id: &str) -> Result<(), String> {
         if !self.units[actor].alive() {
             return Ok(());
@@ -483,7 +549,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     matches!(
                         effect,
                         Effect::AddModifier {
-                            target: Target::AllAllies,
+                            target: Target::AllAllies | Target::TeamAuraRecipients,
                             ..
                         }
                     )
@@ -606,6 +672,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
             None,
         )
+    }
+
+    /// 同一动作等待期间合并重复请求。目标有效性和随机抽取留到执行资格检查之后。
+    pub(super) fn request_reactive_follow_up(
+        &mut self,
+        actor: usize,
+        id: &str,
+        prefer_source: bool,
+    ) -> Result<(), String> {
+        let index = self.unique_enemy_action(
+            actor,
+            id,
+            ActionKind::FollowUp,
+            "request_reactive_follow_up",
+        )?;
+        if self.pending.has_follow_up(actor, index) {
+            return Ok(());
+        }
+        self.enqueue(Pending {
+            actor,
+            summon: None,
+            kind: RequestKind::FollowUp,
+            action: Some(index),
+            primary_target: self
+                .event
+                .source
+                .and_then(Source::unit)
+                .filter(|_| prefer_source),
+            target_policy: state::TargetPolicy::EnemyOrRandom,
+        })
     }
 
     fn unique_enemy_action(
@@ -1066,6 +1162,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action: self.sequence_action(segment.actor, id)?.0,
                     });
                 }
+            } else if let Some(rule) = self.breath_sequence(segment.actor, segment.action) {
+                let claw = self
+                    .can_end_breath(segment.actor, rule)
+                    .then_some(rule.claw.as_str());
+                for id in std::iter::once(self.breath_skill(segment.actor, rule)).chain(claw) {
+                    legal.push(Operation {
+                        actor: self.observed_actor_index(segment.actor),
+                        action: self.sequence_action(segment.actor, id)?.0,
+                    });
+                }
             } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
                 self.sequence_choices(segment, rule, &mut legal)?;
             } else {
@@ -1238,7 +1344,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<usize>,
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
-        if !reselects_enemy(skill) {
+        let breath = self.breath_sequence(actor, action);
+        if breath.is_none() && !reselects_enemy(skill) {
             return self.act(actor, action, mode, primary);
         }
         let point = if matches!(mode, CastMode::ExtraTurn(_)) {
@@ -1247,6 +1354,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             DecisionPoint::NormalTurn
         };
         self.begin_action(actor, skill, None, mode, primary)?;
+        if let Some(rule) = breath {
+            let segment = Segment {
+                actor,
+                action,
+                offset: 0,
+                index: 1,
+                turn: Some(point),
+            };
+            return self.advance_breath(segment, rule, Some(action));
+        }
         self.advance_turn_segments(
             Segment {
                 actor,
@@ -1382,6 +1499,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
             || (mode == CastMode::Moment
                 && self.independents.moment_damage.is_none()
+                && self.independents.active_elation.is_none()
                 && !self
                     .input
                     .mechanics

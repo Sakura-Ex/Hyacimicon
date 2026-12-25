@@ -78,6 +78,8 @@ fn registration_keys_are_unique_and_cover_the_migrated_forms() {
         assert_eq!(character_registration(r.id).unwrap().base_id, r.base_id);
     }
     for (id, base, row) in [
+        (1321, 1321, BattleRow::Front),
+        (132102, 1321, BattleRow::Front),
         (1511, 1511, BattleRow::Front),
         (1513, 1513, BattleRow::Front),
         (151302, 1513, BattleRow::Front),
