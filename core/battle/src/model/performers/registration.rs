@@ -15,20 +15,48 @@ pub(crate) struct Registration<'a> {
 
 /// 当前动作的施放、攻击组结束、行动结束分别登记，追加命中标志按组重置。
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 pub(crate) struct Cast(pub ActionKind);
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心分派事件，角色实现启用后读取载荷")
+)]
 pub(crate) struct AttackEnd(pub bool);
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心分派事件，角色实现启用后读取载荷")
+)]
 pub(crate) struct ActionEnd(pub ActionKind);
 /// 本次获得量或消耗量，保持引擎原始精度。
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 pub(crate) struct Punchlines(pub f64);
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心分派事件，角色实现启用后读取载荷")
+)]
 pub(crate) struct Banger(pub f64);
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心分派事件，角色实现启用后读取载荷")
+)]
 pub(crate) struct Spent(pub u8);
 /// 控制来源和目标的阵营。
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 pub(crate) struct Control {
     pub source_ally: bool,
     pub target_ally: bool,
@@ -71,6 +99,10 @@ pub(crate) trait SpecialAttack: Sync {
 }
 /// 自身常驻加成与要求来源存活的团队加成分别筛选。
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 pub(crate) enum Scope {
     Allies,
     Personal,
@@ -96,6 +128,10 @@ pub(crate) trait Merrymaking: Sync {
 pub(crate) type Continuation = fn(&dyn Values) -> Result<Option<(ResourceId, f64)>, String>;
 
 /// 建场声明按顺序消费。事件参数类型决定处理器能读取的内容。
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 pub(crate) enum Rule<'a> {
     Attribute(Attribute, Scope, &'a dyn Bonus),
     /// 持有者的结界存在时，先应用可选的团队增量，再按比例分享来源属性。

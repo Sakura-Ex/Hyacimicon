@@ -153,6 +153,7 @@ fn revival_respects_cap_while_costs_use_maximum() {
     close(b.accumulated_hp_loss, 140.);
 }
 
+#[cfg(feature = "roster")]
 #[test]
 fn blade_recovery_respects_cap_while_costs_use_maximum() {
     let mut s = capped_health();
@@ -222,6 +223,7 @@ fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
     close(b.hp, 300.0);
 }
 
+#[cfg(feature = "roster")]
 #[test]
 fn blade_recalculates_support_and_incoming_damage_at_a_new_hp_step() {
     let mut s = setup();

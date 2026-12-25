@@ -528,12 +528,15 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
+    /// 角色组装登记的星神压轴。手写参演名单使用 [Self::aha_moment]。
+    #[cfg(feature = "roster")]
     pub aha: Option<AhaStar>,
     /// 角色组装时登记的规则及装队状态。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "CharacterRules::is_empty")
     )]
+    #[cfg(feature = "roster")]
     pub characters: CharacterRules,
     /// 友方伤害按实际损血占据敌人的可回复生命。
     #[cfg_attr(
@@ -1202,7 +1205,9 @@ impl Default for Mechanics {
             starskiff: None,
             aha_moment: None,
             elation_skills: BTreeMap::new(),
+            #[cfg(feature = "roster")]
             aha: None,
+            #[cfg(feature = "roster")]
             characters: CharacterRules::default(),
             hp_occupation: None,
             reporter_photos: Default::default(),

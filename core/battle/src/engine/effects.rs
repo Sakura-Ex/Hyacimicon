@@ -690,6 +690,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 #[cfg(not(feature = "diagnostics"))]
                 let _ = index;
             }
+            #[cfg(feature = "roster")]
             Effect::EmanatorDamage { ratio } => {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid emanator ratio".into());
@@ -767,6 +768,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     result?;
                 }
             }
+            #[cfg(feature = "roster")]
             Effect::Linked { event } => self.linked_event(actor, event)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
             Effect::SummonMemospriteAtHp { ref id, fraction } => {

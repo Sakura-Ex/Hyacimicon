@@ -24,6 +24,7 @@ mod assist;
 mod attributes;
 mod automatic;
 mod combat;
+#[cfg(feature = "roster")]
 mod companions;
 mod currency_wars;
 mod effects;

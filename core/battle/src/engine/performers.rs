@@ -96,7 +96,11 @@ pub(super) fn bind<'a>(
     modifiers: &super::modifier_index::ModifierIndex<'_>,
 ) -> Result<Index<'a>, String> {
     let mut index = Index::default();
-    for (id, registration) in s.mechanics.characters.performer_listeners() {
+    #[cfg(feature = "roster")]
+    let listeners = s.mechanics.characters.performer_listeners();
+    #[cfg(not(feature = "roster"))]
+    let listeners = std::iter::empty::<(&str, Registration<'_>)>();
+    for (id, registration) in listeners {
         let owner = s
             .allies
             .iter()
@@ -220,6 +224,10 @@ pub(super) fn bind<'a>(
     Ok(index)
 }
 
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 pub(super) struct Slots<'a> {
     pub(super) unit: &'a state::CombatUnit<'a>,
 }
@@ -229,6 +237,10 @@ impl Values for Slots<'_> {
     }
 }
 
+#[cfg_attr(
+    not(feature = "roster"),
+    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
+)]
 struct Dispatch<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: usize,
@@ -263,12 +275,7 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.state.elation_promoted(self.owner)
     }
     fn enhanced(&self) -> bool {
-        self.state
-            .input
-            .mechanics
-            .aha
-            .as_ref()
-            .is_some_and(|s| s.extended_manifold)
+        self.state.input.mechanics.extended_manifold()
     }
     fn gain_banger(&mut self, amount: f64) -> Result<(), String> {
         self.state.gain_banger(self.owner, amount)
@@ -309,12 +316,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .copied()
                 .unwrap_or(u.spec.stats.speed),
             promoted: self.elation_promoted(owner),
-            enhanced: self
-                .input
-                .mechanics
-                .aha
-                .as_ref()
-                .is_some_and(|s| s.extended_manifold),
+            enhanced: self.input.mechanics.extended_manifold(),
         }
     }
 

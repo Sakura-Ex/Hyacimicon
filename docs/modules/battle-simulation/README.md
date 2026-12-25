@@ -2,6 +2,15 @@
 
 [`battle-core`](../../../core/battle/src/lib.rs) 接收明确的参战单位、波次、动作、效果和战斗参数。调用方提供随机种子。战斗返回胜负、停止原因、耗时和单位状态，节点收益与跨场资源由调用方处理。
 
+## 独立构建战斗核心
+
+默认特性 `roster` 提供角色注册、整队组装和玩法角色。手写场景直接提供动作和效果，关闭默认特性即可单独构建战斗核心。作为依赖使用时设置 `default-features = false`。诊断和回放可单独开启，含角色专属配置的输入会被拒绝。
+
+```powershell
+cargo test --locked -p battle-core --no-default-features
+cargo test --locked -p battle-core --no-default-features --features diagnostics
+```
+
 ## 运行示例
 
 在仓库根目录执行。下列场景都随代码提供。

@@ -276,6 +276,7 @@ pub enum Effect {
         fraction: f64,
     },
     /// 令使作为独立伤害来源，沿用所在追击的命中流程。
+    #[cfg(feature = "roster")]
     EmanatorDamage {
         ratio: f64,
     },
@@ -290,6 +291,7 @@ pub enum Effect {
         ratio: f64,
     },
     /// 向施放者登记的联动规则发送角色定义的事件。
+    #[cfg(feature = "roster")]
     Linked {
         event: LinkSignal,
     },

@@ -9,7 +9,8 @@ publish.workspace = true
 description = "Deterministic, explicit-input battle simulation and Monte Carlo evaluation"
 
 [features]
-default = []
+default = ["roster"]
+roster = []
 diagnostics = ["currency-wars-rules/diagnostics", "dep:serde", "dep:serde_json"]
 
 [lints.rust]
@@ -38,7 +39,7 @@ name = "battle"
 
 [[example]]
 name = "benchmark_fork"
-required-features = ["diagnostics"]
+required-features = ["diagnostics", "roster"]
 
 [[example]]
 name = "benchmark_auto"
@@ -46,4 +47,4 @@ required-features = ["diagnostics"]
 
 [[example]]
 name = "benchmark_talents"
-required-features = ["diagnostics"]
+required-features = ["diagnostics", "roster"]

@@ -77,6 +77,7 @@ impl Default for CurrencyWarsPanel {
 
 impl CurrencyWarsPanel {
     /// 按当前星级覆盖指定行的基础强度和两项修正。未指定的行与已有增幅保持原值。
+    #[cfg(feature = "roster")]
     pub(crate) fn set_base(
         &mut self,
         front: Option<f64>,

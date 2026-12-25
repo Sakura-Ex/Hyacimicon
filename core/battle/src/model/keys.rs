@@ -1,6 +1,7 @@
 //! 角色在组装时用不同类型声明变量、动作和修饰。场景沿用原名，
 //! 引擎按持有者、动作表或本场修饰表解析编号。
 
+#[cfg(feature = "roster")]
 macro_rules! character_key {
     ($(#[$doc:meta])* $key:ident) => {
         $(#[$doc])*
@@ -42,6 +43,7 @@ pub(crate) struct VariableKey {
 
 impl VariableKey {
     /// 按角色本地编号声明变量，同一持有者内的编号和名称分别唯一。
+    #[cfg(any(feature = "roster", test))]
     pub(crate) const fn new(slot: u8, name: &'static str) -> Self {
         Self {
             slot: super::performers::ResourceId::new(slot),
@@ -72,14 +74,17 @@ impl From<VariableKey> for String {
     }
 }
 
+#[cfg(feature = "roster")]
 character_key!(
     /// 角色动作。引擎在当前行动者的动作表内按声明顺序筛选同名候选。
     ActionKey
 );
+#[cfg(feature = "roster")]
 character_key!(
     /// 修饰定义。引擎按本场编号查找定义，施加者由具体实例记录。
     ModifierKey
 );
+#[cfg(feature = "roster")]
 character_key!(
     /// 关联计时条。持有者用同一名称读取剩余行动值并匹配到期事件。
     TimerKey

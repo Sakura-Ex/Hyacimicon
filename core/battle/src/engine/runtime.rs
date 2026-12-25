@@ -5,11 +5,14 @@ pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn character_attribute(&self, actor: usize, stat: Attribute) -> f64 {
+        #[cfg(feature = "roster")]
         let mut bonus = if self.companions.is_empty() {
             0.
         } else {
             self.companion_attribute(actor, stat)
         };
+        #[cfg(not(feature = "roster"))]
+        let mut bonus = 0.;
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
         }
@@ -17,25 +20,38 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
-        self.units[actor].modifiers.immune(kind)
-            || self.companion_immune(actor, kind)
-            || self
-                .listeners
-                .performers
-                .immune
-                .get(&actor)
-                .is_some_and(|check| check(kind, &self.performer_values(actor)))
+        if self.units[actor].modifiers.immune(kind) {
+            return true;
+        }
+        #[cfg(feature = "roster")]
+        if self.companion_immune(actor, kind) {
+            return true;
+        }
+        self.listeners
+            .performers
+            .immune
+            .get(&actor)
+            .is_some_and(|check| check(kind, &self.performer_values(actor)))
             || (kind == StatusKind::Control && self.transformed(actor))
     }
 
     pub(super) fn clears_roster(&self, actor: usize, id: &str) -> bool {
-        self.input
-            .mechanics
-            .aha
-            .as_ref()
-            .is_some_and(|s| s.clears_roster(self.units[actor].spec.id, id))
+        #[cfg(feature = "roster")]
+        {
+            self.input
+                .mechanics
+                .aha
+                .as_ref()
+                .is_some_and(|s| s.clears_roster(self.units[actor].spec.id, id))
+        }
+        #[cfg(not(feature = "roster"))]
+        {
+            let _ = (actor, id);
+            false
+        }
     }
 
+    #[cfg(feature = "roster")]
     pub(super) fn ally_choice(&self, actor: usize, action: &Action) -> Option<&'a AhaBuild> {
         self.input
             .mechanics
@@ -76,13 +92,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && self.units[target].on_row(BattleRow::Front)
                 && self.selectable(actor, target);
         }
-        self.ally_choice(actor, action).is_none() || self.other_ally(actor, target)
+        #[cfg(feature = "roster")]
+        if self.ally_choice(actor, action).is_some() {
+            return self.other_ally(actor, target);
+        }
+        true
     }
 
+    #[cfg(feature = "roster")]
     fn other_ally(&self, actor: usize, target: usize) -> bool {
         target != actor && self.input.is_participant(target) && self.selectable(actor, target)
     }
 
+    #[cfg(feature = "roster")]
     pub(super) fn teammates(&self, actor: usize) -> impl Iterator<Item = (usize, &str)> {
         self.living_participants()
             .filter(move |&i| i != actor && self.selectable(actor, i))
@@ -100,7 +122,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
-        self.action_modifier_allows(actor, action)
+        let allowed = self.action_modifier_allows(actor, action)
             && self.breath_allows(actor, action)
             && self.form_allows(actor, action)
             && self
@@ -108,9 +130,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .performers
                 .allows
                 .get(&actor)
-                .is_none_or(|check| check(&action.id, &self.performer_values(actor)))
+                .is_none_or(|check| check(&action.id, &self.performer_values(actor)));
+        #[cfg(feature = "roster")]
+        let allowed = allowed
             && self.companions.allows(actor, &action.id)
-            && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
+            && (self.ally_choice(actor, action).is_none()
+                || self.teammates(actor).next().is_some());
+        allowed
             && (self.front_weights(actor, action).is_none()
                 || self
                     .living_allies()
@@ -147,6 +173,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
+    #[cfg(feature = "roster")]
     pub(super) fn character_before(&mut self, actor: Option<usize>, ally: bool) {
         self.companions.before(actor, ally);
     }
@@ -160,6 +187,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(actor),
             )?;
         }
+        #[cfg(feature = "roster")]
         if !self.companions.is_empty() && self.current_summon.is_none() {
             self.companion_cast(actor, action)?;
         }
@@ -174,6 +202,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if unit && action.kind == ActionKind::Ultimate {
                 self.enter_form(actor, &action.id)?;
             }
+            #[cfg(feature = "roster")]
             self.companion_end(actor, action, unit)?;
             if unit {
                 self.performer_event(actor, &action.id, super::performers::ActionEnd(action.kind))?;
@@ -182,11 +211,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.try_currency_wars_combo(actor, action)?;
             }
         } else {
+            #[cfg(feature = "roster")]
             self.companions.after_action();
         }
         Ok(())
     }
 
+    #[cfg(feature = "roster")]
     pub(super) fn project_characters(&self, units: &mut [UnitResult]) {
         self.companion_snapshot(units);
     }

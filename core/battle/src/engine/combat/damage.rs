@@ -190,6 +190,7 @@ impl<F: DamageFormula> State<'_, F> {
                         .delta(Property::DamageBonusAgainstElite)?;
                 }
                 let direct = !ADDITIONAL && self.event_depth == 0;
+                #[cfg(feature = "roster")]
                 let record = if direct {
                     self.character_before_hit(actor, action, &mut attacker.damage_bonus)
                 } else {
@@ -303,6 +304,7 @@ impl<F: DamageFormula> State<'_, F> {
                     },
                 )?;
                 // 原目标分摊后的伤害在扣盾扣血、派发受击和死亡事件前入账。
+                #[cfg(feature = "roster")]
                 if let Some(index) = record {
                     self.character_record_hit(index, victim, result.amount);
                 }

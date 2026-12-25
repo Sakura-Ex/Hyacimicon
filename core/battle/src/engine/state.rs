@@ -686,6 +686,7 @@ pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
+    #[cfg(feature = "roster")]
     pub(super) companions: super::companions::Links<'a>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
@@ -925,6 +926,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 validate_action_energy(id, actions)?;
             }
         }
+        #[cfg(feature = "roster")]
         let companions = super::companions::Links::prepare(s)?;
         let occupation_owner = s
             .mechanics
@@ -1125,6 +1127,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             form: None,
             form_actions,
             defeated_enemies: 0,
+            #[cfg(feature = "roster")]
             companions,
             pending: Default::default(),
             death_rattles: Default::default(),
@@ -1613,6 +1616,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in units.len()..count {
             units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i))?);
         }
+        #[cfg(feature = "roster")]
         self.project_characters(&mut units);
         Ok(units)
     }
@@ -1640,6 +1644,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|modifier| self.modifier_index.snapshot(modifier.state))
                 .collect();
         }
+        #[cfg(feature = "roster")]
         self.project_characters(&mut snapshots);
         Ok(snapshots)
     }

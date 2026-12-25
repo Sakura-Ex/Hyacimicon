@@ -15,6 +15,7 @@ pub(in crate::engine) struct Timer {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    #[cfg(feature = "roster")]
     pub(in crate::engine) fn cancel_timer_action(&mut self, owner: usize, key: &str) {
         for timer in &self.timers {
             let axis = &mut self.axes[timer.axis];

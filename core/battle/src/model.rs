@@ -1,6 +1,8 @@
 //! 战斗组装输入和执行结果的公开入口。
 mod action;
+#[cfg(feature = "roster")]
 pub use crate::assembly::*;
+#[cfg(feature = "roster")]
 pub(crate) use crate::assembly::{waiting, CharacterSetup, Team, TeamLinkSetup};
 mod control;
 mod enemy_phases;
@@ -17,7 +19,9 @@ mod events;
 mod formation;
 pub use formation::*;
 mod keys;
-pub(crate) use keys::{ActionKey, ModifierKey, TimerKey, VariableKey};
+pub(crate) use keys::VariableKey;
+#[cfg(feature = "roster")]
+pub(crate) use keys::{ActionKey, ModifierKey, TimerKey};
 pub(crate) mod moment;
 pub use moment::*;
 pub(crate) mod performers;
