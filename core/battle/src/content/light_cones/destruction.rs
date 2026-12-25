@@ -193,6 +193,13 @@ fn brighter_than_the_sun(ctx: &mut LightConeInstall<'_, '_>) -> Result<(), Strin
     Ok(())
 }
 
+crate::variables! {
+    FlameVariables {
+        /// 仅在光锥自身扣血的事件窗口内置一，防止角色战技耗血触发额外增伤。
+        active = 0.;
+    }
+}
+
 /// 23039 血火啊，燃烧前路（4.7 `Equip/Equip31.json` `Ability23039`）。
 ///
 /// 静态排除项：`HPAddedRatio`、`HealTakenRatio`（由 `core/account` 处理）。
@@ -232,7 +239,7 @@ fn flame_of_blood_blaze_my_path(ctx: &mut LightConeInstall<'_, '_>) -> Result<()
         },
         buff_rule,
     )?;
-    let active = ctx.set_value("active", 0.0);
+    let vars = FlameVariables::bind(ctx)?;
     let owner = ctx.owner().to_owned();
     ctx.add_trigger(on_self(
         &owner,
@@ -249,21 +256,13 @@ fn flame_of_blood_blaze_my_path(ctx: &mut LightConeInstall<'_, '_>) -> Result<()
                 ],
             },
             then_effects: vec![
-                Effect::SetDynamicValue {
-                    key: active.clone(),
-                    value: num(1.0),
-                    target: Target::SelfUnit,
-                },
+                vars.active.set(num(1.0)),
                 Effect::ConsumeHp {
                     cost: HpCost::Max { ratio: hp_cost },
                     minimum_hp: 1.0,
                     target: Target::SelfUnit,
                 },
-                Effect::SetDynamicValue {
-                    key: active.clone(),
-                    value: num(0.0),
-                    target: Target::SelfUnit,
-                },
+                vars.active.set(num(0.0)),
                 add_mod(&base, Target::SelfUnit),
             ],
             else_effects: vec![],
@@ -276,10 +275,7 @@ fn flame_of_blood_blaze_my_path(ctx: &mut LightConeInstall<'_, '_>) -> Result<()
             condition: Condition::All {
                 conditions: vec![
                     Condition::Compare {
-                        left: Expression::VariableOrDefault {
-                            key: active.clone(),
-                            default: 0.0,
-                        },
+                        left: vars.active.read_or(0.),
                         comparison: Comparison::Equal,
                         right: num(1.0),
                     },
@@ -302,11 +298,7 @@ fn flame_of_blood_blaze_my_path(ctx: &mut LightConeInstall<'_, '_>) -> Result<()
         vec![
             remove_mod(&base, Target::SelfUnit),
             remove_mod(&extra, Target::SelfUnit),
-            Effect::SetDynamicValue {
-                key: active,
-                value: num(0.0),
-                target: Target::SelfUnit,
-            },
+            vars.active.set(num(0.0)),
         ],
     ));
     Ok(())

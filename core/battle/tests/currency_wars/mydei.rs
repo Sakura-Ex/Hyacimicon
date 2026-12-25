@@ -491,3 +491,53 @@ fn mixed_replay_preserves_vendetta_and_rocket_state() {
     let run = |s: &Scenario| serde_json::to_value(simulate(s, 42).unwrap()).unwrap();
     assert_eq!(run(&s), run(&restored));
 }
+
+/// 叠影一扣 300 点后战技再扣 2350 点，只有叠影五用例的光锥自身扣血超过 500。
+#[test]
+fn mydei_and_flame_of_blood_separate_the_two_hp_costs() {
+    for (rank, hp, remaining, gain, damage) in [
+        (1, 5_000., 2_350., 53., 5_850.),
+        (5, 10_000., 4_600., 54., 18_000.),
+    ] {
+        let mut s = raw(BASE, Front, 1);
+        s.allies[0].stats.max_hp = hp;
+        s.allies[0].initial_hp = hp;
+        s.waves[0][0].stats.max_hp = 100_000.;
+        s.waves[0][0].initial_hp = 100_000.;
+        let mut b = base(0.);
+        b.light_cone = Some(LightConeBuild {
+            id: LightConeId::FLAME_OF_BLOOD_BLAZE_MY_PATH,
+            superimposition: rank,
+        });
+        let s = install(s, b);
+        let result = play(&s, &[(0, Skill, Some("f0"))]);
+        close(state(&result, "m").hp, remaining);
+        close(charge(&result), gain);
+        close(100_000. - state(&result, "f0").hp, damage);
+        close(state(&result, "m").dynamic_values["lc.23039.active"], 0.);
+    }
+}
+
+/// 光锥晚于角色绑定。冲突时整队回滚，不能留下万敌的六个变量和监听器。
+#[test]
+fn mydei_rejects_an_occupied_light_cone_key_without_partial_installation() {
+    let mut scene = raw(BASE, Front, 1);
+    scene
+        .mechanics
+        .dynamic_values
+        .entry("m".into())
+        .or_default()
+        .insert("lc.23039.active".into(), 7.);
+    let mut b = base(0.);
+    b.light_cone = Some(LightConeBuild {
+        id: LightConeId::FLAME_OF_BLOOD_BLAZE_MY_PATH,
+        superimposition: 1,
+    });
+    let error = super::rejected_install(&mut scene, |s| {
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+    });
+    assert!(error.contains("lc.23039.active"), "{error}");
+    let values = &scene.mechanics.dynamic_values["m"];
+    assert_eq!(values.len(), 1);
+    close(values["lc.23039.active"], 7.);
+}

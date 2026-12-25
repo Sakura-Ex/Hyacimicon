@@ -41,6 +41,18 @@ pub(crate) struct LightConeInstall<'a, 'b> {
     superimposition: u8,
 }
 
+/// 沿用光锥编号限定局部名，光锥变量不占用角色的私有槽。
+impl crate::variables::VariableRegistrar for LightConeInstall<'_, '_> {
+    fn variable(&mut self, name: &'static str, initial: f64) -> Result<String, String> {
+        let key = self.var_key(name);
+        if self.setup.value(&key).is_some() {
+            return Err(format!("duplicate variable {:?}/{key}", self.owner()));
+        }
+        self.setup.set_value(key.clone(), initial);
+        Ok(key)
+    }
+}
+
 impl<'a, 'b> LightConeInstall<'a, 'b> {
     pub(crate) fn rank_index(&self) -> usize {
         usize::from(self.superimposition - 1)

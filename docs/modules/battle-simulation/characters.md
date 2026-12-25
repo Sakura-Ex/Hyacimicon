@@ -2,6 +2,14 @@
 
 [单场战斗](README.md)支持两种输入。手写场景直接提供动作和效果。使用已实现的角色时，先由调用方准备参战实例、面板、装备归属、站位和羁绊，再用 [`CharacterBuild` 和 `TeamBuild`](../../../core/battle/src/content/assembly/lineup.rs) 组装阵容。
 
+## 声明跨技能变量（试验）
+
+[万敌](../../../core/battle/src/content/characters/destruction/mydei.rs)用 [variables!](../../../core/battle/src/variables.rs) 声明六个变量。安装时调用一次 `Variables::bind(scene, b.traces.b1 && !back)?`，由行迹和站位决定初始自救次数。[动作](../../../core/battle/src/content/characters/destruction/mydei/actions.rs)和天赋通过 `self.vars.charge` 共用充能。`prefix "mydei."` 保留原观测名，个别字段可通过 `as "完整名称"` 覆盖。`NAMES` 可在装配前列出全部声明名，带参数的初值用 `definitions(...)` 预览，固定初值可直接读取 `DEFINITIONS`。
+
+[血火啊，燃烧前路](../../../core/battle/src/content/light_cones/destruction.rs)用同一个宏声明 `active`，光锥安装端补上编号得到 `lc.23039.active`。冲突时拒绝覆盖已有变量并回滚整队安装。角色仍使用当前持有者的私有槽，光锥仍使用命名变量。两者生成原有的字符串表达式，不改变战斗执行和回放格式。
+
+[组合回归](../../../core/battle/tests/currency_wars/mydei.rs)沿用万敌 4.8 和光锥 4.7 的实现，用合成面板区分光锥与技能的扣血。测试验证代码迁移前后的行为，未重新核对跨版本实机数值。
+
 ## 选择角色和站位
 
 1. 用 `character_registration(id)` 查询实际形态。用 `character_forms(base_id)` 列出同一角色的可用形态。飞霄的本体编号是 `1220`，货币战争形态是 `122002`。丹恒·腾荒和帕姆王当前只有玩法入口。

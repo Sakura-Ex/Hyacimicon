@@ -76,6 +76,22 @@ impl Scenario {
     }
 }
 
+/// 按登记顺序取首个空闲的角色私有槽，保留原有显式编号。
+impl crate::variables::VariableRegistrar for CharacterSetup<'_> {
+    fn variable(&mut self, name: &'static str, initial: f64) -> Result<String, String> {
+        let keys = self
+            .mechanics
+            .variable_keys
+            .get(self.owner())
+            .map_or(&[][..], Vec::as_slice);
+        let slot = (0..=u8::MAX)
+            .find(|&slot| !keys.iter().any(|key| key.index() == usize::from(slot)))
+            .ok_or_else(|| format!("no private variable slot for {name:?}"))?;
+        self.set_variable(VariableKey::new(slot, name), initial)?;
+        Ok(name.into())
+    }
+}
+
 impl CharacterSetup<'_> {
     /// 所有角色完成技能和召唤物登记后，按注册顺序绑定队友效果。
     pub(crate) fn after_install(&mut self, link: TeamLink) {
