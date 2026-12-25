@@ -14,7 +14,7 @@ use battle_core::{
 struct Registrar(Vec<(String, f64)>);
 
 impl VariableRegistrar for Registrar {
-    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String> {
+    fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
         let key = format!("scope.{name}");
         if self.0.iter().any(|(k, _)| k == &key) {
             return Err(key);
@@ -285,4 +285,15 @@ fn replay_layout_rejects_duplicate_names_and_preserves_holes() {
             .index(),
         1
     );
+}
+
+#[test]
+fn registration_owns_the_generated_name() {
+    let mut mechanics = battle_core::model::Mechanics::default();
+    let mut vars = mechanics.variables_for("owner");
+    let id = vars.variable(&format!("set.{}.stacks", 101), 2.).unwrap();
+    assert_eq!(id.index(), 0);
+    assert!(vars.variable("set.101.stacks", 0.).is_err());
+    drop(vars);
+    assert_eq!(mechanics.dynamic_values["owner"]["set.101.stacks"], 2.);
 }
