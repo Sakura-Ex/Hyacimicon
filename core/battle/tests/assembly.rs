@@ -17,61 +17,18 @@ const HERO: Identity = Identity {
     path: Some(BattlePath::Harmony),
 };
 
-fn hero(setup: &mut UnitSetup<'_>) -> Result<Vec<Action>, String> {
-    setup.variable("count", 1.)?;
-    Ok(vec![action(
-        "hit",
-        vec![damage(100., Target::AbilityTarget)],
-    )])
-}
-
-fn cone(setup: &mut UnitSetup<'_>, rank: u8) -> Result<(), String> {
-    assert_eq!(setup.identity(), HERO);
-    assert!(!setup.unit().actions.is_empty());
-    let count = setup.team().filter(|m| m.path == HERO.path).count();
-    let key = setup.variable("count", f64::from(rank) * count as f64)?;
-    let id = setup.register_modifier(
-        "bonus",
-        ModifierDefinition {
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            lifetime: None,
-            properties: vec![PropertyChange {
-                property: Property::DamageBonus,
-                value: Expression::Constant { value: 0.2 },
-            }],
-        },
-        None,
-    )?;
-    setup.add_trigger_at(
-        priority::EnterBattle::CharacterBuff as i32,
-        Trigger::new(
-            "",
-            BattleEvent::BattleStart,
-            vec![
-                Effect::DynamicEnergy {
-                    amount: key.read(),
-                    target: Target::SelfUnit,
-                },
-                Effect::AddModifier {
-                    id,
-                    stacks: Expression::Constant { value: 1. },
-                    target: Target::SelfUnit,
-                },
-            ],
-        ),
-    )
-}
+mod cone;
+mod hero;
 
 const CHARACTER: CharacterRegistration = CharacterRegistration {
     id: 101,
     identity: HERO,
-    install: hero,
+    install: hero::install,
 };
 const CONE: LightConeRegistration = LightConeRegistration {
     id: 201,
     path: BattlePath::Harmony,
-    install: cone,
+    install: cone::install,
 };
 
 fn wearer(owner: &str) -> UnitBuild<'_> {
@@ -111,7 +68,7 @@ fn assemble_then_simulate_without_runtime_catalog() {
         .unwrap();
     assert!(input.allies[0].actions.is_empty());
     assert!(input.mechanics.triggers_by_priority().next().is_none());
-    assert_eq!(built.mechanics.dynamic_values["a"].len(), 2);
+    assert_eq!(built.mechanics.dynamic_values["a"].len(), 3);
     let result = simulate(&built, 42).unwrap();
     close(state(&result, "a").energy, 6.);
     close(state(&result, "b").energy, 0.);
@@ -194,7 +151,7 @@ fn mismatched_and_back_row_skip_only_the_passive() {
             path: Some(BattlePath::Hunt),
             ..HERO
         },
-        install: hero,
+        install: hero::install,
     };
     let mut a = wearer("a");
     a.character = CharacterSource::Registered(102);
@@ -292,17 +249,6 @@ fn character_only_skips_roster_slots_and_rejects_action_overwrites() {
 
 #[test]
 fn forks_share_equipment_and_isolate_live_counts() {
-    let character = CharacterRegistration {
-        install: |s| {
-            let mut actions = hero(s)?;
-            actions.push(Action {
-                kind: ActionKind::Skill,
-                ..action("skill", vec![damage(10., Target::AbilityTarget)])
-            });
-            Ok(actions)
-        },
-        ..CHARACTER
-    };
     let light_cone = LightConeRegistration {
         install: |s, _| {
             let key = s.variable("count", 0.)?;
@@ -325,7 +271,7 @@ fn forks_share_equipment_and_isolate_live_counts() {
         },
         ..CONE
     };
-    let scene = BattleCatalog::new(&[character], &[light_cone])
+    let scene = BattleCatalog::new(&[CHARACTER], &[light_cone])
         .unwrap()
         .assemble(&template(), &[wearer("b"), wearer("a")])
         .unwrap();
@@ -369,6 +315,7 @@ fn forks_share_equipment_and_isolate_live_counts() {
         let values = &state(&result, owner).dynamic_values;
         close(values[&key], expected);
         close(values[&character_key], 1.);
+        close(values["character/101/recorded"], 1. + expected);
         close(state(&result, "b").dynamic_values[&key], 0.);
     }
     close(scene.mechanics.dynamic_values[owner][&key], 0.);
@@ -404,8 +351,9 @@ fn legacy_scenes_and_invalid_equipment_references() {
 fn duplicate_local_name_fails_without_changing_the_template() {
     let cone = LightConeRegistration {
         install: |s, _| {
+            variables! { Extra { extra as "count" = 1.; } }
             s.variable("count", 0.)?;
-            s.variable("count", 1.)?;
+            let _ = Extra::bind(s)?.extra;
             Ok(())
         },
         ..CONE
@@ -504,12 +452,12 @@ fn replay_rejects_invalid_layout() {
         .assemble(&template(), &[wearer("a"), wearer("b")])
         .unwrap();
     let mut encoded = serde_json::to_value(&scene).unwrap();
-    let key = &mut encoded["mechanics"]["instances"]["variables"]["a"][1]["key"];
+    let key = &mut encoded["mechanics"]["instances"]["variables"]["a"][2]["key"];
     assert!(key.get("local").is_none());
     key["local"] = serde_json::json!(255);
     let legacy: Scenario = serde_json::from_value(encoded.clone()).unwrap();
     close(state(&simulate(&legacy, 42).unwrap(), "a").energy, 6.);
-    encoded["mechanics"]["instances"]["variables"]["a"][1]["key"]["slot"] = serde_json::json!(0);
+    encoded["mechanics"]["instances"]["variables"]["a"][2]["key"]["slot"] = serde_json::json!(0);
     let invalid: Scenario = serde_json::from_value(encoded).unwrap();
     assert!(simulate(&invalid, 42)
         .unwrap_err()
@@ -545,4 +493,13 @@ fn recipient_can_read_the_caster_but_cannot_reuse_its_handle() {
     assert!(simulate(&scene, 42)
         .unwrap_err()
         .contains("unbound variable"));
+}
+
+#[test]
+fn declarations_are_enumerable_before_binding() {
+    assert_eq!(hero::Variables::NAMES, ["count", "recorded"]);
+    assert_eq!(hero::Variables::DEFINITIONS[0].initial, 1.);
+    assert_eq!(hero::Variables::DEFINITIONS[1].initial, 0.);
+    assert_eq!(cone::Variables::NAMES, ["count"]);
+    assert_eq!(cone::Variables::definitions(5, 2)[0].initial, 10.);
 }

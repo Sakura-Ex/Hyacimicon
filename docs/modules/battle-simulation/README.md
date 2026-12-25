@@ -33,6 +33,35 @@ let reset = count.set(Expression::Constant { value: 0. });
 
 装配后可用 `instances.bound_variable(source, "count")` 查询句柄。字符串表达式、诊断回放和快照通过稳定名称访问相同的值，例如 `character/101/count` 和 `lc/201/count`。旧场景缺少布局时保留原有名称读取方式。
 
+### 跨技能共享变量
+
+单个变量可继续直接调用 `setup.variable`。多个技能共用字段时，在内容模块中用 [variables!](../../../core/battle/src/assembly/declarations.rs) 集中声明。宏生成普通 Rust 结构体，每个字段都是 `BoundVariable`。
+
+```rust
+use battle_core::assembly::variables;
+
+variables! {
+    pub Variables {
+        count = 1.;
+        recorded = 0.;
+    }
+}
+```
+
+[角色安装函数](../../../core/battle/tests/assembly/hero.rs)调用一次 `Variables::bind(setup)?`，将结果保存在 `Hero.vars`。[普攻](../../../core/battle/tests/assembly/hero/basic.rs)与[战技](../../../core/battle/tests/assembly/hero/skill.rs)分别通过 `self.vars.count.read()` 访问同一变量。固定初值必须是常量表达式，可通过 `Variables::DEFINITIONS` 在装配前枚举名称和初值。
+
+[光锥](../../../core/battle/tests/assembly/cone.rs)可以在自己的模块中使用同名结构体，并把叠影等级和队伍人数作为安装参数。
+
+```rust
+variables! {
+    pub Variables(rank: u8, allies: usize) {
+        count = f64::from(rank) * allies as f64;
+    }
+}
+```
+
+调用 `Variables::bind(setup, rank, allies)?` 登记。两种形式都能通过 `Variables::NAMES` 列出所有观测名。带参数的初值可用 `Variables::definitions(rank, allies)` 预览。初值表达式应避免副作用。字段默认使用 Rust 标识符作为局部名。重命名时可写 `turns as "remaining" = 2.;` 保留旧观测名。绑定失败时安装函数应使用 `?` 返回错误，整次装配会丢弃未完成的场景。
+
 [可执行示例](../../../core/battle/tests/assembly.rs)使用合成数值演示角色与光锥共用局部名、手写队员独立装备、失败重试和场景序列化往返。数据不对应实机技能。
 
 ```powershell

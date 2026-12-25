@@ -1,6 +1,10 @@
 //! 星铁内容装配原型。调用方提供注册表，组装结果保留固定实例表与展开后的场景规则，不持有回调。
 //! 角色先生成动作，光锥再登记被动。两个阶段均按场景的参战顺序执行。
 
+mod declarations;
+pub use crate::variables;
+pub use declarations::VariableDefinition;
+
 use crate::{
     model::{Action, Mechanics, Scenario, StatusRule, Trigger, Unit},
     modifiers::ModifierDefinition,
