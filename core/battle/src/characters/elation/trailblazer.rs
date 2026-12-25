@@ -59,6 +59,9 @@ pub(crate) struct Kit {
     /// 后台使用自动战技，不安装本体普攻、秘技和普通行迹。
     pub back: bool,
 
+    /// 主角光环的强化档。战斗中仍须升格才能获得额外暴伤和指定阿哈的连携增幅。
+    pub enhanced_manifold: bool,
+
     /// 战技对每个敌人造成的攻击力倍率。
     pub skill: f64,
 
@@ -95,6 +98,7 @@ impl Kit {
 
         Self {
             back: false,
+            enhanced_manifold: false,
             skill: 0.3 + 0.03 * growth(b.levels.skill + 2 * e3),
             banger: 20.,
             talent: 0.15 + 0.015 * growth(b.levels.talent + 2 * e3),

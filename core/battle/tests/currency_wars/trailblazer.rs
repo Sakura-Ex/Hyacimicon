@@ -234,6 +234,30 @@ fn broadcast_grants_an_extra_turn_when_the_original_ultimate_locks_itself() {
 }
 
 #[test]
+fn enhanced_manifold_selects_only_the_backline_passive() {
+    use battle_core::expression::Expression;
+    for variant in [151112, 151122, 151132] {
+        for (row, rank, bonus) in [(Front, 2, 0.2), (Back, 1, 0.2), (Back, 2, 0.3)] {
+            let mut s = elation_scene(
+                vec![(unit("tb", 90.), row), (unit("aha", 100.), Front)],
+                1,
+                false,
+            );
+            let mut aha = elation_build("aha", variant);
+            aha.eidolons = rank;
+            s.install_lineup(&[build(S2), aha], elation_team(1.))
+                .unwrap();
+            let definition =
+                &s.mechanics.modifier_definitions["trailblazer_elation/promoted_crit_damage"];
+            let Expression::Constant { value } = definition.properties[0].value else {
+                panic!("expected fixed bonus")
+            };
+            close(value, bonus);
+        }
+    }
+}
+
+#[test]
 fn back_acts_without_a_manual_decision_and_uses_star_speed() {
     for (stars, speed) in [(1, 160.), (2, 200.), (3, 240.)] {
         let mut b = build(S2);

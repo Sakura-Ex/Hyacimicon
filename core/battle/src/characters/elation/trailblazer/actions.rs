@@ -134,7 +134,7 @@ fn rank_one(b: &CharacterBuild, k: &Kit) -> Vec<Effect> {
 
 /// 为拥有欢愉技的终结技目标发放好活当赏，并请求一次独立施放。
 ///
-/// 指定升格状态下的星神★阿哈时，开拓者先以三倍原倍率施放欢愉技。
+/// 指定升格状态下的星神★阿哈时，开拓者先以三倍原倍率施放欢愉技，后台强化档为四倍。
 /// 阿哈随后按这次欢愉技伤害的 20% 结算均分真实伤害。
 /// 两次施放由同一个插入请求维持顺序。
 fn support(b: &CharacterBuild, k: &Kit) -> Vec<Effect> {
@@ -143,7 +143,7 @@ fn support(b: &CharacterBuild, k: &Kit) -> Vec<Effect> {
     effects.push(Effect::RequestElation {
         target: AbilityTarget,
         punchlines: k.fixed,
-        promoted_multiplier: 3.,
+        promoted_multiplier: if k.enhanced_manifold { 4. } else { 3. },
         promoted_share: 0.2,
     });
 
@@ -153,7 +153,7 @@ fn support(b: &CharacterBuild, k: &Kit) -> Vec<Effect> {
 /// 放心飞，开拓永相随！
 ///
 /// 优先解除指定目标的控制状态，发放笑点与暴击伤害加成。
-/// 欢愉命途升格时暴击伤害加成扩展至全队，并额外提高 20%。
+/// 欢愉命途升格时暴击伤害加成扩展至全队，额外提高 20%，后台强化档为 30%。
 /// 二魂、好活当赏和行动提前始终针对本次选定的队员。
 fn ultimate(b: &CharacterBuild, k: &Kit) -> Action {
     let mut effects = vec![

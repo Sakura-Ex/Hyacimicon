@@ -6,6 +6,15 @@
 use super::*;
 
 impl CharacterSetup<'_> {
+    /// 读取指定队员的货币战争星魂，供后台欢愉角色选择升格被动的参数。
+    /// 整队组装在登记技能前已写入所有留场队员的星魂，因此结果与安装顺序无关。
+    pub(crate) fn elation_ally_eidolons(&self, index: usize) -> Option<u8> {
+        self.mechanics
+            .currency_wars
+            .get(index)
+            .map(|panel| panel.eidolons)
+    }
+
     /// 按当前实例 ID 写入欢愉技参数。
     ///
     /// 首次登记返回 `true`。重复登记会替换原参数并返回 `false`，调用方据此报告装配冲突。

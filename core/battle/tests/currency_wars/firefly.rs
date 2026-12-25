@@ -154,6 +154,42 @@ fn upgraded_super_break_thresholds_and_direct_damage_cap_are_independent() {
 }
 
 #[test]
+fn dahlia_zone_stacks_with_sams_conversion_in_both_install_orders() {
+    let run = |zone, trace, reverse| {
+        let mut s = raw(true);
+        broken(&mut s);
+        let mut sam = build(BASE, 240.);
+        sam.break_damage.as_mut().unwrap().break_effect = 1.5;
+        sam.traces.b2 = trace;
+        let mut d = build_at("p", 1321, Some(0.));
+        d.technique = zone;
+        d.break_damage = Some(BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        });
+        let mut party = [sam, d];
+        if reverse {
+            party.reverse();
+        }
+        s.install_lineup(&party, TeamBuild::default()).unwrap();
+        s.max_actions = 2;
+        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some("f1"))]);
+        enemy_loss(&r, 1)
+    };
+    let combined = run(true, true, false);
+    close(combined, run(true, true, true));
+    let zone_only = run(true, false, false);
+    assert!(combined > zone_only && combined > run(false, true, false));
+    // 完全燃烧与大丽花各加 50% 击破效率，强化战技中心削韧从 45 提高到 60。
+    let conversion = |stance: f64| 100. * (stance / 10.) * (1. + 1.5) * 1.2;
+    close(combined - zone_only, conversion(60.));
+    close(
+        run(false, true, false) - run(false, false, false),
+        conversion(45.),
+    );
+}
+#[test]
 fn second_eidolon_grants_one_extra_turn_for_simultaneous_breaks() {
     for rank in [1, 2] {
         let mut s = raw(true);

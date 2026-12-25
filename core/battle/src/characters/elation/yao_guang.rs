@@ -72,6 +72,9 @@ pub struct YaoGuang {
     pub(crate) ally_elements: BTreeMap<String, Element>,
     pub(crate) rank: u8,
     pub(crate) reactions: Reactions,
+    /// 后台心灵感应使用阿哈二魂档。升格状态在附伤和终结技各自结算时判断。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub(crate) enhanced_manifold: bool,
     pub(crate) field_share: f64,
     pub(crate) axis_speed: f64,
     pub(crate) basic: f64,
@@ -91,6 +94,15 @@ pub struct YaoGuang {
 }
 
 impl YaoGuang {
+    /// 心灵感应只提高大吉大利的原倍率，普通欢愉技的群攻与弹射独立结算。
+    fn fortune_multiplier(&self, promoted: bool) -> f64 {
+        match (promoted, self.enhanced_manifold) {
+            (false, _) => 1.,
+            (true, false) => 1.2,
+            (true, true) => 1.4,
+        }
+    }
+
     pub(crate) fn base(b: &CharacterBuild) -> Self {
         let l = b.levels;
         let e3 = u8::from(b.eidolons >= 3);
@@ -149,7 +161,7 @@ impl AttackBonus for YaoGuang {
         Some(Additional {
             action: FORTUNE,
             element: *self.ally_elements.get(attacker)?,
-            ratio: self.talent * if promoted() { 1.2 } else { 1. },
+            ratio: self.talent * self.fortune_multiplier(promoted()),
             repeats,
             all_targets,
         })
@@ -320,6 +332,7 @@ fn performance(b: &CharacterBuild, kit: &YaoGuang, refund: Refund) -> Action {
     action(ELATION, ActionKind::Elation, 5., effects)
 }
 
+/// 升格期间施放终结技后固定回能，两档均获得十点爽点。
 fn ultimate(kit: &YaoGuang) -> Action {
     action(
         ULT,
@@ -337,7 +350,7 @@ fn ultimate(kit: &YaoGuang) -> Action {
                 condition: Condition::ElationPromoted,
                 then_effects: vec![
                     Effect::DynamicEnergy {
-                        amount: n(12.),
+                        amount: n(if kit.enhanced_manifold { 30. } else { 12. }),
                         target: Target::SelfUnit,
                     },
                     Effect::GainPunchlines { amount: 10. },

@@ -145,6 +145,8 @@ pub(crate) fn install(
         })
         .collect();
     if kit.back {
+        // GridFightSpecialModify 800902291 至 800902293 只改主角光环的前两项。
+        kit.enhanced_manifold = super::aha::enhanced_back_passive(scene, team);
         scene.set_automatic();
         scene.scale_speed([1.6, 2., 2.4][i]);
         // 后台三魂、五魂各为全队提供 3% 独立增幅，技能倍率按星级取值。

@@ -57,6 +57,21 @@ fn enemy_death_transfers_only_its_own_stacks_to_the_surviving_elite() {
 }
 
 #[test]
+fn two_consecutive_kills_transfer_both_marks_to_the_surviving_elite() {
+    for (id, expected) in [(BASE, 28), (S2, 126)] {
+        let mut s = raw(id, 3);
+        s.mechanics.elite_enemies.insert("f2".into());
+        s.waves[0][0].initial_hp = 1.;
+        s.waves[0][1].initial_hp = 1.;
+        s.max_actions = 2;
+        s.install_lineup(&[build_at("th", id, Some(0.))], TeamBuild::default())
+            .unwrap();
+        let r = play(&s, &[(0, Basic, Some("f0")), (0, Basic, Some("f1"))]);
+        assert_eq!(interpretation(&r, "f2"), expected);
+    }
+}
+
+#[test]
 fn ultimate_reorders_s2_marks_before_damage_without_merging_them() {
     let mut s = raw(S2, 2);
     s.mechanics.elite_enemies.insert("f1".into());

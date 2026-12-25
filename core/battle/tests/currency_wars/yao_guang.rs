@@ -145,6 +145,42 @@ fn second_eidolon_speed_applies_only_while_the_field_is_active() {
     close(state(&r, "yao").speed, 100.);
 }
 #[test]
+fn promoted_yao_refund_only_changes_with_the_second_aha_eidolon() {
+    for variant in [151112, 151122, 151132] {
+        for promoted in [false, true] {
+            let run = |rank, reverse| {
+                let mut party = vec![(unit("yao", 90.), Back), (unit("aha", 100.), Front)];
+                if reverse {
+                    party.reverse();
+                }
+                let mut s = elation_scene(party, 1, false);
+                let mut aha = elation_build("aha", variant);
+                aha.eidolons = rank;
+                let mut yao = elation_build("yao", 150202);
+                yao.initial_energy = Some(180.);
+                s.install_lineup(&[yao, aha], elation_team(1.)).unwrap();
+                if promoted {
+                    let effect = war_buff(&mut s, AHA_MANIFOLD, &[]);
+                    s.mechanics.triggers.push(Trigger::new(
+                        "aha",
+                        BattleEvent::BattleStart,
+                        vec![effect],
+                    ));
+                }
+                s.max_actions = 1;
+                let r = simulate(&s, 42).unwrap();
+                state(&r, "yao").energy
+            };
+            for (rank, extra) in [(1, 12.), (2, 30.)] {
+                for reverse in [false, true] {
+                    close(run(rank, reverse), 5. + if promoted { extra } else { 0. });
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn mixed_finale_lineup_is_independent_of_build_order_and_uses_one_axis() {
     for star_first in [false, true] {
         let mut party = vec![

@@ -1,4 +1,5 @@
-//! GridFightRoleStar 150202、GridFightBackBESkillConfig 150202xx 与 GridFightBackRoleRank。
+//! 4.8.0 S2 后台爻光（150202），按 GridFightRoleStar、GridFightBackBESkillConfig
+//! 与 GridFightBackRoleRank 组装。GridFightSpecialModify 只替换心灵感应的前两项。
 use crate::{
     characters::elation::yao_guang::{assembly, FortuneTargets, Reactions, Refund, Skills},
     model::*,
@@ -10,6 +11,7 @@ const REACTIONS: Reactions = Reactions {
     after_moment_energy: Some(20.),
 };
 
+/// 按星级选择普通技能，按阿哈星魂选择升格被动 1502022901 至 1502022903 的参数。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -32,6 +34,7 @@ pub(crate) fn install(
     scene.add_team_multiplier(bonus, bonus);
     scene.set_automatic();
     kit.reactions = REACTIONS;
+    kit.enhanced_manifold = super::aha::enhanced_back_passive(scene, team);
     kit.basic = [1., 1.25, 1.8][i];
     kit.splash = [0.4, 0.5, 0.72][i];
     kit.field_share = [0.20, 0.24, 0.28][i];

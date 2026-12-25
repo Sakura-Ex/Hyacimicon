@@ -151,10 +151,11 @@ fn statuses(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, k: &Kit) -> Resu
         Some(3),
     )?;
 
+    let promoted_crit = if k.enhanced_manifold { 0.3 } else { 0.2 };
     define(
         scene,
         PROMOTED,
-        vec![prop(Property::CritDamage, 0.2)],
+        vec![prop(Property::CritDamage, promoted_crit)],
         Some(3),
     )?;
 
