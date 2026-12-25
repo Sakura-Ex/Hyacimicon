@@ -346,3 +346,78 @@ fn invalid_multipliers_fail_and_zero_contributes_no_hit() {
     s.allies[0].actions[0].effects = vec![hit(Element::Fire, Some(0.))];
     close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 1000.);
 }
+
+#[test]
+fn locked_gauge_still_converts_only_eligible_reduction() {
+    for (weak, ignore, zone, loss) in [
+        (true, 0., true, 67.5),
+        (false, 0., true, 0.),
+        (false, 0.5, true, 33.75),
+        (true, 0., false, 0.),
+    ] {
+        let mut s = scene();
+        s.waves[0][0].stats.toughness_broken = false;
+        s.mechanics.toughness.insert("enemy".into(), 20.);
+        if !weak {
+            s.mechanics
+                .natural_weaknesses
+                .get_mut("enemy")
+                .unwrap()
+                .clear();
+        }
+        let mut lock = buff(&mut s, "lock", &[(Property::ToughnessLock, 1.)]);
+        if let Effect::AddModifier { target, .. } = &mut lock {
+            *target = Target::AllEnemies;
+        }
+        let grant = buff(
+            &mut s,
+            "zone",
+            &[(Property::SuperBreakBeforeBreak, if zone { 1. } else { 0. })],
+        );
+        let mut strike = hit(Element::Imaginary, Some(0.5));
+        if let Effect::ElementalToughness {
+            ignore_weakness,
+            efficiency,
+            ..
+        } = &mut strike
+        {
+            *ignore_weakness = ignore;
+            *efficiency = 0.5;
+        }
+        s.allies[0].actions[0].effects = vec![lock, grant, strike];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, "enemy").toughness, 20.);
+        close(state(&r, "enemy").hp, 1000. - loss);
+    }
+}
+#[test]
+fn fixed_reduction_ignores_efficiency_and_weakness_and_uses_source() {
+    let mut s = scene();
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert("enemy".into(), 20.);
+    let grant = buff(
+        &mut s,
+        "zone",
+        &[
+            (Property::SuperBreakBeforeBreak, 1.),
+            (Property::SuperBreak, 0.5),
+            (Property::BreakEfficiency, 0.5),
+        ],
+    );
+    let fixed = Effect::FixedElementalToughness {
+        source: Target::SelfUnit,
+        ignore_weakness: 1.,
+        amount: Expression::Constant { value: 10. },
+        element: Element::Fire,
+        break_damage: BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        },
+        target: Target::AllEnemies,
+    };
+    s.allies[0].actions[0].effects = vec![grant, fixed];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, "enemy").toughness, 10.);
+    close(state(&r, "enemy").hp, 955.);
+}

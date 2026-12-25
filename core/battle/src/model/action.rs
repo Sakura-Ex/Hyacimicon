@@ -623,6 +623,19 @@ pub enum Effect {
         break_damage: BreakDamage,
         target: Target,
     },
+    /// 逐目标施加固定属性削韧，不受弱点击破效率影响。
+    /// 施放者选择目标，单体来源 source 提供削韧表达式的属性、击破归属及超击破状态。
+    /// amount 使用与目标韧性相同的单位，ContextTarget 绑定本次接收者。
+    FixedElementalToughness {
+        source: Target,
+        amount: crate::expression::Expression,
+        element: crate::elements::Element,
+        /// 非对应弱点时保留的削韧比例，1 表示强制全额削韧。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        break_damage: BreakDamage,
+        target: Target,
+    },
     /// 逐目标检查弱点，按基础削韧量和当前效率结算。
     ElementalToughness {
         amount: f64,
@@ -633,7 +646,7 @@ pub enum Effect {
         /// 此次动作额外的弱点击破效率，和来源状态加算。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         efficiency: f64,
-        /// 本段命中已击破目标时的独立转化倍率。0.5 表示 50%。
+        /// 本段独立超击破倍率，0.5 表示 50%。通常要求已击破，结界可允许提前转化。
         #[cfg_attr(
             feature = "diagnostics",
             serde(default, skip_serializing_if = "Option::is_none")
