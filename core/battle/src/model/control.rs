@@ -4,6 +4,8 @@
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum Permission {
     Action,
+    /// 限制期间禁止行动并暂停本人的自然行动条。召唤物轴和关联计时条继续推进。
+    Timeline,
     Skill,
     Ultimate,
     FollowUp,

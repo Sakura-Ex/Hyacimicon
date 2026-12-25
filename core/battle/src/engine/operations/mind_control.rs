@@ -105,7 +105,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let can_attack = |i: usize| {
             let u = &self.units[i];
-            !rules.mind_control_resistant.contains(u.spec.id)
+            !self.is_boss(u.spec.id)
+                && !rules.mind_control_resistant.contains(u.spec.id)
                 && !self.status_immune(i, StatusKind::Control)
                 && !u.modifiers.restricted(Permission::Action)
                 && u.spec
@@ -122,13 +123,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .collect();
         let mutual = !pool.as_mut_slice().is_empty();
         if !mutual {
-            pool = self
-                .field
-                .side(false)
-                .iter()
-                .copied()
-                .filter(|&i| eligible(i))
-                .collect();
+            // 自妨先在常规候选中抽取。候补仍可承受互妨攻击。
+            let candidates = |include_fallback: bool| -> Targets {
+                self.field
+                    .side(false)
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        eligible(i)
+                            && (include_fallback
+                                || !rules.mind_control_fallback.contains(self.units[i].spec.id))
+                    })
+                    .collect()
+            };
+            pool = candidates(false);
+            if pool.as_mut_slice().is_empty() {
+                pool = candidates(true);
+            }
         }
         let id = if mutual { &c.mutual } else { &c.self_harm };
         let target = match pool.as_mut_slice() {

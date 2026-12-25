@@ -34,6 +34,8 @@ pub enum Scale {
 pub enum Target {
     /// 主人当前在场的存活忆灵。
     OwnedMemosprite,
+    /// 动作主目标当前在场的存活忆灵。施加状态时只选取这一次召唤的实例。
+    AbilityTargetMemosprite,
     /// 当前忆灵所属的存活初始队员。
     MemospriteOwner,
     /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
@@ -59,9 +61,12 @@ pub enum Target {
     AllAllies,
     /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
     ParticipantRoster,
+    /// 仅用于施加我方全队光环。覆盖初始参战队员和在场友方实体，含界外忆灵，排除战斗事件。
+    /// 光环结束时用 RevokeModifier 按来源撤销，避免遗漏暂离或倒下的持有者。
+    TeamAuraRecipients,
     /// 仅用于写入敌方状态变量，包含当前在场的不可选敌人和等待转阶段的实例。
     EnemyField,
-    /// 用于查询、施加和移除状态，覆盖在场存活的敌人，包含不可选者。
+    /// 查询和施加时覆盖在场存活的敌人，包含不可选者。移除时还覆盖等待转阶段的敌人。
     EnemyAuraRecipients,
     /// 仅用于移除死亡事件目标自身的状态。
     DefeatedSelf,
@@ -174,9 +179,20 @@ pub enum Effect {
         id: String,
         target: Target,
     },
+    /// 按敌人强度、当前生命降序重排本人施加的层数。退场时将事件目标
+    /// 的层数按同一优先级依次填入其余持有者，超过上限的部分继续转移。
+    RedistributeModifier {
+        id: String,
+        from_exit: bool,
+    },
     /// 濒死时先清除可驱散负面，再按自身生命上限治疗自己。
     PreventDeathHeal {
         fraction: f64,
+    },
+    /// 濒死拦截时先解除负面，再按救援者生命上限的比例和固定值治疗。
+    PreventDeathByHealer {
+        ratio: f64,
+        flat: f64,
     },
     /// 濒死时先按自身生命上限治疗自己，再清除可驱散负面。治疗读取驱散前的受疗修正。
     PreventDeathHealBeforeDispel {
@@ -223,6 +239,33 @@ pub enum Effect {
     ExtraMoment {
         punchlines: f64,
     },
+    /// 将一批独立计时的好活当赏交给指定目标。
+    GiveBanger {
+        target: Target,
+        amount: f64,
+    },
+    /// 以固定笑点插入目标的欢愉技。升格后指定星神时先强化施放者的欢愉技，
+    /// 再由星神按指定比例均分前一动作的伤害。
+    RequestElation {
+        target: Target,
+        punchlines: f64,
+        promoted_multiplier: f64,
+        promoted_share: f64,
+    },
+    /// 重放当前施放者的终结技。无法重放时改为请求额外回合。
+    ReplayUltimateOrExtraTurn,
+    /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
+    ElationAdditionalDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+        highest_banger: bool,
+    },
+    /// 将一段欢愉伤害的总倍率均分给当前可选敌人。
+    SplitElationDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+    },
     GainBanger {
         amount: f64,
     },
@@ -246,13 +289,18 @@ pub enum Effect {
     SplitMomentDamage {
         ratio: f64,
     },
-    /// 按主人的组合规则补足开场能量，读取监听执行时的当前余额。
-    CompanionOpeningEnergy,
-    /// 按主人的组合规则结算秘技回能、伤害和标记。忆灵由开场召唤效果提前创建。
-    CompanionTechnique,
+    /// 向施放者登记的联动规则发送角色定义的事件。
+    Linked {
+        event: LinkSignal,
+    },
     /// 主人召唤指定忆灵。同名实例在场时保留其状态。
     SummonMemosprite {
         id: String,
+    },
+    /// 按继承后的生命上限比例召唤忆灵。比例在零到一之间且大于零，入场监听可读到该生命值。
+    SummonMemospriteAtHp {
+        id: String,
+        fraction: f64,
     },
     /// 主人收回忆灵，或忆灵自行离场。
     DismissMemosprite {
@@ -343,6 +391,15 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 对当前选中的目标结算必暴的攻击力附伤。固定暴伤取代攻击者面板，保留目标的暴伤易伤。
+    CriticalAdditionalDamage {
+        /// 伤害属性。
+        element: crate::elements::Element,
+        /// 施加者当前攻击力的倍率。
+        ratio: f64,
+        /// 本次暴击的额外伤害比例。
+        crit_damage: f64,
+    },
     /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
     AdditionalDamage {
         /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。
@@ -368,6 +425,10 @@ pub enum Effect {
     },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
+    /// 同一段内逐目标结算伤害、削韧和状态。所有目标共用段号，结束时分派一次段结束事件。
+    AttackSegment {
+        effects: Vec<Effect>,
+    },
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
     AttackInstance {
         effects: Vec<Effect>,
@@ -407,6 +468,16 @@ pub enum Effect {
         /// Select the current opponent or opponents once before running effects.
         selection: EnemyTargetSelection,
         /// Run in order for each selected opponent still alive when visited.
+        effects: Vec<Effect>,
+    },
+    /// 先按发数有放回地均匀抽取敌人，再执行起手攻击，最后依次命中预选目标。
+    /// 已失效的落点跳过，所有段与起手共用一次攻击。
+    PreselectedVolley {
+        /// 在起手前求值一次，允许 0 至 255 发。
+        count: crate::expression::Expression,
+        /// 即使发数为零也执行一次的起手效果。
+        opening: Vec<Effect>,
+        /// 每发以 ContextTarget 绑定原目标。
         effects: Vec<Effect>,
     },
     /// 弹射在入口求值一次，段数须为 1 至 255 的整数。固定段数使用常量表达式。
@@ -485,6 +556,23 @@ pub enum Effect {
         /// 每次从当前时刻重新计时，零表示取消。
         remaining_av: crate::expression::Expression,
     },
+    /// 保留剩余路程，按新速度更新执行者的关联计时条及同名剩余行动值。
+    /// 已取消或到期的计时条保持原状。
+    SetTimerSpeed {
+        /// 与 [Self::SetTimer] 使用同一名称。
+        key: String,
+        /// 在执行者的变量环境中计算的正数，包含当前全部加速层数。
+        speed: crate::expression::Expression,
+    },
+    /// 将执行者本人的自然行动距离置零，包括先前累积的延后距离。
+    /// 同刻行动沿用时间线顺序，当前已开始的回合照常收尾。
+    ActImmediately,
+    /// 将选中单位的自然行动距离直接置零，抵消全部延后。独立的召唤物轴和计时条保持原进度。
+    /// 已经开始的回合照常收尾，同刻就绪的单位按时间线顺序行动。
+    MakeTargetReady {
+        /// 选择要立即行动的单位，跳过没有自然行动轴的目标。
+        target: Target,
+    },
     /// 按接受者的变量环境计算并写入持久变量。
     SetDynamicValue {
         /// 单位或临时作用域中的变量名。
@@ -513,6 +601,20 @@ pub enum Effect {
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
         amount: crate::expression::Expression,
+    },
+    /// 恢复共享战技点，将超出当前上限的部分累加至施放者的储备。
+    RecoverSkillPoints {
+        /// 本次尝试恢复的点数。
+        amount: u8,
+        /// 角色组装时登记的储备变量名。
+        reserve: String,
+        /// 多次溢出合计可保留的点数。
+        cap: u8,
+    },
+    /// 在同阵营参战角色的回合结束事件中逐点消耗储备，直至补满或用尽。
+    RefillSkillPoints {
+        /// 扣减监听者名下的储备变量。
+        reserve: String,
     },
     /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
@@ -572,6 +674,8 @@ pub enum Effect {
     ResetHpLoss {
         target: Target,
     },
+    /// 本人直接进入无法战斗，跳过代偿、濒死保命和死亡触发，保留系统复活。
+    ForceDefeatSelf,
     /// 按生命上限比例设置生命。下降触发耗血，上升直接恢复。
     SetHpFraction {
         fraction: f64,
@@ -581,6 +685,16 @@ pub enum Effect {
     ConsumeHp {
         cost: HpCost,
         minimum_hp: f64,
+        target: Target,
+    },
+    /// 将在场忆灵的生命同步为指定正值。按可恢复上限截断，跳过耗血与治疗结算。
+    SetMemospriteHp {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 按点数为在场的补给型忆灵恢复生命，仅触发生命变化，跳过治疗加成和治疗事件。
+    SupplyMemospriteHp {
+        amount: crate::expression::Expression,
         target: Target,
     },
     /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
@@ -710,6 +824,19 @@ pub enum Effect {
         break_damage: BreakDamage,
         target: Target,
     },
+    /// 逐目标施加固定属性削韧，不受弱点击破效率影响。
+    /// 施放者选择目标，单体来源 source 提供削韧表达式的属性、击破归属及超击破状态。
+    /// amount 使用与目标韧性相同的单位，ContextTarget 绑定本次接收者。
+    FixedElementalToughness {
+        source: Target,
+        amount: crate::expression::Expression,
+        element: crate::elements::Element,
+        /// 非对应弱点时保留的削韧比例，1 表示强制全额削韧。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        break_damage: BreakDamage,
+        target: Target,
+    },
     /// 逐目标检查弱点，按基础削韧量和当前效率结算。
     ElementalToughness {
         amount: f64,
@@ -720,7 +847,7 @@ pub enum Effect {
         /// 此次动作额外的弱点击破效率，和来源状态加算。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         efficiency: f64,
-        /// 本段命中已击破目标时的独立转化倍率。0.5 表示 50%。
+        /// 本段独立超击破倍率，0.5 表示 50%。通常要求已击破，结界可允许提前转化。
         #[cfg_attr(
             feature = "diagnostics",
             serde(default, skip_serializing_if = "Option::is_none")
@@ -811,6 +938,13 @@ pub enum Effect {
         )]
         on_queued: Vec<Effect>,
     },
+    /// 登记一次有主目标的追击。出队时若没有可用的指定目标，随机选择敌人。
+    RequestReactiveFollowUp {
+        /// 施放者已登记的追击动作。
+        action: String,
+        /// 优先攻击当前事件的来源。关闭时直接随机选敌。
+        prefer_source: bool,
+    },
     /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
     RequestCounter {
         /// ID of the recipient's follow-up action with a bound primary hit.
@@ -820,6 +954,15 @@ pub enum Effect {
     RequestDeathRattle {
         /// ID of the deceased unit's free follow-up.
         action: String,
+    },
+    /// 主人立即行动，当前召唤物按原顺序紧随其后。保留下回合的提前量。
+    AdvanceWithSummons {
+        /// 选择主人，单独选中忆灵时仅调整该忆灵。
+        target: Target,
+        /// 由组装方按技能限制列出的免拉条实例，连同其召唤物一起跳过。
+        excluded: Vec<String>,
+        /// 拉条成功后给主目标附加一层指定状态。
+        after: Option<String>,
     },
     /// 按角色选择一组行动条，立即调整剩余距离。
     AdvanceAxes {
@@ -866,6 +1009,10 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 单个绑定目标拥有存活忆灵或在场传统召唤轴。直接选中忆灵时也成立。
+    HasSummon {
+        target: Target,
+    },
     /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
     NoReadyEnemy,
     /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
@@ -874,8 +1021,19 @@ pub enum Condition {
     EnemyTimelineSuspended,
     /// 轮次自然推进暂停时成立。检查两项同时暂停可用 [Self::All] 组合两个条件。
     CycleCountdownSuspended,
+    /// 当前回合持有者与判断者同阵营。额外回合优先于被打断的自然回合，
+    /// 召唤物按主人判断，回合之间为假。
+    CurrentActorInTeam,
+    /// 当前回合内我方阵容角色实付的战技点达到指定值。插入动作计入所属回合，
+    /// 嵌套额外回合单独累计，回合之间为假。
+    TurnRosterSpentAtLeast {
+        /// 最低实付点数，代付和免耗部分不计入。
+        amount: u32,
+    },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。
+    EventSourceIsEnemy,
     /// 当前逐目标作用域的接收者是事件来源。
     ContextTargetIsEventSource,
     /// 可选前台友方中至少一人的生命比例不高于阈值，包含忆灵。
@@ -927,6 +1085,8 @@ pub enum Condition {
     },
     /// 当前持有者具备发起追加攻击的权限。
     CanFollowUp,
+    /// 角色存活、可行动且未受控制，独立于追加攻击权限。
+    CanRescue,
     EventSourceIsTeammate,
     /// 本队角色、忆灵或其召唤物对敌方造成的伤害，包含真实伤害。
     TeamDamageToEnemy,
@@ -938,6 +1098,8 @@ pub enum Condition {
     AttackIncludesFollowUp,
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
     EnemyAttackHitFront,
+    /// 敌方整次攻击命中过前台阵容角色，忆灵单独受击时不成立。
+    EnemyAttackHitFrontCharacter,
     /// 当前收尾事件的实际命中名单包含监听者。
     AttackHitSelf,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
@@ -961,8 +1123,28 @@ pub enum Condition {
     HasLivingEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
+    /// 场景已安装阿哈时刻，可以接收笑点。
+    HasAhaMoment,
     ExtraTurn,
     HasBanger,
+    /// 单体目标已登记可独立触发的欢愉技。
+    HasElationSkill {
+        target: Target,
+    },
+    /// 当前动作的绑定主目标就是条件持有者。
+    AbilityTargetIsSelf,
+    /// 主目标是当前在场的忆灵。
+    AbilityTargetIsMemosprite,
+    /// 当前动作是免除消耗的终结技。
+    IsFreeUltimate,
+    /// 本次施放者已有排队中的重放或替代额外回合。
+    HasPendingReplay,
+    /// 当前累计量足以支付同名在队追击和下一次追击。取消排队会释放对应额度。
+    CanFundFollowUp {
+        action: String,
+        available: crate::expression::Expression,
+        cost: u32,
+    },
     /// 当前目标持有监听者施加的指定护盾。
     HasShield {
         target: Target,

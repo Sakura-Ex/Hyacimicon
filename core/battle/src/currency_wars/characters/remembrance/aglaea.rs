@@ -1,39 +1,27 @@
-//! 4.7 S2 前台 140202「金玫之剑舞」。TurnBasedGameData dfdfe3337，
+//! 4.8.0 S2 前台 140202「金玫之剑舞」。TurnBasedGameData 1d1c113d0，
 //! GridFightRoleStar、GridFightFrontSkill 1402029901..=1402029903。
 //! 下方行号对应 Avatar_GridFight_S2_Aglaea_00_Ability.json。
 use crate::{
-    characters::remembrance::aglaea::assembly,
-    model::{
-        AglaeaBuild, CharacterBuild, CharacterRegistration, CharacterSetup, Team,
-        AGLAEA_ENHANCED_BASIC, AGLAEA_ULTIMATE,
-    },
+    characters::remembrance::aglaea::{assembly, weaving_keys as key},
+    model::{ActionKey, CharacterBuild, CharacterRegistration, CharacterSetup, Team},
 };
 
+/// 按星级设定前台强度，再绑定本体动作、衣匠与金玫之剑舞。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     _: &CharacterRegistration,
     _: &Team,
 ) -> Result<(), String> {
-    install_build(scene, input.stars, assembly::build(input), true)
-}
-
-pub(crate) fn install_build(
-    scene: &mut CharacterSetup<'_>,
-    stars: u8,
-    build: AglaeaBuild,
-    prepared: bool,
-) -> Result<(), String> {
+    let stars = input.stars;
+    let build = assembly::build(input);
     let rates = Rates::at(stars)?;
-    let id = assembly::prepare(scene, build, prepared)?;
-    scene.prepare_aglaea_panel(build.eidolons)?;
+    let id = assembly::prepare(scene, build)?;
     scene.set_panel_base(Some(rates.front), None, 0.25, 0.)?;
-    if !prepared && scene.unit().initial_energy == 0. {
-        scene.set_initial_energy(330.);
-    }
     assembly::install_pair(scene, &id, build, Some(stars))
 }
 
+/// 1402029901 至 1402029903 的星级参数。剑锋按整数百分点累计，伤害与连击率使用比例。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rates {
     front: f64,
@@ -67,6 +55,8 @@ impl Rates {
 }
 
 /// 主人和衣匠共用一份连携记录，保留每个目标首次命中的顺序。
+/// 4.8 脚本的 Bit_Alive 要求衣匠存活。引擎在连携出手前检查当前实例，
+/// 此处只接收连携段的实际伤害，衣匠独立回合的忆灵技不计入。
 #[derive(Clone, Default)]
 pub(crate) struct PairHits(Vec<(usize, f64)>);
 
@@ -80,6 +70,7 @@ impl PairHits {
     }
 }
 
+/// 每位主人的剑锋、剑舞层数和下一次连携的强化状态，衣匠重新登场时沿用。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SwordDance {
     rates: Rates,
@@ -145,13 +136,13 @@ impl SwordDance {
     /// 主人收招时取走双方的命中。真伤逐层结算完才消耗强化和兑换剑锋。
     pub(crate) fn owner_action_end(
         &mut self,
-        action: &str,
+        action: ActionKey,
         hits: &mut PairHits,
     ) -> Option<Vec<(usize, f64)>> {
-        if action == AGLAEA_ULTIMATE {
+        if action == key::ULTIMATE {
             self.after_ultimate();
         }
-        (action == AGLAEA_ENHANCED_BASIC && !hits.0.is_empty()).then(|| std::mem::take(&mut hits.0))
+        (action == key::ENHANCED && !hits.0.is_empty()).then(|| std::mem::take(&mut hits.0))
     }
 
     /// 3356–3618。行动后至多兑换一次。升至四层时余量已至多 100。

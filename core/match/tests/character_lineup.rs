@@ -510,6 +510,26 @@ fn equipment_and_copy_follow_the_board_member_and_do_not_duplicate_inventory() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = dragon_scene();
     let before = format!("{s:?}");
+    for swap in [true, false] {
+        let result = start.install_lineup_with_equipment(
+            &game,
+            &mut s,
+            team(),
+            |_, _| {},
+            |scene, i, _| {
+                if i == 0 {
+                    if swap {
+                        scene.mechanics.ally_positions.swap(0, 1);
+                    } else {
+                        scene.mechanics.roster_only.insert(1);
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(format!("{s:?}"), before);
+    }
     let result = start.install_lineup_with_equipment(
         &game,
         &mut s,
@@ -1967,8 +1987,8 @@ fn jingliu_changes_kit_when_repositioned_and_reuses_her_account() {
 }
 
 #[test]
-fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
-    for role in [120802, 131702] {
+fn dual_row_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
+    for role in [120802, 131702, 132102, 140702, 800902] {
         let mut catalog =
             CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
         catalog
@@ -1995,12 +2015,15 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
                 }
                 let (_, roster) = ticket.prepare_lineup(&game, &s).unwrap();
                 assert_eq!(roster[1].id, role);
-                if role == 131702 {
+                if matches!(role, 131702 | 132102) {
                     for foe in &mut s.waves[0] {
                         foe.stats.toughness_broken = false;
                         s.mechanics.natural_weaknesses.insert(
                             foe.id.clone(),
-                            vec![battle_core::elements::Element::Imaginary],
+                            vec![
+                                battle_core::elements::Element::Imaginary,
+                                battle_core::elements::Element::Fire,
+                            ],
                         );
                         s.mechanics.toughness.insert(foe.id.clone(), 500.);
                         s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
@@ -2008,7 +2031,7 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
                 }
                 ticket
                     .install_lineup_with(&game, &mut s, team(), |_, b| {
-                        if b.id == 131702 {
+                        if matches!(b.id, 131702 | 132102) {
                             b.break_damage = Some(BreakDamage {
                                 level_multiplier: 100.,
                                 stance_unit: 10.,
@@ -2039,11 +2062,35 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
                     .actions
                     .iter()
                     .any(|a| a.kind == ActionKind::Skill),
-                !back
+                !back || matches!(role, 140702 | 800902)
             );
+            if role == 800902 {
+                assert_eq!(s.mechanics.automatic_allies.contains("right"), back);
+                assert_eq!(
+                    s.mechanics
+                        .aha_moment
+                        .as_ref()
+                        .unwrap()
+                        .performers
+                        .iter()
+                        .filter(|p| p.owner == "right")
+                        .count(),
+                    1
+                );
+            }
+            if role == 140702 {
+                assert_eq!(s.mechanics.automatic_allies.contains("right"), back);
+                assert_eq!(s.mechanics.resources.contains_key("right"), !back);
+                assert_eq!(
+                    s.mechanics.breath_sequences.contains_key("right/dragon"),
+                    !back
+                );
+                assert_eq!(s.mechanics.front_lethal_guards.contains_key("right"), back);
+                assert_eq!(s.mechanics.memosprites.len(), 2);
+            }
             let r = simulate(&s, ticket.seed).unwrap();
             assert!(r.actions >= 2);
-            if role == 131702 {
+            if matches!(role, 131702 | 132102) {
                 assert!(
                     r.units
                         .iter()
@@ -2108,10 +2155,7 @@ fn yao_guang_and_silver_wolf_rebuild_performers_on_reentry() {
     }
 }
 
-#[test]
-fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
-    use match_core::ConsoleTrotters;
-    use run_core::{CrystalDrop, CrystalQuality, CrystalReward};
+fn silver_wolf_attempt() -> (MatchSession, match_core::BattleStart) {
     let mut catalog =
         CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     catalog
@@ -2130,6 +2174,75 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
         prep.choose_silver_wolf_console(choice).unwrap();
     }
     let ticket = game.start_battle(|| 17).unwrap();
+    (game, ticket)
+}
+
+#[test]
+fn silver_wolf_scales_shared_base_speed_just_once_for_two_waves() {
+    let (game, ticket) = silver_wolf_attempt();
+    let mut s = scene();
+    s.allies.truncate(2);
+    let id = s.waves[0][0].id.clone();
+    s.waves[0][0].stats.speed = 100.;
+    s.waves.push(s.waves[0].clone());
+    s.mechanics.base_speed.insert(id.clone(), 100.);
+    s.mechanics.challenge_weights.insert(id.clone(), 17);
+    ticket
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    for wave in &s.waves {
+        assert_eq!(wave[0].stats.speed, 84.);
+    }
+    assert_eq!(s.mechanics.base_speed[&id], 84.);
+    simulate(&s, ticket.seed).unwrap();
+}
+
+#[test]
+fn silver_wolf_second_wave_trotter_does_not_inherit_first_wave_death() {
+    let (mut game, ticket) = silver_wolf_attempt();
+    let mut s = scene();
+    s.allies.truncate(2);
+    let id = s.waves[0][0].id.clone();
+    s.waves[0][0].initial_hp = 0.01;
+    s.waves.push(s.waves[0].clone());
+    s.mechanics.base_speed.insert(id.clone(), 100.);
+    s.mechanics.challenge_weights.insert(id.clone(), 17);
+    let mut rolls = [99, 0].into_iter();
+    let drops = match_core::ConsoleTrotters::prepare(
+        &game,
+        &ticket,
+        &mut s,
+        |_| rolls.next().unwrap(),
+        |enemy| {
+            let mut t = enemy.clone();
+            t.initial_hp = t.stats.max_hp;
+            t
+        },
+    )
+    .unwrap();
+    assert_eq!(drops.ids().len(), 1);
+    assert_eq!(s.mechanics.challenge_weights[&drops.ids()[0]], 17);
+    assert!(s.mechanics.base_speed.contains_key(&id));
+    ticket
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    let r = simulate(&s, ticket.seed).unwrap();
+    assert!(r.units.iter().any(|u| !u.ally && u.id == id && !u.alive));
+    assert!(
+        drops
+            .drops(&mut game, &r.units, |_| panic!(
+                "ordinary enemy awarded a trotter drop"
+            ))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
+    use match_core::ConsoleTrotters;
+    use run_core::{CrystalDrop, CrystalQuality, CrystalReward};
+    let (mut game, ticket) = silver_wolf_attempt();
     let mut s = scene();
     s.allies.truncate(2);
     let original = s.waves[0][0].id.clone();
@@ -2139,6 +2252,19 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     let ally = s.allies[0].id.clone();
     s.mechanics.turn_ticks_on_actor.insert(ally.clone());
     s.mechanics.turn_ticks_on_actor.insert(original.clone());
+    for p in [-60, 0, 20] {
+        s.mechanics.register_trigger_at(
+            p,
+            Trigger::new(
+                &original,
+                BattleEvent::BattleStart,
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                }],
+            ),
+        );
+    }
     let mut preview = s.clone();
     let prepare = |game: &MatchSession, ticket: &match_core::BattleStart, s: &mut Scenario| {
         ConsoleTrotters::prepare(
@@ -2171,6 +2297,11 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     assert!(!s.mechanics.max_toughness.contains_key(&original));
     assert!(s.mechanics.turn_ticks_on_actor.contains(&ally));
     assert!(!s.mechanics.turn_ticks_on_actor.contains(&original));
+    assert!(
+        !s.mechanics
+            .triggers_by_priority()
+            .any(|t| t.owner == original)
+    );
     assert_eq!(drops.ids(), [original]);
     ticket
         .install_lineup_with(&game, &mut s, team(), |_, _| {})
@@ -2406,4 +2537,504 @@ fn feixiao_abstract_node_without_a_battle_log_preserves_recorded_merit() {
     game.finish_battle(next.id, run_core::NodeResult::Win, 100., &mut vec![], |_| 0)
         .unwrap();
     assert_eq!(game.run().feixiao_merit(), 5);
+}
+
+#[test]
+fn cipher_commits_only_the_retried_backline_battle_and_restores_its_total() {
+    use run_core::route::FinishNodeError::{InvalidOutcome, StaleAttempt};
+    const KEY: &str = "cipher/coins";
+    for field in [1, 5] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, 140602, 140202])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, field, 3);
+        let make = |start: &match_core::BattleStart, game: &MatchSession| {
+            let mut s = scene();
+            s.allies.truncate(2);
+            s.waves[0][0].initial_hp = 1.;
+            let mut t = team();
+            t.cipher_coins = 999;
+            start
+                .install_lineup_with(game, &mut s, t, |_, _| {})
+                .unwrap();
+            s
+        };
+        let first = game.start_battle(|| 42).unwrap();
+        let old = make(&first, &game);
+        let discarded = simulate(&old, first.seed).unwrap();
+        let retry = game.restart_battle().unwrap();
+        assert!(matches!(
+            first.finish_battle(&mut game, &old, &discarded, 100., &mut vec![], |_| 0),
+            Err(StaleAttempt)
+        ));
+        assert_eq!(game.run().cipher_coins(), 0);
+        let s = make(&retry, &game);
+        let mut r = simulate(&s, retry.seed).unwrap();
+        assert_eq!(r.outcome, Outcome::Victory);
+        let owner = r.units.iter().position(|u| u.id == "right").unwrap();
+        if field == 5 {
+            assert_eq!(s.mechanics.dynamic_values["right"][KEY], 0.);
+            assert_eq!(r.units[owner].dynamic_values[KEY], 1.);
+            for invalid in [Some(-1.), Some(0.5), Some(f64::NAN), None] {
+                let map = &mut r.units[owner].dynamic_values;
+                if let Some(value) = invalid {
+                    map.insert(KEY.into(), value);
+                } else {
+                    map.remove(KEY);
+                }
+                assert!(matches!(
+                    retry.finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0),
+                    Err(InvalidOutcome)
+                ));
+                assert_eq!(game.run().cipher_coins(), 0);
+            }
+            r.units[owner].dynamic_values.insert(KEY.into(), 1.);
+        } else {
+            assert!(!r.units[owner].dynamic_values.contains_key(KEY));
+        }
+        retry
+            .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+            .unwrap();
+        assert!(
+            retry
+                .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+                .is_err()
+        );
+        assert_eq!(game.run().cipher_coins(), u32::from(field == 5));
+        let next = game.start_battle(|| 43).unwrap();
+        let fresh = make(&next, &game);
+        if field == 5 {
+            assert_eq!(fresh.mechanics.dynamic_values["right"][KEY], 1.);
+        }
+    }
+}
+
+#[test]
+fn cipher_last_reward_battle_can_cross_the_gold_threshold_only_once() {
+    use run_core::{
+        NodeResult, SupplyOption,
+        route::{NodeKind, session::BattleCounters},
+    };
+    let at_boss = |total| {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, 140602, 140202])
+            .unwrap();
+        let supply = [SupplyOption {
+            character: catalog.character_id(1, 0),
+            equipment: &[10],
+        }];
+        let mut game = paired_at_cost(catalog, 5, 3);
+        while game.route().current().kind != NodeKind::Boss {
+            let node = game.route().current();
+            if node.kind == NodeKind::Supply {
+                game.take_supply(&supply, 0, |_| 0).unwrap();
+                continue;
+            }
+            let first = game.start_battle(|| 42).unwrap();
+            let count = BattleCounters {
+                cipher_coins: if node.kind == NodeKind::Reward {
+                    total
+                } else {
+                    14
+                },
+                ..Default::default()
+            };
+            game.finish_battle_with_counters(
+                first.id,
+                NodeResult::Win,
+                100.,
+                count,
+                &mut vec![],
+                |_| 0,
+            )
+            .unwrap();
+        }
+        let balance = game.run().coins();
+        assert_eq!(game.run().cipher_coins(), total);
+        game.start_battle(|| 42).unwrap();
+        game.restart_battle().unwrap();
+        assert_eq!(game.run().coins(), balance);
+        balance
+    };
+    let base = at_boss(14);
+    assert_eq!(at_boss(15), base + 1);
+    assert_eq!(at_boss(29), base + 1);
+    assert_eq!(at_boss(30), base + 2);
+}
+
+#[test]
+fn garden_cat_adds_luck_and_temporary_coins_without_polluting_the_next_battle() {
+    use run_core::ChimeraKind::{Exclusive, Ordinary};
+    let mut catalog =
+        CharacterCatalog::new([1, 0, 1, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let id = catalog
+        .define_s2_trait(100202, run_core::TraitKind::Faction, [3, 5, 7, 10])
+        .unwrap();
+    assert!(catalog.set_garden(id, &[Ordinary, Exclusive, Exclusive], &[]));
+    for invalid in [
+        &[303, 501][..],
+        &[511, 303, 501],
+        &[303, 511, 511],
+        &[303, 501, 999],
+    ] {
+        assert!(!catalog.bind_s2_chimeras(invalid));
+    }
+    assert!(catalog.bind_s2_chimeras(&[303, 501, 511]));
+    assert!(!catalog.bind_s2_chimeras(&[303, 511, 501]));
+    catalog
+        .bind_s2_roles(&[100402, 140602, 151112, 140202])
+        .unwrap();
+    let lineup = [(5, Field(0)), (4, Field(2)), (3, Field(5)), (1, Bench(0))].map(|(cost, p)| {
+        let character = catalog.character_id(cost, 0);
+        catalog.set_innate_traits(character, [id]);
+        (character, p)
+    });
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    assert_eq!(run.cipher_bonus_coins(), 0);
+    let offer = run.open_recruitment(|_| 0).unwrap();
+    assert!(run.recruit_chimera(offer.choices.into_iter().find(|i| i.index() == 2).unwrap()));
+    assert_eq!(run.cipher_bonus_coins(), 10);
+    assert_eq!(run.garden_lucky_hit_rate(), 0.1);
+    let mut game = MatchSession::new(run, route).unwrap();
+    for count in 0..2 {
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.waves[0][0].initial_hp = 1.;
+        let mut t = team();
+        t.cipher_bonus_coins = 999;
+        start
+            .install_lineup_with(&game, &mut s, t, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            s.mechanics.dynamic_values["back"]["cipher/coins"],
+            f64::from(count)
+        );
+        assert!(
+            s.mechanics
+                .currency_wars
+                .iter()
+                .all(|panel| panel.lucky_hit_rate >= 0.1)
+        );
+        let r = simulate(&s, start.seed).unwrap();
+        start
+            .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(game.run().cipher_coins(), count + 1);
+        assert_eq!(game.run().cipher_bonus_coins(), 10);
+    }
+}
+
+#[test]
+fn natasha_uses_her_base_actions_after_repositioning_and_keeps_kafka_in_front() {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 4 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 110502, 100502])
+        .unwrap();
+    let mut game = paired_at_cost(catalog, 5, 2);
+    for front in [false, true] {
+        let ticket = if front {
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(1)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.allies.truncate(2);
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.allies[1].max_energy, 90.);
+        assert_eq!(s.mechanics.automatic_allies.contains("right"), !front);
+        assert_eq!(
+            s.allies[1]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill),
+            front
+        );
+        assert_eq!(s.mechanics.mind_control.as_ref().unwrap().owner, "left");
+        let r = simulate(&s, ticket.seed).unwrap();
+        assert!(r.actions >= 2);
+    }
+}
+
+#[test]
+fn bailu_switches_from_permanent_invigoration_to_base_kit_beside_clara() {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 4 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 121102, 110702])
+        .unwrap();
+    let mut game = paired_at_cost(catalog, 5, 2);
+    for front in [false, true] {
+        let ticket = if front {
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(1)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.allies.truncate(2);
+        s.max_actions = 1;
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.allies[0].max_energy, 110.);
+        assert_eq!(s.mechanics.automatic_allies.contains("right"), !front);
+        assert_eq!(
+            s.allies[1]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Ultimate),
+            front
+        );
+        let hp = s.allies[0].stats.max_hp;
+        let r = simulate(&s, ticket.seed).unwrap();
+        assert_eq!(r.actions, 1);
+        let clara = &r.units[0];
+        assert_eq!(clara.max_hp > hp, !front);
+    }
+}
+
+#[test]
+fn bailu_uses_live_membership_even_below_activation_and_replaces_stale_bindings() {
+    let bonus = |shared: bool| {
+        let mut catalog =
+            CharacterCatalog::new([2, 1, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 4 }; n]));
+        let link = catalog
+            .define_s2_trait(100702, run_core::TraitKind::Faction, [3])
+            .unwrap();
+        let source = catalog.character_id(2, 0);
+        let other = if shared {
+            catalog.character_id(5, 0)
+        } else {
+            catalog.character_id(1, 0)
+        };
+        catalog.set_innate_traits(source, [link]);
+        catalog.set_innate_traits(other, [link]);
+        catalog
+            .bind_s2_roles(&[100402, 111202, 121102, 110702])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, 5, 2);
+        let ticket = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.allies.truncate(2);
+        let mut input = team();
+        input.member_traits.insert("right".into(), vec![100702]);
+        input.member_traits.insert("left".into(), vec![100702]);
+        ticket
+            .install_lineup_with(&game, &mut s, input, |_, _| {})
+            .unwrap();
+        s.mechanics.currency_wars[0].damage_bonus
+    };
+    assert!((bonus(true) - bonus(false) - 0.6).abs() < 1e-9);
+}
+
+#[test]
+fn yunli_counts_the_actual_equipment_of_both_dragons_and_changes_kit_on_swap() {
+    check_two_cost_partner(122102, |s, y, front| {
+        assert_eq!(s.allies[y].max_energy, if front { 240. } else { 120. });
+    });
+}
+
+#[test]
+fn sparkle_capacity_follows_the_current_position_with_both_dragons() {
+    check_two_cost_partner(130602, |s, _, front| {
+        assert_eq!(s.ally_skill_points.maximum, if front { 7 } else { 5 });
+    });
+}
+
+#[test]
+fn robin_aria_follows_her_front_position_and_preserves_equipment_copies() {
+    check_two_cost_partner(130902, |s, i, front| {
+        if front {
+            assert_eq!(s.allies[i].max_energy, 160.);
+            assert_eq!(s.allies[i].initial_energy, 80.);
+        } else {
+            assert_eq!(s.allies.len(), 3);
+            assert_eq!(s.participants().count(), 2);
+            assert!(!s.is_participant(i));
+            assert!(s.allies[i].actions.is_empty());
+        }
+    });
+}
+
+#[test]
+fn firefly_activation_follows_reposition_and_reentry() {
+    check_two_cost_partner(131002, |s, i, front| {
+        assert_eq!(s.is_participant(i), front);
+        if front {
+            assert_eq!(s.allies[i].max_energy, 240.);
+            assert!(
+                s.allies[i]
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == battle_core::model::ActionKind::Ultimate)
+            );
+        } else {
+            assert!(s.allies[i].actions.is_empty());
+        }
+    });
+}
+
+#[test]
+fn mydei_stays_in_combat_but_only_front_uses_the_regular_ultimate() {
+    check_two_cost_lineup(140402, |s, i, front| {
+        assert!(s.is_participant(i));
+        assert_eq!(
+            s.mechanics.automatic_allies.contains(&s.allies[i].id),
+            !front
+        );
+        assert_eq!(
+            s.allies[i]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Ultimate),
+            front
+        );
+    });
+}
+
+#[test]
+fn the_herta_only_participates_after_moving_to_the_front() {
+    check_two_cost_lineup(140102, |s, i, front| {
+        assert_eq!(s.is_participant(i), front);
+        if front {
+            assert_eq!(s.allies[i].max_energy, 220.);
+        }
+    });
+}
+
+#[test]
+fn sunday_remains_active_and_changes_kit_when_repositioned() {
+    check_two_cost_lineup(131302, |s, i, front| {
+        assert!(s.is_participant(i));
+        assert_eq!(s.allies[i].max_energy, 130.);
+        assert_eq!(
+            s.allies[i]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Basic),
+            front
+        );
+        assert!(
+            s.allies[i]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill)
+        );
+    });
+}
+fn check_two_cost_partner(id: u32, check: impl Fn(&Scenario, usize, bool)) {
+    check_two_cost_lineup(id, |s, y, front| {
+        check(s, y, front);
+        assert_eq!(
+            s.allies[y]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill),
+            front
+        );
+    });
+}
+fn check_two_cost_lineup(id: u32, check: impl Fn(&Scenario, usize, bool)) {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let paths = [200602, 200402, 201002, 200802].map(|id| {
+        catalog
+            .define_s2_trait(id, run_core::TraitKind::Style, [1])
+            .unwrap()
+    });
+    catalog
+        .bind_s2_roles(&[100402, 111202, id, 121302, 141402])
+        .unwrap();
+    let source = catalog.character_id(5, 0);
+    let lineup = [
+        (source, Field(0)),
+        (catalog.character_id(2, 0), Field(5)),
+        (catalog.character_id(1, 0), Bench(0)),
+        (catalog.character_id(1, 1), Bench(1)),
+    ];
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    assert!(run.enable_imbibitor(source, paths));
+    let (moon, terra) = run.twin_dragons().unwrap();
+    let choice = run.imbibitor_options()[3];
+    assert!(run.choose_imbibitor_trait(choice));
+    let item = run.add_equipment(353005);
+    assert!(run.equip_from_bag(item, terra));
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    let mut game = MatchSession::new(run, route).unwrap();
+    for front in [false, true] {
+        let start = if front {
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(1)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.mechanics.natural_weaknesses.insert(
+            s.waves[0][0].id.clone(),
+            vec![battle_core::elements::Element::Imaginary],
+        );
+        let mut copies = Vec::new();
+        start
+            .install_lineup_with_equipment(
+                &game,
+                &mut s,
+                team(),
+                |_, _| {},
+                |_, i, e| {
+                    copies.push((i, e.instance_id));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let y = if front { 1 } else { 2 };
+        assert_eq!(copies, vec![(0, item), (3 - y, item)]);
+        check(&s, y, front);
+        assert_eq!(game.run().twin_dragons(), Some((moon, terra)));
+        assert_eq!(game.run().equipment().len(), 1);
+        assert!(simulate(&s, start.seed).unwrap().actions > 0);
+    }
 }

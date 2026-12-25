@@ -360,7 +360,8 @@ fn healing_branch_increases_the_companions_speed_and_front_shield() {
     let normal = first(ImbibitorLunaePath::Counter);
     let healed = first(ImbibitorLunaePath::Healing);
     assert!(normal.1 > 0.);
-    assert!(healed.0 > normal.0 && healed.1 > normal.1);
+    assert!(healed.0 > normal.0);
+    close(healed.1, 604.4 * 0.8 * 3.);
 }
 
 fn enhance(
@@ -450,7 +451,7 @@ fn ten_paid_points_guarantee_a_combo_and_six_fresh_scales_before_selection() {
 fn two_actions_charge_the_joint_attack_once_and_shield_only_the_front() {
     for (path, shield) in [
         (ImbibitorLunaePath::Counter, 300.),
-        (ImbibitorLunaePath::Summon, 375.),
+        (ImbibitorLunaePath::Summon, 550.),
     ] {
         let mut s = war(1, 0, path);
         assert_eq!(s.allies.len(), 3);
@@ -631,7 +632,7 @@ fn all_four_explicit_paths_apply_together() {
         }
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "friend").shield, 450.);
+        close(state(&r, "friend").shield, 800.);
     }
 }
 
@@ -904,4 +905,255 @@ fn ex_rank_resumes_every_paid_group_after_follow_up_unlock() {
     );
     close(state(&r, "moon").energy, 10.);
     assert_eq!(r.ally_skill_points, 0);
+}
+
+#[test]
+fn forked_previews_at_every_rank_spend_only_the_confirmed_tier() {
+    for id in [1213, 121302] {
+        for rank in 0..=6 {
+            for extra in [false, true] {
+                let mut b = build(id);
+                b.eidolons = rank;
+                b.ex_rank = extra;
+                let s = scene(b, 3, TeamBuild::default());
+                let mut session = BattleSession::new(&s, 42).unwrap();
+                let d = enhance(&s, &mut session, 1, DecisionPoint::NormalTurn);
+                let mut fork = session.fork().unwrap();
+                let first = current_basic(&s, &d);
+                session.submit_targeted(d.id, first, "f0").unwrap();
+                let cancel = d
+                    .legal
+                    .iter()
+                    .find(|op| {
+                        s.allies[0].actions[op.action].id
+                            == s.mechanics.basic_enhancements["moon"].cancel
+                    })
+                    .unwrap()
+                    .clone();
+                fork.submit(d.id, Some(cancel)).unwrap();
+                strike(&s, &mut fork, 3, DecisionPoint::NormalTurn);
+                let left = super::play_steps(&s, session, &[]);
+                let right = super::play_steps(&s, fork, &[]);
+                let free = usize::from(id == 121302);
+                assert_eq!(left.ally_skill_points, 2 + free as u8);
+                assert_eq!(right.ally_skill_points, 2 * free as u8);
+                close(loss(&left, 2), 0.);
+                assert!(loss(&left, 0) > 0.);
+                assert!(loss(&right, 2) > loss(&right, 1));
+                close(loss(&right, 0), 0.);
+                close(left.elapsed_av, right.elapsed_av);
+                assert_eq!(left.actions, 1);
+                assert_eq!(right.actions, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn s2_e6_penetration_checks_the_skill_name_not_a_minimum_cost() {
+    let run = |tier, charged| {
+        let mut b = build(121302);
+        b.eidolons = 6;
+        let mut s = scene(b, 3, TeamBuild::default());
+
+        if charged {
+            s.allies[1].initial_energy = 100.;
+            s.allies[1].actions.push(Action {
+                id: "ally_ult".into(),
+                kind: ActionKind::Ultimate,
+                energy_cost: 100.,
+                ..idle()
+            });
+            s.max_actions = 2;
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        if charged {
+            let d = super::next_decision(&mut session);
+            let op = d.legal.iter().find(|op| op.actor == 1).unwrap().clone();
+            session.submit(d.id, Some(op)).unwrap();
+        }
+        strike(&s, &mut session, tier, DecisionPoint::NormalTurn);
+        let r = super::play_steps(&s, session, &[]);
+        loss(&r, 2)
+    };
+    for tier in [2, 3, 4, 5] {
+        close(
+            run(tier, true) / run(tier, false),
+            if tier == 3 { 1.2 } else { 1. },
+        );
+    }
+}
+
+#[test]
+fn blocked_fifth_attack_keeps_progress_until_a_counter_can_execute() {
+    let mut s = war(1, 0, ImbibitorLunaePath::Counter);
+    let f = &mut s.waves[0][3];
+    f.stats.speed = 200.;
+    f.actions = vec![action(
+        "flurry",
+        vec![
+            Effect::AttackInstance {
+                effects: vec![damage(1., Target::AllEnemies); 2]
+            };
+            5
+        ],
+    )];
+    super::block_follow_until(&mut s, "moon", BattleEvent::BattleStart, None, "f3");
+    let next = &mut s.waves[0][2];
+    next.stats.speed = 150.;
+    next.actions = vec![action("next", vec![damage(1., Target::AllEnemies)])];
+    s.max_actions = 10;
+    s.max_av = 51.;
+    let before = simulate(&s, 42).unwrap();
+    close(loss(&before, 3), 0.);
+    close(
+        state(&before, "moon").dynamic_values["imbibitor_lunae.attacks_received"],
+        5.,
+    );
+    s.max_av = 70.;
+    let r = simulate(&s, 42).unwrap();
+    assert!(loss(&r, 2) > loss(&r, 3));
+    close(
+        state(&r, "moon").dynamic_values["imbibitor_lunae.attacks_received"],
+        1.,
+    );
+}
+
+#[test]
+fn over_three_preserves_e6_for_the_next_three_layer_strike() {
+    let mut b = build(121302);
+    b.eidolons = 6;
+    let mut s = scene(b, 5, TeamBuild::default());
+    s.allies[1].initial_energy = 100.;
+    s.allies[1].actions.push(Action {
+        id: "ally_ult".into(),
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..idle()
+    });
+    s.max_actions = 3;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let d = super::next_decision(&mut session);
+    let ult = d.legal.iter().find(|op| op.actor == 1).unwrap().clone();
+    session.submit(d.id, Some(ult)).unwrap();
+    strike(&s, &mut session, 4, DecisionPoint::NormalTurn);
+    let d = next_turn(&mut session);
+    close(
+        super::observed(&d, "moon").dynamic_values["imbibitor_lunae.e6"],
+        1.,
+    );
+    strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
+    let r = super::play_steps(&s, session, &[]);
+    close(state(&r, "moon").dynamic_values["imbibitor_lunae.e6"], 0.);
+}
+#[test]
+fn auto_uses_distinct_health_curves_for_basic_and_enhanced_tiers() {
+    for (points, primary) in [(0, 0), (1, 1), (2, 2), (3, 2)] {
+        let mut s = scene(build(1213), points, TeamBuild::default());
+        let hp = [100000., 15000., 70000., 30000., 40000.];
+        for (enemy, v) in s.waves[0].iter_mut().zip(hp) {
+            enemy.initial_hp = v;
+        }
+        let r = simulate(&s, 42).unwrap();
+        let damage = |i: usize| hp[i] - state(&r, &format!("f{i}")).hp;
+        for i in 0..5 {
+            if i != primary {
+                assert!(damage(primary) > damage(i), "tier {points}, enemy {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn joint_attack_preserves_the_thirteenth_point() {
+    let mut s = paired(1, 0, vec![], 55.);
+    s.max_actions = 3;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "terra").dynamic_values["twin_dragons.charge"], 1.);
+    close(state(&r, "friend").shield, 300. + 604.4 * 0.8);
+}
+
+#[test]
+fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order() {
+    use BattleRow::{Back, Front};
+    for reverse in [false, true] {
+        let mut s = super::quantum_scene(
+            vec![
+                (unit("moon", 100.), Front),
+                (unit("sparkle", 1.), Front),
+                (unit("terra", 1.), Back),
+            ],
+            3,
+        );
+        let mut moon = build(121302);
+        moon.stars = 3;
+        let mut back = CharacterBuild::new("terra", 141402);
+        back.stars = 3;
+        let mut sparkle = super::build_at("sparkle", 130602, Some(0.));
+        sparkle.eidolons = 4;
+        let mut lineup = [moon, back, sparkle];
+        if reverse {
+            lineup.reverse();
+        }
+        s.ally_skill_points.initial = 5;
+        s.install_lineup(
+            &lineup,
+            TeamBuild {
+                twin_dragons: Some(pair()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(s.ally_skill_points.maximum, 13);
+        assert_eq!(
+            s.allies[0]
+                .actions
+                .iter()
+                .filter(|a| a.kind == ActionKind::Basic)
+                .map(|a| a.sp_cost)
+                .max(),
+            Some(21)
+        );
+        // 自然回合提供三层，预置五层，刚好达到八层上限。
+        s.mechanics.register_trigger(Trigger::new(
+            "moon",
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: "imbibitor_lunae.scales".into(),
+                stacks: battle_core::expression::Expression::Constant { value: 5. },
+                target: Target::SelfUnit,
+            }],
+        ));
+        s.ally_skill_points.initial = 13;
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = enhance(&s, &mut session, 21, DecisionPoint::NormalTurn);
+        session
+            .submit_targeted(d.id, current_basic(&s, &d), "f1")
+            .unwrap();
+        assert!(!matches!(
+            session.advance().unwrap(),
+            BattleStep::Decision(_)
+        ));
+        let result = session.into_result().unwrap();
+        assert_eq!(result.ally_skill_points, 0);
+        close(
+            state(&result, "terra").dynamic_values["twin_dragons.charge"],
+            10.,
+        );
+    }
+}
+
+#[test]
+fn summon_shield_adds_percentage_points_to_base_max_hp_rate() {
+    for (star, rate) in [(1, 0.55), (2, 0.65), (3, 0.80)] {
+        let mut s = war(star, 0, ImbibitorLunaePath::Summon);
+        s.allies[1].stats.max_hp = 1730.;
+        for foe in &mut s.waves[0] {
+            foe.stats.max_hp = 1e8;
+            foe.initial_hp = 1e8;
+        }
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "friend").shield, 1730. * rate);
+    }
 }

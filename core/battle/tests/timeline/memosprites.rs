@@ -461,3 +461,84 @@ fn dynamic_attack_rejects_conversion_from_sprite_back_to_owner() {
     let error = simulate(&s, 42).unwrap_err();
     assert!(error.contains("cyclic attribute conversion"), "{error}");
 }
+
+#[test]
+fn partial_entry_and_direct_supply_skip_healing_bonuses_and_heal_listeners() {
+    for (points, expected) in [(0., 50.), (10., 60.), (90., 100.)] {
+        let mut s = scene();
+        s.max_actions = 1;
+        s.mechanics.supply_only_memosprites.insert("sprite".into());
+        s.allies[0].stats.healing_bonus = 1.;
+        s.mechanics.memosprites[0].unit.stats.incoming_healing_bonus = 1.;
+        s.allies[0].actions = vec![action(
+            "call",
+            vec![
+                Effect::SummonMemospriteAtHp {
+                    id: "sprite".into(),
+                    fraction: 0.5,
+                },
+                Effect::Heal {
+                    scale: Scale::MaxHp,
+                    ratio: 0.,
+                    flat: 25.,
+                    target: Target::OwnedMemosprite,
+                },
+                Effect::SupplyMemospriteHp {
+                    amount: Expression::Constant { value: points },
+                    target: Target::OwnedMemosprite,
+                },
+            ],
+        )];
+        for (event, amount) in [(BattleEvent::HpChanged, 1.), (BattleEvent::Heal, 10.)] {
+            let mut t = Trigger::new(
+                "owner",
+                event,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            );
+            t.subject = Some("sprite".into());
+            s.mechanics.triggers.push(t);
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "sprite").hp, expected);
+        close(state(&r, "owner").energy, if points > 0. { 1. } else { 0. });
+    }
+}
+
+#[test]
+fn invalid_entry_and_foreign_supply_rules_are_rejected() {
+    for fraction in [0., -1., 1.01, f64::NAN] {
+        let mut s = scene();
+        s.allies[0].actions = vec![action(
+            "call",
+            vec![Effect::SummonMemospriteAtHp {
+                id: "sprite".into(),
+                fraction,
+            }],
+        )];
+        assert!(simulate(&s, 42).is_err());
+    }
+    let mut s = scene();
+    s.mechanics.supply_only_memosprites.insert("owner".into());
+    assert!(simulate(&s, 42).is_err());
+}
+
+#[test]
+fn guard_spends_five_times_only_the_part_below_one_hp() {
+    for (hit, expected_hp, expected_guard) in [(998., 2., 100.), (1000., 1., 95.), (1009., 1., 50.)]
+    {
+        let mut s = scene();
+        s.mechanics
+            .memosprite_lethal_guards
+            .insert("sprite".into(), 5.);
+        let foe = &mut s.waves[0][0];
+        foe.stats.speed = 80.;
+        foe.actions = vec![action("snipe", vec![damage(hit, Target::EnemyLowestHp)])];
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "owner").hp, expected_hp);
+        close(state(&r, "sprite").hp, expected_guard);
+    }
+}

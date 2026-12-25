@@ -382,3 +382,22 @@ fn entry_pawn_counts_each_instance_in_consecutive_waves() {
     assert_eq!(r.waves_cleared, 1);
     close(state(&r, "main").dynamic_values["jade.pawn"], 6.);
 }
+
+#[test]
+fn ashveil_basic_auto_and_manual_can_ignore_bait_while_skill_prefers_it() {
+    let mut s = setup(150402, 0., 0);
+    s.waves[0][0].stats.max_hp = 200000.;
+    s.waves[0][0].initial_hp = 30000.;
+    s.waves[0][1].initial_hp = 20000.;
+    s.waves[0][1].stats.max_hp = 20000.;
+    s.ally_skill_points.initial = 0;
+    let auto = simulate(&s, 42).unwrap();
+    assert!(state(&auto, "f0").hp < 30000.);
+    close(state(&auto, "f1").hp, 20000.);
+    let manual = play(&s, &[(0, Basic, Some("f2"))]);
+    close(state(&manual, "f0").hp, 30000.);
+    assert!(state(&manual, "f2").hp < 100000.);
+    s.ally_skill_points.initial = 3;
+    let skill = simulate(&s, 42).unwrap();
+    assert!(state(&skill, "f1").hp < 20000.);
+}

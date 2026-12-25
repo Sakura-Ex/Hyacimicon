@@ -1,8 +1,10 @@
+//! 克拉拉 110702 的前后台分派、共用改造与史瓦罗组装。
 use super::clara_back;
 use crate::expression::Expression;
 use crate::model::*;
 use crate::modifiers::{ModifierDefinition, Property, PropertyChange, StackMode};
 
+/// 先安装对应站位的动作，再按实际改造次数累加增幅并安装机兵。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -13,7 +15,7 @@ pub(crate) fn install(
         BattleRow::Front => super::clara_front::install(scene, input, svarog)?,
         BattleRow::Back => clara_back::install(scene, input, svarog)?,
     }
-    // 4.7 前台 1107029901–03、后台 1107029801–03 均按改造次数叠加伤害增幅。
+    // 4.8 前台 1107029901–03、后台 1107029801–03 均按改造次数叠加伤害增幅。
     scene.add_damage_bonus(0.06 * svarog.enhancements.len() as f64)?;
     let upgrades = svarog.enhancements.iter().filter(|&&id| id == 4001).count();
     let strength = 0.1 * upgrades as f64;
@@ -21,7 +23,8 @@ pub(crate) fn install(
     scene.add_back_strength(strength);
     if svarog.has(1004) {
         let owner = scene.owner().to_owned();
-        let id = format!("clara.elite/{owner}");
+        const ELITE: ModifierKey = ModifierKey::new("clara.elite");
+        let id = format!("{}/{owner}", ELITE.name());
         scene
             .register_modifier(
                 &id,

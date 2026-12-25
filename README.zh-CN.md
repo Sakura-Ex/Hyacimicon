@@ -18,7 +18,7 @@
 | [货币战争共用规则](docs/modules/rules/README.md) | 已实现。包含角色规则、站位限制与共用输入类型。运行 `cargo test --locked -p currency-wars-rules` 即可验证，无需私有数据。 |
 | [整局环境](docs/modules/run/README.md) | Rust 版已实现路线推进、备战、商店、投资环境及基于外部战果的结算。[match-core](core/match) 已接入计时节点战斗。 |
 | 运营决策器 | 设计中。当前优先确定单个节点的可见观测、合法操作和评价方式。模型训练待实现。 |
-| [战斗引擎](docs/modules/battle-simulation/README.md) | Rust 引擎已支持自定义场景、分步决策、会话分支、回放与批量模拟。[角色组装](docs/modules/battle-simulation/characters.md)已覆盖图鉴 001 至 031，支持本体技能和货币战争形态。整局接入待完成。 |
+| [战斗引擎](docs/modules/battle-simulation/README.md) | Rust 引擎已支持自定义场景、分步决策、会话分支、回放与批量模拟。[角色组装](docs/modules/battle-simulation/characters.md)已覆盖图鉴 001 至 044，支持本体技能和货币战争形态。通过 [match-core](core/match) 接入整局会话。 |
 | 战斗规划器 | 计划中。比较站位、战斗操作和重试方案。 |
 | 阵容研究器 | 计划中。搜索阵容和过渡路线。 |
 | 实验评估器 | 计划中。回放对局并比较策略结果。 |

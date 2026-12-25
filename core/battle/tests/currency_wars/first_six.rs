@@ -200,7 +200,7 @@ fn full_lineup_replays_with_the_same_summons_and_attacks() {
 }
 
 #[test]
-fn ordering_the_two_single_character_installers_preserves_back_position() {
+fn lineup_input_order_preserves_jades_back_position() {
     for jade_first in [false, true] {
         let mut s =
             super::quantum_scene(vec![(unit("a", 100.), Front), (unit("j", 100.), Back)], 1);
@@ -208,18 +208,14 @@ fn ordering_the_two_single_character_installers_preserves_back_position() {
         s.mechanics.ally_positions = [Front, Back]
             .map(|row| BattlePosition::Line { row, slot: 0 })
             .to_vec();
-        s.allies[0].max_energy = 350.;
-        s.allies[1].max_energy = 140.;
-        for u in &mut s.allies {
-            u.actions.clear();
-        }
+        let mut builds = [
+            CharacterBuild::new("a", 140202),
+            CharacterBuild::new("j", 131402),
+        ];
         if jade_first {
-            s.add_jade_back("j", 1).unwrap();
+            builds.reverse();
         }
-        s.add_aglaea("a", 1, AglaeaBuild::default()).unwrap();
-        if !jade_first {
-            s.add_jade_back("j", 1).unwrap();
-        }
+        s.install_lineup(&builds, TeamBuild::default()).unwrap();
         assert_eq!(s.mechanics.currency_wars[1].row, Back);
         simulate(&s, 42).unwrap();
     }
@@ -382,11 +378,19 @@ fn back_clara_rank_two_and_jade_pawn_use_individual_white_attack() {
     j.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
     j.mechanics.currency_wars[0].eidolons = 1;
     j.mechanics.base_attack.insert("j".into(), 6.);
-    j.add_jade_back("j", 1).unwrap();
+    j.install_lineup_with_fixed_allies(
+        &[CharacterBuild {
+            eidolons: 1,
+            initial_energy: Some(0.),
+            ..CharacterBuild::new("j", 131402)
+        }],
+        TeamBuild::default(),
+    )
+    .unwrap();
     j.max_actions = 4;
     close(
         state(&simulate(&j, 42).unwrap(), "f0").hp,
-        100000. - 3. * 17. - 6. * (10. + 6. * 0.05) * 1.32,
+        100000. - 3. - (3. * 16. + 6. * (10. + 6. * 0.05) * 1.32) * 2. * 1.8,
     );
 }
 

@@ -18,6 +18,16 @@ fn configured(b: CharacterBuild, row: BattleRow, upgrades: &[u32]) -> Scenario {
     s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     s
 }
+fn cast_skill(s: &Scenario, row: BattleRow) -> BattleResult {
+    if row == Front {
+        manual_skill(s)
+    } else {
+        super::play(s, &[])
+    }
+}
+fn manual_skill(s: &Scenario) -> BattleResult {
+    super::play(s, &[(0, ActionKind::Skill, None)])
+}
 fn slot(slot: usize) -> Effect {
     Effect::WithTargets {
         selection: TargetSelection {
@@ -52,7 +62,7 @@ fn base_basic_and_skill_use_distinct_targets_and_skill_points() {
     assert_eq!(r.ally_skill_points, 1);
     close(state(&r, "c").energy, 20.);
     s.ally_skill_points.initial = 1;
-    let r = simulate(&s, 42).unwrap();
+    let r = manual_skill(&s);
     losses(&r, [12.; 3]);
     assert_eq!(r.ally_skill_points, 0);
     close(state(&r, "c").energy, 30.);
@@ -110,7 +120,7 @@ fn skill_repeats_marked_damage_only_with_first_eidolon() {
         s.waves[0][1].actions[0].energy_cost = 1.;
         s.waves[0][1].initial_energy = 1.;
         s.waves[0][1].actions.push(idle());
-        s.ally_skill_points.initial = 2;
+        s.ally_skill_points.initial = 4;
         s.max_av = 201.;
         losses(
             &simulate(&s, 42).unwrap(),
@@ -125,10 +135,7 @@ fn front_skill_fires_four_salvos_at_each_star() {
         b.stars = stars;
         let mut s = scene(b, Front);
         s.ally_skill_points.initial = 1;
-        losses(
-            &simulate(&s, 42).unwrap(),
-            [10. * 4. * ratio * power * 3.25; 3],
-        );
+        losses(&manual_skill(&s), [10. * 4. * ratio * power * 3.25; 3]);
     }
 }
 
@@ -256,7 +263,7 @@ fn unknown_or_repeated_unique_modifications_do_not_leave_a_partial_kit() {
 fn modifications_do_not_leak_into_base_clara() {
     let mut s = configured(build(1107), Front, &[1001, 2001, 3001, 4001]);
     s.ally_skill_points.initial = 1;
-    let r = simulate(&s, 42).unwrap();
+    let r = manual_skill(&s);
     losses(&r, [12.; 3]);
     close(r.elapsed_av, 100.);
 }
@@ -269,7 +276,7 @@ fn each_repeatable_upgrade_increases_both_strength_and_personal_damage() {
         close(p.front.bonus, 0.2);
         close(p.back.bonus, 0.2);
         s.ally_skill_points.initial = 1;
-        let r = simulate(&s, 42).unwrap();
+        let r = cast_skill(&s, row);
         losses(&r, [if row == Front { 208. } else { 416. } * 1.2 * 1.12; 3]);
     }
 }
@@ -295,7 +302,7 @@ fn missile_levels_replace_the_previous_salvo_size() {
             let mut s = configured(build(110702), row, &[2001, 2002, 2003][..count]);
             count_damage(&mut s);
             s.ally_skill_points.initial = 1;
-            let r = simulate(&s, 42).unwrap();
+            let r = cast_skill(&s, row);
             close(state(&r, "a").energy, f64::from(3 * shots));
         }
     }
@@ -375,7 +382,7 @@ fn elite_upgrade_is_per_target_and_includes_multi_phase_bosses() {
             }],
         );
         s.ally_skill_points.initial = 1;
-        let r = simulate(&s, 42).unwrap();
+        let r = cast_skill(&s, row);
         let damage = if row == Front { 208. } else { 416. } * 1.06;
         losses(&r, [damage, damage * 1.6, damage * 1.6]);
     }
@@ -490,7 +497,7 @@ fn ultra_upgrades_missile_and_counter_modules_on_both_rows() {
         let mut s = configured(build(110702), row, &[2001, 5001]);
         s.ally_skill_points.initial = 1;
         count_damage(&mut s);
-        let r = simulate(&s, 42).unwrap();
+        let r = cast_skill(&s, row);
         close(state(&r, "a").energy, 48.);
         let mut b = build(110702);
         b.initial_energy = Some(110.);
@@ -747,7 +754,7 @@ fn physical_missiles_reduce_only_matching_weakness() {
                 }],
             );
         }
-        let r = simulate(&s, 42).unwrap();
+        let r = cast_skill(&s, row);
         for (id, hp) in [("f0", 40.), ("f1", 50.), ("f2", 40.)] {
             close(state(&r, id).toughness, hp);
         }
@@ -944,4 +951,81 @@ fn snap_summon_cannot_take_over_a_future_enemys_id() {
         .unwrap();
     assert_eq!(snap.owner, "c");
     simulate(&s, 42).unwrap();
+}
+
+#[test]
+fn manual_forks_keep_counter_charges_and_missile_targets_independent_at_every_rank() {
+    use battle_core::engine::BattleSession;
+    use ActionKind::{Basic, Ultimate};
+    for id in [1107, 110702] {
+        for rank in 0..=6 {
+            let mut b = build(id);
+            b.eidolons = rank;
+            b.initial_energy = Some(110.);
+            let mut s = scene(b, Front);
+            s.max_actions = 2;
+            let mut session = BattleSession::new(&s, 42).unwrap();
+            let _ = super::next_decision(&mut session);
+            let fork = session.fork().unwrap();
+            let left =
+                super::play_steps(&s, session, &[(0, Ultimate, None), (0, Basic, Some("f0"))]);
+            let right = super::play_steps(&s, fork, &[(0, Ultimate, None), (0, Basic, Some("f2"))]);
+            for r in [&left, &right] {
+                close(
+                    state(r, "c").dynamic_values["clara.charge"],
+                    if id == 1107 { 2. } else { 3. } + if rank == 6 { 1. } else { 0. },
+                );
+                assert_eq!(r.ally_skill_points, 1);
+            }
+            close(state(&left, "f0").hp, state(&right, "f2").hp);
+            close(state(&left, "f2").hp, 100000.);
+            close(state(&right, "f0").hp, 100000.);
+            assert!(state(&left, "f0").hp < 100000.);
+        }
+    }
+}
+
+#[test]
+fn only_currency_wars_retargets_a_counter_when_the_attacker_dies() {
+    for id in [1107, 110702] {
+        let mut s = scene(build(id), Front);
+        attack(&mut s, vec![slot(0), damage(200000., Target::SelfUnit)]);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f1").hp, 0.);
+        let affected = ["f0", "f2"]
+            .iter()
+            .filter(|id| state(&r, id).hp < 100000.)
+            .count();
+        assert_eq!(affected, usize::from(id == 110702));
+    }
+}
+
+#[test]
+fn auto_compares_unmarked_and_marked_attacks_at_the_last_skill_point() {
+    for id in [1107, 110702] {
+        for (sp, marked, after) in [(1, false, 2), (1, true, 0), (3, false, 2)] {
+            let mut s = scene(build(id), Front);
+            s.ally_skill_points.initial = sp;
+            if marked {
+                attack(&mut s, vec![slot(0)]);
+                s.waves[0][1].stats.speed = 110.;
+                s.max_av = 101.;
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.ally_skill_points, after, "{id} {sp} {marked}");
+        }
+    }
+}
+
+#[test]
+fn unused_enhanced_charges_expire_after_the_owners_two_turns() {
+    for id in [1107, 110702] {
+        let mut b = build(id);
+        b.initial_energy = Some(110.);
+        let mut s = scene(b, Front);
+        s.max_actions = 10;
+        s.max_av = 201.;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "c").dynamic_values["clara.charge"], 0.);
+    }
 }

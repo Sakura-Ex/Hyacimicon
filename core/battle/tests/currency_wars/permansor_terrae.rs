@@ -386,3 +386,54 @@ fn healing_path_speed_uses_the_supplied_or_inferred_base_in_either_field_order()
         }
     }
 }
+
+#[test]
+fn changing_comrade_clears_the_previous_bond_even_when_targeting_is_blocked() {
+    let mut s = solo(1, 6);
+    let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+    s.mechanics.triggers.push(Trigger {
+        owner: "carry".into(),
+        subject: Some("terra".into()),
+        action: None,
+        event: BattleEvent::ActionEnd,
+        uses: 1,
+        duration: 0,
+        expires_on: None,
+        effects: vec![hide],
+    });
+    // 先让腾荒行动两次，龙灵尚未驱散限制。
+    s.allies[2].stats.speed = 300.;
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    let bound = |id| {
+        state(&r, id)
+            .modifiers
+            .iter()
+            .any(|m| m.id == "twin_dragons.comrade")
+    };
+    assert!(state(&r, "carry")
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cw/status/hidden"));
+    assert!(bound("other"));
+    assert!(!bound("carry"));
+}
+
+#[test]
+fn a_dragon_spirit_dispels_an_unselectable_frontliner() {
+    let mut s = solo(1, 0);
+    let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new("other", BattleEvent::BattleStart, vec![hide]));
+    for turns in 1..=2 {
+        s.max_actions = turns;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            state(&r, "other")
+                .modifiers
+                .iter()
+                .any(|m| m.id == "cw/status/hidden"),
+            turns == 1
+        );
+    }
+}

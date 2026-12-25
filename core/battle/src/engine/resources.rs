@@ -33,6 +33,8 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(true)
     }
 
+    /// 动作费用传入代付后的实付量，效果扣点传入余额实际减少的点数。
+    /// 每次扣点先计入最内层回合，再通知监听器。仅监听回合结束时也能读到累计值。
     pub(super) fn resource_event(
         &mut self,
         event: BattleEvent,
@@ -41,7 +43,19 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         amount: f64,
     ) -> Result<(), String> {
-        if amount == 0.0 || !self.observes_resource(event) {
+        if amount == 0.0 {
+            return Ok(());
+        }
+        if event == BattleEvent::SkillPointsSpent && self.is_participating_character(actor) {
+            // 两种扣点入口均从 u8 余额取得实付整数。
+            let spent = amount as u32;
+            if let Some(turn) = self.extra_turns.last_mut() {
+                turn.roster_spent += spent;
+            } else if self.turn.is_some() {
+                self.natural_roster_spent += spent;
+            }
+        }
+        if !self.observes_resource(event) {
             return Ok(());
         }
         self.dispatch_event(
@@ -175,7 +189,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             BalanceStorage::Direct(amount) => amount,
         };
-        let next = balance.clamp(value, || self.elation_promoted(recipient));
+        let next = balance.clamp(unit, value, || self.elation_promoted(recipient));
         balance.storage = BalanceStorage::Direct(next);
         self.units[recipient].ultimate_resource = Some(balance);
         trace!(
@@ -208,6 +222,73 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let next = balance.amount(unit) + amount;
             self.write_ultimate_resource(actor, recipient, action, next)?;
+        }
+        Ok(())
+    }
+
+    /// 按本场最终上限计算缺口，拒绝余额超限的场景输入。
+    fn skill_point_gap(&self, side: usize) -> Result<u8, String> {
+        self.sp_max(side)
+            .checked_sub(self.sp[side])
+            .ok_or_else(|| "skill points exceed maximum".into())
+    }
+
+    /// 读取已登记的战技点储备。储备和共享余额都以整数点计量。
+    fn reserved_points(&self, actor: usize, key: &str) -> Result<u8, String> {
+        let value = self.units[actor]
+            .dynamic_values
+            .get(key)
+            .copied()
+            .ok_or_else(|| format!("missing skill point reserve {key:?}"))?;
+        if !(0.0..=f64::from(u8::MAX)).contains(&value) || value.fract() != 0.0 {
+            return Err(format!("invalid skill point reserve {key:?}: {value}"));
+        }
+        Ok(value as u8)
+    }
+
+    /// 用恢复前的缺口计算溢出，避免获得战技点的回调改变本次记录量。
+    pub(super) fn recover_skill_points(
+        &mut self,
+        actor: usize,
+        action: &str,
+        amount: u8,
+        reserve: &str,
+        cap: u8,
+    ) -> Result<(), String> {
+        let side = self.side(actor);
+        let overflow = amount.saturating_sub(self.skill_point_gap(side)?);
+        self.change_points(
+            actor,
+            action,
+            f64::from(amount),
+            ResourceOrigin::FixedEffect,
+        )?;
+        if overflow > 0 {
+            let saved = self.reserved_points(actor, reserve)?;
+            let total = saved.saturating_add(overflow).min(cap);
+            self.write_dynamic_value(actor, actor, reserve, f64::from(total))?;
+        }
+        Ok(())
+    }
+
+    /// 逐点派发恢复事件。每次先扣除储备，再让监听者读取最新余额。
+    pub(super) fn refill_skill_points(
+        &mut self,
+        actor: usize,
+        action: &str,
+        reserve: &str,
+    ) -> Result<(), String> {
+        let side = self.side(actor);
+        let count = self
+            .reserved_points(actor, reserve)?
+            .min(self.skill_point_gap(side)?);
+        for _ in 0..count {
+            let saved = self.reserved_points(actor, reserve)?;
+            if saved == 0 || self.sp[side] >= self.sp_max(side) {
+                break;
+            }
+            self.write_dynamic_value(actor, actor, reserve, f64::from(saved - 1))?;
+            self.change_points(actor, action, 1., ResourceOrigin::FixedEffect)?;
         }
         Ok(())
     }

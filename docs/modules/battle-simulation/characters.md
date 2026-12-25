@@ -40,7 +40,11 @@
 
 ## 开场与插入能力
 
-[优先级接入清单](priority-checklist.md)按图鉴列出 31 位角色的登记位置和待核对项。每波开场沿用已登记的档位。实际执行者决定回合计时，敌方行动和轮次分别暂停。罗刹按事件记录急救候选，符玄按排名绑定患者。角色技能通过专用插入效果完成结界和救援。
+[优先级接入清单](priority-checklist.md)按图鉴列出 44 位角色的登记位置和待核对项。每波开场沿用已登记的档位。实际执行者决定回合计时，敌方行动和轮次分别暂停。罗刹按事件记录急救候选，符玄按排名绑定患者。角色技能通过专用插入效果完成结界和救援。
+
+## 光锥输入
+
+通过 `CharacterBuild.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。当前组装沿用调用方提供的面板，光锥被动留待接入。
 
 ## 新增角色
 
@@ -56,7 +60,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 
 ## 已接入角色
 
-按图鉴列出 001 至 031，点击角色名可查看专项回归。下一位是 032 大丽花。表中记录模拟器已实现的范围。实战仍需校准的例子包括阿哈笑点返还取整、雪衣零碎削韧和飞霄主目标提前阵亡时的扩散。
+按图鉴列出 001 至 044，点击角色名可查看专项回归。表中记录模拟器已实现的范围。实战仍需校准的例子包括阿哈笑点返还取整、雪衣零碎削韧和飞霄主目标提前阵亡时的扩散。
 
 | 角色与回归 | 实现范围 |
 | --- | --- |
@@ -91,3 +95,16 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [029 罗刹](../../../core/battle/tests/currency_wars/luocha.rs) | 丰饶 1203、S2 120302，白花之芽、急救、结界与净化 |
 | [030 椒丘](../../../core/battle/tests/currency_wars/jiaoqiu.rs) | 虚无 1218、S2 121802，烬煨、结界、额外结算持续伤害 |
 | [031 飞霄](../../../core/battle/tests/currency_wars/feixiao.rs) | 巡猎 1220、S2 前台 122002，飞黄、追击、锁定选招、战勋 |
+| [032 大丽花](../../../core/battle/tests/currency_wars/dahlia.rs) | 虚无 1321、S2 前后台 132102，共舞者、结界、败谢、追击与固定削韧 |
+| [033 赛飞儿](../../../core/battle/tests/currency_wars/cipher.rs) | 虚无 1406、S2 后台 140602，老主顾、记录、追击、真伤与翻飞之币 |
+| [034 遐蝶](../../../core/battle/tests/currency_wars/castorice.rs) | 记忆 1407、S2 前后台 140702，新蕊、死龙、连携、晦翼、龙力和昔涟祝福 |
+| [035 开拓者（欢愉）](../../../core/battle/tests/currency_wars/trailblazer.rs) | 本体 8009、8010，S2 前后台 800902，指定欢愉技、升格、主播连播 |
+| [036 娜塔莎](../../../core/battle/tests/currency_wars/natasha.rs) | 本体 1105、S2 110502，一至四星、零至六魂、持续治疗、急救和裂伤 |
+| [037 白露](../../../core/battle/tests/currency_wars/bailu.rs) | 本体 1211、S2 121102，一至四星、零至六魂、弹射治疗、生息、致命救治和同羁绊增伤 |
+| [038 云璃](../../../core/battle/tests/currency_wars/yunli.rs) | 本体 1221、S2 122102，前后台一至四星、零至六魂、格挡、勘破、锋还和装备倍率 |
+| [039 花火](../../../core/battle/tests/currency_wars/sparkle.rs) | 强化本体 1306、S2 前台 130602 一至四星，零至六魂、幻相、谜诡、谜语和战技点储备 |
+| [040 知更鸟](../../../core/battle/tests/currency_wars/robin.rs) | 本体 1309、S2 前台 130902 一至四星、零至六魂、咏叹调、协奏、附伤和倒计时加速 |
+| [041 流萤](../../../core/battle/tests/currency_wars/firefly.rs) | 强化本体 1310、S2 前台 131002 一至四星、零至六魂、完全燃烧、超击破和超新星过载 |
+| [042 星期日](../../../core/battle/tests/currency_wars/sunday.rs) | 本体 1313、S2 前后台 131302 一至四星、零至六魂、战技拉条、蒙福、召唤轴和忆灵 |
+| [043 大黑塔](../../../core/battle/tests/currency_wars/the_herta.rs) | 本体 1401、S2 前台 140102 一至四星、零至六魂、解读、灵感、谜底、智识与群攻 |
+| [044 万敌](../../../core/battle/tests/currency_wars/mydei.rs) | 毁灭 1404、S2 前后台 140402 一至四星、零至六魂、血仇、两种强化战技与反击王 |

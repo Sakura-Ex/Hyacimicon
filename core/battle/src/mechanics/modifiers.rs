@@ -25,6 +25,11 @@ pub enum Property {
     BreakEfficiency,
     /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
     Dot(crate::elements::Element),
+    /// 裂伤每层按目标当前生命上限的指定百分比结算，属性值为来源攻击力快照的倍率上限。
+    CappedBleed {
+        /// 目标生命上限百分数，10 表示 10%。
+        max_hp_percent: u16,
+    },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
     /// 技能持续伤害的增伤，与普通增伤加算。
@@ -35,16 +40,43 @@ pub enum Property {
     DotVulnerabilityOnce,
     /// 为持有者的属性削韧段提供额外的超击破转化倍率。
     SuperBreak,
+    /// 技能提供的超击破。按攻击组和目标合并符合条件的削韧段，先于行迹结算。
+    SkillSuperBreak,
+    /// 行迹提供的超击破。每组攻击结束时对各目标独立结算，段首转化条件同普通超击破。
+    AttackSuperBreak,
+    /// 仅在削韧段开始时目标已击破才提供的独立倍率，结界无法提前启用这一项。
+    SuperBreakBrokenOnly,
+    /// 施加者或目标持有正值时，未破韧的有效削韧段也能转为超击破，倍率由技能和状态提供。
+    SuperBreakBeforeBreak,
+    /// 正值锁定持有者的韧性。实际扣韧为零，结界仍可按匹配弱点或无视弱点的削韧量转化。
+    ToughnessLock,
     /// 持有者造成的超击破伤害提高，同类加算。
     SuperBreakBonus,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
+    /// 对加算后的生命上限整体放大，同类比例相加，随其他生命增益实时更新。
+    MaxHpMultiplier,
+    /// 覆盖最终防御力为零，优先于固定值和百分比加成。
+    ZeroDefense,
+    /// 仅接管回合选招和选敌，保留终结技插入窗口的操作权。
+    AutomaticTurn,
     /// 持有者当前速度严格超过阈值时生效。
     MaxHpRatioAboveSpeed {
         threshold: u16,
     },
     /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
     HealingBonusBelowHalf,
+    /// 受治疗者当前生命不超过上限的 30% 时，计入施加者的治疗加成。
+    HealingBonusBelowThirtyPercent,
+    /// 按施加时的表达式保存每层基础治疗，持有者自然回合开始时结算。
+    PeriodicHealing,
+    /// 每次完整受击后按施加时的治疗面板回复一次，持续至状态移除。
+    HealingOnHit,
+    /// 有次数限制的受击治疗。状态移除时，满血持有者获得指定固定能量。
+    LimitedHealingOnHit {
+        hits: u8,
+        full_hp_energy: u8,
+    },
     /// 按受治疗者当前已损生命比例增加施加者治疗加成。
     HealingBonusPerMissingHpRatio,
     /// 按层加算持有者造成的非真实伤害降低比例。
@@ -59,6 +91,16 @@ pub enum Property {
     Bonus(Attribute),
     /// 每层按持有者基础速度增加，0.12 表示 12%。
     SpeedAddedRatio,
+    /// 按施加时在场的各传统召唤轴自身基础速度加算，寿命跟随主人状态。
+    SummonSpeedAddedRatio,
+    /// 传统召唤物出手时，在主人无视防御的基础上额外加算。
+    SummonDefenseIgnore,
+    /// 正值使整条状态退出忆灵的动态继承与召唤快照，独立施加的状态仍生效。
+    ExcludeFromInheritance,
+    /// 持有者被推离行动点时移除本状态，正常开始行动的清理由回合计时负责。
+    RemoveOnDelay,
+    /// 基本区暴击率超过 100% 的部分按此倍率转到暴伤额外区，每个实例只转一次。
+    OverflowCritDamage,
     /// 每层按持有者入场仇恨值加算，5.0 表示提高 500%。
     TauntRatio,
     /// 正值使持有者的主动单体选敌优先锁定状态来源。
@@ -92,6 +134,10 @@ pub enum Property {
     CritRateAgainstDebuffed,
     /// 正值使终结技命中同时视为追加攻击。
     UltimateAsFollowUp,
+    /// 按普通装备件数选取基础伤害增幅。三件及以上统一读取第三档，忆灵读主人件数。
+    EquipmentDamageBonus {
+        pieces: u8,
+    },
     /// 持有者受击时，与攻击者提供的减防比例加算。
     DefenseReductionTaken,
     /// 当前生命不超过上限一半时额外计入易伤。
@@ -108,6 +154,10 @@ pub enum Property {
     Vulnerability,
     /// 每个实例首层额外贡献的通用易伤。
     VulnerabilityOnce,
+    /// 每满一组层数增加一次易伤，余数留到后续叠层。
+    VulnerabilityPerGroup {
+        size: std::num::NonZeroU32,
+    },
     /// 命中持有者时为伤害来源提供增伤，每个实例贡献一次。
     DamageBonusTaken,
     /// 持有者受到的击破易伤，与通用易伤加算。
@@ -161,6 +211,8 @@ pub enum StackMode {
     ReplaceBySource,
     /// 同 ID 同来源叠层并刷新，不同来源共存。
     AddBySource,
+    /// 同源重复施加时延长一个计时单位，保留原先的面板和剩余次数。
+    ExtendBySource,
     /// 同 ID 跨来源替换。
     ReplaceGlobal,
 }
@@ -212,17 +264,19 @@ impl Property {
             | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
             Self::TauntRatio => Some(Attribute::Taunt),
-            Self::DefenseAddedRatio => Some(Attribute::Defense),
+            Self::DefenseAddedRatio | Self::ZeroDefense => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
             Self::AttackAddedRatio | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
             Self::EffectRes => Some(Attribute::EffectRes),
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
             Self::SuperBreakBonus => Some(Attribute::SuperBreakBonus),
-            Self::Vulnerability | Self::VulnerabilityOnce => Some(Attribute::Vulnerability),
+            Self::Vulnerability | Self::VulnerabilityOnce | Self::VulnerabilityPerGroup { .. } => {
+                Some(Attribute::Vulnerability)
+            }
             Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
-            Self::CritDamage => Some(Attribute::CritDamage),
+            Self::CritDamage | Self::OverflowCritDamage => Some(Attribute::CritDamage),
             _ => None,
         }
     }
@@ -249,11 +303,14 @@ impl ModifierDefinition {
     ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
         let mut dot = None;
         for change in &self.properties {
-            if let Property::Dot(element) | Property::UnscaledDot(element) = change.property {
-                element.validate_dot()?;
-                if dot.replace((element, &change.value)).is_some() {
-                    return Err(format!("multiple periodic damage definitions in {id}"));
-                }
+            let element = match change.property {
+                Property::Dot(element) | Property::UnscaledDot(element) => element,
+                Property::CappedBleed { .. } => crate::elements::Element::Physical,
+                _ => continue,
+            };
+            element.validate_dot()?;
+            if dot.replace((element, &change.value)).is_some() {
+                return Err(format!("multiple periodic damage definitions in {id}"));
             }
         }
         if dot.is_some() {
@@ -276,6 +333,7 @@ impl ModifierDefinition {
             matches!(
                 p.property,
                 Property::MaxHpRatio
+                    | Property::MaxHpMultiplier
                     | Property::MaxHpRatioAboveSpeed { .. }
                     | Property::MaxHpFlat
                     | Property::TeamMaxHpConversion
@@ -348,6 +406,8 @@ pub(crate) struct ModifierInstance<'a> {
     pub values: Vec<(Property, f64)>,
     /// Frozen outgoing damage inputs for a scheduled Dot.
     pub dot: Option<Box<ActiveDot>>,
+    /// 持续治疗保留施放时的来源面板，受治疗者属性在每跳读取。
+    pub(crate) healing: Option<Box<ActiveHealing>>,
     /// 击破附带状态的元素和每层基础伤害快照。
     pub(crate) break_tick: Option<Box<BreakTick>>,
 }
@@ -405,6 +465,45 @@ pub(crate) struct BreakTick {
     pub serial: u64,
 }
 
+/// 治疗状态共用来源快照，按自然回合或整次受击分别结算。
+#[derive(Clone)]
+pub(crate) struct ActiveHealing {
+    pub snapshot: HealingSnapshot,
+    pub trigger: HealingTrigger,
+}
+
+/// 受击次数独立于剩余回合。自然回合开始后新挂的持续治疗从下回合才开始扣减寿命。
+#[derive(Clone, Copy)]
+pub(crate) enum HealingTrigger {
+    Turn {
+        ticked: bool,
+    },
+    Hit {
+        remaining: Option<u8>,
+        full_hp_energy: u8,
+    },
+}
+
+impl ModifierInstance<'_> {
+    /// 返回移除时按持有者满血条件发放的能量值。
+    pub(crate) fn full_hp_energy(&self) -> u8 {
+        match self.healing.as_ref().map(|heal| heal.trigger) {
+            Some(HealingTrigger::Hit { full_hp_energy, .. }) => full_hp_energy,
+            _ => 0,
+        }
+    }
+}
+
+/// 同一次治疗使用的来源面板。低血加成在每次结算时按目标生命判断。
+#[derive(Clone, Copy)]
+pub(crate) struct HealingSnapshot {
+    pub base: f64,
+    pub outgoing: f64,
+    pub below_half: f64,
+    pub below_thirty: f64,
+    pub per_missing: f64,
+}
+
 /// The snapshot and timer state of an applied Dot.
 #[derive(Clone)]
 pub(crate) struct ActiveDot {
@@ -435,6 +534,14 @@ pub(crate) enum InheritedValue {
     Dynamic { owner: usize, ratio: f64 },
 }
 
+/// 同一次遍历分开收集逐段倍率和攻击组倍率，逐段来源保留实例顺序。
+#[derive(Default)]
+pub(crate) struct SuperBreakGrants {
+    pub(crate) segment: Vec<f64>,
+    pub(crate) skill: f64,
+    pub(crate) trace: f64,
+}
+
 #[derive(Clone, Default)]
 /// 单个单位拥有的全部活动属性状态。
 pub(crate) struct ModifierBook<'a> {
@@ -443,8 +550,12 @@ pub(crate) struct ModifierBook<'a> {
     next_periodic_serial: u64,
     /// 曾有正值的行动或追击限制。结算到调度边界时合并同批刷新与移除。
     follow_up_blocked: bool,
+    /// 行动轴每次推进都要检查暂停。未装过暂停状态的单位可跳过实例遍历。
+    tracks_timeline: bool,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u32,
+    /// 曾安装按装备件数增伤的状态。和属性标记一样，移除后按当前实例求值。
+    pub(crate) tracks_equipment_damage: bool,
     inherited_mask: u32,
     inherited: Box<[InheritedValue]>,
     pub(crate) base_speed: f64,
@@ -519,7 +630,7 @@ impl<'a> ModifierBook<'a> {
         }
     }
 
-    /// 按 ID、来源和叠层规则施加状态，返回最终层数。
+    /// 按 ID、来源和叠层规则施加状态，返回本次写入的实例以绑定持续效果。
     pub fn apply(
         &mut self,
         id: ModifierId,
@@ -528,7 +639,7 @@ impl<'a> ModifierBook<'a> {
         definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
         dot: Option<DotSnapshot>,
-    ) -> u32 {
+    ) -> &mut ModifierInstance<'a> {
         let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             m.state.id == id
@@ -571,10 +682,12 @@ impl<'a> ModifierBook<'a> {
             definition,
             values,
             dot,
+            healing: None,
             break_tick: None,
         };
+        let index = position.unwrap_or(self.instances.len());
         self.install(position, instance);
-        stacks
+        &mut self.instances[index]
     }
 
     pub(crate) fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
@@ -582,10 +695,15 @@ impl<'a> ModifierBook<'a> {
         self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
             matches!(
                 property,
-                Property::Restrict(Permission::Action | Permission::FollowUp)
+                Property::Restrict(
+                    Permission::Action | Permission::Timeline | Permission::FollowUp
+                )
             ) && value > 0.
         });
         for change in &instance.definition.properties {
+            self.tracks_timeline |= change.property == Property::Restrict(Permission::Timeline);
+            self.tracks_equipment_damage |=
+                matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
                 self.touched |= 1 << stat as u8;
                 if stat == Attribute::Speed
@@ -625,6 +743,7 @@ impl<'a> ModifierBook<'a> {
                 definition: source.definition,
                 values: source.values.clone(),
                 dot: None,
+                healing: source.healing.clone(),
                 break_tick: None,
             },
         );
@@ -742,7 +861,7 @@ impl<'a> ModifierBook<'a> {
         event: BattleEvent,
         subject: Option<usize>,
         owner_is_subject: bool,
-        mut on_expire: impl FnMut(ModifierId),
+        mut on_expire: impl FnMut(ModifierId, u8),
     ) {
         self.instances.retain_mut(|m| {
             if m.ticks_on(event, subject, owner_is_subject) {
@@ -752,6 +871,12 @@ impl<'a> ModifierBook<'a> {
                     || m.break_tick
                         .as_mut()
                         .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
+                    || m.healing
+                        .as_mut()
+                        .is_some_and(|heal| match &mut heal.trigger {
+                            HealingTrigger::Turn { ticked } => !std::mem::take(ticked),
+                            HealingTrigger::Hit { .. } => false,
+                        })
                 {
                     return true;
                 }
@@ -766,7 +891,7 @@ impl<'a> ModifierBook<'a> {
                     if m.has_currency_wars() {
                         self.currency_wars_revision += 1;
                     }
-                    on_expire(m.state.id);
+                    on_expire(m.state.id, m.full_hp_energy());
                     return false;
                 }
             }
@@ -787,11 +912,27 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 任一有效来源均可限制权限。
-    pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
+    /// 强制执行本人的回合招式时，助战无法代替该招式，终结技仍沿用原控制权。
+    pub(crate) fn automatic_turn(&self) -> bool {
         self.instances.iter().any(|m| {
             m.values
                 .iter()
-                .any(|&(p, v)| p == Property::Restrict(permission) && v > 0.0)
+                .any(|&(p, v)| p == Property::AutomaticTurn && v > 0.)
+        })
+    }
+
+    pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
+        use crate::model::Permission;
+        if permission == Permission::Timeline && !self.tracks_timeline {
+            return false;
+        }
+        self.instances.iter().any(|m| {
+            m.values.iter().any(|&(p, v)| {
+                v > 0.
+                    && (p == Property::Restrict(permission)
+                        || (permission == Permission::Action
+                            && p == Property::Restrict(Permission::Timeline)))
+            })
         })
     }
 
@@ -845,18 +986,26 @@ impl<'a> ModifierBook<'a> {
         Ok(value)
     }
 
-    pub(crate) fn super_break_grants(&self) -> Result<Vec<f64>, String> {
-        let mut grants = Vec::new();
+    /// 按实例顺序收集本段适用的转化倍率。broken 表示段首实际破韧状态，独立于结界。
+    pub(crate) fn super_break_grants(&self, broken: bool) -> Result<SuperBreakGrants, String> {
+        let mut grants = SuperBreakGrants::default();
         for instance in &self.instances {
             for &(property, value) in &instance.values {
-                if property == Property::SuperBreak {
-                    let ratio = value * f64::from(instance.state.stacks);
-                    if !ratio.is_finite() || ratio < 0. {
-                        return Err("invalid super break multiplier".into());
-                    }
-                    if ratio > 0. {
-                        grants.push(ratio);
-                    }
+                let grouped = match property {
+                    Property::SuperBreak => None,
+                    Property::SuperBreakBrokenOnly if broken => None,
+                    Property::SkillSuperBreak => Some(&mut grants.skill),
+                    Property::AttackSuperBreak => Some(&mut grants.trace),
+                    _ => continue,
+                };
+                let ratio = value * f64::from(instance.state.stacks);
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid super break multiplier".into());
+                }
+                if let Some(total) = grouped {
+                    *total += ratio;
+                } else if ratio > 0. {
+                    grants.segment.push(ratio);
                 }
             }
         }

@@ -798,3 +798,150 @@ fn second_sprite_attack_phases_the_only_enemy_then_releases_once_before_normal_t
         close(foe.hp, 89840.13824 - 1349.9136 - 758.69184);
     }
 }
+
+#[test]
+fn cipher_blessing_switches_both_defense_tiers_when_skill_moves_patron() {
+    for reversed in [false, true] {
+        let mut s = raw(2);
+        s.mechanics.currency_wars.clear();
+        s.waves[0][0].stats.max_hp = 150000.;
+        s.allies[1].stats.speed = 120.;
+        for u in &s.allies {
+            s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+            s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        }
+        let mut team = [build(1415), super::build_at("ally", 1406, Some(0.))];
+        if reversed {
+            team.reverse();
+        }
+        s.install_lineup(&team, TeamBuild::default()).unwrap();
+        let s = ready(s, 24.);
+        let mut session = start(&s);
+        bless(&mut session, "ally");
+        let check = |d: &Decision, patron: &str, other: &str| {
+            let has = |id: &str, key: &str| observed(d, id).modifiers.iter().any(|m| m.id == key);
+            assert!(has("ally", "cyrene.cipher"));
+            assert!(!has("ally", "cyrene.normal"));
+            for (id, marked) in [(patron, true), (other, false)] {
+                assert_eq!(has(id, "cipher/patron"), marked);
+                assert_eq!(has(id, "cyrene.cipher_patron_def_down"), marked);
+                assert_eq!(has(id, "cyrene.cipher_def_down"), !marked);
+            }
+        };
+        let mut d = next(&mut session);
+        while d.point == DecisionPoint::Insert {
+            session.submit(d.id, None).unwrap();
+            d = next(&mut session);
+        }
+        check(&d, "f0", "f1");
+        let op = d
+            .legal
+            .iter()
+            .find(|o| o.actor == 1 && s.allies[1].actions[o.action].kind == Skill)
+            .unwrap_or_else(|| panic!("{:?} {:?}", d.point, d.legal))
+            .clone();
+        session.submit_targeted(d.id, op, "f1").unwrap();
+        check(&next(&mut session), "f1", "f0");
+    }
+}
+
+#[test]
+fn castorice_overflow_is_spent_at_summon_and_locks_the_enemy_count() {
+    for (foes, grant, expected) in [
+        (2, 17000., 0.36),
+        (3, 17000., 0.12),
+        (2, 45000., 0.72),
+        (3, 339., 0.),
+    ] {
+        let mut s = raw(foes);
+        s.mechanics.currency_wars.clear();
+        for u in &mut s.allies {
+            u.stats.level = 80;
+        }
+        let mut c = super::build_at("ally", 1407, Some(0.));
+        c.levels.memosprite_skill = 6;
+        c.levels.memosprite_talent = 6;
+        s.install_lineup(&[build(1415), c], TeamBuild::default())
+            .unwrap();
+        let mut s = ready(s, 24.);
+        s.mechanics
+            .dynamic_values
+            .get_mut("ally")
+            .unwrap()
+            .insert("castorice/newbud".into(), 34000.);
+        let mut trigger = Trigger::new(
+            "ally",
+            BattleEvent::ActionEnd,
+            vec![Effect::UltimateResource {
+                amount: battle_core::expression::Expression::Constant { value: grant },
+                target: Target::SelfUnit,
+            }],
+        );
+        trigger.subject = Some("cy/cyrene".into());
+        trigger.uses = 1;
+        s.mechanics.triggers.push(trigger);
+        let mut session = start(&s);
+        bless(&mut session, "ally");
+        let d = next(&mut session);
+        let owner = observed(&d, "ally");
+        assert!(owner.modifiers.iter().any(|m| m.id == "cyrene.castorice"));
+        close(
+            owner.ultimate_resource.unwrap(),
+            (34000. + grant).min(68000.),
+        );
+        let op = d
+            .legal
+            .iter()
+            .find(|o| o.actor == 1 && s.allies[1].actions[o.action].kind == Ultimate)
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(op)).unwrap();
+        let d = next(&mut session);
+        let after = observed(&d, "ally");
+        close(after.ultimate_resource.unwrap(), 0.);
+        close(after.dynamic_values["cyrene.castorice_bonus"], expected);
+    }
+}
+
+#[test]
+fn beyond_sprite_receives_and_loses_castorice_party_healing() {
+    let mut s = raw(1);
+    s.mechanics.currency_wars.clear();
+    let mut c = super::build_at("ally", 1407, Some(0.));
+    c.eidolons = 4;
+    c.levels.memosprite_skill = 6;
+    c.levels.memosprite_talent = 6;
+    s.install_lineup(&[build(1415), c], TeamBuild::default())
+        .unwrap();
+    let mut s = ready(s, 24.);
+    let mut end = Trigger::new(
+        "ally",
+        BattleEvent::ActionEnd,
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 1. },
+            minimum_hp: 0.,
+            target: Target::SelfUnit,
+        }],
+    );
+    end.subject = Some("cy/cyrene".into());
+    end.uses = 1;
+    s.mechanics.triggers.push(end);
+    let mut session = start(&s);
+    let d = bless(&mut session, "ally");
+    let has = |id| {
+        observed(&d, id)
+            .modifiers
+            .iter()
+            .any(|m| m.id == "castorice/healing")
+    };
+    assert!(has("cy"));
+    assert!(has("cy/cyrene"));
+    let after = next(&mut session);
+    close(observed(&after, "ally").hp, 0.);
+    for id in ["cy", "cy/cyrene"] {
+        assert!(!observed(&after, id)
+            .modifiers
+            .iter()
+            .any(|m| m.id == "castorice/healing"));
+    }
+}

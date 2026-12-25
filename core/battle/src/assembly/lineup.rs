@@ -54,6 +54,8 @@ pub struct CharacterBuild {
     pub id: u32,
     pub stars: u8,
     pub eidolons: u8,
+    /// 角色养成中的光锥，默认未提供。光锥独立于货币战争的装备槽位。
+    pub light_cone: Option<LightConeBuild>,
     /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。
     pub equipment_ids: Vec<u32>,
     pub silver_wolf_console: Vec<u32>,
@@ -72,12 +74,47 @@ pub struct CharacterBuild {
 }
 
 impl CharacterBuild {
+    /// 按 4.8.0 GridFightEquipment 的 EquipType 统计普通槽位，重复编号逐件计入。
+    /// 植入物使用独立槽位。352901 和 353005 虽在相邻编号段，仍占普通槽。
+    pub(crate) fn normal_equipment_count(&self) -> usize {
+        self.equipment_ids
+            .iter()
+            .filter(|&&id| {
+                !matches!(id,
+                    352301..=352304 | 352401..=352402 | 352404..=352406 |
+                    352501..=352507 | 352601..=352608 | 352701..=352706 |
+                    352801..=352804 | 353001..=353004 | 353101..=353106 |
+                    353201..=353206 | 353301..=353304 | 353401..=353408 |
+                    353501..=353508 | 353601
+                )
+            })
+            .count()
+    }
+
+    /// 用本场普通装备件数替换模板值。未穿戴普通装备时清理旧键，保留队员的其他变量。
+    fn sync_equipment_count(&self, mechanics: &mut Mechanics) {
+        let counts = &mut mechanics.dynamic_values;
+        let key = CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT;
+        let count = self.normal_equipment_count();
+        if count > 0 {
+            counts
+                .entry(self.owner.clone())
+                .or_default()
+                .insert(key.into(), count as f64);
+        } else if let Some(values) = counts.get_mut(&self.owner) {
+            if values.remove(key).is_some() && values.is_empty() {
+                counts.remove(&self.owner);
+            }
+        }
+    }
+
     pub fn new(owner: impl Into<String>, id: u32) -> Self {
         Self {
             owner: owner.into(),
             id,
             stars: 1,
             eidolons: 0,
+            light_cone: None,
             equipment_ids: Vec::new(),
             silver_wolf_console: Vec::new(),
             extra_height: 0,
@@ -99,6 +136,7 @@ impl CharacterBuild {
 pub struct AllyScore {
     pub carry_weight: f64,
     pub max_skill_tag_weight: f64,
+    /// 角色 AI 的 DamageCarry 标签值，供翡翠等角色选择队友。
     pub damage_carry: f64,
     /// 角色 AI 的 DamageNeedAttack 标签，缺省值由具体选人规则提供。
     pub damage_need_attack: Option<f64>,
@@ -106,20 +144,37 @@ pub struct AllyScore {
 
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
+    /// 账号世界等级。遐蝶在五级及以上按八十级计算新蕊上限，缺省时按在场最高等级推算。
+    pub world_level: Option<u8>,
+    /// 账号是否持有遐蝶。持有时所有玩法均启用月茧，无需遐蝶参战。
+    /// 缺省时仅从参战的基础形态（1407）推断持有。显式填 false 仍可通过试用启用。
+    pub castorice_global_ready: Option<bool>,
+    /// 本局是否试用遐蝶。试用须有遐蝶实际参战，货币战争前台和后台均可。
+    pub castorice_trial: bool,
+    /// 以攻击触发本场战斗的队员实例。缺省时按角色的无开战者规则选人。
+    pub initiator: Option<String>,
     /// 本关基础攻击力，供按关卡基础量结算的效果使用。
     pub level_base_attack: f64,
     /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
     pub phainon_flame: u32,
     /// S2 飞霄入战前的累计战勋。战后从本人 `feixiao/merit` 读取含初值的总数。
     pub feixiao_merit: u32,
+    /// S2 赛飞儿入战前累计的翻飞之币充能，战后从本人 `cipher/coins` 读取含初值的总数。
+    pub cipher_coins: u32,
+    /// 运营层按本场生效的 511 专属奇美拉提供的基础充能。仅参与记账倍率计算，跨战累计另存。
+    pub cipher_bonus_coins: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     pub trait_status: Vec<LineupTrait>,
+    /// 以队员实例 ID 为键，记录运营确认的本场羁绊编号，含追加和未激活的羁绊。
+    /// 直接组装时，未提供编号的队员仅享受无羁绊要求的增伤。
+    pub member_traits: BTreeMap<String, Vec<u32>>,
     /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
     pub trailblaze_stars: Option<u32>,
     pub imbibitor_lunae: Vec<ImbibitorLunaePath>,
     pub twin_dragons: Option<TwinDragonsBuild>,
     pub svarog: SvarogBuild,
     pub moment: Option<AhaMoment>,
+    /// 按队员实例 ID 提供评分。后台翡翠在开战和重签时从当前前台选人。
     pub scores: BTreeMap<String, AllyScore>,
 }
 
@@ -128,6 +183,9 @@ pub(crate) struct Team {
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
+    /// 完成转化并确认参战后的角色星级与基础击破面板。
+    pub stars: BTreeMap<String, u8>,
+    pub break_profiles: BTreeMap<String, BreakDamage>,
     pub paths: BTreeMap<String, CharacterPath>,
     /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
     pub equipment_ids: Vec<u32>,
@@ -146,26 +204,6 @@ enum LineupMode {
 }
 
 impl Scenario {
-    pub(super) fn assemble_individual(
-        &mut self,
-        owner: &str,
-        install: impl FnOnce(&mut CharacterSetup<'_>) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if self.mechanics.characters.lineup_installed {
-            return Err("lineup already installed".into());
-        }
-        self.validate_opposing_ids()?;
-        self.assemble(|scene| {
-            let first_sprite = scene.mechanics.memosprites.len();
-            let mut after_install = setup::AfterInstall::default();
-            install(&mut scene.character_setup(owner, &mut None, &mut after_install)?)?;
-            after_install.finish_listeners(&mut scene.mechanics.triggers)?;
-            scene.finish_memosprite_panels(first_sprite);
-            scene.mechanics.characters.individual_installed = true;
-            Ok(())
-        })
-    }
-
     /// 全队增益落定后，仅为本次角色安装新增的忆灵复制一次主人面板。
     fn finish_memosprite_panels(&mut self, first: usize) {
         let m = &mut self.mechanics;
@@ -182,7 +220,7 @@ impl Scenario {
         }
     }
 
-    /// 仅在整次组装成功后替换原场景，单角色入口也共用这个事务边界。
+    /// 装备、角色和队伍联动全部安装成功后再替换原场景。
     fn assemble(
         &mut self,
         install: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -194,13 +232,19 @@ impl Scenario {
     }
 
     /// 每位队员提供一份配置，按 allies 的顺序一次安装全队规则。
+    /// 安装成功后锁定阵容，失败时保留原场景，可更正输入后重试。
     /// 直接组装时由调用方传入原阵容羁绊。整队共享一次时刻输入。
     pub fn install_lineup(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
     ) -> Result<(), String> {
-        self.install_lineup_with_equipment(lineup, input, |_, _, _| Ok(()))
+        self.install_lineup_with_items(
+            lineup,
+            input,
+            |_| std::iter::empty::<()>(),
+            |_, _, _| Ok(()),
+        )
     }
 
     /// 未列入 lineup 的队友沿用手写配置，随全队一起锁定。
@@ -210,25 +254,41 @@ impl Scenario {
         lineup: &[CharacterBuild],
         input: TeamBuild,
     ) -> Result<(), String> {
-        self.assemble_lineup(lineup, input, LineupMode::WithFixedAllies, |_, _, _| Ok(()))
+        self.assemble_lineup(
+            lineup,
+            input,
+            LineupMode::WithFixedAllies,
+            |_| std::iter::empty::<()>(),
+            |_, _, _| Ok(()),
+        )
     }
 
     /// 一次组装完整阵容。入场转化后、安装角色前，为每位留场者应用装备。
     /// 回调依次接收场景、战斗下标和原阵容下标。
+    /// 回调可调整面板和装备效果，须保留阵容身份、站位、参与资格、星魂、羁绊和普通装备件数。
     pub fn install_lineup_with_equipment(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
         equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.assemble_lineup(lineup, input, LineupMode::Complete, equip)
+        self.install_lineup_with_items(lineup, input, std::iter::once, equip)
+    }
+
+    /// 按留场顺序从原阵容下标取出实际受益的装备，逐件应用到战斗下标。
+    /// 每次回调后立即核对阵容，失败时跳过后续装备并回滚整个场景。
+    pub fn install_lineup_with_items<I: IntoIterator>(
+        &mut self,
+        lineup: &[CharacterBuild],
+        input: TeamBuild,
+        items: impl FnMut(usize) -> I,
+        equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.assemble_lineup(lineup, input, LineupMode::Complete, items, equip)
     }
 
     fn require_unassembled(&self) -> Result<(), String> {
-        if self.mechanics.characters.lineup_installed
-            || self.mechanics.characters.individual_installed
-            || !self.mechanics.roster_only.is_empty()
-        {
+        if self.mechanics.characters.lineup_installed || !self.mechanics.roster_only.is_empty() {
             return Err("lineup already installed".into());
         }
         Ok(())
@@ -247,12 +307,13 @@ impl Scenario {
         self.apply_soulglad_promotion(lineup, seed)
     }
 
-    fn assemble_lineup(
+    fn assemble_lineup<I: IntoIterator>(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
         mode: LineupMode,
-        mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
+        mut items: impl FnMut(usize) -> I,
+        mut equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
     ) -> Result<(), String> {
         self.require_unassembled()?;
         // 转化清理按实例 ID 移除配置，必须先排除与敌方共用的 ID。
@@ -270,6 +331,8 @@ impl Scenario {
             base_ids: BTreeMap::new(),
             input,
             elements: BTreeMap::new(),
+            stars: BTreeMap::new(),
+            break_profiles: BTreeMap::new(),
             paths: BTreeMap::new(),
             equipment_ids: Vec::new(),
             equipment_counts: BTreeMap::new(),
@@ -390,31 +453,29 @@ impl Scenario {
                         _ => reg,
                     };
                     team.elements.insert(build.owner.clone(), reg.element);
+                    team.stars.insert(build.owner.clone(), build.stars);
+                    if let Some(profile) = build.break_damage {
+                        team.break_profiles.insert(build.owner.clone(), profile);
+                    }
                     if let Some(path) = reg.path {
                         team.paths.insert(build.owner.clone(), path);
                     }
                     team.equipment_ids.extend_from_slice(&build.equipment_ids);
+                    build.sync_equipment_count(&mut scene.mechanics);
                     team.equipment_counts
                         .insert(build.owner.clone(), build.equipment_ids.len());
                     registered.push((i, build, reg));
                 }
             }
+            let mut locked = None;
             for (index, original) in retained.into_iter().enumerate() {
-                if scene.is_participant(index) {
-                    equip(scene, index, original)?;
-                    // 下一件装备和后续技能都按留场下标写入，回调不能调换实例。
-                    if scene.allies.len() != slots.len() {
-                        return Err("equipment changed lineup size".into());
-                    }
-                    for (slot, unit) in slots.iter().zip(&scene.allies) {
-                        let Some(build) = slot else { continue };
-                        if unit.id != build.owner {
-                            return Err(format!(
-                                "equipment changed lineup owner {:?}",
-                                build.owner
-                            ));
-                        }
-                    }
+                if !scene.is_participant(index) {
+                    continue;
+                }
+                for item in items(original) {
+                    let guard = locked.get_or_insert_with(|| EquipmentLineup::capture(scene));
+                    equip(scene, index, item)?;
+                    guard.validate(scene)?;
                 }
             }
             // 转化移除和装备回调都可能改变参与 ID 匹配的名单。
@@ -426,6 +487,12 @@ impl Scenario {
             for &(i, build, reg) in &registered {
                 team.base_ids.insert(build.owner.clone(), reg.base_id);
                 scene.prepare_character(i, build, reg)?;
+                // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
+                let points = &mut scene.ally_skill_points;
+                points.maximum = points
+                    .maximum
+                    .checked_add((reg.growth.skill_point_bonus)(build))
+                    .ok_or("skill point maximum overflow")?;
             }
             scene.mechanics.validate_positions(slots.len())?;
             let mut moment = team.input.moment.take();
@@ -443,11 +510,78 @@ impl Scenario {
             if let Some(pair) = &team.input.twin_dragons {
                 links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
             }
+            team.install_global_skills(scene, &slots)?;
             scene.install_team_moment(moment)?;
             after_install.finish_listeners(&mut scene.mechanics.triggers)?;
             scene.finish_memosprite_panels(first_sprite);
             Ok(())
         })
+    }
+}
+
+/// 首件装备生效前记录转化后的阵容。面板数值和其他变量仍可由装备调整。
+struct EquipmentLineup {
+    members: Vec<(String, Option<u64>)>,
+    positions: Vec<BattlePosition>,
+    panels: Vec<(BattleRow, u8)>,
+    roster_only: std::collections::BTreeSet<usize>,
+    traits: Vec<LineupTrait>,
+}
+
+impl EquipmentLineup {
+    fn count(m: &Mechanics, owner: &str) -> Option<u64> {
+        m.dynamic_values
+            .get(owner)?
+            .get(CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT)
+            .map(|value| value.to_bits())
+    }
+
+    fn capture(scene: &Scenario) -> Self {
+        let m = &scene.mechanics;
+        Self {
+            members: scene
+                .allies
+                .iter()
+                .map(|unit| (unit.id.clone(), Self::count(m, &unit.id)))
+                .collect(),
+            positions: m.ally_positions.clone(),
+            panels: m
+                .currency_wars
+                .iter()
+                .map(|p| (p.row, p.eidolons))
+                .collect(),
+            roster_only: m.roster_only.clone(),
+            traits: m.trait_status.clone(),
+        }
+    }
+
+    fn validate(&self, scene: &Scenario) -> Result<(), String> {
+        let m = &scene.mechanics;
+        if !m.characters.lineup_installed
+            || m.ally_positions != self.positions
+            || m.roster_only != self.roster_only
+            || m.trait_status != self.traits
+            || m.currency_wars
+                .iter()
+                .map(|p| (p.row, p.eidolons))
+                .ne(self.panels.iter().copied())
+        {
+            return Err("equipment changed lineup configuration".into());
+        }
+        if scene.allies.len() != self.members.len() {
+            return Err("equipment changed lineup size".into());
+        }
+        for ((owner, count), unit) in self.members.iter().zip(&scene.allies) {
+            if unit.id != *owner {
+                return Err(format!("equipment changed lineup owner {owner:?}"));
+            }
+            if Self::count(m, owner) != *count {
+                return Err(format!(
+                    "equipment changed normal equipment count for {owner:?}"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -574,6 +708,14 @@ impl CharacterBuild {
                 .ok_or_else(|| format!("invalid console for {:?}", self.owner))?;
             validate(self)?;
         }
+        if let Some(cone) = self.light_cone {
+            if !(1..=5).contains(&cone.superimposition) {
+                return Err(format!(
+                    "invalid light cone superimposition {} for {:?}",
+                    cone.superimposition, self.owner
+                ));
+            }
+        }
         if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6
             || [l.basic, l.memosprite_skill, l.memosprite_talent]
@@ -596,7 +738,7 @@ impl CharacterBuild {
 }
 
 impl BreakDamage {
-    pub(super) fn validate_panel(self) -> Result<(), String> {
+    pub(crate) fn validate_panel(self) -> Result<(), String> {
         if !self.level_multiplier.is_finite()
             || self.level_multiplier <= 0.
             || !self.stance_unit.is_finite()

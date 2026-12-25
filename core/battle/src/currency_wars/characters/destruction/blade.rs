@@ -4,13 +4,12 @@ use std::collections::BTreeMap;
 
 use crate::{
     characters::destruction::blade as base,
-    elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     model::{
         priority, Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild,
-        CharacterSetup, Comparison, Condition, Effect, HpCost, HpStepBonus, LimitScope,
-        RequestKind, Scale, SupportCost, Target, Trigger,
+        CharacterSetup, Comparison, Condition, Effect, HpStepBonus, LimitScope, RequestKind,
+        SupportCost, Target, Trigger,
     },
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
@@ -74,42 +73,6 @@ fn charge_once(effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn follow_up(id: &str, ratio: f64, consume_charge: bool) -> Action {
-    let mut effects = vec![
-        Effect::ElementalDamage {
-            scale: Scale::MaxHp,
-            ratio: number(ratio),
-            flat: number(0.0),
-            element: DamageElement::Fixed {
-                element: Element::Wind,
-            },
-            attack_type: AttackType::Pursued,
-            can_crit: true,
-            target: Target::AllEnemies,
-        },
-        Effect::AttackFinish,
-        // 追击收尾先占用本行动的充能次数，扣血仍派发低血恢复与增伤。
-        charge_once(vec![]),
-        Effect::ConsumeHp {
-            cost: HpCost::Max { ratio: 0.1 },
-            minimum_hp: 0.0,
-            target: Target::SelfUnit,
-        },
-    ];
-    if consume_charge {
-        effects.push(set(CHARGE, number(0.0)));
-    }
-    Action {
-        id: id.into(),
-        kind: ActionKind::FollowUp,
-        sp_cost: 0,
-        sp_gain: 0,
-        energy_cost: 0.0,
-        energy_gain: 0.0,
-        effects,
-    }
-}
-
 fn on_loss(buff: String, limit: f64) -> Vec<Effect> {
     vec![
         when(
@@ -151,17 +114,9 @@ pub(crate) struct BladeFront {
     pub(crate) charged: (Condition, crate::model::PersistentResponse),
 }
 
-pub(crate) fn front(owner: &str, stars: u8) -> Result<BladeFront, String> {
-    build_front(owner, stars, None)
-}
-
-fn build_front(
-    owner: &str,
-    stars: u8,
-    input: Option<&CharacterBuild>,
-) -> Result<BladeFront, String> {
+fn build_front(owner: &str, input: &CharacterBuild) -> Result<BladeFront, String> {
     let limit = charge_limit(input);
-    let (bonus, ratio) = match stars {
+    let (bonus, ratio) = match input.stars {
         1 => (0.10, 1.30),
         2 => (0.15, 1.625),
         3 => (0.20, 2.34),
@@ -198,23 +153,16 @@ fn build_front(
                 value: number(bonus),
             }],
         },
-        actions: match input {
-            Some(b) => {
-                let level = b.levels.talent + 2 * u8::from(b.eidolons >= 3);
-                // Free 两组 DamagePercentage（4782、4868）均为 AQABAQQR，
-                // 即 SkillPC01[3] × SkillP01[1]。Normal（4408、4493）仅读后者。
-                // S2 六魂分支（2852–2884）调整充能上限，追击公式未读取 Rank06。
-                let talent = ratio * (0.5 + 0.05 * base::growth(level));
-                [
-                    pursuit(b, EXTRA, ratio * talent),
-                    pursuit(b, NORMAL, talent),
-                ]
-            }
-            // 旧入口只装图鉴天赋，保留合成场景使用的单段伤害和收尾耗血。
-            None => [
-                follow_up(EXTRA, ratio, false),
-                follow_up(NORMAL, ratio, true),
-            ],
+        actions: {
+            let level = input.levels.talent + 2 * u8::from(input.eidolons >= 3);
+            // Free 两组 DamagePercentage（4782、4868）均为 AQABAQQR，
+            // 即 SkillPC01[3] × SkillP01[1]。Normal（4408、4493）仅读后者。
+            // S2 六魂分支（2852–2884）调整充能上限，追击公式未读取 Rank06。
+            let talent = ratio * (0.5 + 0.05 * base::growth(level));
+            [
+                pursuit(input, EXTRA, ratio * talent),
+                pursuit(input, NORMAL, talent),
+            ]
         },
         triggers: [
             trigger(BattleEvent::TurnStart, vec![set(LEFT, number(2.0))]),
@@ -225,8 +173,8 @@ fn build_front(
     })
 }
 
-fn charge_limit(input: Option<&CharacterBuild>) -> f64 {
-    if input.is_some_and(|b| b.eidolons >= 6) {
+fn charge_limit(input: &CharacterBuild) -> f64 {
+    if input.eidolons >= 6 {
         4.
     } else {
         5.
@@ -316,6 +264,7 @@ fn ultimate(input: &CharacterBuild, multiplier: f64) -> Action {
     }
 }
 
+/// 按阵位安装刃。前台的两种追击共用本人的天赋等级和星魂配置。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -333,7 +282,7 @@ pub(crate) fn install(
     // 减伤转化在开场增益档生效，秘技在后续伤害档读取。
     install_reduction(scene)?;
     base::install(scene, input, true)?;
-    let kit = build_front(&owner, input.stars, Some(input))?;
+    let kit = build_front(&owner, input)?;
     scene.install_blade_front_talents(kit)?;
     scene.add_action(ultimate(input, multiplier));
     scene.set_panel_base(Some(strength), None, 0.5, 0.05)?;
@@ -345,7 +294,7 @@ pub(crate) fn install(
         uses: 0,
         expires_on: None,
         duration: 0,
-        effects: vec![charge(charge_limit(Some(input)))],
+        effects: vec![charge(charge_limit(input))],
     });
     Ok(())
 }

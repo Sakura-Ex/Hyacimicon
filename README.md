@@ -18,7 +18,7 @@ An open-source AI strategy research and assistance project for Currency Wars in 
 | [Shared Currency Wars rules](docs/modules/rules/README.md) | Implemented. Provides character rules, placement constraints, and shared input types. Verifiable without private data via `cargo test --locked -p currency-wars-rules`. |
 | [Run environment](docs/modules/run/README.md) | Rust implementation of route progression, preparation, shops, investment environments and settlement using supplied battle results. [match-core](core/match) connects timed nodes to combat. |
 | Operations decision engine | In design. The current priority is defining observations, legal actions, and evaluation for one stage. Model training is planned. |
-| [Combat engine](docs/modules/battle-simulation/README.md) | Rust simulation for explicit scenarios, interactive decisions, session forks, replay and batch evaluation. The [character roster](docs/modules/battle-simulation/characters.md) covers entries 001–031, including base kits and Currency Wars variants. Run integration is planned. |
+| [Combat engine](docs/modules/battle-simulation/README.md) | Rust simulation for explicit scenarios, interactive decisions, session forks, replay and batch evaluation. The [character roster](docs/modules/battle-simulation/characters.md) covers entries 001–044, including base kits and Currency Wars variants. [match-core](core/match) connects the roster to run sessions. |
 | Combat planner | Planned. Compares positioning, combat actions, and retries. |
 | Team composition research | Planned. Searches team compositions and transitions. |
 | Experiment evaluation | Planned. Replays runs and compares strategy results. |

@@ -1,4 +1,4 @@
-//! 4.7 S2 帕姆王。攻击 10，零防零抗，禁用暴击及幸运一击。
+//! 4.8 S2 帕姆王。攻击 10，零防零抗，禁用暴击及幸运一击。
 use super::target_loss as lost;
 use crate::common::*;
 use battle_core::{
@@ -208,6 +208,11 @@ fn lethal_quantum_damage_never_spills_into_the_next_wave() {
     let r = simulate(&s, 42).unwrap();
     close(record(&r), 0.);
     close(lost(&r, "f1"), 0.);
+    close(state(&r, "king").dynamic_values["pam.targets"], 0.);
+    close(
+        state(&r, "king").dynamic_values["pam.record_damage_snapshot"],
+        0.,
+    );
 }
 #[cfg(feature = "diagnostics")]
 #[test]
@@ -320,4 +325,103 @@ fn duplicate_variable_is_rejected_without_mutating_the_original_scene() {
         )
         .is_err());
     assert_eq!(before, format!("{s:?}"));
+}
+
+#[test]
+fn lethal_hits_use_a_fraction_of_max_hp_and_do_not_consume_revives() {
+    for max in [500., 2000., 8000.] {
+        let mut s = raw(1);
+        s.allies[0].stats.max_hp = max;
+        s.allies[0].initial_hp = max;
+        let mut b = CharacterBuild::new("king", 604202);
+        b.initial_energy = Some(0.);
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
+        s.waves[0][0].stats.speed = 300.;
+        s.waves[0][0].actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies); 2])];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "king").hp, max * 0.001);
+        assert!(state(&r, "king").alive);
+    }
+}
+#[test]
+fn the_true_damage_pool_is_split_only_between_survivors() {
+    let mut s = party(3, 1, Some(120.));
+    s.waves[0][1].initial_hp = 100.;
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, "f1").alive);
+    for target in ["f0", "f2"] {
+        close(lost(&r, target), 400. + 0.3 * 900. / 2.);
+    }
+    close(record(&r), 0.);
+}
+
+#[test]
+fn damage_after_heal_obeys_the_selected_auto_priority_direction() {
+    for larger in [false, true] {
+        let mut s = party(1, 1, Some(120.));
+        let mut ult = action("other.ultimate", vec![damage(10., Target::AllEnemies)]);
+        ult.kind = ActionKind::Ultimate;
+        ult.energy_cost = 100.;
+        s.allies[1].initial_energy = 100.;
+        s.allies[1].actions.insert(0, ult);
+        s.mechanics.ultimate_priority.insert("friend".into(), 40);
+        s.mechanics.larger_priority_first = larger;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "king").energy, if larger { 0. } else { 120. });
+        close(lost(&r, "f0"), if larger { 520. } else { 10. });
+    }
+}
+#[test]
+fn all_recording_slots_reject_legacy_collisions() {
+    for key in [
+        "pam.record_damage_snapshot",
+        "pam.targets",
+        "pam.record_ratio_bonus",
+    ] {
+        let mut s = raw(1);
+        s.mechanics
+            .dynamic_values
+            .entry("king".into())
+            .or_default()
+            .insert(key.into(), 7.);
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup_with_fixed_allies(
+                &[CharacterBuild::new("king", 604202)],
+                TeamBuild::default(),
+            )
+        });
+    }
+}
+#[test]
+fn privilege_and_power_stack_back_strength_without_doubling_the_record_listener() {
+    for (ids, energy, loss, ratio) in [
+        (vec![353202], 60., 240., 0.3),
+        (vec![353201, 353202], 70., 280., 0.5),
+    ] {
+        let mut s = raw(1);
+        let mut b = CharacterBuild::new("king", 604202);
+        b.initial_energy = Some(0.);
+        b.equipment_ids = ids;
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(lost(&r, "f0"), loss);
+        close(record(&r), loss * ratio);
+        close(state(&r, "king").energy, energy);
+    }
+}
+
+#[test]
+fn third_star_record_with_power_implant_is_not_capped_at_a_hundred_percent() {
+    let mut s = raw(1);
+    let mut b = CharacterBuild::new("king", 604202);
+    b.stars = 3;
+    b.initial_energy = Some(0.);
+    b.equipment_ids = vec![353201];
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(lost(&r, "f0"), 24000.);
+    close(record(&r), 28800.);
 }

@@ -44,7 +44,7 @@ cargo test --locked -p run-core hp_rounds_at_decimal_boundaries_without_rounding
 
 ### 重开与暂离
 
-使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&game, &mut scenario.mechanics, &fields)?`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要从未组装的模板开始。单独调用 `apply_to` 会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后，`reposition` 仅允许两个场格之间的移动或交换。备战席、溢出格、装备和羁绊选择保持锁定，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
+使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。导入 `use match_core::BattleStartExt;`，按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&game, &mut scenario.mechanics, &fields)?`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要从未组装的模板开始。单独调用 `apply_to` 会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后，`reposition` 仅允许两个场格之间的移动或交换。备战席、溢出格、装备和羁绊选择保持锁定，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
 
 每次开战、重开和暂离重进都签发进程内唯一的 `AttemptId`。克隆已开战的局面会保留当前尝试，再次签发时各分支取得不同编号。编号只用于校验，独立于种子和战斗随机过程。调用方须将战果和对应回执配对。会话校验尝试编号，无法识别来自另一场战斗但附带当前编号的数值。过期回执不会消耗掉落。
 
@@ -52,7 +52,7 @@ cargo test --locked -p run-core hp_rounds_at_decimal_boundaries_without_rounding
 
 玩家确认，帕姆王和丹恒·腾荒只能放在后台。详见[棋盘边界回归](../../../core/run/tests/roster.rs)。
 
-[运营会话](../../../core/run/src/route/session.rs)通过 `game.battle_roster(start.id)` 导出当前尝试的阵容，保留实际场格、实例、装备和羁绊。战斗场景的安装与战果转换由后续组装层提供。
+[运营会话](../../../core/run/src/route/session.rs)通过 `game.battle_roster(start.id)` 导出当前尝试的阵容，保留实际场格、实例、装备和羁绊。[联调模块](../../../core/match/src/assembly.rs)按本次阵容安装战斗场景，结算时按尝试编号写回战果。换位、重开、扑满替换与赛飞儿累计充能见[阵容联调回归](../../../core/match/tests/character_lineup.rs)。
 
 ### 白厄与盗火行者
 

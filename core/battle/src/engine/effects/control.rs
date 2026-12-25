@@ -42,9 +42,14 @@ impl<F: DamageFormula> State<'_, F> {
                 && (unit.ally || !self.enemy_timeline_suspension.active())
                 && self.character_allows(actor, skill);
         }
+        self.can_rescue(actor) && self.character_allows(actor, skill)
+    }
+
+    /// 检查救援与普通插入效果共用的行动权限，包括不可驱散控制和击破控制。
+    pub(super) fn can_rescue(&self, actor: usize) -> bool {
+        let unit = &self.units[actor];
         self.can_act(actor)
             && !self.mutual_controlled(actor)
-            && self.character_allows(actor, skill)
             && !unit
                 .modifiers
                 .instances

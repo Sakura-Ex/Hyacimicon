@@ -71,6 +71,16 @@ pub(super) enum AttackBoundary {
     Manual,
 }
 
+/// 同一目标本次生命内的攻击组超击破。两项基础伤害均已计入各段的来源乘数。
+#[derive(Clone)]
+pub(super) struct GroupSuperBreak {
+    pub(super) victim: usize,
+    pub(super) lives: u8,
+    pub(super) element: Element,
+    pub(super) skill: f64,
+    pub(super) trace: f64,
+}
+
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
 #[derive(Clone, Default)]
 pub(super) struct AttackFrame {
@@ -90,6 +100,8 @@ pub(super) struct AttackFrame {
     pub(super) completed: bool,
     /// 首次伤害开启隐式攻击时，一并计入先前的削韧。
     pub(super) opening_toughness_loss: f64,
+    /// 按首次可转化的削韧顺序记录，每次攻击组收尾时取走。
+    pub(super) group_super_breaks: Vec<GroupSuperBreak>,
     pub(super) in_segment: bool,
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
     pub(super) linked: bool,
@@ -151,6 +163,7 @@ impl AttackFrame {
         self.insert_hit = false;
         self.any_insert_hit = false;
         self.opening_toughness_loss = 0.;
+        self.group_super_breaks.clear();
         self.guard_candidate = None;
         self.guard_offered = false;
         self.guarded_target = None;
@@ -219,6 +232,7 @@ pub(super) struct UltimateBalance<'a> {
     cost: Option<f64>,
     form: Option<&'a UltimateForm>,
     form_modifier: Option<ModifierId>,
+    overflow: Option<(ModifierId, f64)>,
 }
 
 impl<'a> UltimateBalance<'a> {
@@ -241,12 +255,21 @@ impl<'a> UltimateBalance<'a> {
         }
     }
 
-    /// 上限按写入时的提拔状态选择，状态变化本身不触发写入。
-    pub(super) fn clamp(&self, value: f64, promoted: impl FnOnce() -> bool) -> f64 {
+    /// 按写入时的提拔与额外容量修饰取最高上限，状态撤回时由角色规则决定余额处理。
+    pub(super) fn clamp(
+        &self,
+        unit: &CombatUnit<'_>,
+        value: f64,
+        promoted: impl FnOnce() -> bool,
+    ) -> f64 {
         let max = self
             .promoted_maximum
             .filter(|_| promoted())
             .unwrap_or(self.maximum);
+        let max = self
+            .overflow
+            .filter(|(id, _)| unit.modifiers.contains(*id))
+            .map_or(max, |(_, capacity)| max.max(capacity));
         value.clamp(0., max)
     }
 
@@ -336,10 +359,18 @@ pub(super) struct CombatUnit<'a> {
 }
 
 impl<'a> CombatUnit<'a> {
-    /// 初始布阵和动态入场均在登记前解析终结技形态所需的状态编号。
-    fn bind_form_modifier(&mut self, index: &super::modifier_index::ModifierIndex<'_>) {
+    /// 初始布阵和动态入场时，解析终结技形态及额外容量的修饰编号。
+    fn bind_resource_modifiers(
+        &mut self,
+        index: &super::modifier_index::ModifierIndex<'_>,
+        mechanics: &Mechanics,
+    ) {
         if let Some(balance) = &mut self.ultimate_resource {
             balance.form_modifier = balance.form.and_then(|form| index.resolve(&form.modifier));
+            balance.overflow = mechanics
+                .resource_overflow
+                .get(self.spec.id)
+                .map(|(name, maximum)| (index.known(name), *maximum));
         }
     }
 
@@ -375,6 +406,7 @@ impl<'a> CombatUnit<'a> {
                     cost: rule.cost,
                     form: mechanics.resource_forms.get(&unit.id),
                     form_modifier: None,
+                    overflow: None,
                 });
         instance
     }
@@ -460,12 +492,7 @@ impl<'a> CombatUnit<'a> {
             energy,
             ultimate_resource: None,
             toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
-            dynamic_values: mechanics
-                .dynamic_values
-                .get(spec.id)
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.id),
             value_rules: &[],
             amplification: None,
             borrowed: None,
@@ -515,6 +542,7 @@ impl<'a> CombatUnit<'a> {
         } else {
             base + initial * ratio + flat
         };
+        let maximum = maximum * (1. + self.modifiers.delta(Property::MaxHpMultiplier)?);
         let maximum = finite(maximum, "modified max HP")?;
         if maximum <= 0.0 {
             return Err(format!(
@@ -569,6 +597,8 @@ impl<'a> CombatUnit<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TargetPolicy {
     Normal,
+    /// 复用终结技原主目标，目标失效时重新选取。
+    ReplayUltimate,
     /// 交权者获得的可插入额外回合，恢复选招时保留来源。
     AssistTurn,
     /// 接续已开始的攻击。同一执行者只保留一个续放回合，普通额外回合独立排队。
@@ -613,6 +643,13 @@ impl NaturalTurn {
     }
 }
 
+/// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
+#[derive(Clone, Copy)]
+pub(super) struct ExtraTurn {
+    pub(super) owner: usize,
+    pub(super) roster_spent: u32,
+}
+
 /// A free action that retains the defeated runtime owner and lethal source.
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
@@ -649,7 +686,7 @@ pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
-    pub(super) companions: Vec<Companion<'a>>,
+    pub(super) companions: super::companions::Links<'a>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -664,6 +701,8 @@ pub(super) struct State<'a, F> {
     pub(super) axes: Vec<Axis<'a>>,
     pub(super) timers: Vec<timeline::timer::Timer>,
     pub(super) summons: Vec<SummonAxis<'a>>,
+    /// 同刻按技能指定顺序行动的轴。开始自然回合时消费，常规同速顺序保持原样。
+    pub(super) ready_group: Vec<usize>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
     pub(super) enemy_timeline_suspension: TimelineSuspension,
@@ -672,6 +711,8 @@ pub(super) struct State<'a, F> {
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
+    /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
+    pub(super) has_hit_healing: bool,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<usize>,
     /// 独立开场事件在执行者表中的索引。
@@ -679,6 +720,8 @@ pub(super) struct State<'a, F> {
     pub(super) independents: Independents,
     /// 当前自然回合。
     pub(super) turn: Option<NaturalTurn>,
+    /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
+    pub(super) natural_roster_spent: u32,
     // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
     pub(super) normal_tier: u8,
     pub(super) extra_tier: u8,
@@ -686,6 +729,9 @@ pub(super) struct State<'a, F> {
     pub(super) continue_turn: bool,
     /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
     pub(super) continuations: Vec<(DecisionPoint, usize, u8, bool)>,
+    /// 从额外回合开始监听到结束监听，最内层回合持有人优先于被打断的自然回合。
+    /// 终结技和追击插入时保留原回合归属。
+    pub(super) extra_turns: Vec<ExtraTurn>,
     /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
     pub(super) closing_extra_turn: Option<usize>,
     /// Turn owner during its opening effects, before selection or action.
@@ -879,7 +925,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 validate_action_energy(id, actions)?;
             }
         }
-        let companions = Companion::prepare(s)?;
+        let companions = super::companions::Links::prepare(s)?;
         let occupation_owner = s
             .mechanics
             .hp_occupation
@@ -1046,11 +1092,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         for unit in &mut units {
-            unit.bind_form_modifier(&modifier_index);
+            unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);
+        let has_hit_healing = s.mechanics.modifier_definitions.values().any(|definition| {
+            definition.properties.iter().any(|change| {
+                matches!(
+                    change.property,
+                    crate::modifiers::Property::HealingOnHit
+                        | crate::modifiers::Property::LimitedHealingOnHit { .. }
+                )
+            })
+        });
         Ok(Self {
+            has_hit_healing,
             input,
             element_profiles,
             #[cfg(feature = "diagnostics")]
@@ -1062,6 +1118,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             axes,
             timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
+            ready_group: Vec::new(),
             timeline,
             enemy_timeline_suspension: TimelineSuspension::default(),
             cycle_suspension: TimelineSuspension::default(),
@@ -1073,10 +1130,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
             turn: None,
+            natural_roster_spent: 0,
             normal_tier: 0,
             extra_tier: 0,
             continue_turn: false,
             continuations: Vec::new(),
+            extra_turns: Vec::new(),
             closing_extra_turn: None,
             opening_turn: None,
             event_depth: 0,
@@ -1105,7 +1164,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_serial: 0,
             action_targets: Vec::new(),
             attack: AttackFrame {
-                segment_targets: (observes(BattleEvent::AfterBeingAttacked)
+                segment_targets: (has_hit_healing
+                    || observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)
                     || observes(BattleEvent::AfterFrontCharacterAttacked)
                     || observes(BattleEvent::AfterFrontTargetAttacked))
@@ -1283,6 +1343,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 axis,
+                base_speed: speed,
+                speed_links: Vec::new(),
                 action,
                 modifiers: ModifierBook::default(),
             });
@@ -1587,7 +1649,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         usize::from(!self.units[actor].ally)
     }
 
-    /// 按资源侧索引取得共享战技点上限。
+    /// 按资源侧索引读取组装时确定的共享战技点上限。
     pub(super) fn sp_max(&self, side: usize) -> u8 {
         if side == 0 {
             self.input.ally_skill_points.maximum

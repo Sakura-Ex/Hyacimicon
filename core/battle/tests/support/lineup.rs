@@ -248,3 +248,20 @@ pub(crate) fn block_follow_until(
         )
     });
 }
+
+/// 完整组装前台刃，再用指定普攻构造损血边界。保留角色的两类追击和状态监听。
+pub(crate) fn blade_loss_scene(s: &mut Scenario, stars: u8, attack: battle_core::model::Action) {
+    use battle_core::model::*;
+    let [owner] = s.allies.as_slice() else {
+        panic!("expected one Blade")
+    };
+    let build = CharacterBuild {
+        stars,
+        ..build_at(&owner.id, 120502, Some(0.))
+    };
+    s.install_lineup(&[build], TeamBuild::default()).unwrap();
+    s.mechanics.currency_wars[0].lucky_hit_rate = 0.;
+    let actions = &mut s.allies[0].actions;
+    actions.retain(|a| matches!(a.id.as_str(), "blade.extra" | "blade.charged"));
+    actions.insert(0, attack);
+}

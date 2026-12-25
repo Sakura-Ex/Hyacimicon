@@ -55,12 +55,15 @@ pub struct CharacterRegistration {
 /// 形态继承本体的试用等级。玩法可单独指定星级上限和额外养成选项。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Growth {
+    /// 组装动作前计入全队的战技点上限增量。
+    pub(super) skill_point_bonus: fn(&CharacterBuild) -> u8,
     trial_elation: Option<u8>,
     pub(super) max_stars: Option<u8>,
     pub(super) console: Option<ConsoleValidator>,
 }
 
 pub(super) const STANDARD: Growth = Growth {
+    skill_point_bonus: |_| 0,
     trial_elation: None,
     max_stars: None,
     console: None,
@@ -80,6 +83,19 @@ impl CharacterRegistration {
     }
 }
 
+const TRAILBLAZER_ELATION: CharacterRegistration = CharacterRegistration {
+    id: 8009,
+    growth: PERFORMER,
+    base_id: 8009,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: crate::characters::elation::trailblazer::install,
+};
 const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     id: 1502,
     growth: PERFORMER,
@@ -132,6 +148,21 @@ const AHA: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::characters::elation::aha::assembly::install,
 };
+/// 4.8 AvatarConfig 1407。遐蝶使用新蕊施放终结技，常规能量上限为零。
+const CASTORICE: CharacterRegistration = CharacterRegistration {
+    id: 1407,
+    growth: STANDARD,
+    base_id: 1407,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 0.,
+    initial_energy: 0.,
+    install: crate::characters::remembrance::castorice::install,
+};
+
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
     growth: STANDARD,
@@ -312,6 +343,35 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 4.8.0 白露本体。战技和天赋在三魂升级，普攻和终结技在五魂升级。
+const BAILU: CharacterRegistration = CharacterRegistration {
+    id: 1211,
+    growth: STANDARD,
+    base_id: 1211,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::abundance::bailu::install(scene, build),
+};
+
+/// 4.8 AvatarConfig 1105。两种站位共享 90 点能量上限。
+const NATASHA: CharacterRegistration = CharacterRegistration {
+    id: 1105,
+    growth: STANDARD,
+    base_id: 1105,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 90.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::abundance::natasha::install(scene, build),
+};
 const LUOCHA: CharacterRegistration = CharacterRegistration {
     id: 1203,
     growth: STANDARD,
@@ -341,6 +401,33 @@ const FEIXIAO: CharacterRegistration = CharacterRegistration {
     install: |scene, input, _, _| {
         crate::characters::hunt::feixiao::Skills::new(input).install(scene)
     },
+};
+const DAHLIA: CharacterRegistration = CharacterRegistration {
+    id: 1321,
+    growth: STANDARD,
+    base_id: 1321,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::dahlia::install,
+};
+/// 赛飞儿本体和货币战争后台共用量子属性、虚无命途及 130 点能量上限。
+const CIPHER: CharacterRegistration = CharacterRegistration {
+    id: 1406,
+    growth: STANDARD,
+    base_id: 1406,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::cipher::install,
 };
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
@@ -499,7 +586,196 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
     install: |scene, input, _, _| crate::characters::hunt::ashveil::install(scene, input),
 };
 
+/// 万敌的终结技能量与天赋充能独立结算。
+const MYDEI: CharacterRegistration = CharacterRegistration {
+    id: 1404,
+    base_id: 1404,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::destruction::mydei::install(scene, build),
+};
+
+/// 云璃最多储存两次终结技的能量，每次消耗由动作声明。
+const YUNLI: CharacterRegistration = CharacterRegistration {
+    id: 1221,
+    growth: STANDARD,
+    base_id: 1221,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 240.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::destruction::yunli::install(scene, build),
+};
+
+/// 强化花火沿用账号角色编号，技能等级和星魂取强化技能组。
+const SPARKLE: CharacterRegistration = CharacterRegistration {
+    id: 1306,
+    base_id: 1306,
+    growth: Growth {
+        skill_point_bonus: crate::characters::harmony::sparkle::skill_point_bonus,
+        ..STANDARD
+    },
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::characters::harmony::sparkle::install_with(scene, build, team, vec![])
+    },
+};
+
+/// 知更鸟的本体与 S2 前台共享养成和能量上限。
+const ROBIN: CharacterRegistration = CharacterRegistration {
+    id: 1309,
+    base_id: 1309,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::harmony::robin::install(scene, build),
+};
+
+const FIREFLY: CharacterRegistration = CharacterRegistration {
+    id: 1310,
+    base_id: 1310,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 240.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::destruction::firefly::install(scene, build),
+};
+
+/// 星期日本体和 S2 前后台共用能量上限，玩法初始能量取自 GridFightRoleStar。
+const SUNDAY: CharacterRegistration = CharacterRegistration {
+    id: 1313,
+    base_id: 1313,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::characters::harmony::sunday::install_with(scene, build, team, None)
+    },
+};
+
+/// 大黑塔本体与 S2 前台共用技能等级、能量上限与冰属性。
+const THE_HERTA: CharacterRegistration = CharacterRegistration {
+    id: 1401,
+    base_id: 1401,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 220.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::characters::erudition::the_herta::install_with(scene, build, team, None)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    THE_HERTA,
+    CharacterRegistration {
+        id: 140102,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 110.,
+        install: crate::currency_wars::characters::erudition::the_herta::install,
+        ..THE_HERTA
+    },
+    SUNDAY,
+    CharacterRegistration {
+        id: 131302,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::harmony::sunday::install,
+        ..SUNDAY
+    },
+    FIREFLY,
+    CharacterRegistration {
+        id: 131002,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 120.,
+        install: |scene, build, _, _| {
+            crate::currency_wars::characters::destruction::firefly::install(scene, build)
+        },
+        ..FIREFLY
+    },
+    ROBIN,
+    CharacterRegistration {
+        id: 130902,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::harmony::robin::install,
+        ..ROBIN
+    },
+    SPARKLE,
+    CharacterRegistration {
+        id: 130602,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 55.,
+        install: crate::currency_wars::characters::harmony::sparkle::install,
+        ..SPARKLE
+    },
+    MYDEI,
+    CharacterRegistration {
+        id: 140402,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::destruction::mydei::install,
+        ..MYDEI
+    },
+    YUNLI,
+    CharacterRegistration {
+        id: 122102,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 120.,
+        install: crate::currency_wars::characters::destruction::yunli_front::install,
+        ..YUNLI
+    },
+    BAILU,
+    CharacterRegistration {
+        id: 121102,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 50.,
+        install: crate::currency_wars::characters::abundance::install_bailu,
+        ..BAILU
+    },
+    NATASHA,
+    CharacterRegistration {
+        id: 110502,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 60.,
+        install: crate::currency_wars::characters::abundance::install_natasha,
+        ..NATASHA
+    },
     AVENTURINE,
     CharacterRegistration {
         id: 130402,
@@ -530,6 +806,23 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontReplacement,
         install: crate::currency_wars::characters::hunt::feixiao::install,
         ..FEIXIAO
+    },
+    DAHLIA,
+    CharacterRegistration {
+        id: 132102,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::nihility::dahlia::install,
+        ..DAHLIA
+    },
+    CIPHER,
+    CharacterRegistration {
+        id: 140602,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::nihility::cipher::install,
+        ..CIPHER
     },
     JIAOQIU,
     CharacterRegistration {
@@ -606,6 +899,19 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 80.,
         install: crate::currency_wars::characters::nihility::blade_sp::install,
         ..BLADE_SP
+    },
+    TRAILBLAZER_ELATION,
+    CharacterRegistration {
+        id: 8010,
+        base_id: 8010,
+        ..TRAILBLAZER_ELATION
+    },
+    CharacterRegistration {
+        id: 800902,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::elation::trailblazer::install,
+        ..TRAILBLAZER_ELATION
     },
     YAO_GUANG,
     CharacterRegistration {
@@ -702,6 +1008,20 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         },
         ..HYACINE
     },
+    CASTORICE,
+    // GridFightRoleBasicInfo 与 GridFightRoleStar 140702 共用同一个前后台编号。
+    CharacterRegistration {
+        id: 140702,
+        form: CharacterForm::FrontOrBack,
+        install: |scene, input, reg, team| {
+            use crate::currency_wars::characters::remembrance::castorice;
+            match scene.row() {
+                BattleRow::Front => castorice::install(scene, input, reg, team),
+                BattleRow::Back => castorice::back::install(scene, input, reg, team),
+            }
+        },
+        ..CASTORICE
+    },
     AGLAEA,
     CharacterRegistration {
         id: 140202,
@@ -744,6 +1064,11 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     IMBIBITOR_LUNAE,
     CharacterRegistration {
         id: 121302,
+        growth: Growth {
+            skill_point_bonus:
+                crate::currency_wars::characters::destruction::imbibitor_lunae::skill_point_bonus,
+            ..IMBIBITOR_LUNAE.growth
+        },
         form: CharacterForm::FrontReplacement,
         initial_energy: 70.,
         install: |scene, input, _, team| {
@@ -829,6 +1154,28 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         install: crate::currency_wars::characters::preservation::permansor_terrae::install,
     },
 ];
+
+impl Team {
+    /// 按账号持有或试用参战资格安装一次月茧。转化后的队员与养成输入按同一下标对应，
+    /// 保留原始形态编号以区分基础遐蝶和共享基础编号的货币战争棋子。
+    pub(super) fn install_global_skills(
+        &self,
+        scene: &mut Scenario,
+        slots: &[Option<&CharacterBuild>],
+    ) -> Result<(), String> {
+        let owned = self.input.castorice_global_ready;
+        let eligible = owned == Some(true)
+            || scene.participants().any(|(i, unit)| {
+                self.base_ids().get(&unit.id) == Some(&CASTORICE.base_id)
+                    && (self.input.castorice_trial
+                        || owned.is_none() && slots[i].is_some_and(|b| b.id == CASTORICE.id))
+            });
+        if eligible {
+            crate::characters::remembrance::castorice::global::install(scene)?;
+        }
+        Ok(())
+    }
+}
 
 /// 按要安装的精确编号取形态，未实现的常规角色不自动切换到玩法形态。
 pub fn character_registration(id: u32) -> Option<&'static CharacterRegistration> {

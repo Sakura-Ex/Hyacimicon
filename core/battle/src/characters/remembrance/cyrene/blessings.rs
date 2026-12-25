@@ -1,6 +1,13 @@
 //! 4.7 AvatarServantSkillConfig 1141502、1141513–26，AvatarRankConfig 141503。
 //! 1141526 的故事与追忆来源由德谬歌本体维护。
+pub(crate) mod castorice;
+mod cipher;
+pub(crate) use cipher::refresh_cipher;
+
 use crate::{
+    characters::preservation::permansor_terrae::{
+        BOND, DRAGON, DRAGON_SHIELD, EARTH, EARTH_ACTIVE, SHIELD_RATIO,
+    },
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
@@ -13,7 +20,6 @@ const ROMANCE: &str = "cyrene.romance";
 pub(crate) const WEAVING: &str = "cyrene.weaving";
 pub(crate) const WEAVE: &str = "cyrene.weave";
 const TRIBBIE: &str = "cyrene.tribbie";
-const EARTH: &str = "cyrene.earth";
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -136,16 +142,23 @@ pub(super) fn install(
 ) -> Result<(), String> {
     let scale = growth(input);
     let roster = scene.cyrene_heirs(team)?;
-    // 1141513、16–18、20、22–24 需接入对应角色的行动、资源和召唤逻辑。
+    // 1141513、16、18、22–24 需接入对应角色的行动、资源和召唤逻辑。
     for heir in &roster {
         let id = heir.base_id();
-        if !matches!(id, 1402 | 1403 | 1408 | 1409 | 1414 | super::BASE_ID) {
+        if !matches!(id, 1402 | 1403 | 1406..=1409 | 1414 | super::BASE_ID) {
             return Err(format!(
                 "Cyrene blessing unavailable for {} (base character {id}): missing recipient mechanics",
                 scene.allies()[heir.index()].id
             ));
         }
         scene.prepare_blessing_fire(heir);
+    }
+    let ciphers = roster.iter().filter(|heir| heir.base_id() == 1406);
+    cipher::install(scene, scale, ciphers.map(|heir| heir.index()))?;
+    if roster.iter().any(|heir| {
+        heir.base_id() == 1407 && scene.line_row(heir.index()) == Some(BattleRow::Front)
+    }) {
+        castorice::install(scene)?;
     }
     status(
         scene,
@@ -171,7 +184,7 @@ pub(super) fn install(
     )?;
     status(
         scene,
-        EARTH,
+        EARTH.name(),
         vec![(Property::DamageBonus, 0.12 * scale)],
         None,
     )?;
@@ -184,12 +197,12 @@ pub(super) fn install(
             1408 => vec![set("phainon.cyrene_renewal", 0., SelfUnit)],
             1409 => vec![set("cyrene.sky", 0., SelfUnit)],
             1414 => vec![
-                set("cyrene.earth_active", 0., SelfUnit),
-                set("cyrene.dragon", 0., SelfUnit),
-                set("cyrene.dragon_shield", 0., SelfUnit),
+                set(EARTH_ACTIVE.name(), 0., SelfUnit),
+                set(DRAGON.name(), 0., SelfUnit),
+                set(DRAGON_SHIELD.name(), 0., SelfUnit),
                 Effect::RemoveModifier {
                     id: EARTH.into(),
-                    target: Target::AllAllies,
+                    target: Target::ParticipantRoster,
                     from_any_source: true,
                 },
             ],
@@ -247,8 +260,8 @@ pub(super) fn on_cast(
                 effects.push(ally(
                     i,
                     vec![
-                        set("cyrene.earth_active", 1., ContextTarget),
-                        set("cyrene.dragon", 3., ContextTarget),
+                        set(EARTH_ACTIVE.name(), 1., ContextTarget),
+                        set(DRAGON.name(), 3., ContextTarget),
                     ],
                 ));
                 for (j, _) in scene.participants() {
@@ -256,10 +269,10 @@ pub(super) fn on_cast(
                         effects.push(ally(
                             j,
                             vec![
-                                set("cyrene.shield_ratio", 0.4 * scale, ContextTarget),
+                                set(SHIELD_RATIO, 0.4 * scale, ContextTarget),
                                 when(
-                                    has("twin_dragons.comrade", ContextTarget),
-                                    vec![apply(EARTH, ContextTarget)],
+                                    has(BOND.name(), ContextTarget),
+                                    vec![apply(EARTH.name(), ContextTarget)],
                                 ),
                             ],
                         ));
@@ -288,6 +301,9 @@ pub(super) fn grant(
                 set(WEAVE, 1., target),
             ],
             1403 => vec![apply(TRIBBIE, target)],
+            1406 => cipher::grant(target),
+            // 后台遐蝶计入黄金裔人数，德谬歌的单体祝福只选择前台。
+            1407 if scene.line_row(i) == Some(BattleRow::Front) => castorice::grant(target, scale),
             _ if is_front_phainon(id, scene.line_row(i)) => vec![
                 set("phainon.cyrene_renewal", 1., target),
                 Effect::UltimateResource {
@@ -300,7 +316,7 @@ pub(super) fn grant(
                 target,
             }],
             1414 => vec![
-                set("cyrene.dragon_shield", 1., target),
+                set(DRAGON_SHIELD.name(), 1., target),
                 Effect::AdvanceAxes {
                     scope: AxisScope::Summons,
                     fraction: 1.,

@@ -1,4 +1,6 @@
-//! 4.7 Avatar_Klara_00_Ability，AvatarSkillConfig 110701–04/07，
+//! 克拉拉本体及前台共用的反击、战技和星魂。
+//!
+//! 4.8.0（1d1c113d0） Avatar_Klara_00_Ability，AvatarSkillConfig 110701–04/07，
 //! AvatarRankConfig 110701–06，AvatarSkillTreeConfig 1107101–03。
 use crate::{
     characters::{attack_hit, skill_growth_steps as growth},
@@ -9,17 +11,22 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, EventSource, SelfUnit};
 
-const COUNTER: &str = "clara.counter";
-const ENHANCED: &str = "clara.enhanced";
-const MARK: &str = "clara.mark";
-const CHARGE: &str = "clara.charge";
-const GUARD: &str = "clara.guard";
-const TALENT: &str = "clara.talent";
-const TECHNIQUE: &str = "clara.technique";
-const ATTACK: &str = "clara.e2";
-const REDUCTION: &str = "clara.e4";
-const SKILL: &str = "clara.skill";
+/// 本体和 S2 前台共用动作名，后台沿用战技、终结技和强化反击的编号。
+const BASIC: ActionKey = ActionKey::new("clara.basic");
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("clara.ultimate");
+const COUNTER: ActionKey = ActionKey::new("clara.counter");
+pub(crate) const ENHANCED: ActionKey = ActionKey::new("clara.enhanced");
+pub(crate) const MARK: ModifierKey = ModifierKey::new("clara.mark");
+/// 强化反击剩余次数。前后台共用零号槽，机兵从一号槽开始登记。
+pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "clara.charge");
+const GUARD: ModifierKey = ModifierKey::new("clara.guard");
+const TALENT: ModifierKey = ModifierKey::new("clara.talent");
+const TECHNIQUE: ModifierKey = ModifierKey::new("clara.technique");
+const ATTACK: ModifierKey = ModifierKey::new("clara.e2");
+const REDUCTION: ModifierKey = ModifierKey::new("clara.e4");
+pub(crate) const SKILL: ActionKey = ActionKey::new("clara.skill");
 
+/// 技能一级倍率与形态差异。导弹形态的战技倍率按单发计算。
 pub(crate) struct Parameters {
     pub basic: f64,
     pub skill: f64,
@@ -27,10 +34,12 @@ pub(crate) struct Parameters {
     pub ultimate: f64,
     pub charges: f64,
     pub volley: bool,
+    pub on_invalid: CounterFallback,
     pub before_counter: Vec<Effect>,
     pub after_skill: Vec<Effect>,
 }
 
+/// 超级拼装对克拉拉自身招式的修正。默认值用于未安装改造的本体。
 #[derive(Default)]
 pub(crate) struct Upgrades {
     pub(crate) counter_bonus: f64,
@@ -48,7 +57,7 @@ fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn set(key: &str, value: Expr) -> Effect {
+fn set(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,
@@ -56,7 +65,7 @@ fn set(key: &str, value: Expr) -> Effect {
     }
 }
 
-fn positive(key: &str) -> Condition {
+fn positive(key: VariableKey) -> Condition {
     Condition::Compare {
         left: Expr::Variable { key: key.into() },
         comparison: Comparison::Greater,
@@ -64,7 +73,8 @@ fn positive(key: &str) -> Condition {
     }
 }
 
-pub(crate) fn apply(id: &str, target: Target) -> Effect {
+/// 为指定目标施加一层由当前行动者提供的状态。
+pub(crate) fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
@@ -72,6 +82,7 @@ pub(crate) fn apply(id: &str, target: Target) -> Effect {
     }
 }
 
+/// 构造固定属性变化。百分比属性以小数保存。
 pub(crate) fn change(property: Property, value: f64) -> PropertyChange {
     PropertyChange {
         property,
@@ -79,16 +90,18 @@ pub(crate) fn change(property: Property, value: f64) -> PropertyChange {
     }
 }
 
+/// 以场景兼容名称登记克拉拉的状态定义，冲突时返回对应名称。
 pub(crate) fn register(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     definition: ModifierDefinition,
 ) -> Result<(), String> {
     scene
-        .register_modifier(id, definition, None)
+        .register_modifier(id.name(), definition, None)
         .map_err(|id| format!("conflicting Clara modifier {id:?}"))
 }
 
+/// 同来源重新施加时覆盖原状态。有期限的状态按持有者回合结束计时。
 pub(crate) fn status(properties: Vec<PropertyChange>, turns: Option<u32>) -> ModifierDefinition {
     ModifierDefinition {
         properties,
@@ -102,7 +115,7 @@ pub(crate) fn status(properties: Vec<PropertyChange>, turns: Option<u32>) -> Mod
     }
 }
 
-fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -141,6 +154,7 @@ fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
+/// 本体先结算标记弹再群攻，前台先发射群攻导弹。零魂在整次攻击结束后清标。
 fn skill(input: &CharacterBuild, p: &Parameters, upgrades: &Upgrades) -> Action {
     let level = input.levels.skill + 2 * u8::from(input.eidolons >= 3);
     let ratio = p.skill * (1. + growth(level) * 0.1);
@@ -186,6 +200,7 @@ fn skill(input: &CharacterBuild, p: &Parameters, upgrades: &Upgrades) -> Action 
     }
 }
 
+/// 强化反击将终结技倍率加到天赋倍率，再将合计倍率的一半用于相邻目标。
 fn counter(input: &CharacterBuild, p: &Parameters, upgrades: &Upgrades, enhanced: bool) -> Action {
     let levels = input.levels;
     let bonus = 2 * u8::from(input.eidolons >= 5);
@@ -229,15 +244,16 @@ fn counter(input: &CharacterBuild, p: &Parameters, upgrades: &Upgrades, enhanced
     action(id, ActionKind::FollowUp, 5., effects)
 }
 
-fn reactions(input: &CharacterBuild) -> Vec<Effect> {
+/// 每次敌方攻击结束时登记一次反击。强化次数在入队成功时扣除。
+fn reactions(input: &CharacterBuild, on_invalid: CounterFallback) -> Vec<Effect> {
     let normal = Effect::RequestFrontCounterOnAllyAttacked {
         action: COUNTER.into(),
-        on_invalid: CounterFallback::Cancel,
+        on_invalid,
         on_queued: vec![],
     };
     let enhanced = Effect::RequestFrontCounterOnAllyAttacked {
         action: ENHANCED.into(),
-        on_invalid: CounterFallback::Cancel,
+        on_invalid,
         on_queued: vec![set(
             CHARGE,
             Expr::Add {
@@ -285,6 +301,24 @@ fn reactions(input: &CharacterBuild) -> Vec<Effect> {
     }]
 }
 
+/// Avatar_Klara_00_ComplexSkillAI 的普攻按单攻和弱点击破评分。
+///
+/// 战技取固定 20 分，加上战技点分的 30% 和反击标记分的 50%。
+/// 标记数为三时取第二段右端点，四名起使用第三段。S2 前台的专用组为空，沿用本体。
+fn automatic(scene: &mut CharacterSetup<'_>) {
+    scene.prefer_common_attack(BASIC, Element::Physical, [40, 30], false);
+    scene.auto_marked_attack(
+        SKILL,
+        AutoMarkedAttack {
+            attack: BASIC.into(),
+            modifier: MARK.into(),
+            by_sp: vec![20., 35., 50., 80., 170.],
+            by_count: vec![0., 25., 50., 75., 75., 100.],
+        },
+    );
+}
+
+/// 安装 1107 的基础技能、行迹与星魂。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -296,12 +330,14 @@ pub(crate) fn install(
         ultimate: 0.96,
         charges: 2.,
         volley: false,
+        on_invalid: CounterFallback::Cancel,
         before_counter: vec![],
         after_skill: vec![],
     };
     install_with(scene, input, &p, &Upgrades::default())
 }
 
+/// 按形态提供的倍率、反击目标规则和改造效果组装前台动作。
 pub(crate) fn install_with(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -309,10 +345,10 @@ pub(crate) fn install_with(
     upgrades: &Upgrades,
 ) -> Result<(), String> {
     let owner = scene.owner().to_owned();
-    if scene.value(CHARGE).is_some() || scene.has_ultimate_resource() {
+    if scene.has_ultimate_resource() {
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
-    scene.set_value(CHARGE.into(), 0.);
+    scene.set_variable(CHARGE, 0.)?;
     let mut passive = vec![change(Property::DamageReduction, 0.1)];
     if input.traces.b2 {
         passive.push(change(Property::ControlRes, 0.35));
@@ -408,32 +444,53 @@ pub(crate) fn install_with(
         trigger(
             BattleEvent::Revive,
             Some(owner.clone()),
-            vec![apply(TALENT, SelfUnit)],
+            vec![set(CHARGE, n(0.)), apply(TALENT, SelfUnit)],
         ),
         trigger(
             BattleEvent::BeforeBeingAttacked,
             Some(owner.clone()),
             before,
         ),
-        trigger(BattleEvent::AttackCompleted, None, reactions(input)),
+        trigger(
+            BattleEvent::AttackCompleted,
+            None,
+            reactions(input, p.on_invalid),
+        ),
+        // PassiveATKCount 与 WarriorMode 同期到期。回合结束的监听器在状态到期后执行。
+        trigger(
+            BattleEvent::TurnEnd,
+            Some(owner.clone()),
+            vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: GUARD.into(),
+                    target: SelfUnit,
+                },
+                then_effects: vec![],
+                else_effects: vec![set(CHARGE, n(0.))],
+            }],
+        ),
         trigger(
             BattleEvent::Death,
             Some(owner.clone()),
-            vec![Effect::RemoveModifier {
-                id: MARK.into(),
-                target: AllEnemies,
-                from_any_source: false,
-            }],
+            vec![
+                set(CHARGE, n(0.)),
+                Effect::RemoveModifier {
+                    id: MARK.into(),
+                    target: AllEnemies,
+                    from_any_source: false,
+                },
+            ],
         ),
     ]);
     let basic_level = input.levels.basic + u8::from(input.eidolons >= 3);
     let basic = p.basic * (1. + 0.2 * f64::from(basic_level - 1));
+    automatic(scene);
     scene.set_actions(vec![
         skill(input, p, upgrades),
         Action {
             sp_gain: 1,
             ..action(
-                "clara.basic",
+                BASIC,
                 ActionKind::Basic,
                 20.,
                 hit(input, AbilityTarget, AttackType::Direct, basic, 10.),
@@ -441,13 +498,13 @@ pub(crate) fn install_with(
         },
         Action {
             energy_cost: 110.,
-            ..action("clara.ultimate", ActionKind::Ultimate, 5., ultimate)
+            ..action(ULTIMATE, ActionKind::Ultimate, 5., ultimate)
         },
         counter(input, p, upgrades, false),
         counter(input, p, upgrades, true),
     ]);
     for id in [COUNTER, ENHANCED] {
-        scene.set_insert_ability_priority(id, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(id.name(), InsertAbilityPriority::Attack);
     }
     Ok(())
 }

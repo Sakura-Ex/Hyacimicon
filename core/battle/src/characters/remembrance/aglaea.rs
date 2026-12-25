@@ -1,9 +1,16 @@
-//! 4.7 dfdfe3337 的 AvatarSkillConfig、AvatarServantSkillConfig 和 AvatarRankConfig。
+//! 4.8.0 1d1c113d0 的 AvatarSkillConfig、AvatarServantSkillConfig 和 AvatarRankConfig。
 //! 星魂三提升普攻、战技和忆灵天赋，星魂五提升终结技、天赋和忆灵技。
 pub(crate) mod assembly;
+mod build;
 mod runtime;
-pub(crate) use runtime::{Aglaea, AttackGroupOutcome};
+pub(crate) use build::weaving_keys;
+pub use build::{
+    AglaeaBuild, AGLAEA_BASIC, AGLAEA_EDGE, AGLAEA_ENHANCED_BASIC, AGLAEA_LAYERS, AGLAEA_SKILL,
+    AGLAEA_SPEED_STACKS, AGLAEA_THREAD, AGLAEA_ULTIMATE, GARMENTMAKER_SKILL,
+};
+pub(super) use runtime::Aglaea;
 
+use self::weaving_keys as key;
 use crate::model::*;
 use crate::{
     characters::attack_hit,
@@ -106,11 +113,12 @@ fn hits(build: AglaeaBuild, main: f64, side: f64, parts: &[(f64, f64)]) -> Vec<E
     effects
 }
 
+/// 构造主人的四个动作和衣匠独立使用的忆灵技。连携后半段绑定本次组装的衣匠实例名。
 pub(crate) fn actions(build: AglaeaBuild, id: &str, energy: f64) -> (Vec<Action>, Action) {
     // 普攻和忆灵技均从五份起步，每升一级增加一份。
     let basic = 4. + f64::from(build.basic_level + u8::from(build.eidolons >= 3));
     let spirit = 4. + f64::from(build.memosprite_skill_level + u8::from(build.eidolons >= 5));
-    let action = |name: &str, kind, sp_cost, sp_gain, energy_gain, effects| Action {
+    let action = |name: ActionKey, kind, sp_cost, sp_gain, energy_gain, effects| Action {
         id: name.into(),
         kind,
         sp_cost,
@@ -125,9 +133,9 @@ pub(crate) fn actions(build: AglaeaBuild, id: &str, energy: f64) -> (Vec<Action>
     };
     let pair = |parts: &[(f64, f64)]| hits(build, basic / 5., 9. * basic / 100., parts);
     let owner = vec![
-        action(AGLAEA_SKILL, ActionKind::Skill, 1, 0, 20., vec![]),
+        action(key::SKILL, ActionKind::Skill, 1, 0, 20., vec![]),
         action(
-            AGLAEA_BASIC,
+            key::BASIC,
             ActionKind::Basic,
             0,
             1,
@@ -135,7 +143,7 @@ pub(crate) fn actions(build: AglaeaBuild, id: &str, energy: f64) -> (Vec<Action>
             hits(build, basic / 10., 0., &[(0.2, 0.), (0.2, 0.), (0.6, 0.)]),
         ),
         action(
-            AGLAEA_ENHANCED_BASIC,
+            key::ENHANCED,
             ActionKind::Basic,
             0,
             0,
@@ -150,10 +158,10 @@ pub(crate) fn actions(build: AglaeaBuild, id: &str, energy: f64) -> (Vec<Action>
                 },
             ],
         ),
-        action(AGLAEA_ULTIMATE, ActionKind::Ultimate, 0, 0, 5., vec![]),
+        action(key::ULTIMATE, ActionKind::Ultimate, 0, 0, 5., vec![]),
     ];
     let sprite = action(
-        GARMENTMAKER_SKILL,
+        key::SPRITE_SKILL,
         ActionKind::Skill,
         0,
         0,

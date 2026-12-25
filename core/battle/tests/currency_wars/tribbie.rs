@@ -1,4 +1,4 @@
-//! 4.7 缇宝。固定生命、关闭暴击和幸运一击，以手算结果检查时序。
+//! 4.8 缇宝。固定生命、关闭暴击和幸运一击，以手算结果检查时序。
 use super::play;
 use super::target_loss as loss;
 use crate::common::*;
@@ -210,6 +210,37 @@ fn backline_opens_for_free_and_charges_per_front_attack_and_distinct_victim() {
     }
 }
 #[test]
+fn opening_skill_and_fourth_eidolon_include_a_temporarily_untargetable_frontliner() {
+    let mut s = raw(Back, 1);
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger_at(-90, Trigger::new("a", BattleEvent::BattleStart, vec![hide]));
+    let mut b = build(140302);
+    b.eidolons = 4;
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s.max_av = 1.;
+    let r = simulate(&s, 42).unwrap();
+    let effects = &state(&r, "a").modifiers;
+    for id in ["cw/status/hide", "tribbie.team", "tribbie.e4"] {
+        assert!(effects.iter().any(|m| m.id == id), "{id} {effects:?}");
+    }
+}
+
+#[test]
+fn revelation_gives_phainon_one_coreflame_for_the_whole_team_skill() {
+    let mut s = raw(Front, 1);
+    s.mechanics.currency_wars.clear();
+    s.allies[1].actions.clear();
+    super::add_elements(&mut s, &[Element::Physical]);
+    let p = super::build_at("a", 1408, Some(0.));
+    s.install_lineup_with_fixed_allies(&[build(1403), p], TeamBuild::default())
+        .unwrap();
+    let r = play(&s, &[S]);
+    assert_eq!(state(&r, "a").ultimate_resource, Some(1.));
+}
+
+#[test]
 fn backline_opening_fills_the_last_thirty_energy_and_automatically_casts() {
     for (stars, strength, pen, hit, extra) in [
         (1, 1.75, 0.24, 0.3, 0.12),
@@ -276,6 +307,76 @@ fn zone_only_selects_among_attacked_targets() {
         50000. - state(&r, "f0").hp,
         390. + (20. + 120.) * 1.24 * 1.3,
     );
+}
+
+#[test]
+fn rocket_parts_reject_legacy_values_on_either_row_and_leave_the_template_intact() {
+    for row in [Front, Back] {
+        let mut s = raw(row, 1);
+        s.mechanics
+            .dynamic_values
+            .entry("t".into())
+            .or_default()
+            .insert("tribbie.parts".into(), 7.);
+        let error = super::rejected_install(&mut s, |s| {
+            s.install_lineup_with_fixed_allies(&[build(140302)], TeamBuild::default())
+        });
+        assert!(error.contains("tribbie.parts"), "{error}");
+    }
+}
+
+#[test]
+fn the_triggering_ultimate_completes_the_fifth_rocket_before_follow_up() {
+    let mut s = war(1, Front, 1);
+    give_ult(&mut s, 1);
+    // 第一动先由缇宝普攻取得第九枚，再由队友的终结技凑齐第十枚。
+    s.allies[1].initial_energy = 0.;
+    s.allies[0]
+        .actions
+        .iter_mut()
+        .find(|a| a.kind == ActionKind::Basic)
+        .unwrap()
+        .effects
+        .push(Effect::Energy {
+            target: Target::AllAllies,
+            amount: 50.,
+        });
+    let steps = [
+        (0, ActionKind::Basic, Some("f0")),
+        (1, ActionKind::Ultimate, None),
+    ];
+    let first = play(&s, &steps[..1]);
+    close(state(&first, "t").dynamic_values["tribbie.parts"], 9.);
+    s.max_actions = 3;
+    let r = play(&s, &steps);
+    close(
+        loss(&r, "f0") - loss(&first, "f0"),
+        10. + 1000. * 1.75 * 1.5 * (0.18 + 5. * 0.09),
+    );
+    close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
+}
+
+#[test]
+fn a_lethal_rocket_does_not_redirect_later_missiles() {
+    let fire = |fragile: Option<usize>| {
+        let mut s = war(1, Front, 2);
+        give_ult(&mut s, 1);
+        s.max_actions = 2;
+        if let Some(i) = fragile {
+            // 终结技 10 + 追击群攻 472.5 后还活着，第一枚火箭就会击杀。
+            s.waves[0][i].initial_hp = 483.;
+        }
+        play(&s, &[(1, ActionKind::Ultimate, None)])
+    };
+    let reference = fire(None);
+    let hits = [loss(&reference, "f0"), loss(&reference, "f1")];
+    // 四枚火箭中至少两枚飞向同一名敌人。
+    let fragile = usize::from(hits[1] > hits[0]);
+    let survivor = 1 - fragile;
+    let r = fire(Some(fragile));
+    assert!(!state(&r, &format!("f{fragile}")).alive);
+    close(loss(&r, &format!("f{survivor}")), hits[survivor]);
+    close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
 }
 
 #[test]
@@ -436,6 +537,23 @@ fn backline_rockets_spend_all_parts_then_credit_the_follow_up_once() {
     close(state(&r, "t").energy, 38.);
     close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
 }
+#[test]
+fn sixth_eidolon_spends_the_ultimate_replenishment_before_earning_one_part() {
+    for (stars, cap) in [(1, 18.), (2, 24.), (3, 30.)] {
+        let mut b = build(140302);
+        b.eidolons = 6;
+        b.stars = stars;
+        b.initial_energy = Some(120.);
+        let mut s = scene(b, Front, 1);
+        let first = play(&s, &[U]);
+        close(state(&first, "t").dynamic_values["tribbie.parts"], cap);
+        s.max_actions = 2;
+        let r = play(&s, &[U]);
+        close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
+        assert!(loss(&r, "f0") > loss(&first, "f0"));
+    }
+}
+
 #[test]
 fn ultimate_caps_parts_before_a_teammate_triggers_rockets() {
     for (stars, cap) in [(1, 18.), (2, 24.), (3, 30.)] {

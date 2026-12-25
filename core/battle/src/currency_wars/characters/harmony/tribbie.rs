@@ -1,66 +1,45 @@
-//! 4.7 GridFightRoleStar 140302、GridFightFrontSkill、GridFightBackBESkillConfig。
+//! 货币战争 S2 缇宝（140302）。依据 4.8.0 1d1c113d0 的 GridFightRoleStar、
+//! GridFightFrontSkill、GridFightBackBESkillConfig 和前后台 Tribbie 行为脚本。
 use crate::{
-    characters::harmony::tribbie::{add, base_rules, common, count, hit, RankFour, FOLLOW},
+    characters::{
+        harmony::tribbie::{add, base_rules, common, count, hit, RankFour, FOLLOW, ULT},
+        n, set, var,
+    },
     currency_wars::height,
     expression::Expression as Expr,
     model::*,
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
-const PARTS: &str = "tribbie.parts";
-const DAMAGE: &str = "tribbie.back.damage";
+const PARTS: VariableKey = VariableKey::new(0, "tribbie.parts");
+const DAMAGE: ModifierKey = ModifierKey::new("tribbie.back.damage");
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-
-fn parts() -> Expr {
-    Expr::VariableOrDefault {
-        key: PARTS.into(),
-        default: 0.,
-    }
-}
-
-fn set_parts(value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: PARTS.into(),
-        target: Target::SelfUnit,
-        value,
-    }
-}
-
+/// 每次获得零件都按当前星级截断。
 fn gain(amount: f64, cap: f64) -> Effect {
-    set_parts(Expr::Minimum {
-        left: n(cap).into(),
-        right: Expr::Add {
-            left: parts().into(),
-            right: n(amount).into(),
-        }
-        .into(),
-    })
+    set(
+        PARTS.name(),
+        Expr::Minimum {
+            left: n(cap).into(),
+            right: add(var(PARTS.name()), amount).into(),
+        },
+    )
 }
 
+/// 安装时由 CharacterSetup 绑定当前缇宝为监听者。
 fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger {
-        owner: String::new(),
-        event,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    }
+    Trigger::new(String::new(), event, effects)
 }
 
+/// 后台终结技按 OnlyBuff 排序，追击结束后叠加常驻增伤。
 fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     scene.set_automatic();
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
     // GridFightBackRoleRank 03、05 各给全队 2%，给自己额外 5%。
     let ranks = f64::from(u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5));
     scene.add_team_multiplier(ranks * 0.07, ranks * 0.02);
     scene
         .register_modifier(
-            DAMAGE,
+            DAMAGE.name(),
             ModifierDefinition {
                 properties: vec![PropertyChange {
                     property: Property::DamageBonus,
@@ -92,6 +71,7 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
     Ok(())
 }
 
+/// 前台天赋保留技能等级，后台由星级表直接指定追击和火箭倍率。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -137,7 +117,7 @@ pub(crate) fn install(
         base
     };
     let cap = [18., 24., 30.][i];
-    scene.set_value(PARTS.into(), [8., 12., 16.][i]);
+    scene.set_variable(PARTS, [8., 12., 16.][i])?;
     scene.add_trigger(trigger(
         BattleEvent::AfterAttack,
         vec![Effect::Conditional {
@@ -146,26 +126,37 @@ pub(crate) fn install(
             else_effects: vec![],
         }],
     ));
-    rules.ultimate_extra.push(gain([12., 16., 20.][i], cap));
-    // 每两枚零件发射一枚无削韧火箭。余数一并消耗，本次追击收尾再获得一枚。
-    rules.follow_extra.extend([
-        Effect::Repeat {
+    // OnListenAfterSkillUse 在终结技攻击结算后补件，六魂追击出队时读取新库存。
+    let mut replenish = trigger(BattleEvent::ActionEnd, vec![gain([12., 16., 20.][i], cap)]);
+    replenish.subject = Some(scene.owner().into());
+    replenish.action = Some(ULT.into());
+    scene.add_trigger(replenish);
+    // MissileBarrage 在群攻前填好 MissileTargets，每两枚零件一发，余数一并消耗。
+    rules.follow_override = Some(vec![
+        Effect::PreselectedVolley {
             count: Expr::Floor {
                 value: Expr::Multiply {
-                    left: parts().into(),
+                    left: var(PARTS.name()).into(),
                     right: n(0.5).into(),
                 }
                 .into(),
             },
+            opening: hit(
+                input,
+                Target::AllEnemies,
+                rules.follow_ratio,
+                5.,
+                AttackType::Insert,
+            ),
             effects: hit(
                 input,
-                Target::EnemyRandomUniform,
+                Target::ContextTarget,
                 missile,
                 0.,
                 AttackType::Insert,
             ),
         },
-        set_parts(n(0.)),
+        set(PARTS.name(), n(0.)),
     ]);
     common(scene, input, team, rules)
 }
