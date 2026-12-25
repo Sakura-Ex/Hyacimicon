@@ -1,7 +1,7 @@
 //! 后台型移到前台时安装角色本体，保留玩法场景、普通行动和手动选人。
 use super::{play, quantum_scene};
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 
 fn setup(role: u32, energy: f64, eid: u8) -> Scenario {
@@ -112,7 +112,7 @@ fn inactive_slots_do_not_act_receive_damage_or_trigger_defeat() {
         )
         .unwrap();
         assert!(s.mechanics.roster_only.contains(&0));
-        assert!(s.mechanics.aha.is_none() && s.mechanics.memosprites.is_empty());
+        assert!(s.mechanics.finale.is_none() && s.mechanics.memosprites.is_empty());
         let r = simulate(&s, 11).unwrap();
         assert!(r.units[0].absent && r.units[0].alive);
         close(r.units[0].hp, s.allies[0].initial_hp);

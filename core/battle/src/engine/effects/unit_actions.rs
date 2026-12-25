@@ -48,10 +48,6 @@ impl UnitSignal for Control {
     }
 }
 
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: usize,

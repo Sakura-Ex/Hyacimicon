@@ -61,8 +61,7 @@ impl BlastScoring {
     /// 大丽花与击破扩散选择器共用的单攻、邻位权重。
     pub(crate) const BREAK: [u8; 3] = [20, 0, 80];
     /// 翡翠的弱点击破、邻位权重，固定分占三成。
-    #[cfg(feature = "roster")]
-    pub(crate) const WEAK_BREAK: [u8; 3] = [0, 30, 40];
+    pub const WEAK_BREAK: [u8; 3] = [0, 30, 40];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

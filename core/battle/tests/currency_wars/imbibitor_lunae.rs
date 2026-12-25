@@ -3,6 +3,7 @@ use super::enemy_loss as loss;
 use crate::common::*;
 use battle_core::decision::{Decision, DecisionPoint, Operation};
 use battle_core::{
+    content::*,
     engine::{simulate, BattleSession, BattleStep},
     model::*,
 };

@@ -1,0 +1,312 @@
+//! 4.7 dfdfe3337 Avatar_Acheron_00_Ability，PassiveSkill、LimboTransfer、PointB1。
+use crate::{content::characters::n, content::prelude::*, expression::Expression as Expr};
+use Target::{ContextTarget, EventTarget, SelfUnit};
+
+pub(crate) const KNOT: &str = "acheron.knot";
+pub(crate) const OVERFLOW: &str = "acheron.overflow";
+pub(super) const ACTIVE: &str = "acheron.in_ultimate";
+const TECHNIQUE: &str = "acheron.technique_attack";
+const DEBUFF_SCORE: &str = "acheron.debuff_score";
+const DEBUFF_PENDING: &str = "acheron.debuff_pending";
+const PENDING: &str = "acheron.pending_knots";
+
+pub(super) fn read(target: Target, key: &str) -> Expr {
+    Expr::TargetVariable {
+        target,
+        key: key.into(),
+        default: 0.,
+    }
+}
+
+pub(super) fn set(target: Target, key: &str, value: Expr) -> Effect {
+    Effect::SetDynamicValue {
+        target,
+        key: key.into(),
+        value,
+    }
+}
+
+fn add(left: Expr, right: Expr) -> Expr {
+    Expr::Add {
+        left: left.into(),
+        right: right.into(),
+    }
+}
+
+pub(super) fn when_positive(value: Expr, effects: Vec<Effect>) -> Effect {
+    Effect::Conditional {
+        condition: Condition::Compare {
+            left: value,
+            comparison: Comparison::Greater,
+            right: n(0.),
+        },
+        then_effects: effects,
+        else_effects: vec![],
+    }
+}
+
+pub(super) fn select(manual: bool, effects: Vec<Effect>) -> Effect {
+    Effect::WithScoredEnemy {
+        key: KNOT.into(),
+        manual,
+        effects,
+    }
+}
+
+pub(super) fn sync(target: Target) -> Effect {
+    let stacks = read(target, KNOT);
+    Effect::Conditional {
+        condition: Condition::Compare {
+            left: stacks.clone(),
+            comparison: Comparison::Greater,
+            right: n(0.),
+        },
+        then_effects: vec![Effect::AddModifier {
+            id: KNOT.into(),
+            stacks,
+            target,
+        }],
+        else_effects: vec![Effect::RemoveModifier {
+            id: KNOT.into(),
+            from_any_source: false,
+            target,
+        }],
+    }
+}
+
+fn mark(target: Target, amount: Expr) -> Vec<Effect> {
+    // SetDynamicValue 在接收者上求值，AddModifier 在黄泉上求值。
+    vec![
+        set(target, KNOT, add(read(SelfUnit, KNOT), amount)),
+        sync(target),
+    ]
+}
+
+fn charge(amount: Expr) -> Effect {
+    Effect::UltimateResource {
+        target: SelfUnit,
+        amount,
+    }
+}
+
+fn balance() -> Expr {
+    Expr::TargetUltimateResource { target: SelfUnit }
+}
+
+pub(crate) fn gain(input: &CharacterBuild, target: Target, amount: f64) -> Vec<Effect> {
+    receive(input, amount, mark(target, n(1.)))
+}
+
+fn receive(input: &CharacterBuild, amount: f64, mut accepted: Vec<Effect>) -> Vec<Effect> {
+    accepted.push(charge(n(1.)));
+    let mut overflow = vec![];
+    if input.traces.b1 {
+        overflow.push(set(
+            SelfUnit,
+            OVERFLOW,
+            Expr::Minimum {
+                left: n(3.).into(),
+                right: add(read(SelfUnit, OVERFLOW), n(1.)).into(),
+            },
+        ));
+    }
+    vec![Effect::Repeat {
+        count: n(amount),
+        effects: vec![Effect::Conditional {
+            condition: Condition::Compare {
+                left: balance(),
+                comparison: Comparison::Less,
+                right: n(9.),
+            },
+            then_effects: accepted,
+            else_effects: overflow,
+        }],
+    }]
+}
+
+pub(crate) fn gain_highest(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
+    vec![gain_scored(input, amount, KNOT)]
+}
+
+fn gain_scored(input: &CharacterBuild, amount: f64, key: &str) -> Effect {
+    Effect::Conditional {
+        condition: Condition::HasSelectableEnemy,
+        then_effects: vec![Effect::WithScoredEnemy {
+            key: key.into(),
+            manual: false,
+            effects: gain(input, ContextTarget, amount),
+        }],
+        else_effects: receive(
+            input,
+            amount,
+            vec![set(SelfUnit, PENDING, add(read(SelfUnit, PENDING), n(1.)))],
+        ),
+    }
+}
+
+/// 暂时无目标时保留待分配层数。三斩期间的转移由原事件负责，收尾后再补领。
+pub(super) fn listen_for_pending(scene: &mut CharacterSetup<'_>) {
+    scene.add_persistent_listener(
+        Condition::All {
+            conditions: vec![
+                Condition::Compare {
+                    left: read(SelfUnit, PENDING),
+                    comparison: Comparison::Greater,
+                    right: n(0.),
+                },
+                Condition::Compare {
+                    left: read(SelfUnit, ACTIVE),
+                    comparison: Comparison::Equal,
+                    right: n(0.),
+                },
+                Condition::HasSelectableEnemy,
+            ],
+        },
+        PersistentResponse::Effects {
+            id: PENDING.into(),
+            effects: vec![distribute()],
+        },
+    );
+}
+
+fn distribute() -> Effect {
+    let mut assign = vec![Effect::Repeat {
+        count: read(SelfUnit, PENDING),
+        effects: mark(ContextTarget, n(1.)),
+    }];
+    assign.push(set(SelfUnit, PENDING, n(0.)));
+    when_positive(read(SelfUnit, PENDING), vec![select(false, assign)])
+}
+
+pub(super) fn finish() -> Vec<Effect> {
+    vec![
+        set(SelfUnit, ACTIVE, n(0.)),
+        set(SelfUnit, PENDING, read(SelfUnit, OVERFLOW)),
+        charge(read(SelfUnit, OVERFLOW)),
+        set(SelfUnit, OVERFLOW, n(0.)),
+        distribute(),
+    ]
+}
+
+// 一次行动可以多次施加负面。先记下命中过的敌人，收尾时按当前层数排序。
+// 候选加 10，超过集真赤上限 9。若候选全部退场，回退到全场层数最高者。
+fn settle_debuff(input: &CharacterBuild) -> Effect {
+    when_positive(
+        read(SelfUnit, DEBUFF_PENDING),
+        vec![
+            Effect::WithTargets {
+                selection: TargetSelection::new(TargetSide::Opposing),
+                effects: vec![set(
+                    ContextTarget,
+                    DEBUFF_SCORE,
+                    add(read(SelfUnit, KNOT), read(SelfUnit, DEBUFF_SCORE)),
+                )],
+            },
+            gain_scored(input, 1., DEBUFF_SCORE),
+            set(SelfUnit, DEBUFF_PENDING, n(0.)),
+            // 评分只对本次行动有效，切阶段中的目标也要清零。
+            set(Target::EnemyField, DEBUFF_SCORE, n(0.)),
+        ],
+    )
+}
+
+// 秘技的开波攻击没有普通 ActionStart / ActionEnd。仅包住实际攻击，
+// 让同一波次入场时四魂施加的易伤留在计数窗口之外。
+pub(super) fn technique(input: &CharacterBuild, attack: Vec<Effect>) -> Vec<Effect> {
+    let mut effects = vec![set(SelfUnit, TECHNIQUE, n(1.))];
+    effects.extend(attack);
+    effects.push(set(SelfUnit, TECHNIQUE, n(0.)));
+    effects.push(settle_debuff(input));
+    effects
+}
+
+pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
+    let trigger = |event, subject, effects| Trigger {
+        event,
+        subject,
+        effects,
+        owner: String::new(),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+    };
+    let mut opening = vec![
+        // 初始残梦由专属资源配置提供，战斗开始时分配对应的集真赤。
+        set(SelfUnit, PENDING, balance()),
+        distribute(),
+    ];
+    if input.traces.b1 {
+        opening.extend(gain_highest(input, 5.));
+    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    let mut rules = vec![
+        trigger(BattleEvent::WaveStart, None, vec![distribute()]),
+        trigger(BattleEvent::EnemyReinforced, None, vec![distribute()]),
+        trigger(
+            BattleEvent::EnemyPhaseChanged,
+            None,
+            vec![sync(EventTarget)],
+        ),
+        trigger(BattleEvent::ActionEnd, None, vec![settle_debuff(input)]),
+        trigger(
+            BattleEvent::EnemyDefeated,
+            None,
+            vec![when_positive(
+                read(EventTarget, KNOT),
+                vec![
+                    set(
+                        SelfUnit,
+                        PENDING,
+                        add(read(SelfUnit, PENDING), read(EventTarget, KNOT)),
+                    ),
+                    set(EventTarget, KNOT, n(0.)),
+                    distribute(),
+                ],
+            )],
+        ),
+        trigger(
+            BattleEvent::DebuffApplied,
+            None,
+            vec![Effect::Conditional {
+                condition: Condition::All {
+                    conditions: vec![
+                        // OnListenDeBuffAdd 8246–8256 要求处于技能施放窗口。
+                        // 单纯入场、转阶段补回的负面状态不单独产生残梦。
+                        Condition::Any {
+                            conditions: vec![
+                                Condition::InAction,
+                                Condition::Compare {
+                                    left: read(SelfUnit, TECHNIQUE),
+                                    comparison: Comparison::Equal,
+                                    right: n(1.),
+                                },
+                            ],
+                        },
+                        Condition::Not {
+                            condition: Condition::EventTargetInTeam.into(),
+                        },
+                        Condition::Compare {
+                            left: read(SelfUnit, ACTIVE),
+                            comparison: Comparison::Equal,
+                            right: n(0.),
+                        },
+                    ],
+                },
+                then_effects: vec![
+                    set(EventTarget, DEBUFF_SCORE, n(10.)),
+                    set(SelfUnit, DEBUFF_PENDING, n(1.)),
+                ],
+                else_effects: vec![],
+            }],
+        ),
+    ];
+    if input.eidolons >= 2 {
+        rules.push(trigger(
+            BattleEvent::TurnStart,
+            Some(input.owner.clone()),
+            gain_highest(input, 1.),
+        ));
+    }
+    scene.add_triggers(rules);
+}

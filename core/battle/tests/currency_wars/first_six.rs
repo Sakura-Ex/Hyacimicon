@@ -1,6 +1,6 @@
 //! 前六名角色合队，覆盖同乘区、前后台边界和队伍装配顺序。
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use BattleRow::{Back, Front};
 
 fn six(reverse: bool) -> Scenario {

@@ -690,17 +690,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 #[cfg(not(feature = "diagnostics"))]
                 let _ = index;
             }
-            #[cfg(feature = "roster")]
             Effect::EmanatorDamage { ratio } => {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid emanator ratio".into());
                 }
-                if let Some((source, element)) = self.emanator_hit()? {
-                    self.attack_type_aliases.push((
-                        source,
-                        AttackType::Elation,
-                        AhaStar::EMANATOR_ALIAS,
-                    ));
+                if let Some((source, element, alias)) = self.emanator_hit()? {
+                    self.attack_type_aliases
+                        .push((source, AttackType::Elation, alias));
                     let result = self.elation_hit(
                         source,
                         action,
@@ -768,7 +764,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     result?;
                 }
             }
-            #[cfg(feature = "roster")]
             Effect::Linked { event } => self.linked_event(actor, event)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
             Effect::SummonMemospriteAtHp { ref id, fraction } => {

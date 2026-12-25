@@ -2,6 +2,7 @@
 use crate::common::*;
 use battle_core::expression::Expression;
 use battle_core::{
+    content::*,
     elements::{Element, ElementProfile},
     engine::simulate,
     model::*,

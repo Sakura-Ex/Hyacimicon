@@ -1,6 +1,6 @@
 //! 角色与小队词缀的安装、实例隔离和重复模拟。
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 
 #[test]
 fn light_cone_ids_preserve_raw_numbers_and_leave_zero_for_absence() {

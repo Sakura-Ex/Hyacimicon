@@ -96,10 +96,7 @@ pub(super) fn bind<'a>(
     modifiers: &super::modifier_index::ModifierIndex<'_>,
 ) -> Result<Index<'a>, String> {
     let mut index = Index::default();
-    #[cfg(feature = "roster")]
-    let listeners = s.mechanics.characters.performer_listeners();
-    #[cfg(not(feature = "roster"))]
-    let listeners = std::iter::empty::<(&str, Registration<'_>)>();
+    let listeners = Bindings::listeners(&s.mechanics.characters);
     for (id, registration) in listeners {
         let owner = s
             .allies
@@ -224,10 +221,6 @@ pub(super) fn bind<'a>(
     Ok(index)
 }
 
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
 pub(super) struct Slots<'a> {
     pub(super) unit: &'a state::CombatUnit<'a>,
 }
@@ -237,10 +230,6 @@ impl Values for Slots<'_> {
     }
 }
 
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
 struct Dispatch<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: usize,

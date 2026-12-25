@@ -1,7 +1,7 @@
 //! 海瑟音 4.8。固定攻击 10，按敌人、攻击实例和结算窗口分别观察持续伤害。
 use super::{add_elements, build_at, elation_scene, enemy_loss, play};
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, model::*, modifiers::Property};
+use battle_core::{content::*, elements::Element, engine::simulate, model::*, modifiers::Property};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 const BASE: u32 = 1410;

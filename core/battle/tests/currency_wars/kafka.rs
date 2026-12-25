@@ -1,6 +1,7 @@
 //! 强化版卡芙卡和货币战争 S2 前台。固定攻击 10，关闭暴击与幸运一击。
 use crate::common::*;
 use battle_core::{
+    content::*,
     engine::{simulate, BattleSession},
     model::*,
 };

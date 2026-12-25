@@ -1,6 +1,6 @@
 //! 通过公开组装接口检查编号、技能复用和两种形态的资源隔离。
 use crate::{common::*, support::feixiao::*};
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use BattleRow::Front;
 
 #[test]

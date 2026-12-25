@@ -2,7 +2,7 @@
 use super::play;
 use super::target_loss as loss;
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, model::*};
+use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 use BattleRow::{Back, Front};
 const U: (usize, ActionKind, Option<&str>) = (0, ActionKind::Ultimate, None);
 const S: (usize, ActionKind, Option<&str>) = (0, ActionKind::Skill, None);

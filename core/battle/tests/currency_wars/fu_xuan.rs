@@ -1,7 +1,7 @@
 //! 025 符玄。固定攻防与站位，分别核对直接受击、分摊和耗血。
 use super::{play, quantum_scene};
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 

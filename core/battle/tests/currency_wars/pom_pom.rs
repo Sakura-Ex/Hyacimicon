@@ -2,6 +2,7 @@
 use super::target_loss as lost;
 use crate::common::*;
 use battle_core::{
+    content::*,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},
     expression::Expression,

@@ -73,7 +73,7 @@
 
 ## 图鉴第二十一至二十五位的开场与追击
 
-首波依次派发 BattleStart 和 WaveStart。[add_wave_opening](../../../core/battle/src/assembly/setup.rs) 在 BattleStart 使用指定开场档位，WaveStart 通过 AfterFirstWave 从第二波起执行。换阶段和补位分别使用自己的事件。从第二波起，每波开场效果在 WaveStart 内沿用各自的开场档位，同档按登记先后。普通 WaveStart 监听保留默认档。
+首波依次派发 BattleStart 和 WaveStart。[add_wave_opening](../../../core/battle/src/content/assembly/setup.rs) 在 BattleStart 使用指定开场档位，WaveStart 通过 AfterFirstWave 从第二波起执行。换阶段和补位分别使用自己的事件。从第二波起，每波开场效果在 WaveStart 内沿用各自的开场档位，同档按登记先后。普通 WaveStart 监听保留默认档。
 
 | 角色 | 已接入 | 保留的机制与核对项 |
 |---|---|---|

@@ -1,9 +1,10 @@
 //! 角色组装、手动选招和伤害观测的共用场景。
 use battle_core::{
+    content::{CharacterBuild, SkillLevels, TeamBuild, Traces},
     decision::{Decision, DecisionPoint},
     elements::Element,
     engine::{BattleSession, BattleStep},
-    model::{BattleResult, CharacterBuild, Scenario, SkillLevels, Traces, UnitResult},
+    model::{BattleResult, Scenario, UnitResult},
 };
 
 /// 固定普攻 6 级、战技/终结技/天赋 10 级，关闭三条额外能力。
@@ -174,7 +175,7 @@ pub(crate) fn elation_scene(
     add_elements(&mut s, &[Element::Imaginary, Element::Physical]);
     s
 }
-pub(crate) fn elation_team(speed: f64) -> battle_core::model::TeamBuild {
+pub(crate) fn elation_team(speed: f64) -> TeamBuild {
     use battle_core::model::*;
     TeamBuild {
         moment: Some(AhaMoment {
@@ -185,7 +186,7 @@ pub(crate) fn elation_team(speed: f64) -> battle_core::model::TeamBuild {
         ..Default::default()
     }
 }
-pub(crate) fn elation_build(owner: &str, id: u32) -> battle_core::model::CharacterBuild {
+pub(crate) fn elation_build(owner: &str, id: u32) -> CharacterBuild {
     let mut b = build_at(owner, id, Some(0.));
     b.levels.elation = 10;
     b
@@ -251,7 +252,6 @@ pub(crate) fn block_follow_until(
 
 /// 完整组装前台刃，再用指定普攻构造损血边界。保留角色的两类追击和状态监听。
 pub(crate) fn blade_loss_scene(s: &mut Scenario, stars: u8, attack: battle_core::model::Action) {
-    use battle_core::model::*;
     let [owner] = s.allies.as_slice() else {
         panic!("expected one Blade")
     };

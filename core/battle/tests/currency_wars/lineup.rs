@@ -1,5 +1,5 @@
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 fn raw() -> Scenario {
     let mut allies = vec![unit("p0", 105.), unit("p1", 100.), unit("p2", 95.)];
     for u in &mut allies {
@@ -151,7 +151,7 @@ fn failed_lineups_never_leave_partial_installs_and_can_be_retried() {
             serde_json::to_value(raw()).unwrap()
         );
         assert!(s.mechanics.memosprites.is_empty());
-        assert!(s.mechanics.aha.is_none());
+        assert!(s.mechanics.finale.is_none());
         assert!(s.allies.iter().all(|u| u.actions.is_empty()));
         s.install_lineup(&team(), settings()).unwrap();
         assert!(s.install_lineup(&team(), settings()).is_err());
@@ -281,7 +281,7 @@ fn team_parameters_do_not_require_inspecting_the_roster() {
     ];
     s.install_lineup(&builds, settings()).unwrap();
     assert!(s.mechanics.aha_moment.is_none());
-    assert!(s.mechanics.aha.is_none());
+    assert!(s.mechanics.finale.is_none());
     simulate(&s, 42).unwrap();
 }
 
@@ -316,7 +316,7 @@ fn late_failure_after_installing_aha_and_jade_is_atomic() {
     let mut s = raw();
     s.waves[0][0].id = "p2/garmentmaker".into();
     assert!(s.install_lineup(&team(), settings()).is_err());
-    assert!(s.mechanics.aha.is_none());
+    assert!(s.mechanics.finale.is_none());
     assert!(s.mechanics.triggers.is_empty());
     assert!(s.mechanics.currency_wars.is_empty());
     assert!(s.mechanics.automatic_allies.is_empty());

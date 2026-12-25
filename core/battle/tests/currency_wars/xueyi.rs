@@ -1,6 +1,6 @@
 use super::target_loss as lost;
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, model::*};
+use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 
 fn build(id: u32) -> CharacterBuild {
     let mut b = super::build_at("x", id, Some(0.));

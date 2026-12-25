@@ -1,5 +1,6 @@
 use crate::common::*;
 use battle_core::{
+    content::*,
     engine::simulate,
     expression::Expression,
     mechanics::attributes::Attribute,

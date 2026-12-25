@@ -2,6 +2,7 @@
 use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{
+    content::*,
     decision::DecisionPoint,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},

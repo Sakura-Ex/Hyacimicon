@@ -2,6 +2,7 @@
 use super::{add_elements, build_at, elation_scene, enemy_loss, play};
 use crate::common::*;
 use battle_core::{
+    content::*,
     elements::Element,
     engine::{simulate, BattleSession},
     model::*,

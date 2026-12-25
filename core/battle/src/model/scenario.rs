@@ -293,7 +293,7 @@ type GainEffects = fn(&dyn Values, f64, f64) -> Vec<Effect>;
 
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
 #[derive(Clone, Copy)]
-pub(crate) struct DynamicValueRule {
+pub struct DynamicValueRule {
     pub id: crate::model::performers::ResourceId,
     /// 此键必须绑定到持有者的终结技资源。
     pub ultimate_balance: bool,
@@ -529,15 +529,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     /// 角色组装登记的星神压轴。手写参演名单使用 [Self::aha_moment]。
-    #[cfg(feature = "roster")]
-    pub aha: Option<AhaStar>,
+    pub finale: Option<FinaleRules>,
     /// 角色组装时登记的规则及装队状态。
     #[cfg_attr(
         feature = "diagnostics",
-        serde(default, skip_serializing_if = "CharacterRules::is_empty")
+        serde(default, skip_serializing_if = "crate::InstalledRules::is_empty")
     )]
-    #[cfg(feature = "roster")]
-    pub characters: CharacterRules,
+    pub characters: crate::InstalledRules,
     /// 友方伤害按实际损血占据敌人的可回复生命。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1205,10 +1203,8 @@ impl Default for Mechanics {
             starskiff: None,
             aha_moment: None,
             elation_skills: BTreeMap::new(),
-            #[cfg(feature = "roster")]
-            aha: None,
-            #[cfg(feature = "roster")]
-            characters: CharacterRules::default(),
+            finale: None,
+            characters: crate::InstalledRules::default(),
             hp_occupation: None,
             reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),

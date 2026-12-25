@@ -1,14 +1,14 @@
 //! 只提供忆灵联动所需的战斗操作。联动状态随会话分支复制。
 use super::*;
-pub(super) use crate::characters::remembrance::links::Links;
-use crate::characters::remembrance::links::{Battle, Event};
+pub(super) use crate::model::links::Links;
+use crate::model::links::{Battle, Event};
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
-impl<'a, F: DamageFormula> Battle<'a> for State<'a, F> {
-    fn links(&self) -> &Links<'a> {
+impl<'a, F: DamageFormula> Battle for State<'a, F> {
+    fn links(&self) -> &Links {
         &self.companions
     }
-    fn links_mut(&mut self) -> &mut Links<'a> {
+    fn links_mut(&mut self) -> &mut Links {
         &mut self.companions
     }
     fn alive(&self, i: usize) -> bool {

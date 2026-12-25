@@ -11,11 +11,12 @@
 //!
 //! 在仓库根目录运行 `cargo run -p battle-core --example benchmark_fork --features diagnostics --release --locked`。
 use battle_core::{
+    content::{CharacterBuild, TeamBuild},
     decision::{DecisionPoint, Operation},
     diagnostics::ScenarioFile,
     elements::{Element, ElementProfile},
     engine::{simulate, BattleSession, BattleStep},
-    model::{AhaMoment, BattleRow, CharacterBuild, CurrencyWarsPanel, Scenario, TeamBuild},
+    model::{AhaMoment, BattleRow, CurrencyWarsPanel, Scenario},
 };
 use std::{hint::black_box, time::Instant};
 

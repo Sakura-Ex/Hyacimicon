@@ -1,6 +1,7 @@
 //! 白厄与卡厄斯兰那。攻击力10，关闭暴击和幸运一击，使用前后台实际位置。
 use crate::common::*;
 use battle_core::{
+    content::*,
     decision::DecisionPoint,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},

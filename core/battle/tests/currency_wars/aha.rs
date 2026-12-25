@@ -1,7 +1,7 @@
 //! 星神★阿哈。时刻基础值取 100，行动速度 100，每次相隔 100 AV。
 use super::quantum_scene;
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use BattleRow::*;
 
 // 4.8 单人开局和每次时刻后补 1 笑点。
@@ -241,9 +241,10 @@ fn all_nine_forms_resolve_both_hits_and_reset_at_the_next_moment() {
         }
         install(&mut s, role, stars, moment()).unwrap();
         close(s.mechanics.currency_wars[0].front.base, strength);
-        let config = s.mechanics.aha.as_ref().unwrap();
-        close(config.emanator_elation, share);
-        close(config.emanator_crit_damage, crit);
+        let config = s.mechanics.finale.as_ref().unwrap();
+        let designation = config.designation.as_ref().unwrap();
+        close(designation.elation, share);
+        close(designation.crit_damage, crit);
         for count in [1., 2.] {
             s.max_av = count * 100. + 1.;
             let r = simulate(&s, 42).unwrap();
@@ -389,7 +390,7 @@ fn invalid_role_row_moment_and_performer_are_rejected_atomically() {
     let mut back = s.clone();
     install(&mut back, 151112, 1, moment()).unwrap();
     assert!(back.mechanics.roster_only.contains(&0));
-    assert!(back.mechanics.aha.is_none());
+    assert!(back.mechanics.finale.is_none());
     assert!(back.mechanics.hp_occupation.is_none());
     s.mechanics.ally_positions.clear();
     install(&mut s, 151112, 1, moment()).unwrap();
@@ -1018,4 +1019,38 @@ fn v48_e4_counts_teammate_banger_once_on_aha_damage() {
         };
         close(ratio, expected);
     }
+}
+
+#[test]
+fn finale_rejects_invalid_speed_tiers_and_unbound_designation_before_play() {
+    let mut s = full_scene();
+    let mut invalid = s.clone();
+    invalid.mechanics.finale.as_mut().unwrap().speed_tiers = vec![[120., 0.1], [120., 0.3]];
+    assert!(simulate(&invalid, 42)
+        .unwrap_err()
+        .contains("invalid finale bonuses"));
+    s.mechanics
+        .finale
+        .as_mut()
+        .unwrap()
+        .designation
+        .as_mut()
+        .unwrap()
+        .action = "absent".into();
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("invalid teammate designation"));
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn finale_replay_uses_resolved_rules_without_character_builds() {
+    let s = full_scene();
+    let value = serde_json::to_value(&s).unwrap();
+    let config = &value["mechanics"]["finale"];
+    assert!(config.get("build").is_none());
+    assert!(config["designation"]["weights"]["right"].is_number());
+    let restored: Scenario = serde_json::from_value(value).unwrap();
+    let run = |input| serde_json::to_value(simulate(input, 42).unwrap()).unwrap();
+    assert_eq!(run(&s), run(&restored));
 }

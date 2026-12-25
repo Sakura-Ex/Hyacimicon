@@ -2,6 +2,7 @@
 use super::quantum_scene;
 use crate::common::*;
 use battle_core::{
+    content::*,
     engine::{simulate, BattleSession, BattleStep},
     model::*,
 };

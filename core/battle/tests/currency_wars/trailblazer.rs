@@ -4,6 +4,7 @@ use super::{
 };
 use crate::common::*;
 use battle_core::{
+    content::*,
     engine::{simulate, BattleSession},
     model::*,
 };

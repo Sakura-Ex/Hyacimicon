@@ -194,7 +194,6 @@ impl DynamicValues {
         }
     }
 
-    #[cfg(any(feature = "roster", test))]
     pub(in crate::engine) fn remove(&mut self, key: &str) {
         if let Some(slot) = self
             .private

@@ -151,17 +151,12 @@ impl<F: DamageFormula> State<'_, F> {
                 return false;
             }
         }
-        #[cfg(feature = "roster")]
-        {
-            (self.companions.is_empty() || self.companion_auto(actor, action))
-                && self.ally_choice(actor, action).is_none_or(|b| {
-                    b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some())
-                })
+        if !self.companions.is_empty() && !self.companion_auto(actor, action) {
+            return false;
         }
-        #[cfg(not(feature = "roster"))]
-        {
-            true
-        }
+        self.ally_choice(actor, action).is_none_or(|rule| {
+            self.sp[self.side(actor)] >= rule.refresh_sp || self.designated_ally(rule).is_none()
+        })
     }
 
     /// 只统计可选敌人，在一次遍历中同时求出单攻最高分。平分沿用动作登记顺序。
@@ -286,7 +281,6 @@ impl<F: DamageFormula> State<'_, F> {
         action: &Action,
         summon: bool,
     ) -> Result<Option<usize>, String> {
-        #[cfg(feature = "roster")]
         if let Some(rule) = self.ally_choice(actor, action) {
             return rule
                 .choose_ally(self.teammates(actor))
@@ -329,7 +323,6 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             None
         };
-        #[cfg(feature = "roster")]
         let preferred = preferred.or_else(|| self.companion_target(actor, action));
         Ok(preferred.or_else(|| self.lowest_hp_target(actor, !self.units[actor].ally)))
     }

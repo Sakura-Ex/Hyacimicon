@@ -1,9 +1,7 @@
 //! 战斗组装输入和执行结果的公开入口。
 mod action;
-#[cfg(feature = "roster")]
-pub use crate::assembly::*;
-#[cfg(feature = "roster")]
-pub(crate) use crate::assembly::{waiting, CharacterSetup, Team, TeamLinkSetup};
+pub mod links;
+pub use links::LinkSignal;
 mod control;
 mod enemy_phases;
 pub use control::*;
@@ -19,12 +17,11 @@ mod events;
 mod formation;
 pub use formation::*;
 mod keys;
-pub(crate) use keys::VariableKey;
-#[cfg(feature = "roster")]
-pub(crate) use keys::{ActionKey, ModifierKey, TimerKey};
+pub use keys::VariableKey;
+pub use keys::{ActionKey, ModifierKey, TimerKey};
 pub(crate) mod moment;
 pub use moment::*;
-pub(crate) mod performers;
+pub mod performers;
 pub mod priority;
 mod result;
 mod scenario;
@@ -38,3 +35,12 @@ pub use events::*;
 pub use result::*;
 pub use scenario::*;
 pub use unit::*;
+
+/// 建场时从已装配的场景恢复规则。运行中的可变状态归各个战斗分支所有。
+pub(crate) trait Bindings {
+    /// 按登记顺序提供每名参演者的规则。
+    fn listeners(&self)
+        -> impl Iterator<Item = (&str, performers::registration::Registration<'_>)>;
+    /// 核对动作和主人后绑定当前场景内的联动实例。
+    fn links(&self, scene: &Scenario) -> Result<links::Links, String>;
+}

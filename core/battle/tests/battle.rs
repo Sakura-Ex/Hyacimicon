@@ -1,4 +1,5 @@
 //! 战斗集成测试共用一组构造方法，按机制组织用例。
+mod boundaries;
 #[cfg(feature = "roster")]
 mod characters;
 mod combat;

@@ -1558,7 +1558,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.actions += 1;
         }
         let acting_unit = self.acting_unit();
-        #[cfg(feature = "roster")]
         self.character_before(acting_unit, self.units[actor].ally);
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。

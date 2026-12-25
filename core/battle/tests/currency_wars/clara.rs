@@ -1,6 +1,6 @@
 //! 克拉拉。攻击力 10，关闭暴击与幸运一击。三个敌人中仅中间敌人行动。
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use BattleRow::{Back, Front};
 fn build(id: u32) -> CharacterBuild {
     super::build_at("c", id, Some(0.))

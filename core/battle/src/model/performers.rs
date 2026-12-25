@@ -8,11 +8,7 @@ use crate::{
 };
 
 /// 计算属性加成时的目标面板。`own` 表示目标是持有者，升格状态取自持有者。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) struct Panel {
+pub struct Panel {
     pub own: bool,
     pub enemy: bool,
     pub front: bool,
@@ -22,14 +18,14 @@ pub(crate) struct Panel {
     pub enhanced: bool,
 }
 
-pub(crate) mod registration;
+pub mod registration;
 
 /// 持有者内部的资源编号。角色按登记顺序定义编号，同一编号可在不同实例中复用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ResourceId(u8);
+pub struct ResourceId(u8);
 
 impl ResourceId {
-    pub(crate) const fn new(index: u8) -> Self {
+    pub const fn new(index: u8) -> Self {
         Self(index)
     }
 
@@ -46,14 +42,13 @@ impl ResourceId {
 
 /// 参演实例各自持有一组连续数值。场景名称按角色声明的顺序对应本地编号。
 #[derive(Clone)]
-pub(crate) struct Counters {
+pub struct Counters {
     keys: &'static [&'static str],
     values: Box<[f64]>,
 }
 
 impl Counters {
-    #[cfg(any(feature = "roster", test))]
-    pub(crate) fn new(keys: &'static [&'static str]) -> Self {
+    pub fn new(keys: &'static [&'static str]) -> Self {
         Self {
             keys,
             values: vec![0.; keys.len()].into_boxed_slice(),
@@ -79,11 +74,7 @@ impl std::ops::IndexMut<ResourceId> for Counters {
 }
 
 /// 按持有者读取当前资源。未登记资源的参演者返回空。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) trait Values {
+pub trait Values {
     fn counters(&self) -> Option<&Counters>;
 
     fn value(&self, id: ResourceId) -> f64 {
@@ -96,11 +87,7 @@ pub(crate) trait Values {
 /// [`Self::own`] 判断行动者是否为持有者，[`Self::front`] 判断行动者是否在前台。
 /// 升格和「好活当赏」归持有者，笑点和阿哈时刻的速度由全队共享。
 /// 增加「好活当赏」、笑点或时刻速度时，传入的增量须为有限非负数。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) trait Context: Values {
+pub trait Context: Values {
     fn counters_mut(&mut self) -> &mut Counters;
     fn own(&self) -> bool;
     fn front(&self) -> bool;
@@ -119,11 +106,7 @@ pub(crate) trait Context: Values {
 }
 
 /// 一次完整攻击触发的附伤配置。每次重复从原命中名单中选取仍存活的敌人。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) struct Additional {
+pub struct Additional {
     pub action: &'static str,
     pub element: Element,
     pub repeats: u8,
@@ -132,7 +115,7 @@ pub(crate) struct Additional {
 }
 
 /// 攻击后附伤规则。伤害来源沿用原攻击者。
-pub(crate) trait AttackBonus: Sync {
+pub trait AttackBonus: Sync {
     /// 根据攻击者的阵容实例 ID、持有者的「好活当赏」、本次耗点情况和持有者的升格状态决定附伤。
     fn additional(
         &self,
@@ -154,11 +137,7 @@ pub(crate) trait AttackBonus: Sync {
 }
 
 /// 参演者的攻击效果。`Area` 结算盲盒群攻，`Sequence` 结算强化普攻的弹幕。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) enum SkillAttack {
+pub enum SkillAttack {
     Area { technique: bool },
     Sequence,
 }
@@ -166,11 +145,7 @@ pub(crate) enum SkillAttack {
 /// 参演者处理事件和攻击时共用的变量与效果操作。
 ///
 /// 引擎固定持有者和动作 ID。事件来自队友时，变量读写和效果施放仍归持有者。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) trait UnitContext: Values {
+pub trait UnitContext: Values {
     /// 判断引擎指定的行动者是否为本人。团队笑点和控制事件未指定行动者，返回 `false`。
     fn own(&self) -> bool;
     /// 将 `value` 作为持有者指定资源编号的新值写入，非有限值会在写入前返回错误。
@@ -189,11 +164,7 @@ pub(crate) trait UnitContext: Values {
 /// 供参演者在一次攻击中查询实时状态、抽取落点并逐段结算命中。
 ///
 /// 角色决定各段顺序，引擎维护随机流、目标作用域和伤害累计值。
-#[cfg_attr(
-    not(feature = "roster"),
-    expect(dead_code, reason = "核心保留事件分派接口，角色实现启用后读取")
-)]
-pub(crate) trait AttackContext: UnitContext {
+pub trait AttackContext: UnitContext {
     fn alive(&self) -> bool;
     /// 判断当前是否为额外回合。弹幕续打时，原施放回合的类型保存在进度变量中。
     fn extra_turn(&self) -> bool;

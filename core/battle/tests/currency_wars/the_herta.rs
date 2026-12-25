@@ -1,7 +1,7 @@
 //! 大黑塔 4.8。固定攻击 10，关闭行迹与暴击后逐目标核对扩散和额外倍率。
 use super::{add_elements, build_at, elation_scene, enemy_loss, play};
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, model::*};
+use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 

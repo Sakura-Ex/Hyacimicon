@@ -3,6 +3,7 @@ use super::next_decision as next;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{
+    content::*,
     decision::DecisionPoint,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},

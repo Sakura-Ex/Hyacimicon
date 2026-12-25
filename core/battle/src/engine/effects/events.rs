@@ -36,7 +36,6 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         if matches!(source, Source::Axis(_)) {
             match event {
-                #[cfg(feature = "roster")]
                 BattleEvent::ActionStart => self.character_before(None, false),
                 BattleEvent::ActionEnd => self.character_end(None)?,
                 _ => {}

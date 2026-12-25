@@ -2,7 +2,7 @@ use super::{enemy_loss, next_decision, observed, play_steps, quantum_scene};
 use crate::{common::*, support::feixiao::*};
 #[cfg(feature = "diagnostics")]
 use battle_core::engine::BattleSession;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::Ultimate;
 use BattleRow::{Back, Front};
 

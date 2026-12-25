@@ -1,7 +1,7 @@
 //! 033 赛飞儿。固定攻击白值 10，量子抗性和防御为零，关闭幸运一击。
 use super::{build_at, enemy_loss, play, quantum_scene};
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 

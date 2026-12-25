@@ -1,6 +1,6 @@
 # 角色开发与进度
 
-[单场战斗](README.md)支持两种输入。手写场景直接提供动作和效果。使用已实现的角色时，先由调用方准备参战实例、面板、装备归属、站位和羁绊，再用 [`CharacterBuild` 和 `TeamBuild`](../../../core/battle/src/assembly/lineup.rs) 组装阵容。
+[单场战斗](README.md)支持两种输入。手写场景直接提供动作和效果。使用已实现的角色时，先由调用方准备参战实例、面板、装备归属、站位和羁绊，再用 [`CharacterBuild` 和 `TeamBuild`](../../../core/battle/src/content/assembly/lineup.rs) 组装阵容。
 
 ## 选择角色和站位
 
@@ -21,14 +21,14 @@
 
 ## 本体与货币战争形态
 
-同一角色的本体和货币战争形态分别注册，沿用同一个 `battle-core`。本体技能按命途放进 [`characters`](../../../core/battle/src/characters.rs)。玩法替换与专属形态放进 [`currency_wars/characters`](../../../core/battle/src/currency_wars/characters.rs)，有对应命途的角色沿用本体的目录名。注册表用 `id` 选择入口，用 `base_id` 关联同一角色。
+同一角色的本体和货币战争形态分别注册，沿用同一个 `battle-core`。本体技能按命途放进 [`characters`](../../../core/battle/src/content/characters.rs)。玩法替换与专属形态放进 [`currency_wars/characters`](../../../core/battle/src/content/currency_wars/characters.rs)，有对应命途的角色沿用本体的目录名。注册表用 `id` 选择入口，用 `base_id` 关联同一角色。
 
 | 变化 | 写法 | 例子 |
 | --- | --- | --- |
-| 技能完全相同 | 玩法入口处理面板和羁绊后调用本体安装函数 | [风堇前台](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs) |
-| 范围、数值或时机改变 | 在玩法入口指定具体参数或触发条件 | [爻光](../../../core/battle/src/currency_wars/characters/elation/yao_guang.rs)和[砂金](../../../core/battle/src/currency_wars/characters/preservation/aventurine.rs) |
-| 部分动作增加效果 | 先构造本体动作，补上玩法效果后统一安装一次 | [飞霄](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs)按施放时的战勋计算段数、扩散和倍率 |
-| 整招替换 | 玩法侧构造独立动作，复用本体提供的治疗、驱散等效果 | [罗刹后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs) |
+| 技能完全相同 | 玩法入口处理面板和羁绊后调用本体安装函数 | [风堇前台](../../../core/battle/src/content/currency_wars/characters/remembrance/hyacine.rs) |
+| 范围、数值或时机改变 | 在玩法入口指定具体参数或触发条件 | [爻光](../../../core/battle/src/content/currency_wars/characters/elation/yao_guang.rs)和[砂金](../../../core/battle/src/content/currency_wars/characters/preservation/aventurine.rs) |
+| 部分动作增加效果 | 先构造本体动作，补上玩法效果后统一安装一次 | [飞霄](../../../core/battle/src/content/currency_wars/characters/hunt/feixiao.rs)按施放时的战勋计算段数、扩散和倍率 |
+| 整招替换 | 玩法侧构造独立动作，复用本体提供的治疗、驱散等效果 | [罗刹后台](../../../core/battle/src/content/currency_wars/characters/abundance/luocha.rs) |
 
 本体用 `CharacterSetup` 登记动作、资源与监听。队友技能和忆灵全部登记后，`after_install` 按登记顺序完成联动。开场或复活时，队伍加速用 `add_speed_aura` 登记，依赖这些加速的速度快照用 `add_speed_snapshot` 单独登记。其他监听保持声明顺序。战斗运行时从场景读取动作和规则，技能生效条件按当时的状态求值。
 
@@ -44,12 +44,12 @@
 
 ## 光锥输入
 
-通过 `CharacterBuild.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。当前组装沿用调用方提供的面板，光锥被动留待接入。
+通过 `CharacterBuild.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/content/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。当前组装沿用调用方提供的面板，光锥被动留待接入。
 
 ## 新增角色
 
-1. 在[注册表](../../../core/battle/src/assembly/registry.rs)分别登记本体与实际支持的玩法形态。按配置指定试用等级、星级上限、可重复使用秘技的阵位和安装入口。
-2. 在对应命途实现技能。优先使用[已有的登记方法](../../../core/battle/src/assembly/setup/common.rs)。跨队员的效果用[整队联动接口](../../../core/battle/src/assembly/setup/links.rs)。需要扩展引擎时，先用最小场景写出能复现差异的测试。
+1. 在[注册表](../../../core/battle/src/content/assembly/registry.rs)分别登记本体与实际支持的玩法形态。按配置指定试用等级、星级上限、可重复使用秘技的阵位和安装入口。
+2. 在对应命途实现技能。优先使用[已有的登记方法](../../../core/battle/src/content/assembly/setup/common.rs)。跨队员的效果用[整队联动接口](../../../core/battle/src/content/assembly/setup/links.rs)。需要扩展引擎时，先用最小场景写出能复现差异的测试。
 3. 先测本体，再测玩法差异、临界值和混编顺序。组装时写入角色规则、开场监听和速度白值。场景格式变化后重新导出。新增状态时一起验证保存、读取和分支试算。
 
 ```powershell

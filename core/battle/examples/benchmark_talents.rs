@@ -1,8 +1,9 @@
 //! 对比前台刃的整队组装与重复模拟。场景指纹和固定种子结果在计时区间外计算。
 use battle_core::{
+    content::{CharacterBuild, TeamBuild},
     diagnostics::ScenarioFile,
     engine::simulate,
-    model::{CharacterBuild, Scenario, TeamBuild},
+    model::Scenario,
 };
 use sha2::{Digest, Sha256};
 use std::{hint::black_box, time::Instant};

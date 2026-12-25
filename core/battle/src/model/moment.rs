@@ -111,43 +111,157 @@ impl AhaMoment {
     }
 }
 
-/// 共享轴仅借用压轴动作和校验所需的面板值。
-#[derive(Clone, Copy)]
-pub(crate) struct Finale<'a> {
-    pub(crate) owner: &'a str,
-    pub(crate) action: &'a str,
-    emanator_elation: f64,
-    emanator_crit_damage: f64,
+/// 共享轴末尾的动作与被动规则。组装方已将养成、形态和技能等级换算成战斗参数。
+/// 只有压轴动作时，可将各可选规则留空。运行时只查在场状态、速度与资源余额。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(default, deny_unknown_fields)
+)]
+pub struct FinaleRules {
+    /// 压轴施放者的参战实例编号。
+    pub owner: String,
+    /// 登记在施放者动作表中的零消耗欢愉技。
+    pub action: String,
+    /// 启用玩法面板和参演者强化规则。
+    pub enhanced: bool,
+    /// 仅覆盖施放者在共享轴内借用面板的比例。缺省时沿用该单位的欢愉技规则。
+    pub borrow: Option<f64>,
+    /// 施放者存活时为全队提供的增笑比例。
+    pub team_merrymaking: f64,
+    /// 施放者造成欢愉伤害时借用其他存活队友好活当赏的比例。
+    pub ally_banger_ratio: f64,
+    /// 按速度下限严格递增排列，每档分别为速度下限和欢愉度增量。
+    pub speed_tiers: Vec<[f64; 2]>,
+    /// 参演者切换强化动作的条件和时刻结束时的返还规则。
+    pub promotion: Option<PromotionRules>,
+    /// 指定其他参战队员的动作和该队员的伤害参数。
+    pub designation: Option<DesignationRules>,
+    /// 每次常规时刻内至多触发一次的笑点奖励。
+    pub reward: Option<PunchlineReward>,
+}
+
+/// 施放者存活且持有指定状态时，本人和符合排位条件的参演者获得提拔。
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
+pub struct PromotionRules {
+    /// 施放者必须持有的状态编号。
+    pub status: String,
+    /// 后台参演者是否也具备提拔资格。
+    pub include_back: bool,
+    /// 常规时刻每消耗满指定点数返还一点，缺省时不返还。
+    pub refund_step: Option<f64>,
+}
+
+/// 指定队友时，手动和自动共用存活、可选且非本人的参战队员名单。
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
+pub struct DesignationRules {
+    /// 指定队友的动作编号。
+    pub action: String,
+    /// 唯一持有者的标记，重新指定前清理全体参战队员的旧标记。
+    pub status: String,
+    /// 已有存活持有者时，自动再次指定所需的最低战技点。
+    pub refresh_sp: u8,
+    /// 按队员实例编号登记的自动选择权重。未登记者权重为零。
+    pub weights: BTreeMap<String, f64>,
+    /// 按队员实例编号登记的代行伤害属性。
+    pub elements: BTreeMap<String, crate::elements::Element>,
+    /// 代行欢愉伤害同时计入的攻击类别。
+    pub attack_alias: super::AttackType,
+    /// 指定增益生效期间增加的欢愉度。
+    pub elation: f64,
+    /// 指定增益生效期间增加的暴击伤害。
+    pub crit_damage: f64,
+}
+
+impl DesignationRules {
+    /// 每次选人时只比较当前可选队员，同分优先取编队下标较小者。
+    pub(crate) fn choose_ally<'a>(
+        &self,
+        candidates: impl Iterator<Item = (usize, &'a str)>,
+    ) -> Option<usize> {
+        let weight = |id: &str| self.weights.get(id).copied().unwrap_or_default();
+        candidates
+            .max_by(|(a, left), (b, right)| weight(left).total_cmp(&weight(right)).then(b.cmp(a)))
+            .map(|(i, _)| i)
+    }
+}
+
+/// 增加笑点并达到门槛时，由压轴施放者按登记顺序执行奖励效果。
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
+pub struct PunchlineReward {
+    /// 增加后的笑点总量下限。
+    pub threshold: f64,
+    /// 施放者的领取标记。先置位再发奖，常规时刻结算时清零。
+    pub used_key: String,
+    /// 由内容侧预先生成的效果，允许奖励本身再次增加笑点。
+    pub effects: Vec<super::Effect>,
+}
+
+impl FinaleRules {
+    /// 校验手写场景和回放重建的数值及引用。参演者名单由共享轴统一校验。
+    fn validate(&self, m: &Mechanics, owner: &Unit) -> Result<(), String> {
+        let invalid = |x: f64| !x.is_finite() || x < 0.;
+        if invalid(self.team_merrymaking)
+            || invalid(self.ally_banger_ratio)
+            || self.borrow.is_some_and(invalid)
+            || self
+                .speed_tiers
+                .iter()
+                .any(|&[speed, bonus]| invalid(speed) || invalid(bonus))
+            || self.speed_tiers.windows(2).any(|p| p[0][0] >= p[1][0])
+        {
+            return Err("invalid finale bonuses".into());
+        }
+        if let Some(p) = &self.promotion {
+            if p.status.is_empty()
+                || !m.modifier_definitions.contains_key(&p.status)
+                || p.refund_step
+                    .is_some_and(|step| !step.is_finite() || step <= 0.)
+            {
+                return Err("invalid promotion rules".into());
+            }
+        }
+        if let Some(d) = &self.designation {
+            if d.action.is_empty()
+                || owner.actions.iter().filter(|a| a.id == d.action).count() != 1
+                || d.status.is_empty()
+                || !m.modifier_definitions.contains_key(&d.status)
+                || d.weights.values().any(|w| !w.is_finite())
+                || invalid(d.elation)
+                || invalid(d.crit_damage)
+            {
+                return Err("invalid teammate designation".into());
+            }
+        }
+        if let Some(r) = &self.reward {
+            if r.used_key.trim().is_empty() || invalid(r.threshold) || r.effects.is_empty() {
+                return Err("invalid punchline reward".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Mechanics {
-    /// 手写参演名单可独立运行，压轴由角色组装时登记。
-    pub(crate) fn finale(&self) -> Option<Finale<'_>> {
-        #[cfg(feature = "roster")]
-        {
-            self.aha.as_ref().map(|s| Finale {
-                owner: &s.owner,
-                action: &s.finale,
-                emanator_elation: s.emanator_elation,
-                emanator_crit_damage: s.emanator_crit_damage,
-            })
-        }
-        #[cfg(not(feature = "roster"))]
-        {
-            None
-        }
-    }
-
-    /// 星神处于扩展形态时，校验队伍的玩法面板并启用对应的参演加成。
+    /// 返回当前压轴是否启用参演者的强化规则。
     pub(crate) fn extended_manifold(&self) -> bool {
-        #[cfg(feature = "roster")]
-        {
-            self.aha.as_ref().is_some_and(|s| s.extended_manifold)
-        }
-        #[cfg(not(feature = "roster"))]
-        {
-            false
-        }
+        self.finale.as_ref().is_some_and(|s| s.enhanced)
     }
 }
 
@@ -160,7 +274,7 @@ impl AhaMoment {
     ) -> Result<Option<usize>, String> {
         let allies = &scene.allies;
         let m = &scene.mechanics;
-        let star = m.finale();
+        let star = m.finale.as_ref();
         let waves = &scene.waves;
         let moment = self;
         let b = &moment.bonuses;
@@ -174,8 +288,6 @@ impl AhaMoment {
             || moment.base_damage <= 0.
             || [
                 moment.base_damage,
-                star.map_or(0., |s| s.emanator_elation),
-                star.map_or(0., |s| s.emanator_crit_damage),
                 b.front_strength,
                 b.back_strength,
                 b.damage_bonus,
@@ -238,11 +350,12 @@ impl AhaMoment {
             }
         }
         let index = if let Some(star) = star {
-            let (index, unit) = ally(star.owner)?;
+            let (index, unit) = ally(&star.owner)?;
             if m.line_row(index) != Some(BattleRow::Front) || star.action.is_empty() {
                 return Err("invalid front Aha or duplicate finale".into());
             }
-            check_skill(unit, star.action)?;
+            check_skill(unit, &star.action)?;
+            star.validate(m, unit)?;
             Some(index)
         } else {
             None
@@ -255,7 +368,7 @@ impl AhaMoment {
         }
         let mut seen = std::collections::BTreeSet::new();
         if let Some(s) = star {
-            seen.insert(s.owner);
+            seen.insert(s.owner.as_str());
         };
         let mut last = None;
         for p in &moment.performers {
@@ -304,7 +417,7 @@ pub(crate) trait MomentTurn {
 pub(crate) fn perform(
     turn: &mut impl MomentTurn,
     moment: &AhaMoment,
-    star: Option<Finale<'_>>,
+    star: Option<&FinaleRules>,
     next: usize,
 ) -> Result<Option<usize>, String> {
     for (index, p) in moment.performers.iter().enumerate().skip(next) {
@@ -320,7 +433,7 @@ pub(crate) fn perform(
         }
     }
     if let Some(star) = star {
-        turn.cast(star.owner, star.action)?;
+        turn.cast(&star.owner, &star.action)?;
     }
     Ok(None)
 }

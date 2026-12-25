@@ -2,7 +2,7 @@
 use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, model::*};
+use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 fn build(id: u32) -> CharacterBuild {

@@ -5,6 +5,7 @@ use super::observed as seen;
 use super::quantum_scene;
 use crate::common::*;
 use battle_core::{
+    content::*,
     decision::{Decision, DecisionPoint, Operation},
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},

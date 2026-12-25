@@ -17,7 +17,6 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
-        #[cfg(feature = "roster")]
         let companion_rate = self.companions.combo_rate(actor);
         let base_rate = self.units[actor]
             .dynamic_values
@@ -30,8 +29,6 @@ impl<F: DamageFormula> State<'_, F> {
             .get(key)
             .copied()
             .unwrap_or_default();
-        #[cfg(not(feature = "roster"))]
-        let companion_rate = 0.;
         let rate = (companion_rate + base_rate + bonus).min(1.);
         if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
             self.units[actor].dynamic_values.update(key, |_| 0.);

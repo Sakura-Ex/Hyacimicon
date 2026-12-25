@@ -1,7 +1,7 @@
 //! 032 大丽花。削韧单位为 10，击破等级系数为 100，关闭暴击与幸运一击。
 use super::{add_elements, build_at, play, quantum_scene};
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, model::*};
+use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 

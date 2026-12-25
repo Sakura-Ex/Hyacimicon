@@ -1,6 +1,6 @@
 use crate::common::{close, state, unit};
 use crate::support::lineup::{add_elements, build_at, next_decision, play_steps, quantum_scene};
-use battle_core::{elements::Element, engine::BattleSession, model::*};
+use battle_core::{content::*, elements::Element, engine::BattleSession, model::*};
 use ActionKind::Ultimate;
 use BattleRow::Front;
 

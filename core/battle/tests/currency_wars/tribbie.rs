@@ -3,6 +3,7 @@ use super::play;
 use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{
+    content::*,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},
     model::*,

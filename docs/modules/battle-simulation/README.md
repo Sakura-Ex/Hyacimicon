@@ -11,6 +11,18 @@ cargo test --locked -p battle-core --no-default-features
 cargo test --locked -p battle-core --no-default-features --features diagnostics
 ```
 
+## 新增角色或规则
+
+战斗保留一个 crate。调用方从 `battle_core::model` 读取场景类型，从 `battle_core::content` 导入角色与整队组装接口。[入口](../../../core/battle/src/lib.rs)按构建特性选用内置角色或空规则集。
+
+- [content](../../../core/battle/src/content.rs) 管理整队组装、基础角色和玩法形态。角色在这里读取养成配置，生成动作、数值和规则。
+- [model](../../../core/battle/src/model.rs) 定义核心所需的场景、结果和规则接口。建场时通过 `Bindings` 读取监听器并绑定联动实例。
+- [engine](../../../core/battle/src/engine.rs) 处理战斗结算。联动的可变状态随战斗分支复制。内容通过回调读取战况和请求操作，不能直接操作引擎状态。
+
+星神压轴的场景字段 `mechanics.finale` 保存解析后的 `FinaleRules`。回放会重新核对参演者、指定动作和联动主人。
+
+[边界测试](../../../core/battle/tests/boundaries.rs)检查引用方向。独立验收时可在副本中移走 `src/content.rs` 和 `src/content/`，再执行上面的两条命令。
+
 ## 运行示例
 
 在仓库根目录执行。下列场景都随代码提供。
