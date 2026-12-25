@@ -465,13 +465,16 @@ impl RouteProgress {
         let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
         let settlement = run.preview_with_perfect(event, opening_coins, perfect);
         let charge = counters.unwrap_or(run.battle_counters).cipher_coins;
-        let (entry_gold, reserved) = self
-            .entry_gold(
-                run,
-                charge,
-                crate::items::crystal::reward_characters(run.due_gift(steps)),
-            )
-            .ok_or(FinishNodeError::BalanceOverflow)?;
+        let finished = matches!(outcome, NodeOutcome::Combat { .. })
+            && health_loss.is_some_and(|loss| run.preview_combat_health(loss).0 == 0);
+        let recruits = crate::items::crystal::reward_characters(run.due_gift(steps));
+        let (entry_gold, reserved) = if finished {
+            run.checked_recruit_gold(0, recruits)
+                .map(|total| (0, total))
+        } else {
+            self.entry_gold(run, charge, recruits)
+        }
+        .ok_or(FinishNodeError::BalanceOverflow)?;
         let gift = run.advance_environment_countdown(steps, settlement.gold.total(), reserved)?;
         // 所有可拒绝本次结算的检查均已完成。下一节点入场时须读到本场累计值。
         if let Some(counters) = counters {
@@ -499,7 +502,7 @@ impl RouteProgress {
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
-        let next = if matches!(outcome, NodeOutcome::Combat { .. }) && run.health.current == 0 {
+        let next = if finished {
             self.record_step(run);
             self.stage = RouteStage::Finished;
             RouteChange::Finished
@@ -597,6 +600,15 @@ impl RouteProgress {
         }
     }
 
+    fn check_investment_entry(&self, run: &RunState, balance: u32) -> Result<(), WrongRouteStage> {
+        run.checked_recruit_gold(balance, run.recurring_recruits().iter().copied())
+            .map(|_| ())
+            .ok_or(WrongRouteStage {
+                expected: self.stage,
+                actual: RouteStage::BalanceOverflow,
+            })
+    }
+
     /// 由策略服务传入本次已核对的三个可见选项的实际品质和所选格位。
     pub fn complete_quality_investment(
         &mut self,
@@ -626,6 +638,8 @@ impl RouteProgress {
                 });
             }
         }
+        self.check_investment_entry(run, run.coins())
+            .map_err(WrongStage)?;
         self.record_step(run);
         Ok(self.enter(run, below))
     }
@@ -638,6 +652,7 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentChoice)?;
         self.require_current(run)?;
+        self.check_investment_entry(run, run.coins())?;
         self.record_step(run);
         Ok(self.enter(run, below))
     }
@@ -657,6 +672,8 @@ impl RouteProgress {
             .checked_mul(2)
             .and_then(|reward| run.coins().checked_add(reward))
             .ok_or(BalanceOverflow)?;
+        self.check_investment_entry(run, balance)
+            .map_err(|_| BalanceOverflow)?;
         run.set_coins(balance);
         self.record_step(run);
         Ok(self.enter(run, below))
