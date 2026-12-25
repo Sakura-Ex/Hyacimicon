@@ -10,6 +10,8 @@ mod currency_wars;
 mod diagnostics;
 mod effects;
 mod interactions;
+#[cfg(feature = "roster")]
+mod light_cones;
 mod session;
 #[cfg(feature = "roster")]
 mod support;
