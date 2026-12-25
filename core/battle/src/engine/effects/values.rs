@@ -3,6 +3,13 @@ use crate::engine::*;
 use crate::expression::Expression;
 use crate::model::performers::ResourceId;
 
+/// 计时器由 SetTimer 独占写入。装配变量的观测名只能由已校验的布局提供。
+pub(super) enum VariableWrite<'a> {
+    Named(&'a str),
+    Bound(crate::model::instances::BoundVariable),
+    Timer(&'a str),
+}
+
 fn compare(l: f64, comparison: Comparison, r: f64) -> bool {
     match comparison {
         Comparison::Equal => l == r,
@@ -65,19 +72,26 @@ impl<F: DamageFormula> State<'_, F> {
         key: &str,
         amount: f64,
     ) -> Result<(), String> {
-        if self.timer_owns_value(recipient, key) {
-            return Err(format!("use SetTimer to change active timer {key:?}"));
-        }
-        self.store_dynamic_value(actor, recipient, key, amount)
+        self.write_variable(actor, recipient, VariableWrite::Named(key), amount)
     }
 
-    pub(super) fn store_dynamic_value(
+    pub(super) fn write_variable(
         &mut self,
         _actor: usize,
         recipient: usize,
-        key: &str,
+        destination: VariableWrite<'_>,
         amount: f64,
     ) -> Result<(), String> {
+        let key = match destination {
+            VariableWrite::Named(name) | VariableWrite::Timer(name) => name,
+            VariableWrite::Bound(handle) => {
+                &self.units[recipient].dynamic_values.binding(handle)?.name
+            }
+        };
+        if !matches!(destination, VariableWrite::Timer(_)) && self.timer_owns_value(recipient, key)
+        {
+            return Err(format!("use SetTimer to change active timer {key:?}"));
+        }
         if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
             return self.write_resource(_actor, recipient, id, amount);
         }
@@ -90,7 +104,9 @@ impl<F: DamageFormula> State<'_, F> {
             _ => amount,
         };
         let values = &mut self.units[recipient].dynamic_values;
-        if values.update(key, |_| amount).is_none() {
+        if let VariableWrite::Bound(bound) = destination {
+            values.write_bound(bound, amount)?;
+        } else if values.update(key, |_| amount).is_none() {
             values.insert(key.to_owned(), amount);
         }
         trace!(

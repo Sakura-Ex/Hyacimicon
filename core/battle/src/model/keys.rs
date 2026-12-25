@@ -33,7 +33,7 @@ macro_rules! character_key {
     };
 }
 
-/// 角色私有变量。槽号以持有者为单位，名称用于跨角色访问和场景观测。
+/// 局部变量声明。装配时由来源限定作用域，旧式直接登记则由持有者限定。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VariableKey {
     slot: super::performers::ResourceId,
@@ -41,7 +41,7 @@ pub struct VariableKey {
 }
 
 impl VariableKey {
-    /// 按角色本地编号声明变量，同一持有者内的编号和名称分别唯一。
+    /// 同一作用域内的编号和名称分别唯一。
     pub const fn new(slot: u8, name: &'static str) -> Self {
         Self {
             slot: super::performers::ResourceId::new(slot),

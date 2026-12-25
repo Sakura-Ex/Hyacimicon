@@ -573,6 +573,11 @@ pub enum Effect {
         /// 选择要立即行动的单位，跳过没有自然行动轴的目标。
         target: Target,
     },
+    /// 原位更新当前单位所属的实例变量。
+    SetBoundVariable {
+        key: super::instances::BoundVariable,
+        value: crate::expression::Expression,
+    },
     /// 按接受者的变量环境计算并写入持久变量。
     SetDynamicValue {
         /// 单位或临时作用域中的变量名。

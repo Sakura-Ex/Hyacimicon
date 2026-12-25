@@ -341,7 +341,7 @@ pub(super) struct CombatUnit<'a> {
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
-    pub(super) dynamic_values: dynamic::DynamicValues,
+    pub(super) dynamic_values: dynamic::DynamicValues<'a>,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
     pub(super) amplification: Option<&'a dyn crate::model::performers::registration::Amplification>,
@@ -439,7 +439,7 @@ impl<'a> CombatUnit<'a> {
         stats: &'a Stats,
         action: &'a Action,
         index: usize,
-        mechanics: &Mechanics,
+        mechanics: &'a Mechanics,
     ) -> Self {
         let spec = UnitSpec {
             id,
@@ -467,7 +467,7 @@ impl<'a> CombatUnit<'a> {
         position: BattlePosition,
         hp: f64,
         energy: f64,
-        mechanics: &Mechanics,
+        mechanics: &'a Mechanics,
     ) -> Self {
         Self {
             form_owner: None,

@@ -87,6 +87,11 @@ pub enum Expression {
         /// 要写入、计算或应用的数值。
         value: f64,
     },
+    /// 读取装配时绑定的实例变量。
+    BoundVariable {
+        key: crate::model::instances::BoundVariable,
+        target: Target,
+    },
     /// 读取单位持久变量。
     Variable {
         /// 单位或临时作用域中的变量名。
@@ -187,6 +192,7 @@ pub enum TargetContextField {
 }
 
 pub(crate) enum TargetValue<'a> {
+    BoundVariable(Target, crate::model::instances::BoundVariable),
     Variable(Target, &'a str, f64),
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
@@ -284,6 +290,9 @@ impl Expression {
                 target_value(TargetValue::Toughness(*target, *ratio))?
             }
             Self::TargetContext { field } => target_value(TargetValue::Context(*field))?,
+            Self::BoundVariable { key, target } => {
+                target_value(TargetValue::BoundVariable(*target, *key))?
+            }
             Self::TargetVariable {
                 target,
                 key,

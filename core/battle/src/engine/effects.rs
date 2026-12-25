@@ -381,6 +381,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     | Effect::SetHpFraction { .. }
                     | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
+                    | Effect::SetBoundVariable { .. }
                     | Effect::SetDynamicValue { .. }
                     | Effect::RandomInteger { .. }
                     | Effect::SetScopedDynamicValue { .. }
@@ -1251,7 +1252,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err(format!("timer conflicts with resource {key:?}"));
                 }
                 self.set_timer(actor, key, speed, av, None)?;
-                self.store_dynamic_value(actor, actor, key, av)?;
+                self.write_variable(actor, actor, values::VariableWrite::Timer(key), av)?;
             }
             Effect::SetTimerSpeed { ref key, ref speed } => {
                 let speed = self.evaluate(actor, speed)?;
@@ -1262,6 +1263,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 for recipient in self.targets(actor, action, target)? {
                     self.make_unit_ready(recipient)?;
                 }
+            }
+            Effect::SetBoundVariable { key, ref value } => {
+                let amount = self.evaluate(actor, value)?;
+                self.write_variable(actor, actor, values::VariableWrite::Bound(key), amount)?;
             }
             Effect::SetDynamicValue {
                 ref key,

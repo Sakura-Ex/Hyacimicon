@@ -1,5 +1,6 @@
 //! 场景和快照使用变量名，角色按持有者的本地编号访问变量或资源。
 use super::ResourceId;
+use crate::model::instances::{BoundVariable, VariableBinding};
 use crate::model::performers::Counters;
 use crate::model::{Mechanics, VariableKey};
 use std::collections::BTreeMap;
@@ -16,13 +17,16 @@ struct PrivateValue {
 
 /// 每个名称的数值只存在于普通变量、私有槽或参演者计数器中的一处。
 #[derive(Clone, Default)]
-pub(in crate::engine) struct DynamicValues {
+pub(in crate::engine) struct DynamicValues<'a> {
+    // 分支借用场景布局，只复制密集槽中的数值。
+    layout: &'a [VariableBinding],
+    slots: Vec<Option<f64>>,
     named: Named,
     private: Vec<Option<PrivateValue>>,
     pub(in crate::engine) bound: Option<Counters>,
 }
 
-impl From<Named> for DynamicValues {
+impl From<Named> for DynamicValues<'_> {
     fn from(named: Named) -> Self {
         Self {
             named,
@@ -31,22 +35,29 @@ impl From<Named> for DynamicValues {
     }
 }
 
-impl Index<ResourceId> for DynamicValues {
+impl Index<ResourceId> for DynamicValues<'_> {
     type Output = f64;
     fn index(&self, id: ResourceId) -> &f64 {
         &self.bound.as_ref().expect("bound resource")[id]
     }
 }
 
-impl DynamicValues {
+impl<'a> DynamicValues<'a> {
     /// 按实例移走已登记的场景初值。未提供初值的槽保持缺失，直到首次写入。
-    pub(in crate::engine) fn for_owner(mechanics: &Mechanics, owner: &str) -> Self {
+    pub(in crate::engine) fn for_owner(mechanics: &'a Mechanics, owner: &str) -> Self {
         let named = mechanics
             .dynamic_values
             .get(owner)
             .cloned()
             .unwrap_or_default();
         let mut values = Self::from(named);
+        if let Some(layout) = mechanics.instances.variables.get(owner) {
+            values.layout = layout;
+            values.slots = layout
+                .iter()
+                .map(|row| values.named.remove(&row.name))
+                .collect();
+        }
         if let Some(keys) = mechanics.variable_keys.get(owner) {
             let len = keys.iter().map(|key| key.index() + 1).max().unwrap_or(0);
             values.private.resize(len, None);
@@ -56,11 +67,40 @@ impl DynamicValues {
                     value: values.named.remove(key.name()),
                 });
             }
-            if values.named.is_empty() {
-                values.named = Named::new();
-            }
+        }
+        if values.named.is_empty() {
+            values.named = Named::new();
         }
         values
+    }
+
+    fn named_slot(&self, name: &str) -> Option<usize> {
+        self.layout.iter().position(|row| row.name == name)
+    }
+
+    pub(in crate::engine) fn binding(
+        &self,
+        key: BoundVariable,
+    ) -> Result<&'a VariableBinding, String> {
+        self.layout
+            .get(key.slot)
+            .filter(|row| row.key == key)
+            .ok_or_else(|| format!("unbound variable {key:?}"))
+    }
+
+    pub(in crate::engine) fn read_bound(&self, key: BoundVariable) -> Result<f64, String> {
+        let row = self.binding(key)?;
+        self.slots[row.key.slot].ok_or_else(|| format!("missing variable {}", row.name))
+    }
+
+    pub(in crate::engine) fn write_bound(
+        &mut self,
+        key: BoundVariable,
+        value: f64,
+    ) -> Result<(), String> {
+        let row = self.binding(key)?;
+        self.slots[row.key.slot] = Some(value);
+        Ok(())
     }
 
     /// 旧名称与表达式通过持有者的布局查找同一槽位。
@@ -126,7 +166,7 @@ impl DynamicValues {
             if keys[..usize::from(id)].contains(&key) {
                 return Err(format!("duplicate performer counter {owner:?}/{key}"));
             }
-            if self.private_key(key).is_some() {
+            if self.named_slot(key).is_some() || self.private_key(key).is_some() {
                 return Err(format!("conflicting private variable {owner:?}/{key}"));
             }
             state[ResourceId::new(id)] = *self
@@ -161,6 +201,9 @@ impl DynamicValues {
         if let Some(id) = self.private_key(key) {
             return self.get_key(id);
         }
+        if let Some(i) = self.named_slot(key) {
+            return self.slots[i].as_ref();
+        }
         match self.resolve(key) {
             Some(id) => Some(&self[id]),
             None => self.named.get(key),
@@ -175,6 +218,11 @@ impl DynamicValues {
         if let Some(id) = self.private_key(key) {
             return self.update_key(id, change);
         }
+        if let Some(i) = self.named_slot(key) {
+            let value = self.slots[i].as_mut()?;
+            *value = change(*value);
+            return Some(());
+        }
         if let Some(id) = self.resolve(key) {
             self.replace(id, change(self[id]));
         } else {
@@ -187,6 +235,8 @@ impl DynamicValues {
     pub(in crate::engine) fn insert(&mut self, key: String, value: f64) {
         if let Some(id) = self.private_key(&key) {
             self.insert_key(id, value);
+        } else if let Some(i) = self.named_slot(&key) {
+            self.slots[i] = Some(value);
         } else if let Some(id) = self.resolve(&key) {
             self.replace(id, value);
         } else {
@@ -195,7 +245,9 @@ impl DynamicValues {
     }
 
     pub(in crate::engine) fn remove(&mut self, key: &str) {
-        if let Some(slot) = self
+        if let Some(i) = self.named_slot(key) {
+            self.slots[i] = None;
+        } else if let Some(slot) = self
             .private
             .iter_mut()
             .flatten()
@@ -207,13 +259,18 @@ impl DynamicValues {
         }
     }
 
-    fn project(private: &[Option<PrivateValue>], bound: Option<&Counters>, out: &mut Named) {
-        for slot in private.iter().flatten() {
+    fn project(&self, out: &mut Named) {
+        for (row, value) in self.layout.iter().zip(&self.slots) {
+            if let Some(v) = value {
+                out.insert(row.name.clone(), *v);
+            }
+        }
+        for slot in self.private.iter().flatten() {
             if let Some(value) = slot.value {
                 out.insert(slot.key.into(), value);
             }
         }
-        let Some(state) = bound else { return };
+        let Some(state) = &self.bound else { return };
         for (id, &key) in (0..=u8::MAX).zip(state.keys()) {
             out.insert(key.to_owned(), state[ResourceId::new(id)]);
         }
@@ -225,17 +282,19 @@ impl DynamicValues {
             && self.named.is_empty()
             && self.bound.is_none()
             && self.private.is_empty()
+            && self.slots.is_empty()
         {
             return;
         }
-        if self.bound.is_some() || !self.private.is_empty() {
+        if self.bound.is_some() || !self.private.is_empty() || !self.slots.is_empty() {
             let fixed = self.bound.as_ref().map_or(0, |state| state.keys().len());
-            let visible = self
-                .private
-                .iter()
-                .flatten()
-                .filter(|s| s.value.is_some())
-                .count();
+            let visible = self.slots.iter().flatten().count()
+                + self
+                    .private
+                    .iter()
+                    .flatten()
+                    .filter(|s| s.value.is_some())
+                    .count();
             if out.len() == self.named.len() + fixed + visible
                 && out.iter_mut().all(|(key, value)| {
                     self.get(key).is_some_and(|current| {
@@ -247,7 +306,7 @@ impl DynamicValues {
                 return;
             }
             out.clone_from(&self.named);
-            Self::project(&self.private, self.bound.as_ref(), out);
+            self.project(out);
         } else if out.len() == self.named.len() && out.keys().eq(self.named.keys()) {
             for (old, current) in out.values_mut().zip(self.named.values()) {
                 *old = *current;
@@ -258,8 +317,9 @@ impl DynamicValues {
     }
 
     pub(in crate::engine) fn into_map(mut self) -> Named {
-        Self::project(&self.private, self.bound.as_ref(), &mut self.named);
-        self.named
+        let mut out = std::mem::take(&mut self.named);
+        self.project(&mut out);
+        out
     }
 }
 

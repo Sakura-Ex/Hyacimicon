@@ -14,10 +14,25 @@
 
 1. 用 `BattleCatalog::new(&characters, &cones)` 建立可复用的注册表。编号在各自类别内唯一。只测试光锥时可传空角色表。
 2. 准备场景模板。面板已包含静态属性，站位和入场转化已确定。每位参战队员提供一份 `UnitBuild`，按实例 ID 匹配。仅占名册的单位不传。注册角色的动作表留空，手写队员保留原动作并提供本体编号和命途。
-3. 调用 `catalog.assemble(&template, &builds)?`。按场景顺序生成全部角色动作，再按同样的顺序安装光锥。后台和命途不匹配的单位跳过动态被动。叠影超出 1 至 5 或编号未登记时返回错误，模板可直接重试。
+3. 调用 `catalog.builder(&template).unit(a).unit(b).build()?`。每次 `unit` 只收集一份配装，`build` 才执行校验和安装。已有切片可以直接调用 `catalog.assemble(&template, &builds)?`。按场景顺序生成全部角色动作，再按同样的顺序安装光锥。后台和命途不匹配的单位跳过动态被动。叠影超出 1 至 5 或编号未登记时返回错误，模板可直接重试。
 4. 将返回的场景交给 `simulate` 或 `BattleSession`。注册表和安装函数不会写入场景。需要换装时使用原模板重新装配。
 
-角色和光锥共用 `UnitSetup`。用 `variable`、`register_modifier` 返回的实际键构造表达式与效果。变量按持有者和来源隔离，修饰定义还包含实例 ID。监听器可以响应队友事件，但必须归属当前单位。当前原型仅覆盖局部状态，不处理跨来源互斥、角色完整养成或静态面板计算。
+角色和光锥共用 `UnitSetup`。用 `bind_variable` 返回的句柄构造表达式与效果，用 `register_modifier` 登记修饰定义。变量按持有者和来源隔离，修饰定义还包含实例 ID。监听器可以响应队友事件，但必须归属当前单位。当前原型仅覆盖局部状态，不处理跨来源互斥、角色完整养成或静态面板计算。
+
+### 局部变量
+
+角色和光锥的安装函数可以分别使用相同的声明。下面的代码生成一个读取表达式和一个写入效果，使用时把它们放进动作或监听器。
+
+```rust
+const COUNT: VariableKey = VariableKey::new(0, "count");
+let count = setup.bind_variable(COUNT, 0.)?;
+let current = count.read();
+let reset = count.set(Expression::Constant { value: 0. });
+```
+
+同一来源内编号和名字分别唯一。每个持有者按安装顺序分配连续槽，局部编号 255 也只占一个槽。场景保存来源、局部编号、槽号和观测名称。战斗分支共享布局，分别保存数值。句柄只在本场及其分支内有效，读取时核对实例，跨单位表达式可用 `count.read_from(Target::ActionCaster)` 指定原持有者。
+
+原有 `variable` 仍可登记普通命名变量。字符串表达式、诊断回放和快照通过稳定名称访问相同的值，例如 `character/101/count` 和 `lc/201/count`。旧场景缺少布局时保留原有名称读取方式。
 
 [可执行示例](../../../core/battle/tests/assembly.rs)使用合成数值演示角色与光锥共用局部名、手写队员独立装备、失败重试和场景序列化往返。数据不对应实机技能。
 

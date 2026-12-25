@@ -7,9 +7,13 @@ use crate::{
 };
 use std::collections::{btree_map::Entry, BTreeMap};
 
-pub use crate::model::instances::{BattlePath, Identity};
 use crate::model::instances::{
     CharacterInstance, CharacterInstanceId, InstanceSource, InstanceTable, LightConeInstance,
+    VariableBinding, VariableLayout,
+};
+pub use crate::model::{
+    instances::{BattlePath, BoundVariable, Identity},
+    VariableKey,
 };
 
 /// 角色定义编号与本体编号可以不同。角色回调独占动作表的生成权。
@@ -54,7 +58,37 @@ pub struct BattleCatalog<'a> {
     cones: BTreeMap<u16, &'a LightConeRegistration>,
 }
 
+/// 收集配装请求。只有 build 会执行安装回调。
+#[must_use]
+pub struct BattleBuilder<'a> {
+    catalog: &'a BattleCatalog<'a>,
+    template: &'a Scenario,
+    builds: Vec<UnitBuild<'a>>,
+}
+
+impl<'a> BattleBuilder<'a> {
+    /// 收集一份配装，顺序不影响安装顺序。
+    pub fn unit(mut self, build: UnitBuild<'a>) -> Self {
+        self.builds.push(build);
+        self
+    }
+
+    /// 消费已收集的配装，一次性生成场景。
+    pub fn build(self) -> Result<Scenario, String> {
+        self.catalog.assemble(self.template, &self.builds)
+    }
+}
+
 impl<'a> BattleCatalog<'a> {
+    /// 从原模板开始收集本场配装。
+    pub fn builder<'b>(&'b self, template: &'b Scenario) -> BattleBuilder<'b> {
+        BattleBuilder {
+            catalog: self,
+            template,
+            builds: Vec::new(),
+        }
+    }
+
     /// 重复定义必须在第一次组装前报错，避免注册顺序影响选取结果。
     pub fn new(
         characters: &'a [CharacterRegistration],
@@ -160,11 +194,13 @@ impl<'a> BattleCatalog<'a> {
         }
 
         let mut scene = template.clone();
+        let mut variables = VariableLayout::default();
         for (id, character) in instances.characters() {
             if let Some(definition_id) = character.definition_id {
                 let index = positions[id.0];
                 let mut setup = UnitSetup::new(
                     &mut scene,
+                    &mut variables,
                     index,
                     character,
                     &instances,
@@ -182,6 +218,7 @@ impl<'a> BattleCatalog<'a> {
                 let index = positions[cone.owner.0];
                 let mut setup = UnitSetup::new(
                     &mut scene,
+                    &mut variables,
                     index,
                     &instances.characters[cone.owner.0],
                     &instances,
@@ -190,6 +227,8 @@ impl<'a> BattleCatalog<'a> {
                 (self.cones[&cone.definition_id].install)(&mut setup, cone.superimposition)?;
             }
         }
+        instances.variables = variables;
+        instances.validate(&scene)?;
         scene.mechanics.instances = instances;
         Ok(scene)
     }
@@ -197,6 +236,7 @@ impl<'a> BattleCatalog<'a> {
 
 /// 当前内容只读单位和队伍身份，通过受限接口登记场景规则。
 pub struct UnitSetup<'a> {
+    variables: &'a mut VariableLayout,
     unit: &'a Unit,
     mechanics: &'a mut Mechanics,
     member: &'a CharacterInstance,
@@ -207,12 +247,14 @@ pub struct UnitSetup<'a> {
 impl<'a> UnitSetup<'a> {
     fn new(
         scene: &'a mut Scenario,
+        variables: &'a mut VariableLayout,
         index: usize,
         member: &'a CharacterInstance,
         instances: &'a InstanceTable,
         source: InstanceSource,
     ) -> Self {
         Self {
+            variables,
             unit: &scene.allies[index],
             mechanics: &mut scene.mechanics,
             member,
@@ -276,6 +318,35 @@ impl<'a> UnitSetup<'a> {
             .register_modifier(&id, definition, status)
             .map_err(|id| format!("duplicate modifier {id}"))?;
         Ok(id)
+    }
+
+    /// 局部编号只在本次安装中唯一，稀疏编号不会为未使用的槽分配空间。
+    pub fn bind_variable(
+        &mut self,
+        local: VariableKey,
+        initial: f64,
+    ) -> Result<BoundVariable, String> {
+        let source = self.source;
+        let number = local.index() as u8;
+        if local.name().trim().is_empty()
+            || self.variables.get(self.owner()).is_some_and(|rows| {
+                rows.iter()
+                    .any(|r| r.key.source == source && r.key.local == number)
+            })
+        {
+            return Err(format!(
+                "invalid or duplicate local variable {source:?}/{number}"
+            ));
+        }
+        let name = self.variable(local.name(), initial)?;
+        let rows = self.variables.entry(self.unit.id.clone()).or_default();
+        let key = BoundVariable {
+            source,
+            local: number,
+            slot: rows.len(),
+        };
+        rows.push(VariableBinding { key, name });
+        Ok(key)
     }
 
     /// 动态变量按实例保存。返回表达式和效果所用的实际键，禁止覆盖已有初值。

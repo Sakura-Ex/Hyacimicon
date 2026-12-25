@@ -241,6 +241,10 @@ impl<F: DamageFormula> State<'_, F> {
                             && self.units[i].shields.total() > 0.
                     })
                     .count() as f64),
+                TargetValue::BoundVariable(target, key) => self.units
+                    [self.expression_target(owner, target)?]
+                .dynamic_values
+                .read_bound(key),
                 TargetValue::Variable(target, key, default) => {
                     let unit = &self.units[self.expression_target(owner, target)?];
                     Ok(unit.dynamic_values.get(key).copied().unwrap_or(default))
