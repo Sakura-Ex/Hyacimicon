@@ -1223,6 +1223,8 @@ pub enum Condition {
         /// 本对象的动作、请求或记录类别。
         kind: ActionKind,
     },
+    /// 当前动作选定单个我方主目标，且动作效果不含全体友方或友方扩散目标。
+    SingleAllyTarget,
     /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
     ExtraSkill,
     /// 对单个条件取反。

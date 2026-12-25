@@ -526,6 +526,7 @@ impl<F: DamageFormula> State<'_, F> {
                 compare(l, *comparison, r)
             }
             Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::SingleAllyTarget => self.action_targets_single_ally(actor),
             Condition::ExtraSkill => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::ExtraSkill),
@@ -607,4 +608,130 @@ impl<F: DamageFormula> State<'_, F> {
             .ok_or_else(|| format!("missing natural weaknesses for {scope} target {id:?}"))?;
         Ok(self.matches_weakness(target, element, natural))
     }
+
+    /// 检查当前动作是否为已绑定单个我方主目标、且不含全体或扩散友方效果的技能。
+    fn action_targets_single_ally(&self, actor: usize) -> bool {
+        let Some(active) = self.current_action else {
+            return false;
+        };
+        let Some(caster) = self.action_caster() else {
+            return false;
+        };
+        let Some(target) = self.bound_target else {
+            return false;
+        };
+        self.targets_allies(caster, active.definition)
+            && self.units[target].ally == self.units[actor].ally
+            && !has_multi_ally_target(&active.definition.effects, 0)
+    }
+}
+
+fn is_multi_ally(target: Target) -> bool {
+    matches!(target, Target::AllAllies | Target::ParticipantRoster)
+}
+
+/// 递归检测动作效果是否包含全体友方、整排友方或友方扩散目标。
+/// 仅匹配战斗引擎层已存在的通用 `Target` 与 `TargetArea` 变体，
+/// 确保独立光环或跨排辅助机制不会被误判为多目标主技能。
+fn has_multi_ally_target(effects: &[Effect], depth: usize) -> bool {
+    if depth >= 64 {
+        return true;
+    }
+    effects.iter().any(|effect| match effect {
+        Effect::GiveBanger { target, .. }
+        | Effect::RequestElation { target, .. }
+        | Effect::Heal { target, .. }
+        | Effect::DynamicHeal { target, .. }
+        | Effect::Shield { target, .. }
+        | Effect::LayeredShield { target, .. }
+        | Effect::AddModifier { target, .. }
+        | Effect::TransferModifier { target, .. }
+        | Effect::Dispel { target, .. }
+        | Effect::DispelLatest { target, .. }
+        | Effect::Energy { target, .. }
+        | Effect::DynamicEnergy { target, .. }
+        | Effect::RegenerateEnergy { target, .. }
+        | Effect::UltimateResource { target, .. }
+        | Effect::ActivateUltimate { target }
+        | Effect::Speed { target, .. }
+        | Effect::Advance { target, .. }
+        | Effect::AdvanceAxes { target, .. }
+        | Effect::AdvanceNext { target, .. }
+        | Effect::AdvanceWithSummons { target, .. }
+        | Effect::MakeTargetReady { target }
+        | Effect::SetHpFraction { target, .. }
+        | Effect::ConsumeHp { target, .. }
+        | Effect::ResetHpLoss { target }
+        | Effect::SetMemospriteHp { target, .. }
+        | Effect::SupplyMemospriteHp { target, .. }
+        | Effect::SetDynamicValue { target, .. }
+        | Effect::Request { target, .. } => is_multi_ally(*target),
+        Effect::RequestOrdered { target, .. } => target.is_some_and(is_multi_ally),
+        Effect::Chance {
+            target, effects, ..
+        } => is_multi_ally(*target) || has_multi_ally_target(effects, depth + 1),
+        Effect::WithTargets { selection, effects } => {
+            let multi_friendly = selection.side == TargetSide::Friendly
+                && match selection.area {
+                    TargetArea::All
+                    | TargetArea::AllIncludingUnselectable
+                    | TargetArea::Row(_)
+                    | TargetArea::RowIncludingUnselectable(_)
+                    | TargetArea::RosterRow(_)
+                    | TargetArea::RosterRowIncludingUnselectable(_)
+                    | TargetArea::AllyBlast(_)
+                    | TargetArea::ContextAllyBlast
+                    | TargetArea::Support
+                    | TargetArea::Beyond
+                    | TargetArea::Neighbors
+                    | TargetArea::AbilitySplash => true,
+                    TargetArea::Slot { .. }
+                    | TargetArea::Ally(_)
+                    | TargetArea::AllyIncludingUnselectable(_)
+                    | TargetArea::AttackTargets
+                    | TargetArea::Blast
+                    | TargetArea::Splash
+                    | TargetArea::ContextBlast
+                    | TargetArea::ContextSplash => false,
+                };
+            multi_friendly || has_multi_ally_target(effects, depth + 1)
+        }
+        Effect::Conditional {
+            then_effects,
+            else_effects,
+            ..
+        } => {
+            has_multi_ally_target(then_effects, depth + 1)
+                || has_multi_ally_target(else_effects, depth + 1)
+        }
+        Effect::PreselectedVolley {
+            opening, effects, ..
+        } => has_multi_ally_target(opening, depth + 1) || has_multi_ally_target(effects, depth + 1),
+        Effect::DynamicChance { effects, .. }
+        | Effect::Limited { effects, .. }
+        | Effect::Repeat { effects, .. }
+        | Effect::WithDynamicScope { effects, .. }
+        | Effect::WithAttackTypeAlias { effects, .. }
+        | Effect::ForEachAttackTarget { effects }
+        | Effect::WithEnemyTargets { effects, .. }
+        | Effect::WithScoredEnemy { effects, .. }
+        | Effect::AttackSegment { effects }
+        | Effect::AttackInstance { effects }
+        | Effect::LinkedAttackInstance { effects, .. }
+        | Effect::DynamicBounce { effects, .. }
+        | Effect::RequestCounterOnAllyAttacked {
+            on_queued: effects, ..
+        }
+        | Effect::RequestFrontCounterOnAllyAttacked {
+            on_queued: effects, ..
+        } => has_multi_ally_target(effects, depth + 1),
+        Effect::RetargetAttackRandom {
+            effects,
+            empty_effects,
+        } => {
+            has_multi_ally_target(effects, depth + 1)
+                || has_multi_ally_target(empty_effects, depth + 1)
+        }
+        _ => false,
+    })
 }

@@ -127,10 +127,14 @@ pub enum Property {
     InsertCritDamage,
     /// 战技直接命中的暴击伤害加成。
     SkillCritDamage,
+    /// 普攻直接命中时额外计入增伤。
+    BasicDamageBonus,
     /// 追加攻击命中时额外计入增伤。
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。
     UltimateDamageBonus,
+    /// 终结技或追加攻击命中时额外无视目标防御；同一命中兼具两类时仅计入一次。
+    UltimateOrInsertDefenseIgnore,
     UltimateVulnerability,
     UltimateResistancePenetration,
     CritRateAgainstDebuffed,
