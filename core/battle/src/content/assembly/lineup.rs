@@ -503,10 +503,15 @@ impl Scenario {
             let mut moment = team.input.moment.take();
             let mut after_install = setup::AfterInstall::default();
             let first_sprite = scene.mechanics.memosprites.len();
-            for (_, build, reg) in registered {
+            for &(_, build, reg) in &registered {
                 let mut setup =
                     scene.character_setup(&build.owner, &mut moment, &mut after_install)?;
                 (reg.install)(&mut setup, build, reg, &team)?;
+            }
+            for &(_, build, reg) in &registered {
+                let mut setup =
+                    scene.character_setup(&build.owner, &mut moment, &mut after_install)?;
+                crate::content::light_cones::install_for_character(&mut setup, build, reg, &team)?;
             }
             let mut links = scene.team_link_setup(&team);
             for link in after_install.links.drain(..) {
