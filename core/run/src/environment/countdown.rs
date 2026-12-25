@@ -61,21 +61,27 @@ impl RunState {
         }
     }
 
-    /// 普通节点沿用已有收入口径。仅在礼物到期时核对本次合计，失败前不改动局面。
+    /// 推进倒计时前为首领入场预留余额。礼物到账后再单独发放入场金币。
     pub(crate) fn advance_environment_countdown(
         &mut self,
         steps: u8,
         income: u32,
+        entry_gold: u32,
     ) -> Result<Option<GiftPayout>, FinishNodeError> {
+        let balance = self
+            .coins
+            .checked_add(income)
+            .ok_or(FinishNodeError::BalanceOverflow)?;
+        balance
+            .checked_add(entry_gold)
+            .ok_or(FinishNodeError::BalanceOverflow)?;
         match self.environment.as_mut().map(|active| &mut active.effect) {
             Some(Effect::Gift {
                 remaining,
                 contents,
             }) if *remaining > 0 && *remaining <= steps => {
-                let balance = self
-                    .coins
-                    .checked_add(income)
-                    .and_then(|coins| crate::items::crystal::reward_balance(coins, contents))
+                let balance = crate::items::crystal::reward_balance(balance, contents)
+                    .filter(|coins| coins.checked_add(entry_gold).is_some())
                     .ok_or(FinishNodeError::GiftBalanceOverflow)?;
                 *remaining = 0;
                 Ok(Some(GiftPayout {

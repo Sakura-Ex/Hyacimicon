@@ -111,11 +111,12 @@ impl RunState {
 
     /// 4.8 1d1c113d0，GridFightBackBESkillConfig 1406029901 至 1406029903。
     /// 进入首领节点前，后台赛飞儿的实际充能与花园基础点数合计每满 15 点发放 1 金币。
-    fn grant_cipher_gold(&mut self) {
-        if self.cipher_field().is_some() {
-            let total = u64::from(self.cipher_coins()) + u64::from(self.cipher_bonus_coins());
-            self.coins += (total / 15) as u32;
+    fn cipher_gold(&self, charge: u32) -> u32 {
+        if self.cipher_field().is_none() {
+            return 0;
         }
+        let total = u64::from(charge) + u64::from(self.cipher_bonus_coins());
+        (total / 15) as u32
     }
 
     /// 预期实际参战的 S2 飞霄所占原场格。前台白厄会在装配时转化其他前台成员。

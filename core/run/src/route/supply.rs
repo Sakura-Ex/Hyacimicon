@@ -9,6 +9,7 @@ pub struct SupplyOption<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakeSupplyError {
+    BalanceOverflow,
     WrongStage(WrongRouteStage),
     InvalidChoice,
     UnknownCharacter(CharacterId),

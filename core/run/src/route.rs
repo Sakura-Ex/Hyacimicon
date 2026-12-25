@@ -121,6 +121,8 @@ pub enum RouteStage {
     Finished,
     /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
     Stale,
+    /// 外部结算后推进路线时，余额无法容纳首领入场金币。仅用于 WrongRouteStage.actual。
+    BalanceOverflow,
 }
 
 /// Notifications for applying node-entry effects and updating the visible route.
@@ -163,6 +165,7 @@ pub enum NodeOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishNodeError {
+    BalanceOverflow,
     GiftBalanceOverflow,
     WrongStage(WrongRouteStage),
     InvalidOutcome,
@@ -461,7 +464,9 @@ impl RouteProgress {
         let steps = 1 + u8::from(perfect_battle);
         let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
         let settlement = run.preview_with_perfect(event, opening_coins, perfect);
-        let gift = run.advance_environment_countdown(steps, settlement.gold.total())?;
+        let charge = counters.unwrap_or(run.battle_counters).cipher_coins;
+        let entry_gold = self.next_cipher_gold(run, charge);
+        let gift = run.advance_environment_countdown(steps, settlement.gold.total(), entry_gold)?;
         // 所有可拒绝本次结算的检查均已完成。下一节点入场时须读到本场累计值。
         if let Some(counters) = counters {
             run.battle_counters = counters;
@@ -493,7 +498,7 @@ impl RouteProgress {
             self.stage = RouteStage::Finished;
             RouteChange::Finished
         } else {
-            self.advance(run, below)
+            self.advance(run, entry_gold, below)
         };
         Ok((settlement, next))
     }
@@ -679,8 +684,22 @@ impl RouteProgress {
                 actual: options[index].equipment.len(),
             });
         }
+        let entry_gold = self.next_cipher_gold(run, run.cipher_coins());
+        if entry_gold > 0 {
+            let refund = if run.moon_lord_body(option.character).is_some()
+                && run.character_cost(option.character) == 5
+            {
+                5
+            } else {
+                0
+            };
+            run.coins()
+                .checked_add(refund)
+                .and_then(|coins| coins.checked_add(entry_gold))
+                .ok_or(TakeSupplyError::BalanceOverflow)?;
+        }
         option.grant(run);
-        Ok(self.advance(run, below))
+        Ok(self.advance(run, entry_gold, below))
     }
 
     /// 外部已校验补给候选并发放一组奖励后，只推进路线。由本模块发放时使用 take_supply。
@@ -691,7 +710,7 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::SupplyChoice)?;
         self.require_current(run)?;
-        Ok(self.advance(run, below))
+        self.advance_after_external_grant(run, below)
     }
 
     /// 仅推进已由外层结算的节点，不含胜负和进度。环境倒计时须使用 finish_node。
@@ -702,7 +721,20 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_settlement_stage()?;
         self.require_current(run)?;
-        Ok(self.advance(run, below))
+        self.advance_after_external_grant(run, below)
+    }
+
+    fn advance_after_external_grant(
+        &mut self,
+        run: &mut RunState,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, WrongRouteStage> {
+        let entry_gold = self.next_cipher_gold(run, run.cipher_coins());
+        run.coins().checked_add(entry_gold).ok_or(WrongRouteStage {
+            expected: self.stage,
+            actual: RouteStage::BalanceOverflow,
+        })?;
+        Ok(self.advance(run, entry_gold, below))
     }
 
     pub(crate) fn require_stage(&self, expected: RouteStage) -> Result<(), WrongRouteStage> {
@@ -742,7 +774,29 @@ impl RouteProgress {
         }
     }
 
-    fn advance(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
+    fn next_cipher_gold(&self, run: &RunState, charge: u32) -> u32 {
+        // 额外补给与首领共用下标，选完补给才正式入场。
+        let enters_boss = if self.environment == EnvironmentRoute::SupplyBeforeBoss {
+            self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss
+        } else {
+            ROUTE
+                .get(self.index + 1)
+                .is_some_and(|next| next.kind == NodeKind::Boss)
+        };
+        if enters_boss {
+            run.cipher_gold(charge)
+        } else {
+            0
+        }
+    }
+
+    fn advance(
+        &mut self,
+        run: &mut RunState,
+        entry_gold: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> RouteChange {
+        run.coins += entry_gold;
         self.record_step(run);
         // 额外补给和首领共用一个位置。末关也要先进入首领战，再判断路线结束。
         if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
@@ -778,10 +832,6 @@ impl RouteProgress {
     }
 
     fn enter(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
-        // 额外补给与首领共用路线下标。仅在选完补给、正式进入首领时发放一次。
-        if ROUTE[self.index].kind == NodeKind::Boss {
-            run.grant_cipher_gold();
-        }
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
         run.enter_svarog_node();
