@@ -257,20 +257,22 @@ fn reveal(refund: bool, share: bool) -> Vec<Effect> {
         effects.push(Effect::SkillPoints { amount: n(1.) });
     }
     if share {
-        effects.push(share_pearls());
+        effects.extend(share_pearls());
     }
     effects
 }
 
-/// 本人已经持有行迹增伤，二魂仅给其余在场队友补发同源转化。
-fn share_pearls() -> Effect {
-    Effect::WithTargets {
-        selection: TargetSelection::new(TargetSide::Friendly),
-        effects: vec![when(
-            absent(PEARLS, ContextTarget),
-            vec![grant(SHARE, ContextTarget)],
-        )],
-    }
+/// 4.8 本体 Ability 第 2453 行。全队光环包含暂时不可选的队友和忆灵，排除战斗事件。
+/// 移除本人名下的共享效果，保留自身行迹提供的增伤。
+fn share_pearls() -> Vec<Effect> {
+    vec![
+        grant(SHARE, Target::TeamAuraRecipients),
+        Effect::RemoveModifier {
+            id: SHARE.into(),
+            target: SelfUnit,
+            from_any_source: false,
+        },
+    ]
 }
 
 /// 普攻两段各半。战技先判定易伤，终结技先刷新结界再攻击并引爆已有状态。
@@ -465,7 +467,7 @@ pub(crate) fn install_kit(
             scene.add_trigger(Trigger::new(
                 "",
                 event,
-                vec![when(has(ZONE, SelfUnit), vec![share_pearls()])],
+                vec![when(has(ZONE, SelfUnit), share_pearls())],
             ));
         }
     }
@@ -549,25 +551,32 @@ pub(crate) fn install_kit(
         });
     }
     // Repeat 在循环入口固定笔数。清算期间的结界伤害仍派发事件，但不再次累计。
-    let flush = each(vec![when(
-        has(PENDING, ContextTarget),
-        vec![
-            set(RESOLVING.name(), n(1.)),
-            Effect::Repeat {
-                count: Expr::ModifierStacks {
+    // 4.8 本体 Ability 第 2360–2395 行。暂时不可选的敌人也在本次窗口结算并清空计数。
+    let flush = Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::AllIncludingUnselectable,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![when(
+            has(PENDING, ContextTarget),
+            vec![
+                set(RESOLVING.name(), n(1.)),
+                Effect::Repeat {
+                    count: Expr::ModifierStacks {
+                        id: PENDING.into(),
+                        target: ContextTarget,
+                    },
+                    effects: vec![when(has(PENDING, ContextTarget), tick)],
+                },
+                Effect::RemoveModifier {
                     id: PENDING.into(),
+                    from_any_source: false,
                     target: ContextTarget,
                 },
-                effects: vec![when(has(PENDING, ContextTarget), tick)],
-            },
-            Effect::RemoveModifier {
-                id: PENDING.into(),
-                from_any_source: false,
-                target: ContextTarget,
-            },
-            set(RESOLVING.name(), n(0.)),
-        ],
-    )]);
+                set(RESOLVING.name(), n(0.)),
+            ],
+        )],
+    };
     for event in [BattleEvent::AfterAttack, BattleEvent::NormalTurnStartEnd] {
         scene.add_trigger(Trigger::new(
             "",

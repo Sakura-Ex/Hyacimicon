@@ -169,6 +169,26 @@ fn opening_zone_adds_one_point_and_one_non_recursive_tick() {
 }
 
 #[test]
+fn hidden_enemy_takes_zone_damage_during_its_tick_without_carrying_it_forward() {
+    let mut b = build(S2);
+    b.traces.b1 = true;
+    let mut s = raw(S2, Front, 2);
+    s.waves[0][0].stats.speed = 150.;
+    allied_dots(&mut s, 1);
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new("f0", BattleEvent::WaveStart, vec![hide]));
+    let mut s = install(s, b);
+    let first = simulate(&s, 42).unwrap();
+    close(enemy_loss(&first, 0), 10. + 8. * 1.25 * 2.25);
+    close(state(&first, "sea").energy, 1.);
+    s.max_actions = 2;
+    let next = play(&s, &[(0, Basic, Some("f1"))]);
+    close(enemy_loss(&next, 0), enemy_loss(&first, 0));
+    close(state(&next, "sea").energy, 21.);
+}
+
+#[test]
 fn second_eidolon_shares_the_source_accuracy_bonus_only_during_the_zone() {
     for (rank, zone, hit, expected) in [
         (1, true, 1.2, 10.),
@@ -205,8 +225,31 @@ fn second_eidolon_shares_the_source_accuracy_bonus_only_during_the_zone() {
             BattleEvent::BattleStart,
             vec![accuracy],
         ));
-        let s = install(s, b);
-        close(enemy_loss(&play(&s, &[(1, Basic, None)]), 0), expected);
+        let opening = install(s.clone(), b.clone());
+        close(
+            enemy_loss(&play(&opening, &[(1, Basic, None)]), 0),
+            expected,
+        );
+        if !zone {
+            continue;
+        }
+        // 队友在展开结界时不可选，自己行动时恢复可选。比较两次截断的伤害差以扣除大招直伤。
+        let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new("a", BattleEvent::BattleStart, vec![hide]));
+        s.allies[1].actions[0].effects.insert(
+            0,
+            Effect::RevokeModifier {
+                id: "cw/status/hide".into(),
+            },
+        );
+        b.initial_energy = Some(110.);
+        b.traces.b1 = false;
+        let mut scene = install(s, b);
+        let before = play(&scene, &[(0, Ultimate, None)]);
+        scene.max_actions = 2;
+        let after = play(&scene, &[(0, Ultimate, None), (1, Basic, None)]);
+        close(enemy_loss(&after, 0) - enemy_loss(&before, 0), expected);
     }
 }
 
