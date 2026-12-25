@@ -473,7 +473,7 @@ cargo test --locked -p run-core hp_rounds_at_decimal_boundaries_without_rounding
 
 ## 战斗累计值与花园
 
-需要同时写回飞霄战勋和赛飞儿翻飞之币充能时使用 `finish_battle_with_counters`。首领入场前每满 15 点充能发放 1 金币。路线在结算前检查余额能否容纳入场金币和到期礼物，溢出时保留本次尝试。若首领前有额外补给，则在选择补给时检查入场金币。
+需要同时写回飞霄战勋和赛飞儿翻飞之币充能时使用 `finish_battle_with_counters`。首领入场前每满 15 点充能发放 1 金币。路线在结算前检查余额能否容纳入场金币、重复招募五费阿哈的返金和到期礼物，溢出时保留本次尝试。若首领前有额外补给，则在选择补给时检查入场金币。
 
 使用正式服编号时，在 `set_garden` 后调用 `CharacterCatalog::bind_s2_chimeras`，按基础池、扩展池的原顺序传入编号。目录校验数量、唯一性、普通与专属分类。自定义目录未绑定时保留原来的招聘与合成行为。
 

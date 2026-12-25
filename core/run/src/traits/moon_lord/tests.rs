@@ -552,3 +552,22 @@ fn only_a_successful_miracle_purchase_spends_the_node_limit() {
     run.refresh_shop(|_| 0);
     assert_eq!(miracle(&run).id(), 301);
 }
+
+#[test]
+fn boss_entry_reserves_cipher_and_recurring_aha_gold_together() {
+    let (mut run, rules) = setup();
+    reach_five(&mut run, rules.aha);
+    run.recurring_recruits.push(rules.aha);
+    run.set_coins(u32::MAX - 5);
+    let reserved = run.checked_entry_gold(1, None, None).unwrap();
+    assert_eq!(reserved, 6);
+    assert!(matches!(
+        run.advance_environment_countdown(1, 0, reserved),
+        Err(crate::route::FinishNodeError::BalanceOverflow)
+    ));
+    assert_eq!(run.coins(), u32::MAX - 5);
+    assert_eq!(
+        run.checked_entry_gold(1, Some(rules.aha), Some(rules.aha)),
+        Some(16)
+    );
+}
