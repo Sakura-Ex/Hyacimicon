@@ -238,8 +238,14 @@ impl FinaleRules {
             }
         }
         if let Some(d) = &self.designation {
+            let mut actions = owner.actions.iter().filter(|a| a.id == d.action);
             if d.action.is_empty()
-                || owner.actions.iter().filter(|a| a.id == d.action).count() != 1
+                || !matches!(actions.next(), Some(a) if a.kind == ActionKind::Skill)
+                || actions.next().is_some()
+                || !m
+                    .ally_target_actions
+                    .get(&owner.id)
+                    .is_some_and(|ids| ids.contains(&d.action))
                 || d.status.is_empty()
                 || !m.modifier_definitions.contains_key(&d.status)
                 || d.weights.values().any(|w| !w.is_finite())

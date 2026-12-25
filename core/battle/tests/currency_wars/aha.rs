@@ -1054,3 +1054,31 @@ fn finale_replay_uses_resolved_rules_without_character_builds() {
     let run = |input| serde_json::to_value(simulate(input, 42).unwrap()).unwrap();
     assert_eq!(run(&s), run(&restored));
 }
+
+#[test]
+fn designation_requires_a_skill_registered_for_friendly_targets() {
+    let mut missing = full_scene();
+    let mut basic = missing.clone();
+    basic
+        .mechanics
+        .finale
+        .as_mut()
+        .unwrap()
+        .designation
+        .as_mut()
+        .unwrap()
+        .action = AHA_BASIC.into();
+    let mut friendly_basic = basic.clone();
+    friendly_basic
+        .mechanics
+        .ally_target_actions
+        .get_mut("aha")
+        .unwrap()
+        .insert(AHA_BASIC.into());
+    missing.mechanics.ally_target_actions.clear();
+    for scene in [basic, friendly_basic, missing] {
+        assert!(
+            matches!(simulate(&scene, 42), Err(e) if e.contains("invalid teammate designation"))
+        );
+    }
+}
