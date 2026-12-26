@@ -57,6 +57,36 @@ fn eagle_advances_only_the_wearer_after_their_ultimate() {
 }
 
 #[test]
+fn eagles_advance_during_its_turn_does_not_carry_into_the_next_bar() {
+    // 首次普攻回满能量。当次普通回合还未收尾时插入终结技，当前行动距离已是零。
+    let mut s = dressed("110", "synthetic-inner", 100.);
+    s.waves[0][0].stats.speed = 40.;
+    ready_ultimate(&mut s.allies[0]);
+    s.allies[0].initial_energy = 0.;
+    s.allies[0].actions[0].energy_gain = 100.;
+    s.max_actions = 3;
+    let result = settle(&s);
+    close(result.elapsed_av, 200.);
+    #[cfg(feature = "diagnostics")]
+    {
+        let trace = reload_and_run(&s, true);
+        let advance = trace
+            .events
+            .iter()
+            .find(|event| event.kind == "advance")
+            .unwrap();
+        let end = trace
+            .events
+            .iter()
+            .find(|event| event.kind == "normal_turn_end")
+            .unwrap();
+        close(advance.av, 100.);
+        close(advance.amount.unwrap(), 0.);
+        assert!(advance.index < end.index);
+    }
+}
+
+#[test]
 fn thief_adds_both_static_tiers_and_regenerates_on_break_only() {
     for (remaining, energy, damage) in [(10., 3.15, 264.), (20., 0., 0.)] {
         let mut s = fire_break("111", "308", 150.);
