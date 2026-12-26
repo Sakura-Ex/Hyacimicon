@@ -125,7 +125,11 @@ impl AventurineSp {
         })
     }
     pub(crate) fn cap(self) -> f64 {
-        if self.rank >= 2 { 50. } else { 30. }
+        if self.rank >= 2 {
+            50.
+        } else {
+            30.
+        }
     }
 }
 fn buff(property: Property, value: f64, ticks: u32) -> ModifierDefinition {

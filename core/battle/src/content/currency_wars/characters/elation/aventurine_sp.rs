@@ -1,7 +1,7 @@
 //! 货币战争 S2 前台砂金·戏浪（151302）。按星级配置欢愉度、笑点和好活当赏，
 //! 按整队的欢愉角色数设置阿哈时刻的速度加成。对应 GridFightRoleStar 与 GridFightFrontSkill。
 use crate::{
-    content::characters::elation::aventurine_sp::{Activation, Reactions, assembly},
+    content::characters::elation::aventurine_sp::{assembly, Activation, Reactions},
     content::prelude::*,
 };
 

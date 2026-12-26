@@ -2,9 +2,9 @@
 use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
+use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
-use battle_core::{content::*, engine::simulate, model::*};
 
 fn build(id: u32) -> CharacterBuild {
     super::elation_build(UnitId(0), id)

@@ -1,7 +1,7 @@
 //! 砂金·戏浪按施放、攻击结束和行动结束分别结算消耗、队友奖励与自身热意。
 //! 计数器按持有者隔离，热意在阿哈时刻外跨档时可以排队多次。
 use super::*;
-use crate::model::performers::{Context, Panel, Values, registration::*};
+use crate::model::performers::{registration::*, Context, Panel, Values};
 use crate::model::performers::{Counters, ResourceId};
 
 #[derive(Default)]
