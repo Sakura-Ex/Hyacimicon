@@ -57,8 +57,8 @@ fn counts_only_equipped_instances_and_effective_mapped_groups() {
         (RelicSlot::Body, RelicMainStat::CritRate, "101"),
         (RelicSlot::Feet, RelicMainStat::Spd, "102"),
         (RelicSlot::Feet, RelicMainStat::Spd, "101"),
-        (RelicSlot::PlanarSphere, RelicMainStat::Hp, "308"),
-        (RelicSlot::LinkRope, RelicMainStat::Atk, "308"),
+        (RelicSlot::PlanarSphere, RelicMainStat::HpPercent, "308"),
+        (RelicSlot::LinkRope, RelicMainStat::AtkPercent, "308"),
     ]
     .into_iter()
     .enumerate()
@@ -72,6 +72,11 @@ fn counts_only_equipped_instances_and_effective_mapped_groups() {
         substats: BTreeMap::new(),
     })
     .collect();
+    assert!(
+        inventory
+            .iter()
+            .all(|relic| relic.mainstat.supports_slot(relic.slot))
+    );
     let owned = |ids: &[&str]| PlayableRelicGroup::Owned {
         instance_ids: ids.iter().map(|id| (*id).into()).collect(),
     };
