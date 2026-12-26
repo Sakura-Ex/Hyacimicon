@@ -7,8 +7,11 @@ pub(in crate::engine) use segment::DamageBatch;
 
 enum DamageOrigin {
     Direct,
-    Additional { counts_as_hit: bool },
-    Shared,
+    Additional {
+        counts_as_hit: bool,
+    },
+    /// 保留原目标，后续回调使其退场时一并取消旧生命的分摊。
+    Shared(UnitId),
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -517,7 +520,7 @@ impl<F: DamageFormula> State<'_, F> {
                     target,
                     action,
                     DamageResult { amount, ..*hit },
-                    DamageOrigin::Shared,
+                    DamageOrigin::Shared(victim),
                 )?;
             }
         }
@@ -871,7 +874,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
         match origin {
             DamageOrigin::Direct => {}
-            DamageOrigin::Shared => {
+            DamageOrigin::Shared(_) => {
                 report.shared = true;
                 report.counts_as_hit = false;
             }

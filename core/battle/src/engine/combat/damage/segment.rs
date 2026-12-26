@@ -13,6 +13,7 @@ struct PlannedHit {
     victim: UnitId,
     hit: DamageResult,
     origin: DamageOrigin,
+    dot_lives: Option<(UnitId, u8, u8)>,
     scope: HitScope,
     element: Option<Element>,
     attack_type: Option<AttackType>,
@@ -84,7 +85,7 @@ impl<F: DamageFormula> State<'_, F> {
         origin: DamageOrigin,
     ) -> Result<(), String> {
         // 受击前回调也可能刚刚安装分摊。
-        if matches!(origin, DamageOrigin::Shared) {
+        if matches!(origin, DamageOrigin::Shared(_)) {
             batch.shared = true;
         }
         if !batch.shared {
@@ -92,7 +93,19 @@ impl<F: DamageFormula> State<'_, F> {
                 .resolve_damage(actor, victim, action, hit, origin)
                 .map(|_| ());
         }
+        let dot_lives = (self.damage_attack_type == Some(AttackType::Dot)).then(|| {
+            let original = match origin {
+                DamageOrigin::Shared(target) => target,
+                _ => victim,
+            };
+            (
+                original,
+                self.units[original.index()].revivals_left,
+                self.units[victim.index()].revivals_left,
+            )
+        });
         batch.hits.push(PlannedHit {
+            dot_lives,
             actor,
             victim,
             hit,
@@ -128,12 +141,24 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_planned_hits(
         &mut self,
         action: crate::engine::EffectOrigin<'_>,
-        hits: Vec<PlannedHit>,
+        mut hits: Vec<PlannedHit>,
     ) -> Result<(), String> {
+        // 后续目标的 BeforeDotHit 可能改变先前目标或分摊者的生命。
+        // 整段扣血前统一复查，避免本段前一份伤害影响同段其他已确定的份额。
+        hits.retain(|plan| {
+            let current = |id: UnitId, lives| {
+                let unit = &self.units[id.index()];
+                unit.alive() && unit.revivals_left == lives
+            };
+            plan.dot_lives
+                .is_none_or(|(original, lives, recipient_lives)| {
+                    current(original, lives) && current(plan.victim, recipient_lives)
+                })
+        });
         let mut applied = Vec::with_capacity(hits.len());
         for plan in hits {
             // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。
-            if matches!(plan.origin, DamageOrigin::Shared)
+            if matches!(plan.origin, DamageOrigin::Shared(_))
                 && !self.units[plan.victim.index()].ally
                 && !self.units[plan.victim.index()].alive()
                 && plan

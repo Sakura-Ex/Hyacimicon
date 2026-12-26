@@ -532,3 +532,49 @@ fn check_before_dot_revive(mut s: Scenario, victim: UnitId) {
     assert_eq!(state(&r, victim).revivals_left, 0);
     close(state(&r, victim).hp, 500.);
 }
+
+#[test]
+fn later_dot_callback_cancels_the_prior_lifes_hit_and_share() {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action(
+        "dot",
+        vec![Effect::InstantDot {
+            element: Fire,
+            ratio: 1.,
+            target: Target::AllEnemies,
+        }],
+    )];
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    war_buff(&mut s, "share", &[]);
+    s.mechanics.damage_shares.insert("share".into(), 0.5);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "share".into(),
+            target: Target::AllAllies,
+            stacks: Expression::Constant { value: 1. },
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDotHit,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, UnitId(0)).revivals_left, 0);
+    close(state(&r, UnitId(0)).hp, 500.);
+    close(state(&r, UnitId(1)).hp, 995.);
+    // 第三人承受自身的 10 点和第二人的 5 点，第一人旧生命的分摊已取消。
+    close(state(&r, UnitId(2)).hp, 985.);
+}
