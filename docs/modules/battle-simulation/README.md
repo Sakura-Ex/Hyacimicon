@@ -118,6 +118,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 屏障
 
+技能持续伤害可用 `Property::BaseDamageDot(element)` 在施加时保存表达式给出的每层基础伤害。自然结算和引爆按 `ByBaseDamage` 处理，保留原施加者、属性、持续伤害事件、分摊及护盾结算。`StackMode::Independent` 让同源每次施加各自计层、计时和取快照。查询、延长、引爆按实际实例的元素筛选，虚数等特殊元素也可匹配。普通攻击力倍率持续伤害和击破持续伤害仍限物理、火、雷、风。
+
 `Property::BlockDamageExcludeDot` 使持有者在分摊和扣盾前抵挡普通伤害、真实伤害和直接击破伤害。技能及击破持续伤害的自然结算和引爆均可穿透。锁定韧性时同时配置 `Property::ToughnessLock`。
 
 用 `ModifierTrigger` 监听 `AfterBeingAttacked`，以 `Condition::TriggeredBlockDamage` 判断该目标在本攻击组是否实际抵挡过正伤害，再由状态决定扣次或移除。一次多段攻击按受击组判断，群攻逐人记录。前台角色的充能保护仍由 `GuardAttackTarget` 处理。

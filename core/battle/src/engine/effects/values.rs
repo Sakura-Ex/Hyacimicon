@@ -439,7 +439,6 @@ impl<F: DamageFormula> State<'_, F> {
                 })?
             }
             Condition::HasDot { element, target } => {
-                element.validate_dot()?;
                 self.any_status_target(actor, target, |unit| unit.modifiers.has_dot(*element))?
             }
             Condition::Compare {

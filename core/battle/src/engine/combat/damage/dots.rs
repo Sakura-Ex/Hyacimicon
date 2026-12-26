@@ -47,7 +47,7 @@ impl<F: DamageFormula> State<'_, F> {
             source: actor,
             element,
             base_per_stack,
-            attacker,
+            attacker: Some(attacker),
         })
     }
 
@@ -55,16 +55,11 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         victim: UnitId,
         dot: &DotSnapshot,
-        multiplier: f64,
+        attacker: &Stats,
+        base: f64,
     ) -> Result<(math::DamageInput, f64), String> {
-        let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
-        let (mut input, retention) = self.hit_input(
-            Some(dot.source),
-            victim,
-            base,
-            &dot.attacker,
-            Some(dot.element),
-        )?;
+        let (mut input, retention) =
+            self.hit_input(Some(dot.source), victim, base, attacker, Some(dot.element))?;
         input.independent_multiplier += self.team_dot_bonus(dot.source)?;
         input.damage_bonus += self.units[dot.source.index()]
             .modifiers
@@ -118,8 +113,12 @@ impl<F: DamageFormula> State<'_, F> {
         dot: &DotSnapshot,
         multiplier: f64,
     ) -> Result<(), String> {
+        let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
         let calculate = |state: &mut Self, victim| {
-            let (input, retention) = state.dot_input(victim, dot, multiplier)?;
+            let Some(attacker) = &dot.attacker else {
+                return Ok(DamageResult::plain(base));
+            };
+            let (input, retention) = state.dot_input(victim, dot, attacker, base)?;
             state.calculate_damage(HitContext {
                 actor: dot.source,
                 victim,

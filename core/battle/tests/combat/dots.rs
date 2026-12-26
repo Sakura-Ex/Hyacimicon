@@ -385,7 +385,6 @@ fn invalid_dot_configuration_fails() {
     for invalid in [
         detonate(-1., None),
         detonate(f64::NAN, None),
-        detonate(1., Some(Quantum)),
         Effect::InstantDot {
             element: Ice,
             ratio: 1.,
@@ -433,4 +432,48 @@ fn periodic_damage_stops_on_the_old_health_bar_before_the_boss_acts() {
     close(boss.hp, 500.);
     assert!(boss.modifiers.is_empty());
     close(state(&r, UnitId(0)).hp, 983.);
+}
+
+#[test]
+fn independent_base_dots_keep_each_amount_through_detonation_and_expire() {
+    let mut s = scene();
+    let dot = s.mechanics.modifier_definitions.get_mut("wind").unwrap();
+    dot.stack_mode = StackMode::Independent;
+    dot.max_stacks = 1;
+    dot.lifetime.as_mut().unwrap().ticks = 1;
+    dot.properties[0] = PropertyChange {
+        property: Property::BaseDamageDot(Imaginary),
+        value: Expression::Variable { key: "base".into() },
+    };
+    let set = |value| Effect::SetDynamicValue {
+        key: "base".into(),
+        target: Target::SelfUnit,
+        value: Expression::Constant { value },
+    };
+    s.allies[0].stats.damage_bonus = 3.;
+    s.mechanics
+        .element_profiles
+        .get_mut(&UnitId(3))
+        .unwrap()
+        .resistance
+        .insert(Imaginary, 0.8);
+    s.allies[0].actions = vec![
+        action(
+            "apply",
+            vec![set(10.), apply("wind"), set(30.), apply("wind"), set(90.)],
+        ),
+        idle(),
+    ];
+    s.allies[0].actions[0].kind = ActionKind::Skill;
+    s.allies[0].actions[0].sp_cost = 1;
+    s.ally_skill_points.initial = 1;
+    s.allies[1].actions = vec![action("half", vec![detonate(0.5, Some(Imaginary))])];
+    s.allies[2].actions = vec![idle()];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 980.);
+    assert_eq!(state(&r, UnitId(3)).modifiers.len(), 2);
+    s.max_av = 205.;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 940.);
+    assert!(state(&r, UnitId(3)).modifiers.is_empty());
 }

@@ -1729,7 +1729,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 turns,
                 target,
             } => {
-                element.validate_dot()?;
                 self.for_each_effect_target(actor, action, target, |state, victim| {
                     for m in &mut state.units[victim.index()].modifiers.instances {
                         if m.dot_element() == Some(element) {
@@ -1753,9 +1752,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid detonation ratio".into());
-                }
-                if let Some(element) = element {
-                    element.validate_dot()?;
                 }
                 if ratio > 0. {
                     self.for_each_effect_target(actor, action, target, |state, victim| {

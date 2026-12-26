@@ -83,6 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Property::Conversion { .. }
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
+                        | Property::BaseDamageDot(_)
                         | Property::CappedBleed { .. }
                 )
             })
@@ -274,17 +275,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.prepare_speed(recipient, definition.uses_base_speed())?;
             }
-            let snapshot = match dot {
-                Some((element, ratio)) => Some(
-                    match self
-                        .effect_modifiers(recipient, summon)
+            let snapshot = if let Some((element, change)) = dot {
+                let prior = if definition.stack_mode == StackMode::Independent {
+                    None
+                } else {
+                    self.effect_modifiers(recipient, summon)
                         .dot_snapshot(key, actor)
-                    {
-                        Some(snapshot) => snapshot.clone(),
-                        None => self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?,
-                    },
-                ),
-                None => None,
+                        .cloned()
+                };
+                Some(if let Some(snapshot) = prior {
+                    snapshot
+                } else {
+                    let value = self.evaluate(actor, &change.value)?;
+                    if matches!(change.property, Property::BaseDamageDot(_)) {
+                        if !value.is_finite() || value < 0. {
+                            return Err("invalid base DOT damage".into());
+                        }
+                        crate::modifiers::DotSnapshot {
+                            source: actor,
+                            element,
+                            base_per_stack: value,
+                            attacker: None,
+                        }
+                    } else {
+                        self.capture_dot(actor, element, value)?
+                    }
+                })
+            } else {
+                None
             };
             if summon.is_none()
                 && contributions
