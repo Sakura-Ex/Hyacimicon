@@ -530,14 +530,16 @@ fn buffs(
             0,
             vec![change(Property::Bonus(Attribute::Resistance), -0.2)],
         )?;
-        scene.add_trigger(Trigger::new(
-            b.owner,
-            BattleEvent::EnemyEntered,
-            vec![when(
-                Condition::HasSummon { target: SelfUnit },
-                vec![grant(RES, EventTarget)],
-            )],
-        ));
+        for event in [BattleEvent::EnemyEntered, BattleEvent::EnemyPhaseChanged] {
+            scene.add_trigger(Trigger::new(
+                b.owner,
+                event,
+                vec![when(
+                    Condition::HasSummon { target: SelfUnit },
+                    vec![grant(RES, EventTarget)],
+                )],
+            ));
+        }
         scene.add_trigger(Trigger {
             subject: Some(b.owner.into()),
             ..Trigger::new(b.owner, BattleEvent::Death, vec![revoke(RES)])
@@ -549,7 +551,7 @@ fn buffs(
                 BattleEvent::Revive,
                 vec![when(
                     Condition::HasSummon { target: SelfUnit },
-                    vec![grant(RES, AllEnemies)],
+                    vec![grant(RES, Target::EnemyAuraRecipients)],
                 )],
             )
         });
@@ -573,7 +575,7 @@ fn buffs(
         opening.push(grant(DRUNK, AllEnemies));
     }
     if (r.wars || b.technique) && b.eidolons >= 6 {
-        opening.push(grant(RES, AllEnemies));
+        opening.push(grant(RES, Target::EnemyAuraRecipients));
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     emergency(scene, b, r, id)
@@ -602,7 +604,7 @@ fn actions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: &Rates, id: &s
         );
         skill.push(control(id, true, false));
         if b.eidolons >= 6 {
-            skill.push(grant(RES, AllEnemies));
+            skill.push(grant(RES, Target::EnemyAuraRecipients));
         }
     }
     skill.push(r.allies(vec![r.skill_heal.effect()]));

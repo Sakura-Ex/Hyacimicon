@@ -395,3 +395,29 @@ fn trace_and_season_rescue_share_the_hit_but_keep_independent_charges() {
     close(loss(&r, 0), 60.);
     close(state(&r, A).hp, 1000.);
 }
+
+#[test]
+fn sixth_rank_resistance_aura_survives_a_phase_that_clears_statuses() {
+    let mut b = build(S2);
+    b.eidolons = 6;
+    let mut s = raw(Front, 1, 300.);
+    s.waves[0][0].initial_hp = 1.;
+    s.mechanics.enemy_phases.insert(
+        F,
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            clear_modifiers: true,
+            ..Default::default()
+        }],
+    );
+    let r = play(&setup(s, b, 1), &[(0, Basic, Some(F))]);
+    let foe = state(&r, F);
+    assert_eq!(foe.phase, 2);
+    assert_eq!(
+        foe.modifiers
+            .iter()
+            .filter(|m| m.id == "lingsha.resistance_down")
+            .count(),
+        1
+    );
+}
