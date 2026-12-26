@@ -1,6 +1,6 @@
 # 角色开发与进度
 
-[单场战斗](README.md)支持两种输入。手写场景直接提供动作和效果。使用已实现的角色时，先由调用方准备参战实例、面板、装备归属、站位和羁绊，再用 [`CharacterBuild` 和 `TeamBuild`](../../../core/battle/src/content/assembly/lineup.rs) 组装阵容。
+[单场战斗](README.md)支持直接编写动作和效果，也支持按角色定义组装阵容。从空阵容开始时，用 [`UnitDefinition`](../../../core/battle/src/content/assembly/units.rs) 提供每位队员的面板、角色配置、光锥和遗器套装，调用 `scene.install_units(&units, team, catalog)?`。下文的 `CharacterBuild` 流程适用于已有具名队员的场景。
 
 ## 选择角色和站位
 
@@ -44,7 +44,7 @@
 
 ## 光锥输入
 
-通过 `CharacterBuild.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/content/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。当前组装沿用调用方提供的面板，光锥被动留待接入。
+通过 `UnitDefinition.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/content/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。调用方提供静态面板，并在 [`UnitCatalog.light_cones`](../../../core/battle/src/content/assembly/units.rs) 中为每个使用的光锥编号提供一条 `LightConeRule`。前台按转化后的实际命途匹配，后台匹配 `LightConeTarget::Back`。匹配成功后，安装函数通过 [`UnitSetup`](../../../core/battle/src/content/assembly/unit_setup.rs) 登记被动效果。参见[装配回归用例](../../../core/battle/tests/units.rs)。
 
 ## 新增角色
 
