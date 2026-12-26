@@ -107,8 +107,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let owner = op.actor;
         let action = self.units[owner.index()].spec.actions.get(op.action);
         // 指定和自动选择的队友都在交权时确定。付款监听可以使其退场，不能改选另一名队友。
-        let primary = if self.targets_allies(owner, action) {
-            self.bind_primary(owner, action, primary, false)?
+        let primary = if self.targets_allies(owner, op.action) {
+            self.bind_primary(owner, op.action, primary)?
         } else {
             primary
         };

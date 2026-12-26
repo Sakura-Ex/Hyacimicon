@@ -787,3 +787,73 @@ fn actor_clock_rejects_axis_names_and_strings_as_unit_ids() {
     input["mechanics"]["turn_ticks_on_actor"] = serde_json::json!([0]);
     serde_json::from_value::<Scenario>(input).unwrap();
 }
+
+#[test]
+fn summon_with_the_designation_action_uses_the_owners_teammate_rule() {
+    let mut s = opening_summon();
+    s.allies.push(unit(UnitId(1), 90.));
+    number_enemies(&mut s);
+    s.max_av = 60.;
+    let summon = &mut s.mechanics.traditional_summons[0];
+    summon.speed = 200.;
+    summon.action.effects = vec![Effect::SetDynamicValue {
+        key: "selected".into(),
+        target: Target::AbilityTarget,
+        value: battle_core::expression::Expression::Constant { value: 1. },
+    }];
+    let name = summon.action.id.clone();
+    s.allies[0].actions.extend([
+        Action {
+            kind: ActionKind::Skill,
+            ..action(&name, vec![])
+        },
+        Action {
+            kind: ActionKind::Elation,
+            ..action("finale", vec![])
+        },
+    ]);
+    damage_mark(&mut s, "designated", 0.);
+    s.mechanics
+        .ally_target_actions
+        .insert(UnitId(0), [name.clone()].into_iter().collect());
+    s.mechanics.aha_moment = Some(AhaMoment {
+        speed: 1.,
+        base_damage: 1.,
+        bonus_source: None,
+        bonuses: Default::default(),
+        elation: Default::default(),
+        emanator_status: None,
+        performers: vec![],
+    });
+    s.mechanics.finale = Some(FinaleRules {
+        owner: UnitId(0),
+        action: "finale".into(),
+        enhanced: false,
+        borrow: None,
+        team_merrymaking: 0.,
+        ally_banger_ratio: 0.,
+        speed_tiers: vec![],
+        promotion: None,
+        reward: None,
+        designation: Some(DesignationRules {
+            action: name,
+            status: "designated".into(),
+            refresh_sp: 0,
+            weights: Default::default(),
+            elements: Default::default(),
+            attack_alias: AttackType::Direct,
+            elation: 0.,
+            crit_damage: 0.,
+        }),
+    });
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(
+        state(&result, UnitId(1))
+            .dynamic_values
+            .get(&"selected".into()),
+        Some(&1.)
+    );
+    assert!(!state(&result, UnitId(2))
+        .dynamic_values
+        .contains_key(&"selected".into()));
+}

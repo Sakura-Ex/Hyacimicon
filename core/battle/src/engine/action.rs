@@ -1,9 +1,11 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
 use super::{modifier_index::ModifierIndex, ModifierId};
 use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Mechanics};
+use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
 
+use super::declarations::{Declaration, Requests};
 type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
 
 /// 当前执行者动作表中的下标。与单位实例或召唤轴一起使用，换阶段时清理旧请求。
@@ -34,12 +36,25 @@ pub(in crate::engine) struct BoundBreath<'a> {
 }
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
+    pub ally: Option<&'a AllyActionRule>,
+    pub designation: Option<&'a DesignationRules>,
+    pub friendly: bool,
+    pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
+    pub preference: Option<&'a AllyPreference>,
+    pub bonuses: Vec<(ModifierId, f64, f64)>,
+    pub enemy: Option<&'a EnemyScore>,
+    pub scoring: Option<BlastScoring>,
+    pub strong: bool,
+    pub mark: Option<ModifierId>,
+    pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
     pub event_name: Option<EventNameId>,
     pub requirement: Option<(ModifierId, bool)>,
     pub skip: Option<(ModifierId, Option<u8>)>,
     pub form_checks: Option<&'a [Condition]>,
-    pub alive_insert: bool,
+    pub enhanced_form_basic: bool,
+    pub ability: Option<&'a super::InsertAbilityRule>,
+    pub priorities: Vec<&'a super::InsertActionRule>,
     pub ally_status: Option<(ModifierId, u8)>,
     pub blast: Option<(&'a AutoBlastAttack, BlastScoring, BlastScoring)>,
     pub marked: Option<(&'a AutoMarkedAttack, BlastScoring, ModifierId)>,
@@ -48,6 +63,7 @@ pub(super) struct Selection<'a> {
 /// 规则跟随动作表一起替换。同名动作仅在当前表内解析。
 #[derive(Default)]
 pub(super) struct Choices<'a> {
+    requests: HashMap<Declaration<'a>, ActionId>,
     pub combo: Option<BoundCombo<'a>>,
     pub charge: Option<BoundCharge<'a>>,
     pub breath: Option<BoundBreath<'a>>,
@@ -89,6 +105,7 @@ impl<'a> ActionTable<'a> {
         m: &'a Mechanics,
         modifiers: &ModifierIndex<'a>,
         events: &EventNames<'a>,
+        requests: &Requests<'a>,
     ) -> Result<(), String> {
         let modifier = |id: &String| {
             modifiers
@@ -108,6 +125,14 @@ impl<'a> ActionTable<'a> {
                 .transpose()?,
             ..Choices::default()
         };
+        // 仅唯一匹配可以直接取槽位。同名候选保留按顺序筛选或报歧义的语义。
+        if let Some(names) = &self.names {
+            for (&name, ids) in names.iter() {
+                if let ([slot], Some(refs)) = (ids.as_slice(), requests.get(name)) {
+                    choices.requests.extend(refs.iter().map(|&r| (r, *slot)));
+                }
+            }
+        }
         let unique = |name: &str, kind: ActionKind| {
             let mut hits = self.named(name);
             match (hits.next(), hits.next()) {
@@ -217,29 +242,73 @@ impl<'a> ActionTable<'a> {
                     })
                 })
                 .transpose()?;
-            let ally_status = m
-                .ally_action_rules
-                .get(&owner)
-                .and_then(|r| r.get(&a.id))
+            let ally = m.ally_action_rules.get(&owner).and_then(|r| r.get(&a.id));
+            let ally_status = ally
                 .and_then(|r| r.required_status.as_ref())
                 .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
                 .transpose()?;
+            let bonuses = ally
+                .into_iter()
+                .flat_map(|r| &r.score_modifiers)
+                .filter_map(|(key, add, mul)| Some((modifiers.resolve(key)?, *add, *mul)))
+                .collect();
+            let strong = m
+                .strong_enemy_targets
+                .get(&owner)
+                .and_then(|r| r.get(&a.id));
+            let mark = strong
+                .or_else(|| m.enemy_target_modifiers.get(&owner)?.get(&a.id))
+                .and_then(|id| modifiers.resolve(id));
+            let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
             choices.selections.push(Selection {
+                ally,
+                bonuses,
+                mark,
+                strong: strong.is_some(),
+                friendly: m
+                    .ally_target_actions
+                    .get(&owner)
+                    .is_some_and(|r| r.contains(&a.id)),
+                weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
+                preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
+                enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),
+                designation: m
+                    .finale
+                    .as_ref()
+                    .filter(|f| f.owner == owner)
+                    .and_then(|f| f.designation.as_ref())
+                    .filter(|r| r.action == a.id),
+                scoring: scores.and_then(|r| r.get(&a.id)).copied(),
+                heal_attack: match heal {
+                    Some(AutoHeal::CompareAttack { attack, .. }) => {
+                        scores.and_then(|r| r.get(attack)).copied()
+                    }
+                    _ => None,
+                },
                 event_name: events.lookup(&a.id),
                 requirement,
                 skip,
                 ally_status,
                 form_checks: form.and_then(|r| r.required.get(&a.id)).map(Vec::as_slice),
-                alive_insert: m
-                    .insert_ability(owner, &a.id)
-                    .is_some_and(|r| r.permission == super::InsertPermission::Alive),
+                enhanced_form_basic: m
+                    .resource_forms
+                    .get(&owner)
+                    .is_some_and(|f| f.enhanced_basic == a.id),
+                ability: m.insert_ability(owner, &a.id),
+                priorities: m
+                    .insert_action_priorities
+                    .get(&owner)
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r.action == a.id)
+                    .collect(),
                 request_only: m
                     .request_only_actions
                     .get(&owner)
                     .is_some_and(|ids| ids.contains(&a.id)),
                 blast,
                 marked,
-                heal: m.auto_healing.get(&owner).and_then(|r| r.get(&a.id)),
+                heal,
             });
         }
         self.choices = Arc::new(choices);
@@ -265,13 +334,21 @@ impl<'a> ActionTable<'a> {
         self.iter().enumerate().map(|(i, a)| (ActionId(i), a))
     }
 
+    /// 按声明名枚举候选，供请求绑定和同名动作消歧。已绑定的声明优先取缓存槽位。
+    /// 已有当前表的 `ActionId` 时直接用 `get`，遍历动作并保留编号用 `entries`。
     pub(super) fn named(&self, name: &str) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
-        let ids = self.names.as_ref().and_then(|names| names.get(name));
-        ids.map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|&id| (id, self.get(id)))
+        let slot = self.choices.requests.get(&Declaration(name)).copied();
+        let other = match slot {
+            Some(_) => None,
+            None => self.names.as_ref().and_then(|names| names.get(name)),
+        };
+        slot.into_iter()
+            .chain(other.into_iter().flatten().copied())
+            .map(|id| (id, self.get(id)))
     }
 
+    /// 从同名候选中选出首个满足条件的槽位。需要唯一动作时还要检查是否存在第二项。
+    /// 已有当前表的 `ActionId` 时用 `get`。转阶段换表后应从新表重新绑定。
     pub(super) fn find(
         &self,
         name: &str,
@@ -297,12 +374,15 @@ pub(super) struct EventNameId(usize);
 pub(super) struct EventNames<'a>(Option<Arc<HashMap<&'a str, EventNameId>>>);
 
 impl<'a> EventNames<'a> {
+    /// 建场时把监听声明的名称登记为 `EventNameId`。匹配事件时直接比较已绑定的编号。
     pub(super) fn bind(&mut self, name: &'a str) -> EventNameId {
         let names = Arc::make_mut(self.0.get_or_insert_with(Arc::default));
         let next = EventNameId(names.len());
         *names.entry(name).or_insert(next)
     }
 
+    /// 按事件名查询监听编号。动作已绑定时沿用其 `event_name`。
+    /// `EventNameId` 在本场按名称共享，不能用单个动作表的 `ActionId` 代替。
     pub(super) fn lookup(&self, name: &str) -> Option<EventNameId> {
         self.0.as_ref()?.get(name).copied()
     }

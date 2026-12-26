@@ -32,65 +32,41 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 指定状态重新分配时清理原队员身上的标记，包括暂时不可选的队员。
-    pub(super) fn clears_roster(&self, actor: UnitId, id: &str) -> bool {
-        self.input
-            .mechanics
-            .finale
-            .as_ref()
-            .filter(|f| f.owner == self.units[actor.index()].spec.rule_id)
-            .and_then(|f| f.designation.as_ref())
-            .is_some_and(|rule| rule.status == id)
+    pub(super) fn clears_roster(&self, actor: UnitId, key: ModifierId) -> bool {
+        self.modifier_index.designation == Some(key)
+            && self
+                .input
+                .mechanics
+                .finale
+                .as_ref()
+                .is_some_and(|f| f.owner == self.units[actor.index()].spec.rule_id)
     }
 
-    /// 施放者与动作编号均匹配时，手动选人和自动选人共用同一条指定规则。
-    pub(super) fn ally_choice(
-        &self,
-        actor: UnitId,
-        action: &Action,
-    ) -> Option<&'a DesignationRules> {
-        self.input
-            .mechanics
-            .finale
-            .as_ref()
-            .filter(|f| f.owner == self.units[actor.index()].spec.rule_id)?
-            .designation
-            .as_ref()
-            .filter(|rule| rule.action == action.id)
+    /// 动作槽只在本次施放者的当前表中有效。
+    pub(super) fn selection(&self, actor: UnitId, id: ActionId) -> &action::Selection<'a> {
+        &self.units[actor.index()].spec.actions.choices.selections[id.0]
     }
-
-    /// 按参战实例和动作查找额外选友约束。
-    pub(super) fn ally_action_rule(
-        &self,
-        actor: UnitId,
-        action: &Action,
-    ) -> Option<&'a AllyActionRule> {
-        self.input
-            .mechanics
-            .ally_action_rules
-            .get(&self.units[actor.index()].spec.rule_id)?
-            .get(&action.id)
-    }
-
-    pub(super) fn accepts_primary(&self, actor: UnitId, action: &Action, target: UnitId) -> bool {
+    pub(super) fn accepts_primary(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
         if self
-            .ally_action_rule(actor, action)
+            .selection(actor, id)
+            .ally
             .is_some_and(|rule| rule.merge_memosprite)
             && self.memosprite_owner(target).is_some_and(|owner| {
                 self.selectable(actor, owner)
-                    && (self.front_weights(actor, action).is_none()
+                    && (self.selection(actor, id).weights.is_none()
                         || self.units[owner.index()].on_row(BattleRow::Front))
             })
         {
             return false;
         }
-        if self.front_weights(actor, action).is_some() {
+        if self.selection(actor, id).weights.is_some() {
             return self.units[target.index()].ally
                 && (self.units[actor.index()].position != Some(BattlePosition::Beyond)
                     || self.is_participating_character(target))
                 && self.units[target.index()].on_row(BattleRow::Front)
                 && self.selectable(actor, target);
         }
-        if self.ally_choice(actor, action).is_some() {
+        if self.selection(actor, id).designation.is_some() {
             return self.other_ally(actor, target);
         }
         true
@@ -137,11 +113,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .is_none_or(|check| check(&action.id, &self.performer_values(actor)));
         let allowed = allowed && self.companions.allows(actor, &action.id);
         allowed
-            && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
-            && (self.front_weights(actor, action).is_none()
+            && (self.selection(actor, id).designation.is_none()
+                || self.teammates(actor).next().is_some())
+            && (self.selection(actor, id).weights.is_none()
                 || self
                     .living_allies()
-                    .any(|i| self.accepts_primary(actor, action, i)))
+                    .any(|i| self.accepts_primary(actor, id, i)))
     }
 
     /// 时刻内外都按实际欢愉技检查状态，普通选招的目标和资源条件由各自窗口处理。
@@ -157,17 +134,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn bind_primary(
         &mut self,
         actor: UnitId,
-        action: &Action,
+        id: ActionId,
         primary: Option<UnitId>,
-        summon: bool,
     ) -> Result<Option<UnitId>, String> {
         if let Some(i) = primary {
-            if !self.accepts_primary(actor, action, i) {
+            if !self.accepts_primary(actor, id, i) {
                 return Err("invalid primary teammate".into());
             }
             return Ok(Some(i));
         }
-        self.default_primary(actor, action, summon)
+        self.default_primary(actor, id)
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。

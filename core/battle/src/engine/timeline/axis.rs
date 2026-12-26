@@ -93,6 +93,8 @@ impl Axis {
 /// 召唤物的局部状态只作用于该轴位，独立于主人的战斗状态。
 #[derive(Clone)]
 pub(in crate::engine) struct SummonAxis<'a> {
+    /// 召唤物随变身转移，执行时再核对当前主人的规则编号。
+    pub designation: Option<(UnitId, &'a DesignationRules)>,
     pub axis: usize,
     /// 该轴可被主人控制出入场，并随变身转移。
     pub controlled: bool,

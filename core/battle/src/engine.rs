@@ -64,6 +64,7 @@ mod elation;
 mod independent;
 mod listeners;
 use independent::{IndependentAction, IndependentId, Independents};
+mod declarations;
 mod modifier_index;
 mod operations;
 mod performers;

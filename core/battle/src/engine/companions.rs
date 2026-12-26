@@ -104,6 +104,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
     fn clear(&mut self, i: UnitId, key: &ValueKey) -> Result<(), String> {
         self.clear_dynamic_value(i, key)
     }
+    /// 伙伴声明通过名称查询。引擎已有 `ModifierId` 时直接按编号检查实例，保留来源和链接筛选。
     fn applied(&self, actor: UnitId, to: UnitId, name: &str) -> bool {
         self.modifier_index.resolve(name).is_some_and(|key| {
             self.units[to.index()]

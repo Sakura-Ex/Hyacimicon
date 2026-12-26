@@ -302,13 +302,14 @@ impl<'a> UltimateBalance<'a> {
         }
     }
 
-    fn allows(&self, unit: &CombatUnit<'_>, action: &Action) -> bool {
-        let Some(form) = self.form else {
+    fn allows(&self, unit: &CombatUnit<'_>, id: ActionId) -> bool {
+        let Some(_) = self.form else {
             return true;
         };
-        match action.kind {
+        match unit.spec.actions.get(id).kind {
             ActionKind::Basic => {
-                (action.id == form.enhanced_basic) == self.active_form(unit).is_some()
+                unit.spec.actions.choices.selections[id.0].enhanced_form_basic
+                    == self.active_form(unit).is_some()
             }
             ActionKind::Skill => self.active_form(unit).is_none(),
             _ => true,
@@ -980,7 +981,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         s.validate_basic_enhancements()?;
-        let modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
+        let mut modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
         let form_actions = Self::bind_transformations(s)?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
@@ -1174,13 +1175,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
+        let super::declarations::References {
+            requests,
+            modifiers,
+            ..
+        } = super::declarations::References::collect(s, &modifier_index)?;
+        modifier_index.bind(&modifiers)?;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {
                 if let Some(actions) = phase.actions.as_deref() {
                     validate_action_energy(id, actions)?;
                     let mut table = ActionTable::new(actions);
-                    table.bind(id, rules, &modifier_index, &listeners.names)?;
+                    table.bind(id, rules, &modifier_index, &listeners.names, &requests)?;
                     phase_actions.insert((id, offset), table);
                 }
             }
@@ -1197,9 +1204,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (id, event.id.clone())
         });
         for unit in &mut units {
-            unit.spec
-                .actions
-                .bind(unit.spec.rule_id, rules, &modifier_index, &listeners.names)?;
+            unit.spec.actions.bind(
+                unit.spec.rule_id,
+                rules,
+                &modifier_index,
+                &listeners.names,
+                &requests,
+            )?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
@@ -1438,6 +1449,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || control == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
+                designation: self.input.mechanics.finale.as_ref().and_then(|f| {
+                    f.designation
+                        .as_ref()
+                        .filter(|r| r.action == action.id)
+                        .map(|r| (f.owner, r))
+                }),
                 axis,
                 controlled: control.is_some(),
                 base_speed: speed,
@@ -1797,7 +1814,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         can_pay
             && unit
                 .ultimate_resource
-                .is_none_or(|balance| balance.allows(unit, action))
+                .is_none_or(|balance| balance.allows(unit, id))
             && self.character_allows(actor, id)
             && !self.mutual_controlled(actor)
             && match action.kind {

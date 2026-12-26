@@ -63,7 +63,7 @@ impl<F: DamageFormula> State<'_, F> {
         let action = unit.spec.actions.get(op.action);
         let selection = &unit.spec.actions.choices.selections[op.action.0];
         let rules = &self.input.mechanics;
-        if let Some(rule) = self.ally_action_rule(actor, action) {
+        if let Some(rule) = selection.ally {
             if let Some((id, minimum)) = selection.ally_status {
                 if self.sp[self.side(actor)] < minimum || !unit.modifiers.contains(id) {
                     return false;
@@ -71,7 +71,8 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if rule.needs_energy
                 && !self.candidates(actor, true).any(|i| {
-                    self.accepts_primary(actor, action, i) && self.can_restore_ally_energy(actor, i)
+                    self.accepts_primary(actor, op.action, i)
+                        && self.can_restore_ally_energy(actor, i)
                 })
             {
                 return false;
@@ -104,7 +105,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if let Some(rule) = selection.heal {
-            if !self.should_heal(actor, rule) {
+            if !self.should_heal(actor, rule, selection.heal_attack) {
                 return false;
             }
         }
@@ -125,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.companions.is_empty() && !self.companion_auto(actor, action) {
             return false;
         }
-        self.ally_choice(actor, action).is_none_or(|rule| {
+        selection.designation.is_none_or(|rule| {
             self.sp[self.side(actor)] >= rule.refresh_sp || self.designated_ally().is_none()
         })
     }
@@ -154,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 与实际选人使用同一批候选，按当前生命比较治疗与普攻。平分沿用动作注册顺序。
-    fn should_heal(&self, actor: UnitId, rule: &AutoHeal) -> bool {
+    fn should_heal(&self, actor: UnitId, rule: &AutoHeal, scoring: Option<BlastScoring>) -> bool {
         let unit = &self.units[actor.index()];
         let Some(i) = self.lowest_hp_target(actor, unit.ally) else {
             return false;
@@ -163,7 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
         let hp = patient.hp / patient.health.max_hp;
         match rule {
             AutoHeal::AtMost(limit) => hp <= *limit,
-            AutoHeal::CompareAttack { curve, attack } => {
+            AutoHeal::CompareAttack { curve, .. } => {
                 let Some(score) = curve.windows(2).find_map(|pair| {
                     let (x, y) = pair[0];
                     let (end, value) = pair[1];
@@ -172,13 +173,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }) else {
                     return false;
                 };
-                let Some(&scoring) = self
-                    .input
-                    .mechanics
-                    .break_blast_targets
-                    .get(&unit.spec.rule_id)
-                    .and_then(|actions| actions.get(attack))
-                else {
+                let Some(scoring) = scoring else {
                     return false;
                 };
                 score > 0.
@@ -244,52 +239,48 @@ impl<F: DamageFormula> State<'_, F> {
         Err("transformation policy declined all legal actions".into())
     }
 
+    pub(super) fn designated_primary(
+        &self,
+        actor: UnitId,
+        rule: &DesignationRules,
+    ) -> Result<Option<UnitId>, String> {
+        rule.choose_ally(self.teammates(actor))
+            .map(Some)
+            .ok_or_else(|| "missing selectable teammate".into())
+    }
+
     /// 调用方省略主目标时沿用内置选人。显式指定时由执行入口校验。
     pub(super) fn default_primary(
         &mut self,
         actor: UnitId,
-        action: &Action,
-        summon: bool,
+        id: ActionId,
     ) -> Result<Option<UnitId>, String> {
-        if let Some(rule) = self.ally_choice(actor, action) {
-            return rule
-                .choose_ally(self.teammates(actor))
-                .map(Some)
-                .ok_or_else(|| "missing selectable teammate".into());
+        let action = self.units[actor.index()].spec.actions.get(id);
+        let selection = self.selection(actor, id);
+        if let Some(rule) = selection.designation {
+            return self.designated_primary(actor, rule);
         }
-        let friendly = !summon && self.targets_allies(actor, action);
+        let friendly = self.targets_allies(actor, id);
         if friendly {
-            return self.preferred_ally(actor, action);
+            return self.preferred_ally(actor, id);
         }
-        let preferred = if !summon && self.units[actor.index()].ally {
-            if let Some(rule) = self
-                .input
-                .mechanics
-                .enemy_scores
-                .get(&self.units[actor.index()].spec.rule_id)
-                .and_then(|actions| actions.get(&action.id))
-            {
+        let preferred = if self.units[actor.index()].ally {
+            if let Some(rule) = selection.enemy {
                 return self.scored_primary(actor, rule);
             }
-            if let Some(&rule) = self
-                .input
-                .mechanics
-                .break_blast_targets
-                .get(&self.units[actor.index()].spec.rule_id)
-                .and_then(|actions| actions.get(&action.id))
-            {
+            if let Some(rule) = selection.scoring {
                 if matches!(
                     rule.single,
                     SingleAttackScoring::Health
                         | SingleAttackScoring::HealthWithNeighborFactor { .. }
                 ) {
-                    if let Some(marked) = self.preferred_enemy(actor, action) {
+                    if let Some(marked) = self.preferred_enemy(actor, id) {
                         return Ok(Some(marked));
                     }
                 }
                 return self.break_blast_target(actor, rule);
             }
-            self.preferred_enemy(actor, action)
+            self.preferred_enemy(actor, id)
         } else {
             None
         };
@@ -303,22 +294,19 @@ impl<F: DamageFormula> State<'_, F> {
         actor != target && unit.energy < unit.spec.max_energy
     }
 
-    fn preferred_ally(&mut self, actor: UnitId, action: &Action) -> Result<Option<UnitId>, String> {
-        let rule = self.ally_action_rule(actor, action);
+    fn preferred_ally(&mut self, actor: UnitId, id: ActionId) -> Result<Option<UnitId>, String> {
+        let action = self.units[actor.index()].spec.actions.get(id);
+        let selection = self.selection(actor, id);
+        let rule = selection.ally;
         let needs_energy = rule.is_some_and(|r| r.needs_energy);
-        let preference = self
-            .input
-            .mechanics
-            .ally_preferences
-            .get(&self.units[actor.index()].spec.rule_id)
-            .and_then(|a| a.get(&action.id));
+        let preference = selection.preference;
         let promoted = preference
             .and_then(|p| p.promoted.as_ref())
             .filter(|_| self.elation_promoted(actor));
         let random = if let Some(bonus) = preference.and_then(|p| p.random_bonus) {
             let mut ids: Vec<_> = self
                 .candidates(actor, true)
-                .filter(|&i| self.accepts_primary(actor, action, i))
+                .filter(|&i| self.accepts_primary(actor, id, i))
                 .filter(|&i| !needs_energy || self.can_restore_ally_energy(actor, i))
                 .collect();
             if ids.is_empty() {
@@ -331,15 +319,14 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             None
         };
-        let weights = self
-            .front_weights(actor, action)
-            .or_else(|| preference.map(|p| &p.weights));
+        let selection = self.selection(actor, id);
+        let weights = selection.weights.or_else(|| preference.map(|p| &p.weights));
         if weights.is_none() && rule.is_none() {
             return Ok(self.lowest_hp_target(actor, true));
         }
         let mut best = None;
         for i in self.candidates(actor, true) {
-            if !self.accepts_primary(actor, action, i)
+            if !self.accepts_primary(actor, id, i)
                 || (needs_energy && !self.can_restore_ally_energy(actor, i))
             {
                 continue;
@@ -356,15 +343,9 @@ impl<F: DamageFormula> State<'_, F> {
                 + random
                     .filter(|(target, _)| *target == i)
                     .map_or(0., |(_, bonus)| bonus);
-            if let Some(rule) = rule {
-                for (id, add, multiply) in &rule.score_modifiers {
-                    if self
-                        .modifier_index
-                        .resolve(id)
-                        .is_some_and(|key| self.units[i.index()].modifiers.has_source(key, actor))
-                    {
-                        weight = (weight + add) * multiply;
-                    }
+            for &(key, add, multiply) in &selection.bonuses {
+                if self.units[i.index()].modifiers.has_source(key, actor) {
+                    weight = (weight + add) * multiply;
                 }
             }
             let score = (
@@ -378,32 +359,21 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(best.map(|(_, i)| i))
     }
 
-    fn preferred_enemy(&self, actor: UnitId, action: &Action) -> Option<UnitId> {
-        let mechanics = &self.input.mechanics;
-        let owner = self.units[actor.index()].spec.rule_id;
-        let marked = |i: UnitId, id: Option<ModifierId>| {
-            id.is_some_and(|key| self.units[i.index()].modifiers.contains(key))
-        };
-        if let Some(id) = mechanics
-            .strong_enemy_targets
-            .get(&owner)
-            .and_then(|a| a.get(&action.id))
-        {
-            let id = self.modifier_index.resolve(id);
+    fn preferred_enemy(&self, actor: UnitId, action: ActionId) -> Option<UnitId> {
+        let selection = self.selection(actor, action);
+        if selection.strong {
             return self.candidates(actor, false).min_by_key(|&i| {
                 let enemy = self.units[i.index()].spec.rule_id;
                 (
                     !self.is_boss(enemy),
                     !self.elite_or_boss(enemy),
-                    !marked(i, id),
+                    !selection
+                        .mark
+                        .is_some_and(|key| self.units[i.index()].modifiers.contains(key)),
                 )
             });
         }
-        let id = mechanics
-            .enemy_target_modifiers
-            .get(&owner)?
-            .get(&action.id)?;
-        let id = self.modifier_index.resolve(id)?;
+        let id = selection.mark?;
         self.candidates(actor, false)
             .find(|&i| self.units[i.index()].modifiers.contains(id))
     }

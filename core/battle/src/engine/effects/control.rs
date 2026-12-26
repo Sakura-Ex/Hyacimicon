@@ -32,7 +32,10 @@ impl<F: DamageFormula> State<'_, F> {
     /// 直接读生效中的状态，连同不可驱散的控制、共享状态和击破控制一起检查。
     pub(in crate::engine) fn can_insert_effects(&self, actor: UnitId, id: ActionId) -> bool {
         let unit = &self.units[actor.index()];
-        if unit.spec.actions.choices.selections[id.0].alive_insert {
+        if unit.spec.actions.choices.selections[id.0]
+            .ability
+            .is_some_and(|r| r.permission == InsertPermission::Alive)
+        {
             return unit.alive()
                 && (unit.ally || !self.enemy_timeline_suspension.active())
                 && self.character_allows(actor, id);

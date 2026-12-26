@@ -216,7 +216,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .position(|w| {
                 w.rule.actor == actor
-                    && self.units[actor.index()].spec.actions.get(w.rule.action).id == id
+                    && self.units[actor.index()]
+                        .spec
+                        .actions
+                        .named(id)
+                        .any(|(slot, _)| slot == w.rule.action)
             })
             .ok_or_else(|| format!("unknown ordered listener {id:?}"))
     }

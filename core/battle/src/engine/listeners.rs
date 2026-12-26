@@ -418,6 +418,7 @@ impl<'a, F> Registry<'a, F> {
     }
 
     /// 召唤轴建立后，将同名持有者的全部监听绑定到本场轴位。
+    /// 运行时沿用 `HookOwner::Summon` 中的 `SummonId`，同名轴的绑定集中在这里完成。
     pub(super) fn bind_summon(&mut self, name: &str, id: SummonId) {
         for hook in &mut self.hooks {
             if matches!(&hook.spec.owner, EventId::Axis(axis) if axis == name) {

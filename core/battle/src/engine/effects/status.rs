@@ -524,6 +524,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 直接从状态持有者撤销，沿用普通移除的联动、生命上限刷新与事件记录。
+    /// 按声明名找出由该施加者施加状态的单位。已知 `ModifierId` 和受影响单位时，
+    /// 可用 `remove_modifier_from_targets` 并保留施加者过滤条件。
     pub(super) fn revoke_modifier(&mut self, actor: UnitId, id: &str) -> Result<(), String> {
         let Some(key) = self.modifier_index.resolve(id) else {
             return Ok(());
@@ -535,6 +537,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.remove_modifier_from_targets(actor, key, Some(actor), None, holders)
     }
 
+    /// 解析声明名、目标范围和来源限制。三者都已确定时，用 `remove_modifier_from_targets`
+    /// 直接传入 `ModifierId`。仍需处理转阶段目标或召唤轴时保留这里的筛选。
     pub(super) fn remove_modifier(
         &mut self,
         actor: UnitId,
@@ -544,6 +548,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<(), String> {
         let summon = self.modifier_summon(target);
+        let key = self.modifier_index.resolve(id);
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients = if target == Target::EnemyAuraRecipients {
@@ -561,7 +566,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 i == actor && self.units[i.index()].hp == 0. && !self.units[i.index()].pending_zero
             }))
         } else if target == Target::ParticipantRoster
-            || target == Target::AllAllies && self.clears_roster(actor, id)
+            || target == Target::AllAllies && key.is_some_and(|k| self.clears_roster(actor, k))
         {
             self.input
                 .participants()
@@ -570,7 +575,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.targets(actor, action, target)?
         };
-        let Some(key) = self.modifier_index.resolve(id) else {
+        let Some(key) = key else {
             return Ok(());
         };
         self.remove_modifier_from_targets(actor, key, source, summon, recipients)

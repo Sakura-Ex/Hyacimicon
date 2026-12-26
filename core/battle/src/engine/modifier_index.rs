@@ -1,8 +1,9 @@
 //! 战斗初始化时统一编号配置状态和击破状态。效果及表达式按输入名称解析一次，
 //! 后续逐实例匹配、关联规则查询和清理均使用本场编号。
+use super::declarations::Declaration;
 use super::*;
 use crate::modifiers::{ActiveModifier, ModifierDefinition, ModifierState};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// 同名状态共用一份规则。击破状态的定义由元素结算提供。
 #[derive(Clone, Copy)]
@@ -25,6 +26,7 @@ pub(super) struct ModifierIndex<'a> {
     pub(super) designation: Option<ModifierId>,
     pub(super) emanator: Option<ModifierId>,
     breaks: [ModifierId; 7],
+    bound: Arc<HashMap<Declaration<'a>, Option<ModifierId>>>,
     entries: Arc<[Entry<'a>]>,
 }
 
@@ -53,6 +55,7 @@ impl<'a> ModifierIndex<'a> {
         let lookup = |name: &str| Self::lookup(&entries, name);
         let star = rules.finale.as_ref();
         Self {
+            bound: Arc::default(),
             promotion: star
                 .and_then(|s| s.promotion.as_ref())
                 .and_then(|r| lookup(&r.status)),
@@ -70,10 +73,29 @@ impl<'a> ModifierIndex<'a> {
         }
     }
 
-    /// 未注册的查询名称保持未命中，施加效果由调用方报告缺失定义。
-    pub fn resolve(&self, name: &str) -> Option<ModifierId> {
-        Self::lookup(&self.entries, name)
+    pub fn bind(&mut self, modifiers: &[(&'a str, bool)]) -> Result<(), String> {
+        let mut bound = HashMap::with_capacity(modifiers.len());
+        for &(name, required) in modifiers {
+            let key = Self::lookup(&self.entries, name);
+            if required && key.and_then(|id| self[id].definition).is_none() {
+                return Err(format!("unknown modifier definition {name}"));
+            }
+            bound.insert(Declaration(name), key);
+        }
+        self.bound = Arc::new(bound);
+        Ok(())
     }
+
+    /// 未注册的查询名称保持未命中，施加效果由调用方报告缺失定义。
+    /// 声明优先取建场绑定结果，动态名称回退到按名称查找。已有本场 `ModifierId` 时，
+    /// 直接用 `index[id]` 读取条目，或把编号交给状态簿。按元素查询击破状态用 `break_id`。
+    pub fn resolve(&self, name: &str) -> Option<ModifierId> {
+        self.bound
+            .get(&Declaration(name))
+            .copied()
+            .unwrap_or_else(|| Self::lookup(&self.entries, name))
+    }
+    /// 建场和未绑定名称共用的二分查找。声明走 `resolve`，已有 `ModifierId` 时直接索引。
     fn lookup(entries: &[Entry<'_>], name: &str) -> Option<ModifierId> {
         entries
             .binary_search_by(|entry| entry.name.cmp(name))
@@ -81,11 +103,15 @@ impl<'a> ModifierIndex<'a> {
             .map(ModifierId)
     }
 
+    /// 把缺失名称转为错误。返回的 `ModifierId` 可能指向内置击破状态，普通写入还需要定义。
+    /// 已有编号时直接传给 `add_modifier`，无需先取名称再查编号。
     pub fn required(&self, name: &str) -> Result<ModifierId, String> {
         self.resolve(name)
             .ok_or_else(|| format!("unknown modifier definition {name}"))
     }
     /// 仅用于场景校验通过的引用或内置击破状态。
+    /// 已有 `ModifierId` 时直接复用。按元素取内置编号用 `break_id`。
+    /// 名称未登记时会 panic，可选查询请用 `resolve`。
     pub fn known(&self, name: &str) -> ModifierId {
         self.resolve(name).expect("状态名称已经过场景校验")
     }

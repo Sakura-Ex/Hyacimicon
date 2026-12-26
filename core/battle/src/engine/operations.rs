@@ -411,6 +411,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 纯效果借用不可手选的动作槽。执行时跳过动作收支，定义中也必须明确为零。
+    /// 将插入效果声明绑定为唯一、无消耗的动作。后续 `can_insert_effects` 直接接收 `ActionId`。
     pub(super) fn insert_effect_index(
         actions: &ActionTable<'_>,
         id: &str,
@@ -464,11 +465,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<(), String> {
         let actions = &self.units[actor.index()].spec.actions;
-        if let Some(index) = actions
-            .choices
-            .assist
-            .filter(|&slot| Some(actions.get(slot).id.as_str()) == requested)
-        {
+        if let Some(index) = actions.choices.assist.filter(|&slot| {
+            requested.is_some_and(|name| actions.named(name).any(|(id, _)| id == slot))
+        }) {
             if target != Target::SelfUnit {
                 return Err("assist requires self_unit".into());
             }
@@ -543,7 +542,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || ambiguous
             || skill.kind != ActionKind::Skill
             || skill.energy_cost != 0.
-            || self.targets_allies(actor, skill)
+            || self.targets_allies(actor, index)
             || targets::has_bound_enemy_hit(&skill.effects, 0)
             || !(has_area_attack(&skill.effects, 0)
                 || skill.effects.iter().any(|effect| {
@@ -724,7 +723,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if id.is_empty()
             || matches.next().is_some()
             || skill.kind != kind
-            || self.targets_allies(actor, skill)
+            || self.targets_allies(actor, index)
             || !targets::has_bound_enemy_hit(&skill.effects, 0)
         {
             return Err(format!(
@@ -822,6 +821,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_follow_up(executor, index)
     }
 
+    /// 将追击声明绑定到执行者当前动作表。通过请求条件检查后，用 `enqueue_follow_up` 传递 `ActionId`。
     pub(super) fn follow_up_index(
         actions: &ActionTable<'_>,
         owner: UnitId,
@@ -832,6 +832,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 持续监听和即时请求共用同一动作下标，名称重复或类型不符时拒绝绑定。
+    /// 已绑定的请求保留执行者和 `ActionId`。接收者改变时，用接收者的动作表重新解析声明。
     pub(super) fn request_action_index(
         actions: &ActionTable<'_>,
         owner: UnitId,
@@ -865,6 +866,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// Resolve a unique resource-free follow-up.
+    /// 将退场追击声明解析为本动作表内的 `ActionId`，待执行请求保留该编号。
     pub(super) fn death_rattle_action_index(
         actions: &ActionTable<'_>,
         requested_action: &str,
@@ -1520,7 +1522,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let primary_target = if segmented {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
-            self.forced_primary(actor, action).or(primary_target)
+            slot.and_then(|id| self.forced_primary(actor, id))
+                .or(primary_target)
         } else {
             primary_target
         };
@@ -1532,15 +1535,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.bound_target = if segmented
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (assist
-                && !self.targets_allies(actor, action)
+                && !slot.is_some_and(|id| self.targets_allies(actor, id))
                 && !targets::has_bound_enemy_hit(&action.effects, 0))
         {
             None
         } else if assist && primary_target.is_some() {
             // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
             primary_target
+        } else if let Some(id) = slot {
+            self.bind_primary(actor, id, primary_target)?
+        } else if let Some((_, rule)) = summon
+            .and_then(|id| self.summons[id.0].designation)
+            .filter(|(owner, _)| *owner == self.units[actor.index()].spec.rule_id)
+        {
+            self.designated_primary(actor, rule)?
         } else {
-            self.bind_primary(actor, action, primary_target, summon.is_some())?
+            primary_target
+                .or_else(|| self.companion_target(actor, action))
+                .or_else(|| self.lowest_hp_target(actor, !self.units[actor.index()].ally))
         };
         self.continue_turn = false;
         // The event uses the follow-up queue without becoming a character follow-up.

@@ -359,6 +359,49 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: crate::engine::EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
+        let affects_speed = matches!(
+            effect,
+            Effect::AddModifier { .. }
+                | Effect::TransferModifier { .. }
+                | Effect::RedistributeModifier { .. }
+                | Effect::RemoveModifier { .. }
+                | Effect::RevokeModifier { .. }
+                | Effect::SetHpFraction { .. }
+                | Effect::ResetHpLoss { .. }
+                | Effect::Speed { .. }
+                | Effect::SetLocalVariable { .. }
+                | Effect::SetDynamicValue { .. }
+                | Effect::RandomInteger { .. }
+                | Effect::SetScopedDynamicValue { .. }
+                | Effect::WithDynamicScope { .. }
+        );
+        self.effect_step(affects_speed, |state| {
+            state.apply_effect_inner(actor, action, effect)
+        })
+    }
+
+    /// 心控已经绑定定义，沿用单个效果的执行预算、监听刷新和速度同步。
+    pub(super) fn apply_control_status(
+        &mut self,
+        owner: UnitId,
+        key: ModifierId,
+    ) -> Result<(), String> {
+        self.effect_step(true, |state| {
+            state.add_modifier(
+                owner,
+                state.modifier_index[key].name.into(),
+                key,
+                &crate::expression::Expression::Constant { value: 1. },
+                Target::AbilityTarget,
+            )
+        })
+    }
+
+    fn effect_step(
+        &mut self,
+        affects_speed: bool,
+        apply: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
         if self.effect_depth == 0 {
             self.effect_steps = 0;
         }
@@ -367,28 +410,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.effect_depth += 1;
         self.effect_steps += 1;
-        let result = self.apply_effect_inner(actor, action, effect);
+        let result = apply(self);
         self.effect_depth -= 1;
         result?;
         self.refresh_ordered()?;
         if (!self.speed_targets.is_empty()
             || self.summons.iter().any(|s| !s.speed_links.is_empty()))
-            && matches!(
-                effect,
-                Effect::AddModifier { .. }
-                    | Effect::TransferModifier { .. }
-                    | Effect::RedistributeModifier { .. }
-                    | Effect::RemoveModifier { .. }
-                    | Effect::RevokeModifier { .. }
-                    | Effect::SetHpFraction { .. }
-                    | Effect::ResetHpLoss { .. }
-                    | Effect::Speed { .. }
-                    | Effect::SetLocalVariable { .. }
-                    | Effect::SetDynamicValue { .. }
-                    | Effect::RandomInteger { .. }
-                    | Effect::SetScopedDynamicValue { .. }
-                    | Effect::WithDynamicScope { .. }
-            )
+            && affects_speed
         {
             self.sync_speeds()?;
         }

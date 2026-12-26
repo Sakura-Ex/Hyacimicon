@@ -206,11 +206,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn ability_priority(&self, request: &Pending) -> InsertAbilityPriority {
         let caster = &self.units[request.actor.index()];
         if let (None, Some(action)) = (request.summon, request.action) {
-            if let Some(rule) = self
-                .input
-                .mechanics
-                .insert_ability(caster.spec.rule_id, &caster.spec.actions.get(action).id)
-            {
+            if let Some(rule) = self.selection(request.actor, action).ability {
                 return rule.priority;
             }
         }
@@ -235,19 +231,10 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(action) = request.action else {
             return default;
         };
-        let caster = &self.units[request.actor.index()];
-        let Some(rules) = self
-            .input
-            .mechanics
-            .insert_action_priorities
-            .get(&caster.spec.rule_id)
-        else {
-            return default;
-        };
-        let id = &caster.spec.actions.get(action).id;
-        rules
+        self.selection(request.actor, action)
+            .priorities
             .iter()
-            .find(|r| r.kind == request.kind && r.action == *id)
+            .find(|r| r.kind == request.kind)
             .map(|r| r.priority)
             .or(default)
     }

@@ -596,3 +596,55 @@ fn later_phase_modifier_gates_are_checked_before_the_first_turn() {
     assert!(matches!(BattleSession::new(&s,42), Err(e)
         if e.contains("missing_modifier") && e.contains("UnitId(1)")));
 }
+
+#[test]
+fn nested_unknown_status_is_rejected_before_execution() {
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.allies[0].actions.push(follow("unused", 1.));
+    s.allies[0]
+        .actions
+        .last_mut()
+        .unwrap()
+        .effects
+        .push(Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![apply("missing_nested", 1., Target::SelfUnit)],
+            else_effects: vec![],
+        });
+    assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains("missing_nested")));
+}
+
+#[test]
+fn self_request_cannot_borrow_another_units_skill() {
+    let mut left = unit(UnitId(0), 100.);
+    left.actions[0].effects.push(request(NAME));
+    let mut right = unit(UnitId(1), 90.);
+    right.actions.push(follow(NAME, 23.));
+    let s = scenario(vec![left, right], vec![vec![unit(UnitId(2), 1.)]]);
+    assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains(NAME)));
+}
+
+#[test]
+fn nested_writes_require_configured_modifiers_even_for_builtin_break_ids() {
+    for (name, effect) in [
+        (
+            "missing_mark",
+            Effect::RedistributeModifier {
+                id: "missing_mark".into(),
+                from_exit: false,
+            },
+        ),
+        ("break/burn", apply("break/burn", 1., Target::SelfUnit)),
+    ] {
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+        s.allies[0].actions[0].effects.push(Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![effect],
+            else_effects: vec![],
+        });
+        assert!(
+            matches!(BattleSession::new(&s,42),Err(e) if e.contains(name)),
+            "{name}"
+        );
+    }
+}
