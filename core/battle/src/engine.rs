@@ -91,7 +91,7 @@ use timeline::axis::{self, Axis, AxisKind, SummonAxis, SummonId, COUNTDOWN};
 #[cfg(feature = "diagnostics")]
 use Source::Axis as TraceAxis;
 
-pub use session::{BattleSession, BattleStep};
+pub use session::{BattleSession, BattleStep, PreparedBattle};
 
 /// 诊断报告记录的随机算法及分流版本。
 #[cfg(feature = "diagnostics")]

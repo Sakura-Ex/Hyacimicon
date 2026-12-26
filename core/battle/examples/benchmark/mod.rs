@@ -4,7 +4,7 @@ use battle_core::{
     batch::{run_batch, BatchRequest},
     decision::Automatic,
     diagnostics,
-    engine::{simulate, simulate_with_policy, BattleSession, BattleStep},
+    engine::{simulate, simulate_with_policy, BattleSession, BattleStep, PreparedBattle},
 };
 use std::hint::black_box;
 
@@ -24,6 +24,13 @@ pub fn suite(filter: Option<&str>, mut measure: impl FnMut(&str, u32, &mut dyn F
         });
         case("-setup", 1024, &mut |n| {
             repeat(n, |seed| BattleSession::new(&input, seed).unwrap())
+        });
+        let prepared = PreparedBattle::new(&input).unwrap();
+        case("-start", 1024, &mut |n| {
+            repeat(n, |seed| prepared.start(seed).unwrap())
+        });
+        case("-prepared", count, &mut |n| {
+            repeat(n, |seed| prepared.simulate(seed).unwrap())
         });
         if name == "team-waves-128-idle" {
             continue;

@@ -649,7 +649,7 @@ mod tests {
             },
         ];
         s.mechanics.roster_only.insert(1);
-        let mut state = State::new(&s, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&s, StandardDamage).unwrap(), 1, false);
         for hp in [0., 1.] {
             state.units[0].hp = hp;
             let expected = if hp > 0. { vec![UnitId(0)] } else { vec![] };
@@ -687,7 +687,7 @@ mod tests {
             dismiss_on_owner_death: true,
             currency_wars: None,
         });
-        let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
         let enemy = &scene.waves[1][0];
         let actor = state.enter_unit(CombatUnit::new(
             &guest,

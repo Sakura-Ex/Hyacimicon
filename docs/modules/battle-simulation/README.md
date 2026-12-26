@@ -65,6 +65,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- re
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/duel.json 16 42
 ```
 
+反复运行同一场景时，先用 [`PreparedBattle::new`](../../../core/battle/src/engine/session.rs) 校验并绑定动作、状态和监听器。用 `start(seed)` 启动分步会话，或用 `simulate(seed)` 取得完整战果。每场从初始布阵独立抽取入场延迟并执行开战效果。批量评估在首场通过取消检查后准备一次，按场次派生种子并复用布阵。在提交决策前尝试不同选择时用 `BattleSession::fork`。
+
 [单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。
 
 ## Rust 接口

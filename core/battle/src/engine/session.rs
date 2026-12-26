@@ -51,6 +51,50 @@ enum Phase {
     Failed(String),
 }
 
+/// 同一场景的可复用初始布阵，适合多次模拟或分步选招。
+///
+/// 预先校验场景并绑定动作、状态和监听器。每次 [`Self::start`] 从开战前的布阵出发，
+/// 各自按种子抽取入场延迟并执行开战事件。保留已经发生的行动时用 [`BattleSession::fork`]。
+/// 用法见 [`BattleSession`] 的示例。
+pub struct PreparedBattle<'input> {
+    inner: PreparedMode<'input>,
+}
+
+#[derive(Clone)]
+enum PreparedMode<'a> {
+    Standard(state::Opening<'a, StandardDamage>),
+    CurrencyWars(state::Opening<'a, CurrencyWarsDamage<'a>>),
+}
+
+impl<'input> PreparedBattle<'input> {
+    /// 校验和绑定失败时返回具体场景错误。修正场景后重新准备。
+    pub fn new(input: &'input Scenario) -> Result<Self, String> {
+        let inner = if input.mechanics.currency_wars.is_empty() {
+            PreparedMode::Standard(State::prepare(input, StandardDamage)?)
+        } else {
+            PreparedMode::CurrencyWars(State::prepare(input, CurrencyWarsDamage::new(input)?)?)
+        };
+        Ok(Self { inner })
+    }
+
+    /// 用指定种子启动独立会话。入场或开战事件失败时，其他会话和初始布阵保持原样。
+    pub fn start(&self, seed: u64) -> Result<BattleSession<'input>, String> {
+        BattleSession::start(
+            self.inner.clone(),
+            seed,
+            #[cfg(feature = "diagnostics")]
+            false,
+            #[cfg(feature = "diagnostics")]
+            None,
+        )
+    }
+
+    /// 按内置自动策略运行一场，返回完整战果或本场执行错误。
+    pub fn simulate(&self, seed: u64) -> Result<BattleResult, String> {
+        self.start(seed)?.run_automatic(&mut || false)
+    }
+}
+
 /// 保存随机流与运行状态的单场会话，供推理和训练逐步驱动。
 ///
 /// 会话借用已组装的场景，持有独立的运行状态。用 [`Self::advance`] 取得决策，
@@ -64,7 +108,7 @@ enum Phase {
 /// 用于演示提交协议，实际策略可以分别评估候选。插入窗口允许用 `None` 跳过。
 ///
 /// ```
-/// use battle_core::{engine::{BattleSession, BattleStep}, model::*};
+/// use battle_core::{engine::BattleStep, model::*};
 /// # fn unit(id: battle_core::model::UnitId, speed: f64) -> Unit {
 /// #     let stats = Stats {
 /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
@@ -90,7 +134,10 @@ enum Phase {
 ///     max_av: 300.,
 ///     max_actions: 4,
 /// };
-/// let mut root = BattleSession::new(&scene, 42)?;
+/// let prepared = battle_core::engine::PreparedBattle::new(&scene)?;
+/// let mut root = prepared.start(42)?;
+/// // 100 AV 时我方行动，200 AV 时双方行动，300 AV 时预算耗尽。
+/// assert_eq!(prepared.simulate(42)?.actions, 3);
 /// assert!(root.fork().is_err()); // 还没有待提交的决策
 /// let BattleStep::Decision(d) = root.advance()? else { panic!("expected decision") };
 /// let (id, choice) = (d.id, d.legal.first().cloned());
@@ -173,27 +220,40 @@ impl<'input> BattleSession<'input> {
         #[cfg(feature = "diagnostics")] trace: bool,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
-        let inner = if input.mechanics.currency_wars.is_empty() {
-            Mode::Standard(SessionCore::create(
-                input,
+        // 单场直接移交初始布阵，批次和多会话调用才复制。
+        Self::start(
+            PreparedBattle::new(input)?.inner,
+            seed,
+            #[cfg(feature = "diagnostics")]
+            trace,
+            #[cfg(feature = "diagnostics")]
+            draws,
+        )
+    }
+
+    fn start(
+        opening: PreparedMode<'input>,
+        seed: u64,
+        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
+    ) -> Result<Self, String> {
+        let inner = match opening {
+            PreparedMode::Standard(initial) => Mode::Standard(SessionCore::create(
+                initial,
                 seed,
-                StandardDamage,
                 #[cfg(feature = "diagnostics")]
                 trace,
                 #[cfg(feature = "diagnostics")]
                 draws,
-            )?)
-        } else {
-            let formula = CurrencyWarsDamage::new(input)?;
-            Mode::CurrencyWars(SessionCore::create(
-                input,
+            )?),
+            PreparedMode::CurrencyWars(initial) => Mode::CurrencyWars(SessionCore::create(
+                initial,
                 seed,
-                formula,
                 #[cfg(feature = "diagnostics")]
                 trace,
                 #[cfg(feature = "diagnostics")]
                 draws,
-            )?)
+            )?),
         };
         Ok(Self { inner })
     }
@@ -441,19 +501,18 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 初始化本场状态和开战事件，诊断选项在正式构建中被排除。
     fn create(
-        input: &'input Scenario,
+        initial: state::Opening<'input, F>,
         seed: u64,
-        formula: F,
         #[cfg(feature = "diagnostics")] trace: bool,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
         let mut state = State::new(
-            input,
+            initial,
             seed,
-            formula,
             #[cfg(feature = "diagnostics")]
             trace,
-        )?;
+        );
+        let input = state.input;
         #[cfg(feature = "diagnostics")]
         {
             if let Some(draws) = draws {

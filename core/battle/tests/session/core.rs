@@ -2,7 +2,7 @@
 use crate::common;
 use battle_core::{
     batch::{run_batch, BatchRequest},
-    engine::{simulate, simulate_cancellable, BattleSession, BattleStep},
+    engine::{simulate, simulate_cancellable, BattleSession, BattleStep, PreparedBattle},
     expression::Expression,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
@@ -23,6 +23,68 @@ fn prepared_input_executes_through_the_production_api() {
     assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
     close(result.elapsed_av, 100.0);
     close(input.allies[0].initial_hp, 1000.0);
+}
+
+#[test]
+fn prepared_sessions_restart_spawn_draws_and_finite_opening_hooks() {
+    let mut input = prepared();
+    input.mechanics.enemy_spawn_delay_ratios = vec![0., 0.5];
+    let mut once = Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 7.,
+        }],
+    );
+    once.uses = 1;
+    input.mechanics.register_trigger(once);
+    for war in [false, true] {
+        if war {
+            input
+                .mechanics
+                .currency_wars
+                .push(CurrencyWarsPanel::default());
+        }
+        let scene = PreparedBattle::new(&input).unwrap();
+        let mut distances = Vec::new();
+        for seed in 0..32 {
+            let mut reused = scene.start(seed).unwrap();
+            let mut fresh = BattleSession::new(&input, seed).unwrap();
+            let BattleStep::Decision(a) = reused.advance().unwrap() else {
+                panic!("missing opening")
+            };
+            let BattleStep::Decision(b) = fresh.advance().unwrap() else {
+                panic!("missing reference opening")
+            };
+            close(a.observation.units[0].energy, 7.);
+            let distance = a.observation.units[1].remaining_distance;
+            close(distance, b.observation.units[1].remaining_distance);
+            distances.push(distance);
+            let result = scene.simulate(seed).unwrap();
+            assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
+        }
+        assert!(distances.contains(&10_000.) && distances.contains(&15_000.));
+    }
+}
+
+#[test]
+fn cancellation_before_the_first_trial_skips_even_scenario_binding() {
+    let mut input = prepared();
+    input.waves.clear();
+    let request = BatchRequest {
+        trials: 2,
+        seed: 42,
+    };
+    let batch = run_batch(&input, &request, &mut || true).unwrap();
+    assert_eq!(
+        (batch.started, batch.unstarted, batch.cancellation_requested),
+        (0, 2, true)
+    );
+    assert_eq!(
+        run_batch(&input, &request, &mut || false).unwrap_err(),
+        "trial 0, seed 929680476152720637: scenario requires at least one wave"
+    );
 }
 
 #[test]

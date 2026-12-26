@@ -43,7 +43,12 @@ fn main() {
 fn verify() {
     for (name, input, _) in benchmark::scenes::scenes() {
         let mut digest = Sha256::new();
+        let prepared = battle_core::engine::PreparedBattle::new(&input).unwrap();
         for seed in [0, 1, 42, 49, u64::MAX] {
+            assert_eq!(
+                serde_json::to_vec(&prepared.simulate(seed).unwrap()).unwrap(),
+                serde_json::to_vec(&battle_core::engine::simulate(&input, seed).unwrap()).unwrap(),
+            );
             let result = diagnostics::simulate(&input, seed, true).unwrap();
             assert!(!result.trace_truncated);
             digest.update(serde_json::to_vec(&result).unwrap());

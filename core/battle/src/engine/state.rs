@@ -790,6 +790,32 @@ impl PublicIds {
     }
 }
 
+/// 已完成校验和绑定的初始布阵。此时尚未创建随机流，也没有派发入场事件。
+/// 各场共享动作和修饰器等只读索引，复制单位初值、时钟及监听次数。
+#[derive(Clone)]
+pub(super) struct Opening<'a, F> {
+    input: &'a Scenario,
+    formula: F,
+    units: Vec<CombatUnit<'a>>,
+    field: FieldIndex,
+    public_order: Vec<UnitId>,
+    public_ids: PublicIds,
+    axes: Vec<Axis>,
+    timeline: Timeline,
+    control: Option<(UnitId, operations::ControlActions<'a>)>,
+    companions: super::companions::Links,
+    element_profiles: std::borrow::Cow<'a, ElementProfiles>,
+    form_actions: super::runtime::FormActions,
+    phase_actions: Option<PhaseActions<'a>>,
+    listeners: listeners::Registry<'a, F>,
+    modifier_index: super::modifier_index::ModifierIndex<'a>,
+    tracked_group_marks: Vec<ModifierId>,
+    has_hit_healing: bool,
+    has_slow_crit: bool,
+    has_team_hp_conversion: bool,
+    track_segments: bool,
+}
+
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 #[derive(Clone)]
 pub(super) struct State<'a, F> {
@@ -994,14 +1020,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(defense)
     }
 
-    /// 按所属类型的初始配置建立独立运行状态。
-    pub(super) fn new(
-        input: &'a Scenario,
-        seed: u64,
-        formula: F,
-        #[cfg(feature = "diagnostics")] trace: bool,
-    ) -> Result<Self, String> {
-        let s = input;
+    /// 校验场景并绑定所有声明。只在完成绑定后才允许按种子启动。
+    pub(super) fn prepare(s: &'a Scenario, formula: F) -> Result<Opening<'a, F>, String> {
         if s.waves.is_empty() {
             return Err("scenario requires at least one wave".into());
         }
@@ -1272,8 +1292,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )
             })
         });
-        Ok(Self {
-            builtin_keys: crate::variables::BuiltinKeys::shared(),
+        Ok(Opening {
+            input: s,
+            formula,
+            units,
+            field,
+            public_order,
+            public_ids: PublicIds { opening },
+            axes,
+            timeline,
+            control,
+            companions,
+            element_profiles,
+            form_actions,
+            phase_actions: (!phase_actions.is_empty()).then(|| std::sync::Arc::new(phase_actions)),
+            modifier_index,
+            tracked_group_marks: group_marks,
+            track_segments: has_hit_healing
+                || target_attack_damage
+                || observes(BattleEvent::BeforeGroupHit)
+                || observes(BattleEvent::AfterBeingAttacked)
+                || observes(BattleEvent::UnitAttacked)
+                || observes(BattleEvent::AfterFrontCharacterAttacked)
+                || observes(BattleEvent::AfterFrontTargetAttacked),
+            listeners,
+            has_team_hp_conversion: s.mechanics.modifier_definitions.values().any(|def| {
+                def.properties
+                    .iter()
+                    .any(|p| p.property == Property::TeamMaxHpConversion)
+            }),
             has_hit_healing,
             has_slow_crit: s.mechanics.modifier_definitions.values().any(|definition| {
                 definition.properties.iter().any(|change| {
@@ -1284,14 +1331,50 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 })
             }),
-            input,
+        })
+    }
+
+    /// 用一份独立的布阵和种子建立本场状态，开战效果稍后由会话执行。
+    pub(super) fn new(
+        opening: Opening<'a, F>,
+        seed: u64,
+        #[cfg(feature = "diagnostics")] trace: bool,
+    ) -> Self {
+        let Opening {
+            input: s,
+            formula,
+            units,
+            field,
+            public_order,
+            public_ids,
+            axes,
+            timeline,
+            control,
+            companions,
+            element_profiles,
+            form_actions,
+            phase_actions,
+            modifier_index,
+            tracked_group_marks,
+            track_segments,
+            listeners,
+            has_team_hp_conversion,
+            has_hit_healing,
+            has_slow_crit,
+        } = opening;
+        let observes = |event| listeners.observes(event);
+        Self {
+            builtin_keys: crate::variables::BuiltinKeys::shared(),
+            has_hit_healing,
+            has_slow_crit,
+            input: s,
             element_profiles,
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
             field,
             units,
             public_order,
-            public_ids: PublicIds { opening },
+            public_ids,
             occupation: s.mechanics.hp_occupation.as_ref(),
             control,
             axes,
@@ -1303,7 +1386,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
-            phase_actions: (!phase_actions.is_empty()).then(|| std::sync::Arc::new(phase_actions)),
+            phase_actions,
             defeated_enemies: 0,
             companions,
             pending: Default::default(),
@@ -1322,13 +1405,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             independents: Independents::default(),
             effect_depth: 0,
             speed_targets: Vec::new(),
-            has_team_hp_conversion: s.mechanics.modifier_definitions.values().any(|def| {
-                def.properties
-                    .iter()
-                    .any(|p| p.property == Property::TeamMaxHpConversion)
-            }),
+            has_team_hp_conversion,
             hp_inheritance: Vec::new(),
-            tracked_group_marks: group_marks,
+            tracked_group_marks,
             modifier_index,
             status_links: Vec::new(),
             effect_steps: 0,
@@ -1345,14 +1424,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action_targets: Vec::new(),
             joint_damage: None,
             attack: AttackFrame {
-                segment_targets: (has_hit_healing
-                    || target_attack_damage
-                    || observes(BattleEvent::BeforeGroupHit)
-                    || observes(BattleEvent::AfterBeingAttacked)
-                    || observes(BattleEvent::UnitAttacked)
-                    || observes(BattleEvent::AfterFrontCharacterAttacked)
-                    || observes(BattleEvent::AfterFrontTargetAttacked))
-                .then(Vec::new),
+                segment_targets: track_segments.then(Vec::new),
                 ..Default::default()
             },
             current_summon: None,
@@ -1378,7 +1450,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .then(|| stream(seed, b"lucky-hits")),
             formula,
             elements: stream(seed, b"elements"),
-            enemy_spawn_delays: (spawn_delays.len() > 1)
+            enemy_spawn_delays: (s.mechanics.enemy_spawn_delay_ratios.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
             modifier_snapshot: None,
@@ -1389,7 +1461,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             has_death_rattle: observes(BattleEvent::DeathRattle),
             listeners,
             dynamic_scopes: Default::default(),
-        })
+        }
     }
 
     /// 仅初始化首批单位。后续补位、换波和复活沿用常规入场流程。

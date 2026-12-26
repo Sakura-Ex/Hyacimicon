@@ -1,5 +1,5 @@
 //! Reproducible serial trials, with incomplete trials kept out of probabilities.
-use crate::engine::BattleSession;
+use crate::engine::PreparedBattle;
 use crate::model::{Outcome, Scenario, Termination};
 #[cfg(feature = "diagnostics")]
 use serde::{Deserialize, Serialize};
@@ -181,6 +181,7 @@ pub fn run_batch(
         #[cfg(feature = "diagnostics")]
         ledger: Vec::new(),
     };
+    let mut prepared = None;
     for index in 0..request.trials {
         if cancel() {
             output.cancellation_requested = true;
@@ -194,9 +195,16 @@ pub fn run_batch(
             }
             observed_cancel
         };
-        let result = BattleSession::new(input, seed)
+        // 首场启动前可取消。准备错误与本场错误均带相同的场次和派生种子。
+        let context = |error: String| format!("trial {index}, seed {seed}: {error}");
+        let scene = match &prepared {
+            Some(scene) => scene,
+            None => prepared.insert(PreparedBattle::new(input).map_err(context)?),
+        };
+        let result = scene
+            .start(seed)
             .and_then(|session| session.run_trial(&mut sticky_cancel))
-            .map_err(|error| format!("trial {index}, seed {seed}: {error}"))?;
+            .map_err(context)?;
         // These checks protect the statistical denominator against engine/API
         // drift, especially an action limit or cancellation reported as a loss.
         if matches!(
