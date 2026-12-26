@@ -819,3 +819,22 @@ fn acting_on_a_dead_himekos_behalf_is_impossible() {
     assert!(!seen(&d, H).alive, "{:?}", seen(&d, H));
     assert!(find(&s, &d, "assist").is_none());
 }
+
+#[test]
+fn pulse_in_a_fork_does_not_spend_the_parent_sessions_charge() {
+    for id in [1510, 151002] {
+        let s = full(build(id));
+        let mut parent = launch(&s);
+        fire(&mut parent, &s, "beam");
+        let _ = next(&mut parent);
+        let mut child = parent.fork().unwrap();
+        fire(&mut child, &s, "pulse");
+        let after = next(&mut child);
+        let before = next(&mut parent);
+        close(value(seen(&after, H), "source"), 0.);
+        close(value(seen(&before, H), "source"), 1.);
+        assert!(find(&s, &after, "pulse").is_none());
+        assert!(find(&s, &before, "pulse").is_some());
+        close(after.observation.now, before.observation.now);
+    }
+}

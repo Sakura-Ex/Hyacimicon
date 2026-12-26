@@ -1,13 +1,14 @@
-//! 4.7 S2 151002。GridFightRoleStar、GridFightFrontSkill 04/99/98、
-//! Avatar_GridFight_S2_HimekoNova_00_Ability 与 GameCoreConstValue。
+//! 货币战争姬子·启行（151002）。队友使用助战技时，姬子累积额外光束并提高全队暴击伤害。
 use crate::{
     content::characters::erudition::himeko_departure::{
         self as base, partner_judgment, AssistRules,
     },
+    content::characters::{n, support::change},
     content::prelude::*,
-    expression::Expression,
-    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    modifiers::{Lifetime, ModifierDefinition, Property, StackMode, TickUnit},
 };
+
+const TEAM_CRIT: ModifierKey = ModifierKey::new("himeko_departure.team_crit");
 
 /// 参战同行按最终阵容顺序排列，助战时从 1 开始记录 `partner_index`。
 fn partners(team: &Team) -> Vec<UnitId> {
@@ -19,13 +20,14 @@ fn partners(team: &Team) -> Vec<UnitId> {
         .collect()
 }
 
+/// 按星级设置前台强度。开拓羁绊激活时，调用方须提供队伍星级总和。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     build: &CharacterBuild,
     _: &CharacterRegistration,
     team: &Team,
 ) -> Result<(), String> {
-    let id = format!("himeko_departure.team_crit.{}", scene.owner());
+    let id = format!("{}.{}", TEAM_CRIT.name(), scene.owner());
     let mut skill = base::registration(build);
     skill.other_effects.push(base::extra_beam(6.));
     skill.partners = partners(team);
@@ -34,7 +36,7 @@ pub(crate) fn install(
     // 配置允许覆盖倒下与不可选的参战队员，包含后台。
     skill.other_effects.push(Effect::AddModifier {
         id: id.clone(),
-        stacks: Expression::Constant { value: 1. },
+        stacks: n(1.),
         target: Target::ParticipantRoster,
     });
     let rules = AssistRules {
@@ -79,10 +81,7 @@ pub(crate) fn install(
                 }),
                 properties: [Property::CritDamage, Property::SkillCritDamage]
                     .into_iter()
-                    .map(|property| PropertyChange {
-                        property,
-                        value: Expression::Constant { value: crit },
-                    })
+                    .map(|property| change(property, crit))
                     .collect(),
             },
             None,

@@ -1,43 +1,41 @@
-//! 姬子·启行 1510。4.7 Avatar_HimekoNova_00_Ability、AvatarSkillConfig、
-//! AvatarRankConfig、AvatarSkillTreeConfig 1510004（助战与协议随天赋升级）。
+//! 姬子·启行（1510）的战旗、助战与同行协议。助战借用队员的行动，伤害和回能归姬子。
 pub(crate) mod ultimate;
 
 use crate::{
-    content::characters::{attack_damage, skill_growth_steps as growth},
+    content::characters::{
+        attack_damage, n, skill_growth_steps as growth,
+        support::{change, grant, revoke, when},
+    },
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
-    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    modifiers::{Lifetime, ModifierDefinition, Property, StackMode, TickUnit},
 };
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
 
-const BASIC: &str = "himeko_departure.basic";
-const SKILL: &str = "himeko_departure.skill";
-const ASSIST: &str = "himeko_departure.assist";
+const BASIC: ActionKey = ActionKey::new("himeko_departure.basic");
+const SKILL: ActionKey = ActionKey::new("himeko_departure.skill");
+const ASSIST: ActionKey = ActionKey::new("himeko_departure.assist");
 const CHARGES: VariableKey = VariableKey::new(0, "himeko_departure.charges");
 const SELF_USE: VariableKey = VariableKey::new(1, "himeko_departure.self_use");
 const PARTNER: VariableKey = VariableKey::new(2, "himeko_departure.partner_index");
 const TURNS: VariableKey = VariableKey::new(3, "himeko_departure.flag_turns");
-const FIELD: &str = "himeko_departure.field";
-const FLAG: &str = "himeko_departure.flag";
-const JUDGMENT: &str = "himeko_departure.judgment";
-const ANNIHILATION: &str = "himeko_departure.annihilation";
+const FIELD: ModifierKey = ModifierKey::new("himeko_departure.field");
+const FLAG: ModifierKey = ModifierKey::new("himeko_departure.flag");
+const JUDGMENT: ModifierKey = ModifierKey::new("himeko_departure.judgment");
+const ANNIHILATION: ModifierKey = ModifierKey::new("himeko_departure.annihilation");
 const PROGRESS: VariableKey = VariableKey::new(4, "himeko_departure.progress");
 const USED: VariableKey = VariableKey::new(5, "himeko_departure.extra_used");
 const BEAMS: VariableKey = VariableKey::new(6, "himeko_departure.beams");
 const SOURCE: VariableKey = VariableKey::new(7, "himeko_departure.source");
-const DRIVE: &str = "himeko_departure.co_drive";
-const PEN: &str = "himeko_departure.penetration";
-const E6: &str = "himeko_departure.e6";
-
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
+const DRIVE: ModifierKey = ModifierKey::new("himeko_departure.co_drive");
+const PEN: ModifierKey = ModifierKey::new("himeko_departure.penetration");
+const E6: ModifierKey = ModifierKey::new("himeko_departure.e6");
 
 fn add(key: VariableKey, amount: Expr) -> Expr {
     Expr::Add {
-        left: key.read_or(0.).into(),
+        left: key.read().into(),
         right: amount.into(),
     }
 }
@@ -49,46 +47,32 @@ fn increment(key: VariableKey, cap: f64) -> Effect {
     })
 }
 
+/// 为下一次终结技累积额外光束，达到上限后继续保留上限值。
 pub(crate) fn extra_beam(cap: f64) -> Effect {
     increment(BEAMS, cap)
 }
 
+/// 清空当前持有者已兑现的额外光束。
 pub(crate) fn reset_beams() -> Effect {
     BEAMS.set(n(0.))
 }
 
 fn check(key: VariableKey, comparison: Comparison, threshold: f64) -> Condition {
     Condition::Compare {
-        left: key.read_or(0.),
+        left: key.read(),
         comparison,
         right: n(threshold),
     }
 }
 
-fn has(id: &str) -> Condition {
-    Condition::HasModifier {
+fn has(id: ModifierKey) -> Condition {
+    Condition::OwnerHasModifier {
         id: id.into(),
         target: SelfUnit,
     }
 }
 
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
-
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -168,11 +152,11 @@ fn assist_hits(
 fn assist(b: &CharacterBuild, growth: f64, alias: Option<AttackType>) -> Action {
     // 6195–6282，Skill51/52/53 在命中前重挂 CoDrive_Base，持续到施加者死亡。
     let mut effects = vec![
-        apply(DRIVE, SelfUnit),
-        apply(PEN, if b.eidolons >= 4 { AllAllies } else { SelfUnit }),
+        grant(DRIVE, SelfUnit),
+        grant(PEN, if b.eidolons >= 4 { AllAllies } else { SelfUnit }),
     ];
     if b.eidolons >= 6 {
-        effects.extend([increment(SOURCE, 6.), apply(E6, SelfUnit)]);
+        effects.extend([increment(SOURCE, 6.), grant(E6, SelfUnit)]);
     }
     effects.push(Effect::Conditional {
         condition: check(SELF_USE, Comparison::Equal, 1.),
@@ -194,10 +178,7 @@ fn assist(b: &CharacterBuild, growth: f64, alias: Option<AttackType>) -> Action 
     }
 }
 
-fn finish(_build: &CharacterBuild) -> Vec<Effect> {
-    vec![USED.set(n(0.))]
-}
-
+/// 切换裁决或歼灭协议。已处于目标协议时保留现有进度。
 pub(crate) fn switch(judgment: bool) -> Vec<Effect> {
     let (active, old, target) = if judgment {
         (JUDGMENT, ANNIHILATION, SelfUnit)
@@ -208,17 +189,13 @@ pub(crate) fn switch(judgment: bool) -> Vec<Effect> {
         Condition::Not {
             condition: has(active).into(),
         },
-        vec![
-            Effect::RevokeModifier { id: old.into() },
-            PROGRESS.set(n(0.)),
-            apply(active, target),
-        ],
+        vec![revoke(old), PROGRESS.set(n(0.)), grant(active, target)],
     )]
 }
 
 fn protocol(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, annihilation: bool) {
     let cap = if b.eidolons >= 1 { 3. } else { 2. };
-    let advance = |state: &str, amount: Expr, threshold: f64| {
+    let advance = |state: ModifierKey, amount: Expr, threshold: f64| {
         when(
             Condition::All {
                 conditions: vec![has(state), check(USED, Comparison::Less, cap)],
@@ -282,7 +259,7 @@ fn protocol(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, annihilation: bo
                             condition: Condition::All {
                                 conditions: vec![
                                     Condition::ExtraSkill,
-                                    Condition::HasModifier {
+                                    Condition::OwnerHasModifier {
                                         id: FIELD.into(),
                                         target: Target::EventSource,
                                     },
@@ -299,6 +276,7 @@ fn protocol(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, annihilation: bo
 }
 
 // GameCoreConstValue AstralExpress_Model_01 / 02。
+/// 按角色定义选择同行协议。裁决返回真，歼灭返回假，未指定协议时返回空。
 pub(crate) fn partner_judgment(id: u32) -> Option<bool> {
     match id {
         8001..=8010 | 1313 | 1002 | 1213 | 1414 => Some(true),
@@ -307,6 +285,7 @@ pub(crate) fn partner_judgment(id: u32) -> Option<bool> {
     }
 }
 
+/// 本次整队组装采用的助战权限、附加伤害类别和回合效果。
 pub(crate) struct AssistRules {
     pub skill: AssistSkill,
     pub attack_alias: Option<AttackType>,
@@ -314,6 +293,7 @@ pub(crate) struct AssistRules {
     pub turn_start: Vec<Effect>,
 }
 
+/// 创建绑定到姬子本人的助战资源引用，同行名单由组装方按阵容填入。
 pub(crate) fn registration(b: &CharacterBuild) -> AssistSkill {
     AssistSkill {
         action: ASSIST.into(),
@@ -350,19 +330,16 @@ fn partner_skill(b: &CharacterBuild, team: &Team) -> AssistSkill {
 
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     entries: &[(Property, f64)],
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties: entries
                     .iter()
-                    .map(|&(property, value)| PropertyChange {
-                        property,
-                        value: n(value),
-                    })
+                    .map(|&(property, value)| change(property, value))
                     .collect(),
                 lifetime: Some(Lifetime {
                     event: BattleEvent::Death,
@@ -415,7 +392,7 @@ fn passives(
         ],
     )?;
     let enter = vec![
-        apply(FIELD, SelfUnit),
+        grant(FIELD, SelfUnit),
         CHARGES.set(n(if b.eidolons >= 2 { 2. } else { 1. })),
         SOURCE.set(n(0.)),
         reset_beams(),
@@ -437,11 +414,11 @@ fn passives(
         vec![TURNS.set(n(0.)), PROGRESS.set(n(0.)), CHARGES.set(n(0.))],
     );
     let mut refresh = vec![
-        when(has(FLAG), vec![apply(FLAG, AllAllies)]),
-        when(has(ANNIHILATION), vec![apply(ANNIHILATION, AllAllies)]),
+        when(has(FLAG), vec![grant(FLAG, AllAllies)]),
+        when(has(ANNIHILATION), vec![grant(ANNIHILATION, AllAllies)]),
     ];
     if b.eidolons >= 4 {
-        refresh.push(when(has(DRIVE), vec![apply(PEN, AllAllies)]));
+        refresh.push(when(has(DRIVE), vec![grant(PEN, AllAllies)]));
     }
     for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
         listen(scene, event, false, refresh.clone());
@@ -458,10 +435,7 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
             check(TURNS, Comparison::Greater, 0.),
             vec![
                 TURNS.set(add(TURNS, n(-1.))),
-                when(
-                    check(TURNS, Comparison::Equal, 0.),
-                    vec![Effect::RevokeModifier { id: FLAG.into() }],
-                ),
+                when(check(TURNS, Comparison::Equal, 0.), vec![revoke(FLAG)]),
             ],
         )],
     );
@@ -495,6 +469,7 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
     }
 }
 
+/// 从已确定的参战阵容选择同行，安装本体动作和协议。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -511,6 +486,7 @@ pub(crate) fn install(
     ultimate::install(scene, b)
 }
 
+/// 按助战规则安装动作、资源槽和监听，供本体与货币战争共用。
 pub(crate) fn install_actions(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -544,7 +520,7 @@ pub(crate) fn install_actions(
     protocol(scene, b, rules.annihilation);
     scene.set_insert_action_priority(
         RequestKind::ExtraSkill,
-        ASSIST,
+        ASSIST.name(),
         InsertActionPriority::Assist,
     );
     scene.register_assist_skill(rules.skill)?;
@@ -559,7 +535,7 @@ pub(crate) fn install_actions(
             effects: vec![
                 CHARGES.set(n(cap)),
                 TURNS.set(n(3.)),
-                apply(FLAG, AllAllies),
+                grant(FLAG, AllAllies),
             ],
         },
         Action {

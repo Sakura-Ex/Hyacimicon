@@ -1,10 +1,10 @@
-//! 4.7 151003、151008、151009、151014。整轮操控沿用一次终结技的费用和事件。
-use super::{add, check, finish, growth, hit, n, BEAMS, SOURCE};
+//! 终结技开始时结算一次费用。每次选择决定下一段光束或脉冲，期间保留当前充能。
+use super::{add, check, growth, hit, n, BEAMS, SOURCE, USED};
 use crate::{content::prelude::*, expression::Expression as Expr};
 
-pub(super) const ULTIMATE: &str = "himeko_departure.ultimate";
-const BEAM: &str = "himeko_departure.beam";
-const PULSE: &str = "himeko_departure.pulse";
+pub(super) const ULTIMATE: ActionKey = ActionKey::new("himeko_departure.ultimate");
+const BEAM: ActionKey = ActionKey::new("himeko_departure.beam");
+const PULSE: ActionKey = ActionKey::new("himeko_departure.pulse");
 pub(super) const REMAINING: VariableKey = VariableKey::new(8, "himeko_departure.remaining");
 
 pub(super) const SPENT: VariableKey = VariableKey::new(9, "himeko_departure.spent");
@@ -24,7 +24,7 @@ fn threshold(points: f64, then_effects: Vec<Effect>, else_effects: Vec<Effect>) 
     }
 }
 
-fn action(id: &str, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, effects: Vec<Effect>) -> Action {
     // 子招只由分段操作选取，实际命中始终归属外层终结技。
     Action {
         id: id.into(),
@@ -37,6 +37,7 @@ fn action(id: &str, effects: Vec<Effect>) -> Action {
     }
 }
 
+/// 登记终结技与分段选项，脉冲按施放前的充能快照结算。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     build: &CharacterBuild,
@@ -73,18 +74,18 @@ pub(crate) fn install(
 
     // 先保存实际消耗量。弹射与六魂追加群伤读取同一份快照。
     let base = 0.15 * scale;
-    let ordinary = vec![bounce(SPENT.read_or(0.), base, 6.)];
+    let ordinary = vec![bounce(SPENT.read(), base, 6.)];
     let bounces = if build.traces.b3 {
         vec![threshold(
             3.,
-            vec![bounce(SPENT.read_or(0.), base + 0.3, 6.)],
+            vec![bounce(SPENT.read(), base + 0.3, 6.)],
             ordinary,
         )]
     } else {
         ordinary
     };
     let mut pulse = vec![
-        SPENT.set(SOURCE.read_or(0.)),
+        SPENT.set(SOURCE.read()),
         SOURCE.set(n(0.)),
         threshold(2., bounces, vec![]),
     ];
@@ -96,7 +97,7 @@ pub(crate) fn install(
 
     let mut last = vec![bounce(n(3.), 0.4 * scale, 12.)];
     last.push(REMAINING.set(n(0.)));
-    last.extend(finish(build));
+    last.push(USED.set(n(0.)));
     scene.add_action(Action {
         kind: ActionKind::Ultimate,
         energy_cost: 150.,
