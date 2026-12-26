@@ -1,23 +1,26 @@
-//! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
+//! 爻光的结界与额外阿哈时刻在组装时登记。大吉大利在一组攻击完成后选取仍存活的受击者。
 pub(crate) mod assembly;
 use crate::model::performers::{registration::*, Additional, AttackBonus, Panel, Values};
 use crate::{
-    content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as growth},
+    content::characters::{
+        attack_damage, attack_toughness, n, skill_growth_steps as growth,
+        support::{change, grant, has, when},
+    },
     content::prelude::*,
     elements::Element,
     mechanics::attributes::Attribute,
-    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    modifiers::{Lifetime, ModifierDefinition, Property, StackMode, TickUnit},
 };
 use std::collections::BTreeMap;
 
-pub(crate) const BASIC: &str = "yao_guang/basic";
-pub(crate) const SKILL: &str = "yao_guang/skill";
-pub(crate) const ULT: &str = "yao_guang/ultimate";
-pub(crate) const ELATION: &str = "yao_guang/elation";
-pub(crate) const FIELD: &str = "yao_guang/field";
-pub(crate) const WHISPER: &str = "yao_guang/whisper";
-pub(crate) const FORTUNE: &str = "yao_guang/fortune";
-const PEN: &str = "yao_guang/penetration";
+pub(crate) const BASIC: ActionKey = ActionKey::new("yao_guang/basic");
+pub(crate) const SKILL: ActionKey = ActionKey::new("yao_guang/skill");
+pub(crate) const ULT: ActionKey = ActionKey::new("yao_guang/ultimate");
+pub(crate) const ELATION: ActionKey = ActionKey::new("yao_guang/elation");
+pub(crate) const FIELD: ModifierKey = ModifierKey::new("yao_guang/field");
+pub(crate) const WHISPER: ModifierKey = ModifierKey::new("yao_guang/whisper");
+pub(crate) const FORTUNE: ActionKey = ActionKey::new("yao_guang/fortune");
+const PEN: ModifierKey = ModifierKey::new("yao_guang/penetration");
 
 /// 天赋在原攻击的存活目标里选人。耗点重选和命中全部目标各自决定次数与落点。
 #[derive(Clone, Copy, Debug, Default)]
@@ -163,7 +166,7 @@ impl AttackBonus for YaoGuang {
             FortuneTargets::AllHit => (1, true),
         };
         Some(Additional {
-            action: FORTUNE,
+            action: FORTUNE.name(),
             element: *self.ally_elements.get(&attacker)?,
             ratio: self.talent * self.fortune_multiplier(promoted()),
             repeats,
@@ -192,13 +195,13 @@ impl DivinationField {
         let enhanced = kit.rank >= 2 && !kit.reactions.passive_team_boost;
         let team = enhanced.then_some(&TeamBoost as &dyn Bonus);
         rules.push(Rule::Field(
-            FIELD,
+            FIELD.name(),
             Attribute::Elation,
             kit.field_share,
             team,
         ));
         if enhanced {
-            rules.push(Rule::Field(FIELD, Attribute::Speed, 0., team));
+            rules.push(Rule::Field(FIELD.name(), Attribute::Speed, 0., team));
         }
     }
 }
@@ -244,7 +247,7 @@ impl YaoGuang {
             rules.push(Rule::AfterMoment(energy));
         }
         Registration {
-            base: ELATION,
+            base: ELATION.name(),
             counters: None,
             rules,
         }
@@ -274,14 +277,6 @@ impl Bonus for YaoGuang {
     }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        stacks: n(1.),
-        target,
-    }
-}
-
 fn hit(b: &CharacterBuild, target: Target, ratio: f64, stance: f64, elation: bool) -> Vec<Effect> {
     let element = Element::Physical;
     let mut effects = vec![if elation {
@@ -299,7 +294,7 @@ fn hit(b: &CharacterBuild, target: Target, ratio: f64, stance: f64, elation: boo
     effects
 }
 
-fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -317,7 +312,7 @@ fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) ->
 
 fn performance(b: &CharacterBuild, kit: &YaoGuang, refund: Refund) -> Action {
     let factor = if kit.rank >= 6 { 2. } else { 1. };
-    let mut effects = vec![apply(WHISPER, Target::AllEnemies)];
+    let mut effects = vec![grant(WHISPER, Target::AllEnemies)];
     let recover = Effect::SkillPoints { amount: n(1.) };
     if matches!(refund, Refund::BeforeDamage) {
         effects.push(recover.clone());
@@ -346,7 +341,7 @@ fn ultimate(kit: &YaoGuang) -> Action {
             Effect::GainPunchlines {
                 amount: kit.ultimate_points,
             },
-            apply(PEN, Target::AllAllies),
+            grant(PEN, Target::AllAllies),
             Effect::ExtraMoment {
                 punchlines: kit.fixed_points,
             },
@@ -365,6 +360,7 @@ fn ultimate(kit: &YaoGuang) -> Action {
     )
 }
 
+/// 普攻四段共用选定的主目标，每段分别结算中心和相邻目标的削韧。
 fn basic(b: &CharacterBuild, kit: &YaoGuang, energy: f64) -> Action {
     let mut effects = Vec::new();
     for _ in 0..4 {
@@ -377,16 +373,12 @@ fn basic(b: &CharacterBuild, kit: &YaoGuang, energy: f64) -> Action {
             effects: hit(b, Target::ContextTarget, kit.splash / 4., 1.25, false),
         });
     }
-    effects.push(Effect::Conditional {
-        condition: Condition::HasModifier {
-            id: FIELD.into(),
-            target: Target::SelfUnit,
-        },
-        then_effects: vec![Effect::GainPunchlines {
+    effects.push(when(
+        has(FIELD, Target::SelfUnit),
+        vec![Effect::GainPunchlines {
             amount: kit.field_points,
         }],
-        else_effects: vec![],
-    });
+    ));
     action(BASIC, ActionKind::Basic, energy, effects)
 }
 
@@ -404,12 +396,6 @@ fn statuses(
         },
         ticks,
     };
-    let bonus = |property, value| {
-        vec![PropertyChange {
-            property,
-            value: n(value),
-        }]
-    };
     for (id, lifetime, properties) in [
         (
             FIELD,
@@ -419,20 +405,20 @@ fn statuses(
         (
             PEN,
             Some(turns(BattleEvent::TurnEnd, 3)),
-            bonus(
+            vec![change(
                 Property::Bonus(Attribute::ResistancePenetration),
                 kit.penetration,
-            ),
+            )],
         ),
         (
             WHISPER,
             Some(turns(BattleEvent::TurnEnd, 3)),
-            bonus(Property::Vulnerability, kit.vulnerability),
+            vec![change(Property::Vulnerability, kit.vulnerability)],
         ),
     ] {
         scene
             .register_modifier(
-                id,
+                id.name(),
                 ModifierDefinition {
                     stack_mode: StackMode::ReplaceGlobal,
                     max_stacks: 1,
@@ -454,13 +440,13 @@ pub(crate) fn install(
 ) -> Result<(), String> {
     scene.ensure_base_speed(101.);
     statuses(scene, kit, skills.field_turns)?;
-    let mut actions = vec![];
-    let mut field = vec![apply(FIELD, Target::AllAllies)];
+
+    let mut field = vec![grant(FIELD, Target::AllAllies)];
     if let Some(amount) = skills.field_gain {
         field.push(Effect::GainPunchlines { amount });
     }
-    actions.push(action(SKILL, ActionKind::Skill, 30., field));
-    scene.auto_skip_with_modifier(SKILL, FIELD);
+
+    scene.auto_skip_with_modifier(SKILL.name(), FIELD.name());
     if skills.opening_field {
         scene.add_opening(
             priority::EnterBattle::CharacterInsert,
@@ -469,11 +455,12 @@ pub(crate) fn install(
             }],
         );
     }
-    actions.extend([
+    scene.set_actions(vec![
+        action(SKILL, ActionKind::Skill, 30., field),
         basic(b, kit, skills.basic_energy),
         ultimate(kit),
         performance(b, kit, skills.refund),
     ]);
-    scene.set_actions(actions);
+
     Ok(())
 }

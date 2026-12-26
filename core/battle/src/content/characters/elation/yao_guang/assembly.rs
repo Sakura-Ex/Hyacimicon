@@ -48,5 +48,5 @@ pub(crate) fn install_with(
         return Err("duplicate Yao Guang rules".into());
     }
     scene.register_yao_guang(kit)?;
-    scene.register_performer(super::ELATION, 116)
+    scene.register_performer(super::ELATION.name(), 116)
 }

@@ -1105,3 +1105,67 @@ fn barrage_resume_requires_a_valid_phase_and_whole_counts() {
         );
     }
 }
+
+#[test]
+fn repeated_war_transform_does_not_write_back_to_the_setup_balance() {
+    for (initial, expected) in [(59., 120.), (238., 299.), (239., 300.), (240., 300.)] {
+        let mut s = scene(elation_build(UnitId(0), 150602), 1.);
+        s.mechanics
+            .dynamic_values
+            .get_mut(&UnitId(0))
+            .unwrap()
+            .insert("silver_wolf_999/score".into(), initial);
+        for _ in 0..2 {
+            let r = play(&s, &[(0, Ultimate, None)]);
+            close(score(UnitId(0), &r), expected);
+        }
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn mid_barrage_clear_keeps_the_pending_box_and_random_sequence() {
+    let steps = [(0, Ultimate, None), (0, Basic, None), (0, Basic, None)];
+    let mut single = scene_with_enemies(elation_build(UnitId(0), 150602), 1., 1);
+    single.max_actions = 2;
+    let control = play(&single, &steps[..2]);
+    let damage: Vec<_> = control
+        .events
+        .iter()
+        .filter(|e| e.kind == "damage" && e.actor == EventId::Unit(UnitId(0)))
+        .map(|e| e.amount.unwrap())
+        .collect();
+    // 固定面板下盲盒及其真伤远高于普通子弹，按实际子弹位置切波。
+    let shots: Vec<_> = damage
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| **v < damage[0] * 5.)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(shots.len(), 100);
+    for n in [50usize, 75] {
+        let cut = shots[n - 1] + 1;
+        let mut s = scene(elation_build(UnitId(0), 150602), 1.);
+        let next = s.waves[0].pop().unwrap();
+        s.waves[0][0].initial_hp = damage[..cut].iter().sum::<f64>() - 0.001;
+        s.waves.push(vec![next]);
+        s.max_actions = 2;
+        let r = play(&s, &steps[..2]);
+        let vars = &state(&r, UnitId(0)).dynamic_values;
+        close(vars[&"silver_wolf_999/hits".into()], (100 - n) as f64);
+        close(vars[&"silver_wolf_999/boxes".into()], (4 - n / 25) as f64);
+        s.max_actions = 3;
+        let r = play(&s, &steps);
+        let resumed: Vec<_> = r
+            .events
+            .iter()
+            .filter(|e| e.kind == "damage" && e.target == Some(UnitId(2).into()))
+            .map(|e| e.amount.unwrap())
+            .collect();
+        assert_eq!(resumed, damage[cut..]);
+        close(
+            state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
+            2.,
+        );
+    }
+}

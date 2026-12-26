@@ -37,12 +37,14 @@ impl Transformation {
         }
     }
 
-    /// 强化普攻与普通动作互斥，其他动作保留原权限。
+    /// 按当前实例的变身状态切换可用动作，其他来源登记的动作保留原权限。
     fn allows(id: &str, values: &dyn Values) -> bool {
-        match id {
-            ULT | SKILL | BASIC => !Self::active(values),
-            ENHANCED_BASIC => Self::active(values),
-            _ => true,
+        if id == ENHANCED_BASIC.name() {
+            Self::active(values)
+        } else if [ULT, SKILL, BASIC].iter().any(|key| id == key.name()) {
+            !Self::active(values)
+        } else {
+            true
         }
     }
 
@@ -166,7 +168,7 @@ impl SilverWolf999 {
 
     /// 分开登记本人形态、敌方减益和资源事件。控制响应需读取战斗中写入的防火墙状态。
     pub(crate) fn register(&self) -> Registration<'_> {
-        rules::prepare_keys();
+        rules::prepare_effects();
         let mut rules = vec![
             Rule::Values(self.value_rules()),
             Rule::Attribute(Attribute::CritDamage, Scope::Personal, self),
@@ -192,7 +194,7 @@ impl SilverWolf999 {
         }
         Transformation::register(self, &mut rules);
         Registration {
-            base: ELATION,
+            base: ELATION.name(),
             counters: Some(Counters::new(&KEYS)),
             rules,
         }
@@ -205,7 +207,7 @@ impl Replacement for Transformation {
         values: &dyn Values,
         _in_moment: bool,
     ) -> Option<&'static str> {
-        (action == ELATION && Self::active(values)).then_some(ENHANCED_ELATION)
+        (action == ELATION.name() && Self::active(values)).then_some(ENHANCED_ELATION.name())
     }
 }
 /// 一魂只追加变身期间的易伤，基础易伤由角色常驻提供。
@@ -262,7 +264,7 @@ impl Merrymaking for Transformation {
 impl OnUnit<Cast> for SilverWolf999 {
     fn handle(&self, ctx: &mut dyn UnitContext, Cast(kind): Cast) -> Result<(), String> {
         if let Some(effect) = self.on_cast(kind, || ctx.points()) {
-            ctx.effects(&[effect])?;
+            ctx.effects(std::slice::from_ref(effect))?;
         }
         Ok(())
     }
@@ -281,8 +283,9 @@ impl OnUnit<Punchlines> for SilverWolf999 {
 }
 impl OnUnit<Banger> for SilverWolf999 {
     fn handle(&self, ctx: &mut dyn UnitContext, Banger(amount): Banger) -> Result<(), String> {
-        if let Some(effect) = self.banger_reward(amount, ctx.promoted()) {
-            ctx.effects(&[effect])?;
+        if let Some(gain) = self.banger_reward(amount, ctx.promoted()) {
+            let next = ctx.value(POINTS) + gain;
+            ctx.write(POINTS, next)?;
         }
         Ok(())
     }
@@ -290,7 +293,7 @@ impl OnUnit<Banger> for SilverWolf999 {
 impl OnUnit<Spent> for Transformation {
     fn handle(&self, ctx: &mut dyn UnitContext, Spent(amount): Spent) -> Result<(), String> {
         if Self::active(ctx) {
-            ctx.effects(&Self::on_sp(amount, ctx.own()))?;
+            Self::on_sp(ctx, amount)?;
         }
         Ok(())
     }
@@ -305,7 +308,7 @@ impl OnUnit<Control> for SilverWolf999 {
         }: Control,
     ) -> Result<(), String> {
         if let Some(effect) = self.firewall(source_ally, target_ally) {
-            ctx.effects(&[effect])?;
+            ctx.effects(std::slice::from_ref(effect))?;
         }
         Ok(())
     }
@@ -332,20 +335,21 @@ impl SpecialAttack for SilverWolf999 {
         action: Option<&str>,
         attack: SkillAttack,
     ) -> Result<(), String> {
+        let source = if action == Some(ENHANCED_BASIC.name()) {
+            BoxSource::EnhancedBasic
+        } else {
+            BoxSource::FollowUp
+        };
         match attack {
-            SkillAttack::Area { technique } => self.open_box(ctx, action, technique),
-            SkillAttack::Sequence => self.barrage(ctx, action),
+            SkillAttack::Area { technique: true } => self.open_box(ctx, BoxSource::Technique),
+            SkillAttack::Area { technique: false } => self.open_box(ctx, source),
+            SkillAttack::Sequence => self.barrage(ctx, source),
         }
     }
 }
 
 impl SilverWolf999 {
-    fn open_box(
-        self,
-        ctx: &mut dyn AttackContext,
-        action: Option<&str>,
-        technique: bool,
-    ) -> Result<(), String> {
+    fn open_box(self, ctx: &mut dyn AttackContext, source: BoxSource) -> Result<(), String> {
         let count = ctx.enemy_count()?;
         if count == 0 {
             return Ok(());
@@ -353,8 +357,7 @@ impl SilverWolf999 {
         let before = ctx.damage_total();
         let hit = self.box_hit(
             count,
-            technique,
-            action,
+            source,
             |points| ctx.multiplier(points),
             || ctx.points(),
             || ctx.value(POINTS),
@@ -365,12 +368,12 @@ impl SilverWolf999 {
         if let Some(damage) = self.break_damage {
             ctx.toughness(Self::BARRAGE_ELEMENT, hit.stance, damage, hit.target)?;
         }
-        let roll = Self::box_roll(technique, |min, max| ctx.draw(min, max))?;
-        let kind = self.box_kind(roll, technique, ctx.skill_points(), ctx.value(POINTS));
+        let roll = Self::box_roll(source, |min, max| ctx.draw(min, max))?;
+        let kind = self.box_kind(roll, source, ctx.skill_points(), ctx.value(POINTS));
         if let Some(amount) = Self::box_true_damage(kind, total) {
             ctx.true_damage_highest_hp(amount)?;
         }
-        ctx.effects(&self.box_effects(kind))
+        ctx.effects(self.box_effects(kind))
     }
 
     fn fire(self, ctx: &mut dyn AttackContext, count: usize) -> Result<(), String> {
@@ -386,7 +389,8 @@ impl SilverWolf999 {
         Ok(())
     }
 
-    fn barrage(self, ctx: &mut dyn AttackContext, action: Option<&str>) -> Result<(), String> {
+    /// 执行本次弹幕及终结一击。续打沿用本次强化普攻的判定，避免跨波重新计费。
+    fn barrage(self, ctx: &mut dyn AttackContext, source: BoxSource) -> Result<(), String> {
         let mut barrage = Resume::decode(ctx.value(CONTINUE)).barrage(ctx, ctx.extra_turn())?;
         while ctx.alive() {
             let count = ctx.enemy_count()?;
@@ -400,7 +404,7 @@ impl SilverWolf999 {
                 return ctx.write(CONTINUE, *Resume::Waiting { extra }.value());
             }
             if barrage.open_box() {
-                self.open_box(ctx, action, false)?;
+                self.open_box(ctx, source)?;
             } else if barrage.fire_bullet() {
                 ctx.random_segment(&mut |ctx| self.fire(ctx, 0))?;
             } else {
@@ -410,7 +414,7 @@ impl SilverWolf999 {
                         ctx.write(slot, 0.)?;
                     }
                 }
-                return ctx.effects(&barrage.finish(self));
+                return ctx.effects(barrage.finish(self));
             }
         }
         Ok(())

@@ -7,13 +7,39 @@ static REMAIN_KEY: LazyLock<ValueKey> = LazyLock::new(|| REMAIN.into());
 static CHANCE_KEY: LazyLock<ValueKey> = LazyLock::new(|| CHANCE.into());
 static ARMED_KEY: LazyLock<ValueKey> = LazyLock::new(|| ARMED.into());
 
-/// 变身续时、积分奖励和控制抵抗会在事件回调中创建新效果。
-/// 建场时预解析参演者资源键，回调复用同一组键。隐藏分和剩余回合经资源写入触发奖励与增益续时。
-pub(super) fn prepare_keys() {
+/// 组装时准备只读效果和键。各场战斗的资源值由持有者保存，写入时结算跨档奖励和变身续时。
+pub(super) fn prepare_effects() {
     for key in [&SCORE_KEY, &REMAIN_KEY, &CHANCE_KEY, &ARMED_KEY] {
         LazyLock::force(key);
     }
+    for effect in [&CONTROL, &CAST_20, &CAST_40] {
+        LazyLock::force(effect);
+    }
+    LazyLock::force(&SP_REQUESTS);
+    LazyLock::force(&FINISH);
+    LazyLock::force(&RETAIN);
 }
+
+static CONTROL: LazyLock<Effect> = LazyLock::new(|| {
+    at_least(
+        &ARMED_KEY,
+        1.,
+        vec![
+            set(&ARMED_KEY, n(0.)),
+            Effect::AddModifier {
+                id: FIREWALL.into(),
+                stacks: n(1.),
+                target: Target::AllAllies,
+            },
+        ],
+    )
+});
+static CAST_20: LazyLock<Effect> = LazyLock::new(|| gain(20.));
+static CAST_40: LazyLock<Effect> = LazyLock::new(|| gain(40.));
+static FINISH: LazyLock<[Effect; 2]> = LazyLock::new(|| Transformation::finish_effects(0.));
+static RETAIN: LazyLock<[Effect; 2]> = LazyLock::new(|| Transformation::finish_effects(0.2));
+static SP_REQUESTS: LazyLock<[Effect; 3]> =
+    LazyLock::new(|| [1, 2, 3].map(Transformation::sp_request));
 
 fn var(key: &ValueKey) -> Expr {
     Expr::Variable { key: key.clone() }
@@ -79,22 +105,8 @@ impl SilverWolf999 {
         self.rank >= 2
     }
 
-    pub(crate) fn firewall(self, source_ally: bool, target_ally: bool) -> Option<Effect> {
-        if source_ally || !target_ally {
-            return None;
-        }
-        Some(at_least(
-            &ARMED_KEY,
-            1.,
-            vec![
-                set(&ARMED_KEY, n(0.)),
-                Effect::AddModifier {
-                    id: FIREWALL.into(),
-                    stacks: n(1.),
-                    target: Target::AllAllies,
-                },
-            ],
-        ))
+    pub(super) fn firewall(self, source_ally: bool, target_ally: bool) -> Option<&'static Effect> {
+        (!source_ally && target_ally).then_some(&*CONTROL)
     }
     pub(crate) fn elation_rules(self, borrow: f64) -> ElationSkillRules {
         ElationSkillRules {
@@ -129,26 +141,30 @@ impl SilverWolf999 {
     }
 
     /// 即使施放强化欢愉技，获得「好活当赏」的奖励仍归于原欢愉技。
-    pub(crate) fn banger_reward(self, amount: f64, promoted: bool) -> Option<Effect> {
-        promoted.then(|| gain(amount * 0.2))
+    pub(crate) fn banger_reward(self, amount: f64, promoted: bool) -> Option<f64> {
+        promoted.then_some(amount * 0.2)
     }
 
-    pub(crate) fn on_cast(self, kind: ActionKind, points: impl FnOnce() -> f64) -> Option<Effect> {
+    pub(crate) fn on_cast(
+        self,
+        kind: ActionKind,
+        points: impl FnOnce() -> f64,
+    ) -> Option<&'static Effect> {
         if kind != ActionKind::Elation || !self.b2 {
             return None;
         }
         let points = points();
         if points >= 40. {
-            Some(gain(40.))
+            Some(&CAST_40)
         } else if points >= 20. {
-            Some(gain(20.))
+            Some(&CAST_20)
         } else {
             None
         }
     }
-    pub(crate) fn box_kind(self, roll: f64, technique: bool, sp: f64, score: f64) -> u8 {
-        if technique {
-            return 3;
+    pub(super) fn box_kind(self, roll: f64, source: BoxSource, sp: f64, score: f64) -> BoxReward {
+        if source == BoxSource::Technique {
+            return BoxReward::Punchlines;
         }
         let egg = if sp <= 1. {
             10.
@@ -170,18 +186,22 @@ impl SilverWolf999 {
         };
         let draw = roll * (1. + egg + bean);
         if draw < 1. {
-            1
+            BoxReward::TrueDamage
         } else if draw < 1. + egg {
-            2
+            BoxReward::SkillPoints
         } else {
-            3
+            BoxReward::Punchlines
         }
     }
-    pub(crate) fn box_effects(self, kind: u8) -> Vec<Effect> {
+    pub(super) fn box_effects(self, kind: BoxReward) -> &'static [Effect] {
+        static SP: [Effect; 1] = [Effect::SkillPoints {
+            amount: Expr::Constant { value: 2. },
+        }];
+        static POINTS: [Effect; 1] = [Effect::GainPunchlines { amount: 3. }];
         match kind {
-            2 => vec![Effect::SkillPoints { amount: n(2.) }],
-            3 => vec![Effect::GainPunchlines { amount: 3. }],
-            _ => vec![],
+            BoxReward::SkillPoints => &SP,
+            BoxReward::Punchlines => &POINTS,
+            BoxReward::TrueDamage => &[],
         }
     }
 }
@@ -214,11 +234,17 @@ impl Transformation {
         effects
     }
     /// 完整弹幕结束后扣次，最后一次按星魂保留隐藏分。玩法额外回合不扣次。
-    pub(super) fn finish_basic(kit: SilverWolf999, extra: bool) -> Vec<Effect> {
+    pub(super) fn finish_basic(kit: SilverWolf999, extra: bool) -> &'static [Effect] {
         if kit.preserve_extra_turns && extra {
-            return vec![];
+            &[]
+        } else if kit.rank >= 1 {
+            &*RETAIN
+        } else {
+            &*FINISH
         }
-        vec![
+    }
+    fn finish_effects(retained: f64) -> [Effect; 2] {
+        [
             add(&REMAIN_KEY, -1.),
             Effect::Conditional {
                 condition: Condition::Compare {
@@ -226,17 +252,27 @@ impl Transformation {
                     comparison: Comparison::LessEqual,
                     right: n(0.),
                 },
-                then_effects: vec![scale(&SCORE_KEY, if kit.rank >= 1 { 0.2 } else { 0. })],
+                then_effects: vec![scale(&SCORE_KEY, retained)],
                 else_effects: vec![],
             },
         ]
     }
     /// 变身期间按队友实际消耗的战技点逐次判定盲盒。
-    pub(super) fn on_sp(sp: u8, own: bool) -> Vec<Effect> {
-        if own || sp == 0 {
-            return vec![];
+    pub(super) fn on_sp(
+        ctx: &mut dyn crate::model::performers::UnitContext,
+        sp: u8,
+    ) -> Result<(), String> {
+        if ctx.own() || sp == 0 {
+            return Ok(());
         }
-        vec![Effect::Conditional {
+        if let Some(effect) = SP_REQUESTS.get(usize::from(sp - 1)) {
+            ctx.effects(std::slice::from_ref(effect))
+        } else {
+            ctx.effects(&[Self::sp_request(sp)])
+        }
+    }
+    fn sp_request(sp: u8) -> Effect {
+        Effect::Conditional {
             condition: Condition::HasBanger,
             then_effects: vec![Effect::Repeat {
                 count: n(f64::from(sp)),
@@ -253,6 +289,6 @@ impl Transformation {
                 }],
             }],
             else_effects: vec![],
-        }]
+        }
     }
 }

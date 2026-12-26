@@ -1,4 +1,4 @@
-//! GridFightRoleStar 150602, GridFightFrontSkill 15060297..99, GridFightEquipment 353xxx.
+//! 按星级和控制台选项组装银狼 LV.999 的前台技能与隐藏分规则。
 use crate::{
     content::characters::elation::silver_wolf_999::{self as base, assembly, SilverWolf999},
     content::prelude::{CharacterBuild, CharacterRegistration, CharacterSetup, Team},
@@ -24,22 +24,22 @@ pub(crate) fn install(
         kit.lucky_damage,
         kit.takeover.then_some((0.99, 0.99)),
     )?;
-    base::install(scene, input, kit, Some(60.))
+    base::install(scene, input, kit, Some(base::ULT_THRESHOLD))
 }
 
 fn front(scene: &mut CharacterSetup<'_>, stars: u8, kit: &mut SilverWolf999) -> Result<(), String> {
-    let strength = match stars {
-        1 => 150.,
-        2 => 240.,
-        3 => 330.,
+    let (strength, borrow, tier) = match stars {
+        1 => (150., 0.6, 0.15),
+        2 => (240., 0.7, 0.2),
+        3 => (330., 0.8, 0.25),
         _ => return Err("invalid Silver Wolf LV.999 stars".into()),
     };
     scene
         .set_panel_base(Some(strength), None, 0., 0.)
         .map_err(|_| "missing Silver Wolf LV.999 panel")?;
     kit.preserve_extra_turns = true;
-    kit.borrow = 0.5 + 0.1 * f64::from(stars);
-    kit.tier = 0.1 + 0.05 * f64::from(stars);
+    kit.borrow = borrow;
+    kit.tier = tier;
     kit.max_tier = 3.;
     Ok(())
 }

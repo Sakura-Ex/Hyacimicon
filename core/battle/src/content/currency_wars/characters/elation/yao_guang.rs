@@ -7,6 +7,15 @@ use crate::{
     content::prelude::*,
 };
 
+const SKILLS: Skills = Skills {
+    basic_energy: 20.,
+    field_turns: None,
+    field_gain: None,
+    opening_field: true,
+    refund: Refund::BeforeDamage,
+    borrow: 1.,
+};
+
 const REACTIONS: Reactions = Reactions {
     fortune: FortuneTargets::AllHit,
     passive_team_boost: true,
@@ -51,13 +60,5 @@ pub(crate) fn install(
     kit.group = [1.2, 1.5, 2.16][i];
     kit.bounce = [0.3, 0.375, 0.54][i];
     kit.vulnerability = [0.16, 0.20, 0.24][i];
-    let skills = Skills {
-        basic_energy: 20.,
-        field_turns: None,
-        field_gain: None,
-        opening_field: true,
-        refund: Refund::BeforeDamage,
-        borrow: 1.,
-    };
-    assembly::install_with(scene, input, team, kit, skills)
+    assembly::install_with(scene, input, team, kit, SKILLS)
 }

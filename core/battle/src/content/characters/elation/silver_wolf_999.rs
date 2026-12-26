@@ -1,4 +1,4 @@
-//! AvatarSkillConfig 150601..29, Avatar_SilverWolf999_00_Ability (4.7).
+//! 银狼 LV.999 的动作与规则。隐藏分、变身回合和跨波续射进度分别绑定到参演者。
 pub(crate) mod assembly;
 use crate::{
     content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps},
@@ -10,14 +10,31 @@ use crate::{
 mod damage;
 mod rules;
 mod runtime;
-pub(crate) const BASIC: &str = "silver_wolf_999/basic";
-pub(crate) const SKILL: &str = "silver_wolf_999/skill";
-pub(crate) const ULT: &str = "silver_wolf_999/ultimate";
-pub(crate) const TECH: &str = "silver_wolf_999/technique";
-pub(crate) const ELATION: &str = "silver_wolf_999/elation";
-pub(crate) const ENHANCED_ELATION: &str = "silver_wolf_999/enhanced_elation";
-pub(crate) const ENHANCED_BASIC: &str = "silver_wolf_999/enhanced_basic";
-pub(crate) const BOX: &str = "silver_wolf_999/box";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+/// 决定本次开盒所用的伤害倍率与抽奖方式。
+enum BoxSource {
+    Technique,
+    EnhancedBasic,
+    FollowUp,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+/// 按当前战技点与隐藏分加权抽取的单次奖励。
+enum BoxReward {
+    TrueDamage,
+    SkillPoints,
+    Punchlines,
+}
+
+pub(crate) const BASIC: ActionKey = ActionKey::new("silver_wolf_999/basic");
+pub(crate) const SKILL: ActionKey = ActionKey::new("silver_wolf_999/skill");
+pub(crate) const ULT: ActionKey = ActionKey::new("silver_wolf_999/ultimate");
+pub(crate) const TECH: ActionKey = ActionKey::new("silver_wolf_999/technique");
+pub(crate) const ELATION: ActionKey = ActionKey::new("silver_wolf_999/elation");
+pub(crate) const ENHANCED_ELATION: ActionKey = ActionKey::new("silver_wolf_999/enhanced_elation");
+pub(crate) const ENHANCED_BASIC: ActionKey = ActionKey::new("silver_wolf_999/enhanced_basic");
+pub(crate) const BOX: ActionKey = ActionKey::new("silver_wolf_999/box");
 pub(crate) const SCORE: &str = "silver_wolf_999/score";
 pub(crate) const ULT_THRESHOLD: f64 = 60.;
 pub(crate) const REMAIN: &str = "silver_wolf_999/remain";
@@ -25,8 +42,8 @@ pub(crate) const CHANCE: &str = "silver_wolf_999/chance";
 pub(crate) const HITS: &str = "silver_wolf_999/hits";
 pub(crate) const BOXES: &str = "silver_wolf_999/boxes";
 pub(crate) const RESUME: &str = "silver_wolf_999/resume";
-pub(crate) const FIREWALL: &str = "silver_wolf_999/firewall";
-const SPEED: &str = "silver_wolf_999/speed";
+pub(crate) const FIREWALL: ModifierKey = ModifierKey::new("silver_wolf_999/firewall");
+const SPEED: ModifierKey = ModifierKey::new("silver_wolf_999/speed");
 
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(
@@ -85,7 +102,7 @@ impl SilverWolf999 {
         }
     }
 }
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -130,7 +147,7 @@ pub(crate) fn install(
     scene.ensure_base_speed(110.);
 
     let firewall = ModifierDefinition {
-        stack_mode: StackMode::ReplaceGlobal,
+        stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: Some(crate::modifiers::Lifetime {
             event: BattleEvent::TurnEnd,
@@ -143,7 +160,7 @@ pub(crate) fn install(
         }],
     };
     scene
-        .register_modifier(FIREWALL, firewall, None)
+        .register_modifier(FIREWALL.name(), firewall, None)
         .map_err(|id| format!("duplicate modifier {id}"))?;
     scene.add_wave_opening(
         priority::EnterBattle::GlobalBuff,
@@ -152,7 +169,7 @@ pub(crate) fn install(
     let mut start = vec![];
     if kit.speed > 0. {
         let def = ModifierDefinition {
-            stack_mode: StackMode::ReplaceGlobal,
+            stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,
             properties: vec![PropertyChange {
@@ -161,7 +178,7 @@ pub(crate) fn install(
             }],
         };
         scene
-            .register_modifier(SPEED, def, None)
+            .register_modifier(SPEED.name(), def, None)
             .map_err(|id| format!("duplicate modifier {id}"))?;
         start.push(Effect::AddModifier {
             id: SPEED.into(),
@@ -232,9 +249,9 @@ pub(crate) fn install(
                 target: Target::SelfUnit,
             }],
         );
-        scene.set_insert_ability_priority(TECH, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(TECH.name(), InsertAbilityPriority::Attack);
     }
     scene.set_actions(actions);
-    scene.set_insert_ability_priority(BOX, InsertAbilityPriority::Attack);
-    scene.register_performer(ELATION, 999)
+    scene.set_insert_ability_priority(BOX.name(), InsertAbilityPriority::Attack);
+    scene.register_performer(ELATION.name(), 999)
 }

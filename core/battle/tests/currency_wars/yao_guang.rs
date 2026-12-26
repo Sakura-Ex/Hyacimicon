@@ -567,3 +567,56 @@ fn immediate_revival_restores_the_field_speed_before_the_next_axis_step() {
     assert_eq!(r.actions, 3);
     close(r.elapsed_av, 10000. / 112.);
 }
+
+#[test]
+fn mixed_elation_replay_keeps_score_and_moment_order_across_install_orders() {
+    for stars in 1..=3 {
+        let mut s = elation_scene(
+            vec![
+                (unit(UnitId(0), 110.), Back),
+                (unit(UnitId(1), 100.), Front),
+            ],
+            3,
+            false,
+        );
+        let mut builds = [
+            elation_build(UnitId(0), 150202),
+            elation_build(UnitId(1), 150602),
+        ];
+        for b in &mut builds {
+            b.stars = stars;
+            b.eidolons = 6;
+        }
+        s.max_actions = 18;
+        let mut reversed = s.clone();
+        s.install_lineup(&builds, elation_team(120.)).unwrap();
+        builds.reverse();
+        reversed
+            .install_lineup(&builds, elation_team(120.))
+            .unwrap();
+        let a = simulate(&s, 53).unwrap();
+        let b = simulate(&reversed, 53).unwrap();
+        assert!(state(&a, UnitId(1))
+            .dynamic_values
+            .contains_key(&"silver_wolf_999/score".into()));
+        assert!(!state(&a, UnitId(0))
+            .dynamic_values
+            .contains_key(&"silver_wolf_999/score".into()));
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    }
+}
+
+#[test]
+fn early_center_kill_preserves_the_other_three_splash_segments() {
+    let mut s = base(elation_build(UnitId(0), 1502), 1.);
+    s.waves[0][1].initial_hp = 1.;
+    let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);
+    assert!(!state(&r, UnitId(2)).alive);
+    let mut lost = [
+        100000. - state(&r, UnitId(1)).hp,
+        100000. - state(&r, UnitId(3)).hp,
+    ];
+    lost.sort_by(f64::total_cmp);
+    close(lost[0], 3.);
+    close(lost[1], 3. + 20. * (1. + 100. / 260.));
+}

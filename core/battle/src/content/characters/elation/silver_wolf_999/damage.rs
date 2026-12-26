@@ -1,5 +1,5 @@
 //! 银狼 LV.999 的伤害和属性修正。变身状态按当前施放者读取。
-use super::{SilverWolf999, ENHANCED_BASIC};
+use super::{BoxReward, BoxSource, SilverWolf999};
 use crate::{
     content::prelude::{Effect, Target},
     elements::Element,
@@ -76,7 +76,7 @@ impl Barrage {
         self.resumed
     }
 
-    pub(crate) fn finish(self, kit: SilverWolf999) -> Vec<Effect> {
+    pub(crate) fn finish(self, kit: SilverWolf999) -> &'static [Effect] {
         super::rules::Transformation::finish_basic(kit, self.extra)
     }
 }
@@ -113,19 +113,18 @@ impl SilverWolf999 {
     }
 
     /// 秘技把当前笑点乘区换成固定 99 点。强化普攻插入的盲盒才读隐藏分。
-    pub(crate) fn box_hit(
+    pub(super) fn box_hit(
         self,
         count: usize,
-        technique: bool,
-        action: Option<&str>,
+        source: BoxSource,
         multiplier: impl Fn(f64) -> f64,
         points: impl FnOnce() -> f64,
         score: impl FnOnce() -> f64,
     ) -> BarrageHit {
         let mut ratio = self.box_ratio / count as f64;
-        if technique {
+        if source == BoxSource::Technique {
             ratio *= multiplier(99.) / multiplier(points());
-        } else if action == Some(ENHANCED_BASIC) {
+        } else if source == BoxSource::EnhancedBasic {
             ratio *= 1. + self.enhancement(score());
         }
         BarrageHit {
@@ -135,19 +134,19 @@ impl SilverWolf999 {
         }
     }
 
-    pub(crate) fn box_roll(
-        technique: bool,
+    pub(super) fn box_roll(
+        source: BoxSource,
         draw: impl FnOnce(u32, u32) -> Result<u32, String>,
     ) -> Result<f64, String> {
         const SCALE: u32 = 1_000_000;
-        if technique {
+        if source == BoxSource::Technique {
             return Ok(0.);
         }
         Ok(f64::from(draw(0, SCALE - 1)?) / f64::from(SCALE))
     }
 
-    pub(crate) fn box_true_damage(kind: u8, total: f64) -> Option<f64> {
-        (kind == 1 && total > 0.).then_some(total * 0.2)
+    pub(super) fn box_true_damage(kind: BoxReward, total: f64) -> Option<f64> {
+        (kind == BoxReward::TrueDamage && total > 0.).then_some(total * 0.2)
     }
 
     pub(crate) fn attribute(
