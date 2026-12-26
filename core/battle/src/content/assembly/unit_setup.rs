@@ -123,6 +123,7 @@ pub(super) fn register_modifier_trigger(
 /// ```
 pub struct UnitSetup<'a> {
     source: UnitSource,
+    registered_modifiers: Vec<String>,
     unit: &'a Unit,
     mechanics: &'a mut Mechanics,
     after_install: &'a mut setup::AfterInstall,
@@ -138,6 +139,7 @@ impl<'a> UnitSetup<'a> {
     ) -> Self {
         Self {
             source,
+            registered_modifiers: Vec::new(),
             unit,
             mechanics,
             after_install,
@@ -181,10 +183,11 @@ impl<'a> UnitSetup<'a> {
         self.mechanics
             .register_modifier(&id, definition, status)
             .map_err(|id| format!("duplicate modifier {id}"))?;
+        self.registered_modifiers.push(id.clone());
         Ok(id)
     }
 
-    /// 为当前装备或角色登记的状态追加响应，按登记顺序执行。
+    /// 为本次安装登记的状态追加响应，按登记顺序执行。模板中已有的同前缀定义不属于本次安装。
     ///
     /// `id` 使用 [Self::register_modifier] 返回的完整名称。状态的直接持有者
     /// 收到单位事件时，以原施加者为效果来源，叠层不会额外增加响应次数。
@@ -214,8 +217,8 @@ impl<'a> UnitSetup<'a> {
         id: &str,
         trigger: ModifierTrigger,
     ) -> Result<(), String> {
-        let prefix = format!("unit.{}.{}", self.index(), self.source.prefix());
-        if !id.starts_with(&prefix) {
+        if !self.registered_modifiers.iter().any(|name| name == id) {
+            let prefix = format!("unit.{}.{}", self.index(), self.source.prefix());
             return Err(format!("modifier {id} does not belong to {prefix}"));
         }
         register_modifier_trigger(self.mechanics, id, trigger)

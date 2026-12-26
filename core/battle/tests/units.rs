@@ -588,3 +588,33 @@ fn template_modifier_cannot_keep_a_required_reference_to_a_non_participant() {
     s.install_units(&builds, TeamBuild::default(), CATALOG)
         .unwrap();
 }
+
+#[test]
+fn template_mark_with_the_right_prefix_still_belongs_to_the_template() {
+    let mut s = raw(vec![], UnitId(1));
+    let _ = damage_mark(&mut s, "unit.0.cone.mark", 0.);
+    let u = [build(UnitId(0), 1107, 1, &[])];
+    let catalog = UnitCatalog {
+        light_cones: &[LightConeRule {
+            install: |s, _| {
+                s.add_modifier_trigger(
+                    "unit.0.cone.mark",
+                    ModifierTrigger {
+                        event: BattleEvent::TurnStart,
+                        effects: vec![Effect::Energy {
+                            amount: 1.,
+                            target: Target::SelfUnit,
+                        }],
+                    },
+                )
+            },
+            ..CATALOG.light_cones[0]
+        }],
+        ..CATALOG
+    };
+    assert!(s.install_units(&u, TeamBuild::default(), catalog).is_err());
+    assert!(s.mechanics.modifier_triggers.is_empty());
+    assert_eq!(s.mechanics.modifier_definitions.len(), 1);
+    assert!(s.allies.is_empty());
+    s.install_units(&u, TeamBuild::default(), CATALOG).unwrap();
+}
