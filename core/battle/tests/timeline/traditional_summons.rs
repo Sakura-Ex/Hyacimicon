@@ -33,6 +33,53 @@ fn opening_summon() -> Scenario {
 }
 
 #[test]
+fn attack_from_other_unit_uses_the_summon_owner_even_on_a_controlled_axis() {
+    for controlled in [false, true] {
+        let mut input = opening_summon();
+        input.allies.push(unit(UnitId(1), 90.));
+        number_enemies(&mut input);
+        input.max_actions = 1;
+        let strike = &mut input.mechanics.traditional_summons[0];
+        strike.speed = 200.;
+        strike.action.effects = vec![damage(1., Target::AllAllies)];
+        if controlled {
+            input
+                .mechanics
+                .controlled_summons
+                .insert("summon".into(), true);
+        }
+
+        // 两人都被命中。无论行动轴归属如何，只有主人的队友收到来自其他单位的攻击。
+        let source = if controlled {
+            EventId::Axis("summon".into())
+        } else {
+            UnitId(0).into()
+        };
+        for listener in [UnitId(0), UnitId(1)] {
+            let mut observe = Trigger::new(
+                listener,
+                BattleEvent::AttackCompleted,
+                vec![Effect::Conditional {
+                    condition: Condition::AttackFromOtherUnit,
+                    then_effects: vec![Effect::Energy {
+                        amount: 10.,
+                        target: Target::SelfUnit,
+                    }],
+                    else_effects: vec![],
+                }],
+            );
+            observe.subject = Some(source.clone());
+            input.mechanics.register_trigger(observe);
+        }
+        let result = simulate(&input, 42).unwrap();
+        close(state(&result, UnitId(0)).hp, 999.);
+        close(state(&result, UnitId(1)).hp, 999.);
+        close(state(&result, UnitId(0)).energy, 0.);
+        close(state(&result, UnitId(1)).energy, 10.);
+    }
+}
+
+#[test]
 fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_for_owner() {
     use battle_core::{
         expression::Expression,
