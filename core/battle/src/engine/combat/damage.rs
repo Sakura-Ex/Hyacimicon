@@ -285,7 +285,27 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
                 }
+                let direct_action = self
+                    .current_action
+                    .filter(|_| direct && self.attack.owner == Some(actor))
+                    .map(|a| a.kind);
+                let ultimate =
+                    attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
+                let insert =
+                    attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
                 attacker.damage_bonus += modifiers.sum_matching(|property| match property {
+                    Property::DamageBonusForAttacks {
+                        basic,
+                        skill,
+                        ultimate: on_ultimate,
+                        insert: on_insert,
+                    } => {
+                        (on_ultimate && ultimate)
+                            || (on_insert && insert)
+                            || (attack_type == AttackType::Direct
+                                && ((basic && direct_action == Some(ActionKind::Basic))
+                                    || (skill && direct_action == Some(ActionKind::Skill))))
+                    }
                     Property::DamageBonusAgainstDot(element) => {
                         self.units[victim.index()].modifiers.has_dot(element)
                     }
@@ -308,8 +328,6 @@ impl<F: DamageFormula> State<'_, F> {
                 if ignore != 0. {
                     attacker.defense_ignore += ignore * f64::from(self.weakness_count(victim));
                 }
-                let ultimate =
-                    attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
                 if can_crit {
                     let bonus = modifiers.delta(Property::CritRateAgainstDebuffed)?;
                     if bonus != 0. && self.debuff_count(victim) > 0 {
@@ -321,8 +339,6 @@ impl<F: DamageFormula> State<'_, F> {
                         modifiers.delta(Property::UltimateResistancePenetration)?;
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
-                let insert =
-                    attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
                 if insert {
                     // 直接伤害本身算命中，附加伤害按 counts_as_hit 判定。
                     if (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor) {
@@ -351,10 +367,6 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .delta(Property::UltimateVulnerability)?;
                 }
-                let direct_action = self
-                    .current_action
-                    .filter(|_| direct && self.attack.owner == Some(actor))
-                    .map(|a| a.kind);
                 let mut result = self.calculate_damage(HitContext {
                     actor,
                     victim,

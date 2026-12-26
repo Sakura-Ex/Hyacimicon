@@ -270,6 +270,17 @@ pub enum Property {
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。
     UltimateDamageBonus,
+    /// 命中选中的任一攻击类别时计入一次增伤。原类别和别名同时匹配也只计一次。
+    DamageBonusForAttacks {
+        /// 由当前普攻动作直接造成的普通命中。
+        basic: bool,
+        /// 由当前战技动作直接造成的普通命中。
+        skill: bool,
+        /// 终结技或视为终结技的命中。
+        ultimate: bool,
+        /// 插入攻击或视为插入攻击的命中。
+        insert: bool,
+    },
     /// 持有者受到终结技伤害时的额外易伤。
     UltimateVulnerability,
     /// 持有者施放终结技时的额外抗性穿透。
