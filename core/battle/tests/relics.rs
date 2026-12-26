@@ -58,6 +58,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
     for (id, pieces, attr, value) in [
         ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
         ("103", 2, Attribute::DefensePercent, 0.15),
+        ("109", 2, Attribute::LightningDamageBoost, 0.10),
         ("110", 2, Attribute::WindDamageBoost, 0.10),
         ("111", 2, Attribute::BreakEffect, 0.16),
         ("111", 4, Attribute::BreakEffect, 0.16),
@@ -316,6 +317,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
         ("304", 2),
         ("307", 2),
         ("311", 2),
+        ("109", 4),
         ("110", 4),
         ("111", 4),
     ] {

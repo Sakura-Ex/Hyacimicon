@@ -68,3 +68,60 @@ fn thief_gives_no_energy_for_a_teammates_break() {
     close(state(&result, UnitId(0)).energy, 0.);
     close(state(&result, UnitId(2)).hp, 800.);
 }
+
+fn band_scene(points: u8) -> Scenario {
+    let mut s = dressed("109", "synthetic-inner", 200.);
+    neutral_target(&mut s);
+    // 白值 22，固定攻击加成 11。战技和普攻采用相同倍率以隔离套装效果。
+    s.allies[0].stats.attack += 11.;
+    let hit = elemental_hit(Element::Thunder, 1., 0.);
+    let mut skill = action("skill", vec![hit.clone()]);
+    skill.kind = ActionKind::Skill;
+    skill.sp_cost = 1;
+    s.allies[0].actions = vec![skill, action("basic", vec![hit])];
+    s.ally_skill_points.initial = points;
+    s
+}
+
+#[test]
+fn band_boosts_the_triggering_skill_using_base_attack() {
+    for (points, damage) in [(0, 36.30), (1, 41.14)] {
+        let s = band_scene(points);
+        close(1000. - state(&settle(&s), UnitId(1)).hp, damage);
+    }
+}
+
+#[test]
+fn band_uses_one_owner_turn_and_does_not_stack_on_successive_skills() {
+    // 一次战技后改用普攻，或连续施放两次战技。
+    for (points, damage) in [(1, 41.14 + 36.30), (2, 41.14 * 2.)] {
+        let mut s = band_scene(points);
+        s.max_actions = 2;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, damage);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn failed_install_does_not_leave_half_an_outfit() {
+    let counts = BTreeMap::from([("109", 4), ("308", 2)]);
+    let gear = RelicLoadout {
+        counts: &counts,
+        energy_regeneration_rate: 1.05,
+        effect_hit_rate: 0.,
+    };
+    let mut s = scenario(
+        vec![unit(UnitId(0), 120.)],
+        vec![vec![unit(UnitId(1), 60.)]],
+    );
+    let original = serde_json::to_value(&s).unwrap();
+    assert!(gear.install(&mut s, 0).is_err());
+    assert_eq!(serde_json::to_value(&s).unwrap(), original);
+    s.mechanics.base_attack.insert(UnitId(0), 10.);
+    gear.install(&mut s, 0).unwrap();
+    // 只留下常驻属性定义作为冲突，战技状态及其监听都不能被部分写入。
+    let mut s = dressed("synthetic-outer", "308", 120.);
+    let occupied = serde_json::to_value(&s).unwrap();
+    assert!(gear.install(&mut s, 0).is_err());
+    assert_eq!(serde_json::to_value(&s).unwrap(), occupied);
+}

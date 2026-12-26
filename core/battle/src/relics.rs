@@ -64,6 +64,13 @@ fn number(value: f64) -> Expression {
     Expression::Constant { value }
 }
 
+fn require_base(value: Option<&f64>, stat: &str, owner: UnitId) -> Result<f64, String> {
+    value
+        .copied()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .ok_or_else(|| format!("missing or invalid base {stat} for relic wearer {owner}"))
+}
+
 fn opening(scene: &mut Scenario, owner: UnitId, priority: EnterBattle, effects: Vec<Effect>) {
     scene.mechanics.register_trigger_at(
         priority as i32,
@@ -115,8 +122,15 @@ impl RelicLoadout<'_> {
                 value: number(0.20),
             });
         }
-        if !properties.is_empty() {
-            let id = format!("relics/{owner}");
+        // 乐队和常驻属性可能同时登记。先检查后者的名称，避免失败后留下部分装备。
+        let passive = (!properties.is_empty()).then(|| format!("relics/{owner}"));
+        if let Some(id) = &passive {
+            if scene.mechanics.modifier_id_in_use(id) {
+                return Err(format!("duplicate relic modifier {id}"));
+            }
+        }
+        self.install_band(scene, owner)?;
+        if let Some(id) = passive {
             scene
                 .mechanics
                 .register_modifier(

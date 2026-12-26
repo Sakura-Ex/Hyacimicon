@@ -1,6 +1,6 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
-use super::{number, RelicLoadout};
+use super::{number, require_base, RelicLoadout};
 use crate::{
     expression::Expression,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -51,15 +51,9 @@ impl RelicLoadout<'_> {
         owner: UnitId,
         properties: &mut Vec<PropertyChange>,
     ) -> Result<(), String> {
-        let base = |value: Option<&f64>, stat: &str| {
-            value
-                .copied()
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .ok_or_else(|| format!("missing or invalid base {stat} for relic wearer {owner}"))
-        };
         // 太空封印站
         if self.counts.get("301") == Some(&2) {
-            let attack = base(scene.mechanics.base_attack.get(&owner), "attack")?;
+            let attack = require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
             properties.push(live(
                 Attribute::Attack,
                 threshold(Attribute::Speed, 120.0, 0.12 * attack),
@@ -67,7 +61,7 @@ impl RelicLoadout<'_> {
         }
         // 筑城者的贝洛伯格
         if self.counts.get("304") == Some(&2) {
-            let defense = base(scene.mechanics.base_defense.get(&owner), "defense")?;
+            let defense = require_base(scene.mechanics.base_defense.get(&owner), "defense", owner)?;
             properties.push(live(
                 Attribute::Defense,
                 threshold(Attribute::EffectHit, 0.50, 0.15 * defense),
