@@ -234,6 +234,12 @@ pub enum Property {
     UltimateResistancePenetration,
     /// 攻击带有负面状态的目标时额外增加的暴击率。
     CritRateAgainstDebuffed,
+    /// 战技或终结技直接命中减速目标时增加的暴击率。
+    SkillOrUltimateCritRateAgainstSlowed,
+    /// 战技或终结技直接命中减速目标时增加的暴击伤害。
+    SkillOrUltimateCritDamageAgainstSlowed,
+    /// 修饰器成功施加时立即推迟行动的比例，1 表示一个完整行动距离。
+    DelayOnApplication,
     /// 正值使终结技命中同时视为追加攻击。
     UltimateAsFollowUp,
     /// 按普通装备件数选取基础伤害增幅。三件及以上统一读取第三档，忆灵读主人件数。
@@ -689,6 +695,18 @@ pub(crate) struct ModifierBook<'a> {
 }
 
 impl<'a> ModifierBook<'a> {
+    pub(crate) fn slowed(&self) -> bool {
+        self.instances.iter().any(|m| {
+            m.values.iter().any(|&(property, value)| {
+                value < 0.
+                    && matches!(
+                        property,
+                        Property::SpeedAddedRatio | Property::Bonus(Attribute::Speed)
+                    )
+            })
+        })
+    }
+
     pub(crate) fn needs_speed_update(&self) -> bool {
         self.speed_dirty || self.live_speed
     }

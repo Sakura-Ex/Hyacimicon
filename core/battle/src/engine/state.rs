@@ -795,6 +795,7 @@ pub(super) struct State<'a, F> {
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
     pub(super) has_hit_healing: bool,
+    pub(super) has_slow_crit: bool,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
@@ -1227,6 +1228,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Self {
             builtin_keys: crate::variables::BuiltinKeys::shared(),
             has_hit_healing,
+            has_slow_crit: s.mechanics.modifier_definitions.values().any(|definition| {
+                definition.properties.iter().any(|change| {
+                    matches!(
+                        change.property,
+                        crate::modifiers::Property::SkillOrUltimateCritRateAgainstSlowed
+                            | crate::modifiers::Property::SkillOrUltimateCritDamageAgainstSlowed
+                    )
+                })
+            }),
             input,
             element_profiles,
             #[cfg(feature = "diagnostics")]
@@ -1287,6 +1297,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action_targets: Vec::new(),
             attack: AttackFrame {
                 segment_targets: (has_hit_healing
+                    || observes(BattleEvent::BeforeGroupHit)
                     || observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)
                     || observes(BattleEvent::AfterFrontCharacterAttacked)

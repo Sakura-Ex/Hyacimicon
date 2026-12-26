@@ -121,6 +121,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [045 海瑟音](../../../core/battle/tests/currency_wars/hysilens.rs) | 虚无 1410、S2 前后台 141002 一至四星、零至六魂、持续伤害补种与引爆、结界追加和众声归海 |
 | [046 绯英](../../../core/battle/tests/currency_wars/evanescia.rs) | 欢愉 1505、S2 前后台 150502 一至四星、零至六魂、双向回能、狐狸老师、弹射、幻月游戏与升格 |
 | [047 知更鸟·晴歌](../../../core/battle/tests/currency_wars/robin_sp.rs) | 记忆 1512、S2 前后台 151202 一至四星、零至六魂、气氛、乐手、Fever、特邀嘉宾和倒计时 |
+| [048 瓦尔特](../../../core/battle/tests/currency_wars/welt.rs) | 强化虚无 1004、S2 前后台 100402，弹射、减速附伤、禁锢与失重 |
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 

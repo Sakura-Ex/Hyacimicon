@@ -27,6 +27,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .base_speed
                 .get(&id)
                 .copied()
+                .or_else(|| (!unit.ally).then_some(unit.spec.stats.speed))
                 .or_else(|| {
                     mechanics
                         .memosprites

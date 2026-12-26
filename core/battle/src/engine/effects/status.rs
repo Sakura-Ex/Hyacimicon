@@ -186,8 +186,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut values = self.modifier_values(actor, id, definition)?;
         use crate::modifiers::{HealingTrigger, StackMode};
         let mut healing = None;
+        let mut delay = None;
         for &(property, base) in &values {
             let trigger = match property {
+                Property::DelayOnApplication => {
+                    if !base.is_finite() || base < 0. || delay.replace(base).is_some() {
+                        return Err(format!("invalid action delay for {id}"));
+                    }
+                    continue;
+                }
                 Property::PeriodicHealing => {
                     if !definition.lifetime.as_ref().is_some_and(|life| {
                         life.event == BattleEvent::NormalTurnStartEnd
@@ -315,6 +322,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
             });
             let _count = instance.state.stacks;
+            if let Some(fraction) = delay {
+                if let Some(axis) = self.effect_axis(recipient, target) {
+                    self.shift_axis(actor, action, axis, -fraction, false, summon)?;
+                }
+            }
             if self.has_status_links() && summon.is_none() {
                 self.update_status_links(recipient, key, Some(actor))?;
             }

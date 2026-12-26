@@ -243,6 +243,9 @@ impl<F: DamageFormula> State<'_, F> {
                     !unit.ally && !self.elite_or_boss(unit.spec.rule_id)
                 })?
             }
+            Condition::Slowed { target } => {
+                self.any_status_target(actor, target, |unit| unit.modifiers.slowed())?
+            }
             Condition::HasDispellableDebuff { target } => {
                 self.any_status_target(actor, target, |unit| {
                     unit.modifiers.instances.iter().any(|m| {

@@ -52,6 +52,7 @@ pub(crate) mod nihility {
     pub(crate) mod hysilens;
     pub(crate) mod jiaoqiu;
     pub(crate) mod kafka;
+    pub(crate) mod welt;
 }
 pub(crate) mod preservation {
     pub(crate) mod aventurine;

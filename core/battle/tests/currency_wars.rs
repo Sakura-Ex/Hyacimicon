@@ -56,6 +56,7 @@ mod sunday;
 mod the_herta;
 mod trailblazer;
 mod tribbie;
+mod welt;
 mod xueyi;
 mod yao_guang;
 mod yunli;

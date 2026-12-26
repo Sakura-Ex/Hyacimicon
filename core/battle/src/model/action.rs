@@ -1190,6 +1190,8 @@ pub enum Condition {
     IsNormalEnemy { target: Target },
     /// 目标身上存在可解除的负面状态，含控制和击破。
     HasDispellableDebuff { target: Target },
+    /// 目标持有负值的速度百分比或固定速度修饰器。
+    Slowed { target: Target },
     /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
     EventTargetOnRow { row: BattleRow },
     /// 当前持有者具备发起追加攻击的权限。

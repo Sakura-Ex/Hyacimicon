@@ -204,6 +204,20 @@ impl<F: DamageFormula> State<'_, F> {
                 attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
                 let regarded = self.regarded_hit_attack_type(actor, attack_type);
                 let modifiers = &self.units[actor.index()].modifiers;
+                if self.has_slow_crit
+                    && can_crit
+                    && direct
+                    && self.attack.owner == Some(actor)
+                    && self
+                        .current_action
+                        .is_some_and(|a| matches!(a.kind, ActionKind::Skill | ActionKind::Ultimate))
+                    && self.units[victim.index()].modifiers.slowed()
+                {
+                    attacker.crit_rate +=
+                        modifiers.delta(Property::SkillOrUltimateCritRateAgainstSlowed)?;
+                    attacker.crit_damage +=
+                        modifiers.delta(Property::SkillOrUltimateCritDamageAgainstSlowed)?;
+                }
                 if direct
                     && self.attack.owner == Some(actor)
                     && self

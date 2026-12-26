@@ -282,6 +282,23 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 强化瓦尔特本体与 S2 形态共用虚数属性、虚无命途和能量上限。
+const WELT: CharacterRegistration = CharacterRegistration {
+    id: 1004,
+    #[cfg(feature = "diagnostics")]
+    name: "瓦尔特",
+    growth: STANDARD,
+    base_id: 1004,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: crate::content::characters::nihility::welt::install,
+};
+
 /// 海瑟音本体。S2 前后台共用物理属性、虚无命途与能量上限。
 const HYSILENS: CharacterRegistration = CharacterRegistration {
     id: 1410,
@@ -1222,6 +1239,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 75.,
         install: crate::content::currency_wars::characters::hunt::ashveil_back::assembly::install,
         ..ASHVEIL
+    },
+    WELT,
+    CharacterRegistration {
+        id: 100402,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 60.,
+        install: crate::content::currency_wars::characters::nihility::welt::install,
+        ..WELT
     },
     HYSILENS,
     CharacterRegistration {

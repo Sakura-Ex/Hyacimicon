@@ -115,21 +115,40 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
-        if self
+        let first_in_group = self
             .attack
             .segment_targets
             .as_ref()
             .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
             && self.attack.owner.is_some_and(|owner| {
                 self.units[owner.index()].ally != self.units[recipient.index()].ally
-            })
-        {
+            });
+        if first_in_group {
             self.attack.hit_shields.extend(
                 self.units[recipient.index()]
                     .shields
                     .keyed_layers()
                     .map(|(source, key)| (recipient, source, key)),
             );
+        }
+        if first_in_group && self.listeners.observes(BattleEvent::BeforeGroupHit) {
+            let context = EventContext {
+                source: Some(attacker),
+                target: Some(recipient),
+                change: self
+                    .attack_snapshot()
+                    .map_or(EventResult::None, EventResult::Attack),
+            };
+            self.dispatch_event(
+                BattleEvent::BeforeGroupHit,
+                Some(attacker),
+                Some(action),
+                None,
+                context,
+            )?;
+            if !self.units[recipient.index()].alive() {
+                return Ok(false);
+            }
         }
         let event = BattleEvent::BeforeBeingAttacked;
         let first = BattleEvent::BeforeFirstHit;

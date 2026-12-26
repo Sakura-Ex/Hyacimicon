@@ -163,6 +163,8 @@ pub enum BattleEvent {
     /// 旁观者在一次攻击首次实际命中敌对目标前响应，主体为攻击者，目标为当次落点。
     /// 弹射与齐射只通知已选中的受击者。受击者自身的响应由 BeforeBeingAttacked 处理。
     BeforeFirstHit,
+    /// 每组攻击首次命中各敌对目标前分派。AttackFinish 后再次命中同一目标会重新分派。
+    BeforeGroupHit,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
