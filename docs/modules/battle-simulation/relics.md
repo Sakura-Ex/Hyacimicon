@@ -17,7 +17,7 @@
 | `break_effect` | `BreakDamage.break_effect` | 削韧动作读取穿戴者的击破特攻。 |
 | `elation` | `AhaMoment.elation` | 启用阿哈时刻时按穿戴者编号写入。 |
 
-出云二件使用 `loadout.install_with_team(&mut scene, index, &team)?`。按 `scene.allies` 的顺序为每一位队员提供 `RelicTeammate`，包括未参战者。命途取角色资料的 `path`，可直接使用账号的 `GamePath`。没有命途的角色不匹配。资料只在装配时使用，诊断场景保存判定后的效果。
+出云或坠星二件使用 `loadout.install_with_team(&mut scene, index, &team)?`。按 `scene.allies` 的顺序为每一位队员提供 `RelicTeammate`，包括未参战者。命途取角色资料的 `path`，可直接使用账号的 `GamePath`。没有命途的角色不参与同命途匹配。坠星读取开拓同行角色组（`AstralExpress`）的成员资格，由调用方为当前角色形态提供 `astral_express`。资料只在装配时使用，诊断场景保存判定后的效果。
 
 穿戴者与忆灵共享的套装效果由装配登记到 `Mechanics.memosprite_status_links`，按模板的 `owner` 关联。忆灵入场时接收对应效果，不要再把同一份加成计入忆灵面板或属性继承。
 
@@ -52,6 +52,7 @@
 | [124 哀歌覆国的诗人](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1252-L1303) | 二件量子伤害 +10%，四件速度 −8% | 按扣除减速后的入战前速度定档。低于 95 时穿戴者和自己的忆灵暴击率 +32%，达到 95 且低于 110 时 +20%。战斗内变速不换档。 | [Ability51241](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip30.json#L365) |
 | [324 天国@直播间](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1570-L1596) | 二件暴击伤害 +16% | 每次自然回合开始时清零计数。穿戴者本人在这段时间内实付的战技点累计达到 3 点时，暴击伤害 +32%，持续 3 个本人回合。同回合只触发一次。 | [Ability53241](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip37.json#L783) |
 | [314 出云显世与高天神国](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L951-L971) | 二件攻击力 +12% | 另一名参战队友与穿戴者命途相同时，首波开战给穿戴者暴击率 +12%。不计召唤物。 | [Ability53141](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L6795) |
+| [327 坠星启航地](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1804-L1824) | 二件暴击率 +8% | 穿戴者和至少一名其他参战队友均为开拓同行角色时，首波开战给穿戴者暴击伤害 +32%。 | [Ability53271](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip44.json#L1591) |
 
 猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
 

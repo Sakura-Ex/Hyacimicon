@@ -556,7 +556,14 @@ fn izumo_needs_another_participant_with_the_same_known_path() {
         ([Some(Rogue), Some(Rogue)], true, 5.),
         ([None, None], false, 5.),
     ] {
-        let mut s = paired("314", paths.map(|path| RelicTeammate { path }), reserve);
+        let mut s = paired(
+            "314",
+            paths.map(|path| RelicTeammate {
+                path,
+                astral_express: false,
+            }),
+            reserve,
+        );
         close(s.allies[0].stats.attack, 22. * 1.12);
         s.allies[0].actions[0].effects = vec![crit_rate_hit()];
         close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
@@ -581,7 +588,34 @@ fn missing_team_data_rejects_the_loadout_before_any_writes() {
         "relic team length 0 does not match roster length 1"
     );
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
-    gear.install_with_team(&mut s, 0, &[RelicTeammate { path: Some(1) }])
-        .unwrap();
+    gear.install_with_team(
+        &mut s,
+        0,
+        &[RelicTeammate {
+            path: Some(1),
+            astral_express: false,
+        }],
+    )
+    .unwrap();
     assert_eq!(s.mechanics.modifier_definitions.len(), 2);
+}
+
+#[test]
+fn star_launch_requires_the_wearer_and_another_express_participant() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+    for (members, reserve, expected) in [
+        ([true, true], false, 82.),
+        ([true, false], false, 50.),
+        ([false, true], false, 50.),
+        ([true, true], true, 50.),
+    ] {
+        let team = members.map(|astral_express| RelicTeammate {
+            path: None,
+            astral_express,
+        });
+        let mut s = paired("327", team, reserve);
+        close(s.allies[0].stats.crit_rate, 0.13);
+        s.allies[0].actions[0].effects = vec![stat_hit(CritDamage)];
+        close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
+    }
 }

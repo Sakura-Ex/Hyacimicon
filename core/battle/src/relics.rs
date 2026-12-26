@@ -22,6 +22,8 @@ use crate::{
 pub struct RelicTeammate<P> {
     /// 常规命途。没有命途的玩法角色填 `None`，不参与同命途匹配。
     pub path: Option<P>,
+    /// 当前角色是否属于配置中的开拓同行角色组（`AstralExpress`）。
+    pub astral_express: bool,
 }
 
 /// 穿戴者生效的套装和普通战斗面板没有直接字段的账号属性。
@@ -177,7 +179,7 @@ fn opening(scene: &mut Scenario, owner: UnitId, priority: EnterBattle, effects: 
 impl RelicLoadout<'_> {
     /// 在阵容确定后，按完整友方阵容下标登记套装，未参战的队员跳过。
     /// 带忆灵的角色先登记忆灵模板，使套装状态只传给自己的忆灵。
-    /// 出云二件需要队友资料，请改用 [`Self::install_with_team`]。
+    /// 出云或坠星二件需要队友资料，请改用 [`Self::install_with_team`]。
     ///
     /// # 错误
     ///
@@ -213,7 +215,7 @@ let gear = RelicLoadout {
     effect_hit_rate: 0.0,
 };
 assert!(gear.install(&mut scene, 0).is_err());
-let team = [RelicTeammate { path: Some("Rogue") }];
+let team = [RelicTeammate { path: Some("Rogue"), astral_express: false }];
 let before = scene.mechanics.modifier_definitions.len();
 gear.install_with_team(&mut scene, 0, &team)?;
 assert_eq!(scene.mechanics.modifier_definitions.len(), before);

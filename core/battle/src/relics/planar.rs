@@ -75,6 +75,7 @@ pub(super) struct PlanarBuffs {
     bone: Option<String>,
     tree: Option<String>,
     livestream: Option<String>,
+    star: Option<String>,
     institute: Option<String>,
 }
 
@@ -101,7 +102,8 @@ impl RelicLoadout<'_> {
             require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
         }
         let mut izumo = personal("314")?;
-        if izumo.is_some() {
+        let mut star = personal("327")?;
+        if izumo.is_some() || star.is_some() {
             if team.len() != scene.allies.len() {
                 return Err(format!(
                     "relic team length {} does not match roster length {}",
@@ -109,13 +111,19 @@ impl RelicLoadout<'_> {
                     scene.allies.len()
                 ));
             }
-            let path = &team[wearer].path;
-            if path.is_none()
-                || !scene
+            // 出云和坠星都要求另一名参战角色，忆灵模板与仅上阵者不参加。
+            let teammates = || {
+                scene
                     .participants()
-                    .any(|(i, _)| i != wearer && team[i].path == *path)
-            {
+                    .filter(|(i, _)| *i != wearer)
+                    .map(|(i, _)| &team[i])
+            };
+            let current = &team[wearer];
+            if current.path.is_none() || !teammates().any(|other| other.path == current.path) {
                 izumo = None;
+            }
+            if !current.astral_express || !teammates().any(|other| other.astral_express) {
+                star = None;
             }
         }
         Ok(PlanarBuffs {
@@ -126,6 +134,7 @@ impl RelicLoadout<'_> {
             bone: personal("319")?,
             tree: personal("320")?,
             livestream: personal("324")?,
+            star,
             institute: personal("328")?,
         })
     }
@@ -186,16 +195,15 @@ impl RelicLoadout<'_> {
                 vec![stack],
             ));
         }
-        if let Some(id) = buffs.izumo {
-            let buff = personal_buff(
-                scene,
-                id,
-                Property::Bonus(Attribute::CritRate),
-                number(0.12),
-                1,
-                None,
-            )?;
-            opening(scene, owner, EnterBattle::CharacterBuff, vec![buff]);
+        for (id, stat, amount) in [
+            (buffs.izumo, Attribute::CritRate, 0.12),
+            (buffs.star, Attribute::CritDamage, 0.32),
+        ] {
+            if let Some(id) = id {
+                let buff =
+                    personal_buff(scene, id, Property::Bonus(stat), number(amount), 1, None)?;
+                opening(scene, owner, EnterBattle::CharacterBuff, vec![buff]);
+            }
         }
         // 谧宁拾骨地按穿戴者当前生命上限判定，忆灵的生命上限不参与。
         if let Some(id) = buffs.bone {

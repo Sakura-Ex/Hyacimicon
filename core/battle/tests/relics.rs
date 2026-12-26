@@ -74,6 +74,7 @@ fn trial(outer: &str, planar: &str, speed: f64, stats: &[(Attribute, f64)]) -> P
         ("305", 2, Attribute::CritDamage, 0.16),
         ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
+        ("327", 2, Attribute::CritRate, 0.08),
         ("314", 2, Attribute::AttackPercent, 0.12),
         ("324", 2, Attribute::CritDamage, 0.16),
         ("124", 2, Attribute::QuantumDamageBoost, 0.10),
@@ -387,6 +388,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("106", 2..=4),
         ("105", 4..=4),
         ("104", 4..=4),
+        ("327", 2..=2),
         ("314", 2..=2),
         ("324", 2..=2),
         ("124", 4..=4),
@@ -413,7 +415,14 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
                     energy_regeneration_rate: 1.,
                     effect_hit_rate: 0.,
                 }
-                .install_with_team(&mut s, 1, &[0, 0].map(|p| RelicTeammate { path: Some(p) }))
+                .install_with_team(
+                    &mut s,
+                    1,
+                    &[0, 0].map(|p| RelicTeammate {
+                        path: Some(p),
+                        astral_express: true,
+                    }),
+                )
                 .unwrap();
                 assert_eq!(
                     before != serde_json::to_value(&s).unwrap(),
