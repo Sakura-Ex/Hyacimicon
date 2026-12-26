@@ -400,3 +400,41 @@ fn boxer_and_differentiator_wait_for_the_whole_attack() {
         close(state(&result, UnitId(0)).shield, attack);
     }
 }
+
+#[test]
+fn bone_collection_shares_the_wearers_live_max_hp_threshold() {
+    use battle_core::{mechanics::attributes::Attribute::CritDamage, modifiers::Property};
+    // 穿戴者暴伤 50%，忆灵 100%。临时上限在穿戴者行动结束时或下一回合失效。
+    for (hp, turns, expected) in [
+        (4999., 0, 150.),
+        (5000., 0, 206.),
+        (5001., 0, 206.),
+        (4999., 1, 178.),
+        (4999., 2, 206.),
+    ] {
+        let account = trial(
+            "synthetic-outer",
+            "319",
+            160.,
+            &[(Attribute::Hp, hp - 123.2)],
+        );
+        let mut s = with_sprite(&account, stat_hit(CritDamage));
+        let panel_hp = account.characters[0].panel.hp.total();
+        close(panel_hp, hp);
+        s.allies[0].stats.max_hp = panel_hp;
+        if turns > 0 {
+            let raise = crate::common::timed_status(
+                &mut s,
+                "hp",
+                StatusKind::Buff,
+                turns,
+                &[Property::MaxHpFlat],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            s.allies[0].actions[0].effects.insert(1, raise);
+        }
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}

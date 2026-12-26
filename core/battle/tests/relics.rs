@@ -74,6 +74,7 @@ fn trial(outer: &str, planar: &str, speed: f64, stats: &[(Attribute, f64)]) -> P
         ("305", 2, Attribute::CritDamage, 0.16),
         ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
+        ("319", 2, Attribute::HpPercent, 0.12),
     ] {
         data.set_properties
             .entry(id.into())
@@ -280,6 +281,10 @@ fn dressed_with_hit(outer: &str, planar: &str, speed: f64, hit: f64) -> Scenario
 }
 
 fn from_account(account: &PlayableAccount) -> Scenario {
+    assemble(account, None)
+}
+
+fn assemble(account: &PlayableAccount, sprite: Option<Unit>) -> Scenario {
     let character = &account.characters[0];
     let panel = &character.panel;
     let counts = character.relics.set_counts(&account.owned_relics).unwrap();
@@ -290,6 +295,18 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     hero.stats.crit_damage = panel.crit_damage;
     hero.stats.healing_bonus = panel.outgoing_healing_boost;
     let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 60.)]]);
+    if let Some(unit) = sprite {
+        s.mechanics.memosprites.push(Memosprite {
+            owner: UnitId(0),
+            unit,
+            position: BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 1,
+            },
+            dismiss_on_owner_death: true,
+            currency_wars: None,
+        });
+    }
     for (account_element, element) in [
         (AccountElement::Physical, Element::Physical),
         (AccountElement::Ice, Element::Ice),
@@ -324,6 +341,17 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     s
 }
 
+/// 穿戴者先召唤再行动，随后由面板独立的忆灵执行同一效果。
+fn with_sprite(account: &PlayableAccount, effect: Effect) -> Scenario {
+    let mut sprite = unit(UnitId(2), 300.);
+    sprite.actions[0].effects = vec![effect.clone()];
+    let mut s = assemble(account, Some(sprite));
+    s.waves[0][0].stats.speed = 20.;
+    s.allies[0].actions[0].effects = vec![Effect::SummonMemosprite { id: UnitId(2) }, effect];
+    s.max_actions = 2;
+    s
+}
+
 /// 只比较装配写入。账号提供的常驻属性在各套装的实际结算中另测。
 #[cfg(feature = "diagnostics")]
 #[test]
@@ -348,6 +376,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("106", 2..=4),
         ("105", 4..=4),
         ("104", 4..=4),
+        ("319", 2..=2),
     ] {
         for pieces in 0..=*active_counts.end() {
             for active in [true, false] {
@@ -450,15 +479,19 @@ fn elemental_hit(element: Element, ratio: f64, flat: f64, can_crit: bool) -> Eff
     }
 }
 
-/// 将当前暴击率的百分点变为不随机暴击的固定伤害，观察每次攻击读到的实际属性。
 fn crit_rate_hit() -> Effect {
-    use battle_core::mechanics::attributes::{Attribute, Read};
+    stat_hit(battle_core::mechanics::attributes::Attribute::CritRate)
+}
+
+/// 把当前属性的百分点变为不随机暴击的固定伤害，观察每次攻击读到的实际属性。
+fn stat_hit(stat: battle_core::mechanics::attributes::Attribute) -> Effect {
+    use battle_core::mechanics::attributes::Read;
     Effect::DynamicDamage {
         scale: Scale::Attack,
         ratio: Expression::Constant { value: 0. },
         flat: Expression::Multiply {
             left: Box::new(Expression::Attribute {
-                stat: Attribute::CritRate,
+                stat,
                 read: Read::Total,
             }),
             right: Box::new(Expression::Constant { value: 100. }),

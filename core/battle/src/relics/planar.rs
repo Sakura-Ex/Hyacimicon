@@ -1,7 +1,8 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
 use super::{
-    number, on_owner, opening, opening_if, personal_buff, require_base, when, RelicLoadout,
+    number, on_owner, opening, opening_if, personal_buff, require_base, share_with_memosprite,
+    when, RelicLoadout,
 };
 use crate::{
     expression::Expression,
@@ -13,18 +14,26 @@ use crate::{
     modifiers::{Lifetime, Property, PropertyChange, TickUnit},
 };
 
+fn threshold(stat: Attribute, minimum: f64, bonus: f64) -> Expression {
+    threshold_value(
+        Expression::Attribute {
+            stat,
+            read: Read::Total,
+        },
+        minimum,
+        bonus,
+    )
+}
+
 /// 先把属性限制在零到正门槛之间，再除以门槛并向下取整，得到 0 或 1。
 /// 门槛小于 1 时先除后截断会让很大的有限值溢出。
 /// 运行时按当前总值求值，变速或状态移除后无需另行维护开关。
-fn threshold(stat: Attribute, minimum: f64, bonus: f64) -> Expression {
+fn threshold_value(value: Expression, minimum: f64, bonus: f64) -> Expression {
     let bounded = Expression::Minimum {
         left: Box::new(number(minimum)),
         right: Box::new(Expression::Maximum {
             left: Box::new(number(0.0)),
-            right: Box::new(Expression::Attribute {
-                stat,
-                read: Read::Total,
-            }),
+            right: Box::new(value),
         }),
     };
     let ratio = Expression::Divide {
@@ -54,6 +63,7 @@ pub(super) struct PlanarBuffs {
     pan_cosmic: Option<String>,
     differentiator: Option<String>,
     sigonia: Option<String>,
+    bone: Option<String>,
     institute: Option<String>,
 }
 
@@ -81,6 +91,7 @@ impl RelicLoadout<'_> {
             pan_cosmic,
             differentiator: personal("305")?,
             sigonia: personal("313")?,
+            bone: personal("319")?,
             institute: personal("328")?,
         })
     }
@@ -140,6 +151,11 @@ impl RelicLoadout<'_> {
                 BattleEvent::EnemyDefeated,
                 vec![stack],
             ));
+        }
+        // 谧宁拾骨地按穿戴者当前生命上限判定，忆灵的生命上限不参与。
+        if let Some(id) = buffs.bone {
+            let bonus = threshold_value(Expression::MaxHp, 5000.0, 0.28);
+            share_with_memosprite(scene, owner, id, live(Attribute::CritDamage, bonus))?;
         }
         // 寰宇生研院只在角色开战增益阶段读取能量上限。系数保留套装表原值。
         if let Some(id) = buffs.institute {

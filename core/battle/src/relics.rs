@@ -116,6 +116,29 @@ fn personal_buff(
     })
 }
 
+/// 穿戴者和自己的忆灵共用一份套装增益。实时转化始终读取穿戴者的面板。
+fn share_with_memosprite(
+    scene: &mut Scenario,
+    owner: UnitId,
+    id: String,
+    change: PropertyChange,
+) -> Result<(), String> {
+    use crate::model::{MemospriteStatusLink, StatusLinkDirection, StatusLinkMode};
+
+    let buff = personal_buff(scene, id.clone(), change.property, change.value, 1, None)?;
+    let rules = &mut scene.mechanics;
+    for sprite in rules.memosprites.iter().filter(|m| m.owner == owner) {
+        rules.memosprite_status_links.push(MemospriteStatusLink {
+            memosprite: sprite.unit.id,
+            modifier: id.clone(),
+            direction: StatusLinkDirection::OwnerToSprite,
+            mode: StatusLinkMode::Shared,
+        });
+    }
+    opening(scene, owner, EnterBattle::GlobalBuff, vec![buff]);
+    Ok(())
+}
+
 /// 仅在首波角色增益阶段检查一次当前总属性。
 fn opening_if(scene: &mut Scenario, owner: UnitId, stat: Attribute, minimum: f64, effect: Effect) {
     opening(
