@@ -575,6 +575,9 @@ pub(crate) struct ActiveModifier {
     pub(crate) remaining_ticks: Option<u32>,
 }
 
+/// 常见的单属性快照随实例保存，多属性快照按原声明顺序扩展。
+pub(crate) type ModifierValues = smallvec::SmallVec<[(Property, f64); 1]>;
+
 /// 状态定义与施加或刷新时求值的属性快照。
 #[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
@@ -590,7 +593,7 @@ pub(crate) struct ModifierInstance<'a> {
     pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
-    pub values: Vec<(Property, f64)>,
+    pub values: ModifierValues,
     /// 持续伤害首次施加时保存的来源面板和计时状态。
     pub dot: Option<Box<ActiveDot>>,
     /// 持续治疗保留施放时的来源面板，受治疗者属性在每跳读取。
@@ -856,7 +859,7 @@ impl<'a> ModifierBook<'a> {
         source: UnitId,
         stacks: u32,
         definition: &'a ModifierDefinition,
-        values: Vec<(Property, f64)>,
+        values: ModifierValues,
         dot: Option<DotSnapshot>,
     ) -> &mut ModifierInstance<'a> {
         let position = self.instances.iter().position(|m| {

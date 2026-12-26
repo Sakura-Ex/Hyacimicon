@@ -1,8 +1,8 @@
 //! 按声明的选择器查找当前存活目标。
 use crate::engine::*;
 
-// 常见小队直接存下标，超出后再分配完整名单。
-const INLINE: usize = 6;
+// 前后台各四人时直接存下标，更多目标沿用完整名单。
+const INLINE: usize = 8;
 
 /// 效果执行前固定目标与次序，回调期间无需持有对战场的借用。
 pub(in crate::engine) enum Targets {

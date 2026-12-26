@@ -1035,7 +1035,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 );
             }
         }
-        s.validate_lineup_ids()?;
+        let declared = s.validate_lineup_ids()?;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
@@ -1185,7 +1185,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .queue_capacity
             .unwrap_or(first_wave.len())
             .min(first_wave.len());
-        let mut units: Vec<CombatUnit<'a>> = Vec::new();
+        let instances = declared + usize::from(rules.opening_battle_event.is_some());
+        let mut units = Vec::with_capacity(instances);
         let mut public_order = Vec::with_capacity(s.allies.len() + initial_count);
         let mut next_slot = [0; 2];
         for (i, ally) in s.roster() {

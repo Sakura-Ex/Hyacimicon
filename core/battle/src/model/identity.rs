@@ -170,8 +170,8 @@ impl Scenario {
         Ok(())
     }
 
-    /// 角色装配结束后才具备完整的忆灵和变身实体列表。
-    pub(crate) fn validate_lineup_ids(&self) -> Result<(), String> {
+    /// 在角色装配后校验全部引用，返回含忆灵和变身实体的声明数量。
+    pub(crate) fn validate_lineup_ids(&self) -> Result<usize, String> {
         self.validate_reserves()?;
         let count = self.validate_declared_order()?;
         for (&owner, skill) in &self.mechanics.assist_skills {
@@ -208,7 +208,8 @@ impl Scenario {
                 }
             }
         }
-        self.mechanics.validate_unit_references(count)
+        self.mechanics.validate_unit_references(count)?;
+        Ok(count)
     }
 }
 

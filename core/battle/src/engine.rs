@@ -46,7 +46,9 @@ impl<'a> From<&'a String> for EffectOrigin<'a> {
 macro_rules! trace {
     ($state:expr, $kind:expr, $actor:expr, $target:expr, $($argument:expr),* $(,)?) => {
         #[cfg(feature = "diagnostics")]
-        $state.emit($kind,$actor,$target.map(Source::Unit),$($argument),*);
+        if $state.trace {
+            $state.emit($kind,$actor,$target.map(Source::Unit),$($argument),*);
+        }
     };
 }
 

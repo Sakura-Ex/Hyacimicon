@@ -659,7 +659,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(i) = axis.filter(|_| s.extra_delay > 0.) {
             self.shift_axis(actor, action, i, -s.extra_delay, false, None)?;
         }
-        let mut values = vec![];
+        let mut values = crate::modifiers::ModifierValues::new();
         if element == Element::Ice {
             values.push((Property::Restrict(Permission::Action), 1.));
         } else if element == Element::Imaginary {
