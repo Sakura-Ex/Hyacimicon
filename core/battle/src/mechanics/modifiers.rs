@@ -578,6 +578,8 @@ pub(crate) struct ActiveModifier {
 pub(crate) struct ModifierInstance<'a> {
     /// 持有者内的安装序号，避免嵌套事件移除后重加的同名状态接收旧事件。
     pub(crate) serial: u64,
+    /// 传递状态用原持有者的实例号同步寿命，区分同源独立实例。
+    linked_serial: u64,
     /// 所属对象的当前运行状态。
     pub state: ActiveModifier,
     /// 独立区分本地状态和不同传递规则的同名状态。
@@ -878,6 +880,7 @@ impl<'a> ModifierBook<'a> {
         });
         let instance = ModifierInstance {
             serial: 0,
+            linked_serial: 0,
             link: None,
             state: ActiveModifier {
                 id,
@@ -896,7 +899,11 @@ impl<'a> ModifierBook<'a> {
         &mut self.instances[index]
     }
 
-    pub(crate) fn install(&mut self, position: Option<usize>, mut instance: ModifierInstance<'a>) {
+    pub(crate) fn install(
+        &mut self,
+        position: Option<usize>,
+        mut instance: ModifierInstance<'a>,
+    ) -> u64 {
         // 同源叠层和满层刷新沿用原实例，当前事件尚未执行的响应仍然有效。
         // 移除重加、转入和替换都要取得新序号。
         instance.serial = match position {
@@ -936,11 +943,13 @@ impl<'a> ModifierBook<'a> {
         if instance.has_currency_wars() {
             self.currency_wars_revision += 1;
         }
+        let serial = instance.serial;
         if let Some(i) = position {
             self.instances[i] = instance;
         } else {
             self.instances.push(instance);
         }
+        serial
     }
 
     /// 直接接收源实例的已结算层数和剩余时间，避免重复叠层或重新求值。
@@ -959,6 +968,7 @@ impl<'a> ModifierBook<'a> {
             position,
             ModifierInstance {
                 serial: 0,
+                linked_serial: source.serial,
                 link: Some(rule),
                 state: source.state,
                 definition: source.definition,
@@ -984,6 +994,8 @@ impl<'a> ModifierBook<'a> {
             if let Some(original) = source.and_then(|book| {
                 book.instances.iter().find(|other| {
                     other.link.is_none()
+                        && (m.definition.stack_mode != StackMode::Independent
+                            || other.serial == m.linked_serial)
                         && other.state.id == m.state.id
                         && other.state.source == m.state.source
                 })

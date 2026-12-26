@@ -353,6 +353,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             instance.healing = healing.map(|(snapshot, trigger)| {
                 Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
             });
+            let serial = instance.serial;
             let _count = instance.state.stacks;
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
@@ -360,7 +361,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if self.has_status_links() && summon.is_none() {
-                self.update_status_links(recipient, key, Some(actor))?;
+                self.update_status_links(recipient, key, Some(serial))?;
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
@@ -542,9 +543,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::One(Some(from)))?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
-        self.units[to.index()].modifiers.install(None, instance);
+        let serial = self.units[to.index()].modifiers.install(None, instance);
         if self.has_status_links() {
-            self.update_status_links(to, key, Some(actor))?;
+            self.update_status_links(to, key, Some(serial))?;
         }
         if definition.tracks_hp() {
             self.refresh_modified_hp(to)?;
