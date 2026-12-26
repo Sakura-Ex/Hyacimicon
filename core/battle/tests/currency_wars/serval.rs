@@ -1,4 +1,4 @@
-//! 4.7 希露瓦。攻击 10，无暴击、无抗性，单独检查直接伤害和持续伤害。
+//! 4.8 希露瓦。攻击 10，无暴击、无抗性，单独检查直接伤害和持续伤害。
 use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
@@ -510,4 +510,31 @@ fn a_repeated_enemy_uses_its_own_resistance_for_breaks_and_requires_unprepared_e
     assert!(simulate(&s, 42)
         .unwrap_err()
         .contains("missing element resistance"));
+}
+
+#[test]
+fn named_notes_feed_the_bound_bounce_count_without_leaking_across_forks() {
+    use battle_core::engine::BattleSession;
+    let mut s = scene(build(110302), 1);
+    hit(&mut s);
+    s.mechanics
+        .dynamic_values
+        .get_mut(&SERVAL)
+        .unwrap()
+        .insert("serval.scale".into(), 2.);
+    let mut parent = BattleSession::new(&s, 42).unwrap();
+    let _ = super::next_decision(&mut parent);
+    let child = parent.fork().unwrap();
+    let skill = super::play_steps(&s, child, &[(0, Skill, Some(UnitId(2)))]);
+    close(
+        state(&skill, SERVAL).dynamic_values[&"serval.scale".into()],
+        3.,
+    );
+    assert_eq!(layers(&skill, 0, 3), 2);
+    let basic = super::play_steps(&s, parent, &[(0, Basic, Some(UnitId(2)))]);
+    close(
+        state(&basic, SERVAL).dynamic_values[&"serval.scale".into()],
+        2.,
+    );
+    assert_eq!(layers(&basic, 0, 3), 0);
 }

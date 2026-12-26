@@ -1,4 +1,5 @@
-//! 4.7 S2 希露瓦 110302。TurnBasedGameData dfdfe3337，GridFightRoleStar、
+//! S2 前台希露瓦（110302）的音阶、弹射和电音摇滚。
+//! 4.8.0 1d1c113d0 的 GridFightRoleStar、
 //! GridFightFrontSkill 02/03/99 和 Avatar_GridFight_S2_Serval_00_Ability。
 //! 同版 ComplexSkillAI 仅指定 Skill02 的默认战技评分组。
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
 use Target::{AbilityTarget, AllEnemies, ContextTarget};
 
 const SCALE: VariableKey = VariableKey::new(0, "serval.scale");
-const ROCK: &str = "serval.rock";
+const ROCK: ModifierKey = ModifierKey::new("serval.rock");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -51,6 +52,7 @@ fn dot_attack(input: &CharacterBuild, ratio: f64, amount: f64) -> Vec<Effect> {
     effects
 }
 
+/// 本次弹射使用施放前的音阶，所有弹射完成后再增加一层，最高为当前星级的上限。
 fn skill(input: &CharacterBuild, direct: f64, bounce: f64, chance: f64, cap: f64) -> Action {
     let mut effects = hit(input, AbilityTarget, AttackType::Direct, direct, 20.);
     effects.push(area(
@@ -177,7 +179,7 @@ pub(crate) fn install(
     ] {
         scene
             .register_modifier(
-                id,
+                id.name(),
                 ModifierDefinition {
                     stack_mode,
                     max_stacks,

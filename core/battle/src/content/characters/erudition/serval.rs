@@ -1,4 +1,5 @@
-//! 希露瓦。4.7 dfdfe3337 Avatar_Serval_00_Ability、AvatarSkillConfig 110301–07、
+//! 希露瓦（1103）的雷属性攻击、触电和按目标触发的附加伤害。
+//! 4.8.0 1d1c113d0 Avatar_Serval_00_Ability、AvatarSkillConfig 110301–07、
 //! AvatarRankConfig 110301–06、AvatarSkillTreeConfig 1103101–03。
 use crate::{
     content::characters::{attack_hit, skill_growth_steps as growth},
@@ -9,12 +10,13 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-pub(crate) const SKILL: &str = "serval.skill";
-pub(crate) const ULTIMATE: &str = "serval.ultimate";
-pub(crate) const SHOCK: &str = "serval.shock";
-const MAZE: &str = "serval.technique_shock";
-const ATTACK: &str = "serval.attack";
-const E6: &str = "serval.e6";
+const BASIC: ActionKey = ActionKey::new("serval.basic");
+pub(crate) const SKILL: ActionKey = ActionKey::new("serval.skill");
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("serval.ultimate");
+pub(crate) const SHOCK: ModifierKey = ModifierKey::new("serval.shock");
+const MAZE: ModifierKey = ModifierKey::new("serval.technique_shock");
+const ATTACK: ModifierKey = ModifierKey::new("serval.attack");
+const E6: ModifierKey = ModifierKey::new("serval.e6");
 const THUNDER: DamageElement = DamageElement::Fixed {
     element: Element::Thunder,
 };
@@ -23,7 +25,7 @@ fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         stacks: n(1.),
@@ -101,7 +103,7 @@ fn basic(input: &CharacterBuild) -> Action {
         ));
     }
     Action {
-        id: "serval.basic".into(),
+        id: BASIC.into(),
         kind: ActionKind::Basic,
         sp_gain: 1,
         sp_cost: 0,
@@ -189,6 +191,7 @@ fn ultimate(input: &CharacterBuild) -> Action {
     }
 }
 
+/// 在整次攻击完成后遍历所有触电目标。同一目标持有多个来源的触电时只结算一次。
 fn talent(input: &CharacterBuild) -> Effect {
     let level = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let mut then_effects = vec![Effect::AdditionalDamage {
@@ -219,7 +222,7 @@ fn talent(input: &CharacterBuild) -> Effect {
 
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     property: Property,
     value: f64,
     clock: Option<(BattleEvent, u32)>,
@@ -227,7 +230,7 @@ fn define(
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties: vec![PropertyChange {
                     property,
@@ -248,7 +251,7 @@ fn define(
 
 fn dot(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     ratio: f64,
     turns: u32,
     chance: Option<Chance>,
