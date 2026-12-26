@@ -40,7 +40,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(false);
         }
         let Some(index) = watched else {
-            return Ok(self.can_insert_effects(actor, action));
+            return self.insert_effect_ready(actor, action);
         };
         if !self.watch_can_cast(index)? {
             return Ok(false);

@@ -587,7 +587,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
 
         let allowed = if w.kind == RequestKind::InsertEffects {
-            self.can_insert_effects(w.actor, w.action)
+            self.insert_effect_ready(w.actor, w.action)?
         } else {
             let mode = if w.kind == RequestKind::FreeUltimate {
                 CastMode::FreeUltimate

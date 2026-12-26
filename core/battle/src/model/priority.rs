@@ -86,7 +86,7 @@ pub enum InsertAbility {
     ReviveAlly = 55,
     /// `AvatarHealOthers` 已接入。
     HealAlly = 58,
-    /// `MonsterBattleCry` 待设计。
+    /// `MonsterBattleCry` 敌人入场战吼。
     EnemyBattleCry = 60,
     /// `MonsterChangeState` 敌人阶段切换。
     EnemyChangeState = 62,
