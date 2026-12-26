@@ -25,6 +25,10 @@ pub(in crate::engine) enum EventResult {
     Received(Option<state::AttackSnapshot>, f64),
     Damage(DamageReport),
     Resource(f64),
+    Punchlines {
+        amount: f64,
+        total: f64,
+    },
     Elapsed(f64),
     Shield {
         amount: f64,
@@ -91,7 +95,12 @@ impl EventContext {
             }
             (TargetCount, _) => Ok(self.attack()?.target_count as f64),
             (ToughnessLoss, _) => Ok(self.attack()?.toughness_loss),
-            (ResourceAmount, EventResult::Resource(amount)) => Ok(amount),
+            (
+                ResourceAmount,
+                EventResult::Resource(amount) | EventResult::Punchlines { amount, .. },
+            ) => Ok(amount),
+            (PunchlineTotal, EventResult::Punchlines { total, .. }) => Ok(total),
+            (PunchlineTotal, _) => Err("event value requires punchline gain".into()),
             (ResourceAmount, _) => Err("event value requires resource change".into()),
             (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),
             (ElapsedAv, _) => Err("event value requires time advance".into()),

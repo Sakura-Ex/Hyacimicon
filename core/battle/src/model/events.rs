@@ -134,6 +134,8 @@ pub enum BattleEvent {
     SkillPointsGained,
     /// 消耗战技点，主体是执行者，金额取实付点数的绝对值。
     SkillPointsSpent,
+    /// 我方共享笑点增加。全场监听，单位提供时 EventSource 指向提供者。
+    PunchlinesGained,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
     /// 关联计时条自然到期，主体为持有者。用 [Trigger::on_timer] 指定要监听的键。
@@ -198,8 +200,10 @@ pub enum EventValue {
     ShieldAbsorbed,
     /// 本层增加、击破时吸收或到期时移除的盾量。
     ShieldAmount,
-    /// 本次能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
+    /// 本次笑点、能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
     ResourceAmount,
+    /// 本次笑点增加后的总量，嵌套结算保留外层快照。
+    PunchlineTotal,
     /// 本次经过的行动值。
     ElapsedAv,
     /// 实际扣血，含伤害、耗血和开场直接扣血。
@@ -268,6 +272,7 @@ impl BattleEvent {
         matches!(
             self,
             Self::TimeAdvanced
+                | Self::PunchlinesGained
                 | Self::BattleStart
                 | Self::WaveStart
                 | Self::EnemyReinforced

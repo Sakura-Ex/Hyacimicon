@@ -626,7 +626,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.unit_attack(actor, action, SkillAttack::Area { technique })?
             }
             Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
-            Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::GainPunchlines { amount } => {
+                self.gain_punchlines(Some(actor), action, amount)?
+            }
             Effect::ExtraMoment { punchlines } => {
                 if !punchlines.is_finite()
                     || punchlines < 0.

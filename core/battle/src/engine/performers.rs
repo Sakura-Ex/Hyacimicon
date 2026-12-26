@@ -273,7 +273,8 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.state.boost_moment_speed(amount)
     }
     fn gain_punchlines(&mut self, amount: f64) -> Result<(), String> {
-        self.state.gain_punchlines(self.action, amount)
+        self.state
+            .gain_punchlines(Some(self.owner), self.action, amount)
     }
     fn add_team_modifier(&mut self) -> Result<(), String> {
         let effect = self
