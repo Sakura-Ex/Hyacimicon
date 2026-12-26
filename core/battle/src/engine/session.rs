@@ -988,7 +988,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let defeated: u64 = self
             .state
             .entrants()
-            .filter(|(_, unit)| !unit.ally && !unit.alive())
+            // 总权重按声明计算。首次入场沿用声明编号，重召实例不重复计分。
+            .filter(|(id, unit)| !unit.ally && !unit.alive() && *id == unit.spec.rule_id)
             .map(|(id, _)| weight(id))
             .sum();
         total > 0 && 100. * defeated as f64 >= (100. - reduction) * total as f64

@@ -49,3 +49,80 @@ fn repeated_enemy_entry_inherits_hp_and_keeps_previous_life() {
     let r = simulate(&s, 7).unwrap();
     assert_eq!(r.units.len(), 2);
 }
+
+fn call() -> Effect {
+    Effect::SummonEnemy {
+        nearest_end: false,
+        inherit_hp: false,
+        delay_ratio: 0.25,
+    }
+}
+fn reserve_scene() -> Scenario {
+    let mut hero = unit(UnitId(0), 100.);
+    hero.actions = vec![action(
+        "clear",
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Slot {
+                    row: BattleRow::Front,
+                    slot: 1,
+                },
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(1200., Target::ContextTarget)],
+        }],
+    )];
+    let mut wolf = unit(UnitId(1), 120.);
+    wolf.actions = vec![action("call", vec![call()])];
+    let mut child = unit(UnitId(2), 100.);
+    child.actions = vec![action("first", vec![damage(10., Target::AllEnemies)])];
+    let mut s = scenario(vec![hero], vec![vec![wolf, child]]);
+    s.mechanics.enemy_reserves.insert(UnitId(2), UnitId(1));
+    s.mechanics.queue_capacity = Some(2);
+    s.mechanics.enemy_phases.insert(
+        UnitId(2),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            clear_modifiers: false,
+            actions: Some(vec![action(
+                "second",
+                vec![damage(100., Target::AllEnemies)],
+            )]),
+        }],
+    );
+    s.max_av = 290.;
+    s
+}
+#[test]
+fn pending_phase_keeps_reserve_slot() {
+    let mut s = reserve_scene();
+    s.max_actions = 2;
+    s.mechanics.triggers.push(Trigger {
+        subject: Some(UnitId(0).into()),
+        ..Trigger::new(UnitId(1), BattleEvent::AfterAttack, vec![call()])
+    });
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(state(&r, UnitId(2)).phase, 2);
+    assert_eq!(r.units.len(), 3);
+}
+#[test]
+fn resummon_starts_with_first_phase_actions() {
+    let r = simulate(&reserve_scene(), 7).unwrap();
+    assert_eq!(state(&r, UnitId(3)).phase, 1);
+    close(state(&r, UnitId(0)).hp, 890.);
+}
+#[test]
+fn repeated_reserve_defeat_counts_once_for_challenge() {
+    let mut s = reserve_scene();
+    s.mechanics.enemy_phases.clear();
+    s.max_av = 205.;
+    s.mechanics
+        .dynamic_values
+        .insert(UnitId(0), [("reduction".into(), 30.)].into());
+    s.mechanics.challenge_reduction = Some((UnitId(0), "reduction".into()));
+    s.mechanics.challenge_weights = [(UnitId(1), 60), (UnitId(2), 40)].into();
+    let r = simulate(&s, 7).unwrap();
+    assert!(!state(&r, UnitId(3)).alive);
+    assert_eq!(r.termination, Termination::AvBudgetExhausted);
+}

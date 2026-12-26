@@ -229,6 +229,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index
     }
 
+    fn occupies_enemy_slot(&self, id: UnitId) -> bool {
+        let u = &self.units[id.index()];
+        u.alive() || u.pending_zero || self.pending_phases.contains(&id)
+    }
+
     pub(in crate::engine) fn enemy_reserve(
         &self,
         actor: UnitId,
@@ -246,7 +251,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || !owner.alive()
             || side
                 .iter()
-                .filter(|i| self.units[i.index()].alive())
+                .filter(|&&i| self.occupies_enemy_slot(i))
                 .count()
                 >= cap
         {
@@ -257,7 +262,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             reserves.get(&child.id) == Some(&owner.spec.rule_id)
                 && !side.iter().any(|i| {
                     let u = &self.units[i.index()];
-                    u.spec.rule_id == child.id && (u.alive() || u.pending_zero)
+                    u.spec.rule_id == child.id && self.occupies_enemy_slot(*i)
                 })
         })
     }
@@ -281,7 +286,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .side(false)
             .iter()
             .copied()
-            .filter(|i| self.units[i.index()].alive())
+            .filter(|&i| self.occupies_enemy_slot(i))
             .collect();
         lineup.sort_by_key(|i| match self.units[i.index()].position {
             Some(BattlePosition::Line { slot, .. }) => slot,
@@ -305,7 +310,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             false,
             position(slot),
             &self.input.mechanics,
-            self.units[spec.id.index()].spec.actions.clone(),
+            self.phase_actions
+                .as_ref()
+                .and_then(|tables| tables.get(&(spec.id, 1)))
+                .ok_or("missing initial enemy reserve actions")?
+                .clone(),
         );
         if inherit {
             unit.hp_basis = owner.health.max_hp;
@@ -437,7 +446,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(table) = self
                     .phase_actions
                     .as_ref()
-                    .and_then(|tables| tables.get(&phase_key))
+                    .and_then(|tables| tables.get(&(phase_key.0, unit.phase as usize)))
                 {
                     self.replace_enemy_actions(index, table.clone());
                 }

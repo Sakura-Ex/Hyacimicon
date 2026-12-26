@@ -1236,7 +1236,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     validate_action_energy(id, actions)?;
                     let mut table = ActionTable::new(actions);
                     table.bind(id, rules, &modifier_index, &listeners.names, &requests)?;
-                    phase_actions.insert((id, offset), table);
+                    phase_actions.insert((id, offset + 2), table);
                 }
             }
         }
@@ -1260,6 +1260,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &requests,
             )?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
+        }
+        // 以实际阶段号为键，保留已绑定的首阶段技能供重召使用。
+        for &id in rules.enemy_reserves.keys() {
+            phase_actions.insert((id, 1), units[id.index()].spec.actions.clone());
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);
