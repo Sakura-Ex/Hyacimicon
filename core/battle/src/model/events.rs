@@ -73,7 +73,7 @@ pub enum BattleEvent {
     AfterFrontCharacterAttacked,
     /// 敌方一次攻击命中存活前台目标后通知一次，包含前台忆灵。主体为攻击者。
     AfterFrontTargetAttacked,
-    /// 灼烧自然跳伤前分派，此时还未读取目标防御。
+    /// 技能或击破灼烧自然跳伤及引爆前分派。主体为受伤目标，来源为灼烧施加者。
     BeforeBurnDamage,
     /// 技能持续伤害自然跳伤前，含灼烧。
     BeforeDotDamage,
@@ -237,6 +237,8 @@ pub enum EventFlag {
     HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。
     Lethal,
+    /// 当前目标承接的分摊份额。原受击者保留的伤害不带此标记。
+    SharedDamage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

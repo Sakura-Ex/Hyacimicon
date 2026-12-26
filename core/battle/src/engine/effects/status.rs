@@ -1,6 +1,6 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::*;
-use crate::{expression::Expression, modifiers::ModifierDefinition};
+use crate::{dynamic_scope::DynamicScope, expression::Expression, modifiers::ModifierDefinition};
 
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
@@ -287,7 +287,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .effect_modifiers(recipient, summon)
                         .dot_snapshot(key, actor)
                     {
-                        Some(snapshot) => snapshot.clone(),
+                        Some(snapshot) => {
+                            let mut snapshot = snapshot.clone();
+                            if let Expression::ScopedVariable {
+                                scope: DynamicScope::TaskTemplate,
+                                ..
+                            } = ratio
+                            {
+                                snapshot.base_per_stack = Self::dot_base_per_stack(
+                                    element,
+                                    snapshot.attacker.attack,
+                                    self.evaluate(actor, ratio)?,
+                                )?;
+                            }
+                            snapshot
+                        }
                         None => self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?,
                     },
                 ),

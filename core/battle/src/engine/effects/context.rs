@@ -11,6 +11,7 @@ pub(in crate::engine) struct DamageReport {
     pub lucky: bool,
     pub lethal: bool,
     pub additional: bool,
+    pub shared: bool,
     pub counts_as_hit: bool,
     pub dot_element: Option<Element>,
     pub attack_type: Option<(AttackType, Option<AttackType>)>,
@@ -126,6 +127,7 @@ impl EventContext {
             EventFlag::Critical => self.damage().is_some_and(|d| d.critical),
             EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),
             EventFlag::AdditionalDamage => self.damage().is_some_and(|d| d.additional),
+            EventFlag::SharedDamage => self.damage().is_some_and(|d| d.shared),
             EventFlag::Lethal => self.damage().is_some_and(|d| d.lethal),
         }
     }

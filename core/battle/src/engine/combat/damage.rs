@@ -788,7 +788,10 @@ impl<F: DamageFormula> State<'_, F> {
         )?;
         match origin {
             DamageOrigin::Direct => {}
-            DamageOrigin::Shared => report.counts_as_hit = false,
+            DamageOrigin::Shared => {
+                report.shared = true;
+                report.counts_as_hit = false;
+            }
             DamageOrigin::Additional { counts_as_hit } => {
                 // 收尾等监听器处于更深的事件层，父攻击由触发事件携带。
                 report.attack = report.attack.or_else(|| self.event.attack_snapshot());
@@ -1031,6 +1034,7 @@ impl<F: DamageFormula> State<'_, F> {
             DamageReport {
                 attack: self.attack_snapshot(),
                 additional: false,
+                shared: false,
                 counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),
                 dot_element: match kind {
                     HitKind::Attack(AttackType::Dot) => self.damage_element,

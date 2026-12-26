@@ -464,7 +464,10 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 bound_enemy_hit(then_effects, depth + 1, include_area)
                     && bound_enemy_hit(else_effects, depth + 1, include_area)
             }
-            Effect::Limited { effects, .. }
+            Effect::PreselectedVolley {
+                opening: effects, ..
+            }
+            | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
             | Effect::LinkedAttackInstance { effects, .. }

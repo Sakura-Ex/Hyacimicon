@@ -124,6 +124,11 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [048 瓦尔特](../../../core/battle/tests/currency_wars/welt.rs) | 强化虚无 1004、S2 前后台 100402，弹射、减速附伤、禁锢与失重 |
 | [049 托帕&账账](../../../core/battle/tests/currency_wars/topaz.rs) | 巡猎 1112、S2 前后台 111202 一至四星，负债证明、被执行、账账独立行动、强化次数及相邻目标伤害 |
 | [050 景元](../../../core/battle/tests/currency_wars/jing_yuan.rs) | 智识 1204、S2 前后台 120402 一至四星，神君逐段弹射、同波补位与跨波续击、召唤羁绊与奇缘星魂 |
+| [051 桂乃芬](../../../core/battle/tests/currency_wars/guinaifen.rs) | 虚无 1210、S2 前后台 121002 一至四星，灼烧引爆、吞火、弹射扩散与燎印 |
+
+桂乃芬的终结技引爆技能和击破灼烧，保留剩余回合。四魂按本人施加的灼烧回能，分摊给其他目标的份额不重复回能。S2 前台普攻的行迹与攻击结束时的赋能分别判定燎印，同一次战技的多段弹射对每名受击者只判定一次赋能。
+
+以上按 4.8.0（1d1c113d0）的 Guinaifen、HimekoNova 和强化 Jingliu 技能、星魂、前后台配置与 Ability 核对。桂乃芬三星小队攻击力采用前后台配置的 90%。技能说明可对照[桂乃芬本体](https://srl.keqingmains.com/characters/fire/guinaifen)、[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/桂乃芬)、[姬子·启行赛季说明](https://sr.mihoyo.com/news/165186?nav=news)与[强化镜流机制](https://hsr.keqingmains.com/e/jingliu/)。
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 

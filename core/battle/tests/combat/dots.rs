@@ -304,6 +304,26 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
         .retain(|id, _| *id == UnitId(0));
     s.mechanics.element_profiles.insert(UnitId(1), enemy);
     let r = simulate(&s, 1).unwrap();
+    // 技能灼烧和击破灼烧各引爆一次、自然跳两次。通用自然跳伤事件只统计技能。
+    for (event, amount) in [
+        (BattleEvent::BeforeBurnDamage, 1.),
+        (BattleEvent::BeforeDotDamage, 10.),
+    ] {
+        s.mechanics.triggers.push(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        ));
+    }
+    let observed = simulate(&s, 1).unwrap();
+    close(
+        state(&observed, UnitId(0)).energy - state(&r, UnitId(0)).energy,
+        26.,
+    );
+    close(state(&observed, UnitId(1)).hp, state(&r, UnitId(1)).hp);
     // 首次击破 200，立即两倍，之后自然跳两次。
     close(state(&r, UnitId(1)).hp, 1000. - 200. - 4. * 110.);
     assert!(state(&r, UnitId(1)).modifiers.is_empty());

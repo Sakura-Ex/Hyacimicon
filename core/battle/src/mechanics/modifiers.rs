@@ -657,7 +657,7 @@ pub(crate) struct ActiveDot {
 pub(crate) struct DotSnapshot {
     /// 施加者在本场战斗的下标，施加者阵亡后仍保留。
     pub source: UnitId,
-    /// 每层基础伤害，当前层数与目标乘区在结算时读取。
+    /// 每层基础伤害。以任务临时变量传入的倍率在同源刷新时重算，攻击力沿用首次快照。
     pub base_per_stack: f64,
     pub element: crate::elements::Element,
     /// 施加时来源的有效伤害面板。

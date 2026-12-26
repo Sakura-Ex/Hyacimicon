@@ -594,6 +594,21 @@ const CIPHER: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::content::characters::nihility::cipher::install,
 };
+const GUINAIFEN: CharacterRegistration = CharacterRegistration {
+    id: 1210,
+    #[cfg(feature = "diagnostics")]
+    name: "桂乃芬",
+    growth: STANDARD,
+    base_id: 1210,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: crate::content::characters::nihility::guinaifen::install,
+};
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
     #[cfg(feature = "diagnostics")]
@@ -1038,6 +1053,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 65.,
         install: crate::content::currency_wars::characters::nihility::cipher::install,
         ..CIPHER
+    },
+    GUINAIFEN,
+    CharacterRegistration {
+        id: 121002,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 60.,
+        install: crate::content::currency_wars::characters::nihility::guinaifen::install,
+        ..GUINAIFEN
     },
     JIAOQIU,
     CharacterRegistration {

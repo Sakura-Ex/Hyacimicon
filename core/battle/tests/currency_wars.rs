@@ -24,6 +24,7 @@ mod first_six;
 mod formation;
 mod front_base;
 mod fu_xuan;
+mod guinaifen;
 mod hanya;
 mod himeko_nova;
 mod huohuo;

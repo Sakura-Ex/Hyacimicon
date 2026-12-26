@@ -2,7 +2,9 @@
 use super::*;
 use crate::engine::combat::BreakPhase;
 mod super_break;
-use crate::modifiers::{Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit};
+use crate::modifiers::{
+    ActiveModifier, BreakTick, Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit,
+};
 use std::sync::LazyLock;
 
 /// 一段削韧的结算规则。原始扣韧、旧版虚数击破和通用属性击破共用韧性与事件。
@@ -584,6 +586,16 @@ impl<F: DamageFormula> State<'_, F> {
         scheduled: Vec<u64>,
         detonation: Option<f64>,
     ) -> Result<bool, String> {
+        fn active_tick<'a>(
+            book: &'a mut ModifierBook<'_>,
+            serial: u64,
+        ) -> Option<(ActiveModifier, &'a mut BreakTick)> {
+            book.instances.iter_mut().find_map(|m| {
+                let tick = m.break_tick.as_deref_mut().filter(|t| t.serial == serial)?;
+                Some((m.state, tick))
+            })
+        }
+
         let mut frozen = false;
         let lives = self.units[victim.index()].revivals_left;
         for serial in scheduled {
@@ -591,25 +603,32 @@ impl<F: DamageFormula> State<'_, F> {
             if !unit.alive() || unit.revivals_left != lives {
                 break;
             }
-            let Some((actor, element, key, base)) =
-                unit.modifiers.instances.iter_mut().find_map(|m| {
-                    let tick = m.break_tick.as_mut()?;
-                    if tick.serial != serial {
-                        return None;
-                    }
-                    if detonation.is_none() {
-                        tick.ticked = true;
-                    }
-                    Some((
-                        m.state.source,
-                        tick.element,
-                        m.state.id,
-                        tick.per_stack * f64::from(m.state.stacks) * detonation.unwrap_or(1.),
-                    ))
-                })
-            else {
+            let Some((status, mut tick)) = active_tick(&mut unit.modifiers, serial) else {
                 continue;
             };
+            let ActiveModifier {
+                source: actor,
+                id: key,
+                mut stacks,
+                ..
+            } = status;
+            if tick.element == Element::Fire {
+                self.before_periodic_damage(BattleEvent::BeforeBurnDamage, actor, victim, key)?;
+                let unit = &mut self.units[victim.index()];
+                if !unit.alive() || unit.revivals_left != lives {
+                    break;
+                }
+                let Some((updated, current)) = active_tick(&mut unit.modifiers, serial) else {
+                    continue;
+                };
+                stacks = updated.stacks;
+                tick = current;
+            }
+            if detonation.is_none() {
+                tick.ticked = true;
+            }
+            let element = tick.element;
+            let base = tick.per_stack * f64::from(stacks) * detonation.unwrap_or(1.);
             if element == Element::Imaginary {
                 continue;
             }
