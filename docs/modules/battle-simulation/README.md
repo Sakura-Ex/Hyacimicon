@@ -55,6 +55,8 @@ let effect = fields.stacks.set(fields.limit.read());
 
 ## 运行示例
 
+测量建场、整场、策略、分支和批量评估的开销，见[性能基准](performance.md)。
+
 在仓库根目录执行。下列场景都随代码提供。
 
 ```powershell
