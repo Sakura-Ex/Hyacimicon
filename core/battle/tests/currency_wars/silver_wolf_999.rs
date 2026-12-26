@@ -1087,6 +1087,11 @@ fn barrage_resume_requires_a_valid_phase_and_whole_counts() {
         (75., 3., 1.5),
         (75., 3., 5.),
         (74., 3., 1.),
+        (99., 0., 1.),
+        (76., 2., 1.),
+        (74., 1., 1.),
+        (51., 0., 2.),
+        (26., 0., 3.),
         (101., 3., 2.),
     ] {
         let mut s = scene(elation_build(UnitId(0), 1506), 1.);
@@ -1167,5 +1172,29 @@ fn mid_barrage_clear_keeps_the_pending_box_and_random_sequence() {
             state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
             2.,
         );
+    }
+}
+
+#[test]
+fn barrage_allows_a_wave_change_on_either_side_of_a_box() {
+    for (hits, boxes) in [
+        (75., 3.),
+        (75., 2.),
+        (50., 2.),
+        (50., 1.),
+        (25., 1.),
+        (25., 0.),
+        (0., 0.),
+    ] {
+        let mut s = scene(elation_build(UnitId(0), 1506), 1.);
+        for (name, value) in [
+            ("remain", 2.),
+            ("hits", hits),
+            ("boxes", boxes),
+            ("resume", 1.),
+        ] {
+            set_counter(&mut s, UnitId(0), name, value);
+        }
+        simulate(&s, 42).unwrap();
     }
 }

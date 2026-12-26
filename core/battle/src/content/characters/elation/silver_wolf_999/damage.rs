@@ -33,6 +33,7 @@ impl Barrage {
                 || !(0.0..=f64::from(BOXES)).contains(&boxes)
                 || boxes.fract() != 0.
                 || boxes * f64::from(Self::BOX_INTERVAL) > hits
+                || hits > (boxes + 1.) * f64::from(Self::BOX_INTERVAL)
             {
                 return Err("invalid remaining Silver Wolf barrage".into());
             }
