@@ -152,7 +152,9 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 状态监听单位事件
 
-在 `Mechanics.modifier_triggers` 中按状态 ID 注册 `ModifierTrigger`。事件主体存活时，引擎先处理到期状态，再依次执行主体直接持有的状态响应，最后执行单位监听。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除再重加或替换后的新实例从下次事件开始响应。
+角色在 `CharacterSetup::register_modifier` 后用 `add_modifier_trigger(key.name(), trigger)` 登记。光锥和套装使用 `UnitSetup::register_modifier` 返回的完整 ID 调用 `add_modifier_trigger(&id, trigger)`。登记时检查定义和事件类型，装备还校验持有者与来源。错误通过 `?` 返回时，整队组装回滚。符玄的穷观阵使用 `UnitAttacked`，每名直接持阵的受击者按组为符玄回能。
+
+手写场景在 `Mechanics.modifier_triggers` 中按状态 ID 注册 `ModifierTrigger`。事件主体存活时，引擎先处理到期状态，再依次执行主体直接持有的状态响应，最后执行单位监听。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除再重加或替换后的新实例从下次事件开始响应。
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 

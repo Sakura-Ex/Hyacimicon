@@ -18,16 +18,39 @@ pub enum UnitSource {
 }
 
 impl UnitSource {
+    fn prefix(self) -> String {
+        match self {
+            Self::Character => "character.".into(),
+            Self::LightCone => "cone.".into(),
+            Self::RelicSet(id) => format!("relic.{}.", id.raw()),
+        }
+    }
+
     fn scoped_name(self, local: &str) -> Result<String, String> {
         if local.trim().is_empty() {
             return Err("empty unit source local name".into());
         }
-        Ok(match self {
-            Self::Character => format!("character.{local}"),
-            Self::LightCone => format!("cone.{local}"),
-            Self::RelicSet(id) => format!("relic.{}.{local}", id.raw()),
-        })
+        Ok(format!("{}{local}", self.prefix()))
     }
+}
+
+pub(super) fn register_modifier_trigger(
+    mechanics: &mut Mechanics,
+    id: &str,
+    trigger: ModifierTrigger,
+) -> Result<(), String> {
+    if !mechanics.modifier_definitions.contains_key(id) {
+        return Err(format!("unknown trigger modifier {id}"));
+    }
+    if trigger.event.is_global() {
+        return Err(format!("modifier {id} requires a unit event"));
+    }
+    mechanics
+        .modifier_triggers
+        .entry(id.into())
+        .or_default()
+        .push(trigger);
+    Ok(())
 }
 
 /// 在安装回调中只读访问持有者，按当前来源登记变量、修饰器和触发器。
@@ -159,6 +182,43 @@ impl<'a> UnitSetup<'a> {
             .register_modifier(&id, definition, status)
             .map_err(|id| format!("duplicate modifier {id}"))?;
         Ok(id)
+    }
+
+    /// 为当前装备或角色登记的状态追加响应，按登记顺序执行。
+    ///
+    /// `id` 使用 [Self::register_modifier] 返回的完整名称。状态的直接持有者
+    /// 收到单位事件时，以原施加者为效果来源，叠层不会额外增加响应次数。
+    ///
+    /// # 错误
+    ///
+    /// 名称不属于当前单位及来源、状态尚未登记或事件为全局事件时返回错误。
+    /// 错误不会追加响应，向上返回错误可回滚本次整队组装。
+    ///
+    /// # 示例
+    ///
+    /// 让已登记的状态在持有者回合开始时为施加者恢复能量。
+    ///
+    /// ```
+    /// use battle_core::content::UnitSetup;
+    /// use battle_core::model::{BattleEvent, Effect, ModifierTrigger, Target};
+    ///
+    /// fn on_turn(setup: &mut UnitSetup<'_>, id: &str) -> Result<(), String> {
+    ///     setup.add_modifier_trigger(id, ModifierTrigger {
+    ///         event: BattleEvent::TurnStart,
+    ///         effects: vec![Effect::Energy { amount: 5., target: Target::SelfUnit }],
+    ///     })
+    /// }
+    /// ```
+    pub fn add_modifier_trigger(
+        &mut self,
+        id: &str,
+        trigger: ModifierTrigger,
+    ) -> Result<(), String> {
+        let prefix = format!("unit.{}.{}", self.index(), self.source.prefix());
+        if !id.starts_with(&prefix) {
+            return Err(format!("modifier {id} does not belong to {prefix}"));
+        }
+        register_modifier_trigger(self.mechanics, id, trigger)
     }
 
     /// 以优先级零登记复活时施加的队伍加速。

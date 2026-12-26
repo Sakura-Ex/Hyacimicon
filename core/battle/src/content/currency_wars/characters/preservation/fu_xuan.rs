@@ -1,9 +1,12 @@
-//! 4.7 GridFightRoleStar 120802、GridFightBackBESkillConfig、GridFightBackRoleRank
-//! 与 BattleEvent_GridFight_S2_FuXuan_00_Ability。
+//! 货币战争符玄（120802）。后台为前排队员布阵，并按生命比例锁定回天目标。
 use crate::{
     content::characters::preservation::fu_xuan::{
-        self as base, add, apply, compare, conflict, define, definition, health, listen, mul, n,
-        prop, when, GUARD, HP, MATRIX, POINTS,
+        self as base, add, compare, conflict, define, definition, health, listen, mul, when, GUARD,
+        HP, MATRIX, POINTS,
+    },
+    content::characters::{
+        n,
+        support::{change as prop, grant as apply},
     },
     content::currency_wars::height,
     content::prelude::*,
@@ -13,10 +16,10 @@ use crate::{
 };
 use Target::{AllAllies, ContextTarget, EventTarget, SelfUnit};
 
-const TEAM: &str = "fu_xuan.universal_prescience";
-const REGEN: &str = "fu_xuan.guardian";
-const BUFF: &str = "fu_xuan.huitian_bonus";
-const RESCUE: &str = "fu_xuan.rescue";
+const TEAM: ModifierKey = ModifierKey::new("fu_xuan.universal_prescience");
+const REGEN: ModifierKey = ModifierKey::new("fu_xuan.guardian");
+const BUFF: ModifierKey = ModifierKey::new("fu_xuan.huitian_bonus");
+const RESCUE: ActionKey = ActionKey::new("fu_xuan.rescue");
 
 fn front(effects: Vec<Effect>) -> Effect {
     Effect::WithTargets {
@@ -38,7 +41,7 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
     )?;
     // CanRunOnUnselectableTarget 只延续这次已申请的回天。扫描时仍需目标可选。
     scene
-        .set_insert_ability_priority(RESCUE, InsertAbilityPriority::HealAlly)
+        .set_insert_ability_priority(RESCUE.name(), InsertAbilityPriority::HealAlly)
         .keep_unselectable_target = true;
     scene.add_persistent_listener(
         compare(POINTS.read_or(0.), Comparison::Greater, n(0.)),
@@ -106,17 +109,6 @@ fn opening(
     shield: f64,
 ) -> Result<(), String> {
     let layers = height(scene.trait_status(), b)?;
-    let weighted = scene
-        .trait_status()
-        .iter()
-        .any(|t| t.id == Some(200802) && t.active_threshold > 0);
-    let matrix = definition(
-        vec![prop(Property::DamageReduction, [0.1, 0.15, 0.3][i])],
-        0,
-    );
-    scene
-        .register_team_damage_share(MATRIX, matrix, weighted.then_some(0.6))
-        .map_err(conflict)?;
     let mut team = vec![
         PropertyChange {
             property: Property::MaxHpFlat,
@@ -180,6 +172,7 @@ fn opening(
     Ok(())
 }
 
+/// 按站位选择本体或后台规则，后台按星级登记分摊和回天效果。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -199,6 +192,17 @@ pub(crate) fn install(
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
+    let weighted = scene
+        .trait_status()
+        .iter()
+        .any(|t| t.id == Some(200802) && t.active_threshold > 0);
+    let matrix = definition(
+        vec![prop(Property::DamageReduction, [0.1, 0.15, 0.3][i])],
+        0,
+    );
+    scene
+        .register_team_damage_share(MATRIX.name(), matrix, weighted.then_some(0.6))
+        .map_err(conflict)?;
     base::passives(
         scene,
         input,

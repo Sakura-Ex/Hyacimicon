@@ -297,6 +297,17 @@ impl CharacterSetup<'_> {
         self.mechanics.register_modifier(id, definition, status)
     }
 
+    /// 为已登记的角色状态追加单位事件响应。用 `ModifierKey::name()` 传入定义名。
+    /// 事件主体须直接持有该状态，效果以状态原施加者的身份执行。
+    /// 状态未定义或事件为全局事件时返回错误，已有响应保持原顺序。
+    pub(crate) fn add_modifier_trigger(
+        &mut self,
+        id: &str,
+        trigger: ModifierTrigger,
+    ) -> Result<(), String> {
+        unit_setup::register_modifier_trigger(self.mechanics, id, trigger)
+    }
+
     pub(crate) fn modifier_id_in_use(&self, id: &str) -> bool {
         self.mechanics.modifier_id_in_use(id)
     }

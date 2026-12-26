@@ -446,3 +446,145 @@ fn every_form_has_a_name_and_diagnostics_do_not_control_battle() {
         format!("{:?}", simulate(&renamed, 42).unwrap())
     );
 }
+
+fn respond(setup: &mut UnitSetup<'_>, amount: f64) -> Result<(), String> {
+    use battle_core::modifiers::{ModifierDefinition, StackMode};
+    let id = setup.register_modifier(
+        "mark",
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 3,
+            properties: vec![],
+            lifetime: None,
+        },
+        None,
+    )?;
+    let response = |event, amount| ModifierTrigger {
+        event,
+        effects: vec![Effect::Energy {
+            amount,
+            target: Target::SelfUnit,
+        }],
+    };
+    assert!(setup
+        .add_modifier_trigger(&id, response(BattleEvent::BattleStart, 99.))
+        .is_err());
+    assert!(setup
+        .add_modifier_trigger(
+            &format!("{id}.missing"),
+            response(BattleEvent::TurnStart, 99.)
+        )
+        .is_err());
+    if setup.source() != UnitSource::LightCone {
+        assert!(setup
+            .add_modifier_trigger("unit.0.cone.mark", response(BattleEvent::TurnStart, 99.))
+            .is_err());
+    }
+    setup.add_modifier_trigger(&id, response(BattleEvent::TurnStart, amount))?;
+    setup.add_modifier_trigger(&id, response(BattleEvent::TurnStart, 1.))?;
+    setup.add_trigger_at(
+        0,
+        trigger(
+            setup.owner(),
+            vec![Effect::AddModifier {
+                id,
+                stacks: Expression::Constant { value: 3. },
+                target: Target::AllEnemies,
+            }],
+        ),
+    )
+}
+
+#[test]
+fn equipment_marks_keep_source_and_order_on_an_enemy_turn() {
+    let mut s = raw(vec![], UnitId(1));
+    s.waves[0][0].stats.speed = 300.;
+    let mut u = build(UnitId(0), 1107, 1, &[(A, 2)]);
+    u.initial_energy = Some(0.);
+    let catalog = UnitCatalog {
+        light_cones: &[LightConeRule {
+            install: |s, _| respond(s, 2.),
+            ..CATALOG.light_cones[0]
+        }],
+        relic_sets: &[RelicSetRule {
+            install: |s, _| respond(s, 4.),
+            ..CATALOG.relic_sets[0]
+        }],
+    };
+    s.install_units(&[u], TeamBuild::default(), catalog)
+        .unwrap();
+    assert_eq!(s.mechanics.modifier_triggers.len(), 2);
+    for rules in s.mechanics.modifier_triggers.values() {
+        assert_eq!(rules.len(), 2);
+        assert!(matches!(
+            rules[1].effects[0],
+            Effect::Energy { amount: 1., .. }
+        ));
+    }
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).energy, 8.);
+    close(state(&r, UnitId(1)).energy, 0.);
+}
+
+#[test]
+fn rejected_modifier_event_rolls_back_and_allows_reassembly() {
+    let mut s = raw(vec![], UnitId(1));
+    let u = [build(UnitId(0), 1107, 1, &[])];
+    let catalog = UnitCatalog {
+        light_cones: &[LightConeRule {
+            install: |s, _| {
+                respond(s, 2.)?;
+                s.add_modifier_trigger(
+                    "unit.0.cone.mark",
+                    ModifierTrigger {
+                        event: BattleEvent::BattleStart,
+                        effects: vec![],
+                    },
+                )
+            },
+            ..CATALOG.light_cones[0]
+        }],
+        ..CATALOG
+    };
+    assert!(s.install_units(&u, TeamBuild::default(), catalog).is_err());
+    assert!(s.mechanics.modifier_triggers.is_empty());
+    assert!(s.mechanics.modifier_definitions.is_empty());
+    assert!(s.allies.is_empty());
+    s.install_units(&u, TeamBuild::default(), CATALOG).unwrap();
+}
+
+#[test]
+fn template_modifier_cannot_keep_a_required_reference_to_a_non_participant() {
+    let mut s = raw(vec![], UnitId(2));
+    s.mechanics.ally_positions = [BattleRow::Back, BattleRow::Front]
+        .map(|row| BattlePosition::Line { row, slot: 0 })
+        .into();
+    let builds = [
+        build(UnitId(0), 140202, 1, &[]),
+        build(UnitId(1), 1107, 1, &[]),
+    ];
+    let _ = damage_mark(&mut s, "watch", 0.);
+    let mut selection = TargetSelection::new(TargetSide::Friendly);
+    selection.area = TargetArea::Ally(UnitId(0));
+    s.mechanics.modifier_triggers.insert(
+        "watch".into(),
+        vec![ModifierTrigger {
+            event: BattleEvent::TurnStart,
+            effects: vec![Effect::WithTargets {
+                selection,
+                effects: vec![Effect::Energy {
+                    amount: 5.,
+                    target: Target::ContextTarget,
+                }],
+            }],
+        }],
+    );
+    assert!(s
+        .install_units(&builds, TeamBuild::default(), CATALOG)
+        .is_err());
+    assert!(s.allies.is_empty());
+    assert_eq!(s.mechanics.modifier_triggers["watch"].len(), 1);
+    s.mechanics.modifier_triggers.clear();
+    s.install_units(&builds, TeamBuild::default(), CATALOG)
+        .unwrap();
+}

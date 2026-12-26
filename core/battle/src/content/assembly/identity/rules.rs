@@ -101,6 +101,9 @@ impl Rebinding {
                 triggers.push(trigger);
             }
         }
+        for trigger in m.modifier_triggers.values_mut().flatten() {
+            self.effects(&mut trigger.effects)?;
+        }
         for mut listener in std::mem::take(&mut m.persistent_listeners) {
             if let Some(owner) = self.lookup(listener.owner)? {
                 listener.owner = owner;

@@ -1,6 +1,9 @@
-//! 4.7 AvatarSkillConfig 120801–04/07、AvatarSkillTreeConfig 1208101–03、
-//! AvatarRankConfig 与 Avatar_FuXuan_00_Ability。
+//! 符玄（1208）。穷观阵按受击者处理分摊与回能，回天在动作结算后检查生命。
 use crate::{
+    content::characters::{
+        n,
+        support::{change as prop, grant as apply, revoke},
+    },
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -9,20 +12,19 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 
-pub(crate) const MATRIX: &str = "fu_xuan_matrix";
-pub(crate) const GUARD: &str = "fu_xuan_death_guard";
+pub(crate) const MATRIX: ModifierKey = ModifierKey::new("fu_xuan_matrix");
+pub(crate) const GUARD: ModifierKey = ModifierKey::new("fu_xuan_death_guard");
 pub(crate) const POINTS: VariableKey = VariableKey::new(0, "fu_xuan.huitian");
-const CONTROL: &str = "fu_xuan_control_resist";
+const CONTROL: ModifierKey = ModifierKey::new("fu_xuan_control_resist");
 const LOSS: VariableKey = VariableKey::new(1, "fu_xuan.hp_loss");
-const AURA: &str = "fu_xuan.avoidance";
+const AURA: ModifierKey = ModifierKey::new("fu_xuan.avoidance");
 const TURNS: VariableKey = VariableKey::new(3, "fu_xuan.turns");
-const KNOWLEDGE: &str = "fu_xuan.knowledge";
+const KNOWLEDGE: ModifierKey = ModifierKey::new("fu_xuan.knowledge");
 pub(crate) const HP: VariableKey = VariableKey::new(2, "fu_xuan.hp_bonus");
-const SKILL: &str = "fu_xuan.skill";
+const BASIC: ActionKey = ActionKey::new("fu_xuan.basic");
+const ULTIMATE: ActionKey = ActionKey::new("fu_xuan.ultimate");
+const SKILL: ActionKey = ActionKey::new("fu_xuan.skill");
 
-pub(crate) fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
 pub(crate) fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
@@ -35,21 +37,15 @@ pub(crate) fn mul(left: Expr, ratio: f64) -> Expr {
         right: n(ratio).into(),
     }
 }
-pub(crate) fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        stacks: n(1.),
-        target,
-    }
-}
-fn revoke(id: &str) -> Effect {
-    Effect::RevokeModifier { id: id.into() }
-}
-pub(crate) fn has(id: &str, target: Target) -> Condition {
-    Condition::HasModifier {
-        id: id.into(),
-        target,
-    }
+fn active(id: ModifierKey) -> Condition {
+    compare(
+        Expr::ModifierStacks {
+            id: id.into(),
+            target: SelfUnit,
+        },
+        Comparison::Greater,
+        n(0.),
+    )
 }
 pub(crate) fn when(conditions: Vec<Condition>, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
@@ -85,12 +81,6 @@ pub(crate) fn listen(
         effects,
     });
 }
-pub(crate) fn prop(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
-    }
-}
 pub(crate) fn definition(properties: Vec<PropertyChange>, ticks: u32) -> ModifierDefinition {
     ModifierDefinition {
         properties,
@@ -110,12 +100,12 @@ pub(crate) fn conflict(id: &str) -> String {
 
 pub(crate) fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     ticks: u32,
 ) -> Result<(), String> {
     scene
-        .register_modifier(id, definition(properties, ticks), None)
+        .register_modifier(id.name(), definition(properties, ticks), None)
         .map_err(conflict)
 }
 
@@ -128,6 +118,7 @@ pub(crate) struct Protection {
     pub loss_condition: Condition,
 }
 
+/// 在穷观阵定义登记后调用。受击回能由直接持阵者触发，回复给施加阵法的符玄。
 pub(crate) fn passives(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -139,7 +130,7 @@ pub(crate) fn passives(
     if b.eidolons >= 2 {
         scene
             .register_death_guard(
-                GUARD,
+                GUARD.name(),
                 definition(vec![], 0),
                 rules.fraction,
                 rules.heal_first,
@@ -148,7 +139,7 @@ pub(crate) fn passives(
     }
     let amount = rules.attack_energy + if b.eidolons >= 4 { 5. } else { 0. };
     if amount > 0. {
-        let mut conditions = vec![Condition::EventTargetInTeam, has(MATRIX, EventTarget)];
+        let mut conditions = vec![Condition::EventTargetInTeam];
         if !rules.include_self {
             conditions.push(Condition::Not {
                 condition: Condition::EventFlag {
@@ -157,18 +148,20 @@ pub(crate) fn passives(
                 .into(),
             });
         }
-        listen(
-            scene,
-            BattleEvent::UnitAttacked,
-            false,
-            vec![when(
-                conditions,
-                vec![Effect::RegenerateEnergy {
-                    amount: n(amount),
-                    target: SelfUnit,
-                }],
-            )],
-        );
+        let effects = vec![when(
+            conditions,
+            vec![Effect::RegenerateEnergy {
+                amount: n(amount),
+                target: SelfUnit,
+            }],
+        )];
+        scene.add_modifier_trigger(
+            MATRIX.name(),
+            ModifierTrigger {
+                event: BattleEvent::UnitAttacked,
+                effects,
+            },
+        )?;
     }
     if b.eidolons >= 6 {
         scene.declare_variable(LOSS)?;
@@ -232,6 +225,7 @@ fn hit(
     effects
 }
 
+/// 构造终结技，在群攻结算后按当前形态处理回天次数与队友治疗。
 pub(crate) fn ultimate(
     b: &CharacterBuild,
     ratio: f64,
@@ -250,7 +244,7 @@ pub(crate) fn ultimate(
     }));
     effects.extend(after);
     Action {
-        id: "fu_xuan.ultimate".into(),
+        id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -299,9 +293,6 @@ fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
 
 fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Result<(), String> {
     scene.declare_variable(TURNS)?;
-    scene
-        .register_damage_share(MATRIX, definition(vec![], 0), 0.65)
-        .map_err(conflict)?;
     let mut knowledge = vec![
         PropertyChange {
             property: Property::MaxHpFlat,
@@ -317,7 +308,7 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
     let mut clear = vec![revoke(MATRIX), revoke(KNOWLEDGE)];
     if b.traces.b3 {
         scene
-            .register_control_resist(CONTROL, definition(vec![], 0))
+            .register_control_resist(CONTROL.name(), definition(vec![], 0))
             .map_err(conflict)?;
         clear.push(revoke(CONTROL));
     }
@@ -334,14 +325,14 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         value: n(0.),
     }));
     // 最后一回合选招时旧阵仍有效。自动战斗只在此前的回合跳过续阵。
-    const HOLD: &str = "fu_xuan.hold_skill";
+    const HOLD: ModifierKey = ModifierKey::new("fu_xuan.hold_skill");
     define(scene, HOLD, vec![], 1)?;
     listen(
         scene,
         BattleEvent::TurnStart,
         true,
         vec![when(
-            vec![has(MATRIX, SelfUnit)],
+            vec![active(MATRIX)],
             vec![
                 TURNS.set(add(TURNS.read_or(0.), n(-1.))),
                 when(
@@ -357,7 +348,7 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         true,
         vec![when(
             vec![
-                has(MATRIX, SelfUnit),
+                active(MATRIX),
                 compare(TURNS.read_or(0.), Comparison::LessEqual, n(0.)),
             ],
             close,
@@ -365,11 +356,11 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
     );
     death.extend([revoke(HOLD), revoke(AURA)]);
     listen(scene, BattleEvent::Death, true, death);
-    scene.auto_skip_with_modifier(SKILL, HOLD);
+    scene.auto_skip_with_modifier(SKILL.name(), HOLD.name());
     let mut entering = vec![apply(MATRIX, EventTarget), apply(KNOWLEDGE, EventTarget)];
     for (enabled, id) in [(b.traces.b3, CONTROL), (b.eidolons >= 2, GUARD)] {
         if enabled {
-            entering.push(when(vec![has(id, SelfUnit)], vec![apply(id, EventTarget)]));
+            entering.push(when(vec![active(id)], vec![apply(id, EventTarget)]));
         }
     }
     for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
@@ -381,7 +372,7 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
                 vec![Condition::EventTargetInTeam],
                 vec![
                     apply(AURA, EventTarget),
-                    when(vec![has(MATRIX, SelfUnit)], entering.clone()),
+                    when(vec![active(MATRIX)], entering.clone()),
                 ],
             )],
         );
@@ -397,9 +388,9 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
 
 /// 反转在完整动作后按实际已损生命结算。本人死亡时不能借此自救。
 fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
-    const RESTORE: &str = "fu_xuan.restore";
+    const RESTORE: ActionKey = ActionKey::new("fu_xuan.restore");
     let hp = health(SelfUnit, TargetHealthField::Hp);
-    scene.set_insert_ability_priority(RESTORE, InsertAbilityPriority::HealSelf);
+    scene.set_insert_ability_priority(RESTORE.name(), InsertAbilityPriority::HealSelf);
     scene.add_persistent_listener(
         Condition::All {
             conditions: vec![
@@ -436,6 +427,7 @@ fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
     )
 }
 
+/// 登记本体动作和穷观阵，启用秘技时在开场布阵。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let e3 = 2 * u8::from(b.eidolons >= 3);
     let e5 = u8::from(b.eidolons >= 5);
@@ -460,6 +452,9 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         vec![prop(Property::DamageReduction, reduction)],
         0,
     )?;
+    scene
+        .register_damage_share(MATRIX.name(), definition(vec![], 0), 0.65)
+        .map_err(conflict)?;
     passives(
         scene,
         b,
@@ -468,7 +463,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             heal_first: false,
             attack_energy: 0.,
             include_self: false,
-            loss_condition: has(MATRIX, SelfUnit),
+            loss_condition: active(MATRIX),
         },
     )?;
     field(scene, b, ratio)?;
@@ -484,7 +479,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     let mut skill = vec![];
     if b.traces.b1 {
         skill.push(when(
-            vec![has(MATRIX, SelfUnit)],
+            vec![active(MATRIX)],
             vec![Effect::RegenerateEnergy {
                 amount: n(20.),
                 target: SelfUnit,
@@ -516,7 +511,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             effects: skill,
         },
         Action {
-            id: "fu_xuan.basic".into(),
+            id: BASIC.into(),
             kind: ActionKind::Basic,
             sp_cost: 0,
             sp_gain: 1,

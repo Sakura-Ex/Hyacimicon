@@ -1231,3 +1231,31 @@ fn matrix_clock_ticks_even_if_owner_cannot_be_targeted_on_cast() {
             .any(|m| matches!(m.id.as_str(), "fu_xuan_matrix" | "fu_xuan.knowledge")));
     }
 }
+
+#[test]
+fn matrix_pays_each_direct_holder_once_but_not_the_caster_or_split_portion() {
+    for (id, row, per_ally) in [(1208, Front, 5.), (120802, Back, 11.)] {
+        let mut b = build(id);
+        b.eidolons = 4;
+        b.technique = true;
+        let mut s = raw(row, 2);
+        enemy(&mut s, 10., Target::AllEnemies);
+        s.waves[0][0].actions[0]
+            .effects
+            .push(damage(10., Target::AllEnemies));
+        let s = setup(s, b);
+        let rules = &s.mechanics.modifier_triggers["fu_xuan_matrix"];
+        assert_eq!(
+            rules
+                .iter()
+                .filter(|r| r.event == BattleEvent::UnitAttacked)
+                .count(),
+            1
+        );
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, FU_XUAN).energy,
+            2. * per_ally * if row == Back { 1.14 } else { 1. },
+        );
+    }
+}
