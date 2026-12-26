@@ -189,3 +189,28 @@ fn progress_must_represent_the_full_threshold() {
         "{error}"
     );
 }
+
+#[test]
+fn phase_marks_refresh_speed_on_entry_and_expiration() {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{Property, PropertyChange},
+    };
+    let mut s = scene();
+    s.mechanics.base_speed.insert(UnitId(1), 200.);
+    s.mechanics.base_speed.insert(UnitId(2), 1.);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("active")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::SpeedAddedRatio,
+            value: Expression::Constant { value: 0.3 },
+        });
+    for (av, speed) in [(51., 200.), (101., 260.), (181., 200.)] {
+        s.max_av = av;
+        let r = simulate(&s, 0).unwrap();
+        crate::common::close(state(&r, UnitId(1)).speed, speed);
+    }
+}

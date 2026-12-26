@@ -397,7 +397,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    fn effect_step(
+    pub(super) fn effect_step(
         &mut self,
         affects_speed: bool,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
