@@ -1,6 +1,7 @@
 //! 遗器四件套对穿戴者动作和事件来源的判定。
 
 use super::{number, personal_buff, require_base, RelicLoadout};
+use crate::mechanics::attributes::Attribute;
 use crate::model::{
     ActionKind, BattleEvent, Condition, Effect, EventFlag, Scenario, Target, Trigger, UnitId,
 };
@@ -31,6 +32,32 @@ impl RelicLoadout<'_> {
         scene: &mut Scenario,
         owner: UnitId,
     ) -> Result<(), String> {
+        // 莳者分别监听整次受击和我方主动耗血。耗血事件只在实际支付生命时发出。
+        if self.counts.get("113") == Some(&4) {
+            let stack = personal_buff(
+                scene,
+                format!("relics/{owner}/113"),
+                Property::Bonus(Attribute::CritRate),
+                0.08,
+                2,
+                Some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 2,
+                }),
+            )?;
+            scene.mechanics.register_trigger(on_owner(
+                owner,
+                BattleEvent::AfterBeingAttacked,
+                stack.clone(),
+            ));
+            scene.mechanics.register_trigger(on_owner(
+                owner,
+                BattleEvent::HpConsumed,
+                when(Condition::EventSourceInTeam, stack),
+            ));
+            return Ok(());
+        }
         // 拳王按整次攻击收尾加层，多段命中合计一次。出手和受击共用五层上限。
         if self.counts.get("105") == Some(&4) {
             require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;

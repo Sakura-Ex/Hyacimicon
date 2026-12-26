@@ -325,3 +325,63 @@ fn guard_checks_half_hp_on_each_owner_turn_before_recovery() {
         close(wearer.energy, energy);
     }
 }
+
+fn spend_hp(target: Target) -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Amount {
+            value: Expression::Constant { value: 1. },
+        },
+        minimum_hp: 1.,
+        target,
+    }
+}
+
+#[test]
+fn longevous_counts_paid_hp_costs_and_expires_after_two_owner_turns() {
+    let account = trial("113", "synthetic-inner", 200., 0.);
+    let hp = account.characters[0].panel.hp.total();
+    close(hp, 123.2);
+    // 先插入一次耗血的终结技，再用普通回合读取暴击率。最后一组没有可扣的生命。
+    for (costs, start, turns, expected) in [
+        (1, hp, 1, 13.),
+        (2, hp, 1, 21.),
+        (3, hp, 1, 21.),
+        (2, hp, 3, 47.),
+        (1, 1., 1, 5.),
+    ] {
+        let mut s = from_account(&account);
+        s.waves[0][0].stats.speed = 20.;
+        let wearer = &mut s.allies[0];
+        wearer.stats.max_hp = hp;
+        wearer.initial_hp = start;
+        ready_ultimate(wearer);
+        wearer.actions[1].effects = vec![spend_hp(Target::SelfUnit); costs];
+        wearer.actions[0].effects = vec![crit_rate_hit()];
+        s.max_actions = turns + 1;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}
+
+#[test]
+fn longevous_distinguishes_ally_costs_from_enemy_costs_and_attacks() {
+    for (ally, effect, expected) in [
+        (true, spend_hp(Target::AllAllies), 13.),
+        (true, spend_hp(Target::SelfUnit), 5.),
+        (false, spend_hp(Target::AllEnemies), 5.),
+        (false, damage(1., Target::AllEnemies), 13.),
+    ] {
+        let mut s = dressed("113", "synthetic-inner", 150.);
+        s.allies[0].actions[0].effects = vec![crit_rate_hit()];
+        s.allies.push(unit(UnitId(1), 60.));
+        crate::common::number_enemies(&mut s);
+        let actor = if ally {
+            &mut s.allies[1]
+        } else {
+            &mut s.waves[0][0]
+        };
+        actor.stats.speed = 200.;
+        actor.actions[0].effects = vec![effect];
+        s.max_actions = 2;
+        close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
+    }
+}
