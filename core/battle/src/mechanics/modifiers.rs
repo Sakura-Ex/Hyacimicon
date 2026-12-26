@@ -142,6 +142,8 @@ pub enum Property {
     SuperBreakBeforeBreak,
     /// 正值锁定持有者的韧性。实际扣韧为零，结界仍可按匹配弱点或无视弱点的削韧量转化。
     ToughnessLock,
+    /// 正值抵挡持续伤害以外的伤害。受击结束时用 TriggeredBlockDamage 判断是否消耗。
+    BlockDamageExcludeDot,
     /// 持有者造成的超击破伤害提高，同类加算。
     SuperBreakBonus,
     /// 对入场生命上限的加算比例，负值表示降低。

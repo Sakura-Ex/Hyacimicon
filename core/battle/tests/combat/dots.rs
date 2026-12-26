@@ -307,6 +307,23 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
     // 首次击破 200，立即两倍，之后自然跳两次。
     close(state(&r, UnitId(1)).hp, 1000. - 200. - 4. * 110.);
     assert!(state(&r, UnitId(1)).modifiers.is_empty());
+
+    // 屏障抵挡直接击破伤害。技能和击破灼烧的引爆及自然结算均穿透。
+    s.mechanics.modifier_definitions.insert(
+        "barrier".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::BlockDamageExcludeDot,
+                value: Expression::Constant { value: 1. },
+            }],
+        },
+    );
+    s.allies[0].actions[0].effects.insert(0, apply("barrier"));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 1000. - 4. * 110.);
 }
 
 #[test]

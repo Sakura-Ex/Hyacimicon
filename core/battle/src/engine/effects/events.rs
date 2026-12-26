@@ -206,6 +206,7 @@ impl<F: DamageFormula> State<'_, F> {
             recipient,
             action,
             Reaction::Received {
+                blocked: self.attack.blocked_targets.contains(&recipient),
                 recipient,
                 source: attacker,
             },

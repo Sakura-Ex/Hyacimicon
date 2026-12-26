@@ -1960,15 +1960,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {
-                let attacker = match self.reaction {
-                    Some(Reaction::Received { recipient, source }) if recipient == actor => source,
-                    _ => {
-                        return Err(
+                let attacker =
+                    match self.reaction {
+                        Some(Reaction::Received {
+                            recipient, source, ..
+                        }) if recipient == actor => source,
+                        _ => return Err(
                             "request_counter requires the recipient's after_being_attacked event"
                                 .into(),
-                        )
-                    }
-                };
+                        ),
+                    };
                 let Source::Unit(attacker) = attacker else {
                     return Ok(());
                 };

@@ -110,6 +110,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 
+### 屏障
+
+`Property::BlockDamageExcludeDot` 使持有者在分摊和扣盾前抵挡普通伤害、真实伤害和直接击破伤害。技能及击破持续伤害的自然结算和引爆均可穿透。锁定韧性时同时配置 `Property::ToughnessLock`。
+
+用 `ModifierTrigger` 监听 `AfterBeingAttacked`，以 `Condition::TriggeredBlockDamage` 判断该目标在本攻击组是否实际抵挡过正伤害，再由状态决定扣次或移除。一次多段攻击按受击组判断，群攻逐人记录。前台角色的充能保护仍由 `GuardAttackTarget` 处理。
+
 ## 自动战斗与外部策略
 
 [`simulate`](../../../core/battle/src/engine.rs) 用[内置自动战斗](../../../core/battle/src/engine/automatic.rs)选择动作、默认主目标和分段技能。它从合法操作中按声明顺序和终结技优先级选招，再考虑状态、助战、变身与强化偏好。批量模拟直接读取当前战况，省去每次选招构造完整观测的开销。

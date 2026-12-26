@@ -480,6 +480,10 @@ impl<F: DamageFormula> State<'_, F> {
                 unit.hp < unit.health.max_hp * fraction
             }
             Condition::EventFlag { flag } => self.event.matches(actor, *flag),
+            Condition::TriggeredBlockDamage => matches!(
+                self.reaction,
+                Some(Reaction::Received { blocked: true, .. })
+            ),
             Condition::HitAttackType { attack_type } => {
                 self.event.damage().and_then(|d| d.attack_type).is_some_and(
                     |(original, regarded_as)| {

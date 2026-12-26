@@ -166,6 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
         let fire = Some(Element::Fire);
         let attacker =
             Self::element_stats(config.stats.clone(), Some(&config.element_profile), fire)?;
+        let outer_blocks = std::mem::take(&mut self.attack.blocked_targets);
         let mut targets: Vec<_> = self
             .field
             .side(false)
@@ -208,6 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
+        self.attack.blocked_targets = outer_blocks;
         let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
             return Err("expected starskiff axis".into());
         };

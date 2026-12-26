@@ -379,7 +379,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
         }
         if let Some(panel) = source {
             result.amount *= match hit.kind {
-                HitKind::Break => panel.break_damage,
+                HitKind::Break | HitKind::BreakDot => panel.break_damage,
                 HitKind::Attack(AttackType::Dot) => panel.dot,
                 HitKind::Attack(AttackType::Direct) if hit.basic => panel.basic,
                 _ => panel.direct,

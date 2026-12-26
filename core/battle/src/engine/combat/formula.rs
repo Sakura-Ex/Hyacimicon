@@ -7,6 +7,7 @@ use state::CombatUnit;
 pub(in crate::engine) enum HitKind {
     Attack(AttackType),
     Break,
+    BreakDot,
     SuperBreak,
 }
 
