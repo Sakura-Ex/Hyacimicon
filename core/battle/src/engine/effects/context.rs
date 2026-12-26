@@ -1,0 +1,209 @@
+//! 事件只携带本次结算的数据，嵌套派发结束后恢复外层。
+use crate::engine::*;
+
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct DamageReport {
+    pub attack: Option<state::AttackSnapshot>,
+    pub amount: f64,
+    pub target_total: f64,
+    pub joint: bool,
+    pub absorbed: f64,
+    pub hp_loss: f64,
+    pub critical: bool,
+    pub lucky: bool,
+    pub lethal: bool,
+    pub additional: bool,
+    pub shared: bool,
+    /// 供伤后监听者识别灼烧，包括多种状态共用的持续伤害。
+    pub burn: bool,
+    pub counts_as_hit: bool,
+    pub dot_element: Option<Element>,
+    pub attack_type: Option<(AttackType, Option<AttackType>)>,
+}
+
+/// 同一事件只携带本次结算对应的结果。
+#[derive(Clone, Copy, Default)]
+pub(in crate::engine) enum EventResult {
+    #[default]
+    None,
+    Attack(state::AttackSnapshot),
+    Received(Option<state::AttackSnapshot>, f64),
+    Damage(DamageReport),
+    Resource(f64),
+    Punchlines {
+        amount: f64,
+        total: f64,
+    },
+    Elapsed(f64),
+    Shield {
+        amount: f64,
+        key: Option<u32>,
+    },
+    DirectLoss(f64),
+    Consumption {
+        requested: f64,
+        actual: f64,
+    },
+    Healing {
+        raw: f64,
+        actual: f64,
+    },
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::engine) struct EventContext {
+    pub source: Option<Source>,
+    pub target: Option<UnitId>,
+    pub change: EventResult,
+}
+
+impl EventContext {
+    pub(in crate::engine) fn damage(&self) -> Option<DamageReport> {
+        match self.change {
+            EventResult::Damage(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
+        match self.change {
+            EventResult::Attack(snapshot) => Some(snapshot),
+            EventResult::Received(snapshot, _) => snapshot,
+            EventResult::Damage(report) => report.attack,
+            _ => None,
+        }
+    }
+
+    fn attack(&self) -> Result<state::AttackSnapshot, String> {
+        self.attack_snapshot()
+            .ok_or_else(|| "event value requires attack context".into())
+    }
+
+    pub(in crate::engine) fn value(
+        &self,
+        field: EventValue,
+        live: Option<&state::AttackSnapshot>,
+    ) -> Result<f64, String> {
+        use EventValue::*;
+        match (field, self.change) {
+            (AttackId, _) => Ok(self.attack()?.id as f64),
+            (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
+            (HitIndex, _) => Ok(f64::from(self.attack()?.hit_index)),
+            (TargetAttackDamage, EventResult::Received(_, amount)) => Ok(amount),
+            (TargetAttackDamage, EventResult::Damage(report)) => Ok(report.target_total),
+            (TargetAttackDamage, _) => {
+                Err("target attack damage requires damage or unit_attacked".into())
+            }
+            (AttackDamage, _) => {
+                let snapshot = self.attack()?;
+                Ok(live
+                    .filter(|a| a.id == snapshot.id)
+                    .unwrap_or(&snapshot)
+                    .damage_total)
+            }
+            (TargetCount, _) => Ok(self.attack()?.target_count as f64),
+            (ToughnessLoss, _) => Ok(self.attack()?.toughness_loss),
+            (
+                ResourceAmount,
+                EventResult::Resource(amount) | EventResult::Punchlines { amount, .. },
+            ) => Ok(amount),
+            (PunchlineTotal, EventResult::Punchlines { total, .. }) => Ok(total),
+            (PunchlineTotal, _) => Err("event value requires punchline gain".into()),
+            (ResourceAmount, _) => Err("event value requires resource change".into()),
+            (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),
+            (ElapsedAv, _) => Err("event value requires time advance".into()),
+            (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),
+            (ShieldAmount, _) => Err("event value requires shield".into()),
+            (HpLoss, EventResult::DirectLoss(loss)) => Ok(loss),
+            (HpLoss | HpConsumed, EventResult::Consumption { actual, .. }) => Ok(actual),
+            (RequestedHpCost, EventResult::Consumption { requested, .. }) => Ok(requested),
+            (Healing, EventResult::Healing { raw, .. }) => Ok(raw),
+            (EffectiveHealing, EventResult::Healing { actual, .. }) => Ok(actual),
+            (Overhealing, EventResult::Healing { raw, actual }) => Ok(raw - actual),
+            (Damage, EventResult::Damage(d)) => Ok(d.amount),
+            (ShieldAbsorbed, EventResult::Damage(d)) => Ok(d.absorbed),
+            (HpLoss, EventResult::Damage(d)) => Ok(d.hp_loss),
+            (EffectiveDamage, EventResult::Damage(d)) => Ok(d.absorbed + d.hp_loss),
+            (Damage | ShieldAbsorbed | EffectiveDamage, _) => {
+                Err("event value requires damage context".into())
+            }
+            (HpLoss, _) => Err("event HP loss requires damage context or direct HP loss".into()),
+            (RequestedHpCost | HpConsumed, _) => Err("event value requires HP consumption".into()),
+            (Healing | EffectiveHealing | Overhealing, _) => {
+                Err("event value requires healing".into())
+            }
+        }
+    }
+
+    pub(in crate::engine) fn matches(&self, actor: UnitId, flag: EventFlag) -> bool {
+        match flag {
+            EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
+            EventFlag::TargetIsSelf => self.target == Some(actor),
+            EventFlag::HpConsumption => matches!(self.change, EventResult::Consumption { .. }),
+            EventFlag::Critical => self.damage().is_some_and(|d| d.critical),
+            EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),
+            EventFlag::AdditionalDamage => self.damage().is_some_and(|d| d.additional),
+            EventFlag::JointAttack => self.damage().is_some_and(|d| d.joint),
+            EventFlag::BurnDamage => self
+                .damage()
+                .is_some_and(|d| d.burn || d.dot_element == Some(Element::Fire)),
+            EventFlag::SharedDamage => self.damage().is_some_and(|d| d.shared),
+            EventFlag::Lethal => self.damage().is_some_and(|d| d.lethal),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(in crate::engine) struct EventLimits {
+    action: Vec<(Source, u32, u32)>,
+    turn: Vec<(Source, u32, u32)>,
+    in_action: bool,
+    in_turn: bool,
+}
+
+impl EventLimits {
+    pub(super) fn boundary(&mut self, event: BattleEvent) {
+        match event {
+            BattleEvent::ActionStart => {
+                self.action.clear();
+                self.in_action = true;
+            }
+            BattleEvent::ActionEnd => self.in_action = false,
+            BattleEvent::TurnStart => {
+                self.turn.clear();
+                self.in_turn = true;
+            }
+            BattleEvent::TurnEnd => self.in_turn = false,
+            _ => {}
+        }
+    }
+
+    pub(super) fn consume(
+        &mut self,
+        scope: LimitScope,
+        owner: Source,
+        key: u32,
+        max: u32,
+    ) -> Result<bool, String> {
+        if max == 0 {
+            return Err("limited effect requires positive max_uses".into());
+        }
+        let counts = match scope {
+            LimitScope::Action if self.in_action => &mut self.action,
+            LimitScope::NaturalTurn if self.in_turn => &mut self.turn,
+            _ => return Ok(false),
+        };
+        if let Some((_, _, used)) = counts
+            .iter_mut()
+            .find(|(unit, id, _)| *unit == owner && *id == key)
+        {
+            if *used >= max {
+                return Ok(false);
+            }
+            *used += 1;
+        } else {
+            counts.push((owner, key, 1));
+        }
+        Ok(true)
+    }
+}

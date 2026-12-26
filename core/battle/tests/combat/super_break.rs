@@ -1,0 +1,419 @@
+//! 合成输入按单段削韧量手算，覆盖与普通击破共用的结算路径。
+use crate::common::*;
+use battle_core::{
+    elements::{Element, ElementProfile},
+    engine::simulate,
+    expression::Expression,
+    mechanics::attributes::Attribute,
+    model::*,
+    modifiers::{Property, PropertyChange},
+};
+
+fn hit(element: Element, ratio: Option<f64>) -> Effect {
+    Effect::ElementalToughness {
+        element,
+        amount: 10.,
+        efficiency: 0.,
+        ignore_weakness: 0.,
+        super_break: ratio,
+        break_damage: BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        },
+        target: Target::AllEnemies,
+    }
+}
+
+fn scene() -> Scenario {
+    let mut hero = unit(UnitId(0), 200.);
+    hero.actions = vec![action("strike", vec![hit(Element::Imaginary, Some(0.5))])];
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 100.)]]);
+    s.max_actions = 1;
+    s.mechanics.toughness.insert(UnitId(1), 0.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
+    s.mechanics
+        .natural_weaknesses
+        .insert(UnitId(1), vec![Element::Imaginary]);
+    s
+}
+
+fn buff(s: &mut Scenario, id: &str, changes: &[(Property, f64)]) -> Effect {
+    let add = war_buff(s, id, &[]);
+    let definition = s.mechanics.modifier_definitions.get_mut(id).unwrap();
+    definition.properties = changes
+        .iter()
+        .map(|&(property, value)| PropertyChange {
+            property,
+            value: Expression::Constant { value },
+        })
+        .collect();
+    add
+}
+
+#[test]
+fn super_break_snapshots_mode_bonus_until_next_segment() {
+    let mut s = scene();
+    s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
+    let grant = buff(&mut s, "grant", &[(Property::SuperBreak, 0.5)]);
+    let mut increase = war_buff(
+        &mut s,
+        "bonus",
+        &[(battle_core::modifiers::CurrencyWarsProperty::BreakBonus, 1.)],
+    );
+    if let Effect::AddModifier { target, .. } = &mut increase {
+        *target = Target::AllEnemies;
+    }
+    s.mechanics.triggers.push(Trigger {
+        owner: UnitId(1).into(),
+        event: BattleEvent::HpLost,
+        subject: Some(UnitId(1).into()),
+        action: None,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![increase],
+    });
+    s.allies[0].actions[0].effects = vec![
+        grant,
+        hit(Element::Imaginary, Some(0.5)),
+        hit(Element::Imaginary, Some(0.5)),
+    ];
+    // 第一段 50 + 50，第二段 100 + 100。
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 700.);
+}
+
+#[test]
+fn each_segment_checks_its_own_target_before_reduction() {
+    let mut s = scene();
+    for (id, current) in [(UnitId(2), 5.), (UnitId(3), 10.), (UnitId(4), 20.)] {
+        let mut enemy = unit(id, 100.);
+        enemy.stats.toughness_broken = false;
+        s.waves[0].push(enemy);
+        s.mechanics.toughness.insert(id, current);
+        s.mechanics.max_toughness.insert(id, 20.);
+        s.mechanics
+            .natural_weaknesses
+            .insert(id, vec![Element::Fire]);
+    }
+    // 普通火击破 200，超击破每段 50。溢出的 5 点不会额外转化。
+    s.allies[0].actions[0].effects = vec![hit(Element::Fire, Some(0.5)); 2];
+    let r = simulate(&s, 1).unwrap();
+    for (id, hp, count) in [
+        (UnitId(1), 900., 0),
+        (UnitId(2), 750., 1),
+        (UnitId(3), 750., 1),
+        (UnitId(4), 800., 1),
+    ] {
+        let u = state(&r, id);
+        close(u.hp, hp);
+        close(u.toughness, 0.);
+        assert_eq!(u.modifiers.len(), count);
+        close(u.remaining_distance, if count == 0 { 5000. } else { 7500. });
+    }
+}
+
+#[test]
+fn each_element_uses_the_same_conversion_and_its_own_resistance() {
+    for element in Element::ALL {
+        let mut s = scene();
+        s.mechanics.max_toughness.insert(UnitId(1), 500.);
+        s.mechanics.natural_weaknesses.insert(UnitId(1), vec![]);
+        s.mechanics.element_profiles.insert(
+            UnitId(1),
+            ElementProfile {
+                resistance: [(element, 0.2)].into(),
+                damage_bonus: Default::default(),
+            },
+        );
+        let hero = &mut s.allies[0];
+        hero.stats.crit_rate = 1.;
+        hero.stats.crit_damage = 5.;
+        hero.stats.damage_bonus = 3.;
+        hero.actions[0].effects = vec![hit(element, Some(1.))];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(1)).hp, 920.);
+    }
+}
+
+#[test]
+fn efficiency_conversion_break_effect_and_mode_bonuses_are_separate() {
+    let mut s = scene();
+    let add = buff(
+        &mut s,
+        "power",
+        &[
+            (Property::BreakEfficiency, 0.25),
+            (Property::Bonus(Attribute::BreakEffect), 0.5),
+            (Property::SuperBreakBonus, 0.25),
+        ],
+    );
+    let mut strike = hit(Element::Imaginary, Some(0.5));
+    if let Effect::ElementalToughness {
+        efficiency,
+        break_damage,
+        amount,
+        ignore_weakness,
+        ..
+    } = &mut strike
+    {
+        *efficiency = 0.25;
+        *amount = 30.;
+        *ignore_weakness = 0.5;
+        break_damage.stance_unit = 30.;
+        break_damage.break_effect = 0.5;
+    }
+    s.mechanics.natural_weaknesses.insert(UnitId(1), vec![]);
+    s.mechanics.currency_wars.push(CurrencyWarsPanel {
+        break_bonus: 0.5,
+        basic_bonus: 2.,
+        dot_bonus: 3.,
+        lucky_hit_rate: 1.,
+        lucky_hit_damage: 2.,
+        ..Default::default()
+    });
+    s.waves[0][0].stats.damage_reduction = 0.2;
+    s.waves[0][0].stats.vulnerability = 0.1;
+    s.allies[0].actions[0].effects = vec![add, strike];
+    let r = simulate(&s, 1).unwrap();
+    close(
+        state(&r, UnitId(1)).hp,
+        1000. - 100. * 1.5 * 0.5 * 2. * 1.25 * 1.5 * 0.8 * 1.1,
+    );
+}
+
+#[test]
+fn granted_conversion_is_independent_and_disappears_on_removal() {
+    let mut s = scene();
+    let grant = buff(&mut s, "grant", &[(Property::SuperBreak, 0.75)]);
+    let normal = hit(Element::Imaginary, None);
+    s.allies[0].actions[0].effects = vec![
+        normal.clone(),
+        grant,
+        normal.clone(),
+        hit(Element::Imaginary, Some(0.5)),
+        Effect::RemoveModifier {
+            id: "grant".into(),
+            from_any_source: true,
+            target: Target::SelfUnit,
+        },
+        normal,
+    ];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 800.);
+    #[cfg(feature = "diagnostics")]
+    {
+        let r = battle_core::diagnostics::simulate(&s, 1, true).unwrap();
+        let hits: Vec<_> = r
+            .events
+            .iter()
+            .filter(|e| e.kind == "super_break_damage")
+            .map(|e| {
+                assert_eq!(e.critical, Some(false));
+                assert_eq!(e.target.clone(), Some(EventId::Unit(UnitId(1))));
+                e.amount.unwrap()
+            })
+            .collect();
+        assert_eq!(hits, [75., 50., 75.]);
+        assert!(!r
+            .events
+            .iter()
+            .any(|e| matches!(e.kind.as_str(), "break" | "break_damage" | "lucky_hit")));
+    }
+}
+
+#[test]
+fn shield_and_revival_stop_damage_from_spilling_into_the_next_life() {
+    let mut s = scene();
+    s.waves[0][0].initial_hp = 40.;
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    let grant = buff(&mut s, "grant", &[(Property::SuperBreak, 1.)]);
+    s.allies[0].actions[0].effects.insert(0, grant);
+    for (shield, expected) in [(10., 500.), (125., 15.)] {
+        s.mechanics.triggers = vec![Trigger {
+            owner: UnitId(1).into(),
+            subject: None,
+            action: None,
+            event: BattleEvent::BattleStart,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects: vec![Effect::Shield {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: shield,
+                max_total: shield,
+                duration_turns: 2,
+                target: Target::SelfUnit,
+            }],
+        }];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(1)).hp, expected);
+        close(state(&r, UnitId(1)).shield, 0.);
+    }
+}
+
+#[test]
+fn recovery_restores_the_normal_gauge_path() {
+    let mut s = scene();
+    s.max_actions = 3;
+    s.allies[0].stats.speed = 150.;
+    s.mechanics.toughness_recovery.insert(UnitId(1));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 950.);
+    close(state(&r, UnitId(1)).toughness, 10.);
+}
+
+#[test]
+fn break_vulnerability_adds_to_regular_vulnerability_only_on_break_hits() {
+    let mut s = scene();
+    s.waves[0][0].stats.vulnerability = 0.1;
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    let mut debuff = buff(&mut s, "exposed", &[(Property::BreakVulnerability, 0.3)]);
+    if let Effect::AddModifier { target, .. } = &mut debuff {
+        *target = Target::AllEnemies;
+    }
+    let strike = hit(Element::Imaginary, Some(0.5));
+    s.allies[0].actions[0].effects = vec![
+        debuff,
+        strike.clone(),
+        strike,
+        damage(100., Target::AllEnemies),
+    ];
+    // 虚数首次击破和超击破各 50，两种易伤加算。直伤只读取通用易伤。
+    close(
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).hp,
+        1000. - 100. * 1.4 - 100. * 1.1,
+    );
+}
+
+#[test]
+fn stacked_grant_is_one_conversion_and_other_sources_keep_their_own_hits() {
+    let mut s = scene();
+    let grant = buff(&mut s, "grant", &[(Property::SuperBreak, 0.25)]);
+    let second = buff(&mut s, "second", &[(Property::SuperBreak, 0.75)]);
+    s.allies[0].actions[0].effects =
+        vec![grant.clone(), grant, second, hit(Element::Imaginary, None)];
+    let result = simulate(&s, 4).unwrap();
+    close(state(&result, UnitId(1)).hp, 875.);
+    #[cfg(feature = "diagnostics")]
+    {
+        let r = battle_core::diagnostics::simulate(&s, 4, true).unwrap();
+        let amounts: Vec<_> = r
+            .events
+            .iter()
+            .filter(|e| e.kind == "super_break_damage")
+            .map(|e| e.amount.unwrap())
+            .collect();
+        assert_eq!(amounts, [50., 75.]);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn old_json_stays_opt_in_and_new_json_round_trips() {
+    let mut raw = serde_json::to_value(hit(Element::Imaginary, None)).unwrap();
+    assert!(raw.get("super_break").is_none());
+    let mut s = scene();
+    for (value, hp) in [(None, 1000.), (Some(0.5), 950.)] {
+        if let Some(ratio) = value {
+            raw["super_break"] = serde_json::json!(ratio);
+        }
+        let effect: Effect = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&effect).unwrap(), raw);
+        s.allies[0].actions[0].effects = vec![effect];
+        close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, hp);
+    }
+}
+
+#[test]
+fn invalid_multipliers_fail_and_zero_contributes_no_hit() {
+    for ratio in [f64::NAN, f64::INFINITY, -1.] {
+        let mut s = scene();
+        s.allies[0].actions[0].effects = vec![hit(Element::Fire, Some(ratio))];
+        assert!(simulate(&s, 1).is_err());
+    }
+    let mut s = scene();
+    s.allies[0].actions[0].effects = vec![hit(Element::Fire, Some(0.))];
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 1000.);
+}
+
+#[test]
+fn locked_gauge_still_converts_only_eligible_reduction() {
+    for (weak, ignore, zone, loss) in [
+        (true, 0., true, 67.5),
+        (false, 0., true, 0.),
+        (false, 0.5, true, 33.75),
+        (true, 0., false, 0.),
+    ] {
+        let mut s = scene();
+        s.waves[0][0].stats.toughness_broken = false;
+        s.mechanics.toughness.insert(UnitId(1), 20.);
+        if !weak {
+            s.mechanics
+                .natural_weaknesses
+                .get_mut(&UnitId(1))
+                .unwrap()
+                .clear();
+        }
+        let mut lock = buff(&mut s, "lock", &[(Property::ToughnessLock, 1.)]);
+        if let Effect::AddModifier { target, .. } = &mut lock {
+            *target = Target::AllEnemies;
+        }
+        let grant = buff(
+            &mut s,
+            "zone",
+            &[(Property::SuperBreakBeforeBreak, if zone { 1. } else { 0. })],
+        );
+        let mut strike = hit(Element::Imaginary, Some(0.5));
+        if let Effect::ElementalToughness {
+            ignore_weakness,
+            efficiency,
+            ..
+        } = &mut strike
+        {
+            *ignore_weakness = ignore;
+            *efficiency = 0.5;
+        }
+        s.allies[0].actions[0].effects = vec![lock, grant, strike];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(1)).toughness, 20.);
+        close(state(&r, UnitId(1)).hp, 1000. - loss);
+    }
+}
+#[test]
+fn fixed_reduction_ignores_efficiency_and_weakness_and_uses_source() {
+    let mut s = scene();
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(UnitId(1), 20.);
+    let grant = buff(
+        &mut s,
+        "zone",
+        &[
+            (Property::SuperBreakBeforeBreak, 1.),
+            (Property::SuperBreak, 0.5),
+            (Property::BreakEfficiency, 0.5),
+        ],
+    );
+    let fixed = Effect::FixedElementalToughness {
+        source: Target::SelfUnit,
+        ignore_weakness: 1.,
+        amount: Expression::Constant { value: 10. },
+        element: Element::Fire,
+        break_damage: BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        },
+        target: Target::AllEnemies,
+    };
+    s.allies[0].actions[0].effects = vec![grant, fixed];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).toughness, 10.);
+    close(state(&r, UnitId(1)).hp, 955.);
+}

@@ -1,0 +1,337 @@
+//! 技能持续伤害和提前结算共用来源快照及目标实时面板。
+use super::DamageBatch;
+use crate::engine::*;
+use crate::modifiers::DotSnapshot;
+
+/// 单次结算的倍率和灼烧标记。伤害属性保留在持续伤害快照中。
+struct DotTick {
+    multiplier: f64,
+    burn: bool,
+}
+
+impl DotTick {
+    fn instant(dot: &DotSnapshot) -> Self {
+        Self {
+            multiplier: 1.,
+            burn: dot.element == Element::Fire,
+        }
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
+    pub(super) fn team_dot_bonus(&self, actor: UnitId) -> Result<f64, String> {
+        self.field
+            .side(self.units[actor.index()].ally)
+            .iter()
+            .map(|id| &self.units[id.index()])
+            .filter(|unit| unit.alive())
+            .try_fold(0., |sum, unit| {
+                Ok(sum + unit.modifiers.delta(Property::IndependentDotBonus)?)
+            })
+    }
+
+    /// 用施加时的攻击力和本次状态倍率计算每层基础伤害。
+    pub(in crate::engine) fn dot_base_per_stack(
+        element: Element,
+        attack: f64,
+        ratio: f64,
+    ) -> Result<f64, String> {
+        if !ratio.is_finite() || ratio < 0. {
+            return Err(if element == Element::Fire {
+                "Burn ratio must be non-negative"
+            } else {
+                "invalid DOT ratio"
+            }
+            .into());
+        }
+        let base_per_stack = finite(attack * ratio, "base DOT damage per stack")?;
+        if base_per_stack < 0. {
+            return Err("base DOT damage per stack must be non-negative".into());
+        }
+        Ok(base_per_stack)
+    }
+
+    pub(in crate::engine) fn capture_dot(
+        &self,
+        actor: UnitId,
+        element: Element,
+        ratio: f64,
+    ) -> Result<DotSnapshot, String> {
+        element.validate_dot()?;
+        let mut attacker = self.snapshot_attack(actor, element)?;
+        let base_per_stack = Self::dot_base_per_stack(element, attacker.attack, ratio)?;
+        attacker.damage_bonus += self.units[actor.index()]
+            .modifiers
+            .delta(Property::DotDamageBonus)?;
+        attacker.crit_damage = 0.;
+        Ok(DotSnapshot {
+            source: actor,
+            element,
+            base_per_stack,
+            attacker: Some(attacker),
+        })
+    }
+
+    fn dot_input(
+        &self,
+        victim: UnitId,
+        dot: &DotSnapshot,
+        attacker: &Stats,
+        base: f64,
+    ) -> Result<(math::DamageInput, f64), String> {
+        let (mut input, retention) =
+            self.hit_input(Some(dot.source), victim, base, attacker, Some(dot.element))?;
+        input.independent_multiplier += self.team_dot_bonus(dot.source)?;
+        input.damage_bonus += self.units[dot.source.index()]
+            .modifiers
+            .bonus_against_dot(&self.units[victim.index()].modifiers)?;
+        input.vulnerability += self.units[victim.index()]
+            .modifiers
+            .delta(Property::DotVulnerability)?;
+        Ok((input, retention))
+    }
+
+    pub(in crate::engine) fn instant_dot(
+        &mut self,
+        batch: &mut DamageBatch,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        dot: &DotSnapshot,
+    ) -> Result<(), String> {
+        self.stage_dot(
+            batch,
+            dot.source,
+            victim,
+            action,
+            dot,
+            DotTick::instant(dot),
+        )
+    }
+
+    /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
+    pub(in crate::engine) fn instant_dot_from(
+        &mut self,
+        source: UnitId,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        dot: &DotSnapshot,
+    ) -> Result<(), String> {
+        self.deal_dot(source, victim, action, dot, DotTick::instant(dot))
+    }
+
+    fn deal_dot(
+        &mut self,
+        source: UnitId,
+        victim: UnitId,
+        id: crate::engine::EffectOrigin<'_>,
+        dot: &DotSnapshot,
+        tick: DotTick,
+    ) -> Result<(), String> {
+        let mut batch = self.damage_batch(&[victim]);
+        self.stage_dot(&mut batch, source, victim, id, dot, tick)?;
+        self.finish_damage_batch(id, batch)
+    }
+
+    fn stage_dot(
+        &mut self,
+        batch: &mut DamageBatch,
+        source: UnitId,
+        victim: UnitId,
+        id: crate::engine::EffectOrigin<'_>,
+        dot: &DotSnapshot,
+        tick: DotTick,
+    ) -> Result<(), String> {
+        let base = finite(dot.base_per_stack * tick.multiplier, "stacked DOT damage")?;
+        let calculate = |state: &mut Self, victim| {
+            let Some(attacker) = &dot.attacker else {
+                return Ok(DamageResult::plain(base));
+            };
+            let (input, retention) = state.dot_input(victim, dot, attacker, base)?;
+            state.calculate_damage(HitContext {
+                actor: dot.source,
+                victim,
+                action: id,
+                kind: HitKind::Attack(AttackType::Dot),
+                direct_action: None,
+                input,
+                retention,
+                factor: 1.,
+                crit_rate: None,
+            })
+        };
+        let mut hit = calculate(self, victim)?;
+        hit.burn = tick.burn;
+        // 分摊前确认前置事件没有结束当前生命，避免旧伤害流入新生命或分摊者。
+        if !self.before_dot_hit(source.into(), victim, id)? {
+            return Ok(());
+        }
+        let previous_type = self.damage_attack_type.replace(AttackType::Dot);
+        let previous_element = self.damage_element.replace(dot.element);
+        let result = self
+            .split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
+                Ok(calculate(state, target)?.amount)
+            })
+            .and_then(|()| self.direct_hit(batch, source.into(), victim, id, hit));
+        self.damage_element = previous_element;
+        self.damage_attack_type = previous_type;
+        result
+    }
+
+    /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
+    pub(in crate::engine) fn detonate_random(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        victim: UnitId,
+        count: u32,
+    ) -> Result<(), String> {
+        self.resolve_dot_selection(victim, Some((1., None)), Some((actor, action, count)))
+    }
+
+    pub(in crate::engine) fn resolve_dots(
+        &mut self,
+        victim: UnitId,
+        detonation: Option<(f64, Option<Element>)>,
+    ) -> Result<(), String> {
+        self.resolve_dot_selection(victim, detonation, None)
+    }
+
+    /// 将状态持有者设为事件目标，分派结束后恢复外层攻击的目标上下文。
+    pub(in crate::engine) fn before_periodic_damage(
+        &mut self,
+        event: BattleEvent,
+        source: UnitId,
+        victim: UnitId,
+        key: ModifierId,
+    ) -> Result<(), String> {
+        let previous_target = self.context_target.replace(victim);
+        let previous_frame = self.target_frame.take();
+        let result = self.dispatch_event(
+            event,
+            Some(victim.into()),
+            Some(self.modifier_index[key].name.into()),
+            None,
+            EventContext {
+                source: Some(source.into()),
+                target: Some(victim),
+                change: EventResult::None,
+            },
+        );
+        self.context_target = previous_target;
+        self.target_frame = previous_frame;
+        result
+    }
+
+    fn resolve_dot_selection(
+        &mut self,
+        victim: UnitId,
+        detonation: Option<(f64, Option<Element>)>,
+        sample: Option<(UnitId, crate::engine::EffectOrigin<'_>, u32)>,
+    ) -> Result<(), String> {
+        let lives = self.units[victim.index()].revivals_left;
+        let (ratio, filter) = detonation.unwrap_or((1., None));
+        let mut scheduled = Vec::new();
+        let mut breaks = Vec::new();
+        for m in &self.units[victim.index()].modifiers.instances {
+            if !filter.map_or_else(|| m.dot_element().is_some(), |e| m.matches_dot(e)) {
+                continue;
+            }
+            if let Some(dot) = &m.dot {
+                scheduled.push((m.state.id, dot.serial));
+            } else if let (Some(_), Some(tick)) = (detonation, &m.break_tick) {
+                breaks.push(tick.serial);
+            }
+        }
+        // 先确定子集，再沿用技能、击破的结算顺序。全部入选时保留随机流。
+        if let Some((actor, action, count)) = sample {
+            let total = scheduled.len() + breaks.len();
+            if count == 0 {
+                return Ok(());
+            }
+            if (count as usize) < total {
+                let mut indices: Vec<_> = (0..total).collect();
+                let mut selected = vec![false; total];
+                for _ in 0..count {
+                    let max = u32::try_from(indices.len() - 1).map_err(|_| "too many DOTs")?;
+                    let index = self.draw_effect_integer(actor, action, 0, max)?;
+                    selected[indices.swap_remove(index as usize)] = true;
+                }
+                let mut flags = selected.into_iter();
+                scheduled.retain(|_| flags.next() == Some(true));
+                breaks.retain(|_| flags.next() == Some(true));
+            }
+        }
+        for (key, serial) in scheduled {
+            let id = self.modifier_index[key].name;
+            if !self.units[victim.index()].alive()
+                || self.units[victim.index()].revivals_left != lives
+            {
+                return Ok(());
+            }
+            for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
+                if event == BattleEvent::BeforeDotDamage && detonation.is_some() {
+                    continue;
+                }
+                let modifiers = &self.units[victim.index()].modifiers;
+                let Some((position, _, dot)) = modifiers.active_dot(serial) else {
+                    break;
+                };
+                if event == BattleEvent::BeforeBurnDamage
+                    && !modifiers.instances[position].matches_dot(Element::Fire)
+                {
+                    break;
+                }
+                let source = dot.source;
+                self.before_periodic_damage(event, source, victim, key)?;
+                if !self.units[victim.index()].alive()
+                    || self.units[victim.index()].revivals_left != lives
+                {
+                    return Ok(());
+                }
+            }
+            let Some((position, stacks, dot)) =
+                self.units[victim.index()].modifiers.active_dot(serial)
+            else {
+                continue;
+            };
+            let mut dot = dot.clone();
+            // 自然跳伤和引爆均重读目标生命上限，来源攻击力上限沿用施加时的快照。
+            if dot.element == Element::Physical {
+                let definition =
+                    self.units[victim.index()].modifiers.instances[position].definition;
+                for change in &definition.properties {
+                    if let Property::CappedBleed { max_hp_percent } = change.property {
+                        let hp = self.scale(victim, Scale::MaxHp)?;
+                        let base = hp * f64::from(max_hp_percent) / 100.;
+                        dot.base_per_stack = dot.base_per_stack.min(base);
+                    }
+                }
+            }
+            if detonation.is_none() {
+                if let Some(dot) = &mut self.units[victim.index()].modifiers.instances[position].dot
+                {
+                    dot.ticked = true;
+                }
+            }
+            self.deal_dot(
+                dot.source,
+                victim,
+                id.into(),
+                &dot,
+                DotTick {
+                    multiplier: ratio * f64::from(stacks),
+                    burn: self.units[victim.index()].modifiers.instances[position]
+                        .matches_dot(Element::Fire),
+                },
+            )?;
+        }
+        if !breaks.is_empty()
+            && self.units[victim.index()].alive()
+            && self.units[victim.index()].revivals_left == lives
+        {
+            self.resolve_break_ticks(victim, breaks, Some(ratio))?;
+        }
+        Ok(())
+    }
+}

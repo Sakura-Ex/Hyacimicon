@@ -1,0 +1,42 @@
+[package]
+autotests = false
+name = "battle-core"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic, explicit-input battle simulation and Monte Carlo evaluation"
+
+[features]
+default = []
+diagnostics = ["currency-wars-rules/diagnostics", "dep:serde", "dep:serde_json"]
+
+[lints.rust]
+deprecated = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[dependencies]
+currency-wars-rules = { path = "../rules" }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2.workspace = true
+rand_chacha = { workspace = true, features = ["std"] }
+rand_core.workspace = true
+
+[[bin]]
+name = "hcwa-battle"
+path = "src/main.rs"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "step_battle"
+required-features = ["diagnostics"]
+
+[[test]]
+name = "battle"
+
+
+[[example]]
+name = "benchmark_auto"
+required-features = ["diagnostics"]

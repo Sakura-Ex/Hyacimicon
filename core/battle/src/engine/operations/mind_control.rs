@@ -1,0 +1,273 @@
+//! 心控沿用状态寿命、选敌随机流和完整动作入口。补控只在调度边界尝试一次。
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ControlActions<'a> {
+    mutual: ModifierId,
+    self_harm: ModifierId,
+    action: &'a Action,
+}
+impl<'a, F: DamageFormula> State<'a, F> {
+    pub(in crate::engine) fn prepare_control(
+        input: &'a Scenario,
+        modifiers: &modifier_index::ModifierIndex<'_>,
+    ) -> Result<Option<(UnitId, ControlActions<'a>)>, String> {
+        let rules = &input.mechanics;
+        for (id, &hits) in &rules.mind_control_hits {
+            if hits == 0 || input.enemy(*id).is_none() {
+                return Err(format!("invalid mind control hit count for {id:?}"));
+            }
+        }
+        let Some(c) = &rules.mind_control else {
+            return Ok(None);
+        };
+        if c.owner.index() >= input.allies.len() {
+            return Err("unknown mind control owner".into());
+        }
+        let a = &c.action;
+        if c.mutual == c.self_harm
+            || a.id.is_empty()
+            || a.kind != ActionKind::Basic
+            || a.sp_cost != 0
+            || a.sp_gain != 0
+            || a.energy_cost != 0.
+            || a.energy_gain != 0.
+            || [&c.mutual, &c.self_harm].into_iter().any(|id| {
+                id.is_empty()
+                    || !rules.modifier_definitions.contains_key(id)
+                    || !rules.status_rules.contains_key(id)
+            })
+        {
+            return Err("invalid mind control configuration".into());
+        }
+        Ok(Some((
+            c.owner,
+            ControlActions {
+                mutual: modifiers.known(&c.mutual),
+                self_harm: modifiers.known(&c.self_harm),
+                action: &c.action,
+            },
+        )))
+    }
+
+    fn controlled_by(&self, actor: UnitId, owner: UnitId, id: ModifierId) -> bool {
+        self.units[actor.index()]
+            .modifiers
+            .instances
+            .iter()
+            .any(|m| m.state.source == owner && m.state.id == id)
+    }
+
+    pub(in crate::engine) fn mutual_controlled(&self, actor: UnitId) -> bool {
+        self.control.is_some_and(|(owner, c)| {
+            !self.units[actor.index()].ally
+                && self.units[owner.index()].alive()
+                && self.controlled_by(actor, owner, c.mutual)
+        })
+    }
+
+    /// 互妨只攻击其他敌人。生命相同时保留入场顺序。
+    fn charm_target(&self, owner: UnitId, actor: UnitId) -> Option<UnitId> {
+        self.field
+            .side(false)
+            .iter()
+            .copied()
+            .filter(|&i| {
+                i != actor
+                    && self.is_primary_enemy(owner, i)
+                    && !self
+                        .input
+                        .mechanics
+                        .mind_control_excluded
+                        .contains(&self.units[i.index()].spec.rule_id)
+            })
+            .min_by(|&a, &b| {
+                self.units[b.index()]
+                    .hp
+                    .total_cmp(&self.units[a.index()].hp)
+            })
+    }
+
+    pub(in crate::engine) fn refresh_control(&mut self) -> Result<(), String> {
+        let Some((owner, c)) = self.control else {
+            return Ok(());
+        };
+        // 暂离暂停施加者的能力，保留尚未到期的控制状态。
+        let active = self.units[owner.index()].hp > 0.;
+        let mutual_id = c.mutual;
+        let self_harm = c.self_harm;
+        for &i in self.field.side(false) {
+            if !active || !self.units[i.index()].alive() {
+                self.units[i.index()]
+                    .modifiers
+                    .remove(mutual_id, Some(owner));
+                self.units[i.index()]
+                    .modifiers
+                    .remove(self_harm, Some(owner));
+            } else if self.controlled_by(i, owner, mutual_id)
+                || self.controlled_by(i, owner, self_harm)
+            {
+                return Ok(());
+            }
+        }
+        if !self.can_act(owner) {
+            return Ok(());
+        }
+
+        let rules = &self.input.mechanics;
+        let eligible = |i: UnitId| {
+            self.is_primary_enemy(owner, i)
+                && !rules
+                    .mind_control_excluded
+                    .contains(&self.units[i.index()].spec.rule_id)
+                && !self.status_immune(i, StatusKind::Debuff)
+        };
+        let can_attack = |i: UnitId| {
+            let u = &self.units[i.index()];
+            !self.is_boss(u.spec.rule_id)
+                && !rules.mind_control_resistant.contains(&u.spec.rule_id)
+                && !self.status_immune(i, StatusKind::Control)
+                && !u.modifiers.restricted(Permission::Action)
+                && u.spec
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+        };
+        let mut pool: Targets = self
+            .field
+            .side(false)
+            .iter()
+            .copied()
+            .filter(|&i| eligible(i) && can_attack(i))
+            .collect();
+        let mutual = !pool.as_mut_slice().is_empty();
+        if !mutual {
+            // 自妨先在常规候选中抽取。候补仍可承受互妨攻击。
+            let candidates = |include_fallback: bool| -> Targets {
+                self.field
+                    .side(false)
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        eligible(i)
+                            && (include_fallback
+                                || !rules
+                                    .mind_control_fallback
+                                    .contains(&self.units[i.index()].spec.rule_id))
+                    })
+                    .collect()
+            };
+            pool = candidates(false);
+            if pool.as_mut_slice().is_empty() {
+                pool = candidates(true);
+            }
+        }
+        let key = if mutual { c.mutual } else { c.self_harm };
+        let id = self.modifier_index[key].name;
+        let target = match pool.as_mut_slice() {
+            [] => return Ok(()),
+            [i] => *i,
+            candidates => {
+                self.draw_target(owner, id.into(), candidates, rng::TargetDraw::UniformEnemy)?
+            }
+        };
+        let previous = self.bound_target.replace(target);
+        let result = self.apply_control_status(owner, key);
+        self.bound_target = previous;
+        result?;
+        if mutual && self.controlled_by(target, owner, mutual_id) {
+            let axis = self.primary(target);
+            self.axes[axis].remaining = 0.;
+        }
+        Ok(())
+    }
+
+    /// 自妨保留原行动。互妨失去最后一个可攻击目标时按回合开始的自伤处理。
+    pub(in crate::engine) fn control_turn_start(&mut self, actor: UnitId) -> Result<(), String> {
+        let Some((owner, c)) = self.control else {
+            return Ok(());
+        };
+        if !self.units[owner.index()].alive()
+            || !self.units[actor.index()].alive()
+            || self.units[actor.index()].ally
+        {
+            return Ok(());
+        }
+        let id = if self.controlled_by(actor, owner, c.self_harm) {
+            self.modifier_index[c.self_harm].name
+        } else if self.mutual_controlled(actor) && self.charm_target(owner, actor).is_none() {
+            self.modifier_index[c.mutual].name
+        } else {
+            return Ok(());
+        };
+        let previous = self.bound_target.replace(actor);
+        let result = self.apply_effects(owner, id.into(), &c.action.effects);
+        self.bound_target = previous;
+        result
+    }
+
+    /// 互妨借用控制者面板，命中来源为受控怪。魅惑技能最后一段才引爆。
+    pub(super) fn apply_controlled_attack(
+        &mut self,
+        actor: UnitId,
+        owner: UnitId,
+        action: &Action,
+    ) -> Result<(), String> {
+        let Some(victim) = self
+            .bound_target
+            .filter(|&i| self.is_primary_enemy(owner, i))
+        else {
+            return Ok(());
+        };
+        let hits = self
+            .input
+            .mechanics
+            .mind_control_hits
+            .get(&self.units[actor.index()].spec.rule_id)
+            .copied()
+            .unwrap_or(1);
+        let lives = self.units[victim.index()].revivals_left;
+        for effect in &action.effects {
+            match effect {
+                Effect::InstantDot {
+                    element,
+                    ratio,
+                    target: Target::AbilityTarget,
+                } => {
+                    let dot = self.capture_dot(owner, *element, *ratio / f64::from(hits))?;
+                    for _ in 0..hits {
+                        if !self.is_primary_enemy(owner, victim)
+                            || self.units[victim.index()].revivals_left != lives
+                        {
+                            return Ok(());
+                        }
+                        self.instant_dot_from(actor, victim, (&action.id).into(), &dot)?;
+                    }
+                }
+                _ => {
+                    if !self.is_primary_enemy(owner, victim)
+                        || self.units[victim.index()].revivals_left != lives
+                    {
+                        return Ok(());
+                    }
+                    self.apply_effect(owner, (&action.id).into(), effect)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn force_control_action(&mut self, actor: UnitId) -> Result<(), String> {
+        let (owner, c) = self.control.ok_or("missing mind control")?;
+        // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
+        let target = self.charm_target(owner, actor).unwrap_or(actor);
+        self.execute_action(
+            actor,
+            c.action,
+            None,
+            None,
+            CastMode::Controlled(owner),
+            Some(target),
+        )
+    }
+}

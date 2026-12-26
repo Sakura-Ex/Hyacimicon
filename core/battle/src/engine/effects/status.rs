@@ -1,0 +1,718 @@
+//! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
+use super::*;
+use crate::{dynamic_scope::DynamicScope, expression::Expression, modifiers::ModifierDefinition};
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
+    /// 等待转阶段的零血实例，因为下一阶段可以保留原实例的状态。
+    pub(super) fn enemy_field(&self, actor: UnitId, include_pending: bool) -> Targets {
+        self.field
+            .side(!self.units[actor.index()].ally)
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.units[i.index()].alive() || include_pending && self.pending_phases.contains(&i)
+            })
+            .collect()
+    }
+
+    /// 全队光环按参战名单覆盖倒下的角色，再补入在场的临时形态和已登记忆灵。
+    /// 这两种光环的配置均包含不可选队友，界外站位本身不赋予受益资格。
+    pub(in crate::engine) fn team_aura_recipients(&self) -> Targets {
+        let sprites = &self.input.mechanics.memosprites;
+        self.input
+            .participants()
+            .map(|(_, unit)| unit.id)
+            .chain(self.living_allies().filter(|&i| {
+                let unit = &self.units[i.index()];
+                i.index() >= self.input.allies.len()
+                    && (unit.form_owner.is_some()
+                        || sprites.iter().any(|s| s.unit.id == unit.spec.rule_id))
+            }))
+            .collect()
+    }
+
+    pub(super) fn dispatch_debuff(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        recipient: UnitId,
+    ) -> Result<(), String> {
+        self.dispatch_event(
+            BattleEvent::DebuffApplied,
+            Some(recipient.into()),
+            Some(action),
+            None,
+            EventContext {
+                source: Some(actor.into()),
+                target: Some(recipient),
+                change: EventResult::None,
+            },
+        )
+    }
+
+    // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
+    pub(super) fn modifier_summon(&self, target: Target) -> Option<SummonId> {
+        self.self_summon(target).filter(|_| self.event_depth > 0)
+    }
+
+    pub(super) fn effect_modifiers(
+        &mut self,
+        recipient: UnitId,
+        summon: Option<SummonId>,
+    ) -> &mut ModifierBook<'a> {
+        match summon {
+            Some(i) => &mut self.summons[i.0].modifiers,
+            None => &mut self.units[recipient.index()].modifiers,
+        }
+    }
+
+    /// 实时转化在读取属性时求值，持续伤害在目标首次获得该来源的实例时取快照。
+    fn modifier_values(
+        &self,
+        actor: UnitId,
+        id: &str,
+        definition: &ModifierDefinition,
+    ) -> Result<Vec<(Property, f64)>, String> {
+        definition
+            .properties
+            .iter()
+            .filter(|p| {
+                !matches!(
+                    p.property,
+                    Property::Conversion { .. }
+                        | Property::Dot(_)
+                        | Property::UnscaledDot(_)
+                        | Property::BaseDamageDot(_)
+                        | Property::CappedBleed { .. }
+                )
+            })
+            .map(|property| {
+                let value = self.evaluate(actor, &property.value)?;
+                if matches!(
+                    property.property,
+                    Property::Restrict(_) | Property::Immunity(_)
+                ) && value != 1.0
+                {
+                    return Err(format!("permission and immunity markers require 1 in {id}"));
+                }
+                if property.property == Property::RecoverableHpReduction
+                    && !(0.0..=1.0).contains(&value)
+                {
+                    return Err(format!(
+                        "recoverable HP reduction in modifier {id:?} must be in [0, 1]"
+                    ));
+                }
+                if matches!(
+                    property.property,
+                    Property::DamageReduction | Property::Fatigue
+                ) && !(0.0..=1.0).contains(&value)
+                {
+                    return Err(format!(
+                        "damage reduction per stack in modifier {id:?} must be in [0, 1]"
+                    ));
+                }
+                Ok((property.property, value))
+            })
+            .collect()
+    }
+
+    fn can_apply_modifier(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        _id: &str,
+        recipient: UnitId,
+        summon: Option<SummonId>,
+        rule: StatusRule,
+    ) -> Result<bool, String> {
+        let immune = match summon {
+            Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
+            None => self.block_incoming_status(actor, recipient, rule.kind)?,
+        };
+        if immune {
+            trace!(
+                self,
+                "effect_immune",
+                actor,
+                Some(recipient),
+                Some(_id),
+                None,
+                None
+            );
+            return Ok(false);
+        }
+        match rule.chance {
+            Some(chance) => self.check_chance(
+                actor,
+                action,
+                recipient,
+                chance,
+                rule.kind == StatusKind::Control,
+            ),
+            None => Ok(true),
+        }
+    }
+
+    pub(in crate::engine) fn add_modifier(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        key: ModifierId,
+        stacks: &Expression,
+        target: Target,
+    ) -> Result<(), String> {
+        let entry = self.modifier_index[key];
+        let id = entry.name;
+        let definition = entry
+            .definition
+            .ok_or_else(|| format!("unknown modifier definition {id}"))?;
+        if self
+            .spent_death_guards
+            .iter()
+            .any(|&(source, spent)| source == actor && spent == key)
+        {
+            return Ok(());
+        }
+        let count = self.evaluate(actor, stacks)?;
+        if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
+            return Err("modifier stacks must be an integer in 1..10000".into());
+        }
+        let tracks_speed = definition.tracks_speed();
+        let tracks_hp = definition.tracks_hp();
+        let summon = self.modifier_summon(target);
+        if tracks_hp && summon.is_some() {
+            return Err("summon axis cannot own HP limits".into());
+        }
+        let mut values = self.modifier_values(actor, id, definition)?;
+        use crate::modifiers::{HealingTrigger, StackMode};
+        let mut healing = None;
+        let mut delay = None;
+        for &(property, base) in &values {
+            let trigger = match property {
+                Property::DelayOnApplication => {
+                    if !base.is_finite() || base < 0. || delay.replace(base).is_some() {
+                        return Err(format!("invalid action delay for {id}"));
+                    }
+                    continue;
+                }
+                Property::PeriodicHealing => {
+                    if !definition.lifetime.as_ref().is_some_and(|life| {
+                        life.event == BattleEvent::NormalTurnStartEnd
+                            && life.unit == crate::modifiers::TickUnit::Owner
+                            && life.ticks > 0
+                    }) {
+                        return Err(format!("invalid periodic healing definition {id}"));
+                    }
+                    HealingTrigger::Turn { ticked: false }
+                }
+                Property::HealingOnHit => HealingTrigger::Hit {
+                    remaining: None,
+                    full_hp_energy: 0,
+                },
+                Property::LimitedHealingOnHit {
+                    hits,
+                    full_hp_energy,
+                } if hits > 0 => HealingTrigger::Hit {
+                    remaining: Some(hits),
+                    full_hp_energy,
+                },
+                Property::LimitedHealingOnHit { .. } => {
+                    return Err(format!("zero hit count for {id}"))
+                }
+                _ => continue,
+            };
+            if healing.is_some() || summon.is_some() {
+                return Err(format!("invalid healing definition {id}"));
+            }
+            healing = Some((self.capture_healing(actor, base)?, trigger));
+        }
+        let dot = definition.dot_spec(id)?;
+        let rule = entry.status;
+        #[cfg(feature = "diagnostics")]
+        let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
+        let mut recipients = if target == Target::EnemyAuraRecipients {
+            self.enemy_field(actor, false)
+        } else if target == Target::TeamAuraRecipients {
+            self.team_aura_recipients()
+        } else if target == Target::ParticipantRoster {
+            self.input
+                .participants()
+                .map(|(_, unit)| unit.id)
+                .collect::<Targets>()
+        } else {
+            self.state_targets(actor, action, target)?
+        };
+        let recipients = recipients.as_mut_slice();
+        let linked = self.is_linked_actor(actor);
+        for (index, &recipient) in recipients.iter().enumerate() {
+            if linked && !self.can_act(actor) {
+                break;
+            }
+            if definition.stack_mode == StackMode::ExtendBySource {
+                let book = self.effect_modifiers(recipient, summon);
+                if let Some(existing) = book
+                    .instances
+                    .iter_mut()
+                    .find(|m| m.state.id == key && m.state.source == actor && m.link.is_none())
+                {
+                    let ticks = existing
+                        .state
+                        .remaining_ticks
+                        .as_mut()
+                        .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
+                    *ticks = ticks.saturating_add(1);
+                    continue;
+                }
+            }
+            if let Some(&rule) = rule {
+                if !self.can_apply_modifier(actor, action, id, recipient, summon, rule)? {
+                    continue;
+                }
+            }
+            // 最后一个目标接手原数组，单目标施加只分配一次。
+            let contributions = if index + 1 == recipients.len() {
+                std::mem::take(&mut values)
+            } else {
+                values.clone()
+            };
+            if tracks_speed {
+                if summon.is_some() {
+                    return Err("summon axis speed must use a direct speed effect".into());
+                }
+                self.prepare_speed(recipient, definition.uses_base_speed())?;
+            }
+            let snapshot = if let Some((element, change)) = dot {
+                let prior = if definition.stack_mode == StackMode::Independent {
+                    None
+                } else {
+                    self.effect_modifiers(recipient, summon)
+                        .dot_snapshot(key, actor)
+                        .cloned()
+                };
+                Some(if let Some(mut snapshot) = prior {
+                    if let (
+                        Some(attacker),
+                        Expression::ScopedVariable {
+                            scope: DynamicScope::TaskTemplate,
+                            ..
+                        },
+                    ) = (&snapshot.attacker, &change.value)
+                    {
+                        snapshot.base_per_stack = Self::dot_base_per_stack(
+                            element,
+                            attacker.attack,
+                            self.evaluate(actor, &change.value)?,
+                        )?;
+                    }
+                    snapshot
+                } else {
+                    let value = self.evaluate(actor, &change.value)?;
+                    if matches!(change.property, Property::BaseDamageDot(_)) {
+                        if !value.is_finite() || value < 0. {
+                            return Err("invalid base DOT damage".into());
+                        }
+                        crate::modifiers::DotSnapshot {
+                            source: actor,
+                            element,
+                            base_per_stack: value,
+                            attacker: None,
+                        }
+                    } else {
+                        self.capture_dot(actor, element, value)?
+                    }
+                })
+            } else {
+                None
+            };
+            if summon.is_none()
+                && contributions
+                    .iter()
+                    .any(|&(p, _)| p == Property::SummonSpeedAddedRatio)
+            {
+                for s in &mut self.summons {
+                    let axis = &self.axes[s.axis];
+                    if axis.unit() == recipient
+                        && axis.active(&self.units)
+                        && !s.speed_links.contains(&(key, actor))
+                    {
+                        s.speed_links.push((key, actor));
+                    }
+                }
+            }
+            #[cfg(feature = "diagnostics")]
+            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
+            let damage_snapshot = entry
+                .snapshot_element
+                .map(|element| {
+                    self.snapshot_attack(actor, element)
+                        .map(|stats| std::sync::Arc::new((element, stats)))
+                })
+                .transpose()?;
+            let instance = self.effect_modifiers(recipient, summon).apply(
+                key,
+                actor,
+                count as u32,
+                definition,
+                contributions,
+                snapshot,
+            );
+            instance.damage_snapshot = damage_snapshot;
+            instance.healing = healing.map(|(snapshot, trigger)| {
+                Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
+            });
+            let serial = instance.serial;
+            let _count = instance.state.stacks;
+            if let Some(fraction) = delay {
+                if let Some(axis) = self.effect_axis(recipient, target) {
+                    self.shift_axis(
+                        actor,
+                        action,
+                        axis,
+                        -fraction,
+                        self.is_turn_axis(axis),
+                        summon,
+                    )?;
+                }
+            }
+            if self.has_status_links() && summon.is_none() {
+                self.update_status_links(recipient, key, Some(serial))?;
+            }
+            if tracks_hp {
+                self.refresh_modified_hp(recipient)?;
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                self.trace_modifier_change(
+                    "modifier_applied",
+                    actor,
+                    recipient,
+                    summon,
+                    id,
+                    Some(f64::from(_count)),
+                );
+                if let Some(before) = weakness_before {
+                    self.record_weakness_change(recipient, before, Some(id.into()));
+                }
+            }
+            if summon.is_none()
+                && !entry.weaknesses.is_empty()
+                && self.listeners.observes(BattleEvent::WeaknessApplied)
+            {
+                self.dispatch_event(
+                    BattleEvent::WeaknessApplied,
+                    Some(recipient.into()),
+                    Some(action),
+                    None,
+                    EventContext {
+                        source: Some(actor.into()),
+                        target: Some(recipient),
+                        change: EventResult::None,
+                    },
+                )?;
+            }
+            if summon.is_none()
+                && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
+            {
+                self.dispatch_debuff(actor, action, recipient)?;
+                if rule.is_some_and(|r| r.kind == StatusKind::Control) {
+                    self.control_applied(actor, recipient, action)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 先固定存活持有者和原层数，再按强度、当前生命分配。
+    /// 仅处理同来源的常驻叠层标记，独立来源和关联副本保留各自的层数。
+    pub(super) fn redistribute_modifier(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        id: &str,
+        from_exit: bool,
+    ) -> Result<(), String> {
+        let key = self
+            .modifier_index
+            .resolve(id)
+            .ok_or_else(|| format!("unknown mark {id}"))?;
+        let definition = self.modifier_index[key]
+            .definition
+            .ok_or("missing mark definition")?;
+        if definition.lifetime.is_some()
+            || definition.stack_mode != crate::modifiers::StackMode::AddBySource
+        {
+            return Err(format!("expected a permanent stacking mark: {id}"));
+        }
+        let enemies = self.targets(actor, action, Target::AllEnemies)?;
+        let stacks = |i: UnitId| {
+            self.units[i.index()]
+                .modifiers
+                .instances
+                .iter()
+                .find(|m| m.state.id == key && m.state.source == actor && !m.shared())
+                .map(|m| m.state.stacks)
+        };
+        let mut holders: Vec<_> = enemies
+            .filter_map(|i| stacks(i).map(|count| (i, count)))
+            .collect();
+        holders.sort_by(|&(a, _), &(b, _)| {
+            self.enemy_rank(b).cmp(&self.enemy_rank(a)).then_with(|| {
+                self.units[b.index()]
+                    .hp
+                    .total_cmp(&self.units[a.index()].hp)
+            })
+        });
+        let mut counts: Vec<_> = holders.iter().map(|&(_, count)| count).collect();
+        if from_exit {
+            let Some(mut remaining) = self.event.target.and_then(stacks) else {
+                return Ok(());
+            };
+            for count in &mut counts {
+                let give = remaining.min(definition.max_stacks - *count);
+                remaining -= give;
+                *count += give;
+            }
+            self.remove_modifier_from_targets(
+                actor,
+                key,
+                Some(actor),
+                None,
+                Targets::One(self.event.target),
+            )?;
+        } else {
+            counts.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        for ((i, old), count) in holders.into_iter().zip(counts) {
+            if old == count {
+                continue;
+            }
+            self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
+                state.remove_modifier_from_targets(
+                    actor,
+                    key,
+                    Some(actor),
+                    None,
+                    Targets::One(Some(i)),
+                )?;
+                state.add_modifier(
+                    actor,
+                    action,
+                    key,
+                    &Expression::Constant {
+                        value: f64::from(count),
+                    },
+                    Target::ContextTarget,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// 转移已有状态快照，不重算层数、剩余寿命或属性值。
+    pub(super) fn transfer_modifier(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        id: &str,
+        target: Target,
+    ) -> Result<(), String> {
+        let from = self
+            .event
+            .target
+            .ok_or("transfer requires an event target")?;
+        let Some(key) = self.modifier_index.resolve(id) else {
+            return Ok(());
+        };
+        let Some(instance) = self.units[from.index()]
+            .modifiers
+            .instances
+            .iter()
+            .find(|m| m.state.id == key && m.state.source == actor && m.link.is_none())
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if instance.dot.is_some() || instance.break_tick.is_some() || instance.healing.is_some() {
+            return Err("cannot transfer periodic or break snapshots".into());
+        }
+        let mut targets = self.targets(actor, action, target)?;
+        let Some(to) = targets.next() else {
+            return Ok(());
+        };
+        if targets.next().is_some() {
+            return Err("modifier transfer requires a single recipient".into());
+        }
+        if from == to || self.units[to.index()].modifiers.contains(key) {
+            return Ok(());
+        }
+        if let Some(rule) = self.modifier_index[key].status {
+            if self.block_incoming_status(actor, to, rule.kind)? {
+                return Ok(());
+            }
+        }
+        let definition = instance.definition;
+        if definition.tracks_speed() {
+            self.prepare_speed(to, definition.uses_base_speed())?;
+        }
+        self.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::One(Some(from)))?;
+        #[cfg(feature = "diagnostics")]
+        let stacks = instance.state.stacks;
+        let serial = self.units[to.index()].modifiers.install(None, instance);
+        if self.has_status_links() {
+            self.update_status_links(to, key, Some(serial))?;
+        }
+        if definition.tracks_hp() {
+            self.refresh_modified_hp(to)?;
+        }
+        #[cfg(feature = "diagnostics")]
+        self.trace_modifier_change(
+            "modifier_applied",
+            actor,
+            to,
+            None,
+            id,
+            Some(f64::from(stacks)),
+        );
+        if self.modifier_index[key]
+            .status
+            .is_some_and(|r| r.kind == StatusKind::Control)
+        {
+            self.control_applied(actor, to, action)?;
+        }
+        Ok(())
+    }
+
+    /// 直接从状态持有者撤销，沿用普通移除的联动、生命上限刷新与事件记录。
+    /// 按声明名找出由该施加者施加状态的单位。已知 `ModifierId` 和受影响单位时，
+    /// 可用 `remove_modifier_from_targets` 并保留施加者过滤条件。
+    pub(super) fn revoke_modifier(&mut self, actor: UnitId, id: &str) -> Result<(), String> {
+        let Some(key) = self.modifier_index.resolve(id) else {
+            return Ok(());
+        };
+        let holders: Targets = self
+            .entrants()
+            .filter_map(|(i, u)| u.modifiers.has_source(key, actor).then_some(i))
+            .collect();
+        self.remove_modifier_from_targets(actor, key, Some(actor), None, holders)
+    }
+
+    /// 解析声明名、目标范围和来源限制。三者都已确定时，用 `remove_modifier_from_targets`
+    /// 直接传入 `ModifierId`。仍需处理转阶段目标或召唤轴时保留这里的筛选。
+    pub(super) fn remove_modifier(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        id: &str,
+        from_any_source: bool,
+        target: Target,
+    ) -> Result<(), String> {
+        let summon = self.modifier_summon(target);
+        let key = self.modifier_index.resolve(id);
+        let source = (!from_any_source).then_some(actor);
+        // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
+        let recipients = if target == Target::EnemyAuraRecipients {
+            self.enemy_field(actor, true)
+        } else if target == Target::EventTarget
+            && self
+                .event
+                .target
+                .is_some_and(|i| self.pending_phases.contains(&i))
+        {
+            // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
+            Targets::One(self.event.target)
+        } else if target == Target::DefeatedSelf {
+            Targets::One(self.event.target.filter(|&i| {
+                i == actor && self.units[i.index()].hp == 0. && !self.units[i.index()].pending_zero
+            }))
+        } else if target == Target::ParticipantRoster
+            || target == Target::AllAllies && key.is_some_and(|k| self.clears_roster(actor, k))
+        {
+            self.input
+                .participants()
+                .map(|(_, unit)| unit.id)
+                .collect::<Targets>()
+        } else {
+            self.targets(actor, action, target)?
+        };
+        let Some(key) = key else {
+            return Ok(());
+        };
+        self.remove_modifier_from_targets(actor, key, source, summon, recipients)
+    }
+
+    /// 以本场编号移除选定来源的状态，按需同步链接、生命上限和诊断记录。
+    pub(in crate::engine) fn remove_modifier_from_targets(
+        &mut self,
+        _actor: UnitId,
+        key: ModifierId,
+        source: Option<UnitId>,
+        summon: Option<SummonId>,
+        recipients: Targets,
+    ) -> Result<(), String> {
+        #[cfg(feature = "diagnostics")]
+        let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
+        for recipient in recipients {
+            #[cfg(feature = "diagnostics")]
+            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
+            let book = self.effect_modifiers(recipient, summon);
+            let energy: Vec<_> = book
+                .instances
+                .iter()
+                .filter(|m| m.state.id == key && source.is_none_or(|i| i == m.state.source))
+                .map(|m| m.full_hp_energy())
+                .filter(|&amount| amount > 0)
+                .collect();
+            let (removed, tracks_hp) = book.remove(key, source);
+            for amount in energy {
+                self.grant_full_hp_energy(recipient, key, amount)?;
+            }
+            if self.has_status_links() && removed != 0 && summon.is_none() {
+                self.update_status_links(recipient, key, None)?;
+            }
+            if tracks_hp {
+                self.refresh_modified_hp(recipient)?;
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                let id = self.modifier_index[key].name;
+                if self.trace {
+                    for _ in 0..removed {
+                        self.trace_modifier_change(
+                            "modifier_removed",
+                            _actor,
+                            recipient,
+                            summon,
+                            id,
+                            None,
+                        );
+                    }
+                }
+                if let Some(before) = weakness_before {
+                    self.record_weakness_change(recipient, before, Some(id.into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn trace_modifier_change(
+        &mut self,
+        kind: &str,
+        actor: UnitId,
+        recipient: UnitId,
+        summon: Option<SummonId>,
+        id: &str,
+        stacks: Option<f64>,
+    ) {
+        self.emit(
+            kind,
+            self.trace_actor(actor, self.current_summon.filter(|_| self.event_depth > 0)),
+            Some(self.trace_actor(recipient, summon)),
+            Some(id),
+            stacks,
+            None,
+        );
+    }
+}
