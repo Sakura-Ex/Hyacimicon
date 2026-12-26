@@ -1,4 +1,4 @@
-//! 4.7 强化藿藿与 S2 后台。藿藿生命上限 1000，其他队员按用例调整。
+//! 4.8 强化藿藿与 S2 后台。藿藿生命上限 1000，其他队员按用例调整。
 use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
@@ -767,5 +767,77 @@ fn charm_accepts_unselectable_characters_and_living_unselectable_enemies() {
             0.,
         );
         assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
+fn refreshing_provision_in_a_fork_keeps_the_original_duration_and_points() {
+    use battle_core::engine::BattleSession;
+    let mut b = build(1217);
+    b.traces.b1 = true;
+    let s = scene(b, Front, 1);
+    let mut original = BattleSession::new(&s, 42).unwrap();
+    let _ = super::next_decision(&mut original);
+    let branch = original.fork().unwrap();
+    let refreshed = super::play_steps(&s, branch, &[(3, Skill, Some(ALLY_B))]);
+    let unchanged = super::play_steps(&s, original, &[(3, Basic, Some(UnitId(4)))]);
+    for (result, turns, points) in [(&refreshed, 3., 2), (&unchanged, 1., 4)] {
+        let values = &state(result, HUOHUO).dynamic_values;
+        close(values[&"huohuo.divine_turns".into()], turns);
+        assert_eq!(result.ally_skill_points, points);
+    }
+}
+
+#[test]
+fn back_turn_heal_reaches_a_living_front_ally_who_cannot_be_targeted() {
+    let mut s = raw(Back, 1);
+    s.allies[0].stats.speed = 400.;
+    s.allies[1].initial_hp = 500.;
+    let hidden = timed_status(
+        &mut s,
+        "hide_b",
+        StatusKind::Control,
+        2,
+        &[battle_core::modifiers::Property::Restrict(
+            Permission::Target,
+        )],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(ALLY_B, BattleEvent::BattleStart, vec![hidden]));
+    let r = simulate(&install(s, build(121702)), 42).unwrap();
+    close(state(&r, ALLY_B).hp, 665.);
+}
+
+#[test]
+fn ultimate_buffs_the_garmentmaker_but_restores_shared_energy_once() {
+    for reverse in [false, true] {
+        let mut s = raw(Front, 1);
+        super::add_elements(&mut s, &[Element::Thunder]);
+        s.mechanics.currency_wars.clear();
+        let mut aglaea = CharacterBuild::new(ALLY_A, 1402);
+        aglaea.technique = true;
+        aglaea.initial_energy = Some(0.);
+        let mut h = build(1217);
+        h.initial_energy = Some(140.);
+        let mut team = [aglaea, h];
+        if reverse {
+            team.reverse();
+        }
+        s.install_lineup_with_fixed_allies(&team, TeamBuild::default())
+            .unwrap();
+        let mut session = battle_core::engine::BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut session);
+        let initial = super::observed(&d, ALLY_A).energy;
+        let r = super::play_steps(&s, session, &[(3, Ultimate, None)]);
+        close(state(&r, ALLY_A).energy, initial + 350. * 0.2);
+        for id in [ALLY_A, UnitId(5)] {
+            assert!(state(&r, id)
+                .modifiers
+                .iter()
+                .any(|m| m.id == "huohuo.attack"));
+        }
     }
 }

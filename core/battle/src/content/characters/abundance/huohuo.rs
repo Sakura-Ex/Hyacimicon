@@ -1,4 +1,4 @@
-//! 藿藿。4.7 TurnBasedGameData dfdfe3337，AvatarSkillConfig 1121701–04/07、
+//! 藿藿。4.8.0 TurnBasedGameData 1d1c113d0，AvatarSkillConfig 1121701–04/07、
 //! AvatarRankConfig、AvatarSkillTreeConfig 和 Avatar_Advanced_Huohuo_00_Ability。
 use super::healing;
 use crate::{
@@ -11,16 +11,20 @@ use Target::{
     AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, EventTarget, SelfUnit,
 };
 
-const HOLD_SKILL: &str = "huohuo.hold_skill";
-const SKILL: &str = "huohuo.skill";
+const BASIC: ActionKey = ActionKey::new("huohuo.basic");
+const SKILL: ActionKey = ActionKey::new("huohuo.skill");
+const ULT: ActionKey = ActionKey::new("huohuo.ultimate");
+const HOLD_SKILL: ModifierKey = ModifierKey::new("huohuo.hold_skill");
 const TURNS: VariableKey = VariableKey::new(0, "huohuo.divine_turns");
 const CLEANSES: VariableKey = VariableKey::new(1, "huohuo.cleanses");
 const SAVES: VariableKey = VariableKey::new(2, "huohuo.saves");
-const SPEED: &str = "huohuo.speed";
-const ATTACK: &str = "huohuo.attack";
-const DAMAGE: &str = "huohuo.damage";
-const PASSIVE: &str = "huohuo.passive";
-const FATIGUE: &str = "huohuo.fatigue";
+const SPEED: ModifierKey = ModifierKey::new("huohuo.speed");
+const ATTACK: ModifierKey = ModifierKey::new("huohuo.attack");
+const HEALING: ModifierKey = ModifierKey::new("huohuo.healing");
+const HIGH_ATTACK: ModifierKey = ModifierKey::new("huohuo.high_attack");
+const DAMAGE: ModifierKey = ModifierKey::new("huohuo.damage");
+const PASSIVE: ModifierKey = ModifierKey::new("huohuo.passive");
+const FATIGUE: ModifierKey = ModifierKey::new("huohuo.fatigue");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -51,14 +55,14 @@ fn when(conditions: Vec<Condition>, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
         stacks: n(1.),
     }
 }
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -82,13 +86,13 @@ fn heal(target: Target, ratio: f64, flat: f64) -> Effect {
 
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<(Property, f64)>,
     timed: bool,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties: properties
                     .into_iter()
@@ -114,28 +118,18 @@ fn define(
         .map_err(|id| format!("conflicting Huohuo modifier {id}"))
 }
 
-fn listener(
-    scene: &CharacterSetup<'_>,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) -> Trigger {
+fn listener(owner: UnitId, event: BattleEvent, own: bool, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: scene.owner().into(),
-        event,
-        subject: own.then(|| scene.owner().into()),
-        action: None,
-        uses: 0,
-        duration: 0,
-        expires_on: None,
-        effects,
+        subject: own.then(|| owner.into()),
+        ..Trigger::new(owner, event, effects)
     }
 }
 
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
-    scene.add_trigger(listener(scene, event, own, effects));
+    scene.add_trigger(listener(scene.owner(), event, own, effects));
 }
 
+/// 获得或刷新禳命，重置持续回合和六次驱散额度。
 fn grant(b: &CharacterBuild, turns: f64) -> Vec<Effect> {
     let mut effects = vec![TURNS.set(n(turns)), CLEANSES.set(n(6.))];
     if b.eidolons >= 1 {
@@ -185,7 +179,7 @@ fn basic(b: &CharacterBuild) -> Action {
         });
     }
     Action {
-        id: "huohuo.basic".into(),
+        id: BASIC.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
         sp_gain: 1,
@@ -252,27 +246,35 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
     } else {
         apply(ATTACK, ContextTarget)
     };
-    let mut effects = vec![Effect::WithTargets {
-        selection: TargetSelection {
-            exclude_self: true,
-            ..TargetSelection::new(TargetSide::Friendly)
+    let teammates = || TargetSelection {
+        exclude_self: true,
+        ..TargetSelection::new(TargetSide::Friendly)
+    };
+    // AllTeammateOnlyAddSPOnceForServant 先按角色回能，再向包括忆灵在内的队友加攻。
+    let mut effects = vec![
+        Effect::WithTargets {
+            selection: teammates(),
+            effects: vec![when(
+                vec![Condition::ContextTargetIsCharacter],
+                vec![Effect::DynamicEnergy {
+                    amount: mul(
+                        Expr::TargetMaxEnergy {
+                            target: ContextTarget,
+                        },
+                        energy,
+                    ),
+                    target: ContextTarget,
+                }],
+            )],
         },
-        effects: vec![
-            Effect::DynamicEnergy {
-                amount: mul(
-                    Expr::TargetMaxEnergy {
-                        target: ContextTarget,
-                    },
-                    energy,
-                ),
-                target: ContextTarget,
-            },
-            attack,
-        ],
-    }];
+        Effect::WithTargets {
+            selection: teammates(),
+            effects: vec![attack],
+        },
+    ];
     effects.extend(refresh(b));
     Ok(Action {
-        id: "huohuo.ultimate".into(),
+        id: ULT.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -281,9 +283,6 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
         effects,
     })
 }
-
-const HEALING: &str = "huohuo.healing";
-const HIGH_ATTACK: &str = "huohuo.high_attack";
 
 fn refresh(b: &CharacterBuild) -> Vec<Effect> {
     grant(b, if b.eidolons >= 1 { 4. } else { 3. })
@@ -438,7 +437,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
         scene.add_trigger_at(
             -70,
             listener(
-                scene,
+                scene.owner(),
                 BattleEvent::BeforeIncapacitation,
                 false,
                 vec![when(
@@ -492,7 +491,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
     }
     listen(scene, BattleEvent::Revive, true, reset);
     define(scene, HOLD_SKILL, vec![], false)?;
-    scene.auto_skip_with_modifier(SKILL, HOLD_SKILL);
+    scene.auto_skip_with_modifier(SKILL.name(), HOLD_SKILL.name());
     talent(scene, b);
     Ok(())
 }
@@ -508,7 +507,10 @@ pub(crate) fn install_front(
     if b.eidolons >= 1 {
         scene.prepare_ally_speeds();
     }
-    scene.set_ally_target(SKILL, None);
+    // 普攻单攻与弱点击破权重为 0.5 和 1，选敌时同比缩放以满足百分比上限。
+    scene.prefer_common_attack(BASIC, Element::Wind, [25, 50], false);
+    scene.set_ally_target(SKILL.name(), None);
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::AddTeamSp);
     let actions = vec![skill(b), basic(b), ultimate(scene, b)?];
     scene.set_actions(actions);
     passives(scene, b)

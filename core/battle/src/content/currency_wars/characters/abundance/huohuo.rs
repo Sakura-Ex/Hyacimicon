@@ -1,4 +1,4 @@
-//! 4.7 S2 121702 前后台面板与后台战斗事件 62515。技能参数按 GridFightBackBESkillConfig 星级读取。
+//! 4.8.0 S2 121702 前后台面板与后台战斗事件 62515。技能参数按 GridFightBackBESkillConfig 星级读取。
 mod talents;
 
 use crate::{
@@ -10,12 +10,12 @@ use crate::{
 };
 use Target::{ContextTarget, EventTarget, SelfUnit};
 
-const SKILL: &str = "huohuo.back.skill";
-const ULT: &str = "huohuo.back.ultimate";
-const BURN: &str = "huohuo.back.spirit_burn";
-const ATK: &str = "huohuo.back.attack";
-const TEAM: &str = "huohuo.back.team";
-const HEAL: &str = "huohuo.back.healing";
+const SKILL: ActionKey = ActionKey::new("huohuo.back.skill");
+const ULT: ActionKey = ActionKey::new("huohuo.back.ultimate");
+const BURN: ModifierKey = ModifierKey::new("huohuo.back.spirit_burn");
+const ATK: ModifierKey = ModifierKey::new("huohuo.back.attack");
+const TEAM: ModifierKey = ModifierKey::new("huohuo.back.team");
+const HEAL: ModifierKey = ModifierKey::new("huohuo.back.healing");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -28,7 +28,7 @@ fn product(left: Expr, right: Expr) -> Expr {
     }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
@@ -53,14 +53,14 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 max_stacks: stacks,
@@ -148,7 +148,9 @@ fn ultimate(input: &CharacterBuild) -> Action {
     }
 }
 
+/// 给当前生命值最高的敌人及其相邻目标施加灵灼，按命中事件结算额外伤害。
 fn burn(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Result<(), String> {
+    // 121702 自带 Origin_100902，满足 TraitSourceMask::Role。生效层数由阵容提供。
     let layers = height(scene.trait_status(), input)?;
     let fatigue = [0.04, 0.06, 0.08][i] + 0.02 * layers;
     let extra = [0.08, 0.12, 0.16][i] + 0.04 * layers;
@@ -213,9 +215,12 @@ fn burn(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Res
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    team: &TeamBuild,
+    _team: &TeamBuild,
 ) -> Result<(), String> {
-    let i = usize::from(input.stars - 1);
+    let i = match input.stars {
+        1..=3 => usize::from(input.stars - 1),
+        _ => return Err("Huohuo requires 1 to 3 stars".into()),
+    };
     let front_base = [100., 140., 400.][i];
     let back_base = [175., 245., 400.][i];
     scene
@@ -271,5 +276,5 @@ pub(crate) fn install(
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
     burn(scene, input, i)?;
-    talents::install(scene, input, team)
+    talents::install(scene, input, i)
 }

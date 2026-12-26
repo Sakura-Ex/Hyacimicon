@@ -1,4 +1,4 @@
-//! 4.7 dfdfe3337 后台 12170204、12170299，按 S2 Huohuo 的 Passive01 和 PC01 结算。
+//! 4.8.0 1d1c113d0 后台 12170204、12170299，按 S2 Huohuo 的 Passive01 和 PC01 结算。
 use super::{apply, bonus, define, n, product, when, ULT};
 use crate::{
     content::prelude::*,
@@ -11,7 +11,8 @@ const CHARMS: VariableKey = VariableKey::new(0, "huohuo.back.charms");
 const GRANTED: VariableKey = VariableKey::new(1, "huohuo.back.granted");
 const CLEANSES: VariableKey = VariableKey::new(2, "huohuo.back.cleanses");
 const REVIVES: VariableKey = VariableKey::new(3, "huohuo.back.revives");
-const RANK4: &str = "huohuo.back.rank4";
+const RESCUE: ActionKey = ActionKey::new("huohuo.back.rescue");
+const RANK4: ModifierKey = ModifierKey::new("huohuo.back.rank4");
 
 fn change(key: VariableKey, delta: f64) -> Effect {
     key.set(Expr::Add {
@@ -76,6 +77,7 @@ fn health(field: TargetHealthField) -> Expr {
 }
 
 /// 护灵符检查和群疗使用同一批前台角色，包含受限者。先扣符再逐人净化和治疗。
+/// 返回当前星级护灵符的生命阈值条件和救援效果。
 fn rescue(i: usize) -> (Condition, Vec<Effect>) {
     let ready = Condition::All {
         conditions: vec![
@@ -134,12 +136,8 @@ fn protect(key: VariableKey, effects: Vec<Effect>) -> Effect {
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    _team: &TeamBuild,
+    i: usize,
 ) -> Result<(), String> {
-    let i = match input.stars {
-        1..=3 => usize::from(input.stars - 1),
-        _ => return Err("Huohuo requires 1 to 3 stars".into()),
-    };
     let initial = [1., 1., 2.][i];
     let rank2 = input.eidolons >= 2;
     for (key, value) in [
@@ -170,9 +168,8 @@ pub(super) fn install(
     reset.action = Some(ULT.into());
     scene.add_trigger(reset);
     let (ready, effects) = rescue(i);
-    const RESCUE: &str = "huohuo.back.rescue";
     scene.add_action(Action::insert_effects(RESCUE, effects));
-    scene.set_insert_ability_priority(RESCUE, InsertAbilityPriority::HealAlly);
+    scene.set_insert_ability_priority(RESCUE.name(), InsertAbilityPriority::HealAlly);
     scene.add_persistent_listener(
         ready,
         PersistentResponse::InsertEffects {
@@ -214,7 +211,7 @@ pub(super) fn install(
         roster_only: false,
     };
     let heal = group_heal(
-        TargetArea::Row(BattleRow::Front),
+        TargetArea::RowIncludingUnselectable(BattleRow::Front),
         Effect::Heal {
             scale: Scale::MaxHp,
             ratio: [0.045, 0.0675, 0.09][i],
