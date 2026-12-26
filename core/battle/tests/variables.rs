@@ -229,6 +229,34 @@ fn transformation_reuses_the_owners_handle_for_the_same_slot_and_name() {
         4.
     );
     assert_eq!(state(&result, "a").dynamic_values[&"unit.count".into()], 3.);
+    #[cfg(feature = "diagnostics")]
+    {
+        use battle_core::model::{Comparison, Condition};
+        let wrong = VariableKey::new(0, "other.charge");
+        s.mechanics
+            .transformations
+            .get_mut("a")
+            .unwrap()
+            .required
+            .insert(
+                "wait".into(),
+                vec![Condition::All {
+                    conditions: vec![Condition::Compare {
+                        left: Expression::Add {
+                            left: wrong.read_or(0.).into(),
+                            right: num(1.).into(),
+                        },
+                        comparison: Comparison::Greater,
+                        right: num(0.),
+                    }],
+                }],
+            );
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(
+            error.contains("field mismatch") && error.contains("wait"),
+            "{error}"
+        );
+    }
 }
 
 #[cfg(feature = "diagnostics")]
