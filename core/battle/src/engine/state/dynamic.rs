@@ -1,34 +1,35 @@
-//! 场景和快照共用数字键。角色通过持有者的本地编号访问私有槽或参演者资源。
+//! 每个持有者有独立的数值槽。显式变量占据布局声明的位置，其他字段从末尾追加。
+//! 键只负责从外部字段定位槽和输出结果。已绑定的效果、余额、计时条直接使用槽。
+
 use super::ResourceId;
 use crate::model::performers::Counters;
 use crate::model::Mechanics;
 use crate::variables::{ValueKey, VariableId, VariableLayout};
-use std::collections::BTreeMap;
-use std::ops::Index;
+use std::{collections::BTreeMap, ops::Index, sync::Arc};
 
 type ValueMap = BTreeMap<ValueKey, f64>;
 
-/// 外层 Option 区分未登记的槽。清除已登记的变量时只移走数值。
-#[derive(Clone, Copy)]
-struct PrivateValue {
-    value: Option<f64>,
-}
+/// 本持有者内的运行时地址。表内追加字段或清除数值均不会移动已有槽。
+/// 与角色公开的 VariableId 分开，以免无效的显式编号意外读到动态追加的字段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::engine) struct ValueSlot(usize);
 
-/// 每个数字键的数值只存在于普通变量、私有槽或参演者计数器中的一处。
 #[derive(Clone, Default)]
 pub(in crate::engine) struct DynamicValues {
-    named: ValueMap,
     layout: Option<VariableLayout>,
-    private: Vec<Option<PrivateValue>>,
+    extra: Option<Arc<BTreeMap<ValueKey, ValueSlot>>>,
+    slots: Vec<Option<f64>>,
     pub(in crate::engine) bound: Option<Counters>,
 }
 
+#[cfg(test)]
 impl From<ValueMap> for DynamicValues {
-    fn from(named: ValueMap) -> Self {
-        Self {
-            named,
-            ..Self::default()
+    fn from(map: ValueMap) -> Self {
+        let mut values = Self::default();
+        for (key, value) in map {
+            values.insert(key, value);
         }
+        values
     }
 }
 
@@ -40,70 +41,75 @@ impl Index<ResourceId> for DynamicValues {
 }
 
 impl DynamicValues {
-    /// 按编号装入已登记的初值。场景与分支共享布局，数值随运行状态独立复制。
     pub(in crate::engine) fn for_owner(mechanics: &Mechanics, owner: &str) -> Self {
-        let initial = mechanics.dynamic_values.get(owner);
-        let Some(layout) = mechanics.variable_keys.get(owner) else {
-            return Self::from(initial.cloned().unwrap_or_default());
-        };
+        let layout = mechanics.variable_keys.get(owner).cloned();
         let mut values = Self {
-            private: (0..layout.len())
-                .map(|index| layout.key(index).map(|_| PrivateValue { value: None }))
-                .collect(),
-            layout: Some(layout.clone()),
+            slots: vec![None; layout.as_ref().map_or(0, VariableLayout::len)],
+            layout,
             ..Self::default()
         };
-        if let Some(initial) = initial {
+        if let Some(initial) = mechanics.dynamic_values.get(owner) {
             for (key, &value) in initial {
-                if let Some(id) = values.private_id(key) {
-                    values.private[id.index()] = Some(PrivateValue { value: Some(value) });
-                } else {
-                    values.named.insert(key.clone(), value);
-                }
+                let slot = values.reserve(key);
+                values.write(slot, value);
             }
         }
         values
     }
 
-    /// 按数字键定位已登记的槽，动态读写与宏读写共用同一份数值。
     fn private_id(&self, key: &ValueKey) -> Option<VariableId> {
         self.layout.as_ref()?.id(key)
     }
 
-    fn unknown(id: VariableId) -> String {
-        format!("unregistered local variable {}", id.index())
+    pub(in crate::engine) fn slot(&self, key: &ValueKey) -> Option<ValueSlot> {
+        self.private_id(key)
+            .map(|id| ValueSlot(id.index()))
+            .or_else(|| self.extra.as_ref()?.get(key).copied())
     }
 
-    /// 从当前持有者的布局借用数字键，供计时器和余额规则核对。清空数值后仍可取键。
-    pub(in crate::engine) fn local_key(&self, id: VariableId) -> Result<&ValueKey, String> {
+    /// 仅供普通字段使用。参演者计数器在建场时转交给 Counters。
+    pub(in crate::engine) fn reserve(&mut self, key: &ValueKey) -> ValueSlot {
+        if let Some(slot) = self.slot(key) {
+            return slot;
+        }
+        debug_assert!(self.resolve(key).is_none());
+        let slot = ValueSlot(self.slots.len());
+        self.slots.push(None);
+        Arc::make_mut(self.extra.get_or_insert_with(Arc::default)).insert(key.clone(), slot);
+        slot
+    }
+
+    pub(in crate::engine) fn local_slot(&self, id: VariableId) -> Result<ValueSlot, String> {
         self.layout
             .as_ref()
-            .and_then(|layout| layout.key(id.index()))
-            .ok_or_else(|| Self::unknown(id))
+            .and_then(|l| l.key(id.index()))
+            .map(|_| ValueSlot(id.index()))
+            .ok_or_else(|| format!("unregistered local variable {}", id.index()))
     }
 
-    /// 按编号读取。已登记的空槽返回 None，未登记的编号报错。
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::engine) fn slot_key(&self, slot: ValueSlot) -> &ValueKey {
+        self.layout
+            .as_ref()
+            .and_then(|l| l.key(slot.0))
+            .or_else(|| {
+                self.extra
+                    .as_ref()?
+                    .iter()
+                    .find_map(|(key, &id)| (slot == id).then_some(key))
+            })
+            .expect("registered value slot")
+    }
+
     pub(in crate::engine) fn get_local(&self, id: VariableId) -> Result<Option<f64>, String> {
-        self.private
-            .get(id.index())
-            .and_then(Option::as_ref)
-            .map(|slot| slot.value)
-            .ok_or_else(|| Self::unknown(id))
+        Ok(self.read(self.local_slot(id)?))
     }
 
-    /// 直接更新本持有者的已登记槽，允许恢复暂时清除的值。
-    pub(in crate::engine) fn set_local(
-        &mut self,
-        id: VariableId,
-        value: f64,
-    ) -> Result<(), String> {
-        let slot = self
-            .private
-            .get_mut(id.index())
-            .and_then(Option::as_mut)
-            .ok_or_else(|| Self::unknown(id))?;
-        slot.value = Some(value);
-        Ok(())
+    pub(in crate::engine) fn read(&self, slot: ValueSlot) -> Option<f64> {
+        self.slots[slot.0]
+    }
+    pub(in crate::engine) fn write(&mut self, slot: ValueSlot, value: f64) {
+        self.slots[slot.0] = Some(value);
     }
 
     /// 先在待绑定的计数器中填入初值，全部校验成功后再移走原值。
@@ -134,16 +140,16 @@ impl DynamicValues {
                 return Err(format!("conflicting private variable {owner:?}/{key}"));
             }
             let value = *self
-                .named
                 .get(key)
                 .ok_or_else(|| format!("missing performer counter {owner:?}/{key}"))?;
             state[ResourceId::new(id)] = value;
         }
-        for key in state.keys() {
-            self.named.remove(key);
-        }
-        if self.named.is_empty() {
-            self.named = ValueMap::new();
+        if let Some(extra) = self.extra.as_mut() {
+            for key in state.keys() {
+                if let Some(slot) = Arc::make_mut(extra).remove(key) {
+                    self.slots[slot.0] = None;
+                }
+            }
         }
         self.bound = Some(state);
         Ok(())
@@ -164,128 +170,78 @@ impl DynamicValues {
     }
 
     pub(in crate::engine) fn get(&self, key: &ValueKey) -> Option<&f64> {
-        if let Some(id) = self.private_id(key) {
-            return self.private[id.index()].as_ref()?.value.as_ref();
-        }
         match self.resolve(key) {
             Some(id) => Some(&self[id]),
-            None => self.named.get(key),
+            None => self.slots[self.slot(key)?.0].as_ref(),
         }
     }
-
     pub(in crate::engine) fn update(
         &mut self,
         key: &ValueKey,
         change: impl FnOnce(f64) -> f64,
     ) -> Option<()> {
-        if let Some(id) = self.private_id(key) {
-            let value = self.private[id.index()].as_mut()?.value.as_mut()?;
-            *value = change(*value);
-            return Some(());
-        }
         if let Some(id) = self.resolve(key) {
             self.replace(id, change(self[id]));
         } else {
-            let slot = self.named.get_mut(key)?;
-            *slot = change(*slot);
+            let slot = self.slot(key)?;
+            self.write(slot, change(self.read(slot)?));
         }
         Some(())
     }
-
     pub(in crate::engine) fn insert(&mut self, key: ValueKey, value: f64) {
-        if let Some(id) = self.private_id(&key) {
-            self.private[id.index()] = Some(PrivateValue { value: Some(value) });
-        } else if let Some(id) = self.resolve(&key) {
+        if let Some(id) = self.resolve(&key) {
             self.replace(id, value);
         } else {
-            self.named.insert(key, value);
+            let slot = self.reserve(&key);
+            self.write(slot, value);
         }
     }
-
     pub(in crate::engine) fn remove(&mut self, key: &ValueKey) {
-        if let Some(id) = self.private_id(key) {
-            self.private[id.index()] = Some(PrivateValue { value: None });
-        } else {
-            self.named.remove(key);
+        if let Some(slot) = self.slot(key) {
+            self.slots[slot.0] = None;
         }
     }
 
-    fn project(
-        layout: Option<&VariableLayout>,
-        private: &[Option<PrivateValue>],
-        bound: Option<&Counters>,
-        out: &mut ValueMap,
-    ) {
-        if let Some(layout) = layout {
-            for (index, slot) in private.iter().enumerate() {
-                if let Some(PrivateValue { value: Some(value) }) = slot {
-                    out.insert(
-                        layout.key(index).expect("registered variable").clone(),
-                        *value,
-                    );
+    /// 快照复用已有条目，字段被清除后同步移除旧值。分支间只共享字段索引。
+    pub(super) fn snapshot(&self, out: &mut ValueMap) {
+        let mut count = 0;
+        let mut put = |key: &ValueKey, value: f64| {
+            if let Some(old) = out.get_mut(key) {
+                *old = value;
+            } else {
+                out.insert(key.clone(), value);
+            }
+            count += 1;
+        };
+        if let Some(layout) = &self.layout {
+            for (i, &entry) in self.slots.iter().take(layout.len()).enumerate() {
+                if let Some(value) = entry {
+                    put(layout.key(i).expect("registered variable"), value);
                 }
             }
         }
-        let Some(state) = bound else { return };
-        for (id, key) in (0..=u8::MAX).zip(state.keys()) {
-            out.insert(key.clone(), state[ResourceId::new(id)]);
+        if let Some(extra) = &self.extra {
+            for (key, &slot) in extra.iter() {
+                if let Some(value) = self.read(slot) {
+                    put(key, value);
+                }
+            }
+        }
+        if let Some(bound) = &self.bound {
+            for (i, key) in (0..=u8::MAX).zip(bound.keys()) {
+                put(key, bound[ResourceId::new(i)]);
+            }
+        }
+        if out.len() != count {
+            out.retain(|key, _| self.get(key).is_some());
         }
     }
-
-    /// 键集合相同时原地更新快照中的数值。新增或清除变量时重新收集可见键。
-    pub(super) fn snapshot(&self, out: &mut ValueMap) {
-        if out.is_empty()
-            && self.named.is_empty()
-            && self.bound.is_none()
-            && self.private.is_empty()
-        {
-            return;
-        }
-        if self.bound.is_some() || !self.private.is_empty() {
-            let fixed = self.bound.as_ref().map_or(0, |state| state.keys().len());
-            let visible = self
-                .private
-                .iter()
-                .flatten()
-                .filter(|s| s.value.is_some())
-                .count();
-            if out.len() == self.named.len() + fixed + visible
-                && out.iter_mut().all(|(key, value)| {
-                    self.get(key).is_some_and(|current| {
-                        *value = *current;
-                        true
-                    })
-                })
-            {
-                return;
-            }
-            out.clone_from(&self.named);
-            Self::project(
-                self.layout.as_ref(),
-                &self.private,
-                self.bound.as_ref(),
-                out,
-            );
-        } else if out.len() == self.named.len() && out.keys().eq(self.named.keys()) {
-            for (old, current) in out.values_mut().zip(self.named.values()) {
-                *old = *current;
-            }
-        } else {
-            out.clone_from(&self.named);
-        }
-    }
-
-    pub(in crate::engine) fn into_map(mut self) -> ValueMap {
-        Self::project(
-            self.layout.as_ref(),
-            &self.private,
-            self.bound.as_ref(),
-            &mut self.named,
-        );
-        self.named
+    pub(in crate::engine) fn into_map(self) -> ValueMap {
+        let mut values = ValueMap::new();
+        self.snapshot(&mut values);
+        values
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,21 +295,24 @@ mod tests {
         let id = crate::variables::VariableId::new(2);
         let hero_key = ValueKey::from(key);
         let ally_key = ValueKey::from(other);
-        assert_eq!(hero.local_key(id).unwrap(), &hero_key);
-        assert_eq!(ally.local_key(id).unwrap(), &ally_key);
-        assert!(hero.local_key(VariableId::new(1)).is_err());
+        assert_eq!(hero.local_slot(id).unwrap(), hero.slot(&hero_key).unwrap());
+        assert_eq!(ally.local_slot(id).unwrap(), ally.slot(&ally_key).unwrap());
+        assert!(hero.local_slot(VariableId::new(1)).is_err());
         assert_eq!(ally.get(&hero_key), None);
         assert_eq!(hero.get(&ally_key), None);
         hero.update(&hero_key, |v| v + 1.).unwrap();
         assert_eq!(hero.get_local(id).unwrap(), Some(1.));
         let mut branch = hero.clone();
-        branch.set_local(id, 3.).unwrap();
+        branch.write(branch.local_slot(id).unwrap(), 3.);
         assert_eq!(branch.get(&hero_key), Some(&3.));
         let mut snapshot = ValueMap::new();
         hero.snapshot(&mut snapshot);
         assert_eq!(snapshot[&hero_key], 1.);
         branch.remove(&hero_key);
-        assert_eq!(branch.local_key(id).unwrap(), &hero_key);
+        assert_eq!(
+            branch.local_slot(id).unwrap(),
+            branch.slot(&hero_key).unwrap()
+        );
         branch.snapshot(&mut snapshot);
         assert_eq!(snapshot, ValueMap::from([("legacy".into(), 4.)]));
         assert!(branch.update(&hero_key, |_| unreachable!()).is_none());
@@ -363,6 +322,26 @@ mod tests {
         assert_eq!(snapshot, branch.into_map());
         assert_eq!(hero.into_map()[&hero_key], 1.);
         assert_eq!(ally.into_map()[&ally_key], 0.);
+    }
+
+    #[test]
+    fn appended_slots_are_stable_private_to_the_fork_and_not_public_ids() {
+        let mut original = DynamicValues::default();
+        let timer = ValueKey::from("timer");
+        let slot = original.reserve(&timer);
+        original.write(slot, 4.);
+        let mut branch = original.clone();
+        branch.insert("other".into(), 10.);
+        branch.remove(&timer);
+        assert_eq!(branch.reserve(&timer), slot);
+        assert!(branch.get_local(VariableId::new(0)).is_err());
+        branch.write(slot, 1.);
+        assert_eq!(original.read(slot), Some(4.));
+        assert_eq!(branch.get(&timer), Some(&1.));
+        assert_eq!(original.get(&"other".into()), None);
+        let mut out = branch.into_map();
+        original.snapshot(&mut out);
+        assert_eq!(out, ValueMap::from([(timer, 4.)]));
     }
 
     #[test]

@@ -218,7 +218,7 @@ impl<F: DamageFormula> State<'_, F> {
                 VariableRef::Local(id) => self.units[owner].dynamic_values.get_local(id),
                 VariableRef::Key(key) => Ok(self.units[owner].dynamic_values.get(key).copied()),
             },
-            &|scope, key| self.dynamic_scopes.get(owner, scope, key),
+            &|scope, id| self.dynamic_scopes.get(owner, scope, id),
             &|stat, read| self.expression_attribute(owner, stat, read, path),
             Some(self.units[owner].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),

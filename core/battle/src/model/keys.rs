@@ -54,7 +54,28 @@ impl VariableKey {
         self.slot.index()
     }
 
-    /// 返回旧表达式、场景初值和观测使用的名称。
+    /// 当前求值单位须已登记此字段。跨单位读取应先确认目标的布局。
+    pub fn read(self) -> crate::expression::Expression {
+        crate::expression::Expression::LocalVariable { id: self.slot }
+    }
+
+    /// 字段已登记且尚未赋值时返回默认值。未登记的槽仍报错。
+    pub fn read_or(self, default: f64) -> crate::expression::Expression {
+        crate::expression::Expression::LocalVariableOrDefault {
+            id: self.slot,
+            default,
+        }
+    }
+
+    /// 写入施放者自己的槽位，执行时检查计时条占用和资源上限。
+    pub fn set(self, value: crate::expression::Expression) -> super::Effect {
+        super::Effect::SetLocalVariable {
+            id: self.slot,
+            value,
+        }
+    }
+
+    /// 装配时用于绑定场景初值、跨单位访问和结果投影。
     pub(crate) const fn name(self) -> &'static str {
         self.name
     }

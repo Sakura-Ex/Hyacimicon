@@ -1,23 +1,26 @@
 use crate::common;
 use battle_core::{
-    diagnostics::simulate, dynamic_scope::DynamicScope, expression::Expression, model::*,
-    variables::ValueKey,
+    diagnostics::simulate,
+    dynamic_scope::DynamicScope,
+    expression::Expression,
+    model::*,
+    variables::{ValueKey, VariableId},
 };
 use common::*;
+
+const COUNT: VariableId = VariableId::new(0);
+const SNAPSHOT: VariableId = VariableId::new(1);
 
 fn num(value: f64) -> Expression {
     Expression::Constant { value }
 }
 fn read(scope: DynamicScope) -> Expression {
-    Expression::ScopedVariable {
-        scope,
-        key: "_count".into(),
-    }
+    Expression::ScopedVariable { scope, id: COUNT }
 }
 fn set(scope: DynamicScope, value: Expression) -> Effect {
     Effect::SetScopedDynamicValue {
         scope,
-        key: "_count".into(),
+        id: COUNT,
         value,
     }
 }
@@ -39,7 +42,7 @@ fn add(left: Expression, right: Expression) -> Expression {
 }
 
 #[test]
-fn repeated_ability_and_nested_template_invocations_isolate_same_named_counters() {
+fn repeated_ability_and_nested_template_invocations_isolate_same_slot_counters() {
     use DynamicScope::{Ability, TaskTemplate};
     let mut a = unit("a", 100.0);
     a.actions = vec![action(
@@ -49,6 +52,11 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_named_counters(
             effects: vec![frame(
                 Ability,
                 vec![
+                    Effect::SetScopedDynamicValue {
+                        scope: Ability,
+                        id: SNAPSHOT,
+                        value: num(7.0),
+                    },
                     set(Ability, num(0.0)),
                     Effect::Repeat {
                         count: num(4.0),
@@ -70,6 +78,13 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_named_counters(
                         ],
                     ),
                     copy("outer_ability".into(), read(Ability)),
+                    copy(
+                        "snapshot".into(),
+                        Expression::ScopedVariable {
+                            scope: Ability,
+                            id: SNAPSHOT,
+                        },
+                    ),
                     Effect::DynamicEnergy {
                         amount: read(Ability),
                         target: Target::SelfUnit,
@@ -88,6 +103,15 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_named_counters(
         let r = simulate(&input, 0, trace).unwrap();
         let a = state(&r, "a");
         close(a.energy, 10.0);
+        assert_eq!(
+            a.dynamic_values.get(&ValueKey::from("snapshot")),
+            Some(&7.0)
+        );
+        if trace {
+            assert!(r.events.iter().any(|event| {
+                event.kind == "ability_dynamic_value" && event.action.as_deref() == Some("slot 1")
+            }));
+        }
         assert_eq!(a.dynamic_values.get(&ValueKey::from("_count")), Some(&90.0));
         assert_eq!(
             a.dynamic_values.get(&ValueKey::from("outer_ability")),
@@ -114,7 +138,18 @@ fn inner_missing_value_never_falls_through_to_outer_frame_or_persistent_storage(
             Ability,
             vec![
                 set(Ability, num(4.0)),
-                frame(Ability, vec![copy("leaked".into(), read(Ability))]),
+                // 内层先写 1 号槽，跳过的 0 号槽仍应缺值。
+                frame(
+                    Ability,
+                    vec![
+                        Effect::SetScopedDynamicValue {
+                            scope: Ability,
+                            id: SNAPSHOT,
+                            value: num(0.0),
+                        },
+                        copy("leaked".into(), read(Ability)),
+                    ],
+                ),
             ],
         )],
     )];
@@ -124,7 +159,7 @@ fn inner_missing_value_never_falls_through_to_outer_frame_or_persistent_storage(
         .insert("a".into(), [("_count".into(), 99.0)].into());
     assert_eq!(
         simulate(&s, 0, false).unwrap_err(),
-        "unresolved Ability dynamic key _count"
+        "unresolved Ability dynamic slot 0"
     );
 }
 
@@ -137,7 +172,7 @@ fn frame_is_unavailable_after_invocation_and_cannot_be_created_by_a_write() {
                 frame(Ability, vec![set(Ability, num(4.0))]),
                 copy("leaked".into(), read(Ability)),
             ],
-            "unresolved Ability dynamic key _count",
+            "unresolved Ability dynamic slot 0",
         ),
         (
             vec![set(Ability, num(4.0))],
@@ -175,6 +210,6 @@ fn another_owner_cannot_read_the_callers_active_ability_frame() {
     });
     assert_eq!(
         simulate(&s, 0, false).unwrap_err(),
-        "unresolved Ability dynamic key _count"
+        "unresolved Ability dynamic slot 0"
     );
 }
