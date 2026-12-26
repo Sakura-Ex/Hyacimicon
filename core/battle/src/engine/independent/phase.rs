@@ -105,7 +105,9 @@ impl<F: DamageFormula> State<'_, F> {
             .definition
             .ok_or("missing phase modifier definition")?
             .stack_mode;
-        let count = if old > n || (old > 0 && mode == StackMode::ExtendBySource) {
+        let count = if old > n
+            || (old > 0 && matches!(mode, StackMode::ExtendBySource | StackMode::Independent))
+        {
             self.effect_step(true, |state| {
                 state.remove_modifier_from_targets(u, key, Some(u), None, Targets::One(Some(u)))
             })?;

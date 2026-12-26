@@ -1284,6 +1284,8 @@ pub enum Condition {
     EnemyAttackHitFrontCharacter,
     /// 当前收尾事件的实际命中名单包含监听者。
     AttackHitSelf,
+    /// 当前收尾的攻击由其他单位发起。传统召唤物按本次攻击记录的主人判断。
+    AttackFromOtherUnit,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
     DotElement { element: crate::elements::Element },
     /// 与 HasModifier 使用相同的目标范围，匹配任意来源的技能或击破持续伤害。
