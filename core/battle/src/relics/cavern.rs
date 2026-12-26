@@ -1,7 +1,9 @@
 //! 遗器四件套对穿戴者动作和事件来源的判定。
 
-use super::RelicLoadout;
-use crate::model::{ActionKind, BattleEvent, Condition, Effect, Scenario, Target, Trigger, UnitId};
+use super::{number, RelicLoadout};
+use crate::model::{
+    ActionKind, BattleEvent, Condition, Effect, EventFlag, Scenario, Target, Trigger, UnitId,
+};
 
 fn when(condition: Condition, effect: Effect) -> Effect {
     Effect::Conditional {
@@ -34,6 +36,22 @@ impl RelicLoadout<'_> {
                     fraction: 0.25,
                     target: Target::SelfUnit,
                 },
+            ));
+        }
+        // 流星追迹的怪盗。击破事件的主体是敌人，来源才是削空韧性的人。
+        if self.counts.get("111") == Some(&4) {
+            scene.mechanics.register_trigger(Trigger::new(
+                owner,
+                BattleEvent::Break,
+                vec![when(
+                    Condition::EventFlag {
+                        flag: EventFlag::SourceIsSelf,
+                    },
+                    Effect::RegenerateEnergy {
+                        amount: number(3.0),
+                        target: Target::SelfUnit,
+                    },
+                )],
             ));
         }
     }

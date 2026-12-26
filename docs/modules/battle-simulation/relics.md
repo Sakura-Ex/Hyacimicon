@@ -24,6 +24,7 @@
 | [307 盗贼公国塔利亚](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L558-L581) | 二件击破特攻 +16% | 实时速度 ≥145 时，击破特攻另加 20%。 | [Ability53071](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4589) |
 | [311 苍穹战线格拉默](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L793-L822) | 二件攻击力 +12% | 实时速度 ≥135 时增伤 12%，达到 160 后改为 18%。 | [Ability53111](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L5598) |
 | [110 晨昏交界的翔鹰](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L302-L331) | 二件风属性伤害 +10% | 穿戴者施放终结技后，四件使自身行动提前 25%。 | [Ability51101](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L886) |
+| [111 流星追迹的怪盗](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L333-L372) | 二件、四件各加 16% 击破特攻 | 四件在穿戴者击破弱点时恢复 3 点基础能量。队友击破时不触发。 | [Ability51111](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L970) |
 
 ## 验证
 

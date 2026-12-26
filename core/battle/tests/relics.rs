@@ -59,6 +59,8 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
         ("103", 2, Attribute::DefensePercent, 0.15),
         ("110", 2, Attribute::WindDamageBoost, 0.10),
+        ("111", 2, Attribute::BreakEffect, 0.16),
+        ("111", 4, Attribute::BreakEffect, 0.16),
         ("308", 2, Attribute::EnergyRegenerationRate, 0.05),
         ("301", 2, Attribute::AttackPercent, 0.12),
         ("304", 2, Attribute::DefensePercent, 0.15),
@@ -315,6 +317,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
         ("307", 2),
         ("311", 2),
         ("110", 4),
+        ("111", 4),
     ] {
         for pieces in 0..=required {
             for active in [true, false] {

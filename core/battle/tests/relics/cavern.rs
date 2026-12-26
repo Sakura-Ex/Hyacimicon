@@ -44,3 +44,27 @@ fn eagle_advances_only_the_wearer_after_their_ultimate() {
         close(state(&result, UnitId(2)).hp, 890.);
     }
 }
+
+#[test]
+fn thief_adds_both_static_tiers_and_regenerates_on_break_only() {
+    for (remaining, energy, damage) in [(10., 3.15, 264.), (20., 0., 0.)] {
+        let mut s = fire_break("111", "308", 150.);
+        s.mechanics.toughness.insert(UnitId(1), remaining);
+        let result = settle(&s);
+        close(state(&result, UnitId(0)).energy, energy);
+        close(1000. - state(&result, UnitId(1)).hp, damage);
+    }
+}
+
+#[test]
+fn thief_gives_no_energy_for_a_teammates_break() {
+    let mut s = dressed("111", "synthetic-inner", 100.);
+    let mut ally = unit(UnitId(1), 160.);
+    ally.actions[0].effects = vec![fire_hit(0.)];
+    s.allies.push(ally);
+    crate::common::number_enemies(&mut s);
+    fire_target(&mut s);
+    let result = settle(&s);
+    close(state(&result, UnitId(0)).energy, 0.);
+    close(state(&result, UnitId(2)).hp, 800.);
+}
