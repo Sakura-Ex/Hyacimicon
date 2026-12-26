@@ -16,10 +16,18 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
+/// 仅在装配阶段读取的友方角色资料。顺序与 [`Scenario::allies`] 一致，不含召唤物。
+///
+/// 见 [`RelicLoadout::install_with_team`]。命途沿用调用方的类型，无需在引擎中另建一份枚举。
+pub struct RelicTeammate<P> {
+    /// 常规命途。没有命途的玩法角色填 `None`，不参与同命途匹配。
+    pub path: Option<P>,
+}
+
 /// 穿戴者生效的套装和普通战斗面板没有直接字段的账号属性。
 ///
 /// 先将账号的攻击力、防御力、速度、治疗量等最终面板写入参战单位。
-/// 使用 [`Self::install`] 一次登记该单位的整份配装。回读场景时直接使用已有规则。
+/// 使用 [`Self::install`] 或 [`Self::install_with_team`] 一次登记该单位的整份配装。回读场景时直接使用已有规则。
 /// 只处理已接入的套装效果。未实现的动态规则由调用方按场景范围核对。
 #[cfg_attr(
     feature = "diagnostics",
@@ -169,11 +177,56 @@ fn opening(scene: &mut Scenario, owner: UnitId, priority: EnterBattle, effects: 
 impl RelicLoadout<'_> {
     /// 在阵容确定后，按完整友方阵容下标登记套装，未参战的队员跳过。
     /// 带忆灵的角色先登记忆灵模板，使套装状态只传给自己的忆灵。
+    /// 出云二件需要队友资料，请改用 [`Self::install_with_team`]。
     ///
     /// # 错误
     ///
-    /// 下标越界、倍率无效、缺少所需白值或装配状态重名时保留原场景，修正输入后可重试。
+    /// 下标越界、倍率无效、缺少所需白值、队友资料或装配状态重名时保留原场景，修正输入后可重试。
     pub fn install(&self, scene: &mut Scenario, wearer: usize) -> Result<(), String> {
+        self.install_with_team::<()>(scene, wearer, &[])
+    }
+
+    /// 和 [`Self::install`] 一样登记整份配装，另按完整阵容顺序读取套装需要的队友资料。
+    ///
+    /// 只匹配其他参战角色。开战时结算一次，换波和后续召唤不会重新选择队友。
+    ///
+    /// # 错误
+    ///
+    /// 需要队友资料时，必须逐一提供完整阵容的条目，包括未参战者。条目数不符或
+    /// [`Self::install`] 的其余检查失败时，原场景保持不变，修正后可重试。
+    #[cfg_attr(
+        feature = "diagnostics",
+        doc = r#"
+# 示例
+
+单挑场景只有穿戴者本人，不能触发出云的同命途效果。
+
+```
+use battle_core::{diagnostics::ScenarioFile, relics::{RelicLoadout, RelicTeammate}};
+use std::collections::BTreeMap;
+
+let data = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/duel.json"));
+let mut scene = ScenarioFile::from_slice(data)?.battle;
+let gear = RelicLoadout {
+    counts: &BTreeMap::from([("314", 2)]),
+    energy_regeneration_rate: 1.0,
+    effect_hit_rate: 0.0,
+};
+assert!(gear.install(&mut scene, 0).is_err());
+let team = [RelicTeammate { path: Some("Rogue") }];
+let before = scene.mechanics.modifier_definitions.len();
+gear.install_with_team(&mut scene, 0, &team)?;
+assert_eq!(scene.mechanics.modifier_definitions.len(), before);
+# Ok::<(), String>(())
+```
+"#
+    )]
+    pub fn install_with_team<P: Eq>(
+        &self,
+        scene: &mut Scenario,
+        wearer: usize,
+        team: &[RelicTeammate<P>],
+    ) -> Result<(), String> {
         let owner = scene
             .allies
             .get(wearer)
@@ -225,7 +278,7 @@ impl RelicLoadout<'_> {
                 return Err(format!("duplicate relic modifier {id}"));
             }
         }
-        let planar = self.planar_buffs(scene, owner)?;
+        let planar = self.planar_buffs(scene, wearer, team)?;
         self.install_cavern_buff(scene, wearer)?;
         if let Some(id) = passive {
             scene

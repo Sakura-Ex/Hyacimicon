@@ -519,3 +519,69 @@ fn livestream_resets_at_turn_start_and_lasts_three_wearer_turns() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, total);
     }
 }
+
+fn paired(
+    set: &str,
+    team: [RelicTeammate<account_core::reference::GamePath>; 2],
+    reserve: bool,
+) -> Scenario {
+    let account = trial("synthetic-outer", set, 150., &[]);
+    let mut s = with_panel(&account, None);
+    s.allies.push(unit(UnitId(1), 100.));
+    crate::common::number_enemies(&mut s);
+    s.mechanics.ally_positions = [BattleRow::Front, BattleRow::Back]
+        .map(|row| BattlePosition::Line { row, slot: 0 })
+        .into();
+    if reserve {
+        s.mechanics.roster_only.insert(1);
+    }
+    let character = &account.characters[0];
+    let counts = character.relics.set_counts(&account.owned_relics).unwrap();
+    RelicLoadout {
+        counts: &counts,
+        energy_regeneration_rate: character.panel.energy_regeneration_rate,
+        effect_hit_rate: character.panel.effect_hit_rate,
+    }
+    .install_with_team(&mut s, 0, &team)
+    .unwrap();
+    s
+}
+
+#[test]
+fn izumo_needs_another_participant_with_the_same_known_path() {
+    use account_core::reference::GamePath::{Mage, Rogue};
+    for (paths, reserve, expected) in [
+        ([Some(Rogue), Some(Rogue)], false, 17.),
+        ([Some(Rogue), Some(Mage)], false, 5.),
+        ([Some(Rogue), Some(Rogue)], true, 5.),
+        ([None, None], false, 5.),
+    ] {
+        let mut s = paired("314", paths.map(|path| RelicTeammate { path }), reserve);
+        close(s.allies[0].stats.attack, 22. * 1.12);
+        s.allies[0].actions[0].effects = vec![crit_rate_hit()];
+        close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn missing_team_data_rejects_the_loadout_before_any_writes() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 150.)],
+        vec![vec![unit(UnitId(1), 80.)]],
+    );
+    let before = serde_json::to_value(&s).unwrap();
+    let gear = RelicLoadout {
+        counts: &BTreeMap::from([("104", 4), ("314", 2)]),
+        energy_regeneration_rate: 1.1,
+        effect_hit_rate: 0.2,
+    };
+    assert_eq!(
+        gear.install(&mut s, 0).unwrap_err(),
+        "relic team length 0 does not match roster length 1"
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    gear.install_with_team(&mut s, 0, &[RelicTeammate { path: Some(1) }])
+        .unwrap();
+    assert_eq!(s.mechanics.modifier_definitions.len(), 2);
+}
