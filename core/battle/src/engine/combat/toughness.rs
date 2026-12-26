@@ -61,6 +61,6 @@ impl<F: DamageFormula> State<'_, F> {
             Some(maximum),
             None
         );
-        Ok(())
+        self.dispatch(BattleEvent::ToughnessRecovered, Some(actor), None)
     }
 }

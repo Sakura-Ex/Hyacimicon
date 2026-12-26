@@ -44,6 +44,37 @@ fn scene(element: Element) -> Scenario {
     s
 }
 #[test]
+fn recovery_notifies_once_after_freeze_and_before_the_enemy_acts() {
+    let mut s = scene(Ice);
+    let id = UnitId(1);
+    s.mechanics.toughness_recovery.insert(id);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(id.into()),
+        ..Trigger::new(
+            id,
+            BattleEvent::ToughnessRecovered,
+            vec![Effect::Conditional {
+                condition: Condition::ToughnessBroken {
+                    target: Target::EventTarget,
+                },
+                then_effects: vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 50.,
+                }],
+                else_effects: vec![Effect::Energy {
+                    target: Target::EventTarget,
+                    amount: 1.,
+                }],
+            }],
+        )
+    });
+    for (av, energy) in [(126., 0.), (176., 1.), (276., 1.)] {
+        s.max_av = av;
+        close(state(&simulate(&s, 1).unwrap(), id).energy, energy);
+    }
+}
+
+#[test]
 fn reserved_break_ids_cannot_replace_builtin_statuses() {
     for id in [
         "break/freeze",
