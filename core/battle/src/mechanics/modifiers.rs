@@ -307,6 +307,8 @@ pub enum CurrencyWarsProperty {
     FrontStrengthBonus,
     /// 后台强度加成。
     BackStrengthBonus,
+    /// 将施加者未计转化的当前强度按比例加到前台持有者，转化部分不再传递。
+    FrontStrengthFromSource,
     /// 货币战争通用增伤。
     DamageBonus,
     /// 货币战争基础伤害加成。

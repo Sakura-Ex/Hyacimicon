@@ -41,6 +41,15 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
+    /// 读取结算时的有效强度，避免把队友转入的部分再次用于跨场成长。
+    fn unconverted_strength(
+        &self,
+        _actor: UnitId,
+        _units: &[CombatUnit<'_>],
+    ) -> Result<Option<f64>, String> {
+        Ok(None)
+    }
+
     fn register_form(&mut self, _entity: UnitId, _owner: UnitId) -> Result<(), String> {
         Ok(())
     }

@@ -14,10 +14,14 @@ mod remembrance;
 pub(crate) use links::TeamLinkSetup;
 
 pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
+/// 装备安装后执行的角色回调，参数依次为持有者的组装接口、养成和本场队伍。
+pub(crate) type CharacterLink =
+    fn(&mut CharacterSetup<'_>, &CharacterBuild, &Team) -> Result<(), String>;
 
 #[derive(Default)]
 pub(super) struct AfterInstall {
     pub links: Vec<TeamLink>,
+    pub character_links: Vec<(UnitId, CharacterLink)>,
     speed_snapshots: Vec<(usize, Trigger)>,
     binding_error: Option<String>,
 }
@@ -94,6 +98,12 @@ impl CharacterSetup<'_> {
         self.after_install.links.push(link);
     }
 
+    /// 全队光锥与遗器安装完毕后，用当前队员的组装接口执行一次回调。回调失败时整队回滚。
+    pub(crate) fn after_equipment(&mut self, link: CharacterLink) {
+        let owner = self.owner();
+        self.after_install.character_links.push((owner, link));
+    }
+
     pub(crate) fn index(&self) -> usize {
         self.index
     }
@@ -142,6 +152,11 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
         self.mechanics.line_row(index)
+    }
+
+    /// 读取本场队员的货币战争面板。普通战斗或未登记面板的实例返回空值。
+    pub(crate) fn participant_panel(&self, id: UnitId) -> Option<&CurrencyWarsPanel> {
+        self.mechanics.currency_wars.get(id.index())
     }
 
     pub(crate) fn panel(&self) -> Option<&CurrencyWarsPanel> {

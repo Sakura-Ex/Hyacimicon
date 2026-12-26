@@ -97,6 +97,7 @@ pub(crate) mod harmony {
 pub(crate) mod hunt {
     pub(crate) mod ashveil_back;
     pub(crate) mod feixiao;
+    pub(crate) mod march_7th_hunt;
     pub(crate) mod topaz;
 }
 pub(crate) mod nihility {

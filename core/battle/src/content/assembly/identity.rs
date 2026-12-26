@@ -85,6 +85,9 @@ impl Rebinding {
             team.initiator = self.lookup(owner)?;
         }
         self.map(&mut team.scores)?;
+        if let Some(master) = team.march_7th_hunt_master {
+            team.march_7th_hunt_master = Some(self.required(master)?);
+        }
         self.map(&mut team.member_traits)?;
         if let Some(moment) = &mut team.moment {
             self.moment(moment)?;

@@ -23,6 +23,7 @@ pub use crate::content::characters::elation::{
 };
 pub use crate::content::characters::erudition::jade::{JADE_BASIC, JADE_FOLLOW_UP, JADE_ULTIMATE};
 pub use crate::content::characters::remembrance::{aglaea::*, registry::LinkBuild};
+pub use crate::content::currency_wars::characters::hunt::march_7th_hunt::march_7th_hunt_growth;
 pub use crate::content::currency_wars::twin_dragons::TwinDragonsBuild;
 
 pub use ashveil::*;

@@ -75,6 +75,7 @@ impl Factors {
                     CW::BackStrengthPerTenSpeed => panel.back.bonus += bonus * book.speed_steps,
                     CW::FrontStrengthBonus => panel.front.bonus += bonus,
                     CW::BackStrengthBonus => panel.back.bonus += bonus,
+                    CW::FrontStrengthFromSource => {}
                     CW::DamageBonus => panel.damage_bonus += bonus,
                     CW::BasicBonus => panel.basic_bonus += bonus,
                     CW::DotBonus => panel.dot_bonus += bonus,
@@ -94,9 +95,13 @@ impl Factors {
     }
 
     fn new(panel: &CurrencyWarsPanel) -> Result<Self, String> {
+        Self::with_conversion(panel, 0.)
+    }
+
+    fn with_conversion(panel: &CurrencyWarsPanel, converted: f64) -> Result<Self, String> {
         let correction =
             1.0 + panel.base_correction + f64::from(panel.eidolons) * panel.correction_per_eidolon;
-        let strength = panel.strength() / 100.0;
+        let strength = (panel.strength() + converted) / 100.0;
         let bonus = 1.0 + panel.damage_bonus;
         let direct = correction * strength * bonus * panel.independent_multiplier;
         let basic = direct * (1.0 + panel.basic_bonus);
@@ -151,6 +156,8 @@ struct Entry<'a> {
     base: &'a CurrencyWarsPanel,
     factors: Factors,
     inherited: Option<Box<Inheritance<'a>>>,
+    /// 上次结算时的转化来源及其面板版本。任一来源变化都要重算持有者的乘区。
+    conversion_revisions: Vec<(UnitId, u64)>,
 }
 
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
@@ -174,6 +181,7 @@ impl<'a> CurrencyWarsDamage<'a> {
                         base: p,
                         factors,
                         inherited: None,
+                        conversion_revisions: Vec::new(),
                     })
                 })
             })
@@ -202,24 +210,16 @@ impl CurrencyWarsDamage<'_> {
         Factors::effective(base, book)
     }
 
-    fn source_factors(
-        &mut self,
+    fn unconverted_panel(
+        entry: &Entry<'_>,
         actor: UnitId,
         units: &[CombatUnit<'_>],
-    ) -> Result<Option<&Factors>, String> {
-        let Some(Some(entry)) = self.factors.get_mut(actor.index()) else {
-            return Ok(None);
-        };
+    ) -> Result<CurrencyWarsPanel, String> {
         let book = &units[actor.index()].modifiers;
-        let changed = entry.factors.revision != book.currency_wars_revision;
         let mut panel = if let Some(link) = &entry.inherited {
             let owner = &units[link.owner.index()].modifiers;
-            let live = !link.dynamic.is_empty();
-            if !changed && (!live || link.revision == owner.currency_wars_revision) {
-                return Ok(Some(&entry.factors));
-            }
             let mut panel = Factors::effective(&link.snapshot, book)?;
-            if live {
+            if !link.dynamic.is_empty() {
                 let source = Factors::effective(link.owner_base, owner)?;
                 for &(stat, ratio) in &link.dynamic {
                     inherit(&mut panel, &source, stat, ratio)?;
@@ -227,9 +227,6 @@ impl CurrencyWarsDamage<'_> {
             }
             panel
         } else {
-            if !changed {
-                return Ok(Some(&entry.factors));
-            }
             Factors::effective(entry.base, book)?
         };
         if let Some(rule_bonus) = units[actor.index()].amplification {
@@ -249,11 +246,65 @@ impl CurrencyWarsDamage<'_> {
             panel.lucky_hit_rate += b.lucky_hit_rate;
             panel.lucky_hit_damage += b.lucky_hit_damage;
         }
-        entry.factors = Factors {
-            revision: book.currency_wars_revision,
-            retention: entry.factors.retention,
-            ..Factors::new(&panel)?
+        Ok(panel)
+    }
+
+    fn source_factors(
+        &mut self,
+        actor: UnitId,
+        units: &[CombatUnit<'_>],
+    ) -> Result<Option<&Factors>, String> {
+        use crate::modifiers::CurrencyWarsProperty::FrontStrengthFromSource;
+        let Some(Some(entry)) = self.factors.get(actor.index()) else {
+            return Ok(None);
         };
+        let revision = |id: UnitId| units[id.index()].modifiers.currency_wars_revision;
+        let current = entry.factors.revision == revision(actor)
+            && entry.inherited.as_ref().is_none_or(|link| {
+                link.dynamic.is_empty() || link.revision == revision(link.owner)
+            })
+            && entry
+                .conversion_revisions
+                .iter()
+                .all(|&(id, old)| revision(id) == old);
+        if current {
+            return Ok(self.factors[actor.index()].as_ref().map(|e| &e.factors));
+        }
+        let panel = Self::unconverted_panel(entry, actor, units)?;
+        let mut converted = 0.;
+        let mut sources = Vec::new();
+        if panel.row == BattleRow::Front {
+            for instance in &units[actor.index()].modifiers.instances {
+                for &(property, ratio) in &instance.values {
+                    if property != Property::CurrencyWars(FrontStrengthFromSource) {
+                        continue;
+                    }
+                    let id = instance.state.source;
+                    let source = self
+                        .factors
+                        .get(id.index())
+                        .and_then(Option::as_ref)
+                        .ok_or("missing strength conversion source panel")?;
+                    let strength = Self::unconverted_panel(source, id, units)?.strength();
+                    converted += strength * ratio * f64::from(instance.state.stacks);
+                    sources.push((id, revision(id)));
+                    if let Some(link) = &source.inherited {
+                        if !link.dynamic.is_empty() {
+                            sources.push((link.owner, revision(link.owner)));
+                        }
+                    }
+                }
+            }
+        }
+        let entry = self.factors[actor.index()]
+            .as_mut()
+            .ok_or("missing damage panel")?;
+        entry.factors = Factors {
+            revision: revision(actor),
+            retention: entry.factors.retention,
+            ..Factors::with_conversion(&panel, converted)?
+        };
+        entry.conversion_revisions = sources;
         if let Some(link) = &mut entry.inherited {
             link.revision = units[link.owner.index()].modifiers.currency_wars_revision;
         }
@@ -262,6 +313,18 @@ impl CurrencyWarsDamage<'_> {
 }
 
 impl DamageFormula for CurrencyWarsDamage<'_> {
+    fn unconverted_strength(
+        &self,
+        actor: UnitId,
+        units: &[CombatUnit<'_>],
+    ) -> Result<Option<f64>, String> {
+        let Some(Some(entry)) = self.factors.get(actor.index()) else {
+            return Ok(None);
+        };
+        let panel = Self::unconverted_panel(entry, actor, units)?;
+        finite(panel.strength(), "unconverted currency wars strength").map(Some)
+    }
+
     fn register_form(&mut self, entity: UnitId, owner: UnitId) -> Result<(), String> {
         let base = self.factors[owner.index()]
             .as_ref()
@@ -273,6 +336,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
             base,
             factors: Factors::new(base)?,
             inherited: None,
+            conversion_revisions: Vec::new(),
         });
         Ok(())
     }
@@ -290,6 +354,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
             base,
             factors,
             inherited: None,
+            conversion_revisions: Vec::new(),
         };
         let mut rules = rules
             .iter()

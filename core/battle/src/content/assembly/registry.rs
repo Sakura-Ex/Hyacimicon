@@ -282,6 +282,22 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const MARCH_7TH_HUNT: CharacterRegistration = CharacterRegistration {
+    id: 1224,
+    #[cfg(feature = "diagnostics")]
+    name: "三月七·巡猎",
+    growth: STANDARD,
+    base_id: 1224,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: crate::content::characters::hunt::march_7th_hunt::install,
+};
+
 /// 景元本体。神君在组装时登记为独立行动轴。
 const JING_YUAN: CharacterRegistration = CharacterRegistration {
     id: 1204,
@@ -1327,6 +1343,15 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 65.,
         install: crate::content::currency_wars::characters::erudition::jing_yuan::install,
         ..JING_YUAN
+    },
+    MARCH_7TH_HUNT,
+    CharacterRegistration {
+        id: 122402,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 55.,
+        install: crate::content::currency_wars::characters::hunt::march_7th_hunt::install,
+        ..MARCH_7TH_HUNT
     },
     TOPAZ,
     CharacterRegistration {

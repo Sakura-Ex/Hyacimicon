@@ -1743,6 +1743,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let retention = self.damage_retention(index)? * self.formula.retention(index);
         Ok(UnitResult {
             id: self.public_ids.unit(index),
+            unconverted_strength: self.formula.unconverted_strength(index, &self.units)?,
             weaknesses,
             dynamic_values,
             modifiers,

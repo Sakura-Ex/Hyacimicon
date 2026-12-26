@@ -82,6 +82,12 @@ pub enum Termination {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 供策略及最终结果共用的当前单位状态。
 pub struct UnitResult {
+    /// 本场站位对应的有效强度，扣除来自其他单位的强度转化。没有货币战争面板时为空。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub unconverted_strength: Option<f64>,
     /// 暂离或已撤下的临时实体保留生命值。
     #[cfg_attr(
         feature = "diagnostics",

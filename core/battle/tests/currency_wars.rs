@@ -40,6 +40,7 @@ mod kafka;
 mod lineup;
 mod lingsha;
 mod luocha;
+mod march_7th_hunt;
 mod mydei;
 mod natasha;
 mod permansor_terrae;

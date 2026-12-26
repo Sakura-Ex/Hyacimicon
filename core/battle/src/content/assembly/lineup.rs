@@ -265,6 +265,10 @@ pub struct TeamBuild {
     pub phainon_flame: u32,
     /// S2 飞霄入战前的累计战勋。战后从本人 `feixiao/merit` 读取含初值的总数。
     pub feixiao_merit: u32,
+    /// S2 巡猎三月七从此前战斗累计获得的后台强度，首场填零。
+    pub march_7th_hunt_growth: f64,
+    /// S2 后台巡猎三月七开场拜师的前台队员实例。
+    pub march_7th_hunt_master: Option<UnitId>,
     /// S2 赛飞儿入战前累计的翻飞之币充能，战后从本人 `cipher/coins` 读取含初值的总数。
     pub cipher_coins: u32,
     /// 运营层按本场生效的 511 专属奇美拉提供的基础充能。仅参与记账倍率计算，跨战累计另存。
@@ -307,6 +311,8 @@ pub(crate) struct Team {
     pub stars: BTreeMap<UnitId, u8>,
     pub break_profiles: BTreeMap<UnitId, BreakDamage>,
     pub paths: BTreeMap<UnitId, CharacterPath>,
+    /// 已参战队员入场前各自使用的秘技次数。
+    pub technique_counts: BTreeMap<UnitId, u8>,
     /// 按参战队员统计，保留同编号装备的实际件数。
     pub equipment_ids: Vec<u32>,
     pub equipment_counts: BTreeMap<UnitId, usize>,
@@ -598,6 +604,7 @@ impl Scenario {
             stars: BTreeMap::new(),
             break_profiles: BTreeMap::new(),
             paths: BTreeMap::new(),
+            technique_counts: BTreeMap::new(),
             equipment_ids: Vec::new(),
             equipment_counts: BTreeMap::new(),
         };
@@ -706,6 +713,10 @@ impl Scenario {
                     _ => reg,
                 };
                 team.elements.insert(build.owner, reg.element);
+                if build.technique {
+                    team.technique_counts
+                        .insert(build.owner, build.technique_uses.max(1));
+                }
                 team.stars.insert(build.owner, build.stars);
                 if let Some(profile) = build.break_damage {
                     team.break_profiles.insert(build.owner, profile);
@@ -767,6 +778,15 @@ impl Scenario {
                 Some(catalog.install(scene, i, build, reg, definitions[i], &mut after_install)?);
         }
         scene.mechanics.characters.units = units;
+        for (owner, link) in std::mem::take(&mut after_install.character_links) {
+            let i = owner.index();
+            let build = slots[i].ok_or_else(|| format!("missing build for {owner:?}"))?;
+            let mut setup = scene.character_setup(i, &entities, &mut moment, &mut after_install);
+            link(&mut setup, build, &team)?;
+        }
+        if !after_install.character_links.is_empty() {
+            return Err("nested character equipment callback".into());
+        }
         let mut links = scene.team_link_setup(&team);
         for link in after_install.links.drain(..) {
             link(&mut links)?;
