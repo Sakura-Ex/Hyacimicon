@@ -1,9 +1,13 @@
-//! 4.7 GridFight 121202。前后台 Skill21 的五段伤害均读取本次耗层和清空标志。
-//! 后台按 BattleEvent 的攻击公式结算，清空加成并入每段倍率。
+//! 货币战争镜流（121202）。五段伤害共用一次耗层结果，后台将清空加成计入各段倍率。
+use crate::variables::ValueKey;
 use crate::{
-    content::characters::{destruction::jingliu as base, skill_growth_steps},
+    content::characters::{
+        destruction::jingliu as base,
+        n, skill_growth_steps,
+        support::{change as bonus, grant, when},
+    },
     content::prelude::*,
-    elements::{DamageElement, Element},
+    elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{
@@ -11,21 +15,13 @@ use crate::{
         TickUnit,
     },
 };
-use base::MOON_STACKS;
-use Target::{AbilityTarget, ContextTarget, SelfUnit};
+use base::{remove, ENHANCED, FORM, MOON, SYZYGY};
+use Target::{ContextTarget, SelfUnit};
 
-const SYZYGY: VariableKey = VariableKey::new(0, "jingliu.syzygy");
-const MOON: &str = "jingliu.moonlight";
-const STATE: &str = "jingliu.transmigration";
-const TEAM: &str = "jingliu.team_damage";
-const PAID: &str = "jingliu.hp_paid";
+const TEAM: ModifierKey = ModifierKey::new("jingliu.team_damage");
 const SPENT: VariableKey = VariableKey::new(1, "jingliu.spent");
 const EMPTY: VariableKey = VariableKey::new(2, "jingliu.depleted");
-const E1: &str = "jingliu.back.rank1";
-
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
+const E1: ModifierKey = ModifierKey::new("jingliu.back.rank1");
 
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -42,27 +38,11 @@ fn mul(left: Expr, factor: f64) -> Expr {
 }
 
 /// 扣血和返还按每位队友各自支付的生命值结算。
-fn write_paid(target: Target, value: Expr) -> Effect {
+fn write_paid(paid: &ValueKey, target: Target, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         target,
-        key: PAID.into(),
+        key: paid.clone(),
         value,
-    }
-}
-
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-
-fn remove(id: &str) -> Effect {
-    Effect::RemoveModifier {
-        id: id.into(),
-        target: SelfUnit,
-        from_any_source: false,
     }
 }
 
@@ -71,14 +51,6 @@ fn cmp(left: Expr, comparison: Comparison, right: f64) -> Condition {
         left,
         comparison,
         right: n(right),
-    }
-}
-
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
     }
 }
 
@@ -101,10 +73,10 @@ fn drain() -> Vec<Effect> {
     }])]
 }
 
-fn refund() -> Effect {
+fn refund(key: &ValueKey) -> Effect {
     let paid = Expr::TargetVariable {
         target: ContextTarget,
-        key: PAID.into(),
+        key: key.clone(),
         default: 0.,
     };
     front(vec![when(
@@ -114,7 +86,7 @@ fn refund() -> Effect {
                 amount: mul(paid, 0.8),
                 target: ContextTarget,
             },
-            write_paid(ContextTarget, n(0.)),
+            write_paid(key, ContextTarget, n(0.)),
         ],
     )])
 }
@@ -125,7 +97,7 @@ fn gain(input: &CharacterBuild) -> Vec<Effect> {
         condition: cmp(SYZYGY.read(), Comparison::Less, cap),
         then_effects: vec![SYZYGY.set(add(SYZYGY.read(), n(1.)))],
         else_effects: if input.traces.b3 {
-            vec![apply(base::OVERFLOW, SelfUnit)]
+            vec![grant(base::OVERFLOW, SelfUnit)]
         } else {
             vec![]
         },
@@ -136,24 +108,10 @@ fn growth(level: u8) -> f64 {
     1. + 0.1 * skill_growth_steps(level)
 }
 
-fn damage(target: Target, ratio: Expr) -> Effect {
-    Effect::ElementalDamage {
-        scale: Scale::MaxHp,
-        ratio,
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Ice,
-        },
-        attack_type: AttackType::Direct,
-        can_crit: true,
-        target,
-    }
-}
-
 fn enhanced(input: &CharacterBuild, i: usize, back: bool) -> Action {
     let mut effects = if back {
         if input.eidolons >= 1 {
-            vec![apply(E1, SelfUnit)]
+            vec![grant(E1, SelfUnit)]
         } else {
             vec![]
         }
@@ -196,48 +154,21 @@ fn enhanced(input: &CharacterBuild, i: usize, back: bool) -> Action {
         mul(EMPTY.read(), if back { scale } else { 2. * scale }),
     );
 
-    for weight in [0.1, 0.1, 0.1, 0.2, 0.5] {
-        let hit = |target, ratio, stance: f64| {
-            let mut parts = vec![damage(
-                target,
-                mul(add(n(ratio * scale), extra.clone()), weight),
-            )];
-
-            if let Some(break_damage) = input.break_damage {
-                parts.push(Effect::ElementalToughness {
-                    amount: stance * weight,
-                    element: Element::Ice,
-                    ignore_weakness: 0.,
-                    efficiency: 0.,
-                    super_break: None,
-                    break_damage,
-                    target,
-                });
-            }
-
-            parts
-        };
-
-        effects.extend(hit(AbilityTarget, 3., 20.));
-
-        effects.push(base::splash(hit(ContextTarget, 1.5, 10.)));
-        effects.extend(base::extra_hit_part(input, weight));
-    }
-
-    effects.extend([
-        Effect::AttackFinish,
-        SYZYGY.set(Expr::Subtract {
-            left: SYZYGY.read().into(),
-            right: SPENT.read().into(),
-        }),
-    ]);
+    base::enhanced_hits(input, &mut effects, |weight| {
+        let part = |ratio: f64| mul(add(n(ratio * scale), extra.clone()), weight);
+        (part(3.), part(1.5))
+    });
+    effects.push(SYZYGY.set(Expr::Subtract {
+        left: SYZYGY.read().into(),
+        right: SPENT.read().into(),
+    }));
 
     if !back {
         effects.extend(base::after_attack());
     }
 
     Action {
-        id: "jingliu.enhanced".into(),
+        id: ENHANCED.into(),
         kind: ActionKind::Skill,
         sp_cost: 0,
         sp_gain: 0,
@@ -250,13 +181,6 @@ fn enhanced(input: &CharacterBuild, i: usize, back: bool) -> Action {
             30.
         },
         effects,
-    }
-}
-
-fn bonus(property: Property, amount: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(amount),
     }
 }
 
@@ -331,7 +255,7 @@ fn state(input: &CharacterBuild, i: usize, back: bool) -> (ModifierDefinition, M
     let crit = [0.22, 0.275, 0.33][i] * growth + if input.eidolons >= 4 { 0.2 } else { 0. };
 
     let moon = ModifierDefinition {
-        max_stacks: 5,
+        max_stacks: base::MOON_LIMIT,
         stack_mode: StackMode::AddBySource,
         ..definition(vec![bonus(Property::CritDamage, crit)], None)
     };
@@ -339,6 +263,7 @@ fn state(input: &CharacterBuild, i: usize, back: bool) -> (ModifierDefinition, M
     (definition(props, None), moon)
 }
 
+/// 按一至三星设置强度和连击率。前台共用本体终结技，后台独立维护月色。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -361,9 +286,6 @@ pub(crate) fn install(
     for key in [SYZYGY, SPENT, EMPTY] {
         scene.set_variable(key, 0.)?;
     }
-    if back {
-        scene.set_variable(MOON_STACKS, 0.)?;
-    }
     // 连击基础概率由玩法的公共结算读取。
     if scene
         .set_value(CURRENCY_WARS_BASE_COMBO_RATE.into(), [0.2, 0.25, 0.35][i])
@@ -381,7 +303,7 @@ pub(crate) fn install(
         Some(3),
     );
 
-    let mut definitions = vec![(STATE, state), (MOON, moon), (TEAM, team)];
+    let mut definitions = vec![(FORM, state), (MOON, moon), (TEAM, team)];
 
     if back && input.eidolons >= 1 {
         definitions.push((
@@ -392,7 +314,7 @@ pub(crate) fn install(
 
     for (key, def) in definitions {
         scene
-            .register_modifier(key, def, None)
+            .register_modifier(key.name(), def, None)
             .map_err(|key| format!("conflicting Jingliu modifier {key}"))?;
     }
 
@@ -403,8 +325,8 @@ pub(crate) fn install(
 
     let enter = vec![
         SYZYGY.set(n(if !back && input.eidolons >= 6 { 5. } else { 3. })),
-        apply(STATE, SelfUnit),
-        apply(TEAM, Target::AllAllies),
+        grant(FORM, SelfUnit),
+        grant(TEAM, Target::AllAllies),
     ];
 
     let mut opening = enter.clone();
@@ -416,7 +338,7 @@ pub(crate) fn install(
 
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
 
-    let mut reset = vec![remove(STATE), remove(MOON), MOON_STACKS.set(n(0.))];
+    let mut reset = vec![remove(FORM), remove(MOON)];
 
     reset.extend(enter);
 
@@ -432,6 +354,7 @@ pub(crate) fn install(
         ));
     }
 
+    let paid = ValueKey::from(format!("jingliu.hp_paid.{}", owner.index()));
     scene.add_trigger(trigger(
         BattleEvent::HpConsumed,
         None,
@@ -440,6 +363,7 @@ pub(crate) fn install(
                 flag: EventFlag::SourceIsSelf,
             },
             vec![write_paid(
+                &paid,
                 Target::EventTarget,
                 Expr::Event {
                     field: EventValue::HpConsumed,
@@ -448,7 +372,11 @@ pub(crate) fn install(
         )],
     ));
 
-    scene.add_trigger(trigger(BattleEvent::ActionEnd, Some(owner), vec![refund()]));
+    scene.add_trigger(trigger(
+        BattleEvent::ActionEnd,
+        Some(owner),
+        vec![refund(&paid)],
+    ));
 
     if back {
         scene.set_automatic();
@@ -456,20 +384,9 @@ pub(crate) fn install(
         scene.add_trigger(trigger(
             BattleEvent::AllyHpLostOncePerAttack,
             None,
-            vec![when(
-                Condition::All {
-                    conditions: vec![
-                        Condition::EventTargetOnRow {
-                            row: BattleRow::Front,
-                        },
-                        cmp(MOON_STACKS.read(), Comparison::Less, 5.),
-                    ],
-                },
-                vec![
-                    MOON_STACKS.set(add(MOON_STACKS.read(), n(1.))),
-                    apply(MOON, SelfUnit),
-                ],
-            )],
+            vec![base::gain_moon(Condition::EventTargetOnRow {
+                row: BattleRow::Front,
+            })],
         ));
         scene.set_actions(vec![enhanced(input, i, back)]);
     } else {

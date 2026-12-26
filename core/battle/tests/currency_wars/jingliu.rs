@@ -47,6 +47,13 @@ fn base(n: usize) -> Scenario {
 fn val(u: &UnitResult, k: &str) -> f64 {
     u.dynamic_values[&format!("jingliu.{k}").into()]
 }
+fn moonlight(u: &UnitResult) -> f64 {
+    u.modifiers
+        .iter()
+        .filter(|m| m.source == EventId::Unit(J) && m.id == "jingliu.moonlight")
+        .map(|m| f64::from(m.stacks))
+        .sum()
+}
 fn active(u: &UnitResult) -> bool {
     u.modifiers.iter().any(|m| m.id == "jingliu.transmigration")
 }
@@ -186,7 +193,7 @@ fn empty_stack(insert: bool) {
     let j = seen(&d, J);
     assert!(active(j));
     close(val(j, "syzygy"), 0.);
-    close(val(j, "moonlight"), 3.);
+    close(moonlight(j), 3.);
     session
         .submit(d.id, insert.then(|| choice(&s, &d, "ultimate")))
         .unwrap();
@@ -198,7 +205,7 @@ fn empty_stack(insert: bool) {
     let j = seen(&d, J);
     assert_eq!(active(j), insert);
     close(val(j, "syzygy"), if insert { 1. } else { 0. });
-    close(val(j, "moonlight"), if insert { 4. } else { 0. });
+    close(moonlight(j), if insert { 4. } else { 0. });
     close(seen(&d, A).hp, if insert { 800. } else { 850. });
     choice(&s, &d, if insert { "enhanced" } else { "basic" });
 }
@@ -217,7 +224,7 @@ fn drain_cannot_kill_and_zero_loss_does_not_stack_moonlight() {
     s.allies[1].initial_hp = 11.;
     let r = run(&s, &["skill", "skill", "enhanced", "enhanced"]);
     close(state(&r, A).hp, 1.);
-    close(val(state(&r, J), "moonlight"), 1.);
+    close(moonlight(state(&r, J)), 1.);
 }
 #[test]
 fn sixth_eidolon_enters_with_five_stacks() {
@@ -475,7 +482,7 @@ fn s2_five_hits_include_depletion_on_primary_and_splash() {
                 let empty = val(j, "depleted") == 1.;
                 cases[usize::from(empty)] = true;
                 close(val(j, "spent"), if empty { 3. } else { 1. });
-                close(val(j, "moonlight"), 1.);
+                close(moonlight(j), 1.);
                 let extra = if !empty {
                     1.
                 } else if row == Back {
@@ -590,12 +597,12 @@ fn extra_turn_spending_all_reenters_before_the_next_natural_turn() {
             }
             // 第二个动作已耗尽预算，额外回合结束仍应完成退转与再次入转。
             close(val(state(&r, J), "syzygy"), 3.);
-            close(val(state(&r, J), "moonlight"), 0.);
+            close(moonlight(state(&r, J)), 0.);
             let next = simulate(&s, seed).unwrap();
             close(next.elapsed_av, if row == Back { 62.5 } else { 100. });
             let j = state(&next, J);
             close(val(j, "spent") + val(j, "syzygy"), 3.);
-            close(val(j, "moonlight"), 1.);
+            close(moonlight(j), 1.);
             found = true;
             break;
         }
@@ -621,7 +628,7 @@ fn combo_after_emptying_syzygy_must_not_cast_at_zero() {
         let j = state(&r, J);
         assert!(val(j, "spent") >= 1.);
         close(val(j, "spent") + val(j, "syzygy"), 3.);
-        close(val(j, "moonlight"), 1.);
+        close(moonlight(j), 1.);
     }
 }
 #[test]
@@ -671,10 +678,7 @@ fn only_front_jingliu_counts_back_row_hp_loss() {
         });
         let r = simulate(&s, 42).unwrap();
         close(state(&r, UnitId(2)).hp, 900.);
-        close(
-            val(state(&r, J), "moonlight"),
-            if row == Front { 2. } else { 1. },
-        );
+        close(moonlight(state(&r, J)), if row == Front { 2. } else { 1. });
     }
 }
 
@@ -778,4 +782,25 @@ fn phase_change_on_second_skill_enters_transmigration_at_the_same_av() {
         close(val(state(&r, J), "syzygy"), stacks - 1.);
         close(state(&r, J).energy, 70.);
     }
+}
+
+#[test]
+fn choosing_the_second_skill_in_a_fork_enters_transmigration_only_there() {
+    let mut s = base(1);
+    s.max_actions = 3;
+    let mut parent = BattleSession::new(&s, 42).unwrap();
+    cast(&mut parent, &s, "skill");
+    let _ = next(&mut parent);
+    let mut child = parent.fork().unwrap();
+    cast(&mut child, &s, "skill");
+    cast(&mut parent, &s, "basic");
+    let enhanced = next(&mut child);
+    let normal = next(&mut parent);
+    assert!(active(seen(&enhanced, J)));
+    assert!(!active(seen(&normal, J)));
+    close(val(seen(&enhanced, J), "syzygy"), 3.);
+    close(val(seen(&normal, J), "syzygy"), 1.);
+    close(normal.observation.now - enhanced.observation.now, 100.);
+    assert_eq!(normal.observation.ally_skill_points, 3);
+    assert_eq!(enhanced.observation.ally_skill_points, 1);
 }

@@ -1,7 +1,10 @@
-//! 4.7 强化镜流，技能 1121201–09、行迹 11212101–03、星魂 1121201–06。
-pub(crate) use super::blade::splash;
+//! 强化镜流（1212）。朔望决定转魄的进入与退出，月色按队友实际损失的生命累计。
+use super::blade::splash;
 use crate::{
-    content::characters::{n, skill_growth_steps as growth},
+    content::characters::{
+        n, skill_growth_steps as growth,
+        support::{change as prop, grant, when},
+    },
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -10,20 +13,23 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
-const FORM: &str = "jingliu.transmigration";
-const ENTER: &str = "jingliu.enter_transmigration";
-/// 前台沿用本体的月光监听，后台独立登记同一槽。
-pub(crate) const MOON_STACKS: VariableKey = VariableKey::new(3, MOON);
-const MOON: &str = "jingliu.moonlight";
-const SYZYGY: VariableKey = VariableKey::new(0, "jingliu.syzygy");
+const BASIC: ActionKey = ActionKey::new("jingliu.basic");
+const SKILL: ActionKey = ActionKey::new("jingliu.skill");
+pub(crate) const ENHANCED: ActionKey = ActionKey::new("jingliu.enhanced");
+const ULTIMATE: ActionKey = ActionKey::new("jingliu.ultimate");
+const ENTER: ActionKey = ActionKey::new("jingliu.enter_transmigration");
+pub(crate) const FORM: ModifierKey = ModifierKey::new("jingliu.transmigration");
+pub(crate) const MOON: ModifierKey = ModifierKey::new("jingliu.moonlight");
+pub(crate) const MOON_LIMIT: u32 = 5;
+pub(crate) const SYZYGY: VariableKey = VariableKey::new(0, "jingliu.syzygy");
 const COUNT: VariableKey = VariableKey::new(1, "jingliu.loss_count");
 const TURN: VariableKey = VariableKey::new(2, "jingliu.natural_turn");
-const FROZEN: &str = "jingliu.frozen";
-const E1: &str = "jingliu.e1";
-const E2: &str = "jingliu.e2";
-const BOOST: &str = "jingliu.enhanced_bonus";
-pub(crate) const OVERFLOW: &str = "jingliu.overflow";
-const IGNORE: &str = "jingliu.defense_ignore";
+const FROZEN: ModifierKey = ModifierKey::new("jingliu.frozen");
+const E1: ModifierKey = ModifierKey::new("jingliu.e1");
+const E2: ModifierKey = ModifierKey::new("jingliu.e2");
+const BOOST: ModifierKey = ModifierKey::new("jingliu.enhanced_bonus");
+pub(crate) const OVERFLOW: ModifierKey = ModifierKey::new("jingliu.overflow");
+const IGNORE: ModifierKey = ModifierKey::new("jingliu.defense_ignore");
 const ICE: DamageElement = DamageElement::Fixed {
     element: Element::Ice,
 };
@@ -41,51 +47,32 @@ fn check(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
         right: n(value),
     }
 }
-fn has(id: &str, target: Target) -> Condition {
-    Condition::HasModifier {
+fn has(id: ModifierKey, target: Target) -> Condition {
+    Condition::OwnerHasModifier {
         id: id.into(),
         target,
     }
 }
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
-fn add(id: &str) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        stacks: n(1.),
-        target: SelfUnit,
-    }
-}
-fn remove(id: &str) -> Effect {
+/// 撤销自身持有的指定状态。
+pub(crate) fn remove(id: ModifierKey) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target: SelfUnit,
         from_any_source: false,
     }
 }
-fn prop(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
-    }
-}
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     timed: bool,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
-                max_stacks: if id == MOON { 5 } else { 1 },
+                max_stacks: if id == MOON { MOON_LIMIT } else { 1 },
                 stack_mode: StackMode::AddBySource,
                 lifetime: timed.then_some(Lifetime {
                     event: BattleEvent::TurnEnd,
@@ -135,7 +122,7 @@ fn entry_condition() -> Condition {
 }
 fn entry_effects(b: &CharacterBuild) -> Vec<Effect> {
     vec![
-        add(FORM),
+        grant(FORM, SelfUnit),
         SYZYGY.set(Expr::Minimum {
             left: Expr::Add {
                 left: SYZYGY.read().into(),
@@ -162,23 +149,35 @@ fn gain(b: &CharacterBuild) -> Vec<Effect> {
         condition: check(SYZYGY, Comparison::Less, syzygy_limit(b)),
         then_effects: vec![change(SYZYGY, 1.), Effect::request_insert_effects(ENTER)],
         else_effects: if b.traces.b3 {
-            vec![add(OVERFLOW)]
+            vec![grant(OVERFLOW, SelfUnit)]
         } else {
             vec![]
         },
     }]
 }
 
-fn loss(extra: Vec<Effect>) -> Vec<Effect> {
-    let mut effects = vec![when(
+/// 条件成立且月色未满时追加一层，层数取自镜流自身的月色状态。
+pub(crate) fn gain_moon(condition: Condition) -> Effect {
+    when(
         Condition::All {
             conditions: vec![
-                has(FORM, SelfUnit),
-                check(MOON_STACKS, Comparison::Less, 5.),
+                condition,
+                Condition::Compare {
+                    left: Expr::ModifierStacks {
+                        id: MOON.into(),
+                        target: SelfUnit,
+                    },
+                    comparison: Comparison::Less,
+                    right: n(f64::from(MOON_LIMIT)),
+                },
             ],
         },
-        vec![change(MOON_STACKS, 1.), add(MOON)],
-    )];
+        vec![grant(MOON, SelfUnit)],
+    )
+}
+
+fn loss(extra: Vec<Effect>) -> Vec<Effect> {
+    let mut effects = vec![gain_moon(has(FORM, SelfUnit))];
     effects.extend(extra);
     vec![when(Condition::EventTargetInTeam, effects)]
 }
@@ -204,12 +203,12 @@ fn hit(
     b: &CharacterBuild,
     target: Target,
     attack_type: AttackType,
-    ratio: f64,
+    ratio: Expr,
     stance: f64,
 ) -> Vec<Effect> {
     let mut effects = vec![Effect::ElementalDamage {
         scale: Scale::MaxHp,
-        ratio: n(ratio),
+        ratio,
         flat: n(0.),
         element: ICE,
         attack_type,
@@ -233,34 +232,41 @@ fn hit(
 fn start(b: &CharacterBuild) -> Vec<Effect> {
     let mut effects = vec![when(
         has(OVERFLOW, SelfUnit),
-        vec![remove(OVERFLOW), add(IGNORE)],
+        vec![remove(OVERFLOW), grant(IGNORE, SelfUnit)],
     )];
     if b.eidolons >= 1 {
-        effects.push(add(E1));
+        effects.push(grant(E1, SelfUnit));
     }
     effects
 }
+/// 开始强化攻击，消耗二魂提供的下一次强化战技增益。
 pub(crate) fn before_attack(b: &CharacterBuild) -> Vec<Effect> {
     let mut effects = start(b);
     if b.eidolons >= 2 {
-        effects.push(when(has(E2, SelfUnit), vec![remove(E2), add(BOOST)]));
+        effects.push(when(
+            has(E2, SelfUnit),
+            vec![remove(E2), grant(BOOST, SelfUnit)],
+        ));
     }
     effects
 }
+/// 在攻击结束后撤销当次穿防和强化增益。
 pub(crate) fn after_attack() -> Vec<Effect> {
     vec![remove(IGNORE), remove(BOOST)]
 }
-pub(crate) fn extra_hit_part(b: &CharacterBuild, weight: f64) -> Vec<Effect> {
+/// 按当前段权重分配一魂的主目标额外伤害。
+fn extra_hit_part(b: &CharacterBuild, weight: f64) -> Vec<Effect> {
     if b.eidolons < 1 {
         return vec![];
     }
-    hit(b, AbilityTarget, AttackType::Direct, 0.8 * weight, 0.)
+    hit(b, AbilityTarget, AttackType::Direct, n(0.8 * weight), 0.)
 }
 
 fn skill_ratio(b: &CharacterBuild) -> f64 {
     0.75 + 0.075 * growth(b.levels.skill + 2 * u8::from(b.eidolons >= 5))
 }
-fn normal(b: &CharacterBuild, basic: bool) -> Action {
+fn normal(b: &CharacterBuild, action: ActionKey) -> Action {
+    let basic = action == BASIC;
     let mut effects = vec![];
     if basic {
         let level = b.levels.basic + u8::from(b.eidolons >= 5);
@@ -269,7 +275,7 @@ fn normal(b: &CharacterBuild, basic: bool) -> Action {
                 b,
                 AbilityTarget,
                 AttackType::Direct,
-                w * (0.25 + 0.05 * f64::from(level - 1)),
+                n(w * (0.25 + 0.05 * f64::from(level - 1))),
                 10. * w,
             ));
         }
@@ -278,7 +284,7 @@ fn normal(b: &CharacterBuild, basic: bool) -> Action {
             b,
             AbilityTarget,
             AttackType::Direct,
-            skill_ratio(b),
+            n(skill_ratio(b)),
             20.,
         ));
     }
@@ -287,12 +293,7 @@ fn normal(b: &CharacterBuild, basic: bool) -> Action {
         effects.extend(gain(b));
     }
     Action {
-        id: if basic {
-            "jingliu.basic"
-        } else {
-            "jingliu.skill"
-        }
-        .into(),
+        id: action.into(),
         kind: if basic {
             ActionKind::Basic
         } else {
@@ -305,32 +306,43 @@ fn normal(b: &CharacterBuild, basic: bool) -> Action {
         effects,
     }
 }
-fn enhanced(b: &CharacterBuild) -> Action {
-    let mut effects = vec![drain()];
-    effects.extend(before_attack(b));
-    let ratio = skill_ratio(b);
-    for w in [0.1, 0.1, 0.1, 0.2, 0.5] {
+
+/// 按五段权重依次加入主目标、相邻目标和一魂附伤。倍率函数接收当前段占比。
+pub(crate) fn enhanced_hits(
+    b: &CharacterBuild,
+    effects: &mut Vec<Effect>,
+    ratios: impl Fn(f64) -> (Expr, Expr),
+) {
+    for weight in [0.1, 0.1, 0.1, 0.2, 0.5] {
+        let (main, adjacent) = ratios(weight);
         effects.extend(hit(
             b,
             AbilityTarget,
             AttackType::Direct,
-            ratio * w,
-            20. * w,
+            main,
+            20. * weight,
         ));
         effects.push(splash(hit(
             b,
             ContextTarget,
             AttackType::Direct,
-            ratio * w * 0.5,
-            10. * w,
+            adjacent,
+            10. * weight,
         )));
-        effects.extend(extra_hit_part(b, w));
+        effects.extend(extra_hit_part(b, weight));
     }
     effects.push(Effect::AttackFinish);
+}
+
+fn enhanced(b: &CharacterBuild) -> Action {
+    let mut effects = vec![drain()];
+    effects.extend(before_attack(b));
+    let ratio = skill_ratio(b);
+    enhanced_hits(b, &mut effects, |w| (n(ratio * w), n(ratio * w * 0.5)));
     effects.extend(after_attack());
     effects.push(change(SYZYGY, -1.));
     Action {
-        id: "jingliu.enhanced".into(),
+        id: ENHANCED.into(),
         kind: ActionKind::Skill,
         sp_cost: 0,
         sp_gain: 0,
@@ -342,24 +354,24 @@ fn enhanced(b: &CharacterBuild) -> Action {
 fn ultimate(b: &CharacterBuild, mut effects: Vec<Effect>, award: Vec<Effect>) -> Action {
     let ratio = 0.9 + 0.09 * growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
     effects.extend(start(b));
-    effects.extend(hit(b, AbilityTarget, AttackType::Ultimate, ratio, 20.));
+    effects.extend(hit(b, AbilityTarget, AttackType::Ultimate, n(ratio), 20.));
     effects.push(splash(hit(
         b,
         ContextTarget,
         AttackType::Ultimate,
-        ratio * 0.5,
+        n(ratio * 0.5),
         20.,
     )));
     if b.eidolons >= 1 {
-        effects.extend(hit(b, AbilityTarget, AttackType::Ultimate, 0.8, 0.));
+        effects.extend(hit(b, AbilityTarget, AttackType::Ultimate, n(0.8), 0.));
     }
     effects.extend([Effect::AttackFinish, remove(IGNORE)]);
     if b.eidolons >= 2 {
-        effects.push(add(E2));
+        effects.push(grant(E2, SelfUnit));
     }
     effects.extend(award);
     Action {
-        id: "jingliu.ultimate".into(),
+        id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -369,14 +381,7 @@ fn ultimate(b: &CharacterBuild, mut effects: Vec<Effect>, award: Vec<Effect>) ->
     }
 }
 
-fn common(
-    scene: &mut CharacterSetup<'_>,
-    keys: &[VariableKey],
-    on_loss: Vec<Effect>,
-) -> Result<(), String> {
-    for &key in keys {
-        scene.set_variable(key, 0.)?;
-    }
+fn common(scene: &mut CharacterSetup<'_>, on_loss: Vec<Effect>) -> Result<(), String> {
     define(scene, E1, vec![prop(Property::CritDamage, 0.36)], true)?;
     define(scene, E2, vec![], false)?;
     define(scene, BOOST, vec![prop(Property::DamageBonus, 0.8)], false)?;
@@ -396,13 +401,14 @@ fn common(
     Ok(())
 }
 
+/// 将终结技绑定到调用方提供的扣血和朔望获取效果。
 pub(crate) fn install_ultimate(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     consumption: Vec<Effect>,
     award: Vec<Effect>,
 ) -> Result<(), String> {
-    common(scene, &[MOON_STACKS], vec![])?;
+    common(scene, vec![])?;
     scene.set_actions(vec![ultimate(b, consumption, award)]);
     Ok(())
 }
@@ -458,6 +464,7 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
     Ok(())
 }
 
+/// 登记强化本体的普通与转魄动作，并在插入窗口结束后检查是否退出转魄。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let mut award = vec![COUNT.set(n(0.))];
     award.extend(gain(b));
@@ -465,7 +472,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         change(COUNT, 1.),
         when(check(COUNT, Comparison::GreaterEqual, 20.), award),
     ];
-    common(scene, &[MOON_STACKS, COUNT, SYZYGY, TURN], on_loss)?;
+    for key in [SYZYGY, COUNT, TURN] {
+        scene.set_variable(key, 0.)?;
+    }
+    common(scene, on_loss)?;
     let level = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
     let mut form = vec![prop(
         Property::Bonus(Attribute::CritRate),
@@ -486,18 +496,14 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     define(scene, FORM, form, false)?;
     let moon = 0.22 + 0.022 * level + if b.eidolons >= 4 { 0.2 } else { 0. };
     define(scene, MOON, vec![prop(Property::CritDamage, moon)], false)?;
-    for (action, active) in [
-        ("jingliu.basic", false),
-        ("jingliu.skill", false),
-        ("jingliu.enhanced", true),
-    ] {
-        if !scene.require_action_modifier(action, FORM, active) {
+    for (action, active) in [(BASIC, false), (SKILL, false), (ENHANCED, true)] {
+        if !scene.require_action_modifier(action.name(), FORM.name(), active) {
             return Err(format!("conflicting Jingliu action {action:?}"));
         }
     }
     listen(scene, BattleEvent::TurnStart, true, vec![TURN.set(n(1.))]);
     // 达标时登记，实际入态在插入窗口。转阶段暂时失去目标或受控时，保留朔望等待复查。
-    scene.set_insert_ability_priority(ENTER, InsertAbilityPriority::BuffSelf);
+    scene.set_insert_ability_priority(ENTER.name(), InsertAbilityPriority::BuffSelf);
     listen(
         scene,
         BattleEvent::WaveStart,
@@ -516,7 +522,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             Condition::All {
                 conditions: vec![has(FORM, SelfUnit), check(SYZYGY, Comparison::Equal, 0.)],
             },
-            vec![remove(FORM), remove(MOON), MOON_STACKS.set(n(0.))],
+            vec![remove(FORM), remove(MOON)],
         )];
         if event == BattleEvent::TurnEnd {
             effects.push(TURN.set(n(0.)));
@@ -527,19 +533,14 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         scene,
         BattleEvent::Death,
         true,
-        vec![
-            SYZYGY.set(n(0.)),
-            COUNT.set(n(0.)),
-            MOON_STACKS.set(n(0.)),
-            TURN.set(n(0.)),
-        ],
+        vec![SYZYGY.set(n(0.)), COUNT.set(n(0.)), TURN.set(n(0.))],
     );
     if b.technique {
         technique(scene, b)?;
     }
     scene.set_actions(vec![
-        normal(b, false),
-        normal(b, true),
+        normal(b, SKILL),
+        normal(b, BASIC),
         enhanced(b),
         ultimate(b, vec![drain()], gain(b)),
         Action::insert_effects(ENTER, entry_effects(b)),
