@@ -439,6 +439,11 @@ impl<F: DamageFormula> State<'_, F> {
                             || self.regarded_hit_attack_type(i, original) == Some(AttackType::Insert)
                     })
             }),
+            Condition::OtherAlliedSummonAction => self.action_caster().is_some_and(|caster| {
+                self.units[caster.index()].ally == self.units[actor.index()].ally
+                    && (self.memosprite_owner(caster).is_some()
+                        || (caster != actor && self.acting_unit().is_none()))
+            }),
             Condition::OwnSummonTurn => self.turn.is_some_and(|turn| {
                 matches!(self.axes[turn.axis()].kind, AxisKind::Summon { owner, .. } if owner == actor)
             }),

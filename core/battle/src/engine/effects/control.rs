@@ -44,7 +44,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 检查救援与普通插入效果共用的行动权限，包括不可驱散控制和击破控制。
-    pub(super) fn can_rescue(&self, actor: UnitId) -> bool {
+    pub(in crate::engine) fn can_rescue(&self, actor: UnitId) -> bool {
         let unit = &self.units[actor.index()];
         self.can_act(actor)
             && !self.mutual_controlled(actor)

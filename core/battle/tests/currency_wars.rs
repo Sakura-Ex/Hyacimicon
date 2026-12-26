@@ -33,6 +33,7 @@ mod imbibitor_lunae;
 mod installation;
 mod jade;
 mod jiaoqiu;
+mod jing_yuan;
 mod jingliu;
 mod kafka;
 mod lineup;

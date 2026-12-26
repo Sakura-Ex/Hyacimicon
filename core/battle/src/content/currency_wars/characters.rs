@@ -81,6 +81,7 @@ pub(crate) mod elation {
 pub(crate) mod erudition {
     pub(crate) mod himeko_departure;
     pub(crate) mod jade_back;
+    pub(crate) mod jing_yuan;
     pub(crate) mod rappa;
     pub(crate) mod serval;
     pub(crate) mod the_herta;

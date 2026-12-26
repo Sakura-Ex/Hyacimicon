@@ -282,6 +282,23 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 景元本体。神君在组装时登记为独立行动轴。
+const JING_YUAN: CharacterRegistration = CharacterRegistration {
+    id: 1204,
+    #[cfg(feature = "diagnostics")]
+    name: "景元",
+    growth: STANDARD,
+    base_id: 1204,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::content::characters::erudition::jing_yuan::install,
+};
+
 /// 托帕持有技能和能量，账账作为该实例的独立召唤物行动。
 const TOPAZ: CharacterRegistration = CharacterRegistration {
     id: 1112,
@@ -1256,6 +1273,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 75.,
         install: crate::content::currency_wars::characters::hunt::ashveil_back::assembly::install,
         ..ASHVEIL
+    },
+    JING_YUAN,
+    CharacterRegistration {
+        id: 120402,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::content::currency_wars::characters::erudition::jing_yuan::install,
+        ..JING_YUAN
     },
     TOPAZ,
     CharacterRegistration {

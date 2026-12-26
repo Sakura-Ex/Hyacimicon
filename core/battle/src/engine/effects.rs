@@ -577,6 +577,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 immediate,
             } => self.deploy_single_use_summon(actor, id.into(), immediate)?,
+            Effect::ResumeSummon => {
+                let mut active = self.summons.iter().enumerate().filter(|(_, summon)| {
+                    let axis = &self.axes[summon.axis];
+                    axis.unit() == actor
+                        && axis.active(&self.units)
+                        && !matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+                });
+                if let Some((index, _)) = active.next() {
+                    if active.next().is_some() {
+                        return Err("resume requires one active permanent summon".into());
+                    }
+                    self.enqueue_summon(actor, SummonId(index))?;
+                }
+            }
             Effect::ControlSummon {
                 ref id,
                 active,

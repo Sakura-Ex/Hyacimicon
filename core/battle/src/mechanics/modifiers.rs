@@ -190,6 +190,10 @@ pub enum Property {
     SummonSpeedAddedRatio,
     /// 传统召唤物出手时，在主人无视防御的基础上额外加算。
     SummonDefenseIgnore,
+    /// 传统召唤物或忆灵实际出手时计入增伤。
+    SummonDamageBonus,
+    /// 主人受到控制时跳过其传统召唤物的行动。
+    SummonRequiresUncontrolledOwner,
     /// 正值使整条状态退出忆灵的动态继承与召唤快照，独立施加的状态仍生效。
     ExcludeFromInheritance,
     /// 持有者被推离行动点时移除本状态，正常开始行动的清理由回合计时负责。

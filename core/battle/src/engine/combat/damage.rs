@@ -639,6 +639,15 @@ impl<F: DamageFormula> State<'_, F> {
     fn attack_stats(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor.index()].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
+        if self.memosprite_owner(actor).is_some()
+            || self
+                .current_summon
+                .is_some_and(|id| self.axes[self.summons[id.0].axis].unit() == actor)
+        {
+            stats.damage_bonus += self.units[actor.index()]
+                .modifiers
+                .delta(Property::SummonDamageBonus)?;
+        }
         stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
         stats.defense_ignore = self.attack_defense_ignore(actor)?;
         stats.resistance_penetration = self.resistance_penetration(actor, element)?;
