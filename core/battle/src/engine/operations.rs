@@ -1540,6 +1540,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary_target
         } else if let Some(id) = slot {
             self.bind_primary(actor, id, primary_target)?
+        } else if let Some((_, rule)) = summon
+            .and_then(|id| self.summons[id.0].designation)
+            .filter(|(owner, _)| *owner == self.units[actor.index()].spec.rule_id)
+        {
+            self.designated_primary(actor, rule)?
         } else {
             primary_target
                 .or_else(|| self.companion_target(actor, action))

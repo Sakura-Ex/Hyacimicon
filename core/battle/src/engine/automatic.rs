@@ -239,6 +239,16 @@ impl<F: DamageFormula> State<'_, F> {
         Err("transformation policy declined all legal actions".into())
     }
 
+    pub(super) fn designated_primary(
+        &self,
+        actor: UnitId,
+        rule: &DesignationRules,
+    ) -> Result<Option<UnitId>, String> {
+        rule.choose_ally(self.teammates(actor))
+            .map(Some)
+            .ok_or_else(|| "missing selectable teammate".into())
+    }
+
     /// 调用方省略主目标时沿用内置选人。显式指定时由执行入口校验。
     pub(super) fn default_primary(
         &mut self,
@@ -248,10 +258,7 @@ impl<F: DamageFormula> State<'_, F> {
         let action = self.units[actor.index()].spec.actions.get(id);
         let selection = self.selection(actor, id);
         if let Some(rule) = selection.designation {
-            return rule
-                .choose_ally(self.teammates(actor))
-                .map(Some)
-                .ok_or_else(|| "missing selectable teammate".into());
+            return self.designated_primary(actor, rule);
         }
         let friendly = self.targets_allies(actor, id);
         if friendly {

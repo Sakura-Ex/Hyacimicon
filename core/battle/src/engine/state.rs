@@ -1449,6 +1449,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || control == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
+                designation: self.input.mechanics.finale.as_ref().and_then(|f| {
+                    f.designation
+                        .as_ref()
+                        .filter(|r| r.action == action.id)
+                        .map(|r| (f.owner, r))
+                }),
                 axis,
                 controlled: control.is_some(),
                 base_speed: speed,
