@@ -292,9 +292,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action,
                 own: true,
             },
-            action
-                .action()
-                .ok_or("performer attack requires an action")?,
+            action.action(),
             attack,
         )
     }
