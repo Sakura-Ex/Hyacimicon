@@ -768,6 +768,7 @@ impl Scenario {
         let mut moment = team.input.moment.take();
         let mut after_install = setup::AfterInstall::default();
         let first_sprite = scene.mechanics.memosprites.len();
+        crate::content::currency_wars::healing_trait::install(scene, &team)?;
         for &(i, build, reg) in &registered {
             let mut setup = scene.character_setup(i, &entities, &mut moment, &mut after_install);
             (reg.install)(&mut setup, build, reg, &team)?;

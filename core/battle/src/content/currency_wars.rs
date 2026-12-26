@@ -8,6 +8,7 @@ mod aglaea_tests;
 pub(crate) mod break_trait;
 pub(crate) mod characters;
 pub(crate) mod fire_thief;
+pub(crate) mod healing_trait;
 pub(crate) mod soulglad;
 pub(crate) mod twin_dragons;
 

@@ -257,38 +257,18 @@ pub(crate) fn install(
         8 => (1.8, 4.),
         x => return Err(format!("invalid summon threshold {x}")),
     };
-    let healing = match threshold(scene, 201002) {
-        0 => 0.,
-        2 => 0.2,
-        4 => 0.4,
-        6 => 0.6,
-        x => return Err(format!("invalid healing threshold {x}")),
-    };
     let base_strength = [175., 245., 400.][i];
     scene
         .set_panel_base(Some(base_strength), Some(base_strength), 0.25, 0.)
         .map_err(|_| "missing Hyacine panel")?;
     scene.add_front_strength(strength);
     scene.add_back_strength(strength);
-    if healing > 0. {
-        scene.add_team_reduction(0.12);
-        if healing == 0.6 {
-            scene.add_team_damage_bonus(0.6);
-        }
-    }
     scene.prepare_ally_speeds();
     scene.set_variable(RAINBOW, 1.)?;
     let rainbow = rainbow(scene, input, i);
     sky(scene, input, i, back, power)?;
-    if power > 0. || healing > 0. {
-        let mut properties = vec![];
-        if power > 0. {
-            properties.push(bonus(Property::MaxHpRatio, 0.2));
-        }
-        if healing > 0. {
-            properties.push(bonus(Property::Bonus(Attribute::HealingBonus), healing));
-        }
-        define(scene, TRAITS, properties)?;
+    if power > 0. {
+        define(scene, TRAITS, vec![bonus(Property::MaxHpRatio, 0.2)])?;
         let mut revive = trigger(
             input,
             BattleEvent::Revive,

@@ -49,12 +49,6 @@ impl CharacterSetup<'_> {
             .insert(self.allies[self.index].id, form);
     }
 
-    pub(crate) fn add_team_reduction(&mut self, reduction: f64) {
-        for panel in &mut self.mechanics.currency_wars {
-            panel.reductions.push(reduction);
-        }
-    }
-
     pub(crate) fn cyrene_heirs(&self, team: &Team) -> Result<Vec<Heir>, String> {
         let ids = team.base_ids();
         if ids.get(&self.owner()) != Some(&cyrene::BASE_ID) {

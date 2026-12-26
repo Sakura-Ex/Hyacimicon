@@ -355,3 +355,38 @@ fn back_row_earns_ten_energy_on_natural_fuyuan_turn() {
     close(loss(&r, 0), 62.);
     close(r.elapsed_av, 8000. / 90.);
 }
+
+#[test]
+fn healing_trait_uses_membership_even_without_lingsha_or_hyacine() {
+    for tier in [0, 2, 4, 6] {
+        let mut s = raw(Front, 1, 100.);
+        let mut team = TeamBuild {
+            trait_status: vec![LineupTrait {
+                id: Some(201002),
+                members: tier,
+                active_threshold: tier,
+            }],
+            ..Default::default()
+        };
+        team.member_traits.insert(A, vec![201002, 201002]);
+        s.allies[1].stats.healing_bonus = 0.1;
+        s.install_lineup_with_fixed_allies(&[build(121002)], team)
+            .unwrap();
+        close(s.allies[0].stats.healing_bonus, 0.);
+        close(s.allies[1].stats.healing_bonus, 0.1 + tier as f64 / 10.);
+        let panel = &s.mechanics.currency_wars[1];
+        assert_eq!(
+            panel.reductions,
+            if tier == 0 { vec![] } else { vec![0.12] }
+        );
+        close(panel.damage_bonus, if tier == 6 { 0.6 } else { 0. });
+    }
+}
+
+#[test]
+fn trace_and_season_rescue_share_the_hit_but_keep_independent_charges() {
+    let r = incoming(S2, 501., true, 3);
+    close(r.elapsed_av, 50.);
+    close(loss(&r, 0), 60.);
+    close(state(&r, A).hp, 1000.);
+}

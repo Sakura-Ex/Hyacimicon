@@ -10,7 +10,7 @@ pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     _: &CharacterRegistration,
-    team: &Team,
+    _: &Team,
 ) -> Result<(), String> {
     let i = usize::from(b.stars - 1);
     let strength = [100., 160., 220., 280.][i];
@@ -31,19 +31,6 @@ pub(crate) fn install(
         x => return Err(format!("invalid Lingsha area damage threshold {x}")),
     };
     let mut r = Rates::new(b);
-    r.healing_bonus = match threshold(201002) {
-        0 => 0.,
-        2 => 0.2,
-        4 => 0.4,
-        6 => 0.6,
-        x => return Err(format!("invalid Lingsha healing threshold {x}")),
-    };
-    if r.healing_bonus > 0. && !team.base_ids().values().any(|&base| base == 1409) {
-        scene.add_team_reduction(0.12);
-        if r.healing_bonus == 0.6 {
-            scene.add_team_damage_bonus(0.6);
-        }
-    }
     scene.add_front_strength(bonus);
     scene.add_back_strength(bonus);
     r.wars = true;

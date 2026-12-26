@@ -59,7 +59,6 @@ pub(crate) struct Rates {
     pub(crate) speed: f64,
     pub(crate) wars: bool,
     pub(crate) back: bool,
-    pub(crate) healing_bonus: f64,
 }
 
 fn healing(level: u8, base: f64, flat: f64) -> Healing {
@@ -94,7 +93,6 @@ impl Rates {
             speed: 90.,
             wars: false,
             back: false,
-            healing_bonus: 0.,
         }
     }
 
@@ -461,7 +459,7 @@ fn emergency(
     if r.wars {
         register(scene, WARS_CD, 1, vec![])?;
         let scan = lowest(
-            TargetArea::RosterRow(BattleRow::Front),
+            TargetArea::RosterRowIncludingUnselectable(BattleRow::Front),
             vec![when(
                 low(ContextTarget, Comparison::Less, 0.5),
                 vec![grant(WARS_CD, SelfUnit), control(id, true, true)],
@@ -473,7 +471,7 @@ fn emergency(
             vec![when(
                 Condition::All {
                     conditions: vec![
-                        Condition::EnemyAttackHitFront,
+                        Condition::EventSourceIsEnemy,
                         not(has(WARS_CD, SelfUnit)),
                         Condition::HasSummon { target: SelfUnit },
                     ],
@@ -499,12 +497,6 @@ fn buffs(
             0.25 * scene.owner_base_attack(),
         ));
         props.push(conversion(b, Attribute::HealingBonus, 0.1));
-    }
-    if r.healing_bonus > 0. {
-        props.push(change(
-            Property::Bonus(Attribute::HealingBonus),
-            r.healing_bonus,
-        ));
     }
     if b.eidolons >= 1 {
         props.push(change(Property::BreakEfficiency, 0.5));
