@@ -732,3 +732,39 @@ fn fork_keeps_waveflair_heat_and_diagnostic_names_local_to_each_choice() {
         }
     }
 }
+
+#[test]
+fn manifold_uses_ahas_second_rank_instead_of_the_game_mode() {
+    for (id, aha) in [(1513, 1511), (151302, 151112)] {
+        for rank in [0, 2] {
+            let mut s = super::elation_scene(
+                vec![
+                    (unit(UnitId(0), 90.), Front),
+                    (unit(UnitId(1), 95.), Front),
+                    (unit(UnitId(2), 400.), Front),
+                ],
+                1,
+                id == 1513,
+            );
+            s.allies[2].actions = vec![action("peer", vec![damage(1., Target::AllEnemies)])];
+            let mut a = super::elation_build(UnitId(1), aha);
+            a.eidolons = rank;
+            let mut wave = build(id);
+            wave.traces.b2 = true;
+            s.install_lineup_with_fixed_allies(&[wave, a], team(1.))
+                .unwrap();
+            let promote = war_buff(&mut s, AHA_MANIFOLD, &[]);
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(1),
+                BattleEvent::BattleStart,
+                vec![promote],
+            ));
+            let r = simulate(&s, 42).unwrap();
+            close(heat(&r), if rank == 2 { 3. } else { 2. });
+            close(
+                state(&r, UnitId(2)).speed,
+                400. * if rank == 2 { 1.25 } else { 1.15 },
+            );
+        }
+    }
+}

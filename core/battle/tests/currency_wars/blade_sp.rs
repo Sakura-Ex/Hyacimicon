@@ -903,3 +903,32 @@ fn zone_closes_for_restricted_holders_on_timeout_or_death_prevention() {
         }
     }
 }
+
+#[test]
+fn removing_the_forged_sword_removes_both_the_buff_and_the_extra_hit() {
+    let mut s = holder(1, false, 0., false);
+    let sword = s
+        .mechanics
+        .modifier_definitions
+        .keys()
+        .find(|k| k.ends_with("/forge"))
+        .unwrap()
+        .clone();
+    let basic = s.allies[1]
+        .actions
+        .iter_mut()
+        .find(|a| a.kind == ActionKind::Basic)
+        .unwrap();
+    basic.effects.insert(
+        0,
+        Effect::RemoveModifier {
+            id: sword,
+            target: Target::SelfUnit,
+            from_any_source: true,
+        },
+    );
+    let r = play(&s, &[(1, ActionKind::Basic, Some(UnitId(4)))]);
+    for (id, amount) in [(3, 150.), (4, 300.), (5, 150.)] {
+        close(loss(&r, UnitId(id)), amount);
+    }
+}

@@ -51,6 +51,37 @@ pub(super) fn bind(scene: &mut CharacterSetup<'_>, previous: u32) -> Result<(), 
             vec![guard(1.), Effect::GainBanger { amount: energy }, guard(0.)],
         );
     }
+    let temporary = [OVERFLOW, PROGRESS, BOOST].map(|slot| KEYS[slot.index()]);
+    scene.add_persistent_listener(
+        Condition::All {
+            conditions: vec![
+                Condition::Not {
+                    condition: Condition::ElationPromoted.into(),
+                },
+                Condition::Any {
+                    conditions: temporary
+                        .into_iter()
+                        .map(|key| Condition::Compare {
+                            left: Expr::Variable { key: key.into() },
+                            comparison: Comparison::Greater,
+                            right: n(0.),
+                        })
+                        .collect(),
+                },
+            ],
+        },
+        PersistentResponse::Effects {
+            id: "evanescia/end_promotion".into(),
+            effects: temporary
+                .into_iter()
+                .map(|key| Effect::SetDynamicValue {
+                    key: key.into(),
+                    value: n(0.),
+                    target: Target::SelfUnit,
+                })
+                .collect(),
+        },
+    );
     scene.set_insert_ability_priority(FOX.name(), InsertAbilityPriority::Attack);
     scene.add_persistent_listener(
         Condition::Compare {

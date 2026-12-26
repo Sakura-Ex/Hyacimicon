@@ -45,7 +45,7 @@ pub(crate) fn install(
             3 => 25.,
             _ => 0.,
         },
-        ..AventurineSp::common(input)
+        ..AventurineSp::common(input, team)
     };
     assembly::install_with(scene, input, kit, 1.)
 }

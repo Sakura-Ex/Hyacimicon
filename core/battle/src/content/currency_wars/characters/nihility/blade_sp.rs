@@ -127,20 +127,26 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
         scene,
         BattleEvent::AttackCompleted,
         Some(holder),
-        vec![Effect::RetargetAttackRandom {
-            effects: vec![Effect::AdditionalDamage {
-                from_context: false,
-                scale: Scale::MaxHp,
-                ratio: n([1.2, 1.5, 2.16][star] * factor),
-                flat: n(0.),
-                element: DamageElement::Fixed { element },
-                attack_type: AttackType::Pursued,
-                can_crit: true,
-                counts_as_hit: false,
-                target: ContextTarget,
+        vec![when(
+            Condition::HasModifier {
+                id: sword,
+                target: Target::EventSource,
+            },
+            vec![Effect::RetargetAttackRandom {
+                effects: vec![Effect::AdditionalDamage {
+                    from_context: false,
+                    scale: Scale::MaxHp,
+                    ratio: n([1.2, 1.5, 2.16][star] * factor),
+                    flat: n(0.),
+                    element: DamageElement::Fixed { element },
+                    attack_type: AttackType::Pursued,
+                    can_crit: true,
+                    counts_as_hit: false,
+                    target: ContextTarget,
+                }],
+                empty_effects: vec![],
             }],
-            empty_effects: vec![],
-        }],
+        )],
     );
     Ok(())
 }

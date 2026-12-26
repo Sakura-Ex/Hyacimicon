@@ -327,3 +327,52 @@ fn promoted_overflow_is_banked_before_cast_and_consumed_once() {
         }
     }
 }
+
+#[test]
+fn leaving_manifold_discards_unspent_overflow_on_both_rows() {
+    for row in [Front, Back] {
+        for expire in [false, true] {
+            let mut s = elation_scene(
+                vec![(unit(UnitId(0), 90.), row), (unit(UnitId(1), 100.), Front)],
+                1,
+                false,
+            );
+            let mut eve = elation_build(UnitId(0), 150502);
+            eve.initial_energy = Some(480.);
+            let aha = elation_build(UnitId(1), 151112);
+            s.install_lineup(&[eve, aha], elation_team(1.)).unwrap();
+            let promote = war_buff(&mut s, AHA_MANIFOLD, &[]);
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(1),
+                BattleEvent::BattleStart,
+                vec![promote],
+            ));
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                BattleEvent::BattleStart,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 300.,
+                }],
+            ));
+            if expire {
+                s.mechanics.register_trigger(Trigger::new(
+                    UnitId(1),
+                    BattleEvent::BattleStart,
+                    vec![Effect::RevokeModifier {
+                        id: AHA_MANIFOLD.into(),
+                    }],
+                ));
+            }
+            let r = if row == Front {
+                play(&s, &[(0, Ultimate, None)])
+            } else {
+                simulate(&s, 42).unwrap()
+            };
+            close(
+                state(&r, UnitId(0)).energy,
+                if expire { 245. } else { 305. },
+            );
+        }
+    }
+}

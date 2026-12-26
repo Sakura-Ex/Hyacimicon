@@ -89,6 +89,8 @@ pub struct AventurineSp {
     pub(crate) rank: u8,
     pub(crate) speed_trace: bool,
     pub(crate) dream: bool,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub(crate) enhanced_manifold: bool,
     pub(crate) reactions: Reactions,
     pub(crate) team_elation: f64,
     pub(crate) own_elation: f64,
@@ -98,16 +100,23 @@ pub struct AventurineSp {
 }
 
 impl AventurineSp {
-    pub(crate) fn common(b: &CharacterBuild) -> Self {
+    pub(crate) fn common(b: &CharacterBuild, team: &Team) -> Self {
         Self {
             rank: b.eidolons,
             speed_trace: b.traces.b1,
             dream: b.traces.b3,
+            enhanced_manifold: super::aha::enhanced_passive(team),
             ..Default::default()
         }
     }
-    pub(crate) fn promotion(self, promoted: bool) -> bool {
-        promoted && self.reactions.promotion_bonus
+    fn promotion(self, promoted: bool) -> (f64, f64) {
+        if !promoted || !self.reactions.promotion_bonus {
+            (0., 0.)
+        } else if self.enhanced_manifold {
+            (0.25, 2.)
+        } else {
+            (0.15, 1.)
+        }
     }
     pub(crate) fn speed_elation(self, speed: f64) -> f64 {
         if self.speed_trace && speed >= 140. {

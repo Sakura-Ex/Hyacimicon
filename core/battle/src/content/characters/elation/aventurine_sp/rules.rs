@@ -29,26 +29,6 @@ impl Reward {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Promotion {
-    active: bool,
-    enhanced: bool,
-}
-impl Promotion {
-    fn new(active: bool, enhanced: bool) -> Self {
-        Self { active, enhanced }
-    }
-
-    fn values(self) -> (f64, f64) {
-        if !self.active {
-            (0., 0.)
-        } else if self.enhanced {
-            (0.25, 2.)
-        } else {
-            (0.15, 1.)
-        }
-    }
-}
 const HEAT: ResourceId = ResourceId::new(0);
 const SPENT: ResourceId = ResourceId::new(1);
 const CASTS: ResourceId = ResourceId::new(2);
@@ -161,9 +141,7 @@ impl Bonus for AventurineSp {
             }
             Attribute::CritDamage if p.own && self.dream => 0.48,
             Attribute::ResistancePenetration if p.own && self.rank >= 1 => 0.24,
-            Attribute::Speed if p.front && self.promotion(p.promoted) => {
-                p.base_speed * Promotion::new(p.promoted, p.enhanced).values().0
-            }
+            Attribute::Speed if p.front => p.base_speed * self.promotion(p.promoted).0,
             _ => 0.,
         }
     }
@@ -191,10 +169,7 @@ impl OnAction<AttackEnd> for AventurineSp {
         _: Option<&str>,
         AttackEnd(insert_hit): AttackEnd,
     ) -> Result<(), String> {
-        let (own, front) = (ctx.own(), ctx.front());
-        let promotion = Promotion::new(ctx.promoted(), ctx.enhanced());
-        self.attack(ctx, own, front, promotion, insert_hit)
-            .apply(ctx)
+        self.attack(ctx, insert_hit).apply(ctx)
     }
 }
 impl OnAction<ActionEnd> for AventurineSp {
@@ -245,25 +220,18 @@ impl Replacement for AventurineSp {
 }
 
 impl AventurineSp {
-    fn attack(
-        self,
-        c: &mut dyn Context,
-        own: bool,
-        front: bool,
-        p: Promotion,
-        insert_hit: bool,
-    ) -> Reward {
+    fn attack(self, c: &mut dyn Context, insert_hit: bool) -> Reward {
         let mut r = Reward {
             points: self.punchlines,
             banger: self.banger,
             ..Default::default()
         };
-        if !own && front {
-            let promoted = self.promotion(p.active);
-            let amount = 1. + if promoted { p.values().1 } else { 0. };
+        if !c.own() && c.front() {
+            let promoted = c.promoted();
+            let amount = 1. + self.promotion(promoted).1;
             self.gain_heat(c.counters_mut(), amount);
             r.points += amount;
-            if self.reactions.ally_reward.active(p.active) {
+            if self.reactions.ally_reward.active(promoted) {
                 r.banger += 2.;
                 r.speed = 25.;
                 r.points += 1.;

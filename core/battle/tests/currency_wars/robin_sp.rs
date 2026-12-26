@@ -551,3 +551,39 @@ fn shared_trait_doubles_the_matching_branch_at_equal_and_higher_attack() {
         }
     }
 }
+
+#[test]
+fn sixth_rank_discards_unspent_overflow_when_fever_expires() {
+    let mut b = build(BASE);
+    b.eidolons = 6;
+    b.technique = true;
+    b.initial_energy = Some(55.);
+    let mut s = install(raw(Front), b);
+    s.max_actions = 20;
+    let mut overflow_seen = false;
+    for tick in 0..=8 {
+        s.max_av = 181. + f64::from(tick) * 10000. / 140.;
+        let r = play(&s, &[(0, Skill, None), (0, Skill, None)]);
+        let overflow = value(&r, "robin_sp.overflow");
+        if !held(&r, OWNER, "robin_sp.fever") {
+            assert!(overflow_seen);
+            close(overflow, 0.);
+            return;
+        }
+        overflow_seen |= overflow > 0.;
+    }
+    panic!("Fever did not expire after eight countdowns");
+}
+
+#[test]
+fn back_musician_does_not_generate_frontline_atmosphere() {
+    let mut s = install(raw(Back), build(S2));
+    s.max_actions = 3;
+    let before = simulate(&s, 42).unwrap();
+    s.max_actions = 4;
+    let after = simulate(&s, 42).unwrap();
+    close(members(&before), 3.);
+    close(mood(&before), 12.);
+    assert!(target_loss(&after, FOE) > target_loss(&before, FOE));
+    close(mood(&after), mood(&before));
+}

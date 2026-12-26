@@ -101,8 +101,15 @@ fn reset_turn() -> Vec<Effect> {
 }
 
 fn sources(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, t: &Tuning) {
-    let eligible = Condition::AlliedSource {
-        row: t.back.then_some(BattleRow::Front),
+    let eligible = if t.back {
+        all(vec![
+            Condition::AlliedSource {
+                row: Some(BattleRow::Front),
+            },
+            not(has(MUSICIAN, EventSource)),
+        ])
+    } else {
+        Condition::AlliedSource { row: None }
     };
     for event in [BattleEvent::TurnStart, BattleEvent::ExtraTurnStart] {
         listen(scene, event, None, reset_turn());
@@ -292,6 +299,9 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, t: &Tu
     }
     listen(scene, BattleEvent::MemospriteEnter, Some(id), enter);
     let mut leave = aura::clear();
+    if b.eidolons >= 6 {
+        leave.push(OVERFLOW.set(n(0.)));
+    }
     leave.extend([
         timer(false),
         MEMBERS.set(n(0.)),

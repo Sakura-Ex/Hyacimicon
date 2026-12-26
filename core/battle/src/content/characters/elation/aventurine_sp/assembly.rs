@@ -9,7 +9,7 @@ pub(crate) fn install(
     team: &Team,
 ) -> Result<(), String> {
     scene.check_aventurine_sp()?;
-    let mut kit = AventurineSp::common(input);
+    let mut kit = AventurineSp::common(input, team);
     if input.traces.b2 {
         let mut partners = scene.participants().filter_map(|(index, unit)| {
             (unit.id != scene.owner()
