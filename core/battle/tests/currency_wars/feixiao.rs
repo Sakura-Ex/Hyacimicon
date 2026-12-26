@@ -23,6 +23,13 @@ fn attack_groups_and_enemy_count_do_not_multiply_flying_aureus() {
             ],
         )];
         let s = install(s, build(S2, 0.), 0);
+        for key in ["feixiao/remaining", "feixiao/ultimate_stacks"] {
+            assert!(!s
+                .mechanics
+                .dynamic_values
+                .get("fei")
+                .is_some_and(|values| values.contains_key(&key.into())));
+        }
         let r = simulate(&s, 42).unwrap();
         close(charge(&r), points);
     }

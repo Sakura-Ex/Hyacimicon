@@ -205,6 +205,10 @@ fn first_eidolon_stacks_once_per_choice_and_caps_before_the_finisher() {
     b.eidolons = 1;
     let s = install(raw(Front, 2), b, 0);
     let r = combo(&s, launch(&s), 6, true);
+    for key in ["feixiao/remaining", "feixiao/ultimate_stacks"] {
+        assert!(!s.mechanics.dynamic_values["fei"].contains_key(&key.into()));
+        close(state(&r, "fei").dynamic_values[&key.into()], 0.);
+    }
     close(
         enemy_loss(&r, 0),
         9. * (1. + 1.1 + 1.2 + 1.3 + 1.4 + 1.5) + 16. * 1.5,

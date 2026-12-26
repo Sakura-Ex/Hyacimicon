@@ -395,15 +395,11 @@ impl Skills<'_> {
         // 四魂按基础速度计算加速。保留调用方指定的白值，普通模板使用角色基础速度。
         scene.ensure_base_speed(112.);
         // 队友攻击也会触发追击判定，次数与溢出始终归飞霄本人。
-        for (key, value) in [
-            (READY, 1.),
-            (COUNT, 0.),
-            (OVERFLOW, 0.),
-            (LEFT, 0.),
-            (ultimate::STACKS, 0.),
-        ] {
+        for (key, value) in [(READY, 1.), (COUNT, 0.), (OVERFLOW, 0.)] {
             scene.set_variable(key, value)?;
         }
+        scene.declare_variable(LEFT)?;
+        scene.declare_variable(ultimate::STACKS)?;
         scene.add_triggers(counters(b, self.charge));
         let mut opening = vec![];
         if b.traces.b1 {
