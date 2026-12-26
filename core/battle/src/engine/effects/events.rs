@@ -388,6 +388,44 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    /// 在计时清理后固定响应名单，嵌套结算可能驱散、替换或新增状态。
+    fn run_modifier_triggers(
+        &mut self,
+        holder: UnitId,
+        event: BattleEvent,
+        action: Option<crate::engine::EffectOrigin<'_>>,
+    ) -> Result<(), String> {
+        let mut pending = Vec::new();
+        for mark in &self.units[holder.index()].modifiers.instances {
+            if mark.shared() {
+                continue;
+            }
+            for rule in self.modifier_index[mark.state.id].triggers {
+                if rule.event == event {
+                    pending.push((mark.serial, mark.state.source, &rule.effects));
+                }
+            }
+        }
+        for (serial, source, effects) in pending {
+            let unit = &self.units[holder.index()];
+            if !unit.alive() {
+                break;
+            }
+            if !unit.modifiers.instances.iter().any(|m| m.serial == serial) {
+                continue;
+            }
+            let summon = self.current_summon.take();
+            let result = self.apply_effects(
+                source,
+                action.unwrap_or(EffectOrigin::Action("event")),
+                effects,
+            );
+            self.current_summon = summon;
+            result?;
+        }
+        Ok(())
+    }
+
     fn run_listeners(
         &mut self,
         event: BattleEvent,
@@ -521,6 +559,11 @@ impl<F: DamageFormula> State<'_, F> {
                         t.clock_for(actor).tick();
                     }
                 }
+            }
+        }
+        if entry.reacts_modifiers {
+            if let Some(holder) = subject {
+                self.run_modifier_triggers(holder, event, action)?;
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。

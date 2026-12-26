@@ -17,6 +17,7 @@ pub(super) struct Entry<'a> {
     pub death_guard: Option<f64>,
     pub heal_first: bool,
     pub control_resist: bool,
+    pub triggers: &'a [ModifierTrigger],
 }
 
 /// 各分支共享按名称排序的只读切片。下标即编号，无须为反查再建一张表。
@@ -49,6 +50,7 @@ impl<'a> ModifierIndex<'a> {
                 death_guard: rules.death_guards.get(name).copied(),
                 heal_first: rules.heal_first_death_guards.contains(name),
                 control_resist: rules.control_resists.contains(name),
+                triggers: rules.modifier_triggers.get(name).map_or(&[], Vec::as_slice),
             });
         }
         entries.sort_unstable_by_key(|entry| entry.name);

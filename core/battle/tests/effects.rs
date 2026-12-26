@@ -17,6 +17,7 @@ mod extra_skill;
 mod feedback_regressions;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
+mod modifier_triggers;
 #[cfg(feature = "diagnostics")]
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
