@@ -1,8 +1,11 @@
-//! 4.7 GridFightRoleStar 131702，BattleEvent_GridFight_S2_Rappa_00_Ability。
+//! 货币战争乱破（131702）。前台沿用本体动作，后台按星级配置连续三段攻击。
 use crate::{
-    content::characters::erudition::rappa::{
-        self as base, add, apply, define, enhanced, initialize, listen, mul, n, seal, when,
-        Petalblade, CHARGE,
+    content::characters::{
+        erudition::rappa::{
+            self as base, add, define, enhanced, initialize, listen, mul, seal, Petalblade, CHARGE,
+        },
+        n,
+        support::{grant, when},
     },
     content::prelude::*,
     expression::Expression as Expr,
@@ -11,13 +14,14 @@ use crate::{
 };
 use Target::SelfUnit;
 
-const SPEED: &str = "rappa.charge_speed";
-const PASSIVE: &str = "rappa.back.passive";
+const SPEED: ModifierKey = ModifierKey::new("rappa.charge_speed");
+const PASSIVE: ModifierKey = ModifierKey::new("rappa.back.passive");
 
 fn gain(amount: f64) -> Effect {
     CHARGE.set(add(CHARGE.read(), n(amount)))
 }
 
+/// 登记站位对应的充能加速和结印效果，后台使用独立倍率与主目标削韧效率。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let i = match b.stars {
         1..=3 => usize::from(b.stars - 1),
@@ -77,7 +81,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         )],
         None,
     )?;
-    opening.extend([apply(PASSIVE, SelfUnit), apply(SPEED, SelfUnit)]);
+    opening.extend([grant(PASSIVE, SelfUnit), grant(SPEED, SelfUnit)]);
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     listen(
         scene,
@@ -85,7 +89,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         vec![
             gain(1.),
             when(Condition::EventTargetBoss, vec![gain(4.)]),
-            apply(SPEED, SelfUnit),
+            grant(SPEED, SelfUnit),
         ],
     );
 
@@ -106,7 +110,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             base: [2., 2.5, 3.6][i],
             per_charge: [0.7, 0.85, 1.2][i],
             extra_stance: n(5.),
-            reset: vec![gain(initial), apply(SPEED, SelfUnit)],
+            reset: vec![gain(initial), grant(SPEED, SelfUnit)],
         },
     );
     scene.set_automatic();

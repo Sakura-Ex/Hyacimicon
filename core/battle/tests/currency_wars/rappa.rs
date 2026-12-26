@@ -334,6 +334,14 @@ fn two_independent_blast_centers_then_automatic_aoe() {
         assert!(session.submit(d.id, Some(op.clone())).is_err());
         assert!(session.submit(second.id, None).is_err());
         assert_eq!(next(&mut session).id, second.id);
+        let mut fork = session.fork().unwrap();
+        fork.submit_targeted(second.id, op.clone(), THIRD_FOE)
+            .unwrap();
+        assert!(matches!(fork.advance().unwrap(), BattleStep::Finished(_)));
+        let alternative = fork.into_result().unwrap();
+        close(state(&alternative, THIRD_FOE).toughness, 500. - 17. * 1.5);
+        close(state(&alternative, FIFTH_FOE).toughness, 500. - 7. * 1.5);
+        assert_eq!(next(&mut session).id, second.id);
         session.submit_targeted(second.id, op, FIFTH_FOE).unwrap();
         assert!(matches!(
             session.advance().unwrap(),

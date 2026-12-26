@@ -1,6 +1,9 @@
-//! 4.7 Avatar_Rappa_00_Ability，131701–04、07、08、10、12、18。
+//! 乱破（1317）。结印期间以一次强化普攻完成两段独立选敌和末段群攻。
 use crate::{
-    content::characters::{attack_damage, skill_growth_steps as growth},
+    content::characters::{
+        attack_damage, n, skill_growth_steps as growth,
+        support::{grant, revoke, when},
+    },
     content::prelude::*,
     elements::Element::Imaginary,
     expression::Expression as Expr,
@@ -10,19 +13,15 @@ use crate::{
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
 
 pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "rappa_charge");
-pub(crate) const SEAL: &str = "rappa.sealform";
+pub(crate) const SEAL: ModifierKey = ModifierKey::new("rappa.sealform");
 const INK: VariableKey = VariableKey::new(1, "rappa_ink");
 const SPENT: VariableKey = VariableKey::new(2, "rappa.spent");
-const TEAM: &str = "rappa.speed";
-const VULN: &str = "rappa.break_vulnerability";
-const BASIC: &str = "rappa.basic";
-const SKILL: &str = "rappa.skill";
-const ULT: &str = "rappa.ultimate";
-const ENHANCED: &str = "rappa_enhanced_basic";
-
-pub(crate) fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
+const TEAM: ModifierKey = ModifierKey::new("rappa.speed");
+const VULN: ModifierKey = ModifierKey::new("rappa.break_vulnerability");
+const BASIC: ActionKey = ActionKey::new("rappa.basic");
+const SKILL: ActionKey = ActionKey::new("rappa.skill");
+const ULT: ActionKey = ActionKey::new("rappa.ultimate");
+const ENHANCED: ActionKey = ActionKey::new("rappa_enhanced_basic");
 
 pub(crate) fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -38,30 +37,6 @@ pub(crate) fn mul(left: Expr, factor: f64) -> Expr {
     }
 }
 
-pub(crate) fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-
-fn remove(id: &str, target: Target) -> Effect {
-    Effect::RemoveModifier {
-        id: id.into(),
-        target,
-        from_any_source: false,
-    }
-}
-
-pub(crate) fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
-
 fn energy(amount: f64) -> Effect {
     Effect::RegenerateEnergy {
         amount: n(amount),
@@ -71,7 +46,7 @@ fn energy(amount: f64) -> Effect {
 
 pub(crate) fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     changes: Vec<(Property, Expr)>,
     turns: Option<u32>,
 ) -> Result<(), String> {
@@ -94,23 +69,15 @@ pub(crate) fn define(
         chance: None,
     });
     scene
-        .register_modifier(id, def, status)
+        .register_modifier(id.name(), def, status)
         .map_err(|id| format!("conflicting Rappa modifier {id}"))
 }
 
 pub(crate) fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, effects: Vec<Effect>) {
-    scene.add_trigger(Trigger {
-        owner: scene.owner().into(),
-        event,
-        subject: None,
-        action: None,
-        effects,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-    });
+    scene.add_trigger(Trigger::new(scene.owner(), event, effects));
 }
 
+/// 初始化充能、墨点和本次消耗量，按指定事件登记击破易伤。
 pub(crate) fn initialize(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -138,11 +105,12 @@ pub(crate) fn initialize(
             vec![(Property::BreakVulnerability, value)],
             Some(2),
         )?;
-        listen(scene, event, vec![apply(VULN, Target::EventTarget)]);
+        listen(scene, event, vec![grant(VULN, Target::EventTarget)]);
     }
     Ok(())
 }
 
+/// 登记结印提供的击破加成，返回进入结印时执行的效果。
 pub(crate) fn seal(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -156,9 +124,9 @@ pub(crate) fn seal(
         properties.push((Property::Bonus(Attribute::DefenseIgnore), n(0.15)));
     }
     define(scene, SEAL, properties, None)?;
-    let mut enter = vec![apply(SEAL, SelfUnit)];
+    let mut enter = vec![grant(SEAL, SelfUnit)];
     if b.eidolons >= 4 {
-        enter.push(apply(TEAM, AllAllies));
+        enter.push(grant(TEAM, AllAllies));
     }
     Ok(enter)
 }
@@ -220,10 +188,12 @@ pub(crate) struct Petalblade {
     pub reset: Vec<Effect>,
 }
 
+/// 读取末段开始前记录的消耗量，末段新获得的充能留给下次攻击。
 pub(crate) fn spent() -> Expr {
     SPENT.read()
 }
 
+/// 按段组装强化普攻，两次扩散各自选取主目标，群攻沿用本次消耗快照。
 pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade) -> Action {
     let mut effects = Vec::new();
     for segment in 0..2 {
@@ -297,7 +267,8 @@ pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade) -> Action {
     }
 }
 
-fn ordinary(b: &CharacterBuild, skill: bool, ratio: f64) -> Action {
+fn ordinary(b: &CharacterBuild, key: ActionKey, ratio: f64) -> Action {
+    let skill = key == SKILL;
     let target = if skill { AllEnemies } else { AbilityTarget };
     let mut effects = Vec::new();
     for _ in 0..2 {
@@ -308,7 +279,7 @@ fn ordinary(b: &CharacterBuild, skill: bool, ratio: f64) -> Action {
     }
     effects.push(Effect::AttackFinish);
     Action {
-        id: if skill { SKILL } else { BASIC }.into(),
+        id: key.into(),
         kind: if skill {
             ActionKind::Skill
         } else {
@@ -357,6 +328,7 @@ fn technique(profile: BreakDamage) -> Vec<Effect> {
     ]
 }
 
+/// 为本体登记动作、秘技与结印的进入和退出条件。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let e6 = b.eidolons >= 6;
     let cap = if e6 { 15. } else { 10. };
@@ -388,8 +360,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         }
     }
     for id in [BASIC, SKILL, ULT, ENHANCED] {
-        if !scene.require_action_modifier(id, SEAL, id == ENHANCED) {
-            return Err(format!("conflicting Rappa action {id}"));
+        if !scene.require_action_modifier(id.name(), SEAL.name(), id == ENHANCED) {
+            return Err(format!("conflicting Rappa action {}", id.name()));
         }
     }
     let e3 = 2 * u8::from(b.eidolons >= 3);
@@ -412,13 +384,17 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         energy_gain: 5.,
         effects: enter,
     };
-    let mut exit = vec![remove(SEAL, SelfUnit)];
+    let mut exit = vec![Effect::RemoveModifier {
+        id: SEAL.into(),
+        target: SelfUnit,
+        from_any_source: false,
+    }];
     if b.eidolons >= 1 {
         exit.push(energy(20.));
     }
     if b.eidolons >= 4 {
         // 暂不可选的持有者也要在最后一段结算后失去本次强化的加速。
-        exit.push(Effect::RevokeModifier { id: TEAM.into() });
+        exit.push(revoke(TEAM));
     }
     let mut reset = Vec::new();
     if e6 {
@@ -451,10 +427,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         },
     );
     scene.set_actions(vec![
-        ordinary(b, true, 0.6 + 0.06 * skill),
+        ordinary(b, SKILL, 0.6 + 0.06 * skill),
         ultimate,
         blade,
-        ordinary(b, false, 0.5 + 0.1 * basic),
+        ordinary(b, BASIC, 0.5 + 0.1 * basic),
     ]);
     Ok(())
 }
