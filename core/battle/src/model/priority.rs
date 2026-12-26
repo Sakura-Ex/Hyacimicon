@@ -88,7 +88,7 @@ pub enum InsertAbility {
     HealAlly = 58,
     /// `MonsterBattleCry` 待设计。
     EnemyBattleCry = 60,
-    /// `MonsterChangeState` 待设计。
+    /// `MonsterChangeState` 敌人阶段切换。
     EnemyChangeState = 62,
     /// `DuringElationTime_MonsterReviveSelf` 待设计。
     MomentEnemyReviveSelf = 71,

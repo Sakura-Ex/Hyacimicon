@@ -242,12 +242,12 @@ fn three_star_tables_distinguish_primary_and_all_other_targets() {
 }
 
 #[test]
-fn backline_payout_uses_stage_attack_and_vulnerability() {
+fn only_the_direct_hit_uses_vulnerability_before_the_stage_payout() {
     let mut s = war(1, 0, 0., 1);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.ally_skill_points, 4);
-    close(loss(&r, FIRST), 168. + (20. * 1.3 + 100. * 3.2) * 1.3);
+    close(loss(&r, FIRST), 168. + 20. * 1.3 * 1.3 + 100. * 3.2);
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn backline_independent_bonus_and_talent_do_not_scale_stage_damage() {
         assert_eq!(r.ally_skill_points, 4);
         close(
             loss(&r, FIRST),
-            168. * independent + (20. * talent * independent + 320.) * 1.3,
+            168. * independent + 20. * talent * independent * 1.3 + 320.,
         );
     }
 }

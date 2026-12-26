@@ -153,7 +153,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(super) fn add_modifier(
+    pub(in crate::engine) fn add_modifier(
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
@@ -608,7 +608,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 以本场编号移除选定来源的状态，按需同步链接、生命上限和诊断记录。
-    pub(super) fn remove_modifier_from_targets(
+    pub(in crate::engine) fn remove_modifier_from_targets(
         &mut self,
         _actor: UnitId,
         key: ModifierId,

@@ -25,6 +25,7 @@ pub(super) struct EventHooks {
     pub(super) expiry: usize,
     /// 即使没有响应，也要检查状态寿命。
     pub(super) ticks_modifiers: bool,
+    pub(super) reacts_phases: bool,
     pub(super) reacts_modifiers: bool,
 }
 
@@ -34,6 +35,7 @@ impl EventHooks {
         self.first != usize::MAX
             || self.expiry != usize::MAX
             || self.ticks_modifiers
+            || self.reacts_phases
             || self.reacts_modifiers
     }
 }
@@ -205,6 +207,7 @@ impl<'a, F> Registry<'a, F> {
             first: usize::MAX,
             expiry: usize::MAX,
             ticks_modifiers: false,
+            reacts_phases: false,
             reacts_modifiers: false,
         }; BattleEvent::COUNT];
         let mut registry = Self {
@@ -386,6 +389,21 @@ impl<'a, F> Registry<'a, F> {
             registry.register(Subscription::Trigger(t, source_name));
         }
 
+        for rule in mechanics.shared_phases.values() {
+            for event in [
+                Some(rule.gain),
+                rule.exit,
+                Some(BattleEvent::EnemyEntered),
+                Some(BattleEvent::EnemyDefeated),
+                Some(BattleEvent::Death),
+                Some(BattleEvent::Revive),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                registry.by_event[event as usize].reacts_phases = true;
+            }
+        }
         for (id, rules) in &mechanics.modifier_triggers {
             if !mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown trigger modifier {id}"));

@@ -596,7 +596,7 @@ fn hanya_bonus_after_pam_ultimate_counts_towards_the_next_record() {
         );
         close(
             state(&r, UnitId(2)).dynamic_values[&"pam.record_damage".into()],
-            320. * 1.3 * 0.3,
+            320. * 0.3,
         );
     }
 }

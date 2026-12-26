@@ -605,6 +605,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub status_rules: std::collections::BTreeMap<String, StatusRule>,
+    /// 共享阶段定义，键同时作为独立轴名。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub shared_phases: BTreeMap<String, SharedPhase>,
+    /// 单位参加的共享阶段。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub phase_members: BTreeMap<UnitId, Vec<String>>,
     /// 按状态 ID 登记持有者的单位事件响应。原状态到期或移除时停止监听。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1250,6 +1262,8 @@ impl Default for Mechanics {
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
             status_rules: Default::default(),
+            shared_phases: Default::default(),
+            phase_members: Default::default(),
             modifier_triggers: Default::default(),
             damage_shares: Default::default(),
             team_damage_shares: Default::default(),
@@ -1343,4 +1357,27 @@ pub struct Starskiff {
     pub trait_level: u8,
     /// Fraction of the recorded damage used as the total of the extra split.
     pub true_damage_ratio: f64,
+}
+
+/// 同阵营成员共享的计数和阶段。每场战斗独立保存进度。
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct SharedPhase {
+    /// 是否属于敌方。
+    pub enemy: bool,
+    /// 同阵营单位每次触发该事件累计一点。
+    pub gain: BattleEvent,
+    /// 达到该值时插入阶段切换。阈值为 1 到 10000，且不能超过进度状态的层数上限。
+    pub threshold: u32,
+    /// 成员发生此事件时提前退出。
+    pub exit: Option<BattleEvent>,
+    /// 独立倒计时的速度。省略时由成员退出结束阶段。
+    pub speed: Option<f64>,
+    /// 切换在插入能力队列中的优先级。
+    pub priority: InsertAbilityPriority,
+    /// 成员显示进度的状态。
+    pub progress: String,
+    /// 成员进入阶段时获得的状态。
+    pub active: String,
 }

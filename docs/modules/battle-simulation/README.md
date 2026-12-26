@@ -208,3 +208,19 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ```
 
 建场按各单位的动作表绑定连击、蓄力、吐息和助战，按修饰器定义绑定动作门槛。建场还会检查首领所有后续阶段的替换动作，未登记的修饰器会报告所属单位和名称。转阶段时使用已绑定的动作表，撤销旧表的待执行请求。运行时才确定施放者的请求使用实际执行者的动作表解析。部分自动选人规则、通用效果和条件仍按声明名查找定义。按来源叠层的状态通过施加者实例号区分，重召后旧状态保留原施加者。
+
+## 共享阶段
+
+在 `Mechanics.shared_phases` 登记 [SharedPhase](../../../core/battle/src/model/scenario.rs)，用 `phase_members` 关联单位。至少有一名参与者存活时，同阵营的指定事件每次累计一点。建场时检查阈值在 1 到 10000 之间，且不超过进度状态的层数上限。进度层数显示当前累计值，累加型状态只补差额。入场或复活的成员按当前阶段同步状态，入场或复活本身也可计数。达到阈值后按插入能力优先级切换，进度状态替换为生效状态。成员可按指定事件提前退出，最后一名参与者退场时清空进度和待执行的切换。
+
+[运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
+
+## 韧性恢复
+
+敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
+
+## 最终伤害公式
+
+`Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
+
+规则依据为 4.8 dde48a738 的 AttackData、固定数值伤害奇物和货币战争基础伤害规则。ByPureDamage 的乘区组合暂按击破类配置推断，需实测核对。参见[三种公式的对照测试](../../../core/battle/tests/effects/final_formula.rs)。

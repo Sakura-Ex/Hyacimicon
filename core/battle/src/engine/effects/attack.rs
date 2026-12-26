@@ -17,6 +17,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::PerformerArea { .. }
             | Effect::DynamicDamage { .. }
             | Effect::ElementalDamage { .. }
+            | Effect::FormulaDamage { .. }
             | Effect::TraitDamage { .. }
             | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }

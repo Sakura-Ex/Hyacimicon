@@ -534,7 +534,7 @@ fn nested_turn_keeps_its_own_spending_separate_from_the_parent() {
 }
 
 #[test]
-fn stage_damage_keeps_enemy_exposure_but_excludes_the_trigger_owners_cipher() {
+fn stage_damage_ignores_both_enemy_exposure_and_the_trigger_owners_cipher() {
     for cipher in [false, true] {
         for cost in [0, 1] {
             let mut s = stage(true);
@@ -556,7 +556,7 @@ fn stage_damage_keeps_enemy_exposure_but_excludes_the_trigger_owners_cipher() {
             commands.push((1, Basic, None));
             s.max_actions = if cipher { 2 } else { 1 };
             let r = play(&s, &commands);
-            close(enemy_loss(&r, 0), 100. + 4. * f64::from(cost));
+            close(enemy_loss(&r, 0), 100.);
         }
     }
 }

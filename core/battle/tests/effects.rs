@@ -16,6 +16,7 @@ mod event_regressions;
 mod extra_skill;
 #[cfg(feature = "diagnostics")]
 mod feedback_regressions;
+mod final_formula;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
 mod modifier_triggers;
@@ -23,5 +24,6 @@ mod modifier_triggers;
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
+mod shared_phase;
 mod target_parameters;
 mod untargeted_death_rattle;

@@ -17,66 +17,71 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// `ByBaseDamage` 按关卡基础量结算，主目标和分摊者各自提供防御、抗性与易伤。
-    /// 触发者保留命中和击杀归属，伤害公式排除其输出加成，包括花火「谜诡」提供的易伤。
-    pub(super) fn trait_hit(
+    pub(super) fn formula_hit(
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        element: Element,
         amount: f64,
+        formula: FinalFormulaType,
+        can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
-        if !amount.is_finite() || amount < 0. {
-            return Err("invalid trait damage".into());
+        if formula == FinalFormulaType::Default {
+            return self.damage_hits(
+                actor,
+                action,
+                amount,
+                DamageSequence::Attack(1),
+                can_crit,
+                target,
+            );
         }
-        let mut attacker = self.units[actor.index()].spec.stats.clone();
-        attacker.damage_bonus = 0.;
-        attacker.defense_reduction = 0.;
-        attacker.defense_ignore = 0.;
-        attacker.resistance_penetration = 0.;
-        attacker.independent_multiplier = 1.;
-        self.with_damage_element(
-            actor,
-            action,
-            DamageElement::Fixed { element },
-            AttackType::Pursued,
-            |state| {
-                let segment = state.begin_segment();
-                let mut victims = state.targets(actor, action, target)?;
-                state.before_attack_hits(actor, action, victims.as_mut_slice())?;
-                let mut batch = state.damage_batch(victims.as_mut_slice());
-                for victim in victims {
-                    if !state.units[victim.index()].alive()
-                        || !state.before_being_attacked(actor.into(), victim, action)?
-                    {
-                        continue;
-                    }
-                    state.record_attack_recipient(actor, victim, target);
-                    let (input, retention) =
-                        state.hit_input(None, victim, amount, &attacker, Some(element))?;
-                    let damage = math::damage_with_retention(&input, false, retention)?;
-                    let mut hit = DamageResult::plain(damage);
-                    state.split_hit(
-                        &mut batch,
-                        actor,
-                        victim,
-                        action,
-                        &mut hit,
-                        |state, target, _| {
-                            let (input, retention) =
-                                state.hit_input(None, target, amount, &attacker, Some(element))?;
-                            math::damage_with_retention(&input, false, retention)
-                        },
-                    )?;
-                    state.direct_hit(&mut batch, actor.into(), victim, action, hit)?;
-                }
-                state.finish_damage_batch(action, batch)?;
-                state.end_segment(actor, action, segment)
-            },
-        )
+        if !amount.is_finite() || amount < 0. {
+            return Err("invalid formula damage".into());
+        }
+        let compute = |state: &Self, victim| {
+            if formula == FinalFormulaType::ByBaseDamage {
+                return Ok(amount);
+            }
+            let mut attacker = state.units[actor.index()].spec.stats.clone();
+            attacker.defense_reduction = 0.;
+            attacker.defense_ignore = 0.;
+            attacker.resistance_penetration = 0.;
+            attacker.independent_multiplier = 1.;
+            let (mut input, retention) =
+                state.hit_input(None, victim, amount, &attacker, state.damage_element)?;
+            input.damage_bonus = 0.;
+            math::damage_with_retention(&input, false, retention)
+        };
+        let segment = self.begin_segment();
+        let mut victims = self.targets(actor, action, target)?;
+        self.before_attack_hits(actor, action, victims.as_mut_slice())?;
+        let guard = self.guard_candidate(actor, target, victims.as_mut_slice());
+        let mut batch = self.damage_batch(victims.as_mut_slice());
+        for victim in victims {
+            if !self.units[victim.index()].alive()
+                || !self.before_being_attacked(actor.into(), victim, action)?
+            {
+                continue;
+            }
+            if guard == Some(victim) {
+                self.offer_attack_guard(actor, action, victim)?;
+            }
+            self.record_attack_recipient(actor, victim, target);
+            let mut hit = DamageResult::plain(compute(self, victim)?);
+            self.split_hit(
+                &mut batch,
+                actor,
+                victim,
+                action,
+                &mut hit,
+                |state, target, _| compute(state, target),
+            )?;
+            self.direct_hit(&mut batch, actor.into(), victim, action, hit)?;
+        }
+        self.finish_damage_batch(action, batch)?;
+        self.end_segment(actor, action, segment)
     }
-
     /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
     pub(in crate::engine) fn elation_hit(
         &mut self,

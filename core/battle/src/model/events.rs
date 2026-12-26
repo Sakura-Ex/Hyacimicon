@@ -99,6 +99,8 @@ pub enum BattleEvent {
     Break,
     /// 本次削韧已足以击破，在计算击破伤害和写入破韧状态前触发。
     BeforeBreak,
+    /// 敌人实际恢复韧性后、开放插入窗口前派发。主体和目标均为恢复者。
+    ToughnessRecovered,
     /// 实际扣血后由本人响应，此时生命可以暂时为零。
     HpLost,
     /// 受击者自身响应后通知其他监听者，保留原攻击来源和受击目标。
@@ -440,6 +442,8 @@ pub enum InsertAbilityPriority {
     HealSelf = super::priority::InsertAbility::HealSelf as u32,
     /// 救援队友，包括群体治疗。
     HealAlly = super::priority::InsertAbility::HealAlly as u32,
+    /// 敌人阶段切换。
+    EnemyChangeState = super::priority::InsertAbility::EnemyChangeState as u32,
     /// 自身增益。
     BuffSelf = super::priority::InsertAbility::BuffSelf as u32,
     /// 角色本人插入攻击。

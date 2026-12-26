@@ -191,3 +191,19 @@ fn starskiff_reports_damage_after_the_barrier() {
     assert!(target.modifiers.is_empty());
     close(state(&r, UnitId(0)).dynamic_values[&"received".into()], 0.);
 }
+
+#[test]
+fn fixed_base_damage_still_consumes_the_barrier() {
+    let s = battle(
+        true,
+        vec![Effect::TraitDamage {
+            element: battle_core::elements::Element::Physical,
+            amount: 100.,
+            target: Target::AllEnemies,
+        }],
+    );
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, UnitId(1));
+    close(u.hp, 1000.);
+    assert!(u.modifiers.is_empty());
+}
