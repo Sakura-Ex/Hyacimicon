@@ -34,8 +34,11 @@
 | [113 宝命长存的莳者](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L658-L693) | 二件生命上限 +12% | 四件受击后或被我方单位实际消耗生命时，暴击率提高 8%，持续 2 个穿戴者回合，最多 2 层。自身耗血也生效。 | [Ability51131](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L1140) |
 | [328 寰宇生研院](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L1826-L1842) | 无静态加成 | 首波开战时，能量上限超过 200 的部分每点增伤约 0.2%，最多 32%。计算使用表中系数 0.0019999999。 | [Ability53281](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/Equip/Equip44.json#L1720) |
 | [329 神的瞬息欢愉](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L1924-L1947) | 二件速度 +6% | 首波开战时，欢愉度 ≥40% 则穿戴者行动提前 40%。 | [Ability53291](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/Equip/Equip47.json#L415) |
+| [303 泛银河商业公司](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L458-L481) | 二件效果命中 +10% | 将基本区效果命中的 25% 转为攻击力百分比，最高 25%，按攻击力白值加算。 | [Ability53031](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L3759) |
 
 猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
+
+泛银河商业公司在开战、穿戴者回合开始和结束、任意单位执行技能前及动作收尾刷新攻击加成。动作中途改变效果命中时，已生效的攻击加成保留到下一次刷新。对应配置的 `OnPhase1`、`OnPhase2` 和技能前后监听，同阶段与其他效果的先后顺序仍需实战确认。
 
 ## 验证
 

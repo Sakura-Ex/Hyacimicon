@@ -275,3 +275,93 @@ fn fleeting_elation_reads_the_opening_panel_and_only_advances_once() {
         close(settle(&s).elapsed_av, (distance + 10000.) / 106.);
     }
 }
+
+#[test]
+fn pan_cosmic_uses_base_attack_and_caps_the_conversion() {
+    // 白值 22，固定攻击加成 11。二件的 10% 效果命中只由账号提供一次。
+    for (hit, expected) in [(0., 33.55), (0.3, 35.2), (0.9, 38.5), (1.2, 38.5)] {
+        let mut s = dressed_with_hit("synthetic-outer", "303", 160., hit);
+        s.allies[0].stats.attack += 11.;
+        s.allies[0].actions[0].effects = vec![personal_shield(Scale::Attack)];
+        close(state(&settle(&s), UnitId(0)).shield, expected);
+    }
+}
+
+#[test]
+fn pan_cosmic_refreshes_basic_hit_at_skill_boundaries() {
+    use battle_core::{
+        mechanics::attributes::{Attribute, Layer},
+        modifiers::Property,
+    };
+
+    for (property, after) in [
+        (Property::EffectHit, 27.5),
+        (
+            Property::Snapshot {
+                target: Attribute::EffectHit,
+                layer: Layer::Extra,
+            },
+            24.2,
+        ),
+    ] {
+        let mut s = dressed_with_hit("synthetic-outer", "303", 160., 0.30);
+        let buff = crate::common::timed_status(
+            &mut s,
+            "hit_boost",
+            StatusKind::Buff,
+            1,
+            &[property],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        // 动作中途增加命中。同一动作的伤害仍用旧攻击力，动作收尾的盾用更新值。
+        s.allies[0].actions[0].effects = vec![
+            buff,
+            Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 1.,
+                flat: 0.,
+                hits: 1,
+                can_crit: false,
+                target: Target::AllEnemies,
+            },
+        ];
+        s.mechanics.register_trigger_at(
+            1,
+            Trigger::new(
+                UnitId(0),
+                BattleEvent::ActionEnd,
+                vec![personal_shield(Scale::Attack)],
+            ),
+        );
+        let result = settle(&s);
+        close(1000. - state(&result, UnitId(1)).hp, 24.2);
+        close(state(&result, UnitId(0)).shield, after);
+        // 单回合命中已经过期，下一次攻击也不能取前一回合的快照。
+        s.max_actions = 2;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, 48.4);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn pan_cosmic_requires_base_attack_before_installing_other_effects() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 150.)],
+        vec![vec![unit(UnitId(1), 60.)]],
+    );
+    let original = serde_json::to_value(&s).unwrap();
+    let gear = RelicLoadout {
+        counts: &BTreeMap::from([("104", 4), ("303", 2)]),
+        energy_regeneration_rate: 1.,
+        effect_hit_rate: 0.1,
+    };
+    assert_eq!(
+        gear.install(&mut s, 0).unwrap_err(),
+        "missing or invalid base attack for relic wearer 0"
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), original);
+    s.mechanics.base_attack.insert(UnitId(0), 10.);
+    gear.install(&mut s, 0).unwrap();
+}

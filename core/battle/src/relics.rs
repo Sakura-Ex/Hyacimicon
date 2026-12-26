@@ -71,12 +71,19 @@ fn require_base(value: Option<&f64>, stat: &str, owner: UnitId) -> Result<f64, S
         .ok_or_else(|| format!("missing or invalid base {stat} for relic wearer {owner}"))
 }
 
+fn on_owner(owner: UnitId, event: BattleEvent, effect: Effect) -> Trigger {
+    Trigger {
+        subject: Some(owner.into()),
+        ..Trigger::new(owner, event, vec![effect])
+    }
+}
+
 /// 登记穿戴者自身的属性增益。单层效果刷新，多层效果按同一施加者累计。
 fn personal_buff(
     scene: &mut Scenario,
     id: String,
     property: Property,
-    amount: f64,
+    value: Expression,
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<Effect, String> {
@@ -88,10 +95,7 @@ fn personal_buff(
         },
         max_stacks,
         lifetime,
-        properties: vec![PropertyChange {
-            property,
-            value: number(amount),
-        }],
+        properties: vec![PropertyChange { property, value }],
     };
     scene
         .mechanics
@@ -185,15 +189,12 @@ impl RelicLoadout<'_> {
         }
         // 先核对常驻和内圈状态名称，保证外圈状态一旦登记就不会再被名称冲突打断。
         let passive = (!properties.is_empty()).then(|| format!("relics/{owner}"));
-        let planar_id =
-            |set| (self.counts.get(set) == Some(&2)).then(|| format!("relics/{owner}/{set}"));
-        let first_attack = planar_id("305");
-        let sigonia = planar_id("313");
-        for id in passive.iter().chain(&first_attack).chain(&sigonia) {
+        if let Some(id) = &passive {
             if scene.mechanics.modifier_id_in_use(id) {
                 return Err(format!("duplicate relic modifier {id}"));
             }
         }
+        let planar = self.planar_buffs(scene, owner)?;
         self.install_cavern_buff(scene, owner)?;
         if let Some(id) = passive {
             scene
@@ -220,7 +221,7 @@ impl RelicLoadout<'_> {
                 }],
             );
         }
-        self.planar_triggers(scene, owner, first_attack, sigonia)?;
+        self.planar_triggers(scene, owner, planar)?;
         self.cavern_triggers(scene, owner);
         install_passerby(scene, wearer, self.counts)
     }

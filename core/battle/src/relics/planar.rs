@@ -1,10 +1,10 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
-use super::{number, opening_if, personal_buff, require_base, RelicLoadout};
+use super::{number, on_owner, opening, opening_if, personal_buff, require_base, RelicLoadout};
 use crate::{
     expression::Expression,
     mechanics::attributes::{Attribute, Layer, Read},
-    model::{BattleEvent, Effect, Scenario, Target, Trigger, UnitId},
+    model::{priority::EnterBattle, BattleEvent, Effect, Scenario, Target, Trigger, UnitId},
     modifiers::{Lifetime, Property, PropertyChange, TickUnit},
 };
 
@@ -44,21 +44,78 @@ fn live(target: Attribute, value: Expression) -> PropertyChange {
     }
 }
 
+/// 外圈写入前已核对过名称的内圈状态。
+pub(super) struct PlanarBuffs {
+    pan_cosmic: Option<String>,
+    differentiator: Option<String>,
+    sigonia: Option<String>,
+}
+
 impl RelicLoadout<'_> {
+    pub(super) fn planar_buffs(
+        &self,
+        scene: &Scenario,
+        owner: UnitId,
+    ) -> Result<PlanarBuffs, String> {
+        let personal = |set| {
+            if self.counts.get(set) != Some(&2) {
+                return Ok(None);
+            }
+            let id = format!("relics/{owner}/{set}");
+            if scene.mechanics.modifier_id_in_use(&id) {
+                return Err(format!("duplicate relic modifier {id}"));
+            }
+            Ok(Some(id))
+        };
+        let pan_cosmic = personal("303")?;
+        if pan_cosmic.is_some() {
+            require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
+        }
+        Ok(PlanarBuffs {
+            pan_cosmic,
+            differentiator: personal("305")?,
+            sigonia: personal("313")?,
+        })
+    }
+
     pub(super) fn planar_triggers(
         &self,
         scene: &mut Scenario,
         owner: UnitId,
-        first_attack: Option<String>,
-        sigonia: Option<String>,
+        buffs: PlanarBuffs,
     ) -> Result<(), String> {
+        // 泛银河按基本区效果命中取快照。回合阶段只看穿戴者，技能前后监听所有施放者。
+        if let Some(id) = buffs.pan_cosmic {
+            let ratio = Expression::Minimum {
+                left: Box::new(number(0.25)),
+                right: Box::new(Expression::Multiply {
+                    left: Box::new(Expression::Attribute {
+                        stat: Attribute::EffectHit,
+                        read: Read::Basic,
+                    }),
+                    right: Box::new(number(0.25)),
+                }),
+            };
+            let buff = personal_buff(scene, id, Property::AttackAddedRatio, ratio, 1, None)?;
+            opening(scene, owner, EnterBattle::CharacterBuff, vec![buff.clone()]);
+            for event in [BattleEvent::TurnStart, BattleEvent::TurnEnd] {
+                scene
+                    .mechanics
+                    .register_trigger(on_owner(owner, event, buff.clone()));
+            }
+            for event in [BattleEvent::BeforeSkillUse, BattleEvent::ActionEnd] {
+                scene
+                    .mechanics
+                    .register_trigger(Trigger::new(owner, event, vec![buff.clone()]));
+            }
+        }
         // 星体差分机。首次攻击收尾才扣完这一次，非攻击动作不会消耗。
-        if let Some(id) = first_attack {
+        if let Some(id) = buffs.differentiator {
             let buff = personal_buff(
                 scene,
                 id,
                 Property::Bonus(Attribute::CritRate),
-                0.60,
+                number(0.60),
                 1,
                 Some(Lifetime {
                     event: BattleEvent::AfterAttack,
@@ -69,8 +126,8 @@ impl RelicLoadout<'_> {
             opening_if(scene, owner, Attribute::CritDamage, 1.20, buff);
         }
         // 茨冈尼亚按敌人计数，队友击败的敌人也给穿戴者加层。
-        if let Some(id) = sigonia {
-            let stack = personal_buff(scene, id, Property::CritDamage, 0.04, 10, None)?;
+        if let Some(id) = buffs.sigonia {
+            let stack = personal_buff(scene, id, Property::CritDamage, number(0.04), 10, None)?;
             scene.mechanics.register_trigger(Trigger::new(
                 owner,
                 BattleEvent::EnemyDefeated,

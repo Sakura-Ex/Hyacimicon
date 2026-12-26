@@ -1,6 +1,6 @@
 //! 遗器四件套对穿戴者动作和事件来源的判定。
 
-use super::{number, personal_buff, require_base, RelicLoadout};
+use super::{number, on_owner, personal_buff, require_base, RelicLoadout};
 use crate::mechanics::attributes::Attribute;
 use crate::model::{
     ActionKind, BattleEvent, Condition, Effect, EventFlag, Scenario, Target, Trigger, UnitId,
@@ -12,13 +12,6 @@ fn when(condition: Condition, effect: Effect) -> Effect {
         condition,
         then_effects: vec![effect],
         else_effects: vec![],
-    }
-}
-
-fn on_owner(owner: UnitId, event: BattleEvent, effect: Effect) -> Trigger {
-    Trigger {
-        subject: Some(owner.into()),
-        ..Trigger::new(owner, event, vec![effect])
     }
 }
 
@@ -38,7 +31,7 @@ impl RelicLoadout<'_> {
                 scene,
                 format!("relics/{owner}/113"),
                 Property::Bonus(Attribute::CritRate),
-                0.08,
+                number(0.08),
                 2,
                 Some(Lifetime {
                     event: BattleEvent::TurnEnd,
@@ -65,7 +58,7 @@ impl RelicLoadout<'_> {
                 scene,
                 format!("relics/{owner}/105"),
                 Property::AttackAddedRatio,
-                0.05,
+                number(0.05),
                 5,
                 None,
             )?;
@@ -100,7 +93,7 @@ impl RelicLoadout<'_> {
             scene,
             format!("relics/{owner}/{set}"),
             property,
-            amount,
+            number(amount),
             1,
             Some(lifetime),
         )?;
