@@ -5,7 +5,7 @@
 ## 装配
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
-2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。 削韧动作的 `BreakDamage.break_effect` 接收账号击破特攻。 元素增伤写进穿戴者的 `ElementProfile.damage_bonus`。
+2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。暴击伤害使用账号面板的额外伤害比率。削韧动作的 `BreakDamage.break_effect` 接收账号击破特攻。 元素增伤写进穿戴者的 `ElementProfile.damage_bonus`。
 3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
@@ -26,8 +26,9 @@
 | [110 晨昏交界的翔鹰](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L302-L331) | 二件风属性伤害 +10% | 穿戴者施放终结技后，四件使自身行动提前 25%。按当前行动条扣减，若在本人普通回合收尾前插入，已归零的行动条不会将这一提前量留给下一条。 | [Ability51101](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L886) |
 | [111 流星追迹的怪盗](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L333-L372) | 二件、四件各加 16% 击破特攻 | 四件在穿戴者击破敌方目标弱点时恢复 3 点基础能量。队友击破敌人、本人击破己方均不触发。 | [Ability51111](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L970) |
 | [109 激奏雷电的乐队](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L268-L300) | 二件雷属性伤害 +10% | 四件在穿戴者使用战技前增加攻击力白值的 20%，持续 1 回合，重复施放刷新。 | [Ability51091](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L788) |
+| [104 密林卧雪的猎人](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L102-L134) | 二件冰属性伤害 +10% | 四件在穿戴者施放终结技前提高 25% 暴击伤害，当次终结技生效，持续 2 回合，重复施放刷新。 | [Ability51041](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L180) |
 
-乐队的能力在使用战技前加攻，参数为 1 回合，来自同一施加者的状态互相替换。这里按穿戴者自然回合结束扣减 1 次。游戏配置没有给出显式的到期阶段，战技后的插入动作和下一回合普攻是否继续受益，仍需实战确认。
+猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
 
 ## 验证
 

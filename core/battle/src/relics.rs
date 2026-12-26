@@ -122,14 +122,14 @@ impl RelicLoadout<'_> {
                 value: number(0.20),
             });
         }
-        // 乐队和常驻属性可能同时登记。先检查后者的名称，避免失败后留下部分装备。
+        // 动作增益和常驻属性可能同时登记。先检查后者的名称，避免失败后留下部分装备。
         let passive = (!properties.is_empty()).then(|| format!("relics/{owner}"));
         if let Some(id) = &passive {
             if scene.mechanics.modifier_id_in_use(id) {
                 return Err(format!("duplicate relic modifier {id}"));
             }
         }
-        self.install_band(scene, owner)?;
+        self.install_skill_buff(scene, owner)?;
         if let Some(id) = passive {
             scene
                 .mechanics

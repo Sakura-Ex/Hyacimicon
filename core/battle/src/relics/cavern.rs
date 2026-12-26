@@ -28,13 +28,27 @@ fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect
 }
 
 impl RelicLoadout<'_> {
-    /// 激奏雷电的乐队。战技伤害读取面板前生效，按穿戴者自然回合收尾计时。
-    pub(super) fn install_band(&self, scene: &mut Scenario, owner: UnitId) -> Result<(), String> {
-        if self.counts.get("109") != Some(&4) {
+    /// 两套四件效果都在施放前生效，按穿戴者自然回合收尾计时。
+    pub(super) fn install_skill_buff(
+        &self,
+        scene: &mut Scenario,
+        owner: UnitId,
+    ) -> Result<(), String> {
+        let (set, kind, property, amount, ticks) = if self.counts.get("109") == Some(&4) {
+            require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
+            (
+                "109",
+                ActionKind::Skill,
+                Property::AttackAddedRatio,
+                0.20,
+                1,
+            )
+        } else if self.counts.get("104") == Some(&4) {
+            ("104", ActionKind::Ultimate, Property::CritDamage, 0.25, 2)
+        } else {
             return Ok(());
-        }
-        require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
-        let id = format!("relics/{owner}/109");
+        };
+        let id = format!("relics/{owner}/{set}");
         scene
             .mechanics
             .register_modifier(
@@ -45,11 +59,11 @@ impl RelicLoadout<'_> {
                     lifetime: Some(Lifetime {
                         event: BattleEvent::TurnEnd,
                         unit: TickUnit::Owner,
-                        ticks: 1,
+                        ticks,
                     }),
                     properties: vec![PropertyChange {
-                        property: Property::AttackAddedRatio,
-                        value: number(0.20),
+                        property,
+                        value: number(amount),
                     }],
                 },
                 None,
@@ -58,7 +72,7 @@ impl RelicLoadout<'_> {
         scene.mechanics.register_trigger(on_action(
             owner,
             BattleEvent::BeforeSkillUse,
-            ActionKind::Skill,
+            kind,
             Effect::AddModifier {
                 id,
                 stacks: number(1.0),

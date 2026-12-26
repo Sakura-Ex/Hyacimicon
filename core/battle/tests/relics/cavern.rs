@@ -44,7 +44,7 @@ fn ready_ultimate(actor: &mut Unit) {
 fn eagle_advances_only_the_wearer_after_their_ultimate() {
     for (wearer_casts, av) in [(true, 75.), (false, 100.)] {
         let mut s = dressed("110", "synthetic-inner", 100.);
-        s.allies[0].actions[0].effects = vec![elemental_hit(Element::Wind, 0., 100.)];
+        s.allies[0].actions[0].effects = vec![elemental_hit(Element::Wind, 0., 100., false)];
         s.allies.push(unit(UnitId(1), 80.));
         crate::common::number_enemies(&mut s);
         neutral_target(&mut s);
@@ -115,7 +115,7 @@ fn band_scene(points: u8) -> Scenario {
     neutral_target(&mut s);
     // 白值 22，固定攻击加成 11。战技和普攻采用相同倍率以隔离套装效果。
     s.allies[0].stats.attack += 11.;
-    let hit = elemental_hit(Element::Thunder, 1., 0.);
+    let hit = elemental_hit(Element::Thunder, 1., 0., false);
     let mut skill = action("skill", vec![hit.clone()]);
     skill.kind = ActionKind::Skill;
     skill.sp_cost = 1;
@@ -217,4 +217,29 @@ fn band_refreshes_during_a_second_skill_in_the_same_turn() {
     assert_eq!(result.ally_skill_points, 0);
     close(result.elapsed_av, 50.);
     close(1000. - state(&result, UnitId(1)).hp, 41.14 * 2.);
+}
+
+#[test]
+fn hunter_boosts_the_ultimate_and_expires_after_two_owner_turns() {
+    // 固定暴击。冰伤 110，暴伤从 50% 变为 75%。终结技在首个普通回合之前施放。
+    for (cast, actions, expected) in [
+        (false, 1, 165.),
+        (true, 1, 192.5),
+        (true, 3, 577.5),
+        (true, 4, 742.5),
+    ] {
+        let mut s = dressed("104", "synthetic-inner", 200.);
+        neutral_target(&mut s);
+        s.waves[0][0].stats.speed = 20.;
+        s.max_actions = actions;
+        let wearer = &mut s.allies[0];
+        wearer.stats.crit_rate = 1.;
+        if cast {
+            ready_ultimate(wearer);
+        }
+        for action in &mut wearer.actions {
+            action.effects = vec![elemental_hit(Element::Ice, 0., 100., true)];
+        }
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
 }

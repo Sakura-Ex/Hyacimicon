@@ -67,6 +67,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("304", 2, Attribute::DefensePercent, 0.15),
         ("307", 2, Attribute::BreakEffect, 0.16),
         ("311", 2, Attribute::AttackPercent, 0.12),
+        ("104", 2, Attribute::IceDamageBoost, 0.10),
     ] {
         data.set_properties
             .entry(id.into())
@@ -274,9 +275,11 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     let mut hero = unit(UnitId(0), panel.speed.total());
     hero.stats.attack = panel.attack.total();
     hero.stats.defense = panel.defense.total();
+    hero.stats.crit_damage = panel.crit_damage;
     hero.stats.healing_bonus = panel.outgoing_healing_boost;
     let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 60.)]]);
     for (account_element, element) in [
+        (AccountElement::Ice, Element::Ice),
         (AccountElement::Wind, Element::Wind),
         (AccountElement::Lightning, Element::Thunder),
     ] {
@@ -323,6 +326,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
         ("109", 4),
         ("110", 4),
         ("111", 4),
+        ("104", 4),
     ] {
         for pieces in 0..=required {
             for active in [true, false] {
@@ -395,19 +399,23 @@ fn neutral_target(s: &mut Scenario) {
         s.waves[0][0].id,
         battle_core::elements::ElementProfile {
             damage_bonus: BTreeMap::new(),
-            resistance: BTreeMap::from([(Element::Wind, 0.), (Element::Thunder, 0.)]),
+            resistance: BTreeMap::from([
+                (Element::Ice, 0.),
+                (Element::Wind, 0.),
+                (Element::Thunder, 0.),
+            ]),
         },
     );
 }
 
-fn elemental_hit(element: Element, ratio: f64, flat: f64) -> Effect {
+fn elemental_hit(element: Element, ratio: f64, flat: f64, can_crit: bool) -> Effect {
     Effect::ElementalDamage {
         scale: Scale::Attack,
         ratio: Expression::Constant { value: ratio },
         flat: Expression::Constant { value: flat },
         element: battle_core::elements::DamageElement::Fixed { element },
         attack_type: AttackType::Direct,
-        can_crit: false,
+        can_crit,
         target: Target::AbilityTarget,
     }
 }
