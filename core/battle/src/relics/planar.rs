@@ -73,6 +73,13 @@ impl RelicLoadout<'_> {
                 threshold(Attribute::EffectHit, 0.50, 0.15 * defense),
             ));
         }
+        // 盗贼公国塔利亚
+        if self.counts.get("307") == Some(&2) {
+            properties.push(live(
+                Attribute::BreakEffect,
+                threshold(Attribute::Speed, 145.0, 0.20),
+            ));
+        }
         Ok(())
     }
 }

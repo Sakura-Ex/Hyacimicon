@@ -110,3 +110,19 @@ fn belobog_rechecks_effect_hit_rate_and_uses_base_defense() {
         close(state(&settle(&s), UnitId(0)).shield, 33. * (1. + rate) + 9.);
     }
 }
+
+#[test]
+fn talia_uses_current_speed_when_the_wearer_breaks() {
+    // 火击破基数 200。常驻 16% 由账号传入，达标才另加 20%。
+    for (initial, speed, expected) in [(145., 144., 232.), (144., 145., 272.), (145., 300., 272.)] {
+        let mut s = fire_break("synthetic-outer", "307", initial);
+        s.allies[0].actions[0].effects.insert(
+            0,
+            Effect::Speed {
+                value: speed,
+                target: Target::SelfUnit,
+            },
+        );
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}

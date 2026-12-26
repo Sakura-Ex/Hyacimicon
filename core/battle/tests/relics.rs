@@ -14,6 +14,7 @@ use account_core::{
     RawAccount, RAW_ACCOUNT_SCHEMA_VERSION,
 };
 use battle_core::{
+    elements::Element,
     engine::simulate,
     expression::Expression,
     model::*,
@@ -60,6 +61,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("308", 2, Attribute::EnergyRegenerationRate, 0.05),
         ("301", 2, Attribute::AttackPercent, 0.12),
         ("304", 2, Attribute::DefensePercent, 0.15),
+        ("307", 2, Attribute::BreakEffect, 0.16),
     ] {
         data.set_properties
             .entry(id.into())
@@ -286,7 +288,14 @@ fn from_account(account: &PlayableAccount) -> Scenario {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn only_a_complete_set_on_a_participant_registers_effects() {
-    for (id, required) in [("101", 4), ("308", 2), ("103", 4), ("301", 2), ("304", 2)] {
+    for (id, required) in [
+        ("101", 4),
+        ("308", 2),
+        ("103", 4),
+        ("301", 2),
+        ("304", 2),
+        ("307", 2),
+    ] {
         for pieces in 0..=required {
             for active in [true, false] {
                 let mut s = scenario(
@@ -316,5 +325,39 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
                 );
             }
         }
+    }
+}
+
+fn fire_break(outer: &str, planar: &str, speed: f64) -> Scenario {
+    let account = trial(outer, planar, speed, 0.);
+    let mut s = from_account(&account);
+    fire_target(&mut s);
+    s.allies[0].actions[0].effects = vec![fire_hit(account.characters[0].panel.break_effect)];
+    s
+}
+
+fn fire_target(s: &mut Scenario) {
+    let id = s.waves[0][0].id;
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics
+        .natural_weaknesses
+        .insert(id, vec![Element::Fire]);
+    s.mechanics.toughness.insert(id, 10.);
+    s.mechanics.max_toughness.insert(id, 20.);
+}
+
+fn fire_hit(break_effect: f64) -> Effect {
+    Effect::ElementalToughness {
+        amount: 10.,
+        element: Element::Fire,
+        ignore_weakness: 0.,
+        efficiency: 0.,
+        super_break: None,
+        break_damage: BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect,
+        },
+        target: Target::AllEnemies,
     }
 }
