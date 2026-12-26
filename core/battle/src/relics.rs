@@ -24,6 +24,8 @@ pub struct RelicTeammate<P> {
     pub path: Option<P>,
     /// 当前角色是否属于配置中的开拓同行角色组（`AstralExpress`）。
     pub astral_express: bool,
+    /// 账号面板的效果抵抗加成，0.30 表示 30%。包含龙骨二件的常驻部分。
+    pub effect_resistance: f64,
 }
 
 /// 穿戴者生效的套装和普通战斗面板没有直接字段的账号属性。
@@ -145,6 +147,17 @@ fn add_buff(
     })
 }
 
+/// 忆灵直接收到的效果不能再从主人的面板继承一次。
+fn direct_properties(change: PropertyChange) -> Vec<PropertyChange> {
+    vec![
+        change,
+        PropertyChange {
+            property: Property::ExcludeFromInheritance,
+            value: number(1.0),
+        },
+    ]
+}
+
 /// 穿戴者和自己的忆灵共用一份套装增益。实时转化始终读取穿戴者的面板。
 fn share_with_memosprite(
     scene: &mut Scenario,
@@ -154,14 +167,7 @@ fn share_with_memosprite(
 ) -> Result<(), String> {
     use crate::model::{MemospriteStatusLink, StatusLinkDirection, StatusLinkMode};
 
-    // 忆灵直接接收这份效果，继承主人的同项属性时必须排除它。
-    let properties = vec![
-        change,
-        PropertyChange {
-            property: Property::ExcludeFromInheritance,
-            value: number(1.0),
-        },
-    ];
+    let properties = direct_properties(change);
     let buff = add_buff(scene, id.clone(), properties, 1, None, Target::SelfUnit)?;
     let rules = &mut scene.mechanics;
     for sprite in rules.memosprites.iter().filter(|m| m.owner == owner) {
@@ -205,8 +211,8 @@ fn opening(scene: &mut Scenario, owner: UnitId, priority: EnterBattle, effects: 
 
 impl RelicLoadout<'_> {
     /// 在阵容确定后，按完整友方阵容下标登记套装，未参战的队员跳过。
-    /// 带忆灵的角色先登记忆灵模板，使套装状态只传给自己的忆灵。
-    /// 出云或坠星二件需要队友资料，请改用 [`Self::install_with_team`]。
+    /// 先登记全队的忆灵模板和继承规则。直接加成和从主人处继承的加成只计一份。
+    /// 龙骨、出云或坠星二件需要阵容资料，请改用 [`Self::install_with_team`]。
     ///
     /// # 错误
     ///
@@ -217,11 +223,11 @@ impl RelicLoadout<'_> {
 
     /// 和 [`Self::install`] 一样登记整份配装，另按完整阵容顺序读取套装需要的队友资料。
     ///
-    /// 只匹配其他参战角色。开战时结算一次，换波和后续召唤不会重新选择队友。
+    /// 只写入穿戴者本人的效果抵抗，战斗中的增减另由状态提供。出云和坠星只匹配其他参战角色，换波和后续召唤不会重新选择队友。
     ///
     /// # 错误
     ///
-    /// 需要队友资料时，必须逐一提供完整阵容的条目，包括未参战者。条目数不符或
+    /// 传入阵容资料时，逐一提供完整阵容的条目，包括未参战者。条目数不符、抵抗不是有限值或
     /// [`Self::install`] 的其余检查失败时，原场景保持不变，修正后可重试。
     #[cfg_attr(
         feature = "diagnostics",
@@ -242,7 +248,7 @@ let gear = RelicLoadout {
     effect_hit_rate: 0.0,
 };
 assert!(gear.install(&mut scene, 0).is_err());
-let team = [RelicTeammate { path: Some("Rogue"), astral_express: false }];
+let team = [RelicTeammate { path: Some("Rogue"), astral_express: false, effect_resistance: 0.0 }];
 let before = scene.mechanics.modifier_definitions.len();
 gear.install_with_team(&mut scene, 0, &team)?;
 assert_eq!(scene.mechanics.modifier_definitions.len(), before);
@@ -272,6 +278,28 @@ assert_eq!(scene.mechanics.modifier_definitions.len(), before);
             return Err(format!("invalid effect hit rate for {owner}"));
         }
         let mut properties = Vec::new();
+        let needs_team = ["310", "314", "327"]
+            .iter()
+            .any(|&id| self.counts.get(id) == Some(&2));
+        if (!team.is_empty() || needs_team) && team.len() != scene.allies.len() {
+            return Err(format!(
+                "relic team length {} does not match roster length {}",
+                team.len(),
+                scene.allies.len()
+            ));
+        }
+        if let Some(member) = team.get(wearer) {
+            let resistance = member.effect_resistance;
+            if !resistance.is_finite() {
+                return Err(format!("invalid effect resistance for {owner}"));
+            }
+            if resistance != 0.0 {
+                properties.push(PropertyChange {
+                    property: Property::EffectRes,
+                    value: number(resistance),
+                });
+            }
+        }
         if self.effect_hit_rate != 0.0 {
             properties.push(PropertyChange {
                 property: Property::EffectHit,

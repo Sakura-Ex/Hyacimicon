@@ -74,6 +74,7 @@ fn trial(outer: &str, planar: &str, speed: f64, stats: &[(Attribute, f64)]) -> P
         ("305", 2, Attribute::CritDamage, 0.16),
         ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
+        ("310", 2, Attribute::EffectResistance, 0.10),
         ("317", 2, Attribute::EnergyRegenerationRate, 0.05),
         ("327", 2, Attribute::CritRate, 0.08),
         ("314", 2, Attribute::AttackPercent, 0.12),
@@ -293,6 +294,22 @@ fn from_account(account: &PlayableAccount) -> Scenario {
 
 fn assemble(account: &PlayableAccount, sprite: Option<Unit>) -> Scenario {
     let mut s = with_panel(account, sprite);
+    let team = [RelicTeammate {
+        path: None,
+        astral_express: false,
+        effect_resistance: account.characters[0].panel.effect_resistance,
+    }];
+    equip_trial(&mut s, 0, account, &team);
+    s
+}
+
+/// 将同一份试用配装交给指定角色，其余队员只参加阵容条件判定。
+fn equip_trial(
+    s: &mut Scenario,
+    wearer: usize,
+    account: &PlayableAccount,
+    team: &[RelicTeammate<account_core::reference::GamePath>],
+) {
     let character = &account.characters[0];
     let counts = character.relics.set_counts(&account.owned_relics).unwrap();
     RelicLoadout {
@@ -300,9 +317,8 @@ fn assemble(account: &PlayableAccount, sprite: Option<Unit>) -> Scenario {
         energy_regeneration_rate: character.panel.energy_regeneration_rate,
         effect_hit_rate: character.panel.effect_hit_rate,
     }
-    .install(&mut s, 0)
+    .install_with_team(s, wearer, team)
     .unwrap();
-    s
 }
 
 fn with_panel(account: &PlayableAccount, sprite: Option<Unit>) -> Scenario {
@@ -389,6 +405,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("106", 2..=4),
         ("105", 4..=4),
         ("104", 4..=4),
+        ("310", 2..=2),
         ("317", 2..=2),
         ("327", 2..=2),
         ("314", 2..=2),
@@ -424,6 +441,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
                     &[0, 0].map(|p| RelicTeammate {
                         path: Some(p),
                         astral_express: true,
+                        effect_resistance: 0.,
                     }),
                 )
                 .unwrap();

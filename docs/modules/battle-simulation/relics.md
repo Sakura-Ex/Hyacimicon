@@ -6,7 +6,7 @@
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
 2. 将生命上限、攻击力、防御力和速度的面板总值写入单位的 `Stats`。暴击率和暴击伤害沿用账号比率。按下表传递其余属性，并为单位设置实际能量上限 `Unit.max_energy`。
-3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。确定阵容并填好忆灵模板后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
+3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。确定阵容并填好全队的忆灵模板和继承规则后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
 | 账号面板 | 战斗入口 | 计算口径 |
@@ -17,7 +17,7 @@
 | `break_effect` | `BreakDamage.break_effect` | 削韧动作读取穿戴者的击破特攻。 |
 | `elation` | `AhaMoment.elation` | 启用阿哈时刻时按穿戴者编号写入。 |
 
-出云或坠星二件使用 `loadout.install_with_team(&mut scene, index, &team)?`。按 `scene.allies` 的顺序为每一位队员提供 `RelicTeammate`，包括未参战者。命途取角色资料的 `path`，可直接使用账号的 `GamePath`。没有命途的角色不参与同命途匹配。坠星读取开拓同行角色组（`AstralExpress`）的成员资格，由调用方为当前角色形态提供 `astral_express`。资料只在装配时使用，诊断场景保存判定后的效果。
+龙骨、出云或坠星二件使用 `loadout.install_with_team(&mut scene, index, &team)?`。按 `scene.allies` 的顺序为每一位队员提供 `RelicTeammate`，包括未参战者。每次调用只把穿戴者本人的 `panel.effect_resistance` 写入战斗，已经包含龙骨二件的 10%，无需另挂一份抵抗。命途取角色资料的 `path`，可直接使用账号的 `GamePath`。没有命途的角色不参与同命途匹配。坠星读取开拓同行角色组（`AstralExpress`）的成员资格，由调用方为当前角色形态提供 `astral_express`。资料只在装配时使用，诊断场景保存判定后的效果。
 
 露莎卡按前排、后排的顺序选最左侧参战角色，排内未提供格号时按阵容顺序。后援、界外和忆灵不占编队格。装配前填好受益者的 `Mechanics.base_attack`。多名穿戴者各提供一份加成，首位选择与复活后的行为尚待货币战争实战核对。
 
@@ -56,6 +56,7 @@
 | [314 出云显世与高天神国](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L951-L971) | 二件攻击力 +12% | 另一名参战队友与穿戴者命途相同时，首波开战给穿戴者暴击率 +12%。不计召唤物。 | [Ability53141](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L6795) |
 | [327 坠星启航地](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1804-L1824) | 二件暴击率 +8% | 穿戴者和至少一名其他参战队友均为开拓同行角色时，首波开战给穿戴者暴击伤害 +32%。 | [Ability53271](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip44.json#L1591) |
 | [317 沉陆海域露莎卡](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1100-L1120) | 二件能量恢复效率 +5% | 首波开战时，穿戴者以外的编队首位角色获得自身攻击白值的 12%。本人居首时不生效。穿戴者倒下时撤销自己的加成。 | [Ability53171](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L7465) |
+| [310 折断的龙骨](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L633-L656) | 二件效果抵抗 +10% | 穿戴者当前效果抵抗 ≥30% 时全队暴击伤害 +10%。每名穿戴者独立判定，后入场的忆灵也生效。穿戴者倒下时撤销，复活后重新按当前抵抗判定。 | [Ability53101](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L5367) |
 
 猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
 

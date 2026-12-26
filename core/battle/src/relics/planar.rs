@@ -1,8 +1,8 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
 use super::{
-    add_buff, number, on_owner, opening, opening_if, personal_buff, require_base,
-    share_with_memosprite, when, RelicLoadout, RelicTeammate,
+    add_buff, direct_properties, number, on_owner, opening, opening_if, personal_buff,
+    require_base, share_with_memosprite, when, RelicLoadout, RelicTeammate,
 };
 use crate::{
     expression::Expression,
@@ -70,6 +70,7 @@ fn live(target: Attribute, value: Expression) -> PropertyChange {
 pub(super) struct PlanarBuffs {
     pan_cosmic: Option<String>,
     differentiator: Option<String>,
+    keel: Option<String>,
     sigonia: Option<String>,
     izumo: Option<String>,
     lushaka: Option<(String, UnitId)>,
@@ -115,13 +116,6 @@ impl RelicLoadout<'_> {
         let mut izumo = personal("314")?;
         let mut star = personal("327")?;
         if izumo.is_some() || star.is_some() {
-            if team.len() != scene.allies.len() {
-                return Err(format!(
-                    "relic team length {} does not match roster length {}",
-                    team.len(),
-                    scene.allies.len()
-                ));
-            }
             // 出云和坠星都要求另一名参战角色，忆灵模板与仅上阵者不参加。
             let teammates = || {
                 scene
@@ -140,6 +134,7 @@ impl RelicLoadout<'_> {
         Ok(PlanarBuffs {
             pan_cosmic,
             differentiator: personal("305")?,
+            keel: personal("310")?,
             sigonia: personal("313")?,
             izumo,
             lushaka,
@@ -197,6 +192,9 @@ impl RelicLoadout<'_> {
                 }),
             )?;
             opening_if(scene, owner, Attribute::CritDamage, 1.20, buff);
+        }
+        if let Some(id) = buffs.keel {
+            keel(scene, owner, id)?;
         }
         // 茨冈尼亚按敌人计数，队友击败的敌人也给穿戴者加层。
         if let Some(id) = buffs.sigonia {
@@ -428,4 +426,39 @@ fn first_character(scene: &Scenario) -> Option<UnitId> {
         })
         .min_by_key(|&(order, _)| order)
         .map(|(_, id)| id)
+}
+
+/// 折断的龙骨随穿戴者当前效果抵抗变化。每名穿戴者独立提供一份全队加成。
+fn keel(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), String> {
+    let change = live(
+        Attribute::CritDamage,
+        threshold(Attribute::EffectRes, 0.30, 0.10),
+    );
+    let buff = add_buff(
+        scene,
+        id.clone(),
+        direct_properties(change),
+        1,
+        None,
+        Target::TeamAuraRecipients,
+    )?;
+    opening(scene, owner, EnterBattle::CharacterBuff, vec![buff.clone()]);
+    scene.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::MemospriteEnter,
+        vec![Effect::AddModifier {
+            id: id.clone(),
+            stacks: number(1.0),
+            target: Target::EventTarget,
+        }],
+    ));
+    scene.mechanics.register_trigger(on_owner(
+        owner,
+        BattleEvent::Death,
+        Effect::RevokeModifier { id },
+    ));
+    scene
+        .mechanics
+        .register_trigger(on_owner(owner, BattleEvent::Revive, buff));
+    Ok(())
 }

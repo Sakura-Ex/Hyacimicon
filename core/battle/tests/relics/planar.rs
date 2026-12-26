@@ -535,15 +535,7 @@ fn paired(
     if reserve {
         s.mechanics.roster_only.insert(1);
     }
-    let character = &account.characters[0];
-    let counts = character.relics.set_counts(&account.owned_relics).unwrap();
-    RelicLoadout {
-        counts: &counts,
-        energy_regeneration_rate: character.panel.energy_regeneration_rate,
-        effect_hit_rate: character.panel.effect_hit_rate,
-    }
-    .install_with_team(&mut s, 0, &team)
-    .unwrap();
+    equip_trial(&mut s, 0, &account, &team);
     s
 }
 
@@ -561,6 +553,7 @@ fn izumo_needs_another_participant_with_the_same_known_path() {
             paths.map(|path| RelicTeammate {
                 path,
                 astral_express: false,
+                effect_resistance: 0.,
             }),
             reserve,
         );
@@ -594,6 +587,7 @@ fn missing_team_data_rejects_the_loadout_before_any_writes() {
         &[RelicTeammate {
             path: Some(1),
             astral_express: false,
+            effect_resistance: 0.,
         }],
     )
     .unwrap();
@@ -612,6 +606,7 @@ fn star_launch_requires_the_wearer_and_another_express_participant() {
         let team = members.map(|astral_express| RelicTeammate {
             path: None,
             astral_express,
+            effect_resistance: 0.,
         });
         let mut s = paired("327", team, reserve);
         close(s.allies[0].stats.crit_rate, 0.13);
@@ -693,4 +688,105 @@ fn lushaka_checks_the_recipients_base_attack_before_installing() {
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
     s.mechanics.base_attack.insert(UnitId(0), 10.);
     gear.install(&mut s, 1).unwrap();
+}
+
+#[test]
+fn keel_counts_the_panel_once_and_rechecks_temporary_resistance() {
+    use battle_core::{mechanics::attributes::Attribute as Stat, modifiers::Property};
+    for (extra, total) in [(0.19, 278.), (0.20, 300.), (0.21, 302.)] {
+        let account = trial(
+            "synthetic-outer",
+            "310",
+            150.,
+            &[(Attribute::EffectResistance, extra)],
+        );
+        let mut s = from_account(&account);
+        let raise = crate::common::timed_status(
+            &mut s,
+            "res",
+            StatusKind::Buff,
+            1,
+            &[Property::EffectRes],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        // 每回合先读抵抗与暴伤，再临时提高抵抗并重读暴伤。增益在回合收尾失效。
+        s.allies[0].actions[0].effects = vec![
+            stat_hit(Stat::EffectRes),
+            stat_hit(Stat::CritDamage),
+            raise,
+            stat_hit(Stat::CritDamage),
+        ];
+        s.max_actions = 2;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, total);
+    }
+}
+
+#[test]
+fn keel_grants_one_share_to_the_sprite_on_top_of_inherited_stats() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+    let account = trial(
+        "synthetic-outer",
+        "310",
+        150.,
+        &[(Attribute::EffectResistance, 0.20)],
+    );
+    let mut s = with_sprite(&account, stat_hit(CritDamage));
+    s.mechanics.memosprite_inheritance.insert(
+        UnitId(2),
+        vec![MemospriteInheritance {
+            stat: InheritedStat::CritDamage,
+            mode: InheritanceMode::Dynamic,
+            ratio: 1.,
+        }],
+    );
+    // 穿戴者 50 + 10，忆灵 100 + 50 + 10。
+    close(state(&settle(&s), UnitId(1)).hp, 780.);
+}
+
+#[test]
+fn keel_tracks_each_source_through_defeat_and_revival() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+    for (dies, revives, expected) in [
+        (false, false, 120.),
+        (true, false, 110.),
+        (true, true, 120.),
+    ] {
+        let account = trial(
+            "synthetic-outer",
+            "310",
+            100.,
+            &[(Attribute::EffectResistance, 0.20)],
+        );
+        let mut s = with_panel(&account, None);
+        s.allies.push(unit(UnitId(1), 150.));
+        crate::common::number_enemies(&mut s);
+        let team = [0, 1].map(|_| RelicTeammate {
+            path: None,
+            astral_express: false,
+            effect_resistance: account.characters[0].panel.effect_resistance,
+        });
+        for i in 0..2 {
+            equip_trial(&mut s, i, &account, &team);
+        }
+        s.allies[1].actions[0].effects = vec![stat_hit(CritDamage)];
+        if dies {
+            s.waves[0][0].stats.speed = 200.;
+            s.waves[0][0].actions[0].effects = vec![damage(100., Target::EnemyLowestHp)];
+            s.allies[0].initial_hp = 1.;
+            s.max_actions = 2;
+        }
+        if revives {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: 1.,
+            });
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+        }
+        let result = settle(&s);
+        assert_eq!(state(&result, UnitId(0)).hp == 0., dies && !revives);
+        close(1000. - state(&result, UnitId(2)).hp, expected);
+    }
 }
