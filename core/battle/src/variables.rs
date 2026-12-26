@@ -1,4 +1,27 @@
-//! 内容装配用的字段声明。生成的结构体只持有本场变量句柄。
+//! 装配时为每个参战实例登记持久变量，供动作和监听器在战斗中读写。
+//!
+//! 用 [`variables!`](crate::variables!) 声明字段，把 [`Mechanics::variables_for`] 返回的
+//! 登记器传给生成的 `bind`。将 [`BoundVariable::read`] 生成的表达式交给效果，
+//! 引擎执行效果时才读取当前值。
+//!
+//! ```
+//! use battle_core::{model::{Effect, Mechanics}, variables};
+//!
+//! variables! {
+//!     Skill prefix "skill." {
+//!         stacks = 0.0;
+//!         limit = 3.0;
+//!     }
+//! }
+//! let mut rules = Mechanics::default();
+//! let skill = Skill::bind(&mut rules.variables_for("actor")).unwrap();
+//! let fill = skill.stacks.set(skill.limit.read());
+//! assert!(matches!(fill, Effect::SetLocalVariable { id, .. } if id == skill.stacks.id()));
+//! assert_eq!(rules.dynamic_values["actor"]["skill.stacks"], 0.0);
+//! ```
+//!
+//! 同一持有者的各个来源共用名称和编号空间。分支复制相同布局时可沿用句柄，
+//! 各分支独立更新数值。重新装配时重新绑定，跨单位按名称读取用 [`Expression::TargetVariable`]。
 
 use crate::{
     expression::Expression,
@@ -7,6 +30,8 @@ use crate::{
 use std::{collections::BTreeMap, sync::Arc};
 
 /// 持有者布局内从零开始的编号。不同持有者独立分配和解析编号。
+///
+/// 编号只记录槽号。两个单位的编号相等时，对应的字段仍可能不同。
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 pub struct VariableId(u16);
@@ -133,7 +158,22 @@ impl VariableRegistrar for OwnerVariables<'_> {
 }
 
 impl Mechanics {
-    /// 预留本持有者的显式变量槽。初值可在 dynamic_values 中单独提供。
+    /// 按指定槽号登记变量名，适用于已有固定编号的场景。
+    ///
+    /// 可在 [`Self::dynamic_values`] 中按持有者和变量名提供初值。省略初值时槽位为空，
+    /// 写入零则会读到零。持有者或名称为空白、同一持有者下槽号或名称重复时，
+    /// 返回错误并保留已有登记。修正冲突后可重试。
+    ///
+    /// ```
+    /// use battle_core::{model::{Mechanics, VariableKey}, variables::VariableRegistrar};
+    ///
+    /// let mut rules = Mechanics::default();
+    /// rules.register_variable_key("a", VariableKey::new(0, "limit")).unwrap();
+    /// assert!(rules.register_variable_key("a", VariableKey::new(0, "other")).is_err());
+    /// let a = rules.variables_for("a").variable("count", 0.0).unwrap();
+    /// let b = rules.variables_for("b").variable("count", 0.0).unwrap();
+    /// assert_eq!((a.index(), b.index()), (1, 0));
+    /// ```
     pub fn register_variable_key(&mut self, owner: &str, key: VariableKey) -> Result<(), String> {
         if owner.trim().is_empty() || key.name().trim().is_empty() {
             return Err(format!("invalid variable {owner:?}/{key:?}"));
@@ -146,6 +186,10 @@ impl Mechanics {
     }
 
     /// 创建持有者的变量登记器。多次绑定沿用已有布局，跳过显式占用的槽号。
+    ///
+    /// `owner` 使用参战实例 ID。每次调用 [`VariableRegistrar::variable`] 时才检查输入，
+    /// 分配最小空闲槽号，并把初值写入 [`Self::dynamic_values`]。空白 ID 或名称、
+    /// 非有限初值、已有同名初值或登记、全部 65536 个槽位用尽都会使本次登记失败。
     pub fn variables_for<'a>(&'a mut self, owner: &'a str) -> impl VariableRegistrar + 'a {
         OwnerVariables {
             mechanics: self,
@@ -154,7 +198,19 @@ impl Mechanics {
     }
 }
 
-/// 按声明顺序将变量登记到同一持有者，绑定失败由外层装配事务回滚。
+/// 装配上下文通过此接口为同一持有者分配变量编号。
+///
+/// [`variables!`](crate::variables!) 生成的 `bind` 按声明顺序为每个字段调用一次
+/// [`Self::variable`]，遇到首个错误就停止。实现方应检查名称冲突并保存名称、编号和初值的对应关系。
+/// 多字段绑定失败时，由调用方回滚已登记的字段或丢弃本次装配副本后重试。
+///
+/// ```
+/// # use battle_core::{model::Mechanics, variables};
+/// variables! { Pair { first = 1.0; second as "first" = 2.0; } }
+/// let mut draft = Mechanics::default();
+/// assert!(Pair::bind(&mut draft.variables_for("actor")).is_err());
+/// assert_eq!(draft.dynamic_values["actor"]["first"], 1.0);
+/// ```
 pub trait VariableRegistrar {
     /// 登记名称和初值，返回本持有者内唯一的编号。
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String>;
@@ -176,6 +232,9 @@ impl BoundVariable {
     }
 
     /// 已登记的槽暂时缺值时使用默认值，未登记的编号仍报错。
+    ///
+    /// 默认值仅参与本次求值，已有的零值会保留。单独调用 [`Expression::evaluate`]
+    /// 缺少持有者布局，即使给出默认值也会失败。
     pub fn read_or(&self, default: f64) -> Expression {
         Expression::LocalVariableOrDefault {
             id: self.0,
@@ -184,6 +243,10 @@ impl BoundVariable {
     }
 
     /// 生成写入施放者自身局部槽的效果。
+    ///
+    /// 执行时先以施放者为求值单位计算 `value`，因此可读到写入前的旧值。
+    /// 动态终结技余额受资源上限约束。活动计时器须用 `SetTimer` 修改。
+    /// 求值失败、槽号未登记或尝试写入活动计时器时，此次写入失败。
     pub fn set(&self, value: Expression) -> Effect {
         Effect::SetLocalVariable { id: self.0, value }
     }
@@ -192,14 +255,16 @@ impl BoundVariable {
 /// 一次装配使用的观测名称和初值。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VariableDefinition {
-    /// 场景和快照中使用的局部名。
+    /// 场景和快照中使用的局部名，同一持有者内须唯一且不能全为空白。
     pub name: &'static str,
-    /// 本次安装使用的初始数值。
+    /// 本次安装使用的有限初值。零表示已有值。
     pub initial: f64,
 }
 
 impl VariableDefinition {
     /// 将一个字段交给所属内容的安装上下文。初值必须是有限数值。
+    ///
+    /// 空白名称或非有限初值会在调用登记器前被拒绝。其余错误由登记器返回。
     pub fn bind(self, setup: &mut impl VariableRegistrar) -> Result<BoundVariable, String> {
         if self.name.trim().is_empty() || !self.initial.is_finite() {
             return Err(format!("invalid variable {:?}", self.name));
@@ -208,38 +273,30 @@ impl VariableDefinition {
     }
 }
 
-/// 声明可跨技能文件共享的变量集合。可选参数由安装函数传入，按声明顺序绑定。
+/// 声明可跨技能文件共享的变量集合，装配时按声明顺序绑定。
+///
+/// 类型名之前可写可见性，之后可写参数列表和 `prefix "前缀"`。每个字段写成
+/// `字段名 = 初值;` 或 `字段名 as "完整名称" = 初值;`。生成的同名结构体含公开的
+/// [`BoundVariable`](crate::variables::BoundVariable) 字段，字段上的文档会一并保留。
+/// 类型名在当前模块内、字段名在结构体内须唯一。为该类型扩展方法时，
+/// 请避开生成的 `bind`、`definitions`、`NAMES` 和固定初值版本的 `DEFINITIONS`。
+///
+/// 省略参数列表时初值须能在常量上下文求值，可用 `DEFINITIONS` 直接查看声明。
 ///
 /// ```
 /// use battle_core::variables;
 /// variables! {
 ///     pub Vars {
 ///         stacks = 0.;
-///         turns as "remaining" = 2.;
 ///     }
 /// }
-/// assert_eq!(Vars::DEFINITIONS[1].name, "remaining");
-/// assert_eq!(Vars::DEFINITIONS[1].initial, 2.);
-/// ```
-///
-/// `prefix` 统一补上声明的名称前缀。`as` 指定完整名称，覆盖前缀和默认字段名。
-/// 带参数的初值由 `definitions` 或 `bind` 计算，表达式应避免副作用。
-/// 绑定按声明顺序进行。失败时已登记的字段由调用方的装配事务回滚。
-///
-/// ```
-/// use battle_core::variables;
-/// variables! {
-///     pub Vars(can_save: bool) prefix "mydei." {
-///         saves = if can_save { 3. } else { 0. };
-///         charge = 0.;
-///     }
+/// fn skill(vars: &Vars) {
+///     let _ = vars.stacks.read();
 /// }
-/// assert_eq!(Vars::NAMES, ["mydei.saves", "mydei.charge"]);
-/// assert_eq!(Vars::definitions(true)[0].initial, 3.);
-/// assert_eq!(Vars::definitions(false)[0].initial, 0.);
+/// assert_eq!(Vars::DEFINITIONS[0].name, "stacks");
 /// ```
 ///
-/// 跨模块引用的字段名由编译器检查。
+/// 字段名拼错时编译失败。
 ///
 /// ```compile_fail,E0609
 /// use battle_core::variables;
@@ -247,7 +304,28 @@ impl VariableDefinition {
 /// fn skill(vars: &Vars) {
 ///     let _ = vars.stack.read();
 /// }
+/// assert_eq!(Vars::DEFINITIONS[0].name, "stacks");
 /// ```
+///
+/// `NAMES` 按声明顺序列出名称。`prefix` 直接拼接字段名，分隔符写在前缀里；
+/// `as` 指定完整名称。带参数列表时用 `definitions(参数…)` 查看初值。
+/// 每次 `bind(登记器, 参数…)` 先计算全部初值，再逐项登记。
+/// 最终名称重复会在登记时失败，已登记的字段由调用方的装配事务回滚。
+///
+/// ```
+/// use battle_core::variables;
+/// variables! {
+///     pub Vars(can_save: bool) prefix "mydei." {
+///         saves = if can_save { 3. } else { 0. };
+///         charge as "energy" = 0.;
+///     }
+/// }
+/// assert_eq!(Vars::NAMES, ["mydei.saves", "energy"]);
+/// assert_eq!(Vars::definitions(true)[0].initial, 3.);
+/// assert_eq!(Vars::definitions(false)[0].initial, 0.);
+/// ```
+///
+/// 同一持有者需要多组字段时，为各组选择不同前缀，并核对所有显式名称。
 #[macro_export]
 macro_rules! variables {
     ($vis:vis $name:ident $(prefix $prefix:literal)? { $($fields:tt)+ }) => {

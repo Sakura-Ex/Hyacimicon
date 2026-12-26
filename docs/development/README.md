@@ -9,3 +9,4 @@
 | [Git 协作规范](git-workflow.md) | 同步分支、提交、独立评审和 PR 协作 |
 | [运行数据与开发环境](runtime-data.md) | 初始化私有数据、配置外部目录、执行公开与私有回归 |
 | [文档写作规范](documentation-guidelines.md) | 确定文档层级、阅读入口与维护方式 |
+| [Rust 接口文档与可执行示例](rustdoc.md) | 编写接口契约、Rustdoc 链接和 doctest，验证示例 |

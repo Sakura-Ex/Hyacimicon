@@ -1,7 +1,23 @@
-//! 战斗监听事件、插入请求与触发器声明。
+//! 为场景声明事件响应、持续条件和插入请求。
+//!
+//! 需要读取这一击的伤害或这次治疗的目标时，用 [Trigger] 监听相应的 [BattleEvent]，
+//! 通过 [Mechanics::register_trigger] 登记。需要等到可以出手时再检查局面，
+//! 将 [PersistentListener] 加入 [Mechanics::persistent_listeners]。
+//! 多名候选有先后次序时，用 [OrderedSource] 决定何时选人。
+//!
+//! 监听器可以当场执行效果，也可以申请后续动作。后者由 [RequestKind] 决定调度方式，
+//! 同一次事件内的响应次序与成功入队后的执行次序分别设置。
 use super::*;
 
-/// Runtime events are dispatched even when replay recording is disabled.
+/// 引擎在结算过程中分派的事件，关闭回放记录后仍可监听。
+///
+/// 事件主体用于匹配 [Trigger::subject]。例如受击前，主体是受击者，来源是攻击者。
+/// [Self::BeforeBeingAttacked]、[Self::AfterBeingAttacked]、[Self::HpLost] 和
+/// [Self::DeathRattle] 由接收者本人响应。队友观察损血时用 [Self::UnitHpLost]。
+///
+/// 分段选敌时，每组收尾可触发 [Self::AfterAttack]，当前目标随分组改变。
+/// 需要汇总整次攻击时用 [Self::AttackCompleted]。一次施放包含多次攻击时，
+/// 用 [Self::ActionTargetResolved] 按施放去重统计目标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -29,7 +45,7 @@ pub enum BattleEvent {
     FollowUpReadyAfterControl,
     /// 自然回合开始，选招或执行技能前分派。
     TurnStart,
-    /// End of the natural turn's opening phase, after periodic damage.
+    /// 自然回合开始阶段结束，周期伤害已结算。
     NormalTurnStartEnd,
     /// 自然回合收尾时分派。
     TurnEnd,
@@ -51,13 +67,13 @@ pub enum BattleEvent {
     AfterAttack,
     /// 整次攻击收尾一次，携带原主目标和累计命中名单。
     AttackCompleted,
-    /// A living recipient was hit by a hostile attack completed by AttackFinish.
+    /// 敌对攻击收尾时，实际受击且仍存活的单位响应。
     AfterBeingAttacked,
     /// 敌方一次攻击命中存活前台角色后通知一次，排除忆灵。主体为攻击者。
     AfterFrontCharacterAttacked,
     /// 敌方一次攻击命中存活前台目标后通知一次，包含前台忆灵。主体为攻击者。
     AfterFrontTargetAttacked,
-    /// The target is about to take a scheduled Burn tick, before its defense is read.
+    /// 灼烧自然跳伤前分派，此时还未读取目标防御。
     BeforeBurnDamage,
     /// 技能持续伤害自然跳伤前，含灼烧。
     BeforeDotDamage,
@@ -67,9 +83,11 @@ pub enum BattleEvent {
     ActionTargetResolved,
     /// 完整动作效果及收益结算后分派。
     ActionEnd,
-    /// 纯效果成功入队。主体是施放者，动作名是能力 ID。有序监听在出队时才选定目标。
+    /// 纯效果成功入队。主体是施放者，动作名是能力 ID。重复申请被合并时不再通知。
+    /// 已绑定的主目标随事件传递，按名单选人的请求到出队时才确定目标。
     InsertEffectsQueued,
-    /// 出队初检通过，效果尚未执行。开始监听可能改变施放权限或患者资格，随后再次核验。
+    /// 出队初检通过，效果尚未执行。开始监听结束后复查权限、条件和原目标。
+    /// 若名单首个合格目标改变，本次中止，后续申请再选人。
     InsertEffectsStart,
     /// 纯效果执行完成，已释放占位。监听可按当前场面申请下一次插入。
     InsertEffectsFinish,
@@ -98,16 +116,21 @@ pub enum BattleEvent {
     AllyHpLost,
     /// 我方实际损血，同一次攻击对同一目标仅通知一次。主动耗血逐次通知。
     AllyHpLostOncePerAttack,
-    /// 以下护盾事件以持盾者为主体，来源为施加者。
+    /// 获得护盾。三种护盾事件均以持盾者为主体，以施加者为来源。
     ShieldGained,
+    /// 盾层被击破，按层通知。
     ShieldBroken,
+    /// 盾层到期移除，可读取到期时剩余的盾量。
     ShieldExpired,
-    /// 能量变化以实际收支单位为主体，战技点变化以执行者为主体。
+    /// 获得能量，主体是收取能量的单位。
     EnergyGained,
     /// 回能超过上限的部分，主体、来源和目标与 EnergyGained 相同。
     EnergyOverflow,
+    /// 消耗能量，主体是实际支付者。
     EnergySpent,
+    /// 获得战技点，主体是执行者。
     SkillPointsGained,
+    /// 消耗战技点，主体是执行者，金额取实付点数的绝对值。
     SkillPointsSpent,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
@@ -125,7 +148,7 @@ pub enum BattleEvent {
     Revive,
     /// 敌方目标死亡且未即时复活，事件主体为击杀来源。
     Kill,
-    /// The actual recipient of lethal damage died after resolving revival.
+    /// 复活处理结束后，实际承受致命伤且仍死亡的单位响应亡语。
     DeathRattle,
     /// 忆灵完成入场登记。主体和目标为本次实例，来源为主人。
     MemospriteEnter,
@@ -144,7 +167,11 @@ pub enum BattleEvent {
     CycleEnd,
 }
 
-/// 本次伤害、耗血或治疗结算的数值。
+/// 从当前事件读取的结算数值。嵌套事件返回后恢复外层事件的数据。
+///
+/// 字段要求对应的结算记录。满血治疗的 [Self::EffectiveHealing] 为零，
+/// 在没有治疗记录的事件上读取该字段则求值报错。攻击编号和累计值要求攻击上下文。
+/// [Self::AttackDamage] 优先读取同一攻击实例的实时累计值，攻击已切换时读取事件快照。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -165,6 +192,7 @@ pub enum EventValue {
     ToughnessLoss,
     /// 经过所有倍率的扣盾前伤害，含溢出。
     Damage,
+    /// 本击由各层护盾合计吸收的伤害量。
     ShieldAbsorbed,
     /// 本层增加、击破时吸收或到期时移除的盾量。
     ShieldAmount,
@@ -188,14 +216,18 @@ pub enum EventValue {
     EffectiveDamage,
 }
 
-/// 以当前监听器持有者为参照。
+/// 判断本次事件的来源、目标或结算结果。缺少对应信息时该项为假。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum EventFlag {
+    /// 事件来源是监听者本人。独立行动轴来源不匹配单位。
     SourceIsSelf,
+    /// 事件目标是监听者本人。
     TargetIsSelf,
+    /// 本次伤害发生暴击。
     Critical,
+    /// 本次伤害触发幸运一击。
     LuckyHit,
     /// 本次伤害由附伤效果产生。
     AdditionalDamage,
@@ -208,8 +240,12 @@ pub enum EventFlag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+/// [Effect::Limited] 按来源和键累计使用次数的区间。
+/// 区间外跳过子效果。上限必须为正数，执行子效果前先计次。
 pub enum LimitScope {
+    /// 同一完整动作内共享次数，包括动作期间的事件响应。
     Action,
+    /// 同一自然回合内共享次数，回合中的多个动作可共同消耗。
     NaturalTurn,
 }
 
@@ -224,7 +260,8 @@ impl BattleEvent {
         )
     }
 
-    /// Global events have no unit subject and tick every present owner's lifetime.
+    /// 判断事件是否没有单位主体，并为所有在场持有者推进匹配的监听寿命。
+    /// 例如开波事件是全局事件，同一批敌人各自的入场事件则以新实例为主体。
     pub fn is_global(self) -> bool {
         matches!(
             self,
@@ -242,8 +279,12 @@ impl BattleEvent {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 后续动作采用的付费、选招及回合调度方式。
+///
+/// 终结技和额外回合进入插入行动队列。追击和纯效果进入插入能力队列。
+/// 额外战技默认按能力排队，显式登记 [InsertActionRule] 后按行动排队。
+/// 请求入队时确定排序键，轮到执行时再检查资格。
 pub enum RequestKind {
-    /// 固定释放终结技的额外回合，取得执行权后付费。
+    /// 固定释放终结技，取得执行权后付费。插入终结技不触发额外回合开始事件。
     Ultimate,
     /// 通过施放权限检查后免费施放指定终结技。
     FreeUltimate,
@@ -276,7 +317,7 @@ pub struct Trigger {
     pub event: BattleEvent,
     /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
     pub subject: Option<String>,
-    /// 可选动作标识或该执行者动作列表中的索引。
+    /// 与事件携带的名称精确匹配。普通动作填动作 ID，计时条到期填键名，省略则不限。
     pub action: Option<String>,
     /// 剩余可触发次数。零表示不限次数。
     pub uses: u32,
@@ -284,7 +325,8 @@ pub struct Trigger {
     pub effects: Vec<Effect>,
     /// 触发寿命扣减的事件。全局事件对在场拥有者生效，单位事件要求主体为拥有者。
     pub expires_on: Option<BattleEvent>,
-    /// 设置 `expires_on` 时提供正数，常驻监听使用零。
+    /// 寿命事件的剩余次数。设置 `expires_on` 时必须为正，否则建场报错。
+    /// 若寿命事件和响应事件相同，填 1 会在首次匹配的寿命事件上先到期。
     pub duration: u32,
 }
 
@@ -312,8 +354,11 @@ impl Trigger {
 #[repr(u16)]
 pub enum InsertActionPriority {
     #[default]
+    /// 默认档，先于助战与连携。
     Normal = super::priority::InsertAction::Normal as u16,
+    /// 助战档，排在普通行动之后、连携之前。
     Assist = super::priority::InsertAction::Assist as u16,
+    /// 连携档，等待前两档中可执行的行动。
     Chain = super::priority::InsertAction::Chain as u16,
 }
 
@@ -326,6 +371,7 @@ pub struct InsertActionRule {
     pub kind: RequestKind,
     /// 已选定的动作 ID。重新选招的额外回合在 [Effect::RequestExtraTurn] 中指定顺序。
     pub action: String,
+    /// 匹配该请求方式与动作的行动档位，同档按成功入队顺序执行。
     pub priority: InsertActionPriority,
 }
 
@@ -373,7 +419,9 @@ pub enum InsertPermission {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct InsertAbilityRule {
+    /// 该能力在队列内的档位。未登记时纯效果用未分类档，其余按我方或敌方攻击排序。
     pub priority: InsertAbilityPriority,
+    /// 纯效果检查施放者的方式，默认要求可以行动。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub permission: InsertPermission,
     /// 已绑定的主目标后来被限制指定时仍可执行。初次选人、邻位选择和死亡检查沿用原规则。
@@ -401,7 +449,24 @@ impl Mechanics {
         }
     }
 
-    /// 按分派顺序遍历场景声明。建场时按事件建立链表，战斗中无需重排。
+    /// 按优先级遍历所有场景监听声明。查看某个事件的顺序时按事件筛选。
+    /// 建场时按事件建立链表，战斗中无需重排。
+    ///
+    /// 同级按登记顺序执行，负优先级先于默认组。
+    ///
+    /// ```
+    /// use battle_core::model::{BattleEvent, Effect, Mechanics, Target, Trigger};
+    ///
+    /// let mut rules = Mechanics::default();
+    /// let opening = |owner: &str| Trigger::new(owner, BattleEvent::BattleStart, vec![
+    ///     Effect::Energy { amount: 5.0, target: Target::SelfUnit },
+    /// ]);
+    /// rules.register_trigger(opening("甲"));
+    /// rules.register_trigger_at(-1, opening("乙"));
+    /// rules.register_trigger_at(0, opening("丙"));
+    /// let owners: Vec<_> = rules.triggers_by_priority().map(|t| t.owner.as_str()).collect();
+    /// assert_eq!(owners, ["乙", "甲", "丙"]);
+    /// ```
     pub fn triggers_by_priority(&self) -> impl DoubleEndedIterator<Item = &Trigger> {
         self.priority_triggers
             .range(..0)
@@ -410,7 +475,20 @@ impl Mechanics {
             .chain(self.priority_triggers.range(0..).flat_map(|(_, v)| v))
     }
 
-    /// 声明一个执行者的一项插入能力的优先级。同名动作在不同角色之间独立。
+    /// 为执行者的纯效果、追击或战技设置能力优先级，返回可继续配置的规则。
+    /// 建场时核对动作表。重复登记保留权限和已绑定目标的处理方式。
+    ///
+    /// ```
+    /// use battle_core::model::{InsertAbilityPriority, InsertPermission, Mechanics};
+    ///
+    /// let mut rules = Mechanics::default();
+    /// let rule = rules.set_insert_ability_priority("医师", "自救", InsertAbilityPriority::HealSelf);
+    /// assert_eq!(rule.permission, InsertPermission::CanAct);
+    /// rule.permission = InsertPermission::Alive;
+    /// let updated = rules.set_insert_ability_priority("医师", "自救", InsertAbilityPriority::RecoverSelf);
+    /// assert_eq!(updated.permission, InsertPermission::Alive);
+    /// assert_eq!(updated.priority, InsertAbilityPriority::RecoverSelf);
+    /// ```
     pub fn set_insert_ability_priority(
         &mut self,
         owner: &str,
@@ -434,6 +512,10 @@ impl Mechanics {
     }
 
     /// 为指定执行者、请求方式和动作登记插入行动的次序。同一项再次登记时更新原值。
+    ///
+    /// 建场时，普通和免费终结技须对应终结技，预选额外回合须对应普攻或战技，
+    /// 额外战技须对应战技。追击与纯效果请用 [Self::set_insert_ability_priority]。
+    /// 此处登记的是排序规则，实际请求由效果或监听器发起。
     pub fn set_insert_action_priority(
         &mut self,
         owner: &str,
@@ -462,6 +544,17 @@ impl Mechanics {
 
 impl Trigger {
     /// 只响应指定实例名下该键的自然到期。取消与重设均不产生到期事件。
+    ///
+    /// ```
+    /// use battle_core::model::{BattleEvent, Effect, Target, Trigger};
+    ///
+    /// let trigger = Trigger::on_timer("守卫", "冷却", vec![
+    ///     Effect::Energy { amount: 10.0, target: Target::SelfUnit },
+    /// ]);
+    /// assert_eq!(trigger.event, BattleEvent::TimerExpired);
+    /// assert_eq!(trigger.subject.as_deref(), Some("守卫"));
+    /// assert_eq!(trigger.action.as_deref(), Some("冷却"));
+    /// ```
     pub fn on_timer(
         owner: impl Into<String>,
         key: impl Into<String>,
@@ -478,31 +571,49 @@ impl Trigger {
 
 /// 调度边界复查的局面条件。每次响应结算完毕后重新判断，直到条件失效。
 /// 条件从当前局面读取，不依赖瞬时攻击、命中或事件目标。
+///
+/// 建场时按持有者的动作表解析请求。同一人同一动作只能登记一条持续请求，
+/// 即使响应类型不同。直接效果按持有者和响应名称另行去重。
+/// 未知持有者、动作类型不匹配或重复声明都会导致建场失败，修改场景后重新建场。
+///
+/// 持有者暂时受控或资源不足时，后续边界会重新检查施放资格。
+/// 响应应改变条件或消耗资源，否则可以在同一时刻反复触发，超过结算上限时报错。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct PersistentListener {
     /// 初始参战队员 ID。
     pub owner: String,
-    /// 角色自行决定资源阈值、冷却和形态等要求。
+    /// 以持有者为求值单位检查资源、冷却和形态等要求。有序响应另用 `eligible` 筛选目标。
     pub condition: Condition,
     /// 条件成立时的响应。
     pub response: PersistentResponse,
 }
 
-/// 有序监听的候选来源。目标条件始终以 ContextTarget 为当前候选。
+/// 为 [PersistentResponse::Ordered] 指定候选来源和绑定时机。
+///
+/// 评估资格时，[Target::ContextTarget] 临时指向候选。执行效果时用
+/// [Target::AbilityTarget] 读取选定的主目标。三种来源在申请时都要求有可选的合格目标。
+///
+/// [Self::State] 与 [Self::Events] 维护按实例去重的名单。暂不可选者保留位置，
+/// 出队时跳过。死亡、离开指定排或失去资格会移出名单，重新登记时排到末尾。
+/// 名单从有到无且没有合格补选时撤销等待请求。持有者死亡会清空自己的名单。
+/// [Effect::CancelOrdered] 也会清空指定名单并撤销等待请求，后续仍可再次申请。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum OrderedSource {
     /// 按条件首次成立的先后登记，同次观察到的目标按阵位排序。
     State,
-    /// 由 RequestOrdered 显式登记。没有可选候选时，可按指定顺序重新扫描。
-    /// 补选必须确定，不支持随机、加权、最高分或最低护盾排序。
+    /// [Effect::RequestOrdered] 先登记目标再申请。即使请求重复或持有者受控，
+    /// 已登记的合格目标仍保留。名单没有可选者时才尝试补选。
+    /// 省略 `fallback` 时等待名单中的目标。补选和排名均应采用确定顺序，建场拒绝
+    /// 随机、加权评分、最高评分和最低护盾四种排序。
     Events { fallback: Option<TargetOrder> },
     /// 申请时按当前排序固定首个合格实例。执行时复查该实例，失效后下次申请才重选。
-    /// 用于需要保留主目标及其邻位的救援。排序必须确定，复查不消耗随机数。
+    /// 用于需要保留主目标及其邻位的救援。使用 [Effect::RequestOrdered] 时应省略目标。
     Ranked {
+        /// 从可选目标中按此顺序找首个合格者。建议用阵位或生命比例等确定顺序。
         order: TargetOrder,
         /// 将候选限制为参战阵容，排除战斗中入场的忆灵和独立事件。
         #[cfg_attr(feature = "diagnostics", serde(default))]
@@ -511,6 +622,58 @@ pub enum OrderedSource {
 }
 
 /// 直接效果先结清，随后按登记顺序申请插入动作。各响应共用同一时刻的结算次数上限。
+///
+/// # 示例
+///
+/// 医师在前台有人生命降至一半及以下时，给生命比例最低的阵容角色恢复 200 点。
+/// 申请时绑定目标，治疗后重新检查阈值。纯效果不占用场景的一次动作额度。
+///
+/// ```
+/// use battle_core::{engine::simulate, model::*};
+/// # fn unit(id: &str, speed: f64) -> Unit {
+/// #     Unit {
+/// #         id: id.into(), initial_hp: 1000.0, initial_energy: 0.0, max_energy: 100.0, revival: None,
+/// #         stats: Stats {
+/// #             level: 1, max_hp: 1000.0, attack: 10.0, defense: 0.0, speed, taunt: 1.0,
+/// #             crit_rate: 0.0, crit_damage: 1.0, damage_bonus: 0.0, defense_reduction: 0.0,
+/// #             defense_ignore: 0.0, resistance: 0.0, resistance_penetration: 0.0,
+/// #             vulnerability: 0.0, damage_reduction: 0.0, independent_multiplier: 1.0,
+/// #             toughness_broken: true, healing_bonus: 0.0, incoming_healing_bonus: 0.0, shield_bonus: 0.0,
+/// #         },
+/// #         actions: vec![Action {
+/// #             id: "等待".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+/// #             energy_cost: 0.0, energy_gain: 0.0,
+/// #             effects: vec![Effect::Energy { amount: 0.0, target: Target::SelfUnit }],
+/// #         }],
+/// #     }
+/// # }
+/// # let mut scene = Scenario {
+/// #     mechanics: Mechanics::default(), max_av: 1000.0, max_actions: 1,
+/// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     allies: vec![unit("医师", 120.0), unit("守卫", 100.0)], waves: vec![vec![unit("对手", 90.0)]],
+/// # };
+/// scene.allies[1].initial_hp = 500.0;
+/// scene.allies[0].actions.push(Action::insert_effects("急救", vec![
+///     Effect::Heal { scale: Scale::Attack, ratio: 0.0, flat: 200.0, target: Target::AbilityTarget },
+/// ]));
+/// scene.mechanics.persistent_listeners.push(PersistentListener {
+///     owner: "医师".into(),
+///     condition: Condition::FrontHpAtMost { fraction: 0.5 },
+///     response: PersistentResponse::Ordered {
+///         action: "急救".into(),
+///         kind: RequestKind::InsertEffects,
+///         side: TargetSide::Friendly,
+///         row: Some(BattleRow::Front),
+///         eligible: Box::new(Condition::ContextTargetIsCharacter),
+///         source: OrderedSource::Ranked { order: TargetOrder::LowestHpRatio, roster_only: true },
+///     },
+/// });
+/// let result = simulate(&scene, 42).unwrap();
+/// let guard = result.units.iter().find(|u| u.id == "守卫").unwrap();
+/// assert_eq!(guard.hp, 700.0);
+/// assert_eq!(result.actions, 1);
+/// ```
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -524,6 +687,7 @@ pub enum PersistentResponse {
         action: String,
     },
     /// 申请预选战技的额外回合。受控、失去目标或条件失效时等待下个结算边界复查。
+    /// `action` 填本人动作表中的战技 ID。
     ExtraTurnSkill { action: String },
     /// 有可选敌人且允许施放终结技时按 [RequestKind::FreeUltimate] 申请插入。
     /// 沿用终结技回合的优先级，免除普通能量和战技点消耗，触发次数由角色在出手时扣除。
@@ -538,25 +702,29 @@ pub enum PersistentResponse {
         action: String,
     },
     /// 在插入窗口执行 [Action::insert_effects] 声明的零收支效果，执行前复查条件。
+    /// `action` 填本人动作表中唯一同名的纯效果能力 ID。
     InsertEffects { action: String },
     /// 施放条件由外层监听声明，目标资格独立维护。暂不可选时保留原顺序。
-    /// 响应使用 AbilityTarget 读取当前首个可选目标，执行后仍符合条件者保留原位。
+    /// 名单型响应执行后仍符合条件者保留原位。排名型响应在下次申请时重新排序。
     Ordered {
+        /// 本人动作表中与请求方式匹配的能力或追击 ID。
         action: String,
         /// 允许 InsertEffects 或 FollowUp。
         kind: RequestKind,
+        /// 以持有者为参照选择友方或敌方。
         side: TargetSide,
         /// 省略时检查该阵营全部在场单位。
         row: Option<BattleRow>,
         /// 仅依赖当前状态和 ContextTarget，不能依赖瞬时命中上下文。
         eligible: Box<Condition>,
+        /// 选择持续观察、显式登记或申请时排名。
         source: OrderedSource,
     },
     /// 不占行动次数。每次执行后先结清战场变化，允许连续响应。
     Effects {
-        /// 诊断使用的响应名称。
+        /// 同一持有者下唯一的非空响应名称，也用于定位连续触发的规则。
         id: String,
-        /// 按声明顺序应用的效果。
+        /// 按声明顺序应用的非空效果列表。每轮从第一条直接监听重新检查。
         effects: Vec<Effect>,
     },
 }

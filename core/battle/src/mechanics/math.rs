@@ -1,19 +1,22 @@
 //! 伤害、治疗与护盾的确定性数值计算。
 //!
-//! 调用方组装基础值、加成和暴击结果；本模块返回伤害、治疗和护盾数值。
+//! 调用方按本次命中组装 [`DamageInput`]，传入已经判定的暴击结果调用 [`damage`]。
+//! 治疗和护盾分别调用 [`heal`] 和 [`shield`]。返回值保留浮点精度，生命、护盾和
+//! 上限由战斗引擎处理。计算失败时可修正参数后重新调用。
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-/// 一次直接伤害所需的已组装乘区参数。
+/// 一次直接命中的乘区参数。比例用小数表示，无加成时填零，独立倍率填一。
+/// 调用方负责提供有限且符合场景范围的面板值。
 pub struct DamageInput {
     /// 已经合成的单次基础伤害。
     pub base_damage: f64,
     /// 攻击方等级。
     pub attacker_level: u16,
-    /// 静态防御力或本击目标防御。
+    /// 目标在应用本击减防和无视防御前的防御力。
     pub defense: f64,
-    /// 攻击方携带的有效减防比例。
+    /// 本击合计减防比例，含目标提供的减防。
     pub defense_reduction: f64,
     /// 攻击方无视防御的比例。
     pub defense_ignore: f64,
@@ -21,15 +24,15 @@ pub struct DamageInput {
     pub resistance: f64,
     /// 攻击方的抗性穿透。
     pub resistance_penetration: f64,
-    /// Aggregated additive bonus ratio, e.g. 0.2 means +20%.
+    /// 本击合计增伤，0.2 表示提高 20%，下限为 -1。
     pub damage_bonus: f64,
-    /// 目标易伤比例。
+    /// 本击合计易伤，含攻击方针对本击提供的易伤。
     pub vulnerability: f64,
-    /// 目标是否处于韧性击破状态。
+    /// 已击破时韧性倍率为 1，未击破时为 0.9。
     pub toughness_broken: bool,
-    /// Aggregated damage-reduction ratio, not the retained multiplier.
+    /// 合计减伤比例，0.25 表示保留 75% 伤害，最大为 1。
     pub damage_reduction: f64,
-    /// Already resolved independent multiplier; neutral is 1, not 0.
+    /// 已合成的独立倍率，1 保持伤害，0 使伤害归零。
     pub independent_multiplier: f64,
     /// 暴击伤害加成，暴击倍率为一加此值。
     pub crit_damage: f64,
@@ -54,13 +57,46 @@ pub(crate) fn damage_retention(reduction: f64) -> Result<f64, String> {
 
 /// 按约定顺序应用已组装的直接伤害乘区，返回有限的伤害量。
 ///
-/// 参数的静态范围由组装方保证，运行时检查合计增伤和暴伤的下界。
-/// 暴击结果由调用方采样；沿用参考实现的相乘顺序，保留浮点精度。
+/// 从基础伤害开始，依次乘以增伤、独立、防御、抗性、韧性、易伤、暴击和减伤保留倍率。
+/// 令 `L = 10 × 攻击方等级 + 200`，防御倍率为
+/// `L / (L + 防御力 × max(0, 1 - (减防 + 无视防御)))`。
+/// 抗性扣除穿透后限制在 `[-1, 0.9]`，用一减去该值求抗性倍率。
+/// 仅当 `critical` 为真时乘以 `1 + crit_damage`。
+///
+/// # 错误
+///
+/// 减伤非有限或超过 1、合计增伤低于 -1、暴伤为负（即使未暴击）时返回错误。
+/// 计算中检查的中间值或逐次乘积非有限时也返回错误。
+///
+/// # 示例
+///
+/// 80 级攻击者的等级项为 1000，面对 1000 防御时伤害减半。减防和无视防御
+/// 合计超过 100% 后，防御倍率保持为一。
+///
+/// ```
+/// use battle_core::math::{damage, DamageInput};
+///
+/// let mut hit = DamageInput {
+///     base_damage: 100.0, attacker_level: 80, defense: 1000.0,
+///     defense_reduction: 0.0, defense_ignore: 0.0,
+///     resistance: 0.0, resistance_penetration: 0.0,
+///     damage_bonus: 0.0, vulnerability: 0.0, toughness_broken: true,
+///     damage_reduction: 0.0, independent_multiplier: 1.0, crit_damage: 0.5,
+/// };
+/// assert_eq!(damage(&hit, false).unwrap(), 50.0);
+/// hit.defense_reduction = 0.75;
+/// hit.defense_ignore = 0.5;
+/// assert_eq!(damage(&hit, true).unwrap(), 150.0);
+/// hit.damage_reduction = 1.0;
+/// assert_eq!(damage(&hit, true).unwrap(), 0.0);
+/// hit.damage_reduction = 1.01;
+/// assert!(damage(&hit, false).is_err());
+/// ```
 pub fn damage(input: &DamageInput, critical: bool) -> Result<f64, String> {
     damage_with_retention(input, critical, damage_retention(input.damage_reduction)?)
 }
 
-/// Apply a resolved retention factor without rounding through a reduction ratio.
+/// 直接乘以已合成的保留倍率，避免换算成减伤比例再还原时损失精度。
 pub(crate) fn damage_with_retention(
     input: &DamageInput,
     critical: bool,
@@ -117,7 +153,17 @@ pub(crate) fn damage_with_retention(
 }
 
 /// 对已组装的治疗基础值应用治疗加成与受治疗加成。
-/// 两项加成的静态范围由组装方保证，运行时检查合计治疗乘数非负。
+///
+/// 返回 `base_amount × (1 + outgoing_boost + incoming_boost)`。
+/// 乘数为零时治疗量为零，乘数为负、乘数或结果非有限时返回错误。
+///
+/// ```
+/// use battle_core::math::heal;
+///
+/// assert_eq!(heal(80.0, 0.25, 0.5).unwrap(), 140.0);
+/// assert_eq!(heal(80.0, 0.0, -1.0).unwrap(), 0.0);
+/// assert!(heal(80.0, 0.0, -1.25).is_err());
+/// ```
 pub fn heal(base_amount: f64, outgoing_boost: f64, incoming_boost: f64) -> Result<f64, String> {
     let multiplier = finite("healing multiplier", 1.0 + outgoing_boost + incoming_boost)?;
     if multiplier < 0.0 {
@@ -126,7 +172,16 @@ pub fn heal(base_amount: f64, outgoing_boost: f64, incoming_boost: f64) -> Resul
     finite("healing amount", base_amount * multiplier)
 }
 
-/// 对已组装的护盾基础值应用护盾加成。
+/// 返回 `base_amount × (1 + outgoing_boost)`。
+/// 乘数或结果非有限时返回错误。有限的负值按原值返回，调用方负责约束加成范围。
+///
+/// ```
+/// use battle_core::math::shield;
+///
+/// assert_eq!(shield(80.0, 0.25).unwrap(), 100.0);
+/// assert_eq!(shield(80.0, -1.25).unwrap(), -20.0);
+/// assert!(shield(f64::MAX, 1.0).is_err());
+/// ```
 pub fn shield(base_amount: f64, outgoing_boost: f64) -> Result<f64, String> {
     let multiplier = finite("shield multiplier", 1.0 + outgoing_boost)?;
     finite("shield amount", base_amount * multiplier)

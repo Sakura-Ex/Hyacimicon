@@ -2,10 +2,39 @@
 //!
 //! 每个类型对应一张独立的表。显式判别值供核对配置使用，跨表数值没有比较意义。
 //! 变体注释标记当前调度分支的接入进度。待设计项可按原配置名检索。
-//! 接入时先查 docs/modules/battle-simulation/priority-checklist.md，再为实际请求建立映射。
-//! 保留独立的类型，防止预留档位直接进入场景反序列化、事件注册和策略选择。
+//!
+//! # 为场景选择优先级
+//!
+//! - 同一事件内的监听顺序由 [登记时的优先级](super::Mechanics::register_trigger_at)
+//!   决定。负值先于默认值零，正值随后，同级按登记顺序。嵌套事件先结清。
+//! - 终结技、额外回合和显式指定为行动的额外战技使用 [插入行动档位](super::InsertActionPriority)。
+//! - 追击、纯效果和其余额外战技使用 [插入能力档位](super::InsertAbilityPriority)。
+//!
+//! 调度器在成功入队时固定队列和档位。各队列内小值在前，同档按入队顺序。
+//! 轮到出队时先看当前窗口允许哪些请求。通常先处理可执行的插入行动。
+//! 自然回合首次选招前，能力队列中可以先执行纯效果，普通追击要等选招后。
+//! 同回合续选期间，普通额外回合等待，终结技和追击可以插入。
+//!
+//! # 示例
+//!
+//! 同一终结技的普通请求和免费请求可分别设置次序。重复设置同一种请求会更新原规则。
+//!
+//! ```
+//! use battle_core::model::{InsertActionPriority, Mechanics, RequestKind};
+//!
+//! let mut rules = Mechanics::default();
+//! rules.set_insert_action_priority("甲", RequestKind::Ultimate, "终结技", InsertActionPriority::Normal);
+//! rules.set_insert_action_priority("甲", RequestKind::FreeUltimate, "终结技", InsertActionPriority::Assist);
+//! rules.set_insert_action_priority("甲", RequestKind::FreeUltimate, "终结技", InsertActionPriority::Chain);
+//! let entries = &rules.insert_action_priorities["甲"];
+//! assert_eq!(entries.len(), 2);
+//! assert_eq!(entries[0].priority, InsertActionPriority::Normal);
+//! assert_eq!(entries[1].priority, InsertActionPriority::Chain);
+//! ```
 
-/// `InsertActionPriority`，插入行动。待设计特殊行动与普通终结技、额外回合相遇时的窗口。
+/// `InsertActionPriority` 的原始行动档位。场景通过
+/// [设置插入行动优先级](super::Mechanics::set_insert_action_priority) 选择已开放的档位。
+/// 特殊行动与普通终结技、额外回合相遇时的窗口仍待核对。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum InsertAction {
@@ -29,7 +58,9 @@ pub enum InsertAction {
     Interception = 300,
 }
 
-/// `InsertAbilityPriority`，插入能力。待设计攻击后续结算、关卡强制行为、敌方和欢愉时刻的队列边界。
+/// `InsertAbilityPriority` 的原始能力档位。场景通过
+/// [设置插入能力优先级](super::Mechanics::set_insert_ability_priority) 选择已开放的档位。
+/// 攻击后续结算、关卡强制行为、敌方和欢愉时刻的队列边界仍待核对。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum InsertAbility {

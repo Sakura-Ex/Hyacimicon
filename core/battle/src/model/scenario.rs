@@ -243,7 +243,10 @@ pub struct MindControl {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 局面运营层组装完成的单场配置，调用方保证静态数据与引用完整。
 ///
-/// 账号面板经局面运营和战斗准备后传入；货币战争乘区按我方阵容顺序传入。
+/// 将初始面板、行动预算和各波敌人保存在一份输入中。货币战争乘区按我方阵容顺序传入。
+/// 每次创建 [`crate::engine::BattleSession`] 都从初始状态重新开始。若要从当前决策比较
+/// 不同选择，使用 [`crate::engine::BattleSession::fork`] 保留此前已经发生的行动与随机抽取。
+/// 参见会话页的最小双人场景。
 pub struct Scenario {
     #[cfg_attr(
         feature = "diagnostics",
@@ -254,14 +257,12 @@ pub struct Scenario {
     )]
     /// 本场选用的机制配置。
     pub mechanics: Mechanics,
-    /// Sum of cycle allowances; current-cycle-capped revival charges consume it.
-    /// Exhaustion yields
-    /// [`Outcome::Defeat`] / [`Termination::AvBudgetExhausted`], unless terminal
-    /// elimination has already settled. Equal-time order is an explicit mechanics policy.
+    /// 全场行动值预算。分轮时等于各轮额度之和，复活扣时最多用完当前轮余额。
+    /// 若双方尚未分出胜负，耗尽预算会判负并记录 [`Termination::AvBudgetExhausted`]。
     pub max_av: f64,
-    /// Maximum executed actions, including ultimates, shared across waves.
-    /// Reaching this safety limit yields [`Outcome::Incomplete`] /
-    /// [`Termination::ActionLimit`] after terminal, elapsed-budget and cancellation checks.
+    /// 跨波次累计的动作次数上限，包含终结技。先检查胜负、预算和取消请求。
+    /// 单独达到次数上限时返回 [`Outcome::Incomplete`] 和 [`Termination::ActionLimit`]，
+    /// 调用方应将此次模拟标记为未完成。
     pub max_actions: u32,
     /// 我方共享战技点的初值和上限。
     pub ally_skill_points: SkillPoints,
@@ -318,6 +319,11 @@ pub struct AllyPreference {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
+///
+/// 从 `Mechanics::default()` 开始，只登记场景实际使用的规则。按实例标识登记时，
+/// 使用场景中对应单位的 ID，同一角色的不同实例各自拥有变量和资源。
+/// 用 [`Self::variables_for`] 分配本地变量，用 [`Self::register_trigger`] 登记事件响应。
+/// 需要在控制解除或目标变化后复查的条件见 [`PersistentListener`]。
 pub struct Mechanics {
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(

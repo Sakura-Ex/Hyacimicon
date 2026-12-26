@@ -80,7 +80,9 @@ pub enum BattlePosition {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum TargetSide {
+    /// 与施放者同阵营。是否包含本人由 [`TargetSelection::exclude_self`] 控制。
     Friendly,
+    /// 施放者的对方阵营。不能与只适用于友方的固定队员下标组合。
     Opposing,
 }
 
@@ -89,10 +91,12 @@ pub enum TargetSide {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 #[derive(Default)]
 pub enum TargetArea {
+    /// 从该侧通常可选的目标中筛选。要覆盖暂时不可选的单位，显式选择包含它们的范围。
     #[default]
     All,
     /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
     AllIncludingUnselectable,
+    /// 指定前排或后排。与只选原始队员的 [`Self::RosterRow`] 区分。
     Row(BattleRow),
     /// 间接效果覆盖我方指定排的存活单位，含该排忆灵与暂时不可选者。
     RowIncludingUnselectable(BattleRow),
@@ -100,6 +104,7 @@ pub enum TargetArea {
     RosterRow(BattleRow),
     /// 间接效果覆盖该排所有存活阵容角色，包含暂时不可选者，排除忆灵。
     RosterRowIncludingUnselectable(BattleRow),
+    /// 指定阵位。每排从零编号，换位后跟随格子上的单位。
     Slot {
         row: BattleRow,
         slot: usize,
@@ -136,9 +141,12 @@ pub enum TargetArea {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 #[derive(Default)]
 pub enum TargetOrder {
+    /// 依阵位排序。配合数量限制时从排序结果的开头取人。
     #[default]
     Formation,
+    /// 当前生命点数从低到高，适合比较绝对剩余生命。
     LowestHp,
+    /// 当前生命占上限的比例从低到高，适合比较不同生命上限的队员。
     LowestHpRatio,
     /// 优先选无盾且生命值最低者，否则选总护盾最低者。平局时随机取一人。
     LowestShield,
@@ -146,6 +154,7 @@ pub enum TargetOrder {
     HighestHp,
     /// 先取最高敌人等级，再取当前生命最高者。同分时等概率抽取一人。
     StrongestRandom,
+    /// 按生命上限从高到低排列，与已损失的生命无关。
     HighestMaxHp,
     /// 从可选敌人中选一个击破扩散中心。邻位占 0.8，属性削韧与敌人强度占 0.2。
     /// 开启后台偏好时，当前生命最低的首名候选额外加 1 分。
@@ -153,8 +162,11 @@ pub enum TargetOrder {
         element: crate::elements::Element,
         prefer_lowest_hp: bool,
     },
+    /// 攻击力由高到低。
     HighestAttack,
+    /// 速度由高到低。
     Fastest,
+    /// 从候选中随机选择。是否允许同一人重复出现由 [`TargetSelection::repeat`] 指定。
     Random,
     /// 从施放者的 target_score/<目标 ID> 中取最高分，平分时等概率抽一人。
     /// 无人有分数时按阵位取首人。
@@ -171,14 +183,45 @@ pub(crate) fn target_score_key(id: &str) -> String {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// 指定一次选人的阵营、范围、顺序和数量。此处只描述选择规则，
+/// 执行效果时引擎才根据当时的在场状态产生目标。
+///
+/// # 优先照顾生命比例最低的另一位队友
+///
+/// ```
+/// use battle_core::model::{TargetOrder, TargetSelection, TargetSide};
+/// let mut heal = TargetSelection::new(TargetSide::Friendly);
+/// heal.exclude_self = true;
+/// heal.order = TargetOrder::LowestHpRatio;
+/// heal.count = Some(1);
+/// assert!(!heal.repeat);
+/// ```
+///
+/// # 有放回的随机抽取
+///
+/// `repeat` 需要随机顺序和正数次数。下例允许同一个敌人多次入选。
+///
+/// ```
+/// use battle_core::model::{TargetArea, TargetOrder, TargetSelection, TargetSide};
+/// let mut hits = TargetSelection::new(TargetSide::Opposing);
+/// hits.order = TargetOrder::Random;
+/// hits.count = Some(3);
+/// hits.repeat = true;
+/// assert_eq!(hits.area, TargetArea::All);
+/// ```
 pub struct TargetSelection {
+    /// 相对施放者的阵营。
     pub side: TargetSide,
+    /// 排序前使用的候选范围。主目标扩散与当前命中目标扩散使用不同中心。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub area: TargetArea,
+    /// 在友方候选中排除施放者。对敌方指定此项会使配置校验失败。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub exclude_self: bool,
+    /// 决定多个候选人的先后顺序。默认沿用阵位顺序。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub order: TargetOrder,
+    /// 缺省时不额外限制人数。`Some(0)` 无效，评分选一等模式要求显式传入 `Some(1)`。
     pub count: Option<u16>,
     /// 随机抽取后放回，必须指定次数。
     #[cfg_attr(feature = "diagnostics", serde(default))]
@@ -186,6 +229,7 @@ pub struct TargetSelection {
 }
 
 impl TargetSelection {
+    /// 选择指定阵营的全部普通候选，按阵位排序。友方默认包含符合条件的自己。
     pub fn new(side: TargetSide) -> Self {
         Self {
             side,

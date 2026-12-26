@@ -1,4 +1,18 @@
 //! 战斗组装输入和执行结果的公开入口。
+//!
+//! # 从一条被动规则开始
+//!
+//! 1. 在 [`Scenario`] 中准备参战单位，把共用规则放进 [`Mechanics`]。
+//!    [`crate::engine::BattleSession`] 提供从零创建场景和分支试算的完整示例。
+//! 2. 用 [`crate::variables!`] 登记需要跨次保留的值，用
+//!    [`crate::expression::Expression`] 描述每次执行时重新计算的量。
+//! 3. 选择检查时机。一次命中对应 [`Trigger`] 和 [`BattleEvent`]；
+//!    等待资源或行动权限就绪时，参见 [`PersistentListener`]。
+//! 4. 用 [`TargetSelection`] 限定候选和顺序，再用 [`Effect`] 改变状态。
+//!    有持续时间或可撤销的属性加成见 [`crate::modifiers::ModifierDefinition`]。
+//!
+//! 以队友受击后加攻为例，受击者、监听器持有者和加攻的受益人可以是三名不同单位。
+//! 先确定事件携带谁、条件按谁求值、效果施加给谁，再选取对应的目标与变量。
 mod action;
 pub mod links;
 pub use links::LinkSignal;
