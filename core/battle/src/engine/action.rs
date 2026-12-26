@@ -35,6 +35,7 @@ pub(in crate::engine) struct BoundBreath<'a> {
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
     pub request_only: bool,
+    pub event_name: Option<EventNameId>,
     pub requirement: Option<(ModifierId, bool)>,
     pub skip: Option<(ModifierId, Option<u8>)>,
     pub form_checks: Option<&'a [Condition]>,
@@ -53,6 +54,7 @@ pub(super) struct Choices<'a> {
     pub free_skill: Option<ModifierId>,
     pub substitute: Option<ModifierId>,
     pub assist: Option<ActionId>,
+    pub enhancement: Option<[ActionId; 2]>,
     pub selections: Vec<Selection<'a>>,
     pub priority: Vec<(ActionId, &'a [Condition])>,
     pub elation: Option<ActionId>,
@@ -86,6 +88,7 @@ impl<'a> ActionTable<'a> {
         owner: UnitId,
         m: &'a Mechanics,
         modifiers: &ModifierIndex<'a>,
+        events: &EventNames<'a>,
     ) -> Result<(), String> {
         let modifier = |id: &String| {
             modifiers
@@ -135,6 +138,12 @@ impl<'a> ActionTable<'a> {
                 claw: unique(&rule.claw, ActionKind::Basic)?,
                 finish: unique(&rule.finish, ActionKind::Skill)?,
             });
+        }
+        if let Some(rule) = m.basic_enhancements.get(&owner) {
+            choices.enhancement = Some(
+                [&rule.enhance, &rule.cancel]
+                    .map(|id| self.find(id, |_| true).expect("强化与取消动作已经校验")),
+            );
         }
         if let Some(rule) = m.assist_skills.get(&owner) {
             choices.assist = self.find(&rule.action, |a| a.kind == ActionKind::Skill);
@@ -216,6 +225,7 @@ impl<'a> ActionTable<'a> {
                 .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
                 .transpose()?;
             choices.selections.push(Selection {
+                event_name: events.lookup(&a.id),
                 requirement,
                 skip,
                 ally_status,

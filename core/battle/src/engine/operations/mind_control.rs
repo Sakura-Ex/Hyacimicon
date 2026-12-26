@@ -273,6 +273,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             c.action,
             None,
+            None,
             CastMode::Controlled(owner),
             Some(target),
         )

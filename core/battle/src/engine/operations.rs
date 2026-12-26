@@ -37,6 +37,8 @@ pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
     actor: UnitId,
     by_summon: bool,
+    slot: Option<ActionId>,
+    pub(super) event_name: Option<EventNameId>,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
     pub(super) definition: &'a Action,
@@ -279,11 +281,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[actor.index()].alive() || self.pending.has_pending_replay(actor) {
             return Ok(());
         }
-        let index = self.units[actor.index()]
-            .spec
-            .actions
-            .find(&active.definition.id, |a| {
-                std::ptr::eq(a, active.definition)
+        let index = active
+            .slot
+            .filter(|&id| {
+                self.units[actor.index()]
+                    .spec
+                    .actions
+                    .still_binds(id, active.definition)
             })
             .ok_or("missing replay action")?;
         if !self.affordable(actor, index, CastMode::FreeUltimate) {
@@ -459,7 +463,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         requested: Option<&str>,
         target: Target,
     ) -> Result<(), String> {
-        if let Some(id) = requested.filter(|id| self.assist_rule(actor, id).is_some()) {
+        let actions = &self.units[actor.index()].spec.actions;
+        if let Some(index) = actions
+            .choices
+            .assist
+            .filter(|&slot| Some(actions.get(slot).id.as_str()) == requested)
+        {
             if target != Target::SelfUnit {
                 return Err("assist requires self_unit".into());
             }
@@ -470,11 +479,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return Ok(());
             }
-            let index = self.units[actor.index()]
-                .spec
-                .actions
-                .find(id, |a| a.kind == ActionKind::Skill)
-                .ok_or("missing assist skill")?;
+
             return self.enqueue(Pending {
                 actor,
                 kind: RequestKind::ExtraSkill,
@@ -936,15 +941,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn basic_enhancement(&self, actor: UnitId) -> Option<&BasicEnhancement> {
-        let unit = &self.units[actor.index()];
-        if !unit.ally {
-            return None;
-        }
-        self.input
-            .mechanics
-            .basic_enhancements
-            .get(&unit.spec.rule_id)
+    pub(super) fn basic_enhancement(&self, actor: UnitId) -> Option<[ActionId; 2]> {
+        self.units[actor.index()].spec.actions.choices.enhancement
     }
 
     fn turn_tier(&self, point: DecisionPoint) -> u8 {
@@ -998,8 +996,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .selectable_actions(actor)
             .filter_map(move |(action, a)| {
                 let legal = match rule {
-                    Some(r) if a.id == r.enhance => can_enhance,
-                    Some(r) if a.id == r.cancel => tier > 0,
+                    Some([enhance, _]) if action == enhance => can_enhance,
+                    Some([_, cancel]) if action == cancel => tier > 0,
                     Some(_) if a.kind == ActionKind::Basic && a.sp_cost != tier => false,
                     _ => {
                         matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
@@ -1273,9 +1271,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         if mode == CastMode::ExtraSkill {
-            if let Some(rule) =
-                self.assist_rule(actor, &self.units[actor.index()].spec.actions.get(index).id)
-            {
+            if let Some(rule) = self.assist_rule(actor, index) {
                 self.mark_assist(actor, actor, rule)?;
             }
         }
@@ -1287,6 +1283,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let result = self.execute_action(
             actor,
             self.units[actor.index()].spec.actions.get(index),
+            Some(index),
             None,
             mode,
             primary_target,
@@ -1299,6 +1296,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.execute_action(
             self.axes[s.axis].unit(),
             s.action,
+            None,
             Some(i),
             CastMode::Normal,
             None,
@@ -1308,11 +1306,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: UnitId,
         action: &'a Action,
+        slot: Option<ActionId>,
         summon: Option<SummonId>,
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
-        self.begin_action(actor, action, summon, mode, primary_target)?;
+        self.begin_action(actor, action, slot, summon, mode, primary_target)?;
         match mode {
             CastMode::Controlled(_) if primary_target == Some(actor) => {}
             CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
@@ -1330,7 +1329,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         first: usize,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, None, mode, None)?;
+        self.begin_action(actor, skill, Some(action), None, mode, None)?;
         self.advance_segments(
             Segment {
                 actor,
@@ -1361,7 +1360,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             DecisionPoint::NormalTurn
         };
-        self.begin_action(actor, skill, None, mode, primary)?;
+        self.begin_action(actor, skill, Some(action), None, mode, primary)?;
         if let Some(rule) = breath {
             let segment = Segment {
                 actor,
@@ -1484,17 +1483,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: UnitId,
         action: &'a Action,
+        slot: Option<ActionId>,
         summon: Option<SummonId>,
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         let table = &self.units[actor.index()].spec.actions;
         if action.kind == ActionKind::FollowUp
-            && (table.choices.combo.is_some_and(|r| {
-                table.still_binds(r.broken, action) || table.still_binds(r.intact, action)
-            }) || table.choices.charge.is_some_and(|r| {
-                table.still_binds(r.charge, action) || table.still_binds(r.release, action)
-            }))
+            && (table
+                .choices
+                .combo
+                .is_some_and(|r| slot == Some(r.broken) || slot == Some(r.intact))
+                || table
+                    .choices
+                    .charge
+                    .is_some_and(|r| slot == Some(r.charge) || slot == Some(r.release)))
         {
             return Err("sequence choices require an active ultimate".into());
         }
@@ -1512,8 +1515,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
-        let segmented =
-            action.next_target_segment(0).is_some() || self.sequence_rule(actor, action).is_some();
+        let segmented = action.next_target_segment(0).is_some()
+            || slot.is_some_and(|id| self.charge_sequence(actor, id).is_some());
         let primary_target = if segmented {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
@@ -1521,7 +1524,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             primary_target
         };
-        let assist = self.assist_rule(actor, &action.id).is_some();
+        let assist = slot.is_some_and(|id| table.choices.assist == Some(id));
+        let event_name = match slot {
+            Some(id) => table.choices.selections[id.0].event_name,
+            None => self.listeners.names.lookup(&action.id),
+        };
         self.bound_target = if segmented
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (assist
@@ -1541,6 +1548,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             spent_sp: false,
             actor,
             by_summon: summon.is_some(),
+            slot,
+            event_name,
             kind: action.kind,
             mode,
             definition: action,

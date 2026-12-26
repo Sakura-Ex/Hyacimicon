@@ -737,10 +737,7 @@ impl PublicIds {
     pub(super) fn axis(&self, id: &EventId) -> EventId {
         match id {
             EventId::Unit(actor) => self.source(*actor),
-            EventId::Timer { owner, key } => EventId::Timer {
-                owner: self.unit(*owner),
-                key: key.clone(),
-            },
+            EventId::Timer { owner, key } => key.timer_axis_id(self.unit(*owner)),
             EventId::Axis(name) => EventId::Axis(name.clone()),
         }
     }
@@ -759,7 +756,7 @@ impl PublicIds {
 pub(super) struct State<'a, F> {
     pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
-    pub(super) form_actions: super::runtime::FormActions<'a>,
+    pub(super) form_actions: super::runtime::FormActions,
     pub(super) defeated_enemies: u32,
     pub(super) companions: super::companions::Links,
     /// 借用的组装后配置。
@@ -979,7 +976,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.validate_ultimate_resources()?;
         s.validate_basic_enhancements()?;
         let modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
-        let form_actions = Self::bind_transformations(s, &modifier_index)?;
+        let form_actions = Self::bind_transformations(s)?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
             if owner.index() >= s.allies.len()
@@ -1191,7 +1188,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for unit in &mut units {
             unit.spec
                 .actions
-                .bind(unit.spec.rule_id, rules, &modifier_index)?;
+                .bind(unit.spec.rule_id, rules, &modifier_index, &listeners.names)?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;

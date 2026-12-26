@@ -106,8 +106,7 @@ impl UnitDefinition {
         }
     }
 
-    /// 按从零开始的输入下标生成 `ally.<下标>`，供队伍联动和具名场景参数引用。
-    /// 转化移除前面的队员时，留场者保留原 ID。已有具名队友使用场景中的实例 ID。
+    /// 用转化前的阵容位置创建单位。留场队员在转化完成后统一重新编号。
     pub(super) fn create_unit(&self, id: UnitId) -> Unit {
         Unit {
             id,

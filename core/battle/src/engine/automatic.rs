@@ -47,10 +47,10 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(i) = actor else {
             return true;
         };
-        let Some(rule) = self.basic_enhancement(i) else {
+        let Some([enhance, _]) = self.basic_enhancement(i) else {
             return true;
         };
-        if op.actor != i || self.units[i.index()].spec.actions.get(op.action).id != rule.enhance {
+        if op.actor != i || op.action != enhance {
             return true;
         }
         self.enhanced_basics(i, point)
@@ -110,8 +110,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if self
             .basic_enhancement(actor)
-            .is_some_and(|rule| action.id == rule.cancel)
-            || !self.auto_assist(user, actor, action)
+            .is_some_and(|[_, cancel]| op.action == cancel)
+            || !self.auto_assist(user, actor, op.action)
         {
             return false;
         }
@@ -190,8 +190,8 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
-    fn auto_assist(&self, user: Option<UnitId>, owner: UnitId, action: &Action) -> bool {
-        let Some(rule) = self.assist_rule(owner, &action.id) else {
+    fn auto_assist(&self, user: Option<UnitId>, owner: UnitId, action: ActionId) -> bool {
+        let Some(rule) = self.assist_rule(owner, action) else {
             return true;
         };
         let caster = &self.units[owner.index()];

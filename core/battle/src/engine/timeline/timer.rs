@@ -134,10 +134,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let slot = self.timers.len();
             let axis = self.append_axis(Axis::new(
-                EventId::Timer {
-                    owner,
-                    key: key.to_owned(),
-                },
+                key.timer_axis_id(owner),
                 1.,
                 AxisKind::Timer { owner, slot },
             ));

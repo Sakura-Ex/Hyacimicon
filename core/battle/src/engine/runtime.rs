@@ -121,7 +121,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let table = &self.units[actor.index()].spec.actions;
         let action = table.get(id);
         let allowed = self.action_modifier_allows(actor, id)
-            && self.breath_allows(actor, action)
+            && self.breath_allows(actor, id)
             && table.choices.selections[id.0]
                 .form_checks
                 .is_none_or(|checks| {

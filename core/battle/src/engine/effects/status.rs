@@ -157,15 +157,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        id: &str,
+        key: ModifierId,
         stacks: &Expression,
         target: Target,
     ) -> Result<(), String> {
-        let key = self
-            .modifier_index
-            .resolve(id)
-            .ok_or_else(|| format!("unknown modifier definition {id}"))?;
         let entry = self.modifier_index[key];
+        let id = entry.name;
         let definition = entry
             .definition
             .ok_or_else(|| format!("unknown modifier definition {id}"))?;
@@ -431,11 +428,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
-                state.remove_modifier(actor, action, id, false, Target::ContextTarget)?;
+                state.remove_modifier_from_targets(
+                    actor,
+                    key,
+                    Some(actor),
+                    None,
+                    Targets::One(Some(i)),
+                )?;
                 state.add_modifier(
                     actor,
                     action,
-                    id,
+                    key,
                     &Expression::Constant {
                         value: f64::from(count),
                     },

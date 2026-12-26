@@ -1,6 +1,6 @@
 //! 把角色养成和队伍输入安装到战斗场景。
 //!
-//! 空阵容用 [`crate::model::Scenario::install_units`] 创建队员，已有具名队员用
+//! 空阵容用 [`crate::model::Scenario::install_units`] 创建队员，已有手写队员用
 //! [`crate::model::Scenario::install_lineup`] 绑定 [`CharacterBuild`]。
 //! 两条路径都接收一份 [`TeamBuild`]。成功后场景保存已装好的规则并锁定阵容，
 //! 失败时丢弃场景副本，可更正输入后重试。

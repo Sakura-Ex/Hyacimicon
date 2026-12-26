@@ -190,7 +190,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if self
             .state
             .basic_enhancement(actor)
-            .is_some_and(|rule| rule.is_control(skill))
+            .is_some_and(|rule| rule.contains(&action))
         {
             return Err("a selection control cannot be a requested action".into());
         }

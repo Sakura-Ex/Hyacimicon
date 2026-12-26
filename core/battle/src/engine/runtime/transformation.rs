@@ -3,8 +3,7 @@ use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// 建场时按变身持有者绑定临时实体动作，重复变身和分支模拟共享同一份定义。
-pub(in crate::engine) type FormActions<'a> =
-    Option<Arc<BTreeMap<UnitId, (ActionTable<'a>, ActionId)>>>;
+pub(in crate::engine) type FormActions = Option<Arc<BTreeMap<UnitId, ActionId>>>;
 
 #[derive(Clone)]
 pub(in crate::engine) struct Form<'a> {
@@ -20,10 +19,7 @@ pub(in crate::engine) struct Form<'a> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn bind_transformations(
-        s: &'a Scenario,
-        modifiers: &modifier_index::ModifierIndex<'a>,
-    ) -> Result<FormActions<'a>, String> {
+    pub(in crate::engine) fn bind_transformations(s: &'a Scenario) -> Result<FormActions, String> {
         let mut bindings = BTreeMap::<UnitId, _>::new();
         for (owner, rule) in &s.mechanics.transformations {
             let mut actions = std::collections::BTreeSet::new();
@@ -66,11 +62,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
-            let mut table = ActionTable::new(&rule.entity_actions);
-            table.bind(rule.entity_id, &s.mechanics, modifiers)?;
+            let table = ActionTable::new(&rule.entity_actions);
             let finisher =
                 Self::follow_up_index(&table, rule.entity_id, &rule.finisher, "finisher")?;
-            bindings.insert(*owner, (table, finisher));
+            bindings.insert(*owner, finisher);
         }
         Ok((!bindings.is_empty()).then(|| Arc::new(bindings)))
     }
@@ -127,7 +122,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.form.is_some() {
             return Err("invalid transformation".into());
         }
-        let (actions, finisher) = self
+        let actions = self.units[rule.entity_id.index()].spec.actions.clone();
+        let finisher = self
             .form_actions
             .as_ref()
             .and_then(|forms| forms.get(&owner.spec.rule_id))

@@ -12,12 +12,12 @@ pub(super) struct AssistCast<'a> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn assist_rule(&self, owner: UnitId, id: &str) -> Option<&'a AssistSkill> {
+    pub(super) fn assist_rule(&self, owner: UnitId, id: ActionId) -> Option<&'a AssistSkill> {
         self.input
             .mechanics
             .assist_skills
             .get(&self.units[owner.index()].spec.rule_id)
-            .filter(|rule| rule.action == id)
+            .filter(|_| self.units[owner.index()].spec.actions.choices.assist == Some(id))
     }
 
     pub(super) fn assist_operations(

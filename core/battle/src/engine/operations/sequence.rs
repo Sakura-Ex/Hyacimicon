@@ -26,15 +26,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 初次选招与连续施放使用相同的生命、替代资源和回合限制。
-    pub(in crate::engine) fn breath_allows(&self, actor: UnitId, skill: &Action) -> bool {
+    pub(in crate::engine) fn breath_allows(&self, actor: UnitId, id: ActionId) -> bool {
         let table = &self.units[actor.index()].spec.actions;
         let Some(rule) = table.choices.breath else {
             return true;
         };
-        if table.still_binds(rule.claw, skill) {
+        if rule.claw == id {
             return self.can_end_breath(actor, rule);
         }
-        skill.kind != ActionKind::Skill || table.still_binds(self.breath_skill(actor, rule), skill)
+        table.get(id).kind != ActionKind::Skill || self.breath_skill(actor, rule) == id
     }
 
     /// 只在可重复的战技进入连续操作，首招选普攻或终演时按普通回合结算。
@@ -89,14 +89,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .choices
             .combo
             .filter(|rule| action == rule.ultimate)
-    }
-
-    pub(super) fn sequence_rule(&self, actor: UnitId, skill: &Action) -> Option<BoundCharge<'a>> {
-        let table = &self.units[actor.index()].spec.actions;
-        table
-            .choices
-            .charge
-            .filter(|rule| table.still_binds(rule.ultimate, skill))
     }
 
     pub(in crate::engine) fn charge_sequence(
@@ -158,7 +150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, None, mode, None)?;
+        self.begin_action(actor, skill, Some(action), None, mode, None)?;
         self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_sequence(Segment {
             actor,
@@ -261,7 +253,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rule: BoundCombo<'a>,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, None, mode, primary)?;
+        self.begin_action(actor, skill, Some(action), None, mode, primary)?;
         self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_combo(
             Segment {

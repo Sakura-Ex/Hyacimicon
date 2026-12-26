@@ -124,6 +124,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 实例号与操作位置
 
+[身份绑定与验证](unit-id-migration.md)说明单位、技能和修饰器编号的作用域及回放检查。
+
 [`UnitId`](../../../core/battle/src/model/unit.rs) 在一场战斗内标识一个具体实例。手写场景从零依次编号，顺序为友方、全部波次的敌人、忆灵和按主人排序的变身实体。转阶段、复活、暂离再归队都沿用原编号。另一只同模板敌人、退场后重召的忆灵各有自己的编号。
 
 组装前用 `Scenario::replace_planned_enemies` 依次处理各波敌人。替换保留原位置的编号和计分权重，移除原敌人的专属规则与关联监听。需要跨越阵容转化时，先记下回调给出的跨波次序号，组装完成后再从对应位置读取最终实例号。

@@ -37,12 +37,12 @@ impl Default for ValueKey {
     }
 }
 impl ValueKey {
-    /// 返回计时条在策略观测中的稳定标识。两个构建使用相同的数字键。
-    pub fn timer_axis_id(&self, owner: &str) -> String {
-        format!(
-            "{owner}/timer/{:x}",
-            sha2::digest::Output::<Sha256>::from(self.id)
-        )
+    /// 由主人的战斗实例号与计时条键组成观测中的轴身份。
+    pub fn timer_axis_id(&self, owner: crate::model::UnitId) -> crate::model::EventId {
+        crate::model::EventId::Timer {
+            owner,
+            key: self.clone(),
+        }
     }
 }
 impl From<&str> for ValueKey {

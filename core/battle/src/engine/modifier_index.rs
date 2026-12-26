@@ -81,6 +81,10 @@ impl<'a> ModifierIndex<'a> {
             .map(ModifierId)
     }
 
+    pub fn required(&self, name: &str) -> Result<ModifierId, String> {
+        self.resolve(name)
+            .ok_or_else(|| format!("unknown modifier definition {name}"))
+    }
     /// 仅用于场景校验通过的引用或内置击破状态。
     pub fn known(&self, name: &str) -> ModifierId {
         self.resolve(name).expect("状态名称已经过场景校验")

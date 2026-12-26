@@ -1209,7 +1209,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref id,
                 ref stacks,
                 target,
-            } => self.add_modifier(actor, action, id, stacks, target)?,
+            } => self.add_modifier(
+                actor,
+                action,
+                self.modifier_index.required(id)?,
+                stacks,
+                target,
+            )?,
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
             Effect::RemoveModifier {
                 ref id,
@@ -1504,6 +1510,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref excluded,
                 ref after,
             } => {
+                let after = after
+                    .as_deref()
+                    .map(|name| self.modifier_index.required(name))
+                    .transpose()?;
                 for recipient in self.targets(actor, action, target)? {
                     if excluded
                         .iter()
@@ -1512,7 +1522,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         continue;
                     }
                     self.advance_with_summons(recipient)?;
-                    let Some(id) = after.as_ref().filter(|_| {
+                    let Some(id) = after.filter(|_| {
                         self.units[recipient.index()]
                             .axis
                             .is_some_and(|axis| self.ready_group.contains(&axis))

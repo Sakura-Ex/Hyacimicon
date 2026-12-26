@@ -524,13 +524,13 @@ fn shared_keys_preserve_distinct_inputs_and_axis_identity() {
     assert_eq!(values.len(), 3);
     assert!(values.keys().all(ValueKey::is_empty));
     assert_eq!(ValueKey::default(), ValueKey::from(""));
-    let axis = ValueKey::from("count").timer_axis_id("a");
+    let axis = ValueKey::from("count").timer_axis_id(UnitId(0));
     assert_eq!(
         axis,
-        ValueKey::from(String::from("count")).timer_axis_id("a")
+        ValueKey::from(String::from("count")).timer_axis_id(UnitId(0))
     );
-    assert_ne!(axis, ValueKey::from("count").timer_axis_id("b"));
-    assert_ne!(axis, ValueKey::from("other").timer_axis_id("a"));
+    assert_ne!(axis, ValueKey::from("count").timer_axis_id(UnitId(1)));
+    assert_ne!(axis, ValueKey::from("other").timer_axis_id(UnitId(0)));
     #[cfg(feature = "diagnostics")]
     {
         let json = serde_json::to_string(&values).unwrap();

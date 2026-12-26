@@ -342,7 +342,11 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let source_name = action.and_then(|source| match source {
-            EffectOrigin::Action(name) => self.listeners.names.lookup(name),
+            // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
+            EffectOrigin::Action(name) => match self.current_action {
+                Some(a) if std::ptr::eq(name, a.definition.id.as_str()) => a.event_name,
+                _ => self.listeners.names.lookup(name),
+            },
             EffectOrigin::Variable(key) => self.listeners.value_sources.get(key).copied(),
         });
         self.event_depth += 1;

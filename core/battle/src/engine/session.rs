@@ -727,16 +727,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.phase = Phase::AfterInsert(InsertWindow::Answered);
         } else if let Some(op) = choice {
-            let action = self.state.units[op.actor.index()]
-                .spec
-                .actions
-                .get(op.action);
-            if let Some(rule) = self
+            if let Some([next, _]) = self
                 .state
                 .basic_enhancement(op.actor)
-                .filter(|r| r.is_control(action))
+                .filter(|r| r.contains(&op.action))
             {
-                let enhance = action.id == rule.enhance;
+                let enhance = op.action == next;
                 let tier = if point == DecisionPoint::ExtraTurn {
                     &mut self.state.extra_tier
                 } else {
@@ -756,7 +752,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
-            if let Some(rule) = self.state.assist_rule(op.actor, &action.id) {
+            if let Some(rule) = self.state.assist_rule(op.actor, op.action) {
                 let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
                 let cast =
                     self.state
