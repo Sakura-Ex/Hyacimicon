@@ -680,3 +680,40 @@ fn e2_constant_resistance_reduction_survives_both_phase_policies() {
         );
     }
 }
+
+#[test]
+fn opening_blast_converts_fugue_super_break_once_per_target() {
+    for n in [1, 3] {
+        for reverse in [false, true] {
+            let mut s = with_party(
+                vec![
+                    (unit(UnitId(0), 100.), Back),
+                    (unit(UnitId(1), 100.), Front),
+                ],
+                n,
+            );
+            let mut party = [build(S2), build_at(UnitId(1), 122502, Some(0.))];
+            party[1].break_damage = party[0].break_damage;
+            if reverse {
+                party.reverse();
+            }
+            s.install_lineup(&party, TeamBuild::default()).unwrap();
+            s.max_av = 1.;
+            let mut baseline = s.clone();
+            baseline
+                .mechanics
+                .modifier_definitions
+                .get_mut("fugue.super_break")
+                .unwrap()
+                .properties
+                .clear();
+            let control = simulate(&baseline, 42).unwrap();
+            let r = simulate(&s, 42).unwrap();
+            for enemy in &s.waves[0] {
+                let end = state(&r, enemy.id);
+                close(end.toughness, 485.);
+                assert!(state(&control, enemy.id).hp - end.hp > 0.);
+            }
+        }
+    }
+}

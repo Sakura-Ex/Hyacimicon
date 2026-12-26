@@ -59,7 +59,7 @@ fn blast(b: &CharacterBuild, kit: &Kit) -> Vec<Effect> {
                 count: Some(1),
                 ..TargetSelection::new(TargetSide::Opposing)
             },
-            effects: vec![hit],
+            effects: vec![Effect::AttackInstance { effects: vec![hit] }],
         }
     } else {
         hit
@@ -231,9 +231,7 @@ pub(super) fn install(
     let mut actions = vec![];
     if kit.back {
         scene.set_automatic();
-        let mut opening = blast(b, kit);
-        opening.push(Effect::AttackFinish);
-        scene.add_opening(priority::EnterBattle::CharacterDamage, opening);
+        scene.add_opening(priority::EnterBattle::CharacterDamage, blast(b, kit));
         reset.push(when(Condition::CanFollowUp, vec![request()]));
         actions.push(action(WAIT, ActionKind::Basic, 0., vec![]));
     } else {
