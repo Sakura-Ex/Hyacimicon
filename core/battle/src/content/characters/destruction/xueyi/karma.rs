@@ -217,9 +217,9 @@ pub(super) fn install(
             )
             .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))?;
     }
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let trigger = |event, effects| Trigger {
-        owner: owner.clone(),
+        owner: owner.into(),
         event,
         subject: None,
         action: None,
@@ -235,7 +235,7 @@ pub(super) fn install(
         .chain(input.technique.then_some(TECHNIQUE))
     {
         scene.add_trigger(Trigger {
-            subject: Some(owner.clone()),
+            subject: Some(owner.into()),
             action: Some(id.into()),
             ..trigger(BattleEvent::AttackCompleted, vec![own.clone(), ready(cap)])
         });

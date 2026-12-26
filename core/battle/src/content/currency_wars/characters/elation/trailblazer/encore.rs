@@ -98,10 +98,14 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, stars: u8) -> Result<(), S
     scene.set_variable(CHARGE, 0.)?;
     define(scene, STREAMER, vec![])?;
     scene.add_trigger(Trigger {
-        subject: Some(scene.owner().to_owned()),
+        subject: Some(scene.owner().into()),
         action: Some(ULTIMATE.into()),
-        ..Trigger::new("", BattleEvent::ActionEnd, charge(stars))
+        ..Trigger::new(scene.owner(), BattleEvent::ActionEnd, charge(stars))
     });
-    scene.add_trigger(Trigger::new("", BattleEvent::ActionEnd, vec![replay()]));
+    scene.add_trigger(Trigger::new(
+        scene.owner(),
+        BattleEvent::ActionEnd,
+        vec![replay()],
+    ));
     Ok(())
 }

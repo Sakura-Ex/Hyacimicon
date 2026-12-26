@@ -1,6 +1,6 @@
 //! 把角色养成和队伍输入安装到战斗场景。
 //!
-//! 空阵容用 [`crate::model::Scenario::install_units`] 创建队员，已有具名队员用
+//! 空阵容用 [`crate::model::Scenario::install_units`] 创建队员，已有手写队员用
 //! [`crate::model::Scenario::install_lineup`] 绑定 [`CharacterBuild`]。
 //! 两条路径都接收一份 [`TeamBuild`]。成功后场景保存已装好的规则并锁定阵容，
 //! 失败时丢弃场景副本，可更正输入后重试。
@@ -72,7 +72,7 @@ impl Default for Traces {
     }
 }
 
-/// 在具名手写场景中将角色养成绑定到已有队员。
+/// 将角色养成绑定到手写场景中转化前的队员。
 ///
 /// 按实例 ID 匹配，同一角色的多个实例须分别绑定。使用 [`crate::content::UnitDefinition`]
 /// 创建队员时，装配方自动生成绑定。
@@ -84,17 +84,17 @@ impl Default for Traces {
 /// ```
 /// use battle_core::content::CharacterBuild;
 ///
-/// let mut build = CharacterBuild::new("clara", 1107);
+/// let mut build = CharacterBuild::new(battle_core::model::UnitId(0), 1107);
 /// assert_eq!(build.initial_energy, None);
 /// build.eidolons = 2;
 /// build.initial_energy = Some(0.);
 /// assert_eq!(build.config.eidolons, 2);
-/// assert_eq!(build.owner, "clara");
+/// assert_eq!(build.owner, battle_core::model::UnitId(0));
 /// ```
 #[derive(Clone, Debug)]
 pub struct CharacterBuild {
-    /// 转化前场景中的友方实例 ID，须非空白且唯一。
-    pub owner: String,
+    /// 转化前场景中的友方实例 ID。安装回调接收转化后的 ID。
+    pub owner: UnitId,
     /// 该实例的养成，可通过绑定直接读写其字段。
     pub config: CharacterConfig,
     /// 显式值须在零与实际能量上限之间，含两端。缺省时优先沿用单位已有的非零能量，再用形态入场值。
@@ -173,7 +173,7 @@ impl CharacterBuild {
         let count = self.normal_equipment_count();
         if count > 0 {
             counts
-                .entry(self.owner.clone())
+                .entry(self.owner)
                 .or_default()
                 .insert(key.into(), count as f64);
         } else if let Some(values) = counts.get_mut(&self.owner) {
@@ -184,9 +184,9 @@ impl CharacterBuild {
     }
 
     /// 将已有实例 ID 与角色编号配对，使用 [`CharacterConfig::new`] 的默认养成，保留能量缺省值。
-    pub fn new(owner: impl Into<String>, id: u32) -> Self {
+    pub fn new(owner: UnitId, id: u32) -> Self {
         Self {
-            owner: owner.into(),
+            owner,
             config: CharacterConfig::new(id),
             initial_energy: None,
         }
@@ -243,11 +243,12 @@ pub enum MoonGame {
     Protagonist,
 }
 
+/// 所有队员引用均使用转化前的友方 ID。入场转化后，装配方统一重绑留场队员。
 #[derive(Clone, Debug, Default)]
 /// 运营层为本次整队装配提供的共享参数。
 ///
-/// 具名参数使用转化前的实例 ID。自动创建队员时用 [`crate::content::UnitDefinition::ally_key`]
-/// 生成对应键。装配会消费这份输入，重试时可重新构造或预先克隆。
+/// 自动创建队员时，按转化前的阵容位置
+/// 生成实例 ID。装配会消费这份输入，重试时可重新构造或预先克隆。
 pub struct TeamBuild {
     /// 账号世界等级。遐蝶在五级及以上按八十级计算新蕊上限，缺省时按在场最高等级推算。
     pub world_level: Option<u8>,
@@ -257,7 +258,7 @@ pub struct TeamBuild {
     /// 本局是否试用遐蝶。试用须有遐蝶实际参战，货币战争前台和后台均可。
     pub castorice_trial: bool,
     /// 以攻击触发本场战斗的队员实例。缺省时按角色的无开战者规则选人。
-    pub initiator: Option<String>,
+    pub initiator: Option<UnitId>,
     /// 本关基础攻击力，须有限且非负，默认零，供按关卡基础量结算的效果使用。
     pub level_base_attack: f64,
     /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
@@ -281,7 +282,7 @@ pub struct TeamBuild {
     pub trait_status: Vec<LineupTrait>,
     /// 以队员实例 ID 为键，记录运营确认的本场羁绊编号，含追加和未激活的羁绊。
     /// 直接组装时，未提供编号的队员仅享受无羁绊要求的增伤。
-    pub member_traits: BTreeMap<String, Vec<u32>>,
+    pub member_traits: BTreeMap<UnitId, Vec<u32>>,
     /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
     pub trailblaze_stars: Option<u32>,
     /// 本场已选的饮月分支，供角色和双龙吟联动读取。
@@ -293,22 +294,22 @@ pub struct TeamBuild {
     /// 整队共用的时刻配置，角色登记参演信息后统一安装。
     pub moment: Option<AhaMoment>,
     /// 按队员实例 ID 提供评分。后台翡翠在开战和重签时从当前前台选人。
-    pub scores: BTreeMap<String, AllyScore>,
+    pub scores: BTreeMap<UnitId, AllyScore>,
 }
 
 pub(crate) struct Team {
-    base_ids: BTreeMap<String, u32>,
+    base_ids: BTreeMap<UnitId, u32>,
     ranks: Vec<(u32, u8)>,
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
-    pub elements: BTreeMap<String, Element>,
+    pub elements: BTreeMap<UnitId, Element>,
     /// 完成转化并确认参战后的角色星级与基础击破面板。
-    pub stars: BTreeMap<String, u8>,
-    pub break_profiles: BTreeMap<String, BreakDamage>,
-    pub paths: BTreeMap<String, CharacterPath>,
+    pub stars: BTreeMap<UnitId, u8>,
+    pub break_profiles: BTreeMap<UnitId, BreakDamage>,
+    pub paths: BTreeMap<UnitId, CharacterPath>,
     /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
     pub equipment_ids: Vec<u32>,
-    pub equipment_counts: BTreeMap<String, usize>,
+    pub equipment_counts: BTreeMap<UnitId, usize>,
 }
 
 impl Team {
@@ -316,7 +317,7 @@ impl Team {
     pub(crate) fn has_eidolon(&self, base: u32, rank: u8) -> bool {
         self.ranks.iter().any(|&(id, n)| id == base && n >= rank)
     }
-    pub(crate) fn base_ids(&self) -> &BTreeMap<String, u32> {
+    pub(crate) fn base_ids(&self) -> &BTreeMap<UnitId, u32> {
         &self.base_ids
     }
 }
@@ -337,20 +338,16 @@ impl Scenario {
     fn finish_memosprite_panels(&mut self, first: usize) {
         let m = &mut self.mechanics;
         for sprite in &mut m.memosprites[first..] {
-            let Some((_, source)) = self
-                .allies
-                .iter()
-                .zip(&m.currency_wars)
-                .find(|(unit, _)| unit.id == sprite.owner)
-            else {
-                continue;
-            };
-            sprite.inherit_panel(source);
+            if let Some(source) = m.currency_wars.get(sprite.owner.index()) {
+                sprite.inherit_panel(source);
+            }
         }
     }
 
-    /// 为每位已有队员提供一份配置，按实例 ID 匹配，按场景友方顺序安装。
+    /// 按转化前的 `owner` 匹配手写场景中的队员，按场景友方阵容顺序安装。
     /// 队员动作应为空或为占位等待动作。缺失、重复、未知的绑定或已有其他动作都会导致装配失败。
+    /// 输入 ID 依次分配给友方、按波次排列的敌人、已有忆灵和按主人排序的已有变身。
+    /// 角色新增的忆灵排在已有忆灵之后，所有变身再按主人排序。手写规则随实例重绑。
     /// 安装成功后锁定阵容，失败时保留原场景，可更正输入后重试。
     /// 直接组装时由调用方传入原阵容羁绊。整队共享一次时刻输入。
     pub fn install_lineup(
@@ -395,7 +392,7 @@ impl Scenario {
         self.install_lineup_with_items(lineup, input, std::iter::once, equip)
     }
 
-    /// 按留场顺序从原阵容下标取出实际受益的装备，逐件应用到战斗下标。
+    /// 按留场顺序从原阵容下标取出实际受益的装备，逐件应用到转化后的阵容位置。
     /// 每位参战者调用一次 `items`，按迭代顺序将场景副本、最终下标和单件装备传给 `equip`。
     /// 每件完成后检查 [`Self::install_lineup_with_equipment`] 的阵容约束。
     /// 失败时停止迭代并回滚场景，回调在场景外产生的副作用保留。
@@ -562,7 +559,7 @@ impl Scenario {
                 }
                 let mut builds = Vec::with_capacity(units.len());
                 for (i, def) in units.iter().enumerate() {
-                    let unit = def.create_unit(i);
+                    let unit = def.create_unit(UnitId(i));
                     builds.push(def.bind(&unit));
                     scene.allies.push(unit);
                 }
@@ -587,13 +584,12 @@ impl Scenario {
                 )
             }
         };
-        scene.validate_opposing_ids()?;
+        scene.validate_declared_order()?;
         if lineup.iter().any(|b| b.technique_uses > 0 && !b.technique) {
             for b in lineup.to_mut() {
                 b.technique |= b.technique_uses > 0;
             }
         }
-        let lineup = lineup.as_ref();
         let mut slots = vec![None; scene.allies.len()];
         let mut team = Team {
             base_ids: BTreeMap::new(),
@@ -609,14 +605,8 @@ impl Scenario {
         if !team.input.level_base_attack.is_finite() || team.input.level_base_attack < 0. {
             return Err("invalid level base attack".into());
         }
-        let mut indices = BTreeMap::new();
-        for (i, unit) in scene.roster() {
-            if unit.id.trim().is_empty() || indices.insert(unit.id.as_str(), i).is_some() {
-                return Err(format!("expected unique lineup owner {:?}", unit.id));
-            }
-        }
         for (id, score) in &team.input.scores {
-            if !indices.contains_key(id.as_str())
+            if id.index() >= slots.len()
                 || !score.carry_weight.is_finite()
                 || !score.max_skill_tag_weight.is_finite()
                 || !score.damage_carry.is_finite()
@@ -629,10 +619,11 @@ impl Scenario {
         }
         let mut retained: Vec<_> = (0..slots.len()).map(|i| (i, None)).collect();
         for (n, build) in lineup.iter().enumerate() {
-            let &i = indices
-                .get(build.owner.as_str())
+            let i = build.owner.index();
+            let slot = slots
+                .get_mut(i)
                 .ok_or_else(|| format!("unknown lineup owner {:?}", build.owner))?;
-            if slots[i].replace(build).is_some() {
+            if slot.replace(build).is_some() {
                 return Err(format!("duplicate lineup owner {:?}", build.owner));
             }
             build.validate()?;
@@ -685,10 +676,21 @@ impl Scenario {
             }
         }
         let converted = scene.convert_front_allies(&slots, &mut team.input)?;
-        for i in converted.into_iter().rev() {
+        for &i in converted.iter().rev() {
             scene.allies.remove(i);
-            slots.remove(i);
             retained.remove(i);
+        }
+        let identities = super::identity::Rebinding::new(slots.len(), &scene.allies);
+        if !converted.is_empty() {
+            // 配置可逆序传入，原装备仍按 retained 中的输入位置取出。
+            drop(slots);
+            lineup
+                .to_mut()
+                .retain_mut(|build| identities.rebind_build(build));
+            slots = vec![None; scene.allies.len()];
+            for build in lineup.iter() {
+                slots[build.owner.index()] = Some(build);
+            }
         }
         let mut registered = Vec::new();
         for (i, entry) in slots.iter().enumerate() {
@@ -709,31 +711,33 @@ impl Scenario {
                         }
                         actions.clear();
                         scene.mechanics.roster_only.insert(i);
-                        team.input.scores.remove(&build.owner);
-                        if let Some(moment) = &mut team.input.moment {
-                            moment.elation.remove(&build.owner);
-                            moment.performers.retain(|p| p.owner != build.owner);
-                        }
                         continue;
                     }
                     (CharacterForm::Back, BattleRow::Front) => character_registration(reg.base_id)
                         .ok_or_else(|| format!("missing base character {}", reg.base_id))?,
                     _ => reg,
                 };
-                team.elements.insert(build.owner.clone(), reg.element);
-                team.stars.insert(build.owner.clone(), build.stars);
+                team.elements.insert(build.owner, reg.element);
+                team.stars.insert(build.owner, build.stars);
                 if let Some(profile) = build.break_damage {
-                    team.break_profiles.insert(build.owner.clone(), profile);
+                    team.break_profiles.insert(build.owner, profile);
                 }
                 if let Some(path) = reg.path {
-                    team.paths.insert(build.owner.clone(), path);
+                    team.paths.insert(build.owner, path);
                 }
                 team.equipment_ids.extend_from_slice(&build.equipment_ids);
-                build.sync_equipment_count(&mut scene.mechanics);
                 team.equipment_counts
-                    .insert(build.owner.clone(), build.equipment_ids.len());
+                    .insert(build.owner, build.equipment_ids.len());
                 registered.push((i, build, reg));
             }
+        }
+        let entities = identities.bind(
+            scene,
+            &mut team.input,
+            registered.iter().map(|&(_, build, reg)| (build.owner, reg)),
+        )?;
+        for &(_, build, _) in &registered {
+            build.sync_equipment_count(&mut scene.mechanics);
         }
         let mut locked = None;
         for (index, &(original, _)) in retained.iter().enumerate() {
@@ -746,14 +750,12 @@ impl Scenario {
                 guard.validate(scene)?;
             }
         }
-        // 转化移除和装备回调都可能改变参与 ID 匹配的名单。
-        scene.validate_opposing_ids()?;
         let m = &scene.mechanics;
         if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
             return Err("currency wars panels must match allies".into());
         }
         for &(i, build, reg) in &registered {
-            team.base_ids.insert(build.owner.clone(), reg.base_id);
+            team.base_ids.insert(build.owner, reg.base_id);
             team.ranks.push((reg.base_id, build.eidolons));
             scene.prepare_character(i, build, reg)?;
             // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
@@ -768,10 +770,10 @@ impl Scenario {
         let mut after_install = setup::AfterInstall::default();
         let first_sprite = scene.mechanics.memosprites.len();
         for &(i, build, reg) in &registered {
-            let mut setup = scene.character_setup(i, &mut moment, &mut after_install);
+            let mut setup = scene.character_setup(i, &entities, &mut moment, &mut after_install);
             (reg.install)(&mut setup, build, reg, &team)?;
         }
-        let mut units: Vec<_> = scene.allies.iter().map(|u| (u.id.clone(), None)).collect();
+        let mut units: Vec<_> = scene.allies.iter().map(|u| (u.id, None)).collect();
         for (i, build, reg) in registered {
             units[i].1 =
                 Some(catalog.install(scene, i, build, reg, retained[i].1, &mut after_install)?);
@@ -782,11 +784,12 @@ impl Scenario {
             link(&mut links)?;
         }
         if let Some(pair) = &team.input.twin_dragons {
-            links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
+            links.bind_twin_dragons(&lineup, pair, &team.input.imbibitor_lunae)?;
         }
         team.install_global_skills(scene, &slots)?;
         scene.install_team_moment(moment)?;
         after_install.finish_listeners(&mut scene.mechanics.triggers)?;
+        scene.validate_lineup_ids()?;
         scene.finish_memosprite_panels(first_sprite);
         *self = draft;
         Ok(())
@@ -795,7 +798,7 @@ impl Scenario {
 
 /// 首件装备生效前记录转化后的阵容。面板数值和其他变量仍可由装备调整。
 struct EquipmentLineup {
-    members: Vec<(String, Option<u64>)>,
+    members: Vec<(UnitId, Option<u64>)>,
     positions: Vec<BattlePosition>,
     panels: Vec<(BattleRow, u8)>,
     roster_only: std::collections::BTreeSet<usize>,
@@ -803,9 +806,9 @@ struct EquipmentLineup {
 }
 
 impl EquipmentLineup {
-    fn count(m: &Mechanics, owner: &str) -> Option<u64> {
+    fn count(m: &Mechanics, owner: UnitId) -> Option<u64> {
         m.dynamic_values
-            .get(owner)?
+            .get(&owner)?
             .get(&CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT.into())
             .map(|value| value.to_bits())
     }
@@ -816,7 +819,7 @@ impl EquipmentLineup {
             members: scene
                 .allies
                 .iter()
-                .map(|unit| (unit.id.clone(), Self::count(m, &unit.id)))
+                .map(|unit| (unit.id, Self::count(m, unit.id)))
                 .collect(),
             positions: m.ally_positions.clone(),
             panels: m
@@ -849,7 +852,7 @@ impl EquipmentLineup {
             if unit.id != *owner {
                 return Err(format!("equipment changed lineup owner {owner:?}"));
             }
-            if Self::count(m, owner) != *count {
+            if Self::count(m, *owner) != *count {
                 return Err(format!(
                     "equipment changed normal equipment count for {owner:?}"
                 ));
@@ -887,7 +890,7 @@ impl Scenario {
             return Err(format!("invalid initial energy for {:?}", unit.id));
         }
         self.mechanics
-            .prepare_element(&unit.id, &self.waves, reg.element);
+            .prepare_element(unit.id, &self.waves, reg.element);
         Ok(())
     }
 }
@@ -920,43 +923,26 @@ impl Mechanics {
         }
     }
 
-    pub(super) fn prepare_element(&mut self, owner: &str, waves: &[Vec<Unit>], element: Element) {
+    pub(super) fn prepare_element(&mut self, owner: UnitId, waves: &[Vec<Unit>], element: Element) {
         let blank = || ElementProfile {
             damage_bonus: Default::default(),
             resistance: Default::default(),
         };
         let profiles = &mut self.element_profiles;
         profiles
-            .entry(owner.into())
+            .entry(owner)
             .or_insert_with(blank)
             .damage_bonus
             .entry(element)
             .or_insert(0.);
-        // 先比较缺省值再写面板，避免把第一个实例的抗性当成显式共享配置。
-        let mut defaults = BTreeMap::new();
+        // 每波每个实例独立补齐元素抗性，保留手写场景为该实例指定的值。
         for foe in waves.iter().flatten() {
-            if profiles
-                .get(&foe.id)
-                .is_some_and(|profile| profile.resistance.contains_key(&element))
-            {
-                continue;
-            }
-            let value = Some(foe.stats.resistance);
-            let shared = defaults.entry(foe.id.as_str()).or_insert(value);
-            if *shared != value {
-                *shared = None;
-            }
-        }
-        for (id, shared) in defaults {
-            let profile = profiles.entry(id.into()).or_insert_with(blank);
-            if let Some(resistance) = shared {
-                profile.resistance.insert(element, resistance);
-            } else {
-                self.instance_resistance_elements
-                    .entry(id.into())
-                    .or_default()
-                    .insert(element);
-            }
+            profiles
+                .entry(foe.id)
+                .or_insert_with(blank)
+                .resistance
+                .entry(element)
+                .or_insert(foe.stats.resistance);
         }
     }
 }

@@ -228,7 +228,7 @@ pub(super) fn install(
         event,
         subject,
         effects,
-        owner: String::new(),
+        owner: input.owner.into(),
         action: None,
         uses: 0,
         expires_on: None,
@@ -303,7 +303,7 @@ pub(super) fn install(
     if input.eidolons >= 2 {
         rules.push(trigger(
             BattleEvent::TurnStart,
-            Some(input.owner.clone()),
+            Some(input.owner.into()),
             gain_highest(input, 1.),
         ));
     }

@@ -427,7 +427,7 @@ pub(crate) fn install(
     input: &CharacterBuild,
     replacement: bool,
 ) -> Result<(), String> {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     scene.set_variable(LOSS, 0.)?;
     scene.set_variable(CHARGE, 0.)?;
     if !replacement {
@@ -454,7 +454,7 @@ pub(crate) fn install(
     }
     let limit = (!replacement).then_some(if input.eidolons >= 6 { 4. } else { 5. });
     let trigger = |event, subject, effects| Trigger {
-        owner: owner.clone(),
+        owner: owner.into(),
         event,
         subject,
         effects,
@@ -465,7 +465,7 @@ pub(crate) fn install(
     };
     scene.add_trigger(trigger(
         BattleEvent::HpLost,
-        Some(owner.clone()),
+        Some(owner.into()),
         hp_loss(input, limit),
     ));
     let mut opening = vec![];
@@ -502,7 +502,7 @@ pub(crate) fn install(
         opening.push(apply(TRACES));
         scene.add_trigger(trigger(
             BattleEvent::Revive,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![apply(TRACES)],
         ));
     }
@@ -521,17 +521,13 @@ pub(crate) fn install(
             BattleEvent::BeforeBeingAttacked,
             BattleEvent::AfterBeingAttacked,
         ] {
-            scene.add_trigger(trigger(
-                event,
-                Some(owner.clone()),
-                vec![CHARGED.set(n(0.))],
-            ));
+            scene.add_trigger(trigger(event, Some(owner.into()), vec![CHARGED.set(n(0.))]));
         }
         let (condition, response) = charged_watch(limit, FOLLOW);
         scene.add_persistent_listener(condition, response);
         scene.add_trigger(trigger(
             BattleEvent::Death,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![CHARGE.set(n(0.)), reset_loss()],
         ));
     }

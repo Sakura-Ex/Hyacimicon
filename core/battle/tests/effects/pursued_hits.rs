@@ -25,7 +25,7 @@ fn profile() -> ElementProfile {
 }
 fn install_panels(s: &mut Scenario) {
     for u in s.allies.iter().chain(s.waves.iter().flatten()) {
-        s.mechanics.element_profiles.insert(u.id.clone(), profile());
+        s.mechanics.element_profiles.insert(u.id, profile());
     }
 }
 
@@ -79,7 +79,7 @@ fn on_match(condition: Condition, key: &str) -> Effect {
 fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
     use battle_core::engine::{BattleSession, BattleStep};
 
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.initial_energy = 23.0;
     hero.actions = vec![Action {
         kind: ActionKind::FollowUp,
@@ -105,16 +105,16 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
         )
     }];
     let mut input = scenario(
-        vec![hero, unit("other", 90.0)],
-        vec![vec![unit("enemy", 1.0)]],
+        vec![hero, unit(UnitId(1), 90.0)],
+        vec![vec![unit(UnitId(2), 1.0)]],
     );
     install_panels(&mut input);
     input.max_actions = 1;
     let hit_kind = |attack_type| Condition::HitAttackType { attack_type };
-    let listener = |owner: &str, event, uses, effects| Trigger {
+    let listener = |owner: UnitId, event, uses, effects| Trigger {
         owner: owner.into(),
         event,
-        subject: (event != BattleEvent::WaveStart).then(|| "hero".into()),
+        subject: (event != BattleEvent::WaveStart).then_some(EventId::Unit(UnitId(0))),
         action: None,
         uses,
         effects,
@@ -123,7 +123,7 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
     };
     input.mechanics.triggers = vec![
         listener(
-            "hero",
+            UnitId(0),
             BattleEvent::WaveStart,
             1,
             vec![Effect::Request {
@@ -132,9 +132,9 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
                 target: Target::SelfUnit,
             }],
         ),
-        listener("other", BattleEvent::Hit, 1, vec![insert_hit()]),
+        listener(UnitId(1), BattleEvent::Hit, 1, vec![insert_hit()]),
         listener(
-            "hero",
+            UnitId(0),
             BattleEvent::Hit,
             0,
             vec![
@@ -144,7 +144,7 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
             ],
         ),
         listener(
-            "hero",
+            UnitId(0),
             BattleEvent::AfterAttack,
             0,
             vec![on_match(
@@ -153,7 +153,7 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
             )],
         ),
         listener(
-            "hero",
+            UnitId(0),
             BattleEvent::ActionEnd,
             0,
             vec![on_match(
@@ -163,7 +163,7 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
                 "ultimate_action",
             )],
         ),
-        listener("hero", BattleEvent::TurnStart, 0, vec![mark("new_turn")]),
+        listener(UnitId(0), BattleEvent::TurnStart, 0, vec![mark("new_turn")]),
     ];
 
     let mut session = BattleSession::new(&input, 41).unwrap();
@@ -179,7 +179,7 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
         .filter(|event| event.kind == "damage")
         .map(|event| {
             (
-                event.actor.as_str(),
+                event.actor.clone(),
                 event.attack_type.unwrap(),
                 event.regarded_attack_type,
             )
@@ -188,11 +188,23 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
     assert_eq!(
         hits,
         [
-            ("hero", AttackType::Insert, Some(AttackType::Ultimate)),
-            ("other", AttackType::Insert, None),
-            ("hero", AttackType::Insert, Some(AttackType::Pursued)),
-            ("hero", AttackType::Insert, Some(AttackType::Ultimate)),
-            ("hero", AttackType::Insert, None),
+            (
+                EventId::Unit(UnitId(0)),
+                AttackType::Insert,
+                Some(AttackType::Ultimate)
+            ),
+            (EventId::Unit(UnitId(1)), AttackType::Insert, None),
+            (
+                EventId::Unit(UnitId(0)),
+                AttackType::Insert,
+                Some(AttackType::Pursued)
+            ),
+            (
+                EventId::Unit(UnitId(0)),
+                AttackType::Insert,
+                Some(AttackType::Ultimate)
+            ),
+            (EventId::Unit(UnitId(0)), AttackType::Insert, None),
         ]
     );
     let count = |key| {
@@ -209,7 +221,7 @@ fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
         assert_eq!(count(key), 0);
     }
     assert_eq!(result.remaining_av, 1000.0);
-    assert_eq!(state(&result, "hero").energy, 23.0);
+    assert_eq!(state(&result, UnitId(0)).energy, 23.0);
 }
 
 #[test]
@@ -218,7 +230,7 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
         id: "slow".into(),
         target: Target::ContextTarget,
     };
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action(
         "strike",
         vec![Effect::WithEnemyTargets {
@@ -226,9 +238,9 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
             effects: vec![damage(10.0, Target::ContextTarget)],
         }],
     )];
-    let mut slow = unit("slow_enemy", 1.0);
+    let mut slow = unit(UnitId(1), 1.0);
     slow.initial_hp = 900.0;
-    let mut input = scenario(vec![hero], vec![vec![slow, unit("other", 1.0)]]);
+    let mut input = scenario(vec![hero], vec![vec![slow, unit(UnitId(2), 1.0)]]);
     input.max_actions = 1;
     install_panels(&mut input);
     input.mechanics.modifier_definitions.insert(
@@ -242,7 +254,7 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
     );
     input.mechanics.triggers = vec![
         Trigger {
-            owner: "hero".into(),
+            owner: EventId::Unit(UnitId(0)),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -256,9 +268,9 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
             duration: 0,
         },
         Trigger {
-            owner: "hero".into(),
+            owner: EventId::Unit(UnitId(0)),
             event: BattleEvent::Hit,
-            subject: Some("hero".into()),
+            subject: Some(EventId::Unit(UnitId(0))),
             action: None,
             uses: 0,
             effects: vec![Effect::Conditional {
@@ -290,8 +302,8 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
         },
     ];
     let result = simulate(&input, 42, true).unwrap();
-    close(state(&result, "slow_enemy").hp, 790.0);
-    close(state(&result, "other").hp, 990.0);
+    close(state(&result, UnitId(1)).hp, 790.0);
+    close(state(&result, UnitId(2)).hp, 990.0);
 
     input.allies[0].actions[0]
         .effects
@@ -308,16 +320,19 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
 
 #[test]
 fn attack_finish_retargets_only_living_targets_already_hit_in_this_action() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "attack",
         vec![damage(10.0, Target::AbilityTarget), Effect::AttackFinish],
     )];
-    let mut s = scenario(vec![a], vec![vec![unit("e1", 1.0), unit("e2", 1.0)]]);
+    let mut s = scenario(
+        vec![a],
+        vec![vec![unit(UnitId(1), 1.0), unit(UnitId(2), 1.0)]],
+    );
     s.mechanics.triggers.push(Trigger {
-        owner: "a".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::AfterAttack,
-        subject: Some("a".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         action: None,
         uses: 0,
         effects: vec![Effect::Repeat {
@@ -335,18 +350,18 @@ fn attack_finish_retargets_only_living_targets_already_hit_in_this_action() {
     let checked = s.clone();
     for trace in [false, true] {
         let r = simulate(&checked, 9, trace).unwrap();
-        close(state(&r, "e1").hp, 790.0);
-        close(state(&r, "e2").hp, 1000.0);
+        close(state(&r, UnitId(1)).hp, 790.0);
+        close(state(&r, UnitId(2)).hp, 1000.0);
     }
     s.waves[0][0].initial_hp = 5.0;
     let r = simulate(&s, 9, true).unwrap();
-    close(state(&r, "e2").hp, 1000.0);
+    close(state(&r, UnitId(2)).hp, 1000.0);
     assert_eq!(r.events.iter().filter(|e| e.kind == "damage").count(), 1);
 }
 
 #[test]
 fn explicit_element_panel_replaces_scalar_resistance_and_does_not_leak_to_nested_hits() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "wind",
         vec![elemental(
@@ -360,24 +375,24 @@ fn explicit_element_panel_replaces_scalar_resistance_and_does_not_leak_to_nested
     a.actions[0]
         .effects
         .push(when_pursued(vec![mark("leaked_event")]));
-    let mut s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     install_panels(&mut s);
     s.mechanics
         .element_profiles
-        .get_mut("a")
+        .get_mut(&UnitId(0))
         .unwrap()
         .damage_bonus
         .insert(Element::Wind, 0.5);
     s.mechanics
         .element_profiles
-        .get_mut("e")
+        .get_mut(&UnitId(1))
         .unwrap()
         .resistance
         .insert(Element::Wind, 0.2);
     s.mechanics.triggers.push(Trigger {
-        owner: "a".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::Hit,
-        subject: Some("a".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         action: None,
         uses: 1,
         effects: vec![when_pursued(vec![
@@ -407,19 +422,19 @@ fn explicit_element_panel_replaces_scalar_resistance_and_does_not_leak_to_nested
         vec![Some(AttackType::Pursued), Some(AttackType::Direct)]
     );
     assert_eq!(
-        state(&r, "a")
+        state(&r, UnitId(0))
             .dynamic_values
             .get(&"restored_pursued_in_skill".into()),
         Some(&1.0)
     );
-    assert!(!state(&r, "a")
+    assert!(!state(&r, UnitId(0))
         .dynamic_values
         .contains_key(&"leaked_event".into()));
 }
 
 #[test]
 fn lethal_pursuit_restores_hit_kind_after_nested_death_listener_damage() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "skill",
         vec![elemental(
@@ -433,20 +448,20 @@ fn lethal_pursuit_restores_hit_kind_after_nested_death_listener_damage() {
     a.actions[0]
         .effects
         .push(when_pursued(vec![mark("leaked_event")]));
-    let mut first = unit("e1", 1.0);
+    let mut first = unit(UnitId(1), 1.0);
     first.initial_hp = 50.0;
-    let mut s = scenario(vec![a], vec![vec![first, unit("e2", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![first, unit(UnitId(2), 1.0)]]);
     install_panels(&mut s);
     s.mechanics
         .element_profiles
-        .get_mut("a")
+        .get_mut(&UnitId(0))
         .unwrap()
         .damage_bonus
         .insert(Element::Wind, 0.5);
     s.mechanics.triggers.push(Trigger {
-        owner: "a".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::Death,
-        subject: Some("e1".into()),
+        subject: Some(EventId::Unit(UnitId(1))),
         action: None,
         uses: 1,
         effects: vec![when_pursued(vec![
@@ -471,26 +486,26 @@ fn lethal_pursuit_restores_hit_kind_after_nested_death_listener_damage() {
             (100.0, Some(AttackType::Direct))
         ]
     );
-    close(state(&r, "e2").hp, 900.0);
+    close(state(&r, UnitId(2)).hp, 900.0);
     assert_eq!(
-        state(&r, "a")
+        state(&r, UnitId(0))
             .dynamic_values
             .get(&"restored_death_context".into()),
         Some(&1.0)
     );
-    assert!(!state(&r, "a")
+    assert!(!state(&r, UnitId(0))
         .dynamic_values
         .contains_key(&"leaked_event".into()));
 }
 
 #[test]
 fn missing_retarget_context_fails_during_execution() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "bad_target",
         vec![damage(100.0, Target::ContextTarget)],
     )];
-    let input = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let input = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     assert_eq!(
         simulate(&input, 0, false).unwrap_err(),
         "context target used outside a retarget scope"

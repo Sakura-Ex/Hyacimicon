@@ -3,14 +3,13 @@ use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// 建场时按变身持有者绑定临时实体动作，重复变身和分支模拟共享同一份定义。
-pub(in crate::engine) type FormActions<'a> =
-    Option<Arc<BTreeMap<&'a str, (ActionTable<'a>, ActionId)>>>;
+pub(in crate::engine) type FormActions = Option<Arc<BTreeMap<UnitId, ActionId>>>;
 
 #[derive(Clone)]
 pub(in crate::engine) struct Form<'a> {
-    pub(in crate::engine) owner: usize,
-    pub(in crate::engine) entity: usize,
-    away: Vec<usize>,
+    pub(in crate::engine) owner: UnitId,
+    pub(in crate::engine) entity: UnitId,
+    away: Vec<UnitId>,
     pub(in crate::engine) rule: &'a Transformation,
     pub(in crate::engine) distance: f64,
     pub(in crate::engine) remaining: u8,
@@ -20,11 +19,8 @@ pub(in crate::engine) struct Form<'a> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn bind_transformations(
-        s: &'a Scenario,
-    ) -> Result<FormActions<'a>, String> {
-        let mut bindings = BTreeMap::new();
-        let mut entity_ids = std::collections::BTreeSet::new();
+    pub(in crate::engine) fn bind_transformations(s: &'a Scenario) -> Result<FormActions, String> {
+        let mut bindings = BTreeMap::<UnitId, _>::new();
         for (owner, rule) in &s.mechanics.transformations {
             let mut actions = std::collections::BTreeSet::new();
             if rule.entity_actions.iter().any(|a| {
@@ -32,22 +28,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }) {
                 return Err(format!("invalid temporary entity action for {owner:?}"));
             }
-            state::validate_action_energy(&rule.entity_id, &rule.entity_actions)?;
-            if s.allies.iter().filter(|u| u.id == *owner).count() != 1
-                || rule.entity_id.is_empty()
-                || !entity_ids.insert(&rule.entity_id)
-                || s.allies
-                    .iter()
-                    .chain(s.waves.iter().flatten())
-                    .any(|u| u.id == rule.entity_id)
-                || s.mechanics
-                    .memosprites
-                    .iter()
-                    .any(|m| m.unit.id == rule.entity_id)
-                || s.mechanics
-                    .traditional_summons
-                    .iter()
-                    .any(|m| m.id == rule.entity_id)
+            state::validate_action_energy(rule.entity_id, &rule.entity_actions)?;
+            if owner.index() >= s.allies.len()
                 || rule.turns == 0
                 || rule.actions.is_empty()
                 || rule.remaining_resource.is_empty()
@@ -82,33 +64,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let table = ActionTable::new(&rule.entity_actions);
             let finisher =
-                Self::follow_up_index(&table, &rule.entity_id, &rule.finisher, "finisher")?;
-            bindings.insert(owner.as_str(), (table, finisher));
+                Self::follow_up_index(&table, rule.entity_id, &rule.finisher, "finisher")?;
+            bindings.insert(*owner, finisher);
         }
         Ok((!bindings.is_empty()).then(|| Arc::new(bindings)))
     }
 
-    fn active_form(&self, actor: usize) -> Option<&Form<'a>> {
+    fn active_form(&self, actor: UnitId) -> Option<&Form<'a>> {
         self.form.as_ref().filter(|form| form.entity == actor)
     }
 
-    pub(in crate::engine) fn transformed(&self, actor: usize) -> bool {
+    pub(in crate::engine) fn transformed(&self, actor: UnitId) -> bool {
         self.active_form(actor).is_some()
     }
 
     /// 只有约定归队时交还的变量在变身期间改由临时实体持有。
     pub(in crate::engine) fn ally_value(
         &self,
-        owner: &str,
+        owner: UnitId,
         key: &crate::variables::ValueKey,
     ) -> Option<f64> {
         let holder = if let Some(form) = self.form.as_ref().filter(|form| {
-            self.units[form.owner].spec.id == owner
-                && form.rule.returned_values.iter().any(|k| k == key)
+            form.owner == owner && form.rule.returned_values.iter().any(|k| k == key)
         }) {
-            &self.units[form.entity]
+            &self.units[form.entity.index()]
         } else {
-            self.units.iter().find(|u| u.ally && u.spec.id == owner)?
+            &self.units[owner.index()]
         };
         holder.dynamic_values.get(key).copied()
     }
@@ -116,7 +97,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 归队交还最终值，保留退场实例的快照，避免重复触发资源变化事件。
     fn return_form_values(&mut self, form: &Form<'_>) -> Result<(), String> {
         for key in &form.rule.returned_values {
-            let value = *self.units[form.entity]
+            let value = *self.units[form.entity.index()]
                 .dynamic_values
                 .get(key)
                 .ok_or_else(|| format!("missing returned variable {key:?}"))?;
@@ -125,41 +106,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn form_allows(&self, actor: usize, action: &Action) -> bool {
-        let Some(form) = self.active_form(actor) else {
-            return true;
-        };
-        form.rule.required.get(&action.id).is_none_or(|checks| {
-            checks
-                .iter()
-                .all(|c| matches!(self.condition(actor, c), Ok(true)))
-        })
-    }
-
-    pub(super) fn enter_form(&mut self, actor: usize, action: &str) -> Result<(), String> {
-        let owner = &self.units[actor];
+    pub(super) fn enter_form(&mut self, actor: UnitId, action: &str) -> Result<(), String> {
+        let owner = &self.units[actor.index()];
         if !owner.ally || !owner.alive() {
             return Ok(());
         }
-        let Some(rule) = self.input.mechanics.transformations.get(owner.spec.id) else {
+        let Some(rule) = self
+            .input
+            .mechanics
+            .transformations
+            .get(&owner.spec.rule_id)
+        else {
             return Ok(());
         };
         if self.form.is_some() {
             return Err("invalid transformation".into());
         }
-        let (actions, finisher) = self
+        let actions = self.units[rule.entity_id.index()].spec.actions.clone();
+        let finisher = self
             .form_actions
             .as_ref()
-            .and_then(|forms| forms.get(owner.spec.id))
+            .and_then(|forms| forms.get(&owner.spec.rule_id))
             .cloned()
             .ok_or("missing transformation action binding")?;
         if let Some(turn) = self.turn {
             let axis = turn.axis();
             let current = self.axes[axis].unit();
-            if self.units[current].ally {
+            if self.units[current.index()].ally {
                 if self.axes[axis].summon().is_none() {
                     // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
-                    for m in &mut self.units[current].modifiers.instances {
+                    for m in &mut self.units[current.index()].modifiers.instances {
                         if !m.ticks_on(BattleEvent::TurnEnd, Some(current), true)
                             || self.modifier_index[m.state.id]
                                 .status
@@ -177,9 +153,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.turn = Some(state::NaturalTurn::Resolving(axis));
             }
         }
-        let owner = &self.units[actor];
+        let owner = &self.units[actor.index()];
         let spec = state::UnitSpec {
-            id: &rule.entity_id,
+            rule_id: rule.entity_id,
             stats: owner.spec.stats,
             actions,
             max_energy: 0.,
@@ -208,7 +184,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         unit.refresh_hp_limits()?;
         let away: Vec<_> = self.living_allies().collect();
         for &i in &away {
-            self.units[i].absent = true;
+            self.units[i.index()].absent = true;
         }
         let entity = self.enter_unit(unit);
         self.formula.register_form(entity, actor)?;
@@ -240,18 +216,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.apply_effects(entity, action.into(), &rule.enter_effects)
     }
 
-    fn transfer_controlled_summons(&mut self, from: usize, to: usize) {
+    fn transfer_controlled_summons(&mut self, from: UnitId, to: UnitId) {
         for summon in &self.summons {
             let axis = &mut self.axes[summon.axis];
-            if axis.unit() == from
-                && self
-                    .input
-                    .mechanics
-                    .controlled_summons
-                    .contains_key(axis.id)
-            {
+            if axis.unit() == from && summon.controlled {
                 if let AxisKind::Summon { owner, .. } = &mut axis.kind {
-                    *owner = UnitId(to);
+                    *owner = to;
                 }
             }
         }
@@ -259,12 +229,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn form_speed(&self, form: &Form<'_>) -> f64 {
         let rule = form.rule;
-        let unit = &self.units[form.owner];
+        let unit = &self.units[form.owner.index()];
         let base = self
             .input
             .mechanics
             .base_speed
-            .get(unit.spec.id)
+            .get(&unit.spec.rule_id)
             .copied()
             .unwrap_or(unit.spec.stats.speed);
         let bonus = self.axes[self.primary(form.entity)].speed - base;
@@ -313,7 +283,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(form)
     }
 
-    pub(in crate::engine) fn begin_form_turn(&mut self) -> Result<usize, String> {
+    pub(in crate::engine) fn begin_form_turn(&mut self) -> Result<UnitId, String> {
         let form = self.form.as_ref().ok_or("missing form countdown")?;
         let remaining = form
             .remaining
@@ -355,9 +325,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let form = self.form.take().ok_or("missing transformation")?;
         self.transfer_controlled_summons(entity, owner);
         self.remove_ally(entity);
-        self.units[entity].absent = true;
+        self.units[entity.index()].absent = true;
         for &i in &form.away {
-            self.units[i].absent = false;
+            self.units[i.index()].absent = false;
         }
         self.return_form_values(&form)?;
         trace!(

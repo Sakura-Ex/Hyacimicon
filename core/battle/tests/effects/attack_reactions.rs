@@ -16,7 +16,7 @@ fn energy(amount: f64, target: Target) -> Effect {
     Effect::Energy { amount, target }
 }
 
-fn hook(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn hook(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
@@ -35,8 +35,8 @@ fn counter_request() -> Effect {
     }
 }
 
-fn defender() -> Unit {
-    let mut unit = unit("defender", 1.0);
+fn defender(id: UnitId) -> Unit {
+    let mut unit = unit(id, 1.0);
     unit.actions.push(Action {
         kind: ActionKind::FollowUp,
         ..action("counter", vec![damage(100.0, Target::AbilityTarget)])
@@ -44,8 +44,8 @@ fn defender() -> Unit {
     unit
 }
 
-fn enemy_with_attack(effects: Vec<Effect>) -> Unit {
-    let mut unit = unit("attacker", 200.0);
+fn enemy_with_attack(id: UnitId, effects: Vec<Effect>) -> Unit {
+    let mut unit = unit(id, 200.0);
     unit.actions = vec![action("attack", effects)];
     unit
 }
@@ -53,22 +53,25 @@ fn enemy_with_attack(effects: Vec<Effect>) -> Unit {
 #[test]
 fn two_segments_notify_each_actual_recipient_once_per_segment() {
     let hit = damage(10.0, Target::AllEnemies);
-    let enemy = enemy_with_attack(vec![
-        hit.clone(),
-        hit.clone(),
-        Effect::AttackFinish,
-        Effect::AttackFinish,
-        hit,
-        Effect::AttackFinish,
-    ]);
-    let mut input = scenario(
-        vec![unit("duplicate", 1.0), unit("duplicate", 2.0)],
-        vec![vec![enemy, unit("bystander", 3.0)]],
+    let enemy = enemy_with_attack(
+        UnitId(2),
+        vec![
+            hit.clone(),
+            hit.clone(),
+            Effect::AttackFinish,
+            Effect::AttackFinish,
+            hit,
+            Effect::AttackFinish,
+        ],
     );
-    // Both duplicate IDs receive the AoE. An unrelated owner's listener must
+    let mut input = scenario(
+        vec![unit(UnitId(0), 1.0), unit(UnitId(1), 2.0)],
+        vec![vec![enemy, unit(UnitId(3), 3.0)]],
+    );
+    // Both instances receive the AoE. An unrelated owner's listener must
     // not fire when those recipient events are dispatched.
     input.max_actions = 1;
-    for id in ["duplicate", "bystander"] {
+    for id in [UnitId(0), UnitId(1), UnitId(3)] {
         input.mechanics.triggers.push(hook(
             id,
             BattleEvent::AfterBeingAttacked,
@@ -78,7 +81,7 @@ fn two_segments_notify_each_actual_recipient_once_per_segment() {
     // A hit produced by a finish listener without its own completion must
     // not seed either the following empty group or the next real attack.
     input.mechanics.triggers.push(hook(
-        "attacker",
+        UnitId(2),
         BattleEvent::AfterAttack,
         vec![damage(2.0, Target::AbilityTarget)],
     ));
@@ -90,26 +93,31 @@ fn two_segments_notify_each_actual_recipient_once_per_segment() {
 }
 
 #[test]
-fn same_id_recipient_listeners_keep_separate_use_and_expiry_counts() {
+fn same_template_recipient_listeners_keep_separate_use_and_expiry_counts() {
     for (uses, expires_on, duration) in
         [(1, None, 0), (0, Some(BattleEvent::AfterBeingAttacked), 2)]
     {
-        let enemy = enemy_with_attack(vec![damage(10.0, Target::AllEnemies), Effect::AttackFinish]);
+        let enemy = enemy_with_attack(
+            UnitId(2),
+            vec![damage(10.0, Target::AllEnemies), Effect::AttackFinish],
+        );
         let mut input = scenario(
-            vec![unit("duplicate", 1.0), unit("duplicate", 2.0)],
+            vec![unit(UnitId(0), 1.0), unit(UnitId(1), 2.0)],
             vec![vec![enemy]],
         );
         input.max_actions = 2;
-        input.mechanics.triggers.push(Trigger {
-            uses,
-            expires_on,
-            duration,
-            ..hook(
-                "duplicate",
-                BattleEvent::AfterBeingAttacked,
-                vec![energy(5.0, Target::SelfUnit)],
-            )
-        });
+        for owner in [UnitId(0), UnitId(1)] {
+            input.mechanics.triggers.push(Trigger {
+                uses,
+                expires_on,
+                duration,
+                ..hook(
+                    owner,
+                    BattleEvent::AfterBeingAttacked,
+                    vec![energy(5.0, Target::SelfUnit)],
+                )
+            });
+        }
         let result = simulate(&input, 7).unwrap();
         assert_eq!(result.units[0].energy, 5.0);
         assert_eq!(result.units[1].energy, 5.0);
@@ -119,17 +127,17 @@ fn same_id_recipient_listeners_keep_separate_use_and_expiry_counts() {
 #[test]
 fn source_timed_receiver_modifier_uses_the_applying_instance() {
     for hit_applier in [false, true] {
-        let mut applier = unit("duplicate", 300.0);
-        let mut other = unit("duplicate", 2.0);
+        let mut applier = unit(UnitId(0), 300.0);
+        let mut other = unit(UnitId(1), 2.0);
         if hit_applier {
             applier.initial_hp = 950.0;
         } else {
             other.initial_hp = 950.0;
         }
-        let enemy = enemy_with_attack(vec![
-            damage(10.0, Target::AbilityTarget),
-            Effect::AttackFinish,
-        ]);
+        let enemy = enemy_with_attack(
+            UnitId(2),
+            vec![damage(10.0, Target::AbilityTarget), Effect::AttackFinish],
+        );
         let mut input = scenario(vec![applier, other], vec![vec![enemy]]);
         input.max_actions = 2;
         input.mechanics.modifier_definitions.insert(
@@ -145,7 +153,7 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
                 properties: vec![],
             },
         );
-        // 仅先行动的实例施加状态，两个同名单位都能收到全局事件。
+        // 仅先行动的实例施加状态，两个同模板实例都能收到全局事件。
         input.allies[0].actions = vec![action(
             "apply",
             vec![Effect::AddModifier {
@@ -155,7 +163,7 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
             }],
         )];
         let result = simulate(&input, 7).unwrap();
-        let modifiers = &state(&result, "attacker").modifiers;
+        let modifiers = &state(&result, UnitId(2)).modifiers;
         if hit_applier {
             assert!(modifiers.is_empty());
         } else {
@@ -167,7 +175,7 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
 
 #[test]
 fn a_later_ultimate_precedes_the_counter_without_changing_its_attacker() {
-    let mut defender = defender();
+    let mut defender = defender(UnitId(0));
     defender.initial_energy = 95.0;
     defender.max_energy = 120.0;
     defender.actions.push(Action {
@@ -175,17 +183,20 @@ fn a_later_ultimate_precedes_the_counter_without_changing_its_attacker() {
         energy_cost: 120.0,
         ..action("ultimate", vec![energy(3.0, Target::SelfUnit)])
     });
-    let attacker = enemy_with_attack(vec![
-        damage(10.0, Target::AbilityTarget),
-        energy(10.0, Target::AbilityTarget),
-        Effect::AttackFinish,
-    ]);
-    let mut low = unit("low", 1.0);
+    let attacker = enemy_with_attack(
+        UnitId(2),
+        vec![
+            damage(10.0, Target::AbilityTarget),
+            energy(10.0, Target::AbilityTarget),
+            Effect::AttackFinish,
+        ],
+    );
+    let mut low = unit(UnitId(1), 1.0);
     low.initial_hp = 500.0;
     let mut input = scenario(vec![defender], vec![vec![low, attacker]]);
     input.max_actions = 3;
     input.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(0),
         BattleEvent::AfterBeingAttacked,
         vec![
             energy(15.0, Target::SelfUnit),
@@ -200,7 +211,7 @@ fn a_later_ultimate_precedes_the_counter_without_changing_its_attacker() {
         let choice = decision.legal.first().cloned();
         if selected_ultimate && decision.point == DecisionPoint::Insert {
             let units = &decision.observation.units;
-            let attacker = units.iter().find(|u| u.id == "attacker").unwrap();
+            let attacker = units.iter().find(|u| u.id == UnitId(2)).unwrap();
             assert_eq!(attacker.hp, 1000.0);
             assert_eq!(units[0].energy, 3.0);
             saw_ultimate_before_counter = true;
@@ -218,9 +229,9 @@ fn a_later_ultimate_precedes_the_counter_without_changing_its_attacker() {
     assert!(selected_ultimate);
     assert!(saw_ultimate_before_counter);
     assert_eq!(result.actions, 3);
-    assert_eq!(state(&result, "attacker").hp, 900.0);
-    assert_eq!(state(&result, "low").hp, 500.0);
-    assert_eq!(state(&result, "defender").energy, 3.0);
+    assert_eq!(state(&result, UnitId(2)).hp, 900.0);
+    assert_eq!(state(&result, UnitId(1)).hp, 500.0);
+    assert_eq!(state(&result, UnitId(0)).energy, 3.0);
 }
 
 #[test]
@@ -233,16 +244,19 @@ fn a_counter_queued_before_the_lock_is_discarded_at_execution() {
                 Effect::SuspendCycleCountdown { duration_av: 25. },
             ]);
         }
-        let mut input = scenario(vec![enemy_with_attack(effects)], vec![vec![defender()]]);
+        let mut input = scenario(
+            vec![enemy_with_attack(UnitId(0), effects)],
+            vec![vec![defender(UnitId(1))]],
+        );
         input.max_av = 60.0;
         input.mechanics.triggers.push(hook(
-            "defender",
+            UnitId(1),
             BattleEvent::AfterBeingAttacked,
             vec![counter_request()],
         ));
         let result = simulate(&input, 7).unwrap();
         assert_eq!(
-            state(&result, "attacker").hp,
+            state(&result, UnitId(0)).hp,
             if locked { 1000.0 } else { 900.0 }
         );
         assert_eq!(result.actions, if locked { 1 } else { 2 });
@@ -252,18 +266,21 @@ fn a_counter_queued_before_the_lock_is_discarded_at_execution() {
 
 #[test]
 fn a_counter_does_not_follow_an_id_to_a_replacement() {
-    let first = enemy_with_attack(vec![
-        damage(10.0, Target::AbilityTarget),
-        Effect::AttackFinish,
-        damage(1001.0, Target::SelfUnit),
-    ]);
-    let mut replacement = unit("attacker", 1.0);
+    let first = enemy_with_attack(
+        UnitId(1),
+        vec![
+            damage(10.0, Target::AbilityTarget),
+            Effect::AttackFinish,
+            damage(1001.0, Target::SelfUnit),
+        ],
+    );
+    let mut replacement = unit(UnitId(2), 1.0);
     replacement.initial_hp = 750.0;
-    let mut input = scenario(vec![defender()], vec![vec![first, replacement]]);
+    let mut input = scenario(vec![defender(UnitId(0))], vec![vec![first, replacement]]);
     input.max_av = 60.0;
     input.mechanics.queue_capacity = Some(1);
     input.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(0),
         BattleEvent::AfterBeingAttacked,
         vec![counter_request()],
     ));
@@ -275,18 +292,18 @@ fn a_counter_does_not_follow_an_id_to_a_replacement() {
 
 #[test]
 fn a_nested_unrelated_event_cannot_read_the_incoming_attacker() {
-    let attacker = enemy_with_attack(vec![
-        damage(10.0, Target::AbilityTarget),
-        Effect::AttackFinish,
-    ]);
-    let mut input = scenario(vec![defender()], vec![vec![attacker]]);
+    let attacker = enemy_with_attack(
+        UnitId(1),
+        vec![damage(10.0, Target::AbilityTarget), Effect::AttackFinish],
+    );
+    let mut input = scenario(vec![defender(UnitId(0))], vec![vec![attacker]]);
     input.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(0),
         BattleEvent::AfterBeingAttacked,
         vec![damage(1.0, Target::SelfUnit)],
     ));
-    let mut nested = hook("defender", BattleEvent::Hit, vec![counter_request()]);
-    nested.subject = Some("defender".into());
+    let mut nested = hook(UnitId(0), BattleEvent::Hit, vec![counter_request()]);
+    nested.subject = Some(UnitId(0).into());
     input.mechanics.triggers.push(nested);
     assert_eq!(
         simulate(&input, 7).unwrap_err(),
@@ -295,7 +312,7 @@ fn a_nested_unrelated_event_cannot_read_the_incoming_attacker() {
 }
 
 fn guarded_duel(base_reduction: f64, guard_reduction: f64) -> Scenario {
-    let mut defender = defender();
+    let mut defender = defender(UnitId(0));
     defender.stats.damage_reduction = base_reduction;
     defender.actions[1].effects.insert(
         0,
@@ -305,10 +322,10 @@ fn guarded_duel(base_reduction: f64, guard_reduction: f64) -> Scenario {
             target: Target::SelfUnit,
         },
     );
-    let attacker = enemy_with_attack(vec![
-        damage(100.0, Target::AbilityTarget),
-        Effect::AttackFinish,
-    ]);
+    let attacker = enemy_with_attack(
+        UnitId(1),
+        vec![damage(100.0, Target::AbilityTarget), Effect::AttackFinish],
+    );
     let mut input = scenario(vec![defender], vec![vec![attacker]]);
     input.max_actions = 3;
     input.mechanics.modifier_definitions.insert(
@@ -326,7 +343,7 @@ fn guarded_duel(base_reduction: f64, guard_reduction: f64) -> Scenario {
         },
     );
     input.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(0),
         BattleEvent::BattleStart,
         vec![Effect::AddModifier {
             id: "blocking".into(),
@@ -335,7 +352,7 @@ fn guarded_duel(base_reduction: f64, guard_reduction: f64) -> Scenario {
         }],
     ));
     input.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(0),
         BattleEvent::AfterBeingAttacked,
         vec![Effect::Conditional {
             condition: Condition::HasModifier {
@@ -355,8 +372,8 @@ fn guard_reduces_the_hit_then_its_counter_removes_only_the_active_reduction() {
         let input = guarded_duel(base, 0.2);
         let result = simulate(&input, 7).unwrap();
         assert_eq!(result.actions, 3);
-        assert_eq!(state(&result, "attacker").hp, 900.0);
-        let defender = state(&result, "defender");
+        assert_eq!(state(&result, UnitId(1)).hp, 900.0);
+        let defender = state(&result, UnitId(0));
         common::close(defender.hp, expected_hp);
         assert!(defender.modifiers.is_empty());
     }
@@ -376,7 +393,7 @@ fn currency_wars_reduction_tracks_guard_removal_in_observations_and_damage() {
     };
     common::close(d.observation.units[0].damage_reduction, 0.36);
     let result = simulate(&input, 7).unwrap();
-    let hero = state(&result, "defender");
+    let hero = state(&result, UnitId(0));
     common::close(hero.damage_reduction, 0.2);
     common::close(hero.hp, 856.0);
 }
@@ -397,7 +414,7 @@ fn stacked_reductions_keep_a_small_nonzero_damage_factor() {
     };
     *stacks = Expression::Constant { value: 10.0 };
     let result = simulate(&input, 7).unwrap();
-    common::close(state(&result, "defender").hp, 900.0);
+    common::close(state(&result, UnitId(0)).hp, 900.0);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use BattleRow::{Back, Front};
 const BASE: u32 = 1321;
 const S2: u32 = 132102;
 fn build(id: u32) -> CharacterBuild {
-    let mut b = build_at("d", id, Some(0.));
+    let mut b = build_at(UnitId(0), id, Some(0.));
     b.break_damage = Some(BreakDamage {
         level_multiplier: 100.,
         stance_unit: 10.,
@@ -17,18 +17,24 @@ fn build(id: u32) -> CharacterBuild {
     b
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
-    let mut s = quantum_scene(vec![(unit("d", 100.), row), (unit("a", 1.), Front)], n);
+    with_party(
+        vec![(unit(UnitId(0), 100.), row), (unit(UnitId(1), 1.), Front)],
+        n,
+    )
+}
+fn with_party(party: Vec<(Unit, BattleRow)>, n: usize) -> Scenario {
+    let mut s = quantum_scene(party, n);
     add_elements(&mut s, &[Element::Fire]);
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
     }
     for f in &mut s.waves[0] {
         f.stats.toughness_broken = false;
-        s.mechanics.toughness.insert(f.id.clone(), 500.);
-        s.mechanics.max_toughness.insert(f.id.clone(), 500.);
+        s.mechanics.toughness.insert(f.id, 500.);
+        s.mechanics.max_toughness.insert(f.id, 500.);
         s.mechanics
             .natural_weaknesses
-            .insert(f.id.clone(), vec![Element::Fire]);
+            .insert(f.id, vec![Element::Fire]);
     }
     s.ally_skill_points.initial = 3;
     s
@@ -45,8 +51,8 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
 fn skill_opens_zone_before_blast_without_faking_a_break() {
     for (kind, energy, sp) in [(Basic, 55., 4), (Skill, 65., 2)] {
         let s = install(raw(Front, 4), build(BASE));
-        let r = play(&s, &[(0, kind, Some("f1"))]);
-        close(state(&r, "d").energy, energy);
+        let r = play(&s, &[(0, kind, Some(UnitId(3)))]);
+        close(state(&r, UnitId(0)).energy, energy);
         assert_eq!(r.ally_skill_points, sp);
         for (i, f) in s.waves[0].iter().enumerate() {
             let (reduction, loss) = match (kind, i) {
@@ -54,7 +60,7 @@ fn skill_opens_zone_before_blast_without_faking_a_break() {
                 (Basic, 1) => (10., 9.),
                 _ => (0., 0.),
             };
-            let end = state(&r, &f.id);
+            let end = state(&r, f.id);
             close(end.toughness, 500. - reduction);
             close(end.hp, 100000. - loss);
         }
@@ -71,10 +77,10 @@ fn ultimate_implants_before_reducing_and_divides_only_the_attack_damage() {
         b.initial_energy = Some(95.);
         let s = install(s, b);
         let r = play(&s, &[(0, Ultimate, None)]);
-        close(state(&r, "d").energy, 5.);
+        close(state(&r, UnitId(0)).energy, 5.);
         for f in &s.waves[0] {
-            close(state(&r, &f.id).toughness, 480.);
-            close(state(&r, &f.id).hp, 100000. - 27. / count as f64);
+            close(state(&r, f.id).toughness, 480.);
+            close(state(&r, f.id).hp, 100000. - 27. / count as f64);
         }
     }
 }
@@ -86,8 +92,11 @@ fn back_opens_once_and_has_its_own_turn() {
         let mut s = raw(Back, 1);
         s.max_av = 1.;
         let r = simulate(&install(s, b), 42).unwrap();
-        close(state(&r, "d").energy, if stars == 3 { 65. } else { 35. });
-        close(state(&r, "f0").toughness, 485.);
+        close(
+            state(&r, UnitId(0)).energy,
+            if stars == 3 { 65. } else { 35. },
+        );
+        close(state(&r, UnitId(2)).toughness, 485.);
     }
 }
 
@@ -96,22 +105,22 @@ fn unmatched_weakness_blocks_unbroken_conversion_but_does_not_disable_zone() {
     let mut s = raw(Front, 3);
     s.mechanics
         .natural_weaknesses
-        .get_mut("f0")
+        .get_mut(&UnitId(2))
         .unwrap()
         .clear();
     s.mechanics
         .natural_weaknesses
-        .get_mut("f2")
+        .get_mut(&UnitId(4))
         .unwrap()
         .clear();
-    s.mechanics.toughness.insert("f2".into(), 0.);
+    s.mechanics.toughness.insert(UnitId(4), 0.);
     s.waves[0][2].stats.toughness_broken = true;
     let s = install(s, build(BASE));
-    let r = play(&s, &[(0, Skill, Some("f1"))]);
-    close(state(&r, "f0").toughness, 500.);
-    close(state(&r, "f0").hp, 100000. - 16. * 0.9);
-    close(state(&r, "f1").hp, 100000. - 106. * 0.9);
-    close(state(&r, "f2").hp, 100000. - 106.);
+    let r = play(&s, &[(0, Skill, Some(UnitId(3)))]);
+    close(state(&r, UnitId(2)).toughness, 500.);
+    close(state(&r, UnitId(2)).hp, 100000. - 16. * 0.9);
+    close(state(&r, UnitId(3)).hp, 100000. - 106. * 0.9);
+    close(state(&r, UnitId(4)).hp, 100000. - 106.);
 }
 #[test]
 fn zone_expires_at_third_owner_turn_start() {
@@ -121,13 +130,13 @@ fn zone_expires_at_third_owner_turn_start() {
     let r = play(
         &s,
         &[
-            (0, Skill, Some("f0")),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f0")),
+            (0, Skill, Some(UnitId(2))),
+            (0, Basic, Some(UnitId(2))),
+            (0, Basic, Some(UnitId(2))),
+            (0, Basic, Some(UnitId(2))),
         ],
     );
-    close(state(&r, "f0").toughness, 500. - 3. * 15. - 10.);
+    close(state(&r, UnitId(2)).toughness, 500. - 3. * 15. - 10.);
 }
 #[test]
 fn e1_fixed_reduction_is_per_target_once_and_ignores_efficiency() {
@@ -136,8 +145,16 @@ fn e1_fixed_reduction_is_per_target_once_and_ignores_efficiency() {
     let mut b = build(BASE);
     b.eidolons = 1;
     let s = install(s, b);
-    let r = play(&s, &[(0, Skill, Some("f1")), (0, Skill, Some("f2"))]);
-    for (id, hits) in [("f0", 1.), ("f1", 2.), ("f2", 2.), ("f3", 1.)] {
+    let r = play(
+        &s,
+        &[(0, Skill, Some(UnitId(3))), (0, Skill, Some(UnitId(4)))],
+    );
+    for (id, hits) in [
+        (UnitId(2), 1.),
+        (UnitId(3), 2.),
+        (UnitId(4), 2.),
+        (UnitId(5), 1.),
+    ] {
         close(state(&r, id).toughness, 500. - hits * 15. - 125.);
     }
 }
@@ -154,8 +171,11 @@ fn e2_applies_weakness_to_each_new_wave() {
     let mut b = build(BASE);
     b.eidolons = 2;
     let s = install(s, b);
-    let r = play(&s, &[(0, Basic, Some("f0")), (0, Basic, Some("f1"))]);
-    close(state(&r, "f1").toughness, 500. - 10. - 125.);
+    let r = play(
+        &s,
+        &[(0, Basic, Some(UnitId(2))), (0, Basic, Some(UnitId(3)))],
+    );
+    close(state(&r, UnitId(3)).toughness, 500. - 10. - 125.);
 }
 fn ally_attacks(id: u32, stars: u8, eidolons: u8) -> BattleResult {
     let mut s = raw(Front, 1);
@@ -177,43 +197,40 @@ fn follow_up_limits_count_attacks_not_hits() {
         (S2, 3, 2., 65.),
     ] {
         let r = ally_attacks(id, stars, 0);
-        close(state(&r, "f0").toughness, 500. - attacks * 5. * 3.);
-        close(state(&r, "d").energy, initial + attacks * 2.);
+        close(state(&r, UnitId(2)).toughness, 500. - attacks * 5. * 3.);
+        close(state(&r, UnitId(0)).energy, initial + attacks * 2.);
     }
 }
 #[test]
 fn e4_adds_five_hits_to_each_follow_up() {
     for id in [BASE, S2] {
         let r = ally_attacks(id, 1, 4);
-        close(state(&r, "f0").toughness, 500. - 125. - 10. * 3.);
+        close(state(&r, UnitId(2)).toughness, 500. - 125. - 10. * 3.);
     }
 }
 
 #[test]
 fn migrated_aha_and_legacy_rappa_share_a_team_with_dahlia() {
     for row in [Front, Back] {
-        let mut s = raw(row, 2);
-        s.allies[1].stats.speed = 106.;
-        s.allies.push(unit("r", 111.));
-        s.mechanics.currency_wars.push(CurrencyWarsPanel {
-            row: Front,
-            lucky_hit_rate: 0.,
-            ..Default::default()
-        });
-        s.mechanics
-            .element_profiles
-            .insert("r".into(), s.mechanics.element_profiles["a"].clone());
+        let mut s = with_party(
+            vec![
+                (unit(UnitId(0), 100.), row),
+                (unit(UnitId(1), 106.), Front),
+                (unit(UnitId(2), 111.), Front),
+            ],
+            2,
+        );
         add_elements(&mut s, &Element::ALL);
         for u in &s.allies {
-            s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
-            s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+            s.mechanics.base_speed.insert(u.id, u.stats.speed);
+            s.mechanics.base_attack.insert(u.id, u.stats.attack);
         }
         s.max_av = 250.;
         s.max_actions = 30;
         let mut builds = [
             build(S2),
-            build_at("a", 151112, None),
-            build_at("r", 131702, Some(0.)),
+            build_at(UnitId(1), 151112, None),
+            build_at(UnitId(2), 131702, Some(0.)),
         ];
         for b in &mut builds {
             b.break_damage = build(BASE).break_damage;
@@ -229,13 +246,13 @@ fn migrated_aha_and_legacy_rappa_share_a_team_with_dahlia() {
             let result = simulate(&s, seed).unwrap();
             let again = simulate(&reversed, seed).unwrap();
             assert!(result.actions >= 4);
-            assert!(state(&result, "a")
+            assert!(state(&result, UnitId(1))
                 .dynamic_values
                 .contains_key(&"aha.threshold".into()));
-            assert!(!state(&result, "d")
+            assert!(!state(&result, UnitId(0))
                 .dynamic_values
                 .contains_key(&"aha.threshold".into()));
-            for id in ["a", "d", "r", "f0", "f1"] {
+            for id in [UnitId(1), UnitId(0), UnitId(2), UnitId(3), UnitId(4)] {
                 let (l, r) = (state(&result, id), state(&again, id));
                 close(l.hp, r.hp);
                 close(l.energy, r.energy);
@@ -261,10 +278,10 @@ fn manual_zone_state_does_not_leak_into_a_sibling_branch() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     let _ = super::next_decision(&mut session);
     let fork = session.fork().unwrap();
-    let result = super::play_steps(&s, fork, &[(0, Skill, Some("f0"))]);
-    let original = super::play_steps(&s, session, &[(0, Basic, Some("f0"))]);
-    close(state(&result, "f0").toughness, 485.);
-    close(state(&original, "f0").toughness, 490.);
+    let result = super::play_steps(&s, fork, &[(0, Skill, Some(UnitId(2)))]);
+    let original = super::play_steps(&s, session, &[(0, Basic, Some(UnitId(2)))]);
+    close(state(&result, UnitId(2)).toughness, 485.);
+    close(state(&original, UnitId(2)).toughness, 490.);
 }
 
 #[test]
@@ -296,7 +313,7 @@ fn every_form_and_rank_repeats_with_the_same_seed() {
             let (a, b) = (run(), run());
             assert!(a.actions >= 3);
             assert_eq!(a.actions, b.actions);
-            for id in ["f0", "f1", "f2", "a", "d"] {
+            for id in [UnitId(2), UnitId(3), UnitId(4), UnitId(1), UnitId(0)] {
                 close(state(&a, id).hp, state(&b, id).hp);
                 assert_eq!(state(&a, id).dynamic_values, state(&b, id).dynamic_values);
             }
@@ -314,9 +331,12 @@ fn back_turn_grants_a_free_follow_up_before_the_partner_attacks() {
         s.allies[1].stats.speed = 10000. / (av + 2.);
         s.allies[1].actions = vec![action("ally", vec![damage(1., Target::AllEnemies)])];
         let result = simulate(&install(s, b), 42).unwrap();
-        close(state(&result, "f0").toughness, 500. - 15. - 2. * 5. * 4.5);
         close(
-            state(&result, "d").energy,
+            state(&result, UnitId(2)).toughness,
+            500. - 15. - 2. * 5. * 4.5,
+        );
+        close(
+            state(&result, UnitId(0)).energy,
             if stars == 3 { 125. } else { 95. },
         );
     }
@@ -332,7 +352,7 @@ fn sp_trace_counts_follow_ups_even_with_two_chances_in_one_turn() {
     b.stars = 2;
     b.traces.b2 = true;
     let result = simulate(&install(s, b), 42).unwrap();
-    close(state(&result, "f0").toughness, 470.);
+    close(state(&result, UnitId(2)).toughness, 470.);
     assert_eq!(result.ally_skill_points, 4);
 }
 
@@ -346,44 +366,48 @@ fn fire_implant_refunds_once_and_reduces_every_victim() {
         v.clear();
     }
     let r = play(&install(s, b), &[(0, Ultimate, None)]);
-    for f in ["f0", "f1", "f2"] {
+    for f in [UnitId(2), UnitId(3), UnitId(4)] {
         close(state(&r, f).toughness, 460.);
     }
-    close(state(&r, "d").energy, 18.);
-    close(state(&r, "d").speed, 130.);
+    close(state(&r, UnitId(0)).energy, 18.);
+    close(state(&r, UnitId(0)).speed, 130.);
 }
 #[test]
 fn initiator_precedes_highest_break_effect_and_supplies_wilt_element() {
-    for initiator in [Some("fei"), None] {
+    for initiator in [Some(UnitId(1)), None] {
         let mut s = quantum_scene(
             vec![
-                (unit("d", 100.), Front),
-                (unit("fei", 1.), Front),
-                (unit("r", 1.), Front),
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 1.), Front),
+                (unit(UnitId(2), 1.), Front),
             ],
             1,
         );
         s.mechanics.currency_wars.clear();
         add_elements(&mut s, &Element::ALL);
-        s.mechanics.natural_weaknesses.insert("f0".into(), vec![]);
-        let mut b = build_at("d", BASE, Some(95.));
+        s.mechanics.natural_weaknesses.insert(UnitId(3), vec![]);
+        let mut b = build_at(UnitId(0), BASE, Some(95.));
         b.break_damage = None;
-        let mut r = build_at("r", 1317, Some(0.));
+        let mut r = build_at(UnitId(2), 1317, Some(0.));
         r.break_damage = Some(BreakDamage {
             level_multiplier: 100.,
             stance_unit: 10.,
             break_effect: 2.,
         });
         s.install_lineup(
-            &[b, build_at("fei", 1220, Some(0.)), r],
+            &[b, build_at(UnitId(1), 1220, Some(0.)), r],
             TeamBuild {
-                initiator: initiator.map(str::to_owned),
+                initiator,
                 ..Default::default()
             },
         )
         .unwrap();
         let result = play(&s, &[(0, Ultimate, None)]);
-        let weaknesses = &state(&result, "f0").weaknesses.as_ref().unwrap().attached;
+        let weaknesses = &state(&result, UnitId(3))
+            .weaknesses
+            .as_ref()
+            .unwrap()
+            .attached;
         assert_eq!(
             weaknesses,
             &[
@@ -406,7 +430,7 @@ fn e1_increases_a_single_conversion_instead_of_granting_a_second_hit() {
     b.eidolons = 1;
     let mut s = raw(Front, 1);
     s.waves[0][0].stats.toughness_broken = true;
-    s.mechanics.toughness.insert("f0".into(), 0.);
+    s.mechanics.toughness.insert(UnitId(2), 0.);
     let s = install(s, b);
     let result = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
     let hits: Vec<_> = result
@@ -440,9 +464,12 @@ fn b1_transfers_break_effect_only_to_allies_for_the_opening_turn() {
         }],
     )];
     s.waves[0][0].stats.toughness_broken = true;
-    s.mechanics.toughness.insert("f0".into(), 0.);
+    s.mechanics.toughness.insert(UnitId(2), 0.);
     let r = simulate(&install(s, b), 42).unwrap();
-    close(state(&r, "f0").hp, 100000. - 100. * (1. + 0.5 + 0.24) * 0.6);
+    close(
+        state(&r, UnitId(2)).hp,
+        100000. - 100. * (1. + 0.5 + 0.24) * 0.6,
+    );
 }
 
 #[test]
@@ -453,7 +480,7 @@ fn e1_rearms_on_an_in_place_boss_phase_change() {
     s.max_actions = 3;
     s.waves[0][0].initial_hp = 12.;
     s.mechanics.enemy_phases.insert(
-        "f0".into(),
+        UnitId(2),
         vec![EnemyPhase {
             max_hp: 100000.,
             toughness: Some(500.),
@@ -461,9 +488,9 @@ fn e1_rearms_on_an_in_place_boss_phase_change() {
             clear_modifiers: false,
         }],
     );
-    let r = play(&install(s, b), &[(0, Basic, Some("f0")); 3]);
-    assert_eq!(state(&r, "f0").phase, 2);
-    close(state(&r, "f0").toughness, 365.);
+    let r = play(&install(s, b), &[(0, Basic, Some(UnitId(2))); 3]);
+    assert_eq!(state(&r, UnitId(2)).phase, 2);
+    close(state(&r, UnitId(2)).toughness, 365.);
 }
 
 #[test]
@@ -473,7 +500,7 @@ fn technique_extra_conversion_only_applies_to_broken_opening_target() {
         s.mechanics.currency_wars.clear();
         s.waves[0][0].stats.toughness_broken = broken;
         if broken {
-            s.mechanics.toughness.insert("f0".into(), 0.);
+            s.mechanics.toughness.insert(UnitId(2), 0.);
         }
         let mut b = build(BASE);
         b.technique = true;
@@ -488,14 +515,16 @@ fn technique_extra_conversion_only_applies_to_broken_opening_target() {
         };
         s.mechanics.register_trigger_at(
             -70,
-            Trigger::new("a", BattleEvent::BattleStart, vec![hit.clone()]),
+            Trigger::new(UnitId(1), BattleEvent::BattleStart, vec![hit.clone()]),
         );
-        s.mechanics
-            .register_trigger_at(-55, Trigger::new("a", BattleEvent::BattleStart, vec![hit]));
+        s.mechanics.register_trigger_at(
+            -55,
+            Trigger::new(UnitId(1), BattleEvent::BattleStart, vec![hit]),
+        );
         s.install_lineup_with_fixed_allies(
             &[b],
             TeamBuild {
-                initiator: Some("a".into()),
+                initiator: Some(UnitId(1)),
                 ..Default::default()
             },
         )
@@ -503,7 +532,7 @@ fn technique_extra_conversion_only_applies_to_broken_opening_target() {
         s.max_av = 1.;
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, "f0").hp,
+            state(&r, UnitId(2)).hp,
             100000. - if broken { 270. } else { 162. },
         );
     }
@@ -513,16 +542,18 @@ fn technique_extra_conversion_only_applies_to_broken_opening_target() {
 fn back_e6_advances_the_highest_damage_front_member() {
     let mut ends = Vec::new();
     for rank in [5, 6] {
-        let mut s = raw(Back, 1);
-        s.allies.push(unit("carry", 200.));
-        s.mechanics.currency_wars.push(CurrencyWarsPanel {
+        let mut s = with_party(
+            vec![
+                (unit(UnitId(0), 100.), Back),
+                (unit(UnitId(1), 1.), Front),
+                (unit(UnitId(2), 200.), Front),
+            ],
+            1,
+        );
+        s.mechanics.currency_wars[2] = CurrencyWarsPanel {
             row: Front,
             ..Default::default()
-        });
-        s.mechanics
-            .element_profiles
-            .insert("carry".into(), s.mechanics.element_profiles["a"].clone());
-        s.mechanics.base_speed.insert("carry".into(), 200.);
+        };
         s.allies[2].actions = vec![action("strong", vec![damage(20., Target::AllEnemies)])];
         s.max_av = 55.;
         s.max_actions = 12;
@@ -530,8 +561,8 @@ fn back_e6_advances_the_highest_damage_front_member() {
         b.eidolons = rank;
         let r = simulate(&install(s, b), 42).unwrap();
         ends.push((
-            state(&r, "a").remaining_distance,
-            state(&r, "carry").remaining_distance,
+            state(&r, UnitId(1)).remaining_distance,
+            state(&r, UnitId(2)).remaining_distance,
         ));
     }
     close(ends[0].0, ends[1].0);
@@ -552,7 +583,7 @@ fn v48_back_blast_uses_current_hp_to_distinguish_equivalent_centers() {
             let result = simulate(&s, seed).unwrap();
             for (i, f) in s.waves[0].iter().enumerate() {
                 assert_eq!(
-                    state(&result, &f.id).toughness,
+                    state(&result, f.id).toughness,
                     if i.abs_diff(lower) <= 1 { 485. } else { 500. },
                     "seed {seed} center {lower} victim {i}"
                 );
@@ -568,7 +599,7 @@ fn v48_back_blast_favors_two_neighbors_over_one_when_other_scores_match() {
     for seed in 0..8 {
         let r = simulate(&s, seed).unwrap();
         for f in &s.waves[0] {
-            close(state(&r, &f.id).toughness, 485.);
+            close(state(&r, f.id).toughness, 485.);
         }
     }
 }
@@ -590,11 +621,11 @@ fn v48_auto_skill_respects_zone_and_sp_without_restricting_manual_play() {
             );
             if skill {
                 for foe in &s.waves[0] {
-                    close(state(&r, &foe.id).toughness, 485.);
+                    close(state(&r, foe.id).toughness, 485.);
                 }
             }
-            let manual = play(&s, &[(0, Skill, Some("f0"))]);
-            close(state(&manual, "f2").toughness, 500.);
+            let manual = play(&s, &[(0, Skill, Some(UnitId(2)))]);
+            close(state(&manual, UnitId(4)).toughness, 500.);
         }
     }
 }
@@ -609,21 +640,21 @@ fn v48_back_blast_skips_hidden_candidates_and_can_prefer_fire_weakness() {
             let hidden = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
             s.mechanics.register_trigger_at(
                 -90,
-                Trigger::new("f1", BattleEvent::BattleStart, vec![hidden]),
+                Trigger::new(UnitId(3), BattleEvent::BattleStart, vec![hidden]),
             );
         } else {
             s.mechanics
                 .natural_weaknesses
-                .get_mut("f1")
+                .get_mut(&UnitId(3))
                 .unwrap()
                 .clear();
         }
         let s = install(s, build(S2));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "f0").toughness, 500.);
-        close(state(&r, "f3").toughness, 485.);
+        close(state(&r, UnitId(2)).toughness, 500.);
+        close(state(&r, UnitId(5)).toughness, 485.);
         if hide {
-            close(state(&r, "f1").hp, 50000.);
+            close(state(&r, UnitId(3)).hp, 50000.);
         }
     }
 }
@@ -635,10 +666,10 @@ fn e2_constant_resistance_reduction_survives_both_phase_policies() {
         b.eidolons = 2;
         let mut s = raw(Front, 1);
         super::phase_first_enemy(&mut s, 1., clear);
-        s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].toughness = Some(500.);
+        s.mechanics.enemy_phases.get_mut(&UnitId(2)).unwrap()[0].toughness = Some(500.);
         s.max_actions = 2;
-        let r = play(&install(s, b), &[(0, Basic, Some("f0")); 2]);
-        let boss = state(&r, "f0");
+        let r = play(&install(s, b), &[(0, Basic, Some(UnitId(2))); 2]);
+        let boss = state(&r, UnitId(2));
         assert_eq!(boss.phase, 2);
         assert_eq!(
             boss.modifiers

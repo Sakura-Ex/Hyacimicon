@@ -6,9 +6,13 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 const BASE: u32 = 1410;
 const S2: u32 = 141002;
+const HYSILENS: UnitId = UnitId(0);
+const ALLY: UnitId = UnitId(1);
+const FIRST: UnitId = UnitId(2);
+const SECOND: UnitId = UnitId(3);
 fn raw(id: u32, row: BattleRow, n: usize) -> Scenario {
     let mut s = elation_scene(
-        vec![(unit("sea", 100.), row), (unit("a", 1.), Front)],
+        vec![(unit(HYSILENS, 100.), row), (unit(ALLY, 1.), Front)],
         n,
         id == BASE,
     );
@@ -16,18 +20,18 @@ fn raw(id: u32, row: BattleRow, n: usize) -> Scenario {
     s
 }
 fn build(id: u32) -> CharacterBuild {
-    build_at("sea", id, Some(0.))
+    build_at(HYSILENS, id, Some(0.))
 }
 fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s
 }
-fn dots(s: &Scenario, r: &BattleResult, foe: &str) -> Vec<Element> {
+fn dots(s: &Scenario, r: &BattleResult, foe: UnitId) -> Vec<Element> {
     state(r, foe)
         .modifiers
         .iter()
-        .filter(|m| m.source == "sea")
+        .filter(|m| m.source == EventId::Unit(HYSILENS))
         .filter_map(|m| {
             s.mechanics.modifier_definitions[&m.id]
                 .properties
@@ -45,16 +49,16 @@ fn dots(s: &Scenario, r: &BattleResult, foe: &str) -> Vec<Element> {
 fn basic_only_marks_selected_target_and_recovers_resources() {
     for id in [BASE, S2] {
         let s = install(raw(id, Front, 3), build(id));
-        let r = play(&s, &[(0, Basic, Some("f1"))]);
+        let r = play(&s, &[(0, Basic, Some(SECOND))]);
         for i in 0..3 {
             let multiplier = if id == S2 { 1.25 * 2.25 } else { 1. };
             close(
                 enemy_loss(&r, i),
                 if i == 1 { 10. * multiplier } else { 0. },
             );
-            assert_eq!(dots(&s, &r, &format!("f{i}")).len(), usize::from(i == 1));
+            assert_eq!(dots(&s, &r, s.waves[0][i].id).len(), usize::from(i == 1));
         }
-        close(state(&r, "sea").energy, 20.);
+        close(state(&r, HYSILENS).energy, 20.);
         assert_eq!(r.ally_skill_points, 4);
     }
 }
@@ -68,9 +72,9 @@ fn skill_applies_vulnerability_before_its_area_hit() {
         let r = play(&s, &[(0, Skill, None)]);
         for i in 0..3 {
             close(enemy_loss(&r, i), direct * (1. + bonus));
-            assert_eq!(dots(&s, &r, &format!("f{i}")).len(), 1);
+            assert_eq!(dots(&s, &r, s.waves[0][i].id).len(), 1);
         }
-        close(state(&r, "sea").energy, 30.);
+        close(state(&r, HYSILENS).energy, 30.);
         assert_eq!(r.ally_skill_points, 2);
     }
 }
@@ -90,7 +94,7 @@ fn one_multi_hit_attack_applies_once_to_each_enemy_and_e1_duplicates_the_same_el
         )];
         let s = install(s, b);
         let r = play(&s, &[(1, Basic, None)]);
-        for id in ["f0", "f1"] {
+        for id in [FIRST, SECOND] {
             let elements = dots(&s, &r, id);
             assert_eq!(elements.len(), 1 + usize::from(rank));
             assert!(elements.iter().all(|e| *e == elements[0]));
@@ -116,7 +120,7 @@ fn random_bounce_does_not_mark_unhit_candidates() {
         let r = simulate(&s, seed).unwrap();
         let mut total = 0;
         for i in 0..4 {
-            let count = dots(&s, &r, &format!("f{i}")).len();
+            let count = dots(&s, &r, s.waves[0][i].id).len();
             assert_eq!(count, usize::from(enemy_loss(&r, i) > 0.));
             total += count;
         }
@@ -130,7 +134,7 @@ fn auto_keeps_last_point_and_refreshes_at_full_points() {
         let mut s = install(raw(BASE, Front, 2), build(BASE));
         s.ally_skill_points.initial = points;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "sea").energy, energy);
+        close(state(&r, HYSILENS).energy, energy);
     }
 }
 
@@ -140,8 +144,8 @@ fn technique_and_next_two_attacks_fill_distinct_elements() {
     b.technique = true;
     let mut s = install(raw(BASE, Front, 2), b);
     s.max_actions = 2;
-    let r = play(&s, &[(0, Basic, Some("f0")); 2]);
-    let marked = dots(&s, &r, "f0");
+    let r = play(&s, &[(0, Basic, Some(FIRST)); 2]);
+    let marked = dots(&s, &r, FIRST);
     for e in [
         Element::Wind,
         Element::Fire,
@@ -150,7 +154,7 @@ fn technique_and_next_two_attacks_fill_distinct_elements() {
     ] {
         assert!(marked.contains(&e), "{marked:?}");
     }
-    assert_eq!(dots(&s, &r, "f1").len(), 2);
+    assert_eq!(dots(&s, &r, SECOND).len(), 2);
 }
 
 #[test]
@@ -162,7 +166,7 @@ fn opening_zone_adds_one_point_and_one_non_recursive_tick() {
         s.waves[0][0].stats.speed = 90.;
         s.max_actions = 2;
         let s = install(s, b);
-        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        let r = play(&s, &[(0, Basic, Some(FIRST))]);
         close(enemy_loss(&r, 0), 10. + 2.5 + if zone { 8. } else { 0. });
         assert_eq!(r.ally_skill_points, if zone { 5 } else { 4 });
     }
@@ -177,15 +181,15 @@ fn hidden_enemy_takes_zone_damage_during_its_tick_without_carrying_it_forward() 
     allied_dots(&mut s, 1);
     let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
     s.mechanics
-        .register_trigger(Trigger::new("f0", BattleEvent::WaveStart, vec![hide]));
+        .register_trigger(Trigger::new(FIRST, BattleEvent::WaveStart, vec![hide]));
     let mut s = install(s, b);
     let first = simulate(&s, 42).unwrap();
     close(enemy_loss(&first, 0), 10. + 8. * 1.25 * 2.25);
-    close(state(&first, "sea").energy, 1.);
+    close(state(&first, HYSILENS).energy, 1.);
     s.max_actions = 2;
-    let next = play(&s, &[(0, Basic, Some("f1"))]);
+    let next = play(&s, &[(0, Basic, Some(SECOND))]);
     close(enemy_loss(&next, 0), enemy_loss(&first, 0));
-    close(state(&next, "sea").energy, 21.);
+    close(state(&next, HYSILENS).energy, 21.);
 }
 
 #[test]
@@ -221,7 +225,7 @@ fn second_eidolon_shares_the_source_accuracy_bonus_only_during_the_zone() {
             .properties[0]
             .value = battle_core::expression::Expression::Constant { value: hit };
         s.mechanics.triggers.push(Trigger::new(
-            "sea",
+            HYSILENS,
             BattleEvent::BattleStart,
             vec![accuracy],
         ));
@@ -236,7 +240,7 @@ fn second_eidolon_shares_the_source_accuracy_bonus_only_during_the_zone() {
         // 队友在展开结界时不可选，自己行动时恢复可选。比较两次截断的伤害差以扣除大招直伤。
         let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
         s.mechanics
-            .register_trigger(Trigger::new("a", BattleEvent::BattleStart, vec![hide]));
+            .register_trigger(Trigger::new(ALLY, BattleEvent::BattleStart, vec![hide]));
         s.allies[1].actions[0].effects.insert(
             0,
             Effect::RevokeModifier {
@@ -275,7 +279,7 @@ fn allied_dots(s: &mut Scenario, count: usize) {
             .event = BattleEvent::NormalTurnStartEnd;
         s.mechanics
             .triggers
-            .push(Trigger::new("a", BattleEvent::BattleStart, vec![effect]));
+            .push(Trigger::new(ALLY, BattleEvent::BattleStart, vec![effect]));
     }
 }
 
@@ -295,7 +299,7 @@ fn zone_limit_is_per_target_and_only_caps_echoes() {
                 20. + 1.5 * (10. * count as f64 + 2.5) + 8. * (count + 1).min(8) as f64,
             );
         }
-        close(state(&r, "sea").energy, 5.);
+        close(state(&r, HYSILENS).energy, 5.);
     }
 }
 
@@ -311,8 +315,8 @@ fn backline_auto_skill_scales_by_stars_and_costs_no_points() {
         b.stars = stars;
         let s = install(raw(S2, Back, 2), b);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "sea").speed, speed);
-        close(state(&r, "sea").energy, 30.);
+        close(state(&r, HYSILENS).speed, speed);
+        close(state(&r, HYSILENS).energy, 30.);
         assert_eq!(r.ally_skill_points, 3);
         for i in 0..2 {
             close(
@@ -353,14 +357,14 @@ fn ultimate_uses_previous_count_then_credits_growth_and_energy_per_echo() {
             let strength = [1.25, 2., 2.75, 3.5][usize::from(stars - 1)];
             let factor = strength * 2.25 * if row == Back { 1.9 } else { 1. };
             close(
-                state(&fresh, "sea").dynamic_values[&"hysilens.ultimates".into()],
+                state(&fresh, HYSILENS).dynamic_values[&"hysilens.ultimates".into()],
                 1.,
             );
             close(
-                state(&carried, "sea").dynamic_values[&"hysilens.ultimates".into()],
+                state(&carried, HYSILENS).dynamic_values[&"hysilens.ultimates".into()],
                 4.,
             );
-            close(state(&carried, "sea").energy, 5. + 2. + refund);
+            close(state(&carried, HYSILENS).energy, 5. + 2. + refund);
             for i in 0..2 {
                 close(
                     enemy_loss(&carried, i) - enemy_loss(&fresh, i),
@@ -411,14 +415,14 @@ fn e1_amplifies_dots_only_and_e6_extends_the_individual_cap() {
 fn mixed(reverse: bool, row: BattleRow) -> Scenario {
     let mut s = raw(S2, row, 3);
     s.allies[1].stats.speed = 90.;
-    s.mechanics.base_speed.insert("a".into(), 90.);
+    s.mechanics.base_speed.insert(ALLY, 90.);
     for foe in &mut s.waves[0] {
         foe.stats.speed = 75.;
     }
     let mut sea = build(S2);
     sea.initial_energy = Some(110.);
     sea.traces.b1 = true;
-    let mut healer = build_at("a", 140902, Some(140.));
+    let mut healer = build_at(ALLY, 140902, Some(140.));
     healer.levels.memosprite_skill = 6;
     healer.levels.memosprite_talent = 6;
     let mut party = [sea, healer];
@@ -436,10 +440,10 @@ fn hyacine_and_hysilens_keep_automatic_targets_across_registration_order() {
         let b = simulate(&mixed(true, row), 42).unwrap();
         assert_eq!(a.actions, 16);
         assert!(enemy_loss(&a, 0) > 0.);
-        assert!(state(&a, "a")
+        assert!(state(&a, ALLY)
             .dynamic_values
             .contains_key(&"hyacine.healing".into()));
-        for id in ["sea", "a", "f0", "f1", "f2"] {
+        for id in [HYSILENS, ALLY, FIRST, SECOND, UnitId(4)] {
             close(state(&a, id).hp, state(&b, id).hp);
             close(state(&a, id).energy, state(&b, id).energy);
             assert_eq!(state(&a, id).dynamic_values, state(&b, id).dynamic_values);

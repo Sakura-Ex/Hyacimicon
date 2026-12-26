@@ -8,7 +8,7 @@ use super::super::links::Weaving;
 use crate::content::currency_wars::characters::remembrance::aglaea::{PairHits, SwordDance};
 use crate::model::links::{Battle, Event, Notice, OnEnter, Query};
 use crate::variables::ValueKey;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 static THREAD: LazyLock<ValueKey> = LazyLock::new(|| key::THREAD.into());
 static SPEED_STACKS: LazyLock<ValueKey> = LazyLock::new(|| key::SPEED_STACKS.into());
 static EDGE: LazyLock<ValueKey> = LazyLock::new(|| key::EDGE.into());
@@ -22,8 +22,8 @@ pub(in super::super) struct Weaver {
     base: Aglaea,
     dance: Option<SwordDance>,
     pair_hits: PairHits,
-    /// 分支只共享不可变的模板名称，召唤期间可释放联动借用。
-    sprite_id: Arc<str>,
+    /// 召唤与收回引用首次预分配的衣匠，当前在场实例由本体在入场时绑定。
+    sprite_id: UnitId,
 }
 
 impl Weaver {
@@ -50,29 +50,32 @@ impl Weaver {
         rules
             .links
             .iter()
-            .map(|(id, &LinkBuild::Weaver(build, stars))| {
+            .map(|(&id, &LinkBuild::Weaver(build, stars))| {
                 build.validate()?;
-                let mut owners = scene.allies.iter().enumerate().filter(|(_, u)| u.id == *id);
-                let (index, unit) = owners
-                    .next()
-                    .filter(|_| owners.next().is_none())
-                    .ok_or_else(|| format!("Aglaea requires a unique owner {id:?}"))?;
-                if id.is_empty()
-                    || !Aglaea::valid_owner(
-                        m.line_row(index),
-                        unit.max_energy,
-                        m.resources.contains_key(id),
-                    )
-                    || (stars.is_some()
-                        && m.currency_wars
-                            .get(index)
-                            .is_none_or(|p| p.eidolons != build.eidolons))
+                let index = id.index();
+                let unit = scene
+                    .allies
+                    .get(index)
+                    .ok_or_else(|| format!("missing Aglaea owner {id:?}"))?;
+                if !Aglaea::valid_owner(
+                    m.line_row(index),
+                    unit.max_energy,
+                    m.resources.contains_key(&id),
+                ) || (stars.is_some()
+                    && m.currency_wars
+                        .get(index)
+                        .is_none_or(|p| p.eidolons != build.eidolons))
                 {
                     return Err(format!("invalid Aglaea owner {id:?}"));
                 }
-                let expected = Aglaea::sprite_id(id);
-                for source in [id, &expected] {
-                    if !m.element_profiles.get(source).is_some_and(|p| {
+                let mut partners = m.memosprites.iter().filter(|s| s.owner == id);
+                let sprite = partners
+                    .next()
+                    .filter(|_| partners.next().is_none())
+                    .ok_or_else(|| format!("missing or conflicting Garmentmaker for {id:?}"))?;
+                let sprite_id = sprite.unit.id;
+                for source in [id, sprite_id] {
+                    if !m.element_profiles.get(&source).is_some_and(|p| {
                         p.damage_bonus
                             .get(&Aglaea::ELEMENT)
                             .is_some_and(|v| v.is_finite())
@@ -80,23 +83,22 @@ impl Weaver {
                         return Err(format!("missing or invalid Thunder panel for {source:?}"));
                     }
                 }
-                let mut partners = m.memosprites.iter().filter(|s| s.owner == *id);
-                let sprite = partners
-                    .next()
-                    .filter(|s| s.unit.id == expected && partners.next().is_none())
-                    .ok_or_else(|| format!("missing or conflicting Garmentmaker {expected:?}"))?;
-                let base = Aglaea::new(index, build);
+                let base = Aglaea::new(id, build);
                 if sprite.currency_wars.is_some() == m.currency_wars.is_empty()
                     || !m
                         .memosprite_inheritance
-                        .get(&expected)
+                        .get(&sprite_id)
                         .is_some_and(|rules| {
-                            base.valid_sprite(sprite, m.automatic_allies.contains(&expected), rules)
+                            base.valid_sprite(
+                                sprite,
+                                m.automatic_allies.contains(&sprite_id),
+                                rules,
+                            )
                         })
                 {
-                    return Err(format!("invalid Garmentmaker template {expected:?}"));
+                    return Err(format!("invalid Garmentmaker template {sprite_id:?}"));
                 }
-                if !Aglaea::valid_actions(&unit.actions, &sprite.unit.actions) {
+                if !Aglaea::valid_actions(&unit.actions, &sprite.unit) {
                     return Err(format!(
                         "Aglaea or Garmentmaker actions disagree with build for {id:?}"
                     ));
@@ -105,13 +107,13 @@ impl Weaver {
                     base,
                     dance: stars.map(SwordDance::new).transpose()?,
                     pair_hits: PairHits::default(),
-                    sprite_id: Arc::from(sprite.unit.id.as_str()),
+                    sprite_id,
                 })
             })
             .collect()
     }
 
-    fn before(&mut self, actor: Option<usize>, ally: bool) {
+    fn before(&mut self, actor: Option<UnitId>, ally: bool) {
         self.base.before_action(actor);
         if let Some(dance) = &mut self.dance {
             let own = actor == Some(self.base.owner());
@@ -121,7 +123,7 @@ impl Weaver {
 
     fn before_hit(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: ActionKey,
         speed: impl FnOnce() -> f64,
     ) -> Option<(f64, bool)> {
@@ -130,7 +132,7 @@ impl Weaver {
         })?;
         Some((bonus, self.dance.is_some()))
     }
-    fn record_hit(&mut self, target: usize, amount: f64) {
+    fn record_hit(&mut self, target: UnitId, amount: f64) {
         self.pair_hits.record(target, amount);
     }
     fn combo_rate(&self) -> f64 {
@@ -154,7 +156,7 @@ impl Weaver {
         self.base.maximize_stacks();
     }
     /// 保留首次命中顺序。先按当前层数和剑锋计算伤害，全部结算后再消耗强化。
-    fn true_damage(&mut self, action: ActionKey) -> Option<(u8, Vec<(usize, f64)>)> {
+    fn true_damage(&mut self, action: ActionKey) -> Option<(u8, Vec<(UnitId, f64)>)> {
         let dance = self.dance.as_mut()?;
         let mut hits = dance.owner_action_end(action, &mut self.pair_hits)?;
         for (_, amount) in &mut hits {
@@ -174,7 +176,7 @@ impl Weaver {
     }
     /// 将联动状态投影到结果。敌方织线合并所有存活主人，剑舞只写入对应的 S2 主人。
     /// 衣匠离场后保留的速度层数仍从主人读取，旧实例不再接收更新。
-    fn project(all: &[Self], actor: usize, alive: impl Fn(usize) -> bool, out: &mut UnitResult) {
+    fn project(all: &[Self], actor: UnitId, alive: impl Fn(UnitId) -> bool, out: &mut UnitResult) {
         let values = &mut out.dynamic_values;
         if !out.ally {
             let marked = out.alive
@@ -195,7 +197,7 @@ impl Weaver {
 }
 
 impl Weaver {
-    fn event(b: &mut dyn Battle, owner: usize, event: LinkSignal) -> Result<(), String> {
+    fn event(b: &mut dyn Battle, owner: UnitId, event: LinkSignal) -> Result<(), String> {
         let index = b
             .weavers()?
             .iter()
@@ -223,7 +225,7 @@ impl Weaver {
         Ok(())
     }
     /// 绑定衣匠后立即拉条，并让行动轴重新计算衣匠的速度。
-    pub(super) fn enter_sprite(all: &mut [Self], owner: usize, actor: usize) -> Option<OnEnter> {
+    pub(super) fn enter_sprite(all: &mut [Self], owner: UnitId, actor: UnitId) -> Option<OnEnter> {
         let w = all.iter_mut().find(|w| w.base.owner() == owner)?;
         w.base.enter(actor);
         Some(|b, i| {
@@ -232,7 +234,7 @@ impl Weaver {
         })
     }
 
-    fn exit_sprite(b: &mut dyn Battle, actor: usize) -> Result<(), String> {
+    fn exit_sprite(b: &mut dyn Battle, actor: UnitId) -> Result<(), String> {
         let Some(w) = b
             .weavers_mut()?
             .iter_mut()
@@ -249,7 +251,7 @@ impl Weaver {
         }
         Ok(())
     }
-    fn cast(b: &mut dyn Battle, actor: usize, a: &Action) -> Result<(), String> {
+    fn cast(b: &mut dyn Battle, actor: UnitId, a: &Action) -> Result<(), String> {
         let Some(action) = key::action(&a.id) else {
             return Ok(());
         };
@@ -263,22 +265,17 @@ impl Weaver {
         };
         let link = &b.weavers()?[index];
         let existing = link.base.sprite();
-        let id = Arc::clone(&link.sprite_id);
+        let id = link.sprite_id;
         if let Some(i) = existing {
             b.apply(actor, &a.id, Some(i), Aglaea::heal(ratio, b.max_hp(i)))?;
         } else {
-            b.summon(actor, &id)?;
+            b.summon(actor, id)?;
         }
         let (advance, reset) = b.weavers_mut()?[index]
             .base
             .after_cast(action, existing.is_none());
         if let Some(speed) = reset {
-            b.timer(
-                actor,
-                &COUNTDOWN,
-                speed,
-                Effect::DismissMemosprite { id: id.to_string() },
-            )?;
+            b.timer(actor, &COUNTDOWN, speed, Effect::DismissMemosprite { id })?;
             b.refresh(&[actor])?;
         }
         if advance {
@@ -287,7 +284,7 @@ impl Weaver {
         Ok(())
     }
     /// 连携的两名攻击者分别收尾。附伤可能导致退场，叠层前须重新读取衣匠绑定。
-    fn group_end(b: &mut dyn Battle, actor: usize, name: &str) -> Result<(), String> {
+    fn group_end(b: &mut dyn Battle, actor: UnitId, name: &str) -> Result<(), String> {
         let Some(action) = key::action(name) else {
             return Ok(());
         };
@@ -310,7 +307,7 @@ impl Weaver {
         }
         Ok(())
     }
-    fn blessing(&self, b: &dyn Battle, actor: usize, a: &Action) -> Option<&'static ValueKey> {
+    fn blessing(&self, b: &dyn Battle, actor: UnitId, a: &Action) -> Option<&'static ValueKey> {
         let owner = self.base.owner();
         if b.target() != Some(owner) {
             return None;
@@ -323,7 +320,7 @@ impl Weaver {
             |name| b.applied(actor, owner, name),
         )
     }
-    fn end(b: &mut dyn Battle, actor: usize, a: &Action, unit: bool) -> Result<(), String> {
+    fn end(b: &mut dyn Battle, actor: UnitId, a: &Action, unit: bool) -> Result<(), String> {
         let action = key::action(&a.id);
         for index in 0..b.weavers()?.len() {
             let link = &b.weavers()?[index];

@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 struct Rule<'a> {
-    actor: usize,
+    actor: UnitId,
     action: ActionId,
     kind: RequestKind,
     side: TargetSide,
@@ -15,12 +15,12 @@ struct Rule<'a> {
 #[derive(Clone)]
 pub(super) struct OrderedWatch<'a> {
     rule: Rule<'a>,
-    targets: Vec<usize>,
+    targets: Vec<UnitId>,
 }
 
 impl<'a> OrderedWatch<'a> {
     pub(super) fn new(
-        actor: usize,
+        actor: UnitId,
         action: ActionId,
         kind: RequestKind,
         (side, row): (TargetSide, Option<BattleRow>),
@@ -80,10 +80,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 条件检查只临时绑定候选，返回时恢复外层选人上下文，包括错误路径。
-    fn qualifies(&mut self, rule: Rule<'a>, i: usize) -> Result<bool, String> {
-        let unit = &self.units[i];
+    fn qualifies(&mut self, rule: Rule<'a>, i: UnitId) -> Result<bool, String> {
+        let unit = &self.units[i.index()];
         if !unit.alive()
-            || (unit.ally == self.units[rule.actor].ally) != (rule.side == TargetSide::Friendly)
+            || (unit.ally == self.units[rule.actor.index()].ally)
+                != (rule.side == TargetSide::Friendly)
             || rule.row.is_some_and(|row| !unit.on_row(row))
             || (matches!(
                 rule.source,
@@ -117,10 +118,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.listeners.ordered[index].targets.remove(pos);
                 }
             }
-            if matches!(rule.source, OrderedSource::State) && self.units[rule.actor].alive() {
+            if matches!(rule.source, OrderedSource::State) && self.units[rule.actor.index()].alive()
+            {
                 let mut q = TargetSelection::new(rule.side);
                 q.area = TargetArea::AllIncludingUnselectable;
-                let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
+                let id = &self.units[rule.actor.index()]
+                    .spec
+                    .actions
+                    .get(rule.action)
+                    .id;
                 let (targets, _) = self.select_group(rule.actor, id.into(), q)?;
                 for i in targets {
                     self.observe_target(index, i)?;
@@ -137,7 +143,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn observe_target(&mut self, index: usize, i: usize) -> Result<(), String> {
+    fn observe_target(&mut self, index: usize, i: UnitId) -> Result<(), String> {
         let watch = &self.listeners.ordered[index];
         if !watch.targets.contains(&i) && self.qualifies(watch.rule, i)? {
             self.listeners.ordered[index].targets.push(i);
@@ -150,7 +156,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         rule: Rule<'a>,
         include_hidden: bool,
-    ) -> Result<Option<usize>, String> {
+    ) -> Result<Option<UnitId>, String> {
         let order = match rule.source {
             OrderedSource::Events {
                 fallback: Some(order),
@@ -165,7 +171,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             TargetArea::All
         };
         q.order = order;
-        let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
+        let id = &self.units[rule.actor.index()]
+            .spec
+            .actions
+            .get(rule.action)
+            .id;
         let (targets, _) = self.select_group(rule.actor, id.into(), q)?;
         for i in targets {
             if self.qualifies(rule, i)? {
@@ -178,11 +188,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn ordered_target(
         &mut self,
         index: usize,
-        bound: Option<usize>,
-    ) -> Result<Option<usize>, String> {
+        bound: Option<UnitId>,
+    ) -> Result<Option<UnitId>, String> {
         let rule = self.listeners.ordered[index].rule;
         if let (OrderedSource::Ranked { .. }, Some(i)) = (rule.source, bound) {
-            let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
+            let id = &self.units[rule.actor.index()]
+                .spec
+                .actions
+                .get(rule.action)
+                .id;
             return Ok((self.can_use_bound_target(rule.actor, id.into(), i)
                 && self.qualifies(rule, i)?)
             .then_some(i));
@@ -196,12 +210,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.fallback_target(rule, false)
     }
 
-    fn ordered_index(&self, actor: usize, id: &str) -> Result<usize, String> {
+    fn ordered_index(&self, actor: UnitId, id: &str) -> Result<usize, String> {
         self.listeners
             .ordered
             .iter()
             .position(|w| {
-                w.rule.actor == actor && self.units[actor].spec.actions.get(w.rule.action).id == id
+                w.rule.actor == actor
+                    && self.units[actor.index()].spec.actions.get(w.rule.action).id == id
             })
             .ok_or_else(|| format!("unknown ordered listener {id:?}"))
     }
@@ -209,7 +224,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 先登记再申请执行，受控和同名请求去重都不丢失后续候选。
     pub(in crate::engine) fn request_ordered(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         id: &str,
         target: Option<Target>,
     ) -> Result<(), String> {
@@ -235,7 +250,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn cancel_ordered(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         id: &str,
     ) -> Result<(), String> {
         let index = self.ordered_index(actor, id)?;
@@ -246,7 +261,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(in crate::engine) fn cancel_inserts_on_death(&mut self, actor: usize) {
+    pub(in crate::engine) fn cancel_inserts_on_death(&mut self, actor: UnitId) {
         self.pending.clear_inserts(actor);
         for watch in &mut self.listeners.ordered {
             if watch.rule.actor == actor {

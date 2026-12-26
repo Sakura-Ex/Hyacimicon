@@ -4,21 +4,33 @@ use crate::common::*;
 use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 
+const MAIN: UnitId = UnitId(0);
+const PEER: UnitId = UnitId(1);
+const FIRST: UnitId = UnitId(2);
+const SECOND: UnitId = UnitId(3);
+const THIRD: UnitId = UnitId(4);
 fn setup(role: u32, energy: f64, eid: u8) -> Scenario {
+    setup_with_waves(role, energy, eid, 1)
+}
+fn setup_with_waves(role: u32, energy: f64, eid: u8, waves: usize) -> Scenario {
     let mut s = quantum_scene(
         vec![
-            (unit("main", 110.), BattleRow::Front),
-            (unit("peer", 100.), BattleRow::Front),
+            (unit(MAIN, 110.), BattleRow::Front),
+            (unit(PEER, 100.), BattleRow::Front),
         ],
-        3,
+        3 * waves,
     );
+    for wave in 1..waves {
+        let next = s.waves[wave - 1].split_off(3);
+        s.waves.push(next);
+    }
     s.ally_skill_points.initial = 3;
     for u in &s.allies {
-        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_attack.insert(u.id, u.stats.attack);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
     }
     s.allies[1].actions = vec![action("hit", vec![damage(10., Target::AllEnemies)])];
-    let mut b = CharacterBuild::new("main", role);
+    let mut b = CharacterBuild::new(MAIN, role);
     b.eidolons = eid;
     b.initial_energy = Some(energy);
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
@@ -29,27 +41,27 @@ fn setup(role: u32, energy: f64, eid: u8) -> Scenario {
 #[test]
 fn manual_jade_bonus_is_a_blast_and_contract_costs_the_collector_hp() {
     let s = setup(131402, 0., 0);
-    let r = play(&s, &[(0, Basic, Some("f1"))]);
-    let loss = |i: usize| s.waves[0][i].initial_hp - r.units[2 + i].hp;
+    let r = play(&s, &[(0, Basic, Some(SECOND))]);
+    let loss = |i: usize| s.waves[0][i].initial_hp - state(&r, s.waves[0][i].id).hp;
     // 三名敌人入场各一层当品，额外行迹每层提升白值的 0.5%。
     close(loss(0), 2.7 * 1.015);
     close(loss(0), loss(2));
     close(loss(1), 3. * loss(0));
-    close(r.units[0].energy, 20.);
+    close(state(&r, MAIN).energy, 20.);
     let mut s = setup(1314, 0., 0);
     s.max_actions = 2;
-    let r = play(&s, &[(0, Skill, Some("peer")), (1, Basic, None)]);
-    close(r.units[1].hp, 980.);
-    close(r.units[0].energy, 30.);
+    let r = play(&s, &[(0, Skill, Some(PEER)), (1, Basic, None)]);
+    close(state(&r, PEER).hp, 980.);
+    close(state(&r, MAIN).energy, 30.);
 }
 
 #[test]
 fn ashveil_skill_refunds_only_against_existing_bait() {
     let s = setup(150402, 0., 0);
-    let outcomes: Vec<_> = ["f0", "f1", "f2"]
+    let outcomes: Vec<_> = [FIRST, SECOND, THIRD]
         .map(|target| {
             let r = play(&s, &[(0, Skill, Some(target))]);
-            close(r.units[0].energy, 30.);
+            close(state(&r, MAIN).energy, 30.);
             let expected = if r.ally_skill_points == 3 {
                 26.25
             } else {
@@ -77,18 +89,18 @@ fn base_and_off_position_match_for_all_ranks_and_automatic_play() {
             b.max_actions = 15;
             assert_eq!(format!("{a:?}"), format!("{b:?}"));
             let r = simulate(&b, 42).unwrap();
-            assert!(r.units[2].hp < b.waves[0][0].initial_hp);
+            assert!(state(&r, FIRST).hp < b.waves[0][0].initial_hp);
         }
     }
 }
 
 #[test]
 fn manual_ultimates_spend_normal_energy() {
-    for (role, energy, target) in [(131402, 140., None), (150402, 150., Some("f0"))] {
+    for (role, energy, target) in [(131402, 140., None), (150402, 150., Some(FIRST))] {
         let s = setup(role, energy, 0);
         let r = play(&s, &[(0, Ultimate, target)]);
-        assert!(r.units[0].energy < energy);
-        assert!(r.units[2].hp < s.waves[0][0].initial_hp);
+        assert!(state(&r, MAIN).energy < energy);
+        assert!(state(&r, FIRST).hp < s.waves[0][0].initial_hp);
     }
 }
 
@@ -97,8 +109,8 @@ fn inactive_slots_do_not_act_receive_damage_or_trigger_defeat() {
     for role in [151112, 151122, 151132, 140202, 100502, 121302, 121402] {
         let mut s = quantum_scene(
             vec![
-                (unit("red", 200.), BattleRow::Back),
-                (unit("peer", 100.), BattleRow::Front),
+                (unit(MAIN, 200.), BattleRow::Back),
+                (unit(PEER, 100.), BattleRow::Front),
             ],
             1,
         );
@@ -107,17 +119,18 @@ fn inactive_slots_do_not_act_receive_damage_or_trigger_defeat() {
         s.waves[0][0].stats.speed = 110.;
         s.waves[0][0].actions = vec![action("aoe", vec![damage(1., Target::AllEnemies)])];
         s.install_lineup_with_fixed_allies(
-            &[CharacterBuild::new("red", role)],
+            &[CharacterBuild::new(MAIN, role)],
             TeamBuild::default(),
         )
         .unwrap();
         assert!(s.mechanics.roster_only.contains(&0));
         assert!(s.mechanics.finale.is_none() && s.mechanics.memosprites.is_empty());
         let r = simulate(&s, 11).unwrap();
+        assert_eq!(r.units[0].id, MAIN);
         assert!(r.units[0].absent && r.units[0].alive);
         close(r.units[0].hp, s.allies[0].initial_hp);
         close(r.units[0].speed, 0.);
-        close(r.units[1].hp, 998.);
+        close(state(&r, PEER).hp, 998.);
         s.waves[0][0].actions = vec![action("lethal", vec![damage(100000., Target::AllEnemies)])];
         assert_eq!(simulate(&s, 11).unwrap().outcome, Outcome::Defeat);
     }
@@ -128,8 +141,8 @@ fn only_two_backline_exceptions_are_rejected_before_phainon_conversion() {
     for role in [604202, 141402] {
         let mut s = quantum_scene(
             vec![
-                (unit("p", 100.), BattleRow::Front),
-                (unit("invalid", 100.), BattleRow::Front),
+                (unit(UnitId(0), 100.), BattleRow::Front),
+                (unit(UnitId(1), 100.), BattleRow::Front),
             ],
             1,
         );
@@ -137,8 +150,8 @@ fn only_two_backline_exceptions_are_rejected_before_phainon_conversion() {
         let e = s
             .install_lineup(
                 &[
-                    CharacterBuild::new("p", 140802),
-                    CharacterBuild::new("invalid", role),
+                    CharacterBuild::new(UnitId(0), 140802),
+                    CharacterBuild::new(UnitId(1), role),
                 ],
                 TeamBuild::default(),
             )
@@ -160,8 +173,8 @@ fn ashveil_spends_one_charge_on_a_teammates_multi_target_attack() {
             }],
         )];
         s.max_actions = 3;
-        let r = play(&s, &[(0, Basic, Some("f0")), (1, Basic, None)]);
-        close(r.units[0].energy, 20. + 8. + 5.);
+        let r = play(&s, &[(0, Basic, Some(FIRST)), (1, Basic, None)]);
+        close(state(&r, MAIN).energy, 20. + 8. + 5.);
     }
 }
 
@@ -170,12 +183,12 @@ fn jade_converts_eight_charge_into_a_single_follow_up() {
     let mut s = setup(131402, 0., 0);
     s.mechanics
         .dynamic_values
-        .get_mut("main")
+        .get_mut(&MAIN)
         .unwrap()
         .insert("jade.charge".into(), 5.);
     s.max_actions = 2;
-    let r = play(&s, &[(0, Basic, Some("f1"))]);
-    close(r.units[0].energy, 20. + 10.);
+    let r = play(&s, &[(0, Basic, Some(SECOND))]);
+    close(state(&r, MAIN).energy, 20. + 10.);
 }
 
 // AvatarSkillConfig 131401、150401、121501，5 级普攻与星魂提升后的 6 级。
@@ -190,10 +203,10 @@ fn front_bases_use_independent_basic_multipliers_at_the_correct_rank() {
         (121502, 3, 10., 0.),
     ] {
         let s = setup(role, 0., rank);
-        let r = play(&s, &[(0, Basic, Some("f1"))]);
-        close(100000. - state(&r, "f1").hp, center);
-        close(100000. - state(&r, "f2").hp, splash);
-        close(state(&r, "main").energy, 20.);
+        let r = play(&s, &[(0, Basic, Some(SECOND))]);
+        close(100000. - state(&r, SECOND).hp, center);
+        close(100000. - state(&r, THIRD).hp, splash);
+        close(state(&r, MAIN).energy, 20.);
         assert_eq!(r.ally_skill_points, 4);
     }
 }
@@ -201,16 +214,16 @@ fn front_bases_use_independent_basic_multipliers_at_the_correct_rank() {
 fn burden_counts_application_then_refunds_on_the_next_attack() {
     for (rank, damage) in [(0, 21.), (3, 24.)] {
         let mut s = setup(121502, 0., rank);
-        let skill = (0, Skill, Some("f1"));
+        let skill = (0, Skill, Some(SECOND));
         let one = play(&s, &[skill]);
-        close(100000. - state(&one, "f1").hp, damage);
-        close(state(&one, "main").energy, 30.);
+        close(100000. - state(&one, SECOND).hp, damage);
+        close(state(&one, MAIN).energy, 30.);
         assert_eq!(one.ally_skill_points, 2);
         s.max_actions = 2;
         let two = play(&s, &[skill, (1, Basic, None)]);
         assert_eq!(two.ally_skill_points, 3);
         close(
-            state(&two, "f1").dynamic_values[&"hanya.burden_remaining".into()],
+            state(&two, SECOND).dynamic_values[&"hanya.burden_remaining".into()],
             1.,
         );
     }
@@ -225,9 +238,9 @@ fn jade_counts_only_new_arrivals_after_a_boss_phase_and_refill() {
         s.waves[0][1].initial_hp = 1.;
         s.allies[1].stats.speed = 500.;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "f0").hp, 100000.);
-        assert!(!state(&r, "f1").alive);
-        close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
+        close(state(&r, FIRST).hp, 100000.);
+        assert!(!state(&r, SECOND).alive);
+        close(state(&r, MAIN).dynamic_values[&"jade.pawn".into()], 3.);
     }
 }
 
@@ -236,16 +249,16 @@ fn jade_counts_an_enemy_that_is_unselectable_at_entry() {
     let mut s = setup(1314, 0., 0);
     let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
     s.mechanics
-        .register_trigger(Trigger::new("f0", BattleEvent::BattleStart, vec![hide]));
+        .register_trigger(Trigger::new(FIRST, BattleEvent::BattleStart, vec![hide]));
     s.mechanics.register_trigger(Trigger::new(
-        "f0",
+        FIRST,
         BattleEvent::WaveStart,
         vec![Effect::RevokeModifier {
             id: "cw/status/hide".into(),
         }],
     ));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
+    close(state(&r, MAIN).dynamic_values[&"jade.pawn".into()], 3.);
 }
 
 #[test]
@@ -258,15 +271,15 @@ fn jade_counts_an_arrival_even_if_an_earlier_listener_breaks_the_first_hp_bar() 
             Trigger {
                 uses: 1,
                 ..Trigger::new(
-                    "peer",
+                    PEER,
                     BattleEvent::WaveStart,
                     vec![damage(5., Target::EnemyLowestHp)],
                 )
             },
         );
         let r = simulate(&s, 42).unwrap();
-        assert!(state(&r, "f0").hp > 1.);
-        close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
+        assert!(state(&r, FIRST).hp > 1.);
+        close(state(&r, MAIN).dynamic_values[&"jade.pawn".into()], 3.);
     }
 }
 
@@ -276,13 +289,13 @@ fn entry_pawn_survives_immediate_kill_in_phase_listener() {
         for early in [false, true] {
             let mut s = setup(1314, 0., 0);
             super::phase_first_enemy(&mut s, 1., clear);
-            s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].max_hp = 1.;
+            s.mechanics.enemy_phases.get_mut(&FIRST).unwrap()[0].max_hp = 1.;
             s.mechanics.triggers.insert(
                 0,
                 Trigger {
                     uses: 1,
                     ..Trigger::new(
-                        "peer",
+                        PEER,
                         BattleEvent::WaveStart,
                         vec![damage(5., Target::EnemyLowestHp)],
                     )
@@ -291,7 +304,7 @@ fn entry_pawn_survives_immediate_kill_in_phase_listener() {
             let finish = Trigger {
                 uses: 1,
                 ..Trigger::new(
-                    "peer",
+                    PEER,
                     BattleEvent::EnemyPhaseChanged,
                     vec![damage(5., Target::EventTarget)],
                 )
@@ -302,8 +315,8 @@ fn entry_pawn_survives_immediate_kill_in_phase_listener() {
                 s.mechanics.register_trigger(finish);
             }
             let r = simulate(&s, 42).unwrap();
-            assert!(!state(&r, "f0").alive);
-            close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
+            assert!(!state(&r, FIRST).alive);
+            close(state(&r, MAIN).dynamic_values[&"jade.pawn".into()], 3.);
         }
     }
 }
@@ -313,20 +326,20 @@ fn restored_collector_loses_speed_when_contract_expires() {
     for lock in [false, true] {
         let mut s = setup(1314, 0., 0);
         s.allies[1].stats.speed = 1.;
-        s.mechanics.base_speed.insert("peer".into(), 1.);
+        s.mechanics.base_speed.insert(PEER, 1.);
         if lock {
             let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
             s.mechanics.register_trigger(Trigger {
-                subject: Some("main".into()),
+                subject: Some(MAIN.into()),
                 uses: 1,
-                ..Trigger::new("peer", BattleEvent::ActionEnd, vec![hide])
+                ..Trigger::new(PEER, BattleEvent::ActionEnd, vec![hide])
             });
         }
         // 角色自己的到期检查已经结束。每次出手前复查契约，解除收债人的临时选敌限制。
         s.mechanics.register_trigger(Trigger {
-            subject: Some("main".into()),
+            subject: Some(MAIN.into()),
             ..Trigger::new(
-                "peer",
+                PEER,
                 BattleEvent::BeforeSkillUse,
                 vec![Effect::Conditional {
                     condition: Condition::HasModifier {
@@ -346,15 +359,15 @@ fn restored_collector_loses_speed_when_contract_expires() {
         let r = play(
             &s,
             &[
-                (0, Skill, Some("peer")),
-                (0, Basic, Some("f0")),
-                (0, Basic, Some("f0")),
-                (0, Basic, Some("f0")),
+                (0, Skill, Some(PEER)),
+                (0, Basic, Some(FIRST)),
+                (0, Basic, Some(FIRST)),
+                (0, Basic, Some(FIRST)),
             ],
         );
-        let u = state(&r, "peer");
+        let u = state(&r, PEER);
         assert!(!u.modifiers.iter().any(|m| m.id == "cw/status/hidden"));
-        assert!(!state(&r, "main")
+        assert!(!state(&r, MAIN)
             .modifiers
             .iter()
             .any(|m| m.id == "jade.contract"));
@@ -365,14 +378,13 @@ fn restored_collector_loses_speed_when_contract_expires() {
 
 #[test]
 fn entry_pawn_counts_each_instance_in_consecutive_waves() {
-    let mut s = setup(1314, 0., 0);
-    s.waves.push(s.waves[0].clone());
+    let mut s = setup_with_waves(1314, 0., 0, 2);
     s.mechanics.triggers.insert(
         0,
         Trigger {
             uses: 1,
             ..Trigger::new(
-                "peer",
+                PEER,
                 BattleEvent::WaveStart,
                 vec![damage(200000., Target::AllEnemies)],
             )
@@ -380,7 +392,7 @@ fn entry_pawn_counts_each_instance_in_consecutive_waves() {
     );
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.waves_cleared, 1);
-    close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 6.);
+    close(state(&r, MAIN).dynamic_values[&"jade.pawn".into()], 6.);
 }
 
 #[test]
@@ -392,12 +404,12 @@ fn ashveil_basic_auto_and_manual_can_ignore_bait_while_skill_prefers_it() {
     s.waves[0][1].stats.max_hp = 20000.;
     s.ally_skill_points.initial = 0;
     let auto = simulate(&s, 42).unwrap();
-    assert!(state(&auto, "f0").hp < 30000.);
-    close(state(&auto, "f1").hp, 20000.);
-    let manual = play(&s, &[(0, Basic, Some("f2"))]);
-    close(state(&manual, "f0").hp, 30000.);
-    assert!(state(&manual, "f2").hp < 100000.);
+    assert!(state(&auto, FIRST).hp < 30000.);
+    close(state(&auto, SECOND).hp, 20000.);
+    let manual = play(&s, &[(0, Basic, Some(THIRD))]);
+    close(state(&manual, FIRST).hp, 30000.);
+    assert!(state(&manual, THIRD).hp < 100000.);
     s.ally_skill_points.initial = 3;
     let skill = simulate(&s, 42).unwrap();
-    assert!(state(&skill, "f1").hp < 20000.);
+    assert!(state(&skill, SECOND).hp < 20000.);
 }

@@ -16,7 +16,8 @@ impl Scenario {
             || lineup
                 .iter()
                 .zip(&self.allies)
-                .any(|(b, a)| b.owner != a.id)
+                .enumerate()
+                .any(|(i, (b, a))| b.owner != a.id || a.id != UnitId(i))
             || (!m.currency_wars.is_empty() && m.currency_wars.len() != lineup.len())
         {
             return Err("expected matching allies and panels for star promotion".into());
@@ -77,6 +78,7 @@ impl Scenario {
             |i| {
                 let unit = &self.allies[i];
                 (!unit.actions.is_empty() && !waiting(&unit.actions))
+                    || m.transformations.contains_key(&unit.id)
                     || m.memosprites.iter().any(|s| s.owner == unit.id)
                     || m.traditional_summons.iter().any(|s| s.owner == unit.id)
                     || m.finale.as_ref().is_some_and(|star| star.owner == unit.id)
@@ -101,7 +103,6 @@ impl Scenario {
         m.validate_positions(slots.len())?;
         team.phainon_flame = flame;
         for &i in converted.iter().rev() {
-            let id = &self.allies[i].id;
             m.ally_positions.remove(i);
             if !m.currency_wars.is_empty() {
                 m.currency_wars.remove(i);
@@ -112,47 +113,6 @@ impl Scenario {
             if !m.opening_ally_shield_percent.is_empty() {
                 m.opening_ally_shield_percent.remove(i);
             }
-            team.scores.remove(id);
-            if team
-                .twin_dragons
-                .as_ref()
-                .is_some_and(|p| p.imbibitor == *id || p.companion == *id)
-            {
-                team.twin_dragons = None;
-            }
-            for moment in team.moment.iter_mut().chain(&mut m.aha_moment) {
-                moment.elation.remove(id);
-                moment.performers.retain(|p| p.owner != *id);
-            }
-            if m.finale.is_none()
-                && m.aha_moment
-                    .as_ref()
-                    .is_some_and(|a| a.performers.is_empty())
-            {
-                m.aha_moment = None;
-            }
-            for triggers in std::iter::once(&mut m.triggers).chain(m.priority_triggers.values_mut())
-            {
-                triggers.retain(|t| t.owner != *id && t.subject.as_ref() != Some(id));
-            }
-            m.insert_abilities.remove(id);
-            m.insert_action_priorities.remove(id);
-            m.element_profiles.remove(id);
-            m.base_attack.remove(id);
-            m.base_speed.remove(id);
-            m.base_defense.remove(id);
-            m.dynamic_values.remove(id);
-            m.resources.remove(id);
-            m.automatic_allies.remove(id);
-            m.resource_forms.remove(id);
-            m.resource_overflow.remove(id);
-            m.ultimate_priority.remove(id);
-            m.support_costs.remove(id);
-            m.ally_target_actions.remove(id);
-            m.enemy_target_modifiers.remove(id);
-            m.skill_point_substitutes.remove(id);
-            m.free_skill_modifiers.remove(id);
-            m.basic_enhancements.remove(id);
         }
         Ok(converted)
     }
@@ -164,7 +124,7 @@ impl Scenario {
         // 队员可沿用手写模板的隐式站位，身份仍以本次装配的注册结果为准。
         let front_phainon = self.allies.iter().enumerate().find_map(|(i, unit)| {
             let &id = team.base_ids().get(&unit.id)?;
-            blessings::is_front_phainon(id, self.mechanics.line_row(i)).then_some(unit.id.as_str())
+            blessings::is_front_phainon(id, self.mechanics.line_row(i)).then_some(unit.id)
         });
         TeamLinkSetup {
             allies: &self.allies,
@@ -180,9 +140,9 @@ impl CharacterSetup<'_> {
         for (i, unit) in self.allies.iter().enumerate() {
             if self.mechanics.line_row(i) == Some(BattleRow::Front) {
                 self.mechanics.register_trigger(listener(
-                    &unit.id,
+                    unit.id,
                     BattleEvent::HpLost,
-                    &unit.id,
+                    unit.id,
                     effects.clone(),
                 ));
             }
@@ -190,16 +150,15 @@ impl CharacterSetup<'_> {
     }
 }
 
-fn listener(executor: &str, event: BattleEvent, subject: &str, effects: Vec<Effect>) -> Trigger {
+fn listener(
+    executor: UnitId,
+    event: BattleEvent,
+    subject: UnitId,
+    effects: Vec<Effect>,
+) -> Trigger {
     Trigger {
-        owner: executor.into(),
-        event,
         subject: Some(subject.into()),
-        action: None,
-        uses: 0,
-        effects,
-        expires_on: None,
-        duration: 0,
+        ..Trigger::new(executor, event, effects)
     }
 }
 
@@ -207,7 +166,7 @@ fn listener(executor: &str, event: BattleEvent, subject: &str, effects: Vec<Effe
 pub(crate) struct TeamLinkSetup<'a> {
     allies: &'a [Unit],
     mechanics: &'a mut Mechanics,
-    front_phainon: Option<&'a str>,
+    front_phainon: Option<UnitId>,
 }
 
 impl TeamLinkSetup<'_> {
@@ -217,7 +176,7 @@ impl TeamLinkSetup<'_> {
             if !self.mechanics.roster_only.contains(&i) && unit.stats.speed > 0. {
                 self.mechanics
                     .base_speed
-                    .entry(unit.id.clone())
+                    .entry(unit.id)
                     .or_insert(unit.stats.speed);
             }
         }
@@ -238,10 +197,10 @@ impl TeamLinkSetup<'_> {
         };
         let m = &mut self.mechanics;
         if m.dynamic_values
-            .get(owner)
+            .get(&owner)
             .is_some_and(|values| values.contains_key(&key.into()))
         {
-            if let Some(rule) = m.transformations.get_mut(owner) {
+            if let Some(rule) = m.transformations.get_mut(&owner) {
                 rule.enter_effects.push(effect());
             }
         }
@@ -267,7 +226,7 @@ impl TeamLinkSetup<'_> {
                     ));
                 }
                 m.memosprite_status_links.push(MemospriteStatusLink {
-                    memosprite: sprite.unit.id.clone(),
+                    memosprite: sprite.unit.id,
                     modifier: modifier.into(),
                     direction: StatusLinkDirection::OwnerToSprite,
                     mode: StatusLinkMode::Shared,
@@ -281,7 +240,7 @@ impl TeamLinkSetup<'_> {
         Ok(())
     }
 
-    /// 装配端从原阵容绑定取执行者和主体。饮月移到羁绊位后，腾荒仍持有充能。
+    /// 装配端从转化后保留的队员中取执行者和主体。饮月移到羁绊位后，腾荒仍持有充能。
     pub(in crate::content::assembly) fn bind_twin_dragons(
         &mut self,
         lineup: &[CharacterBuild],
@@ -291,9 +250,9 @@ impl TeamLinkSetup<'_> {
         let effects = twin_dragons::charge_effects(lineup, pair, paths)?;
         let m = &mut self.mechanics;
         // 充能初值随腾荒的私有变量登记。此处核对双方后再安装行动监听。
-        for (subject, effects) in [&pair.imbibitor, &pair.companion].into_iter().zip(effects) {
+        for (subject, effects) in [pair.imbibitor, pair.companion].into_iter().zip(effects) {
             m.register_trigger(listener(
-                &pair.companion,
+                pair.companion,
                 BattleEvent::ActionEnd,
                 subject,
                 effects,
@@ -310,9 +269,17 @@ pub(crate) struct MemospriteLink<'a> {
 }
 
 impl MemospriteLink<'_> {
-    pub(crate) fn ids(&self) -> (&str, &str) {
+    /// 仅有衣匠的主人登记织者联动，沿用装配时核对过的主人身份。
+    pub(crate) fn is_weaver(&self) -> bool {
+        matches!(
+            self.mechanics.characters.links.get(&self.ids().0),
+            Some(LinkBuild::Weaver(..))
+        )
+    }
+
+    fn ids(&self) -> (UnitId, UnitId) {
         let sprite = &self.mechanics.memosprites[self.index];
-        (&sprite.owner, &sprite.unit.id)
+        (sprite.owner, sprite.unit.id)
     }
 
     pub(crate) fn on_owner(&mut self, event: BattleEvent, effects: Vec<Effect>) {

@@ -94,10 +94,10 @@ fn set(key: &str, value: f64, target: Target) -> Effect {
         target,
     }
 }
-fn ally(i: usize, effects: Vec<Effect>) -> Effect {
+fn ally(id: UnitId, effects: Vec<Effect>) -> Effect {
     Effect::WithTargets {
         selection: TargetSelection {
-            area: TargetArea::Ally(i),
+            area: TargetArea::Ally(id),
             ..TargetSelection::new(TargetSide::Friendly)
         },
         effects,
@@ -121,18 +121,20 @@ pub(crate) fn grants_weaving(action: &Action, owner_form: Option<&UltimateForm>)
 }
 
 // 角色身份由组装方提供。每个实例独立标记，避免按名字或技能猜测实际目标。
-type Ids = std::collections::BTreeMap<String, u32>;
+type Ids = std::collections::BTreeMap<UnitId, u32>;
 fn heirs<'a>(
     scene: &'a CharacterSetup<'_>,
     ids: &'a Ids,
-) -> impl Iterator<Item = (usize, u32)> + 'a {
-    scene.participants().filter_map(move |(i, unit)| {
+) -> impl Iterator<Item = (UnitId, u32)> + 'a {
+    scene.participants().filter_map(move |(_, unit)| {
         let id = *ids.get(&unit.id)?;
-        is_heir(id).then_some((i, id))
+        is_heir(id).then_some((unit.id, id))
     })
 }
-fn marker(i: usize) -> String {
-    format!("cyrene.heir.{i}")
+
+/// 标记名按留场阵容位置区分，施加和检查都沿用同一位置。监听归属由组装层按实例绑定。
+fn marker(index: usize) -> String {
+    format!("cyrene.heir.{index}")
 }
 
 pub(super) fn install(
@@ -219,8 +221,7 @@ pub(crate) fn link_sprites(links: &mut TeamLinkSetup<'_>) -> Result<(), String> 
     }
     crate::content::characters::destruction::phainon::link_blessing(links);
     links.link_memosprites(&[NORMAL, WEAVING], |mut link| {
-        let (owner, sprite) = link.ids();
-        if sprite != format!("{owner}/garmentmaker") {
+        if !link.is_weaver() {
             return Ok(());
         }
         let restore = vec![when(
@@ -247,10 +248,10 @@ pub(super) fn on_cast(
 ) -> Vec<Effect> {
     let scale = growth(input);
     let mut effects = vec![];
-    for (i, id) in heirs(scene, ids) {
+    for (heir, id) in heirs(scene, ids) {
         match id {
             1409 => effects.push(ally(
-                i,
+                heir,
                 vec![
                     set("cyrene.sky", 2., ContextTarget),
                     set("cyrene.sky_ratio", 0.36 * scale, ContextTarget),
@@ -258,16 +259,16 @@ pub(super) fn on_cast(
             )),
             1414 => {
                 effects.push(ally(
-                    i,
+                    heir,
                     vec![
                         set(EARTH_ACTIVE.name(), 1., ContextTarget),
                         set(DRAGON.name(), 3., ContextTarget),
                     ],
                 ));
-                for (j, _) in scene.participants() {
+                for (j, unit) in scene.participants() {
                     if scene.ally_row(j) == BattleRow::Front {
                         effects.push(ally(
-                            j,
+                            unit.id,
                             vec![
                                 set(SHIELD_RATIO, 0.4 * scale, ContextTarget),
                                 when(
@@ -293,7 +294,8 @@ pub(super) fn grant(
 ) -> Vec<Effect> {
     let scale = growth(input);
     let mut result = vec![apply(NORMAL, target)];
-    for (i, id) in heirs(scene, ids) {
+    for (heir, id) in heirs(scene, ids) {
+        let i = heir.index();
         let effects = match id {
             1402 => vec![
                 apply(ROMANCE, target),

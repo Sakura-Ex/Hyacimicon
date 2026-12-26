@@ -45,6 +45,7 @@ impl AfterInstall {
 /// 装队端绑定唯一的参战实例。角色只能为该实例登记动作、资源和监听。
 pub(crate) struct CharacterSetup<'a> {
     index: usize,
+    entities: &'a super::identity::Entities,
     pub(super) allies: &'a mut [Unit],
     pub(super) mechanics: &'a mut Mechanics,
     pub(super) waves: &'a [Vec<Unit>],
@@ -57,11 +58,13 @@ impl Scenario {
     pub(super) fn character_setup<'a>(
         &'a mut self,
         index: usize,
+        entities: &'a super::identity::Entities,
         moment: &'a mut Option<AhaMoment>,
         after_install: &'a mut AfterInstall,
     ) -> CharacterSetup<'a> {
         CharacterSetup {
             index,
+            entities,
             allies: &mut self.allies,
             mechanics: &mut self.mechanics,
             waves: &self.waves,
@@ -76,7 +79,6 @@ impl Scenario {
 impl VariableRegistrar for CharacterSetup<'_> {
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
         UnitSetup::new(
-            self.index,
             UnitSource::Character,
             &self.allies[self.index],
             self.mechanics,
@@ -96,8 +98,8 @@ impl CharacterSetup<'_> {
         self.index
     }
 
-    pub(crate) fn owner(&self) -> &str {
-        &self.unit().id
+    pub(crate) fn owner(&self) -> UnitId {
+        self.unit().id
     }
 
     pub(crate) fn unit(&self) -> &Unit {
@@ -137,13 +139,13 @@ impl CharacterSetup<'_> {
         self.mechanics.currency_wars.get(self.index)
     }
 
-    pub(crate) fn element_profile(&self, id: &str) -> Option<&ElementProfile> {
-        self.mechanics.element_profiles.get(id)
+    pub(crate) fn element_profile(&self, id: UnitId) -> Option<&ElementProfile> {
+        self.mechanics.element_profiles.get(&id)
     }
 
     pub(crate) fn prepare_element(&mut self, element: crate::elements::Element) {
         self.mechanics
-            .prepare_element(&self.allies[self.index].id, self.waves, element);
+            .prepare_element(self.allies[self.index].id, self.waves, element);
     }
 
     pub(crate) fn trait_status(&self) -> &[LineupTrait] {
@@ -152,13 +154,6 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn participants(&self) -> impl Iterator<Item = (usize, &Unit)> {
         self.mechanics.participants(self.allies)
-    }
-
-    pub(crate) fn has_unit_id(&self, id: &str) -> bool {
-        self.allies
-            .iter()
-            .chain(self.waves.iter().flatten())
-            .any(|unit| unit.id == id)
     }
 
     pub(crate) fn max_wave_size(&self) -> usize {
@@ -174,11 +169,9 @@ impl CharacterSetup<'_> {
     }
 
     /// 登记到当前角色，保留原事件主体。归属冲突由装队事务统一报告并回滚。
-    fn bind_trigger(&mut self, mut trigger: Trigger) -> Option<Trigger> {
-        let owner = &self.allies[self.index].id;
-        if trigger.owner.is_empty() {
-            trigger.owner.clone_from(owner);
-        } else if trigger.owner != *owner {
+    fn bind_trigger(&mut self, trigger: Trigger) -> Option<Trigger> {
+        let owner = self.owner();
+        if trigger.owner != owner.into() {
             self.after_install.binding_error.get_or_insert_with(|| {
                 format!(
                     "trigger owner {:?} does not match character {owner:?}",
@@ -196,7 +189,7 @@ impl CharacterSetup<'_> {
         condition: crate::content::prelude::Condition,
         response: crate::content::prelude::PersistentResponse,
     ) {
-        let owner = self.owner().to_owned();
+        let owner = self.owner();
         self.mechanics
             .persistent_listeners
             .push(crate::content::prelude::PersistentListener {
@@ -253,7 +246,7 @@ impl CharacterSetup<'_> {
         priority: InsertAbilityPriority,
     ) -> &mut InsertAbilityRule {
         self.mechanics
-            .set_insert_ability_priority(&self.allies[self.index].id, action, priority)
+            .set_insert_ability_priority(self.allies[self.index].id, action, priority)
     }
 
     /// 指定本人已有动作的插入顺序。重新选招的回合在请求中声明顺序。
@@ -264,7 +257,7 @@ impl CharacterSetup<'_> {
         priority: InsertActionPriority,
     ) {
         self.mechanics.set_insert_action_priority(
-            &self.allies[self.index].id,
+            self.allies[self.index].id,
             kind,
             action,
             priority,
@@ -311,24 +304,24 @@ impl CharacterSetup<'_> {
     pub(crate) fn value(&self, key: &str) -> Option<f64> {
         self.mechanics
             .dynamic_values
-            .get(self.owner())?
+            .get(&self.owner())?
             .get(&key.into())
             .copied()
     }
 
     /// 只预留本地槽，不提前向初值或快照写零。首次赋值前用 read_or 读取。
     pub(crate) fn declare_variable(&mut self, key: VariableKey) -> Result<(), String> {
-        let owner = self.owner().to_owned();
-        self.mechanics.register_variable_key(&owner, key)
+        let owner = self.owner();
+        self.mechanics.register_variable_key(owner, key)
     }
 
     /// 登记当前持有者的私有变量和场景初值。同名变量或重复槽号会在写入前报错。
     pub(crate) fn set_variable(&mut self, key: VariableKey, value: f64) -> Result<(), String> {
-        let owner = self.owner().to_owned();
+        let owner = self.owner();
         if self.value(key.name()).is_some() {
             return Err(format!("duplicate variable {owner:?}/{}", key.name()));
         }
-        self.mechanics.register_variable_key(&owner, key)?;
+        self.mechanics.register_variable_key(owner, key)?;
         self.set_value(key.into(), value);
         Ok(())
     }
@@ -336,7 +329,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn set_value(&mut self, key: String, value: f64) -> Option<f64> {
         self.mechanics
             .dynamic_values
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(key.into(), value)
     }
@@ -345,7 +338,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn request_only(&mut self, action: crate::content::prelude::ActionKey) {
         self.mechanics
             .request_only_actions
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into());
     }
@@ -353,7 +346,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn set_automatic(&mut self) {
         self.mechanics
             .automatic_allies
-            .insert(self.allies[self.index].id.clone());
+            .insert(self.allies[self.index].id);
     }
 
     pub(crate) fn set_panel_base(

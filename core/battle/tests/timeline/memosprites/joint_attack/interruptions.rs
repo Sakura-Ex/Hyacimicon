@@ -7,8 +7,8 @@ use serde_json::json;
 #[cfg(feature = "diagnostics")]
 fn replay_joint(
     s: &Scenario,
-    actor: &str,
-    target: Option<&str>,
+    actor: UnitId,
+    target: Option<UnitId>,
     rolls: &[serde_json::Value],
 ) -> BattleResult {
     use battle_core::diagnostics::{
@@ -55,122 +55,134 @@ fn recall_in_the_first_hit_does_not_pass_remaining_segments_to_a_replacement() {
         ],
     };
     for hit in [fixed, dynamic, bounce, nested] {
-        let mut s = joint(vec![linked(vec![hit, energy(10., Target::ActionCaster)])]);
+        let mut s = joint_with_sprite(
+            UnitId(3),
+            vec![linked_to(
+                UnitId(3),
+                vec![hit, energy(10., Target::ActionCaster)],
+            )],
+        );
         s.max_actions = 1;
-        s.waves[0].push(unit("other", 1.));
+        s.waves[0].push(unit(UnitId(2), 1.));
         s.mechanics.triggers.push(Trigger {
             uses: 1,
             ..hook(
-                "owner",
+                UnitId(0),
                 BattleEvent::Hit,
-                Some("sprite"),
+                Some(UnitId(3)),
                 vec![
-                    Effect::DismissMemosprite {
-                        id: "sprite".into(),
-                    },
-                    summon(),
+                    Effect::DismissMemosprite { id: UnitId(3) },
+                    Effect::SummonMemosprite { id: UnitId(3) },
                 ],
             )
         });
         #[cfg(not(feature = "diagnostics"))]
         let r = simulate(&s, 42).unwrap();
         #[cfg(feature = "diagnostics")]
-        let r = replay_joint(&s, "owner", Some("enemy"), &[]);
+        let r = replay_joint(&s, UnitId(0), Some(UnitId(1)), &[]);
         let sprites: Vec<_> = r
             .units
             .iter()
-            .filter(|u| u.id == "sprite")
-            .map(|u| u.alive)
+            .filter(|u| [UnitId(3), UnitId(4)].contains(&u.id))
+            .map(|u| (u.id, u.alive))
             .collect();
-        assert_eq!(sprites, [false, true]);
-        close(state(&r, "other").hp, 1000.);
-        close(state(&r, "enemy").hp, 990.);
-        close(state(&r, "owner").energy, 0.);
+        assert_eq!(sprites, [(UnitId(3), false), (UnitId(4), true)]);
+        close(state(&r, UnitId(2)).hp, 1000.);
+        close(state(&r, UnitId(1)).hp, 990.);
+        close(state(&r, UnitId(0)).energy, 0.);
     }
 }
 
 #[cfg(feature = "diagnostics")]
 #[test]
 fn recall_on_break_stops_before_a_second_random_toughness_draw() {
-    let mut s = joint(vec![linked(vec![Effect::DynamicElementalToughness {
-        amount: Expression::Constant { value: 10. },
-        hits: 2,
-        element: Element::Wind,
-        ignore_weakness: 1.,
-        efficiency: 0.,
-        super_break: None,
-        break_damage: BreakDamage {
-            level_multiplier: 100.,
-            stance_unit: 10.,
-            break_effect: 0.,
-        },
-        target: Target::EnemyRandomUniform,
-    }])]);
+    let mut s = joint_with_sprite(
+        UnitId(3),
+        vec![linked_to(
+            UnitId(3),
+            vec![Effect::DynamicElementalToughness {
+                amount: Expression::Constant { value: 10. },
+                hits: 2,
+                element: Element::Wind,
+                ignore_weakness: 1.,
+                efficiency: 0.,
+                super_break: None,
+                break_damage: BreakDamage {
+                    level_multiplier: 100.,
+                    stance_unit: 10.,
+                    break_effect: 0.,
+                },
+                target: Target::EnemyRandomUniform,
+            }],
+        )],
+    );
     s.max_actions = 1;
     s.waves[0][0].stats.toughness_broken = false;
-    s.waves[0].push(unit("other", 1.));
-    s.mechanics.toughness.insert("enemy".into(), 10.);
-    s.mechanics.max_toughness.insert("enemy".into(), 20.);
+    s.waves[0].push(unit(UnitId(2), 1.));
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
     s.mechanics.triggers.push(hook(
-        "owner",
+        UnitId(0),
         BattleEvent::Break,
-        Some("enemy"),
+        Some(UnitId(1)),
         vec![
-            Effect::DismissMemosprite {
-                id: "sprite".into(),
-            },
-            summon(),
+            Effect::DismissMemosprite { id: UnitId(3) },
+            Effect::SummonMemosprite { id: UnitId(3) },
         ],
     ));
     let r = replay_joint(
         &s,
-        "owner",
+        UnitId(0),
         None,
         &[
-            json!({"step":1,"actor":"sprite","action":"joint","result":{"kind":"uniform_enemy","target":"enemy"}}),
+            json!({"step":1,"actor":3,"action":"joint","result":{"kind":"uniform_enemy","target":1}}),
         ],
     );
-    close(state(&r, "enemy").hp, 850.);
-    close(state(&r, "other").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 850.);
+    close(state(&r, UnitId(2)).hp, 1000.);
 }
 
 #[cfg(feature = "diagnostics")]
 #[test]
 fn interrupted_chance_does_not_roll_for_later_targets_or_repeated_scopes() {
-    let mut s = joint(vec![linked(vec![Effect::Repeat {
-        count: Expression::Constant { value: 3. },
-        effects: vec![Effect::WithTargets {
-            selection: TargetSelection::new(TargetSide::Opposing),
-            effects: vec![Effect::Chance {
-                chance: Chance::Fixed(0.5),
-                target: Target::AllEnemies,
-                effects: vec![
-                    damage(10., Target::ContextTarget),
-                    damage(20., Target::EnemyRandomUniform),
-                ],
+    let mut s = joint_with_sprite(
+        UnitId(3),
+        vec![linked_to(
+            UnitId(3),
+            vec![Effect::Repeat {
+                count: Expression::Constant { value: 3. },
+                effects: vec![Effect::WithTargets {
+                    selection: TargetSelection::new(TargetSide::Opposing),
+                    effects: vec![Effect::Chance {
+                        chance: Chance::Fixed(0.5),
+                        target: Target::AllEnemies,
+                        effects: vec![
+                            damage(10., Target::ContextTarget),
+                            damage(20., Target::EnemyRandomUniform),
+                        ],
+                    }],
+                }],
             }],
-        }],
-    }])]);
+        )],
+    );
     s.max_actions = 1;
-    s.waves[0].push(unit("other", 1.));
+    s.waves[0].push(unit(UnitId(2), 1.));
     s.mechanics.triggers.push(hook(
-        "owner",
+        UnitId(0),
         BattleEvent::Hit,
-        Some("sprite"),
-        vec![Effect::DismissMemosprite {
-            id: "sprite".into(),
-        }],
+        Some(UnitId(3)),
+        vec![Effect::DismissMemosprite { id: UnitId(3) }],
     ));
     let r = replay_joint(
         &s,
-        "owner",
+        UnitId(0),
         None,
         &[
-            json!({"step":1,"actor":"sprite","action":"joint","result":{"kind":"effect_chance","target":"enemy","success":true}}),
+            json!({"step":1,"actor":3,"action":"joint","result":{"kind":"effect_chance","target":1,"success":true}}),
         ],
     );
-    close(state(&r, "enemy").hp, 990.);
-    close(state(&r, "other").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 990.);
+    close(state(&r, UnitId(2)).hp, 1000.);
 }
 
 #[test]
@@ -207,25 +219,24 @@ fn retiring_the_source_in_a_recipient_callback_cancels_later_recipients() {
             },
         ),
     ] {
-        let mut s = joint(vec![linked(vec![effect])]);
+        let mut s = joint_with_sprite(UnitId(3), vec![linked_to(UnitId(3), vec![effect])]);
         s.allies[0].initial_hp = 500.;
-        let mut later = unit("later", 1.);
+        let mut later = unit(UnitId(1), 1.);
         later.initial_hp = 500.;
         s.allies.push(later);
+        crate::common::number_enemies(&mut s);
         s.mechanics.triggers.push(Trigger {
             uses: 1,
             ..hook(
-                "owner",
+                UnitId(0),
                 event,
                 None,
-                vec![Effect::DismissMemosprite {
-                    id: "sprite".into(),
-                }],
+                vec![Effect::DismissMemosprite { id: UnitId(3) }],
             )
         });
         let r = simulate(&s, 42).unwrap();
-        assert!(!state(&r, "sprite").alive, "{event:?}");
-        let later = state(&r, "later");
+        assert!(!state(&r, UnitId(3)).alive, "{event:?}");
+        let later = state(&r, UnitId(1));
         assert_eq!(
             (later.hp, later.energy, later.shield),
             (500., 0., 0.),
@@ -252,14 +263,14 @@ fn a_linked_source_that_loses_permission_stops_rolling_group_status_chances() {
     sprite.actions = vec![action("joint", vec![linked(vec![lock])])];
     let r = replay_joint(
         &s,
-        "sprite",
+        UnitId(2),
         None,
         &[
-            json!({"step":1,"actor":"owner","action":"joint","result":{"kind":"effect_chance","target":"owner","success":true}}),
+            json!({"step":1,"actor":0,"action":"joint","result":{"kind":"effect_chance","target":0,"success":true}}),
         ],
     );
-    assert_eq!(state(&r, "owner").modifiers.len(), 1);
-    assert!(state(&r, "sprite").modifiers.is_empty());
+    assert_eq!(state(&r, UnitId(0)).modifiers.len(), 1);
+    assert!(state(&r, UnitId(2)).modifiers.is_empty());
 }
 
 #[cfg(feature = "diagnostics")]
@@ -278,15 +289,21 @@ fn a_nested_attack_start_can_recall_the_source_before_element_and_target_rolls()
         target: Target::EnemyRandomUniform,
     };
     for effect in [fixed, dynamic] {
-        let mut s = joint(vec![linked(vec![Effect::AttackInstance {
-            effects: vec![effect],
-        }])]);
+        let mut s = joint_with_sprite(
+            UnitId(3),
+            vec![linked_to(
+                UnitId(3),
+                vec![Effect::AttackInstance {
+                    effects: vec![effect],
+                }],
+            )],
+        );
         s.max_actions = 1;
-        s.waves[0].push(unit("other", 1.));
+        s.waves[0].push(unit(UnitId(2), 1.));
         s.mechanics.triggers.push(hook(
-            "owner",
+            UnitId(0),
             BattleEvent::AttackStart,
-            Some("sprite"),
+            Some(UnitId(3)),
             vec![Effect::Conditional {
                 condition: Condition::Compare {
                     left: Expression::Event {
@@ -295,15 +312,13 @@ fn a_nested_attack_start_can_recall_the_source_before_element_and_target_rolls()
                     comparison: Comparison::Equal,
                     right: Expression::Constant { value: 2. },
                 },
-                then_effects: vec![Effect::DismissMemosprite {
-                    id: "sprite".into(),
-                }],
+                then_effects: vec![Effect::DismissMemosprite { id: UnitId(3) }],
                 else_effects: vec![],
             }],
         ));
-        let r = replay_joint(&s, "owner", None, &[]);
-        assert!(!state(&r, "sprite").alive);
-        close(state(&r, "enemy").hp, 1000.);
-        close(state(&r, "other").hp, 1000.);
+        let r = replay_joint(&s, UnitId(0), None, &[]);
+        assert!(!state(&r, UnitId(3)).alive);
+        close(state(&r, UnitId(1)).hp, 1000.);
+        close(state(&r, UnitId(2)).hp, 1000.);
     }
 }

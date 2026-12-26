@@ -1,6 +1,6 @@
 # 角色开发与进度
 
-[单场战斗](README.md)支持直接编写动作和效果，也支持按角色定义组装阵容。从空阵容开始时，用 [`UnitDefinition`](../../../core/battle/src/content/assembly/units.rs) 提供每位队员的面板、角色配置、光锥和遗器套装，调用 `scene.install_units(&units, team, catalog)?`。下文的 `CharacterBuild` 流程适用于已有具名队员的场景。
+[单场战斗](README.md)支持直接编写动作和效果，也支持按角色定义组装阵容。从空阵容开始时，用 [`UnitDefinition`](../../../core/battle/src/content/assembly/units.rs) 提供每位队员的面板、角色配置、光锥和遗器套装，调用 `scene.install_units(&units, team, catalog)?`。下文的 `CharacterBuild` 流程适用于已有手写队员的场景。用 `CharacterBuild::new(UnitId(i), character_id)` 绑定转化前第 i 位队员。角色回调从 `setup.owner()` 获取转化后的实例号，动作与修饰器仍按名称声明。
 
 ## 选择角色和站位
 

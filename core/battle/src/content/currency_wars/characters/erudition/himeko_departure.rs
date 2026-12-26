@@ -9,12 +9,13 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 
-fn partners(team: &Team) -> Vec<String> {
+/// 参战同行按最终阵容顺序排列，助战时从 1 开始记录 `partner_index`。
+fn partners(team: &Team) -> Vec<UnitId> {
     // 同行按 AstralExpress_Model_01、02 和帕姆王 62560 判定，转职不改变身份。
     team.base_ids()
         .iter()
         .filter(|&(_, &id)| id == 6042 || partner_judgment(id).is_some())
-        .map(|(owner, _)| owner.clone())
+        .map(|(&owner, _)| owner)
         .collect()
 }
 

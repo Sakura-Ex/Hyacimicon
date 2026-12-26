@@ -9,7 +9,7 @@ fn number(value: f64) -> Expression {
 #[test]
 fn dynamic_updates_are_ordered_runtime_state_and_visible_to_later_effects() {
     let counter = ValueKey::from("-169675107");
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "count",
         vec![
@@ -31,22 +31,22 @@ fn dynamic_updates_are_ordered_runtime_state_and_visible_to_later_effects() {
             },
         ],
     )];
-    let mut s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     s.mechanics
         .dynamic_values
-        .insert("a".into(), [(counter.clone(), 0.0)].into());
+        .insert(UnitId(0), [(counter.clone(), 0.0)].into());
     s.max_actions = 3;
     let validated = s;
     for trace in [false, true] {
         let r = simulate(&validated, 7, trace).unwrap();
-        close(state(&r, "a").energy, 6.0);
-        close(state(&r, "a").dynamic_values[&counter], 3.0);
+        close(state(&r, UnitId(0)).energy, 6.0);
+        close(state(&r, UnitId(0)).dynamic_values[&counter], 3.0);
     }
 }
 
 #[test]
 fn missing_runtime_values_are_errors_not_zero() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "read",
         vec![Effect::DynamicEnergy {
@@ -56,7 +56,7 @@ fn missing_runtime_values_are_errors_not_zero() {
             target: Target::SelfUnit,
         }],
     )];
-    let checked = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let checked = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     assert_eq!(
         simulate(&checked, 7, false).unwrap_err(),
         "unresolved dynamic key missing"

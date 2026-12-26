@@ -54,8 +54,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     }];
     scene.add_opening(priority::EnterBattle::CharacterBuff, hp.clone());
     scene.add_trigger(Trigger {
-        subject: Some(b.owner.clone()),
-        ..Trigger::new("", BattleEvent::Revive, hp)
+        subject: Some(b.owner.into()),
+        ..Trigger::new(b.owner, BattleEvent::Revive, hp)
     });
     scene.set_variable(STORM, 0.)?;
     let next = Expr::Add {
@@ -63,8 +63,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         right: n(1.).into(),
     };
     scene.add_trigger(Trigger {
-        subject: Some(format!("{}/dragon", b.owner)),
-        ..Trigger::new("", BattleEvent::MemospriteEnter, vec![STORM.set(next)])
+        subject: Some(scene.next_memosprite_id().into()),
+        ..Trigger::new(b.owner, BattleEvent::MemospriteEnter, vec![STORM.set(next)])
     });
     Ok(rate[usize::from(b.stars - 1)] * power)
 }

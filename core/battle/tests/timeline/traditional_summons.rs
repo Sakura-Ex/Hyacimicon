@@ -16,13 +16,16 @@ fn summon(result: &BattleResult) -> &SummonAxisResult {
 }
 
 fn opening_summon() -> Scenario {
-    let mut input = scenario(vec![unit("owner", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     input.max_av = 140.0;
     let mut strike = action("summon_strike", vec![damage(40.0, Target::EnemyLowestHp)]);
     strike.kind = ActionKind::FollowUp;
     input.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
-        owner: "owner".into(),
+        owner: UnitId(0),
         speed: 80.0,
         action: strike,
     });
@@ -38,9 +41,10 @@ fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_
     let mut input = opening_summon();
     input.allies[0].stats.attack = 50.0;
     input.allies[0].actions = vec![action("owner_hit", vec![damage(10.0, Target::AllEnemies)])];
-    let mut sprite = unit("memosprite", 90.0);
+    let mut sprite = unit(UnitId(1), 90.0);
     sprite.actions = vec![action("sprite_hit", vec![damage(20.0, Target::AllEnemies)])];
     input.allies.push(sprite);
+    crate::common::number_enemies(&mut input);
     let panel = CurrencyWarsPanel {
         damage_bonus: 0.5,
         lucky_hit_rate: 1.0,
@@ -65,9 +69,9 @@ fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_
         },
     );
     input.mechanics.triggers.push(Trigger {
-        owner: "owner".into(),
+        owner: UnitId(0).into(),
         event: BattleEvent::Hit,
-        subject: Some("owner".into()),
+        subject: Some(UnitId(0).into()),
         action: None,
         uses: 0,
         expires_on: None,
@@ -80,14 +84,14 @@ fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_
     });
     let result = simulate(&input, 42).unwrap();
     // 主人 15，忆灵 30，传统召唤物按主人攻击力和幸运一击结算 150。
-    close(state(&result, "enemy").hp, 805.0);
-    assert_eq!(state(&result, "owner").modifiers[0].stacks, 2);
-    assert!(state(&result, "memosprite").modifiers.is_empty());
+    close(state(&result, UnitId(2)).hp, 805.0);
+    assert_eq!(state(&result, UnitId(0)).modifiers[0].stacks, 2);
+    assert!(state(&result, UnitId(1)).modifiers.is_empty());
     // 截止到忆灵行动后、传统召唤物行动前，只有主人自己的命中计入装备。
     input.max_av = 120.0;
     let before_summon = simulate(&input, 42).unwrap();
-    close(state(&before_summon, "enemy").hp, 955.0);
-    assert_eq!(state(&before_summon, "owner").modifiers[0].stacks, 1);
+    close(state(&before_summon, UnitId(2)).hp, 955.0);
+    assert_eq!(state(&before_summon, UnitId(0)).modifiers[0].stacks, 1);
     assert!(summon(&result).modifiers.is_empty());
 }
 
@@ -125,13 +129,13 @@ fn two_summons_shift_independently_and_leave_the_owner_shield_clock_alone() {
     assert_eq!(result.units.len(), 2);
     assert_eq!(result.summon_axes.len(), 2);
     assert_eq!(result.actions, 3);
-    close(state(&result, "enemy").hp, 945.0);
-    let owner = state(&result, "owner");
+    close(state(&result, UnitId(1)).hp, 945.0);
+    let owner = state(&result, UnitId(0));
     close(owner.shield, 20.0);
     close(owner.remaining_distance, 6000.0);
     close(summon(&result).remaining_distance, 8800.0);
     let fast = &result.summon_axes[1];
-    assert_eq!(fast.owner, "owner");
+    assert_eq!(fast.owner, UnitId(0));
     close(fast.speed, 60.0);
     // AV 62.5 行动，下一条从 7500 距离开始，以 60 速推进至 AV 140。
     close(fast.remaining_distance, 2850.0);
@@ -142,9 +146,18 @@ fn two_summons_shift_independently_and_leave_the_owner_shield_clock_alone() {
             .events
             .iter()
             .filter(|e| matches!(e.kind.as_str(), "speed" | "advance"))
-            .map(|e| (e.actor.as_str(), e.target.as_deref()))
+            .map(|e| (e.actor.clone(), e.target.clone()))
             .collect();
-        assert_eq!(shifts, [("fast", Some("fast")); 2]);
+        assert_eq!(
+            shifts,
+            vec![
+                (
+                    EventId::Axis("fast".into()),
+                    Some(EventId::Axis("fast".into()))
+                );
+                2
+            ]
+        );
     }
 }
 
@@ -158,7 +171,7 @@ fn ally_advance_selects_the_owner_and_only_its_own_summons() {
         let mut input = opening_summon();
         input.max_av = 51.0;
         input.allies[0].initial_hp = 500.0;
-        let mut support = unit("support", 200.0);
+        let mut support = unit(UnitId(1), 200.0);
         support.actions = vec![action(
             "pull",
             vec![Effect::AdvanceAxes {
@@ -168,30 +181,31 @@ fn ally_advance_selects_the_owner_and_only_its_own_summons() {
             }],
         )];
         input.allies.push(support);
+        crate::common::number_enemies(&mut input);
         let mut second = input.mechanics.traditional_summons[0].clone();
         second.id = "second".into();
         let mut other = second.clone();
         other.id = "other".into();
-        other.owner = "support".into();
+        other.owner = UnitId(1);
         // 第一个召唤物属于第二名角色，确保两个表的编号不能互换。
         input.mechanics.traditional_summons.insert(0, other);
         input.mechanics.traditional_summons.push(second);
         let result = simulate(&input, 42).unwrap();
         close(
-            state(&result, "owner").remaining_distance,
+            state(&result, UnitId(0)).remaining_distance,
             if owner_moves { 9900.0 } else { 4900.0 },
         );
         assert_eq!(result.summon_axes.len(), 3);
         for bar in &result.summon_axes {
             let owner = if bar.id == "other" {
-                "support"
+                UnitId(1)
             } else {
-                "owner"
+                UnitId(0)
             };
             assert_eq!(bar.owner, owner);
             close(
                 bar.remaining_distance,
-                if summons_move && owner == "owner" {
+                if summons_move && owner == UnitId(0) {
                     9920.0
                 } else {
                     5920.0
@@ -199,7 +213,7 @@ fn ally_advance_selects_the_owner_and_only_its_own_summons() {
             );
         }
         close(
-            state(&result, "enemy").hp,
+            state(&result, UnitId(2)).hp,
             if summons_move { 920.0 } else { 1000.0 },
         );
     }
@@ -216,9 +230,9 @@ fn opening_summon_runs_at_125_without_a_policy_choice() {
                 .observation
                 .axis
                 .iter()
-                .find(|entry| entry.id == "summon")
+                .find(|entry| entry.id == EventId::Axis("summon".into()))
                 .unwrap();
-            assert_eq!(summon.summon_owner.as_deref(), Some("owner"));
+            assert_eq!(summon.summon_owner, Some(UnitId(0)));
             close(summon.waiting_av, 125.0);
         }
         if decision.point != DecisionPoint::Insert {
@@ -234,9 +248,9 @@ fn opening_summon_runs_at_125_without_a_policy_choice() {
         assert_eq!(result.actions, 2);
         assert_eq!(result.termination, Termination::AvBudgetExhausted);
         close(result.elapsed_av, 140.0);
-        close(state(&result, "enemy").hp, 960.0);
+        close(state(&result, UnitId(1)).hp, 960.0);
         close(summon(&result).remaining_distance, 8800.0);
-        assert_eq!(summon(&result).owner, "owner");
+        assert_eq!(summon(&result).owner, UnitId(0));
     }
 }
 
@@ -246,9 +260,9 @@ fn summon_victory_stops_before_turn_end_can_kill_its_owner() {
     input.max_av = 200.0;
     input.waves[0][0].initial_hp = 40.0;
     input.mechanics.triggers.push(Trigger {
-        owner: "owner".into(),
+        owner: UnitId(0).into(),
         event: BattleEvent::TurnEnd,
-        subject: Some("summon".into()),
+        subject: Some(EventId::Axis("summon".into())),
         action: None,
         uses: 1,
         effects: vec![damage(1000.0, Target::SelfUnit)],
@@ -261,8 +275,8 @@ fn summon_victory_stops_before_turn_end_can_kill_its_owner() {
     assert_eq!(victory.termination, Termination::EnemiesDefeated);
     close(victory.elapsed_av, 125.0);
     close(victory.remaining_av, 75.0);
-    close(state(&victory, "owner").hp, 1000.0);
-    assert!(!state(&victory, "enemy").alive);
+    close(state(&victory, UnitId(0)).hp, 1000.0);
+    assert!(!state(&victory, UnitId(1)).alive);
 
     // Leave the enemy alive to verify that the same turn-end listener is lethal.
     input.waves[0][0].initial_hp = 41.0;
@@ -270,15 +284,16 @@ fn summon_victory_stops_before_turn_end_can_kill_its_owner() {
     assert_eq!(defeat.outcome, Outcome::Defeat);
     assert_eq!(defeat.termination, Termination::AlliesDefeated);
     close(defeat.elapsed_av, 125.0);
-    close(state(&defeat, "owner").hp, 0.0);
-    close(state(&defeat, "enemy").hp, 1.0);
+    close(state(&defeat, UnitId(0)).hp, 0.0);
+    close(state(&defeat, UnitId(1)).hp, 1.0);
 }
 
 #[test]
 fn owner_loss_dismisses_the_summon_but_immediate_revival_preserves_its_axis() {
     for revives in [false, true] {
         let mut input = opening_summon();
-        input.allies.push(unit("witness", 1.0));
+        input.allies.push(unit(UnitId(1), 1.0));
+        crate::common::number_enemies(&mut input);
         if revives {
             input.allies[0].revival = Some(Revival {
                 charges: 1,
@@ -295,7 +310,7 @@ fn owner_loss_dismisses_the_summon_but_immediate_revival_preserves_its_axis() {
         input.allies[1].initial_hp = 2000.0;
         let result = simulate(&input, 42).unwrap();
         assert_eq!(result.termination, Termination::AvBudgetExhausted);
-        assert_eq!(state(&result, "owner").alive, revives);
+        assert_eq!(state(&result, UnitId(0)).alive, revives);
         let summon = summon(&result);
         assert_eq!(summon.present, revives);
 
@@ -304,12 +319,13 @@ fn owner_loss_dismisses_the_summon_but_immediate_revival_preserves_its_axis() {
             if revives { 8800.0 } else { 1200.0 },
         );
         close(
-            state(&result, "enemy").hp,
+            state(&result, UnitId(2)).hp,
             if revives { 960.0 } else { 1000.0 },
         );
 
         if !revives {
             input.allies.pop();
+            crate::common::number_enemies(&mut input);
             let defeated = simulate(&input, 42).unwrap();
             assert_eq!(defeated.termination, Termination::AlliesDefeated);
             close(defeated.elapsed_av, 110.0);
@@ -321,13 +337,15 @@ fn owner_loss_dismisses_the_summon_but_immediate_revival_preserves_its_axis() {
 fn rejects_opening_summons_that_cannot_be_scheduled_unambiguously() {
     let input = opening_summon();
     let mut invalid = input.clone();
-    invalid.mechanics.traditional_summons[0].id = "later_enemy".into();
-    invalid.waves.push(vec![unit("later_enemy", 1.0)]);
+    invalid
+        .mechanics
+        .traditional_summons
+        .push(invalid.mechanics.traditional_summons[0].clone());
     let error = simulate(&invalid, 42).unwrap_err();
     assert!(error.contains("duplicate traditional summon ID"));
 
     let mut invalid = input.clone();
-    invalid.mechanics.traditional_summons[0].owner = "enemy".into();
+    invalid.mechanics.traditional_summons[0].owner = UnitId(1);
     let error = simulate(&invalid, 42).unwrap_err();
     assert!(error.contains("unknown ally owner"));
 
@@ -360,7 +378,7 @@ fn diagnostic_fixture_matches_the_in_memory_input() {
         .events
         .iter()
         .filter(|event| {
-            event.actor == "summon"
+            event.actor == EventId::Axis("summon".into())
                 && matches!(
                     event.kind.as_str(),
                     "normal_turn_start" | "action_end" | "normal_turn_end"
@@ -385,15 +403,15 @@ fn automatic_turn_at_deadline_refills_after_action_before_turn_end() {
     input.max_av = 125.0;
     input.mechanics.unit_before_cycle = true;
     input.mechanics.queue_capacity = Some(1);
-    input.waves[0].push(unit("reserve", 1.0));
+    input.waves[0].push(unit(UnitId(2), 1.0));
     input.mechanics.traditional_summons[0].action.effects = vec![
         damage(1000.0, Target::AllEnemies),
         damage(500.0, Target::AllEnemies),
     ];
     input.mechanics.triggers.push(Trigger {
-        owner: "summon".into(),
+        owner: EventId::Axis("summon".into()),
         event: BattleEvent::TurnEnd,
-        subject: Some("summon".into()),
+        subject: Some(EventId::Axis("summon".into())),
         action: None,
         uses: 1,
         effects: vec![damage(17.0, Target::AllEnemies)],
@@ -403,14 +421,14 @@ fn automatic_turn_at_deadline_refills_after_action_before_turn_end() {
     let result = battle_core::diagnostics::simulate(&input, 42, true).unwrap();
     assert_eq!(result.actions, 2);
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
-    close(state(&result, "reserve").hp, 983.0);
+    close(state(&result, UnitId(2)).hp, 983.0);
     let events: Vec<_> = result
         .events
         .iter()
         .filter(|event| {
             event.kind == "queue_spawn"
                 || event.kind == "cycle_end"
-                || (event.actor == "summon"
+                || (event.actor == EventId::Axis("summon".into())
                     && matches!(event.kind.as_str(), "action_end" | "normal_turn_end"))
         })
         .map(|event| event.kind.as_str())
@@ -440,8 +458,13 @@ fn generic_ally_buffs_and_random_enemy_attacks_exclude_the_summon() {
     enemy.actions = vec![action("hit", vec![damage(10.0, Target::EnemyRandomTaunt)])];
     for seed in 0..32 {
         let result = simulate(&input, seed).unwrap();
-        close(state(&result, "owner").shield, 10.0);
-        assert!(result.units.iter().all(|u| u.id != "summon"));
+        close(state(&result, UnitId(0)).shield, 10.0);
+        assert_eq!(
+            result.units.iter().map(|u| u.id).collect::<Vec<_>>(),
+            [UnitId(0), UnitId(1)]
+        );
+        assert_eq!(result.summon_axes.len(), 1);
+        assert_eq!(summon(&result).owner, UnitId(0));
     }
 }
 
@@ -453,18 +476,16 @@ fn pursued_hit_can_dismiss_the_summon_without_running_its_queued_action() {
         expression::Expression,
     };
     let mut input = opening_summon();
-    input.allies.push(unit("witness", 1.0));
+    input.allies.push(unit(UnitId(1), 1.0));
+    crate::common::number_enemies(&mut input);
     input.allies[1].stats.max_hp = 2000.0;
     input.allies[1].initial_hp = 2000.0;
     let profile = ElementProfile {
         damage_bonus: Element::ALL.into_iter().map(|e| (e, 0.0)).collect(),
         resistance: Element::ALL.into_iter().map(|e| (e, 0.0)).collect(),
     };
-    for id in ["owner", "enemy"] {
-        input
-            .mechanics
-            .element_profiles
-            .insert(id.into(), profile.clone());
+    for id in [UnitId(0), UnitId(2)] {
+        input.mechanics.element_profiles.insert(id, profile.clone());
     }
     input.mechanics.traditional_summons[0].action.effects = vec![
         Effect::Request {
@@ -485,9 +506,9 @@ fn pursued_hit_can_dismiss_the_summon_without_running_its_queued_action() {
         },
     ];
     input.mechanics.triggers.push(Trigger {
-        owner: "enemy".into(),
+        owner: EventId::Unit(UnitId(2)),
         event: BattleEvent::Hit,
-        subject: Some("owner".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         action: None,
         uses: 1,
         effects: vec![Effect::Conditional {
@@ -502,14 +523,14 @@ fn pursued_hit_can_dismiss_the_summon_without_running_its_queued_action() {
     });
 
     let result = battle_core::diagnostics::simulate(&input, 42, true).unwrap();
-    assert!(!state(&result, "owner").alive);
+    assert!(!state(&result, UnitId(0)).alive);
     assert!(!summon(&result).present);
     assert_eq!(result.actions, 2);
     let events: Vec<_> = result
         .events
         .iter()
         .filter(|e| {
-            e.actor == "summon"
+            e.actor == EventId::Axis("summon".into())
                 && matches!(
                     e.kind.as_str(),
                     "request_queued"
@@ -549,7 +570,7 @@ fn all_enemies_condition_ignores_a_summons_self_modifier() {
         },
     );
     input.mechanics.triggers.push(Trigger {
-        owner: "summon".into(),
+        owner: EventId::Axis("summon".into()),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -577,7 +598,7 @@ fn all_enemies_condition_ignores_a_summons_self_modifier() {
     )];
     let result = simulate(&input, 42).unwrap();
     assert_eq!(summon(&result).modifiers[0].id, "mark");
-    close(state(&result, "owner").hp, 990.0);
+    close(state(&result, UnitId(0)).hp, 990.0);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -596,9 +617,9 @@ fn pending_action_runs_before_summon_turn_end_unless_action_limit_stops_it() {
             target: Target::AllyLowestHp,
         });
     input.mechanics.triggers.push(Trigger {
-        owner: "summon".into(),
+        owner: EventId::Axis("summon".into()),
         event: BattleEvent::TurnEnd,
-        subject: Some("summon".into()),
+        subject: Some(EventId::Axis("summon".into())),
         action: None,
         uses: 1,
         effects: vec![damage(1000.0, Target::EnemyLowestHp)],
@@ -609,7 +630,7 @@ fn pending_action_runs_before_summon_turn_end_unless_action_limit_stops_it() {
         input.max_actions = action_limit;
         let result = battle_core::diagnostics::simulate(&input, 42, true).unwrap();
         let termination = if action_limit == 2 {
-            close(state(&result, "enemy").hp, 960.0);
+            close(state(&result, UnitId(1)).hp, 960.0);
             Termination::ActionLimit
         } else {
             Termination::EnemiesDefeated
@@ -623,9 +644,13 @@ fn pending_action_runs_before_summon_turn_end_unless_action_limit_stops_it() {
             .filter_map(|event| {
                 if event.kind == "action" {
                     event.action.as_deref()
-                } else if event.kind == "normal_turn_end" && event.actor == "summon" {
+                } else if event.kind == "normal_turn_end"
+                    && event.actor == EventId::Axis("summon".into())
+                {
                     Some("summon_turn_end")
-                } else if event.kind == "normal_turn_interrupted" && event.actor == "summon" {
+                } else if event.kind == "normal_turn_interrupted"
+                    && event.actor == EventId::Axis("summon".into())
+                {
                     Some("summon_turn_interrupted")
                 } else {
                     None
@@ -672,7 +697,8 @@ fn departed_summon_keeps_its_last_modifier_state() {
         modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
     };
     let mut input = opening_summon();
-    input.allies.push(unit("witness", 1.0));
+    input.allies.push(unit(UnitId(1), 1.0));
+    crate::common::number_enemies(&mut input);
     let enemy = &mut input.waves[0][0];
     enemy.stats.speed = 10000.0 / 110.0;
     enemy.actions = vec![action(
@@ -694,7 +720,7 @@ fn departed_summon_keeps_its_last_modifier_state() {
         },
     );
     input.mechanics.triggers.push(Trigger {
-        owner: "summon".into(),
+        owner: EventId::Axis("summon".into()),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -730,11 +756,11 @@ fn action_ticks_distinguish_the_owner_from_a_summon_using_the_same_name() {
     s.allies[0].actions = vec![action("summon_strike", vec![buff])];
     for (tick_owner, expected) in [(false, 3), (true, 2)] {
         if tick_owner {
-            s.mechanics.turn_ticks_on_actor.insert("owner".into());
+            s.mechanics.turn_ticks_on_actor.insert(UnitId(0));
         }
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, 2);
-        let m = state(&r, "owner")
+        let m = state(&r, UnitId(0))
             .modifiers
             .iter()
             .find(|m| m.id == "cw/status/clock")
@@ -742,10 +768,22 @@ fn action_ticks_distinguish_the_owner_from_a_summon_using_the_same_name() {
         // 自然回合扣一次，显式登记主人后再扣一次。召唤物的同名动作不扣。
         assert_eq!(m.remaining_ticks, Some(expected), "tick_owner={tick_owner}");
     }
-    for invalid in ["", "missing", "summon"] {
-        s.mechanics.turn_ticks_on_actor = [invalid.into()].into();
+    for invalid in [UnitId(2), UnitId(usize::MAX)] {
+        s.mechanics.turn_ticks_on_actor = [invalid].into();
         assert!(simulate(&s, 42)
             .unwrap_err()
             .contains("turn_ticks_on_actor"));
     }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn actor_clock_rejects_axis_names_and_strings_as_unit_ids() {
+    let mut input = serde_json::to_value(opening_summon()).unwrap();
+    for name in ["summon", "", "0"] {
+        input["mechanics"]["turn_ticks_on_actor"] = serde_json::json!([name]);
+        assert!(serde_json::from_value::<Scenario>(input.clone()).is_err());
+    }
+    input["mechanics"]["turn_ticks_on_actor"] = serde_json::json!([0]);
+    serde_json::from_value::<Scenario>(input).unwrap();
 }

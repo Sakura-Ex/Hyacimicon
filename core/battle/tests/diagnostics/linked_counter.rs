@@ -4,6 +4,7 @@ use battle_core::diagnostics::{
     replay::{replay, ReplayScript},
     ScenarioFile,
 };
+use battle_core::model::{EventId, UnitId};
 use serde_json::{json, Value};
 
 const SCENARIO: &[u8] = include_bytes!("../../examples/linked-counter.json");
@@ -20,25 +21,21 @@ fn counter_and_both_linked_attacks_charge_one_ultimate() {
         .filter(|e| {
             e.kind == "damage" && matches!(e.action.as_deref(), Some("sweep" | "counter" | "joint"))
         })
-        .map(|e| {
-            (
-                e.actor.as_str(),
-                e.target.as_deref().unwrap(),
-                e.amount.unwrap(),
-            )
-        })
+        .map(|e| (&e.actor, e.target.as_ref().unwrap(), e.amount.unwrap()))
         .collect();
+    let [owner, observer, guard, raider, scout, sprite] =
+        [0, 1, 2, 3, 4, 6].map(|i| EventId::Unit(UnitId(i)));
     assert_eq!(
         hits,
         [
-            ("raider", "owner", 10.0),
-            ("raider", "owner", 10.0),
-            ("raider", "observer", 10.0),
-            ("raider", "observer", 10.0),
-            ("guard", "raider", 20.0),
-            ("owner", "raider", 30.0),
-            ("owner", "scout", 5.0),
-            ("sprite", "raider", 10.0),
+            (&raider, &owner, 10.0),
+            (&raider, &owner, 10.0),
+            (&raider, &observer, 10.0),
+            (&raider, &observer, 10.0),
+            (&guard, &raider, 20.0),
+            (&owner, &raider, 30.0),
+            (&owner, &scout, 5.0),
+            (&sprite, &raider, 10.0),
         ]
     );
     let amounts = |kind: &str| {
@@ -59,13 +56,10 @@ fn full_energy_cannot_replace_the_sprites_half_point() {
     file.battle
         .mechanics
         .triggers
-        .retain(|t| t.subject.as_deref() != Some("sprite"));
+        .retain(|t| t.subject != Some(UnitId(6).into()));
     let script: ReplayScript = serde_json::from_slice(OPERATIONS).unwrap();
     let error = replay(&file, 42, &script).unwrap_err();
-    assert!(
-        error.contains(r#"illegal operation "observer"/"finish""#),
-        "{error}"
-    );
+    assert!(error.contains(r#"illegal operation 1/"finish""#), "{error}");
 
     // 沿用相同的手选目标和中途检查，最后放弃插入并推进到 AV 耗尽。
     let mut control: Value = serde_json::from_slice(OPERATIONS).unwrap();
@@ -75,7 +69,7 @@ fn full_energy_cannot_replace_the_sprites_half_point() {
     steps.extend([skip.clone(), skip]);
     control["expect_result"] = json!({
         "outcome":"defeat", "termination":"av_budget_exhausted", "actions":3,
-        "state":{"elapsed_av":90, "units":[{"id":"observer","energy":100,"ultimate_resource":5.5}]}
+        "state":{"elapsed_av":90, "units":[{"id":1,"energy":100,"ultimate_resource":5.5}]}
     });
     let script = serde_json::from_value(control).unwrap();
     replay(&file, 42, &script).unwrap();

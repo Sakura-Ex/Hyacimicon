@@ -11,21 +11,21 @@ use super::*;
 pub struct CharacterRules {
     /// 按最终友方下标保存装配记录。手写队友及未参战成员留空。
     #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "Vec::is_empty"))]
-    pub(super) units: Vec<(String, Option<UnitDefinition>)>,
+    pub(super) units: Vec<(UnitId, Option<UnitDefinition>)>,
     #[cfg(feature = "diagnostics")]
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub(super) names: std::collections::BTreeMap<String, UnitNames>,
+    pub(super) names: std::collections::BTreeMap<UnitId, UnitNames>,
     /// 主人实例对应的联动规则，按场景恢复独立状态。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub links: std::collections::BTreeMap<String, LinkBuild>,
+    pub links: std::collections::BTreeMap<UnitId, LinkBuild>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub aventurine_sp: Option<(String, AventurineSp)>,
+    pub aventurine_sp: Option<(UnitId, AventurineSp)>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -35,14 +35,14 @@ pub struct CharacterRules {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub silver_wolf_999: Option<(String, SilverWolf999)>,
+    pub silver_wolf_999: Option<(UnitId, SilverWolf999)>,
     /// 绯英实例和本场适用的能量、好活当赏与攻击规则。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub(crate) evanescia: Option<(
-        String,
+        UnitId,
         crate::content::characters::elation::evanescia::Evanescia,
     )>,
     /// 面板已按苏乐达畅饮升星。预览可继续安装本次配置，不能再次升星。
@@ -74,7 +74,7 @@ impl CharacterRules {
 impl Bindings for CharacterRules {
     fn listeners(
         &self,
-    ) -> impl Iterator<Item = (&str, performers::registration::Registration<'_>)> {
+    ) -> impl Iterator<Item = (UnitId, performers::registration::Registration<'_>)> {
         self.performer_listeners()
     }
 

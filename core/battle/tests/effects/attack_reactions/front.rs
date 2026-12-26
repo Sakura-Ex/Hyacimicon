@@ -20,11 +20,15 @@ fn request(on_invalid: CounterFallback) -> Effect {
 }
 
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut low = unit("left", 1.);
+    let mut low = unit(UnitId(2), 1.);
     low.initial_hp = 500.;
     let mut s = scenario(
-        vec![unit("front", 1.), defender()],
-        vec![vec![low, enemy_with_attack(effects), unit("right", 1.)]],
+        vec![unit(UnitId(0), 1.), defender(UnitId(1))],
+        vec![vec![
+            low,
+            enemy_with_attack(UnitId(3), effects),
+            unit(UnitId(4), 1.),
+        ]],
     );
     s.mechanics.ally_positions = vec![line(Front, 0), line(Back, 0)];
     // 攻击者在 50 AV 行动，留足时间执行所有代反击。
@@ -34,25 +38,23 @@ fn scene(effects: Vec<Effect>) -> Scenario {
 
 fn add_sprite(s: &mut Scenario, row: BattleRow) {
     s.mechanics.memosprites.push(Memosprite {
-        owner: "defender".into(),
-        unit: unit("sprite", 1.),
+        owner: UnitId(1),
+        unit: unit(UnitId(5), 1.),
         position: line(row, 1),
         dismiss_on_owner_death: true,
         currency_wars: None,
     });
     s.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(1),
         BattleEvent::BattleStart,
-        vec![Effect::SummonMemosprite {
-            id: "sprite".into(),
-        }],
+        vec![Effect::SummonMemosprite { id: UnitId(5) }],
     ));
 }
 
-fn profiles(s: &mut Scenario, ids: &[&str], element: Element) {
+fn profiles(s: &mut Scenario, ids: &[UnitId], element: Element) {
     for &id in ids {
         s.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: [(element, 0.)].into(),
                 resistance: [(element, 0.)].into(),
@@ -77,11 +79,12 @@ fn slot_hit(row: BattleRow, slot: usize) -> Effect {
 fn yunli_counters_a_multi_hit_area_attack_once_at_the_actual_attacker() {
     // characters-038 后台闪铄·改 1221020401。只取 240% / 120% 扩散倍率，合成面板攻击力 10。
     let mut s = scene(vec![damage(5., Target::AllEnemies); 3]);
-    s.allies.push(unit("second", 1.));
+    s.allies.push(unit(UnitId(2), 1.));
+    crate::common::number_enemies(&mut s);
     s.mechanics.ally_positions.push(line(Front, 1));
     profiles(
         &mut s,
-        &["defender", "left", "attacker", "right"],
+        &[UnitId(1), UnitId(3), UnitId(4), UnitId(5)],
         Element::Physical,
     );
     let physical = |value, target| Effect::ElementalDamage {
@@ -106,7 +109,7 @@ fn yunli_counters_a_multi_hit_area_attack_once_at_the_actual_attacker() {
         },
     ];
     s.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(1),
         AfterFrontCharacterAttacked,
         vec![
             energy(2., Target::EventSource),
@@ -116,12 +119,12 @@ fn yunli_counters_a_multi_hit_area_attack_once_at_the_actual_attacker() {
     ));
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 2);
-    close(state(&r, "attacker").hp, 976.);
-    close(state(&r, "left").hp, 488.);
-    close(state(&r, "right").hp, 988.);
-    close(state(&r, "attacker").energy, 2.);
-    close(state(&r, "front").energy, 3.);
-    close(state(&r, "second").energy, 0.);
+    close(state(&r, UnitId(4)).hp, 976.);
+    close(state(&r, UnitId(3)).hp, 488.);
+    close(state(&r, UnitId(5)).hp, 988.);
+    close(state(&r, UnitId(4)).energy, 2.);
+    close(state(&r, UnitId(0)).energy, 3.);
+    close(state(&r, UnitId(2)).energy, 0.);
 }
 
 #[test]
@@ -129,10 +132,9 @@ fn only_distinct_queued_counters_consume_a_charge() {
     // characters-006 后台 1107020301 的四次充能。按成功入队扣层为模拟约定。
     for charges in [1, 4] {
         let mut s = scene(vec![slot_hit(Front, 0); 5]);
-        s.mechanics.dynamic_values.insert(
-            "defender".into(),
-            [("charges".into(), charges as f64)].into(),
-        );
+        s.mechanics
+            .dynamic_values
+            .insert(UnitId(1), [("charges".into(), charges as f64)].into());
         let balance = Expression::Variable {
             key: "charges".into(),
         };
@@ -149,7 +151,7 @@ fn only_distinct_queued_counters_consume_a_charge() {
             }],
         };
         s.mechanics.triggers.push(hook(
-            "defender",
+            UnitId(1),
             AfterFrontTargetAttacked,
             vec![Effect::Conditional {
                 condition: Condition::Compare {
@@ -164,8 +166,8 @@ fn only_distinct_queued_counters_consume_a_charge() {
         ));
         let r = simulate(&s, 7).unwrap();
         assert_eq!(r.actions, 1 + charges);
-        close(state(&r, "attacker").hp, 1000. - 100. * charges as f64);
-        close(state(&r, "defender").dynamic_values[&"charges".into()], 0.);
+        close(state(&r, UnitId(3)).hp, 1000. - 100. * charges as f64);
+        close(state(&r, UnitId(1)).dynamic_values[&"charges".into()], 0.);
     }
 }
 
@@ -184,17 +186,17 @@ fn front_character_and_target_watchers_ignore_back_hits_and_differ_on_sprites() 
         s.mechanics.triggers.push(Trigger {
             uses: 1,
             ..hook(
-                "defender",
+                UnitId(1),
                 event,
                 vec![energy(amount, Target::EventTarget), request(Cancel)],
             )
         });
     }
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "defender").energy, 0.);
-    close(state(&r, "sprite").energy, 4.);
-    close(state(&r, "front").energy, 7.);
-    close(state(&r, "attacker").hp, 800.);
+    close(state(&r, UnitId(1)).energy, 0.);
+    close(state(&r, UnitId(5)).energy, 4.);
+    close(state(&r, UnitId(0)).energy, 7.);
+    close(state(&r, UnitId(3)).hp, 800.);
 }
 
 #[test]
@@ -207,17 +209,17 @@ fn repeated_manual_finishes_keep_personal_notifications_and_one_team_response() 
     ]);
     s.mechanics.triggers.extend([
         hook(
-            "front",
+            UnitId(0),
             BattleEvent::AfterBeingAttacked,
             vec![energy(3., Target::SelfUnit)],
         ),
         hook(
-            "defender",
+            UnitId(1),
             AfterFrontCharacterAttacked,
             vec![energy(5., Target::SelfUnit), request(Cancel)],
         ),
         hook(
-            "defender",
+            UnitId(1),
             AfterFrontTargetAttacked,
             vec![request(RandomEnemy)],
         ),
@@ -225,9 +227,9 @@ fn repeated_manual_finishes_keep_personal_notifications_and_one_team_response() 
     // 同一攻击者再次行动时恢复两类前台通知，旧式本人受击仍按每个手动边界派发。
     s.max_av = 101.;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "front").energy, 12.);
-    close(state(&r, "defender").energy, 10.);
-    close(state(&r, "attacker").hp, 800.);
+    close(state(&r, UnitId(0)).energy, 12.);
+    close(state(&r, UnitId(1)).energy, 10.);
+    close(state(&r, UnitId(3)).hp, 800.);
 }
 
 #[test]
@@ -235,7 +237,7 @@ fn personal_and_nested_reactions_never_impersonate_the_team_counter() {
     let mut s = scene(vec![damage(1., Target::AbilityTarget)]);
     add_sprite(&mut s, Back);
     s.mechanics.traditional_summons.push(TraditionalSummon {
-        owner: "defender".into(),
+        owner: UnitId(1),
         id: "axis".into(),
         speed: 1.,
         action: Action {
@@ -245,20 +247,28 @@ fn personal_and_nested_reactions_never_impersonate_the_team_counter() {
     });
     s.mechanics.triggers.extend([
         hook(
-            "front",
+            UnitId(0),
             BattleEvent::AfterBeingAttacked,
             vec![request(Cancel)],
         ),
         hook(
-            "defender",
+            UnitId(1),
             AfterFrontCharacterAttacked,
             vec![Effect::AttackInstance {
                 effects: vec![request(Cancel), damage(1., Target::SelfUnit)],
             }],
         ),
-        hook("defender", BattleEvent::Hit, vec![request(Cancel)]),
+        hook(UnitId(1), BattleEvent::Hit, vec![request(Cancel)]),
     ]);
-    for owner in ["front", "sprite", "axis", "attacker"] {
+    s.mechanics.triggers.push(Trigger {
+        owner: EventId::Axis("axis".into()),
+        ..hook(
+            UnitId(1),
+            AfterFrontCharacterAttacked,
+            vec![request(Cancel)],
+        )
+    });
+    for owner in [UnitId(0), UnitId(5), UnitId(3)] {
         s.mechanics.triggers.push(hook(
             owner,
             AfterFrontCharacterAttacked,
@@ -267,8 +277,8 @@ fn personal_and_nested_reactions_never_impersonate_the_team_counter() {
     }
     let r = simulate(&s, 7).unwrap();
     assert_eq!(r.actions, 1);
-    close(state(&r, "defender").hp, 999.);
-    close(state(&r, "attacker").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 999.);
+    close(state(&r, UnitId(3)).hp, 1000.);
 }
 
 #[test]
@@ -278,7 +288,7 @@ fn shielded_and_revived_targets_qualify_but_permanent_deaths_do_not() {
         s.allies[0].initial_hp = 1.;
         match status {
             "shield" => s.mechanics.triggers.push(hook(
-                "front",
+                UnitId(0),
                 BattleEvent::BattleStart,
                 vec![Effect::Shield {
                     scale: Scale::Attack,
@@ -299,14 +309,14 @@ fn shielded_and_revived_targets_qualify_but_permanent_deaths_do_not() {
             _ => {}
         }
         s.mechanics.triggers.push(hook(
-            "defender",
+            UnitId(1),
             AfterFrontCharacterAttacked,
             vec![request(Cancel)],
         ));
         let r = simulate(&s, 42).unwrap();
-        assert_eq!(state(&r, "front").alive, status != "dead");
+        assert_eq!(state(&r, UnitId(0)).alive, status != "dead");
         close(
-            state(&r, "attacker").hp,
+            state(&r, UnitId(3)).hp,
             if status == "dead" { 1000. } else { 900. },
         );
     }
@@ -336,14 +346,14 @@ fn dot_and_additional_hit_do_not_register_an_attacked_front_recipient() {
             },
         ],
     }]);
-    profiles(&mut s, &["attacker", "front"], Element::Thunder);
+    profiles(&mut s, &[UnitId(3), UnitId(0)], Element::Thunder);
     s.mechanics.triggers.push(hook(
-        "defender",
+        UnitId(1),
         AfterFrontTargetAttacked,
         vec![request(Cancel)],
     ));
     let r = simulate(&s, 7).unwrap();
-    close(state(&r, "front").hp, 980.);
+    close(state(&r, UnitId(0)).hp, 980.);
     assert_eq!(r.actions, 1);
 }
 
@@ -358,7 +368,7 @@ fn counter_must_be_a_unique_enemy_targeted_follow_up() {
             _ => actions[1].effects = vec![damage(10., Target::AllEnemies)],
         }
         s.mechanics.triggers.push(hook(
-            "defender",
+            UnitId(1),
             AfterFrontCharacterAttacked,
             vec![request(Cancel)],
         ));
@@ -394,13 +404,17 @@ mod recorded {
         }
     }
 
-    fn play(s: &Scenario, replacement: Option<&str>, skips: usize) -> Result<BattleResult, String> {
+    fn play(
+        s: &Scenario,
+        replacement: Option<UnitId>,
+        skips: usize,
+    ) -> Result<BattleResult, String> {
         let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap())?;
         let skip = json!({"point":"insert","choice":{"kind":"skip"}});
         let mut steps = vec![
             skip.clone(),
             json!({"point":"normal_turn","choice":{
-                "kind":"action","actor":"attacker","action":"attack","target":"front"
+                "kind":"action","actor":3,"action":"attack","target":0
             }}),
         ];
         steps.extend(vec![skip; skips]);
@@ -408,7 +422,7 @@ mod recorded {
             .into_iter()
             .map(|target| {
                 json!({
-                    "step":2, "actor":"defender", "action":"counter",
+                    "step":2, "actor":1, "action":"counter",
                     "result":{"kind":"uniform_enemy","target":target}
                 })
             })
@@ -431,7 +445,7 @@ mod recorded {
         s.allies[1].actions[1].sp_cost = 1;
         s.ally_skill_points.initial = 2;
         s.mechanics.triggers.push(hook(
-            "defender",
+            UnitId(1),
             AfterFrontCharacterAttacked,
             vec![request(on_invalid)],
         ));
@@ -441,7 +455,7 @@ mod recorded {
     #[test]
     fn retains_the_original_source_or_reselects_on_execution_after_death_or_target_lock() {
         let original = play(&paid(RandomEnemy), None, 1).unwrap();
-        close(state(&original, "attacker").hp, 900.);
+        close(state(&original, UnitId(3)).hp, 900.);
         for lethal in [true, false] {
             let mut s = paid(RandomEnemy);
             let invalidate = if lethal {
@@ -456,12 +470,12 @@ mod recorded {
                 )
             };
             s.waves[0][1].actions[0].effects.push(invalidate);
-            let error = play(&s, Some("attacker"), 1).unwrap_err();
+            let error = play(&s, Some(UnitId(3)), 1).unwrap_err();
             assert!(error.contains("illegal uniform_enemy target"), "{error}");
-            let r = play(&s, Some("right"), 1).unwrap();
-            close(state(&r, "right").hp, 900.);
-            close(state(&r, "left").hp, 500.);
-            close(state(&r, "defender").energy, 20.);
+            let r = play(&s, Some(UnitId(4)), 1).unwrap();
+            close(state(&r, UnitId(4)).hp, 900.);
+            close(state(&r, UnitId(2)).hp, 500.);
+            close(state(&r, UnitId(1)).energy, 20.);
             assert_eq!(r.ally_skill_points, 1);
         }
     }
@@ -508,14 +522,14 @@ mod recorded {
             assert_eq!(
                 r.events
                     .iter()
-                    .filter(|e| e.kind == "request_queued" && e.actor == "defender")
+                    .filter(|e| e.kind == "request_queued" && e.actor == EventId::Unit(UnitId(1)))
                     .count(),
                 1,
                 "{reason}"
             );
             assert_eq!(r.actions, 1, "{reason}");
             assert_eq!(r.ally_skill_points, s.ally_skill_points.initial);
-            close(state(&r, "defender").energy, s.allies[1].initial_energy);
+            close(state(&r, UnitId(1)).energy, s.allies[1].initial_energy);
         }
     }
 }

@@ -81,7 +81,7 @@ pub(super) fn install(
     }
     scene.disable_energy();
     scene.add_action(skill(input, i));
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     scene.set_automatic();
     let bonus = |property, value| PropertyChange {
         property,
@@ -146,15 +146,10 @@ pub(super) fn install(
         target,
         stacks: n(1.),
     };
-    let trigger = |event, subject, action, effects| Trigger {
-        owner: owner.clone(),
-        event,
-        subject,
+    let trigger = |event, subject: Option<UnitId>, action, effects| Trigger {
+        subject: subject.map(Into::into),
         action,
-        effects,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+        ..Trigger::new(owner, event, effects)
     };
     let opening = vec![
         apply(&form_id, Target::SelfUnit),
@@ -163,7 +158,7 @@ pub(super) fn install(
     // 开场增益先于默认档的速度快照，复活时仍按原监听恢复。
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
     scene.add_triggers([
-        trigger(BattleEvent::Revive, Some(owner.clone()), None, opening),
+        trigger(BattleEvent::Revive, Some(owner), None, opening),
         trigger(
             BattleEvent::MemospriteEnter,
             None,
@@ -172,7 +167,7 @@ pub(super) fn install(
         ),
         trigger(
             BattleEvent::Death,
-            Some(owner.clone()),
+            Some(owner),
             None,
             vec![Effect::RemoveModifier {
                 id: team_id,
@@ -183,8 +178,7 @@ pub(super) fn install(
     ]);
     if input.eidolons >= 6 {
         // PC01_LuckListen 按攻击清零，在收尾时从实际命中的目标中选取生命上限最高者。
-        let listen =
-            |event, effect| trigger(event, Some(owner.clone()), Some(SKILL.into()), vec![effect]);
+        let listen = |event, effect| trigger(event, Some(owner), Some(SKILL.into()), vec![effect]);
         scene.add_triggers([
             listen(BattleEvent::AttackStart, DAMAGE.set(n(0.))),
             listen(

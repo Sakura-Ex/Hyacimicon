@@ -23,10 +23,10 @@
 //! use battle_core::model::{InsertActionPriority, Mechanics, RequestKind};
 //!
 //! let mut rules = Mechanics::default();
-//! rules.set_insert_action_priority("甲", RequestKind::Ultimate, "终结技", InsertActionPriority::Normal);
-//! rules.set_insert_action_priority("甲", RequestKind::FreeUltimate, "终结技", InsertActionPriority::Assist);
-//! rules.set_insert_action_priority("甲", RequestKind::FreeUltimate, "终结技", InsertActionPriority::Chain);
-//! let entries = &rules.insert_action_priorities["甲"];
+//! rules.set_insert_action_priority(battle_core::model::UnitId(0), RequestKind::Ultimate, "终结技", InsertActionPriority::Normal);
+//! rules.set_insert_action_priority(battle_core::model::UnitId(0), RequestKind::FreeUltimate, "终结技", InsertActionPriority::Assist);
+//! rules.set_insert_action_priority(battle_core::model::UnitId(0), RequestKind::FreeUltimate, "终结技", InsertActionPriority::Chain);
+//! let entries = &rules.insert_action_priorities[&battle_core::model::UnitId(0)];
 //! assert_eq!(entries.len(), 2);
 //! assert_eq!(entries[0].priority, InsertActionPriority::Normal);
 //! assert_eq!(entries[1].priority, InsertActionPriority::Chain);

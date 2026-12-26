@@ -608,11 +608,11 @@ fn targeting(
         if scene.line_row(index) != Some(BattleRow::Front) {
             continue;
         }
-        let id = &unit.id;
-        let Some(s) = team.scores.get(id) else {
+        let id = unit.id;
+        let Some(s) = team.scores.get(&id) else {
             // 缺少标签时优先队友，同分沿用引擎的攻击力排序。
             if index == scene.index() {
-                weights.insert(id.clone(), -1.);
+                weights.insert(id, -1.);
             }
             continue;
         };
@@ -633,7 +633,7 @@ fn targeting(
                 score * 0.001
             };
         }
-        weights.insert(id.clone(), score);
+        weights.insert(id, score);
     }
     scene.set_ally_target(SKILL.name(), Some(weights));
     scene.prefer_weak_break_blast(BASIC, Element::Quantum, false);

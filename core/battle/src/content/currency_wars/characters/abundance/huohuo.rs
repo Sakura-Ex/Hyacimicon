@@ -44,19 +44,6 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger {
-        owner: String::new(),
-        event,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    }
-}
-
 fn bonus(property: Property, value: f64) -> PropertyChange {
     PropertyChange {
         property,
@@ -177,7 +164,8 @@ fn burn(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Res
         target: EventTarget,
     };
     // 按受击者读取整次攻击的原伤害，收尾结算一次，归属原攻击者。
-    scene.add_trigger(trigger(
+    scene.add_trigger(Trigger::new(
+        scene.owner(),
         BattleEvent::UnitAttacked,
         vec![when(
             Condition::All {
@@ -200,7 +188,8 @@ fn burn(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Res
         )],
     ));
     // 转移保留剩余回合与层数。按当前生命降序跳过已有灵灼的目标，成功后原状态被移走。
-    scene.add_trigger(trigger(
+    scene.add_trigger(Trigger::new(
+        scene.owner(),
         BattleEvent::EnemyDefeated,
         vec![Effect::WithTargets {
             selection: highest(None),
@@ -249,7 +238,8 @@ pub(crate) fn install(
         1,
         Some(2),
     )?;
-    let mut lock = trigger(
+    let mut lock = Trigger::new(
+        scene.owner(),
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
@@ -270,8 +260,12 @@ pub(crate) fn install(
         define(scene, TEAM, properties, 1, None)?;
         let aura = || vec![apply(HEAL, SelfUnit), apply(TEAM, Target::AllAllies)];
         scene.add_opening(priority::EnterBattle::CharacterBuff, aura());
-        scene.add_speed_aura(trigger(BattleEvent::Revive, aura()));
-        scene.add_trigger(trigger(BattleEvent::MemospriteEnter, aura()));
+        scene.add_speed_aura(Trigger::new(scene.owner(), BattleEvent::Revive, aura()));
+        scene.add_trigger(Trigger::new(
+            scene.owner(),
+            BattleEvent::MemospriteEnter,
+            aura(),
+        ));
     }
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);

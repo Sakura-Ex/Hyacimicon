@@ -103,9 +103,9 @@ fn define(
 }
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
     scene.add_trigger(Trigger {
-        owner: scene.owner().to_owned(),
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| scene.owner().to_owned()),
+        subject: own.then(|| scene.owner().into()),
         effects,
         action: None,
         uses: 0,

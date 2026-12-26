@@ -6,22 +6,26 @@ use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
+const ALLY_A: UnitId = UnitId(0);
+const ALLY_B: UnitId = UnitId(1);
+const ALLY_C: UnitId = UnitId(2);
+const HUOHUO: UnitId = UnitId(3);
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("huo", id, Some(0.))
+    super::build_at(HUOHUO, id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = quantum_scene(
         vec![
-            (unit("a", 1.), Front),
-            (unit("b", 1.), Front),
-            (unit("c", 1.), Front),
-            (unit("huo", 100.), row),
+            (unit(ALLY_A, 1.), Front),
+            (unit(ALLY_B, 1.), Front),
+            (unit(ALLY_C, 1.), Front),
+            (unit(HUOHUO, 100.), row),
         ],
         n,
     );
     super::add_elements(&mut s, &[Element::Wind]);
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
     }
     s.ally_skill_points.initial = 3;
     s
@@ -53,10 +57,10 @@ fn basic_targets_one_enemy_and_uses_hp_in_both_front_forms() {
         let mut b = build(id);
         b.stars = stars;
         let s = scene(b, Front, 2);
-        let r = play(&s, &[(3, Basic, Some("f1"))]);
+        let r = play(&s, &[(3, Basic, Some(UnitId(5)))]);
         close(loss(&r, 0), 0.);
         close(loss(&r, 1), 500. * power);
-        close(state(&r, "huo").energy, 20.);
+        close(state(&r, HUOHUO).energy, 20.);
         assert_eq!(r.ally_skill_points, 4);
     }
 }
@@ -80,12 +84,12 @@ fn enhanced_skill_heals_selected_ally_and_positions_on_both_sides() {
         }
         s.allies[3].initial_hp = 300.;
         let s = install(s, b);
-        let r = play(&s, &[(3, Skill, Some("b"))]);
-        close(state(&r, "a").hp, 100. + near);
-        close(state(&r, "b").hp, 100. + main);
-        close(state(&r, "c").hp, 100. + near);
-        close(state(&r, "huo").hp, 300.);
-        close(state(&r, "huo").energy, 30.);
+        let r = play(&s, &[(3, Skill, Some(ALLY_B))]);
+        close(state(&r, ALLY_A).hp, 100. + near);
+        close(state(&r, ALLY_B).hp, 100. + main);
+        close(state(&r, ALLY_C).hp, 100. + near);
+        close(state(&r, HUOHUO).hp, 300.);
+        close(state(&r, HUOHUO).energy, 30.);
         assert_eq!(r.ally_skill_points, 2);
     }
 }
@@ -102,10 +106,10 @@ fn ultimate_uses_each_recipients_energy_cap_and_excludes_caster() {
         }
         let s = install(s, b);
         let r = play(&s, &[(3, Ultimate, None)]);
-        for (id, cap) in [("a", 100.), ("b", 159.), ("c", 160.)] {
+        for (id, cap) in [(ALLY_A, 100.), (ALLY_B, 159.), (ALLY_C, 160.)] {
             close(state(&r, id).energy, cap * ratio);
         }
-        close(state(&r, "huo").energy, 5.);
+        close(state(&r, HUOHUO).energy, 5.);
         close(r.elapsed_av, 0.);
     }
 }
@@ -146,18 +150,18 @@ fn opening_provision_heals_actor_then_lowest_then_remaining_half_hp_allies() {
     s.allies[1].initial_hp = 100.;
     s.allies[2].initial_hp = 500.;
     let r = simulate(&install(s, b), 42).unwrap();
-    close(state(&r, "a").hp, 765.);
-    close(state(&r, "b").hp, 430.);
-    close(state(&r, "c").hp, 665.);
-    close(state(&r, "huo").energy, 30.);
+    close(state(&r, ALLY_A).hp, 765.);
+    close(state(&r, ALLY_B).hp, 430.);
+    close(state(&r, ALLY_C).hp, 665.);
+    close(state(&r, HUOHUO).energy, 30.);
 }
 
 #[test]
 fn an_inactive_zero_speed_backliner_has_no_inferred_speed_base() {
     let mut s = raw(Back, 1);
     s.allies[3].stats.speed = 0.;
-    s.mechanics.inactive_turns.insert("huo".into());
-    s.mechanics.base_speed.remove("huo");
+    s.mechanics.inactive_turns.insert(HUOHUO);
+    s.mechanics.base_speed.remove(&HUOHUO);
     let mut b = build(121702);
     b.eidolons = 1;
     b.initial_energy = Some(140.);
@@ -165,11 +169,11 @@ fn an_inactive_zero_speed_backliner_has_no_inferred_speed_base() {
     for base in [None, Some(90.), Some(0.)] {
         let mut s = s.clone();
         if let Some(value) = base {
-            s.mechanics.base_speed.insert("huo".into(), value);
+            s.mechanics.base_speed.insert(HUOHUO, value);
         }
         let s = install(s, b.clone());
         assert_eq!(
-            s.mechanics.base_speed.get("huo").copied(),
+            s.mechanics.base_speed.get(&HUOHUO).copied(),
             base.map(|v| v * 1.6)
         );
         if base == Some(0.) {
@@ -177,8 +181,8 @@ fn an_inactive_zero_speed_backliner_has_no_inferred_speed_base() {
             continue;
         }
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "huo").speed, 0.);
-        close(state(&r, "b").energy, 20.);
+        close(state(&r, HUOHUO).speed, 0.);
+        close(state(&r, ALLY_B).energy, 20.);
     }
 }
 
@@ -193,11 +197,11 @@ fn back_heal_scales_by_star_and_excludes_the_back_row() {
             u.initial_hp = 500.;
         }
         let r = simulate(&install(s, b), 42).unwrap();
-        for id in ["a", "b", "c"] {
+        for id in [ALLY_A, ALLY_B, ALLY_C] {
             close(state(&r, id).hp, 500. + heal);
         }
-        close(state(&r, "huo").hp, 500.);
-        close(state(&r, "huo").energy, 3.);
+        close(state(&r, HUOHUO).hp, 500.);
+        close(state(&r, HUOHUO).energy, 3.);
     }
 }
 
@@ -213,7 +217,7 @@ fn spirit_burn_finds_highest_current_hp_and_adjacent_enemies_without_an_attack()
         strike(&mut s, 130.);
         let mut s = install(s, b);
         let before = simulate(&s, 42).unwrap();
-        close(state(&before, "huo").energy, 33.);
+        close(state(&before, HUOHUO).energy, 33.);
         for i in 0..4 {
             close(loss(&before, i), if i == 1 { -5000. } else { 0. });
         }
@@ -276,9 +280,9 @@ fn back_ultimate_restores_other_allies_energy_and_attack() {
         s.max_actions = 2;
         let r = simulate(&install(s, b), 42).unwrap();
         close(loss(&r, 0), expected);
-        close(state(&r, "a").energy, 30.);
-        close(state(&r, "b").energy, 20.);
-        close(state(&r, "huo").energy, 8.);
+        close(state(&r, ALLY_A).energy, 30.);
+        close(state(&r, ALLY_B).energy, 20.);
+        close(state(&r, HUOHUO).energy, 8.);
     }
 }
 
@@ -287,7 +291,7 @@ fn automatic_forms_replay_all_ranks_and_stars() {
     for (id, row) in [(1217, Front), (121702, Front), (121702, Back)] {
         for stars in 1..=if id == 1217 { 1 } else { 3 } {
             for rank in 0..=6 {
-                let mut b = CharacterBuild::new("huo", id);
+                let mut b = CharacterBuild::new(HUOHUO, id);
                 b.eidolons = rank;
                 b.stars = stars;
                 let mut s = raw(row, 3);
@@ -301,7 +305,7 @@ fn automatic_forms_replay_all_ranks_and_stars() {
                 let s = install(s, b);
                 let r = simulate(&s, 42).unwrap();
                 assert!(r.actions >= 10);
-                assert!(state(&r, "b").hp > 0.);
+                assert!(state(&r, ALLY_B).hp > 0.);
                 assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
             }
         }
@@ -323,10 +327,10 @@ fn attacked(stars: u8, amount: f64, actions: u32) -> BattleResult {
 fn charm_checks_exact_thirty_percent_and_heals_each_front_ally_once() {
     for (amount, hp) in [(699., 301.), (700., 790.), (800., 760.)] {
         let r = attacked(1, amount, 4);
-        for id in ["a", "b", "c"] {
+        for id in [ALLY_A, ALLY_B, ALLY_C] {
             close(state(&r, id).hp, hp);
         }
-        close(state(&r, "huo").hp, 1000. - amount);
+        close(state(&r, HUOHUO).hp, 1000. - amount);
     }
 }
 
@@ -343,14 +347,14 @@ fn charms_save_a_whole_team_but_eventually_run_out() {
         let count = if stars == 3 { 2. } else { 1. };
         s.max_av = 10. * count + 1.;
         let r = simulate(&s, 42).unwrap();
-        for id in ["a", "b", "c"] {
+        for id in [ALLY_A, ALLY_B, ALLY_C] {
             assert!(state(&r, id).alive);
             let expected = [700., 800., 900.][usize::from(stars - 1)];
             assert!((state(&r, id).hp - expected).abs() <= 1.);
         }
         s.max_av += 10.;
         let r = simulate(&s, 42).unwrap();
-        for id in ["a", "b", "c"] {
+        for id in [ALLY_A, ALLY_B, ALLY_C] {
             assert!(!state(&r, id).alive);
         }
     }
@@ -399,8 +403,8 @@ fn back_provision_dispels_six_debuffs_across_team_and_stops() {
     }
     s.max_actions = 4;
     let r = simulate(&install(s, build(121702)), 42).unwrap();
-    let remaining: usize = ["a", "b", "c"]
-        .iter()
+    let remaining: usize = [ALLY_A, ALLY_B, ALLY_C]
+        .into_iter()
         .map(|id| {
             state(&r, id)
                 .modifiers
@@ -438,7 +442,7 @@ fn spirit_burn_reduces_the_marked_enemys_damage() {
     s.waves[0][0].actions = vec![action("hit", vec![damage(100., Target::AllEnemies)])];
     s.max_actions = 2;
     let r = simulate(&install(s, build(121702)), 42).unwrap();
-    close(state(&r, "a").hp, 904.);
+    close(state(&r, ALLY_A).hp, 904.);
 }
 
 #[test]
@@ -451,13 +455,13 @@ fn killing_a_holder_moves_burn_to_the_healthiest_unmarked_enemy() {
     s.allies[0].actions = vec![action("kill", vec![damage(7000., Target::AbilityTarget)])];
     s.max_actions = 2;
     let s = install(s, build(121702));
-    let r = play(&s, &[(0, Basic, Some("f4"))]);
-    assert!(!state(&r, "f4").alive);
+    let r = play(&s, &[(0, Basic, Some(UnitId(8)))]);
+    assert!(!state(&r, UnitId(8)).alive);
     for (i, layers) in [0, 0, 1, 1].into_iter().enumerate() {
-        let n: u32 = state(&r, &format!("f{i}"))
+        let n: u32 = state(&r, s.waves[0][i].id)
             .modifiers
             .iter()
-            .filter(|m| m.source == "huo")
+            .filter(|m| m.source == EventId::Unit(HUOHUO))
             .map(|m| m.stacks)
             .sum();
         assert_eq!(n, layers);
@@ -473,8 +477,8 @@ fn heal_trace_grants_one_energy_per_recipient_including_repeated_heals() {
     s.allies[0].stats.speed = 200.;
     s.allies[0].initial_hp = 100.;
     let r = simulate(&install(s, b), 42).unwrap();
-    close(state(&r, "a").hp, 595.);
-    close(state(&r, "huo").energy, 33.);
+    close(state(&r, ALLY_A).hp, 595.);
+    close(state(&r, HUOHUO).energy, 33.);
 }
 
 #[test]
@@ -487,7 +491,7 @@ fn back_second_rank_heals_under_the_old_debuff_before_cleansing_it() {
     let mut s = install(raw(Back, 1), b);
     s.mechanics
         .dynamic_values
-        .get_mut("huo")
+        .get_mut(&HUOHUO)
         .unwrap()
         .insert("huohuo.back.charms".into(), 0.);
     s.allies[0].initial_hp = 200.;
@@ -516,13 +520,13 @@ fn back_second_rank_heals_under_the_old_debuff_before_cleansing_it() {
         vec![weak, damage(2000., Target::EnemyLowestHp)],
     )];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "a").hp, 250.);
-    assert!(!state(&r, "a")
+    close(state(&r, ALLY_A).hp, 250.);
+    assert!(!state(&r, ALLY_A)
         .modifiers
         .iter()
         .any(|m| m.id.ends_with("reduced")));
     close(
-        state(&r, "huo").dynamic_values[&"huohuo.back.revives".into()],
+        state(&r, HUOHUO).dynamic_values[&"huohuo.back.revives".into()],
         1.,
     );
 }
@@ -540,9 +544,9 @@ fn back_ultimate_replenishes_charms_before_two_separate_revives() {
     for (t, count) in [(11., 3), (21., 3), (31., 2), (41., 0)] {
         s.max_av = t;
         let r = simulate(&s, 42).unwrap();
-        let alive = ["a", "b", "c"]
+        let alive = [ALLY_A, ALLY_B, ALLY_C]
             .into_iter()
-            .filter(|id| state(&r, id).alive)
+            .filter(|&id| state(&r, id).alive)
             .count();
         assert_eq!(alive, count, "t={t}");
     }
@@ -551,7 +555,7 @@ fn back_ultimate_replenishes_charms_before_two_separate_revives() {
 #[test]
 fn back_healing_respects_front_blade_conversion_in_either_install_order() {
     let mut blade = build(120502);
-    blade.owner = "b".into();
+    blade.owner = ALLY_B;
     let mut members = [blade, build(121702)];
     for _ in 0..2 {
         let mut s = raw(Back, 1);
@@ -560,8 +564,8 @@ fn back_healing_respects_front_blade_conversion_in_either_install_order() {
         s.install_lineup_with_fixed_allies(&members, TeamBuild::default())
             .unwrap();
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "a").hp, 665.);
-        close(state(&r, "b").hp, 917.5);
+        close(state(&r, ALLY_A).hp, 665.);
+        close(state(&r, ALLY_B).hp, 917.5);
         members.reverse();
     }
 }
@@ -585,7 +589,7 @@ fn technique_reduces_enemy_attack_for_two_turns() {
     )];
     s.max_actions = 3;
     let r = simulate(&install(s, b), 42).unwrap();
-    close(state(&r, "a").hp, 975.);
+    close(state(&r, ALLY_A).hp, 975.);
 }
 
 #[test]
@@ -595,10 +599,10 @@ fn active_provision_saves_a_skill_point_on_auto_but_allows_manual_refresh() {
     let mut s = scene(b, Front, 1);
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.ally_skill_points, 4);
-    let r = play(&s, &[(3, Skill, Some("b"))]);
+    let r = play(&s, &[(3, Skill, Some(ALLY_B))]);
     assert_eq!(r.ally_skill_points, 2);
     close(
-        state(&r, "huo").dynamic_values[&"huohuo.divine_turns".into()],
+        state(&r, HUOHUO).dynamic_values[&"huohuo.divine_turns".into()],
         3.,
     );
     s.max_actions = 2;
@@ -616,9 +620,9 @@ fn a_charm_is_still_available_when_an_action_end_heal_removes_the_need() {
     s.max_actions = 5;
     let mut s = install(s, build(121702));
     s.mechanics.register_trigger(Trigger {
-        subject: Some("f0".into()),
+        subject: Some(UnitId(4).into()),
         ..Trigger::new(
-            "a",
+            ALLY_A,
             BattleEvent::ActionEnd,
             vec![Effect::Heal {
                 scale: Scale::MaxHp,
@@ -629,9 +633,9 @@ fn a_charm_is_still_available_when_an_action_end_heal_removes_the_need() {
         )
     });
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "a").hp, 350.);
+    close(state(&r, ALLY_A).hp, 350.);
     close(
-        state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+        state(&r, HUOHUO).dynamic_values[&"huohuo.back.charms".into()],
         1.,
     );
 }
@@ -660,10 +664,10 @@ fn a_charm_protects_one_complete_action_and_is_spent_before_the_next() {
         s.max_actions = actions;
         let r = simulate(&install(s, b), 42).unwrap();
         close(
-            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+            state(&r, HUOHUO).dynamic_values[&"huohuo.back.charms".into()],
             remaining,
         );
-        for id in ["a", "b", "c"] {
+        for id in [ALLY_A, ALLY_B, ALLY_C] {
             assert_eq!(state(&r, id).alive, expected);
         }
     }
@@ -683,9 +687,9 @@ fn back_charm_rechecks_after_a_self_cost_and_phase_change() {
         s.max_actions = 8;
         super::phase_first_enemy(&mut s, hp, false);
         let r = simulate(&install(s, build(121702)), 42).unwrap();
-        close(state(&r, "a").hp, 775.);
+        close(state(&r, ALLY_A).hp, 775.);
         close(
-            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+            state(&r, HUOHUO).dynamic_values[&"huohuo.back.charms".into()],
             0.,
         );
         assert_eq!(r.actions, 1);
@@ -732,9 +736,9 @@ fn charm_accepts_unselectable_characters_and_living_unselectable_enemies() {
         s.max_av = 21.;
         s.max_actions = 5;
         let r = simulate(&install(s, build(121702)), 42).unwrap();
-        close(state(&r, "a").hp, 790.);
+        close(state(&r, ALLY_A).hp, 790.);
         close(
-            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+            state(&r, HUOHUO).dynamic_values[&"huohuo.back.charms".into()],
             0.,
         );
         assert_eq!(r.actions, 1);

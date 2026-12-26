@@ -1,4 +1,4 @@
-//! 阿格莱雅与当前衣匠的战斗规则。单位索引只在本场有效，重新召唤时绑定新实例。
+//! 阿格莱雅与当前衣匠的战斗规则。重召时将衣匠绑定到新实例，织线仍指向原命中目标。
 use super::weaving_keys as key;
 use crate::{
     content::characters::n, content::prelude::*, elements::Element,
@@ -16,10 +16,10 @@ const ACTIONS: [(ActionKey, ActionKind); 4] = [
 /// 每位主人独立保存当前衣匠、织线目标、速度层数与二魂的连续行动层数。
 #[derive(Clone)]
 pub(crate) struct Aglaea {
-    owner: usize,
-    sprite: Option<usize>,
+    owner: UnitId,
+    sprite: Option<UnitId>,
     supreme: bool,
-    mark: Option<usize>,
+    mark: Option<UnitId>,
     speed_stacks: u8,
     build: AglaeaBuild,
     pierce: u8,
@@ -28,17 +28,12 @@ pub(crate) struct Aglaea {
 /// 一次攻击组的结算结果。先结算回能与织线附伤，再检查当前衣匠能否叠层。
 pub(crate) struct AttackGroupOutcome {
     pub energy: f64,
-    pub extra_target: Option<usize>,
+    pub extra_target: Option<UnitId>,
     stack: bool,
 }
 
 impl Aglaea {
     pub(crate) const ELEMENT: Element = Element::Thunder;
-    pub(crate) const SPRITE_SUFFIX: &str = "garmentmaker";
-
-    pub(crate) fn sprite_id(owner: &str) -> String {
-        format!("{owner}/{}", Self::SPRITE_SUFFIX)
-    }
 
     pub(crate) fn owner_action(action: &Action) -> bool {
         ACTIONS.iter().any(|&(id, _)| action.id == id.name())
@@ -48,12 +43,22 @@ impl Aglaea {
         action.id == key::SPRITE_SKILL.name()
     }
 
-    pub(crate) fn valid_actions(owner: &[Action], sprite: &[Action]) -> bool {
+    /// 回放可同时包含多位阿格莱雅，强化普攻的连携对象须与主人登记的衣匠一致。
+    pub(crate) fn valid_actions(owner: &[Action], sprite: &Unit) -> bool {
+        let partners = owner
+            .iter()
+            .filter(|a| a.id == key::ENHANCED.name())
+            .flat_map(|a| &a.effects)
+            .filter_map(|effect| match effect {
+                Effect::LinkedAttackInstance { memosprite, .. } => Some(*memosprite),
+                _ => None,
+            });
         owner.len() == ACTIONS.len()
             && ACTIONS
                 .iter()
                 .all(|&(id, kind)| owner.iter().any(|a| a.id == id.name() && a.kind == kind))
-            && matches!(sprite, [a] if Self::sprite_action(a) && a.kind == ActionKind::Skill)
+            && partners.eq([sprite.id])
+            && matches!(sprite.actions.as_slice(), [a] if Self::sprite_action(a) && a.kind == ActionKind::Skill)
     }
 
     pub(crate) fn valid_owner(row: Option<BattleRow>, energy: f64, custom_resource: bool) -> bool {
@@ -92,7 +97,7 @@ impl Aglaea {
             })
     }
 
-    pub(crate) fn new(owner: usize, build: AglaeaBuild) -> Self {
+    pub(crate) fn new(owner: UnitId, build: AglaeaBuild) -> Self {
         Self {
             owner,
             build,
@@ -104,15 +109,15 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn owner(&self) -> usize {
+    pub(crate) fn owner(&self) -> UnitId {
         self.owner
     }
 
-    pub(crate) fn sprite(&self) -> Option<usize> {
+    pub(crate) fn sprite(&self) -> Option<UnitId> {
         self.sprite
     }
 
-    pub(crate) fn marked(&self, target: usize) -> bool {
+    pub(crate) fn marked(&self, target: UnitId) -> bool {
         self.mark == Some(target)
     }
 
@@ -120,7 +125,7 @@ impl Aglaea {
         self.speed_stacks
     }
 
-    pub(crate) fn member(&self, i: usize) -> bool {
+    pub(crate) fn member(&self, i: UnitId) -> bool {
         self.owner == i || self.sprite == Some(i)
     }
 
@@ -128,7 +133,7 @@ impl Aglaea {
         self.supreme
     }
 
-    pub(crate) fn allows(&self, actor: usize, action: ActionKey) -> bool {
+    pub(crate) fn allows(&self, actor: UnitId, action: ActionKey) -> bool {
         actor != self.owner
             || match action {
                 key::ENHANCED => self.supreme(),
@@ -157,11 +162,11 @@ impl Aglaea {
         })
     }
 
-    pub(crate) fn mark_after_technique(&mut self, target: Option<usize>) {
+    pub(crate) fn mark_after_technique(&mut self, target: Option<UnitId>) {
         self.mark = target;
     }
 
-    pub(crate) fn before_action(&mut self, actor: Option<usize>) {
+    pub(crate) fn before_action(&mut self, actor: Option<UnitId>) {
         if self.build.eidolons >= 2 {
             self.pierce = if actor.is_some_and(|i| self.member(i)) {
                 (self.pierce + 1).min(3)
@@ -171,7 +176,7 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn preferred_target(&self, actor: usize, action: ActionKey) -> Option<usize> {
+    pub(crate) fn preferred_target(&self, actor: UnitId, action: ActionKey) -> Option<UnitId> {
         if self.member(actor) && matches!(action, key::BASIC | key::ENHANCED | key::SPRITE_SKILL) {
             self.mark
         } else {
@@ -182,9 +187,9 @@ impl Aglaea {
     /// 自动战技在没有衣匠时召唤，已有衣匠时暂按生命低于一半治疗。
     pub(crate) fn auto(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: ActionKey,
-        hp: impl FnOnce(usize) -> (f64, f64),
+        hp: impl FnOnce(UnitId) -> (f64, f64),
     ) -> bool {
         self.owner != actor
             || action != key::SKILL
@@ -194,7 +199,7 @@ impl Aglaea {
             })
     }
 
-    pub(crate) fn enter(&mut self, sprite: usize) {
+    pub(crate) fn enter(&mut self, sprite: UnitId) {
         self.sprite = Some(sprite);
     }
 
@@ -210,11 +215,11 @@ impl Aglaea {
         20.
     }
 
-    pub(crate) fn immune(&self, actor: usize, kind: StatusKind) -> bool {
+    pub(crate) fn immune(&self, actor: UnitId, kind: StatusKind) -> bool {
         kind == StatusKind::Control && self.sprite == Some(actor) && self.supreme()
     }
 
-    pub(crate) fn heal_ratio(&self, actor: usize, action: ActionKey) -> Option<f64> {
+    pub(crate) fn heal_ratio(&self, actor: UnitId, action: ActionKey) -> Option<f64> {
         if actor != self.owner {
             return None;
         }
@@ -243,11 +248,11 @@ impl Aglaea {
     // 攻击力、穿透和无视防御由衣匠动态继承，给主人加一次即可。
     pub(crate) fn attribute(
         &self,
-        actor: usize,
+        actor: UnitId,
         stat: Attribute,
         owner_alive: bool,
         base_speed: impl FnOnce() -> f64,
-        speed: impl Fn(usize) -> f64,
+        speed: impl Fn(UnitId) -> f64,
     ) -> f64 {
         match stat {
             Attribute::Vulnerability
@@ -274,9 +279,9 @@ impl Aglaea {
 
     pub(crate) fn mark_on_attack(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: ActionKey,
-        target: Option<usize>,
+        target: Option<UnitId>,
     ) {
         if self.owner == actor
             && self.sprite.is_some()
@@ -288,9 +293,9 @@ impl Aglaea {
 
     pub(crate) fn after_attack_group(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: ActionKey,
-        targets: &[usize],
+        targets: &[UnitId],
     ) -> Option<AttackGroupOutcome> {
         if self.sprite.is_none()
             || !self.member(actor)
@@ -332,7 +337,7 @@ impl Aglaea {
     }
 
     /// 织线结算可能改变在场实例，叠层时再取当前衣匠。
-    pub(crate) fn stack_after_group(&mut self, group: &AttackGroupOutcome) -> Option<usize> {
+    pub(crate) fn stack_after_group(&mut self, group: &AttackGroupOutcome) -> Option<UnitId> {
         let sprite = self.sprite.filter(|_| group.stack)?;
         let cap = self.stack_cap();
         self.speed_stacks = (self.speed_stacks + 1).min(cap);
@@ -341,7 +346,7 @@ impl Aglaea {
 
     pub(crate) fn pair_bonus(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: ActionKey,
         speed: impl FnOnce() -> f64,
         extra: impl FnOnce() -> f64,
@@ -364,7 +369,7 @@ impl Aglaea {
         Some(speed_bonus + extra())
     }
 
-    pub(crate) fn sprite_energy(&self, actor: usize, action: ActionKey) -> Option<f64> {
+    pub(crate) fn sprite_energy(&self, actor: UnitId, action: ActionKey) -> Option<f64> {
         (self.sprite == Some(actor) && action == key::SPRITE_SKILL).then_some(10.)
     }
 }

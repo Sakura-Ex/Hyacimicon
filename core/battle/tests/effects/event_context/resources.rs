@@ -16,11 +16,11 @@ fn points(value: f64) -> Effect {
     Effect::SkillPoints { amount: num(value) }
 }
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("basic", effects)];
     let mut s = scenario(
-        vec![hero, unit("helper", 1.0)],
-        vec![vec![unit("foe", 2.0)]],
+        vec![hero, unit(UnitId(1), 1.0)],
+        vec![vec![unit(UnitId(2), 2.0)]],
     );
     s.max_actions = 1;
     s
@@ -36,7 +36,7 @@ fn with_ultimate(initial: f64, effects: Vec<Effect>) -> Scenario {
     });
     s.mechanics
         .resources
-        .insert("hero".into(), ResourceDefinition::paid(initial, 12., 6.));
+        .insert(UnitId(0), ResourceDefinition::paid(initial, 12., 6.));
     s
 }
 
@@ -53,23 +53,23 @@ fn ultimate_resource_clamps_separately_and_never_emits_energy_events() {
         let mut s = with_ultimate(5.5, vec![charge(E::Variable { key: "gain".into() })]);
         s.mechanics
             .dynamic_values
-            .insert("hero".into(), [("gain".into(), delta)].into());
+            .insert(UnitId(0), [("gain".into(), delta)].into());
         for event in [BattleEvent::EnergySpent, BattleEvent::EnergyGained] {
             s.mechanics.triggers.push(hook(
-                "helper",
+                UnitId(1),
                 event,
                 vec![record("energy", EventValue::ResourceAmount)],
             ));
         }
         let first = simulate(&s, 42).unwrap();
-        assert_eq!(state(&first, "hero").ultimate_resource, Some(before));
+        assert_eq!(state(&first, UnitId(0)).ultimate_resource, Some(before));
         s.max_actions = 2;
         s.max_av = 110.;
         let r = simulate(&s, 42).unwrap();
-        let hero = state(&r, "hero");
+        let hero = state(&r, UnitId(0));
         assert_eq!(hero.ultimate_resource, Some(after));
         close(hero.energy, 0.);
-        assert!(!state(&r, "helper")
+        assert!(!state(&r, UnitId(1))
             .dynamic_values
             .contains_key(&"energy".into()));
         assert_eq!(r.ally_skill_points, if before >= 6. { 1 } else { 2 });
@@ -81,7 +81,7 @@ fn queued_ultimate_rechecks_its_own_resource_before_either_payment() {
     let mut s = with_ultimate(6., vec![reward(0.)]);
     s.allies[0].initial_energy = 100.;
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::BattleStart,
         vec![
             Effect::Request {
@@ -93,9 +93,9 @@ fn queued_ultimate_rechecks_its_own_resource_before_either_payment() {
         ],
     ));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "foe").hp, 1000.);
-    close(state(&r, "hero").energy, 100.);
-    assert_eq!(state(&r, "hero").ultimate_resource, Some(5.5));
+    close(state(&r, UnitId(2)).hp, 1000.);
+    close(state(&r, UnitId(0)).energy, 100.);
+    assert_eq!(state(&r, UnitId(0)).ultimate_resource, Some(5.5));
     assert_eq!(r.ally_skill_points, 2);
 }
 
@@ -116,19 +116,19 @@ fn replay_pays_the_ultimate_resource_once_from_either_decision_window() {
             steps.push(json!({"point":"insert","choice":{"kind":"skip"}}));
         }
         steps.push(json!({
-            "point":point, "choice":{"kind":"action","actor":"hero","action":"burst"},
+            "point":point, "choice":{"kind":"action","actor":0,"action":"burst"},
             "expect":[
-                {"offset":0,"kind":"request_queued","actor":"hero","amount":6.5},
-                {"offset":1,"kind":"ultimate_resource_cost","actor":"hero","target":"hero","action":"burst","amount":6},
-                {"offset":2,"kind":"ultimate_turn_start","actor":"hero","amount":0.5}
+                {"offset":0,"kind":"request_queued","actor":0,"amount":6.5},
+                {"offset":1,"kind":"ultimate_resource_cost","actor":0,"target":0,"action":"burst","amount":6},
+                {"offset":2,"kind":"ultimate_turn_start","actor":0,"amount":0.5}
             ],
-            "expect_after":{"units":[{"id":"hero","energy":0,"ultimate_resource":0.5}]}
+            "expect_after":{"units":[{"id":0,"energy":0,"ultimate_resource":0.5}]}
         }));
         let script: ReplayScript = serde_json::from_value(json!({
             "schema_version":1, "steps":steps, "random_outcomes":[],
-            "expect_opening":{"units":[{"id":"hero","energy":0,"ultimate_resource":6.5}]},
+            "expect_opening":{"units":[{"id":0,"energy":0,"ultimate_resource":6.5}]},
             "expect_result":{"actions":1,"state":{"ally_skill_points":1,"units":[
-                {"id":"hero","ultimate_resource":0.5},{"id":"foe","hp":990}
+                {"id":0,"ultimate_resource":0.5},{"id":2,"hp":990}
             ]}}
         }))
         .unwrap();
@@ -151,18 +151,25 @@ fn ultimate_resource_requires_a_unique_owner_valid_limits_and_one_payment_source
         (0., 12., f64::NAN),
     ] {
         let mut s = base.clone();
-        s.mechanics.resources.insert(
-            "hero".into(),
-            ResourceDefinition::paid(initial, maximum, cost),
-        );
+        s.mechanics
+            .resources
+            .insert(UnitId(0), ResourceDefinition::paid(initial, maximum, cost));
         assert!(BattleSession::new(&s, 42).is_err());
     }
     let mut s = base.clone();
-    s.waves.push(vec![unit("hero", 1.)]);
+    s.waves.push(vec![unit(UnitId(0), 1.)]);
     assert!(BattleSession::new(&s, 42).is_err());
     let mut s = base.clone();
-    s.allies[0].id = "other".into();
-    assert!(BattleSession::new(&s, 42).is_err());
+    let paid = s.mechanics.resources.remove(&UnitId(0)).unwrap();
+    s.mechanics.resources.insert(UnitId(9), paid);
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("unknown unit 9 in mechanics.resources"));
+    let paid = s.mechanics.resources.remove(&UnitId(9)).unwrap();
+    s.mechanics.resources.insert(UnitId(1), paid);
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("requires an ultimate"));
     let mut s = base;
     s.allies[0].actions[1].energy_cost = 1.;
     assert!(BattleSession::new(&s, 42)
@@ -179,10 +186,10 @@ fn ultimate_resource_requires_a_unique_owner_valid_limits_and_one_payment_source
 fn invalid_energy_is_rejected_before_the_first_action_even_for_later_waves() {
     for invalid in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut s = scene(vec![]);
-        s.waves.push(vec![unit("later", 1.0)]);
+        s.waves.push(vec![unit(UnitId(3), 1.0)]);
         s.waves[1][0].actions[0].energy_cost = invalid;
         let error = BattleSession::new(&s, 42).err().unwrap();
-        assert!(error.contains("energy_cost") && error.contains("later"));
+        assert!(error.contains("energy_cost") && error.contains("UnitId(3)"));
 
         s.waves[1][0].actions[0].energy_cost = 0.0;
         s.waves[1][0].actions[0].energy_gain = invalid;
@@ -214,7 +221,7 @@ fn fixed_energy_can_still_be_spent_from_a_fractional_cap() {
     assert!(BattleSession::new(&s, 42).is_err());
     s.allies[0].initial_energy = 1.5;
     s.allies[1].max_energy = 0.0;
-    close(state(&simulate(&s, 42).unwrap(), "hero").energy, 0.5);
+    close(state(&simulate(&s, 42).unwrap(), UnitId(0)).energy, 0.5);
 }
 
 #[test]
@@ -242,7 +249,7 @@ fn boost_hero_regeneration(s: &mut Scenario) {
         },
     );
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::BattleStart,
         vec![Effect::AddModifier {
             id: "rate".into(),
@@ -277,10 +284,10 @@ fn external_energy_cannot_ready_or_pay_for_a_dedicated_ultimate() {
         for (actions, balance, hp) in [(1, 5.5, 1000.), (2, 6., 1000.), (3, 0., 990.)] {
             s.max_actions = actions;
             let r = simulate(&s, 42).unwrap();
-            let hero = state(&r, "hero");
+            let hero = state(&r, UnitId(0));
             close(hero.energy, capacity);
             assert_eq!(hero.ultimate_resource, Some(balance));
-            close(state(&r, "foe").hp, hp);
+            close(state(&r, UnitId(2)).hp, hp);
         }
     }
 }
@@ -291,7 +298,7 @@ fn fixed_energy_skips_regeneration_bonus_and_regular_energy_uses_recipient_rate(
     s.allies[0].actions[0].energy_gain = 20.0;
     boost_hero_regeneration(&mut s);
     s.mechanics.triggers.push(hook(
-        "helper",
+        UnitId(1),
         BattleEvent::BattleStart,
         vec![Effect::RegenerateEnergy {
             amount: num(10.0),
@@ -299,9 +306,9 @@ fn fixed_energy_skips_regeneration_bonus_and_regular_energy_uses_recipient_rate(
         }],
     ));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").energy, 55.0);
-    assert_eq!(state(&r, "hero").ultimate_resource, Some(4.));
-    close(state(&r, "helper").energy, 10.0);
+    close(state(&r, UnitId(0)).energy, 55.0);
+    assert_eq!(state(&r, UnitId(0)).ultimate_resource, Some(4.));
+    close(state(&r, UnitId(1)).energy, 10.0);
 }
 
 #[test]
@@ -319,26 +326,26 @@ fn caps_report_only_actual_amounts_and_do_not_spend_opposing_points() {
     s.allies[0].initial_energy = 93.0;
     s.mechanics.triggers = vec![
         hook(
-            "helper",
+            UnitId(1),
             BattleEvent::SkillPointsSpent,
             vec![record("paid", EventValue::ResourceAmount), reward(1.0)],
         ),
         hook(
-            "helper",
+            UnitId(1),
             BattleEvent::SkillPointsGained,
             vec![record("gained", EventValue::ResourceAmount), reward(1.0)],
         ),
         Trigger {
-            subject: Some("hero".into()),
+            subject: Some(UnitId(0).into()),
             ..hook(
-                "helper",
+                UnitId(1),
                 BattleEvent::EnergyGained,
                 vec![record("energy", EventValue::ResourceAmount), reward(1.0)],
             )
         },
     ];
     let r = simulate(&s, 42).unwrap();
-    let helper = state(&r, "helper");
+    let helper = state(&r, UnitId(1));
     close(helper.energy, 3.0);
     close(helper.dynamic_values[&"paid".into()], 3.0);
     close(helper.dynamic_values[&"gained".into()], 5.0);
@@ -366,7 +373,7 @@ fn ordinary_and_prepaid_actions_each_report_payment_once() {
         if inserted {
             s.allies[0].actions.push(paid);
             s.mechanics.triggers.push(hook(
-                "hero",
+                UnitId(0),
                 BattleEvent::BattleStart,
                 vec![Effect::Request {
                     kind: RequestKind::Ultimate,
@@ -383,13 +390,13 @@ fn ordinary_and_prepaid_actions_each_report_payment_once() {
             (BattleEvent::SkillPointsGained, "gain"),
         ] {
             s.mechanics.triggers.push(hook(
-                "helper",
+                UnitId(1),
                 event,
                 vec![record(key, EventValue::ResourceAmount), reward(1.0)],
             ));
         }
         let r = simulate(&s, 42).unwrap();
-        let u = state(&r, "helper");
+        let u = state(&r, UnitId(1));
         close(u.energy, 3.0);
         close(u.dynamic_values[&"sp".into()], 2.0);
         close(u.dynamic_values[&"energy".into()], 30.0);
@@ -411,7 +418,7 @@ fn elapsed_recharge_ignores_revival_penalty_and_boundary_rechecks() {
     s.allies[0].max_energy = 1000.0;
     s.max_actions = 2;
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::TimeAdvanced,
         vec![Effect::DynamicEnergy {
             amount: E::Multiply {
@@ -426,7 +433,7 @@ fn elapsed_recharge_ignores_revival_penalty_and_boundary_rechecks() {
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 200.0);
     close(r.penalty_av, 25.0);
-    close(state(&r, "hero").energy, 400.0);
+    close(state(&r, UnitId(0)).energy, 400.0);
 }
 
 #[test]
@@ -444,7 +451,7 @@ fn release_threshold_and_actual_payment_can_differ() {
         ..action("burst", vec![damage(1., Target::AbilityTarget)])
     });
     s.mechanics.resources.insert(
-        "hero".into(),
+        UnitId(0),
         ResourceDefinition {
             initial: 8.,
             maximum: 12.,
@@ -455,12 +462,12 @@ fn release_threshold_and_actual_payment_can_differ() {
         },
     );
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").ultimate_resource.unwrap(), 8.);
-    s.mechanics.resources.get_mut("hero").unwrap().initial = 10.;
+    close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 8.);
+    s.mechanics.resources.get_mut(&UnitId(0)).unwrap().initial = 10.;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").ultimate_resource.unwrap(), 7.);
+    close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 7.);
     for cost in [0., -1., 10., f64::NAN] {
-        s.mechanics.resources.get_mut("hero").unwrap().cost = Some(cost);
+        s.mechanics.resources.get_mut(&UnitId(0)).unwrap().cost = Some(cost);
         assert!(BattleSession::new(&s, 42).is_err());
     }
 }
@@ -472,8 +479,8 @@ fn resource_maps_preserve_thresholds_and_reject_duplicate_owners() {
     use serde_json::json;
     let mut input = serde_json::to_value(scene(vec![])).unwrap();
     input["mechanics"]["resources"] = json!({
-        "hero": {"initial":1.5,"maximum":12,"threshold":6,"cost":6},
-        "helper": {"initial":0,"maximum":10,"threshold":8,"cost":3}
+        "0": {"initial":1.5,"maximum":12,"threshold":6,"cost":6},
+        "1": {"initial":0,"maximum":10,"threshold":8,"cost":3}
     });
     let bytes = serde_json::to_vec(&input).unwrap();
     let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
@@ -481,11 +488,11 @@ fn resource_maps_preserve_thresholds_and_reject_duplicate_owners() {
     for game in [&decoded, &file.battle] {
         let rules = &game.mechanics.resources;
         assert_eq!(rules.len(), 2);
-        assert_eq!(rules["hero"].initial, 1.5);
-        assert_eq!(rules["hero"].threshold, 6.);
-        assert_eq!(rules["hero"].cost, Some(6.));
-        assert_eq!(rules["helper"].threshold, 8.);
-        assert_eq!(rules["helper"].cost, Some(3.));
+        assert_eq!(rules[&UnitId(0)].initial, 1.5);
+        assert_eq!(rules[&UnitId(0)].threshold, 6.);
+        assert_eq!(rules[&UnitId(0)].cost, Some(6.));
+        assert_eq!(rules[&UnitId(1)].threshold, 8.);
+        assert_eq!(rules[&UnitId(1)].cost, Some(3.));
     }
 
     input["mechanics"]["ultimate_resources"] =
@@ -495,10 +502,10 @@ fn resource_maps_preserve_thresholds_and_reject_duplicate_owners() {
     assert!(ScenarioFile::from_slice(&removed).is_err());
 
     let duplicate = br#"{"mechanics":{"resources":{
-        "helper":{"initial":0,"maximum":10,"threshold":8,"cost":3},
-        "helper":{"initial":0,"maximum":5,"threshold":2,"cost":2}
+        "1":{"initial":0,"maximum":10,"threshold":8,"cost":3},
+        "1":{"initial":0,"maximum":5,"threshold":2,"cost":2}
     }}}"#;
-    let expected = r#"duplicate scenario key "helper""#;
+    let expected = r#"duplicate scenario key "1""#;
     assert!(serde_json::from_slice::<Scenario>(duplicate)
         .unwrap_err()
         .to_string()

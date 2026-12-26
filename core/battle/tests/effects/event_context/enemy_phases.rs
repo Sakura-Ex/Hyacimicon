@@ -10,7 +10,7 @@ fn phase(max_hp: f64) -> EnemyPhase {
     }
 }
 fn fixture() -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![action(
         "strike",
         vec![
@@ -18,10 +18,10 @@ fn fixture() -> Scenario {
             damage(1500., Target::AbilityTarget),
         ],
     )];
-    let mut s = scenario(vec![hero], vec![vec![unit("boss", 10.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 10.)]]);
     s.mechanics
         .enemy_phases
-        .insert("boss".into(), vec![phase(700.), phase(900.)]);
+        .insert(UnitId(1), vec![phase(700.), phase(900.)]);
     for (event, amount) in [
         (BattleEvent::EnemyPhaseChanged, 1.),
         (BattleEvent::Death, 4.),
@@ -29,15 +29,12 @@ fn fixture() -> Scenario {
         (BattleEvent::Kill, 16.),
         (BattleEvent::Revive, 32.),
     ] {
-        let mut t = hook("hero", event, vec![reward(amount)]);
-        t.subject = Some(
-            if event == BattleEvent::Kill {
-                "hero"
-            } else {
-                "boss"
-            }
-            .into(),
-        );
+        let mut t = hook(UnitId(0), event, vec![reward(amount)]);
+        t.subject = Some(if event == BattleEvent::Kill {
+            UnitId(0).into()
+        } else {
+            UnitId(1).into()
+        });
         s.mechanics.triggers.push(t);
     }
     s.max_actions = 1;
@@ -50,12 +47,12 @@ fn only_the_last_health_bar_grants_death_defeat_and_kill_rewards() {
     for (count, stage, hp, energy) in [(1, 2, 700., 1.), (2, 3, 900., 2.), (3, 3, 0., 30.)] {
         s.max_actions = count;
         let r = simulate(&s, 42).unwrap();
-        let boss = state(&r, "boss");
+        let boss = state(&r, UnitId(1));
         assert_eq!(r.units.len(), 2);
         assert_eq!(boss.phase, stage);
         assert_eq!(boss.alive, count < 3);
         close(boss.hp, hp);
-        close(state(&r, "hero").energy, energy);
+        close(state(&r, UnitId(0)).energy, energy);
         assert_eq!(
             r.outcome,
             if count < 3 {
@@ -83,10 +80,10 @@ fn revival_is_consumed_only_on_the_final_bar() {
     for (n, charges, hp, energy) in [(2, 1, 900., 2.), (3, 0, 450., 38.), (4, 0, 0., 66.)] {
         s.max_actions = n;
         let r = simulate(&s, 42).unwrap();
-        let boss = state(&r, "boss");
+        let boss = state(&r, UnitId(1));
         assert_eq!(boss.revivals_left, charges);
         close(boss.hp, hp);
-        close(state(&r, "hero").energy, energy);
+        close(state(&r, UnitId(0)).energy, energy);
     }
 }
 
@@ -94,11 +91,11 @@ fn revival_is_consumed_only_on_the_final_bar() {
 fn reserve_enemies_cannot_take_a_living_boss_slot() {
     let mut s = fixture();
     s.mechanics.queue_capacity = Some(1);
-    s.waves[0].push(unit("reserve", 1.));
+    s.waves[0].push(unit(UnitId(2), 1.));
     let r = simulate(&s, 42).unwrap();
     let q = r.queue.unwrap();
-    assert_eq!(q.active_slots, [Some("boss".into())]);
-    assert_eq!(q.remaining_ids, ["reserve"]);
+    assert_eq!(q.active_slots, [Some(UnitId(1))]);
+    assert_eq!(q.remaining_ids, [UnitId(2)]);
     s.max_actions = 4;
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.outcome, Outcome::Victory);
@@ -109,39 +106,39 @@ fn reserve_enemies_cannot_take_a_living_boss_slot() {
 fn a_new_phase_changes_skills_without_restarting_the_attackers_clock() {
     let mut s = fixture();
     s.waves[0][0].stats.speed = 80.;
-    s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].actions =
+    s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].actions =
         Some(vec![action("new", vec![damage(123., Target::AllEnemies)])]);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 125.);
-    close(state(&r, "hero").hp, 877.);
-    close(state(&r, "boss").hp, 700.);
+    close(state(&r, UnitId(0)).hp, 877.);
+    close(state(&r, UnitId(1)).hp, 700.);
 }
 
 #[test]
 fn two_bosses_can_change_phase_while_a_third_enemy_is_still_alive() {
     let mut s = fixture();
-    s.waves[0].extend([unit("other", 1.), unit("minion", 1.)]);
+    s.waves[0].extend([unit(UnitId(2), 1.), unit(UnitId(3), 1.)]);
     s.waves[0][2].stats.max_hp = 5000.;
     s.waves[0][2].initial_hp = 5000.;
     s.mechanics
         .enemy_phases
-        .insert("other".into(), vec![phase(350.)]);
+        .insert(UnitId(2), vec![phase(350.)]);
     s.allies[0].actions[0].effects = vec![
         damage(1500., Target::AllEnemies),
         damage(100., Target::AllEnemies),
     ];
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::EnemyPhaseChanged,
         vec![reward(10.)],
     ));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").energy, 21.);
-    close(state(&r, "boss").hp, 700.);
-    close(state(&r, "other").hp, 350.);
-    close(state(&r, "minion").hp, 3400.);
-    assert_eq!(state(&r, "minion").phase, 1);
+    close(state(&r, UnitId(0)).energy, 21.);
+    close(state(&r, UnitId(1)).hp, 700.);
+    close(state(&r, UnitId(2)).hp, 350.);
+    close(state(&r, UnitId(3)).hp, 3400.);
+    assert_eq!(state(&r, UnitId(3)).phase, 1);
 }
 
 #[test]
@@ -159,10 +156,10 @@ fn phase_can_keep_or_remove_existing_modifiers() {
         )
         .unwrap();
         s.allies[0].actions[0].effects.insert(0, debuff);
-        s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].clear_modifiers = clear;
+        s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].clear_modifiers = clear;
         let r = simulate(&s, 42).unwrap();
         assert_eq!(
-            state(&r, "boss")
+            state(&r, UnitId(1))
                 .modifiers
                 .iter()
                 .any(|m| m.id == "cw/status/mark"),
@@ -175,33 +172,33 @@ fn phase_can_keep_or_remove_existing_modifiers() {
 fn new_phase_restores_its_own_toughness_and_the_next_hit_uses_it() {
     let mut s = fixture();
     s.waves[0][0].stats.toughness_broken = false;
-    s.mechanics.toughness.insert("boss".into(), 7.);
-    s.mechanics.max_toughness.insert("boss".into(), 30.);
+    s.mechanics.toughness.insert(UnitId(1), 7.);
+    s.mechanics.max_toughness.insert(UnitId(1), 30.);
     s.mechanics
         .natural_weaknesses
-        .insert("boss".into(), vec![battle_core::elements::Element::Thunder]);
-    s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].toughness = Some(45.);
+        .insert(UnitId(1), vec![battle_core::elements::Element::Thunder]);
+    s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].toughness = Some(45.);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "boss").toughness, 45.);
+    close(state(&r, UnitId(1)).toughness, 45.);
     s.max_actions = 2;
-    s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].max_hp = 5000.;
+    s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].max_hp = 5000.;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "boss").hp, 5000. - 2. * 1500. * 0.9);
+    close(state(&r, UnitId(1)).hp, 5000. - 2. * 1500. * 0.9);
 }
 
 #[test]
 fn phase_specifications_are_validated_even_when_unreachable() {
     for (owner, hp, toughness) in [
-        ("hero", 100., None),
-        ("missing", 100., None),
-        ("boss", 0., None),
-        ("boss", f64::NAN, None),
-        ("boss", 1., Some(-1.)),
+        (UnitId(0), 100., None),
+        (UnitId(12), 100., None),
+        (UnitId(1), 0., None),
+        (UnitId(1), f64::NAN, None),
+        (UnitId(1), 1., Some(-1.)),
     ] {
         let mut s = fixture();
         let mut p = phase(hp);
         p.toughness = toughness;
-        s.mechanics.enemy_phases.insert(owner.into(), vec![p]);
+        s.mechanics.enemy_phases.insert(owner, vec![p]);
         assert!(
             battle_core::engine::BattleSession::new(&s, 42).is_err(),
             "{owner} {hp} {toughness:?}"
@@ -214,7 +211,7 @@ fn phase_specifications_are_validated_even_when_unreachable() {
 fn replay_does_not_lose_the_phase_actions_or_identity() {
     let mut s = fixture();
     s.max_actions = 2;
-    s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].actions = Some(vec![idle()]);
+    s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].actions = Some(vec![idle()]);
     let bytes = serde_json::to_vec(&s).unwrap();
     let saved = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
     let run = |input| serde_json::to_value(simulate(input, 42).unwrap()).unwrap();
@@ -234,7 +231,7 @@ fn a_manual_decision_sees_one_live_boss_in_the_new_phase() {
         if op.is_some() {
             let mut enemies = d.observation.units.iter().filter(|u| !u.ally);
             let boss = enemies.next().unwrap();
-            assert_eq!(boss.id, "boss");
+            assert_eq!(boss.id, UnitId(1));
             assert!(boss.alive && enemies.next().is_none());
             phases.push(boss.phase);
         }
@@ -251,7 +248,7 @@ fn only_a_final_death_can_request_a_death_rattle() {
         ..action("last", vec![damage(111., Target::AbilityTarget)])
     });
     s.mechanics.triggers.push(hook(
-        "boss",
+        UnitId(1),
         BattleEvent::DeathRattle,
         vec![Effect::RequestDeathRattle {
             action: "last".into(),
@@ -259,7 +256,7 @@ fn only_a_final_death_can_request_a_death_rattle() {
     ));
     s.max_actions = 5;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 889.);
+    close(state(&r, UnitId(0)).hp, 889.);
     assert_eq!(r.outcome, Outcome::Victory);
 }
 
@@ -267,13 +264,13 @@ fn only_a_final_death_can_request_a_death_rattle() {
 fn opening_damage_can_change_phase_before_the_first_ordinary_turn() {
     let mut s = fixture();
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::BattleStart,
         vec![damage(1200., Target::AllEnemies)],
     ));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").energy, 2.);
-    close(state(&r, "boss").hp, 900.);
+    close(state(&r, UnitId(0)).energy, 2.);
+    close(state(&r, UnitId(1)).hp, 900.);
     assert_eq!(r.actions, 1);
 }
 
@@ -293,23 +290,23 @@ fn replacing_a_skill_list_drops_old_ultimates_and_registers_new_ones() {
         } else {
             s.waves[0][0].actions.push(ult);
         }
-        s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].actions = Some(next);
+        s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].actions = Some(next);
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "hero").hp, if new_ult { 945. } else { 1000. });
-        assert_eq!(state(&r, "boss").phase, if new_ult { 2 } else { 3 });
+        close(state(&r, UnitId(0)).hp, if new_ult { 945. } else { 1000. });
+        assert_eq!(state(&r, UnitId(1)).phase, if new_ult { 2 } else { 3 });
     }
 }
 
 #[test]
 fn killing_a_minion_and_breaking_a_bar_yield_one_kill_and_one_phase_event() {
     let mut s = fixture();
-    s.waves[0].push(unit("minion", 1.));
+    s.waves[0].push(unit(UnitId(2), 1.));
     s.allies[0].actions[0].effects = vec![damage(1500., Target::AllEnemies)];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").energy, 17.);
-    assert!(!state(&r, "minion").alive);
-    assert!(state(&r, "boss").alive);
+    close(state(&r, UnitId(0)).energy, 17.);
+    assert!(!state(&r, UnitId(2)).alive);
+    assert!(state(&r, UnitId(1)).alive);
 }
 
 #[test]
@@ -330,12 +327,12 @@ fn clearing_a_speed_modifier_updates_the_actor_without_resetting_its_distance() 
     .unwrap();
     s.mechanics
         .triggers
-        .push(hook("hero", BattleEvent::BattleStart, vec![boost]));
+        .push(hook(UnitId(0), BattleEvent::BattleStart, vec![boost]));
     for (clear, speed) in [(false, 11.), (true, 10.)] {
-        s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].clear_modifiers = clear;
+        s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].clear_modifiers = clear;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "boss").speed, speed);
-        close(state(&r, "boss").remaining_distance, 8900.);
+        close(state(&r, UnitId(1)).speed, speed);
+        close(state(&r, UnitId(1)).remaining_distance, 8900.);
     }
 }
 
@@ -344,19 +341,19 @@ fn reporter_photo_validation_uses_the_final_inherited_action_list() {
     let mut s = fixture();
     s.mechanics
         .reporter_photos
-        .insert("boss".into(), "photo".into());
+        .insert(UnitId(1), "photo".into());
     let photo = Action {
         kind: ActionKind::FollowUp,
         ..action("photo", vec![damage(20., Target::AbilityTarget)])
     };
     s.waves[0][0].actions.push(photo.clone());
-    s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].actions = Some(vec![idle()]);
+    s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].actions = Some(vec![idle()]);
     assert!(battle_core::engine::BattleSession::new(&s, 42).is_err());
     s.waves[0][0].actions.pop();
-    s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].actions = Some(vec![idle(), photo]);
+    s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].actions = Some(vec![idle(), photo]);
     s.max_actions = 5;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 980.);
+    close(state(&r, UnitId(0)).hp, 980.);
 }
 
 #[test]
@@ -369,7 +366,7 @@ fn pending_enemy_follow_up_cannot_execute_a_different_action_at_the_same_index()
         let mut s = fixture();
         s.waves[0][0].actions.push(follow("old", 50.));
         let mut queue = hook(
-            "hero",
+            UnitId(0),
             BattleEvent::ActionStart,
             vec![Effect::Request {
                 kind: RequestKind::FollowUp,
@@ -380,13 +377,13 @@ fn pending_enemy_follow_up_cannot_execute_a_different_action_at_the_same_index()
         queue.uses = 1;
         s.mechanics.triggers.push(queue);
         if replace {
-            s.mechanics.enemy_phases.get_mut("boss").unwrap()[0].actions =
+            s.mechanics.enemy_phases.get_mut(&UnitId(1)).unwrap()[0].actions =
                 Some(vec![idle(), follow("new", 130.)]);
         }
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "hero").hp, if replace { 1000. } else { 950. });
-        assert_eq!(state(&r, "boss").phase, if replace { 3 } else { 2 });
+        close(state(&r, UnitId(0)).hp, if replace { 1000. } else { 950. });
+        assert_eq!(state(&r, UnitId(1)).phase, if replace { 3 } else { 2 });
     }
 }
 
@@ -394,17 +391,17 @@ fn pending_enemy_follow_up_cannot_execute_a_different_action_at_the_same_index()
 fn a_phase_listener_can_finish_the_next_bar_without_losing_the_second_transition() {
     let mut s = fixture();
     let mut hit = hook(
-        "hero",
+        UnitId(0),
         BattleEvent::EnemyPhaseChanged,
         vec![damage(750., Target::EventTarget)],
     );
     hit.uses = 1;
     s.mechanics.triggers.push(hit);
     let r = simulate(&s, 42).unwrap();
-    let boss = state(&r, "boss");
+    let boss = state(&r, UnitId(1));
     assert_eq!(boss.phase, 3);
     close(boss.hp, 900.);
-    close(state(&r, "hero").energy, 2.);
+    close(state(&r, UnitId(0)).energy, 2.);
 }
 
 #[test]
@@ -424,7 +421,7 @@ fn forced_phase_change_follows_action_end_and_precedes_both_queued_attacks() {
     ]);
     // 先登记两次独立行动。末尾的伤害用来检测转阶段是否抢在 ActionEnd 之前。
     let mut end = hook(
-        "hero",
+        UnitId(0),
         BattleEvent::ActionEnd,
         vec![
             reward(100.),
@@ -446,7 +443,7 @@ fn forced_phase_change_follows_action_end_and_precedes_both_queued_attacks() {
     for n in 1..=3 {
         s.max_actions = n;
         let r = simulate(&s, 42).unwrap();
-        let boss = state(&r, "boss");
+        let boss = state(&r, UnitId(1));
         assert_eq!(boss.phase, 2);
         close(r.elapsed_av, 100.);
         match n {

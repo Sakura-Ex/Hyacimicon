@@ -14,7 +14,7 @@ use battle_core::{
 };
 use common::{action, close, damage, scenario, state, unit};
 
-fn listener(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn listener(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
@@ -27,7 +27,7 @@ fn listener(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     }
 }
 
-fn rattle(owner: &str) -> Trigger {
+fn rattle(owner: UnitId) -> Trigger {
     listener(
         owner,
         BattleEvent::DeathRattle,
@@ -38,7 +38,7 @@ fn rattle(owner: &str) -> Trigger {
 }
 
 fn reporter(photo_damage: f64) -> Unit {
-    let mut reporter = unit("reporter", 1.0);
+    let mut reporter = unit(UnitId(1), 1.0);
     reporter.initial_energy = 20.0;
     reporter.actions.push(Action {
         kind: ActionKind::FollowUp,
@@ -48,7 +48,7 @@ fn reporter(photo_damage: f64) -> Unit {
 }
 
 fn hero(effects: Vec<Effect>) -> Unit {
-    let mut hero = unit("hero", 200.0);
+    let mut hero = unit(UnitId(0), 200.0);
     hero.actions = vec![action("strike", effects)];
     hero
 }
@@ -69,7 +69,7 @@ fn duel(photo_damage: f64) -> Scenario {
         vec![hero(vec![damage(1000.0, Target::AbilityTarget)])],
         vec![vec![reporter(photo_damage)]],
     );
-    input.mechanics.triggers.push(rattle("reporter"));
+    input.mechanics.triggers.push(rattle(UnitId(1)));
     input
 }
 
@@ -80,13 +80,15 @@ fn photo_follows_action_end_and_runs_before_refill_extra_turn_and_cycle_end() {
     input.max_av = 50.0;
     input.mechanics.unit_before_cycle = true;
     input.mechanics.queue_capacity = Some(1);
-    input.waves[0].push(unit("replacement", 1.0));
-    let mut bystander = unit("bystander", 1.0);
+    input.waves[0].push(unit(UnitId(3), 1.0));
+    let mut bystander = unit(UnitId(1), 1.0);
     bystander.initial_hp = 500.0;
     input.allies.push(bystander);
+    crate::common::number_enemies(&mut input);
+    input.mechanics.triggers[0] = rattle(UnitId(2));
     input.allies[0].actions[0].effects.push(shield(50.0));
     input.mechanics.triggers.push(listener(
-        "hero",
+        UnitId(0),
         BattleEvent::ActionEnd,
         vec![Effect::Request {
             kind: RequestKind::ExtraTurn,
@@ -98,25 +100,25 @@ fn photo_follows_action_end_and_runs_before_refill_extra_turn_and_cycle_end() {
     let result = diagnostics::simulate(&input, 7, true).unwrap();
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
     assert_eq!(result.actions, 3);
-    close(state(&result, "hero").hp, 850.0);
-    close(state(&result, "bystander").hp, 500.0);
-    close(state(&result, "replacement").hp, 1000.0);
-    close(state(&result, "reporter").energy, 20.0);
+    close(state(&result, UnitId(0)).hp, 850.0);
+    close(state(&result, UnitId(1)).hp, 500.0);
+    close(state(&result, UnitId(3)).hp, 1000.0);
+    close(state(&result, UnitId(2)).energy, 20.0);
 
-    let event = |kind: &str, actor: &str, action: Option<&str>| {
+    let event = |kind: &str, actor: EventId, action: Option<&str>| {
         result
             .events
             .iter()
             .find(|e| e.kind == kind && e.actor == actor && e.action.as_deref() == action)
-            .unwrap_or_else(|| panic!("missing {kind} for {actor} with action {action:?}"))
+            .unwrap_or_else(|| panic!("missing {kind} for {actor:?} with action {action:?}"))
     };
-    let lethal_end = event("action_end", "hero", Some("strike"));
-    let photo = event("damage", "reporter", Some("photo"));
-    let photo_end = event("action_end", "reporter", Some("photo"));
-    let refill = event("queue_spawn", "replacement", None);
-    let extra_turn = event("extra_turn_start", "bystander", None);
-    let cycle_end = event("cycle_end", "$countdown", None);
-    assert_eq!(photo.target.as_deref(), Some("hero"));
+    let lethal_end = event("action_end", UnitId(0).into(), Some("strike"));
+    let photo = event("damage", UnitId(2).into(), Some("photo"));
+    let photo_end = event("action_end", UnitId(2).into(), Some("photo"));
+    let refill = event("queue_spawn", UnitId(3).into(), None);
+    let extra_turn = event("extra_turn_start", UnitId(1).into(), None);
+    let cycle_end = event("cycle_end", EventId::Axis("$countdown".into()), None);
+    assert_eq!(photo.target.clone(), Some(EventId::Unit(UnitId(0))));
     assert!(lethal_end.index < photo.index && photo.index < photo_end.index);
     assert!(photo_end.index < refill.index && refill.index < extra_turn.index);
     assert!(extra_turn.index < cycle_end.index);
@@ -140,16 +142,16 @@ fn photo_follows_lethal_actions_and_only_natural_turns_trigger_turn_end() {
             1.0
         };
         input.mechanics.unit_before_cycle = true;
-        input.waves[0].push(unit("reserve", 1.0));
+        input.waves[0].push(unit(UnitId(2), 1.0));
         input.mechanics.triggers.push(Trigger {
-            subject: Some("hero".into()),
-            ..listener("hero", BattleEvent::TurnEnd, vec![shield(50.0)])
+            subject: Some(EventId::Unit(UnitId(0))),
+            ..listener(UnitId(0), BattleEvent::TurnEnd, vec![shield(50.0)])
         });
         match entry {
             DecisionPoint::SegmentTarget => panic!("unexpected segment target during death rattle"),
             DecisionPoint::NormalTurn => {}
             DecisionPoint::ExtraTurn => input.mechanics.triggers.push(listener(
-                "hero",
+                UnitId(0),
                 BattleEvent::BattleStart,
                 vec![Effect::Request {
                     kind: RequestKind::ExtraTurn,
@@ -174,22 +176,22 @@ fn photo_follows_lethal_actions_and_only_natural_turns_trigger_turn_end() {
             "{entry:?}"
         );
         assert_eq!(result.actions, 2, "{entry:?}");
-        close(state(&result, "hero").hp, 800.0);
+        close(state(&result, UnitId(0)).hp, 800.0);
         close(
-            state(&result, "hero").shield,
+            state(&result, UnitId(0)).shield,
             if entry == DecisionPoint::NormalTurn {
                 50.0
             } else {
                 0.0
             },
         );
-        close(state(&result, "reserve").hp, 1000.0);
+        close(state(&result, UnitId(2)).hp, 1000.0);
         let action_end = result
             .events
             .iter()
             .find(|e| {
                 e.kind == "action_end"
-                    && e.actor == "hero"
+                    && e.actor == EventId::Unit(UnitId(0))
                     && e.action.as_deref() == Some(lethal_action)
             })
             .unwrap();
@@ -197,14 +199,16 @@ fn photo_follows_lethal_actions_and_only_natural_turns_trigger_turn_end() {
             .events
             .iter()
             .find(|e| {
-                e.kind == "damage" && e.actor == "reporter" && e.action.as_deref() == Some("photo")
+                e.kind == "damage"
+                    && e.actor == EventId::Unit(UnitId(1))
+                    && e.action.as_deref() == Some("photo")
             })
             .unwrap();
         let turn_end_effect = result
             .events
             .iter()
-            .find(|e| e.kind == "shield" && e.actor == "hero");
-        assert_eq!(photo.target.as_deref(), Some("hero"));
+            .find(|e| e.kind == "shield" && e.actor == EventId::Unit(UnitId(0)));
+        assert_eq!(photo.target.clone(), Some(EventId::Unit(UnitId(0))));
         assert!(action_end.index < photo.index);
         assert_eq!(
             turn_end_effect.is_some(),
@@ -228,7 +232,7 @@ fn submit_first_normal_action(session: &mut BattleSession<'_>) {
         if d.point == DecisionPoint::NormalTurn {
             let id = d.id;
             let operation = d.legal.first().unwrap().clone();
-            assert_eq!(d.observation.units[operation.actor].id, "hero");
+            assert_eq!(d.observation.units[operation.actor].id, UnitId(0));
             session.submit(id, Some(operation)).unwrap();
             return;
         }
@@ -250,8 +254,8 @@ fn a_last_enemy_can_force_a_draw_in_the_lethal_actions_av_without_a_decision() {
     assert_eq!(result.termination, Termination::BothDefeated);
     assert_eq!(result.actions, 2);
     close(result.elapsed_av, 50.0);
-    assert!(!state(result, "hero").alive);
-    assert!(!state(result, "reporter").alive);
+    assert!(!state(result, UnitId(0)).alive);
+    assert!(!state(result, UnitId(1)).alive);
 }
 
 #[test]
@@ -274,18 +278,18 @@ fn pending_photo_obeys_cancellation_and_the_action_limit_before_elimination() {
         assert_eq!(result.termination, termination);
         assert_eq!(result.actions, 1);
         close(result.elapsed_av, 50.0);
-        close(state(result, "hero").hp, 1000.0);
-        assert!(!state(result, "reporter").alive);
+        close(state(result, UnitId(0)).hp, 1000.0);
+        assert!(!state(result, UnitId(1)).alive);
     }
 }
 
 fn opening_rattle_case(entry: DecisionPoint) -> Scenario {
     let mut input = duel(100.0);
-    input.waves[0].push(unit("reserve", 1.0));
+    input.waves[0].push(unit(UnitId(2), 1.0));
     input.mechanics.triggers.push(Trigger {
-        subject: Some("hero".into()),
+        subject: Some(UnitId(0).into()),
         ..listener(
-            "hero",
+            UnitId(0),
             BattleEvent::TurnStart,
             vec![damage(1000.0, Target::EnemyLowestHp)],
         )
@@ -294,7 +298,7 @@ fn opening_rattle_case(entry: DecisionPoint) -> Scenario {
         DecisionPoint::SegmentTarget => panic!("unexpected segment target during death rattle"),
         DecisionPoint::NormalTurn => {}
         DecisionPoint::ExtraTurn => input.mechanics.triggers.push(listener(
-            "hero",
+            UnitId(0),
             BattleEvent::BattleStart,
             vec![Effect::Request {
                 kind: RequestKind::ExtraTurn,
@@ -348,15 +352,15 @@ fn action_limit_stops_after_the_opening_photo_or_the_inserted_attack() {
         assert_eq!(result.termination, Termination::ActionLimit);
         assert_eq!(result.actions, 1);
         close(
-            state(result, "hero").hp,
+            state(result, UnitId(0)).hp,
             if entry == DecisionPoint::NormalTurn {
                 900.0
             } else {
                 1000.0
             },
         );
-        close(state(result, "reserve").hp, 1000.0);
-        assert!(!state(result, "reporter").alive);
+        close(state(result, UnitId(2)).hp, 1000.0);
+        assert!(!state(result, UnitId(1)).alive);
     }
 }
 
@@ -381,9 +385,9 @@ fn only_a_natural_turn_can_trigger_the_opening_photo_before_its_action() {
             "{entry:?}"
         );
         assert_eq!(result.actions, 2, "{entry:?}");
-        close(state(&result, "hero").hp, 900.0);
+        close(state(&result, UnitId(0)).hp, 900.0);
         close(
-            state(&result, "reserve").hp,
+            state(&result, UnitId(2)).hp,
             if entry == DecisionPoint::NormalTurn {
                 1000.0
             } else {
@@ -397,7 +401,7 @@ fn only_a_natural_turn_can_trigger_the_opening_photo_before_its_action() {
             .unwrap();
         let refill = events
             .iter()
-            .find(|e| e.kind == "queue_spawn" && e.actor == "reserve")
+            .find(|e| e.kind == "queue_spawn" && e.actor == EventId::Unit(UnitId(2)))
             .unwrap();
         let follow_on = events
             .iter()
@@ -442,7 +446,7 @@ fn last_enemy_photo_finishes_before_turn_end_and_the_next_waves_action() {
             "{entry:?}"
         );
         assert_eq!(auto.outcome, Outcome::Victory);
-        close(state(&auto, "hero").hp, 900.0);
+        close(state(&auto, UnitId(0)).hp, 900.0);
         let end = if entry == DecisionPoint::NormalTurn {
             "normal_turn_end"
         } else {
@@ -475,9 +479,9 @@ fn immediate_revival_suppresses_only_that_deaths_photo() {
     let result = simulate(&input, 7).unwrap();
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
     assert_eq!(result.actions, 1);
-    close(state(&result, "hero").hp, 1000.0);
-    assert!(state(&result, "reporter").alive);
-    assert_eq!(state(&result, "reporter").revivals_left, 0);
+    close(state(&result, UnitId(0)).hp, 1000.0);
+    assert!(state(&result, UnitId(1)).alive);
+    assert_eq!(state(&result, UnitId(1)).revivals_left, 0);
 
     input.allies[0].actions[0]
         .effects
@@ -485,17 +489,19 @@ fn immediate_revival_suppresses_only_that_deaths_photo() {
     let result = simulate(&input, 7).unwrap();
     assert_eq!(result.termination, Termination::EnemiesDefeated);
     assert_eq!(result.actions, 2);
-    close(state(&result, "hero").hp, 900.0);
-    assert_eq!(state(&result, "reporter").revivals_left, 0);
+    close(state(&result, UnitId(0)).hp, 900.0);
+    assert_eq!(state(&result, UnitId(1)).revivals_left, 0);
 }
 
 #[test]
-fn photo_does_not_rebind_from_a_dead_source_to_a_living_unit_with_the_same_id() {
+fn photo_does_not_rebind_from_a_dead_source_to_a_living_unit_with_the_same_template() {
     let mut input = duel(200.0);
     input.allies[0].actions[0]
         .effects
         .push(damage(1000.0, Target::SelfUnit));
-    input.allies.push(unit("hero", 1.0));
+    input.allies.push(unit(UnitId(1), 1.0));
+    crate::common::number_enemies(&mut input);
+    input.mechanics.triggers[0] = rattle(UnitId(2));
     let result = simulate(&input, 7).unwrap();
     assert_eq!(result.termination, Termination::EnemiesDefeated);
     assert_eq!(result.actions, 1);
@@ -505,14 +511,18 @@ fn photo_does_not_rebind_from_a_dead_source_to_a_living_unit_with_the_same_id() 
 
 #[test]
 #[cfg(feature = "diagnostics")]
-fn simultaneous_same_id_deaths_keep_their_own_photos_and_run_fifo() {
+fn simultaneous_same_template_deaths_keep_their_own_photos_and_run_fifo() {
     let mut input = duel(30.0);
-    input.waves[0].push(reporter(70.0));
+    input.waves[0].push(Unit {
+        id: UnitId(2),
+        ..reporter(70.0)
+    });
+    input.mechanics.triggers.push(rattle(UnitId(2)));
     input.allies[0].actions[0].effects = vec![damage(1000.0, Target::AllEnemies)];
     let result = diagnostics::simulate(&input, 7, true).unwrap();
     assert_eq!(result.actions, 3);
     assert_eq!(result.termination, Termination::EnemiesDefeated);
-    close(state(&result, "hero").hp, 900.0);
+    close(state(&result, UnitId(0)).hp, 900.0);
     let photos: Vec<_> = result
         .events
         .iter()
@@ -523,14 +533,18 @@ fn simultaneous_same_id_deaths_keep_their_own_photos_and_run_fifo() {
 }
 
 #[test]
-fn a_refilled_same_id_reporter_gets_its_own_listener_use() {
+fn a_refilled_same_template_reporter_gets_its_own_listener_use() {
     let mut input = duel(30.0);
     input.mechanics.queue_capacity = Some(1);
-    input.waves[0].push(reporter(70.0));
+    input.waves[0].push(Unit {
+        id: UnitId(2),
+        ..reporter(70.0)
+    });
+    input.mechanics.triggers.push(rattle(UnitId(2)));
     let result = simulate(&input, 7).unwrap();
     assert_eq!(result.termination, Termination::EnemiesDefeated);
     assert_eq!(result.actions, 4);
-    close(state(&result, "hero").hp, 900.0);
+    close(state(&result, UnitId(0)).hp, 900.0);
     close(result.elapsed_av, 100.0);
 }
 
@@ -539,13 +553,16 @@ fn burn_rattle_case() -> Scenario {
     input.allies[0].stats.speed = 1.0;
     input.allies[0].stats.attack = 1000.0;
     input.waves[0][0].stats.speed = 100.0;
-    let mut bystander = unit("bystander", 1.0);
+    let mut bystander = unit(UnitId(1), 1.0);
     bystander.initial_hp = 500.0;
     input.allies.push(bystander);
+    crate::common::number_enemies(&mut input);
+    input.mechanics.triggers[0] = rattle(UnitId(2));
+    input.mechanics.triggers[0] = rattle(UnitId(2));
     input.max_av = 150.0;
-    for id in ["hero", "reporter"] {
+    for id in [UnitId(0), UnitId(2)] {
         input.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: [(Element::Fire, 0.0)].into(),
                 resistance: [(Element::Fire, 0.0)].into(),
@@ -571,7 +588,7 @@ fn burn_rattle_case() -> Scenario {
         },
     );
     input.mechanics.triggers.push(listener(
-        "hero",
+        UnitId(0),
         BattleEvent::BattleStart,
         vec![Effect::AddModifier {
             id: "burn".into(),
@@ -580,8 +597,12 @@ fn burn_rattle_case() -> Scenario {
         }],
     ));
     input.mechanics.triggers.push(Trigger {
-        subject: Some("reporter".into()),
-        ..listener("hero", BattleEvent::NormalTurnStartEnd, vec![shield(50.0)])
+        subject: Some(UnitId(2).into()),
+        ..listener(
+            UnitId(0),
+            BattleEvent::NormalTurnStartEnd,
+            vec![shield(50.0)],
+        )
     });
     input
 }
@@ -593,9 +614,9 @@ fn lethal_burn_waits_for_the_whole_natural_start_and_binds_the_burn_source() {
     assert_eq!(result.termination, Termination::EnemiesDefeated);
     assert_eq!(result.actions, 1);
     close(result.elapsed_av, 100.0);
-    close(state(&result, "hero").hp, 850.0);
-    close(state(&result, "hero").shield, 0.0);
-    close(state(&result, "bystander").hp, 500.0);
+    close(state(&result, UnitId(0)).hp, 850.0);
+    close(state(&result, UnitId(0)).shield, 0.0);
+    close(state(&result, UnitId(1)).hp, 500.0);
 }
 
 #[test]
@@ -604,11 +625,11 @@ fn a_defeated_turn_owner_finishes_zero_av_bookkeeping_after_the_last_photo() {
     input.max_av = 100.0;
     input.max_actions = 1;
     input.mechanics.unit_before_cycle = true;
-    input.waves[0].push(unit("reserve", 1.0));
+    input.waves[0].push(unit(UnitId(3), 1.0));
     input.mechanics.triggers.push(Trigger {
-        subject: Some("reporter".into()),
+        subject: Some(UnitId(2).into()),
         ..listener(
-            "hero",
+            UnitId(0),
             BattleEvent::TurnEnd,
             vec![Effect::Energy {
                 amount: 7.0,
@@ -621,6 +642,6 @@ fn a_defeated_turn_owner_finishes_zero_av_bookkeeping_after_the_last_photo() {
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
     assert_eq!(result.actions, 1);
     close(result.elapsed_av, 100.0);
-    close(state(&result, "hero").hp, 850.0);
-    close(state(&result, "hero").energy, 7.0);
+    close(state(&result, UnitId(0)).hp, 850.0);
+    close(state(&result, UnitId(0)).energy, 7.0);
 }

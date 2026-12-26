@@ -26,7 +26,7 @@ fn mark(target: Target, recipient: Target, yes: f64, no: f64) -> Effect {
 
 fn listen(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event,
         subject: None,
         action: None,
@@ -38,16 +38,16 @@ fn listen(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 fn ultimate(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 200.);
+    let mut hero = unit(UnitId(0), 200.);
     hero.initial_energy = 100.;
     hero.actions.push(Action {
         kind: ActionKind::Ultimate,
         energy_cost: 100.,
         ..action("ultimate", vec![Effect::AttackInstance { effects }])
     });
-    let mut main = unit("main", 1.);
+    let mut main = unit(UnitId(2), 1.);
     main.stats.toughness_broken = false;
-    let mut s = scenario(vec![hero], vec![vec![unit("first", 1.), main]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.), main]]);
     s.max_actions = 1;
     s
 }
@@ -61,9 +61,9 @@ fn cast(s: &Scenario) -> BattleResult {
     let (id, op) = (d.id, d.legal[0].clone());
     assert_eq!(
         session.legal_primary_targets(id, &op).unwrap(),
-        ["first", "main"]
+        [UnitId(1), UnitId(2)]
     );
-    session.submit_targeted(id, op, "main").unwrap();
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
     assert!(matches!(
         session.advance().unwrap(),
         BattleStep::Finished(_)
@@ -103,9 +103,9 @@ fn six_preset_strikes_and_a_finisher_share_one_attack_and_read_the_live_break() 
         // 末击声明动作可绑定主目标。条件与循环不参与可选目标推导。
         damage(40., Target::AbilityTarget),
     ]);
-    s.mechanics.natural_weaknesses.insert("main".into(), vec![]);
-    s.mechanics.toughness.insert("main".into(), 20.);
-    s.mechanics.max_toughness.insert("main".into(), 20.);
+    s.mechanics.natural_weaknesses.insert(UnitId(2), vec![]);
+    s.mechanics.toughness.insert(UnitId(2), 20.);
+    s.mechanics.max_toughness.insert(UnitId(2), 20.);
     let record = |key: &str, field| Effect::SetDynamicValue {
         key: key.into(),
         target: Target::SelfUnit,
@@ -132,7 +132,7 @@ fn six_preset_strikes_and_a_finisher_share_one_attack_and_read_the_live_break() 
     ]);
 
     let r = cast(&s);
-    let hero = state(&r, "hero");
+    let hero = state(&r, UnitId(0));
     assert_eq!(r.actions, 1);
     close(hero.dynamic_values[&"id".into()], 1.);
     close(hero.dynamic_values[&"segments".into()], 7.);
@@ -140,11 +140,11 @@ fn six_preset_strikes_and_a_finisher_share_one_attack_and_read_the_live_break() 
     close(hero.dynamic_values[&"targets".into()], 1.);
     // 前两段各削韧 5 × 2，第二段后击破。击破事件已见新状态，其余五段均读到已击破。
     close(hero.energy, 2. * 10. + 7. + 5.);
-    close(state(&r, "main").toughness, 0.);
-    close(state(&r, "first").hp, 1000.);
+    close(state(&r, UnitId(2)).toughness, 0.);
+    close(state(&r, UnitId(1)).hp, 1000.);
     // 前两段受未击破减伤，风击破另结 150，随后两对分段和独立尾击。
     close(
-        state(&r, "main").hp,
+        state(&r, UnitId(2)).hp,
         1000. - (10. + 30.) * 0.9 - 150. - 2. * (20. + 10.) - 40.,
     );
 }
@@ -163,8 +163,8 @@ fn a_bound_primary_and_each_scoped_target_can_have_different_break_flags() {
     ]);
     let r = cast(&s);
     // 两个目标都未配置韧性槽，标志分别为真、假。逐目标作用域始终沿用手选的第二人。
-    close(state(&r, "first").energy, 21.);
-    close(state(&r, "main").energy, 22.);
+    close(state(&r, UnitId(1)).energy, 21.);
+    close(state(&r, UnitId(2)).energy, 22.);
 }
 
 #[test]
@@ -181,13 +181,13 @@ fn dead_primary_and_dead_context_target_do_not_fall_back_to_a_survivor() {
     }]);
     s.waves[0][1].stats.toughness_broken = true;
     let r = cast(&s);
-    assert!(!state(&r, "main").alive);
-    close(state(&r, "hero").energy, 3.);
+    assert!(!state(&r, UnitId(2)).alive);
+    close(state(&r, UnitId(0)).energy, 3.);
 }
 
 #[test]
 fn recovery_changes_the_next_read_without_a_new_status() {
-    let mut hero = unit("hero", 200.);
+    let mut hero = unit(UnitId(0), 200.);
     hero.actions = vec![action(
         "check",
         vec![
@@ -195,24 +195,24 @@ fn recovery_changes_the_next_read_without_a_new_status() {
             damage(10., Target::AbilityTarget),
         ],
     )];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 125.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 125.)]]);
     s.max_av = 110.;
-    s.mechanics.toughness_recovery.insert("enemy".into());
-    s.mechanics.max_toughness.insert("enemy".into(), 90.);
-    s.mechanics.toughness.insert("enemy".into(), 0.);
+    s.mechanics.toughness_recovery.insert(UnitId(1));
+    s.mechanics.max_toughness.insert(UnitId(1), 90.);
+    s.mechanics.toughness.insert(UnitId(1), 0.);
     let r = simulate(&s, 42).unwrap();
     // 主角在 50 与 100 行动，敌人在 80 恢复韧性。
-    close(state(&r, "hero").energy, 11.);
-    close(state(&r, "enemy").toughness, 90.);
-    close(state(&r, "enemy").hp, 981.);
+    close(state(&r, UnitId(0)).energy, 11.);
+    close(state(&r, UnitId(1)).toughness, 90.);
+    close(state(&r, UnitId(1)).hp, 981.);
 }
 
 #[test]
 fn absent_bindings_are_false_and_event_source_is_distinct_from_the_listener() {
-    let mut enemy = unit("enemy", 200.);
+    let mut enemy = unit(UnitId(1), 200.);
     enemy.stats.toughness_broken = false;
     enemy.actions = vec![action("hit", vec![damage(10., Target::AbilityTarget)])];
-    let mut s = scenario(vec![unit("hero", 1.)], vec![vec![enemy]]);
+    let mut s = scenario(vec![unit(UnitId(0), 1.)], vec![vec![enemy]]);
     s.max_actions = 1;
     let check = |target| mark(target, Target::SelfUnit, 10., 1.);
     s.mechanics.triggers.extend([
@@ -235,7 +235,7 @@ fn absent_bindings_are_false_and_event_source_is_distinct_from_the_listener() {
     ]);
     let r = simulate(&s, 42).unwrap();
     // 开场无绑定。攻击结束时，自身与受击者都是已击破的主角，来源是未击破的敌人。
-    close(state(&r, "hero").energy, 3. + 10. + 1. + 10.);
+    close(state(&r, UnitId(0)).energy, 3. + 10. + 1. + 10.);
 }
 
 #[cfg(feature = "diagnostics")]

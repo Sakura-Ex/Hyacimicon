@@ -174,10 +174,10 @@ fn exposure(target: Target) -> Effect {
 /// 行迹二在每个我方角色回合结束时检查该回合的实付总额。额外回合独立结算，
 /// 被打断的回合恢复后继续沿用原来的累计值。
 fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let listen = |event, own: bool, effects| Trigger {
-        subject: own.then(|| owner.clone()),
-        ..Trigger::new(&owner, event, effects)
+        subject: own.then(|| owner.into()),
+        ..Trigger::new(owner, event, effects)
     };
     if b.traces.b2 {
         for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
@@ -390,14 +390,14 @@ fn targeting(scene: &mut CharacterSetup<'_>, team: &Team) -> Result<(), String> 
     for (i, unit) in scene.participants() {
         let score = team.input.scores.get(&unit.id).copied().unwrap_or_default();
         weights.insert(
-            unit.id.clone(),
+            unit.id,
             if i == scene.index() {
                 -1.
             } else {
                 score.damage_carry
             },
         );
-        draw.insert(unit.id.clone(), score.carry_weight);
+        draw.insert(unit.id, score.carry_weight);
     }
     scene.set_ally_preference(SKILL, weights, None);
     if draw.values().any(|&w| w > 0.) {

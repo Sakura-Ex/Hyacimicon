@@ -15,10 +15,10 @@ const THRESHOLD: f64 = 12.;
 /// 运营已激活的双龙吟。战斗按实例绑定，沿用备战确定的装备和站位。
 #[derive(Clone, Debug)]
 pub struct TwinDragonsBuild {
-    /// 饮月的参战实例 ID。
-    pub imbibitor: String,
-    /// 后台腾荒的参战实例 ID。
-    pub companion: String,
+    /// 饮月的转化前阵容身份，装配后绑定留场实例。
+    pub imbibitor: UnitId,
+    /// 后台腾荒的转化前阵容身份，装配后绑定留场实例。
+    pub companion: UnitId,
     /// 本关基础攻击力，用于计算合击的虚数和物理伤害。
     pub level_base_attack: f64,
 }
@@ -110,7 +110,7 @@ fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
     ]
 }
 
-/// 在原名单中核对绑定双方，依次返回饮月、腾荒行动结束时的效果。
+/// 在重排后的名单中核对绑定双方，依次返回饮月、腾荒行动结束时的效果。
 pub(crate) fn charge_effects(
     lineup: &[CharacterBuild],
     build: &TwinDragonsBuild,

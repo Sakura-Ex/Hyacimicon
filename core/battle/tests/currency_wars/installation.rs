@@ -1,7 +1,9 @@
 //! 角色与小队词缀的安装、实例隔离和重复模拟。
+mod identity;
 use crate::common::*;
 use battle_core::{content::*, engine::simulate, model::*};
 
+const BLADE: UnitId = UnitId(0);
 #[test]
 fn light_cone_ids_preserve_raw_numbers_and_leave_zero_for_absence() {
     const UNKNOWN: Option<LightConeId> = LightConeId::new(u16::MAX);
@@ -20,7 +22,8 @@ fn light_cone_ids_preserve_raw_numbers_and_leave_zero_for_absence() {
 
 #[test]
 fn blade_recovery_is_local_and_resets_each_simulation() {
-    let mut ally = unit("ally", 110.);
+    let damage_id = format!("cw/blade/{BLADE}/damage");
+    let mut ally = unit(UnitId(1), 110.);
     ally.actions = vec![action(
         "pay",
         vec![Effect::ConsumeHp {
@@ -30,12 +33,12 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
         }],
     )];
     let mut s = scenario(
-        vec![unit("first", 100.), ally],
-        vec![vec![unit("enemy", 1.)]],
+        vec![unit(BLADE, 100.), ally],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     s.max_actions = 1;
     let blade = {
-        let mut b = super::build_at("first", 120502, Some(0.));
+        let mut b = super::build_at(BLADE, 120502, Some(0.));
         b.stars = 3;
         b
     };
@@ -43,16 +46,12 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
         .unwrap();
     for _ in 0..2 {
         let r = simulate(&s, 42).unwrap();
-        let b = state(&r, "first");
+        let b = state(&r, BLADE);
         close(b.hp, 1000.);
-        let buff = b
-            .modifiers
-            .iter()
-            .find(|m| m.id == "cw/blade/first/damage")
-            .unwrap();
-        assert_eq!(buff.source, "first");
+        let buff = b.modifiers.iter().find(|m| m.id == damage_id).unwrap();
+        assert_eq!(buff.source, EventId::Unit(BLADE));
         close(b.dynamic_values[&"blade.extra_remaining".into()], 1.);
-        let other = state(&r, "ally");
+        let other = state(&r, UnitId(1));
         close(other.hp, 1.);
         assert!(!other
             .dynamic_values
@@ -63,11 +62,15 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
 
 #[test]
 fn rejects_conflicts_before_mutating_the_scene() {
-    let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     assert!(s
         .install_lineup(
             &[{
-                let mut b = CharacterBuild::new("unknown", 120502);
+                let unknown = UnitId(s.allies.len() + s.waves[0].len());
+                let mut b = CharacterBuild::new(unknown, 120502);
                 b.stars = 2;
                 b
             }],
@@ -78,7 +81,7 @@ fn rejects_conflicts_before_mutating_the_scene() {
     assert!(s
         .install_lineup(
             &[{
-                let mut b = CharacterBuild::new("a", 120502);
+                let mut b = CharacterBuild::new(UnitId(0), 120502);
                 b.stars = 2;
                 b
             }],
@@ -95,8 +98,8 @@ fn rejects_conflicts_before_mutating_the_scene() {
 #[test]
 fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
     let mut s = scenario(
-        vec![unit("a", 100.0), unit("b", 90.0)],
-        vec![vec![unit("enemy", 1.0)]],
+        vec![unit(UnitId(0), 100.0), unit(UnitId(1), 90.0)],
+        vec![vec![unit(UnitId(2), 1.0)]],
     );
     s.max_actions = 1;
     s.allies[0].actions = vec![action(
@@ -111,29 +114,29 @@ fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
     conflict
         .mechanics
         .dynamic_values
-        .entry("b".into())
+        .entry(UnitId(1))
         .or_default()
         .insert("permanent_wound.reduction".into(), 123.0);
     assert!(conflict.add_permanent_wound().is_err());
     assert!(conflict.mechanics.triggers.is_empty());
     assert!(conflict.mechanics.modifier_definitions.is_empty());
     close(
-        conflict.mechanics.dynamic_values["b"][&"permanent_wound.reduction".into()],
+        conflict.mechanics.dynamic_values[&UnitId(1)][&"permanent_wound.reduction".into()],
         123.0,
     );
-    assert!(!conflict.mechanics.dynamic_values.contains_key("a"));
+    assert!(!conflict.mechanics.dynamic_values.contains_key(&UnitId(0)));
     s.add_permanent_wound().unwrap();
     assert!(s.add_permanent_wound().is_err());
     for _ in 0..2 {
         let result = simulate(&s, 42).unwrap();
-        close(state(&result, "a").max_hp, 1000.0);
-        close(state(&result, "a").recoverable_hp_cap, 900.0);
-        close(state(&result, "b").max_hp, 1000.0);
+        close(state(&result, UnitId(0)).max_hp, 1000.0);
+        close(state(&result, UnitId(0)).recoverable_hp_cap, 900.0);
+        close(state(&result, UnitId(1)).max_hp, 1000.0);
         close(
-            state(&result, "b").dynamic_values[&"permanent_wound.reduction".into()],
+            state(&result, UnitId(1)).dynamic_values[&"permanent_wound.reduction".into()],
             0.0,
         );
-        assert!(!state(&result, "enemy")
+        assert!(!state(&result, UnitId(2))
             .dynamic_values
             .contains_key(&"permanent_wound.reduction".into()));
     }
@@ -142,8 +145,8 @@ fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
 #[test]
 fn life_drain_refreshes_all_living_opponents_and_can_be_removed() {
     let mut s = scenario(
-        vec![unit("a", 90.0), unit("b", 80.0)],
-        vec![vec![unit("caster", 100.0)]],
+        vec![unit(UnitId(0), 90.0), unit(UnitId(1), 80.0)],
+        vec![vec![unit(UnitId(2), 100.0)]],
     );
     let effect = s.register_life_drain().unwrap();
     assert!(s.register_life_drain().is_err());
@@ -158,22 +161,22 @@ fn life_drain_refreshes_all_living_opponents_and_can_be_removed() {
     )];
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "caster").recoverable_hp_cap, 1000.0);
-    close(state(&r, "a").recoverable_hp_cap, 1000.0);
-    close(state(&r, "a").hp, 700.0);
-    close(state(&r, "b").recoverable_hp_cap, 700.0);
-    close(state(&r, "b").max_hp, 1000.0);
-    close(state(&r, "b").accumulated_hp_loss, 0.0);
+    close(state(&r, UnitId(2)).recoverable_hp_cap, 1000.0);
+    close(state(&r, UnitId(0)).recoverable_hp_cap, 1000.0);
+    close(state(&r, UnitId(0)).hp, 700.0);
+    close(state(&r, UnitId(1)).recoverable_hp_cap, 700.0);
+    close(state(&r, UnitId(1)).max_hp, 1000.0);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 0.0);
 }
 
 #[test]
 fn blade_checks_stars_and_explicit_position_before_installing() {
-    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("e", 1.)]]);
+    let mut s = scenario(vec![unit(BLADE, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     for stars in [0, 4] {
         assert!(s
             .install_lineup(
                 &[{
-                    let mut b = CharacterBuild::new("a", 120502);
+                    let mut b = CharacterBuild::new(BLADE, 120502);
                     b.stars = stars;
                     b
                 }],
@@ -186,28 +189,26 @@ fn blade_checks_stars_and_explicit_position_before_installing() {
         slot: 0,
     });
     let mut back = s.clone();
-    back.install_lineup(&[CharacterBuild::new("a", 120502)], TeamBuild::default())
+    back.install_lineup(&[CharacterBuild::new(BLADE, 120502)], TeamBuild::default())
         .unwrap();
-    assert!(!back.mechanics.support_costs.contains_key("a"));
+    assert!(!back.mechanics.support_costs.contains_key(&BLADE));
     s.mechanics.ally_positions[0] = BattlePosition::Line {
         row: BattleRow::Front,
         slot: 0,
     };
-    s.install_lineup(&[CharacterBuild::new("a", 120502)], TeamBuild::default())
+    s.install_lineup(&[CharacterBuild::new(BLADE, 120502)], TeamBuild::default())
         .unwrap();
     assert!(s
-        .install_lineup(&[CharacterBuild::new("a", 120502)], TeamBuild::default())
+        .install_lineup(&[CharacterBuild::new(BLADE, 120502)], TeamBuild::default())
         .is_err());
     for event in [BattleEvent::TurnStart, BattleEvent::HpLost] {
-        assert!(s
-            .mechanics
-            .triggers
-            .iter()
-            .any(|t| t.event == event && t.subject.as_deref() == Some("a") && t.owner == "a"));
+        assert!(s.mechanics.triggers.iter().any(|t| t.event == event
+            && t.subject == Some(BLADE.into())
+            && t.owner == BLADE.into()));
     }
     assert_eq!(s.mechanics.persistent_listeners.len(), 1);
     let watch = &s.mechanics.persistent_listeners[0];
-    assert_eq!(watch.owner, "a");
+    assert_eq!(watch.owner, BLADE);
     assert!(
         matches!(&watch.response,battle_core::model::PersistentResponse::FollowUp{action} if action=="blade.charged")
     );
@@ -217,7 +218,7 @@ fn blade_checks_stars_and_explicit_position_before_installing() {
 #[test]
 fn invalid_recovery_reductions_leave_both_status_maps_unchanged() {
     use battle_core::expression::Expression;
-    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("e", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.register_life_drain().unwrap();
     let id = "cw/status/life_drain";
     let rule = s.mechanics.status_rules[id];
@@ -249,7 +250,7 @@ fn role_panels_overwrite_only_their_base_values_and_keep_equipment() {
         (120302, Back, 240., 240., 0.5, 0.),
     ] {
         let mut s = super::quantum_scene(
-            vec![(unit("role", 100.), row), (unit("ally", 1.), Front)],
+            vec![(unit(UnitId(0), 100.), row), (unit(UnitId(1), 1.), Front)],
             1,
         );
         let p = &mut s.mechanics.currency_wars[0];
@@ -261,10 +262,10 @@ fn role_panels_overwrite_only_their_base_values_and_keep_equipment() {
         p.correction_per_eidolon = 0.75;
         p.independent_multiplier = 1.25;
         for u in &s.allies {
-            s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
-            s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+            s.mechanics.base_attack.insert(u.id, u.stats.attack);
+            s.mechanics.base_speed.insert(u.id, u.stats.speed);
         }
-        let mut b = super::build_at("role", id, Some(0.));
+        let mut b = super::build_at(UnitId(0), id, Some(0.));
         b.stars = 2;
         b.eidolons = 1;
         s.install_lineup_with_fixed_allies(&[b], super::elation_team(1.))
@@ -331,43 +332,46 @@ fn check_modifier_conflicts(
 #[test]
 fn permanent_wound_checks_all_members_before_installing_the_first() {
     let s = scenario(
-        vec![unit("a", 100.), unit("b", 90.)],
-        vec![vec![unit("enemy", 1.)]],
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     check_modifier_conflicts(
         s,
-        &["cw/permanent_wound/a/wound", "cw/permanent_wound/b/wound"],
+        &[
+            &format!("cw/permanent_wound/{}/wound", UnitId(0)),
+            &format!("cw/permanent_wound/{}/wound", UnitId(1)),
+        ],
         Scenario::add_permanent_wound,
     );
 }
 
 #[test]
 fn speed_equipment_preserves_existing_rules_and_trigger_indices() {
-    let mut s = scenario(vec![unit("hero", 135.)], vec![vec![unit("enemy", 1.)]]);
+    const HERO: UnitId = UnitId(0);
+    let mut s = scenario(vec![unit(HERO, 135.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
-    s.mechanics.base_speed.insert("hero".into(), 100.);
-    check_modifier_conflicts(s.clone(), &["cw/items-009/hero/0"], |s| {
-        s.add_anti_gravity_boots("hero")
+    s.mechanics.base_speed.insert(HERO, 100.);
+    check_modifier_conflicts(s.clone(), &["cw/items-009"], |s| {
+        s.add_anti_gravity_boots(HERO)
     });
-    check_modifier_conflicts(s, &["cw/items-015/hero/0"], |s| {
-        s.add_light_speed_propeller("hero")
-    });
+    check_modifier_conflicts(s, &["cw/items-015"], |s| s.add_light_speed_propeller(HERO));
 }
 
 #[test]
 fn jade_contract_checks_status_and_definition_before_writing() {
+    const JADE: UnitId = UnitId(0);
     let mut s = super::quantum_scene(
         vec![
-            (unit("jade", 100.), BattleRow::Back),
-            (unit("front", 1.), BattleRow::Front),
+            (unit(JADE, 100.), BattleRow::Back),
+            (unit(UnitId(1), 1.), BattleRow::Front),
         ],
         1,
     );
     s.allies[0].actions.clear();
     s.allies[0].max_energy = 140.;
-    check_modifier_conflicts(s, &["cw/jade/jade/collector"], |s| {
+    check_modifier_conflicts(s, &[&format!("cw/jade/{JADE}/collector")], |s| {
         s.install_lineup_with_fixed_allies(
-            &[CharacterBuild::new("jade", 131402)],
+            &[CharacterBuild::new(JADE, 131402)],
             TeamBuild::default(),
         )
     });
@@ -376,25 +380,19 @@ fn jade_contract_checks_status_and_definition_before_writing() {
 #[test]
 fn blade_front_requires_a_participating_front_slot() {
     for position in [BattlePosition::Support, BattlePosition::Beyond] {
-        let mut s = scenario(vec![unit("blade", 100.)], vec![vec![unit("foe", 1.)]]);
+        let mut s = scenario(vec![unit(BLADE, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
         s.mechanics.ally_positions = vec![position];
         super::rejected_install(&mut s, |s| {
-            s.install_lineup(
-                &[CharacterBuild::new("blade", 120502)],
-                TeamBuild::default(),
-            )
+            s.install_lineup(&[CharacterBuild::new(BLADE, 120502)], TeamBuild::default())
         });
     }
 }
 
 #[test]
 fn blade_front_checks_status_and_definition_before_writing() {
-    let s = scenario(vec![unit("blade", 100.)], vec![vec![unit("enemy", 1.)]]);
-    check_modifier_conflicts(s, &["cw/blade/blade/damage"], |s| {
-        s.install_lineup(
-            &[CharacterBuild::new("blade", 120502)],
-            TeamBuild::default(),
-        )
+    let s = scenario(vec![unit(BLADE, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    check_modifier_conflicts(s, &[&format!("cw/blade/{BLADE}/damage")], |s| {
+        s.install_lineup(&[CharacterBuild::new(BLADE, 120502)], TeamBuild::default())
     });
 }
 
@@ -402,12 +400,12 @@ fn blade_front_checks_status_and_definition_before_writing() {
 fn permansor_bond_rejects_existing_rules() {
     let s = super::quantum_scene(
         vec![
-            (unit("front", 1.), BattleRow::Front),
-            (unit("terra", 100.), BattleRow::Back),
+            (unit(UnitId(0), 1.), BattleRow::Front),
+            (unit(UnitId(1), 100.), BattleRow::Back),
         ],
         1,
     );
-    let b = CharacterBuild::new("terra", 141402);
+    let b = CharacterBuild::new(UnitId(1), 141402);
     check_modifier_conflicts(s, &["twin_dragons.comrade"], |s| {
         s.install_lineup_with_fixed_allies(std::slice::from_ref(&b), TeamBuild::default())
     });
@@ -416,9 +414,14 @@ fn permansor_bond_rejects_existing_rules() {
 #[test]
 fn cyrene_and_phainon_reject_a_conflicting_blessing_in_both_orders() {
     for swap in [true, false] {
+        let (cyrene, phainon) = if swap {
+            (UnitId(1), UnitId(0))
+        } else {
+            (UnitId(0), UnitId(1))
+        };
         let mut party = vec![
-            (unit("cy", 100.), BattleRow::Front),
-            (unit("ally", 1.), BattleRow::Front),
+            (unit(cyrene, 100.), BattleRow::Front),
+            (unit(phainon, 1.), BattleRow::Front),
         ];
         if swap {
             party.reverse();
@@ -427,8 +430,8 @@ fn cyrene_and_phainon_reject_a_conflicting_blessing_in_both_orders() {
         check_modifier_conflicts(s, &["phainon.burning"], |s| {
             s.install_lineup(
                 &[
-                    super::build_at("cy", 1415, None),
-                    CharacterBuild::new("ally", 1408),
+                    super::build_at(cyrene, 1415, None),
+                    CharacterBuild::new(phainon, 1408),
                 ],
                 TeamBuild::default(),
             )
@@ -438,13 +441,13 @@ fn cyrene_and_phainon_reject_a_conflicting_blessing_in_both_orders() {
 
 #[test]
 fn jiaoqiu_checks_the_roast_and_both_field_definitions() {
-    let s = super::quantum_scene(vec![(unit("j", 100.), BattleRow::Front)], 1);
+    let s = super::quantum_scene(vec![(unit(UnitId(0), 100.), BattleRow::Front)], 1);
     check_modifier_conflicts(
         s,
         &["jiaoqiu/ashen_roast", "jiaoqiu/zone", "jiaoqiu/zone_enemy"],
         |s| {
             s.install_lineup(
-                &[super::build_at("j", 121802, Some(0.))],
+                &[super::build_at(UnitId(0), 121802, Some(0.))],
                 TeamBuild::default(),
             )
         },
@@ -462,11 +465,11 @@ fn eidolons_only_claim_modifier_ids_when_unlocked() {
         (141402, Back, 6, "permansor_terrae.vulnerability"),
     ] {
         let s = super::quantum_scene(
-            vec![(unit("role", 100.), row), (unit("ally", 1.), Front)],
+            vec![(unit(UnitId(0), 100.), row), (unit(UnitId(1), 1.), Front)],
             1,
         );
         let install = |s: &mut Scenario, level| {
-            let mut b = super::build_at("role", id, None);
+            let mut b = super::build_at(UnitId(0), id, None);
             b.eidolons = level;
             s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         };
@@ -488,22 +491,27 @@ fn eidolons_only_claim_modifier_ids_when_unlocked() {
 fn explicit_performer_survives_both_field_orders_and_rejects_a_conflicting_skill() {
     use BattleRow::Front;
     for aha_first in [true, false] {
+        let (wolf, aha) = if aha_first {
+            (UnitId(1), UnitId(0))
+        } else {
+            (UnitId(0), UnitId(1))
+        };
         for reverse_builds in [true, false] {
-            let mut party = vec![(unit("wolf", 100.), Front), (unit("aha", 90.), Front)];
+            let mut party = vec![(unit(wolf, 100.), Front), (unit(aha, 90.), Front)];
             if aha_first {
                 party.reverse();
             }
             let mut s = super::elation_scene(party, 2, false);
             let mut builds = [
-                super::elation_build("wolf", 150602),
-                CharacterBuild::new("aha", 151112),
+                super::elation_build(wolf, 150602),
+                CharacterBuild::new(aha, 151112),
             ];
             if reverse_builds {
                 builds.reverse();
             }
             let mut team = super::elation_team(200.);
             team.moment.as_mut().unwrap().performers.push(AhaPerformer {
-                owner: "wolf".into(),
+                owner: wolf,
                 action: "wrong".into(),
                 number: 7,
                 promoted_action: None,
@@ -513,7 +521,7 @@ fn explicit_performer_survives_both_field_orders_and_rejects_a_conflicting_skill
             s.install_lineup(&builds, team).unwrap();
             let performers = &s.mechanics.aha_moment.as_ref().unwrap().performers;
             assert_eq!(performers.len(), 1);
-            assert_eq!(performers[0].owner, "wolf");
+            assert_eq!(performers[0].owner, wolf);
             assert_eq!(performers[0].number, 7);
             assert_eq!(performers[0].action, "silver_wolf_999/elation");
             simulate(&s, 42).unwrap();
@@ -524,12 +532,18 @@ fn explicit_performer_survives_both_field_orders_and_rejects_a_conflicting_skill
 #[test]
 fn back_row_bonuses_stack_but_speed_and_initial_resources_stay_with_their_owner() {
     use BattleRow::{Back, Front};
+    const FIXED: UnitId = UnitId(0);
     for reverse_slots in [false, true] {
+        let (luocha, tribbie_id) = if reverse_slots {
+            (UnitId(2), UnitId(1))
+        } else {
+            (UnitId(1), UnitId(2))
+        };
         for reverse_builds in [false, true] {
             let mut party = vec![
-                (unit("fixed", 70.), Front),
-                (unit("luo", 80.), Back),
-                (unit("tribbie", 90.), Back),
+                (unit(FIXED, 70.), Front),
+                (unit(luocha, 80.), Back),
+                (unit(tribbie_id, 90.), Back),
             ];
             if reverse_slots {
                 party.swap(1, 2);
@@ -538,16 +552,16 @@ fn back_row_bonuses_stack_but_speed_and_initial_resources_stay_with_their_owner(
             for panel in &mut s.mechanics.currency_wars {
                 panel.independent_multiplier = 1.25;
             }
-            s.mechanics.base_speed.insert("luo".into(), 65.);
-            s.mechanics.base_speed.insert("fixed".into(), 55.);
+            s.mechanics.base_speed.insert(luocha, 65.);
+            s.mechanics.base_speed.insert(FIXED, 55.);
             s.mechanics
                 .dynamic_values
-                .insert("fixed".into(), [("marker".into(), 37.)].into());
+                .insert(FIXED, [("marker".into(), 37.)].into());
             let fixed = format!("{:?}", s.allies[0]);
-            let mut luo = super::build_at("luo", 120302, Some(0.));
+            let mut luo = super::build_at(luocha, 120302, Some(0.));
             luo.eidolons = 3;
             luo.stars = 2;
-            let mut tribbie = super::build_at("tribbie", 140302, Some(0.));
+            let mut tribbie = super::build_at(tribbie_id, 140302, Some(0.));
             tribbie.eidolons = 5;
             let mut builds = [luo, tribbie];
             if reverse_builds {
@@ -556,15 +570,15 @@ fn back_row_bonuses_stack_but_speed_and_initial_resources_stay_with_their_owner(
             s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
                 .unwrap();
             assert_eq!(format!("{:?}", s.allies[0]), fixed);
-            assert_eq!(s.mechanics.dynamic_values["fixed"].len(), 1);
-            close(s.mechanics.dynamic_values["fixed"][&"marker".into()], 37.);
-            close(s.mechanics.base_speed["fixed"], 55.);
-            close(s.mechanics.base_speed["luo"], 130.);
+            assert_eq!(s.mechanics.dynamic_values[&FIXED].len(), 1);
+            close(s.mechanics.dynamic_values[&FIXED][&"marker".into()], 37.);
+            close(s.mechanics.base_speed[&FIXED], 55.);
+            close(s.mechanics.base_speed[&luocha], 130.);
             for (u, panel) in s.allies.iter().zip(&s.mechanics.currency_wars) {
-                let (speed, bonus) = match u.id.as_str() {
-                    "fixed" => (70., 0.04),
-                    "luo" => (160., 0.04),
-                    "tribbie" => (90., 0.14),
+                let (speed, bonus) = match u.id {
+                    FIXED => (70., 0.04),
+                    id if id == luocha => (160., 0.04),
+                    id if id == tribbie_id => (90., 0.14),
                     _ => unreachable!(),
                 };
                 close(u.stats.speed, speed);
@@ -578,14 +592,17 @@ fn back_row_bonuses_stack_but_speed_and_initial_resources_stay_with_their_owner(
 #[test]
 fn equipment_can_adjust_stats_but_cannot_replace_a_retained_member() {
     use BattleRow::{Back, Front};
+    const AHA: UnitId = UnitId(0);
+    const RESERVE: UnitId = UnitId(1);
     let lineup = [
-        CharacterBuild::new("aha", 151112),
-        CharacterBuild::new("reserve", 140202),
+        CharacterBuild::new(AHA, 151112),
+        CharacterBuild::new(RESERVE, 140202),
     ];
     let mut s = super::quantum_scene(
-        vec![(unit("aha", 100.), Front), (unit("reserve", 90.), Back)],
+        vec![(unit(AHA, 100.), Front), (unit(RESERVE, 90.), Back)],
         1,
     );
+    let replacement = UnitId(s.allies.len() + s.waves[0].len());
     for corrupt in 0..4 {
         super::rejected_install(&mut s, |s| {
             s.install_lineup_with_equipment(
@@ -595,8 +612,8 @@ fn equipment_can_adjust_stats_but_cannot_replace_a_retained_member() {
                     assert_eq!((i, original), (0, 0));
                     match corrupt {
                         0 => scene.allies.swap(0, 1),
-                        1 => scene.allies[1].id = "aha".into(),
-                        2 => scene.allies[1].id = "replacement".into(),
+                        1 => scene.allies[1].id = AHA,
+                        2 => scene.allies[1].id = replacement,
                         _ => {
                             scene.allies.pop();
                         }
@@ -612,16 +629,17 @@ fn equipment_can_adjust_stats_but_cannot_replace_a_retained_member() {
     })
     .unwrap();
     close(s.allies[0].stats.attack, 22.);
-    assert_eq!(s.allies[1].id, "reserve");
+    assert_eq!(s.allies[1].id, RESERVE);
     assert!(!s.is_participant(1));
     simulate(&s, 42).unwrap();
 }
 
 #[test]
 fn opposing_ids_are_checked_before_committing_either_installation_path() {
-    let mut s = super::quantum_scene(vec![(unit("hero", 100.), BattleRow::Front)], 1);
-    s.waves.push(vec![unit("hero", 1.)]);
-    let builds = [CharacterBuild::new("hero", 151112)];
+    const HERO: UnitId = UnitId(0);
+    let mut s = super::quantum_scene(vec![(unit(HERO, 100.), BattleRow::Front)], 1);
+    s.waves.push(vec![unit(HERO, 1.)]);
+    let builds = [CharacterBuild::new(HERO, 151112)];
     let team_error = super::rejected_install(&mut s, |s| {
         s.install_lineup(&builds, super::elation_team(100.))
     });
@@ -629,8 +647,14 @@ fn opposing_ids_are_checked_before_committing_either_installation_path() {
         s.install_lineup_with_fixed_allies(&builds, super::elation_team(100.))
     });
     assert_eq!(team_error, fixed_error);
-    assert!(team_error.contains("hero") && team_error.contains("wave 2"));
-    s.waves[1][0].id = "f0".into();
+    assert!(
+        team_error.contains(&format!("got {HERO}")) && team_error.contains("wave 2"),
+        "{team_error}"
+    );
+    const SECOND: UnitId = UnitId(2);
+    s.waves[1][0].id = SECOND;
+    let profile = s.mechanics.element_profiles[&s.waves[0][0].id].clone();
+    s.mechanics.element_profiles.insert(SECOND, profile);
 
     s.install_lineup(&builds, super::elation_team(100.))
         .unwrap();

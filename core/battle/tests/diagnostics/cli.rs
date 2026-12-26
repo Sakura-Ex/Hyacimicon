@@ -164,7 +164,7 @@ fn scripted_replay_checks_wave_transition_and_ultimate_payment() {
     assert_eq!(events[66]["kind"], "energy_cost");
     assert_eq!(events[66]["amount"], 60.0);
     assert_eq!(events[67]["amount"], 10.0);
-    assert_eq!(events[69]["target"], "wave2_boss");
+    assert_eq!(events[69]["target"], 4);
     assert_eq!(events[69]["amount"], 480.0);
     assert_eq!(events[72]["amount"], 240.0);
     assert_eq!(events[145]["amount"], 480.0);
@@ -214,11 +214,11 @@ fn scripted_replay_reports_the_first_disagreement() {
     assert!(run(changed).contains("battle finished before script step 13"));
 
     let mut changed = script.clone();
-    changed["steps"][1]["choice"] = json!({"kind":"action", "actor":"striker", "action":"basic"});
+    changed["steps"][1]["choice"] = json!({"kind":"action", "actor":1, "action":"basic"});
     assert!(run(changed).contains("script step 1, decision 1: illegal operation"));
 
     let mut changed = script.clone();
-    changed["steps"][4]["expect"][0]["target"] = json!("wrong-target");
+    changed["steps"][4]["expect"][0]["target"] = json!(1);
     assert!(run(changed).contains("script step 4, decision 4: event 15 mismatch"));
 
     let mut changed = script.clone();
@@ -272,9 +272,37 @@ fn scripted_replay_uses_a_legal_choice_other_than_the_first() {
     let hit = &report["events"][11];
     assert_eq!(hit["kind"], "damage");
     assert_eq!(hit["action"], "basic");
-    assert_eq!(hit["target"], "wave1_a");
+    assert_eq!(hit["target"], 2);
     assert_eq!(hit["critical"], true);
     assert_eq!(hit["amount"], 240.0);
     assert_eq!(report["outcome"], "incomplete");
     assert_eq!(report["termination"], "action_limit");
+}
+
+#[test]
+fn anaxa_seed_42_retargets_the_sixth_enemy_on_the_first_additional_hit() {
+    let output = invoke(&["simulate", &example("anaxa-s2-full-battle.json"), "42"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // 第五层触发的首次附伤按本次命中池选人，随后才抽元素和暴击。
+    let events = &report["events"];
+    assert_eq!(events[607]["action"], "Purse_Attack_Count");
+    assert_eq!(events[607]["amount"], 1.);
+    assert_eq!(events[608]["kind"], "damage_element_fire");
+    assert_eq!(events[609]["actor"], 0);
+    assert_eq!(events[609]["target"], 6);
+    assert_eq!(events[609]["attack_type"], "pursued");
+    assert_eq!(events[609]["critical"], false);
+    crate::common::close(events[609]["amount"].as_f64().unwrap(), 181.44);
+    assert_eq!(report["actions"], 36);
+    assert_eq!(report["termination"], "enemies_defeated");
+    assert_eq!(
+        report["settlement"]["defeated_ids"],
+        json!([1, 2, 3, 4, 5, 6])
+    );
+    assert_eq!(report["units"][0]["modifiers"][0]["source"], 0);
 }

@@ -65,7 +65,7 @@ pub struct RelicSetBuild {
 /// clara.initial_energy = Some(0.);
 /// scene.install_units(&[clara], TeamBuild::default(), UnitCatalog::default()).unwrap();
 ///
-/// assert_eq!(scene.allies[0].id, UnitDefinition::ally_key(0));
+/// assert_eq!(scene.allies[0].id, battle_core::model::UnitId(0));
 /// assert_eq!(scene.allies[0].initial_hp, 1500.);
 /// assert_eq!(scene.allies[0].initial_energy, 0.);
 /// assert_eq!(scene.unit_definition(0).unwrap().character.id, 1107);
@@ -106,15 +106,10 @@ impl UnitDefinition {
         }
     }
 
-    /// 按从零开始的输入下标生成 `ally.<下标>`，供队伍联动和具名场景参数引用。
-    /// 转化移除前面的队员时，留场者保留原 ID。已有具名队友使用场景中的实例 ID。
-    pub fn ally_key(slot: usize) -> String {
-        format!("ally.{slot}")
-    }
-
-    pub(super) fn create_unit(&self, index: usize) -> Unit {
+    /// 用转化前的阵容位置创建单位。留场队员在转化完成后统一重新编号。
+    pub(super) fn create_unit(&self, id: UnitId) -> Unit {
         Unit {
-            id: Self::ally_key(index),
+            id,
             stats: self.stats.clone(),
             initial_hp: self.initial_hp,
             initial_energy: 0.,
@@ -125,7 +120,7 @@ impl UnitDefinition {
     }
     pub(super) fn bind(&self, unit: &Unit) -> CharacterBuild {
         CharacterBuild {
-            owner: unit.id.clone(),
+            owner: unit.id,
             config: self.character.clone(),
             initial_energy: self.initial_energy,
         }
@@ -254,7 +249,7 @@ pub struct RelicSetRule {
 ///                         stacks: Expression::Constant { value: 1.0 },
 ///                     },
 ///                 ]);
-///                 trigger.subject = Some(setup.owner().to_owned());
+///                 trigger.subject = Some(setup.owner().into());
 ///                 trigger.action = Some(action);
 ///                 setup.add_trigger_at(0, trigger)?;
 ///             }
@@ -281,10 +276,10 @@ pub struct RelicSetRule {
 /// clara.relic_sets[2] = Some(RelicSetBuild { id: set, pieces: 4 });
 /// scene.install_units(&[clara], TeamBuild::default(), catalog).unwrap();
 ///
-/// let values = &scene.mechanics.dynamic_values["ally.0"];
+/// let values = &scene.mechanics.dynamic_values[&battle_core::model::UnitId(0)];
 /// assert_eq!(values[&"cone.stacks".into()], 3.);
 /// assert!(scene.mechanics.triggers.iter().any(|t|
-///     t.subject.as_deref() == Some("ally.0") && t.event == BattleEvent::ActionEnd
+///     t.subject == Some(battle_core::model::UnitId(0).into()) && t.event == BattleEvent::ActionEnd
 ///     && matches!(&t.effects[..], [Effect::AddModifier { id, .. }] if id == "unit.0.cone.boost")
 /// ));
 /// assert_eq!(values[&"relic.1.stacks".into()], 2.);
@@ -395,7 +390,6 @@ impl UnitCatalog<'_> {
             if Some(rule.target) == target {
                 (rule.install)(
                     &mut UnitSetup::new(
-                        index,
                         UnitSource::LightCone,
                         &scene.allies[index],
                         &mut scene.mechanics,
@@ -413,7 +407,6 @@ impl UnitCatalog<'_> {
             }
             (rule.install)(
                 &mut UnitSetup::new(
-                    index,
                     UnitSource::RelicSet(set.id),
                     &scene.allies[index],
                     &mut scene.mechanics,
@@ -430,11 +423,7 @@ impl UnitCatalog<'_> {
             })?;
         }
         #[cfg(feature = "diagnostics")]
-        scene
-            .mechanics
-            .characters
-            .names
-            .insert(build.owner.clone(), names);
+        scene.mechanics.characters.names.insert(build.owner, names);
         let ally = &scene.allies[index];
         let mut character = build.config.clone();
         character.id = reg.id;
@@ -474,7 +463,7 @@ impl CharacterRules {
             return Err("unit lineup length mismatch".into());
         }
         for (i, (owner, entry)) in self.units.iter().enumerate() {
-            if scene.allies[i].id != *owner {
+            if *owner != UnitId(i) || scene.allies[i].id != *owner {
                 return Err(format!("invalid owner at {i}"));
             }
             if let Some(u) = entry {

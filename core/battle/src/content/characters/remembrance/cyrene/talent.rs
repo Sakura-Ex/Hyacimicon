@@ -16,13 +16,13 @@ fn growth(level: u8) -> f64 {
     1. + 0.1 * f64::from(level - 1) + 0.025 * f64::from(level.saturating_sub(6).min(4))
 }
 
-fn opening(input: &CharacterBuild, ids: &BTreeMap<String, u32>) -> f64 {
+fn opening(input: &CharacterBuild, ids: &BTreeMap<UnitId, u32>) -> f64 {
     let mut amount = if input.eidolons >= 2 { 12. } else { 0. };
     if input.traces.b2 {
         let count = ids
             .iter()
             .filter(|(owner, id)| {
-                *owner != &input.owner
+                **owner != input.owner
                     && (blessings::is_heir(**id)
                         || character_registration(**id)
                             .is_some_and(|r| r.path == Some(CharacterPath::Remembrance)))
@@ -65,10 +65,10 @@ fn future() -> Effect {
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    ids: &BTreeMap<String, u32>,
+    ids: &BTreeMap<UnitId, u32>,
     rules: Field,
 ) -> Result<(), String> {
-    let owner = &input.owner;
+    let owner = input.owner;
     let e3 = u8::from(input.eidolons >= 3) * 2;
     let e5 = u8::from(input.eidolons >= 5);
     let field = rules.base_ratio * growth(input.levels.skill + 2 * e5);

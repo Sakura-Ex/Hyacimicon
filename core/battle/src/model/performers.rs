@@ -4,7 +4,7 @@
 //! 事件可来自队友，所有资源编号始终指向规则持有者的动态变量。
 use crate::{
     elements::Element,
-    model::{BreakDamage, Effect, Target},
+    model::{BreakDamage, Effect, Target, UnitId},
     variables::ValueKey,
 };
 
@@ -139,7 +139,7 @@ pub trait AttackBonus: Sync {
     /// 根据攻击者的阵容实例 ID、持有者的「好活当赏」、本次耗点情况和持有者的升格状态决定附伤。
     fn additional(
         &self,
-        attacker: &str,
+        attacker: UnitId,
         points: f64,
         spent_sp: bool,
         promoted: &dyn Fn() -> bool,

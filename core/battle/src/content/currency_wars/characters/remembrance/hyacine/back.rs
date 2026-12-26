@@ -8,7 +8,7 @@ const RANK1: ModifierKey = ModifierKey::new("hyacine.back.rank1");
 const RANK4: ModifierKey = ModifierKey::new("hyacine.back.rank4");
 
 /// 后台战技和终结技按星级分组治疗，随后净化前台。
-fn action(input: &CharacterBuild, i: usize, ultimate: bool) -> Action {
+fn action(ica: UnitId, i: usize, ultimate: bool) -> Action {
     let (id, kind, ratio, flat, ica_ratio, ica_flat) = if ultimate {
         (
             HYACINE_ULTIMATE,
@@ -44,9 +44,7 @@ fn action(input: &CharacterBuild, i: usize, ultimate: bool) -> Action {
         // Skill02 的 ModifySPNew 取 Skill03 参数 5。Skill02 参数 5 用于后台速度。
         energy_gain: if ultimate { 5. } else { 30. },
         effects: vec![
-            Effect::SummonMemosprite {
-                id: format!("{}/ica", input.owner),
-            },
+            Effect::SummonMemosprite { id: ica },
             each(
                 front,
                 vec![when(
@@ -118,7 +116,7 @@ fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<()
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
-    lock.subject = Some(input.owner.clone());
+    lock.subject = Some(input.owner.into());
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
     scene.add_triggers([trigger(input, BattleEvent::Revive, opening), lock]);
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
@@ -145,14 +143,15 @@ pub(super) fn install(
     i: usize,
 ) -> Result<(), String> {
     scene.scale_speed([1.6, 2., 2.4][i]);
-    scene.set_actions(vec![action(input, i, false), action(input, i, true)]);
+    let ica = scene.next_memosprite_id();
+    scene.set_actions(vec![action(ica, i, false), action(ica, i, true)]);
     scene.set_automatic();
     scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
     passives(scene, input)?;
     let attack = base::ica_skill(input, [0.2, 0.25, 0.35][i]);
     base::install_ica(
         scene,
-        input,
+        ica,
         attack,
         IcaTalent {
             // 5894、6021、6072 和 6164 只记录并恢复前台目标。晴天常驻。

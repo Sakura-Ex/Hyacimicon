@@ -76,7 +76,7 @@ pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64) -> Action {
 /// 登记位于前台的小伊卡，动态继承主人属性，仅通过连携获得行动。
 pub(crate) fn install_ica(
     scene: &mut CharacterSetup<'_>,
-    input: &CharacterBuild,
+    id: UnitId,
     action: Action,
     talent: IcaTalent,
 ) -> Result<(), String> {
@@ -85,9 +85,6 @@ pub(crate) fn install_ica(
     scene.declare_variable(CYRENE_SKY)?;
     scene.declare_variable(CYRENE_RATIO)?;
     let owner = scene.owner();
-    if scene.memosprite_conflict(&format!("{owner}/ica")) {
-        return Err(format!("conflicting Ica configuration for {owner}"));
-    }
     scene
         .element_profile(owner)
         .ok_or("missing Hyacine element")?;
@@ -134,9 +131,9 @@ pub(crate) fn install_ica(
         slot: scene.next_memosprite_slot(),
     };
     // 小伊卡始终占前台格，装配时按忆灵站位复制面板。
-    let triggers = common(scene, input, talent)?;
+    let triggers = common(scene, id, talent)?;
     let mut sprite =
-        scene.register_memosprite("ica", stats, vec![action], position, rules, triggers)?;
+        scene.register_memosprite(id, stats, vec![action], position, rules, triggers)?;
     sprite.set_automatic();
     sprite.set_extra_turn_priority(ICA_SKILL.name(), InsertActionPriority::Chain);
     sprite.extra_turns_only();
@@ -216,11 +213,10 @@ fn recovery(rule: &IcaTalent) -> Effect {
 /// 安装小伊卡的免疫、失血标记、治疗记录、增伤和连携监听。
 fn common(
     scene: &mut CharacterSetup<'_>,
-    input: &CharacterBuild,
+    id: UnitId,
     rule: IcaTalent,
 ) -> Result<Vec<Trigger>, String> {
-    let owner = &input.owner;
-    let id = format!("{owner}/ica");
+    let owner = scene.owner();
 
     let mut properties = vec![change(Property::Immunity(StatusKind::Debuff), 1.)];
 
@@ -258,13 +254,13 @@ fn common(
     )?;
 
     let mut triggers = Vec::new();
-    let mut listen = |owner: &str, event, subject: Option<&str>, effects| {
+    let mut listen = |owner: UnitId, event, subject: Option<UnitId>, effects| {
         triggers.push(listener(owner, event, subject, effects));
     };
     listen(
-        &id,
+        id,
         BattleEvent::MemospriteEnter,
-        Some(&id),
+        Some(id),
         vec![apply(ICA, SelfUnit)],
     );
 
@@ -302,7 +298,7 @@ fn common(
         field: EventValue::Healing,
     };
     let accumulate = |amount| HEALING.set(add(HEALING.read_or(0.), amount));
-    for source in [owner, &id] {
+    for source in [owner, id] {
         let mut effects = vec![];
         if source == owner {
             effects.push(when(
@@ -318,7 +314,7 @@ fn common(
     }
     // 小伊卡自身耗血不产生补疗标记。
     listen(
-        &id,
+        id,
         BattleEvent::AllyHpLost,
         None,
         vec![when(
@@ -333,7 +329,7 @@ fn common(
     );
 
     for event in [BattleEvent::TurnStart, BattleEvent::ActionEnd] {
-        listen(&id, event, None, vec![recovery(&rule)]);
+        listen(id, event, None, vec![recovery(&rule)]);
     }
 
     let request = Effect::Request {
@@ -343,7 +339,7 @@ fn common(
     };
 
     listen(
-        &id,
+        id,
         BattleEvent::ActionEnd,
         Some(owner),
         vec![rule.extra(request)],

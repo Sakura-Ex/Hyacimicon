@@ -9,14 +9,16 @@ use BattleRow::Front;
 const SCORE: &str = "silver_wolf_999/score";
 const HEAT: &str = "aventurine_sp/heat";
 
+const WAVE: UnitId = UnitId(0);
+const WOLF: UnitId = UnitId(1);
 fn pair() -> Scenario {
     let mut s = elation_scene(
-        vec![(unit("wave", 150.), Front), (unit("wolf", 110.), Front)],
+        vec![(unit(WAVE, 150.), Front), (unit(WOLF, 110.), Front)],
         1,
         true,
     );
     s.install_lineup(
-        &[elation_build("wolf", 1506), elation_build("wave", 1513)],
+        &[elation_build(WOLF, 1506), elation_build(WAVE, 1513)],
         elation_team(1.),
     )
     .unwrap();
@@ -26,8 +28,8 @@ fn pair() -> Scenario {
 #[test]
 fn slot_zero_is_local_and_forks_keep_their_own_charge_and_heat() {
     let mut s = pair();
-    for (id, foreign) in [("wolf", HEAT), ("wave", SCORE)] {
-        let vars = s.mechanics.dynamic_values.get_mut(id).unwrap();
+    for (id, foreign) in [(WOLF, HEAT), (WAVE, SCORE)] {
+        let vars = s.mechanics.dynamic_values.get_mut(&id).unwrap();
         vars.insert(foreign.into(), 77.);
         vars.insert("unrelated".into(), 0.25);
     }
@@ -35,23 +37,23 @@ fn slot_zero_is_local_and_forks_keep_their_own_charge_and_heat() {
     let before = next_decision(&mut parent);
     let child = parent.fork().unwrap();
     let skill = play_steps(&s, child, &[(0, Skill, None)]);
-    let basic = play_steps(&s, parent, &[(0, Basic, Some("f0"))]);
-    close(state(&skill, "wave").dynamic_values[&HEAT.into()], 4.);
-    close(state(&basic, "wave").dynamic_values[&HEAT.into()], 0.);
-    close(observed(&before, "wave").dynamic_values[&HEAT.into()], 0.);
+    let basic = play_steps(&s, parent, &[(0, Basic, Some(UnitId(2)))]);
+    close(state(&skill, WAVE).dynamic_values[&HEAT.into()], 4.);
+    close(state(&basic, WAVE).dynamic_values[&HEAT.into()], 0.);
+    close(observed(&before, WAVE).dynamic_values[&HEAT.into()], 0.);
     close(
-        state(&skill, "wolf").dynamic_values[&SCORE.into()]
-            - state(&basic, "wolf").dynamic_values[&SCORE.into()],
+        state(&skill, WOLF).dynamic_values[&SCORE.into()]
+            - state(&basic, WOLF).dynamic_values[&SCORE.into()],
         4.,
     );
     for r in [&skill, &basic] {
         close(
-            state(r, "wolf").ultimate_resource.unwrap(),
-            state(r, "wolf").dynamic_values[&SCORE.into()],
+            state(r, WOLF).ultimate_resource.unwrap(),
+            state(r, WOLF).dynamic_values[&SCORE.into()],
         );
-        close(state(r, "wolf").dynamic_values[&HEAT.into()], 77.);
-        close(state(r, "wave").dynamic_values[&SCORE.into()], 77.);
-        for id in ["wolf", "wave"] {
+        close(state(r, WOLF).dynamic_values[&HEAT.into()], 77.);
+        close(state(r, WAVE).dynamic_values[&SCORE.into()], 77.);
+        for id in [WOLF, WAVE] {
             close(state(r, id).dynamic_values[&"unrelated".into()], 0.25);
         }
     }
@@ -92,7 +94,7 @@ fn writes_and_both_expression_forms_see_the_same_local_or_foreign_value() {
         .unwrap()
         .effects = effects;
     let r = play(&s, &[(0, Skill, None)]);
-    for (id, score) in [("wave", 410.), ("wolf", 300.)] {
+    for (id, score) in [(WAVE, 410.), (WOLF, 300.)] {
         let vars = &state(&r, id).dynamic_values;
         for suffix in ["/direct", "/target"] {
             close(vars[&format!("{HEAT}{suffix}").into()], 3.5);
@@ -103,7 +105,7 @@ fn writes_and_both_expression_forms_see_the_same_local_or_foreign_value() {
             );
         }
     }
-    close(state(&r, "wave").dynamic_values[&HEAT.into()], 7.5);
+    close(state(&r, WAVE).dynamic_values[&HEAT.into()], 7.5);
 }
 
 #[test]
@@ -115,7 +117,7 @@ fn every_registered_heat_counter_must_be_present_at_binding() {
         assert!(broken
             .mechanics
             .dynamic_values
-            .get_mut("wave")
+            .get_mut(&WAVE)
             .unwrap()
             .remove(&key.as_str().into())
             .is_some());
@@ -153,7 +155,7 @@ fn reused_observations_track_both_the_bound_and_named_values() {
         .clone();
     session.submit(before.id, Some(skill)).unwrap();
     let after = next_decision(&mut session);
-    for owner in ["wolf", "wave"] {
+    for owner in [WOLF, WAVE] {
         assert!(!observed(&before, owner)
             .dynamic_values
             .contains_key(&"marker".into()));
@@ -162,21 +164,22 @@ fn reused_observations_track_both_the_bound_and_named_values() {
             1.25,
         );
     }
-    close(observed(&after, "wave").dynamic_values[&HEAT.into()], 4.);
-    let wolf = observed(&after, "wolf");
+    close(observed(&after, WAVE).dynamic_values[&HEAT.into()], 4.);
+    let wolf = observed(&after, WOLF);
     close(
         wolf.dynamic_values[&SCORE.into()],
         wolf.ultimate_resource.unwrap(),
     );
     let fork = session.fork().unwrap();
-    let result = play_steps(&s, fork, &[(1, Basic, Some("f0")), (0, Basic, Some("f0"))]);
-    close(state(&result, "wave").dynamic_values[&HEAT.into()], 5.);
-    close(
-        state(&result, "wave").dynamic_values[&"marker".into()],
-        1.25,
+    let result = play_steps(
+        &s,
+        fork,
+        &[(1, Basic, Some(UnitId(2))), (0, Basic, Some(UnitId(2)))],
     );
+    close(state(&result, WAVE).dynamic_values[&HEAT.into()], 5.);
+    close(state(&result, WAVE).dynamic_values[&"marker".into()], 1.25);
     close(
-        observed(&next_decision(&mut session), "wave").dynamic_values[&HEAT.into()],
+        observed(&next_decision(&mut session), WAVE).dynamic_values[&HEAT.into()],
         4.,
     );
 }
@@ -186,27 +189,27 @@ fn a_teammates_identically_named_skill_routes_each_event_at_its_own_scope() {
     const USED: &str = "aventurine_sp/old_dream";
     let mut s = elation_scene(
         vec![
-            (unit("other", 150.), Front),
-            (unit("wolf", 120.), Front),
-            (unit("yao", 110.), Front),
-            (unit("wave", 100.), Front),
+            (unit(UnitId(0), 150.), Front),
+            (unit(UnitId(1), 120.), Front),
+            (unit(UnitId(2), 110.), Front),
+            (unit(UnitId(3), 100.), Front),
         ],
         1,
         true,
     );
     s.install_lineup(
         &[
-            elation_build("yao", 1502),
-            elation_build("wave", 1513),
-            elation_build("other", 1107),
-            elation_build("wolf", 1506),
+            elation_build(UnitId(2), 1502),
+            elation_build(UnitId(3), 1513),
+            elation_build(UnitId(0), 1107),
+            elation_build(UnitId(1), 1506),
         ],
         elation_team(1.),
     )
     .unwrap();
     s.mechanics
         .dynamic_values
-        .get_mut("wave")
+        .get_mut(&UnitId(3))
         .unwrap()
         .insert(USED.into(), 3.);
     let id = s.allies[3]
@@ -235,12 +238,12 @@ fn a_teammates_identically_named_skill_routes_each_event_at_its_own_scope() {
         let before = next_decision(&mut BattleSession::new(&s, 42).unwrap());
         let r = play(&s, &[(0, Skill, None)]);
         // 同名战技不能重置砂金的计数。每组各产生一点热度和笑点，银狼随笑点得分。
-        let wave = &state(&r, "wave").dynamic_values;
+        let wave = &state(&r, UnitId(3)).dynamic_values;
         close(wave[&USED.into()], 3.);
         close(wave[&HEAT.into()], f64::from(groups));
         close(
-            state(&r, "wolf").dynamic_values[&SCORE.into()]
-                - observed(&before, "wolf").dynamic_values[&SCORE.into()],
+            state(&r, UnitId(1)).dynamic_values[&SCORE.into()]
+                - observed(&before, UnitId(1)).dynamic_values[&SCORE.into()],
             f64::from(groups),
         );
         // 爻光按整次攻击附伤，耗点使附伤重复一次。
@@ -282,11 +285,14 @@ fn another_counter_owner_cannot_dispatch_the_wolfs_attack_handlers() {
 #[test]
 fn transformation_changes_apply_to_the_next_hit_within_one_action() {
     let mut s = elation_scene(
-        vec![(unit("other", 150.), Front), (unit("wolf", 100.), Front)],
+        vec![
+            (unit(UnitId(0), 150.), Front),
+            (unit(UnitId(1), 100.), Front),
+        ],
         1,
         true,
     );
-    let mut wolf = elation_build("wolf", 1506);
+    let mut wolf = elation_build(UnitId(1), 1506);
     wolf.eidolons = 1;
     s.install_lineup_with_fixed_allies(&[wolf], elation_team(1.))
         .unwrap();
@@ -307,8 +313,8 @@ fn transformation_changes_apply_to_the_next_hit_within_one_action() {
 
 #[test]
 fn refreshing_a_field_extends_only_the_fork_that_recast_it() {
-    let mut s = elation_scene(vec![(unit("yao", 100.), Front)], 1, true);
-    let mut yao = elation_build("yao", 1502);
+    let mut s = elation_scene(vec![(unit(UnitId(0), 100.), Front)], 1, true);
+    let mut yao = elation_build(UnitId(0), 1502);
     yao.eidolons = 2;
     s.install_lineup(&[yao], elation_team(1.)).unwrap();
     s.max_actions = 4;
@@ -321,22 +327,22 @@ fn refreshing_a_field_extends_only_the_fork_that_recast_it() {
         .unwrap();
     session.submit(first.id, Some(skill)).unwrap();
     let before = next_decision(&mut session);
-    close(observed(&before, "yao").speed, 112.);
-    let basic = (0, Basic, Some("f0"));
+    close(observed(&before, UnitId(0)).speed, 112.);
+    let basic = (0, Basic, Some(UnitId(1)));
     let refreshed = play_steps(
         &s,
         session.fork().unwrap(),
         &[(0, Skill, None), basic, basic],
     );
     let expired = play_steps(&s, session, &[basic; 3]);
-    close(state(&refreshed, "yao").speed, 112.);
-    close(state(&expired, "yao").speed, 100.);
+    close(state(&refreshed, UnitId(0)).speed, 112.);
+    close(state(&expired, UnitId(0)).speed, 100.);
 }
 
 #[test]
 fn score_keeps_growing_after_exit_but_only_an_active_form_awards_turns() {
-    let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 1, true);
-    let mut wolf = elation_build("wolf", 1506);
+    let mut s = elation_scene(vec![(unit(UnitId(0), 100.), Front)], 1, true);
+    let mut wolf = elation_build(UnitId(0), 1506);
     wolf.eidolons = 2;
     s.install_lineup(&[wolf], elation_team(1.)).unwrap();
     let remaining = "silver_wolf_999/remain";
@@ -361,7 +367,7 @@ fn score_keeps_growing_after_exit_but_only_an_active_form_awards_turns() {
             Effect::GainPunchlines { amount: 1. },
         ];
         let r = play(&s, &[(0, Skill, None)]);
-        let vars = &state(&r, "wolf").dynamic_values;
+        let vars = &state(&r, UnitId(0)).dynamic_values;
         close(vars[&SCORE.into()], 240.);
         close(vars[&remaining.into()], expected);
     }
@@ -370,13 +376,16 @@ fn score_keeps_growing_after_exit_but_only_an_active_form_awards_turns() {
 #[test]
 fn only_a_new_transformation_extends_the_wolfs_existing_buffs() {
     let mut s = elation_scene(
-        vec![(unit("wolf", 150.), Front), (unit("yao", 100.), Front)],
+        vec![
+            (unit(UnitId(0), 150.), Front),
+            (unit(UnitId(1), 100.), Front),
+        ],
         1,
         true,
     );
-    let mut wolf = elation_build("wolf", 1506);
+    let mut wolf = elation_build(UnitId(0), 1506);
     wolf.eidolons = 2;
-    let mut yao = elation_build("yao", 1502);
+    let mut yao = elation_build(UnitId(1), 1502);
     yao.technique = true;
     s.max_actions = 2;
     s.install_lineup(&[wolf, yao], elation_team(1.)).unwrap();
@@ -396,7 +405,7 @@ fn only_a_new_transformation_extends_the_wolfs_existing_buffs() {
             })
             .collect();
         let r = play(&s, &[(0, Skill, None)]);
-        for (id, ticks) in [("wolf", expected), ("yao", 3)] {
+        for (id, ticks) in [(UnitId(0), expected), (UnitId(1), 3)] {
             let field = state(&r, id)
                 .modifiers
                 .iter()

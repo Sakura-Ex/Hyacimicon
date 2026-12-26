@@ -33,8 +33,8 @@ impl Memosprite {
 impl CharacterSetup<'_> {
     /// 只允许当前主人登记自身的联动配置。
     pub(crate) fn register_link(&mut self, build: LinkBuild) -> Result<(), String> {
-        let id = &self.allies[self.index].id;
-        match self.mechanics.characters.links.entry(id.clone()) {
+        let id = self.owner();
+        match self.mechanics.characters.links.entry(id) {
             std::collections::btree_map::Entry::Vacant(slot) => {
                 slot.insert(build);
                 Ok(())
@@ -46,7 +46,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn bind_resource_form(&mut self, form: UltimateForm) {
         self.mechanics
             .resource_forms
-            .insert(self.allies[self.index].id.clone(), form);
+            .insert(self.allies[self.index].id, form);
     }
 
     pub(crate) fn add_team_reduction(&mut self, reduction: f64) {
@@ -57,7 +57,7 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn cyrene_heirs(&self, team: &Team) -> Result<Vec<Heir>, String> {
         let ids = team.base_ids();
-        if ids.get(self.owner()) != Some(&cyrene::BASE_ID) {
+        if ids.get(&self.owner()) != Some(&cyrene::BASE_ID) {
             return Err(format!(
                 "expected Cyrene blessing source {:?}",
                 self.owner()
@@ -81,7 +81,7 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn prepare_blessing_fire(&mut self, heir: &Heir) {
         if heir.front_phainon {
-            let owner = &self.allies[heir.index].id;
+            let owner = self.allies[heir.index].id;
             self.mechanics
                 .prepare_element(owner, self.waves, Element::Fire);
         }
@@ -95,18 +95,15 @@ impl CharacterSetup<'_> {
         expire: Vec<Effect>,
         scale: f64,
     ) -> Result<(), String> {
-        let owner = &self.allies[heir.index].id;
+        let owner = self.allies[heir.index].id;
         let m = &mut self.mechanics;
         let listener =
-            |executor: &str, event, subject: Option<&str>, action: Option<&str>, effects| Trigger {
-                owner: executor.into(),
-                event,
-                subject: subject.map(str::to_owned),
-                action: action.map(str::to_owned),
-                effects,
-                uses: 0,
-                expires_on: None,
-                duration: 0,
+            |executor: UnitId, event, subject: Option<UnitId>, action: Option<&str>, effects| {
+                Trigger {
+                    subject: subject.map(Into::into),
+                    action: action.map(str::to_owned),
+                    ..Trigger::new(executor, event, effects)
+                }
             };
         m.register_trigger(listener(
             owner,
@@ -119,7 +116,7 @@ impl CharacterSetup<'_> {
             m.register_trigger(listener(
                 owner,
                 BattleEvent::Death,
-                Some(&self.allies[self.index].id),
+                Some(self.allies[self.index].id),
                 None,
                 expire,
             ));
@@ -128,9 +125,9 @@ impl CharacterSetup<'_> {
             let (definition, triggers) = phainon::blessing(scale);
             m.register_modifier(phainon::BURNING, definition, None)
                 .map_err(|_| "duplicate Phainon blessing")?;
-            let entity = format!("{owner}/khaslana");
+            let entity = self.entities.transformations[&owner];
             for trigger in triggers {
-                let executor = if trigger.transformed { &entity } else { owner };
+                let executor = if trigger.transformed { entity } else { owner };
                 m.register_trigger(listener(
                     executor,
                     trigger.event,
@@ -166,7 +163,7 @@ impl CharacterSetup<'_> {
         cost: f64,
         after_payment: Vec<Effect>,
     ) -> Result<(), String> {
-        let owner = self.owner().to_owned();
+        let owner = self.owner();
         if !cost.is_finite()
             || cost <= 0.
             || resource.name() == used.name()
@@ -188,50 +185,56 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
-    pub(crate) fn memosprite_conflict(&self, id: &str) -> bool {
-        self.mechanics
-            .memosprites
-            .iter()
-            .any(|s| s.owner == self.owner())
-            || self.mechanics.memosprite_inheritance.contains_key(id)
-            || self.mechanics.element_profiles.contains_key(id)
-            || self.check_entity_id(id).is_err()
+    /// 返回已确认拥有忆灵的参战角色首次召唤的实例。联动可在主人安装前登记。
+    pub(crate) fn memosprite_id(&self, owner: UnitId) -> UnitId {
+        self.entities.memosprites[&owner]
+    }
+
+    /// 本人的首次忆灵身份在登记前后保持一致。
+    pub(crate) fn next_memosprite_id(&self) -> UnitId {
+        self.memosprite_id(self.owner())
     }
 
     /// 监听随新忆灵一起登记。维持主人和忆灵监听交错的原始顺序。
     pub(crate) fn register_memosprite(
         &mut self,
-        suffix: &str,
+        id: UnitId,
         stats: Stats,
         actions: Vec<Action>,
         position: BattlePosition,
         inheritance: Vec<MemospriteInheritance>,
         triggers: Vec<Trigger>,
     ) -> Result<MemospriteSetup<'_>, String> {
-        let owner = &self.allies[self.index].id;
-        let id = format!("{owner}/{suffix}");
-        if self.memosprite_conflict(&id) {
+        let owner = self.owner();
+        if id != self.next_memosprite_id()
+            || self.mechanics.memosprites.iter().any(|s| s.owner == owner)
+            || self.mechanics.memosprite_inheritance.contains_key(&id)
+            || self.mechanics.element_profiles.contains_key(&id)
+        {
             return Err(format!("conflicting memosprite {id:?}"));
         }
-        if triggers.iter().any(|t| t.owner != *owner && t.owner != id) {
+        if triggers
+            .iter()
+            .any(|t| t.owner != owner.into() && t.owner != id.into())
+        {
             return Err(format!("invalid trigger owner for memosprite {id:?}"));
         }
         let m = &mut *self.mechanics;
         let profile = m
             .element_profiles
-            .get(owner)
+            .get(&owner)
             .ok_or_else(|| format!("missing element profile for {owner:?}"))?
             .clone();
-        m.element_profiles.insert(id.clone(), profile);
+        m.element_profiles.insert(id, profile);
         // 主人的防御由继承规则计入，忆灵自身的百分比加成按模板白值计算。
-        m.base_defense.entry(id.clone()).or_insert(stats.defense);
-        m.memosprite_inheritance.insert(id.clone(), inheritance);
+        m.base_defense.entry(id).or_insert(stats.defense);
+        m.memosprite_inheritance.insert(id, inheritance);
         for trigger in triggers {
             m.register_trigger(trigger);
         }
         let index = m.memosprites.len();
         m.memosprites.push(Memosprite {
-            owner: owner.clone(),
+            owner,
             unit: Unit {
                 id,
                 initial_hp: stats.max_hp,
@@ -261,77 +264,74 @@ pub(crate) struct MemospriteSetup<'a> {
 impl MemospriteSetup<'_> {
     /// 让本忆灵通过专用补给恢复生命，普通治疗跳过它的结算和事件。
     pub(crate) fn set_supply_only(&mut self) {
-        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        let id = self.mechanics.memosprites[self.index].unit.id;
         self.mechanics.supply_only_memosprites.insert(id);
     }
 
     /// 本忆灵在场时，按指定倍率承担其他友方保留一点生命所需的超额损血。
     pub(crate) fn set_lethal_guard(&mut self, ratio: f64) {
-        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        let id = self.mechanics.memosprites[self.index].unit.id;
         self.mechanics.memosprite_lethal_guards.insert(id, ratio);
     }
 
     /// 为当前忆灵登记整套吐息规则。每段结束后按生命、主人资源和已完成回合数更新可选动作。
     pub(crate) fn set_breath_sequence(&mut self, sequence: BreathSequence) {
-        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        let id = self.mechanics.memosprites[self.index].unit.id;
         self.mechanics.breath_sequences.insert(id, sequence);
     }
 
     /// 忆灵的预选额外回合按自己的动作登记，主人和同名其他忆灵分别调度。
     pub(crate) fn set_extra_turn_priority(&mut self, action: &str, priority: InsertActionPriority) {
-        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        let id = self.mechanics.memosprites[self.index].unit.id;
         self.mechanics
-            .set_insert_action_priority(&id, RequestKind::ExtraTurn, action, priority);
+            .set_insert_action_priority(id, RequestKind::ExtraTurn, action, priority);
     }
 
     pub(crate) fn inherit_base_speed(&mut self, ratio: f64) {
         let m = &mut self.mechanics;
         let sprite = &m.memosprites[self.index];
         if let Some(&base) = m.base_speed.get(&sprite.owner) {
-            m.base_speed
-                .entry(sprite.unit.id.clone())
-                .or_insert(base * ratio);
+            m.base_speed.entry(sprite.unit.id).or_insert(base * ratio);
         }
     }
 
     pub(crate) fn set_automatic(&mut self) {
         let m = &mut self.mechanics;
-        m.automatic_allies
-            .insert(m.memosprites[self.index].unit.id.clone());
+        m.automatic_allies.insert(m.memosprites[self.index].unit.id);
     }
 
     pub(crate) fn extra_turns_only(&mut self) {
         let m = &mut self.mechanics;
-        let id = &m.memosprites[self.index].unit.id;
-        m.inactive_turns.insert(id.clone());
-        m.uninterruptible_extra_turns.insert(id.clone());
-        m.turn_ticks_on_actor.insert(id.clone());
+        let id = m.memosprites[self.index].unit.id;
+        m.inactive_turns.insert(id);
+        m.uninterruptible_extra_turns.insert(id);
+        m.turn_ticks_on_actor.insert(id);
     }
 
     pub(crate) fn set_blessing_actions(
         &mut self,
         skill: &str,
-        weights: BTreeMap<String, f64>,
+        weights: BTreeMap<UnitId, f64>,
         skip: &str,
         story: &str,
     ) {
         let m = &mut self.mechanics;
-        let id = &m.memosprites[self.index].unit.id;
+        let id = m.memosprites[self.index].unit.id;
         m.ally_target_actions
-            .entry(id.clone())
+            .entry(id)
             .or_default()
             .insert(skill.into());
         m.ally_target_weights
-            .entry(id.clone())
+            .entry(id)
             .or_default()
             .entry(skill.into())
             .or_insert(weights);
         m.request_only_actions
-            .entry(id.clone())
+            .entry(id)
             .or_default()
             .insert(story.into());
         m.auto_skip_with_modifier
-            .entry(id.clone())
+            .entry(id)
             .or_default()
             .insert(skill.into(), skip.into());
     }

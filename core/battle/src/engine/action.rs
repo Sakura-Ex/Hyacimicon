@@ -1,5 +1,7 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
-use super::{Action, Operation};
+use super::{modifier_index::ModifierIndex, ModifierId};
+use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Mechanics};
+use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
 
 type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
@@ -9,9 +11,61 @@ type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ActionId(pub(super) usize);
 
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct BoundCombo<'a> {
+    pub config: &'a ComboSequence,
+    pub ultimate: ActionId,
+    pub broken: ActionId,
+    pub intact: ActionId,
+}
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct BoundCharge<'a> {
+    pub config: &'a ChargeSequence,
+    pub ultimate: ActionId,
+    pub charge: ActionId,
+    pub release: ActionId,
+}
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct BoundBreath<'a> {
+    pub config: &'a BreathSequence,
+    pub breath: ActionId,
+    pub claw: ActionId,
+    pub finish: ActionId,
+}
+/// 每个动作槽只读取所属单位的选招规则。
+pub(super) struct Selection<'a> {
+    pub request_only: bool,
+    pub event_name: Option<EventNameId>,
+    pub requirement: Option<(ModifierId, bool)>,
+    pub skip: Option<(ModifierId, Option<u8>)>,
+    pub form_checks: Option<&'a [Condition]>,
+    pub alive_insert: bool,
+    pub ally_status: Option<(ModifierId, u8)>,
+    pub blast: Option<(&'a AutoBlastAttack, BlastScoring, BlastScoring)>,
+    pub marked: Option<(&'a AutoMarkedAttack, BlastScoring, ModifierId)>,
+    pub heal: Option<&'a AutoHeal>,
+}
+/// 规则跟随动作表一起替换。同名动作仅在当前表内解析。
+#[derive(Default)]
+pub(super) struct Choices<'a> {
+    pub combo: Option<BoundCombo<'a>>,
+    pub charge: Option<BoundCharge<'a>>,
+    pub breath: Option<BoundBreath<'a>>,
+    pub free_skill: Option<ModifierId>,
+    pub substitute: Option<ModifierId>,
+    pub assist: Option<ActionId>,
+    pub enhancement: Option<[ActionId; 2]>,
+    pub selections: Vec<Selection<'a>>,
+    pub priority: Vec<(ActionId, &'a [Condition])>,
+    pub elation: Option<ActionId>,
+    pub promoted: Option<ActionId>,
+    pub refresh: Vec<ActionId>,
+}
+
 /// 以场景声明顺序保存同名候选，调用方按规则取首项或检查唯一性。
 #[derive(Clone)]
 pub(super) struct ActionTable<'a> {
+    pub(super) choices: Arc<Choices<'a>>,
     definitions: &'a [Action],
     names: Option<Arc<Names<'a>>>,
 }
@@ -23,9 +77,173 @@ impl<'a> ActionTable<'a> {
             names.entry(&action.id).or_default().push(ActionId(index));
         }
         Self {
+            choices: Arc::default(),
             definitions,
             names: (!names.is_empty()).then(|| Arc::new(names)),
         }
+    }
+
+    pub(super) fn bind(
+        &mut self,
+        owner: UnitId,
+        m: &'a Mechanics,
+        modifiers: &ModifierIndex<'a>,
+        events: &EventNames<'a>,
+    ) -> Result<(), String> {
+        let modifier = |id: &String| {
+            modifiers
+                .resolve(id)
+                .ok_or_else(|| format!("unknown modifier {id} for {owner:?}"))
+        };
+        let mut choices = Choices {
+            free_skill: m
+                .free_skill_modifiers
+                .get(&owner)
+                .map(modifier)
+                .transpose()?,
+            substitute: m
+                .skill_point_substitutes
+                .get(&owner)
+                .map(modifier)
+                .transpose()?,
+            ..Choices::default()
+        };
+        let unique = |name: &str, kind: ActionKind| {
+            let mut hits = self.named(name);
+            match (hits.next(), hits.next()) {
+                (Some((id, a)), None) if a.kind == kind => Ok(id),
+                _ => Err(format!("invalid sequence action {owner:?}/{name}")),
+            }
+        };
+        if let Some(rule) = m.combo_sequences.get(&owner) {
+            choices.combo = Some(BoundCombo {
+                config: rule,
+                ultimate: unique(&rule.ultimate, ActionKind::Ultimate)?,
+                broken: unique(&rule.broken, ActionKind::FollowUp)?,
+                intact: unique(&rule.intact, ActionKind::FollowUp)?,
+            });
+        }
+        if let Some(rule) = m.charge_sequences.get(&owner) {
+            choices.charge = Some(BoundCharge {
+                config: rule,
+                ultimate: unique(&rule.ultimate, ActionKind::Ultimate)?,
+                charge: unique(&rule.charge, ActionKind::FollowUp)?,
+                release: unique(&rule.release, ActionKind::FollowUp)?,
+            });
+        }
+        if let Some(rule) = m.breath_sequences.get(&owner) {
+            choices.breath = Some(BoundBreath {
+                config: rule,
+                breath: unique(&rule.breath, ActionKind::Skill)?,
+                claw: unique(&rule.claw, ActionKind::Basic)?,
+                finish: unique(&rule.finish, ActionKind::Skill)?,
+            });
+        }
+        if let Some(rule) = m.basic_enhancements.get(&owner) {
+            choices.enhancement = Some(
+                [&rule.enhance, &rule.cancel]
+                    .map(|id| self.find(id, |_| true).expect("强化与取消动作已经校验")),
+            );
+        }
+        if let Some(rule) = m.assist_skills.get(&owner) {
+            choices.assist = self.find(&rule.action, |a| a.kind == ActionKind::Skill);
+            choices.refresh = self.named(&rule.refresh_action).map(|(id, _)| id).collect();
+        }
+
+        if let Some(star) = m.finale.as_ref().filter(|s| s.owner == owner) {
+            choices.elation = self.find(&star.action, |a| a.kind == ActionKind::Elation);
+        } else if let Some(p) = m
+            .aha_moment
+            .as_ref()
+            .and_then(|r| r.performers.iter().find(|p| p.owner == owner))
+        {
+            choices.elation = self.find(&p.action, |a| a.kind == ActionKind::Elation);
+            choices.promoted = p
+                .promoted_action
+                .as_ref()
+                .and_then(|id| self.find(id, |a| a.kind == ActionKind::Elation));
+        }
+        let form = m.transformations.values().find(|r| r.entity_id == owner);
+        if let Some(form) = form {
+            for (name, checks) in &form.actions {
+                let id = self
+                    .find(name, |_| true)
+                    .ok_or_else(|| format!("unknown transformation skill {owner:?}/{name}"))?;
+                choices.priority.push((id, checks));
+            }
+        }
+        let scores = m.break_blast_targets.get(&owner);
+        for a in self.iter() {
+            let blast = m
+                .auto_blast_attacks
+                .get(&owner)
+                .and_then(|r| r.get(&a.id))
+                .map(|rule| {
+                    let score = |id: &str| {
+                        scores
+                            .and_then(|s| s.get(id))
+                            .copied()
+                            .ok_or_else(|| format!("missing blast score {owner:?}/{id}"))
+                    };
+                    Ok::<_, String>((rule, score(&rule.attack)?, score(&a.id)?))
+                })
+                .transpose()?;
+            let marked = m
+                .auto_marked_attacks
+                .get(&owner)
+                .and_then(|r| r.get(&a.id))
+                .and_then(|rule| Some((rule, *scores?.get(&rule.attack)?)))
+                .map(|(rule, score)| modifier(&rule.modifier).map(|id| (rule, score, id)))
+                .transpose()?;
+            let requirement = m
+                .action_modifier_requirements
+                .get(&owner)
+                .and_then(|r| r.get(&a.id))
+                .map(|(name, required)| modifier(name).map(|id| (id, *required)))
+                .transpose()?;
+            let skip = m
+                .auto_skip_with_modifier
+                .get(&owner)
+                .and_then(|r| r.get(&a.id))
+                .map(|name| {
+                    modifier(name).map(|id| {
+                        (
+                            id,
+                            m.auto_skip_below_sp
+                                .get(&owner)
+                                .and_then(|r| r.get(&a.id))
+                                .copied(),
+                        )
+                    })
+                })
+                .transpose()?;
+            let ally_status = m
+                .ally_action_rules
+                .get(&owner)
+                .and_then(|r| r.get(&a.id))
+                .and_then(|r| r.required_status.as_ref())
+                .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
+                .transpose()?;
+            choices.selections.push(Selection {
+                event_name: events.lookup(&a.id),
+                requirement,
+                skip,
+                ally_status,
+                form_checks: form.and_then(|r| r.required.get(&a.id)).map(Vec::as_slice),
+                alive_insert: m
+                    .insert_ability(owner, &a.id)
+                    .is_some_and(|r| r.permission == super::InsertPermission::Alive),
+                request_only: m
+                    .request_only_actions
+                    .get(&owner)
+                    .is_some_and(|ids| ids.contains(&a.id)),
+                blast,
+                marked,
+                heal: m.auto_healing.get(&owner).and_then(|r| r.get(&a.id)),
+            });
+        }
+        self.choices = Arc::new(choices);
+        Ok(())
     }
 
     pub(super) fn get(&self, id: ActionId) -> &'a Action {
@@ -67,26 +285,8 @@ impl<'a> ActionTable<'a> {
 /// 引擎生成的合法操作，或已通过当前决策窗口校验的手动选择。
 #[derive(Clone, Copy)]
 pub(super) struct BoundOperation {
-    pub(super) actor: usize,
+    pub(super) actor: UnitId,
     pub(super) action: ActionId,
-}
-
-impl From<BoundOperation> for Operation {
-    fn from(op: BoundOperation) -> Self {
-        Self {
-            actor: op.actor,
-            action: op.action.0,
-        }
-    }
-}
-
-impl From<Operation> for BoundOperation {
-    fn from(op: Operation) -> Self {
-        Self {
-            actor: op.actor,
-            action: ActionId(op.action),
-        }
-    }
 }
 
 /// 监听器按全场名称匹配，覆盖不同单位的同名技能及状态、独立事件等来源。

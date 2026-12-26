@@ -100,7 +100,8 @@ pub(crate) struct BladeFront {
     pub(crate) charged: (Condition, crate::content::prelude::PersistentResponse),
 }
 
-fn build_front(owner: &str, input: &CharacterBuild) -> Result<BladeFront, String> {
+fn build_front(input: &CharacterBuild) -> Result<BladeFront, String> {
+    let owner = input.owner;
     let limit = charge_limit(input);
     let (bonus, ratio) = match input.stars {
         1 => (0.10, 1.30),
@@ -110,14 +111,8 @@ fn build_front(owner: &str, input: &CharacterBuild) -> Result<BladeFront, String
     };
     let damage_id = format!("cw/blade/{owner}/damage");
     let trigger = |event, effects| Trigger {
-        owner: owner.into(),
-        event,
         subject: Some(owner.into()),
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
+        ..Trigger::new(owner, event, effects)
     };
     Ok(BladeFront {
         support: SupportCost {
@@ -264,30 +259,28 @@ pub(crate) fn install(
         3 => (400., 1.8),
         _ => return Err("Blade requires 1 to 3 stars".into()),
     };
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     // 减伤转化在开场增益档生效，秘技在后续伤害档读取。
     install_reduction(scene)?;
     base::install(scene, input, true)?;
     scene.set_variable(LEFT, 2.)?;
-    let kit = build_front(&owner, input)?;
+    let kit = build_front(input)?;
     scene.install_blade_front_talents(kit)?;
     scene.add_action(ultimate(input, multiplier));
     scene.set_panel_base(Some(strength), None, 0.5, 0.05)?;
     scene.add_trigger(Trigger {
-        owner: owner.clone(),
-        event: BattleEvent::AfterBeingAttacked,
-        subject: Some(owner),
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects: vec![charge(charge_limit(input))],
+        subject: Some(owner.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::AfterBeingAttacked,
+            vec![charge(charge_limit(input))],
+        )
     });
     Ok(())
 }
 
 fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let id = format!("cw/blade/{owner}/reduction");
     scene
         .register_modifier(
@@ -323,7 +316,7 @@ fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
     }];
     scene.add_opening(priority::EnterBattle::CharacterBuff, effects.clone());
     scene.add_trigger(Trigger {
-        subject: Some(owner.clone()),
+        subject: Some(owner.into()),
         ..Trigger::new(owner, BattleEvent::Revive, effects)
     });
     Ok(())

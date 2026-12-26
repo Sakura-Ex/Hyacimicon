@@ -15,9 +15,22 @@ fn moment() -> AhaMoment {
     }
 }
 fn install(s: &mut Scenario, id: u32, stars: u8, m: AhaMoment) -> Result<(), String> {
-    let mut b = CharacterBuild::new("aha", id);
+    install_at(s, UnitId(0), id, stars, m)
+}
+fn install_at(
+    s: &mut Scenario,
+    owner: UnitId,
+    id: u32,
+    stars: u8,
+    m: AhaMoment,
+) -> Result<(), String> {
+    let mut b = CharacterBuild::new(owner, id);
     b.stars = stars;
-    b.eidolons = s.mechanics.currency_wars.first().map_or(0, |p| p.eidolons);
+    b.eidolons = s
+        .mechanics
+        .currency_wars
+        .get(owner.index())
+        .map_or(0, |p| p.eidolons);
     // 时刻测试固定自然行动时间，避免开场拉条。
     b.traces.b3 = false;
     s.install_lineup_with_fixed_allies(
@@ -33,11 +46,11 @@ fn charged_scene(punchlines: f64) -> Scenario {
     let mut s = scene();
     s.max_actions = 2;
     install(&mut s, 151112, 1, moment()).unwrap();
-    s.mechanics.resources.get_mut("aha").unwrap().initial = 7.;
+    s.mechanics.resources.get_mut(&UnitId(0)).unwrap().initial = 7.;
     s.mechanics.register_trigger_at(
         -90,
         Trigger::new(
-            "aha",
+            UnitId(0),
             BattleEvent::BattleStart,
             vec![Effect::GainPunchlines { amount: punchlines }],
         ),
@@ -46,7 +59,7 @@ fn charged_scene(punchlines: f64) -> Scenario {
 }
 
 fn scene() -> Scenario {
-    let mut s = quantum_scene(vec![(unit("aha", 1.), Front)], 2);
+    let mut s = quantum_scene(vec![(unit(UnitId(0), 1.), Front)], 2);
     s.max_av = 101.;
     s.max_actions = 100;
     s
@@ -54,10 +67,13 @@ fn scene() -> Scenario {
 
 #[test]
 fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
-    let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("red", 100.), Back)], 1);
+    let mut s = quantum_scene(
+        vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 100.), Back)],
+        1,
+    );
     let mut m = moment();
     m.performers.push(AhaPerformer {
-        owner: "red".into(),
+        owner: UnitId(1),
         number: 99,
         action: "inactive".into(),
         promoted_action: None,
@@ -65,8 +81,8 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
     let mut equipped = Vec::new();
     s.install_lineup_with_equipment(
         &[
-            CharacterBuild::new("aha", 151112),
-            CharacterBuild::new("red", 140202),
+            CharacterBuild::new(UnitId(0), 151112),
+            CharacterBuild::new(UnitId(1), 140202),
         ],
         TeamBuild {
             moment: Some(m),
@@ -86,25 +102,28 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
         .unwrap()
         .performers
         .iter()
-        .all(|p| p.owner != "red"));
+        .all(|p| p.owner != UnitId(1)));
     s.add_permanent_wound().unwrap();
-    assert!(s.mechanics.dynamic_values.contains_key("aha"));
-    assert!(!s.mechanics.dynamic_values.contains_key("red"));
+    assert!(s.mechanics.dynamic_values.contains_key(&UnitId(0)));
+    assert!(!s.mechanics.dynamic_values.contains_key(&UnitId(1)));
     simulate(&s, 42).unwrap();
 }
 
 #[test]
 fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_installs() {
-    let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("red", 100.), Back)], 1);
+    let mut s = quantum_scene(
+        vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 100.), Back)],
+        1,
+    );
     let mut lineup = [
-        CharacterBuild::new("aha", 151112),
-        CharacterBuild::new("red", 140202),
+        CharacterBuild::new(UnitId(0), 151112),
+        CharacterBuild::new(UnitId(1), 140202),
     ];
-    let team = |id: &str| {
+    let team = |id: UnitId| {
         let mut m = moment();
-        m.elation.insert(id.into(), 0.1);
+        m.elation.insert(id, 0.1);
         m.performers.push(AhaPerformer {
-            owner: id.into(),
+            owner: id,
             number: 99,
             action: "inactive".into(),
             promoted_action: None,
@@ -115,9 +134,9 @@ fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_instal
         }
     };
     let before = format!("{s:?}");
-    for (partial, missing) in [(&lineup[..1], "red"), (&lineup[1..], "aha")] {
+    for (partial, missing) in [(&lineup[..1], UnitId(1)), (&lineup[1..], UnitId(0))] {
         assert_eq!(
-            s.install_lineup_with_equipment(partial, team("red"), |_, _, _| panic!(
+            s.install_lineup_with_equipment(partial, team(UnitId(1)), |_, _, _| panic!(
                 "partial equipment"
             ))
             .unwrap_err(),
@@ -142,23 +161,33 @@ fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_instal
         "lineup already installed"
     );
     assert_eq!(
-        fixed.install_lineup(&lineup, team("red")).unwrap_err(),
+        fixed.install_lineup(&lineup, team(UnitId(1))).unwrap_err(),
         "lineup already installed"
     );
     let mut reversed = s.clone();
-    let error = s.install_lineup(&lineup, team("unknown")).unwrap_err();
-    assert_eq!(error, r#"expected unique Aha participant "unknown""#);
+    let error = s.install_lineup(&lineup, team(UnitId(3))).unwrap_err();
+    assert_eq!(error, format!("unknown lineup reference {:?}", UnitId(3)));
     assert_eq!(format!("{s:?}"), before);
-    s.install_lineup(&lineup, team("red")).unwrap();
+    s.install_lineup(&lineup, team(UnitId(1))).unwrap();
     let m = s.mechanics.aha_moment.as_ref().unwrap();
-    assert!(!m.elation.contains_key("red"));
-    assert!(m.performers.iter().all(|p| p.owner != "red"));
+    assert!(!m.elation.contains_key(&UnitId(1)));
+    assert!(m.performers.iter().all(|p| p.owner != UnitId(1)));
+    // 组装会先拒绝未知引用，已组装场景也要校验时刻中的参演者。
+    let mut invalid = s.clone();
+    let unknown = UnitId(3);
+    let invalid_moment = invalid.mechanics.aha_moment.as_mut().unwrap();
+    invalid_moment.elation.insert(unknown, 0.1);
+    invalid_moment.performers = team(unknown).moment.unwrap().performers;
+    assert_eq!(
+        simulate(&invalid, 42).unwrap_err(),
+        format!("expected unique Aha participant {unknown:?}")
+    );
     lineup.reverse();
-    reversed.install_lineup(&lineup, team("red")).unwrap();
+    reversed.install_lineup(&lineup, team(UnitId(1))).unwrap();
     assert_eq!(format!("{s:?}"), format!("{reversed:?}"));
     let installed = format!("{s:?}");
     assert_eq!(
-        s.install_lineup_with_equipment(&lineup, team("red"), |_, _, _| panic!(
+        s.install_lineup_with_equipment(&lineup, team(UnitId(1)), |_, _, _| panic!(
             "repeated equipment"
         ))
         .unwrap_err(),
@@ -173,7 +202,7 @@ fn fixed_allies_reject_reinstallation_in_all_modes() {
     let mut s = scene();
     s.install_lineup_with_fixed_allies(&[], TeamBuild::default())
         .unwrap();
-    let builds = [CharacterBuild::new("aha", 151122)];
+    let builds = [CharacterBuild::new(UnitId(0), 151122)];
     let before = format!("{s:?}");
     assert!(s.install_lineup(&builds, TeamBuild::default()).is_err());
     assert!(s
@@ -191,7 +220,7 @@ fn fixed_allies_reject_reinstallation_in_all_modes() {
 fn assembled_aha_cannot_be_reclassified_as_a_fixed_ally() {
     let mut s = scene();
     s.install_lineup(
-        &[CharacterBuild::new("aha", 151122)],
+        &[CharacterBuild::new(UnitId(0), 151122)],
         TeamBuild {
             moment: Some(moment()),
             ..Default::default()
@@ -213,11 +242,11 @@ fn base_aha_resolves_without_currency_wars_and_ignores_borrowed_bonuses() {
     m.bonuses.damage_bonus = 2.;
     install(&mut s, 1511, 1, m).unwrap();
     let r = simulate(&s, 42).unwrap();
-    for id in ["f0", "f1"] {
+    for id in [UnitId(1), UnitId(2)] {
         close(state(&r, id).hp, 100_000. - 72. * ONE);
         close(state(&r, id).recoverable_hp_cap, 100_000. - 18. * ONE);
     }
-    close(state(&r, "aha").ultimate_resource.unwrap(), 1.);
+    close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 1.);
 }
 
 #[test]
@@ -248,7 +277,7 @@ fn all_nine_forms_resolve_both_hits_and_reset_at_the_next_moment() {
         for count in [1., 2.] {
             s.max_av = count * 100. + 1.;
             let r = simulate(&s, 42).unwrap();
-            for foe in ["f0", "f1"] {
+            for foe in [UnitId(1), UnitId(2)] {
                 close(
                     state(&r, foe).hp,
                     500_000. - count * ONE * strength * ratio * (1. + share),
@@ -260,18 +289,18 @@ fn all_nine_forms_resolve_both_hits_and_reset_at_the_next_moment() {
 
 #[test]
 fn promotion_precedes_finale_and_damage_is_split_by_survivors_not_by_victim() {
-    let mut actor = unit("back", 1.);
+    let mut actor = unit(UnitId(1), 1.);
     for (name, amount) in [("low", 1.), ("high", 60.)] {
         let mut act = action(name, vec![damage(amount, Target::EnemyLowestHp)]);
         act.kind = ActionKind::Elation;
         actor.actions.push(act);
     }
-    let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (actor, Back)], 2);
+    let mut s = quantum_scene(vec![(unit(UnitId(0), 1.), Front), (actor, Back)], 2);
     s.max_av = 101.;
     s.max_actions = 100;
     let mut m = moment();
     m.performers.push(AhaPerformer {
-        owner: "back".into(),
+        owner: UnitId(1),
         number: 99,
         action: "low".into(),
         promoted_action: Some("high".into()),
@@ -279,12 +308,12 @@ fn promotion_precedes_finale_and_damage_is_split_by_survivors_not_by_victim() {
     install(&mut s, 151122, 1, m).unwrap();
     let unpromoted = simulate(&s, 0).unwrap();
     close(
-        state(&unpromoted, "f0").hp,
+        state(&unpromoted, UnitId(2)).hp,
         100_000. - 1. - 280. * TWO - 0.2,
     );
     let promote = war_buff(&mut s, AHA_MANIFOLD, &[]);
     s.mechanics.triggers.push(Trigger {
-        owner: "aha".into(),
+        owner: EventId::Unit(UnitId(0)),
         subject: None,
         action: None,
         event: BattleEvent::BattleStart,
@@ -303,8 +332,8 @@ fn promotion_precedes_finale_and_damage_is_split_by_survivors_not_by_victim() {
     ] {
         s.waves[0][0].initial_hp = hp;
         let r = simulate(&s, 0).unwrap();
-        close(state(&r, "f0").hp, first);
-        close(state(&r, "f1").hp, second);
+        close(state(&r, UnitId(2)).hp, first);
+        close(state(&r, UnitId(3)).hp, second);
     }
 }
 
@@ -327,7 +356,7 @@ fn borrowed_panel_is_scoped_to_the_elation_skill() {
         .effects = vec![damage(100., Target::AllEnemies)];
     let r = simulate(&s, 42).unwrap();
     close(
-        state(&r, "f0").hp,
+        state(&r, UnitId(1)).hp,
         100_000. - 200. * 1.5 * 1.25 * 1.4 * ONE - 200.,
     );
 }
@@ -336,19 +365,22 @@ fn borrowed_panel_is_scoped_to_the_elation_skill() {
 fn borrowed_strength_samples_the_current_panel_before_each_finale() {
     use battle_core::modifiers::CurrencyWarsProperty::FrontStrengthBonus;
     let mut s = quantum_scene(
-        vec![(unit("aha", 1.), Front), (unit("source", 80.), Back)],
+        vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 80.), Back)],
         2,
     );
     let gain = war_buff(&mut s, "sample_strength", &[(FrontStrengthBonus, 0.5)]);
     s.allies[1].actions = vec![action("gain", vec![gain])];
     let mut m = moment();
-    m.bonus_source = Some("source".into());
+    m.bonus_source = Some(UnitId(1));
     install(&mut s, 151122, 1, m).unwrap();
     s.max_actions = 10;
     s.max_av = 201.;
     let r = simulate(&s, 42).unwrap();
     // 100 AV 首次压轴，125 AV 队友增幅，200 AV 第二次压轴。
-    close(state(&r, "f0").hp, 100000. - 200. * (1. + 1.5) * 1.4 * ONE);
+    close(
+        state(&r, UnitId(2)).hp,
+        100000. - 200. * (1. + 1.5) * 1.4 * ONE,
+    );
 }
 
 #[test]
@@ -371,7 +403,7 @@ fn invalid_role_row_moment_and_performer_are_rejected_atomically() {
     let before = format!("{s:?}");
     let mut bad = moment();
     bad.performers.push(AhaPerformer {
-        owner: "absent".into(),
+        owner: UnitId(3),
         number: 1,
         action: "none".into(),
         promoted_action: None,
@@ -399,14 +431,14 @@ fn invalid_role_row_moment_and_performer_are_rejected_atomically() {
 
 #[test]
 fn jade_collects_once_for_the_whole_finale_including_its_true_damage() {
-    let mut jade = unit("jade", 1.);
+    let mut jade = unit(UnitId(1), 1.);
     jade.actions.clear();
-    let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (jade, Back)], 2);
+    let mut s = quantum_scene(vec![(unit(UnitId(0), 1.), Front), (jade, Back)], 2);
     s.max_actions = 1;
     s.install_lineup(
         &[
-            CharacterBuild::new("aha", 151122),
-            CharacterBuild::new("jade", 131402),
+            CharacterBuild::new(UnitId(0), 151122),
+            CharacterBuild::new(UnitId(1), 131402),
         ],
         TeamBuild {
             moment: Some(moment()),
@@ -416,9 +448,12 @@ fn jade_collects_once_for_the_whole_finale_including_its_true_damage() {
     .unwrap();
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 100.);
-    close(state(&r, "aha").hp, 980.);
-    close(state(&r, "jade").dynamic_values[&"jade.charge".into()], 2.);
-    for target in ["f0", "f1"] {
+    close(state(&r, UnitId(0)).hp, 980.);
+    close(
+        state(&r, UnitId(1)).dynamic_values[&"jade.charge".into()],
+        2.,
+    );
+    for target in [UnitId(2), UnitId(3)] {
         close(
             state(&r, target).hp,
             100_000. - 280. * ONE - 16. * 2. * 1.75,
@@ -433,12 +468,15 @@ fn emanator_crit_and_elation_are_lost_immediately_on_removal() {
     s.allies[0].stats.speed = 80.;
     s.allies[0].stats.crit_rate = 1.;
     let mut m = moment();
-    m.elation.insert("aha".into(), 0.1);
+    m.elation.insert(UnitId(0), 0.1);
     install(&mut s, 151122, 1, m).unwrap();
     let marker = war_buff(&mut s, "emanator", &[]);
     s.mechanics.aha_moment.as_mut().unwrap().emanator_status = Some("emanator".into());
-    s.mechanics
-        .register_trigger(Trigger::new("aha", BattleEvent::BattleStart, vec![marker]));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![marker],
+    ));
     s.allies[0]
         .actions
         .iter_mut()
@@ -452,7 +490,7 @@ fn emanator_crit_and_elation_are_lost_immediately_on_removal() {
     let r = simulate(&s, 42).unwrap();
     // 第一次 1.5 倍欢愉、2.6 倍暴击；第二次仅保留基础欢愉和暴击。
     close(
-        state(&r, "f0").hp,
+        state(&r, UnitId(1)).hp,
         100_000. - 200. * (1.5 * 2.6 + 1.1 * 2.) * 1.4 * ONE,
     );
 }
@@ -466,21 +504,21 @@ fn true_damage_is_not_scaled_again_by_front_damage_or_resistance() {
     }];
     s.mechanics
         .element_profiles
-        .get_mut("f1")
+        .get_mut(&UnitId(2))
         .unwrap()
         .resistance
         .insert(battle_core::elements::Element::Quantum, 0.2);
     install(&mut s, 151122, 1, moment()).unwrap();
     let r = simulate(&s, 9).unwrap();
     let split = (300. + 240.) * 0.4 / 2.;
-    close(state(&r, "f0").hp, 100_000. - (300. + split) * ONE);
-    close(state(&r, "f1").hp, 100_000. - (240. + split) * ONE);
+    close(state(&r, UnitId(1)).hp, 100_000. - (300. + split) * ONE);
+    close(state(&r, UnitId(2)).hp, 100_000. - (240. + split) * ONE);
 }
 
 #[test]
 fn debt_is_based_on_team_hp_loss_with_a_separate_limit_at_phase_change() {
     let mut s = quantum_scene(
-        vec![(unit("aha", 1.), Front), (unit("ally", 100.), Front)],
+        vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 100.), Front)],
         1,
     );
     s.allies[1].actions = vec![action("hit", vec![damage(600., Target::AllEnemies)])];
@@ -498,7 +536,7 @@ fn debt_is_based_on_team_hp_loss_with_a_separate_limit_at_phase_change() {
     )
     .unwrap();
     s.mechanics.enemy_phases.insert(
-        "f0".into(),
+        UnitId(2),
         vec![EnemyPhase {
             max_hp: 1000.,
             toughness: None,
@@ -507,25 +545,25 @@ fn debt_is_based_on_team_hp_loss_with_a_separate_limit_at_phase_change() {
         }],
     );
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "f0").hp, 400.);
-    close(state(&r, "f0").recoverable_hp_cap, 850.);
+    close(state(&r, UnitId(2)).hp, 400.);
+    close(state(&r, UnitId(2)).recoverable_hp_cap, 850.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    assert_eq!(state(&r, "f0").phase, 2);
-    close(state(&r, "f0").recoverable_hp_cap, 900.);
-    close(state(&r, "f0").hp, 900.);
+    assert_eq!(state(&r, UnitId(2)).phase, 2);
+    close(state(&r, UnitId(2)).recoverable_hp_cap, 900.);
+    close(state(&r, UnitId(2)).hp, 900.);
     s.mechanics.enemy_phases.clear();
-    s.waves.push(vec![unit("phase2", 1.)]);
+    s.waves.push(vec![unit(UnitId(3), 1.)]);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "phase2").recoverable_hp_cap, 1000.);
+    close(state(&r, UnitId(3)).recoverable_hp_cap, 1000.);
 }
 
 fn full_scene() -> Scenario {
     let mut s = quantum_scene(
         vec![
-            (unit("aha", 100.), Front),
-            (unit("left", 1.), Front),
-            (unit("right", 1.), Front),
+            (unit(UnitId(0), 100.), Front),
+            (unit(UnitId(1), 1.), Front),
+            (unit(UnitId(2), 1.), Front),
         ],
         1,
     );
@@ -538,13 +576,13 @@ fn full_scene() -> Scenario {
         ..Default::default()
     };
     team.scores.insert(
-        "right".into(),
+        UnitId(2),
         AllyScore {
             carry_weight: 2.,
             ..Default::default()
         },
     );
-    s.install_lineup_with_fixed_allies(&[CharacterBuild::new("aha", 151122)], team)
+    s.install_lineup_with_fixed_allies(&[CharacterBuild::new(UnitId(0), 151122)], team)
         .unwrap();
     s
 }
@@ -554,20 +592,20 @@ fn full_kit_assigns_emanator_and_spends_only_one_skill_point() {
     let mut s = full_scene();
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    assert!(state(&r, "right")
+    assert!(state(&r, UnitId(2))
         .modifiers
         .iter()
         .any(|m| m.id == AHA_EMANATOR));
-    assert!(!state(&r, "left")
+    assert!(!state(&r, UnitId(1))
         .modifiers
         .iter()
         .any(|m| m.id == AHA_EMANATOR));
-    close(state(&r, "aha").ultimate_resource.unwrap(), 1.);
+    close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 1.);
     assert_eq!(r.ally_skill_points, 1);
-    assert!(state(&r, "f0").hp < 100_000.);
+    assert!(state(&r, UnitId(3)).hp < 100_000.);
     close(
-        state(&r, "f0").recoverable_hp_cap,
-        100_000. - (100_000. - state(&r, "f0").hp) * 0.25,
+        state(&r, UnitId(3)).recoverable_hp_cap,
+        100_000. - (100_000. - state(&r, UnitId(3)).hp) * 0.25,
     );
 }
 
@@ -578,7 +616,7 @@ fn full_kit_requires_a_teammate_for_skill_and_falls_back_to_basic() {
     s.ally_skill_points.initial = 1;
     s.max_actions = 1;
     s.install_lineup(
-        &[CharacterBuild::new("aha", 151122)],
+        &[CharacterBuild::new(UnitId(0), 151122)],
         TeamBuild {
             moment: Some(moment()),
             ..Default::default()
@@ -587,7 +625,7 @@ fn full_kit_requires_a_teammate_for_skill_and_falls_back_to_basic() {
     .unwrap();
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.ally_skill_points, 2);
-    close(state(&r, "aha").ultimate_resource.unwrap(), 1.);
+    close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 1.);
 }
 
 #[test]
@@ -612,12 +650,12 @@ fn manual_emanator_target_excludes_self_and_rejects_invalid_choices() {
         .find(|op| s.allies[0].actions[op.action].id == AHA_SKILL)
         .unwrap()
         .clone();
-    assert!(battle.submit_targeted(id, op.clone(), "aha").is_err());
-    battle.submit_targeted(id, op, "left").unwrap();
+    assert!(battle.submit_targeted(id, op.clone(), UnitId(0)).is_err());
+    battle.submit_targeted(id, op, UnitId(1)).unwrap();
     let BattleStep::Finished(r) = battle.advance().unwrap() else {
         panic!("unfinished skill")
     };
-    assert!(state(r, "left")
+    assert!(state(r, UnitId(1))
         .modifiers
         .iter()
         .any(|m| m.id == AHA_EMANATOR));
@@ -626,8 +664,8 @@ fn manual_emanator_target_excludes_self_and_rejects_invalid_choices() {
 #[test]
 fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
     use battle_core::engine::{BattleSession, BattleStep};
-    let mut first = unit("first", 1.);
-    let mut second = unit("second", 1.);
+    let mut first = unit(UnitId(0), 1.);
+    let mut second = unit(UnitId(1), 1.);
     let mut applause = action("applause", vec![damage(100., Target::AllEnemies)]);
     applause.kind = ActionKind::FollowUp;
     let mut ult = action("ultimate", vec![damage(1000., Target::AllEnemies)]);
@@ -661,15 +699,15 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
     finisher.kind = ActionKind::Elation;
     first.actions.extend([opener, applause, ult]);
     second.actions.push(finisher);
-    let mut s = scenario(vec![first, second], vec![vec![unit("foe", 1.)]]);
-    let profile = scene().mechanics.element_profiles["aha"].clone();
-    s.mechanics.element_profiles = ["first", "second", "foe"]
-        .map(|id| (id.to_owned(), profile.clone()))
+    let mut s = scenario(vec![first, second], vec![vec![unit(UnitId(2), 1.)]]);
+    let profile = scene().mechanics.element_profiles[&UnitId(0)].clone();
+    s.mechanics.element_profiles = [UnitId(0), UnitId(1), UnitId(2)]
+        .map(|id| (id, profile.clone()))
         .into();
     let mut m = moment();
-    for (owner, action, number) in [("second", "finisher", 2), ("first", "opener", 1)] {
+    for (owner, action, number) in [(UnitId(1), "finisher", 2), (UnitId(0), "opener", 1)] {
         m.performers.push(AhaPerformer {
-            owner: owner.into(),
+            owner,
             number,
             action: action.into(),
             promoted_action: None,
@@ -700,15 +738,20 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
     close(r.elapsed_av, 100.);
     // 首轮 2+10 点，下一轮再次补 2 点。
     let first = 5. + 50. * (1. + 60. / 252.);
-    close(state(r, "foe").hp, 1000. - first);
-    close(state(r, "first").energy, 100.);
+    close(state(r, UnitId(2)).hp, 1000. - first);
+    close(state(r, UnitId(0)).energy, 100.);
     s.max_actions = 3;
     let mut session = BattleSession::new(&s, 9).unwrap();
     let mut can_insert = false;
     while let BattleStep::Decision(d) = session.advance().unwrap() {
         if !d.legal.is_empty() {
             can_insert = true;
-            let foe = d.observation.units.iter().find(|u| u.id == "foe").unwrap();
+            let foe = d
+                .observation
+                .units
+                .iter()
+                .find(|u| u.id == UnitId(2))
+                .unwrap();
             assert!(
                 foe.hp <= 1000. - first + 1e-9,
                 "second performer must cast before an insert"
@@ -719,7 +762,7 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
     }
     assert!(can_insert);
     close(
-        state(&session.into_result().unwrap(), "foe").hp,
+        state(&session.into_result().unwrap(), UnitId(2)).hp,
         1000. - 2. * first - 100.,
     );
 }
@@ -728,7 +771,11 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
 fn moment_resumes_after_a_phase_and_wave_without_replaying_earlier_skills() {
     let mut cast = Vec::new();
     let mut m = moment();
-    for (number, owner, hit) in [(1, "first", 10.), (2, "second", 20.), (3, "last", 30.)] {
+    for (number, owner, hit) in [
+        (1, UnitId(0), 10.),
+        (2, UnitId(1), 20.),
+        (3, UnitId(2), 30.),
+    ] {
         let mut u = unit(owner, 1.);
         let mut skill = action(
             "perform",
@@ -744,19 +791,19 @@ fn moment_resumes_after_a_phase_and_wave_without_replaying_earlier_skills() {
         u.actions.push(skill);
         cast.push((u, Front));
         m.performers.push(AhaPerformer {
-            owner: owner.into(),
+            owner,
             number,
             action: "perform".into(),
             promoted_action: None,
         });
     }
-    cast.push((unit("aha", 1.), Front));
+    cast.push((unit(UnitId(3), 1.), Front));
     let mut s = quantum_scene(cast, 2);
     let next = s.waves[0].pop().unwrap();
     s.waves.push(vec![next]);
     s.waves[0][0].initial_hp = 10.;
     s.mechanics.enemy_phases.insert(
-        "f0".into(),
+        UnitId(4),
         vec![EnemyPhase {
             max_hp: 20.,
             toughness: None,
@@ -764,13 +811,13 @@ fn moment_resumes_after_a_phase_and_wave_without_replaying_earlier_skills() {
             clear_modifiers: false,
         }],
     );
-    install(&mut s, 151122, 1, m).unwrap();
+    install_at(&mut s, UnitId(3), 151122, 1, m).unwrap();
     s.max_actions = 1;
     for extra in [false, true] {
         let mut s = s.clone();
         if extra {
             s.mechanics.register_trigger(Trigger::new(
-                "first",
+                UnitId(0),
                 BattleEvent::BattleStart,
                 vec![Effect::ExtraMoment { punchlines: 12. }],
             ));
@@ -801,13 +848,13 @@ fn moment_resumes_after_a_phase_and_wave_without_replaying_earlier_skills() {
         }
         assert_eq!(r.actions, 1);
         close(r.elapsed_av, if extra { 0. } else { 100. });
-        for owner in ["first", "second", "last"] {
+        for owner in [UnitId(0), UnitId(1), UnitId(2)] {
             close(state(&r, owner).energy, 10.);
         }
         // 压轴沿用整个时刻的三次伤害，转阶段和换波都不清空累计量。
         let points = if extra { 12. } else { 4. };
         close(
-            state(&r, "f1").hp,
+            state(&r, UnitId(5)).hp,
             100_000. - 30. - 280. * (1. + 5. * points / (240. + points)) - (10. + 20. + 30.) * 0.4,
         );
     }
@@ -818,7 +865,7 @@ fn eight_wish_ultimate_advances_the_moment_and_unlocks_promotion() {
     let s = charged_scene(40.);
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 80.);
-    let hero = state(&r, "aha");
+    let hero = state(&r, UnitId(0));
     close(hero.ultimate_resource.unwrap(), 1.);
     assert!(hero.modifiers.iter().any(|m| m.id == AHA_MANIFOLD));
     assert!(hero.modifiers.iter().any(|m| m.id == AHA_CRIT));
@@ -828,7 +875,7 @@ fn eight_wish_ultimate_advances_the_moment_and_unlocks_promotion() {
 fn enemy_phases_inherit_occupation_by_ratio_without_an_old_unit_id() {
     for (rank, cap) in [(0, 1800.), (6, 1600.)] {
         let mut s = quantum_scene(
-            vec![(unit("aha", 1.), Front), (unit("ally", 100.), Front)],
+            vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 100.), Front)],
             1,
         );
         s.mechanics.currency_wars[0].eidolons = rank;
@@ -846,7 +893,7 @@ fn enemy_phases_inherit_occupation_by_ratio_without_an_old_unit_id() {
         )
         .unwrap();
         s.mechanics.enemy_phases.insert(
-            "f0".into(),
+            UnitId(2),
             vec![EnemyPhase {
                 max_hp: 2000.,
                 toughness: None,
@@ -855,7 +902,7 @@ fn enemy_phases_inherit_occupation_by_ratio_without_an_old_unit_id() {
             }],
         );
         let r = simulate(&s, 42).unwrap();
-        let boss = state(&r, "f0");
+        let boss = state(&r, UnitId(2));
         assert_eq!(boss.phase, 2);
         close(boss.max_hp, 2000.);
         close(boss.recoverable_hp_cap, cap);
@@ -869,7 +916,7 @@ fn v48_basic_and_designation_keep_different_target_sets() {
     use battle_core::engine::BattleSession;
     for id in [1511, 151112, 151122, 151132] {
         let mut s = quantum_scene(
-            vec![(unit("aha", 100.), Front), (unit("ally", 1.), Front)],
+            vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)],
             2,
         );
         if id == 1511 {
@@ -888,7 +935,10 @@ fn v48_basic_and_designation_keep_different_target_sets() {
         .unwrap();
         let mut battle = BattleSession::new(&s, 42).unwrap();
         let d = super::next_decision(&mut battle);
-        for (action, expected) in [(AHA_BASIC, vec!["f0", "f1"]), (AHA_SKILL, vec!["ally"])] {
+        for (action, expected) in [
+            (AHA_BASIC, vec![UnitId(2), UnitId(3)]),
+            (AHA_SKILL, vec![UnitId(1)]),
+        ] {
             let op = d
                 .legal
                 .iter()
@@ -912,7 +962,7 @@ fn v48_finale_uses_actual_skill_level_and_rank_bonuses() {
         (10, 6, 0.88, 0.375),
     ] {
         let mut s = scene();
-        let mut b = CharacterBuild::new("aha", 151112);
+        let mut b = CharacterBuild::new(UnitId(0), 151112);
         b.eidolons = rank;
         b.levels.elation = level;
         b.traces.b3 = false;
@@ -926,11 +976,11 @@ fn v48_finale_uses_actual_skill_level_and_rank_bonuses() {
         .unwrap();
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, "aha").ultimate_resource.unwrap(),
+            state(&r, UnitId(0)).ultimate_resource.unwrap(),
             if rank == 0 { 1. } else { 6. },
         );
         let merry = if rank == 0 { 1. } else { 1.15 };
-        for foe in ["f0", "f1"] {
+        for foe in [UnitId(1), UnitId(2)] {
             close(
                 state(&r, foe).hp,
                 // 六魂开战先占据生命上限的两成。
@@ -948,7 +998,7 @@ fn v48_e6_first_ultimate_advances_the_moment_immediately() {
         s.max_actions = 2;
         s.mechanics.currency_wars[0].eidolons = rank;
         install(&mut s, 151112, 1, moment()).unwrap();
-        s.mechanics.resources.get_mut("aha").unwrap().initial = 3.;
+        s.mechanics.resources.get_mut(&UnitId(0)).unwrap().initial = 3.;
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, expected);
     }
@@ -962,7 +1012,7 @@ fn v48_manifold_uses_series_elation_rank_and_base_aha_honors_eidolons() {
     for (rank, crit, ignore) in [(1, 0.12, 0.3), (2, 0.2, 0.6)] {
         let mut s = scene();
         s.mechanics.currency_wars.clear();
-        let mut b = CharacterBuild::new("aha", 1511);
+        let mut b = CharacterBuild::new(UnitId(0), 1511);
         b.eidolons = rank;
         b.traces.b3 = false;
         s.install_lineup(
@@ -989,14 +1039,17 @@ fn v48_manifold_uses_series_elation_rank_and_base_aha_honors_eidolons() {
         }
         s.max_av = 1.;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "aha").ultimate_resource.unwrap(), 5.);
+        close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 5.);
     }
 }
 
 #[test]
 fn v48_e4_counts_teammate_banger_once_on_aha_damage() {
     for rank in [3, 4] {
-        let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("ally", 1.), Front)], 1);
+        let mut s = quantum_scene(
+            vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 1.), Front)],
+            1,
+        );
         s.max_av = 101.;
         s.max_actions = 10;
         s.mechanics.currency_wars[0].eidolons = rank;
@@ -1005,13 +1058,14 @@ fn v48_e4_counts_teammate_banger_once_on_aha_damage() {
         s.mechanics.register_trigger_at(
             -70,
             Trigger::new(
-                "ally",
+                UnitId(1),
                 BattleEvent::BattleStart,
                 vec![Effect::GainBanger { amount: 20. }],
             ),
         );
         let after = simulate(&s, 42).unwrap();
-        let ratio = (100000. - state(&after, "f0").hp) / (100000. - state(&before, "f0").hp);
+        let ratio =
+            (100000. - state(&after, UnitId(2)).hp) / (100000. - state(&before, UnitId(2)).hp);
         let expected = if rank == 4 {
             (1. + 5. * 21. / 261.) / ONE
         } else {
@@ -1049,7 +1103,9 @@ fn finale_replay_uses_resolved_rules_without_character_builds() {
     let value = serde_json::to_value(&s).unwrap();
     let config = &value["mechanics"]["finale"];
     assert!(config.get("build").is_none());
-    assert!(config["designation"]["weights"]["right"].is_number());
+    let weights: std::collections::BTreeMap<UnitId, serde_json::Value> =
+        serde_json::from_value(config["designation"]["weights"].clone()).unwrap();
+    assert!(weights[&UnitId(2)].is_number());
     let restored: Scenario = serde_json::from_value(value).unwrap();
     let run = |input| serde_json::to_value(simulate(input, 42).unwrap()).unwrap();
     assert_eq!(run(&s), run(&restored));
@@ -1072,7 +1128,7 @@ fn designation_requires_a_skill_registered_for_friendly_targets() {
     friendly_basic
         .mechanics
         .ally_target_actions
-        .get_mut("aha")
+        .get_mut(&UnitId(0))
         .unwrap()
         .insert(AHA_BASIC.into());
     missing.mechanics.ally_target_actions.clear();

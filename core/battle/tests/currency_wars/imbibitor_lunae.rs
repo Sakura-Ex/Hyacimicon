@@ -8,6 +8,9 @@ use battle_core::{
     model::*,
 };
 
+const MOON: UnitId = UnitId(0);
+const FRIEND: UnitId = UnitId(1);
+const TERRA: UnitId = UnitId(2);
 #[test]
 fn standard_battle_ignores_currency_wars_combo_even_with_a_matching_variable() {
     let mut s = scene(build(1213), 3, TeamBuild::default());
@@ -15,14 +18,14 @@ fn standard_battle_ignores_currency_wars_combo_even_with_a_matching_variable() {
     s.max_av = 101.;
     s.mechanics
         .dynamic_values
-        .entry("moon".into())
+        .entry(MOON)
         .or_default()
         .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 1);
     assert_eq!(r.ally_skill_points, 0);
     close(
-        state(&r, "moon").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
+        state(&r, MOON).dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
         1.,
     );
 }
@@ -59,9 +62,9 @@ fn cancellation_and_illegal_targets_do_not_pay_or_trigger_actions() {
         (BattleEvent::SkillPointsSpent, 10.),
     ] {
         s.mechanics.triggers.push(Trigger {
-            owner: "friend".into(),
+            owner: FRIEND.into(),
             event,
-            subject: Some("moon".into()),
+            subject: Some(MOON.into()),
             action: None,
             uses: 0,
             expires_on: None,
@@ -78,12 +81,14 @@ fn cancellation_and_illegal_targets_do_not_pay_or_trigger_actions() {
         .legal
         .iter()
         .find(|op| {
-            s.allies[0].actions[op.action].id == s.mechanics.basic_enhancements["moon"].cancel
+            s.allies[0].actions[op.action].id == s.mechanics.basic_enhancements[&MOON].cancel
         })
         .unwrap()
         .clone();
     let old = current_basic(&s, &d);
-    assert!(session.submit_targeted(d.id, cancel.clone(), "f2").is_err());
+    assert!(session
+        .submit_targeted(d.id, cancel.clone(), s.waves[0][2].id)
+        .is_err());
     session.submit(d.id, Some(cancel)).unwrap();
     let reset = next_turn(&mut session);
     assert_eq!(
@@ -95,12 +100,12 @@ fn cancellation_and_illegal_targets_do_not_pay_or_trigger_actions() {
         .observation
         .units
         .iter()
-        .find(|u| u.id == "moon")
+        .find(|u| u.id == MOON)
         .unwrap();
     assert_eq!(
         moon.modifiers
             .iter()
-            .find(|m| m.id == s.mechanics.skill_point_substitutes["moon"])
+            .find(|m| m.id == s.mechanics.skill_point_substitutes[&MOON])
             .unwrap()
             .stacks,
         2
@@ -113,8 +118,8 @@ fn cancellation_and_illegal_targets_do_not_pay_or_trigger_actions() {
     ));
     let r = session.into_result().unwrap();
     assert_eq!(r.actions, 1);
-    close(state(&r, "friend").energy, 11.);
-    close(state(&r, "moon").energy, 40.);
+    close(state(&r, FRIEND).energy, 11.);
+    close(state(&r, MOON).energy, 40.);
     assert_eq!(r.ally_skill_points, 0);
 }
 
@@ -135,7 +140,7 @@ fn exhaustion_and_new_turn_reset_the_preview() {
         BattleStep::Finished(_)
     ));
     let r = session.into_result().unwrap();
-    close(state(&r, "moon").energy, 55.);
+    close(state(&r, MOON).energy, 55.);
     assert_eq!(r.ally_skill_points, 1);
 }
 
@@ -153,21 +158,25 @@ fn inserted_ultimate_resumes_the_same_preview_and_reprices_with_new_scales() {
         .find(|op| s.allies[0].actions[op.action].kind == ActionKind::Ultimate)
         .unwrap()
         .clone();
-    session.submit_targeted(d.id, ult, "f2").unwrap();
+    session
+        .submit_targeted(d.id, ult, s.waves[0][2].id)
+        .unwrap();
     let resumed = next_turn(&mut session);
     assert_eq!(resumed.point, DecisionPoint::NormalTurn);
     close(resumed.observation.now, d.observation.now);
     let basic = current_basic(&s, &resumed);
     assert_eq!(s.allies[0].actions[basic.action].sp_cost, 2);
     assert_eq!(resumed.observation.ally_skill_points, 2);
-    session.submit_targeted(resumed.id, basic, "f2").unwrap();
+    session
+        .submit_targeted(resumed.id, basic, s.waves[0][2].id)
+        .unwrap();
     assert!(matches!(
         session.advance().unwrap(),
         BattleStep::Finished(_)
     ));
     let r = session.into_result().unwrap();
     assert_eq!(r.ally_skill_points, 2);
-    close(state(&r, "moon").energy, 40.);
+    close(state(&r, MOON).energy, 40.);
 }
 
 #[test]
@@ -175,7 +184,7 @@ fn combo_waits_for_the_confirmed_basic_even_when_already_guaranteed() {
     let mut s = war(1, 1, ImbibitorLunaePath::Combo);
     s.mechanics
         .dynamic_values
-        .get_mut("moon")
+        .get_mut(&MOON)
         .unwrap()
         .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
     s.max_actions = 2;
@@ -183,7 +192,7 @@ fn combo_waits_for_the_confirmed_basic_even_when_already_guaranteed() {
     strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
     let d = next_turn(&mut session);
     assert_eq!(d.point, DecisionPoint::ExtraTurn);
-    let moon = d.observation.units.iter().find(|u| u.id == "moon").unwrap();
+    let moon = d.observation.units.iter().find(|u| u.id == MOON).unwrap();
     close(moon.dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()], 0.);
     assert_eq!(d.observation.ally_skill_points, 0);
     close(moon.energy, 40.);
@@ -214,14 +223,14 @@ fn policy_sees_each_step_and_can_stop_short_of_the_maximum() {
     assert_eq!(seen, [(0, 3), (1, 3), (2, 3)]);
     assert_eq!(r.ally_skill_points, 1);
     assert_eq!(r.actions, 1);
-    close(state(&r, "moon").energy, 35.);
+    close(state(&r, MOON).energy, 35.);
 }
 
 #[test]
 fn malformed_selection_cannot_cycle_or_skip_tiers() {
     for fault in 0..3 {
         let mut s = scene(build(1213), 3, TeamBuild::default());
-        let controls = &s.mechanics.basic_enhancements["moon"];
+        let controls = &s.mechanics.basic_enhancements[&MOON];
         let actions = &mut s.allies[0].actions;
         let cancel = actions
             .iter()
@@ -265,14 +274,12 @@ fn imaginary_weakness_crit_bonus_is_decided_per_enemy() {
     let mut s = scene(b, 3, TeamBuild::default());
     s.allies[0].stats.crit_rate = 1.;
     for f in &s.waves[0] {
-        let weaknesses = if f.id == "f1" {
+        let weaknesses = if f.id == s.waves[0][1].id {
             vec![battle_core::elements::Element::Imaginary]
         } else {
             vec![]
         };
-        s.mechanics
-            .natural_weaknesses
-            .insert(f.id.clone(), weaknesses);
+        s.mechanics.natural_weaknesses.insert(f.id, weaknesses);
     }
     let mut session = BattleSession::new(&s, 42).unwrap();
     strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
@@ -322,7 +329,7 @@ fn extra_rank_tracks_team_spending_and_preserves_multiple_thresholds() {
         s.max_actions = 10;
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, 1 + u32::from(points / 5));
-        close(state(&r, "moon").energy, f64::from(points / 5) * 5.);
+        close(state(&r, MOON).energy, f64::from(points / 5) * 5.);
         assert_eq!(r.ally_skill_points, 0);
         assert_eq!(loss(&r, 4) > 0., points >= 5);
     }
@@ -356,7 +363,7 @@ fn healing_branch_increases_the_companions_speed_and_front_shield() {
     let first = |path| {
         let s = paired(1, 0, vec![path], 160.);
         let r = simulate(&s, 42).unwrap();
-        (s.allies[2].stats.speed, state(&r, "friend").shield)
+        (s.allies[2].stats.speed, state(&r, FRIEND).shield)
     };
     let normal = first(ImbibitorLunaePath::Counter);
     let healed = first(ImbibitorLunaePath::Healing);
@@ -379,7 +386,9 @@ fn enhance(
         assert_eq!(s.allies[0].actions[basic.action].sp_cost, tier);
         assert_eq!(d.observation.ally_skill_points, before.ally_skill_points);
         close(d.observation.now, before.now);
+        assert_eq!(d.observation.units.len(), before.units.len());
         for (a, b) in d.observation.units.iter().zip(&before.units) {
+            assert_eq!(a.id, b.id);
             close(a.hp, b.hp);
             close(a.energy, b.energy);
             assert_eq!(
@@ -409,7 +418,7 @@ fn enhance(
 fn strike(s: &Scenario, session: &mut BattleSession<'_>, layers: u8, point: DecisionPoint) {
     let d = enhance(s, session, layers, point);
     session
-        .submit_targeted(d.id, current_basic(s, &d), "f2")
+        .submit_targeted(d.id, current_basic(s, &d), s.waves[0][2].id)
         .unwrap();
 }
 
@@ -441,7 +450,7 @@ fn ten_paid_points_guarantee_a_combo_and_six_fresh_scales_before_selection() {
     ));
     let r = session.into_result().unwrap();
     close(
-        state(&r, "moon").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
+        state(&r, MOON).dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
         0.,
     );
     assert_eq!(r.ally_skill_points, 0);
@@ -456,13 +465,13 @@ fn two_actions_charge_the_joint_attack_once_and_shield_only_the_front() {
     ] {
         let mut s = war(1, 0, path);
         assert_eq!(s.allies.len(), 3);
-        let back = &s.allies[2].id;
-        assert!(s.mechanics.automatic_allies.contains(back));
+        let back = s.allies[2].id;
+        assert!(s.mechanics.automatic_allies.contains(&back));
         let before = simulate(&s, 42).unwrap();
-        close(state(&before, "friend").shield, 0.);
+        close(state(&before, FRIEND).shield, 0.);
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "friend").shield, shield);
+        close(state(&r, FRIEND).shield, shield);
         close(state(&r, back).shield, 0.);
         close(
             state(&r, back).dynamic_values[&"twin_dragons.charge".into()],
@@ -482,7 +491,7 @@ fn imbibitor_alone_does_not_add_units_or_infer_paths_from_stars() {
     assert!(!s
         .mechanics
         .dynamic_values
-        .get("moon")
+        .get(&MOON)
         .is_some_and(|v| v.contains_key(&CURRENCY_WARS_COMBO_RATE.into())));
     assert!(s.allies[0]
         .actions
@@ -491,23 +500,23 @@ fn imbibitor_alone_does_not_add_units_or_infer_paths_from_stars() {
     assert_eq!(simulate(&s, 42).unwrap().actions, 1);
 }
 
-fn pair() -> TwinDragonsBuild {
+fn pair(imbibitor: UnitId, companion: UnitId) -> TwinDragonsBuild {
     TwinDragonsBuild {
-        imbibitor: "moon".into(),
-        companion: "terra".into(),
+        imbibitor,
+        companion,
         level_base_attack: 1.,
     }
 }
 
 #[test]
 fn missing_companion_is_rejected_instead_of_synthesized() {
-    let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Front)], 1);
+    let mut s = super::quantum_scene(vec![(unit(MOON, 100.), BattleRow::Front)], 1);
     let before = format!("{s:?}");
     assert!(s
         .install_lineup(
             &[build(121302)],
             TeamBuild {
-                twin_dragons: Some(pair()),
+                twin_dragons: Some(pair(MOON, TERRA)),
                 ..Default::default()
             }
         )
@@ -517,7 +526,7 @@ fn missing_companion_is_rejected_instead_of_synthesized() {
 
 #[test]
 fn skill_point_limit_overflow_leaves_the_lineup_reusable() {
-    let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Front)], 1);
+    let mut s = super::quantum_scene(vec![(unit(MOON, 100.), BattleRow::Front)], 1);
     let mut moon = build(121302);
     moon.stars = 3;
     let roster = [moon];
@@ -541,20 +550,24 @@ fn skill_point_limit_overflow_leaves_the_lineup_reusable() {
 
 #[test]
 fn two_roster_members_without_an_active_bond_do_not_gain_joint_charge() {
+    let (terra, moon) = (UnitId(0), UnitId(1));
     let mut s = super::quantum_scene(
         vec![
-            (unit("terra", 1.), BattleRow::Back),
-            (unit("moon", 100.), BattleRow::Front),
+            (unit(terra, 1.), BattleRow::Back),
+            (unit(moon, 100.), BattleRow::Front),
         ],
         1,
     );
-    let roster = [build(121302), CharacterBuild::new("terra", 141402)];
+    let roster = [
+        super::build_at(moon, 121302, Some(0.)),
+        CharacterBuild::new(terra, 141402),
+    ];
     s.install_lineup(&roster, TeamBuild::default()).unwrap();
     assert_eq!(s.allies.len(), 2);
-    assert!(s.mechanics.automatic_allies.contains("terra"));
+    assert!(s.mechanics.automatic_allies.contains(&terra));
     close(s.allies[0].max_energy, 135.);
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "terra")
+    assert!(!state(&r, terra)
         .dynamic_values
         .contains_key(&"twin_dragons.charge".into()));
 }
@@ -562,20 +575,20 @@ fn two_roster_members_without_an_active_bond_do_not_gain_joint_charge() {
 fn paired(stars: u8, sp: u8, paths: Vec<ImbibitorLunaePath>, speed: f64) -> Scenario {
     let mut b = build(121302);
     b.stars = stars;
-    let mut back = CharacterBuild::new("terra", 141402);
+    let mut back = CharacterBuild::new(TERRA, 141402);
     back.stars = stars;
     let mut s = super::quantum_scene(
         vec![
-            (unit("moon", 100.), BattleRow::Front),
-            (unit("friend", 1.), BattleRow::Front),
-            (unit("terra", speed), BattleRow::Back),
+            (unit(MOON, 100.), BattleRow::Front),
+            (unit(FRIEND, 1.), BattleRow::Front),
+            (unit(TERRA, speed), BattleRow::Back),
         ],
         5,
     );
     s.ally_skill_points.initial = sp;
     let team = TeamBuild {
         imbibitor_lunae: paths,
-        twin_dragons: Some(pair()),
+        twin_dragons: Some(pair(MOON, TERRA)),
         ..Default::default()
     };
     s.install_lineup_with_fixed_allies(&[back, b], team)
@@ -597,7 +610,7 @@ fn preselected_extra_turn_can_use_scales_before_the_affordability_check() {
         .id
         .clone();
     s.mechanics.triggers.push(Trigger {
-        owner: "moon".into(),
+        owner: MOON.into(),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -612,7 +625,7 @@ fn preselected_extra_turn_can_use_scales_before_the_affordability_check() {
     });
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 0.);
-    close(state(&r, "moon").energy, 40.);
+    close(state(&r, MOON).energy, 40.);
     assert_eq!(r.ally_skill_points, 0);
 }
 
@@ -624,7 +637,7 @@ fn all_four_explicit_paths_apply_together() {
         vec![Counter, Healing, Combo, Summon],
     ] {
         let mut s = paired(3, 0, paths, 9.6);
-        assert!(s.mechanics.dynamic_values["moon"].contains_key(&CURRENCY_WARS_COMBO_RATE.into()));
+        assert!(s.mechanics.dynamic_values[&MOON].contains_key(&CURRENCY_WARS_COMBO_RATE.into()));
         assert!(s.allies[0]
             .actions
             .iter()
@@ -636,7 +649,7 @@ fn all_four_explicit_paths_apply_together() {
         }
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "friend").shield, 800.);
+        close(state(&r, FRIEND).shield, 800.);
     }
 }
 
@@ -662,7 +675,7 @@ fn legal_costs_include_start_of_turn_scales_but_only_real_points_leave_the_pool(
             chosen == max_cost
         );
         session
-            .submit_targeted(d.id, current_basic(&s, &d), "f2")
+            .submit_targeted(d.id, current_basic(&s, &d), s.waves[0][2].id)
             .unwrap();
         assert!(!matches!(
             session.advance().unwrap(),
@@ -730,7 +743,7 @@ fn ultimate_scales_pay_first_without_inventing_a_skill_point() {
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, 2);
         assert_eq!(r.ally_skill_points, left);
-        close(state(&r, "moon").energy, energy);
+        close(state(&r, MOON).energy, energy);
     }
 }
 
@@ -741,13 +754,13 @@ fn technique_supplies_a_scale_and_opening_trace_adds_energy() {
     b.traces.b1 = true;
     let r = simulate(&scene(b, 0, TeamBuild::default()), 42).unwrap();
     assert_eq!(r.ally_skill_points, 0);
-    close(state(&r, "moon").energy, 45.);
+    close(state(&r, MOON).energy, 45.);
     assert!((0..5).all(|i| loss(&r, i) >= 11.99999));
 }
 
 #[test]
 fn back_row_keeps_imbibitor_without_actions_or_skill_point_substitutes() {
-    let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Back)], 1);
+    let mut s = super::quantum_scene(vec![(unit(MOON, 100.), BattleRow::Back)], 1);
     s.mechanics.ally_positions = vec![BattlePosition::Line {
         row: BattleRow::Back,
         slot: 0,
@@ -761,13 +774,13 @@ fn back_row_keeps_imbibitor_without_actions_or_skill_point_substitutes() {
 }
 
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("moon", id, Some(0.))
+    super::build_at(MOON, id, Some(0.))
 }
 fn scene(b: CharacterBuild, sp: u8, team: TeamBuild) -> Scenario {
     let mut s = super::quantum_scene(
         vec![
-            (unit("moon", 100.), BattleRow::Front),
-            (unit("friend", 1.), BattleRow::Front),
+            (unit(MOON, 100.), BattleRow::Front),
+            (unit(FRIEND, 1.), BattleRow::Front),
         ],
         5,
     );
@@ -808,7 +821,7 @@ fn base_auto_uses_the_strongest_affordable_basic_and_caps_at_three() {
         let s = scene(build(1213), sp, TeamBuild::default());
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.ally_skill_points, left);
-        close(state(&r, "moon").energy, energy);
+        close(state(&r, MOON).energy, energy);
         let mut dmg: Vec<_> = (0..5).map(|i| loss(&r, i)).collect();
         dmg.sort_by(f64::total_cmp);
         close(dmg[4], primary);
@@ -843,20 +856,21 @@ fn talent_advances_once_after_each_hit_even_when_three_enemies_take_damage() {
 #[test]
 fn duplicate_charge_rejects_the_whole_pair_and_allows_retry() {
     use BattleRow::{Back, Front};
-    let mut s = super::quantum_scene(
-        vec![(unit("terra", 1.), Back), (unit("moon", 100.), Front)],
-        1,
-    );
-    let roster = [build(121302), CharacterBuild::new("terra", 141402)];
+    let (terra, moon) = (UnitId(0), UnitId(1));
+    let mut s = super::quantum_scene(vec![(unit(terra, 1.), Back), (unit(moon, 100.), Front)], 1);
+    let roster = [
+        super::build_at(moon, 121302, Some(0.)),
+        CharacterBuild::new(terra, 141402),
+    ];
     let team = TeamBuild {
-        twin_dragons: Some(pair()),
+        twin_dragons: Some(pair(moon, terra)),
         ..Default::default()
     };
     let key = "twin_dragons.charge";
-    for id in ["moon", "terra"] {
+    for id in [moon, terra] {
         s.mechanics
             .dynamic_values
-            .entry(id.into())
+            .entry(id)
             .or_default()
             .insert(key.into(), 42.);
     }
@@ -866,21 +880,24 @@ fn duplicate_charge_rejects_the_whole_pair_and_allows_retry() {
     );
     s.mechanics
         .dynamic_values
-        .get_mut("terra")
+        .get_mut(&terra)
         .unwrap()
         .remove(&key.into());
     s.install_lineup(&roster, team).unwrap();
-    close(s.mechanics.dynamic_values["moon"][&key.into()], 42.);
+    close(s.mechanics.dynamic_values[&moon][&key.into()], 42.);
     let listeners: Vec<_> = s
         .mechanics
         .triggers
         .iter()
-        .filter(|t| t.event == BattleEvent::ActionEnd && t.owner == "terra")
-        .filter_map(|t| t.subject.as_deref())
+        .filter(|t| t.event == BattleEvent::ActionEnd && t.owner == terra.into())
+        .filter_map(|t| t.subject.clone())
         .collect();
-    assert!(listeners.ends_with(&["moon", "terra"]), "{listeners:?}");
+    assert!(
+        listeners.ends_with(&[moon.into(), terra.into()]),
+        "{listeners:?}"
+    );
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "moon").dynamic_values[&key.into()], 42.);
+    close(state(&r, moon).dynamic_values[&key.into()], 42.);
 }
 
 #[test]
@@ -900,14 +917,14 @@ fn ex_rank_resumes_every_paid_group_after_follow_up_unlock() {
     }];
     s.max_av = 55.;
     s.max_actions = 10;
-    super::block_follow_until(&mut s, "moon", BattleEvent::BattleStart, None, "friend");
+    super::block_follow_until(&mut s, MOON, BattleEvent::BattleStart, None, FRIEND);
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 3);
     close(
-        state(&r, "moon").dynamic_values[&"imbibitor_lunae.spent".into()],
+        state(&r, MOON).dynamic_values[&"imbibitor_lunae.spent".into()],
         0.,
     );
-    close(state(&r, "moon").energy, 10.);
+    close(state(&r, MOON).energy, 10.);
     assert_eq!(r.ally_skill_points, 0);
 }
 
@@ -924,13 +941,15 @@ fn forked_previews_at_every_rank_spend_only_the_confirmed_tier() {
                 let d = enhance(&s, &mut session, 1, DecisionPoint::NormalTurn);
                 let mut fork = session.fork().unwrap();
                 let first = current_basic(&s, &d);
-                session.submit_targeted(d.id, first, "f0").unwrap();
+                session
+                    .submit_targeted(d.id, first, s.waves[0][0].id)
+                    .unwrap();
                 let cancel = d
                     .legal
                     .iter()
                     .find(|op| {
                         s.allies[0].actions[op.action].id
-                            == s.mechanics.basic_enhancements["moon"].cancel
+                            == s.mechanics.basic_enhancements[&MOON].cancel
                     })
                     .unwrap()
                     .clone();
@@ -992,6 +1011,7 @@ fn s2_e6_penetration_checks_the_skill_name_not_a_minimum_cost() {
 fn blocked_fifth_attack_keeps_progress_until_a_counter_can_execute() {
     let mut s = war(1, 0, ImbibitorLunaePath::Counter);
     let f = &mut s.waves[0][3];
+    let fourth_enemy = f.id;
     f.stats.speed = 200.;
     f.actions = vec![action(
         "flurry",
@@ -1002,7 +1022,7 @@ fn blocked_fifth_attack_keeps_progress_until_a_counter_can_execute() {
             5
         ],
     )];
-    super::block_follow_until(&mut s, "moon", BattleEvent::BattleStart, None, "f3");
+    super::block_follow_until(&mut s, MOON, BattleEvent::BattleStart, None, fourth_enemy);
     let next = &mut s.waves[0][2];
     next.stats.speed = 150.;
     next.actions = vec![action("next", vec![damage(1., Target::AllEnemies)])];
@@ -1011,14 +1031,14 @@ fn blocked_fifth_attack_keeps_progress_until_a_counter_can_execute() {
     let before = simulate(&s, 42).unwrap();
     close(loss(&before, 3), 0.);
     close(
-        state(&before, "moon").dynamic_values[&"imbibitor_lunae.attacks_received".into()],
+        state(&before, MOON).dynamic_values[&"imbibitor_lunae.attacks_received".into()],
         5.,
     );
     s.max_av = 70.;
     let r = simulate(&s, 42).unwrap();
     assert!(loss(&r, 2) > loss(&r, 3));
     close(
-        state(&r, "moon").dynamic_values[&"imbibitor_lunae.attacks_received".into()],
+        state(&r, MOON).dynamic_values[&"imbibitor_lunae.attacks_received".into()],
         1.,
     );
 }
@@ -1043,13 +1063,13 @@ fn over_three_preserves_e6_for_the_next_three_layer_strike() {
     strike(&s, &mut session, 4, DecisionPoint::NormalTurn);
     let d = next_turn(&mut session);
     close(
-        super::observed(&d, "moon").dynamic_values[&"imbibitor_lunae.e6".into()],
+        super::observed(&d, MOON).dynamic_values[&"imbibitor_lunae.e6".into()],
         1.,
     );
     strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
     let r = super::play_steps(&s, session, &[]);
     close(
-        state(&r, "moon").dynamic_values[&"imbibitor_lunae.e6".into()],
+        state(&r, MOON).dynamic_values[&"imbibitor_lunae.e6".into()],
         0.,
     );
 }
@@ -1062,7 +1082,7 @@ fn auto_uses_distinct_health_curves_for_basic_and_enhanced_tiers() {
             enemy.initial_hp = v;
         }
         let r = simulate(&s, 42).unwrap();
-        let damage = |i: usize| hp[i] - state(&r, &format!("f{i}")).hp;
+        let damage = |i: usize| hp[i] - state(&r, s.waves[0][i].id).hp;
         for i in 0..5 {
             if i != primary {
                 assert!(damage(primary) > damage(i), "tier {points}, enemy {i}");
@@ -1077,29 +1097,30 @@ fn joint_attack_preserves_the_thirteenth_point() {
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
     close(
-        state(&r, "terra").dynamic_values[&"twin_dragons.charge".into()],
+        state(&r, TERRA).dynamic_values[&"twin_dragons.charge".into()],
         1.,
     );
-    close(state(&r, "friend").shield, 300. + 604.4 * 0.8);
+    close(state(&r, FRIEND).shield, 300. + 604.4 * 0.8);
 }
 
 #[test]
 fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order() {
     use BattleRow::{Back, Front};
+    const SPARKLE: UnitId = UnitId(1);
     for reverse in [false, true] {
         let mut s = super::quantum_scene(
             vec![
-                (unit("moon", 100.), Front),
-                (unit("sparkle", 1.), Front),
-                (unit("terra", 1.), Back),
+                (unit(MOON, 100.), Front),
+                (unit(SPARKLE, 1.), Front),
+                (unit(TERRA, 1.), Back),
             ],
             3,
         );
         let mut moon = build(121302);
         moon.stars = 3;
-        let mut back = CharacterBuild::new("terra", 141402);
+        let mut back = CharacterBuild::new(TERRA, 141402);
         back.stars = 3;
-        let mut sparkle = super::build_at("sparkle", 130602, Some(0.));
+        let mut sparkle = super::build_at(SPARKLE, 130602, Some(0.));
         sparkle.eidolons = 4;
         let mut lineup = [moon, back, sparkle];
         if reverse {
@@ -1109,7 +1130,7 @@ fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order(
         s.install_lineup(
             &lineup,
             TeamBuild {
-                twin_dragons: Some(pair()),
+                twin_dragons: Some(pair(MOON, TERRA)),
                 ..Default::default()
             },
         )
@@ -1126,7 +1147,7 @@ fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order(
         );
         // 自然回合提供三层，预置五层，刚好达到八层上限。
         s.mechanics.register_trigger(Trigger::new(
-            "moon",
+            MOON,
             BattleEvent::BattleStart,
             vec![Effect::AddModifier {
                 id: "imbibitor_lunae.scales".into(),
@@ -1138,7 +1159,7 @@ fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order(
         let mut session = BattleSession::new(&s, 42).unwrap();
         let d = enhance(&s, &mut session, 21, DecisionPoint::NormalTurn);
         session
-            .submit_targeted(d.id, current_basic(&s, &d), "f1")
+            .submit_targeted(d.id, current_basic(&s, &d), s.waves[0][1].id)
             .unwrap();
         assert!(!matches!(
             session.advance().unwrap(),
@@ -1147,7 +1168,7 @@ fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order(
         let result = session.into_result().unwrap();
         assert_eq!(result.ally_skill_points, 0);
         close(
-            state(&result, "terra").dynamic_values[&"twin_dragons.charge".into()],
+            state(&result, TERRA).dynamic_values[&"twin_dragons.charge".into()],
             10.,
         );
     }
@@ -1164,6 +1185,6 @@ fn summon_shield_adds_percentage_points_to_base_max_hp_rate() {
         }
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "friend").shield, 1730. * rate);
+        close(state(&r, FRIEND).shield, 1730. * rate);
     }
 }

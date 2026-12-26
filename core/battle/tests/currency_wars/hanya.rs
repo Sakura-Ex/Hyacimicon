@@ -9,16 +9,22 @@ use battle_core::{
     model::*,
 };
 use BattleRow::{Back, Front};
+const HANYA: UnitId = UnitId(0);
+const ALLY_A: UnitId = UnitId(1);
+const ALLY_B: UnitId = UnitId(2);
+const FIRST: UnitId = UnitId(3);
+const SECOND: UnitId = UnitId(4);
+const THIRD: UnitId = UnitId(5);
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("h", id, Some(0.))
+    super::build_at(HANYA, id, Some(0.))
 }
 fn raw(war: bool, n: usize) -> Scenario {
     let row = if war { Back } else { Front };
     let mut s = super::quantum_scene(
         vec![
-            (unit("h", 100.), row),
-            (unit("a", 90.), Front),
-            (unit("b", 1.), Front),
+            (unit(HANYA, 100.), row),
+            (unit(ALLY_A, 90.), Front),
+            (unit(ALLY_B, 1.), Front),
         ],
         n,
     );
@@ -27,14 +33,14 @@ fn raw(war: bool, n: usize) -> Scenario {
     }
     s.ally_skill_points.initial = 3;
     for u in &s.allies {
-        s.mechanics.base_attack.insert(u.id.clone(), 10.);
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_attack.insert(u.id, 10.);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
     }
     s.allies[1].actions = vec![action("double", vec![damage(10., Target::AllEnemies); 2])];
     for f in &s.waves[0] {
         s.mechanics
             .natural_weaknesses
-            .insert(f.id.clone(), vec![Element::Physical]);
+            .insert(f.id, vec![Element::Physical]);
     }
     s
 }
@@ -44,7 +50,7 @@ fn base(b: CharacterBuild, n: usize) -> Scenario {
         .unwrap();
     s
 }
-fn manual(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
+fn manual(s: &Scenario, kind: ActionKind, target: UnitId) -> BattleResult {
     let mut session = BattleSession::new(s, 42).unwrap();
     let mut used = false;
     while let BattleStep::Decision(d) = session.advance().unwrap() {
@@ -69,7 +75,7 @@ fn manual(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
                     ..
                 })
             ) {
-                session.submit_targeted(id, op, "f0").unwrap();
+                session.submit_targeted(id, op, FIRST).unwrap();
             } else {
                 session.submit(id, Some(op)).unwrap();
             }
@@ -85,10 +91,10 @@ fn basic_and_skill_hit_the_selected_target_and_pay_correct_resources() {
         (ActionKind::Basic, 10., 20., 4),
         (ActionKind::Skill, 24., 30., 2),
     ] {
-        let r = manual(&s, kind, "f1");
-        close(loss(&r, "f0"), 0.);
-        close(loss(&r, "f1"), amount);
-        close(state(&r, "h").energy, energy);
+        let r = manual(&s, kind, SECOND);
+        close(loss(&r, FIRST), 0.);
+        close(loss(&r, SECOND), amount);
+        close(state(&r, HANYA).energy, energy);
         assert_eq!(r.ally_skill_points, sp);
     }
 }
@@ -96,21 +102,21 @@ fn basic_and_skill_hit_the_selected_target_and_pay_correct_resources() {
 fn applying_skill_counts_once_and_an_all_target_multihit_counts_once() {
     let mut s = base(build(1215), 2);
     s.max_actions = 2;
-    let r = manual(&s, ActionKind::Skill, "f1");
+    let r = manual(&s, ActionKind::Skill, SECOND);
     assert_eq!(r.ally_skill_points, 3);
-    close(loss(&r, "f1"), 24. + 26.);
-    close(loss(&r, "f0"), 26.);
-    close(state(&r, "h").energy, 30.);
+    close(loss(&r, SECOND), 24. + 26.);
+    close(loss(&r, FIRST), 26.);
+    close(state(&r, HANYA).energy, 30.);
 }
 #[test]
 fn ultimate_selects_a_teammate_and_snapshots_the_casters_speed() {
     let mut b = build(1215);
     b.initial_energy = Some(140.);
     let s = base(b, 1);
-    let r = manual(&s, ActionKind::Ultimate, "b");
-    close(state(&r, "b").speed, 21.);
-    close(state(&r, "a").speed, 90.);
-    close(state(&r, "h").energy, 5.);
+    let r = manual(&s, ActionKind::Ultimate, ALLY_B);
+    close(state(&r, ALLY_B).speed, 21.);
+    close(state(&r, ALLY_A).speed, 90.);
+    close(state(&r, HANYA).energy, 5.);
     close(r.elapsed_av, 0.);
 }
 #[test]
@@ -121,7 +127,7 @@ fn only_war_variant_is_backline_and_automatic() {
     assert!(variants.contains(&(1215, Front, Element::Physical)));
     assert!(variants.contains(&(121502, Back, Element::Physical)));
     let s = base(build(1215), 1);
-    assert!(!s.mechanics.automatic_allies.contains("h"));
+    assert!(!s.mechanics.automatic_allies.contains(&HANYA));
 }
 fn war(stars: u8, eidolons: u8, energy: f64, n: usize) -> Scenario {
     let mut s = raw(true, n);
@@ -146,8 +152,8 @@ fn trace_refund_and_energy_use_the_sp_payout() {
     b.traces.b3 = true;
     let mut s = base(b, 1);
     s.max_actions = 2;
-    let r = manual(&s, ActionKind::Skill, "f0");
-    close(state(&r, "h").energy, 32.);
+    let r = manual(&s, ActionKind::Skill, FIRST);
+    close(state(&r, HANYA).energy, 32.);
     assert_eq!(r.ally_skill_points, 3);
 }
 
@@ -158,8 +164,8 @@ fn technique_marks_before_the_first_attack_and_rank_six_includes_talent_levels()
         b.technique = true;
         b.eidolons = rank;
         let s = base(b, 1);
-        let r = manual(&s, ActionKind::Basic, "f0");
-        close(loss(&r, "f0"), expected);
+        let r = manual(&s, ActionKind::Basic, FIRST);
+        close(loss(&r, FIRST), expected);
         assert_eq!(r.ally_skill_points, 4);
     }
 }
@@ -169,9 +175,9 @@ fn hitting_a_different_enemy_does_not_count() {
     let mut s = base(build(1215), 2);
     s.max_actions = 2;
     s.allies[1].actions[0].effects = vec![damage(10., Target::AbilityTarget)];
-    let r = manual(&s, ActionKind::Skill, "f1");
+    let r = manual(&s, ActionKind::Skill, SECOND);
     assert_eq!(r.ally_skill_points, 2);
-    close(loss(&r, "f0"), 10.);
+    close(loss(&r, FIRST), 10.);
 }
 
 #[test]
@@ -180,25 +186,25 @@ fn automatic_back_skill_prefers_lower_current_hp_at_equal_rank() {
     s.waves[0][0].stats.max_hp = 200_000.;
     s.waves[0][1].initial_hp = 90_000.;
     let r = simulate(&s, 42).unwrap();
-    close(loss(&r, "f0"), 105.);
-    close(90_000. - state(&r, "f1").hp, 168.);
+    close(loss(&r, FIRST), 105.);
+    close(90_000. - state(&r, SECOND).hp, 168.);
 }
 
 #[test]
 fn back_skill_keeps_elite_priority_over_low_hp() {
     let mut s = war(1, 0, 0., 2);
     s.waves[0][0].initial_hp = 60_000.;
-    s.mechanics.elite_enemies.insert("f1".into());
+    s.mechanics.elite_enemies.insert(SECOND);
     let r = simulate(&s, 42).unwrap();
-    close(loss(&r, "f1"), 168.);
-    close(60_000. - state(&r, "f0").hp, 105.);
+    close(loss(&r, SECOND), 168.);
+    close(60_000. - state(&r, FIRST).hp, 105.);
 }
 
 #[test]
 fn invalid_enemy_score_is_rejected_before_the_first_command() {
     for invalid in [0, 1, 2, 3] {
         let mut s = war(1, 0, 0., 2);
-        let rules = s.mechanics.enemy_scores.get_mut("h").unwrap();
+        let rules = s.mechanics.enemy_scores.get_mut(&HANYA).unwrap();
         let rule = rules.get_mut("hanya.back.skill").unwrap();
         match invalid {
             0 => rule.strength[1] = f64::NAN,
@@ -218,17 +224,17 @@ fn three_star_tables_distinguish_primary_and_all_other_targets() {
         (3, 240., 5., 5.76, 3.6, 0.3),
     ] {
         let s = war(stars, 0, 0., 3);
-        assert!(s.mechanics.automatic_allies.contains("h"));
+        assert!(s.mechanics.automatic_allies.contains(&HANYA));
         let r = simulate(&s, 42).unwrap();
-        let mut losses = ["f0", "f1", "f2"].map(|id| loss(&r, id));
+        let mut losses = [FIRST, SECOND, THIRD].map(|id| loss(&r, id));
         losses.sort_by(f64::total_cmp);
         for (v, k) in losses.into_iter().zip([splash, splash, primary]) {
             close(v, 10. * strong * 3. * k);
         }
-        close(state(&r, "h").speed, spd);
-        close(state(&r, "h").energy, 30.);
+        close(state(&r, HANYA).speed, spd);
+        close(state(&r, HANYA).energy, 30.);
         close(
-            state(&r, "h").dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
+            state(&r, HANYA).dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
             combo,
         );
         assert_eq!(r.ally_skill_points, 3);
@@ -241,7 +247,7 @@ fn backline_payout_uses_stage_attack_and_vulnerability() {
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.ally_skill_points, 4);
-    close(loss(&r, "f0"), 168. + (20. * 1.3 + 100. * 3.2) * 1.3);
+    close(loss(&r, FIRST), 168. + (20. * 1.3 + 100. * 3.2) * 1.3);
 }
 
 #[test]
@@ -254,13 +260,13 @@ fn auto_ultimate_splits_speed_between_front_target_and_others() {
         let s = war(stars, 0, 140., 1);
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, 0.);
-        let mut gains = [state(&r, "a").speed - 90., state(&r, "b").speed - 1.];
+        let mut gains = [state(&r, ALLY_A).speed - 90., state(&r, ALLY_B).speed - 1.];
         gains.sort_by(f64::total_cmp);
         close(gains[0], spd * pct / 2.);
         close(gains[1], spd * pct);
-        close(state(&r, "h").speed, spd + spd * pct / 2.);
-        let total: f64 = ["a", "b"]
-            .iter()
+        close(state(&r, HANYA).speed, spd + spd * pct / 2.);
+        let total: f64 = [ALLY_A, ALLY_B]
+            .into_iter()
             .filter_map(|id| {
                 state(&r, id)
                     .dynamic_values
@@ -285,10 +291,10 @@ fn splash_on_burden_buffs_the_entire_cast() {
             effects: vec![damage(10., Target::ContextTarget)],
         },
     ];
-    let r = manual(&s, ActionKind::Skill, "f1");
-    close(loss(&r, "f0"), 13.);
-    close(loss(&r, "f1"), 24. + 13.);
-    close(loss(&r, "f2"), 0.);
+    let r = manual(&s, ActionKind::Skill, SECOND);
+    close(loss(&r, FIRST), 13.);
+    close(loss(&r, SECOND), 24. + 13.);
+    close(loss(&r, THIRD), 0.);
     assert_eq!(r.ally_skill_points, 3);
 }
 
@@ -309,8 +315,8 @@ fn follow_up_alone_cannot_cash_in_burden() {
         ),
         follow,
     ];
-    let r = manual(&s, ActionKind::Skill, "f0");
-    close(loss(&r, "f0"), 34.);
+    let r = manual(&s, ActionKind::Skill, FIRST);
+    close(loss(&r, FIRST), 34.);
     assert_eq!(r.ally_skill_points, 2);
 }
 
@@ -325,9 +331,9 @@ fn two_refunds_exhaust_the_base_mark() {
         action: None,
         target: Target::SelfUnit,
     });
-    let r = manual(&s, ActionKind::Skill, "f0");
+    let r = manual(&s, ActionKind::Skill, FIRST);
     assert_eq!(r.ally_skill_points, 4);
-    close(state(&r, "h").energy, 34.);
+    close(state(&r, HANYA).energy, 34.);
 }
 
 #[test]
@@ -338,7 +344,7 @@ fn early_death_with_trace_returns_one_additional_point() {
         let mut s = base(b, 1);
         s.max_actions = 2;
         s.waves[0][0].initial_hp = 30.;
-        let r = manual(&s, ActionKind::Skill, "f0");
+        let r = manual(&s, ActionKind::Skill, FIRST);
         assert_eq!(r.ally_skill_points, 2 + u8::from(trace));
     }
 }
@@ -365,10 +371,10 @@ fn self_haste_needs_only_hanyas_own_speed_base() {
         let r = if war {
             simulate(&s, 42).unwrap()
         } else {
-            manual(&s, ActionKind::Skill, "f0")
+            manual(&s, ActionKind::Skill, FIRST)
         };
         close(
-            state(&r, "h").speed,
+            state(&r, HANYA).speed,
             if war { (200. + 22.) * 1.43 * 2. } else { 122. },
         );
         assert_eq!(s.mechanics.base_speed.len(), 1);
@@ -380,8 +386,8 @@ fn second_eidolon_haste_starts_after_skill() {
     let mut b = build(1215);
     b.eidolons = 2;
     let s = base(b, 1);
-    let r = manual(&s, ActionKind::Skill, "f0");
-    close(state(&r, "h").speed, 120.);
+    let r = manual(&s, ActionKind::Skill, FIRST);
+    close(state(&r, HANYA).speed, 120.);
 }
 
 #[test]
@@ -391,9 +397,9 @@ fn changing_targets_replaces_the_old_mark() {
     let mut s = base(b, 2);
     s.max_actions = 2;
     s.allies[1].actions[0].effects = vec![damage(10., Target::AbilityTarget)];
-    let r = manual(&s, ActionKind::Skill, "f1");
+    let r = manual(&s, ActionKind::Skill, SECOND);
     assert_eq!(r.ally_skill_points, 2);
-    close(loss(&r, "f0"), 10.);
+    close(loss(&r, FIRST), 10.);
 }
 
 #[test]
@@ -405,7 +411,7 @@ fn backline_independent_bonus_and_talent_do_not_scale_stage_damage() {
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.ally_skill_points, 4);
         close(
-            loss(&r, "f0"),
+            loss(&r, FIRST),
             168. * independent + (20. * talent * independent + 320.) * 1.3,
         );
     }
@@ -425,18 +431,18 @@ fn successful_combo_spends_only_the_temporary_chance() {
     let mut s = war(1, 0, 0., 1);
     s.mechanics
         .dynamic_values
-        .get_mut("h")
+        .get_mut(&HANYA)
         .unwrap()
         .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "h").energy, 60.);
+    close(state(&r, HANYA).energy, 60.);
     close(
-        state(&r, "h").dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
+        state(&r, HANYA).dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
         0.15,
     );
     close(
-        state(&r, "h").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
+        state(&r, HANYA).dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
         0.,
     );
 }
@@ -451,7 +457,7 @@ fn backline_ultimate_prefers_the_weighted_front_unit_and_buffs_attack() {
         ..Default::default()
     };
     team.scores.insert(
-        "b".into(),
+        ALLY_B,
         AllyScore {
             carry_weight: 3.,
             ..Default::default()
@@ -459,12 +465,12 @@ fn backline_ultimate_prefers_the_weighted_front_unit_and_buffs_attack() {
     );
     s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "b").speed, 33.);
-    close(state(&r, "a").speed, 106.);
-    close(state(&r, "h").energy, 5.);
+    close(state(&r, ALLY_B).speed, 33.);
+    close(state(&r, ALLY_A).speed, 106.);
+    close(state(&r, HANYA).energy, 5.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(loss(&r, "f0"), 168. * 1.8);
+    close(loss(&r, FIRST), 168. * 1.8);
 }
 
 #[test]
@@ -490,7 +496,7 @@ fn first_eidolon_advances_the_caster_when_the_buff_recipient_kills() {
         let mut s = base(b, 2);
         s.max_actions = 3;
         s.waves[0][0].initial_hp = 5.;
-        let r = manual(&s, ActionKind::Ultimate, "a");
+        let r = manual(&s, ActionKind::Ultimate, ALLY_A);
         close(r.elapsed_av, expected);
     }
 }
@@ -503,8 +509,8 @@ fn fourth_eidolon_extends_the_ultimate_past_the_second_recipient_turn() {
         b.eidolons = rank;
         let mut s = base(b, 1);
         s.max_actions = 5;
-        let r = manual(&s, ActionKind::Ultimate, "a");
-        close(state(&r, "a").speed, expected);
+        let r = manual(&s, ActionKind::Ultimate, ALLY_A);
+        close(state(&r, ALLY_A).speed, expected);
     }
 }
 
@@ -513,9 +519,9 @@ fn reapplying_to_the_same_enemy_carries_the_odd_count() {
     let mut s = base(build(1215), 1);
     s.max_actions = 2;
     s.allies[1].stats.speed = 1.;
-    let r = manual(&s, ActionKind::Skill, "f0");
+    let r = manual(&s, ActionKind::Skill, FIRST);
     assert_eq!(r.ally_skill_points, 2);
-    close(loss(&r, "f0"), 24. + 24. * 1.3);
+    close(loss(&r, FIRST), 24. + 24. * 1.3);
 }
 
 #[test]
@@ -539,8 +545,8 @@ fn trace_attack_bonus_applies_to_the_ally_who_completed_a_pair() {
             target: Target::SelfUnit,
         },
     ];
-    let r = manual(&s, ActionKind::Skill, "f0");
-    close(loss(&r, "f0"), 24. + (10. + 11.) * 1.3);
+    let r = manual(&s, ActionKind::Skill, FIRST);
+    close(loss(&r, FIRST), 24. + (10. + 11.) * 1.3);
 }
 
 #[test]
@@ -548,8 +554,8 @@ fn lethal_skill_does_not_redirect_burden_to_a_survivor() {
     let mut s = base(build(1215), 2);
     s.max_actions = 2;
     s.waves[0][1].initial_hp = 5.;
-    let r = manual(&s, ActionKind::Skill, "f1");
-    close(loss(&r, "f0"), 20.);
+    let r = manual(&s, ActionKind::Skill, SECOND);
+    close(loss(&r, FIRST), 20.);
     assert_eq!(r.ally_skill_points, 2);
 }
 
@@ -567,15 +573,15 @@ fn bounce_uses_the_possible_target_list_even_if_no_hit_lands_on_burden() {
         },
     ];
     let mut misses = 0;
-    for target in ["f1", "f2", "f3", "f4"] {
+    for target in [SECOND, THIRD, UnitId(6), UnitId(7)] {
         let r = manual(&s, ActionKind::Skill, target);
         if (loss(&r, target) - 24.).abs() < 1e-6 {
             misses += 1;
         }
         assert_eq!(r.ally_skill_points, 3);
         close(
-            ["f0", "f1", "f2", "f3", "f4"]
-                .iter()
+            [FIRST, SECOND, THIRD, UnitId(6), UnitId(7)]
+                .into_iter()
                 .map(|id| loss(&r, id))
                 .sum(),
             24. + 3. * 13.,
@@ -593,9 +599,14 @@ fn backline_speed_with_a_team_aura_is_independent_of_lineup_order() {
         s.allies[1].actions.clear();
         s.mechanics.base_speed.clear();
         super::add_elements(&mut s, &[Element::Wind]);
-        let mut h = build(121502);
+        let (hanya, healer) = if reverse {
+            (UnitId(1), UnitId(0))
+        } else {
+            (UnitId(0), UnitId(1))
+        };
+        let mut h = super::build_at(hanya, 121502, Some(0.));
         h.eidolons = 2;
-        let mut hyacine = super::build_at("a", 140902, Some(0.));
+        let mut hyacine = super::build_at(healer, 140902, Some(0.));
         hyacine.levels.memosprite_skill = 6;
         hyacine.levels.memosprite_talent = 6;
         let mut lineup = [h, hyacine];
@@ -604,6 +615,8 @@ fn backline_speed_with_a_team_aura_is_independent_of_lineup_order() {
             .into();
         if reverse {
             s.allies.swap(0, 1);
+            s.allies[0].id = healer;
+            s.allies[1].id = hanya;
             s.mechanics.ally_positions.swap(0, 1);
             s.mechanics.currency_wars.swap(0, 1);
             lineup.swap(0, 1);
@@ -621,15 +634,14 @@ fn backline_speed_with_a_team_aura_is_independent_of_lineup_order() {
                 // 关闭寒鸦的保命监听，确保这次致命伤确实消耗复活次数。
                 s.mechanics
                     .triggers
-                    .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
-                let hanyas_index = usize::from(reverse);
-                s.allies[hanyas_index].revival = Some(Revival {
+                    .retain(|t| t.owner != hanya.into() || t.event != BattleEvent::HpLost);
+                s.allies[hanya.index()].revival = Some(Revival {
                     charges: 1,
                     hp_fraction: 0.5,
                     av_penalty: 0.,
                 });
                 s.mechanics.triggers.push(Trigger {
-                    owner: "h".into(),
+                    owner: hanya.into(),
                     event: BattleEvent::WaveStart,
                     subject: None,
                     action: None,
@@ -640,7 +652,7 @@ fn backline_speed_with_a_team_aura_is_independent_of_lineup_order() {
                 });
             }
             let r = simulate(&s, 42).unwrap();
-            let h = state(&r, "h");
+            let h = state(&r, hanya);
             assert!(h.alive);
             if revive {
                 assert_eq!(h.revivals_left, 0);
@@ -662,7 +674,7 @@ fn two_star_e2_scene() -> Scenario {
     // 米游社 79522204。输入面板已含二星速度倍率，白值另传。
     let mut s = raw(true, 1);
     s.allies[0].stats.speed = 200. * 1.43;
-    s.mechanics.base_speed.insert("h".into(), 110.);
+    s.mechanics.base_speed.insert(HANYA, 110.);
     let mut b = build(121502);
     b.stars = 2;
     b.eidolons = 2;
@@ -683,10 +695,10 @@ fn two_star_e2_haste_matches_the_public_200_speed_example() {
     let mut s = two_star_e2_scene();
     let r = simulate(&s, 42).unwrap();
     let speed = (200. + 110. * 0.2) * 1.43 * 2.;
-    close(state(&r, "h").speed, speed);
+    close(state(&r, HANYA).speed, speed);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    let full = (state(&r, "a").speed - 90.).max(state(&r, "b").speed - 1.);
+    let full = (state(&r, ALLY_A).speed - 90.).max(state(&r, ALLY_B).speed - 1.);
     close(full, speed * 0.28);
 }
 
@@ -698,8 +710,8 @@ fn talent_skips_the_granting_turn_then_lasts_two_turns() {
     s.allies[0].actions.insert(0, idle());
     for (limit, expected) in [(6, 78.), (8, 98.)] {
         s.max_actions = limit;
-        let r = manual(&s, ActionKind::Skill, "f0");
-        close(loss(&r, "f1"), expected);
+        let r = manual(&s, ActionKind::Skill, FIRST);
+        close(loss(&r, SECOND), expected);
     }
 }
 
@@ -712,7 +724,7 @@ fn team_bonus_precedes_the_next_allies_opening_hit() {
         super::add_elements(&mut s, &[Element::Thunder]);
         let mut h = build(121502);
         h.eidolons = rank;
-        let mut serval = super::build_at("a", 1103, Some(0.));
+        let mut serval = super::build_at(ALLY_A, 1103, Some(0.));
         serval.technique = true;
         s.install_lineup_with_fixed_allies(
             &[h, serval],
@@ -723,7 +735,7 @@ fn team_bonus_precedes_the_next_allies_opening_hit() {
         )
         .unwrap();
         let r = simulate(&s, 42).unwrap();
-        loss(&r, "f0")
+        loss(&r, FIRST)
     };
     let base = hit(2);
     assert!(base > 0.);
@@ -743,9 +755,9 @@ fn team_buffs_precede_technique_damage_and_the_speed_snapshot() {
         super::add_elements(&mut s, &[Element::Thunder, Element::Wind]);
         let mut h = build(121502);
         h.eidolons = 3;
-        let mut serval = super::build_at("a", 1103, Some(0.));
+        let mut serval = super::build_at(ALLY_A, 1103, Some(0.));
         serval.technique = true;
-        let mut huohuo = super::build_at("b", id, Some(0.));
+        let mut huohuo = super::build_at(ALLY_B, id, Some(0.));
         huohuo.eidolons = 1;
         huohuo.traces.b1 = true;
         s.install_lineup_with_fixed_allies(
@@ -758,8 +770,8 @@ fn team_buffs_precede_technique_damage_and_the_speed_snapshot() {
         .unwrap();
         let r = simulate(&s, 42).unwrap();
         // 寒鸦增伤和藿藿加速先于希露瓦秘技，寒鸦随后按加速后的面板取快照。
-        close(loss(&r, "f0"), 5. * 1.03);
-        close(state(&r, "h").speed, (100. + 100. * 0.12) * 1.6);
+        close(loss(&r, FIRST), 5. * 1.03);
+        close(state(&r, HANYA).speed, (100. + 100. * 0.12) * 1.6);
     }
 }
 
@@ -771,7 +783,7 @@ fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
             s.max_actions = 1;
             s.mechanics
                 .triggers
-                .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
+                .retain(|t| t.owner != HANYA.into() || t.event != BattleEvent::HpLost);
             s.allies[0].revival = Some(Revival {
                 charges: 1,
                 hp_fraction: 0.5,
@@ -801,8 +813,8 @@ fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
             }
             s.mechanics.triggers.push(Trigger {
                 event: BattleEvent::ActionEnd,
-                owner: "h".into(),
-                subject: Some("h".into()),
+                owner: HANYA.into(),
+                subject: Some(HANYA.into()),
                 action: None,
                 uses: 1,
                 expires_on: None,
@@ -810,7 +822,7 @@ fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
                 effects,
             });
             let r = simulate(&s, 42).unwrap();
-            let h = state(&r, "h");
+            let h = state(&r, HANYA);
             assert_eq!(h.revivals_left, 0);
             assert_eq!(
                 h.modifiers.iter().any(|m| m.id == "hanya.e2"),
@@ -830,14 +842,14 @@ fn burden_settles_on_the_attack_that_phases_its_target() {
         let mut s = base(b, 2);
         super::phase_first_enemy(&mut s, 30., clear);
         let mut steps = [
-            (0, ActionKind::Skill, Some("f0")),
+            (0, ActionKind::Skill, Some(FIRST)),
             (1, ActionKind::Basic, None),
-            (0, ActionKind::Basic, Some("f1")),
+            (0, ActionKind::Basic, Some(SECOND)),
         ];
         for turns in [2, 3] {
             s.max_actions = turns;
             let r = super::play(&s, &steps[..turns as usize]);
-            let foe = state(&r, "f0");
+            let foe = state(&r, FIRST);
             close(foe.hp, 100000.);
             assert_eq!(r.ally_skill_points, if turns == 2 { 3 } else { 4 });
             assert!(!foe
@@ -851,8 +863,8 @@ fn burden_settles_on_the_attack_that_phases_its_target() {
             close(foe.dynamic_values[&"hanya.burden_hits".into()], 0.);
         }
         // 下一阶段真正被击杀时，只有保留承负的敌人能再触发击杀行迹。
-        s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].max_hp = 1.;
-        steps[2].2 = Some("f0");
+        s.mechanics.enemy_phases.get_mut(&FIRST).unwrap()[0].max_hp = 1.;
+        steps[2].2 = Some(FIRST);
         let r = super::play(&s, &steps);
         assert_eq!(r.ally_skill_points, if clear { 4 } else { 5 });
     }
@@ -873,13 +885,13 @@ fn burden_counts_separate_attack_instances_once_and_consumes_the_last_use_before
     let r = super::play(
         &s,
         &[
-            (0, ActionKind::Skill, Some("f0")),
+            (0, ActionKind::Skill, Some(FIRST)),
             (1, ActionKind::Basic, None),
-            (0, ActionKind::Basic, Some("f0")),
+            (0, ActionKind::Basic, Some(FIRST)),
             (1, ActionKind::Basic, None),
         ],
     );
-    let foe = state(&r, "f0");
+    let foe = state(&r, FIRST);
     close(foe.hp, 100000.);
     close(foe.dynamic_values[&"hanya.burden_remaining".into()], 0.);
     assert!(!foe.modifiers.iter().any(|m| m.id == "hanya.burden"));
@@ -899,7 +911,7 @@ fn back_burden_bonus_damage_phasing_the_target_does_not_block_the_next_use() {
         target: Target::SelfUnit,
     });
     let r = simulate(&s, 42).unwrap();
-    let foe = state(&r, "f0");
+    let foe = state(&r, FIRST);
     close(foe.dynamic_values[&"hanya.burden_remaining".into()], 2.);
     close(foe.dynamic_values[&"hanya.burden_hits".into()], 1.);
     assert_eq!(r.ally_skill_points, 4);
@@ -913,7 +925,7 @@ fn burden_checks_the_actual_mark_when_a_phase_listener_empties_another_hp_bar() 
             b.traces.b2 = true;
             let mut s = base(b, 2);
             super::phase_first_enemy(&mut s, 30., clear);
-            let phases = s.mechanics.enemy_phases.get_mut("f0").unwrap();
+            let phases = s.mechanics.enemy_phases.get_mut(&FIRST).unwrap();
             if !last {
                 phases.push(phases[0].clone());
             }
@@ -921,7 +933,7 @@ fn burden_checks_the_actual_mark_when_a_phase_listener_empties_another_hp_bar() 
             let hit = Trigger {
                 uses: 1,
                 ..Trigger::new(
-                    "a",
+                    ALLY_A,
                     BattleEvent::EnemyPhaseChanged,
                     vec![damage(10., Target::EventTarget)],
                 )
@@ -935,11 +947,11 @@ fn burden_checks_the_actual_mark_when_a_phase_listener_empties_another_hp_bar() 
             let r = super::play(
                 &s,
                 &[
-                    (0, ActionKind::Skill, Some("f0")),
+                    (0, ActionKind::Skill, Some(FIRST)),
                     (1, ActionKind::Basic, None),
                 ],
             );
-            let foe = state(&r, "f0");
+            let foe = state(&r, FIRST);
             assert_eq!(foe.alive, !last);
             assert_eq!(r.ally_skill_points, if last && !clear { 4 } else { 3 });
             if !last {

@@ -27,7 +27,7 @@ fn attack_groups_and_enemy_count_do_not_multiply_flying_aureus() {
             assert!(!s
                 .mechanics
                 .dynamic_values
-                .get("fei")
+                .get(&FEIXIAO)
                 .is_some_and(|values| values.contains_key(&key.into())));
         }
         let r = simulate(&s, 42).unwrap();
@@ -38,20 +38,27 @@ fn attack_groups_and_enemy_count_do_not_multiply_flying_aureus() {
 #[test]
 fn inactive_back_row_neither_acts_nor_collects_merit() {
     let s = quantum_scene(
-        vec![(unit("fei", 100.), Back), (unit("ally", 120.), Front)],
+        vec![(unit(FEIXIAO, 100.), Back), (unit(UnitId(1), 120.), Front)],
         1,
     );
     let s = install(s, build(S2, 0.), 30);
     assert!(!s.is_participant(0));
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "fei").dynamic_values.contains_key(&MERIT.into()));
+    assert!(!state(&r, FEIXIAO)
+        .dynamic_values
+        .contains_key(&MERIT.into()));
 }
 
 #[test]
 fn wave_opening_tiers_survive_slot_swaps() {
     use battle_core::elements::Element;
     for reverse in [false, true] {
-        let mut party = vec![(unit("jl", 100.), Front), (unit("fei", 100.), Front)];
+        let (jingliu, feixiao) = if reverse {
+            (UnitId(1), UnitId(0))
+        } else {
+            (UnitId(0), UnitId(1))
+        };
+        let mut party = vec![(unit(jingliu, 100.), Front), (unit(feixiao, 100.), Front)];
         if reverse {
             party.reverse();
         }
@@ -62,7 +69,7 @@ fn wave_opening_tiers_survive_slot_swaps() {
         s.waves.push(vec![second]);
         s.waves[0][0].initial_hp = 5.;
         s.max_av = 1.;
-        let builds = [("jl", 1212), ("fei", 1220)].map(|(owner, id)| {
+        let builds = [(jingliu, 1212), (feixiao, 1220)].map(|(owner, id)| {
             let mut b = CharacterBuild::new(owner, id);
             b.technique = true;
             b
@@ -70,7 +77,7 @@ fn wave_opening_tiers_survive_slot_swaps() {
         s.install_lineup(&builds, TeamBuild::default()).unwrap();
         // 每次秘技攻击开始时用一点能量记录冻结已生效。首波被直接击杀。
         s.mechanics.triggers.push(Trigger::new(
-            "jl",
+            jingliu,
             BattleEvent::AttackStart,
             vec![Effect::Conditional {
                 condition: Condition::HasModifier {
@@ -85,22 +92,28 @@ fn wave_opening_tiers_survive_slot_swaps() {
             }],
         ));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "jl").energy, 17.);
+        close(state(&r, jingliu).energy, 17.);
     }
 }
 
 #[test]
 fn catalog_026_to_031_openings_and_inserts_survive_reversed_registration() {
     use battle_core::elements::Element;
+    const RAPPA: UnitId = UnitId(0);
+    const YAO_GUANG: UnitId = UnitId(1);
+    const SILVER_WOLF: UnitId = UnitId(2);
+    const LUOCHA: UnitId = UnitId(3);
+    const JIAOQIU: UnitId = UnitId(4);
+    const FEI: UnitId = UnitId(5);
     for wars in [false, true] {
         let support = if wars { Back } else { Front };
         let roles = [
-            ("r", 1317, support),
-            ("yao", 1502, support),
-            ("sw", 1506, Front),
-            ("luo", 1203, support),
-            ("j", 1218, Front),
-            ("fei", 1220, Front),
+            (RAPPA, 1317, support),
+            (YAO_GUANG, 1502, support),
+            (SILVER_WOLF, 1506, Front),
+            (LUOCHA, 1203, support),
+            (JIAOQIU, 1218, Front),
+            (FEI, 1220, Front),
         ];
         let mut s = quantum_scene(
             roles
@@ -128,7 +141,7 @@ fn catalog_026_to_031_openings_and_inserts_survive_reversed_registration() {
             foe.initial_hp = 1e8;
             s.mechanics
                 .natural_weaknesses
-                .insert(foe.id.clone(), vec![Element::Imaginary, Element::Wind]);
+                .insert(foe.id, vec![Element::Imaginary, Element::Wind]);
         }
         s.max_actions = 24;
         s.ally_skill_points.initial = 3;
@@ -145,44 +158,47 @@ fn catalog_026_to_031_openings_and_inserts_survive_reversed_registration() {
             .install_lineup(&party, super::elation_team(100.))
             .unwrap();
         let m = &s.mechanics;
-        let opening = |owner: &str, at| {
+        let opening = |owner: UnitId, at| {
             assert!(
                 m.priority_triggers.get(&at).is_some_and(|ts| ts
                     .iter()
-                    .any(|t| t.event == BattleEvent::BattleStart && t.owner == owner)),
+                    .any(|t| t.event == BattleEvent::BattleStart && t.owner == owner.into())),
                 "{owner} at {at}"
             )
         };
-        for id in ["r", "luo", "j", "fei"] {
+        for id in [RAPPA, LUOCHA, JIAOQIU, FEI] {
             opening(id, -80);
         }
-        opening("yao", -55);
-        opening("sw", -93);
+        opening(YAO_GUANG, -55);
+        opening(SILVER_WOLF, -93);
         if wars {
-            opening("sw", -80);
-            opening("luo", -55);
+            opening(SILVER_WOLF, -80);
+            opening(LUOCHA, -55);
             assert_eq!(
-                m.insert_abilities["luo"]["luocha.open_field"].priority,
+                m.insert_abilities[&LUOCHA]["luocha.open_field"].priority,
                 InsertAbilityPriority::BuffSelf
             );
         } else {
-            for id in ["j", "fei"] {
+            for id in [JIAOQIU, FEI] {
                 opening(id, -60);
             }
-            opening("sw", -55);
+            opening(SILVER_WOLF, -55);
             assert_eq!(
-                m.insert_abilities["sw"]["silver_wolf_999/technique"].priority,
+                m.insert_abilities[&SILVER_WOLF]["silver_wolf_999/technique"].priority,
                 InsertAbilityPriority::Attack
             );
         }
-        for (owner, key) in [("sw", "silver_wolf_999/box"), ("fei", "feixiao/follow_up")] {
+        for (owner, key) in [
+            (SILVER_WOLF, "silver_wolf_999/box"),
+            (FEI, "feixiao/follow_up"),
+        ] {
             assert_eq!(
-                m.insert_abilities[owner][key].priority,
+                m.insert_abilities[&owner][key].priority,
                 InsertAbilityPriority::Attack
             );
         }
         assert_eq!(
-            m.insert_abilities["luo"]["luocha.emergency"].priority,
+            m.insert_abilities[&LUOCHA]["luocha.emergency"].priority,
             InsertAbilityPriority::HealAlly
         );
         for seed in [1, 42, 123] {
@@ -204,17 +220,17 @@ fn mixed_automatic_battles_replay_in_either_build_order() {
         for rank in 0..=6 {
             let mut s = quantum_scene(
                 vec![
-                    (unit("fei", 104.), Front),
-                    (unit("k", 98.), Front),
-                    (unit("luo", 94.), Back),
+                    (unit(UnitId(0), 104.), Front),
+                    (unit(UnitId(1), 98.), Front),
+                    (unit(UnitId(2), 94.), Back),
                 ],
                 3,
             );
             s.max_actions = 26;
             let mut party = [
-                CharacterBuild::new("fei", S2),
-                CharacterBuild::new("k", 100502),
-                CharacterBuild::new("luo", 120302),
+                CharacterBuild::new(UnitId(0), S2),
+                CharacterBuild::new(UnitId(1), 100502),
+                CharacterBuild::new(UnitId(2), 120302),
             ];
             party[0].stars = stars;
             party[0].eidolons = rank;
@@ -225,10 +241,17 @@ fn mixed_automatic_battles_replay_in_either_build_order() {
             for seed in [1, 42] {
                 let a = simulate(&s, seed).unwrap();
                 let b = simulate(&other, seed).unwrap();
-                assert!(state(&a, "fei").dynamic_values[&MERIT.into()] >= 1.);
+                assert!(state(&a, UnitId(0)).dynamic_values[&MERIT.into()] >= 1.);
                 close(a.elapsed_av, b.elapsed_av);
                 assert_eq!(a.ally_skill_points, b.ally_skill_points);
-                for id in ["fei", "k", "luo", "f0", "f1", "f2"] {
+                for id in [
+                    UnitId(0),
+                    UnitId(1),
+                    UnitId(2),
+                    UnitId(3),
+                    UnitId(4),
+                    UnitId(5),
+                ] {
                     close(state(&a, id).hp, state(&b, id).hp);
                     assert_eq!(state(&a, id).dynamic_values, state(&b, id).dynamic_values);
                 }
@@ -251,7 +274,7 @@ fn merit_thresholds_change_only_the_next_ultimate() {
         let s = install(raw(Front, 3), build(S2, 6.), merit);
         let r = combo(&s, launch(&s), count, true);
         close(
-            state(&r, "fei").dynamic_values[&MERIT.into()],
+            state(&r, FEIXIAO).dynamic_values[&MERIT.into()],
             f64::from(merit + 1),
         );
         close(charge(&r), 0.);
@@ -273,16 +296,16 @@ fn consecutive_ultimates_read_updated_merit_in_the_same_battle() {
                 let d = next_decision(&mut session);
                 assert_eq!(d.point, Insert);
                 close(
-                    observed(&d, "fei").dynamic_values[&MERIT.into()],
+                    observed(&d, FEIXIAO).dynamic_values[&MERIT.into()],
                     f64::from(merit + 1),
                 );
-                first_loss = s.waves[0][0].stats.max_hp - observed(&d, "f0").hp;
+                first_loss = s.waves[0][0].stats.max_hp - observed(&d, FIRST_ENEMY).hp;
                 let op = d
                     .legal
                     .into_iter()
                     .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
                     .unwrap();
-                session.submit_targeted(d.id, op, "f0").unwrap();
+                session.submit_targeted(d.id, op, FIRST_ENEMY).unwrap();
             }
             for i in 1..=segments {
                 let d = next_decision(&mut session);
@@ -294,7 +317,7 @@ fn consecutive_ultimates_read_updated_merit_in_the_same_battle() {
         let r = play_steps(&s, session, &[]);
         close(charge(&r), 0.);
         close(
-            state(&r, "fei").dynamic_values[&MERIT.into()],
+            state(&r, FEIXIAO).dynamic_values[&MERIT.into()],
             f64::from(merit + 2),
         );
         if merit == 59 {
@@ -314,7 +337,7 @@ fn star_gifts_select_segments_without_becoming_permanent_merit() {
         let s = install(raw(Front, 3), b, initial);
         let r = combo(&s, launch(&s), segments, true);
         close(
-            state(&r, "fei").dynamic_values[&MERIT.into()],
+            state(&r, FEIXIAO).dynamic_values[&MERIT.into()],
             f64::from(initial + 1),
         );
     }
@@ -352,7 +375,7 @@ fn restored_combo_locks_a_nonfirst_target_and_excludes_it_from_secondary_damage(
         .into_iter()
         .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
         .unwrap();
-    session.submit_targeted(d.id, op, "f1").unwrap();
+    session.submit_targeted(d.id, op, SECOND_ENEMY).unwrap();
     let r = combo(&s, session, 9, true);
     let base = 10. * 1.5 * 1.25;
     close(enemy_loss(&r, 1), base * (9. * 0.9 + 1.6));

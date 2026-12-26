@@ -32,7 +32,7 @@ fn main() {
             // 该场景没有灼烧，用未触发的监听器测量无关事件的分派成本。
             input.mechanics.triggers = vec![
                 Trigger {
-                    owner: input.allies[0].id.clone(),
+                    owner: input.allies[0].id.into(),
                     event: BattleEvent::BeforeBurnDamage,
                     subject: None,
                     action: None,

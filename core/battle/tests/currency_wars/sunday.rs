@@ -8,6 +8,12 @@ use battle_core::{
 };
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
+
+const SUNDAY: UnitId = UnitId(0);
+const ALLY_A: UnitId = UnitId(1);
+const ALLY_B: UnitId = UnitId(2);
+const GARMENTMAKER: UnitId = UnitId(4);
+
 const BASE: u32 = 1313;
 const S2: u32 = 131302;
 
@@ -40,15 +46,15 @@ fn sunday_light_cone_keeps_the_supplied_panel_and_validates_rank() {
     }
 }
 fn raw(id: u32, row: BattleRow) -> Scenario {
-    let mut s = elation_scene(
-        vec![
-            (unit("sun", 100.), row),
-            (unit("a", 50.), Front),
-            (unit("b", 60.), Front),
-        ],
-        1,
-        id == BASE,
-    );
+    raw_with_allies(id, row, true)
+}
+
+fn raw_with_allies(id: u32, row: BattleRow, include_second: bool) -> Scenario {
+    let mut party = vec![(unit(SUNDAY, 100.), row), (unit(ALLY_A, 50.), Front)];
+    if include_second {
+        party.push((unit(ALLY_B, 60.), Front));
+    }
+    let mut s = elation_scene(party, 1, id == BASE);
     for u in &mut s.allies[1..] {
         u.actions = vec![action(
             "hit",
@@ -66,7 +72,7 @@ fn raw(id: u32, row: BattleRow) -> Scenario {
     s
 }
 fn build(id: u32, energy: f64) -> CharacterBuild {
-    build_at("sun", id, Some(energy))
+    build_at(SUNDAY, id, Some(energy))
 }
 fn installed(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
@@ -80,10 +86,10 @@ fn skilled_ally_moves_immediately_and_the_technique_adds_to_the_first_buff() {
         b.technique = technique;
         let mut s = installed(raw(BASE, Front), b);
         s.max_actions = 2;
-        let r = play(&s, &[(0, Skill, Some("a")), (1, Basic, None)]);
+        let r = play(&s, &[(0, Skill, Some(ALLY_A)), (1, Basic, None)]);
         close(r.elapsed_av, 100.);
         close(enemy_loss(&r, 0), if technique { 360. } else { 260. });
-        close(state(&r, "sun").energy, 30.);
+        close(state(&r, SUNDAY).energy, 30.);
         assert_eq!(r.ally_skill_points, 2);
     }
 }
@@ -99,10 +105,14 @@ fn base_ultimate_restores_a_fraction_or_trace_floor_and_only_buffs_the_recipient
         s.max_actions = 3;
         let r = play(
             &s,
-            &[(0, Ultimate, Some("a")), (2, Basic, None), (1, Basic, None)],
+            &[
+                (0, Ultimate, Some(ALLY_A)),
+                (2, Basic, None),
+                (1, Basic, None),
+            ],
         );
-        close(state(&r, "a").energy, gain);
-        close(state(&r, "sun").energy, 5.);
+        close(state(&r, ALLY_A).energy, gain);
+        close(state(&r, SUNDAY).energy, 5.);
         close(enemy_loss(&r, 0), 200. + 242.);
     }
 }
@@ -118,8 +128,8 @@ fn blessed_skill_refunds_after_payment_and_e2_restores_two_once() {
         let r = play(
             &s,
             &[
-                (0, Ultimate, Some("a")),
-                (0, Skill, Some("a")),
+                (0, Ultimate, Some(ALLY_A)),
+                (0, Skill, Some(ALLY_A)),
                 (1, Basic, None),
             ],
         );
@@ -134,8 +144,8 @@ fn opening_trace_and_rank_four_have_separate_energy_timings() {
         b.eidolons = rank;
         b.traces.b2 = true;
         let s = installed(raw(BASE, Front), b);
-        let r = play(&s, &[(0, Basic, Some("f0"))]);
-        close(state(&r, "sun").energy, if rank >= 4 { 53. } else { 45. });
+        let r = play(&s, &[(0, Basic, Some(UnitId(3)))]);
+        close(state(&r, SUNDAY).energy, if rank >= 4 { 53. } else { 45. });
         close(enemy_loss(&r, 0), if rank >= 3 { 11. } else { 10. });
     }
 }
@@ -156,13 +166,17 @@ fn s2_front_shares_crit_damage_but_only_speeds_the_chosen_ally() {
         s.max_actions = 3;
         let r = play(
             &s,
-            &[(0, Ultimate, Some("a")), (1, Basic, None), (2, Basic, None)],
+            &[
+                (0, Ultimate, Some(ALLY_A)),
+                (1, Basic, None),
+                (2, Basic, None),
+            ],
         );
-        close(state(&r, "a").energy, 20.);
+        close(state(&r, ALLY_A).energy, 20.);
         close(enemy_loss(&r, 0), 200. * (2. + cd));
         close(r.elapsed_av, 10000. / 55.);
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, Some("a")), (1, Basic, None)]);
+        let r = play(&s, &[(0, Ultimate, Some(ALLY_A)), (1, Basic, None)]);
         close(r.elapsed_av, 10000. / (50. * (1. + speed)));
     }
 }
@@ -172,7 +186,7 @@ fn cast_target_is_local_to_the_session_fork() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     super::next_decision(&mut session);
     let fork = session.fork().unwrap();
-    for (branch, target, other) in [(fork, "a", "b"), (session, "b", "a")] {
+    for (branch, target, other) in [(fork, ALLY_A, ALLY_B), (session, ALLY_B, ALLY_A)] {
         let r = super::play_steps(&s, branch, &[(0, Ultimate, Some(target))]);
         close(state(&r, target).energy, 20.);
         close(state(&r, other).energy, 0.);
@@ -186,7 +200,7 @@ fn skill_pulls_owner_before_their_traditional_summon_and_buffs_both() {
     s.mechanics.controlled_summons.insert("drone".into(), true);
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "drone".into(),
-        owner: "a".into(),
+        owner: ALLY_A,
         speed: 1.,
         action: strike,
     });
@@ -201,10 +215,10 @@ fn skill_pulls_owner_before_their_traditional_summon_and_buffs_both() {
         let summon = if rank == 1 { 180. / 1.60 } else { 180. };
         let mut s = installed(scenario, b);
         s.max_actions = 2;
-        let r = play(&s, &[(0, Skill, Some("a")), (1, Basic, None)]);
+        let r = play(&s, &[(0, Skill, Some(ALLY_A)), (1, Basic, None)]);
         close(enemy_loss(&r, 0), owner);
         s.max_actions = 3;
-        let r = play(&s, &[(0, Skill, Some("a")), (1, Basic, None)]);
+        let r = play(&s, &[(0, Skill, Some(ALLY_A)), (1, Basic, None)]);
         close(r.elapsed_av, 100.);
         close(enemy_loss(&r, 0), owner + summon);
     }
@@ -212,18 +226,13 @@ fn skill_pulls_owner_before_their_traditional_summon_and_buffs_both() {
 #[test]
 fn backline_auto_ultimate_has_its_own_energy_floor() {
     for stars in 1..=4 {
-        let mut s = raw(S2, Back);
-        s.allies.pop();
-        s.mechanics.currency_wars.pop();
-        s.mechanics.base_speed.remove("b");
-        s.mechanics.base_attack.remove("b");
-        s.mechanics.element_profiles.remove("b");
+        let s = raw_with_allies(S2, Back, false);
         let mut b = build(S2, 130.);
         b.stars = stars;
         let s = installed(s, b);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "a").energy, 40.);
-        close(state(&r, "sun").energy, 5.);
+        close(state(&r, ALLY_A).energy, 40.);
+        close(state(&r, SUNDAY).energy, 5.);
         assert_eq!(r.ally_skill_points, 3);
     }
 }
@@ -232,13 +241,13 @@ fn backline_auto_ultimate_has_its_own_energy_floor() {
 fn harmony_recipients_receive_the_buff_without_being_pulled() {
     let mut s = raw(BASE, Front);
     s.allies[1].actions = vec![idle()];
-    let robin = build_at("a", 1309, Some(0.));
+    let robin = build_at(ALLY_A, 1309, Some(0.));
     s.install_lineup_with_fixed_allies(&[build(BASE, 0.), robin], TeamBuild::default())
         .unwrap();
     s.max_actions = 2;
-    let r = play(&s, &[(0, Skill, Some("a")), (2, Basic, None)]);
+    let r = play(&s, &[(0, Skill, Some(ALLY_A)), (2, Basic, None)]);
     close(r.elapsed_av, 10000. / 60.);
-    assert!(!state(&r, "a").modifiers.is_empty());
+    assert!(!state(&r, ALLY_A).modifiers.is_empty());
 }
 #[test]
 fn blessing_moves_while_the_second_eidolon_refund_is_once_per_battle() {
@@ -256,9 +265,9 @@ fn blessing_moves_while_the_second_eidolon_refund_is_once_per_battle() {
     let r = play(
         &s,
         &[
-            (0, Ultimate, Some("a")),
+            (0, Ultimate, Some(ALLY_A)),
             (2, Basic, None),
-            (0, Ultimate, Some("b")),
+            (0, Ultimate, Some(ALLY_B)),
             (1, Basic, None),
         ],
     );
@@ -274,8 +283,8 @@ fn blessing_expires_on_the_third_sunday_turn_start() {
         let mut s = installed(s, build(BASE, 130.));
         let turns = if speed > 33. { 2 } else { 3 };
         s.max_actions = turns + 2;
-        let mut steps = vec![(0, Ultimate, Some("a"))];
-        steps.extend(vec![(0, Basic, Some("f0")); turns as usize]);
+        let mut steps = vec![(0, Ultimate, Some(ALLY_A))];
+        steps.extend(vec![(0, Basic, Some(UnitId(3))); turns as usize]);
         steps.push((1, Basic, None));
         let r = play(&s, &steps);
         close(enemy_loss(&r, 0), expected + 10. * f64::from(turns));
@@ -289,8 +298,8 @@ fn sixth_eidolon_turns_excess_crit_rate_into_crit_damage() {
     s.allies[0].stats.speed = 1.;
     s.allies[2].stats.speed = 1.;
     s.max_actions = 2;
-    let r = play(&s, &[(0, Ultimate, Some("a")), (1, Basic, None)]);
-    let a = state(&r, "a");
+    let r = play(&s, &[(0, Ultimate, Some(ALLY_A)), (1, Basic, None)]);
+    let a = state(&r, ALLY_A);
     assert!(a.alive);
     close(
         enemy_loss(&r, 0),
@@ -303,26 +312,26 @@ fn mixed_backline_pam_and_front_sunday_are_registration_order_independent() {
         let mut s = raw(S2, Front);
         s.allies[2].actions = vec![idle()];
         s.allies[2].stats.speed = 100.;
-        s.mechanics.base_speed.insert("b".into(), 100.);
+        s.mechanics.base_speed.insert(ALLY_B, 100.);
         s.allies[2].stats.crit_rate = 0.;
         s.mechanics.currency_wars[2].row = Back;
-        let mut party = [build(S2, 130.), build_at("b", 604202, Some(0.))];
+        let mut party = [build(S2, 130.), build_at(ALLY_B, 604202, Some(0.))];
         if reverse {
             party.reverse();
         }
         s.install_lineup_with_fixed_allies(&party, TeamBuild::default())
             .unwrap();
         s.max_actions = 2;
-        play(&s, &[(0, Ultimate, Some("a"))])
+        play(&s, &[(0, Ultimate, Some(ALLY_A))])
     };
     let a = run(false);
     let b = run(true);
     for r in [&a, &b] {
         close(
-            state(r, "b").dynamic_values[&"pam.record_damage".into()],
+            state(r, ALLY_B).dynamic_values[&"pam.record_damage".into()],
             enemy_loss(r, 0) * 0.3,
         );
-        close(state(r, "a").energy, 20.);
+        close(state(r, ALLY_A).energy, 20.);
         assert!(enemy_loss(r, 0) > 0.);
     }
     close(enemy_loss(&a, 0), enemy_loss(&b, 0));
@@ -342,13 +351,13 @@ fn own_ultimate_restores_energy_without_stealing_an_allies_blessing() {
     let r = play(
         &s,
         &[
-            (0, Ultimate, Some("a")),
+            (0, Ultimate, Some(ALLY_A)),
             (2, Basic, None),
-            (0, Ultimate, Some("sun")),
+            (0, Ultimate, Some(SUNDAY)),
             (1, Basic, None),
         ],
     );
-    close(state(&r, "sun").energy, 31.);
+    close(state(&r, SUNDAY).energy, 31.);
     close(enemy_loss(&r, 0), 442.);
 }
 #[test]
@@ -372,19 +381,19 @@ fn cleanse_trace_removes_the_newest_debuff_only_from_the_selected_ally() {
     b.traces.b3 = true;
     let mut s = installed(s, b);
     s.max_actions = 2;
-    let r = play(&s, &[(0, Skill, Some("a"))]);
-    let has = |id: &str, key: &str| {
+    let r = play(&s, &[(0, Skill, Some(ALLY_A))]);
+    let has = |id: UnitId, key: &str| {
         state(&r, id)
             .modifiers
             .iter()
             .any(|m| m.id == format!("cw/status/{key}"))
     };
     assert!(
-        has("a", "older") && !has("a", "newer"),
+        has(ALLY_A, "older") && !has(ALLY_A, "newer"),
         "{:?}",
-        state(&r, "a").modifiers
+        state(&r, ALLY_A).modifiers
     );
-    assert!(has("b", "older") && has("b", "newer"));
+    assert!(has(ALLY_B, "older") && has(ALLY_B, "newer"));
 }
 #[test]
 fn s2_records_permanent_combo_separately_from_lucky_hits() {
@@ -394,7 +403,7 @@ fn s2_records_permanent_combo_separately_from_lucky_hits() {
             b.stars = star;
             let s = installed(raw(S2, row), b);
             close(
-                s.mechanics.dynamic_values["sun"][&CURRENCY_WARS_BASE_COMBO_RATE.into()],
+                s.mechanics.dynamic_values[&SUNDAY][&CURRENCY_WARS_BASE_COMBO_RATE.into()],
                 rate,
             );
             close(s.mechanics.currency_wars[0].lucky_hit_rate, 0.);
@@ -410,14 +419,14 @@ fn a_late_garmentmaker_does_not_copy_an_existing_blessing() {
     s.allies[1].max_energy = 350.;
     s.allies[1].stats.crit_rate = 0.;
     s.allies[1].actions = vec![idle()];
-    let a = CharacterBuild::new("a", 1402);
+    let a = CharacterBuild::new(ALLY_A, 1402);
     s.install_lineup_with_fixed_allies(&[build(BASE, 130.), a], TeamBuild::default())
         .unwrap();
     s.max_actions = 2;
-    let r = play(&s, &[(0, Ultimate, Some("a")), (1, Skill, None)]);
-    let sprite = state(&r, "a/garmentmaker");
+    let r = play(&s, &[(0, Ultimate, Some(ALLY_A)), (1, Skill, None)]);
+    let sprite = state(&r, GARMENTMAKER);
     assert!(sprite.alive);
-    assert!(state(&r, "a")
+    assert!(state(&r, ALLY_A)
         .modifiers
         .iter()
         .any(|m| m.id.contains("sunday")));
@@ -431,29 +440,24 @@ fn an_energy_grant_never_fills_acherons_special_resource() {
     let mut b = build(BASE, 130.);
     b.traces.b1 = true;
     s.allies[1].actions = vec![idle()];
-    s.install_lineup_with_fixed_allies(&[b, build_at("a", 1308, None)], TeamBuild::default())
+    s.install_lineup_with_fixed_allies(&[b, build_at(ALLY_A, 1308, None)], TeamBuild::default())
         .unwrap();
     let mut session = BattleSession::new(&s, 42).unwrap();
     let d = super::next_decision(&mut session);
-    let before = super::observed(&d, "a").ultimate_resource.unwrap();
-    let r = super::play_steps(&s, session, &[(0, Ultimate, Some("a"))]);
-    assert_eq!(state(&r, "a").ultimate_resource, Some(before));
-    close(state(&r, "a").energy, 0.);
+    let before = super::observed(&d, ALLY_A).ultimate_resource.unwrap();
+    let r = super::play_steps(&s, session, &[(0, Ultimate, Some(ALLY_A))]);
+    assert_eq!(state(&r, ALLY_A).ultimate_resource, Some(before));
+    close(state(&r, ALLY_A).energy, 0.);
 }
 #[test]
 fn permanent_combo_does_not_make_a_backline_skill_spend_points() {
     for (star, speed) in [(1, 100.), (2, 125.), (3, 150.), (4, 175.)] {
-        let mut s = raw(S2, Back);
-        s.allies.pop();
-        s.mechanics.currency_wars.pop();
-        s.mechanics.base_speed.remove("b");
-        s.mechanics.base_attack.remove("b");
-        s.mechanics.element_profiles.remove("b");
+        let s = raw_with_allies(S2, Back, false);
         let mut b = build(S2, 0.);
         b.stars = star;
         let s = installed(s, b);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "sun").energy, 30.);
+        close(state(&r, SUNDAY).energy, 30.);
         close(r.elapsed_av, 10000. / speed);
         assert_eq!(r.ally_skill_points, 3);
     }
@@ -463,20 +467,20 @@ fn s2_speed_also_advances_the_active_traditional_summon() {
     let mut s = raw(S2, Front);
     for u in &mut s.allies {
         u.stats.speed = 1.;
-        s.mechanics.base_speed.insert(u.id.clone(), 1.);
+        s.mechanics.base_speed.insert(u.id, 1.);
     }
     let mut strike = action("assist", vec![damage(100., Target::AllEnemies)]);
     strike.kind = ActionKind::FollowUp;
     s.mechanics.controlled_summons.insert("drone".into(), true);
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "drone".into(),
-        owner: "a".into(),
+        owner: ALLY_A,
         speed: 100.,
         action: strike,
     });
     let mut s = installed(s, build(S2, 130.));
     s.max_actions = 2;
-    let r = play(&s, &[(0, Ultimate, Some("a"))]);
+    let r = play(&s, &[(0, Ultimate, Some(ALLY_A))]);
     close(r.elapsed_av, 10000. / 120.);
     close(enemy_loss(&r, 0), 100.);
 }
@@ -490,8 +494,8 @@ fn falling_in_battle_removes_the_blessing_before_the_allies_next_hit() {
     s.waves[0][0].actions = vec![action("sweep", vec![damage(50., Target::AllEnemies)])];
     let mut s = installed(s, build(BASE, 130.));
     s.max_actions = 3;
-    let r = play(&s, &[(0, Ultimate, Some("a")), (1, Basic, None)]);
-    assert!(!state(&r, "sun").alive);
+    let r = play(&s, &[(0, Ultimate, Some(ALLY_A)), (1, Basic, None)]);
+    assert!(!state(&r, SUNDAY).alive);
     close(enemy_loss(&r, 0), 200.);
 }
 
@@ -499,11 +503,11 @@ fn falling_in_battle_removes_the_blessing_before_the_allies_next_hit() {
 fn s2_fills_missing_speed_bases_after_assembly_without_overwriting_a_supplied_base() {
     let mut s = raw(S2, Front);
     s.mechanics.base_speed.clear();
-    s.mechanics.base_speed.insert("a".into(), 40.);
+    s.mechanics.base_speed.insert(ALLY_A, 40.);
     let s = installed(s, build(S2, 130.));
-    close(s.mechanics.base_speed["a"], 40.);
-    close(s.mechanics.base_speed["b"], 60.);
-    for (id, speed) in [("a", 58.), ("b", 72.)] {
+    close(s.mechanics.base_speed[&ALLY_A], 40.);
+    close(s.mechanics.base_speed[&ALLY_B], 60.);
+    for (id, speed) in [(ALLY_A, 58.), (ALLY_B, 72.)] {
         let r = play(&s, &[(0, Ultimate, Some(id))]);
         close(state(&r, id).speed, speed);
     }
@@ -515,9 +519,9 @@ fn backline_cannot_target_another_backliner_even_with_the_highest_carry_score() 
         let mut s = raw(S2, Back);
         s.mechanics.currency_wars[2].row = Back;
         let mut team = TeamBuild::default();
-        for (id, score) in [("b", 1000.), ("a", 1.)] {
+        for (id, score) in [(ALLY_B, 1000.), (ALLY_A, 1.)] {
             team.scores.insert(
-                id.into(),
+                id,
                 AllyScore {
                     damage_carry: score,
                     carry_weight: score,
@@ -528,16 +532,16 @@ fn backline_cannot_target_another_backliner_even_with_the_highest_carry_score() 
         s.install_lineup_with_fixed_allies(&[build(S2, energy)], team)
             .unwrap();
         let r = simulate(&s, 42).unwrap();
-        let target = state(&r, "a");
+        let target = state(&r, ALLY_A);
         if energy > 0. {
             close(target.energy, 40.);
-            close(state(&r, "b").energy, 0.);
+            close(state(&r, ALLY_B).energy, 0.);
         } else {
             assert!(target
                 .modifiers
                 .iter()
                 .any(|m| m.id == "sunday.skill_damage"));
-            assert!(!state(&r, "b")
+            assert!(!state(&r, ALLY_B)
                 .modifiers
                 .iter()
                 .any(|m| m.id == "sunday.skill_damage"));
@@ -551,7 +555,7 @@ fn automatic_front_skips_full_energy_and_saves_the_last_skill_point() {
     s.ally_skill_points.initial = 1;
     let mut team = TeamBuild::default();
     team.scores.insert(
-        "a".into(),
+        ALLY_A,
         AllyScore {
             damage_carry: 999.,
             ..Default::default()
@@ -561,7 +565,7 @@ fn automatic_front_skips_full_energy_and_saves_the_last_skill_point() {
         .unwrap();
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "b").energy, 20.);
+    close(state(&r, ALLY_B).energy, 20.);
     assert_eq!(r.ally_skill_points, 2);
     close(enemy_loss(&r, 0), 10.);
 }
@@ -582,21 +586,21 @@ fn a_summon_present_at_cast_gets_speed_and_a_later_one_only_gets_the_aura() {
         super::add_elements(&mut s, &[battle_core::elements::Element::Thunder]);
         s.allies[0].stats.speed = 1.;
         s.allies[1].stats.speed = 120.;
-        s.mechanics.base_speed.insert("a".into(), 120.);
+        s.mechanics.base_speed.insert(ALLY_A, 120.);
         s.allies[1].max_energy = 350.;
         s.allies[1].stats.crit_rate = 0.;
         s.allies[1].actions = vec![idle()];
-        let mut a = CharacterBuild::new("a", 140202);
+        let mut a = CharacterBuild::new(ALLY_A, 140202);
         a.initial_energy = Some(1.);
         s.install_lineup_with_fixed_allies(&[build(S2, 130.), a], TeamBuild::default())
             .unwrap();
         s.max_actions = 2;
-        let mut steps = [(0, Ultimate, Some("a")), (1, Skill, None)];
+        let mut steps = [(0, Ultimate, Some(ALLY_A)), (1, Skill, None)];
         if present {
             steps.reverse();
         }
         let r = play(&s, &steps);
-        let sprite = state(&r, "a/garmentmaker");
+        let sprite = state(&r, GARMENTMAKER);
         assert!(sprite.alive);
         assert!(
             sprite.modifiers.iter().any(|m| m.id == "sunday.team_crit"),
@@ -619,12 +623,12 @@ fn six_eidolon_talent_caps_at_three_and_converts_excess_only_once() {
     s.allies[1].stats.speed = 1.;
     let mut s = installed(s, b);
     s.max_actions = 7;
-    let mut steps = vec![(0, Ultimate, Some("a"))];
+    let mut steps = vec![(0, Ultimate, Some(ALLY_A))];
     for _ in 0..3 {
-        steps.extend([(0, Skill, Some("a")), (1, Basic, None)]);
+        steps.extend([(0, Skill, Some(ALLY_A)), (1, Basic, None)]);
     }
     let r = play(&s, &steps);
-    let a = state(&r, "a");
+    let a = state(&r, ALLY_A);
     assert_eq!(
         a.modifiers
             .iter()

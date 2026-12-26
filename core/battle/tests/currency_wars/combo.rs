@@ -5,7 +5,7 @@ use battle_core::{engine::simulate, model::*};
 #[test]
 fn combo_rate_is_inert_outside_currency_wars() {
     for wars in [false, true] {
-        let mut s = super::quantum_scene(vec![(unit("hero", 100.), BattleRow::Front)], 1);
+        let mut s = super::quantum_scene(vec![(unit(UnitId(0), 100.), BattleRow::Front)], 1);
         if !wars {
             s.mechanics.currency_wars.clear();
         }
@@ -13,13 +13,13 @@ fn combo_rate_is_inert_outside_currency_wars() {
         s.max_av = 101.;
         s.mechanics
             .dynamic_values
-            .entry("hero".into())
+            .entry(UnitId(0))
             .or_default()
             .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, if wars { 2 } else { 1 });
         close(
-            state(&r, "hero").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
+            state(&r, UnitId(0)).dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
             if wars { 0. } else { 1. },
         );
     }

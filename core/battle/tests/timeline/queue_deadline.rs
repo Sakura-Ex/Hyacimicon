@@ -12,7 +12,7 @@ use common::*;
 #[test]
 fn refill_preserves_runtime_order_for_tied_targets_and_axes() {
     // 50 AV 时首格补位，100 AV 时英雄、旧敌、新敌同刻行动。
-    let mut hero = unit("hero", 200.);
+    let mut hero = unit(UnitId(0), 200.);
     let mut kill = action("kill", vec![damage(1000., Target::EnemyLowestHp)]);
     kill.sp_cost = 1;
     hero.actions = vec![
@@ -22,9 +22,9 @@ fn refill_preserves_runtime_order_for_tied_targets_and_axes() {
     let mut s = scenario(
         vec![hero],
         vec![vec![
-            unit("first", 100.),
-            unit("old", 100.),
-            unit("new", 200.),
+            unit(UnitId(1), 100.),
+            unit(UnitId(2), 100.),
+            unit(UnitId(3), 200.),
         ]],
     );
     s.ally_skill_points.initial = 1;
@@ -37,17 +37,17 @@ fn refill_preserves_runtime_order_for_tied_targets_and_axes() {
         remaining_av: battle_core::expression::Expression::Constant { value: 10. },
     };
     s.mechanics.triggers.extend([
-        Trigger::new("old", BattleEvent::BattleStart, vec![timer.clone()]),
+        Trigger::new(UnitId(2), BattleEvent::BattleStart, vec![timer.clone()]),
         Trigger {
-            subject: Some("hero".into()),
+            subject: Some(EventId::Unit(UnitId(0))),
             uses: 1,
-            ..Trigger::new("old", BattleEvent::TurnEnd, vec![timer])
+            ..Trigger::new(UnitId(2), BattleEvent::TurnEnd, vec![timer])
         },
         Trigger {
-            subject: Some("old".into()),
+            subject: Some(EventId::Unit(UnitId(2))),
             action: Some("alarm".into()),
             ..Trigger::new(
-                "old",
+                UnitId(2),
                 BattleEvent::TimerExpired,
                 vec![Effect::Energy {
                     target: Target::SelfUnit,
@@ -64,26 +64,34 @@ fn refill_preserves_runtime_order_for_tied_targets_and_axes() {
         .map(|e| e.av)
         .collect();
     assert_eq!(times, [10., 60.]);
-    close(state(&r, "first").hp, 0.);
-    close(state(&r, "old").hp, 990.);
-    close(state(&r, "new").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 0.);
+    close(state(&r, UnitId(2)).hp, 990.);
+    close(state(&r, UnitId(3)).hp, 1000.);
     let order: Vec<_> = r
         .events
         .iter()
         .filter(|e| e.kind == "normal_turn_end")
-        .map(|e| e.actor.as_str())
+        .map(|e| e.actor.clone())
         .collect();
-    assert_eq!(order, ["hero", "hero", "old", "new"]);
+    assert_eq!(
+        order,
+        [
+            EventId::Unit(UnitId(0)),
+            EventId::Unit(UnitId(0)),
+            EventId::Unit(UnitId(2)),
+            EventId::Unit(UnitId(3))
+        ]
+    );
     assert_eq!(
         r.queue.unwrap().active_slots,
-        [Some("new".into()), Some("old".into())]
+        [Some(UnitId(3)), Some(UnitId(2))]
     );
 }
 
 fn queued_at_deadline(before_cycle: bool, revival: bool, turn_end: Effect) -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     let mut effects = vec![damage(1000.0, Target::AllEnemies)];
-    let mut first = unit("e1", 1.0);
+    let mut first = unit(UnitId(1), 1.0);
     if revival {
         first.revival = Some(Revival {
             charges: 1,
@@ -93,15 +101,15 @@ fn queued_at_deadline(before_cycle: bool, revival: bool, turn_end: Effect) -> Sc
         effects.push(damage(1000.0, Target::AllEnemies));
     }
     hero.actions = vec![action("strike", effects)];
-    let mut s = scenario(vec![hero], vec![vec![first, unit("e2", 1.0)]]);
+    let mut s = scenario(vec![hero], vec![vec![first, unit(UnitId(2), 1.0)]]);
     s.mechanics.currency_wars_revival = revival.then_some(Revival::INDIVIDUAL_ONLY);
     s.max_av = if revival { 150.0 } else { 100.0 };
     s.mechanics.queue_capacity = Some(1);
     s.mechanics.unit_before_cycle = before_cycle;
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::TurnEnd,
-        subject: Some("hero".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         action: None,
         uses: 1,
         effects: vec![turn_end],
@@ -121,7 +129,7 @@ fn queue_refills_after_the_complete_action_and_before_expired_turn_end() {
         assert_eq!(result.actions, 1);
         assert_eq!(result.units.len(), 3);
         close(result.remaining_av, 0.0);
-        close(state(&result, "e2").hp, 0.0);
+        close(state(&result, UnitId(2)).hp, 0.0);
         let action_end = result
             .events
             .iter()
@@ -130,12 +138,12 @@ fn queue_refills_after_the_complete_action_and_before_expired_turn_end() {
         let spawn = result
             .events
             .iter()
-            .position(|e| e.kind == "queue_spawn" && e.actor == "e2")
+            .position(|e| e.kind == "queue_spawn" && e.actor == EventId::Unit(UnitId(2)))
             .unwrap();
         let final_hit = result
             .events
             .iter()
-            .position(|e| e.kind == "damage" && e.target.as_deref() == Some("e2"))
+            .position(|e| e.kind == "damage" && e.target.clone() == Some(EventId::Unit(UnitId(2))))
             .unwrap();
         let turn_end = result
             .events
@@ -145,7 +153,7 @@ fn queue_refills_after_the_complete_action_and_before_expired_turn_end() {
         assert!(action_end < spawn && spawn < final_hit && final_hit < turn_end);
         assert!(!result.events.iter().any(|e| e.kind == "damage"
             && e.action.as_deref() == Some("strike")
-            && e.target.as_deref() == Some("e2")));
+            && e.target.clone() == Some(EventId::Unit(UnitId(2)))));
         assert!(!result.events.iter().any(|e| e.kind == "cycle_end"));
     }
 }
@@ -165,10 +173,10 @@ fn queue_refill_is_preserved_in_timeout_snapshots_without_turn_end_damage() {
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
     assert_eq!(result.actions, 1);
     assert_eq!(result.units.len(), 3);
-    close(state(&result, "hero").energy, 7.0);
-    close(state(&result, "e2").hp, 1000.0);
+    close(state(&result, UnitId(0)).energy, 7.0);
+    close(state(&result, UnitId(2)).hp, 1000.0);
     let queue = result.queue.as_ref().unwrap();
-    assert_eq!(queue.active_slots, [Some("e2".into())]);
+    assert_eq!(queue.active_slots, [Some(UnitId(2))]);
     assert!(queue.remaining_ids.is_empty());
     let spawn = result
         .events
@@ -225,7 +233,7 @@ fn a_refilled_units_ultimate_is_available_before_deciding_that_only_turn_end_rem
     assert_eq!(d.observation.units.len(), 3);
     close(d.observation.units[0].energy, 0.0);
     let op = d.legal.first().unwrap();
-    assert_eq!(d.observation.units[op.actor].id, "e2");
+    assert_eq!(d.observation.units[op.actor].id, UnitId(2));
     session.submit(d.id, Some(op.clone())).unwrap();
     let result = match session.advance().unwrap() {
         BattleStep::Finished(result) => result,
@@ -234,5 +242,5 @@ fn a_refilled_units_ultimate_is_available_before_deciding_that_only_turn_end_rem
     assert_eq!(result.outcome, Outcome::Defeat);
     assert_eq!(result.termination, Termination::AlliesDefeated);
     assert_eq!(result.actions, 2);
-    close(state(result, "e2").energy, 0.0);
+    close(state(result, UnitId(2)).energy, 0.0);
 }

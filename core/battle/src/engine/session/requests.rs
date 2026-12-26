@@ -3,7 +3,7 @@ use super::*;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
     /// 先登记回合持有人，开始监听内触发的动作也能读取本回合归属。
-    fn open_extra_turn(&mut self, actor: usize) -> Result<(), String> {
+    fn open_extra_turn(&mut self, actor: UnitId) -> Result<(), String> {
         self.state.extra_turns.push(state::ExtraTurn {
             owner: actor,
             roster_spent: 0,
@@ -55,7 +55,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     /// 预选和现场选招共用开始事件。开始后失去行动资格的回合仍需配对收尾。
     fn begin_extra_turn(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         selected: Option<(ActionId, &Action)>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
@@ -79,11 +79,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if active
             && self.state.can_execute_request(actor)
             && selected.is_none_or(|(slot, action)| {
-                self.state.units[actor]
+                self.state.units[actor.index()]
                     .spec
                     .actions
                     .still_binds(slot, action)
-                    && self.state.affordable(actor, action, CastMode::Normal)
+                    && self.state.affordable(actor, slot, CastMode::Normal)
             })
         {
             self.state.extra_tier = 0;
@@ -97,7 +97,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 actor,
                 None,
                 None,
-                Some(self.state.units[actor].energy),
+                Some(self.state.units[actor.index()].energy),
                 None
             );
             trace!(self.state, "request_invalid", actor, None, None, None, None);
@@ -145,7 +145,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.phase = Phase::Boundary(InsertWindow::Open);
             return self.state.act_summon(i);
         }
-        let skill = self.state.units[actor].spec.actions.get(action);
+        let skill = self.state.units[actor.index()].spec.actions.get(action);
         let watched = if let Some(index) = self.state.request_watch(&request) {
             if !self.state.watch_can_cast(index)? {
                 trace!(
@@ -190,7 +190,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if self
             .state
             .basic_enhancement(actor)
-            .is_some_and(|rule| rule.is_control(skill))
+            .is_some_and(|rule| rule.contains(&action))
         {
             return Err("a selection control cannot be a requested action".into());
         }
@@ -219,7 +219,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             if !self.begin_extra_turn(actor, Some((action, skill)), cancel)? {
                 return Ok(());
             }
-        } else if !self.state.affordable(actor, skill, mode) {
+        } else if !self.state.affordable(actor, action, mode) {
             if replay {
                 return self.state.request_replay_turn(actor);
             }
@@ -269,7 +269,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 actor,
                 None,
                 None,
-                Some(self.state.units[actor].request_balance(request.kind)),
+                Some(self.state.units[actor.index()].request_balance(request.kind)),
                 None
             );
         }
@@ -313,7 +313,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     }
 
     /// 若本次行动触发亡语，等亡语结算后再结束插入回合。
-    pub(super) fn finish_or_defer_inserted_turn(&mut self, actor: usize) {
+    pub(super) fn finish_or_defer_inserted_turn(&mut self, actor: UnitId) {
         if self.state.death_rattles.is_empty() {
             self.end_inserted_turn(actor);
         } else {
@@ -321,7 +321,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
     }
 
-    pub(super) fn end_inserted_turn(&mut self, _actor: usize) {
+    pub(super) fn end_inserted_turn(&mut self, _actor: UnitId) {
         trace!(self.state, "extra_turn_end", _actor, None, None, None, None);
         self.phase = Phase::Boundary(InsertWindow::Open);
     }
@@ -338,7 +338,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 source,
             } = request;
             #[cfg(feature = "diagnostics")]
-            let action_id = &self.state.units[owner].spec.actions.get(action).id;
+            let action_id = &self.state.units[owner.index()].spec.actions.get(action).id;
             if !self.state.is_primary_enemy(owner, source) {
                 trace!(
                     self.state,

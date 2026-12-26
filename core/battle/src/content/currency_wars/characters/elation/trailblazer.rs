@@ -61,13 +61,13 @@ fn aura(scene: &mut CharacterSetup<'_>, team: &Team, ratio: f64) -> Result<(), S
     }
     // 默认光环覆盖在场忆灵和初始队员，排除战斗事件。欢愉主命途替换本来源的增伤。
     let mut effects = vec![apply(DAMAGE, Target::TeamAuraRecipients)];
-    for (i, unit) in scene.participants() {
+    for (_, unit) in scene.participants() {
         if team.paths.get(&unit.id) != Some(&CharacterPath::Elation) {
             continue;
         }
         effects.push(Effect::WithTargets {
             selection: TargetSelection {
-                area: TargetArea::AllyIncludingUnselectable(i),
+                area: TargetArea::AllyIncludingUnselectable(unit.id),
                 ..TargetSelection::new(TargetSide::Friendly)
             },
             effects: vec![
@@ -82,7 +82,7 @@ fn aura(scene: &mut CharacterSetup<'_>, team: &Team, ratio: f64) -> Result<(), S
     }
     scene.add_opening(priority::EnterBattle::GlobalBuff, effects.clone());
     scene.add_trigger(Trigger::new(
-        "",
+        scene.owner(),
         BattleEvent::MemospriteEnter,
         vec![Effect::Conditional {
             condition: Condition::EventTargetInTeam,
@@ -90,11 +90,10 @@ fn aura(scene: &mut CharacterSetup<'_>, team: &Team, ratio: f64) -> Result<(), S
             else_effects: vec![],
         }],
     ));
-    let owner = scene.owner().to_owned();
     scene.add_trigger(Trigger {
-        subject: Some(owner),
+        subject: Some(scene.owner().into()),
         ..Trigger::new(
-            "",
+            scene.owner(),
             BattleEvent::Death,
             vec![
                 Effect::RevokeModifier { id: ELATION.into() },
@@ -103,7 +102,7 @@ fn aura(scene: &mut CharacterSetup<'_>, team: &Team, ratio: f64) -> Result<(), S
         )
     });
     scene.add_trigger(Trigger::new(
-        "",
+        scene.owner(),
         BattleEvent::Revive,
         vec![Effect::Conditional {
             condition: Condition::EventTargetInTeam,
@@ -136,7 +135,7 @@ pub(crate) fn install(
         .filter(|(i, _)| !kit.back || scene.line_row(*i) == Some(BattleRow::Front))
         .map(|(_, u)| {
             (
-                u.id.clone(),
+                u.id,
                 team.input
                     .scores
                     .get(&u.id)

@@ -9,8 +9,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let (actor, summon) = match self.state.axes[axis].kind {
-            AxisKind::Normal(unit) => (unit.0, None),
-            AxisKind::Summon { owner, summon } => (owner.0, Some(summon)),
+            AxisKind::Normal(unit) => (unit, None),
+            AxisKind::Summon { owner, summon } => (owner, Some(summon)),
             AxisKind::Independent(id) => {
                 self.state.act_independent(id, axis)?;
                 self.state.axes[axis].remaining = DISTANCE;
@@ -76,7 +76,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         // 已经开始的召唤物回合照常收尾，主人暂离时保留下次行动距离。
         if unit.summon().is_none()
             || unit.active(&self.state.units)
-            || (!unit.dormant && self.state.units[unit.unit()].absent)
+            || (!unit.dormant && self.state.units[unit.unit().index()].absent)
         {
             let distance = (DISTANCE - unit.next_shift).max(0.0);
             self.state

@@ -74,19 +74,14 @@ pub(crate) fn install(
             None,
         )
         .map_err(|id| format!("conflicting Acheron modifier {id}"))?;
-    scene.add_trigger(Trigger {
-        owner: String::new(),
-        event: BattleEvent::EnemyPhaseChanged,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects: vec![Effect::RemoveModifier {
+    scene.add_trigger(Trigger::new(
+        scene.owner(),
+        BattleEvent::EnemyPhaseChanged,
+        vec![Effect::RemoveModifier {
             id: EXECUTED.into(),
             target: Target::EventTarget,
             from_any_source: false,
         }],
-    });
+    ));
     Ok(())
 }

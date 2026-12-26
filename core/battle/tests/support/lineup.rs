@@ -4,12 +4,12 @@ use battle_core::{
     decision::{Decision, DecisionPoint},
     elements::Element,
     engine::{BattleSession, BattleStep},
-    model::{BattleResult, Scenario, UnitResult},
+    model::{BattleResult, Scenario, UnitId, UnitResult},
 };
 
 /// 固定普攻 6 级、战技/终结技/天赋 10 级，关闭三条额外能力。
 /// None 沿用场景或注册表的能量，Some(0.) 验证明确的零能量。
-pub(crate) fn build_at(owner: &str, id: u32, initial_energy: Option<f64>) -> CharacterBuild {
+pub(crate) fn build_at(owner: UnitId, id: u32, initial_energy: Option<f64>) -> CharacterBuild {
     let mut b = CharacterBuild::new(owner, id);
     b.initial_energy = initial_energy;
     b.traces = Traces {
@@ -37,12 +37,15 @@ pub(crate) fn add_elements(s: &mut Scenario, elements: &[Element]) {
 }
 
 pub(crate) const TARGET_HP: f64 = 100_000.;
-pub(crate) fn target_loss(r: &BattleResult, id: &str) -> f64 {
+pub(crate) fn target_loss(r: &BattleResult, id: UnitId) -> f64 {
     TARGET_HP - crate::common::state(r, id).hp
 }
 
 pub(crate) fn enemy_loss(r: &BattleResult, i: usize) -> f64 {
-    target_loss(r, &format!("f{i}"))
+    let first_enemy = r.units.iter().take_while(|u| u.ally).count();
+    let enemy = crate::common::state(r, UnitId(first_enemy + i));
+    assert!(!enemy.ally);
+    TARGET_HP - enemy.hp
 }
 
 /// 跳过没有合法操作的插入窗口。需要主动放弃的窗口交给用例决定。
@@ -59,7 +62,7 @@ pub(crate) fn next_decision(session: &mut BattleSession<'_>) -> Decision {
     }
 }
 
-pub(crate) fn observed<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
+pub(crate) fn observed(d: &Decision, id: UnitId) -> &UnitResult {
     d.observation
         .units
         .iter()
@@ -80,7 +83,7 @@ pub(crate) fn quantum_scene(
     let (allies, rows): (Vec<_>, Vec<_>) = party.into_iter().unzip();
     let foes = (0..enemies)
         .map(|i| {
-            let mut foe = unit(&format!("f{i}"), 1.);
+            let mut foe = unit(UnitId(allies.len() + i), 1.);
             foe.stats.max_hp = TARGET_HP;
             foe.initial_hp = foe.stats.max_hp;
             foe
@@ -98,7 +101,7 @@ pub(crate) fn quantum_scene(
         .collect();
     for u in s.allies.iter().chain(&s.waves[0]) {
         s.mechanics.element_profiles.insert(
-            u.id.clone(),
+            u.id,
             ElementProfile {
                 damage_bonus: [(Element::Quantum, 0.)].into(),
                 resistance: [(Element::Quantum, 0.)].into(),
@@ -109,7 +112,7 @@ pub(crate) fn quantum_scene(
 }
 pub(crate) fn play(
     s: &battle_core::model::Scenario,
-    steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
+    steps: &[(usize, battle_core::model::ActionKind, Option<UnitId>)],
 ) -> battle_core::model::BattleResult {
     #[cfg(feature = "diagnostics")]
     let session = BattleSession::with_trace(s, 42, true).unwrap();
@@ -121,7 +124,7 @@ pub(crate) fn play(
 pub(crate) fn play_steps(
     s: &Scenario,
     mut session: BattleSession<'_>,
-    steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
+    steps: &[(usize, battle_core::model::ActionKind, Option<UnitId>)],
 ) -> BattleResult {
     use battle_core::model::ActionKind;
     let mut commands = steps.iter().peekable();
@@ -169,8 +172,8 @@ pub(crate) fn elation_scene(
     }
     s.ally_skill_points.initial = 3;
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
-        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
+        s.mechanics.base_attack.insert(u.id, u.stats.attack);
     }
     add_elements(&mut s, &[Element::Imaginary, Element::Physical]);
     s
@@ -186,7 +189,7 @@ pub(crate) fn elation_team(speed: f64) -> TeamBuild {
         ..Default::default()
     }
 }
-pub(crate) fn elation_build(owner: &str, id: u32) -> CharacterBuild {
+pub(crate) fn elation_build(owner: UnitId, id: u32) -> CharacterBuild {
     let mut b = build_at(owner, id, Some(0.));
     b.levels.elation = 10;
     b
@@ -208,7 +211,7 @@ pub(crate) fn phase_first_enemy(s: &mut Scenario, hp: f64, clear_modifiers: bool
     let foe = &mut s.waves[0][0];
     foe.initial_hp = hp;
     s.mechanics.enemy_phases.insert(
-        foe.id.clone(),
+        foe.id,
         vec![battle_core::model::EnemyPhase {
             max_hp: TARGET_HP,
             clear_modifiers,
@@ -220,10 +223,10 @@ pub(crate) fn phase_first_enemy(s: &mut Scenario, hp: f64, clear_modifiers: bool
 /// 在技能或伤害事件之后解除指定队员的追击限制。解除后不再制造新的攻击事件。
 pub(crate) fn block_follow_until(
     s: &mut Scenario,
-    owner: &str,
+    owner: UnitId,
     start: battle_core::model::BattleEvent,
-    subject: Option<&str>,
-    release: &str,
+    subject: Option<UnitId>,
+    release: UnitId,
 ) {
     use battle_core::model::*;
     let lock = crate::common::restrict_turn(
@@ -234,7 +237,7 @@ pub(crate) fn block_follow_until(
         None,
     );
     s.mechanics.register_trigger(Trigger {
-        subject: subject.map(str::to_owned),
+        subject: subject.map(EventId::Unit),
         uses: 1,
         ..Trigger::new(owner, start, vec![lock])
     });
@@ -256,7 +259,7 @@ pub(crate) fn blade_loss_scene(s: &mut Scenario, stars: u8, attack: battle_core:
         panic!("expected one Blade")
     };
     let build = {
-        let mut b = build_at(&owner.id, 120502, Some(0.));
+        let mut b = build_at(owner.id, 120502, Some(0.));
         b.stars = stars;
         b
     };

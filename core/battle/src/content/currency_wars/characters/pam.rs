@@ -30,7 +30,7 @@ const POWER: u32 = 353201;
 const PRIVILEGE: u32 = 353202;
 
 /// 按施加者区分不同星级的修饰定义，保留场景原名。
-fn scoped(key: ModifierKey, owner: &str) -> String {
+fn scoped(key: ModifierKey, owner: UnitId) -> String {
     format!("{}/{owner}", key.name())
 }
 
@@ -45,7 +45,7 @@ fn set(key: VariableKey, value: Expr) -> Effect {
 }
 
 /// 按星级拆分每段量子伤害和削韧。战技在攻击结束后挂易伤，终结技在结束前结算真伤。
-fn attack(input: &CharacterBuild, i: usize, ultimate: bool, owner: &str) -> Action {
+fn attack(input: &CharacterBuild, i: usize, ultimate: bool, owner: UnitId) -> Action {
     // Skill02 前五段各 15%，Skill03 前十段各 5%，末段补足倍率和削韧。
     let (ratio, stance, kind, repeats, part, last) = if ultimate {
         (
@@ -181,7 +181,7 @@ pub(crate) fn install(
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Pam requires 1 to 3 stars".into()),
     };
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     // 星级生命、速度由有效面板提供。RankAttachment 各星魂均无额外修正。
     let front_base = [100., 160., 220.][i];
     let back_base = [200., 320., 2000.][i];
@@ -200,7 +200,7 @@ pub(crate) fn install(
         scene.set_variable(key, 0.)?;
     }
     let mut register = |key: ModifierKey, change, lifetime| -> Result<(), String> {
-        let id = scoped(key, &owner);
+        let id = scoped(key, owner);
         scene
             .register_modifier(
                 &id,
@@ -245,28 +245,22 @@ pub(crate) fn install(
         },
         None,
     )?;
-    let trigger = |event, subject, effect| Trigger {
-        owner: owner.clone(),
-        event,
-        subject,
-        action: None,
-        effects: vec![effect],
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+    let trigger = |event, subject: Option<UnitId>, effect| Trigger {
+        subject: subject.map(Into::into),
+        ..Trigger::new(owner, event, vec![effect])
     };
     let boost = Effect::AddModifier {
-        id: scoped(SPEED, &owner),
+        id: scoped(SPEED, owner),
         target: Target::SelfUnit,
         stacks: n(1.),
     };
     scene.add_opening(priority::EnterBattle::CharacterBuff, vec![boost.clone()]);
     scene.add_triggers([
-        trigger(BattleEvent::Revive, Some(owner.clone()), boost),
+        trigger(BattleEvent::Revive, Some(owner), boost),
         // StageAbility.LockHP 按生命上限的 0.1% 保底，在退场判定前恢复。
         trigger(
             BattleEvent::HpLost,
-            Some(owner.clone()),
+            Some(owner),
             Effect::RestoreEventHp { fraction: 0.001 },
         ),
         trigger(BattleEvent::DamageResolved, None, record([0.3, 0.4, 1.][i])),
@@ -275,7 +269,7 @@ pub(crate) fn install(
         // GridFight_Equipment_05 的 353201 监听自身 OnAfterAction，含终结技。
         scene.add_trigger(trigger(
             BattleEvent::ActionEnd,
-            Some(owner.clone()),
+            Some(owner),
             Effect::RegenerateEnergy {
                 amount: n(10.),
                 target: Target::SelfUnit,
@@ -286,7 +280,7 @@ pub(crate) fn install(
     // 两招均命中全体。满能量即进入自动终结技队列，按 DamageAfterHeal 排序。
     scene.set_automatic();
     scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
-    scene.add_action(attack(input, i, false, &owner));
-    scene.add_action(attack(input, i, true, &owner));
+    scene.add_action(attack(input, i, false, owner));
+    scene.add_action(attack(input, i, true, owner));
     Ok(())
 }

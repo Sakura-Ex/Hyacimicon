@@ -1,5 +1,38 @@
 //! 单位的静态面板、初始资源与复活配置。
 use super::*;
+use std::fmt;
+
+/// 本场战斗中具体单位的稳定身份，取值为战斗状态单位表的下标。
+///
+/// 同一实例在移动、暂离、复活和首领原地转阶段时保持身份；
+/// 退场或死亡的实例编号永不复用，同模板的多个实例各自拥有独立编号。
+/// 角色图鉴编号、阵容输入位置和公开观测位置与此类型分开表达。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(transparent)
+)]
+pub struct UnitId(pub usize);
+
+impl UnitId {
+    /// 由单位表下标构造身份。
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// 返回该身份对应的单位表下标。
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+impl fmt::Display for UnitId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
 
 /// Effective values, already composed by the caller. No account data is guessed.
 #[derive(Clone, Debug)]
@@ -78,8 +111,8 @@ impl Revival {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场参战单位的静态定义与入场资源。
 pub struct Unit {
-    /// 所属对象的稳定标识。
-    pub id: String,
+    /// 本场战斗中的稳定实例身份。
+    pub id: UnitId,
     /// 组装完成的静态面板。
     pub stats: Stats,
     /// 入场生命值。
@@ -118,7 +151,7 @@ pub enum StatusLinkMode {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct MemospriteStatusLink {
-    pub memosprite: String,
+    pub memosprite: UnitId,
     pub modifier: String,
     pub direction: StatusLinkDirection,
     pub mode: StatusLinkMode,
@@ -212,7 +245,7 @@ pub struct MemospriteInheritance {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct Memosprite {
-    pub owner: String,
+    pub owner: UnitId,
     pub unit: Unit,
     pub position: BattlePosition,
     /// 主人未能即时复活时是否同时撤下忆灵。
@@ -227,8 +260,8 @@ pub struct Memosprite {
 pub struct TraditionalSummon {
     /// Stable instance ID, distinct from all units and other summons in the battle.
     pub id: String,
-    /// Stable ID of a regular ally in the starting roster.
-    pub owner: String,
+    /// 初始阵容中常规友方的战斗实例身份。
+    pub owner: UnitId,
     /// 行动条速度须为有限正数，攻击结算读取主人的战斗属性。
     pub speed: f64,
     /// Resource-free follow-up executed automatically on the summon's natural turn.

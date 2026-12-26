@@ -90,7 +90,7 @@ fn breath(b: &CharacterBuild, skill: f64) -> Vec<Effect> {
 }
 
 /// 先结算晦翼全部弹射，再治疗队友。退场事件负责主人境界和新蕊返还。
-fn depart(id: &str, b: &CharacterBuild, power: f64) -> Vec<Effect> {
+fn depart(id: UnitId, b: &CharacterBuild, power: f64) -> Vec<Effect> {
     let talent = 0.2 * f64::from(4 + b.levels.memosprite_talent + u8::from(b.eidolons >= 3));
     vec![
         Effect::AttackInstance {
@@ -103,13 +103,13 @@ fn depart(id: &str, b: &CharacterBuild, power: f64) -> Vec<Effect> {
             ),
             target: Target::AllAllies,
         },
-        Effect::DismissMemosprite { id: id.into() },
+        Effect::DismissMemosprite { id },
     ]
 }
 
 /// 最后一回合由连续战技强制吐息。如果中途失去可选敌人，在回合末收尾。
 /// 代队友承担致命伤害时先保留一点生命供晦翼结算。
-fn triggers(id: &str, b: &CharacterBuild, exit: Vec<Effect>) -> Vec<Trigger> {
+fn triggers(id: UnitId, b: &CharacterBuild, exit: Vec<Effect>) -> Vec<Trigger> {
     let listen = |event, effects| Trigger {
         subject: Some(id.into()),
         ..Trigger::new(id, event, effects)
@@ -155,7 +155,7 @@ fn triggers(id: &str, b: &CharacterBuild, exit: Vec<Effect>) -> Vec<Trigger> {
 }
 
 /// 入场增伤由每个受益者独立计时，死龙通过主人继承该增伤。
-fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, id: &str) -> Result<(), String> {
+fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, id: UnitId) -> Result<(), String> {
     let lifetime = |event, ticks| {
         Some(Lifetime {
             event,
@@ -240,18 +240,17 @@ fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, id: &str) -> Re
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
-    _team: &Team,
     kit: &Kit,
+    id: UnitId,
 ) -> Result<(), String> {
-    let id = format!("{}/dragon", scene.owner());
     let power = if kit.front {
         storm::install(scene, b)?
     } else {
         0.
     };
-    modifiers(scene, b, &id)?;
+    modifiers(scene, b, id)?;
     let skill = 0.2 * f64::from(4 + b.levels.memosprite_skill + u8::from(b.eidolons >= 5));
-    let exit = depart(&id, b, power);
+    let exit = depart(id, b, power);
     let spray = breath(b, skill);
     let mut finish = spray.clone();
     finish.push(Effect::AttackFinish);
@@ -298,14 +297,8 @@ pub(super) fn install(
     .collect();
     // StackCustomUnselectable 仅屏蔽 TeamDark，友方仍可选中，且不占其他忆灵的行内格。
     let position = BattlePosition::Support;
-    let mut sprite = scene.register_memosprite(
-        "dragon",
-        stats,
-        actions,
-        position,
-        rules,
-        triggers(&id, b, exit),
-    )?;
+    let mut sprite =
+        scene.register_memosprite(id, stats, actions, position, rules, triggers(id, b, exit))?;
     sprite.set_supply_only();
     sprite.set_lethal_guard(5.);
     sprite.set_breath_sequence(BreathSequence {

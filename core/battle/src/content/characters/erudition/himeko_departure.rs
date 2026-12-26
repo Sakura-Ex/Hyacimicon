@@ -335,11 +335,11 @@ pub(crate) fn registration(b: &CharacterBuild) -> AssistSkill {
 
 fn partner_skill(b: &CharacterBuild, team: &Team) -> AssistSkill {
     let mut skill = registration(b);
-    for (unit, &id) in team.base_ids() {
+    for (&unit, &id) in team.base_ids() {
         let Some(judgment) = partner_judgment(id) else {
             continue;
         };
-        skill.partners.push(unit.clone());
+        skill.partners.push(unit);
         skill.partner_effects.push(when(
             check(PARTNER, Comparison::Equal, skill.partners.len() as f64),
             switch(judgment),

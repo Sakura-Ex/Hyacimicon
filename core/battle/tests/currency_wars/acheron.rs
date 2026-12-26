@@ -7,13 +7,16 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("ach", id, None)
+    super::build_at(UnitId(0), id, None)
 }
 fn raw(n: usize) -> Scenario {
-    let mut s = quantum_scene(
-        vec![(unit("ach", 100.), Front), (unit("ally", 1.), Front)],
+    raw_with_party(
+        vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)],
         n,
-    );
+    )
+}
+fn raw_with_party(party: Vec<(Unit, BattleRow)>, n: usize) -> Scenario {
+    let mut s = quantum_scene(party, n);
     s.ally_skill_points.initial = 3;
     super::add_elements(&mut s, &[Element::Thunder]);
     s
@@ -27,7 +30,7 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 fn dream(r: &BattleResult) -> f64 {
-    state(r, "ach").ultimate_resource.unwrap()
+    state(r, UnitId(0)).ultimate_resource.unwrap()
 }
 fn curse(s: &mut Scenario, name: &str, target: Target) -> Effect {
     timed_status(s, name, StatusKind::Debuff, 30, &[], None, target).unwrap()
@@ -35,12 +38,12 @@ fn curse(s: &mut Scenario, name: &str, target: Target) -> Effect {
 #[test]
 fn basic_preserves_dream_and_skill_builds_one_with_blast() {
     let s = install(raw(3), build(1308));
-    let r = play(&s, &[(0, Basic, Some("f2"))]);
+    let r = play(&s, &[(0, Basic, Some(UnitId(4)))]);
     close(loss(&r, 2), 10.);
     close(loss(&r, 1), 0.);
     close(dream(&r), 0.);
     assert_eq!(r.ally_skill_points, 4);
-    let r = play(&s, &[(0, Skill, Some("f1"))]);
+    let r = play(&s, &[(0, Skill, Some(UnitId(3)))]);
     for (i, d) in [6., 16., 6.].into_iter().enumerate() {
         close(loss(&r, i), d);
     }
@@ -105,7 +108,7 @@ fn only_e2_and_opening_trace_contribute_on_first_basic() {
             let mut b = build(1308);
             b.eidolons = rank;
             b.traces.b1 = trace;
-            let r = play(&install(raw(1), b), &[(0, Basic, Some("f0"))]);
+            let r = play(&install(raw(1), b), &[(0, Basic, Some(UnitId(2)))]);
             close(
                 dream(&r),
                 if trace { 5. } else { 0. } + if rank >= 2 { 1. } else { 0. },
@@ -165,7 +168,7 @@ fn trial_strength_is_per_star_and_backline_is_inactive() {
         let s = install(raw(1), b.clone());
         close(s.mechanics.currency_wars[0].front.base, power);
         close(s.mechanics.currency_wars[0].base_correction, 0.5);
-        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);
         close(loss(&r, 0), 10. * 1.5 * power / 100.);
         let mut s = raw(1);
         s.mechanics.currency_wars[0].row = Back;
@@ -181,22 +184,20 @@ fn abyss_counts_only_other_nihility_members_and_e2_lowers_requirement() {
         let mut b = build(1308);
         b.traces.b2 = true;
         b.eidolons = rank;
-        let mut s = raw(1);
-        s.mechanics.currency_wars.clear();
+        let mut party = vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)];
         let mut builds = vec![b];
         if others > 0 {
-            builds.push(CharacterBuild::new("ally", 1005));
+            builds.push(CharacterBuild::new(UnitId(1), 1005));
         }
         if others > 1 {
-            s.allies.push(unit("extra", 1.));
-            s.mechanics
-                .element_profiles
-                .insert("extra".into(), s.mechanics.element_profiles["ally"].clone());
-            builds.push(CharacterBuild::new("extra", 1507));
+            party.push((unit(UnitId(2), 1.), Front));
+            builds.push(CharacterBuild::new(UnitId(2), 1507));
         }
+        let mut s = raw_with_party(party, 1);
+        s.mechanics.currency_wars.clear();
         s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
             .unwrap();
-        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        let r = play(&s, &[(0, Basic, Some(s.waves[0][0].id))]);
         close(loss(&r, 0), expected);
     }
 }
@@ -236,16 +237,18 @@ fn abyss_counts_a_backline_nihility_but_not_an_inactive_kafka() {
         s.mechanics.currency_wars[1].row = Back;
         s.allies[0].stats.speed = 300.;
         s.install_lineup(
-            &[b, CharacterBuild::new("ally", ally)],
+            &[b, CharacterBuild::new(UnitId(1), ally)],
             TeamBuild::default(),
         )
         .unwrap();
         // 保留命途和站位，隔离千冶·刃的开场增益和攻击后附伤。
-        s.mechanics.triggers.retain(|t| t.owner != "ally");
+        s.mechanics
+            .triggers
+            .retain(|t| t.owner != EventId::Unit(UnitId(1)));
         for triggers in s.mechanics.priority_triggers.values_mut() {
-            triggers.retain(|t| t.owner != "ally");
+            triggers.retain(|t| t.owner != EventId::Unit(UnitId(1)));
         }
-        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);
         close(loss(&r, 0), 10. * 2.1 * 1.5 * ratio);
     }
 }
@@ -259,25 +262,25 @@ fn technique_attacks_each_wave_and_only_once_per_wave() {
     phase.max_av = 1.;
     phase.waves[0][0].initial_hp = 10.;
     phase.mechanics.enemy_phases.insert(
-        "f0".into(),
+        UnitId(2),
         vec![EnemyPhase {
             max_hp: 12345.,
             ..Default::default()
         }],
     );
     let result = simulate(&install(phase, b.clone()), 42).unwrap();
-    close(state(&result, "f0").hp, 12345.);
+    close(state(&result, UnitId(2)).hp, 12345.);
     let mut second = s.waves[0][0].clone();
-    second.id = "next".into();
+    second.id = UnitId(3);
     s.mechanics
         .element_profiles
-        .insert("next".into(), s.mechanics.element_profiles["f0"].clone());
+        .insert(UnitId(3), s.mechanics.element_profiles[&UnitId(2)].clone());
     s.waves.push(vec![second]);
     s.waves[0][0].initial_hp = 10.;
     s.ally_skill_points.initial = 0;
     let r = simulate(&install(s, b), 42).unwrap();
-    assert!(!state(&r, "f0").alive);
-    close(state(&r, "next").hp, 99970.);
+    assert!(!state(&r, UnitId(2)).alive);
+    close(state(&r, UnitId(3)).hp, 99970.);
 }
 #[test]
 fn second_eidolon_and_ex_rank_stack_without_changing_each_others_unlocks() {
@@ -288,7 +291,10 @@ fn second_eidolon_and_ex_rank_stack_without_changing_each_others_unlocks() {
     s.allies[1].stats.speed = 90.;
     s.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
     s.max_actions = 3;
-    let r = play(&install(s, b), &[(0, Basic, Some("f0")), (1, Basic, None)]);
+    let r = play(
+        &install(s, b),
+        &[(0, Basic, Some(UnitId(2))), (1, Basic, None)],
+    );
     close(dream(&r), 2.);
 }
 #[test]
@@ -311,7 +317,7 @@ fn seeded_runs_cover_all_eidolons_ex_rank_and_stars() {
         for stars in 1..=if id == 1308 { 1 } else { 3 } {
             for rank in 0..=6 {
                 for ex in [false, true] {
-                    let mut b = CharacterBuild::new("ach", id);
+                    let mut b = CharacterBuild::new(UnitId(0), id);
                     b.eidolons = rank;
                     b.ex_rank = ex;
                     b.stars = stars;
@@ -332,7 +338,7 @@ fn seeded_runs_cover_all_eidolons_ex_rank_and_stars() {
     }
 }
 
-fn knots(r: &BattleResult, id: &str) -> f64 {
+fn knots(r: &BattleResult, id: UnitId) -> f64 {
     state(r, id)
         .dynamic_values
         .get(&"acheron.knot".into())
@@ -348,11 +354,11 @@ fn multi_target_debuff_prefers_the_marked_enemy_over_the_first_enemy() {
     s.allies[1].actions = vec![action("debuff", vec![hex])];
     let r = play(
         &install(s, build(1308)),
-        &[(0, Skill, Some("f2")), (1, Basic, None)],
+        &[(0, Skill, Some(UnitId(4))), (1, Basic, None)],
     );
     close(dream(&r), 2.);
-    close(knots(&r, "f2"), 2.);
-    close(knots(&r, "f0"), 0.);
+    close(knots(&r, UnitId(4)), 2.);
+    close(knots(&r, UnitId(2)), 0.);
 }
 #[test]
 fn killing_a_holder_preserves_the_knots_without_generating_dream() {
@@ -365,11 +371,11 @@ fn killing_a_holder_preserves_the_knots_without_generating_dream() {
     )];
     let r = play(
         &install(s, build(1308)),
-        &[(0, Skill, Some("f1")), (1, Basic, Some("f1"))],
+        &[(0, Skill, Some(UnitId(3))), (1, Basic, Some(UnitId(3)))],
     );
-    assert!(!state(&r, "f1").alive);
+    assert!(!state(&r, UnitId(3)).alive);
     close(dream(&r), 1.);
-    close(knots(&r, "f0"), 1.);
+    close(knots(&r, UnitId(2)), 1.);
 }
 fn full(s: Scenario, mut b: CharacterBuild) -> Scenario {
     b.initial_energy = Some(9.);
@@ -378,13 +384,19 @@ fn full(s: Scenario, mut b: CharacterBuild) -> Scenario {
 
 fn mixed_resources(effects: Vec<Effect>) -> Scenario {
     let mut s = super::elation_scene(
-        vec![(unit("wolf", 100.), Front), (unit("ach", 90.), Front)],
+        vec![
+            (unit(UnitId(0), 100.), Front),
+            (unit(UnitId(1), 90.), Front),
+        ],
         1,
         true,
     );
     super::add_elements(&mut s, &[Element::Imaginary, Element::Thunder]);
     s.install_lineup(
-        &[super::elation_build("wolf", 1506), build(1308)],
+        &[
+            super::elation_build(UnitId(0), 1506),
+            super::build_at(UnitId(1), 1308, None),
+        ],
         super::elation_team(1.),
     )
     .unwrap();
@@ -412,9 +424,12 @@ fn one_effect_changes_both_resources_with_independent_limits() {
             },
         ]);
         let r = play(&s, &[(0, Skill, None)]);
-        close(dream(&r), expected_dream);
         close(
-            state(&r, "wolf").dynamic_values[&"silver_wolf_999/score".into()],
+            state(&r, UnitId(1)).ultimate_resource.unwrap(),
+            expected_dream,
+        );
+        close(
+            state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/score".into()],
             expected_score,
         );
     }
@@ -443,7 +458,7 @@ fn one_activation_two_legal_ultimates_and_independent_branch_payments() {
             .iter()
             .any(|o| o.actor == i && s.allies[i].actions[o.action].kind == Ultimate));
     }
-    for (owner, amount) in [("wolf", 60.), ("ach", 9.)] {
+    for (owner, amount) in [(UnitId(0), 60.), (UnitId(1), 9.)] {
         close(
             super::observed(&d, owner).ultimate_resource.unwrap(),
             amount,
@@ -455,16 +470,16 @@ fn one_activation_two_legal_ultimates_and_independent_branch_payments() {
         parent,
         &[
             (1, Ultimate, None),
-            (1, Ultimate, Some("f0")),
-            (1, Ultimate, Some("f0")),
-            (1, Ultimate, Some("f0")),
+            (1, Ultimate, Some(UnitId(2))),
+            (1, Ultimate, Some(UnitId(2))),
+            (1, Ultimate, Some(UnitId(2))),
         ],
     );
-    close(dream(&wolf), 9.);
-    close(dream(&ach), 0.);
+    close(state(&wolf, UnitId(1)).ultimate_resource.unwrap(), 9.);
+    close(state(&ach, UnitId(1)).ultimate_resource.unwrap(), 0.);
     for result in [&wolf, &ach] {
         close(
-            state(result, "wolf").dynamic_values[&"silver_wolf_999/score".into()],
+            state(result, UnitId(0)).dynamic_values[&"silver_wolf_999/score".into()],
             60.,
         );
     }
@@ -476,14 +491,14 @@ fn full_ultimate_on_one_enemy_spends_nine_and_gets_its_own_resistance_reduction(
         &s,
         &[
             (0, Ultimate, None),
-            (0, Ultimate, Some("f0")),
-            (0, Ultimate, Some("f0")),
-            (0, Ultimate, Some("f0")),
+            (0, Ultimate, Some(UnitId(2))),
+            (0, Ultimate, Some(UnitId(2))),
+            (0, Ultimate, Some(UnitId(2))),
         ],
     );
     close(loss(&r, 0), 37.2 * 1.2);
     close(dream(&r), 0.);
-    close(knots(&r, "f0"), 0.);
+    close(knots(&r, UnitId(2)), 0.);
     close(r.elapsed_av, 0.);
 }
 #[test]
@@ -495,15 +510,15 @@ fn overcap_is_limited_to_three_and_replenished_only_after_the_ultimate() {
         &s,
         &[
             (0, Ultimate, None),
-            (0, Ultimate, Some("f0")),
-            (0, Ultimate, Some("f0")),
-            (0, Ultimate, Some("f0")),
+            (0, Ultimate, Some(UnitId(2))),
+            (0, Ultimate, Some(UnitId(2))),
+            (0, Ultimate, Some(UnitId(2))),
         ],
     );
     close(dream(&r), 3.);
-    close(knots(&r, "f0"), 3.);
+    close(knots(&r, UnitId(2)), 3.);
     close(
-        state(&r, "ach").dynamic_values[&"acheron.overflow".into()],
+        state(&r, UnitId(0)).dynamic_values[&"acheron.overflow".into()],
         0.,
     );
 }
@@ -514,7 +529,7 @@ fn technique_leaves_one_charge_after_the_ultimate() {
     let s = full(raw(1), b);
     let r = simulate(&s, 42).unwrap();
     close(dream(&r), 1.);
-    close(knots(&r, "f0"), 1.);
+    close(knots(&r, UnitId(2)), 1.);
 }
 #[test]
 fn ordinary_attacks_do_not_execute_enemies_even_with_the_third_star() {
@@ -536,13 +551,13 @@ fn samidare_rolls_on_ordinary_targets_and_respects_elite_eligibility() {
             b.stars = stars;
             let mut s = raw(1);
             if elite {
-                s.mechanics.elite_enemies.insert("f0".into());
+                s.mechanics.elite_enemies.insert(UnitId(2));
             }
             let s = full(s, b);
             let mut kills = 0;
             for seed in 1..=120 {
                 let r = simulate(&s, seed).unwrap();
-                if !state(&r, "f0").alive {
+                if !state(&r, UnitId(2)).alive {
                     kills += 1;
                 }
             }
@@ -560,7 +575,7 @@ fn samidare_cannot_skip_the_next_boss_phase() {
     b.stars = 3;
     let mut s = raw(1);
     s.mechanics.enemy_phases.insert(
-        "f0".into(),
+        UnitId(2),
         vec![EnemyPhase {
             max_hp: 12345.,
             ..Default::default()
@@ -570,7 +585,7 @@ fn samidare_cannot_skip_the_next_boss_phase() {
     let mut changed = false;
     for seed in 1..=48 {
         let r = simulate(&s, seed).unwrap();
-        let boss = state(&r, "f0");
+        let boss = state(&r, UnitId(2));
         assert!(boss.alive);
         if boss.hp <= 12345. {
             close(boss.hp, 12345.);
@@ -602,7 +617,9 @@ mod slashes {
             .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
             .unwrap()
             .clone();
-        assert!(session.submit_targeted(d.id, op.clone(), "f0").is_err());
+        assert!(session
+            .submit_targeted(d.id, op.clone(), UnitId(2))
+            .is_err());
         session.submit(d.id, Some(op)).unwrap();
         d.id
     }
@@ -634,25 +651,34 @@ mod slashes {
         let mut root = BattleSession::new(&s, 42).unwrap();
         launch(&mut root, &s);
         let (first, op) = slash(&mut root, 1);
-        root.submit_targeted(first.id, op, "f0").unwrap();
+        root.submit_targeted(first.id, op, UnitId(2)).unwrap();
         let (second, op) = slash(&mut root, 2);
         let mut child = root.fork().unwrap();
         let (copied, child_op) = slash(&mut child, 2);
         assert_eq!(second.id, copied.id);
         assert_eq!(child_op, op);
-        child.submit_targeted(second.id, child_op, "f1").unwrap();
+        child
+            .submit_targeted(second.id, child_op, UnitId(3))
+            .unwrap();
         let (third_child, op_child) = slash(&mut child, 3);
-        root.submit_targeted(second.id, op, "f2").unwrap();
+        root.submit_targeted(second.id, op, UnitId(4)).unwrap();
         let (third_root, op_root) = slash(&mut root, 3);
         assert_eq!(third_root.id, third_child.id);
-        let hp = |d: &Decision, id: &str| super::super::observed(d, id).hp;
+        let hp = |d: &Decision, id: UnitId| super::super::observed(d, id).hp;
         // 引爆集真赤会额外伤害全体。比较同一分支的两个目标，只保留本刀直伤。
-        close(hp(&third_child, "f2") - hp(&third_child, "f1"), 2.4 * 1.2);
-        close(hp(&third_root, "f1") - hp(&third_root, "f2"), 2.4 * 1.2);
+        close(
+            hp(&third_child, UnitId(4)) - hp(&third_child, UnitId(3)),
+            2.4 * 1.2,
+        );
+        close(
+            hp(&third_root, UnitId(3)) - hp(&third_root, UnitId(4)),
+            2.4 * 1.2,
+        );
         child
-            .submit_targeted(third_child.id, op_child, "f2")
+            .submit_targeted(third_child.id, op_child, UnitId(4))
             .unwrap();
-        root.submit_targeted(third_root.id, op_root, "f1").unwrap();
+        root.submit_targeted(third_root.id, op_root, UnitId(3))
+            .unwrap();
         for result in [finish(root), finish(child)] {
             close(dream(&result), 0.);
             for i in 0..3 {
@@ -665,15 +691,16 @@ mod slashes {
         let s = full(raw(3), build(1308));
         let mut battle = BattleSession::new(&s, 42).unwrap();
         let mut previous = launch(&mut battle, &s);
+        let unknown = UnitId(5);
         let mut old_hp = 100000.;
-        for (i, target) in ["f0", "f1", "f2"].into_iter().enumerate() {
+        for (i, target) in [UnitId(2), UnitId(3), UnitId(4)].into_iter().enumerate() {
             let (d, op) = slash(&mut battle, i + 1);
             assert!(d.id > previous);
             let current = d
                 .observation
                 .units
                 .iter()
-                .find(|u| u.id == "f0")
+                .find(|u| u.id == UnitId(2))
                 .unwrap()
                 .hp;
             if i == 0 {
@@ -684,12 +711,12 @@ mod slashes {
             old_hp = current;
             assert_eq!(
                 battle.legal_primary_targets(d.id, &op).unwrap(),
-                ["f0", "f1", "f2"]
+                [UnitId(2), UnitId(3), UnitId(4)]
             );
             assert!(battle.submit(d.id, None).is_err());
             assert!(battle.submit(previous, Some(op.clone())).is_err());
-            assert!(battle.submit_targeted(d.id, op.clone(), "ally").is_err());
-            assert!(battle.submit_targeted(d.id, op.clone(), "unknown").is_err());
+            assert!(battle.submit_targeted(d.id, op.clone(), UnitId(1)).is_err());
+            assert!(battle.submit_targeted(d.id, op.clone(), unknown).is_err());
             assert!(battle
                 .submit(
                     d.id,
@@ -715,7 +742,7 @@ mod slashes {
     fn second_slash_can_follow_the_six_transferred_knots_and_reject_a_dead_target() {
         let mut s = raw(3);
         s.waves[0][0].initial_hp = 1.;
-        s.mechanics.elite_enemies.insert("f0".into());
+        s.mechanics.elite_enemies.insert(UnitId(2));
         let s = full(s, build(1308));
         let mut battle = BattleSession::new(&s, 42).unwrap();
         launch(&mut battle, &s);
@@ -726,29 +753,29 @@ mod slashes {
             .iter()
             .find(|u| u.dynamic_values.get(&"acheron.knot".into()) == Some(&9.))
             .unwrap();
-        assert_eq!(target.id, "f0");
-        battle.submit_targeted(d.id, op, &target.id).unwrap();
+        assert_eq!(target.id, UnitId(2));
+        battle.submit_targeted(d.id, op, target.id).unwrap();
         let (d, op) = slash(&mut battle, 2);
         assert!(
             !d.observation
                 .units
                 .iter()
-                .find(|u| u.id == "f0")
+                .find(|u| u.id == UnitId(2))
                 .unwrap()
                 .alive
         );
         assert_eq!(
             battle.legal_primary_targets(d.id, &op).unwrap(),
-            ["f1", "f2"]
+            [UnitId(3), UnitId(4)]
         );
-        assert!(battle.submit_targeted(d.id, op.clone(), "f0").is_err());
+        assert!(battle.submit_targeted(d.id, op.clone(), UnitId(2)).is_err());
         let survivor = d
             .observation
             .units
             .iter()
             .find(|u| u.alive && u.dynamic_values.get(&"acheron.knot".into()) == Some(&6.))
             .unwrap();
-        battle.submit_targeted(d.id, op, &survivor.id).unwrap();
+        battle.submit_targeted(d.id, op, survivor.id).unwrap();
         let (d, op) = slash(&mut battle, 3);
         let struck = d
             .observation
@@ -760,7 +787,7 @@ mod slashes {
         assert!(struck.hp < survivor.hp);
         battle.submit(d.id, Some(op)).unwrap();
         let r = finish(battle);
-        close(knots(&r, &survivor.id), 0.);
+        close(knots(&r, survivor.id), 0.);
     }
     #[test]
     fn last_kill_does_not_wait_for_targets_or_spend_extra_actions() {
@@ -770,9 +797,9 @@ mod slashes {
         let mut battle = BattleSession::new(&s, 42).unwrap();
         launch(&mut battle, &s);
         let (d, op) = slash(&mut battle, 1);
-        battle.submit_targeted(d.id, op, "f0").unwrap();
+        battle.submit_targeted(d.id, op, UnitId(2)).unwrap();
         let r = finish(battle);
-        assert!(!state(&r, "f0").alive);
+        assert!(!state(&r, UnitId(2)).alive);
         close(dream(&r), 0.);
     }
     #[test]
@@ -794,7 +821,7 @@ mod slashes {
     #[test]
     fn four_remaining_knots_join_two_existing_ones_instead_of_an_unmarked_enemy() {
         let mut s = raw(3);
-        s.mechanics.elite_enemies.insert("f0".into());
+        s.mechanics.elite_enemies.insert(UnitId(2));
         s.waves[0][0].initial_hp = 1.;
         let mut b = build(1308);
         b.initial_energy = Some(7.);
@@ -821,11 +848,13 @@ mod slashes {
                 .iter()
                 .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Skill)
                 .unwrap();
-            session.submit_targeted(d.id, skill.clone(), "f2").unwrap();
+            session
+                .submit_targeted(d.id, skill.clone(), UnitId(4))
+                .unwrap();
             casts += 1;
         }
         assert_eq!(casts, 2);
-        let read = |d: &Decision, id: &str| {
+        let read = |d: &Decision, id: UnitId| {
             d.observation
                 .units
                 .iter()
@@ -836,7 +865,7 @@ mod slashes {
                 .copied()
                 .unwrap_or(0.)
         };
-        for (index, target) in [(1, "f0"), (2, "f2"), (3, "f2")] {
+        for (index, target) in [(1, UnitId(2)), (2, UnitId(4)), (3, UnitId(4))] {
             let d = next(&mut session);
             assert_eq!(d.point, DecisionPoint::SegmentTarget);
             let expected = match index {
@@ -844,7 +873,7 @@ mod slashes {
                 2 => [0., 0., 6.],
                 _ => [0., 0., 3.],
             };
-            for (id, n) in ["f0", "f1", "f2"].into_iter().zip(expected) {
+            for (id, n) in [UnitId(2), UnitId(3), UnitId(4)].into_iter().zip(expected) {
                 close(read(&d, id), n);
             }
             session
@@ -877,7 +906,7 @@ mod slashes {
         for i in 1..=3 {
             let (d, op) = slash(&mut session, i);
             assert!(session.submit(d.id, Some(other.clone())).is_err());
-            session.submit_targeted(d.id, op, "f0").unwrap();
+            session.submit_targeted(d.id, op, UnitId(2)).unwrap();
         }
         let d = next(&mut session);
         assert!(d.legal.contains(&other));
@@ -885,7 +914,7 @@ mod slashes {
             d.observation
                 .units
                 .iter()
-                .find(|u| u.id == "f0")
+                .find(|u| u.id == UnitId(2))
                 .unwrap()
                 .hp,
             100000. - 37.2 * 1.2,
@@ -907,11 +936,11 @@ mod slashes {
         use serde_json::json;
         let mut s = raw(2);
         s.waves[0][0].initial_hp = 1.;
-        s.mechanics.elite_enemies.insert("f0".into());
+        s.mechanics.elite_enemies.insert(UnitId(2));
         let file =
             ScenarioFile::from_slice(&serde_json::to_vec(&full(s, build(1308))).unwrap()).unwrap();
-        let step = |point: &str, target: Option<&str>| {
-            let mut choice = json!({"kind":"action","actor":"ach","action":"acheron.ultimate"});
+        let step = |point: &str, target: Option<UnitId>| {
+            let mut choice = json!({"kind":"action","actor":UnitId(0),"action":"acheron.ultimate"});
             if let Some(id) = target {
                 choice["target"] = json!(id);
             }
@@ -919,8 +948,8 @@ mod slashes {
         };
         let mut steps = vec![
             step("insert", None),
-            step("segment_target", Some("f0")),
-            step("segment_target", Some("f1")),
+            step("segment_target", Some(UnitId(2))),
+            step("segment_target", Some(UnitId(3))),
             step("segment_target", None),
         ];
         let run = |steps: &[serde_json::Value]| {
@@ -934,9 +963,9 @@ mod slashes {
             assert_eq!(
                 entry["legal"][0]["primary_targets"],
                 if i == 1 {
-                    json!(["f0", "f1"])
+                    json!([UnitId(2), UnitId(3)])
                 } else {
-                    json!(["f1"])
+                    json!([UnitId(3)])
                 }
             );
             assert!(entry["event_end"].as_u64().unwrap() > entry["event_start"].as_u64().unwrap());
@@ -954,7 +983,7 @@ mod slashes {
             );
         }
         assert!(run(&steps[..3]).is_err());
-        steps[2] = step("segment_target", Some("f0"));
+        steps[2] = step("segment_target", Some(UnitId(2)));
         assert!(run(&steps).is_err());
     }
 }
@@ -964,14 +993,14 @@ fn six_eidolons_convert_the_basic_to_ultimate_damage_without_unlocking_ex_rank()
     b.eidolons = 6;
     let mut s = raw(1);
     s.allies[0].stats.crit_damage = 0.;
-    let r = play(&install(s, b), &[(0, Basic, Some("f0"))]);
+    let r = play(&install(s, b), &[(0, Basic, Some(UnitId(2)))]);
     close(loss(&r, 0), 11. * 1.2 * 1.08);
 }
 #[test]
 fn fourth_rank_does_not_charge_on_wave_entry_for_any_number_of_enemies() {
     let mut b = build(1308);
     b.eidolons = 4;
-    let r = play(&install(raw(5), b), &[(0, Basic, Some("f0"))]);
+    let r = play(&install(raw(5), b), &[(0, Basic, Some(UnitId(2)))]);
     close(dream(&r), 1.);
 }
 #[test]
@@ -992,7 +1021,7 @@ fn kafkas_teamwide_shock_and_acherons_ex_followup_are_distinct_sources() {
             let mut b = build(1308);
             b.traces.b1 = true;
             b.ex_rank = extra;
-            let mut peer = CharacterBuild::new("ally", 1005);
+            let mut peer = CharacterBuild::new(UnitId(1), 1005);
             peer.initial_energy = Some(120.);
             peer.traces = Traces {
                 b1: false,
@@ -1011,7 +1040,10 @@ fn kafkas_teamwide_shock_and_acherons_ex_followup_are_distinct_sources() {
             let total = if extra { 7. } else { 6. };
             close(dream(&r), total);
             close(
-                ["f0", "f1", "f2"].into_iter().map(|id| knots(&r, id)).sum(),
+                [UnitId(2), UnitId(3), UnitId(4)]
+                    .into_iter()
+                    .map(|id| knots(&r, id))
+                    .sum(),
                 total,
             );
         }
@@ -1022,14 +1054,14 @@ fn kafkas_teamwide_shock_and_acherons_ex_followup_are_distinct_sources() {
 fn ordinary_energy_from_huohuo_cannot_fill_either_slot() {
     let mut b = build(1308);
     b.traces.b1 = true;
-    let mut peer = CharacterBuild::new("ally", 1217);
+    let mut peer = CharacterBuild::new(UnitId(1), 1217);
     peer.initial_energy = Some(140.);
     let mut s = raw(1);
     s.mechanics.currency_wars.clear();
     s.install_lineup(&[b, peer], TeamBuild::default()).unwrap();
     let r = play(&s, &[(1, Ultimate, None)]);
     close(dream(&r), 5.);
-    close(state(&r, "ach").energy, 0.);
+    close(state(&r, UnitId(0)).energy, 0.);
 }
 
 #[test]
@@ -1039,16 +1071,16 @@ fn free_ultimate_waives_payment_but_keeps_the_transformation_gate() {
         if actor == 0 {
             s.mechanics
                 .dynamic_values
-                .get_mut("wolf")
+                .get_mut(&UnitId(0))
                 .unwrap()
                 .insert("silver_wolf_999/score".into(), initial);
         } else {
-            s.mechanics.resources.get_mut("ach").unwrap().initial = initial;
+            s.mechanics.resources.get_mut(&UnitId(1)).unwrap().initial = initial;
         }
         let unit = &s.allies[actor];
         let ult = unit.actions.iter().find(|a| a.kind == Ultimate).unwrap();
         s.mechanics.triggers.push(Trigger {
-            owner: unit.id.clone(),
+            owner: unit.id.into(),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -1063,20 +1095,20 @@ fn free_ultimate_waives_payment_but_keeps_the_transformation_gate() {
         });
         let r = simulate(&s, 42).unwrap();
         if actor == 1 {
-            close(dream(&r), 4.);
+            close(state(&r, UnitId(1)).ultimate_resource.unwrap(), 4.);
             close(r.elapsed_av, 0.);
             assert!(loss(&r, 0) > 0.);
         } else if initial == 59. {
             close(r.elapsed_av, 0.);
-            close(state(&r, "wolf").ultimate_resource.unwrap(), 60.);
+            close(state(&r, UnitId(0)).ultimate_resource.unwrap(), 60.);
             close(
-                state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+                state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
                 3.,
             );
         } else {
             assert!(r.elapsed_av > 0.);
             close(
-                state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+                state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
                 0.,
             );
         }
@@ -1092,21 +1124,21 @@ fn finisher_clears_phasing_knots_before_restoring_only_the_overflow() {
             let mut s = full(raw(1), b);
             s.waves[0][0].initial_hp = 1.;
             s.mechanics.enemy_phases.insert(
-                "f0".into(),
+                UnitId(2),
                 vec![EnemyPhase {
                     max_hp: 12345.,
                     ..Default::default()
                 }],
             );
             let r = simulate(&s, 42).unwrap();
-            close(state(&r, "f0").hp, 12345.);
+            close(state(&r, UnitId(2)).hp, 12345.);
             close(dream(&r), expected);
-            close(knots(&r, "f0"), expected);
+            close(knots(&r, UnitId(2)), expected);
             close(
-                state(&r, "ach").dynamic_values[&"acheron.pending_knots".into()],
+                state(&r, UnitId(0)).dynamic_values[&"acheron.pending_knots".into()],
                 0.,
             );
-            let marks = state(&r, "f0")
+            let marks = state(&r, UnitId(2))
                 .modifiers
                 .iter()
                 .filter(|m| m.id == "acheron.knot")
@@ -1121,19 +1153,19 @@ fn finisher_clears_phasing_knots_before_restoring_only_the_overflow() {
         let mut s = full(raw(2), b);
         s.waves[0][0].initial_hp = 1.;
         s.mechanics.enemy_phases.insert(
-            "f0".into(),
+            UnitId(2),
             vec![EnemyPhase {
                 max_hp: 12345.,
                 ..Default::default()
             }],
         );
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "f0").hp, 12345.);
+        close(state(&r, UnitId(2)).hp, 12345.);
         close(dream(&r), 3.);
-        close(knots(&r, "f0"), 0.);
-        close(knots(&r, "f1"), 3.);
+        close(knots(&r, UnitId(2)), 0.);
+        close(knots(&r, UnitId(3)), 3.);
         close(
-            state(&r, "ach").dynamic_values[&"acheron.pending_knots".into()],
+            state(&r, UnitId(0)).dynamic_values[&"acheron.pending_knots".into()],
             0.,
         );
     }
@@ -1146,7 +1178,7 @@ fn phasing_enemy_loses_debuff_priority_but_keeps_existing_knots() {
     s.max_actions = 4;
     s.waves[0][0].initial_hp = 100.;
     s.mechanics.enemy_phases.insert(
-        "f0".into(),
+        UnitId(2),
         vec![EnemyPhase {
             max_hp: 12345.,
             ..Default::default()
@@ -1160,18 +1192,18 @@ fn phasing_enemy_loses_debuff_priority_but_keeps_existing_knots() {
     let r = play(
         &install(s, build(1308)),
         &[
-            (0, Skill, Some("f0")),
-            (1, Basic, Some("f0")),
-            (0, Basic, Some("f1")),
-            (1, Basic, Some("f1")),
+            (0, Skill, Some(UnitId(2))),
+            (1, Basic, Some(UnitId(2))),
+            (0, Basic, Some(UnitId(3))),
+            (1, Basic, Some(UnitId(3))),
         ],
     );
-    close(state(&r, "f0").hp, 12345.);
+    close(state(&r, UnitId(2)).hp, 12345.);
     close(dream(&r), 3.);
-    close(knots(&r, "f0"), 1.);
-    close(knots(&r, "f1"), 2.);
+    close(knots(&r, UnitId(2)), 1.);
+    close(knots(&r, UnitId(3)), 2.);
     close(
-        state(&r, "f0").dynamic_values[&"acheron.debuff_score".into()],
+        state(&r, UnitId(2)).dynamic_values[&"acheron.debuff_score".into()],
         0.,
     );
 }

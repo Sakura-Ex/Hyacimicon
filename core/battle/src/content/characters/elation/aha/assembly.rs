@@ -36,7 +36,7 @@ pub(crate) fn prepare(input: &CharacterBuild, team: &Team) -> AhaBuild {
             .input
             .scores
             .iter()
-            .map(|(id, score)| (id.clone(), score.carry_weight))
+            .map(|(id, score)| (*id, score.carry_weight))
             .collect(),
     }
 }

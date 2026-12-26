@@ -29,9 +29,9 @@ fn stats(attack: f64, speed: f64) -> Stats {
     }
 }
 
-fn unit(id: &str, attack: f64, speed: f64) -> Unit {
+fn unit(id: UnitId, attack: f64, speed: f64) -> Unit {
     Unit {
-        id: id.into(),
+        id,
         stats: stats(attack, speed),
         initial_hp: 100.0,
         initial_energy: 0.0,
@@ -69,8 +69,8 @@ fn scenario(ally_attack: f64, enemy_attack: f64) -> Scenario {
             initial: 0,
             maximum: 5,
         },
-        allies: vec![unit("ally", ally_attack, 200.0)],
-        waves: vec![vec![unit("enemy", enemy_attack, 100.0)]],
+        allies: vec![unit(UnitId(0), ally_attack, 200.0)],
+        waves: vec![vec![unit(UnitId(1), enemy_attack, 100.0)]],
     }
 }
 
@@ -311,7 +311,7 @@ fn batch_summaries_match_full_results_through_revival_and_refills() {
             hp_fraction: 0.5,
             av_penalty: 7.,
         });
-        let next = unit("next", 0., 80.);
+        let next = unit(UnitId(2), 0., 80.);
         if queued {
             input.waves[0].push(next);
             input.mechanics.queue_capacity = Some(1);

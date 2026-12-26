@@ -82,9 +82,9 @@ pub struct AhaBuild {
     /// 开场行动提前，并按速度档位提高欢愉度。
     pub point_b3: bool,
     /// 按队员实例编号记录令使追加伤害的属性。
-    pub ally_elements: BTreeMap<String, Element>,
+    pub ally_elements: BTreeMap<UnitId, Element>,
     /// 组装方提供含装备修正的 DamageCarry 权重，同权重按编队顺序。
-    pub carry_weights: BTreeMap<String, f64>,
+    pub carry_weights: BTreeMap<UnitId, f64>,
     /// 启用韧性时传入我方击破面板，削韧按显示单位。
     pub break_damage: Option<BreakDamage>,
 }
@@ -114,7 +114,7 @@ fn support_used(n: f64) -> Effect {
     aha_keys::SUPPORT_USED.set(value(n))
 }
 /// 以阿哈为持有者监听事件，由调用方限定事件主体和动作。
-fn trigger(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn trigger(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
@@ -127,7 +127,7 @@ fn trigger(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     }
 }
 /// 指定动作完成时为施放者增加一点愿望。
-pub(crate) fn wish_after(owner: &str, id: ActionKey) -> Trigger {
+pub(crate) fn wish_after(owner: UnitId, id: ActionKey) -> Trigger {
     Trigger {
         subject: Some(owner.into()),
         action: Some(id.into()),
@@ -257,7 +257,7 @@ impl Finale {
 }
 
 /// 由加级后的技能等级和行迹构造本体，压轴由各形态单独安装。
-pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
+pub(crate) fn base(owner: UnitId, b: &AhaBuild) -> Result<BaseKit, String> {
     if !(1..=15).contains(&b.elation_level) {
         return Err("invalid elation level".into());
     }

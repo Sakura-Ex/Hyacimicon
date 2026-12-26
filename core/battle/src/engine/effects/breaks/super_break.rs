@@ -20,8 +20,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 先固定本段转化资格和倍率，避免击破回调新增或移除的状态倒改本段。
     pub(super) fn super_break_snapshot(
         &mut self,
-        actor: usize,
-        victim: usize,
+        actor: UnitId,
+        victim: UnitId,
         reduction: f64,
         mode: Reduction,
         broken: bool,
@@ -35,12 +35,12 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(None);
         };
-        let modifiers = &self.units[actor].modifiers;
+        let modifiers = &self.units[actor.index()].modifiers;
         let early = Property::SuperBreakBeforeBreak;
         if reduction == 0.
             || (!broken
                 && modifiers.delta(early)? <= 0.
-                && self.units[victim].modifiers.delta(early)? <= 0.)
+                && self.units[victim.index()].modifiers.delta(early)? <= 0.)
         {
             return Ok(None);
         }
@@ -65,7 +65,7 @@ impl<F: DamageFormula> State<'_, F> {
         )?;
         let factor = self.formula.snapshot_break_factor(actor, &self.units)?;
         if grouped {
-            let lives = self.units[victim].revivals_left;
+            let lives = self.units[victim.index()].revivals_left;
             let pending = &mut self.attack.group_super_breaks;
             let skill = finite(base * factor * grants.skill, "skill super break")?;
             let trace = finite(base * factor * grants.trace, "trace super break")?;
@@ -96,13 +96,13 @@ impl<F: DamageFormula> State<'_, F> {
     /// 按目标依次结算技能和行迹。目标复活后跳过复活前积累的伤害。
     pub(in crate::engine) fn finish_group_super_breaks(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         for item in std::mem::take(&mut self.attack.group_super_breaks) {
             let victim = item.victim;
             for base in [item.skill, item.trace] {
-                let unit = &self.units[victim];
+                let unit = &self.units[victim.index()];
                 if !unit.alive() || unit.revivals_left != item.lives {
                     break;
                 }
@@ -117,14 +117,14 @@ impl<F: DamageFormula> State<'_, F> {
     /// 按技能、各状态的顺序逐笔结算。目标死亡或复活后停止本段剩余伤害。
     pub(super) fn apply_super_break(
         &mut self,
-        actor: usize,
-        victim: usize,
+        actor: UnitId,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         snapshot: SuperBreakSnapshot,
     ) -> Result<(), String> {
-        let lives = self.units[victim].revivals_left;
+        let lives = self.units[victim.index()].revivals_left;
         for ratio in snapshot.skill.into_iter().chain(snapshot.grants) {
-            let unit = &self.units[victim];
+            let unit = &self.units[victim.index()];
             if !unit.alive() || unit.revivals_left != lives {
                 break;
             }
@@ -143,8 +143,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 每笔超击破单独读取目标防御和易伤，并在下一笔前完成损血回调。
     fn deal_super_break(
         &mut self,
-        actor: usize,
-        victim: usize,
+        actor: UnitId,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
         base: f64,

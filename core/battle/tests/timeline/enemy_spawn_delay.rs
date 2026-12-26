@@ -8,10 +8,13 @@ use common::{action, close, damage, scenario, state, unit};
 
 #[test]
 fn enemy_birth_distance_is_set_before_wave_start_without_affecting_allies() {
-    let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 100.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 100.0)]],
+    );
     input.mechanics.enemy_spawn_delay_ratios = vec![0.3];
     input.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event: BattleEvent::WaveStart,
         subject: None,
         action: None,
@@ -35,7 +38,10 @@ fn enemy_birth_distance_is_set_before_wave_start_without_affecting_allies() {
 
 #[test]
 fn invalid_spawn_delay_ratios_fail_before_opening() {
-    let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 100.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 100.0)]],
+    );
     for invalid in [-0.1, f64::NAN, f64::INFINITY, f64::MAX] {
         input.mechanics.enemy_spawn_delay_ratios = vec![0.3, invalid];
         assert_eq!(
@@ -48,13 +54,13 @@ fn invalid_spawn_delay_ratios_fail_before_opening() {
 #[test]
 fn finite_spawn_distance_that_overflows_waiting_av_is_rejected_for_every_seed() {
     let mut input = scenario(
-        vec![unit("hero", 100.0)],
-        vec![vec![unit("current", 100.0)], vec![unit("slow_future", 0.1)]],
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 100.0)], vec![unit(UnitId(2), 0.1)]],
     );
     input.mechanics.enemy_spawn_delay_ratios = vec![0.3, 1e304];
     assert_eq!(
         BattleSession::new(&input, 31).err().unwrap(),
-        "enemy spawn delay requires positive speed and finite waiting AV for \"slow_future\"",
+        "enemy spawn delay requires positive speed and finite waiting AV for UnitId(2)",
     );
 }
 
@@ -70,10 +76,13 @@ fn opening_effects_cannot_make_a_configured_enemy_axis_nonfinite() {
             target: Target::AllEnemies,
         },
     ] {
-        let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 100.0)]]);
+        let mut input = scenario(
+            vec![unit(UnitId(0), 100.0)],
+            vec![vec![unit(UnitId(1), 100.0)]],
+        );
         input.mechanics.enemy_spawn_delay_ratios = vec![1e304];
         input.mechanics.triggers.push(Trigger {
-            owner: "hero".into(),
+            owner: UnitId(0).into(),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -84,7 +93,7 @@ fn opening_effects_cannot_make_a_configured_enemy_axis_nonfinite() {
         });
         assert_eq!(
             BattleSession::new(&input, 31).err().unwrap(),
-            "enemy spawn delay requires positive speed and finite waiting AV for \"enemy\"",
+            "enemy spawn delay requires positive speed and finite waiting AV for UnitId(1)",
         );
         input.mechanics.enemy_spawn_delay_ratios.clear();
         assert!(BattleSession::new(&input, 31).is_ok());
@@ -93,23 +102,23 @@ fn opening_effects_cannot_make_a_configured_enemy_axis_nonfinite() {
 
 #[test]
 fn a_revived_enemy_does_not_take_a_new_birth_delay() {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("strike", vec![damage(1000.0, Target::AllEnemies)])];
-    let mut enemy = unit("enemy", 1.0);
+    let mut enemy = unit(UnitId(1), 1.0);
     enemy.revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
         av_penalty: 0.0,
     });
-    let mut input = scenario(vec![hero], vec![vec![enemy, unit("queued", 1.0)]]);
+    let mut input = scenario(vec![hero], vec![vec![enemy, unit(UnitId(2), 1.0)]]);
     input.max_av = 105.0;
     input.mechanics.queue_capacity = Some(1);
     input.mechanics.enemy_spawn_delay_ratios = vec![0.2];
 
     let result = battle_core::engine::simulate(&input, 3).unwrap();
-    close(state(&result, "enemy").remaining_distance, 11_895.0);
-    assert_eq!(state(&result, "enemy").revivals_left, 0);
-    assert_eq!(result.queue.unwrap().active_slots, [Some("enemy".into())]);
+    close(state(&result, UnitId(1)).remaining_distance, 11_895.0);
+    assert_eq!(state(&result, UnitId(1)).revivals_left, 0);
+    assert_eq!(result.queue.unwrap().active_slots, [Some(UnitId(1))]);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -122,14 +131,14 @@ mod replay {
     use serde_json::{json, Value};
 
     fn replay_file(queued: bool) -> ScenarioFile {
-        let mut hero = unit("hero", 100.0);
+        let mut hero = unit(UnitId(0), 100.0);
         hero.actions = vec![action("strike", vec![damage(1000.0, Target::AllEnemies)])];
         let mut input = scenario(
             vec![hero],
             if queued {
-                vec![vec![unit("same", 1.0), unit("same", 1.0)]]
+                vec![vec![unit(UnitId(1), 1.0), unit(UnitId(2), 1.0)]]
             } else {
-                vec![vec![unit("same", 1.0)], vec![unit("same", 1.0)]]
+                vec![vec![unit(UnitId(1), 1.0)], vec![unit(UnitId(2), 1.0)]]
             },
         );
         input.max_av = 100.0;
@@ -145,7 +154,7 @@ mod replay {
             "random_outcomes": draws,
             "steps": [
                 {"point":"insert","choice":{"kind":"skip"}},
-                {"point":"normal_turn","choice":{"kind":"action","actor":"hero","action":"strike"}}
+                {"point":"normal_turn","choice":{"kind":"action","actor":0,"action":"strike"}}
             ]
         }))
         .unwrap()
@@ -154,8 +163,8 @@ mod replay {
     #[test]
     fn recorded_spawn_draws_apply_in_birth_order_on_refill_and_wave_transition() {
         let operations = script(json!([
-            {"actor":"same","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}},
-            {"step":1,"actor":"same","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":1}}
+            {"actor":1,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}},
+            {"step":1,"actor":2,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":1}}
         ]));
         for queued in [false, true] {
             let input = replay_file(queued);
@@ -190,8 +199,8 @@ mod replay {
         let operations: ReplayScript = serde_json::from_value(json!({
             "schema_version": 1,
             "random_outcomes": [
-                {"actor":"same","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}},
-                {"actor":"same","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":1}}
+                {"actor":1,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}},
+                {"actor":2,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":1}}
             ],
             "steps": [{"point":"insert","choice":{"kind":"skip"}}]
         }))
@@ -200,7 +209,7 @@ mod replay {
             let mut input = replay_file(queued);
             input.battle.max_av = 50.0;
             input.battle.mechanics.triggers.push(Trigger {
-                owner: "hero".into(),
+                owner: EventId::Unit(UnitId(0)),
                 event: BattleEvent::BattleStart,
                 subject: None,
                 action: None,
@@ -222,7 +231,7 @@ mod replay {
     fn strict_replay_rejects_missing_and_out_of_range_birth_options() {
         let input = replay_file(true);
         let missing = script(json!([{
-            "actor":"same","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}
+            "actor":1,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}
         }]));
         let error = replay(&input, 13, &missing).unwrap_err();
         assert!(
@@ -230,8 +239,18 @@ mod replay {
             "{error}"
         );
 
+        let wrong_actor = script(json!([
+            {"actor":1,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":0}},
+            {"step":1,"actor":1,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":1}}
+        ]));
+        let error = replay(&input, 13, &wrong_actor).unwrap_err();
+        assert!(
+            error.contains("random outcome 1 mismatch") && error.contains("enemy_spawn_delay"),
+            "{error}"
+        );
+
         let invalid = script(json!([{
-            "actor":"same","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":2}
+            "actor":1,"action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":2}
         }]));
         let error = replay(&input, 13, &invalid).unwrap_err();
         assert!(
@@ -242,15 +261,15 @@ mod replay {
 
     #[test]
     fn seeded_birth_draws_do_not_change_opening_target_and_critical_streams() {
-        let mut hero = unit("hero", 100.0);
+        let mut hero = unit(UnitId(0), 100.0);
         hero.stats.crit_rate = 0.5;
         let mut input = scenario(
             vec![hero],
-            vec![vec![unit("first", 100.0), unit("second", 100.0)]],
+            vec![vec![unit(UnitId(1), 100.0), unit(UnitId(2), 100.0)]],
         );
         input.max_actions = 0;
         input.mechanics.triggers.push(Trigger {
-            owner: "hero".into(),
+            owner: EventId::Unit(UnitId(0)),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -279,7 +298,7 @@ mod replay {
                 .collect::<Vec<_>>()
         };
         assert_eq!(hits(&base), hits(&delayed));
-        for id in ["first", "second"] {
+        for id in [UnitId(1), UnitId(2)] {
             let distance = state(&delayed, id).remaining_distance;
             assert!([13_000.0, 15_400.0, 16_200.0]
                 .iter()

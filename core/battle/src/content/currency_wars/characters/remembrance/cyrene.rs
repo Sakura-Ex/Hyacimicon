@@ -204,10 +204,11 @@ pub(crate) fn install(
         }];
         scene.add_opening(priority::EnterBattle::CharacterBuff, hp.clone());
         scene.add_trigger(Trigger {
-            subject: Some(input.owner.clone()),
-            ..Trigger::new(&input.owner, BattleEvent::Revive, hp)
+            subject: Some(input.owner.into()),
+            ..Trigger::new(input.owner, BattleEvent::Revive, hp)
         });
     }
+    let sprite = scene.next_memosprite_id();
     base::install_with_field(
         scene,
         input,
@@ -218,18 +219,9 @@ pub(crate) fn install(
         },
     )?;
 
-    let trigger = |event, effects| Trigger {
-        owner: input.owner.clone(),
-        event,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    };
+    let trigger = |event, effects| Trigger::new(input.owner, event, effects);
     scene.add_trigger(Trigger {
-        subject: Some(input.owner.clone()),
+        subject: Some(input.owner.into()),
         action: Some(base::ULTIMATE.into()),
         ..trigger(
             BattleEvent::BeforeSkillUse,
@@ -311,7 +303,7 @@ pub(crate) fn install(
             vec![record([0.08, 0.16, 0.32][i] + 0.08 * power)],
         ));
         scene.add_trigger(Trigger {
-            subject: Some(format!("{}/cyrene", input.owner)),
+            subject: Some(sprite.into()),
             ..trigger(
                 BattleEvent::ActionEnd,
                 vec![

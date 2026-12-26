@@ -74,7 +74,7 @@ pub(crate) fn skill_effects(b: &CharacterBuild, back: bool, team: &Team, s2: boo
         .paths
         .iter()
         .filter(|(_, path)| **path == CharacterPath::Harmony)
-        .map(|(id, _)| id.clone())
+        .map(|(id, _)| *id)
         .collect();
 
     effects.push(Effect::AdvanceWithSummons {

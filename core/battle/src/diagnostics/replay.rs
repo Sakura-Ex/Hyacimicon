@@ -6,10 +6,14 @@ use super::{
 use crate::{
     decision::{Decision, DecisionPoint, Observation, Operation},
     engine::{BattleSession, BattleStep, RecordedDraw},
+    model::{EventId, UnitId},
 };
 use serde::{Deserialize, Serialize};
 
 /// 按顺序提交到单场会话的诊断输入。
+///
+/// 操作中的执行者和主目标使用数值形式的战斗实例 ID。回放在每个决策点
+/// 将执行者与技能匹配到公开操作列表。事件还可用轴名或带主人和键的计时条。
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplayScript {
@@ -17,13 +21,14 @@ pub struct ReplayScript {
     schema_version: u32,
     /// 每个决策点所需的一个显式选择。
     steps: Vec<ScriptStep>,
-    /// Observed branch choices for a strict replay; omission uses the seed.
+    /// 严格回放按顺序消费记录，省略此字段时使用给定种子。
+    /// 单位使用公开实例号，开场独立事件的执行者使用场景配置的事件名。
     #[serde(default, deserialize_with = "deserialize_random_outcomes")]
     random_outcomes: Option<Vec<RecordedDraw>>,
-    /// State at the first decision or a battle that ended during opening.
+    /// 首个决策点的状态，开场结束战斗时核对终局。
     #[serde(default, deserialize_with = "provided_object")]
     expect_opening: Option<StateExpectation>,
-    /// Final outcome and state, including battles with no decisions.
+    /// 战斗结果及终局状态，也适用于没有决策点的战斗。
     #[serde(default, deserialize_with = "provided_object")]
     expect_result: Option<ResultExpectation>,
 }
@@ -45,7 +50,7 @@ struct ScriptStep {
     /// 可选的事件身份与数值检查，偏移以本步开始为基准。
     #[serde(default)]
     expect: Vec<ExpectedEvent>,
-    /// State after this submission advances to the next decision or finish.
+    /// 提交后推进至下一决策点或终局时的状态。
     #[serde(default, deserialize_with = "provided_object")]
     expect_after: Option<StateExpectation>,
 }
@@ -58,13 +63,13 @@ enum Choice {
     Skip {},
     /// 选择执行者和技能。
     Action {
-        /// 场景的单位 ID。
-        actor: String,
+        /// 本次决策中执行技能的战斗实例，重召后使用新实例。
+        actor: UnitId,
         /// 该单位的技能 ID。
         action: String,
-        /// Optional stable ID of the selected primary enemy or ally.
+        /// 手选敌方或友方主目标的战斗实例。
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        target: Option<String>,
+        target: Option<UnitId>,
     },
 }
 
@@ -76,10 +81,10 @@ struct ExpectedEvent {
     offset: usize,
     /// 预期事件类型。
     kind: String,
-    /// 事件执行者 ID。
-    actor: String,
-    /// 事件记录的目标 ID。
-    target: Option<String>,
+    /// 事件执行者，可以是单位、独立轴或计时条。
+    actor: EventId,
+    /// 事件目标，与执行者使用同一套身份。
+    target: Option<EventId>,
     /// 事件记录的技能 ID。
     action: Option<String>,
     /// 精确核对原始事件数值，单位与该事件的 `amount` 相同。
@@ -134,16 +139,16 @@ impl ExpectedEvent {
     }
 }
 
-/// 可读的合法操作，独立于运行时的索引。
+/// 回放按战斗实例和技能标识保存合法操作。
 #[derive(Debug, Serialize)]
 struct NamedOperation {
     /// 执行者 ID。
-    actor: String,
+    actor: UnitId,
     /// 技能 ID。
     action: String,
     /// 分段选人时，记录本次提交前可手选的目标 ID。
     #[serde(skip_serializing_if = "Option::is_none")]
-    primary_targets: Option<Vec<String>>,
+    primary_targets: Option<Vec<UnitId>>,
 }
 
 /// 单次决策的输入、提交前的观测与对应回放范围。
@@ -177,18 +182,18 @@ pub struct ReplayReport<'a> {
     battle: BattleReport,
     /// 按会话决策顺序排列的记录。
     steps: Vec<ReplayStep<'a>>,
-    /// All recorded outcomes were consumed on a successful strict replay.
+    /// 严格回放成功时，返回按顺序全部消费的随机记录。
     #[serde(skip_serializing_if = "Option::is_none")]
     random_outcomes: Option<&'a [RecordedDraw]>,
 }
 
 impl ReplayReport<'_> {
-    /// Borrow the result of the same session that produced the replay.
+    /// 读取生成本次回放的会话战果。
     pub fn battle_result(&self) -> &crate::model::BattleResult {
         &self.battle.result
     }
 
-    /// Read the state immediately before each scripted decision, in replay order.
+    /// 按脚本顺序读取每次提交前的观测。
     pub fn decision_observations(&self) -> impl Iterator<Item = &Observation> {
         self.steps.iter().map(|step| &step.observation)
     }
@@ -242,7 +247,7 @@ pub fn replay<'a>(
             .map_err(|error| format!("{context}: {error}"))?;
         session.set_random_step(index);
         let target = match &entry.choice {
-            Choice::Action { target, .. } => target.as_deref(),
+            Choice::Action { target, .. } => *target,
             Choice::Skip {} => None,
         };
         match (choice, target) {
@@ -299,7 +304,7 @@ pub fn replay<'a>(
     })
 }
 
-/// Check a snapshot at the same boundary already used by the replay loop.
+/// 复用回放循环已取得的决策或终局快照。
 fn verify_boundary(
     session: &BattleSession<'_>,
     next: Option<&Decision>,
@@ -324,7 +329,7 @@ fn advance(session: &mut BattleSession<'_>) -> Result<Option<Decision>, String> 
     }
 }
 
-/// 用当前在场单位读取合法操作的名字，保留合法列表顺序。
+/// 将公开操作位置转为战斗实例，保留合法列表顺序。
 fn named_operations(
     session: &BattleSession<'_>,
     decision: &Decision,
@@ -335,13 +340,12 @@ fn named_operations(
         .map(|op| {
             let (actor, action) = session.operation_names(op);
             let primary_targets = if decision.point == DecisionPoint::SegmentTarget {
-                let targets = session.legal_primary_targets(decision.id, op)?;
-                Some(targets.into_iter().map(str::to_owned).collect())
+                Some(session.legal_primary_targets(decision.id, op)?)
             } else {
                 None
             };
             Ok(NamedOperation {
-                actor: actor.into(),
+                actor,
                 action: action.into(),
                 primary_targets,
             })
@@ -349,7 +353,7 @@ fn named_operations(
         .collect()
 }
 
-/// 从同一决策的合法列表解析显式选择，报告不存在或歧义的名字。
+/// 用实例和技能标识匹配合法操作，提交时沿用原操作的公开位置。
 fn resolve_choice(
     choice: &Choice,
     operations: &[Operation],
@@ -364,9 +368,9 @@ fn resolve_choice(
         .filter(|(_, name)| &name.actor == actor && &name.action == action);
     let (selected, _) = matching
         .next()
-        .ok_or_else(|| format!("illegal operation {actor:?}/{action:?}"))?;
+        .ok_or_else(|| format!("illegal operation {actor}/{action:?}"))?;
     if matching.next().is_some() {
-        return Err(format!("ambiguous operation {actor:?}/{action:?}"));
+        return Err(format!("ambiguous operation {actor}/{action:?}"));
     }
     Ok(Some(selected.clone()))
 }

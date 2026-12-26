@@ -58,7 +58,7 @@ fn install_growth(
     scene.add_trigger(Trigger {
         subject: Some(scene.owner().into()),
         ..Trigger::new(
-            "",
+            scene.owner(),
             BattleEvent::ActionEnd,
             vec![when(
                 Condition::ActionKind {
@@ -101,7 +101,7 @@ fn back_bonuses(scene: &mut CharacterSetup<'_>, share: bool) -> Result<(), Strin
     )?;
     for event in [BattleEvent::MemospriteEnter, BattleEvent::Revive] {
         scene.add_trigger(Trigger::new(
-            "",
+            scene.owner(),
             event,
             vec![when(has(base::ZONE, Target::SelfUnit), share_bonus())],
         ));
@@ -109,7 +109,7 @@ fn back_bonuses(scene: &mut CharacterSetup<'_>, share: bool) -> Result<(), Strin
     scene.add_trigger(Trigger {
         subject: Some(scene.owner().into()),
         ..Trigger::new(
-            "",
+            scene.owner(),
             BattleEvent::TurnStart,
             vec![when(
                 Condition::Not {

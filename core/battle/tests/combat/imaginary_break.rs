@@ -26,10 +26,10 @@ fn imaginary(amount: f64, stance_unit: f64, target: Target) -> Effect {
 }
 
 fn battle(effects: Vec<Effect>, current_toughness: f64) -> Scenario {
-    let mut hero = unit("hero", 200.0);
+    let mut hero = unit(UnitId(0), 200.0);
     hero.stats.level = 80;
     hero.actions = vec![action("attack", effects)];
-    let mut enemy = unit("enemy", 100.0);
+    let mut enemy = unit(UnitId(1), 100.0);
     enemy.initial_hp = 10_000.0;
     enemy.stats.max_hp = enemy.initial_hp;
     enemy.stats.defense = 1000.0;
@@ -39,8 +39,8 @@ fn battle(effects: Vec<Effect>, current_toughness: f64) -> Scenario {
     input
         .mechanics
         .toughness
-        .insert("enemy".into(), current_toughness);
-    input.mechanics.max_toughness.insert("enemy".into(), 120.0);
+        .insert(UnitId(1), current_toughness);
+    input.mechanics.max_toughness.insert(UnitId(1), 120.0);
     input
 }
 
@@ -59,7 +59,7 @@ fn non_critical_break_keeps_break_bonus_without_lucky_hits() {
     });
     let result = simulate(&input, 42).unwrap();
     close(
-        state(&result, "enemy").hp,
+        state(&result, UnitId(1)).hp,
         50_000.0 - REFERENCE_DAMAGE * 1.875,
     );
 }
@@ -76,7 +76,7 @@ fn one_break_uses_full_toughness_after_partial_reduction() {
         10.0,
     );
     let result = simulate(&input, 42).unwrap();
-    let enemy = state(&result, "enemy");
+    let enemy = state(&result, UnitId(1));
     close(enemy.toughness, 0.0);
     close(enemy.hp, 10_000.0 - REFERENCE_DAMAGE);
 }
@@ -98,7 +98,7 @@ fn current_break_bonus_combines_with_the_opening_panel() {
     );
     s.allies[0].actions[0].effects = vec![buff, imaginary(10.0, 10.0, Target::EnemyLowestHp)];
     close(
-        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).hp,
         10_000.0 - REFERENCE_DAMAGE * 1.3,
     );
 }
@@ -117,7 +117,7 @@ fn imaginary_break_uses_the_active_defense_ratio() {
         ],
         10.0,
     );
-    input.mechanics.base_defense.insert("enemy".into(), 400.0);
+    input.mechanics.base_defense.insert(UnitId(1), 400.0);
     input.mechanics.modifier_definitions.insert(
         "defense_down".into(),
         ModifierDefinition {
@@ -132,7 +132,7 @@ fn imaginary_break_uses_the_active_defense_ratio() {
     );
     let result = simulate(&input, 42).unwrap();
     let reduced_damage = REFERENCE_DAMAGE * 2000.0 / 1800.0;
-    close(state(&result, "enemy").hp, 10_000.0 - reduced_damage);
+    close(state(&result, UnitId(1)).hp, 10_000.0 - reduced_damage);
 }
 
 #[test]
@@ -162,27 +162,24 @@ fn scoped_hits_use_each_targets_weakness_and_restore_nested_binding() {
         40.0,
     );
     let mut other = input.waves[0][0].clone();
-    other.id = "other".into();
+    other.id = UnitId(2);
     input.waves[0].push(other);
-    input.mechanics.toughness.insert("other".into(), 40.0);
-    input.mechanics.natural_weaknesses = [
-        ("enemy".into(), vec![Element::Imaginary]),
-        ("other".into(), vec![]),
-    ]
-    .into();
+    input.mechanics.toughness.insert(UnitId(2), 40.0);
+    input.mechanics.natural_weaknesses =
+        [(UnitId(1), vec![Element::Imaginary]), (UnitId(2), vec![])].into();
 
     let result = simulate(&input, 42).unwrap();
-    close(state(&result, "enemy").hp, 9955.0);
-    close(state(&result, "other").hp, 9955.0);
-    close(state(&result, "enemy").energy, 2.0);
-    close(state(&result, "other").energy, 2.0);
-    close(state(&result, "enemy").toughness, 25.0);
-    close(state(&result, "other").toughness, 40.0);
+    close(state(&result, UnitId(1)).hp, 9955.0);
+    close(state(&result, UnitId(2)).hp, 9955.0);
+    close(state(&result, UnitId(1)).energy, 2.0);
+    close(state(&result, UnitId(2)).energy, 2.0);
+    close(state(&result, UnitId(1)).toughness, 25.0);
+    close(state(&result, UnitId(2)).toughness, 40.0);
 
-    input.mechanics.natural_weaknesses.remove("other");
+    input.mechanics.natural_weaknesses.remove(&UnitId(2));
     assert_eq!(
         simulate(&input, 42).unwrap_err(),
-        "missing natural weaknesses for context target \"other\""
+        "missing natural weaknesses for context target UnitId(2)"
     );
 }
 
@@ -204,7 +201,7 @@ fn damage_requires_a_transition_and_explicit_opt_in() {
         let mut input = battle(vec![effect], current);
         input.mechanics.max_toughness.clear();
         let result = simulate(&input, 42).unwrap();
-        let enemy = state(&result, "enemy");
+        let enemy = state(&result, UnitId(1));
         close(enemy.toughness, remaining);
         close(enemy.hp, 10_000.0);
     }
@@ -213,7 +210,7 @@ fn damage_requires_a_transition_and_explicit_opt_in() {
 #[test]
 fn break_uses_resistance_and_vulnerability_with_an_explicit_stance_unit() {
     let mut input = battle(vec![imaginary(30.0, 30.0, Target::EnemyLowestHp)], 30.0);
-    input.mechanics.max_toughness.insert("enemy".into(), 360.0);
+    input.mechanics.max_toughness.insert(UnitId(1), 360.0);
     let source = &mut input.allies[0].stats;
     source.attack = 8000.0;
     source.crit_rate = 1.0;
@@ -226,7 +223,7 @@ fn break_uses_resistance_and_vulnerability_with_an_explicit_stance_unit() {
     enemy.vulnerability = 0.25;
     enemy.damage_reduction = 0.7;
     input.mechanics.element_profiles.insert(
-        "enemy".into(),
+        UnitId(1),
         ElementProfile {
             damage_bonus: Element::ALL
                 .into_iter()
@@ -248,22 +245,22 @@ fn break_uses_resistance_and_vulnerability_with_an_explicit_stance_unit() {
         },
     );
     let result = simulate(&input, 42).unwrap();
-    close(state(&result, "enemy").hp, 10_000.0 - 7417.370559375);
+    close(state(&result, UnitId(1)).hp, 10_000.0 - 7417.370559375);
 }
 
 #[test]
 fn opening_break_settles_damage_and_shield_for_each_target() {
     let mut input = battle(vec![], 10.0);
-    for id in ["other", "third"] {
+    for id in [UnitId(2), UnitId(3)] {
         let mut enemy = input.waves[0][0].clone();
-        enemy.id = id.into();
+        enemy.id = id;
         input.waves[0].push(enemy);
-        input.mechanics.toughness.insert(id.into(), 10.0);
-        input.mechanics.max_toughness.insert(id.into(), 120.0);
+        input.mechanics.toughness.insert(id, 10.0);
+        input.mechanics.max_toughness.insert(id, 120.0);
     }
     input.mechanics.triggers = vec![
         Trigger {
-            owner: "enemy".into(),
+            owner: UnitId(1).into(),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -280,7 +277,7 @@ fn opening_break_settles_damage_and_shield_for_each_target() {
             }],
         },
         Trigger {
-            owner: "hero".into(),
+            owner: UnitId(0).into(),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -291,8 +288,8 @@ fn opening_break_settles_damage_and_shield_for_each_target() {
         },
     ];
     let result = simulate(&input, 42).unwrap();
-    close(state(&result, "enemy").hp, 12_000.0 - REFERENCE_DAMAGE);
-    for id in ["other", "third"] {
+    close(state(&result, UnitId(1)).hp, 12_000.0 - REFERENCE_DAMAGE);
+    for id in [UnitId(2), UnitId(3)] {
         close(state(&result, id).hp, 10_000.0 - REFERENCE_DAMAGE);
     }
 }
@@ -308,9 +305,9 @@ fn break_damage_does_not_carry_over_after_a_listener_kills_and_revives_the_targe
         av_penalty: 25.0,
     });
     input.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event: BattleEvent::Break,
-        subject: Some("enemy".into()),
+        subject: Some(UnitId(1).into()),
         action: None,
         uses: 1,
         expires_on: None,
@@ -318,7 +315,7 @@ fn break_damage_does_not_carry_over_after_a_listener_kills_and_revives_the_targe
         effects: vec![common::damage(25_000.0, target)],
     });
     let result = simulate(&input, 42).unwrap();
-    let enemy = state(&result, "enemy");
+    let enemy = state(&result, UnitId(1));
     assert_eq!(enemy.revivals_left, 0);
     close(enemy.hp, 10_000.0);
 }
@@ -329,7 +326,7 @@ fn missing_max_toughness_is_reported_for_an_explicit_break() {
     input.mechanics.max_toughness.clear();
     assert_eq!(
         simulate(&input, 42).unwrap_err(),
-        "missing max_toughness for imaginary break target enemy"
+        "missing max_toughness for imaginary break target 1"
     );
 }
 
@@ -339,13 +336,13 @@ fn imaginary_toughness_rejects_an_invalid_current_gauge_before_reduction() {
     let oversized = battle(vec![imaginary(1.0, 30.0, target)], 360.0);
     assert_eq!(
         simulate(&oversized, 42).unwrap_err(),
-        "imaginary break target enemy current toughness 360 exceeds max_toughness 120"
+        "imaginary break target 1 current toughness 360 exceeds max_toughness 120"
     );
     for current in [-1.0, f64::INFINITY, f64::NAN] {
         let invalid = battle(vec![imaginary(10.0, 10.0, target)], current);
         assert_eq!(
             simulate(&invalid, 42).unwrap_err(),
-            "imaginary break target enemy current toughness must be finite and non-negative"
+            "imaginary break target 1 current toughness must be finite and non-negative"
         );
     }
 }
@@ -369,9 +366,9 @@ fn lethal_break_inside_a_hit_has_no_attack_type_and_restores_the_hits_type() {
     enemy.stats.max_hp = enemy.initial_hp;
     input.mechanics.triggers = vec![
         Trigger {
-            owner: "hero".into(),
+            owner: UnitId(0).into(),
             event: BattleEvent::Hit,
-            subject: Some("hero".into()),
+            subject: Some(UnitId(0).into()),
             action: None,
             uses: 1,
             expires_on: None,
@@ -379,9 +376,9 @@ fn lethal_break_inside_a_hit_has_no_attack_type_and_restores_the_hits_type() {
             effects: vec![imaginary(10.0, 10.0, target)],
         },
         Trigger {
-            owner: "hero".into(),
+            owner: UnitId(0).into(),
             event: BattleEvent::Hit,
-            subject: Some("hero".into()),
+            subject: Some(UnitId(0).into()),
             action: None,
             uses: 1,
             expires_on: None,
@@ -389,9 +386,9 @@ fn lethal_break_inside_a_hit_has_no_attack_type_and_restores_the_hits_type() {
             effects: vec![grant_on_direct(3.0)],
         },
         Trigger {
-            owner: "hero".into(),
+            owner: UnitId(0).into(),
             event: BattleEvent::Death,
-            subject: Some("enemy".into()),
+            subject: Some(UnitId(1).into()),
             action: None,
             uses: 1,
             expires_on: None,
@@ -400,13 +397,13 @@ fn lethal_break_inside_a_hit_has_no_attack_type_and_restores_the_hits_type() {
         },
     ];
     let result = simulate(&input, 42).unwrap();
-    assert!(!state(&result, "enemy").alive);
-    close(state(&result, "hero").energy, 3.0);
+    assert!(!state(&result, UnitId(1)).alive);
+    close(state(&result, UnitId(0)).energy, 3.0);
 
     input.allies[0].actions[0].effects = vec![common::damage(300.0, target)];
     let result = simulate(&input, 42).unwrap();
-    assert!(!state(&result, "enemy").alive);
-    close(state(&result, "hero").energy, 10.0);
+    assert!(!state(&result, UnitId(1)).alive);
+    close(state(&result, UnitId(0)).energy, 10.0);
 }
 
 #[test]
@@ -418,7 +415,7 @@ fn personal_damage_percent_also_scales_break_damage() {
     }];
     let result = simulate(&input, 42).unwrap();
     close(
-        state(&result, "enemy").hp,
+        state(&result, UnitId(1)).hp,
         10_000.0 - REFERENCE_DAMAGE * 0.5,
     );
 }

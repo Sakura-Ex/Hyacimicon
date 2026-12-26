@@ -11,14 +11,16 @@ use battle_core::{
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
+const TRAILBLAZER: UnitId = UnitId(0);
+
 const BASE: u32 = 8009;
 const S2: u32 = 800902;
 fn build(id: u32) -> CharacterBuild {
-    elation_build("tb", id)
+    elation_build(TRAILBLAZER, id)
 }
 fn solo(b: CharacterBuild, row: BattleRow, n: usize, speed: f64) -> Scenario {
     let mut s = elation_scene(
-        vec![(unit("tb", 100.), row), (unit("a", 1.), Front)],
+        vec![(unit(TRAILBLAZER, 100.), row), (unit(UnitId(1), 1.), Front)],
         n,
         b.id != S2,
     );
@@ -37,10 +39,10 @@ fn both_avatars_share_attack_income_and_manual_choices_are_isolated() {
         let _ = next_decision(&mut b);
         let f = b.fork().unwrap();
         let skill = play_steps(&s, b, &[(0, Skill, None)]);
-        let basic = play_steps(&s, f, &[(0, Basic, Some("f1"))]);
+        let basic = play_steps(&s, f, &[(0, Basic, Some(UnitId(3)))]);
         assert_eq!((basic.ally_skill_points, skill.ally_skill_points), (4, 2));
-        close(state(&basic, "tb").energy, 30.);
-        close(state(&skill, "tb").energy, 40.);
+        close(state(&basic, TRAILBLAZER).energy, 30.);
+        close(state(&skill, TRAILBLAZER).energy, 40.);
         close(enemy_loss(&basic, 0), 0.);
         close(enemy_loss(&basic, 1), 10.);
         close(enemy_loss(&basic, 2), 0.);
@@ -92,9 +94,9 @@ fn a_non_elation_target_advances_half_an_action_and_trace_refunds_one_point() {
         let mut s = solo(b, Front, 1, 1.);
         s.allies[1].stats.speed = 100.;
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, Some("a")), (1, Basic, None)]);
+        let r = play(&s, &[(0, Ultimate, Some(UnitId(1))), (1, Basic, None)]);
         close(r.elapsed_av, 50.);
-        close(state(&r, "tb").energy, 5.);
+        close(state(&r, TRAILBLAZER).energy, 5.);
         assert_eq!(r.ally_skill_points, if trace { 4 } else { 3 });
         close(enemy_loss(&r, 0), 0.);
     }
@@ -106,7 +108,7 @@ fn self_ultimate_invokes_only_the_selected_elation_skill_at_twenty_points() {
     b.initial_energy = Some(160.);
     let mut s = solo(b, Front, 2, 1.);
     s.max_actions = 2;
-    let r = play(&s, &[(0, Ultimate, Some("tb"))]);
+    let r = play(&s, &[(0, Ultimate, Some(TRAILBLAZER))]);
     close(r.elapsed_av, 0.);
     close(
         enemy_loss(&r, 0) + enemy_loss(&r, 1),
@@ -136,14 +138,17 @@ fn mixed_ashveil_and_trailblazer_replay_without_install_order_dependence() {
         for rank in 0..=6 {
             let run = |reverse| {
                 let mut s = elation_scene(
-                    vec![(unit("tb", 100.), row), (unit("wolf", 110.), Front)],
+                    vec![
+                        (unit(TRAILBLAZER, 100.), row),
+                        (unit(UnitId(1), 110.), Front),
+                    ],
                     3,
                     false,
                 );
                 let mut tb = build(S2);
                 tb.eidolons = rank;
                 tb.stars = rank % 3 + 1;
-                let mut wolf = super::build_at("wolf", 150402, Some(90.));
+                let mut wolf = super::build_at(UnitId(1), 150402, Some(90.));
                 wolf.eidolons = rank;
                 let mut builds = [tb, wolf];
                 if reverse {
@@ -173,7 +178,10 @@ fn broadcast(locked: bool) -> Scenario {
     let mut b = build(S2);
     b.initial_energy = Some(160.);
     let mut s = elation_scene(
-        vec![(unit("tb", 100.), Front), (unit("a", 90.), Front)],
+        vec![
+            (unit(TRAILBLAZER, 100.), Front),
+            (unit(UnitId(1), 90.), Front),
+        ],
         2,
         false,
     );
@@ -186,7 +194,7 @@ fn broadcast(locked: bool) -> Scenario {
         effects.push(stop);
         s.mechanics
             .action_modifier_requirements
-            .entry("a".into())
+            .entry(UnitId(1))
             .or_default()
             .insert("special".into(), ("lock".into(), false));
     }
@@ -208,9 +216,9 @@ fn broadcast(locked: bool) -> Scenario {
 #[test]
 fn broadcast_replays_once_without_spending_again_or_advancing_time() {
     let s = broadcast(false);
-    let r = play(&s, &[(0, Ultimate, Some("a")), (1, Ultimate, None)]);
+    let r = play(&s, &[(0, Ultimate, Some(UnitId(1))), (1, Ultimate, None)]);
     close(r.elapsed_av, 0.);
-    close(state(&r, "a").energy, 10.);
+    close(state(&r, UnitId(1)).energy, 10.);
     for i in 0..2 {
         close(enemy_loss(&r, i), 24.);
     }
@@ -222,13 +230,13 @@ fn broadcast_grants_an_extra_turn_when_the_original_ultimate_locks_itself() {
     let r = play(
         &s,
         &[
-            (0, Ultimate, Some("a")),
+            (0, Ultimate, Some(UnitId(1))),
             (1, Ultimate, None),
             (1, Basic, None),
         ],
     );
     close(r.elapsed_av, 0.);
-    close(state(&r, "a").energy, 5.);
+    close(state(&r, UnitId(1)).energy, 5.);
     for i in 0..2 {
         close(enemy_loss(&r, i), 13.2);
     }
@@ -240,11 +248,14 @@ fn enhanced_manifold_selects_only_the_backline_passive() {
     for variant in [151112, 151122, 151132] {
         for (row, rank, bonus) in [(Front, 2, 0.2), (Back, 1, 0.2), (Back, 2, 0.3)] {
             let mut s = elation_scene(
-                vec![(unit("tb", 90.), row), (unit("aha", 100.), Front)],
+                vec![
+                    (unit(TRAILBLAZER, 90.), row),
+                    (unit(UnitId(1), 100.), Front),
+                ],
                 1,
                 false,
             );
-            let mut aha = elation_build("aha", variant);
+            let mut aha = elation_build(UnitId(1), variant);
             aha.eidolons = rank;
             s.install_lineup(&[build(S2), aha], elation_team(1.))
                 .unwrap();
@@ -280,9 +291,9 @@ fn front_basic_grants_star_specific_punchlines_and_keeps_a_single_target() {
         let mut b = build(S2);
         b.stars = stars;
         let s = solo(b, Front, 2, 1.);
-        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);
         close(enemy_loss(&r, 1), 0.);
-        close(state(&r, "tb").energy, 30.);
+        close(state(&r, TRAILBLAZER).energy, 30.);
         #[cfg(feature = "diagnostics")]
         close(
             r.events
@@ -302,37 +313,42 @@ fn front_basic_grants_star_specific_punchlines_and_keeps_a_single_target() {
 fn promoted_aha_uses_only_the_preceding_trailblazer_performance_for_true_damage() {
     for (promoted, extra) in [(false, 0.), (true, 0.), (true, 70.)] {
         let mut s = elation_scene(
-            vec![(unit("tb", 100.), Front), (unit("aha", 90.), Front)],
+            vec![
+                (unit(TRAILBLAZER, 100.), Front),
+                (unit(UnitId(1), 90.), Front),
+            ],
             2,
             false,
         );
         let mut tb = build(S2);
         tb.initial_energy = Some(160.);
-        let aha = elation_build("aha", 151122);
+        let aha = elation_build(UnitId(1), 151122);
         s.install_lineup(&[tb, aha], elation_team(1.)).unwrap();
         if promoted {
             s.mechanics.triggers.push(Trigger::new(
-                "tb",
+                TRAILBLAZER,
                 BattleEvent::BattleStart,
                 vec![Effect::GainBanger { amount: extra }],
             ));
             let effect = war_buff(&mut s, AHA_MANIFOLD, &[]);
-            s.mechanics
-                .triggers
-                .push(Trigger::new("aha", BattleEvent::BattleStart, vec![effect]));
+            s.mechanics.triggers.push(Trigger::new(
+                UnitId(1),
+                BattleEvent::BattleStart,
+                vec![effect],
+            ));
         }
         s.max_actions = if promoted { 3 } else { 2 };
-        let r = play(&s, &[(0, Ultimate, Some("aha"))]);
+        let r = play(&s, &[(0, Ultimate, Some(UnitId(1)))]);
         close(r.elapsed_av, 0.);
-        let hits = |id: &str| {
+        let hits = |id: UnitId| {
             r.events
                 .iter()
-                .filter(|e| e.kind == "damage" && e.actor == id)
+                .filter(|e| e.kind == "damage" && e.actor == EventId::Unit(id))
                 .map(|e| e.amount.unwrap())
                 .collect::<Vec<_>>()
         };
-        let opening = hits("tb");
-        let finale = hits("aha");
+        let opening = hits(TRAILBLAZER);
+        let finale = hits(UnitId(1));
         if promoted {
             assert_eq!(opening.len(), 10);
             let points = (20.0_f64 + extra).max(30.);
@@ -356,9 +372,9 @@ fn promoted_aha_uses_only_the_preceding_trailblazer_performance_for_true_damage(
 #[test]
 fn attack_conversion_counts_only_completed_two_hundred_point_intervals() {
     let damage = |attack| {
-        let mut s = elation_scene(vec![(unit("tb", 100.), Front)], 1, true);
+        let mut s = elation_scene(vec![(unit(TRAILBLAZER, 100.), Front)], 1, true);
         s.allies[0].stats.attack = attack;
-        s.mechanics.base_attack.insert("tb".into(), attack);
+        s.mechanics.base_attack.insert(TRAILBLAZER, attack);
         let mut b = build(BASE);
         b.traces.b1 = true;
         s.install_lineup(&[b], elation_team(500.)).unwrap();
@@ -389,9 +405,9 @@ fn technique_has_one_shared_roll_for_the_whole_party() {
             ["trailblazer_elation/small", "trailblazer_elation/big"]
                 .map(|name| state(&r, id).modifiers.iter().any(|m| m.id == name))
         };
-        let marks = buffs("tb");
+        let marks = buffs(TRAILBLAZER);
         assert_ne!(marks[0], marks[1]);
-        assert_eq!(marks, buffs("a"));
+        assert_eq!(marks, buffs(UnitId(1)));
         seen[usize::from(marks[1])] = true;
     }
     assert_eq!(seen, [true, true]);
@@ -442,7 +458,7 @@ fn self_ultimate_uses_each_rank_bonus_and_consumes_the_ready_echo() {
         b.initial_energy = Some(120.);
         let mut s = solo(b, Front, 1, 1.);
         s.max_actions = 3;
-        let r = play(&s, &[(0, Skill, None), (0, Ultimate, Some("tb"))]);
+        let r = play(&s, &[(0, Skill, None), (0, Ultimate, Some(TRAILBLAZER))]);
         let skill = play(
             &{
                 let mut one = s.clone();
@@ -455,18 +471,18 @@ fn self_ultimate_uses_each_rank_bonus_and_consumes_the_ready_echo() {
             enemy_loss(&r, 0) - enemy_loss(&skill, 0),
             base * bonus * (1. + 100. / 260.),
         );
-        assert!(!state(&r, "tb")
+        assert!(!state(&r, TRAILBLAZER)
             .modifiers
             .iter()
             .any(|m| m.id == "trailblazer_elation/echo"));
-        close(state(&r, "tb").energy, 20.);
+        close(state(&r, TRAILBLAZER).energy, 20.);
         #[cfg(feature = "diagnostics")]
         {
             let last = r
                 .events
                 .iter()
                 .rev()
-                .find(|e| e.kind == "banger" && e.actor == "tb")
+                .find(|e| e.kind == "banger" && e.actor == EventId::Unit(TRAILBLAZER))
                 .unwrap()
                 .amount
                 .unwrap();
@@ -489,7 +505,10 @@ fn automatic_reserves_the_last_skill_point_but_manual_can_spend_it() {
 #[test]
 fn promoted_pair_continues_on_a_fresh_wave_after_the_first_target_dies() {
     let mut s = elation_scene(
-        vec![(unit("tb", 100.), Front), (unit("aha", 90.), Front)],
+        vec![
+            (unit(TRAILBLAZER, 100.), Front),
+            (unit(UnitId(1), 90.), Front),
+        ],
         2,
         false,
     );
@@ -498,15 +517,17 @@ fn promoted_pair_continues_on_a_fresh_wave_after_the_first_target_dies() {
     s.waves.push(vec![next]);
     let mut tb = build(S2);
     tb.initial_energy = Some(160.);
-    s.install_lineup(&[tb, elation_build("aha", 151122)], elation_team(1.))
+    s.install_lineup(&[tb, elation_build(UnitId(1), 151122)], elation_team(1.))
         .unwrap();
     let effect = war_buff(&mut s, AHA_MANIFOLD, &[]);
-    s.mechanics
-        .triggers
-        .push(Trigger::new("aha", BattleEvent::BattleStart, vec![effect]));
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![effect],
+    ));
     s.max_actions = 3;
-    let r = play(&s, &[(0, Ultimate, Some("aha"))]);
-    close(state(&r, "f0").hp, 0.);
+    let r = play(&s, &[(0, Ultimate, Some(UnitId(1)))]);
+    close(state(&r, UnitId(2)).hp, 0.);
     close(r.elapsed_av, 0.);
     assert!(enemy_loss(&r, 1) > 0.);
 }

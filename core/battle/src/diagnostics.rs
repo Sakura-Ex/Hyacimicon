@@ -1,22 +1,22 @@
 //! 开发工具专用的场景来源、输入指纹、回放与临时结算。
-use crate::model::{AttackType, BattleResult, Scenario};
+use crate::model::{AttackType, BattleResult, EventId, Scenario};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, Serialize)]
 /// 诊断构建中按顺序保存的观察记录。
 pub struct Event {
-    /// 从零开始的场次或回放序号。
+    /// 从零开始的事件序号。
     pub index: u32,
     /// 该记录发生时的 AV。
     pub av: f64,
     /// 观察记录种类，例如 damage、heal、death。
     pub kind: String,
-    /// 本场执行者索引或回放中的执行者 ID。
-    pub actor: String,
-    /// 效果目标选择器或记录中的目标 ID。
-    pub target: Option<String>,
-    /// 可选动作标识或该执行者动作列表中的索引。
+    /// 执行者的实例、独立轴或计时条身份。
+    pub actor: EventId,
+    /// 有明确目标时记录目标的事件身份。
+    pub target: Option<EventId>,
+    /// 触发事件的动作标识。
     pub action: Option<String>,
     /// 按所属效果解释的数值或变化量。
     pub amount: Option<f64>,
@@ -24,7 +24,7 @@ pub struct Event {
     pub critical: Option<bool>,
     /// 本次命中类别。
     pub attack_type: Option<AttackType>,
-    /// Additional classification enabled for this hit by the source's scoped rules.
+    /// 来源规则赋予本次命中的额外攻击类别。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub regarded_attack_type: Option<AttackType>,
 }
@@ -49,7 +49,7 @@ pub struct ScenarioFile {
     pub provenance: Provenance,
     /// 人工近似与假设。
     pub assumptions: Vec<String>,
-    /// 原始场景 JSON 的 SHA-256。
+    /// 场景 JSON 去除装配展示名后的 SHA-256。
     pub fingerprint: String,
     /// 开发示例使用的临时整局结算。
     pub settlement: Option<settlement::SettlementPolicy>,
@@ -69,15 +69,23 @@ pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
 impl ScenarioFile {
     /// 解析开发 JSON，拆出附加信息并构造战斗配置。
     ///
-    /// 参数 bytes 为完整 UTF-8 JSON。此入口检查文件结构和自动选敌评分，
-    /// 其余静态规则与引用由资料编译和组装方保证。解析失败时返回具体错误。
+    /// 输入为完整 UTF-8 JSON。此处检查文件结构、自动选敌评分和结算权重引用。
+    /// 战斗规则与实例顺序由组装方核对。解析失败时返回具体错误。
     pub fn from_slice(bytes: &[u8]) -> Result<Self, String> {
         let scenario_json::UniqueValue(mut value) =
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        // 展示名随场景恢复，指纹仅排除这一张表，保留实际配置和资料来源。
+        let names = value
+            .pointer_mut("/mechanics/characters")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|characters| characters.remove("names"));
         let fingerprint = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&value).map_err(|e| e.to_string())?)
         );
+        if let Some(names) = names {
+            value["mechanics"]["characters"]["names"] = names;
+        }
         let object = value
             .as_object_mut()
             .ok_or("scenario file must be an object")?;
@@ -91,7 +99,7 @@ impl ScenarioFile {
         object.remove("ruleset");
         object.remove("unsupported_mechanics");
         let mut assumptions = vec![];
-        let mut settlement = None;
+        let mut settlement: Option<settlement::SettlementPolicy> = None;
         if let Some(mechanics) = object.get_mut("mechanics").and_then(|v| v.as_object_mut()) {
             assumptions = mechanics
                 .remove("assumptions")
@@ -106,7 +114,11 @@ impl ScenarioFile {
                 .map_err(|e| e.to_string())?;
         }
         let battle: Scenario = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        battle.validate_lineup_ids()?;
         battle.mechanics.validate_enemy_scores(&battle.allies)?;
+        if let Some(policy) = &settlement {
+            policy.validate_enemies(&battle)?;
+        }
         Ok(Self {
             battle,
             provenance,
@@ -123,7 +135,7 @@ impl ScenarioFile {
                 .units
                 .iter()
                 .filter(|u| !u.ally && !u.alive)
-                .map(|u| u.id.clone())
+                .map(|u| u.id)
                 .collect();
             settlement::settle(policy, defeated, result.outcome)
         });
@@ -149,7 +161,7 @@ pub struct BattleReport {
     pub seed: u64,
     /// 场景来源。
     pub provenance: Provenance,
-    /// 原始输入指纹。
+    /// 场景指纹，忽略角色、光锥和套装展示名。
     pub scenario_sha256: String,
     /// 人工场景采用的近似假设。
     pub assumptions: Vec<String>,

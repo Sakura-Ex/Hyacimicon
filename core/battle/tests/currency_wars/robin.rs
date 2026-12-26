@@ -11,10 +11,17 @@ use BattleRow::Front;
 const S2: u32 = 130902;
 const BASE: u32 = 1309;
 
+const ROBIN: UnitId = UnitId(0);
+const ALLY: UnitId = UnitId(1);
+
 fn raw(base: bool) -> Scenario {
+    with_enemies(base, 3)
+}
+
+fn with_enemies(base: bool, enemies: usize) -> Scenario {
     let mut s = elation_scene(
-        vec![(unit("r", 100.), Front), (unit("a", 10.), Front)],
-        3,
+        vec![(unit(ROBIN, 100.), Front), (unit(ALLY, 10.), Front)],
+        enemies,
         base,
     );
     s.allies[1].actions = vec![action(
@@ -30,7 +37,7 @@ fn raw(base: bool) -> Scenario {
 }
 fn make(id: u32, star: u8, rank: u8, energy: f64) -> Scenario {
     let mut s = raw(id == BASE);
-    let mut b = build_at("r", id, Some(energy));
+    let mut b = build_at(ROBIN, id, Some(energy));
     b.stars = star;
     b.eidolons = rank;
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
@@ -54,7 +61,7 @@ fn s2_aria_is_active_before_the_first_turn_without_casting_a_skill() {
             close(enemy_loss(&r, i), 100. * (1. + bonus));
         }
         assert_eq!(r.ally_skill_points, 3);
-        close(state(&r, "r").energy, 2.);
+        close(state(&r, ROBIN).energy, 2.);
     }
 }
 
@@ -65,7 +72,7 @@ fn base_skill_refreshes_without_stacking_and_does_not_count_as_an_attack() {
     s.max_actions = 3;
     let r = play(&s, &[(0, Skill, None), (0, Skill, None), (1, Basic, None)]);
     close(enemy_loss(&r, 0), 150.);
-    close(state(&r, "r").energy, 62.);
+    close(state(&r, ROBIN).energy, 62.);
     assert_eq!(r.ally_skill_points, 1);
 }
 
@@ -73,17 +80,17 @@ fn base_skill_refreshes_without_stacking_and_does_not_count_as_an_attack() {
 fn basic_and_technique_energy_and_first_turn_trace() {
     for rank in 0..=6 {
         let mut s = raw(true);
-        let mut b = build_at("r", BASE, Some(0.));
+        let mut b = build_at(ROBIN, BASE, Some(0.));
         b.technique = true;
         b.eidolons = rank;
         b.traces.b1 = true;
         s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
             .unwrap();
-        let r = play(&s, &[(0, Basic, Some("f2"))]);
+        let r = play(&s, &[(0, Basic, Some(UnitId(4)))]);
         close(enemy_loss(&r, 2), if rank >= 5 { 11. } else { 10. });
         close(enemy_loss(&r, 0), 0.);
         close(r.elapsed_av, 75.);
-        close(state(&r, "r").energy, if rank >= 2 { 28. } else { 27. });
+        close(state(&r, ROBIN).energy, if rank >= 2 { 28. } else { 27. });
         assert_eq!(r.ally_skill_points, 4);
     }
 }
@@ -98,7 +105,7 @@ fn concerto_pulls_teammates_then_returns_robin_at_speed_ninety() {
             &[(0, Ultimate, None), (1, Basic, None), (0, Skill, None)],
         );
         close(r.elapsed_av, 10000. / 90.);
-        close(state(&r, "r").energy, if id == BASE { 37. } else { 39. });
+        close(state(&r, ROBIN).energy, if id == BASE { 37. } else { 39. });
         assert_eq!(r.ally_skill_points, 2);
     }
 }
@@ -118,7 +125,7 @@ fn one_multihit_area_attack_grants_one_fixed_crit_on_a_single_victim() {
             s.allies[0].stats.crit_damage = cd;
             let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
             close(r.elapsed_av, 0.);
-            close(state(&r, "r").energy, energy);
+            close(state(&r, ROBIN).energy, energy);
             let mut losses = [0, 1, 2].map(|i| enemy_loss(&r, i));
             losses.sort_by(f64::total_cmp);
             close(losses[0], 100. * (1. + bonus));
@@ -142,7 +149,7 @@ fn an_idle_ally_gives_no_concerto_damage_or_energy() {
     s.allies[1].actions = vec![idle()];
     s.max_actions = 2;
     let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
-    close(state(&r, "r").energy, 5.);
+    close(state(&r, ROBIN).energy, 5.);
     close(enemy_loss(&r, 0), 0.);
 }
 
@@ -170,7 +177,11 @@ fn extra_energy_cannot_reopen_the_ultimate_until_the_countdown_and_forks_agree()
     assert!(d.legal.iter().all(|op| op.actor == 1));
     let fork = session.fork().unwrap();
     for session in [fork, session] {
-        let r = super::play_steps(&s, session, &[(1, Basic, None), (0, Basic, Some("f1"))]);
+        let r = super::play_steps(
+            &s,
+            session,
+            &[(1, Basic, None), (0, Basic, Some(UnitId(3)))],
+        );
         close(r.elapsed_av, 10000. / 99.);
     }
 }
@@ -182,16 +193,16 @@ fn fourth_ten_replay_with_both_front_choices_in_either_registration_order() {
     use BattleRow::Back;
     for alternate in [false, true] {
         let roles = [
-            ("r", S2, Front),
-            ("s", 130602, Front),
-            ("f", 122002, Front),
-            ("y", 122102, if alternate { Back } else { Front }),
-            ("d", 132102, if alternate { Front } else { Back }),
-            ("b", 121102, Back),
-            ("c", 140602, Back),
-            ("n", 110502, Back),
-            ("dragon", 140702, Back),
-            ("tb", 800902, Back),
+            (ROBIN, S2, Front),
+            (UnitId(1), 130602, Front),
+            (UnitId(2), 122002, Front),
+            (UnitId(3), 122102, if alternate { Back } else { Front }),
+            (UnitId(4), 132102, if alternate { Front } else { Back }),
+            (UnitId(5), 121102, Back),
+            (UnitId(6), 140602, Back),
+            (UnitId(7), 110502, Back),
+            (UnitId(8), 140702, Back),
+            (UnitId(9), 800902, Back),
         ];
         let make = |reverse| {
             let mut s = elation_scene(
@@ -213,12 +224,11 @@ fn fourth_ten_replay_with_both_front_choices_in_either_registration_order() {
                 f.stats.speed = 110.;
                 f.actions = vec![action("slam", vec![damage(300., Target::AllEnemies)])];
                 f.stats.toughness_broken = false;
-                s.mechanics.toughness.insert(f.id.clone(), 500.);
-                s.mechanics.max_toughness.insert(f.id.clone(), 500.);
-                s.mechanics.natural_weaknesses.insert(
-                    f.id.clone(),
-                    vec![Element::Wind, Element::Physical, Element::Fire],
-                );
+                s.mechanics.toughness.insert(f.id, 500.);
+                s.mechanics.max_toughness.insert(f.id, 500.);
+                s.mechanics
+                    .natural_weaknesses
+                    .insert(f.id, vec![Element::Wind, Element::Physical, Element::Fire]);
             }
             let mut builds = roles.map(|(id, num, _)| CharacterBuild::new(id, num));
             builds[0].initial_energy = Some(160.);
@@ -309,7 +319,7 @@ fn e6_only_enhances_the_first_eight_attacks_in_one_concerto() {
             (count as f64) * 3. * 1.24 + extra * (7. * enhanced + 2.5 * (count as f64 - enhanced)),
         );
         close(
-            state(&r, "r").dynamic_values[&"robin.enhanced".into()],
+            state(&r, ROBIN).dynamic_values[&"robin.enhanced".into()],
             8. - enhanced,
         );
     }
@@ -323,7 +333,7 @@ fn an_enemy_control_attempt_during_concerto_skips_only_the_singer() {
     s.waves[0][0].actions = vec![action("control", vec![lock])];
     s.max_actions = 3;
     let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
-    for (id, locked) in [("a", true), ("r", false)] {
+    for (id, locked) in [(ALLY, true), (ROBIN, false)] {
         assert_eq!(
             state(&r, id)
                 .modifiers
@@ -350,10 +360,10 @@ fn filling_with_the_s2_refund_does_not_retroactively_accelerate_the_same_hit() {
         &[
             (0, Ultimate, None),
             (1, Basic, None),
-            (0, Basic, Some("f1")),
+            (0, Basic, Some(UnitId(3))),
         ],
     );
-    close(state(&r, "r").energy, 160.);
+    close(state(&r, ROBIN).energy, 160.);
     close(r.elapsed_av, 10000. / 90.);
 }
 
@@ -361,14 +371,14 @@ fn filling_with_the_s2_refund_does_not_retroactively_accelerate_the_same_hit() {
 fn aria_expires_on_the_third_robin_turn_and_auto_renews_it() {
     let mut s = make(S2, 1, 0, 0.);
     s.max_actions = 3;
-    let manual = play(&s, &[(0, Basic, Some("f0")); 3]);
-    assert!(!state(&manual, "a")
+    let manual = play(&s, &[(0, Basic, Some(UnitId(2))); 3]);
+    assert!(!state(&manual, ALLY)
         .modifiers
         .iter()
         .any(|m| m.id == "robin.damage"));
     let auto = simulate(&s, 42).unwrap();
     assert_eq!(auto.ally_skill_points, 4);
-    assert!(state(&auto, "a")
+    assert!(state(&auto, ALLY)
         .modifiers
         .iter()
         .any(|m| m.id == "robin.damage"));
@@ -379,7 +389,7 @@ fn a_benched_front_only_singer_provides_no_opening_buff() {
     let mut s = raw(false);
     s.mechanics.currency_wars[0].row = BattleRow::Back;
     s.allies[1].stats.speed = 80.;
-    s.install_lineup_with_fixed_allies(&[build_at("r", S2, None)], TeamBuild::default())
+    s.install_lineup_with_fixed_allies(&[build_at(ROBIN, S2, None)], TeamBuild::default())
         .unwrap();
     let r = simulate(&s, 42).unwrap();
     close(enemy_loss(&r, 0), 100.);
@@ -387,18 +397,21 @@ fn a_benched_front_only_singer_provides_no_opening_buff() {
 
 #[test]
 fn technique_is_once_each_wave_but_advancement_is_only_at_battle_start() {
-    let mut s = raw(true);
-    s.waves[0].truncate(1);
-    s.waves.push(s.waves[0].clone());
+    let mut s = with_enemies(true, 2);
+    let next = s.waves[0].pop().unwrap();
+    s.waves.push(vec![next]);
     s.waves[0][0].initial_hp = 1.;
-    let mut b = build_at("r", BASE, Some(0.));
+    let mut b = build_at(ROBIN, BASE, Some(0.));
     b.technique = true;
     b.traces.b1 = true;
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s.max_actions = 2;
-    let r = play(&s, &[(0, Basic, Some("f0")); 2]);
-    close(state(&r, "r").energy, 54.);
+    let r = play(
+        &s,
+        &[(0, Basic, Some(UnitId(2))), (0, Basic, Some(UnitId(3)))],
+    );
+    close(state(&r, ROBIN).energy, 54.);
     close(r.elapsed_av, 175.);
 }
 
@@ -407,37 +420,40 @@ fn robin_and_xueyi_preserve_karma_and_concerto_across_reversed_registration() {
     use battle_core::elements::Element;
     let make = |reverse: bool| {
         let mut s = elation_scene(
-            vec![(unit("r", 100.), Front), (unit("x", 90.), Front)],
+            vec![(unit(ROBIN, 100.), Front), (unit(UnitId(1), 90.), Front)],
             1,
             false,
         );
         let foe = &mut s.waves[0][0];
         foe.stats.toughness_broken = false;
-        s.mechanics.toughness.insert(foe.id.clone(), 500.);
-        s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
+        s.mechanics.toughness.insert(foe.id, 500.);
+        s.mechanics.max_toughness.insert(foe.id, 500.);
         s.mechanics
             .natural_weaknesses
-            .insert(foe.id.clone(), vec![Element::Quantum, Element::Physical]);
-        let mut x = build_at("x", 121402, Some(0.));
+            .insert(foe.id, vec![Element::Quantum, Element::Physical]);
+        let mut x = build_at(UnitId(1), 121402, Some(0.));
         x.break_damage = Some(BreakDamage {
             level_multiplier: 100.,
             stance_unit: 10.,
             break_effect: 0.,
         });
-        let mut party = [build_at("r", S2, Some(160.)), x];
+        let mut party = [build_at(ROBIN, S2, Some(160.)), x];
         if reverse {
             party.reverse();
         }
         s.install_lineup(&party, TeamBuild::default()).unwrap();
         s.max_actions = 2;
-        play(&s, &[(0, Ultimate, None), (1, Basic, Some("f0"))])
+        play(&s, &[(0, Ultimate, None), (1, Basic, Some(UnitId(2)))])
     };
     let a = make(false);
     let b = make(true);
     for r in [&a, &b] {
-        close(state(r, "x").dynamic_values[&"xueyi.karma".into()], 1.);
-        close(state(r, "r").energy, 9.);
-        close(state(r, "f0").toughness, 490.);
+        close(
+            state(r, UnitId(1)).dynamic_values[&"xueyi.karma".into()],
+            1.,
+        );
+        close(state(r, ROBIN).energy, 9.);
+        close(state(r, UnitId(2)).toughness, 490.);
     }
     close(enemy_loss(&a, 0), enemy_loss(&b, 0));
 }

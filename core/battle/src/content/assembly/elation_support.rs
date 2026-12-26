@@ -4,8 +4,7 @@ impl CharacterSetup<'_> {
     /// 按欢愉技参演编号加入时刻，已显式指定的同一动作保留场景编号。
     /// 缺少时刻、同一持有者动作冲突或新增编号重复时返回错误。
     pub(crate) fn register_performer(&mut self, action: &str, number: u32) -> Result<(), String> {
-        let index = self.index();
-        let owner = self.allies[index].id.as_str();
+        let owner = self.owner();
         // 星神接管时刻后，后续参演者继续在同一条轴上登记。
         let moment = self
             .moment
@@ -21,7 +20,7 @@ impl CharacterSetup<'_> {
                 return Err(format!("duplicate performance number {number}"));
             }
             moment.performers.push(AhaPerformer {
-                owner: owner.to_owned(),
+                owner,
                 number,
                 action: action.into(),
                 promoted_action: None,
@@ -38,27 +37,19 @@ impl CharacterRules {
         &self,
     ) -> impl Iterator<
         Item = (
-            &str,
+            UnitId,
             crate::model::performers::registration::Registration<'_>,
         ),
     > {
         self.aventurine_sp
             .iter()
-            .map(|(id, kit)| (id.as_str(), kit.register()))
-            .chain(
-                self.yao_guang
-                    .iter()
-                    .map(|kit| (kit.owner.as_str(), kit.register())),
-            )
+            .map(|(id, kit)| (*id, kit.register()))
+            .chain(self.yao_guang.iter().map(|kit| (kit.owner, kit.register())))
             .chain(
                 self.silver_wolf_999
                     .iter()
-                    .map(|(id, kit)| (id.as_str(), kit.register())),
+                    .map(|(id, kit)| (*id, kit.register())),
             )
-            .chain(
-                self.evanescia
-                    .iter()
-                    .map(|(id, kit)| (id.as_str(), kit.register())),
-            )
+            .chain(self.evanescia.iter().map(|(id, kit)| (*id, kit.register())))
     }
 }

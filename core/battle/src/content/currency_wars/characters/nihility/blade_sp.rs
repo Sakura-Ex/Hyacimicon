@@ -62,18 +62,12 @@ fn apply(id: &str, target: Target) -> Effect {
 fn listen(
     scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
-    subject: Option<String>,
+    subject: Option<UnitId>,
     effects: Vec<Effect>,
 ) {
     scene.add_trigger(Trigger {
-        owner: String::new(),
-        event,
-        subject,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
+        subject: subject.map(Into::into),
+        ..Trigger::new(scene.owner(), event, effects)
     });
 }
 
@@ -102,14 +96,14 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
     // ForgeReassign 读取备战的 MortenaxBlade 标记。当前并列按留场阵容顺序取首人。
     let count = team.equipment_counts.values().sum::<usize>() as f64;
     let max = team.equipment_counts.values().max();
-    let (holder, unit) = scene
+    let holder = scene
         .participants()
         .find(|(_, u)| team.equipment_counts.get(&u.id) == max)
+        .map(|(_, unit)| unit.id)
         .ok_or("missing tempered blade holder")?;
-    let id = unit.id.clone();
     let element = *team
         .elements
-        .get(&id)
+        .get(&holder)
         .ok_or("missing tempered blade element")?;
     scene.prepare_element(element);
     let factor = 1. + 0.1 * count;
@@ -132,7 +126,7 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
     listen(
         scene,
         BattleEvent::AttackCompleted,
-        Some(id),
+        Some(holder),
         vec![Effect::RetargetAttackRandom {
             effects: vec![Effect::AdditionalDamage {
                 from_context: false,
@@ -319,7 +313,7 @@ fn install_back(
     )?;
     shared.extend([apply(&fury, SelfUnit), apply(&mark, AllEnemies)]);
     scene.add_opening(priority::EnterBattle::CharacterBuff, shared);
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     listen(
         scene,
         BattleEvent::HpLost,

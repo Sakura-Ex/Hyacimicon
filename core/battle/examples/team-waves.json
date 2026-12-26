@@ -19,7 +19,7 @@
   },
   "allies": [
     {
-      "id": "fighter",
+      "id": 0,
       "stats": {
         "level": 80,
         "max_hp": 800,
@@ -107,7 +107,7 @@
       ]
     },
     {
-      "id": "support",
+      "id": 1,
       "stats": {
         "level": 80,
         "max_hp": 500,
@@ -186,7 +186,7 @@
   "waves": [
     [
       {
-        "id": "wave1_a",
+        "id": 2,
         "stats": {
           "level": 80,
           "max_hp": 300,
@@ -236,7 +236,7 @@
         ]
       },
       {
-        "id": "wave1_b",
+        "id": 3,
         "stats": {
           "level": 80,
           "max_hp": 350,
@@ -288,7 +288,7 @@
     ],
     [
       {
-        "id": "wave2_boss",
+        "id": 4,
         "stats": {
           "level": 80,
           "max_hp": 1500,

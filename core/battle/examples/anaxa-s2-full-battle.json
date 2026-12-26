@@ -19,7 +19,7 @@
   },
   "allies": [
     {
-      "id": "anaxa",
+      "id": 0,
       "stats": {
         "level": 80,
         "max_hp": 6000,
@@ -169,7 +169,7 @@
   "waves": [
     [
       {
-        "id": "enemy_1",
+        "id": 1,
         "stats": {
           "level": 80,
           "max_hp": 2500,
@@ -234,7 +234,7 @@
         ]
       },
       {
-        "id": "enemy_2",
+        "id": 2,
         "stats": {
           "level": 80,
           "max_hp": 2500,
@@ -299,7 +299,7 @@
         ]
       },
       {
-        "id": "enemy_3",
+        "id": 3,
         "stats": {
           "level": 80,
           "max_hp": 2500,
@@ -364,7 +364,7 @@
         ]
       },
       {
-        "id": "enemy_4",
+        "id": 4,
         "stats": {
           "level": 80,
           "max_hp": 2500,
@@ -429,7 +429,7 @@
         ]
       },
       {
-        "id": "enemy_5",
+        "id": 5,
         "stats": {
           "level": 80,
           "max_hp": 2500,
@@ -494,7 +494,7 @@
         ]
       },
       {
-        "id": "enemy_6",
+        "id": 6,
         "stats": {
           "level": 80,
           "max_hp": 2500,
@@ -569,7 +569,7 @@
     "unit_before_cycle": false,
     "triggers": [
       {
-        "owner": "anaxa",
+        "owner": 0,
         "event": "battle_start",
         "subject": null,
         "action": null,
@@ -598,9 +598,9 @@
         "duration": 0
       },
       {
-        "owner": "anaxa",
+        "owner": 0,
         "event": "turn_start",
-        "subject": "anaxa",
+        "subject": 0,
         "action": null,
         "uses": 0,
         "effects": [
@@ -628,9 +628,9 @@
         "duration": 0
       },
       {
-        "owner": "anaxa",
+        "owner": 0,
         "event": "before_skill_use",
-        "subject": "anaxa",
+        "subject": 0,
         "action": "140502_skill",
         "uses": 0,
         "effects": [
@@ -721,9 +721,9 @@
         "duration": 0
       },
       {
-        "owner": "anaxa",
+        "owner": 0,
         "event": "after_attack",
-        "subject": "anaxa",
+        "subject": 0,
         "action": "140502_skill",
         "uses": 0,
         "effects": [
@@ -784,9 +784,9 @@
         "duration": 0
       },
       {
-        "owner": "anaxa",
+        "owner": 0,
         "event": "before_skill_use",
-        "subject": "anaxa",
+        "subject": 0,
         "action": "140501_basic",
         "uses": 0,
         "effects": [
@@ -821,9 +821,9 @@
         "duration": 0
       },
       {
-        "owner": "anaxa",
+        "owner": 0,
         "event": "before_skill_use",
-        "subject": "anaxa",
+        "subject": 0,
         "action": "140502_skill",
         "uses": 0,
         "effects": [
@@ -917,7 +917,7 @@
       }
     },
     "dynamic_values": {
-      "anaxa": {
+      "0": {
         "Skill_Count": 0,
         "GridFight_S2_Current_MagicLayer": 0,
         "grid_fight_custom:108": 0,
@@ -925,31 +925,31 @@
       }
     },
     "natural_weaknesses": {
-      "anaxa": [
+      "0": [
         "physical",
         "wind"
       ],
-      "enemy_1": [
+      "1": [
         "physical",
         "wind"
       ],
-      "enemy_2": [
+      "2": [
         "physical",
         "wind"
       ],
-      "enemy_3": [
+      "3": [
         "physical",
         "wind"
       ],
-      "enemy_4": [
+      "4": [
         "physical",
         "wind"
       ],
-      "enemy_5": [
+      "5": [
         "physical",
         "wind"
       ],
-      "enemy_6": [
+      "6": [
         "physical",
         "wind"
       ]
@@ -966,7 +966,7 @@
       ]
     },
     "element_profiles": {
-      "anaxa": {
+      "0": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -986,7 +986,7 @@
           "imaginary": 0
         }
       },
-      "enemy_1": {
+      "1": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -1006,7 +1006,7 @@
           "imaginary": 0
         }
       },
-      "enemy_2": {
+      "2": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -1026,7 +1026,7 @@
           "imaginary": 0
         }
       },
-      "enemy_3": {
+      "3": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -1046,7 +1046,7 @@
           "imaginary": 0
         }
       },
-      "enemy_4": {
+      "4": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -1066,7 +1066,7 @@
           "imaginary": 0
         }
       },
-      "enemy_5": {
+      "5": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -1086,7 +1086,7 @@
           "imaginary": 0
         }
       },
-      "enemy_6": {
+      "6": {
         "damage_bonus": {
           "physical": 0,
           "fire": 0,
@@ -1110,12 +1110,12 @@
     "settlement": {
       "name": "weighted_kills_flat_penalty_v1",
       "enemy_weights": {
-        "enemy_1": 1,
-        "enemy_2": 1,
-        "enemy_3": 1,
-        "enemy_4": 1,
-        "enemy_5": 1,
-        "enemy_6": 1
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1
       },
       "minimum_progress": 0.5,
       "hp_before": 60,

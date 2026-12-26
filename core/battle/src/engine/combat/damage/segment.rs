@@ -1,15 +1,16 @@
 //! 分摊段先固定份额，再扣盾扣血，最后统一分派事件和处理退场。
 use super::{DamageOrigin, *};
+use crate::model::UnitId;
 
 #[derive(Clone, Copy)]
 struct HitScope {
-    target: Option<usize>,
+    target: Option<UnitId>,
     frame: Option<state::TargetFrame>,
 }
 
 struct PlannedHit {
     actor: Source,
-    victim: usize,
+    victim: UnitId,
     hit: DamageResult,
     origin: DamageOrigin,
     scope: HitScope,
@@ -19,7 +20,7 @@ struct PlannedHit {
 }
 
 struct AppliedHit {
-    victim: usize,
+    victim: UnitId,
     context: EventContext,
     broken: Vec<shield::Layer>,
     zero: bool,
@@ -34,12 +35,12 @@ pub(in crate::engine) struct DamageBatch {
 
 impl<F: DamageFormula> State<'_, F> {
     /// 连分摊者本人也可能排在首位，选定整段名单时就检查所有目标。
-    pub(in crate::engine) fn damage_batch(&self, victims: &[usize]) -> DamageBatch {
+    pub(in crate::engine) fn damage_batch(&self, victims: &[UnitId]) -> DamageBatch {
         let rules = &self.input.mechanics;
         let shared = (!rules.damage_shares.is_empty() || !rules.team_damage_shares.is_empty())
             && victims.iter().any(|&i| {
-                self.units[i].modifiers.instances.iter().any(|m| {
-                    self.units[m.source_index].alive()
+                self.units[i.index()].modifiers.instances.iter().any(|m| {
+                    self.units[m.state.source.index()].alive()
                         && (self.modifier_index[m.state.id].share.is_some()
                             || self.modifier_index[m.state.id].team_share.is_some())
                 })
@@ -66,7 +67,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         batch: &mut DamageBatch,
         actor: Source,
-        victim: usize,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<(), String> {
@@ -77,7 +78,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         batch: &mut DamageBatch,
         actor: Source,
-        victim: usize,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
@@ -131,9 +132,12 @@ impl<F: DamageFormula> State<'_, F> {
         for plan in hits {
             // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。
             if matches!(plan.origin, DamageOrigin::Shared)
-                && !self.units[plan.victim].ally
-                && !self.units[plan.victim].alive()
-                && plan.actor.unit().is_some_and(|i| self.units[i].ally)
+                && !self.units[plan.victim.index()].ally
+                && !self.units[plan.victim.index()].alive()
+                && plan
+                    .actor
+                    .unit()
+                    .is_some_and(|i| self.units[i.index()].ally)
             {
                 continue;
             }

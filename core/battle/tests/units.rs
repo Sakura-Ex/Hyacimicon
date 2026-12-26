@@ -12,9 +12,9 @@ const A: RelicSetId = RelicSetId::new(1).unwrap();
 const B: RelicSetId = RelicSetId::new(2).unwrap();
 const C: RelicSetId = RelicSetId::new(3).unwrap();
 
-fn trigger(effects: Vec<Effect>) -> Trigger {
+fn trigger(owner: UnitId, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: String::new(),
+        owner: owner.into(),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -32,10 +32,13 @@ fn passive(setup: &mut UnitSetup<'_>, value: u8) -> Result<(), String> {
     .bind(setup)?;
     setup.add_trigger_at(
         0,
-        trigger(vec![v.set(Expression::Add {
-            left: v.read().into(),
-            right: Expression::Constant { value: 10. }.into(),
-        })]),
+        trigger(
+            setup.owner(),
+            vec![v.set(Expression::Add {
+                left: v.read().into(),
+                right: Expression::Constant { value: 10. }.into(),
+            })],
+        ),
     )
 }
 const fn rule(id: RelicSetId, kind: RelicKind) -> RelicSetRule {
@@ -68,8 +71,8 @@ const CATALOG: UnitCatalog<'static> = UnitCatalog {
         rule(C, RelicKind::Planar),
     ],
 };
-fn build(id: u32, rank: u8, sets: &[(RelicSetId, u8)]) -> UnitDefinition {
-    let mut u = UnitDefinition::new(id, unit("", 100.).stats);
+fn build(owner: UnitId, id: u32, rank: u8, sets: &[(RelicSetId, u8)]) -> UnitDefinition {
+    let mut u = UnitDefinition::new(id, unit(owner, 100.).stats);
     u.light_cone = Some(LightConeBuild {
         id: CONE,
         superimposition: rank,
@@ -79,21 +82,25 @@ fn build(id: u32, rank: u8, sets: &[(RelicSetId, u8)]) -> UnitDefinition {
     }
     u
 }
-fn raw(names: &[&str]) -> Scenario {
-    let mut s = scenario(
-        names.iter().map(|n| unit(n, 100.)).collect(),
-        vec![vec![unit("enemy", 1.)]],
-    );
+fn raw(allies: Vec<Unit>, enemy: UnitId) -> Scenario {
+    let mut s = scenario(allies, vec![vec![unit(enemy, 1.)]]);
     s.max_actions = 1;
     s
 }
 
 #[test]
 fn owners_and_sources_are_independent_in_battle() {
-    let mut s = raw(&["clara", "fixed", "blade"]);
+    let mut s = raw(
+        vec![
+            unit(UnitId(0), 100.),
+            unit(UnitId(1), 100.),
+            unit(UnitId(2), 100.),
+        ],
+        UnitId(3),
+    );
     let builds = [
-        (2, build(1205, 5, &[(C, 2), (A, 4)])),
-        (0, build(1107, 1, &[(B, 2), (C, 2), (A, 2)])),
+        (2, build(UnitId(2), 1205, 5, &[(C, 2), (A, 4)])),
+        (0, build(UnitId(0), 1107, 1, &[(B, 2), (C, 2), (A, 2)])),
     ];
     s.install_units_with_fixed_allies(&builds, TeamBuild::default(), CATALOG)
         .unwrap();
@@ -102,14 +109,14 @@ fn owners_and_sources_are_independent_in_battle() {
     assert_eq!(s.unit_definition(2).unwrap().relic_sets[0].unwrap().id, A);
     assert!(s.unit_definition(3).is_none());
     let result = simulate(&s, 42).unwrap();
-    for (name, cone, outer) in [("clara", 11., 12.), ("blade", 15., 14.)] {
-        let values = &state(&result, name).dynamic_values;
+    for (owner, cone, outer) in [(UnitId(0), 11., 12.), (UnitId(2), 15., 14.)] {
+        let values = &state(&result, owner).dynamic_values;
         assert_eq!(values[&"cone.stacks".into()], cone);
         assert_eq!(values[&"relic.1.stacks".into()], outer);
         assert_eq!(values[&"relic.3.stacks".into()], 12.);
         assert_eq!(
             values.get(&"relic.2.stacks".into()).copied(),
-            (name == "clara").then_some(12.)
+            (owner == UnitId(0)).then_some(12.)
         );
     }
     assert!(s
@@ -119,15 +126,15 @@ fn owners_and_sources_are_independent_in_battle() {
 
 #[test]
 fn inactive_sources_keep_metadata() {
-    let mut s = raw(&[]);
-    let b = build(1313, 2, &[]);
+    let mut s = raw(vec![], UnitId(1));
+    let b = build(UnitId(0), 1313, 2, &[]);
     s.install_units(std::slice::from_ref(&b), TeamBuild::default(), CATALOG)
         .unwrap();
     let instance = s.unit_definition(0).unwrap();
     assert_eq!(instance.light_cone, b.light_cone);
     assert_eq!(instance.relic_sets, b.relic_sets);
     let result = simulate(&s, 1).unwrap();
-    let values = &state(&result, &s.allies[0].id).dynamic_values;
+    let values = &state(&result, s.allies[0].id).dynamic_values;
     assert!(
         !values.contains_key(&"cone.stacks".into())
             && !values.contains_key(&"relic.1.stacks".into())
@@ -136,7 +143,7 @@ fn inactive_sources_keep_metadata() {
 
 #[test]
 fn invalid_catalog_and_slots_allow_retry() {
-    let mut s = raw(&[]);
+    let mut s = raw(vec![], UnitId(1));
     for sets in [
         &[(A, 0)][..],
         &[(A, 1)],
@@ -147,12 +154,12 @@ fn invalid_catalog_and_slots_allow_retry() {
         &[(A, 2), (A, 2)],
         &[(B, 255)],
     ] {
-        let b = build(1107, 1, sets);
+        let b = build(UnitId(0), 1107, 1, sets);
         assert!(s
             .install_units(&[b], TeamBuild::default(), CATALOG)
             .is_err());
     }
-    let builds = [build(1107, 1, &[(A, 4)])];
+    let builds = [build(UnitId(0), 1107, 1, &[(A, 4)])];
     let duplicated = [CATALOG.light_cones[0]; 2];
     for light_cones in [&[][..], &duplicated] {
         let catalog = UnitCatalog {
@@ -169,8 +176,8 @@ fn invalid_catalog_and_slots_allow_retry() {
 
 #[test]
 fn failed_passive_rolls_back_character_variables_and_triggers() {
-    let mut s = raw(&[]);
-    let builds = [build(1107, 1, &[(A, 4)])];
+    let mut s = raw(vec![], UnitId(1));
+    let builds = [build(UnitId(0), 1107, 1, &[(A, 4)])];
     let catalog = UnitCatalog {
         relic_sets: &[RelicSetRule {
             #[cfg(feature = "diagnostics")]
@@ -179,8 +186,7 @@ fn failed_passive_rolls_back_character_variables_and_triggers() {
             kind: RelicKind::Cavern,
             install: |setup, _| {
                 setup.variable("stacks", 1.)?;
-                let mut t = trigger(vec![]);
-                t.owner = "other".into();
+                let t = trigger(UnitId(1), vec![]);
                 setup.add_trigger_at(0, t)
             },
         }],
@@ -199,9 +205,12 @@ fn failed_passive_rolls_back_character_variables_and_triggers() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn replay_preserves_loadouts_and_rejects_swapped_owners() {
-    let mut s = raw(&[]);
+    let mut s = raw(vec![], UnitId(2));
     s.install_units(
-        &[build(1107, 1, &[(A, 4)]), build(1205, 3, &[])],
+        &[
+            build(UnitId(0), 1107, 1, &[(A, 4)]),
+            build(UnitId(1), 1205, 3, &[]),
+        ],
         TeamBuild::default(),
         CATALOG,
     )
@@ -221,27 +230,33 @@ fn replay_preserves_loadouts_and_rejects_swapped_owners() {
         .unwrap();
     let incomplete: Scenario = serde_json::from_value(missing_units).unwrap();
     assert!(simulate(&incomplete, 2).unwrap_err().contains("reassemble"));
-    restored.allies.push(unit("late", 1.));
+    restored.allies.push(unit(UnitId(2), 1.));
+    restored.waves[0][0].id = UnitId(3);
     assert!(simulate(&restored, 2)
         .unwrap_err()
         .contains("unit lineup length mismatch"));
-    restored.allies.pop();
-    restored.allies.swap(0, 1);
-    assert!(simulate(&restored, 2).is_err());
+    let mut swapped = serde_json::to_value(&s).unwrap();
+    let units = &mut swapped["mechanics"]["characters"]["units"];
+    units[0][0] = serde_json::json!(1);
+    units[1][0] = serde_json::json!(0);
+    let swapped: Scenario = serde_json::from_value(swapped).unwrap();
+    assert!(simulate(&swapped, 2)
+        .unwrap_err()
+        .contains("invalid owner at 0"));
 }
 
 #[test]
 fn transformation_reindexes_survivors_and_skips_removed_passives() {
     use BattleRow::*;
-    let mut s = raw(&[]);
+    let mut s = raw(vec![], UnitId(3));
     s.mechanics.ally_positions = [(Front, 0), (Front, 1), (Back, 0)]
         .map(|(row, slot)| BattlePosition::Line { row, slot })
         .into();
     let mut seen = vec![];
     let builds = [
-        build(122002, 3, &[(A, 4)]),
-        build(140802, 2, &[]),
-        build(140802, 1, &[(C, 2)]),
+        build(UnitId(0), 122002, 3, &[(A, 4)]),
+        build(UnitId(1), 140802, 2, &[]),
+        build(UnitId(2), 140802, 1, &[(C, 2)]),
     ];
     s.install_units_with_items(
         &builds,
@@ -272,46 +287,57 @@ fn transformation_reindexes_survivors_and_skips_removed_passives() {
         1
     );
     assert!(s.unit_definition(2).is_none());
-    assert!(!s
+    // 原首位已移除，留场的两人使用新编号，均不应带有被移除者独有的套装 A。
+    assert!(s
         .mechanics
         .dynamic_values
-        .contains_key(&UnitDefinition::ally_key(0)));
+        .keys()
+        .copied()
+        .eq([UnitId(0), UnitId(1)]));
+    assert!(s
+        .mechanics
+        .dynamic_values
+        .values()
+        .all(|values| !values.contains_key(&"relic.1.stacks".into())));
     assert_eq!(
-        s.mechanics.dynamic_values[&UnitDefinition::ally_key(1)][&"cone.stacks".into()],
+        s.mechanics.dynamic_values[&UnitId(0)][&"cone.stacks".into()],
         2.
     );
-    assert!(!s.mechanics.dynamic_values[&UnitDefinition::ally_key(2)]
-        .contains_key(&"cone.stacks".into()));
+    assert!(!s.mechanics.dynamic_values[&UnitId(1)].contains_key(&"cone.stacks".into()));
+    assert_eq!(
+        s.mechanics.dynamic_values[&UnitId(1)][&"relic.3.stacks".into()],
+        2.
+    );
     simulate(&s, 42).unwrap();
 }
 
 #[test]
 fn non_participant_preserves_hole_and_installs_nothing() {
-    let mut s = raw(&[]);
+    let mut s = raw(vec![], UnitId(2));
     s.mechanics.ally_positions = [BattleRow::Back, BattleRow::Front]
         .map(|row| BattlePosition::Line { row, slot: 0 })
         .into();
-    let builds = [build(140202, 1, &[(A, 4)]), build(1107, 1, &[])];
+    let builds = [
+        build(UnitId(0), 140202, 1, &[(A, 4)]),
+        build(UnitId(1), 1107, 1, &[]),
+    ];
     s.install_units(&builds, TeamBuild::default(), CATALOG)
         .unwrap();
     assert!(s.unit_definition(0).is_none());
     assert_eq!(s.unit_definition(1).unwrap().character.id, 1107);
-    assert!(!s
-        .mechanics
-        .dynamic_values
-        .contains_key(&UnitDefinition::ally_key(0)));
+    assert!(!s.mechanics.dynamic_values.contains_key(&UnitId(0)));
     simulate(&s, 1).unwrap();
 }
 
 #[test]
 fn equipment_revive_speed_precedes_hanya_snapshot() {
-    let mut s = raw(&[]);
+    let mut s = raw(vec![], UnitId(2));
     s.mechanics.ally_positions = [BattleRow::Back, BattleRow::Front]
         .map(|row| BattlePosition::Line { row, slot: 0 })
         .into();
     let builds = [
-        UnitDefinition::new(121502, unit("", 100.).stats),
-        build(1107, 1, &[]),
+        UnitDefinition::new(121502, unit(UnitId(0), 100.).stats),
+        build(UnitId(1), 1107, 1, &[]),
     ];
     let catalog = UnitCatalog {
         light_cones: &[LightConeRule {
@@ -340,11 +366,14 @@ fn equipment_revive_speed_precedes_hanya_snapshot() {
                     },
                     None,
                 )?;
-                let mut t = trigger(vec![Effect::AddModifier {
-                    id,
-                    target: Target::AllAllies,
-                    stacks: Expression::Constant { value: 1. },
-                }]);
+                let mut t = trigger(
+                    setup.owner(),
+                    vec![Effect::AddModifier {
+                        id,
+                        target: Target::AllAllies,
+                        stacks: Expression::Constant { value: 1. },
+                    }],
+                );
                 t.event = BattleEvent::Revive;
                 setup.add_speed_aura(t)
             },
@@ -365,16 +394,16 @@ fn equipment_revive_speed_precedes_hanya_snapshot() {
         .triggers
         .iter()
         .filter(|t| t.event == BattleEvent::Revive);
-    assert!(order.any(|t| t.owner == s.allies[1].id));
-    assert!(order.any(|t| t.owner == s.allies[0].id && t.subject.as_ref() == Some(&t.owner)));
+    assert!(order.any(|t| t.owner == s.allies[1].id.into()));
+    assert!(order.any(|t| t.owner == s.allies[0].id.into() && t.subject.as_ref() == Some(&t.owner)));
     simulate(&s, 42).unwrap();
 }
 
 #[test]
 fn definitions_create_the_panel_preserve_growth_and_distinguish_zero_energy() {
     for (energy, expected) in [(None, 55.), (Some(0.), 0.), (Some(17.), 17.)] {
-        let mut s = raw(&[]);
-        let mut def = UnitDefinition::new(110702, unit("", 117.).stats);
+        let mut s = raw(vec![], UnitId(1));
+        let mut def = UnitDefinition::new(110702, unit(UnitId(0), 117.).stats);
         def.initial_hp = 700.;
         def.initial_energy = energy;
         def.character.eidolons = 1;
@@ -383,7 +412,7 @@ fn definitions_create_the_panel_preserve_growth_and_distinguish_zero_energy() {
         s.install_units(&[def], TeamBuild::default(), UnitCatalog::default())
             .unwrap();
         let ally = &s.allies[0];
-        assert_eq!(ally.id, UnitDefinition::ally_key(0));
+        assert_eq!(ally.id, UnitId(0));
         assert_eq!(ally.stats.speed, 117.);
         assert_eq!(ally.initial_hp, 700.);
         assert_eq!(ally.initial_energy, expected);
@@ -398,19 +427,19 @@ fn definitions_create_the_panel_preserve_growth_and_distinguish_zero_energy() {
 
 #[test]
 fn complete_definitions_preserve_existing_scenes_and_roll_back_collisions() {
-    let defs = [UnitDefinition::new(1107, unit("", 100.).stats)];
-    let mut existing = raw(&["existing"]);
+    let defs = [UnitDefinition::new(1107, unit(UnitId(0), 100.).stats)];
+    let mut existing = raw(vec![unit(UnitId(0), 100.)], UnitId(1));
     assert!(existing
         .install_units(&defs, TeamBuild::default(), CATALOG)
         .is_err());
-    assert_eq!(existing.allies[0].id, "existing");
-    let mut s = raw(&[]);
-    s.waves[0][0].id = UnitDefinition::ally_key(0);
+    assert_eq!(existing.allies[0].id, UnitId(0));
+    let mut s = raw(vec![], UnitId(1));
+    s.waves[0][0].id = UnitId(0);
     assert!(s
         .install_units(&defs, TeamBuild::default(), CATALOG)
         .is_err());
     assert!(s.allies.is_empty());
-    s.waves[0][0].id = "foe".into();
+    s.waves[0][0].id = UnitId(1);
     s.install_units(&defs, TeamBuild::default(), CATALOG)
         .unwrap();
 }
@@ -419,9 +448,9 @@ fn complete_definitions_preserve_existing_scenes_and_roll_back_collisions() {
 #[test]
 fn every_form_has_a_name_and_diagnostics_do_not_control_battle() {
     assert!(CHARACTER_REGISTRY.iter().all(|r| !r.name.trim().is_empty()));
-    let mut s = raw(&[]);
+    let mut s = raw(vec![], UnitId(1));
     s.install_units(
-        &[build(1107, 3, &[(A, 4), (C, 2)])],
+        &[build(UnitId(0), 1107, 3, &[(A, 4), (C, 2)])],
         TeamBuild::default(),
         CATALOG,
     )

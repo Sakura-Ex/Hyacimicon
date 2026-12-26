@@ -28,14 +28,14 @@ fn install_riddle(scene: &mut CharacterSetup<'_>, vulnerability: f64) -> Result<
         vec![change(Property::Vulnerability, vulnerability)],
         None,
     )?;
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     for event in [
         BattleEvent::EnemyEntered,
         BattleEvent::EnemyPhaseChanged,
         BattleEvent::Revive,
     ] {
         scene.add_trigger(Trigger::new(
-            &owner,
+            owner,
             event,
             vec![when(
                 Condition::All {
@@ -51,9 +51,9 @@ fn install_riddle(scene: &mut CharacterSetup<'_>, vulnerability: f64) -> Result<
         ));
     }
     scene.add_trigger(Trigger {
-        subject: Some(owner.clone()),
+        subject: Some(owner.into()),
         ..Trigger::new(
-            &owner,
+            owner,
             BattleEvent::TurnEnd,
             vec![when(
                 Condition::Not {
@@ -64,7 +64,7 @@ fn install_riddle(scene: &mut CharacterSetup<'_>, vulnerability: f64) -> Result<
         )
     });
     scene.add_trigger(Trigger {
-        subject: Some(owner.clone()),
+        subject: Some(owner.into()),
         ..Trigger::new(
             owner,
             BattleEvent::Death,

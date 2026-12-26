@@ -22,11 +22,6 @@ fn gain(amount: f64, cap: f64) -> Effect {
     })
 }
 
-/// 安装时由 CharacterSetup 绑定当前缇宝为监听者。
-fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger::new(String::new(), event, effects)
-}
-
 /// 后台终结技按 OnlyBuff 排序，追击结束后叠加常驻增伤。
 fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     scene.set_automatic();
@@ -49,7 +44,8 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
             None,
         )
         .map_err(|id| format!("conflicting Tribbie modifier {id}"))?;
-    let mut buff = trigger(
+    let mut buff = Trigger::new(
+        scene.owner(),
         BattleEvent::ActionEnd,
         vec![Effect::AddModifier {
             id: DAMAGE.into(),
@@ -59,7 +55,8 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
     );
     buff.subject = Some(scene.owner().into());
     buff.action = Some(FOLLOW.into());
-    let mut lock = trigger(
+    let mut lock = Trigger::new(
+        scene.owner(),
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
@@ -115,7 +112,8 @@ pub(crate) fn install(
     };
     let cap = [18., 24., 30.][i];
     scene.set_variable(PARTS, [8., 12., 16.][i])?;
-    scene.add_trigger(trigger(
+    scene.add_trigger(Trigger::new(
+        scene.owner(),
         BattleEvent::AfterAttack,
         vec![Effect::Conditional {
             condition: Condition::EventSourceInTeam,
@@ -124,7 +122,11 @@ pub(crate) fn install(
         }],
     ));
     // OnListenAfterSkillUse 在终结技攻击结算后补件，六魂追击出队时读取新库存。
-    let mut replenish = trigger(BattleEvent::ActionEnd, vec![gain([12., 16., 20.][i], cap)]);
+    let mut replenish = Trigger::new(
+        scene.owner(),
+        BattleEvent::ActionEnd,
+        vec![gain([12., 16., 20.][i], cap)],
+    );
     replenish.subject = Some(scene.owner().into());
     replenish.action = Some(ULT.into());
     scene.add_trigger(replenish);

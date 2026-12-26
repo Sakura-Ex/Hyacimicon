@@ -299,7 +299,7 @@ pub(crate) fn install(
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Blade requires 1 to 3 stars".into()),
     };
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let base_strength = [175., 245., 400.][i];
     scene.set_panel_base(Some(base_strength), Some(base_strength), 0.5, 0.05)?;
     let rank4 = input.eidolons >= 4;
@@ -364,22 +364,16 @@ pub(crate) fn install(
     if rank4 {
         register(RANK4, vec![bonus(Property::MaxHpRatio, 0.2)], 2)?;
     }
-    let trigger = |event, subject: Option<&str>, effects| Trigger {
-        owner: owner.clone(),
-        event,
-        subject: subject.map(str::to_owned),
-        action: None,
-        effects,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+    let trigger = |event, subject: Option<UnitId>, effects| Trigger {
+        subject: subject.map(Into::into),
+        ..Trigger::new(owner, event, effects)
     };
     let opening = vec![consume(0.5), apply(PASSIVE, SelfUnit)];
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
     scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     scene.add_triggers([
-        trigger(BattleEvent::Revive, Some(&owner), opening),
-        trigger(BattleEvent::HpLost, Some(&owner), on_loss(cap, rank4)),
+        trigger(BattleEvent::Revive, Some(owner), opening),
+        trigger(BattleEvent::HpLost, Some(owner), on_loss(cap, rank4)),
         trigger(BattleEvent::ActionStart, None, vec![TOTAL.set(n(0.))]),
         trigger(
             BattleEvent::DamageResolved,

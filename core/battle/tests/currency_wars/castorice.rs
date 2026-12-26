@@ -12,17 +12,30 @@ const BASE: u32 = 1407;
 const S2: u32 = 140702;
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = build_at("c", id, Some(0.));
+    let mut b = build_at(UnitId(0), id, Some(0.));
     b.levels.memosprite_skill = 6;
     b.levels.memosprite_talent = 6;
     b
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
-    let mut s = quantum_scene(vec![(unit("c", 100.), row), (unit("a", 1.), Front)], n);
+    party(row, n, 2)
+}
+fn party(row: BattleRow, n: usize, size: usize) -> Scenario {
+    let mut allies = vec![(unit(UnitId(0), 100.), row), (unit(UnitId(1), 1.), Front)];
+    allies.extend((2..size).map(|i| (unit(UnitId(i), 1.), Back)));
+    let mut s = quantum_scene(allies, n);
+    for panel in &mut s.mechanics.currency_wars[2..] {
+        *panel = CurrencyWarsPanel {
+            row: Back,
+            ..Default::default()
+        };
+    }
     s.ally_skill_points.initial = 3;
     for u in &mut s.allies {
         u.stats.level = 80;
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+    }
+    for u in &s.allies[..2] {
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
     }
     s
 }
@@ -35,7 +48,7 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 fn buds(r: &BattleResult) -> f64 {
-    let c = state(r, "c");
+    let c = state(r, UnitId(0));
     c.ultimate_resource
         .unwrap_or_else(|| c.dynamic_values[&"castorice/newbud".into()])
 }
@@ -57,18 +70,15 @@ fn spend(ratio: f64) -> Effect {
 
 #[test]
 fn ordinary_skill_consumes_current_hp_and_counts_only_real_losses() {
-    let mut s = raw(Front, 4);
+    let mut s = party(Front, 4, 3);
     s.allies[1].initial_hp = 2.;
-    let mut low = unit("low", 1.);
-    low.initial_hp = 1.;
-    low.stats.level = 80;
-    s.allies.push(low);
+    s.allies[2].initial_hp = 1.;
     let s = install(s, build(BASE));
-    close(s.mechanics.resources["c"].maximum, 34000.);
-    let r = play(&s, &[(0, Skill, Some("f1"))]);
-    close(state(&r, "c").hp, 700.);
-    close(state(&r, "a").hp, 1.4);
-    close(state(&r, "low").hp, 1.);
+    close(s.mechanics.resources[&UnitId(0)].maximum, 34000.);
+    let r = play(&s, &[(0, Skill, Some(UnitId(4)))]);
+    close(state(&r, UnitId(0)).hp, 700.);
+    close(state(&r, UnitId(1)).hp, 1.4);
+    close(state(&r, UnitId(2)).hp, 1.);
     close(buds(&r), 10200. + 300.6);
     close(enemy_loss(&r, 1) / enemy_loss(&r, 0), 5. / 3.);
     close(enemy_loss(&r, 0), enemy_loss(&r, 2));
@@ -81,11 +91,11 @@ fn basic_and_skill_forks_do_not_share_newbud_or_party_costs() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     let _ = super::next_decision(&mut session);
     let fork = session.fork().unwrap();
-    let skill = super::play_steps(&s, session, &[(0, Skill, Some("f0"))]);
-    let basic = super::play_steps(&s, fork, &[(0, Basic, Some("f1"))]);
+    let skill = super::play_steps(&s, session, &[(0, Skill, Some(UnitId(2)))]);
+    let basic = super::play_steps(&s, fork, &[(0, Basic, Some(UnitId(3)))]);
     close(buds(&skill), 10200. + 600.);
     close(buds(&basic), 10200.);
-    close(state(&basic, "a").hp, 1000.);
+    close(state(&basic, UnitId(1)).hp, 1000.);
     close(enemy_loss(&basic, 0), 0.);
     close(enemy_loss(&basic, 1), 500.);
     assert_eq!(basic.ally_skill_points, 4);
@@ -105,7 +115,7 @@ fn healing_trace_caps_each_recipient_per_action_and_resets_next_action() {
         let mut b = build(BASE);
         b.traces.b1 = trace;
         let r = simulate(&install(s, b), 42).unwrap();
-        close(state(&r, "a").hp, 13000.);
+        close(state(&r, UnitId(1)).hp, 13000.);
         close(buds(&r), 10200. + if trace { 2. * 4080. } else { 0. });
     }
 }
@@ -118,10 +128,10 @@ fn s2_front_uses_current_hp_and_its_own_three_star_blast_ratios() {
         let mut s = raw(Front, 4);
         s.allies[1].initial_hp = 600.;
         let s = install(s, b);
-        close(s.mechanics.resources["c"].maximum, 120000.);
-        let r = play(&s, &[(0, Skill, Some("f1"))]);
-        close(state(&r, "c").hp, 850.);
-        close(state(&r, "a").hp, 510.);
+        close(s.mechanics.resources[&UnitId(0)].maximum, 120000.);
+        let r = play(&s, &[(0, Skill, Some(UnitId(3)))]);
+        close(state(&r, UnitId(0)).hp, 850.);
+        close(state(&r, UnitId(1)).hp, 510.);
         close(buds(&r), 36000. + 240. * 2.2);
         close(enemy_loss(&r, 1) / enemy_loss(&r, 0), 1.5);
         close(enemy_loss(&r, 2), enemy_loss(&r, 0));
@@ -133,16 +143,7 @@ fn s2_front_uses_current_hp_and_its_own_three_star_blast_ratios() {
 fn s2_party_size_ignores_the_dragon_and_counts_each_participant_once() {
     for (size, mult) in [(2, 2.2), (4, 2.2), (5, 1.7), (6, 1.4), (7, 1.2), (8, 1.)] {
         for row in [Front, Back] {
-            let mut s = raw(row, 1);
-            for i in 2..size {
-                let mut u = unit(&format!("a{i}"), 1.);
-                u.stats.level = 80;
-                s.allies.push(u);
-                s.mechanics.currency_wars.push(CurrencyWarsPanel {
-                    row: Back,
-                    ..Default::default()
-                });
-            }
+            let mut s = party(row, 1, size);
             s.allies[1].stats.speed = 500.;
             s.allies[1].actions = vec![action("spend", vec![spend(0.1)])];
             let r = simulate(&install(s, build(S2)), 42).unwrap();
@@ -166,11 +167,11 @@ fn back_skill_spends_only_front_health_and_does_not_require_player_input() {
         let mut s = raw(Back, 3);
         s.allies[1].initial_hp = 800.;
         let s = install(s, b);
-        assert!(s.mechanics.automatic_allies.contains("c"));
+        assert!(s.mechanics.automatic_allies.contains(&UnitId(0)));
         let r = play(&s, &[]);
-        close(state(&r, "c").speed, speed);
-        close(state(&r, "c").hp, 1000.);
-        close(state(&r, "a").hp, 680.);
+        close(state(&r, UnitId(0)).speed, speed);
+        close(state(&r, UnitId(0)).hp, 1000.);
+        close(state(&r, UnitId(1)).hp, 680.);
         close(buds(&r), 120. * 2.2);
         assert_eq!(r.ally_skill_points, 3);
         assert!(enemy_loss(&r, 1) > 0.);
@@ -180,7 +181,7 @@ fn back_skill_spends_only_front_health_and_does_not_require_player_input() {
 fn prime(s: &mut Scenario, points: f64) {
     s.mechanics
         .dynamic_values
-        .get_mut("c")
+        .get_mut(&UnitId(0))
         .unwrap()
         .insert("castorice/newbud".into(), points);
 }
@@ -205,7 +206,7 @@ fn world_level_changes_only_the_base_threshold() {
             },
         )
         .unwrap();
-        close(s.mechanics.resources["c"].threshold, expected);
+        close(s.mechanics.resources[&UnitId(0)].threshold, expected);
     }
 }
 
@@ -231,7 +232,7 @@ fn back_healing_and_costs_apply_only_to_the_front_and_wings_reinstall_the_dragon
         let first = simulate(&s, 42).unwrap();
         close(buds(&first), 220.);
         let stacks = |r: &BattleResult| {
-            state(r, "c")
+            state(r, UnitId(0))
                 .dynamic_values
                 .get(&"castorice/storm".into())
                 .copied()
@@ -242,7 +243,7 @@ fn back_healing_and_costs_apply_only_to_the_front_and_wings_reinstall_the_dragon
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
         assert!(enemy_loss(&r, 0) > 0.);
-        close(state(&r, "a").hp, 1000.);
+        close(state(&r, UnitId(1)).hp, 1000.);
         close(stacks(&r), if tier == 0 { 0. } else { 2. });
         assert!(buds(&r) < 120000.);
     }
@@ -259,15 +260,15 @@ fn back_rescue_is_once_per_battle_and_spends_the_star_specific_price() {
         let mut s = install(s, b);
         prime(&mut s, 110000.);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "a").hp, 1.);
+        close(state(&r, UnitId(1)).hp, 1.);
         close(
-            state(&r, "c").dynamic_values[&"castorice/protection_used".into()],
+            state(&r, UnitId(0)).dynamic_values[&"castorice/protection_used".into()],
             1.,
         );
         close(buds(&r), 110000. + 999. * 2.2 - cost);
         s.max_actions = 2;
         let twice = simulate(&s, 42).unwrap();
-        close(state(&twice, "a").hp, 0.);
+        close(state(&twice, UnitId(1)).hp, 0.);
     }
 }
 
@@ -277,7 +278,7 @@ fn both_s2_positions_mix_with_aglaea_and_replay_in_either_install_order() {
         let mut s = raw(row, 3);
         super::add_elements(&mut s, &[battle_core::elements::Element::Thunder]);
         s.allies[1].stats.speed = 120.;
-        s.mechanics.base_speed.insert("a".into(), 120.);
+        s.mechanics.base_speed.insert(UnitId(1), 120.);
         s.allies[1].max_energy = 350.;
         for foe in &mut s.waves[0] {
             foe.stats.max_hp = 1e9;
@@ -285,7 +286,7 @@ fn both_s2_positions_mix_with_aglaea_and_replay_in_either_install_order() {
         }
         s.max_actions = 18;
         let mut reverse = s.clone();
-        let mut builds = [build(S2), CharacterBuild::new("a", 140202)];
+        let mut builds = [build(S2), CharacterBuild::new(UnitId(1), 140202)];
         builds[0].technique = true;
         builds[1].initial_energy = Some(350.);
         s.install_lineup(&builds, TeamBuild::default()).unwrap();
@@ -297,16 +298,16 @@ fn both_s2_positions_mix_with_aglaea_and_replay_in_either_install_order() {
         let r = simulate(&s, 42).unwrap();
         let other = simulate(&reverse, 42).unwrap();
         assert_eq!(r.actions, 18);
-        for id in ["a", "c", "f0", "f1", "f2"] {
+        for id in [UnitId(1), UnitId(0), UnitId(2), UnitId(3), UnitId(4)] {
             let (a, b) = (state(&r, id), state(&other, id));
             assert_eq!(a.dynamic_values, b.dynamic_values);
             close(a.hp, b.hp);
             close(a.energy, b.energy);
         }
-        assert!(!state(&r, "a")
+        assert!(!state(&r, UnitId(1))
             .dynamic_values
             .contains_key(&"castorice/newbud".into()));
-        assert!(!state(&r, "c")
+        assert!(!state(&r, UnitId(0))
             .dynamic_values
             .contains_key(&"aglaea.edge".into()));
         #[cfg(feature = "diagnostics")]
@@ -347,8 +348,8 @@ fn all_ranks_and_both_positions_survive_multiple_turns() {
             assert!(enemy_loss(&r, 0) > 0.);
             close(buds(&r), buds(&again));
             assert_eq!(
-                state(&r, "c").dynamic_values,
-                state(&again, "c").dynamic_values
+                state(&r, UnitId(0)).dynamic_values,
+                state(&again, UnitId(0)).dynamic_values
             );
         }
     }
@@ -369,12 +370,13 @@ fn cast(s: &Scenario) -> BattleSession<'_> {
 
 fn dragon_input(session: &mut BattleSession<'_>, s: &Scenario, expected: &str, hp: f64) {
     let d = super::next_decision(session);
-    close(super::observed(&d, "c/dragon").hp, hp);
+    let dragon = &s.mechanics.memosprites[0].unit;
+    close(super::observed(&d, dragon.id).hp, hp);
     assert!(d
         .legal
         .iter()
-        .all(|o| d.observation.units[o.actor].id == "c/dragon"));
-    let actions = &s.mechanics.memosprites[0].unit.actions;
+        .all(|o| d.observation.units[o.actor].id == dragon.id));
+    let actions = &dragon.actions;
     let chosen = d
         .legal
         .iter()
@@ -397,7 +399,7 @@ fn breath_sequence_can_stop_early_or_finish_without_granting_extra_turns() {
     dragon_input(&mut early, &s, "castorice.dragon.claw", 25500.);
     assert!(matches!(early.advance().unwrap(), BattleStep::Finished(_)));
     let short = early.into_result().unwrap();
-    close(state(&short, "c/dragon").hp, 25500.);
+    close(state(&short, UnitId(3)).hp, 25500.);
     dragon_input(&mut battle, &s, "castorice.dragon.breath", 25500.);
     dragon_input(&mut battle, &s, "castorice.dragon.breath", 17000.);
     dragon_input(&mut battle, &s, "castorice.dragon.wings", 8500.);
@@ -416,11 +418,11 @@ fn technique_starts_at_half_health_then_routes_party_loss_into_dragon() {
     let s = install(raw(Front, 1), b);
     let mut battle = BattleSession::new(&s, 42).unwrap();
     let d = super::next_decision(&mut battle);
-    for id in ["c", "a"] {
+    for id in [UnitId(0), UnitId(1)] {
         close(super::observed(&d, id).hp, 600.);
     }
-    close(super::observed(&d, "c/dragon").hp, 17000. + 800.);
-    assert_eq!(super::observed(&d, "c").ultimate_resource, Some(0.));
+    close(super::observed(&d, UnitId(3)).hp, 17000. + 800.);
+    assert_eq!(super::observed(&d, UnitId(0)).ultimate_resource, Some(0.));
 }
 
 #[test]
@@ -432,7 +434,7 @@ fn a_lethal_hit_cannot_fund_its_own_backline_protection() {
         let mut s = install(s, build(S2));
         prime(&mut s, balance);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "a").hp, hp);
+        close(state(&r, UnitId(1)).hp, hp);
     }
 }
 
@@ -441,13 +443,13 @@ fn enhanced_skill_links_two_attackers_and_pays_the_party_cost_only_once() {
     for (id, max, cost) in [(BASE, 34000., 400.), (S2, 120000., 150.)] {
         let mut s = raw(Front, 2);
         s.allies[0].stats.speed = 180.;
-        s.mechanics.base_speed.insert("c".into(), 180.);
+        s.mechanics.base_speed.insert(UnitId(0), 180.);
         s.max_actions = 3;
         let mut s = install(s, build(id));
         prime(&mut s, max);
-        for (owner, amount) in [("c", 1.), ("c/dragon", 10.)] {
+        for (owner, amount) in [(UnitId(0), 1.), (UnitId(4), 10.)] {
             let mut t = Trigger::new(
-                "a",
+                UnitId(1),
                 BattleEvent::AfterAttack,
                 vec![Effect::Energy {
                     amount,
@@ -465,16 +467,16 @@ fn enhanced_skill_links_two_attackers_and_pays_the_party_cost_only_once() {
             .iter()
             .any(|op| op.actor == 0 && s.allies[0].actions[op.action].id == "castorice.skill"));
         let r = super::play_steps(&s, battle, &[(0, Skill, None)]);
-        for u in ["a", "c"] {
+        for u in [UnitId(1), UnitId(0)] {
             close(state(&r, u).hp, 1000. - cost);
         }
-        close(state(&r, "a").energy, 21.);
-        close(state(&r, "c/dragon").hp, max);
+        close(state(&r, UnitId(1)).energy, 21.);
+        close(state(&r, UnitId(4)).hp, max);
         close(buds(&r), 0.);
         close(enemy_loss(&r, 0), enemy_loss(&r, 1));
         if id == S2 {
             close(
-                state(&r, "c").dynamic_values[&"castorice/overflow".into()],
+                state(&r, UnitId(0)).dynamic_values[&"castorice/overflow".into()],
                 2. * cost,
             );
         }
@@ -497,7 +499,7 @@ fn e2_first_two_breaths_spend_ardor_before_dragon_hp() {
             .find(|op| s.allies[0].actions[op.action].kind == Basic)
             .unwrap()
             .clone();
-        battle.submit_targeted(d.id, op, "f0").unwrap();
+        battle.submit_targeted(d.id, op, UnitId(2)).unwrap();
     }
     for hp in [34000., 34000., 34000., 25500.] {
         dragon_input(&mut battle, &s, "castorice.dragon.breath", hp);
@@ -516,9 +518,9 @@ fn allied_damage_is_paid_by_the_dragon_but_enemies_cannot_hit_it_directly() {
     dragon_input(&mut battle, &s, "castorice.dragon.breath", 34000.);
     dragon_input(&mut battle, &s, "castorice.dragon.claw", 25500.);
     let r = super::play_steps(&s, battle, &[]);
-    close(state(&r, "a").hp, 900.);
-    close(state(&r, "c").hp, 900.);
-    close(state(&r, "c/dragon").hp, 25500. + 200.);
+    close(state(&r, UnitId(1)).hp, 900.);
+    close(state(&r, UnitId(0)).hp, 900.);
+    close(state(&r, UnitId(3)).hp, 25500. + 200.);
     close(buds(&r), 0.);
 }
 
@@ -537,7 +539,7 @@ fn global_scene(avatar: u32, owned: Option<bool>, trial: bool, wars: bool) -> Sc
         &[if avatar == BASE {
             build(BASE)
         } else {
-            build_at("c", avatar, Some(0.))
+            build_at(UnitId(0), avatar, Some(0.))
         }],
         TeamBuild {
             castorice_global_ready: owned,
@@ -559,7 +561,7 @@ fn account_rescue_covers_the_whole_lethal_action_even_without_castorice_in_party
     ] {
         let s = account_scene(id, ready);
         let r = simulate(&s, 42).unwrap();
-        for target in ["c", "a"] {
+        for target in [UnitId(0), UnitId(1)] {
             assert_eq!(
                 state(&r, target).hp > 0.,
                 protected,
@@ -579,11 +581,11 @@ fn back_dragon_adds_six_bounces_and_e6_adds_three_more() {
         s.waves[0][0].initial_hp = hp;
         prime(&mut s, 120000.);
         let r = simulate(&s, 42).unwrap();
-        assert!(state(&r, "f0")
+        assert!(state(&r, UnitId(2))
             .modifiers
             .iter()
             .any(|m| m.id == "castorice.back.vulnerability"));
-        hp - state(&r, "f0").hp
+        hp - state(&r, UnitId(2)).hp
     };
     // 三、五魂独立增幅相同，六魂额外穿透 20%，弹射次数由六变九。
     close(damage_at(6, 1e6) / damage_at(5, 1e6), 1.5 * 1.2);
@@ -601,7 +603,7 @@ fn s2_back_overhealing_is_recorded_even_on_a_full_target() {
     s.allies[1].actions = vec![action("full", vec![heal(100.), heal(200.)])];
     let r = simulate(&install(s, build(S2)), 42).unwrap();
     close(buds(&r), 300. * 2.2);
-    close(state(&r, "a").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 1000.);
 }
 
 #[test]
@@ -617,7 +619,7 @@ fn mooncocoon_expires_on_second_turn_unless_healed() {
         s.max_actions = 10;
         s.max_av = 61.;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "a").hp, if recover { 21. } else { 0. });
+        close(state(&r, UnitId(1)).hp, if recover { 21. } else { 0. });
     }
 }
 
@@ -625,7 +627,7 @@ fn mooncocoon_expires_on_second_turn_unless_healed() {
 fn third_dragon_turn_forces_breaths_even_after_two_claws() {
     let mut s = raw(Front, 1);
     s.allies[0].stats.speed = 10.;
-    s.mechanics.base_speed.insert("c".into(), 10.);
+    s.mechanics.base_speed.insert(UnitId(0), 10.);
     s.waves[0][0].stats.max_hp = 1e6;
     s.waves[0][0].initial_hp = 1e6;
     let mut s = install(s, build(BASE));
@@ -670,7 +672,7 @@ fn account_ownership_or_an_active_trial_enables_global_rescue() {
     ] {
         let s = global_scene(avatar, Some(owned), trial, wars);
         let r = simulate(&s, 42).unwrap();
-        for id in ["a", "c"] {
+        for id in [UnitId(1), UnitId(0)] {
             assert_eq!(
                 state(&r, id).hp > 0.,
                 expected,
@@ -688,7 +690,7 @@ fn dragon_exit_clears_domain_even_while_the_boss_awaits_phase_change() {
     prime(&mut s, 34000.);
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
-    let boss = state(&r, "f0");
+    let boss = state(&r, UnitId(2));
     assert_eq!(boss.phase, 2);
     assert!(!boss
         .modifiers

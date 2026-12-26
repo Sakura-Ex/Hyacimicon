@@ -338,11 +338,11 @@ fn resolve_parry(b: &CharacterBuild, attacked: bool) -> Vec<Effect> {
 /// 选招前开启的格挡从本回合普攻或战技开始计时。收尾时插入的额外战技沿用原回合，
 /// 此时新开的格挡留到下一回合计时。
 fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let listen = |event, own: bool, effects| Trigger {
-        owner: owner.clone(),
+        owner: owner.into(),
         event,
-        subject: own.then(|| owner.clone()),
+        subject: own.then(|| owner.into()),
         action: None,
         uses: 0,
         effects,

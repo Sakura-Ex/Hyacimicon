@@ -9,9 +9,15 @@ use battle_core::{
     model::*,
 };
 use BattleRow::{Back, Front};
+const POM_POM: UnitId = UnitId(0);
+const FRIEND: UnitId = UnitId(1);
+const FIRST_FOE: UnitId = UnitId(2);
+const SECOND_FOE: UnitId = UnitId(3);
+const THIRD_FOE: UnitId = UnitId(4);
+
 fn raw(n: usize) -> Scenario {
     let mut s = super::quantum_scene(
-        vec![(unit("king", 100.), Back), (unit("friend", 1.), Front)],
+        vec![(unit(POM_POM, 100.), Back), (unit(FRIEND, 1.), Front)],
         n,
     );
     s.ally_skill_points.initial = 2;
@@ -19,7 +25,7 @@ fn raw(n: usize) -> Scenario {
 }
 fn party(n: usize, stars: u8, energy: Option<f64>) -> Scenario {
     let mut s = raw(n);
-    let mut b = CharacterBuild::new("king", 604202);
+    let mut b = CharacterBuild::new(POM_POM, 604202);
     b.stars = stars;
     b.initial_energy = energy;
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
@@ -27,13 +33,13 @@ fn party(n: usize, stars: u8, energy: Option<f64>) -> Scenario {
     s
 }
 fn record(r: &BattleResult) -> f64 {
-    state(r, "king").dynamic_values[&"pam.record_damage".into()]
+    state(r, POM_POM).dynamic_values[&"pam.record_damage".into()]
 }
 fn count_hits(s: &mut Scenario) {
     s.mechanics.triggers.push(Trigger {
         event: BattleEvent::Hit,
-        owner: "friend".into(),
-        subject: Some("king".into()),
+        owner: FRIEND.into(),
+        subject: Some(POM_POM.into()),
         action: None,
         uses: 0,
         duration: 0,
@@ -65,7 +71,7 @@ fn only_the_s2_backline_form_exists_and_invalid_rows_roll_back() {
     let before = format!("{s:?}");
     assert!(s
         .install_lineup_with_fixed_allies(
-            &[CharacterBuild::new("king", 604202)],
+            &[CharacterBuild::new(POM_POM, 604202)],
             TeamBuild::default()
         )
         .is_err());
@@ -82,13 +88,13 @@ fn skill_uses_six_hits_per_enemy_then_applies_vulnerability() {
         close(s.mechanics.currency_wars[0].back.base, power);
         close(s.allies[0].max_energy, 120.);
         close(s.allies[0].initial_energy, 60.);
-        assert!(s.mechanics.automatic_allies.contains("king"));
+        assert!(s.mechanics.automatic_allies.contains(&POM_POM));
         count_hits(&mut s);
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, 10000. / speed);
-        close(state(&r, "friend").energy, 12.);
-        close(state(&r, "king").energy, 120.);
-        for id in ["f0", "f1"] {
+        close(state(&r, FRIEND).energy, 12.);
+        close(state(&r, POM_POM).energy, 120.);
+        for id in [FIRST_FOE, SECOND_FOE] {
             close(lost(&r, id), hit);
         }
         close(record(&r), 2. * hit * rate);
@@ -108,10 +114,10 @@ fn full_energy_auto_ultimate_records_its_eleven_hits_then_resets() {
         }
         let r = session.into_result().unwrap();
         close(r.elapsed_av, 0.);
-        close(state(&r, "friend").energy, 24.);
-        close(state(&r, "king").energy, 0.);
+        close(state(&r, FRIEND).energy, 24.);
+        close(state(&r, POM_POM).energy, 0.);
         close(record(&r), 0.);
-        for id in ["f0", "f1"] {
+        for id in [FIRST_FOE, SECOND_FOE] {
             close(lost(&r, id), direct * (1. + rate));
         }
     }
@@ -122,7 +128,7 @@ fn vulnerability_amplifies_the_next_attack_but_never_the_true_damage() {
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     // 每人先受200，后受400×1.3，再均分全队累计的432点真伤。
-    for id in ["f0", "f1"] {
+    for id in [FIRST_FOE, SECOND_FOE] {
         close(lost(&r, id), 936.);
     }
     close(record(&r), 0.);
@@ -148,8 +154,8 @@ fn damage_record_excludes_friendly_fire_enemy_damage_true_damage_and_overkill() 
     )];
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "friend").hp, 973.);
-    close(lost(&r, "f1"), 140.);
+    close(state(&r, FRIEND).hp, 973.);
+    close(lost(&r, SECOND_FOE), 140.);
     close(record(&r), 0.3 * (15. + 50.));
 }
 #[test]
@@ -183,12 +189,12 @@ fn allied_summon_axis_contributes_its_actual_damage() {
     s.mechanics.controlled_summons.insert("drone".into(), true);
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "drone".into(),
-        owner: "friend".into(),
+        owner: FRIEND,
         speed: 350.,
         action: strike,
     });
     let r = simulate(&s, 42).unwrap();
-    close(lost(&r, "f0"), 50.);
+    close(lost(&r, FIRST_FOE), 50.);
     close(record(&r), 15.);
 }
 #[test]
@@ -196,8 +202,8 @@ fn ultimate_recounts_survivors_after_the_quantum_hits() {
     let mut s = party(2, 1, Some(120.));
     s.waves[0][0].initial_hp = 10.;
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "f0").alive);
-    close(lost(&r, "f1"), 400. + 0.3 * (400. + 10.));
+    assert!(!state(&r, FIRST_FOE).alive);
+    close(lost(&r, SECOND_FOE), 400. + 0.3 * (400. + 10.));
     close(record(&r), 0.);
 }
 #[test]
@@ -208,10 +214,10 @@ fn lethal_quantum_damage_never_spills_into_the_next_wave() {
     s.waves[0][0].initial_hp = 1.;
     let r = simulate(&s, 42).unwrap();
     close(record(&r), 0.);
-    close(lost(&r, "f1"), 0.);
-    close(state(&r, "king").dynamic_values[&"pam.targets".into()], 0.);
+    close(lost(&r, SECOND_FOE), 0.);
+    close(state(&r, POM_POM).dynamic_values[&"pam.targets".into()], 0.);
     close(
-        state(&r, "king").dynamic_values[&"pam.record_damage_snapshot".into()],
+        state(&r, POM_POM).dynamic_values[&"pam.record_damage_snapshot".into()],
         0.,
     );
 }
@@ -233,7 +239,7 @@ fn saved_party_replays_the_record_and_automatic_ultimate() {
 fn weakness_break_reduces_toughness_only_against_quantum_weakness() {
     for (energy, loss) in [(0., 20.), (120., 30.)] {
         let mut s = raw(2);
-        let mut b = CharacterBuild::new("king", 604202);
+        let mut b = CharacterBuild::new(POM_POM, 604202);
         b.initial_energy = Some(energy);
         b.break_damage = Some(BreakDamage {
             level_multiplier: 100.,
@@ -242,11 +248,11 @@ fn weakness_break_reduces_toughness_only_against_quantum_weakness() {
         });
         for u in &mut s.waves[0] {
             u.stats.toughness_broken = false;
-            s.mechanics.max_toughness.insert(u.id.clone(), 500.);
-            s.mechanics.toughness.insert(u.id.clone(), 500.);
+            s.mechanics.max_toughness.insert(u.id, 500.);
+            s.mechanics.toughness.insert(u.id, 500.);
             s.mechanics.natural_weaknesses.insert(
-                u.id.clone(),
-                vec![if u.id == "f0" {
+                u.id,
+                vec![if u.id == FIRST_FOE {
                     Element::Quantum
                 } else {
                     Element::Physical
@@ -256,8 +262,8 @@ fn weakness_break_reduces_toughness_only_against_quantum_weakness() {
         s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
             .unwrap();
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "f0").toughness, 500. - loss);
-        close(state(&r, "f1").toughness, 500.);
+        close(state(&r, FIRST_FOE).toughness, 500. - loss);
+        close(state(&r, SECOND_FOE).toughness, 500.);
     }
 }
 
@@ -274,7 +280,7 @@ fn vulnerability_expires_on_enemy_turns_and_refreshes_without_stacking() {
             5
         };
         let r = simulate(&s, 42).unwrap();
-        close(lost(&r, "f0"), 200. + expected);
+        close(lost(&r, FIRST_FOE), 200. + expected);
     }
 }
 #[test]
@@ -283,14 +289,14 @@ fn implant_adds_back_power_record_ratio_and_energy_after_each_action() {
         [(0., 70., 240., 120.), (120., 10., 720., 0.)]
     {
         let mut s = raw(1);
-        let mut b = CharacterBuild::new("king", 604202);
+        let mut b = CharacterBuild::new(POM_POM, 604202);
         b.initial_energy = Some(energy);
         b.equipment_ids = vec![353201];
         s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
             .unwrap();
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "king").energy, expected_energy);
-        close(lost(&r, "f0"), expected_loss);
+        close(state(&r, POM_POM).energy, expected_energy);
+        close(lost(&r, FIRST_FOE), expected_loss);
         close(record(&r), expected_record);
     }
 }
@@ -306,7 +312,7 @@ fn hp_floor_prevents_death_without_spending_revival() {
     s.waves[0][0].stats.speed = 300.;
     s.waves[0][0].actions = vec![action("fatal", vec![damage(1500., Target::AllEnemies)])];
     let r = simulate(&s, 42).unwrap();
-    let king = state(&r, "king");
+    let king = state(&r, POM_POM);
     close(king.hp, 1.);
     assert!(king.alive);
     assert_eq!(king.revivals_left, 1);
@@ -317,11 +323,11 @@ fn duplicate_variable_is_rejected_without_mutating_the_original_scene() {
     let mut s = raw(1);
     s.mechanics
         .dynamic_values
-        .insert("king".into(), [("pam.record_damage".into(), 5.)].into());
+        .insert(POM_POM, [("pam.record_damage".into(), 5.)].into());
     let before = format!("{s:?}");
     assert!(s
         .install_lineup_with_fixed_allies(
-            &[CharacterBuild::new("king", 604202)],
+            &[CharacterBuild::new(POM_POM, 604202)],
             TeamBuild::default()
         )
         .is_err());
@@ -334,15 +340,15 @@ fn lethal_hits_use_a_fraction_of_max_hp_and_do_not_consume_revives() {
         let mut s = raw(1);
         s.allies[0].stats.max_hp = max;
         s.allies[0].initial_hp = max;
-        let mut b = CharacterBuild::new("king", 604202);
+        let mut b = CharacterBuild::new(POM_POM, 604202);
         b.initial_energy = Some(0.);
         s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
             .unwrap();
         s.waves[0][0].stats.speed = 300.;
         s.waves[0][0].actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies); 2])];
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "king").hp, max * 0.001);
-        assert!(state(&r, "king").alive);
+        close(state(&r, POM_POM).hp, max * 0.001);
+        assert!(state(&r, POM_POM).alive);
     }
 }
 #[test]
@@ -350,8 +356,8 @@ fn the_true_damage_pool_is_split_only_between_survivors() {
     let mut s = party(3, 1, Some(120.));
     s.waves[0][1].initial_hp = 100.;
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "f1").alive);
-    for target in ["f0", "f2"] {
+    assert!(!state(&r, SECOND_FOE).alive);
+    for target in [FIRST_FOE, THIRD_FOE] {
         close(lost(&r, target), 400. + 0.3 * 900. / 2.);
     }
     close(record(&r), 0.);
@@ -366,11 +372,11 @@ fn damage_after_heal_obeys_the_selected_auto_priority_direction() {
         ult.energy_cost = 100.;
         s.allies[1].initial_energy = 100.;
         s.allies[1].actions.insert(0, ult);
-        s.mechanics.ultimate_priority.insert("friend".into(), 40);
+        s.mechanics.ultimate_priority.insert(FRIEND, 40);
         s.mechanics.larger_priority_first = larger;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "king").energy, if larger { 0. } else { 120. });
-        close(lost(&r, "f0"), if larger { 520. } else { 10. });
+        close(state(&r, POM_POM).energy, if larger { 0. } else { 120. });
+        close(lost(&r, FIRST_FOE), if larger { 520. } else { 10. });
     }
 }
 #[test]
@@ -383,12 +389,12 @@ fn all_recording_slots_reject_legacy_collisions() {
         let mut s = raw(1);
         s.mechanics
             .dynamic_values
-            .entry("king".into())
+            .entry(POM_POM)
             .or_default()
             .insert(key.into(), 7.);
         super::rejected_install(&mut s, |s| {
             s.install_lineup_with_fixed_allies(
-                &[CharacterBuild::new("king", 604202)],
+                &[CharacterBuild::new(POM_POM, 604202)],
                 TeamBuild::default(),
             )
         });
@@ -401,28 +407,28 @@ fn privilege_and_power_stack_back_strength_without_doubling_the_record_listener(
         (vec![353201, 353202], 70., 280., 0.5),
     ] {
         let mut s = raw(1);
-        let mut b = CharacterBuild::new("king", 604202);
+        let mut b = CharacterBuild::new(POM_POM, 604202);
         b.initial_energy = Some(0.);
         b.equipment_ids = ids;
         s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
             .unwrap();
         let r = simulate(&s, 42).unwrap();
-        close(lost(&r, "f0"), loss);
+        close(lost(&r, FIRST_FOE), loss);
         close(record(&r), loss * ratio);
-        close(state(&r, "king").energy, energy);
+        close(state(&r, POM_POM).energy, energy);
     }
 }
 
 #[test]
 fn third_star_record_with_power_implant_is_not_capped_at_a_hundred_percent() {
     let mut s = raw(1);
-    let mut b = CharacterBuild::new("king", 604202);
+    let mut b = CharacterBuild::new(POM_POM, 604202);
     b.stars = 3;
     b.initial_energy = Some(0.);
     b.equipment_ids = vec![353201];
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     let r = simulate(&s, 42).unwrap();
-    close(lost(&r, "f0"), 24000.);
+    close(lost(&r, FIRST_FOE), 24000.);
     close(record(&r), 28800.);
 }

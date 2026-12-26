@@ -9,7 +9,7 @@ impl super::CharacterSetup<'_> {
     ) -> Result<(), String> {
         let owner = self.owner();
         if self.line_row(self.index()) != Some(BattleRow::Front)
-            || self.mechanics.support_costs.contains_key(owner)
+            || self.mechanics.support_costs.contains_key(&owner)
             || self.modifier_id_in_use(&kit.damage_id)
             || self
                 .unit()
@@ -21,7 +21,6 @@ impl super::CharacterSetup<'_> {
                 "incompatible Blade front talent configuration for {owner:?}"
             ));
         }
-        let owner = owner.to_owned();
         self.mechanics.support_costs.insert(owner, kit.support);
         self.mechanics
             .modifier_definitions

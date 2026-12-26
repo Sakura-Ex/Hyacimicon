@@ -94,16 +94,11 @@ pub(crate) fn install(
         // 由本体在交接前启用、归队后停用。昔涟续期时保留召唤物的行动进度。
         scene.link_fire_thief(STOLEN.name(), control(true, false), control(false, false))?;
     } else if enhanced {
-        let owner = scene.owner().to_owned();
+        let owner = scene.owner();
         scene.add_trigger(Trigger {
-            event: BattleEvent::ActionEnd,
-            owner: owner.clone(),
-            subject: Some(owner),
+            subject: Some(owner.into()),
             action: Some(super::characters::destruction::phainon::BACK_SKILL.into()),
-            uses: 0,
-            expires_on: None,
-            duration: 0,
-            effects: vec![control(true, true)],
+            ..Trigger::new(owner, BattleEvent::ActionEnd, vec![control(true, true)])
         });
     }
     Ok(())

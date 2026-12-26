@@ -10,7 +10,7 @@ impl CharacterSetup<'_> {
         action: ActionKey,
         score: crate::content::prelude::EnemyScore,
     ) {
-        let owner = self.owner().to_owned();
+        let owner = self.owner();
         self.mechanics
             .enemy_scores
             .entry(owner)
@@ -25,7 +25,7 @@ impl CharacterSetup<'_> {
     ) -> &mut crate::content::prelude::AllyActionRule {
         self.mechanics
             .ally_action_rules
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .entry(action.into())
             .or_default()
@@ -68,7 +68,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn free_skill_while(&mut self, key: ModifierKey) {
         self.mechanics
             .free_skill_modifiers
-            .insert(self.allies[self.index].id.clone(), key.into());
+            .insert(self.allies[self.index].id, key.into());
     }
 
     /// 在自然回合和额外回合结束时，用当前角色的储备补足共享战技点。
@@ -90,11 +90,11 @@ impl CharacterSetup<'_> {
     pub(crate) fn set_combo_sequence(&mut self, rule: ComboSequence) {
         self.mechanics
             .combo_sequences
-            .insert(self.allies[self.index].id.clone(), rule);
+            .insert(self.allies[self.index].id, rule);
     }
 
     pub(crate) fn has_ultimate_resource(&self) -> bool {
-        self.mechanics.resources.contains_key(self.owner())
+        self.mechanics.resources.contains_key(&self.owner())
     }
 
     /// 为当前实例登记共享余额。已有专属资源时保留原配置并返回错误。
@@ -107,7 +107,7 @@ impl CharacterSetup<'_> {
         }
         self.mechanics
             .resources
-            .insert(self.allies[self.index].id.clone(), rule);
+            .insert(self.allies[self.index].id, rule);
         Ok(())
     }
 
@@ -117,7 +117,7 @@ impl CharacterSetup<'_> {
         modifier: ModifierKey,
         maximum: f64,
     ) -> Result<(), String> {
-        let owner = self.owner().to_owned();
+        let owner = self.owner();
         let m = &mut self.mechanics;
         if !maximum.is_finite()
             || !m.resources.get(&owner).is_some_and(|r| maximum > r.maximum)
@@ -156,20 +156,20 @@ impl CharacterSetup<'_> {
     pub(crate) fn set_inactive_turns(&mut self) {
         self.mechanics
             .inactive_turns
-            .insert(self.allies[self.index].id.clone());
+            .insert(self.allies[self.index].id);
     }
 
     /// 设置自动选友评分，保留手动指定本人或其他站位队友的能力。
     pub(crate) fn set_ally_preference(
         &mut self,
         action: ActionKey,
-        weights: BTreeMap<String, f64>,
-        promoted: Option<(String, f64)>,
+        weights: BTreeMap<UnitId, f64>,
+        promoted: Option<(UnitId, f64)>,
     ) {
         self.set_ally_target(action.name(), None);
         self.mechanics
             .ally_preferences
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(
                 action.name().into(),
@@ -181,25 +181,29 @@ impl CharacterSetup<'_> {
             );
     }
 
+    /// 选人评分由施放者和目标共同确定，多个角色可以独立评价同一位队友。
+    pub(crate) fn set_target_score(&mut self, target: UnitId, score: f64) -> Option<f64> {
+        self.mechanics
+            .target_scores
+            .entry(self.allies[self.index].id)
+            .or_default()
+            .insert(target, score)
+    }
+
     /// 在已有友方评分上改用输出权重抽选加分者。输入为运营合并忆灵后的最终抽样权重。
     /// 沿用前台限制，自动选人时只在仍可选的实例中抽取。
     pub(crate) fn set_ally_random_bonus(
         &mut self,
         action: ActionKey,
-        scores: BTreeMap<String, f64>,
+        scores: BTreeMap<UnitId, f64>,
         bonus: f64,
     ) -> Result<(), String> {
         for (id, weight) in scores {
-            if !weight.is_finite()
-                || weight < 0.
-                || self
-                    .set_value(crate::content::prelude::target_score_key(&id), weight)
-                    .is_some()
-            {
+            if !weight.is_finite() || weight < 0. || self.set_target_score(id, weight).is_some() {
                 return Err(format!("invalid or duplicate ally score {id}"));
             }
         }
-        let owner = self.allies[self.index].id.clone();
+        let owner = self.allies[self.index].id;
         let entry = self.mechanics.ally_preferences.entry(owner).or_default();
         let p = entry.entry(action.name().into()).or_insert_with(|| {
             crate::content::prelude::AllyPreference {
@@ -220,14 +224,14 @@ impl CharacterSetup<'_> {
     ) {
         self.mechanics
             .ultimate_priority
-            .insert(self.allies[self.index].id.clone(), priority as i32);
+            .insert(self.allies[self.index].id, priority as i32);
     }
 
     /// 登记扩散战技与普攻的选招比较，保留手动战斗的全部合法操作。
     pub(crate) fn auto_blast_attack(&mut self, action: ActionKey, rule: AutoBlastAttack) {
         self.mechanics
             .auto_blast_attacks
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), rule);
     }
@@ -236,7 +240,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn auto_marked_attack(&mut self, action: ActionKey, rule: AutoMarkedAttack) {
         self.mechanics
             .auto_marked_attacks
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), rule);
     }
@@ -245,22 +249,22 @@ impl CharacterSetup<'_> {
     pub(crate) fn auto_heal(&mut self, action: ActionKey, rule: AutoHeal) {
         self.mechanics
             .auto_healing
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), rule);
     }
 
-    pub(crate) fn set_ally_target(&mut self, action: &str, weights: Option<BTreeMap<String, f64>>) {
-        let owner = &self.allies[self.index].id;
+    pub(crate) fn set_ally_target(&mut self, action: &str, weights: Option<BTreeMap<UnitId, f64>>) {
+        let owner = self.owner();
         self.mechanics
             .ally_target_actions
-            .entry(owner.clone())
+            .entry(owner)
             .or_default()
             .insert(action.into());
         if let Some(weights) = weights {
             self.mechanics
                 .ally_target_weights
-                .entry(owner.clone())
+                .entry(owner)
                 .or_default()
                 .insert(action.into(), weights);
         }
@@ -269,7 +273,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn prefer_enemy(&mut self, action: &str, modifier: &str) {
         self.mechanics
             .enemy_target_modifiers
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), modifier.into());
     }
@@ -277,7 +281,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn prefer_strong_enemy(&mut self, action: &str, modifier: &str) {
         self.mechanics
             .strong_enemy_targets
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), modifier.into());
     }
@@ -390,7 +394,7 @@ impl CharacterSetup<'_> {
     ) {
         self.mechanics
             .break_blast_targets
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(
                 action.into(),
@@ -406,20 +410,20 @@ impl CharacterSetup<'_> {
     pub(crate) fn has_enemy_targets(&self) -> bool {
         self.mechanics
             .enemy_target_modifiers
-            .contains_key(self.owner())
+            .contains_key(&self.owner())
     }
 
     /// 自动终结技等待友方行动结束，以便行动提前覆盖刚行动的队友。
     pub(crate) fn defer_ultimate_during_team_action(&mut self) {
         self.mechanics
             .auto_wait_for_team_action
-            .insert(self.allies[self.index].id.clone());
+            .insert(self.allies[self.index].id);
     }
 
     pub(crate) fn auto_skip_with_modifier(&mut self, action: &str, modifier: &str) {
         self.mechanics
             .auto_skip_with_modifier
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), modifier.into());
     }
@@ -428,7 +432,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn auto_skip_below_sp(&mut self, action: ActionKey, threshold: u8) {
         self.mechanics
             .auto_skip_below_sp
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), threshold);
     }
@@ -441,7 +445,7 @@ impl CharacterSetup<'_> {
     ) -> bool {
         self.mechanics
             .action_modifier_requirements
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(action.into(), (modifier.into(), active))
             .is_none()
@@ -451,7 +455,7 @@ impl CharacterSetup<'_> {
         *self
             .mechanics
             .base_speed
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_insert(speed)
     }
 
@@ -463,9 +467,7 @@ impl CharacterSetup<'_> {
             *base *= factor;
         } else if unit.stats.speed > 0. {
             // 停用自然回合的队员可以是零速。只为正速度推算白值。
-            self.mechanics
-                .base_speed
-                .insert(unit.id.clone(), unit.stats.speed);
+            self.mechanics.base_speed.insert(unit.id, unit.stats.speed);
         }
     }
 
@@ -497,7 +499,7 @@ impl CharacterSetup<'_> {
     /// 给与当前角色至少共享一个羁绊的队员追加增伤。忆灵在组装结束时继承主人面板。
     pub(crate) fn add_shared_trait_damage_bonus(&mut self, team: &Team, bonus: f64) {
         let traits = &team.input.member_traits;
-        let Some(own) = traits.get(self.owner()) else {
+        let Some(own) = traits.get(&self.owner()) else {
             return;
         };
         for (unit, panel) in self.allies.iter().zip(&mut self.mechanics.currency_wars) {
@@ -510,18 +512,18 @@ impl CharacterSetup<'_> {
         }
     }
 
-    // 监听按实例名绑定，新增实体不能借用现有队员、敌人或其他行动轴的名字。
-    pub(super) fn check_entity_id(&self, id: &str) -> Result<(), String> {
+    /// 传统召唤物与独立行动轴共用名称，单位和计时条由事件类型区分。
+    fn check_axis_id(&self, id: &str) -> Result<(), String> {
         let m = &self.mechanics;
-        if self.has_unit_id(id)
-            || m.memosprites.iter().any(|s| s.unit.id == id)
+        if id.trim().is_empty()
             || m.traditional_summons.iter().any(|s| s.id == id)
-            || m.transformations.values().any(|rule| rule.entity_id == id)
             || m.opening_battle_event.iter().any(|event| event.id == id)
             || m.starskiff.iter().any(|axis| axis.id == id)
-            || (m.aha_moment.is_some() && id == MOMENT_AXIS)
+            || ((m.aha_moment.is_some() || self.moment.is_some()) && id == MOMENT_AXIS)
         {
-            return Err(format!("conflicting entity id {id:?}"));
+            return Err(format!(
+                "invalid or duplicate traditional summon ID: {id:?}"
+            ));
         }
         Ok(())
     }
@@ -533,21 +535,26 @@ impl CharacterSetup<'_> {
         event: BattleEvent,
         effects: Vec<Effect>,
     ) -> Result<(), String> {
-        let listener = Trigger::new(&summon.id, event, effects);
+        let listener = Trigger {
+            owner: EventId::Axis(summon.id.clone()),
+            event,
+            subject: None,
+            action: None,
+            uses: 0,
+            expires_on: None,
+            duration: 0,
+            effects,
+        };
         self.add_summon(summon)?;
         self.mechanics.register_trigger(listener);
         Ok(())
     }
 
-    pub(crate) fn add_summon(&mut self, mut summon: TraditionalSummon) -> Result<(), String> {
-        if summon.id.trim().is_empty() {
-            return Err(format!(
-                "invalid or duplicate traditional summon ID: {:?}",
-                summon.id
-            ));
+    pub(crate) fn add_summon(&mut self, summon: TraditionalSummon) -> Result<(), String> {
+        if summon.owner != self.owner() {
+            return Err(format!("unexpected summon owner {:?}", summon.owner));
         }
-        self.check_entity_id(&summon.id)?;
-        summon.owner.clone_from(&self.allies[self.index].id);
+        self.check_axis_id(&summon.id)?;
         self.mechanics.traditional_summons.push(summon);
         Ok(())
     }

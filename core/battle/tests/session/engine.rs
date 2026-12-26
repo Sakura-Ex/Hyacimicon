@@ -10,14 +10,14 @@ fn run(input: Scenario) -> BattleResult {
     simulate(&input, 42, true).expect("finite artificial battle")
 }
 
-fn actions(result: &BattleResult) -> Vec<(&str, &str, f64)> {
+fn actions(result: &BattleResult) -> Vec<(EventId, &str, f64)> {
     result
         .events
         .iter()
         .filter(|event| event.kind == "action")
         .map(|event| {
             (
-                event.actor.as_str(),
+                event.actor.clone(),
                 event.action.as_deref().expect("action id"),
                 event.av,
             )
@@ -39,21 +39,21 @@ fn shield(amount: f64, cap: f64, duration: u16) -> Effect {
 #[test]
 fn speed_queue_and_equal_time_ties_follow_input_order() {
     let mut input = scenario(
-        vec![unit("fast", 200.0), unit("slow", 100.0)],
-        vec![vec![unit("enemy", 50.0)]],
+        vec![unit(UnitId(0), 200.0), unit(UnitId(1), 100.0)],
+        vec![vec![unit(UnitId(2), 50.0)]],
     );
     input.max_av = 201.0;
     let result = run(input);
     assert_eq!(
         actions(&result),
         vec![
-            ("fast", "wait", 50.0),
-            ("fast", "wait", 100.0),
-            ("slow", "wait", 100.0),
-            ("fast", "wait", 150.0),
-            ("fast", "wait", 200.0),
-            ("slow", "wait", 200.0),
-            ("enemy", "wait", 200.0),
+            (EventId::Unit(UnitId(0)), "wait", 50.0),
+            (EventId::Unit(UnitId(0)), "wait", 100.0),
+            (EventId::Unit(UnitId(1)), "wait", 100.0),
+            (EventId::Unit(UnitId(0)), "wait", 150.0),
+            (EventId::Unit(UnitId(0)), "wait", 200.0),
+            (EventId::Unit(UnitId(1)), "wait", 200.0),
+            (EventId::Unit(UnitId(2)), "wait", 200.0),
         ]
     );
     assert_eq!(result.actions, 7);
@@ -65,38 +65,38 @@ fn speed_queue_and_equal_time_ties_follow_input_order() {
 
 #[test]
 fn an_action_exactly_at_the_deadline_is_not_executed() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.actions = vec![action("lethal", vec![damage(2000.0, Target::AllEnemies)])];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 100.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 100.0)]]);
     input.max_av = 100.0;
     let result = run(input);
     assert_eq!(result.actions, 0);
     assert!(actions(&result).is_empty());
-    close(state(&result, "enemy").hp, 1000.0);
+    close(state(&result, UnitId(1)).hp, 1000.0);
     assert_eq!(result.outcome, Outcome::Defeat);
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
 }
 
 #[test]
 fn terminal_elimination_settles_before_action_limit() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.actions = vec![action(
         "lethal",
         vec![damage(2000.0, Target::EnemyLowestHp)],
     )];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 100.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 100.0)]]);
     input.max_actions = 1;
     let result = run(input);
     assert_eq!(result.outcome, Outcome::Victory);
     assert_eq!(result.termination, Termination::EnemiesDefeated);
-    close(state(&result, "enemy").hp, 0.0);
+    close(state(&result, UnitId(1)).hp, 0.0);
     assert_eq!(result.actions, 1);
 }
 
 #[test]
 fn critical_probability_endpoints_have_hand_computed_damage() {
     for (rate, expected_hp, expected_critical) in [(0.0, 990.0, false), (1.0, 980.0, true)] {
-        let mut ally = unit("ally", 100.0);
+        let mut ally = unit(UnitId(0), 100.0);
         ally.stats.crit_rate = rate;
         ally.actions = vec![action(
             "hit",
@@ -109,10 +109,10 @@ fn critical_probability_endpoints_have_hand_computed_damage() {
                 target: Target::EnemyLowestHp,
             }],
         )];
-        let mut input = scenario(vec![ally], vec![vec![unit("enemy", 1.0)]]);
+        let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 1.0)]]);
         input.max_av = 101.0;
         let result = run(input);
-        close(state(&result, "enemy").hp, expected_hp);
+        close(state(&result, UnitId(1)).hp, expected_hp);
         let hits: Vec<_> = result
             .events
             .iter()
@@ -126,14 +126,14 @@ fn critical_probability_endpoints_have_hand_computed_damage() {
 
 #[test]
 fn priority_chooses_affordable_skill_and_pays_before_gaining() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     let mut skill = action("skill", vec![damage(30.0, Target::EnemyLowestHp)]);
     skill.kind = ActionKind::Skill;
     skill.sp_cost = 2;
     let mut basic = action("basic", vec![damage(10.0, Target::EnemyLowestHp)]);
     basic.sp_gain = 1;
     ally.actions = vec![skill, basic];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 1.0)]]);
     input.ally_skill_points.initial = 1;
     input.enemy_skill_points.initial = 4;
     input.max_av = 301.0;
@@ -141,45 +141,45 @@ fn priority_chooses_affordable_skill_and_pays_before_gaining() {
     assert_eq!(
         actions(&result),
         vec![
-            ("ally", "basic", 100.0),
-            ("ally", "skill", 200.0),
-            ("ally", "basic", 300.0)
+            (EventId::Unit(UnitId(0)), "basic", 100.0),
+            (EventId::Unit(UnitId(0)), "skill", 200.0),
+            (EventId::Unit(UnitId(0)), "basic", 300.0)
         ]
     );
-    close(state(&result, "enemy").hp, 950.0);
+    close(state(&result, UnitId(1)).hp, 950.0);
     assert_eq!(result.ally_skill_points, 1);
     assert_eq!(result.enemy_skill_points, 4);
 }
 
 #[test]
 fn automatic_ultimates_do_not_consume_the_next_normal_turn() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     let mut ult = action("ult", vec![damage(5.0, Target::EnemyLowestHp)]);
     ult.kind = ActionKind::Ultimate;
     ult.energy_cost = 100.0;
     let mut basic = action("basic", vec![damage(10.0, Target::EnemyLowestHp)]);
     basic.energy_gain = 100.0;
     ally.actions = vec![ult, basic];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 1.0)]]);
     input.max_av = 201.0;
     let result = run(input);
     assert_eq!(
         actions(&result),
         vec![
-            ("ally", "basic", 100.0),
-            ("ally", "ult", 100.0),
-            ("ally", "basic", 200.0),
-            ("ally", "ult", 200.0)
+            (EventId::Unit(UnitId(0)), "basic", 100.0),
+            (EventId::Unit(UnitId(0)), "ult", 100.0),
+            (EventId::Unit(UnitId(0)), "basic", 200.0),
+            (EventId::Unit(UnitId(0)), "ult", 200.0)
         ]
     );
-    close(state(&result, "enemy").hp, 970.0);
-    close(state(&result, "ally").energy, 0.0);
+    close(state(&result, UnitId(1)).hp, 970.0);
+    close(state(&result, UnitId(0)).energy, 0.0);
     assert_eq!(result.actions, 4);
 }
 
 #[test]
 fn health_shields_energy_and_skill_points_are_capped() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.initial_hp = 20.0;
     ally.initial_energy = 90.0;
     let mut support = action(
@@ -202,32 +202,32 @@ fn health_shields_energy_and_skill_points_are_capped() {
     support.sp_gain = 2;
     support.energy_gain = 100.0;
     ally.actions = vec![support];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 1.0)]]);
     input.ally_skill_points.initial = 4;
     input.max_av = 101.0;
     let result = run(input);
-    close(state(&result, "ally").hp, 1000.0);
-    close(state(&result, "ally").shield, 100.0);
-    close(state(&result, "ally").energy, 100.0);
+    close(state(&result, UnitId(0)).hp, 1000.0);
+    close(state(&result, UnitId(0)).shield, 100.0);
+    close(state(&result, UnitId(0)).energy, 100.0);
     assert_eq!(result.ally_skill_points, 5);
 }
 
 #[test]
 fn shield_absorbs_before_hp_and_expires_at_recipient_turn_start() {
     for (duration, expected_hp) in [(1, 960.0), (2, 985.0)] {
-        let mut ally = unit("ally", 100.0);
+        let mut ally = unit(UnitId(0), 100.0);
         let mut cast = action("shield", vec![shield(25.0, 25.0, duration)]);
         cast.kind = ActionKind::Skill;
         cast.sp_cost = 1;
         ally.actions = vec![cast, idle()];
-        let mut enemy = unit("enemy", 50.0);
+        let mut enemy = unit(UnitId(1), 50.0);
         enemy.actions = vec![action("hit", vec![damage(40.0, Target::EnemyLowestHp)])];
         let mut input = scenario(vec![ally], vec![vec![enemy]]);
         input.ally_skill_points.initial = 1;
         input.max_av = 201.0;
         let result = run(input);
-        close(state(&result, "ally").hp, expected_hp);
-        close(state(&result, "ally").shield, 0.0);
+        close(state(&result, UnitId(0)).hp, expected_hp);
+        close(state(&result, UnitId(0)).shield, 0.0);
     }
 }
 
@@ -237,7 +237,7 @@ fn explicit_next_advance_applies_only_when_turn_finishes() {
         (0.5, vec![100.0, 150.0, 200.0, 250.0]),
         (-0.5, vec![100.0, 250.0]),
     ] {
-        let mut ally = unit("ally", 100.0);
+        let mut ally = unit(UnitId(0), 100.0);
         ally.actions = vec![action(
             "shift",
             vec![Effect::AdvanceNext {
@@ -245,7 +245,7 @@ fn explicit_next_advance_applies_only_when_turn_finishes() {
                 target: Target::SelfUnit,
             }],
         )];
-        let mut input = scenario(vec![ally], vec![vec![unit("enemy", 1.0)]]);
+        let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 1.0)]]);
         input.max_av = 251.0;
         let result = run(input);
         let actual: Vec<_> = actions(&result).into_iter().map(|(_, _, av)| av).collect();
@@ -254,10 +254,10 @@ fn explicit_next_advance_applies_only_when_turn_finishes() {
 }
 
 fn targeting_scenario(can_crit: bool) -> Scenario {
-    let low = unit("low_weight", 1.0);
-    let mut high = unit("high_weight", 1.0);
+    let low = unit(UnitId(0), 1.0);
+    let mut high = unit(UnitId(1), 1.0);
     high.stats.taunt = 3.0;
-    let mut enemy = unit("sampler", 100.0);
+    let mut enemy = unit(UnitId(2), 100.0);
     enemy.stats.crit_rate = 0.5;
     enemy.actions = vec![action(
         "sample",
@@ -276,12 +276,12 @@ fn targeting_scenario(can_crit: bool) -> Scenario {
     input
 }
 
-fn hit_targets(result: &BattleResult) -> Vec<&str> {
+fn hit_targets(result: &BattleResult) -> Vec<EventId> {
     result
         .events
         .iter()
         .filter(|event| event.kind == "damage")
-        .map(|event| event.target.as_deref().expect("damage target"))
+        .map(|event| event.target.clone().expect("damage target"))
         .collect()
 }
 
@@ -294,15 +294,19 @@ fn weighted_targets_obey_support_and_a_predeclared_probability_band() {
     assert_eq!(targets.len(), 2000);
     assert!(targets
         .iter()
-        .all(|id| matches!(*id, "low_weight" | "high_weight")));
-    let frequency = targets.iter().filter(|id| **id == "high_weight").count() as f64 / 2000.0;
+        .all(|id| matches!(*id, EventId::Unit(UnitId(0 | 1)))));
+    let frequency = targets
+        .iter()
+        .filter(|id| **id == EventId::Unit(UnitId(1)))
+        .count() as f64
+        / 2000.0;
     assert!(
         (0.70..=0.80).contains(&frequency),
         "observed high-weight frequency {frequency}"
     );
     assert!(!(0.70..=0.80).contains(&0.5));
-    close(state(&result, "low_weight").hp, 1000.0);
-    close(state(&result, "high_weight").hp, 1000.0);
+    close(state(&result, UnitId(0)).hp, 1000.0);
+    close(state(&result, UnitId(1)).hp, 1000.0);
 }
 
 #[test]
@@ -314,7 +318,7 @@ fn target_stream_is_independent_of_critical_sampling() {
 
 #[test]
 fn multihit_random_damage_retargets_only_living_enemies() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.actions = vec![action(
         "hit",
         vec![Effect::Damage {
@@ -326,8 +330,8 @@ fn multihit_random_damage_retargets_only_living_enemies() {
             target: Target::EnemyRandomTaunt,
         }],
     )];
-    let mut first = unit("first", 1.0);
-    let mut second = unit("second", 1.0);
+    let mut first = unit(UnitId(1), 1.0);
+    let mut second = unit(UnitId(2), 1.0);
     first.initial_hp = 10.0;
     second.initial_hp = 10.0;
     first.stats.taunt = 1e6;
@@ -345,10 +349,10 @@ fn waves_preserve_the_global_av_budget_and_ally_schedule() {
         (200.0, Outcome::Defeat, 1, 1),
         (201.0, Outcome::Victory, 2, 2),
     ] {
-        let mut ally = unit("ally", 100.0);
+        let mut ally = unit(UnitId(0), 100.0);
         ally.actions = vec![action("hit", vec![damage(10.0, Target::EnemyLowestHp)])];
-        let mut first = unit("first", 50.0);
-        let mut second = unit("second", 50.0);
+        let mut first = unit(UnitId(1), 50.0);
+        let mut second = unit(UnitId(2), 50.0);
         first.initial_hp = 10.0;
         second.initial_hp = 10.0;
         let mut input = scenario(vec![ally], vec![vec![first], vec![second]]);
@@ -365,11 +369,11 @@ fn waves_preserve_the_global_av_budget_and_ally_schedule() {
 
 #[test]
 fn revival_charges_and_penalties_use_a_separate_clock() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.stats.max_hp = 10.0;
     ally.initial_hp = 10.0;
     ally.initial_energy = 70.0;
-    let mut enemy = unit("enemy", 200.0);
+    let mut enemy = unit(UnitId(1), 200.0);
     enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
     let mut input = scenario(vec![ally], vec![vec![enemy]]);
     input.mechanics.currency_wars_revival = Some(Revival {
@@ -378,7 +382,18 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
         av_penalty: 30.0,
     });
     let mut collision = input.clone();
-    collision.allies[0].id = "$countdown".into();
+    collision
+        .mechanics
+        .traditional_summons
+        .push(TraditionalSummon {
+            id: "$countdown".into(),
+            owner: UnitId(0),
+            speed: 1.,
+            action: Action {
+                kind: ActionKind::FollowUp,
+                ..idle()
+            },
+        });
     assert!(matches!(BattleSession::new(&collision, 42), Err(e) if e.contains("$countdown")));
     let result = run(input.clone());
     use battle_core::engine::{BattleSession, BattleStep};
@@ -387,7 +402,11 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
         let BattleStep::Decision(d) = session.advance().unwrap() else {
             panic!("missing normal turn")
         };
-        let mut clocks = d.observation.axis.iter().filter(|a| a.id == "$countdown");
+        let mut clocks = d
+            .observation
+            .axis
+            .iter()
+            .filter(|a| matches!(&a.id, EventId::Axis(name) if name == "$countdown"));
         let clock = clocks.next().unwrap();
         assert!(clock.summon_owner.is_none() && clocks.next().is_none());
         close(clock.waiting_av, d.observation.cycle_remaining_av);
@@ -409,17 +428,17 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
     assert_eq!(
         actions(&result),
         vec![
-            ("enemy", "lethal", 50.0),
-            ("ally", "wait", 100.0),
-            ("enemy", "lethal", 100.0),
-            ("enemy", "lethal", 150.0)
+            (EventId::Unit(UnitId(1)), "lethal", 50.0),
+            (EventId::Unit(UnitId(0)), "wait", 100.0),
+            (EventId::Unit(UnitId(1)), "lethal", 100.0),
+            (EventId::Unit(UnitId(1)), "lethal", 150.0)
         ]
     );
     close(result.elapsed_av, 150.0);
     close(result.penalty_av, 60.0);
-    close(state(&result, "ally").hp, 0.0);
-    close(state(&result, "ally").energy, 70.0);
-    assert_eq!(state(&result, "ally").revivals_left, 0);
+    close(state(&result, UnitId(0)).hp, 0.0);
+    close(state(&result, UnitId(0)).energy, 70.0);
+    assert_eq!(state(&result, UnitId(0)).revivals_left, 0);
     assert_eq!(result.outcome, Outcome::Defeat);
     assert_eq!(result.termination, Termination::AlliesDefeated);
 }
@@ -428,8 +447,11 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
 fn paid_personal_revival_requires_an_explicit_countdown_before_battle() {
     use battle_core::engine::BattleSession;
 
-    let mut input = scenario(vec![unit("ally", 100.)], vec![vec![unit("enemy", 100.)]]);
-    let mut later = unit("later", 100.);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 100.)]],
+    );
+    let mut later = unit(UnitId(2), 100.);
     later.revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.,
@@ -438,7 +460,7 @@ fn paid_personal_revival_requires_an_explicit_countdown_before_battle() {
     input.waves.push(vec![later]);
     assert!(matches!(
         BattleSession::new(&input, 42),
-        Err(e) if e.contains("later") && e.contains("mechanics.currency_wars_revival")
+        Err(e) if e.contains("penalty for 2 ") && e.contains("mechanics.currency_wars_revival")
     ));
     input.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     assert!(BattleSession::new(&input, 42).is_ok());
@@ -453,9 +475,9 @@ fn paid_personal_revival_requires_an_explicit_countdown_before_battle() {
 
 #[test]
 fn personal_revival_overrides_team_charges_health_and_penalty() {
-    let mut enemy = unit("enemy", 200.);
+    let mut enemy = unit(UnitId(1), 200.);
     enemy.actions = vec![action("lethal", vec![damage(1500., Target::AllEnemies)])];
-    let mut input = scenario(vec![unit("ally", 100.)], vec![vec![enemy]]);
+    let mut input = scenario(vec![unit(UnitId(0), 100.)], vec![vec![enemy]]);
     input.max_actions = 1;
     input.allies[0].revival = Some(Revival {
         charges: 1,
@@ -463,7 +485,7 @@ fn personal_revival_overrides_team_charges_health_and_penalty() {
         av_penalty: 0.,
     });
     let free = run(input.clone());
-    close(state(&free, "ally").hp, 500.);
+    close(state(&free, UnitId(0)).hp, 500.);
     close(free.penalty_av, 0.);
 
     input.mechanics.currency_wars_revival = Some(Revival {
@@ -474,18 +496,18 @@ fn personal_revival_overrides_team_charges_health_and_penalty() {
     for penalty in [0., 5.] {
         input.allies[0].revival.as_mut().unwrap().av_penalty = penalty;
         let result = run(input.clone());
-        close(state(&result, "ally").hp, 500.);
-        assert_eq!(state(&result, "ally").revivals_left, 0);
+        close(state(&result, UnitId(0)).hp, 500.);
+        assert_eq!(state(&result, UnitId(0)).revivals_left, 0);
         close(result.penalty_av, penalty);
     }
 }
 
 #[test]
 fn revival_penalty_can_exhaust_budget_without_advancing_natural_time() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.stats.max_hp = 10.0;
     ally.initial_hp = 10.0;
-    let mut enemy = unit("enemy", 200.0);
+    let mut enemy = unit(UnitId(1), 200.0);
     enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
     let mut input = scenario(vec![ally], vec![vec![enemy]]);
     input.mechanics.currency_wars_revival = Some(Revival {
@@ -497,16 +519,16 @@ fn revival_penalty_can_exhaust_budget_without_advancing_natural_time() {
     let mut protected = input.clone();
     protected.max_actions = 1;
     protected.mechanics.triggers.push(Trigger {
-        subject: Some("ally".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         ..Trigger::new(
-            "ally",
+            UnitId(0),
             BattleEvent::BeforeIncapacitation,
             vec![Effect::RestoreEventHp { fraction: 0.5 }],
         )
     });
     let saved = run(protected);
     close(saved.penalty_av, 0.);
-    assert_eq!(state(&saved, "ally").revivals_left, 1);
+    assert_eq!(state(&saved, UnitId(0)).revivals_left, 1);
     assert!(!saved
         .events
         .iter()
@@ -514,7 +536,7 @@ fn revival_penalty_can_exhaust_budget_without_advancing_natural_time() {
     let result = run(input);
     close(result.elapsed_av, 50.0);
     close(result.penalty_av, 50.0);
-    close(state(&result, "ally").hp, 5.0);
+    close(state(&result, UnitId(0)).hp, 5.0);
     assert_eq!(result.actions, 1);
     assert_eq!(result.outcome, Outcome::Defeat);
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
@@ -522,7 +544,10 @@ fn revival_penalty_can_exhaust_budget_without_advancing_natural_time() {
 
 #[test]
 fn action_limit_and_cancellation_are_incomplete_not_defeats() {
-    let mut input = scenario(vec![unit("ally", 100.0)], vec![vec![unit("enemy", 100.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 100.0)]],
+    );
     input.max_actions = 1;
     let validated = input;
     let limited = simulate(&validated, 42, true).unwrap();
@@ -559,7 +584,10 @@ fn same_seed_replays_the_full_result_and_trace_does_not_change_state() {
 
 #[test]
 fn unknown_fields_and_effects_are_not_silently_dropped() {
-    let base = scenario(vec![unit("ally", 100.0)], vec![vec![unit("enemy", 100.0)]]);
+    let base = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 100.0)]],
+    );
     let mut unknown_field = serde_json::to_value(&base).unwrap();
     unknown_field["hidden_buff"] = serde_json::json!(10);
     assert!(serde_json::from_value::<Scenario>(unknown_field).is_err());
@@ -571,22 +599,22 @@ fn unknown_fields_and_effects_are_not_silently_dropped() {
 
 #[test]
 fn valid_over_reduction_and_negative_penetration_reach_settlement() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.stats.defense_reduction = 1.1;
     ally.stats.defense_ignore = 1.1;
     ally.stats.resistance_penetration = -0.1;
     ally.actions = vec![action("hit", vec![damage(10.0, Target::EnemyLowestHp)])];
-    let mut enemy = unit("enemy", 1.0);
+    let mut enemy = unit(UnitId(1), 1.0);
     enemy.stats.defense = 1000.0;
     let mut input = scenario(vec![ally], vec![vec![enemy]]);
     input.max_av = 101.0;
     // Effective defense is clamped to zero; resistance multiplier is 0.9.
-    close(state(&run(input), "enemy").hp, 991.0);
+    close(state(&run(input), UnitId(1)).hp, 991.0);
 }
 
 #[test]
 fn waves_preserve_team_resources_but_load_new_enemy_initial_energy() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.initial_hp = 30.0;
     let mut basic = action("hit", vec![damage(10.0, Target::EnemyLowestHp)]);
     basic.energy_gain = 5.0;
@@ -595,10 +623,10 @@ fn waves_preserve_team_resources_but_load_new_enemy_initial_energy() {
     let mut skill = action("skill", vec![damage(7.0, Target::EnemyLowestHp)]);
     skill.kind = ActionKind::Skill;
     skill.sp_cost = 2;
-    let mut first = unit("first", 200.0);
+    let mut first = unit(UnitId(1), 200.0);
     first.initial_hp = 10.0;
     first.actions = vec![skill.clone(), idle()];
-    let mut second = unit("second", 200.0);
+    let mut second = unit(UnitId(2), 200.0);
     second.initial_hp = 10.0;
     second.initial_energy = 50.0;
     let mut ultimate = action("ult", vec![damage(3.0, Target::EnemyLowestHp)]);
@@ -611,23 +639,23 @@ fn waves_preserve_team_resources_but_load_new_enemy_initial_energy() {
     assert_eq!(
         actions(&result),
         vec![
-            ("first", "skill", 50.0),
-            ("ally", "hit", 100.0),
-            ("second", "ult", 100.0),
-            ("second", "wait", 150.0),
-            ("ally", "hit", 200.0),
+            (EventId::Unit(UnitId(1)), "skill", 50.0),
+            (EventId::Unit(UnitId(0)), "hit", 100.0),
+            (EventId::Unit(UnitId(2)), "ult", 100.0),
+            (EventId::Unit(UnitId(2)), "wait", 150.0),
+            (EventId::Unit(UnitId(0)), "hit", 200.0),
         ]
     );
     assert_eq!(result.outcome, Outcome::Victory);
-    close(state(&result, "ally").hp, 20.0);
-    close(state(&result, "ally").energy, 10.0);
+    close(state(&result, UnitId(0)).hp, 20.0);
+    close(state(&result, UnitId(0)).energy, 10.0);
     assert_eq!(result.ally_skill_points, 2);
     assert_eq!(result.enemy_skill_points, 0);
 }
 
 #[test]
 fn final_elimination_within_one_action_wins_before_its_penalty_budget_check() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.actions = vec![action(
         "two_hits",
         vec![Effect::Damage {
@@ -639,7 +667,7 @@ fn final_elimination_within_one_action_wins_before_its_penalty_budget_check() {
             target: Target::EnemyLowestHp,
         }],
     )];
-    let mut enemy = unit("enemy", 1.0);
+    let mut enemy = unit(UnitId(1), 1.0);
     enemy.stats.max_hp = 10.0;
     enemy.initial_hp = 10.0;
     enemy.revival = Some(Revival {
@@ -656,12 +684,12 @@ fn final_elimination_within_one_action_wins_before_its_penalty_budget_check() {
     assert_eq!(result.actions, 1);
     close(result.elapsed_av, 100.0);
     close(result.penalty_av, 1.0); // Current cycle had only one AV left.
-    close(state(&result, "enemy").hp, 0.0);
+    close(state(&result, UnitId(1)).hp, 0.0);
 }
 
 #[test]
 fn immediate_ultimate_chains_obey_both_limit_and_mid_chain_cancellation() {
-    let mut ally = unit("ally", 100.0);
+    let mut ally = unit(UnitId(0), 100.0);
     ally.initial_energy = 100.0;
     let mut ultimate = action(
         "refill",
@@ -673,7 +701,7 @@ fn immediate_ultimate_chains_obey_both_limit_and_mid_chain_cancellation() {
     ultimate.kind = ActionKind::Ultimate;
     ultimate.energy_cost = 100.0;
     ally.actions = vec![ultimate, idle()];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 100.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 100.0)]]);
     input.max_actions = 10;
     let validated = input;
     let limited = simulate(&validated, 42, true).unwrap();

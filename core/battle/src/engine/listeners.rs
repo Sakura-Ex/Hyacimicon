@@ -34,13 +34,13 @@ impl EventHooks {
     }
 }
 
-/// 单位按场景 ID 匹配当前实例，传统召唤物按本场登记的轴位绑定。
+/// 监听在入场时绑定实际单位或传统召唤轴。
 #[derive(Clone, Copy)]
 pub(super) enum HookOwner {
     /// 由事件主体或场上成员查找同名实例。
-    UnitById,
+    Unit(UnitId),
     /// 按召唤轴独立计次，执行效果时通过主人读取属性。
-    Summon(SummonId),
+    Summon(Option<SummonId>),
 }
 
 /// 一条监听规则在本场的剩余次数与寿命。
@@ -56,10 +56,10 @@ pub(super) struct Hook<'a> {
     pub(super) next: usize,
     /// 同一寿命事件的下一条登记，顺序独立于响应链。
     pub(super) next_expiry: usize,
-    /// 召唤轴的时钟，或每个单位实例入场时使用的初值。
+    /// 同一实例在移动、复活或转阶段后继续使用该时钟。
     pub(super) clock: HookClock,
-    /// 按运行时下标独立计时，补位和跨波次均使用新下标。
-    pub(super) instance_clocks: std::collections::BTreeMap<usize, HookClock>,
+    /// 重召可嵌套在退场通知内。有限次数和寿命按事件中的实例保存。
+    clocks: std::collections::BTreeMap<UnitId, HookClock>,
 }
 
 #[derive(Clone, Copy)]
@@ -83,15 +83,25 @@ impl HookClock {
     }
 }
 
-impl<'a> Hook<'a> {
+impl Hook<'_> {
     /// 传入本场单位下标，首次访问时复制初值。召唤轴和无限期不限次的规则直接使用登记值。
-    pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
-        if matches!(self.owner, HookOwner::Summon(_))
-            || (self.spec.uses == 0 && self.spec.expires_on.is_none())
+    pub(super) fn clock_for(&mut self, actor: UnitId) -> &mut HookClock {
+        if matches!(self.owner, HookOwner::Unit(_))
+            && (self.spec.uses > 0 || self.spec.expires_on.is_some())
         {
-            return &mut self.clock;
+            self.clocks.entry(actor).or_insert(self.clock)
+        } else {
+            &mut self.clock
         }
-        self.instance_clocks.entry(owner).or_insert(self.clock)
+    }
+}
+
+impl From<&Trigger> for HookClock {
+    fn from(rule: &Trigger) -> Self {
+        Self {
+            remaining: (rule.uses != 0).then_some(rule.uses),
+            duration: rule.duration,
+        }
     }
 }
 
@@ -99,9 +109,9 @@ impl<'a> Hook<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct CalculatedDamage<'e> {
     /// 已解析的伤害来源下标。
-    pub actor: usize,
+    pub actor: UnitId,
     /// 本次实际承伤单位的下标。
-    pub victim: usize,
+    pub victim: UnitId,
     /// 产生本击的动作名称。
     pub action: crate::engine::EffectOrigin<'e>,
     /// 护盾吸收前的伤害量，尚未按剩余生命截断。
@@ -112,8 +122,8 @@ pub(super) struct CalculatedDamage<'e> {
 
 type DamageFn<F> = fn(&mut State<'_, F>, IndependentId, CalculatedDamage<'_>) -> Result<(), String>;
 type DeathFn<F> =
-    fn(&mut State<'_, F>, IndependentId, usize, EffectOrigin<'_>) -> Result<bool, String>;
-type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize) -> Result<(), String>;
+    fn(&mut State<'_, F>, IndependentId, UnitId, EffectOrigin<'_>) -> Result<bool, String>;
+type TickFn<F> = fn(&mut State<'_, F>, IndependentId, UnitId) -> Result<(), String>;
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
@@ -221,12 +231,11 @@ impl<'a, F> Registry<'a, F> {
         }
 
         for rule in &mechanics.persistent_listeners {
-            let actor = scenario
-                .participants()
-                .find(|(_, u)| u.id == rule.owner)
-                .map(|(i, _)| i)
-                .ok_or_else(|| format!("unknown persistent listener owner {:?}", rule.owner))?;
-            let actions = &units[actor].spec.actions;
+            let actor = rule.owner;
+            if !scenario.is_participant(actor.index()) {
+                return Err(format!("unknown persistent listener owner {actor:?}"));
+            }
+            let actions = &units[actor.index()].spec.actions;
             let mut ordered = None;
             let (kind, action) = match &rule.response {
                 PersistentResponse::Effects { id, effects } => {
@@ -255,7 +264,7 @@ impl<'a, F> Registry<'a, F> {
                     RequestKind::FollowUp,
                     State::<F>::follow_up_index(
                         actions,
-                        &rule.owner,
+                        rule.owner,
                         action,
                         "persistent follow-up",
                     )?,
@@ -264,7 +273,7 @@ impl<'a, F> Registry<'a, F> {
                     RequestKind::ExtraTurn,
                     State::<F>::request_action_index(
                         actions,
-                        &rule.owner,
+                        rule.owner,
                         action,
                         ActionKind::Skill,
                         "persistent extra-turn skill",
@@ -274,7 +283,7 @@ impl<'a, F> Registry<'a, F> {
                     RequestKind::FreeUltimate,
                     State::<F>::request_action_index(
                         actions,
-                        &rule.owner,
+                        rule.owner,
                         action,
                         ActionKind::Ultimate,
                         "persistent free ultimate",
@@ -298,7 +307,7 @@ impl<'a, F> Registry<'a, F> {
                         }
                         RequestKind::FollowUp => State::<F>::follow_up_index(
                             actions,
-                            &rule.owner,
+                            rule.owner,
                             action,
                             "ordered follow-up",
                         )?,
@@ -345,6 +354,25 @@ impl<'a, F> Registry<'a, F> {
         // 倒序插入链首，保持同级登记顺序。名称到数字键的转换集中在建场阶段。
         let mut sources = ValueSources::default();
         for t in mechanics.triggers_by_priority().rev() {
+            for reference in std::iter::once(&t.owner).chain(&t.subject) {
+                match reference {
+                    EventId::Unit(id) if id.index() < units.len() => {}
+                    EventId::Axis(name)
+                        if mechanics
+                            .traditional_summons
+                            .iter()
+                            .any(|summon| &summon.id == name) => {}
+                    EventId::Axis(name)
+                        if reference != &t.owner
+                            && (mechanics.starskiff.as_ref().is_some_and(|s| &s.id == name)
+                                || mechanics
+                                    .opening_battle_event
+                                    .as_ref()
+                                    .is_some_and(|e| &e.id == name)
+                                || (mechanics.aha_moment.is_some() && name == MOMENT_AXIS)) => {}
+                    _ => return Err(format!("unknown trigger participant {reference:?}")),
+                }
+            }
             let source_name = t.action.as_deref().map(|name| {
                 let id = registry.names.bind(name);
                 sources.insert(ValueKey::from(name), id);
@@ -375,14 +403,15 @@ impl<'a, F> Registry<'a, F> {
                 self.hooks.push(Hook {
                     spec: t,
                     source_name,
-                    owner: HookOwner::UnitById,
+                    owner: match t.owner {
+                        EventId::Unit(id) => HookOwner::Unit(id),
+                        EventId::Axis(_) => HookOwner::Summon(None),
+                        EventId::Timer { .. } => unreachable!("validated trigger owner"),
+                    },
                     next,
                     next_expiry,
-                    clock: HookClock {
-                        remaining: (t.uses != 0).then_some(t.uses),
-                        duration: t.duration,
-                    },
-                    instance_clocks: std::collections::BTreeMap::new(),
+                    clock: t.into(),
+                    clocks: Default::default(),
                 });
             }
         }
@@ -391,8 +420,17 @@ impl<'a, F> Registry<'a, F> {
     /// 召唤轴建立后，将同名持有者的全部监听绑定到本场轴位。
     pub(super) fn bind_summon(&mut self, name: &str, id: SummonId) {
         for hook in &mut self.hooks {
-            if hook.spec.owner == name {
-                hook.owner = HookOwner::Summon(id);
+            if matches!(&hook.spec.owner, EventId::Axis(axis) if axis == name) {
+                hook.owner = HookOwner::Summon(Some(id));
+            }
+        }
+    }
+
+    /// 忆灵或临时形态再次入场时，规则移交新实例并重新计次。
+    pub(super) fn bind_instance(&mut self, first: UnitId, current: UnitId) {
+        for hook in &mut self.hooks {
+            if hook.spec.owner == EventId::Unit(first) {
+                hook.owner = HookOwner::Unit(current);
             }
         }
     }
@@ -419,7 +457,7 @@ impl<F> State<'_, F> {
     /// 死亡与护盾清理后按登记顺序询问。成功复活后结束本次处理，避免重复扣款。
     pub(super) fn notify_independent_death(
         &mut self,
-        target: usize,
+        target: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         for i in 0..self.listeners.after_death.len() {
@@ -432,7 +470,7 @@ impl<F> State<'_, F> {
     }
 
     /// 在单位自然回合结束或配置的本人动作结束时，按登记顺序传递本次计时单位的下标。
-    pub(super) fn notify_turn_clock(&mut self, actor: usize) -> Result<(), String> {
+    pub(super) fn notify_turn_clock(&mut self, actor: UnitId) -> Result<(), String> {
         for i in 0..self.listeners.turn_clock.len() {
             let (owner, callback) = self.listeners.turn_clock[i];
             callback(self, owner, actor)?;
@@ -444,7 +482,7 @@ impl<F> State<'_, F> {
 /// 直接响应借用场景中的效果列表。每轮复查从第一项开始，按登记顺序执行。
 #[derive(Clone, Copy)]
 struct EffectWatch<'a> {
-    actor: usize,
+    actor: UnitId,
     condition: &'a Condition,
     id: &'a str,
     effects: &'a [Effect],
@@ -453,7 +491,7 @@ struct EffectWatch<'a> {
 /// 组装时解析动作下标，执行标记随会话独立复制。
 #[derive(Clone, Copy)]
 pub(super) struct RequestWatch<'a> {
-    pub(super) actor: usize,
+    pub(super) actor: UnitId,
     pub(super) action: ActionId,
     condition: &'a Condition,
     kind: RequestKind,
@@ -475,8 +513,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             effects,
         } in &self.listeners.effects
         {
-            if self.units[actor].alive() && self.condition(actor, condition)? {
-                self.record_resolution(self.units[actor].spec.id, id)?;
+            if self.units[actor.index()].alive() && self.condition(actor, condition)? {
+                self.record_resolution(Some(actor), id)?;
                 self.apply_effects(actor, id.into(), effects)?;
                 return Ok(true);
             }
@@ -513,16 +551,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if w.running {
             return Ok(false);
         }
-        let skill = self.units[w.actor].spec.actions.get(w.action);
+
         let allowed = if w.kind == RequestKind::InsertEffects {
-            self.can_insert_effects(w.actor, skill)
+            self.can_insert_effects(w.actor, w.action)
         } else {
             let mode = if w.kind == RequestKind::FreeUltimate {
                 CastMode::FreeUltimate
             } else {
                 CastMode::Normal
             };
-            self.can_act(w.actor) && self.affordable(w.actor, skill, mode)
+            self.can_act(w.actor) && self.affordable(w.actor, w.action, mode)
         };
         Ok(allowed
             && (if w.needs_enemy_target {

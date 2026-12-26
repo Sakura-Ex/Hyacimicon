@@ -22,12 +22,18 @@ fn pay() -> Effect {
         target: Target::ContextTarget,
     }
 }
+const OWNER: UnitId = UnitId(0);
+const REAR: UnitId = UnitId(1);
+const LEFT: UnitId = UnitId(2);
+const GAP: UnitId = UnitId(3);
+const DRAGON: UnitId = UnitId(4);
+const OUTSIDE: UnitId = UnitId(5);
 fn party(effects: Vec<Effect>) -> Scenario {
     let mut s = scenario(
-        ["owner", "rear", "left", "gap", "dragon", "outside"]
+        [OWNER, REAR, LEFT, GAP, DRAGON, OUTSIDE]
             .map(|id| unit(id, 10.0))
             .to_vec(),
-        vec![vec![unit("enemy", 1.0)]],
+        vec![vec![unit(UnitId(6), 1.0)]],
     );
     s.mechanics.ally_positions = vec![
         Line {
@@ -75,19 +81,27 @@ fn implicit_front_and_back_slots_keep_independent_counts() {
         .to_vec();
     let r = simulate(&s, 5).unwrap();
     // 后台首格的邻位是第三位队员，前台第二格、后台第三格是第四、五位队员。
-    for (unit, loss) in r.units.iter().zip([0., 0., 10., 10., 10., 0.]) {
-        close(unit.accumulated_hp_loss, loss);
+    for (id, loss) in [OWNER, REAR, LEFT, GAP, DRAGON, OUTSIDE]
+        .into_iter()
+        .zip([0., 0., 10., 10., 10., 0.])
+    {
+        close(state(&r, id).accumulated_hp_loss, loss);
     }
 }
 
 #[test]
 fn first_slot_follows_replacement_and_wave_entry() {
     for queue in [true, false] {
-        let mut hero = unit("hero", 200.);
-        let mut first = unit("first", 1.);
+        let mut hero = unit(UnitId(0), 200.);
+        let mut first = unit(UnitId(1), 1.);
         first.initial_hp = 200.;
-        let other = unit("other", 1.);
-        let next = unit("next", 1.);
+        let (other_id, next_id) = if queue {
+            (UnitId(2), UnitId(3))
+        } else {
+            (UnitId(3), UnitId(2))
+        };
+        let other = unit(other_id, 1.);
+        let next = unit(next_id, 1.);
         let mut kill = action("kill", vec![damage(1500., Target::EnemyLowestHp)]);
         kill.sp_cost = 1;
         hero.actions = vec![
@@ -114,17 +128,21 @@ fn first_slot_follows_replacement_and_wave_entry() {
         s.ally_skill_points.initial = 1;
         s.mechanics.queue_capacity = queue.then_some(2);
         let r = simulate(&s, 5).unwrap();
-        close(state(&r, "first").hp, 0.);
-        close(state(&r, "other").hp, 1000.);
-        close(state(&r, "next").hp, 990.);
+        close(state(&r, UnitId(1)).hp, 0.);
+        close(state(&r, other_id).hp, 1000.);
+        close(state(&r, next_id).hp, 990.);
     }
 }
 
 #[test]
 fn restraint_keeps_the_middle_slot_empty_for_blast() {
     let mut s = scenario(
-        vec![unit("left", 100.), unit("middle", 10.), unit("right", 10.)],
-        vec![vec![unit("arm", 120.)]],
+        vec![
+            unit(UnitId(0), 100.),
+            unit(UnitId(1), 10.),
+            unit(UnitId(2), 10.),
+        ],
+        vec![vec![unit(UnitId(3), 120.)]],
     );
     s.allies[1].initial_hp = 900.;
     let bind = s.register_restraint().unwrap();
@@ -132,44 +150,44 @@ fn restraint_keeps_the_middle_slot_empty_for_blast() {
     s.allies[0].actions = vec![action(
         "blast",
         vec![
-            group(Friendly, A::AllyBlast(0), pay()),
-            group(Friendly, A::AllyBlast(1), pay()),
+            group(Friendly, A::AllyBlast(OWNER), pay()),
+            group(Friendly, A::AllyBlast(REAR), pay()),
         ],
     )];
     s.max_actions = 2;
     let r = simulate(&s, 5).unwrap();
-    assert_eq!(state(&r, "middle").modifiers.len(), 1);
-    close(state(&r, "left").hp, 990.);
-    close(state(&r, "middle").hp, 900.);
-    close(state(&r, "right").hp, 1000.);
+    assert_eq!(state(&r, UnitId(1)).modifiers.len(), 1);
+    close(state(&r, UnitId(0)).hp, 990.);
+    close(state(&r, UnitId(1)).hp, 900.);
+    close(state(&r, UnitId(2)).hp, 1000.);
 }
 
 #[test]
 fn friendly_targets_respect_gaps_rows_support_and_beyond() {
     for (area, expected) in [
-        (A::Neighbors, vec!["left"]),
-        (A::AllyBlast(0), vec!["owner", "left"]),
-        (A::AllyBlast(4), vec!["dragon"]),
-        (A::Ally(4), vec!["dragon"]),
-        (A::Ally(5), vec![]),
-        (A::Support, vec!["dragon"]),
-        (A::Beyond, vec!["outside"]),
-        (A::Row(Back), vec!["rear"]),
+        (A::Neighbors, vec![LEFT]),
+        (A::AllyBlast(OWNER), vec![OWNER, LEFT]),
+        (A::AllyBlast(DRAGON), vec![DRAGON]),
+        (A::Ally(DRAGON), vec![DRAGON]),
+        (A::Ally(OUTSIDE), vec![]),
+        (A::Support, vec![DRAGON]),
+        (A::Beyond, vec![OUTSIDE]),
+        (A::Row(Back), vec![REAR]),
         (
             A::Slot {
                 row: Front,
                 slot: 3,
             },
-            vec!["gap"],
+            vec![GAP],
         ),
-        (A::All, vec!["owner", "rear", "left", "gap", "dragon"]),
+        (A::All, vec![OWNER, REAR, LEFT, GAP, DRAGON]),
     ] {
         let s = party(vec![group(Friendly, area, pay())]);
         let r = simulate(&s, 5).unwrap();
         for u in &s.allies {
             close(
-                state(&r, &u.id).hp,
-                if expected.contains(&u.id.as_str()) {
+                state(&r, u.id).hp,
+                if expected.contains(&u.id) {
                     990.0
                 } else {
                     1000.0
@@ -199,12 +217,12 @@ fn ordinary_enemy_selection_and_blast_cannot_reach_support_or_beyond() {
     )];
     let r = simulate(&s, 5).unwrap();
     for (id, hp) in [
-        ("owner", 740.0),
-        ("left", 920.0),
-        ("gap", 990.0),
-        ("rear", 990.0),
-        ("dragon", 100.0),
-        ("outside", 100.0),
+        (OWNER, 740.0),
+        (LEFT, 920.0),
+        (GAP, 990.0),
+        (REAR, 990.0),
+        (DRAGON, 100.0),
+        (OUTSIDE, 100.0),
     ] {
         close(state(&r, id).hp, hp);
     }
@@ -223,9 +241,9 @@ fn talent_shields_front_only_and_breaks_attack_ties_by_slot() {
         target: Target::ContextTarget,
     };
     s.mechanics.triggers.push(Trigger {
-        owner: "owner".into(),
+        owner: OWNER.into(),
         event: BattleEvent::TurnStart,
-        subject: Some("owner".into()),
+        subject: Some(OWNER.into()),
         action: None,
         uses: 0,
         expires_on: None,
@@ -244,11 +262,11 @@ fn talent_shields_front_only_and_breaks_attack_ties_by_slot() {
             },
         ],
     });
-    for (gap_attack, chosen) in [(10.0, "left"), (20.0, "gap")] {
+    for (gap_attack, chosen) in [(10.0, LEFT), (20.0, GAP)] {
         s.allies[3].stats.attack = gap_attack;
         let r = simulate(&s, 6).unwrap();
         for (u, p) in s.allies.iter().zip(&s.mechanics.ally_positions) {
-            let b = state(&r, &u.id);
+            let b = state(&r, u.id);
             close(
                 b.shield,
                 if matches!(p, Line { row: Front, .. }) {
@@ -286,17 +304,17 @@ fn single_target_ties_keep_runtime_slot_and_center_order() {
         target: Target::AllyLowestHp,
     };
     for (effect, left_hp, expected) in [
-        (direct, 1000.0, "owner"),
-        (single(A::All), 1000.0, "left"),
-        (single(A::AllyBlast(0)), 1000.0, "owner"),
-        (single(A::AllyBlast(0)), 900.0, "left"),
+        (direct, 1000.0, OWNER),
+        (single(A::All), 1000.0, LEFT),
+        (single(A::AllyBlast(OWNER)), 1000.0, OWNER),
+        (single(A::AllyBlast(OWNER)), 900.0, LEFT),
     ] {
         let mut s = party(vec![effect]);
         s.allies[2].initial_hp = left_hp;
         let r = simulate(&s, 5).unwrap();
         for u in &s.allies {
             close(
-                state(&r, &u.id).accumulated_hp_loss,
+                state(&r, u.id).accumulated_hp_loss,
                 if u.id == expected { 10.0 } else { 0.0 },
             );
         }
@@ -306,15 +324,15 @@ fn single_target_ties_keep_runtime_slot_and_center_order() {
 #[test]
 fn orders_use_current_values_and_skip_defeated_units() {
     for (order, expected) in [
-        (TargetOrder::Fastest, "owner"),
-        (TargetOrder::HighestMaxHp, "left"),
-        (TargetOrder::LowestHp, "rear"),
-        (TargetOrder::LowestHpRatio, "left"),
+        (TargetOrder::Fastest, OWNER),
+        (TargetOrder::HighestMaxHp, LEFT),
+        (TargetOrder::LowestHp, REAR),
+        (TargetOrder::LowestHpRatio, LEFT),
     ] {
         let mut s = party(vec![
             group(
                 Friendly,
-                A::Ally(3),
+                A::Ally(GAP),
                 Effect::ConsumeHp {
                     cost: HpCost::Max { ratio: 1.0 },
                     minimum_hp: 0.0,
@@ -335,7 +353,7 @@ fn orders_use_current_values_and_skip_defeated_units() {
         s.allies[2].initial_hp = 600.0;
         s.allies[3].stats.max_hp = 3000.0;
         let r = simulate(&s, 5).unwrap();
-        assert!(!state(&r, "gap").alive);
+        assert!(!state(&r, GAP).alive);
         let b = state(&r, expected);
         close(b.accumulated_hp_loss, b.max_hp * 0.01);
     }
@@ -357,7 +375,7 @@ fn random_selection_freezes_distinct_targets_or_draws_with_replacement() {
         }]);
         let run = || {
             let r = simulate(&s, 42).unwrap();
-            ["left", "gap"].map(|id| state(&r, id).accumulated_hp_loss)
+            [LEFT, GAP].map(|id| state(&r, id).accumulated_hp_loss)
         };
         let a = run();
         assert_eq!(a, run());
@@ -379,8 +397,8 @@ fn direct_selection_checks_exclusions_and_repeat_count() {
         effects: vec![pay()],
     };
     let s = party(vec![
-        pick(A::Ally(0), true),
-        pick(A::Ally(4), true),
+        pick(A::Ally(OWNER), true),
+        pick(A::Ally(DRAGON), true),
         pick(
             A::Slot {
                 row: Front,
@@ -398,7 +416,7 @@ fn direct_selection_checks_exclusions_and_repeat_count() {
     ]);
     let r = simulate(&s, 42).unwrap();
     for (u, loss) in s.allies.iter().zip([0., 0., 10., 0., 30., 0.]) {
-        close(state(&r, &u.id).accumulated_hp_loss, loss);
+        close(state(&r, u.id).accumulated_hp_loss, loss);
     }
 }
 
@@ -419,8 +437,8 @@ fn equal_hp_at_the_cutoff_uses_formation_order() {
         (35, 9),
     ] {
         let mut s = scenario(
-            (0..n).map(|i| unit(&format!("a{i}"), 10.)).collect(),
-            vec![vec![unit("enemy", 1.)]],
+            (0..n).map(|i| unit(UnitId(i), 10.)).collect(),
+            vec![vec![unit(UnitId(n), 1.)]],
         );
         s.max_actions = 1;
         s.mechanics.ally_positions = (0..n).rev().map(|slot| Line { row: Front, slot }).collect();
@@ -445,7 +463,7 @@ fn equal_hp_at_the_cutoff_uses_formation_order() {
             .collect();
         for (i, u) in s.allies.iter().enumerate() {
             close(
-                state(&r, &u.id).accumulated_hp_loss,
+                state(&r, u.id).accumulated_hp_loss,
                 if expected.contains(&i) { 10. } else { 0. },
             );
         }
@@ -456,13 +474,13 @@ fn equal_hp_at_the_cutoff_uses_formation_order() {
                 .events
                 .iter()
                 .filter(|e| e.kind == "hp_consumed")
-                .map(|e| e.target.as_deref())
+                .map(|e| e.target.clone())
                 .collect();
             assert_eq!(
                 targets,
                 expected
                     .iter()
-                    .map(|&i| Some(s.allies[i].id.as_str()))
+                    .map(|&i| Some(s.allies[i].id.into()))
                     .collect::<Vec<_>>()
             );
         }
@@ -471,7 +489,7 @@ fn equal_hp_at_the_cutoff_uses_formation_order() {
 
 #[test]
 fn ranked_group_returns_only_eligible_units_when_slots_are_unfilled() {
-    for (area, expected) in [(A::Row(Back), "rear"), (A::Neighbors, "left")] {
+    for (area, expected) in [(A::Row(Back), REAR), (A::Neighbors, LEFT)] {
         let mut s = party(vec![Effect::WithTargets {
             selection: TargetSelection {
                 area,
@@ -481,14 +499,15 @@ fn ranked_group_returns_only_eligible_units_when_slots_are_unfilled() {
             },
             effects: vec![pay()],
         }]);
-        for i in 0..4 {
-            s.allies.push(unit(&format!("outside{i}"), 10.0));
+        for i in 6..10 {
+            s.allies.push(unit(UnitId(i), 10.0));
             s.mechanics.ally_positions.push(Beyond);
         }
+        s.waves[0][0].id = UnitId(10);
         let result = simulate(&s, 17).unwrap();
         for ally in &s.allies {
             close(
-                state(&result, &ally.id).accumulated_hp_loss,
+                state(&result, ally.id).accumulated_hp_loss,
                 if ally.id == expected { 10.0 } else { 0.0 },
             );
         }
@@ -508,8 +527,8 @@ fn random_group_preserves_the_order_of_the_remaining_pool() {
     };
     for n in [5, 9] {
         let mut s = scenario(
-            vec![unit("hero", 100.)],
-            vec![(0..n).map(|i| unit(&format!("e{i}"), 1.)).collect()],
+            vec![unit(UnitId(0), 100.)],
+            vec![(0..n).map(|i| unit(UnitId(i + 1), 1.)).collect()],
         );
         s.max_actions = 1;
         let mut run = |effects, seed| {

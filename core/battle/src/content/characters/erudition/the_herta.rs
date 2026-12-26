@@ -270,8 +270,8 @@ impl Rules<'_> {
 
     /// 冷漠的诚实在每个敌人首次被命中前加层，收尾按不同敌人数固定回能。
     fn listen(&self, scene: &mut CharacterSetup<'_>) {
-        let owner = scene.owner().to_owned();
-        let mut listen = |event, effects| scene.add_trigger(Trigger::new(&owner, event, effects));
+        let owner = scene.owner();
+        let mut listen = |event, effects| scene.add_trigger(Trigger::new(owner, event, effects));
         let mut finish = vec![];
         let dual_trace = self.double && self.build.traces.b2;
         if self.build.traces.b1 {
@@ -568,7 +568,7 @@ pub(crate) fn install_with(
 ) -> Result<(), String> {
     let mages: Vec<_> = scene
         .participants()
-        .filter_map(|(i, unit)| {
+        .filter_map(|(_, unit)| {
             let mage = team.paths.get(&unit.id) == Some(&CharacterPath::Erudition);
             let extra = talent.is_some_and(|t| {
                 team.input
@@ -576,7 +576,7 @@ pub(crate) fn install_with(
                     .get(&unit.id)
                     .is_some_and(|ids| ids.contains(&t.extra_trait))
             });
-            (mage || extra).then_some((i, mage))
+            (mage || extra).then_some((unit.id, mage))
         })
         .collect();
     let rules = Rules {
@@ -658,14 +658,14 @@ pub(crate) fn install_with(
         )?;
         opening.push(grant(CRIT, Target::TeamAuraRecipients));
     }
-    for (i, real) in mages {
+    for (id, real) in mages {
         let mut effects = vec![grant(MAGE, ContextTarget)];
         if real && b.eidolons >= 4 {
             effects.push(grant(SPEED, ContextTarget));
         }
         opening.push(Effect::WithTargets {
             selection: TargetSelection {
-                area: TargetArea::AllyIncludingUnselectable(i),
+                area: TargetArea::AllyIncludingUnselectable(id),
                 ..TargetSelection::new(TargetSide::Friendly)
             },
             effects,

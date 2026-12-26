@@ -79,7 +79,7 @@ impl UnitSource {
 ///     target: LightConeTarget::Front(CharacterPath::Destruction),
 ///     install: |setup, _| {
 ///         setup.variable("charge", 1.)?;
-///         setup.add_trigger_at(0, Trigger::new("other", BattleEvent::BattleStart, vec![]))
+///         setup.add_trigger_at(0, Trigger::new(battle_core::model::UnitId(1), BattleEvent::BattleStart, vec![]))
 ///     },
 /// };
 /// let catalog = UnitCatalog { light_cones: &[rule], relic_sets: &[] };
@@ -90,16 +90,15 @@ impl UnitSource {
 ///
 /// rule.install = |setup, _| {
 ///     assert_eq!(setup.index(), 0);
-///     assert_eq!(setup.owner(), "ally.0");
+///     assert_eq!(setup.owner(), battle_core::model::UnitId(0));
 ///     setup.variable("charge", 1.)?;
 ///     Ok(())
 /// };
 /// let fixed = UnitCatalog { light_cones: &[rule], relic_sets: &[] };
 /// scene.install_units(&units, TeamBuild::default(), fixed).unwrap();
-/// assert_eq!(scene.mechanics.dynamic_values["ally.0"][&"cone.charge".into()], 1.);
+/// assert_eq!(scene.mechanics.dynamic_values[&battle_core::model::UnitId(0)][&"cone.charge".into()], 1.);
 /// ```
 pub struct UnitSetup<'a> {
-    index: usize,
     source: UnitSource,
     unit: &'a Unit,
     mechanics: &'a mut Mechanics,
@@ -107,16 +106,14 @@ pub struct UnitSetup<'a> {
 }
 
 impl<'a> UnitSetup<'a> {
-    /// 使用转化后已确认参战的友方下标。
+    /// 使用转化后已确认参战的友方实例。
     pub(super) fn new(
-        index: usize,
         source: UnitSource,
         unit: &'a Unit,
         mechanics: &'a mut Mechanics,
         after_install: &'a mut setup::AfterInstall,
     ) -> Self {
         Self {
-            index,
             source,
             unit,
             mechanics,
@@ -124,9 +121,9 @@ impl<'a> UnitSetup<'a> {
         }
     }
 
-    /// 持有者在最终友方名单和运行时单位数组中的下标。转化可能使它小于原阵容下标。
+    /// 持有者在转化后友方阵容中的位置。转化可能使它小于原阵容下标。
     pub fn index(&self) -> usize {
-        self.index
+        self.owner().index()
     }
 
     /// 本次安装的效果来源。
@@ -135,8 +132,8 @@ impl<'a> UnitSetup<'a> {
     }
 
     /// 持有者在本场战斗中的单位 ID。
-    pub fn owner(&self) -> &str {
-        &self.unit.id
+    pub fn owner(&self) -> UnitId {
+        self.unit.id
     }
 
     /// 读取安装到当前步骤的面板和动作。光锥和套装回调可见已安装的角色动作。
@@ -157,7 +154,7 @@ impl<'a> UnitSetup<'a> {
         status: Option<StatusRule>,
     ) -> Result<String, String> {
         let name = self.source.scoped_name(local)?;
-        let id = format!("unit.{}.{name}", self.index);
+        let id = format!("unit.{}.{name}", self.index());
         self.mechanics
             .register_modifier(&id, definition, status)
             .map_err(|id| format!("duplicate modifier {id}"))?;
@@ -185,12 +182,10 @@ impl<'a> UnitSetup<'a> {
     /// 按指定优先级登记持有者的触发器。
     ///
     /// 优先级从小到大分派，零为普通档，同档按登记顺序追加。
-    /// 空 `owner` 自动填入当前单位 ID，指定其他持有者会在加入队列前报错。
+    /// 使用 `Trigger::new(setup.owner(), event, effects)` 绑定当前单位 ID，指定其他持有者会在加入队列前报错。
     /// `subject` 保留调用方的事件主体筛选，因此可以监听队友的事件。
-    pub fn add_trigger_at(&mut self, priority: i32, mut trigger: Trigger) -> Result<(), String> {
-        if trigger.owner.is_empty() {
-            trigger.owner.clone_from(&self.unit.id);
-        } else if trigger.owner != self.unit.id {
+    pub fn add_trigger_at(&mut self, priority: i32, trigger: Trigger) -> Result<(), String> {
+        if trigger.owner != self.unit.id.into() {
             return Err(format!(
                 "trigger owner {:?} does not match {:?}",
                 trigger.owner,
@@ -206,7 +201,7 @@ impl VariableRegistrar for UnitSetup<'_> {
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
         let name = self.source.scoped_name(name)?;
         self.mechanics
-            .variables_for(&self.unit.id)
+            .variables_for(self.unit.id)
             .variable(&name, initial)
     }
 }

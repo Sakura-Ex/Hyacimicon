@@ -9,21 +9,26 @@ use battle_core::{
     model::*,
 };
 
-const OWNER: &str = "weaver";
-const SPRITE: &str = "weaver/garmentmaker";
+const OWNER: UnitId = UnitId(0);
 
 fn fixture(energy: f64, enemies: usize) -> Scenario {
+    fixture_with_ally(energy, enemies, None)
+}
+
+fn fixture_with_ally(energy: f64, enemies: usize, ally: Option<(Unit, BattleRow)>) -> Scenario {
     let mut a = unit(OWNER, 100.);
     a.stats.attack = 100.;
     a.max_energy = 350.;
     a.initial_energy = energy;
-    let mut s = quantum_scene(vec![(a, BattleRow::Front)], enemies);
+    let mut party = vec![(a, BattleRow::Front)];
+    party.extend(ally);
+    let mut s = quantum_scene(party, enemies);
     for p in s.mechanics.element_profiles.values_mut() {
         p.damage_bonus = [(Element::Thunder, 0.)].into();
         p.resistance = [(Element::Thunder, 0.)].into();
     }
 
-    s.mechanics.base_speed.insert(OWNER.into(), 100.);
+    s.mechanics.base_speed.insert(OWNER, 100.);
     s.ally_skill_points.initial = 2;
     s
 }
@@ -80,15 +85,15 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
         assert_eq!(
             s.mechanics.priority_triggers[&-92]
                 .iter()
-                .filter(|t| t.owner == OWNER
-                    && matches!(t.effects.as_slice(),[Effect::SummonMemosprite{id}] if id==SPRITE))
+                .filter(|t| t.owner == EventId::Unit(OWNER)
+                    && matches!(t.effects.as_slice(),[Effect::SummonMemosprite{id}] if *id==UnitId(2)))
                 .count(),
             1
         );
         let r = simulate(s, 42).unwrap();
         close(state(&r, OWNER).energy, 175. - 10. + 30. + 10.);
-        assert!(state(&r, SPRITE).hp > 0.);
-        assert!(state(&r, "f0").hp < 100_000.);
+        assert!(state(&r, UnitId(2)).hp > 0.);
+        assert!(state(&r, UnitId(1)).hp < 100_000.);
         assert_eq!(r.actions, 1);
     };
     check(&s);
@@ -119,7 +124,7 @@ fn invalid_installations_are_atomic_and_allow_a_retry() {
     }
     assert!(s
         .install_lineup(
-            &[CharacterBuild::new("missing", 140202)],
+            &[CharacterBuild::new(UnitId(2), 140202)],
             TeamBuild::default()
         )
         .is_err());
@@ -156,7 +161,7 @@ fn ordinary_basic_preserves_above_half_energy_and_has_no_thread_without_sprite()
         s.ally_skill_points.initial = 0;
         let r = simulate(&s, 42).unwrap();
         close(state(&r, OWNER).energy, initial.max(175.) + 20.);
-        close(state(&r, "f0").hp, 100_000. - 90.);
+        close(state(&r, UnitId(1)).hp, 100_000. - 90.);
         assert_eq!(r.ally_skill_points, 1);
     }
 }
@@ -170,19 +175,19 @@ fn summon_pulls_owner_then_sprite_to_the_same_av_and_only_spends_one_point() {
         close(r.elapsed_av, 100.);
         close(state(&r, OWNER).energy, energy);
         assert_eq!(r.ally_skill_points, points);
-        let sprite = state(&r, SPRITE);
+        let sprite = state(&r, UnitId(2));
         assert!(sprite.alive);
         close(sprite.max_hp, 1000. * 0.616 + 612.);
         close(sprite.speed, 35. + if actions == 3 { 52.8 } else { 0. });
         if actions == 1 {
-            close(state(&r, "f0").hp, 100_000.);
+            close(state(&r, UnitId(1)).hp, 100_000.);
         }
     }
 }
 
-fn witness(event: BattleEvent, subject: &str, amount: f64) -> Trigger {
+fn witness(event: BattleEvent, subject: UnitId, amount: f64) -> Trigger {
     Trigger {
-        owner: "observer".into(),
+        owner: EventId::Unit(UnitId(1)),
         subject: Some(subject.into()),
         action: None,
         event,
@@ -199,9 +204,8 @@ fn witness(event: BattleEvent, subject: &str, amount: f64) -> Trigger {
 #[test]
 fn joint_basic_is_one_action_but_two_attacks_and_two_e1_refunds() {
     for eidolons in [0, 1, 2] {
-        let mut s = fixture(350., 1);
+        let mut s = fixture_with_ally(350., 1, Some((unit(UnitId(1), 1.), BattleRow::Front)));
         s.mechanics.currency_wars.clear();
-        s.allies.push(unit("observer", 1.));
         s.install_lineup_with_fixed_allies(
             &[{
                 let mut b = CharacterBuild::new(OWNER, 1402);
@@ -213,19 +217,19 @@ fn joint_basic_is_one_action_but_two_attacks_and_two_e1_refunds() {
         .unwrap();
         s.mechanics.triggers.extend([
             witness(BattleEvent::ActionStart, OWNER, 1.),
-            witness(BattleEvent::ActionStart, SPRITE, 3.),
+            witness(BattleEvent::ActionStart, UnitId(3), 3.),
             witness(BattleEvent::AfterAttack, OWNER, 10.),
-            witness(BattleEvent::AfterAttack, SPRITE, 50.),
+            witness(BattleEvent::AfterAttack, UnitId(3), 50.),
         ]);
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "observer").energy, 2. + 10. + 50.);
+        close(state(&r, UnitId(1)).energy, 2. + 10. + 50.);
         close(
             state(&r, OWNER).energy,
             5. + 20. + if eidolons > 0 { 40. } else { 0. },
         );
         assert_eq!(r.ally_skill_points, 2);
-        assert!(state(&r, "f0").hp < 100_000.);
+        assert!(state(&r, UnitId(2)).hp < 100_000.);
     }
 }
 
@@ -261,8 +265,10 @@ fn manual_ultimate_locks_normal_skills_and_preserves_the_chosen_blast_center() {
                 .iter()
                 .find(|axis| {
                     axis.id
-                        == battle_core::variables::ValueKey::from("countdown")
-                            .timer_axis_id("weaver")
+                        == battle_core::model::EventId::Timer {
+                            owner: battle_core::model::UnitId(0),
+                            key: battle_core::variables::ValueKey::from("countdown"),
+                        }
                 })
                 .unwrap();
             close(timer.speed, 100.);
@@ -270,15 +276,15 @@ fn manual_ultimate_locks_normal_skills_and_preserves_the_chosen_blast_center() {
             assert_eq!(d.legal.len(), 1);
             let op = d.legal[0].clone();
             assert_eq!(s.allies[0].actions[op.action].id, AGLAEA_ENHANCED_BASIC);
-            battle.submit_targeted(id, op, "f2").unwrap();
+            battle.submit_targeted(id, op, UnitId(3)).unwrap();
             used_joint = true;
         }
     }
     assert!(used_joint);
     let r = battle.into_result().unwrap();
-    close(state(&r, "f0").hp, 100_000.);
-    assert!(state(&r, "f2").hp < state(&r, "f1").hp);
-    assert!(state(&r, "f1").hp < 100_000.);
+    close(state(&r, UnitId(1)).hp, 100_000.);
+    assert!(state(&r, UnitId(3)).hp < state(&r, UnitId(2)).hp);
+    assert!(state(&r, UnitId(2)).hp < 100_000.);
     close(state(&r, OWNER).energy, 35.);
 }
 
@@ -296,7 +302,7 @@ fn star_panels_apply_to_the_front_only_and_can_play_multiple_turns() {
         close(s.mechanics.currency_wars[0].front.base, strength);
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, 15);
-        assert!(state(&r, "f0").hp < 1e10);
+        assert!(state(&r, UnitId(1)).hp < 1e10);
         assert!(state(&r, OWNER).alive);
     }
 }
@@ -307,7 +313,7 @@ fn fourth_eidolon_adds_the_owners_attack_to_speed_stacks() {
         let mut s = base(350., rank, 1);
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, SPRITE).speed, 35. + bonus);
+        close(state(&r, UnitId(2)).speed, 35. + bonus);
         close(
             state(&r, OWNER).speed,
             match rank {
@@ -325,11 +331,11 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
     s.max_actions = 100;
     s.max_av = 99.99;
     let before = simulate(&s, 42).unwrap();
-    assert!(state(&before, SPRITE).alive);
+    assert!(state(&before, UnitId(2)).alive);
     assert!(state(&before, OWNER).speed > 100.);
     s.max_av = 100.01;
     let after = simulate(&s, 42).unwrap();
-    assert!(!state(&after, SPRITE).alive);
+    assert!(!state(&after, UnitId(2)).alive);
     assert_eq!(before.actions, after.actions);
     close(state(&after, OWNER).speed, 100.);
     close(
@@ -342,7 +348,7 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
     s.max_av = 99.99;
     let control = simulate(&s, 42).unwrap();
     s.mechanics.triggers.push(Trigger {
-        subject: Some("f0".into()),
+        subject: Some(EventId::Unit(UnitId(1))),
         uses: 1,
         ..Trigger::new(
             OWNER,
@@ -365,9 +371,9 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
         state(&advanced, OWNER).energy,
         state(&control, OWNER).energy + 1.,
     );
-    assert!(state(&advanced, SPRITE).alive);
+    assert!(state(&advanced, UnitId(2)).alive);
     s.max_av = 100.01;
-    assert!(!state(&simulate(&s, 42).unwrap(), SPRITE).alive);
+    assert!(!state(&simulate(&s, 42).unwrap(), UnitId(2)).alive);
 
     // 62.5 AV 充满能量后先放弃插入。衣匠离场时再次询问，此时可以重新开大。
     s.mechanics
@@ -391,8 +397,10 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
             if d.observation.now == 100. {
                 assert!(!asked && ult.is_some());
                 assert!(d.observation.axis.iter().all(|a| a.id
-                    != battle_core::variables::ValueKey::from("countdown")
-                        .timer_axis_id("weaver")));
+                    != battle_core::model::EventId::Timer {
+                        owner: battle_core::model::UnitId(0),
+                        key: battle_core::variables::ValueKey::from("countdown")
+                    }));
                 asked = true;
             }
             let choice = ult.filter(|_| d.observation.now == 0.).cloned();
@@ -430,11 +438,17 @@ fn true_damage_on_splash_uses_both_attackers_once_and_pre_conversion_edge() {
         );
         close(v[&AGLAEA_LAYERS.into()], if stars == 3 { 2. } else { 1. });
         close(v[&AGLAEA_SPEED_STACKS.into()], 1.);
-        close(state(&r, "f0").dynamic_values[&AGLAEA_THREAD.into()], 1.);
-        close(state(&r, "f1").dynamic_values[&AGLAEA_THREAD.into()], 0.);
+        close(
+            state(&r, UnitId(1)).dynamic_values[&AGLAEA_THREAD.into()],
+            1.,
+        );
+        close(
+            state(&r, UnitId(2)).dynamic_values[&AGLAEA_THREAD.into()],
+            0.,
+        );
         let atk = 100. + 100. * 7.2 + 35. * 3.6;
         let splash = atk * 0.81 * 2. * scale * (1. + extra);
-        let secondary = state(&r, "f0").hp.max(state(&r, "f1").hp);
+        let secondary = state(&r, UnitId(1)).hp.max(state(&r, UnitId(2)).hp);
         close(secondary, 1_000_000. - splash);
     }
 }
@@ -448,7 +462,7 @@ fn eidolon_two_counts_ultimate_and_joint_once_each_even_on_two_targets() {
     }
     let r = simulate(&s, 42).unwrap();
     // 等级 1 的防御区分子为 210，两次行动共无视 28%，副目标没有一魂易伤。
-    let secondary = state(&r, "f0").hp.max(state(&r, "f1").hp);
+    let secondary = state(&r, UnitId(1)).hp.max(state(&r, UnitId(2)).hp);
     close(secondary, 100_000. - 946. * 0.81 * 2. / 1.72);
 }
 
@@ -468,10 +482,10 @@ fn technique_summons_before_the_first_turn_and_the_sprite_spends_no_skill_points
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 0.);
     close(state(&r, OWNER).energy, 190. + 30. + 10.);
-    close(state(&r, SPRITE).speed, 35. + 52.8);
+    close(state(&r, UnitId(3)).speed, 35. + 52.8);
     assert_eq!(r.ally_skill_points, 2);
     close(
-        state(&r, "f0").hp.max(state(&r, "f1").hp),
+        state(&r, UnitId(1)).hp.max(state(&r, UnitId(2)).hp),
         100_000. - 100. - 59.4,
     );
 }
@@ -536,7 +550,7 @@ fn supreme_blocks_control_only_for_the_sprite() {
         .modifiers
         .iter()
         .any(|m| m.id == "cw/status/snare"));
-    assert!(!state(&r, SPRITE)
+    assert!(!state(&r, UnitId(2))
         .modifiers
         .iter()
         .any(|m| m.id == "cw/status/snare"));
@@ -549,7 +563,7 @@ fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
     s.waves[0][0].actions = vec![action("aoe", vec![damage(300., Target::AllEnemies)])];
     s.mechanics.triggers.push(Trigger {
         owner: OWNER.into(),
-        subject: Some("f0".into()),
+        subject: Some(EventId::Unit(UnitId(1))),
         action: Some("aoe".into()),
         event: BattleEvent::ActionEnd,
         uses: 1,
@@ -563,7 +577,7 @@ fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
     s.max_av = 110.;
     s.max_actions = 20;
     let r = simulate(&s, 42).unwrap();
-    let sprite = state(&r, SPRITE);
+    let sprite = state(&r, UnitId(2));
     assert!(sprite.alive);
     close(sprite.hp, sprite.max_hp);
     assert!(sprite.speed >= 35. + 3. * 52.8);
@@ -573,10 +587,10 @@ fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
     s.max_actions = 100;
     s.max_av = 162.49;
     let before = simulate(&s, 42).unwrap();
-    assert!(state(&before, SPRITE).alive);
+    assert!(state(&before, UnitId(2)).alive);
     s.max_av = 162.51;
     let after = simulate(&s, 42).unwrap();
-    assert!(!state(&after, SPRITE).alive);
+    assert!(!state(&after, UnitId(2)).alive);
     assert_eq!(before.actions, after.actions);
 }
 
@@ -617,11 +631,11 @@ fn account_levels_change_damage_hp_and_both_speed_bonuses() {
         b.traces.b1 = false;
         s.install_lineup(&[b], TeamBuild::default()).unwrap();
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, SPRITE).max_hp, hp);
-        close(state(&r, SPRITE).speed, sprite_speed);
+        close(state(&r, UnitId(3)).max_hp, hp);
+        close(state(&r, UnitId(3)).speed, sprite_speed);
         close(state(&r, OWNER).speed, owner_speed);
         close(
-            state(&r, "f0").hp.max(state(&r, "f1").hp),
+            state(&r, UnitId(1)).hp.max(state(&r, UnitId(2)).hp),
             100_000. - splash,
         );
     }
@@ -654,11 +668,11 @@ fn thunder_toughness_is_twenty_on_center_and_ten_on_splash_for_the_whole_pair() 
     s.mechanics.currency_wars.clear();
     for foe in &mut s.waves[0] {
         foe.stats.toughness_broken = false;
-        s.mechanics.toughness.insert(foe.id.clone(), 50.);
-        s.mechanics.max_toughness.insert(foe.id.clone(), 50.);
+        s.mechanics.toughness.insert(foe.id, 50.);
+        s.mechanics.max_toughness.insert(foe.id, 50.);
         s.mechanics
             .natural_weaknesses
-            .insert(foe.id.clone(), vec![Element::Thunder]);
+            .insert(foe.id, vec![Element::Thunder]);
     }
     s.max_actions = 2;
     s.install_lineup(
@@ -675,24 +689,23 @@ fn thunder_toughness_is_twenty_on_center_and_ten_on_splash_for_the_whole_pair() 
     )
     .unwrap();
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "f0").toughness, 30.);
-    close(state(&r, "f1").toughness, 40.);
+    close(state(&r, UnitId(1)).toughness, 30.);
+    close(state(&r, UnitId(2)).toughness, 40.);
 }
 
 #[test]
 fn jades_contract_charges_aglaea_once_and_never_charges_the_partner() {
-    let mut s = fixture(350., 2);
-    let mut jade = unit("jade", 1.);
+    let mut jade = unit(UnitId(1), 1.);
     jade.actions.clear();
     jade.max_energy = 140.;
-    s.allies.push(jade);
-    s.mechanics.currency_wars.push(CurrencyWarsPanel {
+    let mut s = fixture_with_ally(350., 2, Some((jade, BattleRow::Back)));
+    s.mechanics.currency_wars[1] = CurrencyWarsPanel {
         row: BattleRow::Back,
         ..Default::default()
-    });
-    let mut q = s.mechanics.element_profiles[OWNER].clone();
+    };
+    let mut q = s.mechanics.element_profiles[&OWNER].clone();
     q.damage_bonus = [(Element::Quantum, 0.)].into();
-    s.mechanics.element_profiles.insert("jade".into(), q);
+    s.mechanics.element_profiles.insert(UnitId(1), q);
     for foe in &s.waves[0] {
         s.mechanics
             .element_profiles
@@ -704,7 +717,7 @@ fn jades_contract_charges_aglaea_once_and_never_charges_the_partner() {
     s.install_lineup(
         &[
             CharacterBuild::new(OWNER, 140202),
-            CharacterBuild::new("jade", 131402),
+            CharacterBuild::new(UnitId(1), 131402),
         ],
         TeamBuild::default(),
     )
@@ -712,7 +725,7 @@ fn jades_contract_charges_aglaea_once_and_never_charges_the_partner() {
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     close(state(&r, OWNER).hp, 980.);
-    close(state(&r, SPRITE).hp, 1228.);
+    close(state(&r, UnitId(4)).hp, 1228.);
 }
 
 #[test]
@@ -743,7 +756,7 @@ fn invalid_account_levels_do_not_partially_install_a_sprite() {
 #[test]
 fn invalid_saved_aglaea_configuration_fails_before_any_action() {
     let mut s = base(175., 0, 1);
-    let LinkBuild::Weaver(build, _) = s.mechanics.characters.links.get_mut(OWNER).unwrap();
+    let LinkBuild::Weaver(build, _) = s.mechanics.characters.links.get_mut(&OWNER).unwrap();
     build.basic_level = 0;
     assert!(BattleSession::new(&s, 42).is_err());
     let mut s = base(175., 0, 1);
@@ -760,7 +773,7 @@ fn skill_heals_a_wounded_existing_sprite_without_resetting_its_action() {
     s.max_actions = 20;
     s.max_av = 201.;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, SPRITE).hp, 1228. - 800. + 1228. * 0.4375);
+    close(state(&r, UnitId(2)).hp, 1228. - 800. + 1228. * 0.4375);
     close(state(&r, OWNER).hp, 200.);
     assert_eq!(r.ally_skill_points, 1);
     assert_eq!(r.actions, 5);
@@ -785,7 +798,13 @@ fn saved_currency_wars_scene_preserves_actions_and_seeded_results() {
     let r = simulate(&s, 123).unwrap();
     let saved = simulate(&file.battle, 123).unwrap();
     close(r.elapsed_av, saved.elapsed_av);
-    for id in [OWNER, SPRITE, "f0", "f1"] {
+    assert_eq!(r.units.len(), saved.units.len());
+    let sprite = UnitId(3);
+    let resummoned = r.units.iter().map(|u| u.id).filter(|&id| id > sprite);
+    for id in [OWNER, sprite, UnitId(1), UnitId(2)]
+        .into_iter()
+        .chain(resummoned)
+    {
         let a = state(&r, id);
         let b = state(&saved, id);
         close(a.hp, b.hp);
@@ -811,19 +830,24 @@ fn garmentmaker_inherits_the_final_team_bonus_in_either_field_order() {
     use BattleRow::{Back, Front};
     let mut results = Vec::new();
     for owner_first in [true, false] {
-        let mut units = vec![(unit(OWNER, 100.), Front), (unit("luo", 1.), Back)];
+        let (weaver, luo) = if owner_first {
+            (UnitId(0), UnitId(1))
+        } else {
+            (UnitId(1), UnitId(0))
+        };
+        let mut units = vec![(unit(weaver, 100.), Front), (unit(luo, 1.), Back)];
         if !owner_first {
             units.reverse();
         }
         let mut s = quantum_scene(units, 2);
-        let mut aglaea = CharacterBuild::new(OWNER, 140202);
+        let mut aglaea = CharacterBuild::new(weaver, 140202);
         aglaea.technique = true;
         aglaea.initial_energy = Some(0.);
-        let mut luo = CharacterBuild::new("luo", 120302);
+        let mut luo = CharacterBuild::new(luo, 120302);
         luo.eidolons = 3;
         s.install_lineup(&[aglaea, luo], TeamBuild::default())
             .unwrap();
-        let i = s.allies.iter().position(|u| u.id == OWNER).unwrap();
+        let i = weaver.index();
         let panel = s.mechanics.memosprites[0].currency_wars.as_ref().unwrap();
         close(s.mechanics.currency_wars[i].independent_multiplier, 1.03);
         close(panel.independent_multiplier, 1.03);
@@ -843,7 +867,7 @@ fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
         s.waves[0][0].stats.speed = 500.;
         s.mechanics
             .dynamic_values
-            .entry(OWNER.into())
+            .entry(OWNER)
             .or_default()
             .insert("cyrene.weave".into(), value);
         let r = simulate(&s, 42).unwrap();
@@ -856,8 +880,8 @@ fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
 fn mixed_lineup_forms_prepare_both_garmentmakers_in_either_order() {
     for base_first in [true, false] {
         let mut s = scenario(
-            vec![unit("base", 100.), unit("war", 110.)],
-            vec![vec![unit("foe", 1.)]],
+            vec![unit(UnitId(0), 100.), unit(UnitId(1), 110.)],
+            vec![vec![unit(UnitId(2), 1.)]],
         );
         s.max_actions = 1;
         for u in &mut s.allies {
@@ -865,8 +889,8 @@ fn mixed_lineup_forms_prepare_both_garmentmakers_in_either_order() {
             u.actions.clear();
         }
         let mut builds = [
-            CharacterBuild::new("base", 1402),
-            CharacterBuild::new("war", 140202),
+            CharacterBuild::new(UnitId(0), 1402),
+            CharacterBuild::new(UnitId(1), 140202),
         ];
         if !base_first {
             builds.reverse();
@@ -889,25 +913,30 @@ fn mixed_lineup_forms_prepare_both_garmentmakers_in_either_order() {
 
 fn opening_field_scene(panel: f64, energy: f64, reverse: bool, observe: bool) -> Scenario {
     use BattleRow::{Back, Front};
-    let mut lineup = vec![(unit(OWNER, panel), Front), (unit("yao", 1.), Back)];
+    let (weaver, yao) = if reverse {
+        (UnitId(1), UnitId(0))
+    } else {
+        (UnitId(0), UnitId(1))
+    };
+    let mut lineup = vec![(unit(weaver, panel), Front), (unit(yao, 1.), Back)];
     if reverse {
         lineup.reverse();
     }
     let mut s = super::elation_scene(lineup, 1, false);
-    s.mechanics.base_speed.insert(OWNER.into(), 100.);
-    let mut owner = CharacterBuild::new(OWNER, 140202);
+    s.mechanics.base_speed.insert(weaver, 100.);
+    let mut owner = CharacterBuild::new(weaver, 140202);
     owner.technique = true;
     owner.initial_energy = Some(energy);
-    let mut yao = CharacterBuild::new("yao", 150202);
+    let mut yao = CharacterBuild::new(yao, 150202);
     yao.eidolons = 2;
     s.install_lineup(&[owner, yao], super::elation_team(1.))
         .unwrap();
 
     if observe {
         s.mechanics.triggers.push(Trigger {
-            owner: OWNER.into(),
+            owner: weaver.into(),
             event: BattleEvent::EnergyGained,
-            subject: Some(OWNER.into()),
+            subject: Some(weaver.into()),
             action: None,
             uses: 0,
             duration: 0,
@@ -924,7 +953,7 @@ fn opening_field_scene(panel: f64, energy: f64, reverse: bool, observe: bool) ->
     s
 }
 
-fn opening_field_speeds(s: &Scenario) -> (f64, f64) {
+fn opening_field_speeds(s: &Scenario, weaver: UnitId) -> (f64, f64) {
     let mut session = BattleSession::new(s, 42).unwrap();
     let BattleStep::Decision(first) = session.advance().unwrap() else {
         panic!("missing opening decision")
@@ -939,7 +968,7 @@ fn opening_field_speeds(s: &Scenario) -> (f64, f64) {
             .speed
     };
 
-    (read_speed(OWNER), read_speed(SPRITE))
+    (read_speed(weaver), read_speed(UnitId(3)))
 }
 
 #[test]
@@ -949,7 +978,7 @@ fn opening_garmentmaker_inherits_the_active_backline_field_speed_once() {
             for reverse in [false, true] {
                 for observe in [false, true] {
                     let s = opening_field_scene(panel, energy, reverse, observe);
-                    let (owner, sprite) = opening_field_speeds(&s);
+                    let (owner, sprite) = opening_field_speeds(&s, UnitId(usize::from(reverse)));
                     // 主人白值 100，衣匠白值 35。二魂爻光给两者各加一次速度。
                     close(owner, panel + 100. * 0.12);
                     close(sprite, panel * 0.35 + 35. * 0.12);
@@ -963,15 +992,15 @@ fn opening_garmentmaker_inherits_the_active_backline_field_speed_once() {
 #[test]
 fn stored_garmentmaker_scenes_preserve_inherited_and_custom_base_speeds() {
     let mut s = opening_field_scene(160., 0., false, true);
-    close(s.mechanics.base_speed[SPRITE], 35.);
+    close(s.mechanics.base_speed[&UnitId(3)], 35.);
     for (base, expected) in [(35., 60.2), (50., 62.)] {
-        s.mechanics.base_speed.insert(SPRITE.into(), base);
+        s.mechanics.base_speed.insert(UnitId(3), base);
         let bytes = serde_json::to_vec(&s).unwrap();
         let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
         let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
         for input in [&decoded, &file.battle] {
-            close(input.mechanics.base_speed[SPRITE], base);
-            let (owner, sprite) = opening_field_speeds(input);
+            close(input.mechanics.base_speed[&UnitId(3)], base);
+            let (owner, sprite) = opening_field_speeds(input, OWNER);
             close(owner, 172.);
             close(sprite, expected);
         }
@@ -997,8 +1026,8 @@ fn linked_opening_is_rejected_without_its_owner_rule() {
 #[test]
 fn mixed_pair_openings_and_projections_stay_with_their_owner() {
     let mut s = scenario(
-        vec![unit("base", 100.), unit("war", 110.)],
-        vec![vec![unit("foe", 1.)]],
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 110.)],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     s.max_av = 1.;
     for u in &mut s.allies {
@@ -1006,29 +1035,34 @@ fn mixed_pair_openings_and_projections_stay_with_their_owner() {
         u.initial_energy = 20.;
         u.actions.clear();
     }
-    let mut base = CharacterBuild::new("base", 1402);
+    let mut base = CharacterBuild::new(UnitId(0), 1402);
     base.technique = true;
-    let mut war = CharacterBuild::new("war", 140202);
+    let mut war = CharacterBuild::new(UnitId(1), 140202);
     war.traces.b3 = false;
     s.install_lineup(&[base, war], TeamBuild::default())
         .unwrap();
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "base").energy, 215.);
-    close(state(&result, "war").energy, 20.);
-    assert!(!state(&result, "base")
+    close(state(&result, UnitId(0)).energy, 215.);
+    close(state(&result, UnitId(1)).energy, 20.);
+    assert!(!state(&result, UnitId(0))
         .dynamic_values
         .contains_key(&AGLAEA_EDGE.into()));
-    assert!(state(&result, "war")
+    assert!(state(&result, UnitId(1))
         .dynamic_values
         .contains_key(&AGLAEA_EDGE.into()));
-    assert!(state(&result, "base/garmentmaker").hp > 0.);
+    assert!(state(&result, UnitId(3)).hp > 0.);
 }
 
 #[test]
 fn unrelated_sprite_and_its_owner_do_not_inherit_weaving_rules() {
     use BattleRow::Front;
     for reverse in [false, true] {
-        let mut units = vec![(unit(OWNER, 100.), Front), (unit("healer", 140.), Front)];
+        let (weaver, healer_id, weaver_sprite) = if reverse {
+            (UnitId(1), UnitId(0), UnitId(4))
+        } else {
+            (UnitId(0), UnitId(1), UnitId(3))
+        };
+        let mut units = vec![(unit(weaver, 100.), Front), (unit(healer_id, 140.), Front)];
         if reverse {
             units.reverse();
         }
@@ -1037,28 +1071,28 @@ fn unrelated_sprite_and_its_owner_do_not_inherit_weaving_rules() {
             p.damage_bonus.insert(Element::Wind, 0.);
             p.resistance.insert(Element::Wind, 0.);
         }
-        let mut b = CharacterBuild::new(OWNER, 140202);
+        let mut b = CharacterBuild::new(weaver, 140202);
         b.technique = true;
-        let mut healer = CharacterBuild::new("healer", 140902);
+        let mut healer = CharacterBuild::new(healer_id, 140902);
         healer.initial_energy = Some(140.);
         s.install_lineup(&[b, healer], TeamBuild::default())
             .unwrap();
         // 风堇以终结技召唤小伊，在衣匠首次倒计时到期前观测。
         s.max_av = 90.;
         s.max_actions = 20;
-        let other = &s
+        let other = s
             .mechanics
             .memosprites
             .iter()
-            .find(|m| m.owner == "healer")
+            .find(|m| m.owner == healer_id)
             .unwrap()
             .unit
             .id;
         let r = simulate(&s, 42).unwrap();
-        assert!(state(&r, SPRITE)
+        assert!(state(&r, weaver_sprite)
             .dynamic_values
             .contains_key(&AGLAEA_SPEED_STACKS.into()));
-        for id in ["healer", other.as_str()] {
+        for id in [healer_id, other] {
             let u = state(&r, id);
             assert!(u.hp > 0.);
             for k in [AGLAEA_SPEED_STACKS, AGLAEA_EDGE, AGLAEA_LAYERS] {
@@ -1108,9 +1142,12 @@ fn v48_joint_target_is_local_to_each_fork_and_old_names_remain_readable() {
         let other = session.fork().unwrap();
         let attack =
             |fork, target| super::play_steps(&s, fork, &[(0, ActionKind::Basic, Some(target))]);
-        let left = attack(session, "f0");
-        let right = attack(other, "f2");
-        for (r, marked, untouched) in [(&left, "f0", "f2"), (&right, "f2", "f0")] {
+        let left = attack(session, UnitId(1));
+        let right = attack(other, UnitId(3));
+        for (r, marked, untouched) in [
+            (&left, UnitId(1), UnitId(3)),
+            (&right, UnitId(3), UnitId(1)),
+        ] {
             close(state(r, marked).dynamic_values[&"aglaea.thread".into()], 1.);
             close(
                 state(r, untouched).dynamic_values[&"aglaea.thread".into()],
@@ -1157,13 +1194,75 @@ fn v48_war_and_base_ranks_keep_owner_and_sprite_state_after_replay() {
             let s: Scenario = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
             let again = simulate(&s, 42).unwrap();
             assert_eq!(r.actions, 12);
-            assert!(state(&r, "f0").hp < 1e9);
-            for unit in [OWNER, SPRITE, "f0", "f1", "f2"] {
+            assert!(state(&r, UnitId(1)).hp < 1e9);
+            assert_eq!(r.units.len(), again.units.len());
+            let sprite = UnitId(4);
+            let resummoned = r.units.iter().map(|u| u.id).filter(|&id| id > sprite);
+            for unit in [OWNER, sprite, UnitId(1), UnitId(2), UnitId(3)]
+                .into_iter()
+                .chain(resummoned)
+            {
                 let (a, b) = (state(&r, unit), state(&again, unit));
                 close(a.hp, b.hp);
                 close(a.energy, b.energy);
                 assert_eq!(a.dynamic_values, b.dynamic_values);
             }
+        }
+    }
+}
+
+#[test]
+fn garmentmaker_retargets_after_the_marked_enemy_dies() {
+    for queued in [true, false] {
+        let mut s = base(0., 0, 2);
+        s.max_actions = 5;
+        s.waves[0][0].initial_hp = 10.;
+        if queued {
+            s.mechanics.queue_capacity = Some(1);
+        } else {
+            let next = s.waves[0].pop().unwrap();
+            s.waves.push(vec![next]);
+        }
+        let auto = simulate(&s, 42).unwrap();
+        assert!(!state(&auto, UnitId(1)).alive);
+        close(state(&auto, UnitId(2)).hp, 100_000. - 330.);
+
+        for explicit in [false, true] {
+            let mut session = BattleSession::new(&s, 42).unwrap();
+            let mut turns = [None, Some(UnitId(1)), Some(UnitId(2)), Some(UnitId(2))].into_iter();
+            while let BattleStep::Decision(d) = session.advance().unwrap() {
+                let id = d.id;
+                if d.point == DecisionPoint::Insert {
+                    session.submit(id, None).unwrap();
+                    continue;
+                }
+                let target = turns.next().unwrap();
+                let kind = if target.is_none() {
+                    ActionKind::Skill
+                } else {
+                    ActionKind::Basic
+                };
+                let op = d
+                    .legal
+                    .iter()
+                    .find(|op| {
+                        d.observation.units[op.actor].id == OWNER
+                            && s.allies[0].actions[op.action].kind == kind
+                    })
+                    .unwrap()
+                    .clone();
+                if let Some(enemy) = target {
+                    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [enemy]);
+                    if explicit {
+                        session.submit_targeted(id, op, enemy).unwrap();
+                        continue;
+                    }
+                }
+                session.submit(id, Some(op)).unwrap();
+            }
+            assert_eq!(turns.len(), 0);
+            let r = session.into_result().unwrap();
+            close(state(&r, UnitId(2)).hp, state(&auto, UnitId(2)).hp);
         }
     }
 }

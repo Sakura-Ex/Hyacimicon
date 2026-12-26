@@ -354,7 +354,7 @@ pub(crate) fn install(
         base::install_ultimate(scene, input, drain(), gain(input))?;
     }
 
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let base_strength = [150., 210., 270.][i];
     scene.set_panel_base(Some(base_strength), Some(base_strength), 1., 0.05)?;
 
@@ -396,15 +396,9 @@ pub(crate) fn install(
             .map_err(|key| format!("conflicting Jingliu modifier {key}"))?;
     }
 
-    let trigger = |event, subject: Option<&str>, effects| Trigger {
-        owner: owner.clone(),
-        event,
-        subject: subject.map(str::to_owned),
-        action: None,
-        effects,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+    let trigger = |event, subject: Option<UnitId>, effects| Trigger {
+        subject: subject.map(Into::into),
+        ..Trigger::new(owner, event, effects)
     };
 
     let enter = vec![
@@ -430,7 +424,7 @@ pub(crate) fn install(
     for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
         scene.add_trigger(trigger(
             event,
-            Some(&owner),
+            Some(owner),
             vec![when(
                 cmp(SYZYGY.read(), Comparison::Equal, 0.),
                 reset.clone(),
@@ -454,11 +448,7 @@ pub(crate) fn install(
         )],
     ));
 
-    scene.add_trigger(trigger(
-        BattleEvent::ActionEnd,
-        Some(&owner),
-        vec![refund()],
-    ));
+    scene.add_trigger(trigger(BattleEvent::ActionEnd, Some(owner), vec![refund()]));
 
     if back {
         scene.set_automatic();

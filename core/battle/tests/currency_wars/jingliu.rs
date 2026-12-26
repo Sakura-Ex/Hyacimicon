@@ -12,8 +12,10 @@ use battle_core::{
     model::*,
 };
 use BattleRow::{Back, Front};
-const J: &str = "jl";
-const A: &str = "ally";
+const J: UnitId = UnitId(0);
+const A: UnitId = UnitId(1);
+const FIRST_FOE: UnitId = UnitId(2);
+const SECOND_FOE: UnitId = UnitId(3);
 fn build(id: u32) -> CharacterBuild {
     super::build_at(J, id, Some(0.))
 }
@@ -142,7 +144,7 @@ fn normal_ultimate_hits_only_adjacent_targets_and_does_not_drain() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     let d = next(&mut session);
     let op = choice(&s, &d, "ultimate");
-    session.submit_targeted(d.id, op, "f1").unwrap();
+    session.submit_targeted(d.id, op, SECOND_FOE).unwrap();
     session.advance().unwrap();
     let r = session.into_result().unwrap();
     for (i, expected) in [900., 1800., 900., 0.].into_iter().enumerate() {
@@ -241,7 +243,7 @@ fn s2_both_rows_have_their_own_three_star_tables_and_first_turn_advance() {
         for (stars, strength, combo) in [(1, 150., 0.20), (2, 210., 0.25), (3, 270., 0.35)] {
             let s = war(row, stars, 1);
             close(s.mechanics.currency_wars[0].strength(), strength);
-            assert_eq!(s.mechanics.automatic_allies.contains(J), row == Back);
+            assert_eq!(s.mechanics.automatic_allies.contains(&J), row == Back);
             assert_eq!(
                 s.allies[0]
                     .actions
@@ -282,8 +284,8 @@ fn s2_refunds_eighty_percent_of_the_actual_payment_per_teammate() {
             vec![
                 (unit(J, 100.), row),
                 (unit(A, 1.), Front),
-                (unit("low", 1.), Front),
-                (unit("bench", 1.), Back),
+                (unit(UnitId(2), 1.), Front),
+                (unit(UnitId(3), 1.), Back),
             ],
             1,
         );
@@ -295,8 +297,8 @@ fn s2_refunds_eighty_percent_of_the_actual_payment_per_teammate() {
         let s = setup(s, build(121202));
         let r = simulate(&s, 42).unwrap();
         close(state(&r, A).hp, 990.);
-        close(state(&r, "low").hp, 9.);
-        close(state(&r, "bench").hp, 1000.);
+        close(state(&r, UnitId(2)).hp, 9.);
+        close(state(&r, UnitId(3)).hp, 1000.);
         close(state(&r, J).hp, 1000.);
     }
 }
@@ -307,7 +309,7 @@ fn s2_combo_pays_for_each_cast_and_only_advances_once() {
         s.max_actions = 2;
         s.mechanics
             .dynamic_values
-            .entry(J.into())
+            .entry(J)
             .or_default()
             .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
         let r = simulate(&s, 42).unwrap();
@@ -323,7 +325,7 @@ fn s2_random_spending_is_seeded_and_empty_stacks_refill() {
         s.max_actions = 2;
         s.mechanics
             .dynamic_values
-            .entry(J.into())
+            .entry(J)
             .or_default()
             .insert(CURRENCY_WARS_BASE_COMBO_RATE.into(), 0.);
         let mut one = false;
@@ -379,7 +381,7 @@ fn s2_front_blast_uses_the_user_selected_center() {
     let d = next(&mut session);
     let op = choice(&s, &d, "enhanced");
     assert!(session.submit_targeted(d.id, op.clone(), A).is_err());
-    session.submit_targeted(d.id, op, "f1").unwrap();
+    session.submit_targeted(d.id, op, SECOND_FOE).unwrap();
     session.advance().unwrap();
     let r = session.into_result().unwrap();
     for i in 0..3 {
@@ -514,7 +516,7 @@ fn technique_freezes_new_wave_without_repeating_opening_resources() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     let first = cast(&mut session, &s, "basic");
     let second = next(&mut session);
-    for (d, id) in [(&first, "f0"), (&second, "f1")] {
+    for (d, id) in [(&first, FIRST_FOE), (&second, SECOND_FOE)] {
         assert!(seen(d, id)
             .modifiers
             .iter()
@@ -575,7 +577,7 @@ fn extra_turn_spending_all_reenters_before_the_next_natural_turn() {
     for row in [Front, Back] {
         let mut s = war(row, 1, 1);
         s.max_actions = 3;
-        let vars = s.mechanics.dynamic_values.get_mut(J).unwrap();
+        let vars = s.mechanics.dynamic_values.get_mut(&J).unwrap();
         vars.insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
         vars.insert(CURRENCY_WARS_BASE_COMBO_RATE.into(), 0.);
         let mut found = false;
@@ -607,7 +609,7 @@ fn combo_after_emptying_syzygy_must_not_cast_at_zero() {
         let mut s = war(row, 1, 1);
         s.mechanics
             .dynamic_values
-            .get_mut(J)
+            .get_mut(&J)
             .unwrap()
             .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
         let seed = (0..64)
@@ -644,7 +646,7 @@ fn only_front_jingliu_counts_back_row_hp_loss() {
             vec![
                 (unit(J, 100.), row),
                 (unit(A, 1.), Front),
-                (unit("other", 1.), Back),
+                (unit(UnitId(2), 1.), Back),
             ],
             1,
         );
@@ -654,7 +656,7 @@ fn only_front_jingliu_counts_back_row_hp_loss() {
         }
         let mut s = setup(s, build(121202));
         s.mechanics.triggers.push(Trigger {
-            owner: "other".into(),
+            owner: UnitId(2).into(),
             subject: None,
             action: None,
             event: BattleEvent::BattleStart,
@@ -668,7 +670,7 @@ fn only_front_jingliu_counts_back_row_hp_loss() {
             }],
         });
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "other").hp, 900.);
+        close(state(&r, UnitId(2)).hp, 900.);
         close(
             val(state(&r, J), "moonlight"),
             if row == Front { 2. } else { 1. },
@@ -685,7 +687,7 @@ fn overcap_from_an_inserted_ultimate_pierces_defense_once() {
     s.max_actions = 3;
     s.mechanics
         .dynamic_values
-        .get_mut(J)
+        .get_mut(&J)
         .unwrap()
         .insert("jingliu.syzygy".into(), 4.);
     let mut session = BattleSession::new(&s, 42).unwrap();
@@ -713,7 +715,7 @@ fn transmigration_waits_for_control_to_end_without_losing_syzygy() {
         let mut s = base(1);
         s.mechanics
             .dynamic_values
-            .get_mut(J)
+            .get_mut(&J)
             .unwrap()
             .insert("jingliu.syzygy".into(), 2.);
         let freeze = restrict_turn(&mut s, "freeze", Permission::Action, Target::SelfUnit, None);
@@ -721,7 +723,7 @@ fn transmigration_waits_for_control_to_end_without_losing_syzygy() {
             .register_trigger(Trigger::new(J, BattleEvent::BattleStart, vec![freeze]));
         if release {
             s.mechanics.register_trigger(Trigger {
-                subject: Some("f0".into()),
+                subject: Some(FIRST_FOE.into()),
                 ..Trigger::new(
                     J,
                     BattleEvent::ActionEnd,
@@ -751,7 +753,7 @@ fn phase_change_on_second_skill_enters_transmigration_at_the_same_av() {
         s.max_actions = 3;
         s.waves[0][0].initial_hp = 2500.;
         s.mechanics.enemy_phases.insert(
-            "f0".into(),
+            FIRST_FOE,
             vec![EnemyPhase {
                 max_hp: 12345.,
                 ..Default::default()
@@ -760,9 +762,9 @@ fn phase_change_on_second_skill_enters_transmigration_at_the_same_av() {
         let mut session = BattleSession::new(&s, 42).unwrap();
         cast(&mut session, &s, "skill");
         let last = cast(&mut session, &s, "skill");
-        assert!(seen(&last, "f0").hp < 2500.);
+        assert!(seen(&last, FIRST_FOE).hp < 2500.);
         let d = next(&mut session);
-        close(seen(&d, "f0").hp, 12345.);
+        close(seen(&d, FIRST_FOE).hp, 12345.);
         close(d.observation.now, last.observation.now);
         let j = seen(&d, J);
         assert!(active(j));

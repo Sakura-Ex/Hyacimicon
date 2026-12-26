@@ -5,15 +5,18 @@ use crate::model::performers::AttackBonus;
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn performer_attack_completed(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if !self.units[actor].ally || !self.units[actor].alive() || self.is_opening_event(actor) {
+        if !self.units[actor.index()].ally
+            || !self.units[actor.index()].alive()
+            || self.is_opening_event(actor)
+        {
             return Ok(());
         }
         for index in 0..self.listeners.performers.attacks.len() {
             let (owner, bonus) = self.listeners.performers.attacks[index];
-            if self.units[owner].alive() {
+            if self.units[owner.index()].alive() {
                 self.apply_attack_bonus(actor, action, owner, bonus)?;
             }
         }
@@ -22,13 +25,13 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn apply_attack_bonus(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        owner: usize,
+        owner: UnitId,
         bonus: &dyn AttackBonus,
     ) -> Result<(), String> {
         let points = self.banger(owner);
-        let id = self.units[self.roster_index(actor)].spec.id;
+        let id = self.owner_id(actor);
         let spent =
             self.action_caster() == Some(actor) && self.current_action.is_some_and(|a| a.spent_sp);
         let Some(hit) = bonus.additional(id, points, spent, &|| self.elation_promoted(owner))
@@ -49,7 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut live = 0;
             for i in 0..targets.len() {
                 let victim = targets[i];
-                if !self.units[victim].ally && self.units[victim].alive() {
+                if !self.units[victim.index()].ally && self.units[victim.index()].alive() {
                     targets[live] = victim;
                     live += 1;
                 }
@@ -77,7 +80,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "additional elation damage",
             )?;
             for (index, &victim) in victims.iter().enumerate() {
-                if !self.units[victim].alive() {
+                if !self.units[victim.index()].alive() {
                     continue;
                 }
                 let frame = self.target_scope(self.bound_target, index + 1);

@@ -27,7 +27,7 @@ use crate::{
     variables::{ValueKey, VariableId},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
     feature = "diagnostics",

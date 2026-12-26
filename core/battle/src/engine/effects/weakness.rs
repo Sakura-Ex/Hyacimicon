@@ -12,7 +12,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 合并给定的自然弱点、实时植入与全属性覆盖。选敌可传空切片，削韧先校验必需输入。
     pub(in crate::engine) fn matches_weakness(
         &self,
-        target: usize,
+        target: UnitId,
         element: Element,
         natural: &[Element],
     ) -> bool {
@@ -22,7 +22,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 自然弱点随入场实例固定，仅附加弱点发生变化时重建观测。
     pub(in crate::engine) fn refresh_weaknesses(
         &self,
-        owner: usize,
+        owner: UnitId,
         out: &mut Option<WeaknessState>,
     ) {
         if let Some(previous) = out {
@@ -32,12 +32,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn weakness_state(&self, owner: usize) -> Option<WeaknessState> {
+    pub(in crate::engine) fn weakness_state(&self, owner: UnitId) -> Option<WeaknessState> {
         let natural = self
             .input
             .mechanics
             .natural_weaknesses
-            .get(self.units[owner].spec.id)
+            .get(&self.units[owner.index()].spec.rule_id)
             .map(|elements| elements.as_slice())
             .or_else(|| self.weakness_override(owner).is_some().then_some(&[][..]))?;
         Some(WeaknessState::compose(
@@ -46,12 +46,12 @@ impl<F: DamageFormula> State<'_, F> {
         ))
     }
 
-    pub(super) fn attached_mask(&self, owner: usize) -> u8 {
+    pub(super) fn attached_mask(&self, owner: UnitId) -> u8 {
         element_mask(self.attached_weaknesses(owner))
     }
 
-    pub(super) fn attached_weaknesses(&self, owner: usize) -> impl Iterator<Item = Element> + '_ {
-        self.units[owner]
+    pub(super) fn attached_weaknesses(&self, owner: UnitId) -> impl Iterator<Item = Element> + '_ {
+        self.units[owner.index()]
             .modifiers
             .instances
             .iter()
@@ -64,7 +64,7 @@ impl<F: DamageFormula> State<'_, F> {
             .chain(
                 self.form
                     .as_ref()
-                    .filter(move |_| !self.units[owner].ally)
+                    .filter(move |_| !self.units[owner.index()].ally)
                     .map(|f| f.rule.weakness),
             )
             .chain(
@@ -80,7 +80,7 @@ impl<F: DamageFormula> State<'_, F> {
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn record_weakness_change(
         &mut self,
-        owner: usize,
+        owner: UnitId,
         before: u8,
         action: Option<crate::engine::EffectOrigin<'_>>,
     ) {
@@ -121,7 +121,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn emit_weakness_count(
         &mut self,
-        owner: usize,
+        owner: UnitId,
         attached: u8,
         action: Option<crate::engine::EffectOrigin<'_>>,
     ) {
@@ -129,7 +129,7 @@ impl<F: DamageFormula> State<'_, F> {
             .input
             .mechanics
             .natural_weaknesses
-            .get(self.units[owner].spec.id)
+            .get(&self.units[owner.index()].spec.rule_id)
         {
             let all = attached | element_mask(natural.iter().copied());
             trace!(

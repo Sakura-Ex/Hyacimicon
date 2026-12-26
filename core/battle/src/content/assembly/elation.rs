@@ -40,20 +40,19 @@ impl CharacterSetup<'_> {
             .take()
             .ok_or("Aha requires team moment settings")?;
         let index = self.index();
-        let owner = self.owner().to_owned();
-        let owner = owner.as_str();
+        let owner = self.owner();
         if moment
             .emanator_status
             .as_deref()
             .is_some_and(|id| id != aha_keys::EMANATOR.name())
             || build.carry_weights.values().any(|v| !v.is_finite())
             || self.has_ultimate_resource()
-            || self.mechanics.ally_target_actions.contains_key(owner)
+            || self.mechanics.ally_target_actions.contains_key(&owner)
         {
             return Err("incompatible Aha build".into());
         }
         for id in build.carry_weights.keys().chain(build.ally_elements.keys()) {
-            if !self.allies.iter().any(|u| &u.id == id) {
+            if id.index() >= self.allies.len() {
                 return Err(format!("unknown Aha ally {id}"));
             }
         }
@@ -67,15 +66,15 @@ impl CharacterSetup<'_> {
             {
                 continue;
             }
-            if !build.ally_elements.contains_key(&u.id) {
+            if let std::collections::btree_map::Entry::Vacant(e) = build.ally_elements.entry(u.id) {
                 let panel = self
-                    .element_profile(&u.id)
+                    .element_profile(u.id)
                     .ok_or_else(|| format!("missing element for {}", u.id))?;
                 if panel.damage_bonus.len() != 1 {
                     return Err(format!("specify ally_elements for {}", u.id));
                 }
                 if let Some(&element) = panel.damage_bonus.keys().next() {
-                    build.ally_elements.insert(u.id.clone(), element);
+                    e.insert(element);
                 }
             }
         }

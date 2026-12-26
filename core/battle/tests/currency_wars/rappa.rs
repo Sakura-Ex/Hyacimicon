@@ -12,8 +12,16 @@ use battle_core::{
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
+const RAPPA: UnitId = UnitId(0);
+const ALLY: UnitId = UnitId(1);
+const FIRST_FOE: UnitId = UnitId(2);
+const SECOND_FOE: UnitId = UnitId(3);
+const THIRD_FOE: UnitId = UnitId(4);
+const FOURTH_FOE: UnitId = UnitId(5);
+const FIFTH_FOE: UnitId = UnitId(6);
+
 fn build(id: u32) -> CharacterBuild {
-    let mut b = super::build_at("r", id, Some(0.));
+    let mut b = super::build_at(RAPPA, id, Some(0.));
     b.break_damage = Some(BreakDamage {
         level_multiplier: 100.,
         stance_unit: 10.,
@@ -22,14 +30,14 @@ fn build(id: u32) -> CharacterBuild {
     b
 }
 fn raw(row: BattleRow, n: usize, weak: bool) -> Scenario {
-    let mut s = quantum_scene(vec![(unit("r", 100.), row), (unit("a", 1.), Front)], n);
+    let mut s = quantum_scene(vec![(unit(RAPPA, 100.), row), (unit(ALLY, 1.), Front)], n);
     super::add_elements(&mut s, &[Element::Imaginary]);
     for foe in &mut s.waves[0] {
         foe.stats.toughness_broken = false;
-        s.mechanics.toughness.insert(foe.id.clone(), 500.);
-        s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
+        s.mechanics.toughness.insert(foe.id, 500.);
+        s.mechanics.max_toughness.insert(foe.id, 500.);
         s.mechanics.natural_weaknesses.insert(
-            foe.id.clone(),
+            foe.id,
             if weak {
                 vec![Element::Imaginary]
             } else {
@@ -38,7 +46,7 @@ fn raw(row: BattleRow, n: usize, weak: bool) -> Scenario {
         );
     }
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
     }
     s.ally_skill_points.initial = 3;
     s
@@ -52,17 +60,17 @@ fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 fn value(r: &BattleResult, key: &str) -> f64 {
-    state(r, "r").dynamic_values[&key.into()]
+    state(r, RAPPA).dynamic_values[&key.into()]
 }
 #[test]
 fn basic_is_single_target_and_skill_is_aoe() {
-    for (kind, target, sp, energy) in [(Basic, Some("f1"), 4, 20.), (Skill, None, 2, 30.)] {
+    for (kind, target, sp, energy) in [(Basic, Some(SECOND_FOE), 4, 20.), (Skill, None, 2, 30.)] {
         let s = setup(raw(Front, 3, true), build(1317));
         let r = play(&s, &[(0, kind, target)]);
         assert_eq!(r.ally_skill_points, sp);
-        close(state(&r, "r").energy, energy);
-        for id in ["f0", "f1", "f2"] {
-            let hit = kind == Skill || id == "f1";
+        close(state(&r, RAPPA).energy, energy);
+        for id in [FIRST_FOE, SECOND_FOE, THIRD_FOE] {
+            let hit = kind == Skill || id == SECOND_FOE;
             close(state(&r, id).toughness, if hit { 490. } else { 500. });
             close(
                 state(&r, id).hp,
@@ -82,7 +90,7 @@ fn basic_is_single_target_and_skill_is_aoe() {
 fn outside_sealform_normal_skill_needs_imaginary_weakness() {
     let s = setup(raw(Front, 2, false), build(1317));
     let r = play(&s, &[(0, Skill, None)]);
-    for id in ["f0", "f1"] {
+    for id in [FIRST_FOE, SECOND_FOE] {
         close(state(&r, id).toughness, 500.);
     }
 }
@@ -93,15 +101,15 @@ fn technique_hits_every_target_without_weakness_once() {
     let s = setup(raw(Front, 3, false), b);
     assert!(s.mechanics.priority_triggers[&-60]
         .iter()
-        .any(|t| t.owner == "r" && t.event == BattleEvent::BattleStart));
+        .any(|t| t.owner == EventId::Unit(RAPPA) && t.event == BattleEvent::BattleStart));
     let d = next(&mut BattleSession::new(&s, 42).unwrap());
-    let seen = |id: &str| d.observation.units.iter().find(|u| u.id == id).unwrap();
-    close(seen("r").energy, 10.);
-    for id in ["f0", "f1", "f2"] {
+    let seen = |id: UnitId| d.observation.units.iter().find(|u| u.id == id).unwrap();
+    close(seen(RAPPA).energy, 10.);
+    for id in [FIRST_FOE, SECOND_FOE, THIRD_FOE] {
         close(seen(id).toughness, 470.);
     }
-    assert!(seen("f1").hp < seen("f0").hp);
-    close(seen("f0").hp, seen("f2").hp);
+    assert!(seen(SECOND_FOE).hp < seen(FIRST_FOE).hp);
+    close(seen(FIRST_FOE).hp, seen(THIRD_FOE).hp);
 }
 fn transformed(n: usize, weak: bool, e: u8) -> Scenario {
     let mut b = build(1317);
@@ -131,7 +139,7 @@ fn ultimate_grants_an_immediate_free_enhanced_basic() {
         s.allies[0].actions[d.legal[0].action].id,
         "rappa_enhanced_basic"
     );
-    let j = d.observation.units.iter().find(|u| u.id == "r").unwrap();
+    let j = d.observation.units.iter().find(|u| u.id == RAPPA).unwrap();
     close(j.dynamic_values[&"rappa_ink".into()], 3.);
 }
 #[test]
@@ -142,7 +150,7 @@ fn a_currency_wars_combo_keeps_its_place_before_a_later_ultimate() {
     s.max_actions = 4;
     s.mechanics
         .dynamic_values
-        .entry("r".into())
+        .entry(RAPPA)
         .or_default()
         .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
     let mut session = BattleSession::new(&s, 42).unwrap();
@@ -170,7 +178,7 @@ fn a_currency_wars_combo_keeps_its_place_before_a_later_ultimate() {
         .observation
         .units
         .iter()
-        .find(|u| u.id == "r")
+        .find(|u| u.id == RAPPA)
         .unwrap();
     close(r.dynamic_values[&"rappa_ink".into()], 0.);
     close(r.energy, 140.);
@@ -183,15 +191,15 @@ fn enhanced_is_one_action_and_does_not_refund_sp() {
     close(r.elapsed_av, 0.);
     assert_eq!(r.ally_skill_points, 3);
     close(value(&r, "rappa_ink"), 2.);
-    close(state(&r, "r").energy, 25.);
-    close(state(&r, "f0").toughness, 500. - (25. + 2.) * 1.5);
+    close(state(&r, RAPPA).energy, 25.);
+    close(state(&r, FIRST_FOE).toughness, 500. - (25. + 2.) * 1.5);
 }
 #[test]
 fn enhanced_halves_off_element_reduction_except_for_talent() {
     for (rank, main) in [(0, 10.), (2, 15.)] {
         let r = simulate(&transformed(1, false, rank), 42).unwrap();
         close(
-            state(&r, "f0").toughness,
+            state(&r, FIRST_FOE).toughness,
             500. - ((main * 2. + 5.) * 0.5 + 2.) * 1.5,
         );
     }
@@ -222,7 +230,7 @@ fn the_last_sealform_attack_still_boosts_yao_guangs_fortune() {
     rappa.eidolons = 1;
     rappa.initial_energy = Some(140.);
     s.install_lineup(
-        &[rappa, super::elation_build("a", 1502)],
+        &[rappa, super::elation_build(ALLY, 1502)],
         super::elation_team(1.),
     )
     .unwrap();
@@ -248,9 +256,9 @@ fn seal_haste_fills_speed_for_all_three_forms_and_their_teammates() {
         b.eidolons = 4;
         b.initial_energy = Some(140.);
         let r = simulate(&setup(s, b), 42).unwrap();
-        close(state(&r, "a").speed, 1.12);
+        close(state(&r, ALLY).speed, 1.12);
         close(
-            state(&r, "r").speed,
+            state(&r, RAPPA).speed,
             if row == Front { 112. } else { 112. * 1.6 + 20. },
         );
     }
@@ -263,13 +271,13 @@ fn back_permanent_form_and_speed_by_star() {
         b.stars = stars;
         b.break_damage.as_mut().unwrap().level_multiplier = 1.;
         let s = setup(raw(Back, 1, true), b);
-        assert!(s.mechanics.automatic_allies.contains("r"));
+        assert!(s.mechanics.automatic_allies.contains(&RAPPA));
         close(s.mechanics.currency_wars[0].strength(), strength);
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, 10000. / (speed + 20.));
         assert_eq!(r.ally_skill_points, 3);
-        assert!(state(&r, "f0").hp > 0.);
-        close(state(&r, "f0").toughness, 425.);
+        assert!(state(&r, FIRST_FOE).hp > 0.);
+        close(state(&r, FIRST_FOE).toughness, 425.);
     }
 }
 #[test]
@@ -290,7 +298,7 @@ fn same_seed_repeats_across_all_ranks_and_forms() {
             let r = simulate(&s, 42).unwrap();
             assert!(r.actions >= 2);
             assert_eq!(r.actions, a.actions);
-            close(state(&r, "f0").hp, state(&a, "f0").hp);
+            close(state(&r, FIRST_FOE).hp, state(&a, FIRST_FOE).hp);
         }
     }
 }
@@ -313,18 +321,20 @@ fn two_independent_blast_centers_then_automatic_aoe() {
         session.submit(d.id, Some(op)).unwrap();
         let d = next(&mut session);
         let op = d.legal[0].clone();
-        session.submit_targeted(d.id, op, "f0").unwrap();
+        session.submit_targeted(d.id, op, FIRST_FOE).unwrap();
         let second = next(&mut session);
         assert_eq!(second.point, DecisionPoint::SegmentTarget);
         assert_eq!(second.legal.len(), 1);
         let op = second.legal[0].clone();
         let ids = session.legal_primary_targets(second.id, &op).unwrap();
-        assert_eq!(ids.contains(&"f0"), !lethal);
-        assert!(session.submit_targeted(second.id, op.clone(), "a").is_err());
+        assert_eq!(ids.contains(&FIRST_FOE), !lethal);
+        assert!(session
+            .submit_targeted(second.id, op.clone(), ALLY)
+            .is_err());
         assert!(session.submit(d.id, Some(op.clone())).is_err());
         assert!(session.submit(second.id, None).is_err());
         assert_eq!(next(&mut session).id, second.id);
-        session.submit_targeted(second.id, op, "f4").unwrap();
+        session.submit_targeted(second.id, op, FIFTH_FOE).unwrap();
         assert!(matches!(
             session.advance().unwrap(),
             BattleStep::Finished(_)
@@ -332,11 +342,16 @@ fn two_independent_blast_centers_then_automatic_aoe() {
         let r = session.into_result().unwrap();
         assert_eq!(r.actions, 2);
         assert_eq!(r.ally_skill_points, 3);
-        for (id, amount) in [("f1", 12.), ("f2", 7.), ("f3", 12.), ("f4", 17.)] {
+        for (id, amount) in [
+            (SECOND_FOE, 12.),
+            (THIRD_FOE, 7.),
+            (FOURTH_FOE, 12.),
+            (FIFTH_FOE, 17.),
+        ] {
             close(state(&r, id).toughness, 500. - amount * 1.5);
         }
         if !lethal {
-            close(state(&r, "f0").toughness, 500. - 17. * 1.5);
+            close(state(&r, FIRST_FOE).toughness, 500. - 17. * 1.5);
         }
     }
 }
@@ -344,7 +359,7 @@ fn two_independent_blast_centers_then_automatic_aoe() {
 fn first_blast_clearing_last_target_skips_target_request() {
     let mut s = transformed(1, true, 0);
     s.waves[0][0].initial_hp = 1.;
-    let r = play(&s, &[(0, Ultimate, None), (0, Basic, Some("f0"))]);
+    let r = play(&s, &[(0, Ultimate, None), (0, Basic, Some(FIRST_FOE))]);
     assert_eq!(r.outcome, Outcome::Victory);
     assert_eq!(r.actions, 2);
 }
@@ -355,11 +370,11 @@ fn additional_break_damage_applies_without_a_break_and_scales_with_charge() {
         let mut s = transformed(1, true, 0);
         s.mechanics
             .dynamic_values
-            .get_mut("r")
+            .get_mut(&RAPPA)
             .unwrap()
             .insert("rappa_charge".into(), charge);
         let r = simulate(&s, 42).unwrap();
-        let foe = state(&r, "f0");
+        let foe = state(&r, FIRST_FOE);
         close(foe.toughness, 500. - (27. + charge) * 1.5);
         close(value(&r, "rappa_charge"), 0.);
         let loss = 100000. - foe.hp;
@@ -374,27 +389,30 @@ fn ordinary_elite_and_boss_charge_are_distinct() {
         let mut b = build(1317);
         b.traces.b1 = true;
         let mut s = raw(Front, 1, true);
-        s.mechanics.toughness.insert("f0".into(), 10.);
+        s.mechanics.toughness.insert(FIRST_FOE, 10.);
         if elite {
-            s.mechanics.elite_enemies.insert("f0".into());
+            s.mechanics.elite_enemies.insert(FIRST_FOE);
         }
         if boss {
-            s.mechanics.boss_enemies.insert("f0".into());
+            s.mechanics.boss_enemies.insert(FIRST_FOE);
         }
         let r = play(&setup(s, b), &[(0, Basic, None)]);
         close(value(&r, "rappa_charge"), charge);
-        close(state(&r, "r").energy, if elite || boss { 30. } else { 20. });
+        close(
+            state(&r, RAPPA).energy,
+            if elite || boss { 30. } else { 20. },
+        );
     }
 }
 #[test]
 fn back_only_counts_boss_bonus_when_weakness_breaks() {
     for (is_boss, spent) in [(false, 11.), (true, 15.)] {
         let mut s = raw(Back, 1, true);
-        s.mechanics.toughness.insert("f0".into(), 5.);
+        s.mechanics.toughness.insert(FIRST_FOE, 5.);
         if is_boss {
-            s.mechanics.boss_enemies.insert("f0".into());
+            s.mechanics.boss_enemies.insert(FIRST_FOE);
         } else {
-            s.mechanics.elite_enemies.insert("f0".into());
+            s.mechanics.elite_enemies.insert(FIRST_FOE);
         }
         let r = simulate(&setup(s, build(131702)), 42).unwrap();
         close(value(&r, "rappa.spent"), spent);
@@ -403,7 +421,7 @@ fn back_only_counts_boss_bonus_when_weakness_breaks() {
 #[test]
 fn third_hit_break_carries_to_next_attack() {
     let mut s = transformed(1, true, 0);
-    s.mechanics.toughness.insert("f0".into(), 35.);
+    s.mechanics.toughness.insert(FIRST_FOE, 35.);
     let r = simulate(&s, 42).unwrap();
     close(value(&r, "rappa.spent"), 0.);
     close(value(&r, "rappa_charge"), 1.);
@@ -416,7 +434,8 @@ fn back_rank_two_only_adds_efficiency_to_first_two_primary_hits() {
         b.eidolons = rank;
         let s = setup(raw(Back, 4, true), b);
         let r = simulate(&s, 42).unwrap();
-        let mut reductions = ["f0", "f1", "f2", "f3"].map(|id| 500. - state(&r, id).toughness);
+        let mut reductions =
+            [FIRST_FOE, SECOND_FOE, THIRD_FOE, FOURTH_FOE].map(|id| 500. - state(&r, id).toughness);
         reductions.sort_by(f64::total_cmp);
         close(reductions[3], main);
         close(reductions[2], 45.);
@@ -432,16 +451,16 @@ fn natural_turn_second_target_returns_to_normal_timeline() {
         &s,
         &[
             (0, Ultimate, None),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f1")),
-            (0, Basic, Some("f1")),
-            (0, Basic, Some("f0")),
+            (0, Basic, Some(FIRST_FOE)),
+            (0, Basic, Some(SECOND_FOE)),
+            (0, Basic, Some(SECOND_FOE)),
+            (0, Basic, Some(FIRST_FOE)),
         ],
     );
     close(r.elapsed_av, 100.);
     assert_eq!(r.actions, 3);
     close(value(&r, "rappa_ink"), 1.);
-    for id in ["f0", "f1"] {
+    for id in [FIRST_FOE, SECOND_FOE] {
         close(state(&r, id).toughness, 434.);
     }
 }
@@ -453,11 +472,11 @@ fn super_break_on_already_broken_enemy_does_not_grant_charge() {
         b.initial_energy = Some(140.);
         let mut s = raw(Front, 1, true);
         s.waves[0][0].stats.toughness_broken = true;
-        s.mechanics.toughness.insert("f0".into(), 0.);
+        s.mechanics.toughness.insert(FIRST_FOE, 0.);
         s.max_actions = 2;
         let r = simulate(&setup(s, b), 42).unwrap();
         close(value(&r, "rappa_charge"), 0.);
-        100000. - state(&r, "f0").hp
+        100000. - state(&r, FIRST_FOE).hp
     };
     assert!(attack(true) > attack(false));
 }
@@ -468,9 +487,9 @@ fn vulnerability_scales_in_hundreds_and_caps_at_3200_attack() {
         b.traces.b3 = true;
         let mut s = raw(Front, 1, true);
         s.allies[0].stats.attack = attack;
-        s.mechanics.toughness.insert("f0".into(), 10.);
+        s.mechanics.toughness.insert(FIRST_FOE, 10.);
         let r = play(&setup(s, b), &[(0, Basic, None)]);
-        100000. - state(&r, "f0").hp - 0.9 * attack
+        100000. - state(&r, FIRST_FOE).hp - 0.9 * attack
     };
     close(damage(2400.), damage(2499.));
     assert!(damage(2500.) > damage(2499.));
@@ -486,14 +505,14 @@ fn seal_exit_revokes_haste_before_restricted_ally_returns() {
         *target = Target::EnemyLowestHp;
     }
     s.mechanics.register_trigger(Trigger {
-        subject: Some("r".into()),
+        subject: Some(RAPPA.into()),
         uses: 1,
-        ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+        ..Trigger::new(FIRST_FOE, BattleEvent::ActionEnd, vec![lock])
     });
     // 到最后一次强化普攻结束时，队友仍然受限。
     s.max_actions = 4;
     let r = simulate(&s, 42).unwrap();
-    let ally = state(&r, "a");
+    let ally = state(&r, ALLY);
     assert!(ally.modifiers.iter().any(|m| m.id == "cw/status/restraint"));
     assert!(!ally.modifiers.iter().any(|m| m.id == "rappa.speed"));
     close(ally.speed, 1.);

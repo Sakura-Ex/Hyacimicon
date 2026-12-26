@@ -5,7 +5,7 @@ use InheritedStat::*;
 
 fn inherit(s: &mut Scenario, mode: InheritanceMode, stats: &[InheritedStat]) {
     s.mechanics.memosprite_inheritance.insert(
-        "sprite".into(),
+        s.mechanics.memosprites[0].unit.id,
         stats.iter().map(|&stat| inheritance(stat, mode)).collect(),
     );
 }
@@ -16,7 +16,7 @@ fn unused_sprite_actions_must_have_valid_energy_costs() {
     s.allies[0].actions = vec![idle()];
     s.mechanics.memosprites[0].unit.actions[0].energy_cost = -1.;
     let error = simulate(&s, 42).unwrap_err();
-    assert!(error.contains("energy_cost") && error.contains("sprite"));
+    assert!(error.contains("energy_cost") && error.contains("UnitId(2)"));
 }
 
 #[test]
@@ -26,12 +26,12 @@ fn energy_inheritance_changes_the_cap_and_preserves_initial_points() {
         inherit(&mut s, mode, &[MaxEnergy]);
         s.mechanics.memosprites[0].unit.initial_energy = 125.;
         s.max_actions = 1;
-        close(state(&simulate(&s, 42).unwrap(), "sprite").energy, 125.);
+        close(state(&simulate(&s, 42).unwrap(), UnitId(2)).energy, 125.);
         s.allies[0].actions[0].effects.push(Effect::Energy {
             amount: 200.,
             target: Target::AllAllies,
         });
-        close(state(&simulate(&s, 42).unwrap(), "sprite").energy, 150.);
+        close(state(&simulate(&s, 42).unwrap(), UnitId(2)).energy, 150.);
 
         s.allies[0].max_energy = f64::MAX;
         s.mechanics.memosprites[0].unit.max_energy = f64::MAX;
@@ -53,7 +53,7 @@ fn dynamic_health_and_speed_refresh_on_gain_and_removal_mid_wait() {
     s.allies[0].actions[0].effects = vec![summon(), hp, speed];
     s.max_actions = 1;
     let r = simulate(&s, 42).unwrap();
-    let sprite = state(&r, "sprite");
+    let sprite = state(&r, UnitId(2));
     // 入场生命 600 × 75%，随后上限升至 800，当前生命保持不变。
     close(sprite.hp, 450.);
     close(sprite.max_hp, 800.);
@@ -68,7 +68,7 @@ fn dynamic_health_and_speed_refresh_on_gain_and_removal_mid_wait() {
     s.max_actions = 2;
     s.mechanics.cycles = vec![120., 55.];
     s.mechanics.triggers.push(Trigger {
-        owner: "owner".into(),
+        owner: UnitId(0).into(),
         event: BattleEvent::CycleEnd,
         subject: None,
         action: None,
@@ -84,7 +84,7 @@ fn dynamic_health_and_speed_refresh_on_gain_and_removal_mid_wait() {
             .into(),
     });
     let r = simulate(&s, 42).unwrap();
-    let sprite = state(&r, "sprite");
+    let sprite = state(&r, UnitId(2));
     close(sprite.speed, 150.);
     close(sprite.max_hp, 600.);
     close(sprite.recoverable_hp_cap, 600.);
@@ -92,7 +92,7 @@ fn dynamic_health_and_speed_refresh_on_gain_and_removal_mid_wait() {
     close(sprite.accumulated_hp_loss, 0.);
     // AV 100 入场，120 时已走 4000，剩余 6000 以速度 150 走完。
     close(r.elapsed_av, 160.);
-    close(state(&r, "enemy").hp, 980.);
+    close(state(&r, UnitId(1)).hp, 980.);
 }
 
 #[test]
@@ -105,9 +105,7 @@ fn snapshot_reentry_uses_new_health_and_speed_without_reusing_old_distance() {
     s.allies[0].actions[0].effects = vec![summon(), hp, speed];
     s.mechanics.memosprites[0].unit.actions[0]
         .effects
-        .push(Effect::DismissMemosprite {
-            id: "sprite".into(),
-        });
+        .push(Effect::DismissMemosprite { id: UnitId(2) });
     s.max_av = 210.;
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
@@ -123,23 +121,22 @@ fn snapshot_reentry_uses_new_health_and_speed_without_reusing_old_distance() {
 
 #[test]
 fn owners_and_ratios_are_bound_per_sprite() {
-    let mut s = scene();
+    let mut s = scene_with_sprite(UnitId(3));
     s.mechanics.memosprites[0].position = BattlePosition::Line {
         row: BattleRow::Front,
         slot: 2,
     };
-    let mut other = unit("other", 80.);
+    let mut other = unit(UnitId(1), 80.);
     other.stats.max_hp = 1600.;
     other.actions = vec![action(
         "call",
-        vec![Effect::SummonMemosprite {
-            id: "second".into(),
-        }],
+        vec![Effect::SummonMemosprite { id: UnitId(4) }],
     )];
     s.allies.push(other);
+    crate::common::number_enemies(&mut s);
     let mut second = s.mechanics.memosprites[0].clone();
-    second.owner = "other".into();
-    second.unit.id = "second".into();
+    second.owner = UnitId(1);
+    second.unit.id = UnitId(4);
     second.position = BattlePosition::Line {
         row: BattleRow::Front,
         slot: 3,
@@ -147,7 +144,7 @@ fn owners_and_ratios_are_bound_per_sprite() {
     s.mechanics.memosprites.push(second);
     inherit(&mut s, Dynamic, &[MaxHp]);
     s.mechanics.memosprite_inheritance.insert(
-        "second".into(),
+        UnitId(4),
         vec![MemospriteInheritance {
             stat: MaxHp,
             mode: Dynamic,
@@ -155,8 +152,8 @@ fn owners_and_ratios_are_bound_per_sprite() {
         }],
     );
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "sprite").max_hp, 600.);
-    close(state(&r, "second").max_hp, 500.);
+    close(state(&r, UnitId(3)).max_hp, 600.);
+    close(state(&r, UnitId(4)).max_hp, 500.);
 }
 
 #[test]
@@ -177,7 +174,7 @@ fn inherited_offense_applies_to_critical_hits_and_only_counts_excess_multiplier(
     );
     s.mechanics
         .memosprite_inheritance
-        .get_mut("sprite")
+        .get_mut(&UnitId(2))
         .unwrap()[0]
         .ratio = 1.;
     let owner = &mut s.allies[0].stats;
@@ -201,7 +198,7 @@ fn inherited_offense_applies_to_critical_hits_and_only_counts_excess_multiplier(
     }];
     let r = simulate(&s, 42).unwrap();
     // 100 × 增伤 1.2 × 独立倍率 1.5 × 防御 0.5 × 抗性 1.1 × 暴击 2.25。
-    close(state(&r, "enemy").hp, 1000. - 222.75);
+    close(state(&r, UnitId(1)).hp, 1000. - 222.75);
 }
 
 #[test]
@@ -217,16 +214,16 @@ fn taunt_changes_target_and_inherited_mitigation_applies_to_incoming_damage() {
     enemy.actions = vec![action("hit", vec![damage(80., Target::EnemyRandomTaunt)])];
     // 同一随机数约为 0.61，主人被选中的概率从 1/1.25 下降到 1/1.75。
     let before = simulate(&s, 42).unwrap();
-    close(state(&before, "sprite").hp, 100.);
+    close(state(&before, UnitId(2)).hp, 100.);
     inherit(
         &mut s,
         Dynamic,
         &[Taunt, Resistance, Vulnerability, DamageReduction],
     );
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "owner").hp, 1000.);
-    close(state(&r, "sprite").damage_reduction, 0.25);
-    close(state(&r, "sprite").hp, 100. - 80. * 0.8 * 1.1 * 0.75);
+    close(state(&r, UnitId(0)).hp, 1000.);
+    close(state(&r, UnitId(2)).damage_reduction, 0.25);
+    close(state(&r, UnitId(2)).hp, 100. - 80. * 0.8 * 1.1 * 0.75);
 }
 
 #[test]
@@ -285,7 +282,7 @@ fn support_effects_use_inherited_bonuses_and_only_excess_energy_rate() {
         },
     ];
     let r = simulate(&s, 42).unwrap();
-    let sprite = state(&r, "sprite");
+    let sprite = state(&r, UnitId(2));
     close(sprite.hp, 75.);
     close(sprite.shield, 25.);
     close(sprite.energy, 24.);
@@ -319,7 +316,7 @@ fn status_and_break_modifiers_contribute_to_inherited_attributes() {
                 value: Expression::attribute(attribute),
             }];
             let r = simulate(&s, 42).unwrap();
-            let actual = state(&r, "sprite").dynamic_values[&"value".into()];
+            let actual = state(&r, UnitId(2)).dynamic_values[&"value".into()];
             assert!(
                 (actual - expected).abs() < 1e-9,
                 "{stat:?} {mode:?}: {actual}"
@@ -347,16 +344,11 @@ fn inheritance_boundary_expiry_after_dismissal_preserves_last_hp_basis() {
         unit: TickUnit::Owner,
         ticks: 1,
     });
-    s.mechanics.memosprites[0].unit.actions[0].effects = vec![
-        cost,
-        marker,
-        Effect::DismissMemosprite {
-            id: "sprite".into(),
-        },
-    ];
+    s.mechanics.memosprites[0].unit.actions[0].effects =
+        vec![cost, marker, Effect::DismissMemosprite { id: UnitId(2) }];
     // 入场上限 600，主人增益提供 200。退场后增伤到期应保留 800 - 700。
     let r = simulate(&s, 42).unwrap();
-    let sprite = state(&r, "sprite");
+    let sprite = state(&r, UnitId(2));
     assert!(!sprite.alive);
     close(sprite.max_hp, 100.);
 }

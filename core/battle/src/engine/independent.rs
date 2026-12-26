@@ -22,8 +22,8 @@ pub(super) struct Independents {
     entries: Vec<IndependentAction>,
     pub(super) punchlines: f64,
     pub(super) moment_speed: f64,
-    pub(super) performers: Vec<usize>,
-    pub(super) bangers: Vec<(usize, f64, u8)>,
+    pub(super) performers: Vec<UnitId>,
+    pub(super) bangers: Vec<(UnitId, f64, u8)>,
     pub(super) requested_elation: std::collections::VecDeque<elation::RequestedElation>,
     pub(super) active_elation: Option<elation::RequestedElation>,
     pub(super) moment_damage: Option<f64>,
@@ -68,7 +68,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let id = self.independents.register(action);
         (
             id,
-            self.append_axis(Axis::new(name, speed, AxisKind::Independent(id))),
+            self.append_axis(Axis::new(
+                EventId::Axis(name.to_owned()),
+                speed,
+                AxisKind::Independent(id),
+            )),
         )
     }
 

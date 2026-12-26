@@ -7,6 +7,7 @@ mod ashveil;
 mod blade;
 mod elation;
 mod elation_support;
+mod identity;
 mod kafka;
 mod light_cone;
 mod lineup;

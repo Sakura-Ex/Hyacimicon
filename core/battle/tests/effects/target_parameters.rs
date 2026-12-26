@@ -10,9 +10,13 @@ use battle_core::{
 };
 
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![action("skill", effects)];
-    let mut enemies = vec![unit("a", 1.), unit("b", 1.), unit("c", 1.)];
+    let mut enemies = vec![
+        unit(UnitId(1), 1.),
+        unit(UnitId(2), 1.),
+        unit(UnitId(3), 1.),
+    ];
     enemies[0].initial_hp = 500.;
     enemies[2].initial_hp = 800.;
     let mut s = scenario(vec![hero], vec![enemies]);
@@ -72,9 +76,9 @@ fn each_hit_reads_current_hp_and_uses_primary_distance_and_target_order() {
     );
     let s = scene(vec![hit(ratio, times(health(H::Hp), 0.1), 2)]);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "a").hp, 367.);
-    close(state(&r, "b").hp, 734.);
-    close(state(&r, "c").hp, 515.);
+    close(state(&r, UnitId(1)).hp, 367.);
+    close(state(&r, UnitId(2)).hp, 734.);
+    close(state(&r, UnitId(3)).hp, 515.);
 }
 
 #[test]
@@ -115,10 +119,10 @@ fn repeated_draws_keep_their_ordinal_and_restore_outer_selection() {
     s.waves[0][1].stats.attack = 6.;
     s.waves[0][2].stats.attack = 8.;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 1000. - 3. * (23. + 43. + 63.));
-    close(state(&r, "a").energy, 19.);
-    close(state(&r, "b").energy, 22.);
-    close(state(&r, "c").energy, 25.);
+    close(state(&r, UnitId(0)).hp, 1000. - 3. * (23. + 43. + 63.));
+    close(state(&r, UnitId(1)).energy, 19.);
+    close(state(&r, UnitId(2)).energy, 22.);
+    close(state(&r, UnitId(3)).energy, 25.);
 }
 
 #[test]
@@ -151,7 +155,11 @@ fn scoped_healing_and_stacks_use_each_recipient() {
         },
     );
     let r = simulate(&s, 42).unwrap();
-    for (id, hp, stacks) in [("a", 510., 1), ("b", 1000., 2), ("c", 812., 3)] {
+    for (id, hp, stacks) in [
+        (UnitId(1), 510., 1),
+        (UnitId(2), 1000., 2),
+        (UnitId(3), 812., 3),
+    ] {
         let u = state(&r, id);
         close(u.hp, hp);
         assert_eq!(u.modifiers[0].stacks, stacks);
@@ -172,9 +180,14 @@ fn elemental_hits_use_one_based_hit_index_and_target_panels() {
         can_crit: false,
         target: Target::AllEnemies,
     }]);
-    for (id, resistance) in [("hero", 0.), ("a", 0.), ("b", 0.2), ("c", 0.5)] {
+    for (id, resistance) in [
+        (UnitId(0), 0.),
+        (UnitId(1), 0.),
+        (UnitId(2), 0.2),
+        (UnitId(3), 0.5),
+    ] {
         s.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: [(Element::Fire, 0.)].into(),
                 resistance: [(Element::Fire, resistance)].into(),
@@ -183,9 +196,9 @@ fn elemental_hits_use_one_based_hit_index_and_target_panels() {
     }
     let r = simulate(&s, 42).unwrap();
     // 火伤基础量 20 + 30，分别按 0%、20%、50% 抗性结算。
-    close(state(&r, "a").hp, 450.);
-    close(state(&r, "b").hp, 960.);
-    close(state(&r, "c").hp, 775.);
+    close(state(&r, UnitId(1)).hp, 450.);
+    close(state(&r, UnitId(2)).hp, 960.);
+    close(state(&r, UnitId(3)).hp, 775.);
 }
 
 #[test]
@@ -212,22 +225,20 @@ fn raw_and_elemental_toughness_use_per_target_amounts_and_weaknesses() {
     ]);
     for u in &mut s.waves[0] {
         u.stats.toughness_broken = false;
-        s.mechanics.toughness.insert(u.id.clone(), 40.);
-        s.mechanics.max_toughness.insert(u.id.clone(), 40.);
-        let weak = if u.id == "b" {
+        s.mechanics.toughness.insert(u.id, 40.);
+        s.mechanics.max_toughness.insert(u.id, 40.);
+        let weak = if u.id == UnitId(2) {
             Element::Ice
         } else {
             Element::Fire
         };
-        s.mechanics
-            .natural_weaknesses
-            .insert(u.id.clone(), vec![weak]);
+        s.mechanics.natural_weaknesses.insert(u.id, vec![weak]);
     }
     let r = simulate(&s, 42).unwrap();
     // a、c 两段火削韧各加倍，b 只受基础削韧。
-    close(state(&r, "a").toughness, 29.);
-    close(state(&r, "b").toughness, 38.);
-    close(state(&r, "c").toughness, 19.);
+    close(state(&r, UnitId(1)).toughness, 29.);
+    close(state(&r, UnitId(2)).toughness, 38.);
+    close(state(&r, UnitId(3)).toughness, 19.);
 }
 
 #[test]
@@ -274,7 +285,7 @@ fn constant_parameters_match_fixed_damage() {
     };
     for effect in [fixed, hit(num(2.), num(5.), 3)] {
         let r = simulate(&scene(vec![effect]), 42).unwrap();
-        for id in ["a", "b", "c"] {
+        for id in [UnitId(1), UnitId(2), UnitId(3)] {
             close(state(&r, id).accumulated_hp_loss, 75.);
         }
     }
@@ -300,6 +311,6 @@ fn nested_aoe_numbers_its_own_targets_then_restores_the_outer_slot() {
     }]);
     let r = simulate(&s, 42).unwrap();
     // b 在群攻中排第二，返回外层后是唯一选中的目标。
-    close(state(&r, "b").hp, 980.);
-    close(state(&r, "b").energy, 1.);
+    close(state(&r, UnitId(2)).hp, 980.);
+    close(state(&r, UnitId(2)).energy, 1.);
 }

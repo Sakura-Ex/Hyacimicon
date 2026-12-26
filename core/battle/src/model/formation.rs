@@ -109,12 +109,12 @@ pub enum TargetArea {
         row: BattleRow,
         slot: usize,
     },
-    /// 按 Scenario.allies 的稳定下标指定友方，包括后援。
-    Ally(usize),
-    /// 按队员下标施加间接效果，可覆盖暂时不可选的队友和后援，排除界外单位。
-    AllyIncludingUnselectable(usize),
+    /// 按阵容队员的战斗身份指定友方，包括后援。
+    Ally(UnitId),
+    /// 按战斗身份对队员施加间接效果，可覆盖暂时不可选的队友和后援，排除界外单位。
+    AllyIncludingUnselectable(UnitId),
     /// 指定队员及其同排左右各一格。选中后援时只作用于本人。
-    AllyBlast(usize),
+    AllyBlast(UnitId),
     /// 以当前选中的友方为中心，包含本人及同排左右各一格。
     ContextAllyBlast,
     Support,
@@ -168,15 +168,11 @@ pub enum TargetOrder {
     Fastest,
     /// 从候选中随机选择。是否允许同一人重复出现由 [`TargetSelection::repeat`] 指定。
     Random,
-    /// 从施放者的 target_score/<目标 ID> 中取最高分，平分时等概率抽一人。
+    /// 从施放者登记的目标分数中取最高分，平分时等概率抽一人。
     /// 无人有分数时按阵位取首人。
     HighestScore,
     /// 按非负目标分数抽取一人，全部为零时等概率选择。
     WeightedScore,
-}
-
-pub(crate) fn target_score_key(id: &str) -> String {
-    format!("target_score/{id}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,23 +283,6 @@ impl TargetSelection {
 }
 
 impl Scenario {
-    /// 监听和资源按实例 ID 登记。同名敌人可以分批入场，但不能与我方共用 ID。
-    pub(crate) fn validate_opposing_ids(&self) -> Result<(), String> {
-        for (index, wave) in self.waves.iter().enumerate() {
-            if let Some(enemy) = wave
-                .iter()
-                .find(|enemy| self.allies.iter().any(|ally| ally.id == enemy.id))
-            {
-                return Err(format!(
-                    "ally and enemy share unit ID {:?} in wave {}",
-                    enemy.id,
-                    index + 1
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// 完整阵容，包括已上阵但不参战的成员。下标与面板、站位和战果一致。
     pub fn roster(&self) -> impl Iterator<Item = (usize, &Unit)> {
         self.allies.iter().enumerate()
@@ -357,16 +336,6 @@ impl EnemyScore {
 }
 
 impl Mechanics {
-    pub(crate) fn uses_instance_resistance(
-        &self,
-        enemy: &str,
-        element: crate::elements::Element,
-    ) -> bool {
-        self.instance_resistance_elements
-            .get(enemy)
-            .is_some_and(|elements| elements.contains(&element))
-    }
-
     pub(crate) fn participants<'a>(
         &'a self,
         allies: &'a [Unit],
@@ -404,29 +373,26 @@ impl Mechanics {
     }
 
     /// 选敌与选友动作均须唯一归属于一名队员或忆灵。
-    fn target_owner<'a>(&'a self, allies: &'a [Unit], owner: &str) -> Result<&'a Unit, String> {
-        let mut matches = allies
-            .iter()
-            .chain(self.memosprites.iter().map(|s| &s.unit))
-            .filter(|u| u.id == owner);
-        let unit = matches
-            .next()
-            .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
-        if matches.next().is_some() {
-            return Err(format!("ambiguous ally target owner {owner:?}"));
-        }
-        Ok(unit)
+    fn target_owner<'a>(&'a self, allies: &'a [Unit], owner: UnitId) -> Result<&'a Unit, String> {
+        allies
+            .get(owner.index())
+            .or_else(|| {
+                self.memosprites
+                    .iter()
+                    .map(|s| &s.unit)
+                    .find(|u| u.id == owner)
+            })
+            .ok_or_else(|| format!("unknown ally target owner {owner:?}"))
     }
 
     /// 标记优先、强敌优先和分段评分共用同一套动作与状态引用检查。
     fn validate_enemy_binding(&self, unit: &Unit, id: &str, modifier: &str) -> Result<(), String> {
-        let owner = &unit.id;
-        if owner.is_empty()
-            || id.is_empty()
+        let owner = unit.id;
+        if id.is_empty()
             || unit.actions.iter().filter(|a| a.id == id).count() != 1
             || self
                 .ally_target_actions
-                .get(owner)
+                .get(&owner)
                 .is_some_and(|ids| ids.contains(id))
         {
             return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
@@ -440,7 +406,7 @@ impl Mechanics {
     /// 诊断文件读入和直接建场共用选敌评分的引用与数值检查。
     pub(crate) fn validate_enemy_scores(&self, allies: &[Unit]) -> Result<(), String> {
         for (owner, actions) in &self.enemy_scores {
-            let unit = self.target_owner(allies, owner)?;
+            let unit = self.target_owner(allies, *owner)?;
             for (id, rule) in actions {
                 self.validate_enemy_binding(unit, id, &rule.modifier)?;
                 rule.validate_scores()
@@ -452,9 +418,9 @@ impl Mechanics {
 
     pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
         self.validate_enemy_scores(allies)?;
-        let resolve = |owner: &str| self.target_owner(allies, owner);
+        let resolve = |owner: UnitId| self.target_owner(allies, owner);
         for (owner, rule) in &self.assist_skills {
-            let unit = resolve(owner)?;
+            let unit = resolve(*owner)?;
             let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
             if rule.action.is_empty()
                 || !actions.next().is_some_and(|a| a.kind == ActionKind::Skill)
@@ -477,7 +443,7 @@ impl Mechanics {
             }
         }
         for (owner, ids) in &self.request_only_actions {
-            let unit = resolve(owner)?;
+            let unit = resolve(*owner)?;
             for id in ids {
                 let mut actions = unit.actions.iter().filter(|a| a.id == *id);
                 if !actions
@@ -490,7 +456,7 @@ impl Mechanics {
             }
         }
         for (owner, ids) in &self.ally_target_actions {
-            let unit = resolve(owner)?;
+            let unit = resolve(*owner)?;
             for id in ids {
                 let mut actions = unit.actions.iter().filter(|a| a.id == *id);
                 let action = actions
@@ -537,7 +503,7 @@ impl Mechanics {
             }
         }
         for (owner, thresholds) in &self.auto_skip_below_sp {
-            let unit = resolve(owner)?;
+            let unit = resolve(*owner)?;
             for id in thresholds.keys() {
                 let modifier = self
                     .auto_skip_with_modifier
@@ -550,13 +516,13 @@ impl Mechanics {
                 }
             }
         }
-        let validate_blast = |owner: &str, id: &str| -> Result<(), String> {
+        let validate_blast = |owner: UnitId, id: &str| -> Result<(), String> {
             let unit = resolve(owner)?;
             if id.is_empty()
                 || unit.actions.iter().filter(|a| a.id == id).count() != 1
                 || self
                     .ally_target_actions
-                    .get(owner)
+                    .get(&owner)
                     .is_some_and(|ids| ids.contains(id))
             {
                 return Err(format!("invalid break blast action {owner:?}/{id:?}"));
@@ -565,7 +531,7 @@ impl Mechanics {
         };
         for (owner, actions) in &self.break_blast_targets {
             for (id, rule) in actions {
-                validate_blast(owner, id)?;
+                validate_blast(*owner, id)?;
                 // 独立加分项可以令扩散战技总权重超过一百，此时固定分为零。
                 if rule.weights.into_iter().map(u16::from).sum::<u16>() > 100
                     && !self
@@ -594,7 +560,7 @@ impl Mechanics {
             .iter()
             .chain(&self.strong_enemy_targets)
         {
-            let unit = resolve(owner)?;
+            let unit = resolve(*owner)?;
             for (id, modifier) in bindings {
                 self.validate_enemy_binding(unit, id, modifier)?;
             }

@@ -33,7 +33,7 @@ fn finish(mut session: BattleSession<'_>) -> BattleResult {
 }
 
 fn choices() -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![
         action("basic", vec![damage(20., Target::AllEnemies)]),
         Action {
@@ -42,7 +42,7 @@ fn choices() -> Scenario {
             ..action("paid", vec![damage(90., Target::AllEnemies)])
         },
     ];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.ally_skill_points.initial = 1;
     s.max_actions = 2;
     s
@@ -113,8 +113,8 @@ fn siblings_spend_independently_and_a_grandchild_outlives_its_parent() {
     assert!(grandchild.submit(turn.id, Some(pick(0))).is_err());
     grandchild.submit(second_paid.id, Some(pick(0))).unwrap();
     basic.submit(second_basic.id, Some(pick(0))).unwrap();
-    close(state(&finish(grandchild), "enemy").hp, 890.);
-    close(state(&finish(basic), "enemy").hp, 960.);
+    close(state(&finish(grandchild), UnitId(1)).hp, 890.);
+    close(state(&finish(basic), UnitId(1)).hp, 960.);
     let unchanged = decision(&mut root);
     assert_eq!(unchanged.id, turn.id);
     assert_eq!(unchanged.legal, turn.legal);
@@ -150,7 +150,7 @@ fn an_execution_error_cannot_escape_the_child_or_be_forked_again() {
     root.submit(d.id, Some(good)).unwrap();
     let r = finish(root);
     assert_eq!(r.ally_skill_points, 1);
-    close(state(&r, "enemy").hp, 980.);
+    close(state(&r, UnitId(1)).hp, 980.);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -210,7 +210,7 @@ fn local_variable_writes_stay_in_the_selected_fork() {
         name: "decision",
         initial: 0.,
     }
-    .bind(&mut s.mechanics.variables_for("hero"))
+    .bind(&mut s.mechanics.variables_for(UnitId(0)))
     .unwrap();
     for (i, a) in s.allies[0].actions.iter_mut().enumerate() {
         a.effects.push(field.set(Expression::Constant {
@@ -230,11 +230,11 @@ fn local_variable_writes_stay_in_the_selected_fork() {
         session.submit(turn.id, Some(op)).unwrap();
     }
     assert_eq!(
-        state(&finish(child), "hero").dynamic_values[&"decision".into()],
+        state(&finish(child), UnitId(0)).dynamic_values[&"decision".into()],
         2.
     );
     assert_eq!(
-        state(&finish(root), "hero").dynamic_values[&"decision".into()],
+        state(&finish(root), UnitId(0)).dynamic_values[&"decision".into()],
         1.
     );
 }

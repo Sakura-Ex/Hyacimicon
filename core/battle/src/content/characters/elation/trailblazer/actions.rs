@@ -251,14 +251,14 @@ fn ally_preference(scene: &mut CharacterSetup<'_>, team: &Team, back: bool) {
             } else {
                 0.
             };
-            (unit.id.clone(), base + bonus)
+            (unit.id, base + bonus)
         })
         .collect::<BTreeMap<_, _>>();
     let promoted = team
         .base_ids()
         .iter()
         .find(|(_, id)| **id == 1511)
-        .map(|(id, _)| (id.clone(), 10000.));
+        .map(|(id, _)| (*id, 10000.));
     if back {
         scene.set_ally_target(ULTIMATE.name(), Some(weights.clone()));
     }

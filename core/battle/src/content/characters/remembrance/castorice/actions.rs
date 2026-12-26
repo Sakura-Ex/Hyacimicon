@@ -59,7 +59,7 @@ pub(super) fn install(
     b: &CharacterBuild,
     team: &Team,
     kit: &Kit,
-    id: &str,
+    id: UnitId,
 ) -> Result<(), String> {
     let level = b.levels.basic + u8::from(b.eidolons >= 3);
     let ratio = 0.2 + 0.05 * f64::from(level);
@@ -89,15 +89,12 @@ pub(super) fn install(
             }],
         },
         Effect::LinkedAttackInstance {
-            memosprite: id.into(),
+            memosprite: id,
             effects: dragon::linked(b, kit.linked[1]),
         },
     ]);
     let mut ultimate = blessing::snapshot(NEWBUD.read(), n(kit.maximum));
-    ultimate.extend([
-        NEWBUD.set(n(0.)),
-        Effect::SummonMemosprite { id: id.into() },
-    ]);
+    ultimate.extend([NEWBUD.set(n(0.)), Effect::SummonMemosprite { id }]);
     scene.set_actions(vec![
         action(SKILL, ActionKind::Skill, skill),
         action(ENHANCED, ActionKind::Skill, linked),
@@ -117,18 +114,11 @@ pub(super) fn install(
     for key in [SKILL, ENHANCED] {
         scene.prefer_weighted_blast(key, Element::Quantum, [10, 20, 70]);
     }
-    let initiates = team
-        .input
-        .initiator
-        .as_ref()
-        .is_none_or(|owner| owner == &b.owner);
+    let initiates = team.input.initiator.is_none_or(|owner| owner == b.owner);
     if (b.technique || b.technique_uses > 0) && initiates {
         scene.add_opening(
             priority::EnterBattle::CreateMemosprite,
-            vec![Effect::SummonMemospriteAtHp {
-                id: id.into(),
-                fraction: 0.5,
-            }],
+            vec![Effect::SummonMemospriteAtHp { id, fraction: 0.5 }],
         );
         scene.add_opening(priority::EnterBattle::EarlyBuff, vec![consume(0.4)]);
     } else {

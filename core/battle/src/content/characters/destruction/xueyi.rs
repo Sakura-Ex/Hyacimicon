@@ -389,9 +389,9 @@ pub(crate) fn install_with(
             None,
         )?;
     }
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let trigger = |event, subject, effects| Trigger {
-        owner: owner.clone(),
+        owner: owner.into(),
         event,
         subject,
         action: None,
@@ -403,7 +403,7 @@ pub(crate) fn install_with(
     if !opening.is_empty() {
         scene.add_trigger(trigger(
             BattleEvent::Revive,
-            Some(owner.clone()),
+            Some(owner.into()),
             opening.clone(),
         ));
     }

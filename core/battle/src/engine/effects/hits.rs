@@ -21,7 +21,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 触发者保留命中和击杀归属，伤害公式排除其输出加成，包括花火「谜诡」提供的易伤。
     pub(super) fn trait_hit(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
         amount: f64,
@@ -30,7 +30,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !amount.is_finite() || amount < 0. {
             return Err("invalid trait damage".into());
         }
-        let mut attacker = self.units[actor].spec.stats.clone();
+        let mut attacker = self.units[actor.index()].spec.stats.clone();
         attacker.damage_bonus = 0.;
         attacker.defense_reduction = 0.;
         attacker.defense_ignore = 0.;
@@ -47,7 +47,7 @@ impl<F: DamageFormula> State<'_, F> {
                 state.before_attack_hits(actor, action, victims.as_mut_slice())?;
                 let mut batch = state.damage_batch(victims.as_mut_slice());
                 for victim in victims {
-                    if !state.units[victim].alive()
+                    if !state.units[victim.index()].alive()
                         || !state.before_being_attacked(actor.into(), victim, action)?
                     {
                         continue;
@@ -80,7 +80,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
     pub(in crate::engine) fn elation_hit(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
         ratio: f64,
@@ -100,7 +100,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 固定本段使用的笑点或好活当赏，面板及目标防御仍在命中时读取。
     pub(super) fn elation_hit_at(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
         (ratio, points): (f64, f64),
@@ -133,7 +133,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn damage_coefficients(
         &self,
-        actor: usize,
+        actor: UnitId,
         ratio: &Expression,
         flat: &Expression,
     ) -> Result<(f64, f64), String> {
@@ -149,7 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 同一段的全部目标共用一次元素抽取，出错也恢复原攻击类别。
     pub(super) fn with_damage_element(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: DamageElement,
         attack_type: AttackType,
@@ -180,13 +180,14 @@ impl<F: DamageFormula> State<'_, F> {
     /// 复用可选名单的存储，按原顺序把未选过的实例移到前缀。没有新目标时名单原样保留。
     fn prefer_unhit_target(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        seen: impl Fn(usize) -> bool,
-    ) -> Result<Option<(usize, bool)>, String> {
+        seen: impl Fn(UnitId) -> bool,
+    ) -> Result<Option<(UnitId, bool)>, String> {
         // 随机抽取沿用入场顺序，群体效果的阵位排序不改变同一随机种子的落点。
-        let mut candidates: operations::Targets =
-            self.candidates(actor, !self.units[actor].ally).collect();
+        let mut candidates: operations::Targets = self
+            .candidates(actor, !self.units[actor.index()].ally)
+            .collect();
         let pool = candidates.as_mut_slice();
         if pool.is_empty() {
             return Ok(None);
@@ -207,7 +208,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 固定首段检查动作绑定。随机段从当时的可选敌人中抽一次，整段共享落点。
     pub(super) fn bounce(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         hits: u8,
         selection: BounceSelection,
@@ -218,7 +219,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
         // 常见小队在栈上按实例记数。只有本轮选中第七个不同实例时才分配完整表。
-        let mut small = [(0, 0u8); 6];
+        let mut small: [(UnitId, u8); 6] = [(actor, 0); 6];
         let mut used = 0;
         let mut large = Vec::new();
         let mut cycle = Vec::new();
@@ -261,7 +262,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             };
             let Some(victim) = selected else { break };
-            let anchor = self.units[victim].position;
+            let anchor = self.units[victim.index()].position;
             frame.from_primary = index == 1
                 && matches!(
                     selection,
@@ -312,7 +313,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn hit_targets<const DAMAGE: bool>(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
         hit_index: usize,
@@ -331,7 +332,7 @@ impl<F: DamageFormula> State<'_, F> {
             combat::DamageBatch::default()
         };
         let result = self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
-            if state.units[victim].alive() {
+            if state.units[victim.index()].alive() {
                 state.with_hit_context(target, primary, victim, index + 1, hit_index, |state| {
                     run(state, &mut batch)
                 })?;

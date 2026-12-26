@@ -136,7 +136,7 @@ fn define(
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
     let mut trigger = Trigger::new(scene.owner(), event, effects);
     if own {
-        trigger.subject = Some(scene.owner().to_owned());
+        trigger.subject = Some(scene.owner().into());
     }
     scene.add_trigger(trigger);
 }
@@ -201,7 +201,7 @@ fn rescue(scene: &mut CharacterSetup<'_>) {
         BattleEvent::BeforeIncapacitation,
         vec![when(form(), vec![effect])],
     );
-    trigger.subject = Some(scene.owner().to_owned());
+    trigger.subject = Some(scene.owner().into());
     scene.add_trigger_at(priority::FatalRescue::SelfRescue as i32, trigger);
 }
 
@@ -616,7 +616,7 @@ pub(crate) fn install_with(
         (BattleEvent::ActionEnd, vec![LOCK.set(n(0.))]),
     ] {
         let mut trigger = Trigger::new(scene.owner(), event, effects);
-        trigger.subject = Some(scene.owner().to_owned());
+        trigger.subject = Some(scene.owner().into());
         trigger.action = Some(GOD.into());
         scene.add_trigger(trigger);
     }

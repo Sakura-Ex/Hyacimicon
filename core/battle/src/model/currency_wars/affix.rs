@@ -117,14 +117,14 @@ impl Scenario {
         let mut owners = BTreeSet::new();
         let mut pending = Vec::with_capacity(self.allies.len());
         for (index, unit) in self.participants() {
-            let owner = unit.id.as_str();
+            let owner = unit.id;
             if !owners.insert(owner) {
                 return Err(format!("duplicate ally {owner:?}"));
             }
             let id = format!("cw/permanent_wound/{owner}/wound");
             if m.modifier_id_in_use(&id)
                 || m.dynamic_values
-                    .get(owner)
+                    .get(&owner)
                     .is_some_and(|values| values.contains_key(&REDUCTION.into()))
             {
                 return Err(format!(
@@ -136,9 +136,9 @@ impl Scenario {
 
         let m = &mut self.mechanics;
         for (index, id) in pending {
-            let owner = self.allies[index].id.as_str();
+            let owner = self.allies[index].id;
             m.dynamic_values
-                .entry(owner.into())
+                .entry(owner)
                 .or_default()
                 .insert(REDUCTION.into(), 0.0);
             // 累计值以生命点数保存，应用状态时折算为入场上限的比例。

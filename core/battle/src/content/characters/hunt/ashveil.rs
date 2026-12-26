@@ -482,13 +482,13 @@ impl Rules<'_> {
     pub(crate) fn trigger(
         &self,
         event: BattleEvent,
-        subject: Option<&str>,
+        subject: Option<UnitId>,
         effects: Vec<Effect>,
     ) -> Trigger {
         Trigger {
-            owner: String::new(),
+            owner: self.input.owner.into(),
             event,
-            subject: subject.map(str::to_owned),
+            subject: subject.map(Into::into),
             action: None,
             uses: 0,
             expires_on: None,

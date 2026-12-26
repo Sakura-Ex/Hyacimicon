@@ -11,8 +11,8 @@ fn pending_zero_target_survives_successful_chance_only() {
             (Some(Target::EventTarget), 0., false),
             (Some(Target::AllAllies), 1., false),
         ] {
-            let hero = unit("h", 1.);
-            let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
+            let hero = unit(UnitId(0), 1.);
+            let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 100.)]]);
             s.mechanics.currency_wars_revival = Some(Revival {
                 charges: 1,
                 hp_fraction: 0.5,
@@ -30,8 +30,8 @@ fn pending_zero_target_survives_successful_chance_only() {
                 }],
             };
             s.mechanics.triggers.push(Trigger {
-                owner: "h".into(),
-                subject: Some("h".into()),
+                owner: UnitId(0).into(),
+                subject: Some(UnitId(0).into()),
                 event,
                 action: None,
                 uses: 1,
@@ -40,7 +40,7 @@ fn pending_zero_target_survives_successful_chance_only() {
                 effects,
             });
             let r = simulate(&s, 5).unwrap();
-            let u = state(&r, "h");
+            let u = state(&r, UnitId(0));
             close(u.hp, if !saved { 500. } else { 300. });
             assert_eq!(u.revivals_left, u8::from(saved));
         }
@@ -51,8 +51,8 @@ fn pending_zero_target_survives_successful_chance_only() {
 fn control_ticks_on_each_holders_turn() {
     for speeds in [[100., 80.], [80., 100.]] {
         let mut s = scenario(
-            vec![unit("h", 200.)],
-            vec![vec![unit("fast", speeds[0]), unit("fast", speeds[1])]],
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![unit(UnitId(1), speeds[0]), unit(UnitId(2), speeds[1])]],
         );
         s.mechanics.queue_capacity = Some(2);
         s.max_av = 140.;
@@ -71,19 +71,23 @@ fn control_ticks_on_each_holders_turn() {
             u.actions = vec![action("reply", vec![damage(100., Target::AllEnemies)])];
         }
         let r = simulate(&s, 5).unwrap();
-        close(state(&r, "h").hp, 1000.);
+        close(state(&r, UnitId(0)).hp, 1000.);
     }
 }
 #[test]
-fn same_id_listeners_expire_on_their_own_turn_and_refresh_next_wave() {
+fn same_template_listeners_expire_on_their_own_turn_and_refresh_next_wave() {
     for across_waves in [false, true] {
-        let e = unit("e", 100.);
+        let e = unit(UnitId(1), 100.);
+        let other = Unit {
+            id: UnitId(2),
+            ..e.clone()
+        };
         let mut s = scenario(
-            vec![unit("h", 80.)],
+            vec![unit(UnitId(0), 80.)],
             if across_waves {
-                vec![vec![e.clone()], vec![e]]
+                vec![vec![e], vec![other]]
             } else {
-                vec![vec![e.clone(), e]]
+                vec![vec![e, other]]
             },
         );
         if !across_waves {
@@ -91,28 +95,33 @@ fn same_id_listeners_expire_on_their_own_turn_and_refresh_next_wave() {
         }
         s.allies[0].actions = vec![action("kill", vec![damage(1200., Target::AllEnemies)])];
         s.max_av = 260.;
-        s.mechanics.triggers.push(Trigger {
-            owner: "e".into(),
-            subject: Some("e".into()),
-            event: BattleEvent::TurnStart,
-            action: None,
-            uses: 0,
-            duration: 1,
-            expires_on: Some(BattleEvent::TurnEnd),
-            effects: vec![damage(100., Target::AllEnemies)],
-        });
+        for owner in [UnitId(1), UnitId(2)] {
+            s.mechanics.triggers.push(Trigger {
+                owner: owner.into(),
+                subject: Some(owner.into()),
+                event: BattleEvent::TurnStart,
+                action: None,
+                uses: 0,
+                duration: 1,
+                expires_on: Some(BattleEvent::TurnEnd),
+                effects: vec![damage(100., Target::AllEnemies)],
+            });
+        }
         let r = simulate(&s, 5).unwrap();
-        close(state(&r, "h").hp, 800.);
+        close(state(&r, UnitId(0)).hp, 800.);
     }
 }
 
 #[test]
 fn refill_gets_own_turn_listener() {
     for same in [false, true] {
-        let id = if same { "a" } else { "b" };
+        let id = UnitId(2);
         let mut s = scenario(
-            vec![unit("h", 200.)],
-            vec![vec![unit("a", 100.), unit(id, 100.)]],
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![
+                unit(UnitId(1), 100.),
+                unit(id, if same { 100. } else { 101. }),
+            ]],
         );
         s.mechanics.queue_capacity = Some(1);
         s.max_av = 160.;
@@ -131,31 +140,33 @@ fn refill_gets_own_turn_listener() {
             effects: vec![damage(100., Target::AllEnemies)],
         });
         let r = simulate(&s, 5).unwrap();
-        close(state(&r, "h").hp, 900.);
+        close(state(&r, UnitId(0)).hp, 900.);
     }
 }
 #[test]
 fn short_and_long_target_lists_keep_every_instance_and_the_last_taunt_candidate() {
     for count in [1, 5, 6, 7, 15] {
-        let mut enemies = vec![unit("copy", 1.); count];
+        let mut enemies: Vec<_> = (1..=count).map(|i| unit(UnitId(i), 1.)).collect();
         for enemy in &mut enemies[..count - 1] {
             enemy.stats.taunt = 0.;
         }
-        let mut s = scenario(vec![unit("hero", 100.)], vec![enemies]);
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![enemies]);
         s.max_actions = 1;
-        s.mechanics.triggers.push(Trigger {
-            owner: "copy".into(),
-            subject: None,
-            event: BattleEvent::BattleStart,
-            action: None,
-            uses: 0,
-            duration: 0,
-            expires_on: None,
-            effects: vec![Effect::Energy {
-                amount: 7.,
-                target: Target::SelfUnit,
-            }],
-        });
+        for enemy in &s.waves[0] {
+            s.mechanics.triggers.push(Trigger {
+                owner: enemy.id.into(),
+                subject: None,
+                event: BattleEvent::BattleStart,
+                action: None,
+                uses: 0,
+                duration: 0,
+                expires_on: None,
+                effects: vec![Effect::Energy {
+                    amount: 7.,
+                    target: Target::SelfUnit,
+                }],
+            });
+        }
         s.allies[0].actions = vec![action(
             "hit",
             vec![
@@ -173,43 +184,50 @@ fn short_and_long_target_lists_keep_every_instance_and_the_last_taunt_candidate(
 }
 
 #[test]
-fn same_id_self_other_and_global_listeners_have_independent_uses() {
-    for (event, subject) in [
-        (BattleEvent::TurnStart, Some("e")),
-        (BattleEvent::TurnStart, Some("h")),
-        (BattleEvent::BattleStart, None),
+fn same_template_self_other_and_global_listeners_have_independent_uses() {
+    for (event, self_only) in [
+        (BattleEvent::TurnStart, true),
+        (BattleEvent::TurnStart, false),
+        (BattleEvent::BattleStart, false),
     ] {
         let mut s = scenario(
-            vec![unit("h", 90.)],
-            vec![vec![unit("e", 100.), unit("e", 80.)]],
+            vec![unit(UnitId(0), 90.)],
+            vec![vec![unit(UnitId(1), 100.), unit(UnitId(2), 80.)]],
         );
         s.mechanics.queue_capacity = Some(2);
         s.max_av = 260.;
-        s.mechanics.triggers.push(Trigger {
-            owner: "e".into(),
-            subject: subject.map(str::to_owned),
-            event,
-            action: None,
-            uses: 1,
-            duration: 0,
-            expires_on: None,
-            effects: vec![damage(100., Target::AllEnemies)],
-        });
+        for owner in [UnitId(1), UnitId(2)] {
+            let subject = (event == BattleEvent::TurnStart).then_some(if self_only {
+                owner
+            } else {
+                UnitId(0)
+            });
+            s.mechanics.triggers.push(Trigger {
+                owner: owner.into(),
+                subject: subject.map(EventId::Unit),
+                event,
+                action: None,
+                uses: 1,
+                duration: 0,
+                expires_on: None,
+                effects: vec![damage(100., Target::AllEnemies)],
+            });
+        }
         let r = simulate(&s, 5).unwrap();
-        close(state(&r, "h").hp, 800.);
+        close(state(&r, UnitId(0)).hp, 800.);
     }
 }
 
 #[test]
 fn a_future_enemy_cannot_receive_an_allied_listener_by_reusing_its_id() {
     let mut s = scenario(
-        vec![unit("hero", 100.)],
-        vec![vec![unit("enemy", 1.)], vec![unit("enemy", 1.)]],
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 1.)], vec![unit(UnitId(2), 1.)]],
     );
     s.allies[0].actions = vec![action("hit", vec![damage(600., Target::AllEnemies)])];
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
-        subject: Some("hero".into()),
+        owner: UnitId(0).into(),
+        subject: Some(UnitId(0).into()),
         event: BattleEvent::HpLost,
         action: None,
         uses: 0,
@@ -222,14 +240,14 @@ fn a_future_enemy_cannot_receive_an_allied_listener_by_reusing_its_id() {
     });
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 1000.);
+    close(state(&r, UnitId(0)).hp, 1000.);
     let second = r
         .units
         .iter()
-        .find(|u| u.id == "enemy" && u.hp > 0.)
+        .find(|u| u.id == UnitId(2) && u.hp > 0.)
         .unwrap();
     close(second.hp, 400.);
     close(second.energy, 0.);
-    s.waves[1][0].id = "hero".into();
+    s.waves[1][0].id = UnitId(0);
     assert!(simulate(&s, 42).is_err());
 }

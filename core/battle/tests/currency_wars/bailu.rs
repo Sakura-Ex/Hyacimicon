@@ -12,21 +12,21 @@ use BattleRow::{Back, Front};
 const BASE: u32 = 1211;
 const S2: u32 = 121102;
 fn build(id: u32) -> CharacterBuild {
-    build_at("b", id, Some(0.))
+    build_at(UnitId(0), id, Some(0.))
 }
 fn raw(row: BattleRow) -> Scenario {
     let mut s = quantum_scene(
         vec![
-            (unit("b", 100.), row),
-            (unit("a", 1.), Front),
-            (unit("c", 1.), Front),
+            (unit(UnitId(0), 100.), row),
+            (unit(UnitId(1), 1.), Front),
+            (unit(UnitId(2), 1.), Front),
         ],
         3,
     );
     s.ally_skill_points.initial = 3;
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
-        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
+        s.mechanics.base_attack.insert(u.id, u.stats.attack);
     }
     add_elements(&mut s, &[Element::Thunder, Element::Physical]);
     s
@@ -66,17 +66,17 @@ fn front_basic_and_bouncing_skill_keep_separate_costs_and_targets() {
         let mut fight = BattleSession::new(&s, 42).unwrap();
         let _ = super::next_decision(&mut fight);
         let other = fight.fork().unwrap();
-        let basic = super::play_steps(&s, fight, &[(0, Basic, Some("f2"))]);
-        let skill = super::play_steps(&s, other, &[(0, Skill, Some("a"))]);
+        let basic = super::play_steps(&s, fight, &[(0, Basic, Some(UnitId(5)))]);
+        let skill = super::play_steps(&s, other, &[(0, Skill, Some(UnitId(1)))]);
         close(enemy_loss(&basic, 0), 0.);
         close(enemy_loss(&basic, 2), if id == BASE { 10. } else { 20. });
-        close(state(&basic, "b").energy, 20.);
-        close(state(&skill, "b").energy, 30.);
+        close(state(&basic, UnitId(0)).energy, 20.);
+        close(state(&skill, UnitId(0)).energy, 30.);
         assert_eq!(basic.ally_skill_points, 4);
         assert_eq!(skill.ally_skill_points, 2);
-        assert!(state(&skill, "a").hp >= 430.);
-        let healed = ["a", "b", "c"]
-            .iter()
+        assert!(state(&skill, UnitId(1)).hp >= 430.);
+        let healed = [UnitId(1), UnitId(0), UnitId(2)]
+            .into_iter()
             .map(|id| state(&skill, id).hp - 1.)
             .sum::<f64>();
         // 同一人连中三次时会溢出，另有单人用例检查三段总量。
@@ -86,13 +86,16 @@ fn front_basic_and_bouncing_skill_keep_separate_costs_and_targets() {
 }
 #[test]
 fn bounces_can_repeat_and_decay_multiplicatively() {
-    let mut s = quantum_scene(vec![(unit("b", 100.), Front)], 1);
+    let mut s = quantum_scene(vec![(unit(UnitId(0), 100.), Front)], 1);
     add_elements(&mut s, &[Element::Thunder]);
     s.ally_skill_points.initial = 3;
     s.allies[0].stats.max_hp = 5000.;
     s.allies[0].initial_hp = 100.;
-    let r = play(&install(s, build(BASE)), &[(0, Skill, Some("b"))]);
-    close(state(&r, "b").hp, 100. + 897. * (1. + 0.85 + 0.85 * 0.85));
+    let r = play(&install(s, build(BASE)), &[(0, Skill, Some(UnitId(0)))]);
+    close(
+        state(&r, UnitId(0)).hp,
+        100. + 897. * (1. + 0.85 + 0.85 * 0.85),
+    );
 }
 #[test]
 fn invigoration_counts_attacks_not_damage_packets_and_respects_traces() {
@@ -108,10 +111,10 @@ fn invigoration_counts_attacks_not_damage_packets_and_respects_traces() {
         let reduction = if reduce { 0.1 } else { 0. };
         let charges = if extra { 3. } else { 2. };
         close(
-            state(&r, "a").hp,
+            state(&r, UnitId(1)).hp,
             400. - 300. + charges * (198. + 100. * reduction),
         );
-        close(state(&r, "c").hp, 1000.);
+        close(state(&r, UnitId(2)).hp, 1000.);
     }
 }
 #[test]
@@ -125,13 +128,13 @@ fn ultimate_heals_the_team_and_grants_invigoration_without_technique() {
         b.eidolons = rank;
         b.initial_energy = Some(100.);
         let r = play(&install(s, b), &[(0, Ultimate, None)]);
-        for id in ["a", "b", "c"] {
+        for id in [UnitId(1), UnitId(0), UnitId(2)] {
             close(
                 state(&r, id).hp,
                 100. + if rank >= 5 { 544.5 } else { 495. },
             );
         }
-        close(state(&r, "b").energy, 5.);
+        close(state(&r, UnitId(0)).energy, 5.);
         assert_eq!(r.ally_skill_points, 3);
     }
 }
@@ -143,12 +146,12 @@ fn lethal_rescue_is_shared_across_the_team_and_e6_adds_one_use() {
         b.eidolons = rank;
         incoming(&mut s, vec![hit(1, 2000.), hit(2, 2000.)], 1);
         let r = simulate(&install(s, b), 42).unwrap();
-        let mut hp = [state(&r, "a").hp, state(&r, "c").hp];
+        let mut hp = [state(&r, UnitId(1)).hp, state(&r, UnitId(2)).hp];
         hp.sort_by(f64::total_cmp);
         let heal = if rank == 0 { 660. } else { 726. };
         close(hp[1], heal);
         close(hp[0], if rank == 6 { heal } else { 0. });
-        close(state(&r, "b").hp, 1000.);
+        close(state(&r, UnitId(0)).hp, 1000.);
     }
 }
 #[test]
@@ -156,7 +159,7 @@ fn bailu_cannot_rescue_herself() {
     let mut s = raw(Front);
     incoming(&mut s, vec![hit(0, 2000.)], 1);
     let r = simulate(&install(s, build(BASE)), 42).unwrap();
-    close(state(&r, "b").hp, 0.);
+    close(state(&r, UnitId(0)).hp, 0.);
 }
 #[test]
 fn invigoration_expiry_grants_energy_only_at_full_health_with_e1() {
@@ -171,8 +174,8 @@ fn invigoration_expiry_grants_energy_only_at_full_health_with_e1() {
         s.max_actions = 10;
         s.max_av = 41.;
         let r = simulate(&install(s, b), 42).unwrap();
-        close(state(&r, "a").energy, gain);
-        close(state(&r, "c").energy, 0.);
+        close(state(&r, UnitId(1)).energy, gain);
+        close(state(&r, UnitId(2)).energy, 0.);
     }
 }
 
@@ -197,10 +200,10 @@ fn back_bounces_only_on_front_and_scales_with_each_star() {
         let start = simulate(&install(baseline, b.clone()), 42).unwrap();
         let r = play(&install(s, b), &[]);
         close(r.elapsed_av, 10000. / speed);
-        close(state(&r, "b").hp, 100.);
+        close(state(&r, UnitId(0)).hp, 100.);
         assert_eq!(r.ally_skill_points, 3);
-        let total = ["a", "c"]
-            .iter()
+        let total = [UnitId(1), UnitId(2)]
+            .into_iter()
             .map(|id| state(&r, id).hp - state(&start, id).hp)
             .sum::<f64>();
         close(total, first * (1. + 0.85 + 0.85 * 0.85));
@@ -221,12 +224,12 @@ fn back_invigoration_is_permanent_and_heals_once_per_attack() {
         s.allies[1].initial_hp = 10000.;
         incoming(&mut s, vec![hit(0, 500.); 2], 3);
         let r = simulate(&install(s, b), 42).unwrap();
-        close(state(&r, "a").max_hp, 10000. * (1. + bonus));
+        close(state(&r, UnitId(1)).max_hp, 10000. * (1. + bonus));
         close(
-            state(&r, "a").hp,
+            state(&r, UnitId(1)).hp,
             10000. - 3. * (1000. * (1. - bonus) - heal),
         );
-        close(state(&r, "b").max_hp, 1000.);
+        close(state(&r, UnitId(0)).max_hp, 1000.);
     }
 }
 #[test]
@@ -242,11 +245,11 @@ fn back_rescue_budget_is_per_battle_and_includes_e6() {
             s.max_av = 5. * hits as f64 + 1.;
             let r = simulate(&install(s, b), 42).unwrap();
             assert_eq!(
-                state(&r, "a").hp > 0.,
+                state(&r, UnitId(1)).hp > 0.,
                 hits <= uses,
                 "{stars} {rank} {hits}"
             );
-            close(state(&r, "c").hp, 1000.);
+            close(state(&r, UnitId(2)).hp, 1000.);
         }
     }
 }
@@ -268,10 +271,10 @@ fn back_full_health_energy_cooldown_belongs_to_each_front_recipient() {
         s.waves[0][0].actions.push(idle());
         s.max_actions = 4 * turns;
         let r = simulate(&install(s, b), 42).unwrap();
-        for id in ["a", "c"] {
+        for id in [UnitId(1), UnitId(2)] {
             close(state(&r, id).energy, expected);
         }
-        close(state(&r, "b").energy, 0.);
+        close(state(&r, UnitId(0)).energy, 0.);
     }
 }
 #[test]
@@ -282,7 +285,10 @@ fn back_second_eidolon_boosts_reactive_healing() {
     let mut b = build(S2);
     b.eidolons = 2;
     let r = simulate(&install(s, b), 42).unwrap();
-    close(state(&r, "a").hp - state(&a, "a").hp, 240. * 0.15);
+    close(
+        state(&r, UnitId(1)).hp - state(&a, UnitId(1)).hp,
+        240. * 0.15,
+    );
 }
 #[test]
 fn fifth_star_rolls_back_the_entire_team() {
@@ -291,7 +297,7 @@ fn fifth_star_rolls_back_the_entire_team() {
     b.stars = 5;
     super::rejected_install(&mut s, |s| {
         s.install_lineup_with_fixed_allies(
-            &[build_at("c", 110702, Some(0.)), b],
+            &[build_at(UnitId(2), 110702, Some(0.)), b],
             TeamBuild::default(),
         )
     });
@@ -300,7 +306,7 @@ fn together(reverse: bool, rank: u8) -> Scenario {
     let mut s = raw(Back);
     let mut b = build(S2);
     b.eidolons = rank;
-    let mut c = build_at("c", 110702, Some(110.));
+    let mut c = build_at(UnitId(2), 110702, Some(110.));
     c.eidolons = rank;
     let mut party = [b, c];
     if reverse {
@@ -318,14 +324,21 @@ fn mixed_aoe_grants_one_heal_per_recipient_and_one_enhanced_counter_per_attack()
         let reverse = together(true, rank);
         let r = play(&s, &[(2, Ultimate, None)]);
         let other = play(&reverse, &[(2, Ultimate, None)]);
-        for id in ["a", "b", "c", "f0", "f1", "f2"] {
+        for id in [
+            UnitId(1),
+            UnitId(0),
+            UnitId(2),
+            UnitId(3),
+            UnitId(4),
+            UnitId(5),
+        ] {
             close(state(&r, id).hp, state(&other, id).hp);
             close(state(&r, id).energy, state(&other, id).energy);
         }
         let heal = if rank >= 2 { 276. } else { 240. };
-        close(state(&r, "a").hp, 1000. - 352. + heal);
+        close(state(&r, UnitId(1)).hp, 1000. - 352. + heal);
         close(
-            state(&r, "c").dynamic_values[&"clara.charge".into()],
+            state(&r, UnitId(2)).dynamic_values[&"clara.charge".into()],
             if rank == 6 { 3. } else { 2. },
         );
         assert!(enemy_loss(&r, 1) > enemy_loss(&r, 0));
@@ -335,16 +348,16 @@ fn mixed_aoe_grants_one_heal_per_recipient_and_one_enhanced_counter_per_attack()
 
 #[test]
 fn sharing_two_traits_grants_one_bonus_and_follows_the_member_not_the_headcount() {
-    for (shared, other) in [("a", "c"), ("c", "a")] {
+    for (shared, other) in [(UnitId(1), UnitId(2)), (UnitId(2), UnitId(1))] {
         let mut s = raw(Back);
         let mut input = TeamBuild::default();
-        for id in ["b", shared] {
-            input.member_traits.insert(id.into(), vec![100702, 200402]);
+        for id in [UnitId(0), shared] {
+            input.member_traits.insert(id, vec![100702, 200402]);
         }
-        input.member_traits.insert(other.into(), vec![200802]);
+        input.member_traits.insert(other, vec![200802]);
         s.install_lineup_with_fixed_allies(&[build(S2)], input)
             .unwrap();
-        for (i, id) in [(1, "a"), (2, "c")] {
+        for (i, id) in [(1, UnitId(1)), (2, UnitId(2))] {
             let expected = if shared == id { 0.6 } else { 0. };
             close(
                 s.mechanics.currency_wars[i].damage_bonus
@@ -361,7 +374,7 @@ fn control_on_the_healer_prevents_lethal_rescue() {
     let lock = restrict_turn(&mut s, "lock", Permission::Action, Target::AllEnemies, None);
     incoming(&mut s, vec![lock, hit(1, 3000.)], 1);
     let r = simulate(&install(s, build(BASE)), 42).unwrap();
-    close(state(&r, "a").hp, 0.);
+    close(state(&r, UnitId(1)).hp, 0.);
 }
 #[test]
 fn auto_skill_prefers_the_injured_ally_but_keeps_a_basic_at_full_health() {
@@ -370,7 +383,7 @@ fn auto_skill_prefers_the_injured_ally_but_keeps_a_basic_at_full_health() {
         s.allies[1].initial_hp = hp;
         let r = simulate(&install(s, build(BASE)), 42).unwrap();
         if hp < 1000. {
-            assert!(state(&r, "a").hp >= 439.);
+            assert!(state(&r, UnitId(1)).hp >= 439.);
             assert_eq!(r.ally_skill_points, 2);
         } else {
             assert_eq!(r.ally_skill_points, 4);
@@ -382,9 +395,12 @@ fn full_health_overheal_trace_raises_only_healed_targets_max_hp() {
     for enabled in [false, true] {
         let mut b = build(BASE);
         b.traces.b1 = enabled;
-        let r = play(&install(raw(Front), b), &[(0, Skill, Some("a"))]);
-        close(state(&r, "a").max_hp, if enabled { 1100. } else { 1000. });
-        for id in ["b", "c"] {
+        let r = play(&install(raw(Front), b), &[(0, Skill, Some(UnitId(1)))]);
+        close(
+            state(&r, UnitId(1)).max_hp,
+            if enabled { 1100. } else { 1000. },
+        );
+        for id in [UnitId(0), UnitId(2)] {
             assert!(state(&r, id).max_hp <= 1100.);
         }
     }
@@ -392,7 +408,7 @@ fn full_health_overheal_trace_raises_only_healed_targets_max_hp() {
 #[test]
 fn fourth_eidolon_stacks_once_for_each_bounce_up_to_three() {
     for rank in [3, 4] {
-        let mut s = quantum_scene(vec![(unit("b", 100.), Front)], 1);
+        let mut s = quantum_scene(vec![(unit(UnitId(0), 100.), Front)], 1);
         add_elements(&mut s, &[Element::Thunder]);
         s.ally_skill_points.initial = 3;
         let mut b = build(BASE);
@@ -401,9 +417,9 @@ fn fourth_eidolon_stacks_once_for_each_bounce_up_to_three() {
         let r = play(
             &install(s, b),
             &[
-                (0, Skill, Some("b")),
-                (0, Skill, Some("b")),
-                (0, Basic, Some("f0")),
+                (0, Skill, Some(UnitId(0))),
+                (0, Skill, Some(UnitId(0))),
+                (0, Basic, Some(UnitId(1))),
             ],
         );
         close(enemy_loss(&r, 0), if rank == 4 { 13. } else { 10. });
@@ -422,7 +438,7 @@ fn invigoration_energy_on_exhaustion_is_neither_early_nor_duplicated() {
         let without = simulate(&install(s.clone(), plain), 42).unwrap();
         let r = simulate(&install(s, b), 42).unwrap();
         close(
-            state(&r, "a").energy - state(&without, "a").energy,
+            state(&r, UnitId(1)).energy - state(&without, UnitId(1)).energy,
             if n == 1 { 0. } else { 8. },
         );
     }
@@ -444,7 +460,7 @@ fn ultimate_extends_existing_invigoration_by_one_recipient_turn() {
             &install(s, b),
             &[(0, Ultimate, None), (1, Basic, None), (1, Basic, None)],
         );
-        close(state(&r, "a").hp, if technique { 898. } else { 700. });
+        close(state(&r, UnitId(1)).hp, if technique { 898. } else { 700. });
     }
 }
 
@@ -465,5 +481,5 @@ fn extending_invigoration_preserves_consumed_hits_and_the_original_snapshot() {
     )];
     let r = play(&install(s, b), &[(2, Basic, None), (0, Ultimate, None)]);
     // 第一次受击消耗一次。群疗补满后只剩一次，二魂不追溯旧生息。
-    close(state(&r, "a").hp, 1000. - 600. + 198.);
+    close(state(&r, UnitId(1)).hp, 1000. - 600. + 198.);
 }
