@@ -6,7 +6,9 @@ use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Co
 use std::{collections::HashMap, sync::Arc};
 
 use super::declarations::{Declaration, Requests};
-type Names<'a> = HashMap<&'a str, smallvec::SmallVec<[ActionId; 1]>>;
+use crate::entries::Entries;
+
+type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 
 /// 当前执行者动作表中的下标。与单位实例或召唤轴一起使用，换阶段时清理旧请求。
 /// 沿用切片的索引宽度，外部操作可无损往返。

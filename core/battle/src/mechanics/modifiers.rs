@@ -576,7 +576,7 @@ pub(crate) struct ActiveModifier {
 }
 
 /// 常见的单属性快照随实例保存，多属性快照按原声明顺序扩展。
-pub(crate) type ModifierValues = smallvec::SmallVec<[(Property, f64); 1]>;
+pub(crate) type ModifierValues = crate::entries::Entries<(Property, f64)>;
 
 /// 状态定义与施加或刷新时求值的属性快照。
 #[derive(Clone)]
@@ -591,7 +591,9 @@ pub(crate) struct ModifierInstance<'a> {
     pub(crate) link: Option<&'a MemospriteStatusLink>,
     /// 借用施加时选定的共享规则。
     pub definition: &'a ModifierDefinition,
-    // Values are evaluated at application/stack time and replaced on refresh.
+    // 安装时按定义记录属性，按实际快照记录其他查询组。层数和持续时间不影响覆盖范围。
+    attributes: u32,
+    groups: u32,
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: ModifierValues,
     /// 持续伤害首次施加时保存的来源面板和计时状态。
@@ -604,6 +606,10 @@ pub(crate) struct ModifierInstance<'a> {
 }
 
 impl ModifierInstance<'_> {
+    pub(crate) fn touches(&self, stat: Attribute) -> bool {
+        self.attributes & (1 << stat as u8) != 0
+    }
+
     pub(crate) fn add_stacks(&mut self, amount: u32) {
         self.state.stacks = self
             .state
@@ -1005,6 +1011,8 @@ impl<'a> ModifierBook<'a> {
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
             definition,
+            attributes: 0,
+            groups: 0,
             values,
             dot,
             healing: None,
@@ -1035,7 +1043,7 @@ impl<'a> ModifierBook<'a> {
         use crate::model::Permission;
         // 以实例的实际贡献建索引，包括击破在结算时生成的限制。
         for &(property, value) in &instance.values {
-            self.groups |= PropertyGroup::of(property).bit();
+            instance.groups |= PropertyGroup::of(property).bit();
             self.follow_up_blocked |= matches!(
                 property,
                 Property::Restrict(
@@ -1051,7 +1059,7 @@ impl<'a> ModifierBook<'a> {
             self.tracks_equipment_damage |=
                 matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
-                self.touched |= 1 << stat as u8;
+                instance.attributes |= 1 << stat as u8;
                 if stat == Attribute::Speed
                     && matches!(change.property, Property::Conversion { .. })
                 {
@@ -1059,6 +1067,8 @@ impl<'a> ModifierBook<'a> {
                 }
             }
         }
+        self.touched |= instance.attributes;
+        self.groups |= instance.groups;
         if instance.has_currency_wars() {
             self.currency_wars_revision += 1;
         }
@@ -1091,6 +1101,8 @@ impl<'a> ModifierBook<'a> {
                 link: Some(rule),
                 state: source.state,
                 definition: source.definition,
+                attributes: 0,
+                groups: 0,
                 values: source.values.clone(),
                 dot: None,
                 healing: source.healing.clone(),
@@ -1362,20 +1374,21 @@ impl<'a> ModifierBook<'a> {
         if !self.tracks(PropertyGroup::ConditionalDamage) {
             return Ok(std::iter::empty::<f64>().sum());
         }
-        self.sum_matching(active)
+        self.sum_matching(PropertyGroup::ConditionalDamage, active)
     }
 
     /// 合计指定属性的逐层贡献和首层贡献，非有限合计返回错误。
     #[inline]
     pub fn delta(&self, property: Property) -> Result<f64, String> {
-        if !self.tracks(PropertyGroup::of(property)) {
+        let group = PropertyGroup::of(property);
+        if !self.tracks(group) {
             return Ok(std::iter::empty::<f64>().sum());
         }
-        self.property_sum(property)
+        self.property_sum(property, group)
     }
 
-    fn property_sum(&self, property: Property) -> Result<f64, String> {
-        self.sum_matching(|p| {
+    fn property_sum(&self, property: Property, group: PropertyGroup) -> Result<f64, String> {
+        self.sum_matching(group, |p| {
             p == property
                 || (property == Property::DotVulnerability && p == Property::DotVulnerabilityOnce)
                 || matches!((property, p),
@@ -1384,10 +1397,15 @@ impl<'a> ModifierBook<'a> {
         })
     }
 
-    fn sum_matching(&self, active: impl Fn(Property) -> bool + Copy) -> Result<f64, String> {
+    fn sum_matching(
+        &self,
+        group: PropertyGroup,
+        active: impl Fn(Property) -> bool + Copy,
+    ) -> Result<f64, String> {
         let value: f64 = self
             .instances
             .iter()
+            .filter(|m| m.groups & group.bit() != 0)
             .flat_map(|m| {
                 m.values
                     .iter()
@@ -1517,15 +1535,36 @@ mod tests {
         let hp = definition(speed);
         let mut book = ModifierBook::default();
         let source = UnitId(0);
-        book.apply(ModifierId(0), source, 3, &dot, [(once, 0.25)].into(), None);
-        book.apply(ModifierId(1), source, 2, &hp, [(speed, 0.25)].into(), None);
+        book.apply(
+            ModifierId(0),
+            source,
+            3,
+            &dot,
+            ModifierValues::One((once, 0.25)),
+            None,
+        );
+        book.apply(
+            ModifierId(1),
+            source,
+            2,
+            &hp,
+            ModifierValues::One((speed, 0.25)),
+            None,
+        );
         assert_eq!(book.delta(Property::DotVulnerability)?, 0.25);
         assert_eq!(book.delta(Property::IndependentDotBonus)?, 0.);
         book.update_speed_steps(100.);
         assert_eq!(book.delta(Property::MaxHpRatio)?, 0.);
         book.update_speed_steps(101.);
         assert_eq!(book.delta(Property::MaxHpRatio)?, 0.5);
-        book.apply(ModifierId(1), source, 2, &hp, [(speed, 0.25)].into(), None);
+        book.apply(
+            ModifierId(1),
+            source,
+            2,
+            &hp,
+            ModifierValues::One((speed, 0.25)),
+            None,
+        );
         assert_eq!(book.delta(Property::MaxHpRatio)?, 1.);
         book.update_speed_steps(99.);
         assert_eq!(book.delta(Property::MaxHpRatio)?, 0.);
@@ -1540,7 +1579,14 @@ mod tests {
         let id = ModifierId(0);
         let mut from = ModifierBook::default();
         let instance = from
-            .apply(id, UnitId(0), 2, &bonus, [(property, 0.25)].into(), None)
+            .apply(
+                id,
+                UnitId(0),
+                2,
+                &bonus,
+                ModifierValues::One((property, 0.25)),
+                None,
+            )
             .clone();
         let mut to = ModifierBook::default();
         to.install(None, instance);
@@ -1549,7 +1595,7 @@ mod tests {
             UnitId(1),
             1,
             &other,
-            [(Property::InsertDamageBonus, 0.25)].into(),
+            ModifierValues::One((Property::InsertDamageBonus, 0.25)),
             None,
         );
         assert_eq!(to.delta(property)?, 0.5);

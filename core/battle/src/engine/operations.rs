@@ -1261,11 +1261,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mut axis: Vec<AxisPosition>,
         units: Vec<UnitResult>,
     ) -> Result<Observation, String> {
-        // 按入场顺序收集等待值，只排序下标，避免反复搬移名称和完整轴信息。
+        // 沿用已分配的轴和名称容量。常见的一两条召唤轴直接保留字符串。
         let clock = &self.axes[COUNTDOWN];
         let visible_clock =
             matches!(clock.kind, AxisKind::Independent(_)).then_some((COUNTDOWN, clock));
-        let mut order = smallvec::SmallVec::<[(usize, f64); 16]>::new();
+        let mut old = axis.drain(..).filter_map(|position| match position.id {
+            EventId::Axis(name) => Some(name),
+            _ => None,
+        });
+        let inline = [old.next(), old.next()];
+        let extra: Vec<_> = old.collect();
+        let mut names = inline.into_iter().flatten().chain(extra);
+        axis.reserve(self.field.axes().len() - 1 + usize::from(visible_clock.is_some()));
         for (index, u) in visible_clock.into_iter().chain(self.active_axes()) {
             let waiting_av = u.remaining / u.speed
                 + if index == COUNTDOWN && u.remaining > 0. {
@@ -1275,20 +1282,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     0.0
                 };
-            order.push((index, waiting_av));
-        }
-        order.sort_by(|a, b| a.1.total_cmp(&b.1));
-
-        // 轴的相对位置会变化。按需回收名称容量，身份仍从本次轴读取。
-        let mut names = smallvec::SmallVec::<[String; 2]>::new();
-        for old in axis.drain(..) {
-            if let EventId::Axis(name) = old.id {
-                names.push(name);
-            }
-        }
-        axis.reserve(order.len());
-        for &(index, waiting_av) in &order {
-            let u = &self.axes[index];
             let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
                 let timer = &self.timers[slot];
                 (timer.speed, timer.speed * u.remaining)
@@ -1296,7 +1289,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (u.speed, u.remaining)
             };
             let id = if let EventId::Axis(name) = &u.id {
-                let mut storage = names.pop().unwrap_or_default();
+                let mut storage = names.next().unwrap_or_default();
                 storage.clone_from(name);
                 EventId::Axis(storage)
             } else {
@@ -1313,6 +1306,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 waiting_av,
             });
         }
+        // 稳定排序保留同一时刻可行动对象的原始顺序。
+        axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
         self.project_countdowns(&mut axis);
         Ok(Observation {
             segment_index: self.segment.map(|s| s.index),

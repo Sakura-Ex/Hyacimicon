@@ -346,6 +346,7 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    #[inline]
     pub(in crate::engine) fn dispatch_event(
         &mut self,
         event: BattleEvent,
@@ -377,6 +378,20 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event);
             return Ok(());
         }
+        self.dispatch_observed(event, subject, action, reaction, context, tick_turn)
+    }
+
+    // 只有存在响应或到期任务时，才保存外层事件现场并进入嵌套调用。
+    fn dispatch_observed(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<Source>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
+        reaction: Option<Reaction>,
+        context: EventContext,
+        tick_turn: bool,
+    ) -> Result<(), String> {
+        let unit = subject.and_then(Source::unit);
         let source_name = action.and_then(|source| match source {
             // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
             EffectOrigin::Action(name) => match self.current_action {

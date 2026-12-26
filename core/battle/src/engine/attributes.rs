@@ -626,6 +626,9 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
+            if !instance.touches(stat) {
+                continue;
+            }
             if INHERITING
                 && instance
                     .values
@@ -680,7 +683,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             // 只有实时转化不进入施加时的快照列表。
-            if instance.values.len() == instance.definition.properties.len() {
+            if instance.values.as_slice().len() == instance.definition.properties.len() {
                 continue;
             }
             for change in &instance.definition.properties {

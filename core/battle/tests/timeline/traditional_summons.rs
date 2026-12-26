@@ -33,6 +33,52 @@ fn opening_summon() -> Scenario {
 }
 
 #[test]
+fn reused_observations_keep_all_summon_names_and_stable_ties() {
+    let mut input = opening_summon();
+    let summons = &mut input.mechanics.traditional_summons;
+    for (id, speed) in [("slow", 40.), ("another", 80.)] {
+        let mut extra = summons[0].clone();
+        extra.id = id.into();
+        extra.action.id = format!("{id}_strike");
+        extra.speed = speed;
+        summons.push(extra);
+    }
+
+    let mut session = BattleSession::new(&input, 42).unwrap();
+    for turn in 0..2 {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected a decision before the first summon action")
+        };
+        let axes: Vec<_> = d
+            .observation
+            .axis
+            .iter()
+            .filter_map(|position| {
+                if let EventId::Axis(name) = &position.id {
+                    assert_eq!(position.summon_owner, Some(UnitId(0)));
+                    Some((name.as_str(), position.waiting_av))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let elapsed = 100. * f64::from(turn);
+        assert_eq!(
+            axes,
+            [
+                ("summon", 125. - elapsed),
+                ("another", 125. - elapsed),
+                ("slow", 250. - elapsed)
+            ]
+        );
+        if turn == 0 {
+            let id = d.id;
+            session.submit(id, None).unwrap();
+        }
+    }
+}
+
+#[test]
 fn attack_from_other_unit_uses_the_summon_owner_even_on_a_controlled_axis() {
     for controlled in [false, true] {
         let mut input = opening_summon();
