@@ -387,11 +387,11 @@ fn livestream(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), Str
         comparison: Comparison::GreaterEqual,
         right: number(3.0),
     };
-    scene.mechanics.register_trigger(Trigger::new(
-        owner,
-        BattleEvent::TurnStart,
-        vec![record(number(0.0))],
-    ));
+    // 角色的回合开始监听也可能扣点，新回合的计数必须先于这些监听归零。
+    scene.mechanics.register_trigger_at(
+        crate::model::priority::PhaseOne::StartMark as i32,
+        Trigger::new(owner, BattleEvent::TurnStart, vec![record(number(0.0))]),
+    );
     scene.mechanics.register_trigger(on_owner(
         owner,
         BattleEvent::SkillPointsSpent,

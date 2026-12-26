@@ -508,6 +508,47 @@ fn livestream_counts_actual_costs_from_the_wearer_only() {
 }
 
 #[test]
+fn livestream_resets_before_turn_start_costs_in_either_turn() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+    use priority::PhaseOne;
+
+    // 本人行动消耗 2 点。另 1 点也由本人支付，只改变它属于哪个自然回合。
+    let account = trial("synthetic-outer", "324", 200., &[]);
+    for phase in [
+        PhaseOne::BeforeDamage,
+        PhaseOne::Default,
+        PhaseOne::AfterDamage,
+    ] {
+        for (subject, expected) in [(UnitId(0), 98.), (UnitId(1), 66.)] {
+            let mut s = with_panel(&account, None);
+            s.allies.push(unit(UnitId(1), 150.));
+            crate::common::number_enemies(&mut s);
+            s.max_actions = 2;
+            s.allies[0].actions[0].effects = vec![spend(2.)];
+            s.mechanics.register_trigger_at(
+                phase as i32,
+                Trigger {
+                    subject: Some(subject.into()),
+                    ..Trigger::new(UnitId(0), BattleEvent::TurnStart, vec![spend(1.)])
+                },
+            );
+            equip_trial(&mut s, 0, &account, &[]);
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(UnitId(1).into()),
+                ..Trigger::new(
+                    UnitId(0),
+                    BattleEvent::ActionStart,
+                    vec![stat_hit(CritDamage)],
+                )
+            });
+            let result = settle(&s);
+            assert_eq!(result.ally_skill_points, 0);
+            close(1000. - state(&result, UnitId(2)).hp, expected);
+        }
+    }
+}
+
+#[test]
 fn livestream_resets_at_turn_start_and_lasts_three_wearer_turns() {
     use battle_core::mechanics::attributes::Attribute::CritDamage;
     // 每回合消耗 1 点不能跨回合累加。首回合消耗 3 点时，第四次出手已无加成。
