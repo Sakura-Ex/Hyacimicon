@@ -333,7 +333,7 @@ impl Weaver {
                     b.recharge(actor, owner, &a.id, energy, false)?;
                 }
                 if let Some(marker) = b.weavers()?[index].blessing(b, actor, a) {
-                    b.clear(owner, marker);
+                    b.clear(owner, marker)?;
                     let link = &mut b.weavers_mut()?[index];
                     link.apply_blessing();
                     match link.base.sprite() {
