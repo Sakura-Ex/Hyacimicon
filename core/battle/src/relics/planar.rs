@@ -69,6 +69,7 @@ fn live(target: Attribute, value: Expression) -> PropertyChange {
 /// 外圈写入前已核对过名称的内圈状态。
 pub(super) struct PlanarBuffs {
     pan_cosmic: Option<String>,
+    fleet: Vec<FleetTarget>,
     differentiator: Option<String>,
     keel: Option<String>,
     sigonia: Option<String>,
@@ -132,6 +133,11 @@ impl RelicLoadout<'_> {
             }
         }
         Ok(PlanarBuffs {
+            fleet: if self.counts.get("302") == Some(&2) {
+                fleet_targets(scene, owner)?
+            } else {
+                vec![]
+            },
             pan_cosmic,
             differentiator: personal("305")?,
             keel: personal("310")?,
@@ -152,6 +158,9 @@ impl RelicLoadout<'_> {
         owner: UnitId,
         buffs: PlanarBuffs,
     ) -> Result<(), String> {
+        for target in buffs.fleet {
+            install_fleet(scene, owner, target)?;
+        }
         // 泛银河按基本区效果命中取快照。回合阶段只看穿戴者，技能前后监听所有施放者。
         if let Some(id) = buffs.pan_cosmic {
             let ratio = Expression::Minimum {
@@ -216,8 +225,6 @@ impl RelicLoadout<'_> {
             }
         }
         if let Some((id, first)) = buffs.lushaka {
-            use crate::model::{TargetArea, TargetSelection, TargetSide};
-
             let buff = add_buff(
                 scene,
                 id.clone(),
@@ -229,17 +236,7 @@ impl RelicLoadout<'_> {
                 None,
                 Target::ContextTarget,
             )?;
-            let mut selection = TargetSelection::new(TargetSide::Friendly);
-            selection.area = TargetArea::AllyIncludingUnselectable(first);
-            opening(
-                scene,
-                owner,
-                EnterBattle::CharacterBuff,
-                vec![Effect::WithTargets {
-                    selection,
-                    effects: vec![buff],
-                }],
-            );
+            grant_to_ally(scene, owner, first, buff);
             scene.mechanics.register_trigger(on_owner(
                 owner,
                 BattleEvent::Death,
@@ -460,5 +457,123 @@ fn keel(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), String> {
     scene
         .mechanics
         .register_trigger(on_owner(owner, BattleEvent::Revive, buff));
+    Ok(())
+}
+
+/// 按实际角色编号绑定开战受益人，施加者仍是穿戴者。
+fn grant_to_ally(scene: &mut Scenario, owner: UnitId, ally: UnitId, buff: Effect) {
+    use crate::model::{TargetArea, TargetSelection, TargetSide};
+    let mut selection = TargetSelection::new(TargetSide::Friendly);
+    selection.area = TargetArea::AllyIncludingUnselectable(ally);
+    opening(
+        scene,
+        owner,
+        EnterBattle::CharacterBuff,
+        vec![Effect::WithTargets {
+            selection,
+            effects: vec![buff],
+        }],
+    );
+}
+
+/// 仙舟用穿戴者的实时速度和受益者的白值，装配时按受益者分别固定白值。
+struct FleetTarget {
+    id: String,
+    unit: UnitId,
+    attack: f64,
+    sprite: bool,
+}
+
+fn fleet_targets(scene: &Scenario, owner: UnitId) -> Result<Vec<FleetTarget>, String> {
+    use crate::model::BattlePosition;
+
+    scene.validate_declared_order()?;
+    let allies = scene
+        .participants()
+        .filter(|(i, _)| {
+            !matches!(
+                scene.mechanics.ally_positions.get(*i),
+                Some(BattlePosition::Beyond)
+            )
+        })
+        .map(|(_, unit)| (unit.id, scene.mechanics.base_attack.get(&unit.id), false));
+    let sprites = scene
+        .mechanics
+        .memosprites
+        .iter()
+        .filter(|sprite| scene.is_participant(sprite.owner.index()))
+        // 忆灵不在 base_attack 的合法编号中。与引擎的百分比攻击加成一样，取模板攻击。
+        .map(|sprite| (sprite.unit.id, Some(&sprite.unit.stats.attack), true));
+    allies
+        .chain(sprites)
+        .map(|(unit, base, sprite)| {
+            let id = format!("relics/{owner}/302/{unit}");
+            if scene.mechanics.modifier_id_in_use(&id) {
+                return Err(format!("duplicate relic modifier {id}"));
+            }
+            let attack = require_base(base, "attack", unit).map_err(|_| {
+                format!("missing or invalid base attack for fleet recipient {unit}")
+            })?;
+            Ok(FleetTarget {
+                id,
+                unit,
+                attack,
+                sprite,
+            })
+        })
+        .collect()
+}
+
+/// 生命可小于 1。用 -floor(-min(HP, 1)) 区分零血和正生命，静默倒下和即时复活也随之生效。
+fn while_alive(value: Expression) -> Expression {
+    use crate::expression::TargetHealthField;
+    let hp = Expression::TargetHealth {
+        target: Target::SelfUnit,
+        field: TargetHealthField::Hp,
+    };
+    let capped = Expression::Minimum {
+        left: Box::new(hp),
+        right: Box::new(number(1.0)),
+    };
+    let neg = |value| Expression::Negate {
+        value: Box::new(value),
+    };
+    let alive = neg(Expression::Floor {
+        value: Box::new(neg(capped)),
+    });
+    Expression::Multiply {
+        left: Box::new(alive),
+        right: Box::new(value),
+    }
+}
+
+fn install_fleet(
+    scene: &mut Scenario,
+    owner: UnitId,
+    recipient: FleetTarget,
+) -> Result<(), String> {
+    let bonus = threshold(Attribute::Speed, 120.0, 0.08 * recipient.attack);
+    let change = live(Attribute::Attack, while_alive(bonus));
+    let target = if recipient.sprite {
+        Target::EventTarget
+    } else {
+        Target::ContextTarget
+    };
+    let buff = add_buff(
+        scene,
+        recipient.id,
+        direct_properties(change),
+        1,
+        None,
+        target,
+    )?;
+    if recipient.sprite {
+        scene.mechanics.register_trigger(Trigger {
+            subject: Some(recipient.unit.into()),
+            ..Trigger::new(owner, BattleEvent::MemospriteEnter, vec![buff])
+        });
+    } else {
+        grant_to_ally(scene, owner, recipient.unit, buff);
+    }
     Ok(())
 }

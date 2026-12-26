@@ -790,3 +790,120 @@ fn keel_tracks_each_source_through_defeat_and_revival() {
         close(1000. - state(&result, UnitId(2)).hp, expected);
     }
 }
+
+#[test]
+fn fleet_uses_live_source_speed_and_each_recipient_base_attack() {
+    for (start, changed, second, own_shield, other_shield) in [
+        (119., 120., false, 22., 114.),
+        (120., 119., false, 23.76, 110.),
+        (135., 135., true, 25.52, 118.),
+    ] {
+        let account = trial("synthetic-outer", "302", start, &[]);
+        let mut s = with_panel(&account, None);
+        let hp = account.characters[0].panel.hp.total();
+        close(hp, 123.2);
+        s.allies[0].stats.max_hp = hp;
+        s.allies[0].initial_hp = 0.5;
+        s.allies[0].actions[0].effects = vec![
+            personal_shield(Scale::Attack),
+            Effect::Speed {
+                value: changed,
+                target: Target::SelfUnit,
+            },
+        ];
+        let mut ally = unit(UnitId(1), if second { 120. } else { 110. });
+        ally.stats.attack = 110.;
+        ally.actions[0].effects = vec![personal_shield(Scale::Attack)];
+        s.allies.push(ally);
+        crate::common::number_enemies(&mut s);
+        s.mechanics.base_attack.insert(UnitId(1), 50.);
+        equip_trial(&mut s, 0, &account, &[]);
+        if second {
+            equip_trial(&mut s, 1, &account, &[]);
+        }
+        s.max_actions = 2;
+        let result = settle(&s);
+        close(state(&result, UnitId(0)).shield, own_shield);
+        close(state(&result, UnitId(1)).shield, other_shield);
+    }
+}
+
+#[test]
+fn fleet_uses_the_sprite_base_attack_once() {
+    let account = trial("synthetic-outer", "302", 150., &[]);
+    let mut sprite = unit(UnitId(2), 300.);
+    sprite.stats.attack = 30.;
+    sprite.actions[0].effects = vec![personal_shield(Scale::Attack)];
+    let mut s = with_panel(&account, Some(sprite));
+    s.mechanics.memosprite_inheritance.insert(
+        UnitId(2),
+        vec![MemospriteInheritance {
+            stat: InheritedStat::Attack,
+            mode: InheritanceMode::Dynamic,
+            ratio: 1.,
+        }],
+    );
+    s.allies[0].actions[0].effects = vec![Effect::SummonMemosprite { id: UnitId(2) }];
+    equip_trial(&mut s, 0, &account, &[]);
+    s.max_actions = 2;
+    // 忆灵面板 30，继承主人攻击 22，再按自身模板攻击 30 获得 2.4。
+    close(state(&settle(&s), UnitId(2)).shield, 54.4);
+}
+
+#[test]
+fn fleet_stops_on_silent_defeat_and_recovers_on_revival() {
+    for (revive, expected) in [(false, 10.), (true, 10.8)] {
+        let account = trial("synthetic-outer", "302", 150., &[]);
+        let mut s = with_panel(&account, None);
+        let mut ally = unit(UnitId(1), 100.);
+        ally.actions[0].effects = vec![personal_shield(Scale::Attack)];
+        s.allies.push(ally);
+        crate::common::number_enemies(&mut s);
+        s.mechanics.base_attack.insert(UnitId(1), 10.);
+        s.allies[0].actions[0].effects = vec![Effect::ForceDefeatSelf];
+        if revive {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: 1.,
+            });
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+        }
+        equip_trial(&mut s, 0, &account, &[]);
+        s.max_actions = 2;
+        let result = settle(&s);
+        assert_eq!(state(&result, UnitId(0)).hp > 0., revive);
+        close(state(&result, UnitId(1)).shield, expected);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn fleet_checks_all_recipients_before_installing_the_first() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 150.), unit(UnitId(1), 100.)],
+        vec![vec![unit(UnitId(2), 20.)]],
+    );
+    s.mechanics.base_attack.insert(UnitId(0), 10.);
+    let gear = RelicLoadout {
+        counts: &BTreeMap::from([("104", 4), ("302", 2)]),
+        energy_regeneration_rate: 1.,
+        effect_hit_rate: 0.,
+    };
+    let before = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        gear.install(&mut s, 0).unwrap_err(),
+        "missing or invalid base attack for fleet recipient 1"
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    s.mechanics.base_attack.insert(UnitId(1), 10.);
+    s.allies[1].id = UnitId(0);
+    let duplicate = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        gear.install(&mut s, 0).unwrap_err(),
+        "unit IDs follow scenario order: expected 1, got 0 in ally slot 1"
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), duplicate);
+    s.allies[1].id = UnitId(1);
+    gear.install(&mut s, 0).unwrap();
+}

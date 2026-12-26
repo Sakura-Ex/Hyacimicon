@@ -19,6 +19,8 @@
 
 龙骨、出云或坠星二件使用 `loadout.install_with_team(&mut scene, index, &team)?`。按 `scene.allies` 的顺序为每一位队员提供 `RelicTeammate`，包括未参战者。每次调用只把穿戴者本人的 `panel.effect_resistance` 写入战斗，已经包含龙骨二件的 10%，无需另挂一份抵抗。命途取角色资料的 `path`，可直接使用账号的 `GamePath`。没有命途的角色不参与同命途匹配。坠星读取开拓同行角色组（`AstralExpress`）的成员资格，由调用方为当前角色形态提供 `astral_express`。资料只在装配时使用，诊断场景保存判定后的效果。
 
+仙舟按受益者分别计算。先为参战角色填好 `Mechanics.base_attack`。忆灵沿用[引擎的攻击力计算](../../../core/battle/src/engine/attributes.rs)，取模板 `Stats.attack`，不含继承值。首波按参战队员选人，排除界外站位。忆灵入场时按当前实例接收加成。未参战者不需要提供白值。
+
 露莎卡按前排、后排的顺序选最左侧参战角色，排内未提供格号时按阵容顺序。后援、界外和忆灵不占编队格。装配前填好受益者的 `Mechanics.base_attack`。多名穿戴者各提供一份加成，首位选择与复活后的行为尚待货币战争实战核对。
 
 穿戴者与忆灵共享的套装效果由装配登记到 `Mechanics.memosprite_status_links`，按模板的 `owner` 关联。忆灵入场时直接接收一份效果。装配用 `ExcludeFromInheritance` 将这份效果从继承的面板中扣除，快照继承和动态继承都保留其余面板加成。
@@ -57,6 +59,7 @@
 | [327 坠星启航地](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1804-L1824) | 二件暴击率 +8% | 穿戴者和至少一名其他参战队友均为开拓同行角色时，首波开战给穿戴者暴击伤害 +32%。 | [Ability53271](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip44.json#L1591) |
 | [317 沉陆海域露莎卡](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1100-L1120) | 二件能量恢复效率 +5% | 首波开战时，穿戴者以外的编队首位角色获得自身攻击白值的 12%。本人居首时不生效。穿戴者倒下时撤销自己的加成。 | [Ability53171](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L7465) |
 | [310 折断的龙骨](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L633-L656) | 二件效果抵抗 +10% | 穿戴者当前效果抵抗 ≥30% 时全队暴击伤害 +10%。每名穿戴者独立判定，后入场的忆灵也生效。穿戴者倒下时撤销，复活后重新按当前抵抗判定。 | [Ability53101](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L5367) |
+| [302 不老者的仙舟](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L433-L456) | 二件生命上限 +12% | 穿戴者存活且当前速度 ≥120 时，参战队员和新入场的忆灵各自提高自身攻击白值的 8%。多名穿戴者分别提供。 | [Ability53021](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/RelicAbility.json#L3817) |
 
 猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
 
