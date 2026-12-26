@@ -70,6 +70,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err(format!("unknown transformation skill {owner:?}/{id:?}"));
                 }
             }
+            // 选招接口只返回可用性，提前校验所有分支，避免将字段误用当作条件不满足。
+            #[cfg(feature = "diagnostics")]
+            for (action, conditions) in &rule.required {
+                let layout = s.mechanics.variable_keys.get(&rule.entity_id);
+                for condition in conditions {
+                    check_required_fields(condition, layout).map_err(|error| {
+                        format!("form {:?} action {action:?}: {error}", rule.entity_id)
+                    })?;
+                }
+            }
             let table = ActionTable::new(&rule.entity_actions);
             let finisher =
                 Self::follow_up_index(&table, &rule.entity_id, &rule.finisher, "finisher")?;
@@ -360,5 +370,45 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         self.apply_effects(owner, (&rule.finisher).into(), &rule.end_effects)
+    }
+}
+
+/// 变身选招条件在临时实体上求值。建场时只核对字段布局，数值可以在入场后赋予。
+#[cfg(feature = "diagnostics")]
+fn check_required_fields(
+    condition: &Condition,
+    layout: Option<&crate::variables::VariableLayout>,
+) -> Result<(), String> {
+    use crate::expression::Expression as Expr;
+    fn check(expr: &Expr, layout: Option<&crate::variables::VariableLayout>) -> Result<(), String> {
+        match expr {
+            Expr::LocalVariable { id } | Expr::LocalVariableOrDefault { id, .. } => {
+                id.registered_key(layout)?;
+            }
+            Expr::Add { left, right }
+            | Expr::Subtract { left, right }
+            | Expr::Multiply { left, right }
+            | Expr::Divide { left, right }
+            | Expr::Minimum { left, right }
+            | Expr::Maximum { left, right } => {
+                check(left, layout)?;
+                check(right, layout)?;
+            }
+            Expr::Floor { value } | Expr::Negate { value } => check(value, layout)?,
+            _ => {}
+        }
+        Ok(())
+    }
+    match condition {
+        Condition::Compare { left, right, .. } => {
+            check(left, layout)?;
+            check(right, layout)
+        }
+        Condition::CanFundFollowUp { available, .. } => check(available, layout),
+        Condition::Not { condition } => check_required_fields(condition, layout),
+        Condition::All { conditions } | Condition::Any { conditions } => conditions
+            .iter()
+            .try_for_each(|c| check_required_fields(c, layout)),
+        _ => Ok(()),
     }
 }
