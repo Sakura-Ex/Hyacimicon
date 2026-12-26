@@ -236,6 +236,13 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::AttackHitSelf => self
                 .finished_hit_list()
                 .is_some_and(|targets| targets.contains(&actor)),
+            Condition::AttackFromOtherUnit => {
+                self.finished_hit_list().is_some()
+                    && self
+                        .attack
+                        .owner
+                        .is_some_and(|owner| owner != actor && !self.is_opening_event(owner))
+            }
             Condition::DotElement { element } => {
                 self.event.damage().and_then(|d| d.dot_element) == Some(*element)
             }
