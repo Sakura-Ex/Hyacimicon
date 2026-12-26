@@ -56,6 +56,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn accepts_primary(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
         let selection = self.selection(actor, id);
+        if let Some(mark) = selection.required_enemy_mark {
+            return self.is_primary_enemy(actor, target)
+                && self.units[target.index()].modifiers.has_source(mark, actor);
+        }
         let front_only = self.front_only(actor, id);
         if front_only && !self.units[target.index()].on_row(BattleRow::Front) {
             return false;
@@ -119,6 +123,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .is_none_or(|check| check(&action.id, &self.performer_values(actor)));
         let allowed = allowed && self.companions.allows(actor, &action.id);
         let selection = self.selection(actor, id);
+        if selection.required_enemy_mark.is_some() {
+            return allowed && self.marked_enemy(actor, id).is_some();
+        }
         let needs_target = selection.designation.is_some()
             || selection.ally.is_some_and(|rule| rule.other_character)
             || self.front_only(actor, id);
@@ -139,12 +146,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(self.action_modifier_allows(actor, index).then_some(index))
     }
 
+    /// 返回当前动作可选的首个已标记敌人，手动和自动选人共用资格判断。
+    pub(super) fn marked_enemy(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
+        self.candidates(actor, !self.units[actor.index()].ally)
+            .find(|&i| self.accepts_primary(actor, id, i))
+    }
+
     pub(super) fn bind_primary(
         &mut self,
         actor: UnitId,
         id: ActionId,
         primary: Option<UnitId>,
     ) -> Result<Option<UnitId>, String> {
+        if self.selection(actor, id).required_enemy_mark.is_some() {
+            return primary
+                .map_or_else(
+                    || self.marked_enemy(actor, id),
+                    |i| self.accepts_primary(actor, id, i).then_some(i),
+                )
+                .map(Some)
+                .ok_or_else(|| "missing selectable marked enemy".into());
+        }
         if let Some(i) = primary {
             if !self.accepts_primary(actor, id, i) {
                 return Err("invalid primary teammate".into());

@@ -115,7 +115,7 @@ impl ScenarioFile {
         }
         let battle: Scenario = serde_json::from_value(value).map_err(|e| e.to_string())?;
         battle.validate_lineup_ids()?;
-        battle.mechanics.validate_enemy_scores(&battle.allies)?;
+        battle.mechanics.validate_enemy_selection(&battle.allies)?;
         if let Some(policy) = &settlement {
             policy.validate_enemies(&battle)?;
         }

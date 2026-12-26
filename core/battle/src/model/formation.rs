@@ -388,26 +388,76 @@ impl Mechanics {
             .ok_or_else(|| format!("unknown ally target owner {owner:?}"))
     }
 
-    /// 标记优先、强敌优先和分段评分共用同一套动作与状态引用检查。
-    fn validate_enemy_binding(&self, unit: &Unit, id: &str, modifier: &str) -> Result<(), String> {
+    /// 选敌偏好和强制标记共用同一套动作与状态引用检查。
+    fn validate_enemy_binding<'a>(
+        &self,
+        unit: &'a Unit,
+        id: &str,
+        modifier: &str,
+    ) -> Result<&'a Action, String> {
         let owner = unit.id;
+        let mut actions = unit.actions.iter().filter(|a| a.id == id);
+        let invalid = || format!("invalid enemy target action {owner:?}/{id:?}");
+        let action = actions.next().ok_or_else(invalid)?;
         if id.is_empty()
-            || unit.actions.iter().filter(|a| a.id == id).count() != 1
+            || actions.next().is_some()
             || self
                 .ally_target_actions
                 .get(&owner)
                 .is_some_and(|ids| ids.contains(id))
         {
-            return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
+            return Err(invalid());
         }
         if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
             return Err(format!("unknown enemy target modifier {modifier:?}"));
         }
-        Ok(())
+        Ok(action)
     }
 
-    /// 诊断文件读入和直接建场共用选敌评分的引用与数值检查。
-    pub(crate) fn validate_enemy_scores(&self, allies: &[Unit]) -> Result<(), String> {
+    /// 诊断文件读入和直接建场共用选敌规则检查。
+    pub(crate) fn validate_enemy_selection(&self, allies: &[Unit]) -> Result<(), String> {
+        for (owner, bindings) in &self.required_enemy_marks {
+            let unit = self.target_owner(allies, *owner)?;
+            for (id, mark) in bindings {
+                let action = self.validate_enemy_binding(unit, id, mark)?;
+                if !action.binds_enemy_at_cast()
+                    || self
+                        .charge_sequences
+                        .get(owner)
+                        .is_some_and(|r| r.ultimate == *id)
+                    || self
+                        .combo_sequences
+                        .get(owner)
+                        .is_some_and(|r| r.ultimate == *id)
+                    || self
+                        .assist_skills
+                        .get(owner)
+                        .is_some_and(|r| r.action == *id)
+                {
+                    return Err(format!("invalid marked enemy action {owner:?}/{id:?}"));
+                }
+                // 强制标记动作直接绑定目标，独立的自动选敌配置会被跳过。
+                if self
+                    .enemy_scores
+                    .get(owner)
+                    .is_some_and(|m| m.contains_key(id))
+                    || self
+                        .break_blast_targets
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                    || self
+                        .enemy_target_modifiers
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                    || self
+                        .strong_enemy_targets
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                {
+                    return Err(format!("conflicting enemy selection {owner:?}/{id:?}"));
+                }
+            }
+        }
         for (owner, actions) in &self.enemy_scores {
             let unit = self.target_owner(allies, *owner)?;
             for (id, rule) in actions {
@@ -420,7 +470,7 @@ impl Mechanics {
     }
 
     pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
-        self.validate_enemy_scores(allies)?;
+        self.validate_enemy_selection(allies)?;
         let resolve = |owner: UnitId| self.target_owner(allies, owner);
         for (owner, rule) in &self.assist_skills {
             let unit = resolve(*owner)?;

@@ -4,6 +4,16 @@ use crate::elements::Element;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
+    /// 手动和自动选敌都要求主目标带有本人施加的标记。没有合格目标时隐藏该动作。
+    pub(crate) fn require_enemy_mark(&mut self, action: ActionKey, mark: ModifierKey) {
+        let owner = self.owner();
+        self.mechanics
+            .required_enemy_marks
+            .entry(owner)
+            .or_default()
+            .insert(action.into(), mark.into());
+    }
+
     /// 将角色的自动选敌曲线绑定到单个动作，手动选敌沿用玩家指定的目标。
     pub(crate) fn set_enemy_score(
         &mut self,

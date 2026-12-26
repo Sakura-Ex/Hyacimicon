@@ -129,6 +129,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [053 三月七·巡猎](../../../core/battle/tests/currency_wars/march_7th_hunt.rs) | 巡猎 1224、S2 前后台 122402 一至四星，拜师、充能、强化普攻、师父强度转化与战后成长 |
 | [054 忘归人](../../../core/battle/tests/currency_wars/fugue.rs) | 虚无 1225、S2 前后台 122502 一至四星，狐祈、强化普攻、虚韧性、超击破和击破羁绊联动 |
 | [055 黑天鹅](../../../core/battle/tests/currency_wars/black_swan.rs) | 强化本体 1307、S2 前后台 130702 一至四星，奥迹、揭露、四类持续伤害引爆和后台追击 |
+| [056 波提欧](../../../core/battle/tests/currency_wars/boothill.rs) | 本体 1315、S2 前台 131502 一至四星。对峙、优势口袋、物理弱点、额外击破和全队击破特攻 |
 
 桂乃芬的终结技引爆技能和击破灼烧，保留剩余回合。四魂按本人施加的灼烧回能，分摊给其他目标的份额不重复回能。S2 前台普攻的行迹与攻击结束时的赋能分别判定燎印，同一次战技的多段弹射对每名受击者只判定一次赋能。
 
@@ -149,6 +150,10 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 黑天鹅按 4.8.0（1d1c113d0）Advanced BlackSwan、GridFightRoleStar、GridFightBackBESkillConfig 和 S2 BattleEvent 核对。奥迹同时符合风化、裂伤、灼烧和触电筛选。每个目标上的一份奥迹在一次引爆中造成一次风属性伤害。自然结算时向相邻目标扩散，揭露期间保留层数。后台用战技和敌方回合的持续伤害积累记忆，每五点触发追击。参见[强化前后对照](https://www.hsrarchive.cc/characters/1307/enhancement-comparison/)、[强化机制](https://www.prydwen.gg/star-rail/characters/black-swan)及[货币战争黑天鹅](https://wiki.biligame.com/sr/货币战争/黑天鹅)。
 
 飞霄按同版本 Feixiao、GridFightFrontSkill 和 S2 Ability 核对。终结技施放时按战勋确定段数，星级赠送的战勋仅用于本场判档。可对照[飞霄连击说明](https://hsr.keqingmains.com/q/feixiao-quickguide/)。
+
+波提欧按 4.8.0 TurnBasedGameData（1d1c113d0）的 AvatarSkillConfig、GridFightRoleStar、GridFightFrontSkill 和两种形态的 Ability 脚本核对。本体开枪时读取优势口袋，最多三层。S2 六段射击合计基础削韧 50，零层也能触发天赋。实际层数上限 99，按星级提高全队击破特攻。对峙期间可以插入终结技，击破和击杀分别计层，参见[中文机制解析](https://news.17173.com/z/xqtd/content/06032024/223404249.shtml)与[技能和星魂说明](https://www.prydwen.gg/star-rail/characters/boothill)。
+
+跨场测试在胜利后读取波提欧的 `dynamic_values["boothill/pocket"]`，用该总数覆盖下一场的 `TeamBuild::boothill_pocket`。整局会话仍需接入。首领转阶段按场景的 `clear_modifiers` 处理，清除标记时解除对峙，保留标记时延续对峙。该边界待实战核对。
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 

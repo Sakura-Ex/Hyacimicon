@@ -780,6 +780,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub enemy_scores: BTreeMap<UnitId, BTreeMap<String, EnemyScore>>,
+    /// 按施放者和动作限制敌方主目标，要求目标持有施放者本人给予的状态。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub required_enemy_marks: BTreeMap<UnitId, BTreeMap<String, String>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1291,6 +1297,7 @@ impl Default for Mechanics {
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
             enemy_scores: Default::default(),
+            required_enemy_marks: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),

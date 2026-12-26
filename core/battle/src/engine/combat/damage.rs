@@ -12,6 +12,43 @@ enum DamageOrigin {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 按攻击者与受击者之间的状态来源，计算额外易伤和减伤后保留的比例。
+    fn pair_modifiers(&self, actor: Option<UnitId>, victim: UnitId) -> (f64, f64) {
+        let mut vulnerability = 0.;
+        let mut retention = 1.;
+        let Some(actor) = actor else {
+            return (vulnerability, retention);
+        };
+        let mut challenged = false;
+        for mark in &self.units[actor.index()].modifiers.instances {
+            if mark.state.source == victim {
+                for &(property, value) in &mark.values {
+                    if property == Property::VulnerabilityToSource {
+                        challenged = true;
+                        vulnerability += value * f64::from(mark.state.stacks);
+                    }
+                }
+            }
+        }
+        let book = &self.units[victim.index()].modifiers;
+        for mark in &book.instances {
+            for &(property, value) in &mark.values {
+                match property {
+                    Property::VulnerabilityFromSource if mark.state.source == actor => {
+                        vulnerability += value * f64::from(mark.state.stacks);
+                    }
+                    Property::ReductionOutsideTaunt
+                        if !challenged && !book.reduction_disabled() =>
+                    {
+                        retention *= 1. - value;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (vulnerability, retention)
+    }
+
     /// 将目标面板与当前状态合成同一个易伤乘区。
     fn target_vulnerability(&self, victim: UnitId, is_break: bool) -> Result<f64, String> {
         let defender = &self.units[victim.index()];
@@ -728,7 +765,8 @@ impl<F: DamageFormula> State<'_, F> {
             Some(element) => self.element_resistance(victim, element, false)?,
             None => unit.spec.stats.resistance,
         };
-        let retention = self.incoming_retention(victim)?;
+        let (pair_bonus, pair_retention) = self.pair_modifiers(actor, victim);
+        let retention = self.incoming_retention(victim)? * pair_retention;
         let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.level,
@@ -741,6 +779,7 @@ impl<F: DamageFormula> State<'_, F> {
             damage_bonus: attacker.damage_bonus
                 + unit.modifiers.delta(Property::DamageBonusTaken)?,
             vulnerability: self.target_vulnerability(victim, false)?
+                + pair_bonus
                 + match actor {
                     Some(i) => self.total(i, Attribute::OutgoingVulnerability)?,
                     None => 0.,
@@ -872,7 +911,10 @@ impl<F: DamageFormula> State<'_, F> {
             ),
         };
         let defense = self.effective_defense(victim)?;
+        let (pair_bonus, pair_retention) = self.pair_modifiers(Some(actor), victim);
+        let retention = retention * pair_retention;
         let mut vulnerability = self.target_vulnerability(victim, true)?
+            + pair_bonus
             + self.total(actor, Attribute::OutgoingVulnerability)?;
         let periodic = matches!(phase, BreakPhase::Periodic) && element.supports_dot();
         if periodic {

@@ -9,6 +9,7 @@ mod black_swan;
 mod blade;
 mod blade_lineup;
 mod blade_sp;
+mod boothill;
 mod castorice;
 mod cipher;
 mod clara;

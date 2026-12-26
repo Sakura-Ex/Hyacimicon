@@ -174,6 +174,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 [`simulate`](../../../core/battle/src/engine.rs) 用[内置自动战斗](../../../core/battle/src/engine/automatic.rs)选择动作、默认主目标和分段技能。它从合法操作中按声明顺序和终结技优先级选招，再考虑状态、助战、变身与强化偏好。批量模拟直接读取当前战况，省去每次选招构造完整观测的开销。
 
+动作需要锁定施放者标记的敌人时，组装阶段通过 `require_enemy_mark` 登记动作和修饰器。手动选人、自动选人和动作请求共享这一限制。需要逐段重选目标的动作使用各自的决策窗口。
+
 外部策略通过 [`Policy`](../../../core/battle/src/decision.rs) 或分步会话接管可手动操作的单位。`decision::Automatic` 是取合法列表首项的外部策略，可用于对照。[强化普攻测试](../../../core/battle/tests/session/enhancement.rs)展示了内置策略跳过强化时，外部策略仍可选用强化的场景。
 
 [会话](../../../core/battle/src/engine/session.rs)处理后台单位的控制权、插入顺序和已指定的强制行动。[操作规则](../../../core/battle/src/engine/operations.rs)检查权限、资源和合法目标，并执行提交的操作。省略主目标时沿用内置选人规则。

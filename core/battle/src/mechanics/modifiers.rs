@@ -285,6 +285,12 @@ pub enum Property {
     DefenseReductionTaken,
     /// 当前生命不超过上限一半时额外计入易伤。
     VulnerabilityBelowHalf,
+    /// 仅状态施加者攻击持有者时计入的易伤比例。
+    VulnerabilityFromSource,
+    /// 仅状态持有者攻击施加者时计入的易伤比例。
+    VulnerabilityToSource,
+    /// 来自对峙目标以外攻击者的伤害减免比例。
+    ReductionOutsideTaunt,
     /// 对伤害提高池作加法贡献。
     DamageBonus,
     /// 逐个受击者结算对精英和首领的增伤。

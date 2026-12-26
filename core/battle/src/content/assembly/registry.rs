@@ -562,6 +562,28 @@ const LUOCHA: CharacterRegistration = CharacterRegistration {
         crate::content::characters::abundance::luocha::install(scene, input, &team.input)
     },
 };
+const BOOTHILL: CharacterRegistration = CharacterRegistration {
+    id: 1315,
+    #[cfg(feature = "diagnostics")]
+    name: "波提欧",
+    growth: STANDARD,
+    base_id: 1315,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 115.,
+    initial_energy: 0.,
+    install: |scene, input, _, team| {
+        crate::content::characters::hunt::boothill::install(
+            scene,
+            input,
+            team.input.boothill_pocket,
+            None,
+        )
+    },
+};
 const FEIXIAO: CharacterRegistration = CharacterRegistration {
     id: 1220,
     #[cfg(feature = "diagnostics")]
@@ -1090,6 +1112,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             crate::content::currency_wars::characters::abundance::luocha::install(scene, input, &team.input)
         },
         ..LUOCHA
+    },
+    BOOTHILL,
+    CharacterRegistration {
+        id: 131502,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 57.5,
+        install: crate::content::currency_wars::characters::hunt::boothill::install,
+        ..BOOTHILL
     },
     FEIXIAO,
     CharacterRegistration {

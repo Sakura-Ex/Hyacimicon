@@ -40,6 +40,7 @@ macro_rules! unit_rule_fields {
             strong_enemy_targets,
             break_blast_targets,
             enemy_scores,
+            required_enemy_marks,
             enemy_target_modifiers,
             auto_skip_with_modifier,
             auto_skip_below_sp,

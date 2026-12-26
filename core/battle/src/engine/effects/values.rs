@@ -334,9 +334,11 @@ impl<F: DamageFormula> State<'_, F> {
                     && unit.ally == self.units[actor.index()].ally
                     && row.is_none_or(|r| unit.on_row(r))
             }),
-            Condition::OwnerHasModifier { id, target: Target::AllEnemies } => {
+            Condition::OwnerHasModifier { id, target }
+                if matches!(target, Target::AllEnemies | Target::EnemyAuraRecipients) =>
+            {
                 let key = self.modifier_index.resolve(id);
-                self.any_status_target(actor, &Target::AllEnemies, |unit| {
+                self.any_status_target(actor, target, |unit| {
                     key.is_some_and(|key| unit.modifiers.has_source(key, actor))
                 })?
             }

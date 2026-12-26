@@ -283,9 +283,7 @@ impl<F: DamageFormula> State<'_, F> {
                     *total = finite(*total + loss, "attack toughness loss")?;
                 }
                 left -= loss;
-                if loss < gauge
-                    && (!extra || gauge - loss > 8. * f64::EPSILON * reduction.max(gauge))
-                {
+                if gauge - loss > 8. * f64::EPSILON * reduction.max(gauge) {
                     let unit = &mut self.units[recipient.index()];
                     if extra {
                         unit.exo.current -= loss;

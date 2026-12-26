@@ -265,6 +265,8 @@ pub struct TeamBuild {
     pub phainon_flame: u32,
     /// S2 飞霄入战前的累计战勋。战后从本人 `feixiao/merit` 读取含初值的总数。
     pub feixiao_merit: u32,
+    /// 入战前保留的优势口袋层数。本体上限 3，S2 上限 99。胜利后用本人 `boothill/pocket` 的结算值覆盖。
+    pub boothill_pocket: u8,
     /// S2 巡猎三月七从此前战斗累计获得的后台强度，首场填零。
     pub march_7th_hunt_growth: f64,
     /// S2 后台巡猎三月七开场拜师的前台队员实例。

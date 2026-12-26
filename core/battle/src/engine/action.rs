@@ -46,6 +46,8 @@ pub(super) struct Selection<'a> {
     pub scoring: Option<BlastScoring>,
     pub strong: bool,
     pub mark: Option<ModifierId>,
+    /// 主目标必须持有当前施放者施加的这个状态。
+    pub required_enemy_mark: Option<ModifierId>,
     pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
     pub event_name: Option<EventNameId>,
@@ -269,6 +271,12 @@ impl<'a> ActionTable<'a> {
                 ally,
                 bonuses,
                 mark,
+                required_enemy_mark: m
+                    .required_enemy_marks
+                    .get(&owner)
+                    .and_then(|r| r.get(&a.id))
+                    .map(modifier)
+                    .transpose()?,
                 strong: strong.is_some(),
                 friendly: m
                     .ally_target_actions
