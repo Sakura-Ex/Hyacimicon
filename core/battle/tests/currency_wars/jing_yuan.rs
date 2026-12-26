@@ -421,3 +421,43 @@ fn base_ex_rank_enhances_the_skill_without_requiring_six_eidolons() {
     close(r.summon_axes[0].speed, 140.);
     close(target_loss(&r, FOE), 34.);
 }
+
+#[test]
+fn s2_resumes_unused_hits_on_each_queue_refill() {
+    for row in [Front, Back] {
+        for count in [2, 3] {
+            let mut s = raw(row, count, 5.);
+            s.mechanics.queue_capacity = Some(1);
+            s.max_av = 100.;
+            for foe in &mut s.waves[0][..count - 1] {
+                foe.initial_hp = 1.;
+            }
+            let r = simulate(&install(s, build(S2, 0.), count as u32), 42).unwrap();
+            close(
+                target_loss(&r, UnitId(count + 1)),
+                (4 - count) as f64 * 20. * if row == Front { 1.2 } else { 2. },
+            );
+            close(r.elapsed_av, 10000. / 120.);
+            assert_eq!(r.ally_skill_points, if row == Front { 5 } else { 4 });
+        }
+    }
+}
+
+#[test]
+fn s2_resumes_once_per_batch_when_two_enemies_arrive_together() {
+    for row in [Front, Back] {
+        let mut s = raw(row, 4, 5.);
+        s.mechanics.queue_capacity = Some(2);
+        s.max_av = 100.;
+        for foe in &mut s.waves[0][..2] {
+            foe.initial_hp = 1.;
+        }
+        // 前台两次拉条会使景元立即行动。后台保留额外窗口以捕获重复入队。
+        let limit = if row == Front { 2 } else { 4 };
+        let r = simulate(&install(s, build(S2, 0.), limit), 42).unwrap();
+        let loss = target_loss(&r, UnitId(4)) + target_loss(&r, UnitId(5));
+        close(loss, 2. * 1.5 * 20. * if row == Front { 1.2 } else { 2. });
+        assert_eq!(r.actions, 2);
+        assert_eq!(r.ally_skill_points, if row == Front { 5 } else { 4 });
+    }
+}

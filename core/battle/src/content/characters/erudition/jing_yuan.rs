@@ -142,7 +142,7 @@ fn has_remainder() -> Condition {
     }
 }
 
-/// 为神君构造一次多段追击。跨波时保留未执行段数，最后一段结束后重置速度。
+/// 为神君构造一次多段追击。敌人补位或换波时续打剩余段数，最后一段结束后重置速度。
 fn lord(b: &CharacterBuild, r: &Rates) -> Vec<Effect> {
     let mut effects = vec![];
     if r.wars {
@@ -310,11 +310,13 @@ fn buffs(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: &Rates) -> Resul
     if r.wars {
         scene.set_variable(LEFT, 0.)?;
         register(scene, RESUMING, 0, vec![])?;
-        scene.add_trigger(Trigger::new(
-            b.owner,
-            BattleEvent::WaveStart,
-            vec![when(has_remainder(), vec![Effect::ResumeSummon])],
-        ));
+        for event in [BattleEvent::WaveStart, BattleEvent::EnemyReinforced] {
+            scene.add_trigger(Trigger::new(
+                b.owner,
+                event,
+                vec![when(has_remainder(), vec![Effect::ResumeSummon])],
+            ));
+        }
     }
     // 召唤轴速度百分比统一乘轴白值，按每段固定速度折算，保留已走距离。
     let per_hit = if r.wars { 20. } else { 10. };
