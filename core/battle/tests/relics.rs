@@ -156,7 +156,10 @@ fn only_participants_can_supply_opening_points() {
         .into();
     s.mechanics.roster_only.insert(1);
     let counts = BTreeMap::from([("101", 4)]);
-    assert!(install_passerby(&mut s, 2, &counts).is_err());
+    assert_eq!(
+        install_passerby(&mut s, 2, &counts).unwrap_err(),
+        "unknown relic wearer at index 2"
+    );
     install_passerby(&mut s, 1, &counts).unwrap();
     assert_eq!(settle(&s).ally_skill_points, 3);
     install_passerby(&mut s, 0, &counts).unwrap();

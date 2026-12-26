@@ -94,7 +94,17 @@ fn counts_only_equipped_instances_and_effective_mapped_groups() {
     let expected = BTreeMap::from([("101", 3), ("102", 1), ("308", 2)]);
     let selected = equipped(&mixed, mapped);
     assert_eq!(selected.set_counts(&inventory).unwrap(), expected);
-    assert!(selected.set_counts(&inventory[..3]).is_err());
+    assert_eq!(
+        selected.set_counts(&inventory[..3]).unwrap_err().0,
+        "遗器 3 不存在"
+    );
+    assert_eq!(
+        equipped(&mixed, owned(&["5"]))
+            .set_counts(&inventory)
+            .unwrap_err()
+            .0,
+        "原装遗器应有 2 件"
+    );
 
     let complete = equipped(&mixed, owned(&["6", "5"]));
     assert_eq!(complete.set_counts(&inventory).unwrap(), expected);
@@ -103,12 +113,17 @@ fn counts_only_equipped_instances_and_effective_mapped_groups() {
     let invalid = equipped(&mixed, owned(&["0", "6"]));
     let reloaded: PlayableRelics =
         serde_json::from_slice(&serde_json::to_vec(&invalid).unwrap()).unwrap();
-    assert!(reloaded.set_counts(&inventory).is_err());
-    for ids in [["0", "1", "2", "0"], ["0", "1", "3", "4"]] {
-        assert!(
+    assert_eq!(
+        reloaded.set_counts(&inventory).unwrap_err().0,
+        "遗器 0 部位重复或不属于该圈"
+    );
+    for (ids, repeated) in [(["0", "1", "2", "0"], "0"), (["0", "1", "3", "4"], "4")] {
+        assert_eq!(
             equipped(&ids, owned(&["5", "6"]))
                 .set_counts(&inventory)
-                .is_err()
+                .unwrap_err()
+                .0,
+            format!("遗器 {repeated} 部位重复或不属于该圈")
         );
     }
 }

@@ -156,14 +156,20 @@ fn failed_install_does_not_leave_half_an_outfit() {
         vec![vec![unit(UnitId(1), 60.)]],
     );
     let original = serde_json::to_value(&s).unwrap();
-    assert!(gear.install(&mut s, 0).is_err());
+    assert_eq!(
+        gear.install(&mut s, 0).unwrap_err(),
+        "missing or invalid base attack for relic wearer 0"
+    );
     assert_eq!(serde_json::to_value(&s).unwrap(), original);
     s.mechanics.base_attack.insert(UnitId(0), 10.);
     gear.install(&mut s, 0).unwrap();
     // 只留下常驻属性定义作为冲突，战技状态及其监听都不能被部分写入。
     let mut s = dressed("synthetic-outer", "308", 120.);
     let occupied = serde_json::to_value(&s).unwrap();
-    assert!(gear.install(&mut s, 0).is_err());
+    assert_eq!(
+        gear.install(&mut s, 0).unwrap_err(),
+        "duplicate relic modifier relics/0"
+    );
     assert_eq!(serde_json::to_value(&s).unwrap(), occupied);
 }
 
