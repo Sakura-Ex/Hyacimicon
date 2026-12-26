@@ -1,0 +1,25 @@
+# 遗器和位面饰品
+
+战斗装配读取[生效配装和账号面板](../account/playable-configuration.md#转换规则)。账号已计算主副词条及无条件常驻属性，战斗只登记下表中的动态规则。未列出的套装可能已有面板属性，其动态效果尚未接入。
+
+## 装配
+
+1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
+2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。
+3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
+4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
+
+## 已接入的效果
+
+首波开战时先登记常驻战斗属性，再在角色增益阶段（`EnterBattle::CharacterBuff`，−80）处理战技点和首次行动提前。
+
+| 套装与参数 | 账号面板 | 战斗规则 | 能力配置 |
+| --- | --- | --- | --- |
+| [101 云无留迹的过客](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L3-L28) | 二件治疗量 +10% | 四件在首波开战时为己方恢复 1 个战技点，受上限约束。不同穿戴者分别结算，换波和复活不重发。 | [Ability51011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L11) |
+| [308 生命的翁瓦克](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L583-L606) | 二件能量恢复效率 +5% | 首波开战时速度 ≥120，穿戴者行动提前 40%。之后变速不会重新触发。普通回能读取效率，固定回能保持原量。 | [Ability53081](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4737) |
+
+## 验证
+
+表内链接固定到 TurnBasedGameData 4.7。已逐项核对 4.8 的[属性和参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json)和[能力配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/RelicAbility.json)，表中各套一致。
+
+运行 `cargo test --locked -p battle-core --test battle --features diagnostics relics::`。[合成战斗](../../../core/battle/tests/relics.rs)经过账号转换与回读，使用相同种子比较内存场景和诊断回读的结算。例如过客和翁瓦克同时生效时，速度 120 的角色在 50 AV 首次行动，初始 3 点战技点变为 4 点。没有接入整局选人流程，实际游戏结算仍待对账。

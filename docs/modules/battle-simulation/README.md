@@ -8,17 +8,9 @@
 
 手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。回放加载会拒绝依赖外部角色配置的场景。
 
-### 云无留迹的过客
+### 遗器和位面饰品
 
-装配时将账号面板的 `outgoing_healing_boost` 写入穿戴者的 `Stats.healing_bonus`。阵容确定后，按完整阵容下标和[生效配装的件数](../account/playable-configuration.md#转换规则)，为每位穿戴者调用一次 [`install_passerby(&mut scene, index, &counts)?`](../../../core/battle/src/relics.rs)。回读已装配的场景时直接沿用原监听。
-
-只有参战的穿戴者提供战技点。开战监听绑定穿戴者的 `UnitId`，同一角色的不同实例分别结算。实例编号遵循[场景声明顺序](../../../core/battle/src/model/identity.rs)。
-
-二件套的治疗量提高 10% 已计入账号面板。四件套另在第一波开战时为己方恢复 1 个战技点，按 `EnterBattle::CharacterBuff`（−80）执行，受当前上限约束。换波和复活不会重复发放。
-
-依据为 TurnBasedGameData 4.7 的[套装 101](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L2-L28)和 [Ability51011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L9-L61)。4.8 的[属性与参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L2-L28)和[入场规则](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/RelicAbility.json#L9-L61)一致。
-
-[合成战斗用例](../../../core/battle/tests/relics.rs)将基础治疗量设为 1000，四件套实际治疗 1100，开战战技点从 3 增至 4。可运行 `cargo test --locked -p battle-core --test battle --features diagnostics relics::` 核对结算与诊断回读。游戏内表现待实测。
+[套装装配与结算](relics.md)说明如何从账号交接常驻属性和装备件数，并按穿戴者登记开战效果。
 
 ### 声明装配变量
 

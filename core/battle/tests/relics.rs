@@ -1,4 +1,6 @@
 //! 遗器与位面饰品的账号转换、战斗结算和诊断回读。
+mod planar;
+
 use std::{collections::BTreeMap, path::Path};
 
 use account_core::{
@@ -10,7 +12,12 @@ use account_core::{
     reference::PlayableData,
     RawAccount, RAW_ACCOUNT_SCHEMA_VERSION,
 };
-use battle_core::{engine::simulate, expression::Expression, model::*, relics::install_passerby};
+use battle_core::{
+    engine::simulate,
+    expression::Expression,
+    model::*,
+    relics::{install_passerby, RelicLoadout},
+};
 
 use crate::common::{action, close, damage, scenario, state, unit};
 
@@ -46,7 +53,10 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         .stats
         .insert(Attribute::EffectHitRate, hit);
     data.trials[0].relics.planar_set_id = planar.into();
-    for (id, pieces, attr, value) in [("101", 2, Attribute::OutgoingHealingBoost, 0.10)] {
+    for (id, pieces, attr, value) in [
+        ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
+        ("308", 2, Attribute::EnergyRegenerationRate, 0.05),
+    ] {
         data.set_properties
             .entry(id.into())
             .or_default()
@@ -232,4 +242,73 @@ fn diagnostic_reload_preserves_the_opening_and_heal() {
     assert_eq!(heal.target, Some(EventId::Unit(UnitId(0))));
     close(heal.amount.unwrap(), 1100.);
     assert!(points[0].index < heal.index);
+}
+
+/// 用转换后的账号配置创建一名可控穿戴者。行动参数由各对照用例指定。
+fn dressed(outer: &str, planar: &str, speed: f64) -> Scenario {
+    dressed_with_hit(outer, planar, speed, 0.)
+}
+
+fn dressed_with_hit(outer: &str, planar: &str, speed: f64, hit: f64) -> Scenario {
+    from_account(&trial(outer, planar, speed, hit))
+}
+
+fn from_account(account: &PlayableAccount) -> Scenario {
+    let character = &account.characters[0];
+    let panel = &character.panel;
+    let counts = character.relics.set_counts(&account.owned_relics).unwrap();
+    let mut hero = unit(UnitId(0), panel.speed.total());
+    hero.stats.attack = panel.attack.total();
+    hero.stats.defense = panel.defense.total();
+    hero.stats.healing_bonus = panel.outgoing_healing_boost;
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 60.)]]);
+    s.mechanics.base_attack.insert(UnitId(0), panel.attack.base);
+    s.mechanics
+        .base_defense
+        .insert(UnitId(0), panel.defense.base);
+    s.ally_skill_points.initial = 3;
+    s.max_actions = 1;
+    RelicLoadout {
+        counts: &counts,
+        energy_regeneration_rate: panel.energy_regeneration_rate,
+    }
+    .install(&mut s, 0)
+    .unwrap();
+    s
+}
+
+/// 只比较装配写入。账号提供的常驻属性在各套装的实际结算中另测。
+#[cfg(feature = "diagnostics")]
+#[test]
+fn only_a_complete_set_on_a_participant_registers_effects() {
+    for (id, required) in [("101", 4), ("308", 2)] {
+        for pieces in 0..=required {
+            for active in [true, false] {
+                let mut s = scenario(
+                    vec![unit(UnitId(0), 120.), unit(UnitId(1), 100.)],
+                    vec![vec![unit(UnitId(2), 60.)]],
+                );
+                s.mechanics.ally_positions = [BattleRow::Front, BattleRow::Back]
+                    .map(|row| BattlePosition::Line { row, slot: 0 })
+                    .into();
+                if !active {
+                    s.mechanics.roster_only.insert(1);
+                }
+                s.mechanics.base_attack.insert(UnitId(1), 10.);
+                s.mechanics.base_defense.insert(UnitId(1), 0.);
+                let before = serde_json::to_value(&s).unwrap();
+                RelicLoadout {
+                    counts: &BTreeMap::from([(id, pieces)]),
+                    energy_regeneration_rate: 1.,
+                }
+                .install(&mut s, 1)
+                .unwrap();
+                assert_eq!(
+                    before != serde_json::to_value(&s).unwrap(),
+                    active && pieces == required,
+                    "set {id}, pieces {pieces}, participant {active}"
+                );
+            }
+        }
+    }
 }
