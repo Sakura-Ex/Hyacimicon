@@ -360,6 +360,11 @@ fn back_row_earns_ten_energy_on_natural_fuyuan_turn() {
 fn healing_trait_uses_membership_even_without_lingsha_or_hyacine() {
     for tier in [0, 2, 4, 6] {
         let mut s = raw(Front, 1, 100.);
+        s.mechanics.trait_status = vec![LineupTrait {
+            id: Some(201002),
+            members: 6,
+            active_threshold: 6,
+        }];
         let mut team = TeamBuild {
             trait_status: vec![LineupTrait {
                 id: Some(201002),

@@ -395,6 +395,6 @@ fn allied_namesakes_never_spend_feixiaos_combo_or_award_merit() {
         let actor = state(&r, FEIXIAO);
         close(actor.dynamic_values[&MERIT.into()], 19.);
         close(charge(&r), 0.5);
-        assert!(!actor.modifiers.iter().any(|m| m.id=="feixiao/attack"));
+        assert!(!actor.modifiers.iter().any(|m| m.id == "feixiao/attack"));
     }
 }

@@ -232,7 +232,11 @@ fn counters(owner: UnitId, b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
     }
     reset.extend([READY.set(n(1.)), COUNT.set(n(0.))]);
     vec![
-        Trigger::new(owner, AttackCompleted, vec![when(valid, vec![count]), chase]),
+        Trigger::new(
+            owner,
+            AttackCompleted,
+            vec![when(valid, vec![count]), chase],
+        ),
         own_hook(
             owner,
             AttackCompleted,
