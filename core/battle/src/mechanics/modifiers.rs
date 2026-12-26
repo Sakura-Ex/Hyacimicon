@@ -1,4 +1,73 @@
-//! Explicit property-modifier storage. No raw Config defaults are inferred.
+//! 定义战斗状态的来源、叠层、计时和属性贡献。
+//!
+//! 把 [`ModifierDefinition`] 按状态 ID 登记到 [`crate::model::Mechanics::modifier_definitions`]，
+//! 用 [`crate::model::Effect::AddModifier`] 选择持有者。执行效果的单位是来源。
+//! 同一持有者上的同名状态按 [`StackMode`] 匹配，结算结果用 [`ModifierState`] 记录存续实例。
+//!
+//! # 刷新与撤销
+//!
+//! 普通加成和快照在替换前求值，此时仍能读到旧状态。要排除旧值，可先用
+//! [`crate::model::Effect::RemoveModifier`] 清理指定目标，`from_any_source` 为假时
+//! 仅清理当前施加者的贡献。要一次撤销该来源在各实体上留下的同名状态，使用
+//! [`crate::model::Effect::RevokeModifier`]，范围包括阵亡和暂时离场的持有者，
+//! 保留其他来源、共享状态和独立召唤轴上的实例。
+//!
+//! # 示例
+//!
+//! 同一单位两次各施加两层增伤，上限为三层。第一击享受三层增伤，撤销后的第二击按原值结算。
+//!
+//! ```
+//! use battle_core::{engine::simulate, expression::Expression, model::*, modifiers::*};
+//! # fn unit(id: &str, speed: f64) -> Unit {
+//! #     Unit {
+//! #         id: id.into(), initial_hp: 1000.0, initial_energy: 0.0, max_energy: 100.0, revival: None,
+//! #         stats: Stats {
+//! #             level: 1, max_hp: 1000.0, attack: 10.0, defense: 0.0, speed, taunt: 1.0,
+//! #             crit_rate: 0.0, crit_damage: 1.0, damage_bonus: 0.0, defense_reduction: 0.0,
+//! #             defense_ignore: 0.0, resistance: 0.0, resistance_penetration: 0.0,
+//! #             vulnerability: 0.0, damage_reduction: 0.0, independent_multiplier: 1.0,
+//! #             toughness_broken: true, healing_bonus: 0.0, incoming_healing_bonus: 0.0, shield_bonus: 0.0,
+//! #         },
+//! #         actions: vec![Action {
+//! #             id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+//! #             energy_cost: 0.0, energy_gain: 0.0,
+//! #             effects: vec![Effect::Energy { amount: 0.0, target: Target::SelfUnit }],
+//! #         }],
+//! #     }
+//! # }
+//! # fn duel() -> Scenario {
+//! #     Scenario {
+//! #         mechanics: Mechanics::default(), max_av: 1000.0, max_actions: 1,
+//! #         ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+//! #         enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+//! #         allies: vec![unit("hero", 100.0)], waves: vec![vec![unit("enemy", 1.0)]],
+//! #     }
+//! # }
+//!
+//! let mut scene = duel(); // 双方各有 1000 生命，友方先手，限一次行动。
+//! scene.mechanics.modifier_definitions.insert("boost".into(), ModifierDefinition {
+//!     stack_mode: StackMode::AddBySource,
+//!     max_stacks: 3,
+//!     lifetime: None,
+//!     properties: vec![PropertyChange {
+//!         property: Property::DamageBonus,
+//!         value: Expression::Constant { value: 0.25 },
+//!     }],
+//! });
+//! let add = Effect::AddModifier {
+//!     id: "boost".into(), stacks: Expression::Constant { value: 2.0 }, target: Target::SelfUnit,
+//! };
+//! let hit = Effect::Damage {
+//!     scale: Scale::Attack, ratio: 0.0, flat: 100.0, hits: 1,
+//!     can_crit: false, target: Target::AbilityTarget,
+//! };
+//! let revoke = Effect::RevokeModifier { id: "boost".into() };
+//! scene.allies[0].actions[0].effects = vec![add.clone(), add, hit.clone(), revoke, hit];
+//! let result = simulate(&scene, 7).unwrap();
+//! let enemy = result.units.iter().find(|u| u.id == "enemy").unwrap();
+//! assert_eq!(enemy.hp, 1000.0 - 175.0 - 100.0);
+//! ```
+
 use crate::mechanics::attributes::{Attribute, Layer};
 use crate::{
     expression::Expression,
@@ -8,18 +77,38 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
-/// 当前状态系统支持贡献的属性。
+/// 状态提供的属性、条件或触发效果。用 [`PropertyChange`] 指定对应数值。
+/// 普通增益用 [`Self::Bonus`]，需要随来源变化时用 [`Self::conversion`]，
+/// 需要固定施加时的值并指定属性区时用 [`Self::Snapshot`]。
+///
+/// # 示例
+///
+/// 为同一属性选择实时转化或快照。两种简写均写入额外区。
+///
+/// ```
+/// use battle_core::{mechanics::attributes::{Attribute, Layer}, modifiers::Property};
+///
+/// let target = Attribute::Attack;
+/// assert_eq!(Property::conversion(target), Property::Conversion { target, layer: Layer::Extra });
+/// assert_eq!(Property::snapshot(target), Property::Snapshot { target, layer: Layer::Extra });
+/// ```
 pub enum Property {
+    /// 限制持有者的指定权限，标记值填 1。限制行动轴也会限制行动。
     Restrict(crate::model::Permission),
+    /// 免疫指定类别覆盖的状态，标记值填 1。
     Immunity(crate::model::StatusKind),
+    /// 按层增加效果命中。
     EffectHit,
     /// 按持有者攻击白值加算的比例。
     AttackAddedRatio,
     /// 持有者实时效果命中达到指定百分比时，按其攻击白值增加攻击。
     AttackBonusIfEffectHit {
+        /// 效果命中门槛，50 表示 50%。
         threshold_percent: u16,
     },
+    /// 按层增加效果抵抗。
     EffectRes,
+    /// 按层增加控制抵抗。
     ControlRes,
     /// 主动削韧时的弱点击破效率加成，0.5 表示提高 50%。
     BreakEfficiency,
@@ -64,6 +153,7 @@ pub enum Property {
     AutomaticTurn,
     /// 持有者当前速度严格超过阈值时生效。
     MaxHpRatioAboveSpeed {
+        /// 速度点数，恰好等于此值时不生效。
         threshold: u16,
     },
     /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
@@ -76,7 +166,9 @@ pub enum Property {
     HealingOnHit,
     /// 有次数限制的受击治疗。状态移除时，满血持有者获得指定固定能量。
     LimitedHealingOnHit {
+        /// 可触发的受击治疗次数，至少一次。
         hits: u8,
+        /// 状态移除时持有者满血可获得的固定能量。
         full_hp_energy: u8,
     },
     /// 按受治疗者当前已损生命比例增加施加者治疗加成。
@@ -109,13 +201,17 @@ pub enum Property {
     ForcedTaunt,
     /// 转化在读取属性时求值，默认写入额外区。
     Conversion {
+        /// 持有者接收实时转化的属性。
         target: Attribute,
+        /// 写入基本区时，默认的属性读取也能看到此项。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         layer: Layer,
     },
     /// 按施加时的来源属性计算一次，默认写入额外区。
     Snapshot {
+        /// 持有者接收快照的属性。
         target: Attribute,
+        /// 写入基本区时，默认的属性读取也能看到此项。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         layer: Layer,
     },
@@ -131,13 +227,17 @@ pub enum Property {
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。
     UltimateDamageBonus,
+    /// 持有者受到终结技伤害时的额外易伤。
     UltimateVulnerability,
+    /// 持有者施放终结技时的额外抗性穿透。
     UltimateResistancePenetration,
+    /// 攻击带有负面状态的目标时额外增加的暴击率。
     CritRateAgainstDebuffed,
     /// 正值使终结技命中同时视为追加攻击。
     UltimateAsFollowUp,
     /// 按普通装备件数选取基础伤害增幅。三件及以上统一读取第三档，忆灵读主人件数。
     EquipmentDamageBonus {
+        /// 该档对应的普通装备件数。
         pieces: u8,
     },
     /// 持有者受击时，与攻击者提供的减防比例加算。
@@ -150,21 +250,22 @@ pub enum Property {
     DamageBonusAgainstElite,
     /// 按受击者当前携带的持续伤害属性增伤，同属性多个来源只判定一次。
     DamageBonusAgainstDot(crate::elements::Element),
-    /// Add a ratio of the owner's base defense to its assembled defense.
+    /// 按持有者防御白值的指定比例增加防御力。
     DefenseAddedRatio,
-    /// Add to the holder's assembled damage taken ratio.
+    /// 持有者受到的通用易伤，按层加算。
     Vulnerability,
     /// 每个实例首层额外贡献的通用易伤。
     VulnerabilityOnce,
     /// 每满一组层数增加一次易伤，余数留到后续叠层。
     VulnerabilityPerGroup {
+        /// 每组需要的层数，至少一层。
         size: std::num::NonZeroU32,
     },
     /// 命中持有者时为伤害来源提供增伤，每个实例贡献一次。
     DamageBonusTaken,
     /// 持有者受到的击破易伤，与通用易伤加算。
     BreakVulnerability,
-    /// Independently reduce incoming damage by this fraction per stack.
+    /// 每层独立减伤。例如两层 0.2 依次保留 80%，最终保留 64%。
     DamageReduction,
     /// 正值停用承伤减免，保留属性供读取和转化。
     DisableDamageReduction,
@@ -179,15 +280,25 @@ pub enum Property {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 每层增幅用小数表示，0.2 表示增加 20%。
 pub enum CurrencyWarsProperty {
+    /// 持有者速度每满 10 点提供一次前台强度加成。
     FrontStrengthPerTenSpeed,
+    /// 持有者速度每满 10 点提供一次后台强度加成。
     BackStrengthPerTenSpeed,
+    /// 前台强度加成。
     FrontStrengthBonus,
+    /// 后台强度加成。
     BackStrengthBonus,
+    /// 货币战争通用增伤。
     DamageBonus,
+    /// 货币战争基础伤害加成。
     BasicBonus,
+    /// 货币战争持续伤害加成。
     DotBonus,
+    /// 货币战争击破伤害加成。
     BreakBonus,
+    /// 幸运一击触发概率加成。
     LuckyHitRate,
+    /// 幸运一击伤害加成。
     LuckyHitDamage,
     /// 货币战争中，各来源的每层独立增幅与开场独立增幅相加。
     IndependentBonus,
@@ -200,7 +311,8 @@ pub enum CurrencyWarsProperty {
 pub struct PropertyChange {
     /// 当前贡献修改的属性。
     pub property: Property,
-    /// 每层贡献。Conversion 随来源属性变化，其余在施加或刷新时求值。
+    /// 普通贡献在施加或刷新时按来源求值，实时转化在读取时按来源求值。
+    /// 技能持续伤害沿用同 ID、同来源仍在生效的首次伤害快照，移除后再施加才重新取值。
     pub value: Expression,
 }
 
@@ -209,13 +321,15 @@ pub struct PropertyChange {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 同名状态按来源叠加或替换的方式。
 pub enum StackMode {
-    /// 同 ID 同来源替换，不同来源共存。
+    /// 同 ID 同来源以新层数替换旧层数并重置寿命，不同来源共存。
     ReplaceBySource,
-    /// 同 ID 同来源叠层并刷新，不同来源共存。
+    /// 同 ID 同来源累加至上限，不同来源各计层数。满层再次施加仍重置寿命，
+    /// 所有层共用本次刷新后的普通属性值。
     AddBySource,
-    /// 同源重复施加时延长一个计时单位，保留原先的面板和剩余次数。
+    /// 同源重复施加时剩余计时加一，达到整数上限后保持不变。
+    /// 保留原层数、面板和剩余触发次数。尝试延长常驻实例会报错。
     ExtendBySource,
-    /// 同 ID 跨来源替换。
+    /// 同一持有者上跨来源替换同 ID 的普通实例，来源变为本次施加者。
     ReplaceGlobal,
 }
 
@@ -234,12 +348,16 @@ pub enum TickUnit {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 状态按指定事件和单位扣减寿命的规则。
+///
+/// 事件匹配后，全局事件跳过主体检查，其他事件按 [`TickUnit`] 匹配。
+/// 共享实例跟随原状态计时。持续伤害和回合治疗须在本阶段实际触发才扣次。
+/// 计数归零时整条实例及其所有层的贡献一起移除。
 pub struct Lifetime {
     /// 监听或寿命计时匹配的规则事件。
     pub event: BattleEvent,
     /// 寿命跟随持有者或来源单位。
     pub unit: TickUnit,
-    /// Positive initial expiry count. Omit the lifetime for a persistent modifier.
+    /// 初始计数，须为正数。常驻状态将整个寿命配置设为 `None`。
     pub ticks: u32,
 }
 
@@ -250,9 +368,9 @@ pub struct Lifetime {
 pub struct ModifierDefinition {
     /// 同 ID 状态的来源匹配及叠层方式。
     pub stack_mode: StackMode,
-    /// 每个状态实例的层数上限。
+    /// 每个实例的层数上限。单次施加量须为 1 至 10000 的整数，再按上限截断。
     pub max_stacks: u32,
-    /// 可选的有限寿命配置。
+    /// `None` 表示不按事件到期，仍可主动移除或替换。
     pub lifetime: Option<Lifetime>,
     /// 每层属性贡献表达式。
     pub properties: Vec<PropertyChange>,
@@ -283,6 +401,7 @@ impl Property {
         }
     }
 
+    /// 读取目标属性时按来源重新求值，写入 [`Layer::Extra`]。
     pub fn conversion(target: Attribute) -> Self {
         Self::Conversion {
             target,
@@ -290,6 +409,7 @@ impl Property {
         }
     }
 
+    /// 施加时固定来源的求值结果，写入 [`Layer::Extra`]。
     pub fn snapshot(target: Attribute) -> Self {
         Self::Snapshot {
             target,
@@ -369,13 +489,13 @@ impl ModifierDefinition {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 活动属性状态的来源、层数与剩余寿命。
 pub struct ModifierState {
-    /// 所属对象的稳定标识。
+    /// 状态定义的 ID。同一持有者可同时记录多个来源的同名状态。
     pub id: String,
     /// 施加该状态的单位 ID。
     pub source: String,
-    /// 本次施加或当前持有的状态层数。
+    /// 结算时该实例实际持有的层数，已经过上限截断。
     pub stacks: u32,
-    /// 剩余寿命事件次数，None 表示无有限计时。
+    /// 剩余计时次数，`None` 表示常驻。到期实例从列表移除。
     pub remaining_ticks: Option<u32>,
 }
 
@@ -399,14 +519,14 @@ pub(crate) struct ModifierInstance<'a> {
     pub state: ActiveModifier<'a>,
     /// 独立区分本地状态和不同传递规则的同名状态。
     pub(crate) link: Option<&'a MemospriteStatusLink>,
-    /// Exact applying instance for recipient event lifetimes.
+    /// 按来源计时时，用施加者的战斗实例下标匹配事件主体。
     pub(crate) source_index: usize,
     /// 借用施加时选定的共享规则。
     pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: Vec<(Property, f64)>,
-    /// Frozen outgoing damage inputs for a scheduled Dot.
+    /// 持续伤害首次施加时保存的来源面板和计时状态。
     pub dot: Option<Box<ActiveDot>>,
     /// 持续治疗保留施放时的来源面板，受治疗者属性在每跳读取。
     pub(crate) healing: Option<Box<ActiveHealing>>,
@@ -506,26 +626,26 @@ pub(crate) struct HealingSnapshot {
     pub per_missing: f64,
 }
 
-/// The snapshot and timer state of an applied Dot.
+/// 持有者身上一条技能持续伤害的快照和结算进度。
 #[derive(Clone)]
 pub(crate) struct ActiveDot {
-    /// Identity per owner that survives refresh but changes after removal.
+    /// 持有者内的实例序号。同源刷新沿用原序号，移除后重新施加会取得新序号。
     pub serial: u64,
-    /// A resolved tick can spend its current lifetime at the end of the phase.
+    /// 本阶段已结算过伤害时，阶段结束可扣一次寿命。
     pub ticked: bool,
-    /// Frozen damage inputs supplied by the first application.
+    /// 首次施加时保存的伤害参数。
     pub snapshot: DotSnapshot,
 }
 
 #[derive(Clone)]
-/// Source inputs captured by the runtime instance that first applies a Dot.
+/// 技能持续伤害首次施加时记录的来源参数。
 pub(crate) struct DotSnapshot {
-    /// Runtime index, retained even if the applying unit later dies.
+    /// 施加者在本场战斗的下标，施加者阵亡后仍保留。
     pub source: usize,
-    /// Base damage before the current stack count and live target multipliers.
+    /// 每层基础伤害，当前层数与目标乘区在结算时读取。
     pub base_per_stack: f64,
     pub element: crate::elements::Element,
-    /// Effective source damage panel as of application.
+    /// 施加时来源的有效伤害面板。
     pub attacker: Stats,
 }
 
@@ -814,7 +934,7 @@ impl<'a> ModifierBook<'a> {
             .find(|snapshot| snapshot.source == source)
     }
 
-    /// Resolve an opening-phase entry if the same application is still active.
+    /// 按阶段开始时记录的序号查找仍存续的实例，返回位置、结算层数和快照。
     pub fn active_dot(&self, serial: u64) -> Option<(usize, u32, &DotSnapshot)> {
         self.instances
             .iter()

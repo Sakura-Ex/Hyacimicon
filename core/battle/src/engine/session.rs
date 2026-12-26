@@ -53,8 +53,52 @@ enum Phase {
 
 /// 保存随机流与运行状态的单场会话，供推理和训练逐步驱动。
 ///
-/// `advance`推进到下一个决策或结果；`submit`验证并执行选择。
-/// 等待外部推理期间，读取同一决策保持AV、资源和随机流不变。
+/// 会话借用已组装的场景，持有独立的运行状态。用 [`Self::advance`] 取得决策，
+/// 从 `legal` 中取出选择并保留决策编号，结束借用后用 [`Self::submit`] 提交。
+/// 等待期间重复读取同一决策，行动值、资源和随机流都保持不变。
+/// 想比较不同动作时，在提交前用 [`Self::fork`] 保存另一个可独立推进的分支。
+///
+/// # 从场景创建会话并试选动作
+///
+/// 示例使用两名只会等待的单位，方便观察决策编号。示例中的第一项合法操作
+/// 用于演示提交协议，实际策略可以分别评估候选。插入窗口允许用 `None` 跳过。
+///
+/// ```
+/// use battle_core::{engine::{BattleSession, BattleStep}, model::*};
+/// # fn unit(id: &str, speed: f64) -> Unit {
+/// #     let stats = Stats {
+/// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+/// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+/// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0.,
+/// #         vulnerability: 0., damage_reduction: 0., independent_multiplier: 1.,
+/// #         toughness_broken: true, healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+/// #     };
+/// #     let wait = Action {
+/// #         id: "wait".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+/// #         energy_cost: 0., energy_gain: 0.,
+/// #         effects: vec![Effect::Energy { amount: 0., target: Target::SelfUnit }],
+/// #     };
+/// #     Unit { id: id.into(), stats, initial_hp: 1000., initial_energy: 0.,
+/// #            max_energy: 100., revival: None, actions: vec![wait] }
+/// # }
+/// let scene = Scenario {
+///     allies: vec![unit("hero", 100.)],
+///     waves: vec![vec![unit("enemy", 50.)]],
+///     mechanics: Mechanics::default(),
+///     ally_skill_points: SkillPoints { initial: 1, maximum: 5 },
+///     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+///     max_av: 300.,
+///     max_actions: 4,
+/// };
+/// let mut root = BattleSession::new(&scene, 42)?;
+/// assert!(root.fork().is_err()); // 还没有待提交的决策
+/// let BattleStep::Decision(d) = root.advance()? else { panic!("expected decision") };
+/// let (id, choice) = (d.id, d.legal.first().cloned());
+/// let mut trial = root.fork()?;
+/// trial.submit(id, choice)?;
+/// assert!(matches!(root.advance()?, BattleStep::Decision(d) if d.id == id));
+/// # Ok::<(), String>(())
+/// ```
 pub struct BattleSession<'input> {
     inner: Mode<'input>,
 }

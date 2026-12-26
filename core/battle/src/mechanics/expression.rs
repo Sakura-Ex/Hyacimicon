@@ -1,4 +1,23 @@
-//! 计算动态数值。持久变量按求值单位的局部编号或显式名称读取，临时变量从调用帧读取。
+//! 用 [`Expression`] 描述动作、效果和动态属性在求值时需要的数值。
+//!
+//! 单独计算公式时，用 [`Expression::evaluate`] 提供具名变量的查询函数。
+//! 查询返回 `None` 表示缺值，默认值只用于本次计算。
+//!
+//! ```
+//! use battle_core::expression::Expression;
+//!
+//! let stacks = Expression::VariableOrDefault { key: "stacks".into(), default: 1.0 };
+//! let bonus = Expression::Multiply {
+//!     left: Box::new(stacks),
+//!     right: Box::new(Expression::Constant { value: 5.0 }),
+//! };
+//! assert_eq!(bonus.evaluate(&|_| None).unwrap(), 5.0);
+//! assert_eq!(bonus.evaluate(&|key| (key == "stacks").then_some(0.0)).unwrap(), 0.0);
+//! ```
+//!
+//! 临时变量另用 [`Expression::evaluate_with_scopes`] 提供查询。涉及局部编号、属性、
+//! 生命、事件或目标时，把表达式交给战斗引擎。引擎按使用位置确定求值单位，
+//! 例如动态属性取施加者，逐目标赋值取当前接收者。
 use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
@@ -13,75 +32,107 @@ use crate::{
     serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)
 )]
 /// 由常量、变量和算术运算构成的动态数值树。
+///
+/// 每次求值都重新查询各节点。每个节点的结果都须有限，遇到错误立即停止。
+/// 二元运算先算左侧再算右侧，除法先检查分母。
+///
+/// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
+/// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 从当前事件或攻击快照读取数值，所需上下文缺失时返回错误。
     Event {
+        /// 当前事件应提供的数值项。
         field: crate::model::EventValue,
     },
-    /// 读取施加者的属性，默认排除额外区。
+    /// 读取当前求值单位的属性。
     Attribute {
+        /// 要读取的属性。
         stat: Attribute,
+        /// 默认取基本区，[`Read::Total`] 同时计入额外区。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         read: Read,
     },
     /// 读取表达式来源、动作主目标或当前选中目标的属性。
     TargetAttribute {
+        /// 属性所属的绑定单位。
         target: Target,
+        /// 要读取的属性。
         stat: Attribute,
+        /// 默认取基本区，[`Read::Total`] 同时计入额外区。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         read: Read,
     },
     /// 读取已绑定单位的生命值，无需重新选人。
     TargetHealth {
+        /// 生命或护盾所属的绑定单位。
         target: Target,
+        /// 读取当前值、上限或累计量。
         field: TargetHealthField,
     },
-    /// 已绑定单位的专属终结技资源。
+    /// 读取专属终结技资源余额，目标未配置该资源时返回错误。
     TargetUltimateResource {
+        /// 资源所属的绑定单位。
         target: Target,
     },
     /// 读取已绑定单位当前的普通能量。
     TargetEnergy {
+        /// 普通能量所属的绑定单位。
         target: Target,
     },
     /// 读取已绑定目标的能量上限。
     TargetMaxEnergy {
+        /// 提供普通能量上限的绑定单位。
         target: Target,
     },
-    /// 读取表达式来源施加于目标的状态层数，缺失时取零。
+    /// 读取求值单位施加的首个匹配的非共享状态层数，缺失时取零。
     ModifierStacks {
+        /// 状态标识。
         id: String,
+        /// 承受状态的绑定单位。
         target: Target,
     },
-    /// 当前货币战争面板的幸运一击率，含状态加成。
+    /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
     LuckyHitRate,
     /// 同阵营存活且有护盾的目标数，每个目标只计一次。
     ShieldedAllyCount {
+        /// 为真时跳过求值单位自身。
         exclude_self: bool,
+        /// 为真时仅统计前排。
         front_only: bool,
     },
     /// 读取已绑定目标的当前韧性，ratio 为真时返回其占韧性上限的比例。
     TargetToughness {
+        /// 韧性所属的绑定单位。
         target: Target,
+        /// 为假时取绝对值。为真时零韧性直接返回零，非零时须有有效上限。
         ratio: bool,
     },
     /// 读取目标的韧性上限，已击破时仍可读取。未配置上限时返回错误。
     TargetMaxToughness {
+        /// 提供韧性上限的绑定单位。
         target: Target,
     },
     /// 读取绑定目标的持久变量，未写入时返回给定初值。
     TargetVariable {
+        /// 按此单位的名称表查询，适合跨单位读取。
         target: Target,
+        /// 变量完整名称，含装配时添加的前缀。
         key: String,
+        /// 仅在已找到单位但变量缺值时使用，已有的零值会保留。
         default: f64,
     },
     /// 读取当前选人或命中的上下文。
     TargetContext {
+        /// 当前选人、命中或弹射步骤提供的字段。
         field: TargetContextField,
     },
     /// 入场生命上限，独立于战斗中的上限修正。
     InitialMaxHp,
+    /// 求值单位当前的生命上限，含战斗中的修正。
     MaxHp,
+    /// 求值单位当前可恢复到的生命上限。
     RecoverableHpCap,
+    /// 求值单位累计损失的生命量。
     AccumulatedHpLoss,
     /// 直接返回有限常量。
     Constant {
@@ -102,19 +153,21 @@ pub enum Expression {
     },
     /// 按名称读取单位持久变量。
     Variable {
-        /// 单位或临时作用域中的变量名。
+        /// 求值单位的完整变量名，缺值时返回错误。
         key: String,
     },
     /// 读取单位持久变量，尚未写入时使用指定初值。
     VariableOrDefault {
+        /// 求值单位的完整变量名。
         key: String,
+        /// 仅在缺值时使用，已有的零值会保留。
         default: f64,
     },
-    /// 读取最内层匹配调用帧中的临时变量。
+    /// 读取求值单位最内层匹配调用帧的临时变量。该帧缺值时直接报错，外层同名值被遮蔽。
     ScopedVariable {
         /// 临时变量所属调用范围。
         scope: DynamicScope,
-        /// 单位或临时作用域中的变量名。
+        /// 本次调用中的临时变量名。
         key: String,
     },
     /// 计算两侧之和。
@@ -140,14 +193,16 @@ pub enum Expression {
     },
     /// 计算左侧除以右侧，分母为零时返回错误。
     Divide {
-        /// 左侧表达式。
+        /// 分母有效且非零时才求值的分子。
         left: Box<Self>,
-        /// 右侧表达式。
+        /// 优先求值的分母，正零和负零均会触发错误。
         right: Box<Self>,
     },
     /// 取两侧数值的较小值。
     Minimum {
+        /// 先求值的候选项。
         left: Box<Self>,
+        /// 左侧求值成功后参与比较的候选项。
         right: Box<Self>,
     },
     /// 取两侧数值的较大值。
@@ -157,7 +212,7 @@ pub enum Expression {
         /// 右侧表达式。
         right: Box<Self>,
     },
-    /// 向下取整。
+    /// 向下取整，例如 `-1.2` 得到 `-2.0`。
     Floor {
         /// 要写入、计算或应用的数值。
         value: Box<Self>,
@@ -176,19 +231,28 @@ pub enum Expression {
 pub enum TargetHealthField {
     /// 当前尚可吸收的全部护盾量。
     Shield,
+    /// 当前生命值，护盾另计。
     Hp,
+    /// 战斗中经修正的生命上限。
     MaxHp,
+    /// 当前可恢复到的生命上限。
     RecoverableHpCap,
+    /// 目标累计损失的生命量。
     AccumulatedHpLoss,
 }
 
 /// 目标和命中序号从 1 开始，距离以同排站位格数计。
+///
+/// 需要当前目标和选人上下文。缺少字段所需的主目标、命中或弹射信息时返回错误。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum TargetContextField {
+    /// 当前目标是主目标时返回 1，否则返回 0。
     IsPrimary,
+    /// 当前目标在本次选人结果中的序号。
     TargetIndex,
+    /// 当前命中的序号，要求已进入命中步骤。
     HitIndex,
     /// 本轮弹射的段号，从 1 开始。
     BounceIndex,
@@ -196,6 +260,7 @@ pub enum TargetContextField {
     PreviousHits,
     /// repeat_factor 的 PreviousHits 次方，首次命中为 1。
     RepeatFactor,
+    /// 主目标锚点与当前目标的槽位差绝对值，要求双方同阵营、同排且都有队列站位。
     Distance,
 }
 
@@ -235,17 +300,57 @@ pub(crate) struct HealthValues {
 }
 
 impl Expression {
+    /// 构造读取求值单位基本区属性的表达式。需要额外区时用 [`Self::Attribute`] 指定 [`Read::Total`]。
     pub fn attribute(stat: Attribute) -> Self {
         Self::Attribute {
             stat,
             read: Read::default(),
         }
     }
-    /// 使用名称查询计算表达式。局部编号需要持有者上下文，缺少上下文时返回错误。
+    /// 用 `lookup` 逐次查询具名持久变量并计算结果。
+    ///
+    /// 每访问一个具名变量节点就查询一次，同名节点也各自查询。缺值时仅
+    /// [`Self::VariableOrDefault`] 可使用默认值。临时变量、局部编号和战斗数据在此入口不可用。
+    /// 缺值、非有限结果或除零时返回错误。可修正输入后重新求值，已执行的回调副作用会保留。
+    ///
+    /// ```
+    /// # use battle_core::expression::Expression;
+    /// let ratio = Expression::Divide {
+    ///     left: Box::new(Expression::Variable { key: "hp".into() }),
+    ///     right: Box::new(Expression::Variable { key: "cap".into() }),
+    /// };
+    /// let error = ratio.evaluate(&|key| {
+    ///     assert_eq!(key, "cap");
+    ///     Some(0.0)
+    /// }).unwrap_err();
+    /// assert_eq!(error, "dynamic division by zero");
+    /// ```
     pub fn evaluate(&self, lookup: &impl Fn(&str) -> Option<f64>) -> Result<f64, String> {
         self.evaluate_with_scopes(lookup, &|_, _| None)
     }
-    /// 分别查询具名持久变量与临时调用帧。此入口没有持有者布局，无法解析局部编号。
+    /// 用 `lookup` 查询具名持久变量，用 `scoped` 按调用范围和名称查询临时变量。
+    ///
+    /// 调用方提供当前求值单位的两种查询。临时查询返回 `None` 时直接报错，
+    /// 即使持久变量中存在同名值。其余求值顺序和错误与 [`Self::evaluate`] 相同。
+    /// 局部编号需要持有者布局，[`Self::LocalVariableOrDefault`] 在此入口也会报错。
+    ///
+    /// ```
+    /// use battle_core::{dynamic_scope::DynamicScope, expression::Expression};
+    ///
+    /// let delta = Expression::Subtract {
+    ///     left: Box::new(Expression::Variable { key: "count".into() }),
+    ///     right: Box::new(Expression::ScopedVariable {
+    ///         scope: DynamicScope::Ability,
+    ///         key: "count".into(),
+    ///     }),
+    /// };
+    /// let saved = |key: &str| (key == "count").then_some(5.0);
+    /// let current = |scope, key: &str| {
+    ///     (scope == DynamicScope::Ability && key == "count").then_some(2.0)
+    /// };
+    /// assert_eq!(delta.evaluate_with_scopes(&saved, &current).unwrap(), 3.0);
+    /// assert!(delta.evaluate(&saved).is_err());
+    /// ```
     pub fn evaluate_with_scopes(
         &self,
         lookup: &impl Fn(&str) -> Option<f64>,

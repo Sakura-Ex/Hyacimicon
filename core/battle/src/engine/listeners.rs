@@ -3,6 +3,14 @@
 //! 事件按结算时点索引，同优先级的效果沿用声明顺序。护盾吸收前的伤害、死亡监听后的
 //! 复活机会及回合计时各有明确的参数和返回值，不借用含义不同的公开战斗事件。
 //! 登记仅发生在组装或入场阶段。分支会话复制计数和下标，回调不捕获可变状态。
+//!
+//! 场景用 [Mechanics::register_trigger] 登记瞬时响应，将持续条件写入
+//! [Mechanics::persistent_listeners]。建场时 [Registry] 把事件分成到期链和响应链，
+//! 并把持续请求解析为持有者与动作下标。事件分派先结清到期项，再逐项执行响应。
+//!
+//! 会话在结算边界先执行一条就绪的直接效果，处理退场、阶段切换和补位后从头复查。
+//! 直接效果结清后再尝试排队。名单更新、请求入队和执行时选人各有独立时点，
+//! 具体绑定规则见 [OrderedSource]。
 use super::*;
 mod ordered;
 use ordered::OrderedWatch;
@@ -10,12 +18,16 @@ use ordered::OrderedWatch;
 /// 同一事件分别索引触发和到期，链尾使用 usize::MAX，新增登记不会把旧链尾变成监听。
 #[derive(Clone, Copy)]
 pub(super) struct EventHooks {
+    /// 本事件的首条响应在登记表中的下标。
     pub(super) first: usize,
+    /// 以本事件计时的首条监听下标，先于响应链遍历。
     pub(super) expiry: usize,
+    /// 即使没有响应，也要检查状态寿命。
     pub(super) ticks_modifiers: bool,
 }
 
 impl EventHooks {
+    /// 判断此事件是否有分派工作，具体实例的剩余次数在遍历时检查。
     pub(super) fn active(self) -> bool {
         self.first != usize::MAX || self.expiry != usize::MAX || self.ticks_modifiers
     }
@@ -24,7 +36,9 @@ impl EventHooks {
 /// 单位按场景 ID 匹配当前实例，传统召唤物按本场登记的轴位绑定。
 #[derive(Clone, Copy)]
 pub(super) enum HookOwner {
+    /// 由事件主体或场上成员查找同名实例。
     UnitById,
+    /// 按召唤轴独立计次，执行效果时通过主人读取属性。
     Summon(SummonId),
 }
 
@@ -33,9 +47,13 @@ pub(super) enum HookOwner {
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
+    /// 动作名称或计时条键在本场名称表中的编号，省略时不限名称。
     pub(super) source_name: Option<EventNameId>,
+    /// 决定运行时如何定位持有者与计数器。
     pub(super) owner: HookOwner,
+    /// 同一响应事件的下一条登记。
     pub(super) next: usize,
+    /// 同一寿命事件的下一条登记，顺序独立于响应链。
     pub(super) next_expiry: usize,
     /// 召唤轴的时钟，或每个单位实例入场时使用的初值。
     pub(super) clock: HookClock,
@@ -44,6 +62,7 @@ pub(super) struct Hook<'a> {
 }
 
 #[derive(Clone, Copy)]
+/// 一条监听的次数与期限。任一耗尽都会停用该监听。
 pub(super) struct HookClock {
     /// 剩余触发次数，None 表示无限，Some(0) 表示停用。
     pub(super) remaining: Option<u32>,
@@ -52,6 +71,7 @@ pub(super) struct HookClock {
 }
 
 impl HookClock {
+    /// 在匹配的寿命事件上扣减一次。调用方须保证启用中的监听具有正数期限。
     pub(super) fn tick(&mut self) {
         if self.remaining != Some(0) {
             self.duration -= 1;
@@ -63,6 +83,7 @@ impl HookClock {
 }
 
 impl<'a> Hook<'a> {
+    /// 传入本场单位下标，首次访问时复制初值。召唤轴和无限期不限次的规则直接使用登记值。
     pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
         if matches!(self.owner, HookOwner::Summon(_))
             || (self.spec.uses == 0 && self.spec.expires_on.is_none())
@@ -76,10 +97,15 @@ impl<'a> Hook<'a> {
 /// 伤害修正完成、护盾吸收前的读数。召唤攻击沿用战斗中已解析的来源。
 #[derive(Clone, Copy)]
 pub(super) struct CalculatedDamage<'e> {
+    /// 已解析的伤害来源下标。
     pub actor: usize,
+    /// 本次实际承伤单位的下标。
     pub victim: usize,
+    /// 产生本击的动作名称。
     pub action: &'e str,
+    /// 护盾吸收前的伤害量，尚未按剩余生命截断。
     pub amount: f64,
+    /// 本击是否为真实伤害。
     pub real: bool,
 }
 
@@ -89,19 +115,28 @@ type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize);
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
+    /// 将场景声明同时接入响应链和可选的到期链。
     Trigger(&'a Trigger),
+    /// 标记需要推进状态寿命的事件，重复登记沿用同一标记。
     ModifierClock(BattleEvent),
+    /// 护盾吸收前依次传递同一份伤害读数。
     Damage(IndependentId, DamageFn<F>),
+    /// 死亡清理后尝试复活，返回真时停止询问。
     AfterDeath(IndependentId, DeathFn<F>),
+    /// 推进独立单位维护的回合计时。
     TurnClock(IndependentId, TickFn<F>),
 }
 
 #[derive(Clone)]
+/// 本场战斗的事件索引、持续监听和独立单位回调。分支独立维护名单与运行标记。
 pub(super) struct Registry<'a, F> {
     /// 参演角色的属性查询与类型化监听共用一份只读索引，分支会话共享。
     pub(super) performers: std::sync::Arc<performers::Index<'a>>,
+    /// 按声明顺序复查的直接效果。
     effects: Vec<EffectWatch<'a>>,
+    /// 按声明顺序申请的动作，执行顺序由调度器决定。
     pub(super) persistent: Vec<RequestWatch<'a>>,
+    /// 由持续请求的有序监听下标访问，每条规则维护自己的候选。
     ordered: Vec<OrderedWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
@@ -112,6 +147,8 @@ pub(super) struct Registry<'a, F> {
 }
 
 impl<'a, F> Registry<'a, F> {
+    /// 校验监听期限和状态寿命，绑定参战者、动作及有序选人规则。
+    /// 持续响应重名、动作不匹配或排序不支持时返回错误。修正场景后重新建场。
     pub(super) fn new(
         scenario: &'a Scenario,
         units: &mut [state::CombatUnit<'a>],
@@ -303,6 +340,7 @@ impl<'a, F> Registry<'a, F> {
         Ok(registry)
     }
 
+    /// 事件监听插入链首，建场时按分派顺序逆序登记。独立单位回调追加到对应列表末尾。
     pub(super) fn register(&mut self, subscription: Subscription<'a, F>) {
         match subscription {
             Subscription::ModifierClock(event) => {
@@ -333,6 +371,7 @@ impl<'a, F> Registry<'a, F> {
         }
     }
 
+    /// 召唤轴建立后，将同名持有者的全部监听绑定到本场轴位。
     pub(super) fn bind_summon(&mut self, name: &str, id: SummonId) {
         for hook in &mut self.hooks {
             if hook.spec.owner == name {
@@ -341,12 +380,14 @@ impl<'a, F> Registry<'a, F> {
         }
     }
 
+    /// 判断是否需要分派，包括仅用于推进寿命的事件。
     pub(super) fn observes(&self, event: BattleEvent) -> bool {
         self.by_event[event as usize].active()
     }
 }
 
 impl<F> State<'_, F> {
+    /// 按登记顺序通知独立单位。首个错误中止后续回调，先前回调写入的状态保留。
     pub(super) fn notify_calculated_damage(
         &mut self,
         damage: CalculatedDamage<'_>,
@@ -373,6 +414,7 @@ impl<F> State<'_, F> {
         Ok(false)
     }
 
+    /// 在单位自然回合结束或配置的本人动作结束时，按登记顺序传递本次计时单位的下标。
     pub(super) fn notify_turn_clock(&mut self, actor: usize) {
         for i in 0..self.listeners.turn_clock.len() {
             let (owner, callback) = self.listeners.turn_clock[i];
@@ -397,8 +439,11 @@ pub(super) struct RequestWatch<'a> {
     pub(super) action: ActionId,
     condition: &'a Condition,
     kind: RequestKind,
+    /// 有序监听表中的下标。普通持续请求省略。
     pub(super) ordered: Option<usize>,
+    /// 为真时要求有可选敌人，否则要求有存活敌人。具体候选另行检查。
     needs_enemy_target: bool,
+    /// 当前响应执行中，阻止嵌套事件再次申请同一响应。
     pub(super) running: bool,
 }
 
@@ -421,7 +466,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(false)
     }
 
-    /// 普通事件可以先申请同一动作。持续监听与事件共用一份排队和执行状态。
+    /// 普通事件可以先申请同一动作。按执行者、动作下标和请求方式匹配同一持续监听。
+    /// 终结技重放、传统召唤物和未选招的请求单独调度。
     pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
         if request.target_policy == state::TargetPolicy::ReplayUltimate {
             return None;
@@ -469,7 +515,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.condition(w.actor, w.condition)?)
     }
     /// 仅在完整结算边界复查。每个动作最多保留一份请求，不在嵌套回调中递归出手。
-    /// 若成功入队时触发了回调，则立即返回 true，由会话重新结算清场、阶段和补位。
+    /// 若纯效果成功入队且需分派入队事件，则立即返回真，由会话重新结算清场、阶段和补位。
+    /// 返回假表示本轮扫描完成，此时队列中仍可能有新增请求。
     pub(super) fn check_persistent_requests(&mut self) -> Result<bool, String> {
         self.refresh_ordered()?;
         for index in 0..self.listeners.persistent.len() {
