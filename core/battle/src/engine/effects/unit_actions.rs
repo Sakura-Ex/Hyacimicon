@@ -213,7 +213,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
             self.state
                 .resolve_hit(i.into(), victim, self.action, DamageResult::plain(amount));
         self.state.damage_attack_type = previous;
-        result
+        result.map(|_| ())
     }
 }
 
