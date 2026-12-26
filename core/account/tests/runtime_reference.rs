@@ -44,6 +44,71 @@ fn loads_an_external_snapshot_and_converts_an_empty_account() {
 }
 
 #[test]
+fn counts_only_equipped_instances_and_effective_mapped_groups() {
+    use account_core::{
+        RelicInstance, RelicMainStat, RelicSlot,
+        playable::{PlayableRelicGroup, PlayableRelics},
+        reference::RelicGroupTemplate,
+    };
+
+    let inventory: Vec<_> = [
+        (RelicSlot::Head, RelicMainStat::Hp, "101"),
+        (RelicSlot::Hands, RelicMainStat::Atk, "101"),
+        (RelicSlot::Body, RelicMainStat::CritRate, "101"),
+        (RelicSlot::Feet, RelicMainStat::Spd, "102"),
+        (RelicSlot::Feet, RelicMainStat::Spd, "101"),
+        (RelicSlot::PlanarSphere, RelicMainStat::Hp, "308"),
+        (RelicSlot::LinkRope, RelicMainStat::Atk, "308"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (slot, mainstat, set))| RelicInstance {
+        instance_id: i.to_string(),
+        set_id: set.into(),
+        slot,
+        rarity: 5,
+        level: 15,
+        mainstat,
+        substats: BTreeMap::new(),
+    })
+    .collect();
+    let owned = |ids: &[&str]| PlayableRelicGroup::Owned {
+        instance_ids: ids.iter().map(|id| (*id).into()).collect(),
+    };
+    let equipped = |outer: &[&str], planar| PlayableRelics::Partitioned {
+        outer: owned(outer),
+        planar,
+    };
+    let mixed = ["0", "1", "2", "3"];
+    let mapped = PlayableRelicGroup::Mapped {
+        configuration: RelicGroupTemplate {
+            set_id: "308".into(),
+            stats: BTreeMap::new(),
+        },
+    };
+    let expected = BTreeMap::from([("101", 3), ("102", 1), ("308", 2)]);
+    let selected = equipped(&mixed, mapped);
+    assert_eq!(selected.set_counts(&inventory).unwrap(), expected);
+    assert!(selected.set_counts(&inventory[..3]).is_err());
+
+    let complete = equipped(&mixed, owned(&["6", "5"]));
+    assert_eq!(complete.set_counts(&inventory).unwrap(), expected);
+
+    // 回读后的内圈误用外圈的头部，不能把三件过客凑成四件。
+    let invalid = equipped(&mixed, owned(&["0", "6"]));
+    let reloaded: PlayableRelics =
+        serde_json::from_slice(&serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(reloaded.set_counts(&inventory).is_err());
+    for ids in [["0", "1", "2", "0"], ["0", "1", "3", "4"]] {
+        assert!(
+            equipped(&ids, owned(&["5", "6"]))
+                .set_counts(&inventory)
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn missing_and_invalid_files_identify_the_failed_path() {
     let root = root();
     let missing = root.join("missing.json");

@@ -24,6 +24,10 @@ sha2.workspace = true
 rand_chacha = { workspace = true, features = ["std"] }
 rand_core.workspace = true
 
+[dev-dependencies]
+account-core = { path = "../account" }
+serde_json.workspace = true
+
 [[bin]]
 name = "hcwa-battle"
 path = "src/main.rs"

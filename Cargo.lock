@@ -24,6 +24,7 @@ dependencies = [
 name = "battle-core"
 version = "0.1.0"
 dependencies = [
+ "account-core",
  "currency-wars-rules",
  "rand_chacha",
  "rand_core",

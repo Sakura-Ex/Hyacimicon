@@ -6,6 +6,7 @@ mod common;
 mod diagnostics;
 mod effects;
 mod interactions;
+mod relics;
 mod session;
 mod timeline;
 mod variables;

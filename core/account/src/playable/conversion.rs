@@ -1,6 +1,10 @@
 //! 将原始账号、试用模板和共用规则展开为完整游玩配置。
 
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +53,92 @@ impl fmt::Display for ConversionError {
 
 impl Error for ConversionError {}
 
+const OUTER_SLOTS: &[RelicSlot] = &[
+    RelicSlot::Head,
+    RelicSlot::Hands,
+    RelicSlot::Body,
+    RelicSlot::Feet,
+];
+const PLANAR_SLOTS: &[RelicSlot] = &[RelicSlot::PlanarSphere, RelicSlot::LinkRope];
+
+fn owned_relic<'a>(
+    inventory: &'a [RelicInstance],
+    id: &str,
+) -> Result<&'a RelicInstance, ConversionError> {
+    inventory
+        .iter()
+        .find(|relic| relic.instance_id == id)
+        .ok_or_else(|| ConversionError(format!("遗器 {id} 不存在")))
+}
+
+impl PlayableRelics {
+    /// 统计生效配装的套装件数，供静态面板和战斗组装共用。
+    ///
+    /// 原装从同一账号的 [`PlayableAccount::owned_relics`] 查实例，映射和试用采用整圈模板。
+    /// 保留散件和三件的实际件数，调用方按套装要求判断激活档位。
+    ///
+    /// # 错误
+    ///
+    /// 原装件数不符、部位重复或不属于该圈、库存中找不到所选实例时返回错误。
+    ///
+    /// ```
+    /// use account_core::{playable::PlayableRelics, reference::TrialRelics};
+    /// let relics = PlayableRelics::TrialAggregate {
+    ///     configuration: TrialRelics {
+    ///         outer_set_id: "101".into(),
+    ///         planar_set_id: "308".into(),
+    ///         stats: Default::default(),
+    ///     },
+    /// };
+    /// let counts = relics.set_counts(&[])?;
+    /// assert_eq!((counts["101"], counts["308"]), (4, 2));
+    /// # Ok::<(), account_core::playable::conversion::ConversionError>(())
+    /// ```
+    pub fn set_counts<'a>(
+        &'a self,
+        inventory: &'a [RelicInstance],
+    ) -> Result<BTreeMap<&'a str, u8>, ConversionError> {
+        let mut counts = BTreeMap::new();
+        match self {
+            Self::TrialAggregate { configuration } => {
+                counts.insert(configuration.outer_set_id.as_str(), OUTER_SLOTS.len() as u8);
+                *counts
+                    .entry(configuration.planar_set_id.as_str())
+                    .or_default() += PLANAR_SLOTS.len() as u8;
+            }
+            Self::Partitioned { outer, planar } => {
+                for (group, slots) in [(outer, OUTER_SLOTS), (planar, PLANAR_SLOTS)] {
+                    match group {
+                        PlayableRelicGroup::Mapped { configuration } => {
+                            *counts.entry(configuration.set_id.as_str()).or_default() +=
+                                slots.len() as u8;
+                        }
+                        PlayableRelicGroup::Owned { instance_ids } => {
+                            if instance_ids.len() != slots.len() {
+                                return Err(ConversionError(format!(
+                                    "原装遗器应有 {} 件",
+                                    slots.len()
+                                )));
+                            }
+                            let mut remaining: BTreeSet<_> = slots.iter().copied().collect();
+                            for id in instance_ids {
+                                let relic = owned_relic(inventory, id)?;
+                                if !remaining.remove(&relic.slot) {
+                                    return Err(ConversionError(format!(
+                                        "遗器 {id} 部位重复或不属于该圈"
+                                    )));
+                                }
+                                *counts.entry(relic.set_id.as_str()).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(counts)
+    }
+}
+
 /// 展开全部玩法角色的行迹、光锥、遗器和静态面板，保留原始账号。
 pub fn convert_playable_account(
     raw: &RawAccount,
@@ -96,7 +186,6 @@ pub fn convert_playable_account(
                 ConversionError(format!("缺少光锥 {} 的基础数据", light_cone.light_cone_id))
             })?;
         let mut values = AttributeValues::new();
-        let mut sets = BTreeMap::<String, u8>::new();
         let relics = if let Some(character) = owned {
             let mapping = data
                 .mappings
@@ -112,17 +201,12 @@ pub fn convert_playable_account(
                             mapped = true;
                             continue;
                         };
-                        let relic = raw
-                            .relics
-                            .iter()
-                            .find(|entry| &entry.instance_id == instance_id)
-                            .ok_or_else(|| ConversionError(format!("遗器 {instance_id} 不存在")))?;
+                        let relic = owned_relic(&raw.relics, instance_id)?;
                         mapped |= relic.level < super::RELIC_MAPPING_LEVEL;
                         originals.push(relic);
                     }
                     if mapped {
                         panel::add_values(&mut values, &template.stats);
-                        *sets.entry(template.set_id.clone()).or_default() += slots.len() as u8;
                         Ok(PlayableRelicGroup::Mapped {
                             configuration: template.clone(),
                         })
@@ -130,39 +214,25 @@ pub fn convert_playable_account(
                         let mut instance_ids = Vec::with_capacity(slots.len());
                         for relic in originals {
                             add_owned_relic(relic, data, &mut values)?;
-                            *sets.entry(relic.set_id.clone()).or_default() += 1;
                             instance_ids.push(relic.instance_id.clone());
                         }
                         Ok(PlayableRelicGroup::Owned { instance_ids })
                     }
                 };
             PlayableRelics::Partitioned {
-                outer: group(
-                    &[
-                        RelicSlot::Head,
-                        RelicSlot::Hands,
-                        RelicSlot::Body,
-                        RelicSlot::Feet,
-                    ],
-                    &mapping.outer,
-                )?,
-                planar: group(
-                    &[RelicSlot::PlanarSphere, RelicSlot::LinkRope],
-                    &mapping.planar,
-                )?,
+                outer: group(OUTER_SLOTS, &mapping.outer)?,
+                planar: group(PLANAR_SLOTS, &mapping.planar)?,
             }
         } else {
             panel::add_values(&mut values, &trial.relics.stats);
-            *sets.entry(trial.relics.outer_set_id.clone()).or_default() += 4;
-            *sets.entry(trial.relics.planar_set_id.clone()).or_default() += 2;
             PlayableRelics::TrialAggregate {
                 configuration: trial.relics.clone(),
             }
         };
-        for (set_id, pieces) in sets {
+        for (set_id, pieces) in relics.set_counts(&raw.relics)? {
             let properties = data
                 .set_properties
-                .get(&set_id)
+                .get(set_id)
                 .ok_or_else(|| ConversionError(format!("缺少套装 {set_id} 的常驻属性资料")))?;
             for (required, stats) in properties {
                 if pieces >= *required {

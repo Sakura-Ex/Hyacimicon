@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod engine;
 pub mod mechanics;
 pub mod model;
+pub mod relics;
 pub mod variables;
 
 pub use mechanics::{dynamic_scope, elements, expression, math, modifiers, weakness};
