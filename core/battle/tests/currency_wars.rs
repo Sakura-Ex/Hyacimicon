@@ -12,6 +12,7 @@ mod blade_lineup;
 mod blade_sp;
 mod boothill;
 mod castorice;
+mod cerydra;
 mod cipher;
 mod clara;
 mod combo;

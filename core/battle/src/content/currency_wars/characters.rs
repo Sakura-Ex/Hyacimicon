@@ -89,6 +89,7 @@ pub(crate) mod erudition {
     pub(crate) mod the_herta;
 }
 pub(crate) mod harmony {
+    pub(crate) mod cerydra;
     pub(crate) mod hanya;
     pub(crate) mod robin;
     pub(crate) mod sparkle;

@@ -253,4 +253,6 @@ S2 击破羁绊 200502 按 4.8.0 的 GridFightTraitLayer、GridFightTraitMazebuf
 
 手写场景在 `Mechanics::required_enemy_marks` 中按施放者和动作登记修饰器。手动提交、自动选敌和额外请求都检查主目标是否带有该施放者的标记。用 `VulnerabilityFromSource` 把易伤限定到施加者的攻击。
 
+对敌普攻和战技在主目标确定后分派 `BeforeActionCopy`。在该窗口请求 `CopyAction` 可先执行一次免费副本，用 `Condition::CopiedAction` 区分副本和原动作。副本结束后，重新检查施放资格、剩余额度、费用和目标。以自己为目标但带有对敌效果的动作需登记在 `self_target_actions`，见[复制动作测试](../../../core/battle/tests/effects/action_copy.rs)。
+
 `ImplantRandomWeakness` 以单属性修饰器作为候选。建场时校验候选并绑定编号，执行时排除天然弱点，再按当前附加弱点和缺失属性分配权重。用 `WeaknessCount` 读取去重后的种类数。手写用例见[目标状态测试](../../../core/battle/tests/effects/targeted_status.rs)。

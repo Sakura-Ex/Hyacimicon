@@ -70,6 +70,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok((!bindings.is_empty()).then(|| Arc::new(bindings)))
     }
 
+    pub(in crate::engine) fn away_during_form(&self, actor: UnitId) -> bool {
+        self.units[actor.index()].absent
+            && self
+                .form
+                .as_ref()
+                .is_some_and(|form| form.away.contains(&actor))
+    }
+
     fn active_form(&self, actor: UnitId) -> Option<&Form<'a>> {
         self.form.as_ref().filter(|form| form.entity == actor)
     }
@@ -330,6 +338,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.units[i.index()].absent = false;
         }
         self.return_form_values(&form)?;
+        if self.listeners.observes(BattleEvent::FormExit) {
+            self.dispatch(
+                BattleEvent::FormExit,
+                Some(owner),
+                Some((&rule.finisher).into()),
+            )?;
+        }
         trace!(
             self,
             "form_exit",

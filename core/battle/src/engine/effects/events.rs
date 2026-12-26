@@ -89,9 +89,10 @@ impl<F: DamageFormula> State<'_, F> {
         let source = subject.map(Source::Unit);
         let target = match event {
             BattleEvent::EnemyEntered | BattleEvent::ToughnessRecovered => subject,
-            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
-                self.bound_target
-            }
+            BattleEvent::BeforeActionCopy
+            | BattleEvent::ActionStart
+            | BattleEvent::BeforeSkillUse
+            | BattleEvent::ActionEnd => self.bound_target,
             _ => None,
         };
         self.dispatch_event(

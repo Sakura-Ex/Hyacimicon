@@ -51,6 +51,10 @@ pub enum BattleEvent {
     TurnEnd,
     /// 完整动作付费后开始执行时分派。
     ActionStart,
+    /// 对敌普攻或战技已确定目标，原动作尚未开始。监听器可用 `Effect::CopyAction` 请求先执行一次副本。
+    BeforeActionCopy,
+    /// 临时形态退出，原队员返回并完成资源回写后，以原持有者为事件主体分派。
+    FormExit,
     /// 开始执行技能效果列表前分派。
     BeforeSkillUse,
     /// 显式攻击实例开始，或动作首次执行攻击段。

@@ -24,12 +24,15 @@ fn rain(b: &CharacterBuild, skill: f64) -> Action {
     };
     let mut out = vec![
         set(SPENT, spent),
-        set(
-            SCOURGE,
-            Expr::Subtract {
-                left: var(SCOURGE).into(),
-                right: var(SPENT).into(),
-            },
+        when(
+            not(Condition::CopiedAction),
+            vec![set(
+                SCOURGE,
+                Expr::Subtract {
+                    left: var(SCOURGE).into(),
+                    right: var(SPENT).into(),
+                },
+            )],
         ),
         Effect::Dispel {
             kind: StatusKind::Debuff,
@@ -324,6 +327,7 @@ pub(super) fn install(
     };
     scene.register_khaslana(
         form,
+        GUARD_ACTION,
         listeners,
         &[(COUNTER.name(), InsertAbilityPriority::Attack)],
     )

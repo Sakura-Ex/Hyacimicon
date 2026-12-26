@@ -1030,7 +1030,34 @@ const ANAXA: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const CERYDRA: CharacterRegistration = CharacterRegistration {
+    id: 1412,
+    #[cfg(feature = "diagnostics")]
+    name: "刻律德菈",
+    base_id: 1412,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::content::characters::harmony::cerydra::install_with(scene, build, team, None)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    CERYDRA,
+    CharacterRegistration {
+        id: 141202,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 65.,
+        install: crate::content::currency_wars::characters::harmony::cerydra::install,
+        ..CERYDRA
+    },
     ANAXA,
     CharacterRegistration {
         id: 140502,

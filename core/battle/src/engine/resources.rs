@@ -79,6 +79,9 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
+        if target == Target::SelfUnit && self.away_during_form(actor) {
+            return self.change_energy(actor, actor, action, amount, origin);
+        }
         self.for_each_effect_target(actor, action, target, |state, i| {
             state.change_energy(actor, i, action, amount, origin)
         })

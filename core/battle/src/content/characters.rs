@@ -38,6 +38,7 @@ pub(crate) mod elation;
 pub(crate) mod erudition;
 pub(crate) mod hunt;
 pub(crate) mod harmony {
+    pub(crate) mod cerydra;
     pub(crate) mod hanya;
     pub(crate) mod robin;
     pub(crate) mod sparkle;

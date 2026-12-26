@@ -60,6 +60,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn register_khaslana(
         &mut self,
         form: Transformation,
+        self_target: crate::content::prelude::ActionKey,
         listeners: Vec<(i32, Trigger)>,
         inserts: &[(&str, InsertAbilityPriority)],
     ) -> Result<(), String> {
@@ -74,6 +75,11 @@ impl CharacterSetup<'_> {
                 self.owner()
             ));
         }
+        self.mechanics
+            .self_target_actions
+            .entry(form.entity_id)
+            .or_default()
+            .insert(self_target.into());
         for &(action, at) in inserts {
             self.mechanics
                 .set_insert_ability_priority(form.entity_id, action, at);

@@ -258,13 +258,24 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_damage +=
                         modifiers.delta(Property::SkillOrUltimateCritDamageAgainstSlowed)?;
                 }
-                if direct
-                    && self.attack.owner == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| a.kind == ActionKind::Skill)
-                {
-                    attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
+                if direct && self.attack.owner == Some(actor) {
+                    match self.current_action.map(|a| a.kind) {
+                        Some(ActionKind::Skill) => {
+                            attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
+                            attacker.resistance_penetration +=
+                                modifiers.delta(Property::SkillResistancePenetration)?;
+                            attacker.defense_ignore +=
+                                modifiers.delta(Property::SkillDefenseIgnore)?;
+                        }
+                        Some(ActionKind::Basic) => {
+                            attacker.crit_damage += modifiers.delta(Property::BasicCritDamage)?;
+                            attacker.resistance_penetration +=
+                                modifiers.delta(Property::BasicResistancePenetration)?;
+                            attacker.defense_ignore +=
+                                modifiers.delta(Property::BasicDefenseIgnore)?;
+                        }
+                        _ => {}
+                    }
                 }
                 attacker.damage_bonus += modifiers.sum_matching(|property| match property {
                     Property::DamageBonusAgainstDot(element) => {

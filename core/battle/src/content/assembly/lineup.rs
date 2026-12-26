@@ -271,6 +271,8 @@ pub struct TeamBuild {
     pub march_7th_hunt_growth: f64,
     /// S2 后台巡猎三月七开场拜师的前台队员实例。
     pub march_7th_hunt_master: Option<UnitId>,
+    /// 秘技开场战技的军功接收者。指定时须为参战的前台角色，省略时选首位前台。
+    pub cerydra_target: Option<UnitId>,
     /// S2 赛飞儿入战前累计的翻飞之币充能，战后从本人 `cipher/coins` 读取含初值的总数。
     pub cipher_coins: u32,
     /// 运营层按本场生效的 511 专属奇美拉提供的基础充能。仅参与记账倍率计算，跨战累计另存。
@@ -309,6 +311,7 @@ pub struct TeamBuild {
 
 pub(crate) struct Team {
     base_ids: BTreeMap<UnitId, u32>,
+    pub form_ids: BTreeMap<UnitId, u32>,
     ranks: Vec<(u32, u8)>,
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
@@ -604,6 +607,7 @@ impl Scenario {
         let mut slots = vec![None; scene.allies.len()];
         let mut team = Team {
             base_ids: BTreeMap::new(),
+            form_ids: BTreeMap::new(),
             ranks: Vec::new(),
             input,
             elements: BTreeMap::new(),
@@ -766,6 +770,7 @@ impl Scenario {
         )?;
         for &(i, build, reg) in &registered {
             team.base_ids.insert(build.owner, reg.base_id);
+            team.form_ids.insert(build.owner, build.id);
             team.ranks.push((reg.base_id, build.eidolons));
             scene.prepare_character(i, build, reg)?;
             // 先汇总留场角色的容量，再按最终上限生成各档强化动作。

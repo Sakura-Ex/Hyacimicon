@@ -88,6 +88,9 @@ impl Rebinding {
         if let Some(master) = team.march_7th_hunt_master {
             team.march_7th_hunt_master = Some(self.required(master)?);
         }
+        if let Some(target) = team.cerydra_target {
+            team.cerydra_target = Some(self.required(target)?);
+        }
         self.map(&mut team.member_traits)?;
         if let Some(moment) = &mut team.moment {
             self.moment(moment)?;

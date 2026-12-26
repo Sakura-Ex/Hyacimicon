@@ -481,8 +481,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<Targets, String> {
         if target == Target::SelfUnit
-            && self.units[actor.index()].pending_zero
-            && self.event.target == Some(actor)
+            && (self.away_during_form(actor)
+                || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
         {
             return Ok(Targets::One(Some(actor)));
         }
@@ -727,6 +727,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.request_elation(actor, i, punchlines, promoted_multiplier, promoted_share)
                 })?;
             }
+            Effect::CopyAction => self.request_action_copy()?,
             Effect::ReplayUltimateOrExtraTurn => self.replay_ultimate_or_extra_turn()?,
             Effect::ElationAdditionalDamage {
                 element,

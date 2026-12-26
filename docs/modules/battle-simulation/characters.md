@@ -131,6 +131,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [055 黑天鹅](../../../core/battle/tests/currency_wars/black_swan.rs) | 强化本体 1307、S2 前后台 130702 一至四星，奥迹、揭露、四类持续伤害引爆和后台追击 |
 | [056 波提欧](../../../core/battle/tests/currency_wars/boothill.rs) | 本体 1315、S2 前台 131502 一至四星。对峙、优势口袋、物理弱点、额外击破和全队击破特攻 |
 | [057 那刻夏](../../../core/battle/tests/currency_wars/anaxa.rs) | 本体 1405、S2 前台 140502 一至四星。弱点植入、质性揭露、升华、魔术技巧和 510 号奇美拉 |
+| [058 刻律德菈](../../../core/battle/tests/currency_wars/cerydra.rs) | 本体 1412、S2 141202 一至四星。军功、爵位、奇袭、后台自动授勋与原生连击成员普攻复制 |
 
 桂乃芬的终结技引爆技能和击破灼烧，保留剩余回合。四魂按本人施加的灼烧回能，分摊给其他目标的份额不重复回能。S2 前台普攻的行迹与攻击结束时的赋能分别判定燎印，同一次战技的多段弹射对每名受击者只判定一次赋能。
 
@@ -159,6 +160,10 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 那刻夏按 4.8.0 TurnBasedGameData（1d1c113d0）的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill 和 Anaxa 两套 Ability 核对。施放前主目标已有五种弱点时，普攻或战技可追加一次免费战技。每段命中后植入弱点，后续段数按当前弱点数计算增伤。本体 ComplexSkillAI 的普攻和战技对揭露目标使用 0.8 权重，乘以 Global_FactorGroups 的 100 分后加 80 分。该评分尚未实机校准。可对照[那刻夏技能资料](https://wiki.biligame.com/sr/那刻夏)和[英文机制解析](https://www.prydwen.gg/star-rail/characters/anaxa)。
 
 S2 用 `TeamBuild::anaxa_magic_layers` 接收已积攒的层数。普通战技和额外战技共用计数，每两次施放增加一层，每五层在战技攻击后追加一次随机属性伤害。下一场传入 `anaxa.magic_layers` 总数，余下的单次战技计数留在本场。整局自动回写仍需接入。510 号奇美拉按 GridFightChimeraInfo 和技能说明实现，未找到该表引用的独立脚本，个人与全队战技增幅按同一乘区相加，待实战复核。
+
+刻律德菈按 4.8.0 TurnBasedGameData（1d1c113d0）的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightBackBESkillConfig、GridFightBackRoleRank 及 Cerydra 与 Windfury 脚本核对。秘技通过 `TeamBuild::cerydra_target` 指定前台接收者。充能达到六点时晋升并解除控制，最多保留八点。奇袭先执行副本，再复查原动作和目标。波提欧进入对峙后原战技失效，卡厄斯兰那只复制对敌陨石。参见[奇袭机制解析](https://www.gamersky.com/handbook/202509/2006910_3.shtml)与[那刻夏联动说明](https://www.prydwen.gg/star-rail/characters/cerydra)。
+
+S2 前台沿用本体技能。后台自动选取前台角色，重复授勋共获得三点充能。普攻奇袭按赛季原生连击成员判断。后台军功的暴击伤害随身高层数增加。后台战技按零消耗、零回复处理，复制普攻保留动作自带的战技点收益，待实战核对。
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 

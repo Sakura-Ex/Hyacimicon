@@ -393,6 +393,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub transformations: std::collections::BTreeMap<UnitId, Transformation>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    /// 由施放者指向自身的动作。即使效果中包含对敌攻击，也不参与对敌动作复制。
+    pub self_target_actions: std::collections::BTreeMap<UnitId, std::collections::BTreeSet<String>>,
     /// 本场参战时运营层已确定的羁绊人数和门槛，按运营目录下标排列。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1242,6 +1248,7 @@ impl Default for Mechanics {
             challenge_reduction: None,
             controlled_summons: Default::default(),
             transformations: Default::default(),
+            self_target_actions: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),
