@@ -5,6 +5,7 @@
 //! 修饰器和传统召唤轴可按主人分别命名，效果的归属由实例字段确定。
 #[cfg(test)]
 mod aglaea_tests;
+pub(crate) mod break_trait;
 pub(crate) mod characters;
 pub(crate) mod fire_thief;
 pub(crate) mod soulglad;

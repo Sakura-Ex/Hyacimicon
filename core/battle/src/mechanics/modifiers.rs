@@ -136,12 +136,30 @@ pub enum Property {
     SkillSuperBreak,
     /// 行迹提供的超击破。每组攻击结束时对各目标独立结算，段首转化条件同普通超击破。
     AttackSuperBreak,
+    /// 同组攻击按目标和增益来源分别累计的超击破倍率。
+    TeamSuperBreak,
+    /// 攻击不匹配弱点时保留的削韧比例。多个来源取最大值。
+    IgnoreWeaknessRatio,
+    /// 持有者造成击破伤害时使用的增伤比例。
+    BreakDamageBonus,
     /// 仅在削韧段开始时目标已击破才提供的独立倍率，结界无法提前启用这一项。
     SuperBreakBrokenOnly,
     /// 施加者或目标持有正值时，未破韧的有效削韧段也能转为超击破，倍率由技能和状态提供。
     SuperBreakBeforeBreak,
     /// 正值锁定持有者的韧性。实际扣韧为零，结界仍可按匹配弱点或无视弱点的削韧量转化。
     ToughnessLock,
+    /// 原韧性耗尽后按韧性上限生成一条额外韧性，耗尽后等待原韧性恢复。
+    ExoToughnessRatio,
+    /// 多重韧性生成时，从初始比例和上限比例中扣除的数值。
+    ExoToughnessReduction,
+    /// 多重韧性首条占原韧性上限的比例。多重韧性优先于单条额外韧性。
+    MultiToughnessRatio,
+    /// 本次原韧性耗尽后最多生成的韧条数，含首条。
+    MultiToughnessCount,
+    /// 后一条韧性相对前一条的倍率。
+    MultiToughnessIncrement,
+    /// 多重韧性单条上限相对原韧性上限的比例。
+    MultiToughnessMaxRatio,
     /// 正值抵挡持续伤害以外的伤害。受击结束时用 TriggeredBlockDamage 判断是否消耗。
     BlockDamageExcludeDot,
     /// 持有者造成的超击破伤害提高，同类加算。
@@ -683,6 +701,7 @@ pub(crate) struct SuperBreakGrants {
     pub(crate) segment: Vec<f64>,
     pub(crate) skill: f64,
     pub(crate) trace: f64,
+    pub(crate) team: Vec<(UnitId, f64)>,
 }
 
 #[derive(Clone, Default)]
@@ -1158,6 +1177,21 @@ impl<'a> ModifierBook<'a> {
         Ok(value)
     }
 
+    /// 无视弱点的削韧比例在技能和状态之间取最高值。
+    pub(crate) fn ignore_weakness_ratio(&self, mut ratio: f64) -> Result<f64, String> {
+        for instance in &self.instances {
+            for &(property, value) in &instance.values {
+                if property == Property::IgnoreWeaknessRatio {
+                    if !(0.0..=1.0).contains(&value) {
+                        return Err("invalid ignore weakness ratio".into());
+                    }
+                    ratio = ratio.max(value);
+                }
+            }
+        }
+        Ok(ratio)
+    }
+
     /// 按实例顺序收集本段适用的转化倍率。broken 表示段首实际破韧状态，独立于结界。
     pub(crate) fn super_break_grants(&self, broken: bool) -> Result<SuperBreakGrants, String> {
         let mut grants = SuperBreakGrants::default();
@@ -1168,6 +1202,7 @@ impl<'a> ModifierBook<'a> {
                     Property::SuperBreakBrokenOnly if broken => None,
                     Property::SkillSuperBreak => Some(&mut grants.skill),
                     Property::AttackSuperBreak => Some(&mut grants.trace),
+                    Property::TeamSuperBreak => None,
                     _ => continue,
                 };
                 let ratio = value * f64::from(instance.state.stacks);
@@ -1177,7 +1212,11 @@ impl<'a> ModifierBook<'a> {
                 if let Some(total) = grouped {
                     *total += ratio;
                 } else if ratio > 0. {
-                    grants.segment.push(ratio);
+                    if property == Property::TeamSuperBreak {
+                        grants.team.push((instance.state.source, ratio));
+                    } else {
+                        grants.segment.push(ratio);
+                    }
                 }
             }
         }

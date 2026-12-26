@@ -870,7 +870,14 @@ impl<F: DamageFormula> State<'_, F> {
             defense_ignore: self.attack_defense_ignore(actor)?,
             resistance: self.resistance(victim, resistance)?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
-            damage_bonus: 0.0,
+            damage_bonus: if matches!(phase, BreakPhase::Super(_)) {
+                0.
+            } else {
+                self.units[actor.index()]
+                    .modifiers
+                    .delta(Property::BreakDamageBonus)?
+                    .max(-1.)
+            },
             vulnerability,
             toughness_broken: broken,
             damage_reduction: 0.0,

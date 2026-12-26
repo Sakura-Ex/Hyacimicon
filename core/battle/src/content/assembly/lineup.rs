@@ -794,6 +794,7 @@ impl Scenario {
         if let Some(pair) = &team.input.twin_dragons {
             links.bind_twin_dragons(&lineup, pair, &team.input.imbibitor_lunae)?;
         }
+        crate::content::currency_wars::break_trait::install(scene, &team)?;
         team.install_global_skills(scene, &slots)?;
         scene.install_team_moment(moment)?;
         after_install.finish_listeners(&mut scene.mechanics.triggers)?;

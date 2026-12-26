@@ -579,6 +579,21 @@ const FEIXIAO: CharacterRegistration = CharacterRegistration {
         crate::content::characters::hunt::feixiao::Skills::new(input).install(scene)
     },
 };
+const FUGUE: CharacterRegistration = CharacterRegistration {
+    id: 1225,
+    #[cfg(feature = "diagnostics")]
+    name: "忘归人",
+    growth: STANDARD,
+    base_id: 1225,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::content::characters::nihility::fugue::install,
+};
 const DAHLIA: CharacterRegistration = CharacterRegistration {
     id: 1321,
     #[cfg(feature = "diagnostics")]
@@ -1067,6 +1082,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontReplacement,
         install: crate::content::currency_wars::characters::hunt::feixiao::install,
         ..FEIXIAO
+    },
+    FUGUE,
+    CharacterRegistration {
+        id: 122502,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::content::currency_wars::characters::nihility::fugue::install,
+        ..FUGUE
     },
     DAHLIA,
     CharacterRegistration {

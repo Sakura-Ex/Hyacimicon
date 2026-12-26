@@ -2,6 +2,7 @@
 use super::*;
 use crate::engine::combat::BreakPhase;
 mod super_break;
+use crate::engine::state::ExoToughness;
 use crate::modifiers::{
     ActiveModifier, BreakTick, Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit,
 };
@@ -138,9 +139,67 @@ fn definition(element: Element) -> &'static ModifierDefinition {
     &RULES[element as usize]
 }
 
+impl ExoToughness {
+    /// 原韧性耗尽时确定本轮额外韧性。多重韧性优先，并同时修正首条和上限。
+    fn start(
+        book: &crate::modifiers::ModifierBook<'_>,
+        maximum: Option<f64>,
+    ) -> Result<Self, String> {
+        let multi = book.delta(Property::MultiToughnessRatio)?;
+        let single = book.delta(Property::ExoToughnessRatio)?;
+        if multi <= 0. && single <= 0. {
+            return Ok(Self::default());
+        }
+        let maximum = maximum.ok_or("exo toughness requires max_toughness")?;
+        if !maximum.is_finite() || maximum <= 0. {
+            return Err("exo toughness requires positive finite max_toughness".into());
+        }
+        if multi <= 0. {
+            return Ok(Self {
+                current: finite(maximum * single, "exo toughness")?,
+                ..Self::default()
+            });
+        }
+        let count = book.delta(Property::MultiToughnessCount)?;
+        let multiplier = book.delta(Property::MultiToughnessIncrement)?;
+        let limit = book.delta(Property::MultiToughnessMaxRatio)?;
+        let cut = book.delta(Property::ExoToughnessReduction)?;
+        if !(1.0..=f64::from(u16::MAX)).contains(&count)
+            || count.fract() != 0.
+            || multiplier < 1.
+            || limit < multi
+            || cut < 0.
+            || cut >= multi
+        {
+            return Err("invalid multi toughness count, growth, cap or reduction".into());
+        }
+        let current = finite(maximum * (multi - cut), "multi toughness")?;
+        let cap = finite(maximum * (limit - cut), "multi toughness cap")?;
+        Ok(Self {
+            current,
+            next: (current * multiplier).min(cap),
+            multiplier,
+            cap,
+            remaining: count as u16 - 1,
+        })
+    }
+
+    /// 当前条耗尽后切换到下一条，最后一条耗尽时清空。
+    fn advance(&mut self) {
+        if self.remaining == 0 {
+            *self = Self::default();
+        } else {
+            self.remaining -= 1;
+            self.current = self.next;
+            self.next = (self.next * self.multiplier).min(self.cap);
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 逐目标结算一段削韧，仅在存活目标的韧性从正数降到零时产生击破。
     ///
+    /// 多重韧性可在同一段连续击破，单条虚韧性从下一段开始消耗。
     /// 先按本段的弱点和效率确定超击破可用的削韧量，再按锁韧及剩余韧性计算实际扣除量。
     /// 攻击统计只累计实际扣除量。若本段击破，先处理击破事件、伤害及附带状态，
     /// 再向同一条生命结算段首已获得的超击破。没有结界时，转化从击破后的下一段开始。
@@ -191,118 +250,152 @@ impl<F: DamageFormula> State<'_, F> {
                 .modifiers
                 .delta(Property::ToughnessLock)?
                 > 0.;
-            let after = if locked {
-                before
-            } else {
-                (before - reduction).max(0.)
+            let unit = &self.units[recipient.index()];
+            let lives = unit.revivals_left;
+            let phase = unit.phase;
+            let same_target = |state: &Self| {
+                let unit = &state.units[recipient.index()];
+                unit.alive() && unit.revivals_left == lives && unit.phase == phase
             };
-            if before > after
-                && self.units[actor.index()].ally != self.units[recipient.index()].ally
-                && self.attack.is_current(actor, self.event_depth)
-            {
-                let loss = if let Some(snapshot) = &mut self.attack.snapshot {
-                    &mut snapshot.toughness_loss
+            let mut left = if locked { 0. } else { reduction };
+            while left > 0. && same_target(self) {
+                let unit = &self.units[recipient.index()];
+                let extra = unit.toughness_broken && unit.toughness == 0.;
+                let gauge = if extra {
+                    unit.exo.current
                 } else {
-                    &mut self.attack.opening_toughness_loss
+                    unit.toughness
                 };
-                *loss = finite(*loss + (before - after), "attack toughness loss")?;
-            }
-            if !(before > 0.0 && after == 0.0) {
-                self.units[recipient.index()].toughness = after;
-                if let Some(snapshot) = conversion {
-                    self.apply_super_break(actor, recipient, action, snapshot)?;
+                if gauge <= 0. {
+                    break;
                 }
-                continue;
-            }
-
-            if self.listeners.observes(BattleEvent::BeforeBreak) {
-                let lives = self.units[recipient.index()].revivals_left;
+                let prior = unit.exo;
+                let multi = extra && prior.multiplier > 0.;
+                let loss = left.min(gauge);
+                if self.units[actor.index()].ally != unit.ally
+                    && self.attack.is_current(actor, self.event_depth)
+                {
+                    let total = if let Some(snapshot) = &mut self.attack.snapshot {
+                        &mut snapshot.toughness_loss
+                    } else {
+                        &mut self.attack.opening_toughness_loss
+                    };
+                    *total = finite(*total + loss, "attack toughness loss")?;
+                }
+                left -= loss;
+                if loss < gauge
+                    && (!extra || gauge - loss > 8. * f64::EPSILON * reduction.max(gauge))
+                {
+                    let unit = &mut self.units[recipient.index()];
+                    if extra {
+                        unit.exo.current -= loss;
+                    } else {
+                        unit.toughness -= loss;
+                    }
+                    break;
+                }
+                let mut context = EventContext {
+                    source: Some(actor.into()),
+                    target: Some(recipient),
+                    change: EventResult::None,
+                };
+                if self.listeners.observes(BattleEvent::BeforeBreak) {
+                    self.dispatch_event(
+                        BattleEvent::BeforeBreak,
+                        Some(recipient.into()),
+                        Some(action),
+                        None,
+                        context,
+                    )?;
+                    let unit = &self.units[recipient.index()];
+                    if !same_target(self) || unit.toughness_broken != extra || unit.exo != prior {
+                        break;
+                    }
+                }
+                if extra {
+                    self.units[recipient.index()].exo.advance();
+                    if self.listeners.observes(BattleEvent::ExoBreak) {
+                        self.dispatch_event(
+                            BattleEvent::ExoBreak,
+                            Some(recipient.into()),
+                            Some(action),
+                            None,
+                            context,
+                        )?;
+                        if !same_target(self) {
+                            break;
+                        }
+                    }
+                }
+                let damage = if let Some((element, p)) = profile {
+                    let id = self.units[recipient.index()].spec.rule_id;
+                    let max = maximum.ok_or_else(|| {
+                        format!(
+                            "missing max_toughness for {} break target {id}",
+                            element.name()
+                        )
+                    })?;
+                    let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
+                    let amount = self.break_amount(
+                        actor,
+                        recipient,
+                        action,
+                        element,
+                        snapshot.immediate,
+                        BreakPhase::Initial,
+                    )?;
+                    Some((amount, snapshot))
+                } else {
+                    None
+                };
+                if !extra {
+                    let unit = &mut self.units[recipient.index()];
+                    unit.exo = ExoToughness::start(&unit.modifiers, unit.max_toughness)?;
+                    unit.toughness = 0.;
+                    unit.toughness_broken = true;
+                }
+                trace!(
+                    self,
+                    "break",
+                    actor,
+                    Some(recipient),
+                    Some(action.label()),
+                    None,
+                    None
+                );
                 self.dispatch_event(
-                    BattleEvent::BeforeBreak,
+                    BattleEvent::Break,
                     Some(recipient.into()),
                     Some(action),
                     None,
-                    EventContext {
-                        source: Some(actor.into()),
-                        target: Some(recipient),
-                        change: EventResult::None,
-                    },
+                    context,
                 )?;
+                // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
+                if let Some((amount, snapshot)) = damage.filter(|_| same_target(self)) {
+                    let (report, broken) = self.apply_damage(
+                        HitKind::Break,
+                        actor.into(),
+                        recipient,
+                        action,
+                        DamageResult::plain(amount),
+                    )?;
+                    context.change = EventResult::Damage(report);
+                    self.settle_hp_loss(recipient, context, action, &broken)?;
+                    if !multi && matches!(mode, Reduction::Elemental { .. }) && same_target(self) {
+                        self.apply_break_status(actor, recipient, action, snapshot)?;
+                    }
+                }
+
                 let unit = &self.units[recipient.index()];
-                if !unit.alive() || unit.revivals_left != lives || unit.toughness_broken {
-                    continue;
-                }
-            }
-            let damage = if let Some((element, p)) = profile {
-                let id = self.units[recipient.index()].spec.rule_id;
-                let max = maximum.ok_or_else(|| {
-                    format!(
-                        "missing max_toughness for {} break target {id}",
-                        element.name()
-                    )
-                })?;
-                let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
-                let amount = self.break_amount(
-                    actor,
-                    recipient,
-                    action,
-                    element,
-                    snapshot.immediate,
-                    BreakPhase::Initial,
-                )?;
-                Some((amount, snapshot))
-            } else {
-                None
-            };
-            let revivals_left = self.units[recipient.index()].revivals_left;
-            self.units[recipient.index()].toughness = after;
-            self.units[recipient.index()].toughness_broken = true;
-            trace!(
-                self,
-                "break",
-                actor,
-                Some(recipient),
-                Some(action.label()),
-                None,
-                None
-            );
-            let mut context = EventContext {
-                source: Some(actor.into()),
-                target: Some(recipient),
-                change: EventResult::None,
-            };
-            self.dispatch_event(
-                BattleEvent::Break,
-                Some(recipient.into()),
-                Some(action),
-                None,
-                context,
-            )?;
-            // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
-            if let Some((amount, snapshot)) = damage.filter(|_| {
-                self.units[recipient.index()].alive()
-                    && self.units[recipient.index()].revivals_left == revivals_left
-            }) {
-                let (report, broken) = self.apply_damage(
-                    HitKind::Break,
-                    actor.into(),
-                    recipient,
-                    action,
-                    DamageResult::plain(amount),
-                )?;
-                context.change = EventResult::Damage(report);
-                self.settle_hp_loss(recipient, context, action, &broken)?;
-                if matches!(mode, Reduction::Elemental { .. })
-                    && self.units[recipient.index()].alive()
-                    && self.units[recipient.index()].revivals_left == revivals_left
+                if unit.exo.multiplier == 0.
+                    || !unit.toughness_broken
+                    || (linked && !self.can_act(actor))
+                    || (left > 0. && unit.modifiers.delta(Property::ToughnessLock)? > 0.)
                 {
-                    self.apply_break_status(actor, recipient, action, snapshot)?;
+                    break;
                 }
             }
-            if let Some(snapshot) = conversion.filter(|_| {
-                self.units[recipient.index()].alive()
-                    && self.units[recipient.index()].revivals_left == revivals_left
-            }) {
+            if let Some(snapshot) = conversion.filter(|_| same_target(self)) {
                 self.apply_super_break(actor, recipient, action, snapshot)?;
             }
         }
@@ -381,7 +474,9 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 1.
             } else {
-                ignore_weakness
+                self.units[actor.index()]
+                    .modifiers
+                    .ignore_weakness_ratio(ignore_weakness)?
             };
             match efficiency {
                 Some(efficiency) => self.adjusted_reduction(actor, amount * ratio, efficiency),

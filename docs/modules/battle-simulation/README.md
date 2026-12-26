@@ -217,6 +217,10 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ## 韧性恢复
 
+原韧性耗尽后，战报用 `exo_toughness` 单独记录剩余额外韧性。敌人保持弱点击破状态，恢复原韧性或切换阶段时清空额外韧性。单条虚韧性从下一段开始扣除。多重韧性允许同一段连续击破，优先于单条虚韧性。每次额外击破先触发 `ExoBreak`，再触发 `Break`。队友提供的超击破按攻击组、目标、生命阶段和来源累计。
+
+S2 击破羁绊 200502 按 4.8.0 的 GridFightTraitLayer、GridFightTraitMazebuff 和 GridFight_Origin_200502_StageAbility 登记。档位决定多重韧性，成员的速度和击破伤害加成由 `TeamBuild.member_traits` 指定。原条和额外条击破时的独立随机弱点伤害尚缺关卡施法者的击破参数。单条虚韧性的溢出处理、多重韧性的附带状态与推条、当次击破易伤时点待实战校准。
+
 敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
 
 ## 最终伤害公式

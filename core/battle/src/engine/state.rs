@@ -82,9 +82,11 @@ pub(super) enum AttackBoundary {
 pub(super) struct GroupSuperBreak {
     pub(super) victim: UnitId,
     pub(super) lives: u8,
+    pub(super) phase: u32,
     pub(super) element: Element,
     pub(super) skill: f64,
     pub(super) trace: f64,
+    pub(super) team: Vec<(UnitId, f64)>,
 }
 
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
@@ -323,6 +325,16 @@ impl<'a> UltimateBalance<'a> {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+/// 当前生命与阶段内的额外韧性。恢复原韧性或转阶段时清空。
+pub(super) struct ExoToughness {
+    pub(super) current: f64,
+    pub(super) next: f64,
+    pub(super) multiplier: f64,
+    pub(super) cap: f64,
+    pub(super) remaining: u16,
+}
+
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 #[derive(Clone)]
 pub(super) struct CombatUnit<'a> {
@@ -336,6 +348,7 @@ pub(super) struct CombatUnit<'a> {
     /// 入场时确定格号，敌人补位或换波退场后清空。
     pub(super) position: Option<BattlePosition>,
     pub(super) toughness_broken: bool,
+    pub(super) exo: ExoToughness,
     /// 是否属于我方。
     pub(super) ally: bool,
     /// 当前生命值。
@@ -517,6 +530,7 @@ impl<'a> CombatUnit<'a> {
             axis: None,
             position: Some(position),
             toughness_broken: spec.stats.toughness_broken,
+            exo: ExoToughness::default(),
             ally,
             hp,
             shields: Default::default(),
@@ -1764,6 +1778,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             remaining_distance: axis.map_or(0., |a| a.remaining),
             speed: axis.map_or(0., |a| a.speed),
             toughness: unit.toughness,
+            exo_toughness: unit.exo.current,
         })
     }
 
