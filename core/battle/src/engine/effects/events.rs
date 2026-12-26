@@ -395,6 +395,7 @@ impl<F: DamageFormula> State<'_, F> {
         if matches!(event, BattleEvent::ActionStart | BattleEvent::TurnStart) {
             self.limits.boundary(event);
         }
+        let previous_snapshot = self.modifier_snapshot.take();
         let result = self
             .run_listeners(event, unit, action, source_name, subject_axis, tick_turn)
             .and_then(|()| {
@@ -418,6 +419,7 @@ impl<F: DamageFormula> State<'_, F> {
         if matches!(event, BattleEvent::ActionEnd | BattleEvent::TurnEnd) {
             self.limits.boundary(event);
         }
+        self.modifier_snapshot = previous_snapshot;
         self.event = previous_event;
         self.reaction = previous;
         self.event_depth -= 1;
@@ -430,19 +432,30 @@ impl<F: DamageFormula> State<'_, F> {
         holder: UnitId,
         event: BattleEvent,
         action: Option<crate::engine::EffectOrigin<'_>>,
+        by_target: bool,
     ) -> Result<(), String> {
         let mut pending = Vec::new();
         for mark in &self.units[holder.index()].modifiers.instances {
             if mark.shared() {
                 continue;
             }
-            for rule in self.modifier_index[mark.state.id].triggers {
+            let entry = self.modifier_index[mark.state.id];
+            for rule in if by_target {
+                entry.target_triggers
+            } else {
+                entry.triggers
+            } {
                 if rule.event == event {
-                    pending.push((mark.serial, mark.state.source, &rule.effects));
+                    pending.push((
+                        mark.serial,
+                        mark.state.source,
+                        &rule.effects,
+                        mark.damage_snapshot.clone(),
+                    ));
                 }
             }
         }
-        for (serial, source, effects) in pending {
+        for (serial, source, effects, snapshot) in pending {
             let unit = &self.units[holder.index()];
             if !unit.alive() {
                 break;
@@ -451,17 +464,18 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let summon = self.current_summon.take();
+            let old = std::mem::replace(&mut self.modifier_snapshot, snapshot);
             let result = self.apply_effects(
                 source,
                 action.unwrap_or(EffectOrigin::Action("event")),
                 effects,
             );
+            self.modifier_snapshot = old;
             self.current_summon = summon;
             result?;
         }
         Ok(())
     }
-
     fn run_listeners(
         &mut self,
         event: BattleEvent,
@@ -602,7 +616,10 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if entry.reacts_modifiers {
             if let Some(holder) = subject {
-                self.run_modifier_triggers(holder, event, action)?;
+                self.run_modifier_triggers(holder, event, action, false)?;
+            }
+            if let Some(holder) = self.event.target {
+                self.run_modifier_triggers(holder, event, action, true)?;
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。

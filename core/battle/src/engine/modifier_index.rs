@@ -19,6 +19,8 @@ pub(super) struct Entry<'a> {
     pub heal_first: bool,
     pub control_resist: bool,
     pub triggers: &'a [ModifierTrigger],
+    pub target_triggers: &'a [ModifierTrigger],
+    pub snapshot_element: Option<Element>,
 }
 
 type ImplantBindings<'a> = HashMap<Declaration<'a>, Box<[(u8, ModifierId)]>>;
@@ -55,6 +57,11 @@ impl<'a> ModifierIndex<'a> {
                 death_guard: rules.death_guards.get(name).copied(),
                 heal_first: rules.heal_first_death_guards.contains(name),
                 control_resist: rules.control_resists.contains(name),
+                target_triggers: rules
+                    .modifier_target_triggers
+                    .get(name)
+                    .map_or(&[], Vec::as_slice),
+                snapshot_element: rules.modifier_damage_snapshots.get(name).copied(),
                 triggers: rules.modifier_triggers.get(name).map_or(&[], Vec::as_slice),
             });
         }

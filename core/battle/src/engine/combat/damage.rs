@@ -233,7 +233,15 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     self.record_attack_recipient(actor, victim, target);
                 }
-                let mut attacker = self.attack_stats(actor, self.damage_element)?;
+                let snapshot = self
+                    .modifier_snapshot
+                    .as_deref()
+                    .filter(|(e, _)| ADDITIONAL && Some(*e) == self.damage_element);
+                let mut attacker = if let Some((_, stats)) = snapshot {
+                    stats.clone()
+                } else {
+                    self.attack_stats(actor, self.damage_element)?
+                };
                 let victim_id = self.units[victim.index()].spec.rule_id;
                 if !self.units[victim.index()].ally && self.elite_or_boss(victim_id) {
                     attacker.damage_bonus += self.units[actor.index()]
@@ -720,6 +728,15 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 合并攻击者的实时面板与对应属性的增益。
+    pub(in crate::engine) fn snapshot_attack(
+        &self,
+        actor: UnitId,
+        element: Element,
+    ) -> Result<Stats, String> {
+        let mut stats = self.attack_stats(actor, Some(element))?;
+        stats.attack = self.scale(actor, crate::model::Scale::Attack)?;
+        Ok(stats)
+    }
     fn attack_stats(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor.index()].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;

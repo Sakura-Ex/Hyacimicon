@@ -81,7 +81,12 @@ impl<'a, 'i> References<'a, 'i> {
         {
             refs.effects(&t.effects);
         }
-        for listener in m.modifier_triggers.values().flatten() {
+        for listener in m
+            .modifier_triggers
+            .values()
+            .chain(m.modifier_target_triggers.values())
+            .flatten()
+        {
             refs.effects(&listener.effects);
         }
         for rule in m.insert_abilities.values().flat_map(|rules| rules.values()) {

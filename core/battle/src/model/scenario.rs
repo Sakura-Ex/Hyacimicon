@@ -623,6 +623,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub modifier_triggers: std::collections::BTreeMap<String, Vec<ModifierTrigger>>,
+    /// 按事件实际目标查找状态，适用于命中等以攻击者为主体的事件。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub modifier_target_triggers: std::collections::BTreeMap<String, Vec<ModifierTrigger>>,
+    /// 在施加时保存指定元素的来源面板，供该实例触发的攻击力附伤使用。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub modifier_damage_snapshots: std::collections::BTreeMap<String, crate::elements::Element>,
     /// 由状态施加者承担的伤害比例。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1283,6 +1295,8 @@ impl Default for Mechanics {
             shared_phases: Default::default(),
             phase_members: Default::default(),
             modifier_triggers: Default::default(),
+            modifier_target_triggers: Default::default(),
+            modifier_damage_snapshots: Default::default(),
             damage_shares: Default::default(),
             attack_damage_shares: Default::default(),
             team_damage_shares: Default::default(),

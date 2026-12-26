@@ -191,3 +191,63 @@ fn stacking_or_refreshing_keeps_the_remaining_responses() {
         assert!(marks.iter().any(|m| m.id == "shake"), "cap={cap}");
     }
 }
+
+#[test]
+fn target_hit_listener_keeps_caster_panel_and_reads_current_vulnerability() {
+    use battle_core::elements::{DamageElement, Element, ElementProfile};
+    let mut s = encounter(false, false);
+    for id in [VICTIM, CASTER, ATTACKER] {
+        s.mechanics.element_profiles.insert(
+            id,
+            ElementProfile {
+                damage_bonus: [(Element::Imaginary, 0.)].into(),
+                resistance: [(Element::Imaginary, 0.)].into(),
+            },
+        );
+    }
+    let m = &mut s.mechanics;
+    m.modifier_triggers.clear();
+    m.modifier_damage_snapshots
+        .insert("unstable".into(), Element::Imaginary);
+    m.modifier_target_triggers.insert(
+        "unstable".into(),
+        vec![ModifierTrigger {
+            event: BattleEvent::Hit,
+            effects: vec![Effect::AdditionalDamage {
+                from_context: false,
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 1. },
+                flat: Expression::Constant { value: 0. },
+                element: DamageElement::Fixed {
+                    element: Element::Imaginary,
+                },
+                attack_type: AttackType::Pursued,
+                can_crit: false,
+                target: Target::EventTarget,
+                counts_as_hit: false,
+            }],
+        }],
+    );
+    for (key, property, target) in [
+        ("bonus", Property::DamageBonus, Target::SelfUnit),
+        ("weak", Property::Vulnerability, Target::AllEnemies),
+    ] {
+        let mut mark = m.modifier_definitions["unstable"].clone();
+        mark.properties.push(PropertyChange {
+            property,
+            value: Expression::Constant { value: 1. },
+        });
+        m.modifier_definitions.insert(key.into(), mark);
+        m.register_trigger(Trigger::new(
+            CASTER,
+            BattleEvent::BattleStart,
+            vec![add(key, target)],
+        ));
+    }
+    s.waves[0][1].actions[0]
+        .effects
+        .push(damage(1., Target::AllEnemies));
+    let r = simulate(&s, 7).unwrap();
+    // 每段为 (1 点直接伤害 + 10 点施加时攻击力) × 2 倍实时易伤。
+    crate::common::close(state(&r, VICTIM).hp, 956.);
+}

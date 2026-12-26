@@ -237,3 +237,10 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ### 已有状态加层
 
 `Effect::AddModifierStacks` 对选中的本地实例逐个加层，沿用各自的上限、来源、快照和剩余时间。缺少状态时跳过。纠缠的自然加层仍按攻击实例去重，技能主动追加与自然加层独立。
+
+
+### 按命中目标监听状态
+
+`modifier_triggers` 依据事件主体查找持有者，`modifier_target_triggers` 依据事件目标查找，先结算主体。两者均以状态原施加者执行效果。使用 `Hit` 处理每段有效命中，使用 `AfterBeingAttacked` 处理整次攻击。
+
+`modifier_damage_snapshots` 按状态登记元素。施加或替换时复用持续伤害的攻击方面板采集，状态监听中的同属性攻击力附伤沿用该面板，目标防御与易伤实时读取。条件增益和暴击沿用原有结算。切换事件或改由上下文单位出手时隔离快照。

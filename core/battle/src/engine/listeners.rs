@@ -404,7 +404,16 @@ impl<'a, F> Registry<'a, F> {
                 registry.by_event[event as usize].reacts_phases = true;
             }
         }
-        for (id, rules) in &mechanics.modifier_triggers {
+        for id in mechanics.modifier_damage_snapshots.keys() {
+            if !mechanics.modifier_definitions.contains_key(id) {
+                return Err(format!("unknown snapshot modifier {id}"));
+            }
+        }
+        for (id, rules) in mechanics
+            .modifier_triggers
+            .iter()
+            .chain(&mechanics.modifier_target_triggers)
+        {
             if !mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown trigger modifier {id}"));
             }

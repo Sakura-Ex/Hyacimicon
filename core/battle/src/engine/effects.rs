@@ -1063,14 +1063,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 hits::validate_elemental_attack(attack_type)?;
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                let snapshot = if from_context {
+                    self.modifier_snapshot.take()
+                } else {
+                    None
+                };
                 let summon = self.current_summon;
                 if from_context {
                     self.current_summon = None;
                 }
                 let result =
                     self.with_damage_element(actor, action, element, attack_type, |state| {
-                        let base =
-                            finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
+                        let base = {
+                            let value = match state.modifier_snapshot.as_deref() {
+                                Some((e, stats))
+                                    if !from_context
+                                        && matches!(scale, Scale::Attack)
+                                        && Some(*e) == state.damage_element =>
+                                {
+                                    stats.attack
+                                }
+                                _ => state.scale(actor, scale)?,
+                            };
+                            finite(value * ratio + flat, "base damage")?
+                        };
                         state.damage_hits(
                             actor,
                             action,
@@ -1080,6 +1096,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             target,
                         )
                     });
+                if from_context {
+                    self.modifier_snapshot = snapshot;
+                }
                 self.current_summon = summon;
                 result?;
             }

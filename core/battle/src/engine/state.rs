@@ -926,6 +926,7 @@ pub(super) struct State<'a, F> {
     pub(super) enemy_spawn_delays: Option<ChaCha8Rng>,
     /// 当前伤害的显式元素上下文。
     pub(super) damage_element: Option<Element>,
+    pub(super) modifier_snapshot: Option<std::sync::Arc<(Element, crate::model::Stats)>>,
     /// 正在计算的伤害类别。
     pub(super) damage_attack_type: Option<AttackType>,
 
@@ -1380,6 +1381,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             enemy_spawn_delays: (spawn_delays.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
+            modifier_snapshot: None,
             damage_attack_type: None,
 
             attack_type_aliases: Vec::new(),

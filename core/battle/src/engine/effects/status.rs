@@ -342,6 +342,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
+            let damage_snapshot = entry
+                .snapshot_element
+                .map(|element| {
+                    self.snapshot_attack(actor, element)
+                        .map(|stats| std::sync::Arc::new((element, stats)))
+                })
+                .transpose()?;
             let instance = self.effect_modifiers(recipient, summon).apply(
                 key,
                 actor,
@@ -350,6 +357,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 contributions,
                 snapshot,
             );
+            instance.damage_snapshot = damage_snapshot;
             instance.healing = healing.map(|(snapshot, trigger)| {
                 Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
             });

@@ -597,6 +597,7 @@ pub(crate) struct ModifierInstance<'a> {
     pub(crate) healing: Option<Box<ActiveHealing>>,
     /// 击破附带状态的元素和每层基础伤害快照。
     pub(crate) break_tick: Option<Box<BreakTick>>,
+    pub(crate) damage_snapshot: Option<std::sync::Arc<(crate::elements::Element, Stats)>>,
 }
 
 impl ModifierInstance<'_> {
@@ -901,6 +902,7 @@ impl<'a> ModifierBook<'a> {
             values,
             dot,
             healing: None,
+            damage_snapshot: None,
             break_tick: None,
         };
         let index = position.unwrap_or(self.instances.len());
@@ -984,6 +986,7 @@ impl<'a> ModifierBook<'a> {
                 values: source.values.clone(),
                 dot: None,
                 healing: source.healing.clone(),
+                damage_snapshot: None,
                 break_tick: None,
             },
         );
