@@ -463,12 +463,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 )?);
             }
         }
+        let regular = input.regular_wave(0);
         let initial_enemies = input
             .mechanics
             .queue_capacity
-            .unwrap_or(input.waves[0].len())
-            .min(input.waves[0].len());
-        let first_wave = &input.waves[0][..initial_enemies];
+            .unwrap_or(regular.len())
+            .min(regular.len());
+        let first_wave = &regular[..initial_enemies];
         for enemy in first_wave {
             state.initialize_enemy_distance(enemy.id)?;
         }
@@ -1206,7 +1207,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state.retire_enemies();
             self.state.wave += 1;
-            let wave = &input.waves[self.state.wave];
+            let wave = input.regular_wave(self.state.wave);
             for (slot, u) in wave.iter().enumerate() {
                 self.state.spawn_enemy(u, slot)?;
             }

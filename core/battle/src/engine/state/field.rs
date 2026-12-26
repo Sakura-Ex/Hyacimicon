@@ -63,7 +63,7 @@ impl FieldIndex {
             remaining: budget,
             ..Axis::new(EventId::Axis("$countdown".into()), 1.0, AxisKind::Countdown)
         });
-        let first_wave = &s.waves[0];
+        let first_wave = s.regular_wave(0);
         let initial_count = s
             .mechanics
             .queue_capacity
@@ -144,7 +144,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 当前仍有敌方单位或本波有限队列中的替补。
     pub(in crate::engine) fn enemies_present(&self) -> bool {
         let queued = self.input.mechanics.queue_capacity.is_some()
-            && self.field.queue_next < self.input.waves[0].len();
+            && self.field.queue_next < self.input.regular_wave(0).len();
         queued
             || self
                 .field
@@ -165,7 +165,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .iter()
                     .map(|i| i.filter(|&i| self.units[i.index()].alive()))
                     .collect(),
-                remaining_ids: self.input.waves[0][self.field.queue_next..]
+                remaining_ids: self.input.regular_wave(0)[self.field.queue_next..]
                     .iter()
                     .map(|u| u.id)
                     .collect(),
@@ -229,6 +229,108 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index
     }
 
+    pub(in crate::engine) fn enemy_reserve(
+        &self,
+        actor: UnitId,
+        capacity: usize,
+    ) -> Option<&'a Unit> {
+        let side = self.field.side(false);
+        let owner = &self.units[actor.index()];
+        let cap = self
+            .input
+            .mechanics
+            .queue_capacity
+            .unwrap_or(capacity)
+            .min(capacity);
+        if owner.ally
+            || !owner.alive()
+            || side
+                .iter()
+                .filter(|i| self.units[i.index()].alive())
+                .count()
+                >= cap
+        {
+            return None;
+        }
+        let reserves = &self.input.mechanics.enemy_reserves;
+        self.input.waves[self.wave].iter().find(|child| {
+            reserves.get(&child.id) == Some(&owner.spec.rule_id)
+                && !side.iter().any(|i| {
+                    let u = &self.units[i.index()];
+                    u.spec.rule_id == child.id && (u.alive() || u.pending_zero)
+                })
+        })
+    }
+    pub(in crate::engine) fn summon_enemy(
+        &mut self,
+        actor: UnitId,
+        nearest_end: bool,
+        inherit: bool,
+        delay: f64,
+    ) -> Result<(), String> {
+        let Some(spec) = self.enemy_reserve(actor, usize::MAX) else {
+            return Ok(());
+        };
+        let distance = DISTANCE * delay;
+        if !distance.is_finite() || delay < 0. {
+            return Err("invalid summoned enemy distance".into());
+        }
+        let owner = &self.units[actor.index()];
+        let mut lineup: Vec<_> = self
+            .field
+            .side(false)
+            .iter()
+            .copied()
+            .filter(|i| self.units[i.index()].alive())
+            .collect();
+        lineup.sort_by_key(|i| match self.units[i.index()].position {
+            Some(BattlePosition::Line { slot, .. }) => slot,
+            _ => usize::MAX,
+        });
+        let rank = lineup
+            .iter()
+            .position(|i| *i == actor)
+            .ok_or("summoner is off field")?;
+        let slot = if nearest_end && rank * 2 + 1 < lineup.len() {
+            0
+        } else {
+            lineup.len()
+        };
+        let position = |slot| BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        };
+        let mut unit = CombatUnit::with_actions(
+            spec,
+            false,
+            position(slot),
+            &self.input.mechanics,
+            self.units[spec.id.index()].spec.actions.clone(),
+        );
+        if inherit {
+            unit.hp_basis = owner.health.max_hp;
+            unit.health.initial_max_hp = owner.health.max_hp;
+            unit.hp = owner.hp;
+            unit.refresh_hp_limits()?;
+        }
+        if let Some(rule) = self.occupation {
+            unit.initialize_occupation(rule)?;
+        }
+        let id = self.enter_unit(unit);
+        let axis = self.primary(id);
+        self.axes[axis].remaining = distance;
+        lineup.insert(slot, id);
+        for (n, &i) in lineup.iter().enumerate() {
+            self.units[i.index()].position = Some(position(n));
+        }
+        if !self.field.queue_slots.is_empty() {
+            self.field.queue_slots.fill(None);
+            for (dst, i) in self.field.queue_slots.iter_mut().zip(lineup) {
+                *dst = Some(i);
+            }
+        }
+        self.dispatch(BattleEvent::EnemyEntered, Some(id), None)
+    }
     /// 后续波次和队列补位沿用建场时为该敌人分配的实例。
     pub(in crate::engine) fn spawn_enemy(
         &mut self,
@@ -382,7 +484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 忆灵和临时形态首次入场使用预留位置，重召时追加独立实例。
+    /// 敌人、忆灵和临时形态首次入场使用预留位置，重召时追加独立实例。
     pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> UnitId {
         let first = unit.spec.rule_id;
         unit.bind_resource_modifiers(&self.modifier_index, &self.input.mechanics);
@@ -485,7 +587,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let mut retired = false;
         let previous = self.field.queue_next;
-        let queue = &self.input.waves[0];
+        let queue = self.input.regular_wave(0);
         for slot in 0..self.field.queue_slots.len() {
             if self.field.queue_slots[slot].is_some_and(|i| self.units[i.index()].alive()) {
                 continue;

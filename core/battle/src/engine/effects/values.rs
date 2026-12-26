@@ -529,7 +529,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let r = self.evaluate(actor, right)?;
                 compare(l, *comparison, r)
             }
-            Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::CanSummonEnemy{capacity}=>self.enemy_reserve(actor,*capacity).is_some(), Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
             Condition::ExtraSkill => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::ExtraSkill),

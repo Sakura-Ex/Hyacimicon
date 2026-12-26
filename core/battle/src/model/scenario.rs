@@ -423,6 +423,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// 每波末尾待召唤的声明编号映射到同波召唤者。首次入场使用声明编号，重召追加独立实例。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub enemy_reserves: std::collections::BTreeMap<UnitId, UnitId>,
     /// 按敌方实例 ID 列出第二阶段起的配置。第一阶段由 waves 提供。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1250,6 +1256,7 @@ impl Default for Mechanics {
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            enemy_reserves: Default::default(),
             enemy_phases: Default::default(),
             mind_control: None,
             mind_control_resistant: Default::default(),

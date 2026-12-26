@@ -1002,10 +1002,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
-        let first_wave = s
-            .waves
-            .first()
-            .ok_or("scenario requires at least one wave")?;
+        if s.waves.is_empty() {
+            return Err("scenario requires at least one wave".into());
+        }
         if s.waves.iter().any(Vec::is_empty) {
             return Err("each wave requires at least one enemy".into());
         }
@@ -1160,6 +1159,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
 
+        let first_wave = s.regular_wave(0);
         let initial_count = s
             .mechanics
             .queue_capacity

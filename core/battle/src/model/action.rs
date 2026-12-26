@@ -399,6 +399,13 @@ pub enum Effect {
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。
     Linked { event: LinkSignal },
+    /// 激活施放者空闲的敌人声明，距离为标准距离乘 delay_ratio。继承生命时同时复制当前值与上限。
+    SummonEnemy {
+        /// 选取离召唤者较近的一端，居中时靠后。关闭时总在末尾入场。
+        nearest_end: bool,
+        inherit_hp: bool,
+        delay_ratio: f64,
+    },
     /// 主人召唤指定忆灵。该忆灵仍在场时保留当前实例的状态。
     SummonMemosprite { id: UnitId },
     /// 按继承后的生命上限比例召唤忆灵。比例在零到一之间且大于零，入场监听可读到该生命值。
@@ -1380,6 +1387,8 @@ pub enum Condition {
     },
     /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
     ToughnessBroken { target: Target },
+    /// 当前敌方人数低于指定容量且施放者有空闲预留位。
+    CanSummonEnemy { capacity: usize },
     /// 查询单个目标的行动权限，包含存活与行动轴暂停检查。控制状态可另用 HasStatusKind 判断。
     CanAct { target: Target },
     /// 绑定目标的行动轴是否正持有自然回合。插入动作沿用被打断的轴。

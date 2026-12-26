@@ -244,3 +244,10 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `modifier_triggers` 依据事件主体查找持有者，`modifier_target_triggers` 依据事件目标查找，先结算主体。两者均以状态原施加者执行效果。使用 `Hit` 处理每段有效命中，使用 `AfterBeingAttacked` 处理整次攻击。
 
 `modifier_damage_snapshots` 按状态登记元素。施加或替换时复用持续伤害的攻击方面板采集，状态监听中的同属性攻击力附伤沿用该面板，目标防御与易伤实时读取。条件增益和暴击沿用原有结算。切换事件或改由上下文单位出手时隔离快照。
+
+
+### 战斗中召唤敌方单位
+
+每波先排列正常敌人，再排列召唤预留单位。`enemy_reserves` 将预留编号关联到同波召唤者，预留单位不参与开波、队列补位和全灭判定。`CanSummonEnemy` 同时检查在场人数、队列容量与空闲声明。
+
+`SummonEnemy` 首次入场使用预留编号，重召沿用忆灵的独立实例分配与监听重新绑定。继承生命和设置阵位、行动距离后派发 EnemyEntered。显式距离比例直接乘标准距离，不额外抽取随机入场延迟。

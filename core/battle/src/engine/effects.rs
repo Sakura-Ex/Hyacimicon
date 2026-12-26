@@ -883,6 +883,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::Linked { event } => self.linked_event(actor, event)?,
+            Effect::SummonEnemy {
+                nearest_end,
+                inherit_hp,
+                delay_ratio,
+            } => self.summon_enemy(actor, nearest_end, inherit_hp, delay_ratio)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, *id)?,
             Effect::SummonMemospriteAtHp { ref id, fraction } => {
                 self.summon_memosprite_at_hp(actor, *id, Some(fraction))?;

@@ -79,6 +79,41 @@ macro_rules! unit_rule_fields {
 pub(crate) use unit_rule_fields;
 
 impl Scenario {
+    /// 普通波次和队列共用的初始名单，排除尾部的召唤预留位。
+    pub(crate) fn regular_wave(&self, index: usize) -> &[Unit] {
+        let wave = &self.waves[index];
+        if self.mechanics.enemy_reserves.is_empty() {
+            return wave;
+        }
+        let end = wave.partition_point(|u| !self.mechanics.enemy_reserves.contains_key(&u.id));
+        &wave[..end]
+    }
+    pub(crate) fn validate_reserves(&self) -> Result<(), String> {
+        let reserves = &self.mechanics.enemy_reserves;
+        if reserves.is_empty() {
+            return Ok(());
+        }
+        let mut count = 0;
+        for (i, wave) in self.waves.iter().enumerate() {
+            let normal = self.regular_wave(i);
+            for child in &wave[normal.len()..] {
+                if !reserves
+                    .get(&child.id)
+                    .is_some_and(|id| normal.iter().any(|u| u.id == *id))
+                {
+                    return Err(format!("invalid enemy reserve {}", child.id));
+                }
+                count += 1;
+            }
+            if normal.iter().any(|u| reserves.contains_key(&u.id)) {
+                return Err("enemy reserves must follow regular enemies".into());
+            }
+        }
+        if count != reserves.len() {
+            return Err("unknown enemy reserve".into());
+        }
+        Ok(())
+    }
     /// 在场景声明的所有波次中查询一个敌方实例，含有限队列的后备。
     pub(crate) fn enemy(&self, id: UnitId) -> Option<&Unit> {
         self.waves.iter().flatten().find(|unit| unit.id == id)
@@ -137,6 +172,7 @@ impl Scenario {
 
     /// 角色装配结束后才具备完整的忆灵和变身实体列表。
     pub(crate) fn validate_lineup_ids(&self) -> Result<(), String> {
+        self.validate_reserves()?;
         let count = self.validate_declared_order()?;
         for (&owner, skill) in &self.mechanics.assist_skills {
             for (i, &partner) in skill.partners.iter().enumerate() {
