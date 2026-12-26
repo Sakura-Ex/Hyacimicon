@@ -953,6 +953,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.occupy_from_damage(actor, victim, hp_loss, rule.loss_ratio);
             }
         }
+        let mut target_total = amount;
         // 逐目标收尾计入同次攻击引爆的持续伤害，整次攻击统计沿用原口径。
         // 两者都排除派生真伤，嵌套攻击使用独立的攻击帧。
         if !matches!(kind, HitKind::Attack(AttackType::TrueDamage))
@@ -970,6 +971,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .and_then(|targets| targets.iter_mut().find(|(i, _)| *i == victim))
             {
                 *total = finite(*total + amount, "target attack damage")?;
+                target_total = *total;
             }
             if !matches!(kind, HitKind::Attack(AttackType::Dot)) {
                 if let Some(snapshot) = self.attack.snapshot.as_mut() {
@@ -977,6 +979,22 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
+        let joint = if let Some((_, targets)) = self
+            .joint_damage
+            .as_mut()
+            .filter(|(depth, _)| *depth == self.event_depth)
+        {
+            if let Some((_, sum)) = targets.iter_mut().find(|(id, _)| *id == victim) {
+                *sum = finite(*sum + amount, "joint target damage")?;
+                target_total = *sum;
+            } else {
+                targets.push((victim, amount));
+                target_total = amount;
+            }
+            true
+        } else {
+            false
+        };
         self.mark_reporter_hit(actor, victim, action)?;
         let attack_type = match kind {
             HitKind::Attack(kind) => Some((
@@ -989,6 +1007,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         Ok((
             DamageReport {
+                target_total,
+                joint,
                 attack: self.attack_snapshot(),
                 additional: false,
                 counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),

@@ -24,6 +24,7 @@ pub(super) type Requests<'a> = std::collections::HashMap<&'a str, Vec<Declaratio
 
 pub(super) struct References<'a, 'i> {
     index: &'i modifier_index::ModifierIndex<'a>,
+    pub target_attack_damage: bool,
     pub requests: Requests<'a>,
     local: Vec<&'a str>,
     pub modifiers: Vec<(&'a str, bool)>,
@@ -35,6 +36,7 @@ impl<'a, 'i> References<'a, 'i> {
     ) -> Result<Self, String> {
         let mut refs = Self {
             index,
+            target_attack_damage: false,
             modifiers: vec![],
             requests: Requests::new(),
             local: vec![],
@@ -146,6 +148,9 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            Event {
+                field: EventValue::TargetAttackDamage,
+            } => self.target_attack_damage = true,
             ModifierStacks { id, .. } => self.modifiers.push((id, false)),
             Add { left, right }
             | Subtract { left, right }
@@ -291,6 +296,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | Limited { effects, .. }
                 | WithDynamicScope { effects, .. }
                 | AttackSegment { effects }
+                | JointAttack { effects }
                 | AttackInstance { effects }
                 | WithAttackTypeAlias { effects, .. }
                 | ForEachAttackTarget { effects }

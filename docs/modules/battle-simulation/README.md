@@ -110,6 +110,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 
+### 联合攻击与受击累计
+
+伤害事件（含致命伤害的 DeathRattle）可用 `EventValue::TargetAttackDamage` 读取截至本击、该受击者本组的扣盾前伤害。普通攻击沿用逐目标统计，独立伤害取本击。UnitAttacked 保留原先的单组口径。各目标分别累计，包含溢出。场景声明读取该字段时才额外启用逐目标记录。
+
+同一效果列表中相邻的 AttackInstance 与 LinkedAttackInstance 自动组成联合攻击。其他带联合标签的攻击可用 `Effect::JointAttack` 包住各次出手。伤害事件的 `EventFlag::JointAttack` 在范围内成立，逐目标累计跨出手者保留，嵌套监听独立。攻击编号、来源、每次攻击的收尾和整场实际伤害保持各自原有语义。参见[联合攻击用例](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)和[亡语用例](../../../core/battle/tests/effects/death_rattle.rs)。
+
 ### 亡语与同阵营受击
 
 在本人 `DeathRattle` 中用 `RequestDeathRattle` 对仍可选中的击杀者反击。自爆等自行选择作用范围的动作使用 `RequestUntargetedDeathRattle`，引擎跳过主目标绑定，同阵营击杀也能触发。两种请求共用免费追击校验、亡语队列、行动额度和补位时序。

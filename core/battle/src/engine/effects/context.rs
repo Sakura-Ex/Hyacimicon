@@ -5,6 +5,8 @@ use crate::engine::*;
 pub(in crate::engine) struct DamageReport {
     pub attack: Option<state::AttackSnapshot>,
     pub amount: f64,
+    pub target_total: f64,
+    pub joint: bool,
     pub absorbed: f64,
     pub hp_loss: f64,
     pub critical: bool,
@@ -85,7 +87,10 @@ impl EventContext {
             (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
             (HitIndex, _) => Ok(f64::from(self.attack()?.hit_index)),
             (TargetAttackDamage, EventResult::Received(_, amount)) => Ok(amount),
-            (TargetAttackDamage, _) => Err("target attack damage requires unit_attacked".into()),
+            (TargetAttackDamage, EventResult::Damage(report)) => Ok(report.target_total),
+            (TargetAttackDamage, _) => {
+                Err("target attack damage requires damage or unit_attacked".into())
+            }
             (AttackDamage, _) => {
                 let snapshot = self.attack()?;
                 Ok(live
@@ -135,6 +140,7 @@ impl EventContext {
             EventFlag::Critical => self.damage().is_some_and(|d| d.critical),
             EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),
             EventFlag::AdditionalDamage => self.damage().is_some_and(|d| d.additional),
+            EventFlag::JointAttack => self.damage().is_some_and(|d| d.joint),
             EventFlag::Lethal => self.damage().is_some_and(|d| d.lethal),
         }
     }

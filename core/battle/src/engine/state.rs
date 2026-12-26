@@ -853,6 +853,8 @@ pub(super) struct State<'a, F> {
     pub(super) target_frame: Option<TargetFrame>,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
+    /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
+    pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
     pub(super) action_targets: Vec<UnitId>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
@@ -1181,6 +1183,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
         let super::declarations::References {
             requests,
+            target_attack_damage,
             modifiers,
             ..
         } = super::declarations::References::collect(s, &modifier_index)?;
@@ -1289,8 +1292,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             target_frame: None,
             attack_serial: 0,
             action_targets: Vec::new(),
+            joint_damage: None,
             attack: AttackFrame {
                 segment_targets: (has_hit_healing
+                    || target_attack_damage
                     || observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)
                     || observes(BattleEvent::AfterFrontCharacterAttacked)

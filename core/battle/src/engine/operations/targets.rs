@@ -460,6 +460,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             }
             Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
+            | Effect::JointAttack { effects }
             | Effect::AttackInstance { effects }
             | Effect::LinkedAttackInstance { effects, .. }
             | Effect::AttackSegment { effects }

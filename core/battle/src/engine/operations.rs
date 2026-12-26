@@ -149,6 +149,7 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             | Effect::Repeat { effects, .. }
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
+            | Effect::JointAttack { effects }
             | Effect::AttackInstance { effects }
             | Effect::AttackSegment { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),

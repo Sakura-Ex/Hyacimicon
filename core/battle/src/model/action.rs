@@ -541,6 +541,9 @@ pub enum Effect {
     AttackSegment { effects: Vec<Effect> },
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
     AttackInstance { effects: Vec<Effect> },
+    /// 联合攻击范围。各攻击保留自己的出手者和事件，伤害事件按目标累计整个范围的伤害。
+    /// 同一列表内紧邻的 AttackInstance 和 LinkedAttackInstance 自动形成一组。
+    JointAttack { effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: UnitId,

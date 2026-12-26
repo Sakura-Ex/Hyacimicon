@@ -554,3 +554,36 @@ fn foreign_actions_listeners_and_recursive_linked_sources_cannot_impersonate_the
         assert!(err.contains("requires the caster's own action"), "{err}");
     }
 }
+
+#[test]
+fn lethal_linked_hit_sees_both_attackers_damage_for_this_target() {
+    let mut s = joint(vec![
+        Effect::AttackInstance {
+            effects: vec![damage(10., Target::AbilityTarget)],
+        },
+        linked(vec![damage(20., Target::AbilityTarget)]),
+    ]);
+    s.waves[0][0].initial_hp = 25.;
+    s.mechanics.register_trigger(hook(
+        UnitId(1),
+        BattleEvent::DeathRattle,
+        None,
+        vec![Effect::Conditional {
+            condition: Condition::EventFlag {
+                flag: EventFlag::JointAttack,
+            },
+            then_effects: vec![Effect::SetDynamicValue {
+                key: "joint".into(),
+                target: Target::EventTarget,
+                value: Expression::Event {
+                    field: EventValue::TargetAttackDamage,
+                },
+            }],
+            else_effects: vec![],
+        }],
+    ));
+    close(
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).dynamic_values[&"joint".into()],
+        30.,
+    );
+}

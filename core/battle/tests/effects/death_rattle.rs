@@ -645,3 +645,67 @@ fn a_defeated_turn_owner_finishes_zero_av_bookkeeping_after_the_last_photo() {
     close(state(&result, UnitId(0)).hp, 850.0);
     close(state(&result, UnitId(0)).energy, 7.0);
 }
+
+#[test]
+fn lethal_target_damage_excludes_other_targets_and_previous_groups() {
+    let all = Target::AllEnemies;
+    for joint in [false, true] {
+        let attacks = vec![
+            Effect::AttackInstance {
+                effects: vec![damage(20., all)],
+            },
+            Effect::AttackInstance {
+                effects: vec![damage(30., all), damage(50., all)],
+            },
+        ];
+        let mut effects = vec![Effect::AttackInstance {
+            effects: vec![damage(5., all)],
+        }];
+        if joint {
+            effects.push(Effect::JointAttack { effects: attacks });
+        } else {
+            effects.extend(attacks);
+        }
+        let mut s = scenario(
+            vec![hero(effects)],
+            vec![vec![reporter(0.), unit(UnitId(2), 1.)]],
+        );
+        s.waves[0][0].initial_hp = 95.;
+        s.max_av = 51.;
+        s.mechanics.register_trigger(listener(
+            UnitId(1),
+            BattleEvent::DeathRattle,
+            vec![
+                Effect::Conditional {
+                    condition: Condition::EventFlag {
+                        flag: EventFlag::JointAttack,
+                    },
+                    then_effects: vec![Effect::SetDynamicValue {
+                        key: "joint".into(),
+                        target: Target::EventTarget,
+                        value: Expression::Constant { value: 1. },
+                    }],
+                    else_effects: vec![],
+                },
+                Effect::SetDynamicValue {
+                    key: "total".into(),
+                    target: Target::EventTarget,
+                    value: Expression::Event {
+                        field: EventValue::TargetAttackDamage,
+                    },
+                },
+            ],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(
+            state(&r, UnitId(1)).dynamic_values[&"total".into()],
+            if joint { 100. } else { 80. },
+        );
+        assert_eq!(
+            state(&r, UnitId(1))
+                .dynamic_values
+                .contains_key(&"joint".into()),
+            joint
+        );
+    }
+}
