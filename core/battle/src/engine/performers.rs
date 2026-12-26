@@ -359,9 +359,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     actor,
                     action,
                 },
-                action
-                    .action()
-                    .ok_or("performer event requires an action")?,
+                action.action(),
                 event,
             )?;
         }

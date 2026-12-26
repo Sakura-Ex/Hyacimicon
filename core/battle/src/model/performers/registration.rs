@@ -36,8 +36,9 @@ pub struct Control {
 }
 
 /// 响应我方非开场动作。只允许存活的持有者修改自己的计数和发放奖励。
+/// 普通动作提供动作 ID。计时条或资源触发的攻击也会发送攻击结束事件，此时传入 `None`。
 pub trait OnAction<E>: Sync {
-    fn handle(&self, ctx: &mut dyn Context, action: &str, event: E) -> Result<(), String>;
+    fn handle(&self, ctx: &mut dyn Context, action: Option<&str>, event: E) -> Result<(), String>;
 }
 /// 按事件来源写入本人资源或施放效果。施放和控制允许持有者已退场。
 pub trait OnUnit<E>: Sync {
@@ -62,11 +63,12 @@ pub trait Amplification: Sync {
     fn damage_bonus(&self, value: f64) -> f64;
 }
 /// 在当前攻击内结算各段，清场时可记录下一波的剩余进度。
+/// `action` 仅对普通动作提供 ID。变量来源的效果应按攻击类型结算。
 pub trait SpecialAttack: Sync {
     fn attack(
         &self,
         ctx: &mut dyn AttackContext,
-        action: &str,
+        action: Option<&str>,
         attack: SkillAttack,
     ) -> Result<(), String>;
 }
