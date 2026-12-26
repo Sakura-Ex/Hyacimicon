@@ -1,24 +1,29 @@
-//! 黄泉 1308。4.7 dfdfe3337 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、
+//! 黄泉 1308。4.8.0 @1d1c113d0 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、
 //! AvatarExRankConfig 130801 与 Avatar_Acheron_00_Ability。
 pub(crate) mod resources;
 pub(crate) mod ultimate;
 
 use crate::{
-    content::characters::{attack_damage, n, skill_growth_steps},
+    content::characters::{
+        attack_damage, n, skill_growth_steps,
+        support::{grant, has},
+    },
     content::prelude::*,
     elements::Element,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-pub(crate) const ACHERON_ULTIMATE: &str = "acheron.ultimate";
-const FOLLOW: &str = "acheron.follow";
+const BASIC: ActionKey = ActionKey::new("acheron.basic");
+const SKILL: ActionKey = ActionKey::new("acheron.skill");
+const ULTIMATE: ActionKey = ActionKey::new("acheron.ultimate");
+const FOLLOW: ActionKey = ActionKey::new("acheron.follow");
 const USED: VariableKey = VariableKey::new(7, "acheron.follow_used");
 const TECH: VariableKey = VariableKey::new(6, "acheron.technique");
-const PASSIVE: &str = "acheron.passive";
-const E4: &str = "acheron.e4";
+const PASSIVE: ModifierKey = ModifierKey::new("acheron.passive");
+const E4: ModifierKey = ModifierKey::new("acheron.e4");
 
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -67,7 +72,7 @@ fn basic(b: &CharacterBuild, abyss: f64) -> Action {
     let level = b.levels.basic + u8::from(b.eidolons >= 3);
     let ratio = 0.5 + 0.1 * f64::from(level - 1);
     let hits = hit(b, AbilityTarget, AttackType::Direct, ratio * abyss, 10.);
-    action("acheron.basic", ActionKind::Basic, direct(b, hits))
+    action(BASIC, ActionKind::Basic, direct(b, hits))
 }
 
 fn skill(b: &CharacterBuild, abyss: f64) -> Action {
@@ -99,26 +104,16 @@ fn skill(b: &CharacterBuild, abyss: f64) -> Action {
         });
     }
     effects.extend(direct(b, hits));
-    action("acheron.skill", ActionKind::Skill, effects)
-}
-
-fn trigger(b: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger {
-        owner: b.owner.into(),
-        subject: (event == BattleEvent::TurnStart).then(|| b.owner.into()),
-        event,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    }
+    action(SKILL, ActionKind::Skill, effects)
 }
 
 fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Action {
-    scene.add_trigger(trigger(b, BattleEvent::TurnStart, vec![USED.set(n(0.))]));
-    scene.add_trigger(trigger(
-        b,
+    scene.add_trigger(Trigger {
+        subject: Some(b.owner.into()),
+        ..Trigger::new(b.owner, BattleEvent::TurnStart, vec![USED.set(n(0.))])
+    });
+    scene.add_trigger(Trigger::new(
+        b.owner,
         BattleEvent::AttackCompleted,
         vec![Effect::Conditional {
             condition: Condition::All {
@@ -140,7 +135,7 @@ fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Ac
             else_effects: vec![],
         }],
     ));
-    // ExRank01_Insert_Phase02 7417–7610。只有群攻段设置 StanceValue。
+    // ExRank01_Insert_Phase02 7437 起。只有群攻段设置 StanceValue。
     let mut hits = hit(b, AllEnemies, AttackType::Insert, 3. * abyss, 10.);
     hits.push(Effect::Repeat {
         count: n(6.),
@@ -149,6 +144,7 @@ fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Ac
             effects: hit(b, ContextTarget, AttackType::Insert, 0.8 * abyss, 0.),
         }],
     });
+    // 4.8 在 Insert_SelectTarget 进入追击时计次，申请被取消时仍可再次触发。
     let mut effects = vec![
         USED.set(n(1.)),
         as_ultimate(AttackType::Insert, hits),
@@ -187,21 +183,13 @@ fn definition(properties: Vec<PropertyChange>, max_stacks: u32) -> ModifierDefin
     }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-
 fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let conflict = |id: &str| format!("conflicting Acheron modifier {id}");
     let mut definitions = ultimate::modifiers(b);
-    definitions.insert(resources::KNOT.into(), definition(vec![], 9));
+    definitions.insert(resources::KNOT, definition(vec![], 9));
     for (id, modifier) in definitions {
         scene
-            .register_modifier(&id, modifier, None)
+            .register_modifier(id.name(), modifier, None)
             .map_err(conflict)?;
     }
     if b.eidolons >= 1 {
@@ -216,17 +204,17 @@ fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Resu
             });
         }
         scene
-            .register_modifier(PASSIVE, definition(properties, 1), None)
+            .register_modifier(PASSIVE.name(), definition(properties, 1), None)
             .map_err(conflict)?;
         scene.add_opening(
             priority::EnterBattle::CharacterBuff,
-            vec![apply(PASSIVE, SelfUnit)],
+            vec![grant(PASSIVE, SelfUnit)],
         );
     }
     if b.eidolons >= 4 {
         scene
             .register_modifier(
-                E4,
+                E4.name(),
                 definition(
                     vec![PropertyChange {
                         property: Property::UltimateVulnerability,
@@ -245,18 +233,15 @@ fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Resu
             vec![Effect::WithTargets {
                 selection: TargetSelection::new(TargetSide::Opposing),
                 effects: vec![Effect::Conditional {
-                    condition: Condition::HasModifier {
-                        id: E4.into(),
-                        target: ContextTarget,
-                    },
+                    condition: has(E4, ContextTarget),
                     then_effects: vec![],
-                    else_effects: vec![apply(E4, ContextTarget)],
+                    else_effects: vec![grant(E4, ContextTarget)],
                 }],
             }]
         };
         scene.add_wave_opening(priority::EnterBattle::CharacterBuff, vulnerability());
         for event in [BattleEvent::EnemyReinforced, BattleEvent::EnemyPhaseChanged] {
-            scene.add_trigger(trigger(b, event, vulnerability()));
+            scene.add_trigger(Trigger::new(b.owner, event, vulnerability()));
         }
     }
     Ok(())
@@ -284,6 +269,26 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Effect {
             },
         ],
     )
+}
+
+// ComplexSkillAI 的 Skill01/02 共用 CheckBuff。按本人施加的集真赤评分，
+// 战技另计可选邻位。通用 EnemyScore 尚不能叠加负面数量、生命和弱点项。
+// Skill31–33 每斩从当前集真赤重新选人，手动操作由 WithScoredEnemy 接收。
+fn automatic(scene: &mut CharacterSetup<'_>) {
+    for (action, neighbors) in [(BASIC, [0.; 3]), (SKILL, [3., 3., 30.])] {
+        scene.set_enemy_score(
+            action,
+            EnemyScore {
+                prefer_lowest_hp: false,
+                strength: [0.; 3],
+                neighbors,
+                modifier: resources::KNOT.into(),
+                // 评分区间不含右端点，单列九层的封顶值。
+                ranges: vec![[0., 9., 0., 200.], [9., 10., 200., 200.]],
+            },
+        );
+    }
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
 }
 
 pub(crate) fn install(
@@ -324,11 +329,12 @@ pub(crate) fn install_with_rules(
         ult.effects.push(technique(scene, b));
     }
     scene.set_actions(vec![skill(b, multiplier), basic(b, multiplier), ult]);
+    automatic(scene);
     if b.ex_rank {
         scene.declare_variable(USED)?;
         let follow = pursuit(scene, b, multiplier);
         scene.add_action(follow);
-        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     }
     Ok(())
 }

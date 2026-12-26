@@ -1,11 +1,14 @@
-//! 4.7 dfdfe3337 Avatar_Acheron_00_Ability Skill31–34、Acheron_TiggerFlower。
+//! 4.8.0 @1d1c113d0 Avatar_Acheron_00_Ability Skill31–34、Acheron_TiggerFlower。
 //! AvatarSkillConfig 130803/04、130814–17，AvatarSkillTreeConfig 1308103。
 use super::{
     resources::{self, read, select, set, sync, when_positive, ACTIVE, KNOT},
-    ACHERON_ULTIMATE,
+    ULTIMATE,
 };
 use crate::{
-    content::characters::{attack_damage, n, skill_growth_steps as growth},
+    content::characters::{
+        attack_damage, n, skill_growth_steps as growth,
+        support::{grant, revoke},
+    },
     content::prelude::*,
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
@@ -15,14 +18,14 @@ use crate::{
 use std::collections::BTreeMap;
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-const RES: &str = "acheron.all_res_down";
-const HEART: &str = "acheron.thunder_core";
+const RES: ModifierKey = ModifierKey::new("acheron.all_res_down");
+const HEART: ModifierKey = ModifierKey::new("acheron.thunder_core");
 pub(super) const REMOVED: VariableKey = VariableKey::new(5, "acheron.removed_knots");
 
-pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<String, ModifierDefinition> {
+pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<ModifierKey, ModifierDefinition> {
     let talent = growth(input.levels.talent + 2 * u8::from(input.eidolons >= 5));
     let mut definitions = BTreeMap::from([(
-        RES.into(),
+        RES,
         ModifierDefinition {
             stack_mode: StackMode::ReplaceBySource,
             lifetime: None,
@@ -35,7 +38,7 @@ pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<String, ModifierDefi
     )]);
     if input.traces.b3 {
         definitions.insert(
-            HEART.into(),
+            HEART,
             ModifierDefinition {
                 stack_mode: StackMode::AddBySource,
                 lifetime: Some(Lifetime {
@@ -61,6 +64,7 @@ fn area(effects: Vec<Effect>) -> Effect {
     }
 }
 
+/// 构造共用一次残梦支付的三斩与收尾。每一斩开始时重新确定可选敌人。
 pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -> Action {
     let level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 3);
     let rate = (0.72 + 0.048 * growth(level)) * abyss;
@@ -85,37 +89,26 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
         effects.extend_from_slice(on_damage);
         effects
     };
-    let mut effects = vec![
-        ACTIVE.set(n(1.)),
-        Effect::AddModifier {
-            id: RES.into(),
-            stacks: n(1.),
-            target: AllEnemies,
-        },
-    ];
+    let mut effects = vec![ACTIVE.set(n(1.)), grant(RES, AllEnemies)];
     for fractions in [&[0.5, 0.5][..], &[0.3, 0.3, 0.4], &[1.]] {
         // 先保留本斩引爆量，致死时余下的集真赤才能转移给下一目标。
         let mut slash = vec![REMOVED.set(Expr::Minimum {
-            left: read(ContextTarget, KNOT).into(),
+            left: read(ContextTarget, KNOT.name()).into(),
             right: n(3.).into(),
         })];
         if input.traces.b3 {
             slash.push(when_positive(
                 REMOVED.read_or(0.),
-                vec![Effect::AddModifier {
-                    id: HEART.into(),
-                    stacks: n(1.),
-                    target: SelfUnit,
-                }],
+                vec![grant(HEART, SelfUnit)],
             ));
         }
         slash.push(set(
             ContextTarget,
-            KNOT,
+            KNOT.name(),
             Expr::Maximum {
                 left: n(0.).into(),
                 right: Expr::Subtract {
-                    left: read(SelfUnit, KNOT).into(),
+                    left: read(SelfUnit, KNOT.name()).into(),
                     right: n(3.).into(),
                 }
                 .into(),
@@ -139,10 +132,10 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
         ));
         effects.push(select(true, slash));
     }
-    // 4.7 Avatar_Acheron_00_Ability 的 AllEnemyWithUnSelectable 包含切阶段中的敌人。
+    // 4.8.0 Avatar_Acheron_00_Ability 的 AllEnemyWithUnSelectable 包含切阶段中的敌人。
     // 同步清理下次选人用的层数与状态，避免旧标记和四相断我的返还叠加。
-    effects.push(set(Target::EnemyField, KNOT, n(0.)));
-    effects.push(Effect::RevokeModifier { id: KNOT.into() });
+    effects.push(set(Target::EnemyField, KNOT.name(), n(0.)));
+    effects.push(revoke(KNOT));
     // 三斩结束后自动返渡。中途退场仍需清理集真赤与减抗。
     let mut finisher = Vec::new();
     for part in [0.1, 0.9] {
@@ -163,15 +156,7 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
         },
         finisher,
     ));
-    effects.push(Effect::RevokeModifier { id: RES.into() });
+    effects.push(revoke(RES));
     effects.extend(resources::finish());
-    Action {
-        id: ACHERON_ULTIMATE.into(),
-        kind: ActionKind::Ultimate,
-        sp_cost: 0,
-        sp_gain: 0,
-        energy_cost: 0.,
-        energy_gain: 0.,
-        effects,
-    }
+    super::action(ULTIMATE, ActionKind::Ultimate, effects)
 }

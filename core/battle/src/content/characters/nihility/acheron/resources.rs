@@ -1,8 +1,8 @@
-//! 4.7 dfdfe3337 Avatar_Acheron_00_Ability，PassiveSkill、LimboTransfer、PointB1。
+//! 4.8.0 @1d1c113d0 Avatar_Acheron_00_Ability，PassiveSkill、LimboTransfer、PointB1。
 use crate::{content::characters::n, content::prelude::*, expression::Expression as Expr};
 use Target::{ContextTarget, EventTarget, SelfUnit};
 
-pub(crate) const KNOT: &str = "acheron.knot";
+pub(super) const KNOT: ModifierKey = ModifierKey::new("acheron.knot");
 pub(crate) const OVERFLOW: VariableKey = VariableKey::new(0, "acheron.overflow");
 pub(super) const ACTIVE: VariableKey = VariableKey::new(1, "acheron.in_ultimate");
 const TECHNIQUE: VariableKey = VariableKey::new(2, "acheron.technique_attack");
@@ -10,6 +10,7 @@ const DEBUFF_SCORE: &str = "acheron.debuff_score";
 const DEBUFF_PENDING: VariableKey = VariableKey::new(3, "acheron.debuff_pending");
 const PENDING: VariableKey = VariableKey::new(4, "acheron.pending_knots");
 
+// 敌方的槽位由各实例独立分配。装配时转换为共享 ValueKey，按实际目标取值。
 pub(super) fn read(target: Target, key: &str) -> Expr {
     Expr::TargetVariable {
         target,
@@ -47,14 +48,14 @@ pub(super) fn when_positive(value: Expr, effects: Vec<Effect>) -> Effect {
 
 pub(super) fn select(manual: bool, effects: Vec<Effect>) -> Effect {
     Effect::WithScoredEnemy {
-        key: KNOT.into(),
+        key: KNOT.name().into(),
         manual,
         effects,
     }
 }
 
 pub(super) fn sync(target: Target) -> Effect {
-    let stacks = read(target, KNOT);
+    let stacks = read(target, KNOT.name());
     Effect::Conditional {
         condition: Condition::Compare {
             left: stacks.clone(),
@@ -77,7 +78,11 @@ pub(super) fn sync(target: Target) -> Effect {
 fn mark(target: Target, amount: Expr) -> Vec<Effect> {
     // SetDynamicValue 在接收者上求值，AddModifier 在黄泉上求值。
     vec![
-        set(target, KNOT, add(read(SelfUnit, KNOT), amount)),
+        set(
+            target,
+            KNOT.name(),
+            add(read(SelfUnit, KNOT.name()), amount),
+        ),
         sync(target),
     ]
 }
@@ -121,7 +126,7 @@ fn receive(input: &CharacterBuild, amount: f64, mut accepted: Vec<Effect>) -> Ve
 }
 
 pub(crate) fn gain_highest(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
-    vec![gain_scored(input, amount, KNOT)]
+    vec![gain_scored(input, amount, KNOT.name())]
 }
 
 fn gain_scored(input: &CharacterBuild, amount: f64, key: &str) -> Effect {
@@ -174,6 +179,7 @@ fn distribute() -> Effect {
     when_positive(PENDING.read_or(0.), vec![select(false, assign)])
 }
 
+/// 在终结技收尾时解除施放状态，将溢出层数转回残梦。
 pub(super) fn finish() -> Vec<Effect> {
     vec![
         ACTIVE.set(n(0.)),
@@ -195,7 +201,7 @@ fn settle_debuff(input: &CharacterBuild) -> Effect {
                 effects: vec![set(
                     ContextTarget,
                     DEBUFF_SCORE,
-                    add(read(SelfUnit, KNOT), read(SelfUnit, DEBUFF_SCORE)),
+                    add(read(SelfUnit, KNOT.name()), read(SelfUnit, DEBUFF_SCORE)),
                 )],
             },
             gain_scored(input, 1., DEBUFF_SCORE),
@@ -225,14 +231,8 @@ pub(super) fn install(
         scene.declare_variable(key)?;
     }
     let trigger = |event, subject, effects| Trigger {
-        event,
         subject,
-        effects,
-        owner: input.owner.into(),
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+        ..Trigger::new(input.owner, event, effects)
     };
     let mut opening = vec![
         // 初始残梦由专属资源配置提供，战斗开始时分配对应的集真赤。
@@ -256,10 +256,10 @@ pub(super) fn install(
             BattleEvent::EnemyDefeated,
             None,
             vec![when_positive(
-                read(EventTarget, KNOT),
+                read(EventTarget, KNOT.name()),
                 vec![
-                    PENDING.set(add(PENDING.read_or(0.), read(EventTarget, KNOT))),
-                    set(EventTarget, KNOT, n(0.)),
+                    PENDING.set(add(PENDING.read_or(0.), read(EventTarget, KNOT.name()))),
+                    set(EventTarget, KNOT.name(), n(0.)),
                     distribute(),
                 ],
             )],
@@ -270,7 +270,7 @@ pub(super) fn install(
             vec![Effect::Conditional {
                 condition: Condition::All {
                     conditions: vec![
-                        // OnListenDeBuffAdd 8246–8256 要求处于技能施放窗口。
+                        // OnListenDeBuffAdd（8236 行起）要求处于技能施放窗口。
                         // 单纯入场、转阶段补回的负面状态不单独产生残梦。
                         Condition::Any {
                             conditions: vec![

@@ -1,13 +1,15 @@
-//! 4.7 S2 130802。GridFightRoleStar、GridFightFrontSkill 与 SkillPC01/02。
+//! 4.8.0 @1d1c113d0 S2 130802。GridFightRoleStar、GridFightFrontSkill 与 SkillPC01/02。
 use crate::{
-    content::characters::nihility::acheron as base,
+    content::characters::{
+        nihility::acheron as base,
+        support::{grant, has},
+    },
     content::prelude::*,
-    expression::Expression,
     modifiers::{ModifierDefinition, StackMode},
 };
 use Target::ContextTarget;
 
-const EXECUTED: &str = "cw/acheron/kill_line_used";
+const EXECUTED: ModifierKey = ModifierKey::new("cw/acheron/kill_line_used");
 
 // Skill31 至 Skill34 的 OnAfterHit 逐目标判定。固定伤害本身不再触发五月雨。
 fn samidare(stars: u8, probability: f64) -> Effect {
@@ -15,21 +17,14 @@ fn samidare(stars: u8, probability: f64) -> Effect {
         chance: Chance::Fixed(probability),
         target: ContextTarget,
         effects: vec![
-            Effect::AddModifier {
-                id: EXECUTED.into(),
-                target: ContextTarget,
-                stacks: Expression::Constant { value: 1. },
-            },
+            grant(EXECUTED, ContextTarget),
             Effect::FixedDamage {
                 target: ContextTarget,
             },
         ],
     };
     let mut conditions = vec![Condition::Not {
-        condition: Box::new(Condition::HasModifier {
-            id: EXECUTED.into(),
-            target: ContextTarget,
-        }),
+        condition: Box::new(has(EXECUTED, ContextTarget)),
     }];
     // 品级限制取图鉴 130802 五月雨。三星起精英与首领也参与判定。
     if stars < 3 {
@@ -64,7 +59,7 @@ pub(crate) fn install(
 
     scene
         .register_modifier(
-            EXECUTED,
+            EXECUTED.name(),
             ModifierDefinition {
                 properties: vec![],
                 stack_mode: StackMode::ReplaceBySource,

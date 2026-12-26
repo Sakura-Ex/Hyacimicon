@@ -1207,3 +1207,19 @@ fn phasing_enemy_loses_debuff_priority_but_keeps_existing_knots() {
         0.,
     );
 }
+
+#[test]
+fn forked_skill_binds_knots_to_the_chosen_instance_without_changing_the_parent() {
+    let s = install(raw(2), build(1308));
+    let mut parent = battle_core::engine::BattleSession::new(&s, 42).unwrap();
+    let _ = super::next_decision(&mut parent);
+    for (target, other) in [(UnitId(2), UnitId(3)), (UnitId(3), UnitId(2))] {
+        let r = super::play_steps(&s, parent.fork().unwrap(), &[(0, Skill, Some(target))]);
+        close(dream(&r), 1.);
+        close(knots(&r, target), 1.);
+        close(knots(&r, other), 0.);
+    }
+    let r = super::play_steps(&s, parent, &[(0, Basic, Some(UnitId(2)))]);
+    close(dream(&r), 0.);
+    close(knots(&r, UnitId(2)) + knots(&r, UnitId(3)), 0.);
+}
