@@ -2,6 +2,7 @@
 mod formation;
 mod inserts;
 mod mind_control;
+pub(super) use mind_control::ControlActions;
 mod sequence;
 mod targets;
 pub(super) use targets::Targets;
@@ -175,12 +176,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let cost = mode.sp_cost(action);
         if cost > 0 && action.kind == ActionKind::Skill {
             let unit = &self.units[actor.index()];
-            if self
-                .input
-                .mechanics
-                .free_skill_modifiers
-                .get(&unit.spec.rule_id)
-                .is_some_and(|key| self.modifier_index.has(&unit.modifiers, key))
+            if unit
+                .spec
+                .actions
+                .choices
+                .free_skill
+                .is_some_and(|key| unit.modifiers.contains(key))
             {
                 return (0, None);
             }
@@ -189,15 +190,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return (cost, None);
         }
         let unit = &self.units[actor.index()];
-        let Some(id) = self
-            .input
-            .mechanics
-            .skill_point_substitutes
-            .get(&unit.spec.rule_id)
-        else {
+        let Some(id) = unit.spec.actions.choices.substitute else {
             return (cost, None);
         };
-        let id = self.modifier_index.known(id);
         let stacks = unit
             .modifiers
             .instances
@@ -284,9 +279,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[actor.index()].alive() || self.pending.has_pending_replay(actor) {
             return Ok(());
         }
-        if !self.affordable(actor, active.definition, CastMode::FreeUltimate) {
-            return self.request_replay_turn(actor);
-        }
         let index = self.units[actor.index()]
             .spec
             .actions
@@ -294,6 +286,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 std::ptr::eq(a, active.definition)
             })
             .ok_or("missing replay action")?;
+        if !self.affordable(actor, index, CastMode::FreeUltimate) {
+            return self.request_replay_turn(actor);
+        }
+
         self.enqueue_if_new(
             Pending {
                 actor,
@@ -431,7 +427,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let id = requested.ok_or("missing inserted effect action")?;
         let index = Self::insert_effect_index(&self.units[actor.index()].spec.actions, id)?;
-        if !self.can_insert_effects(actor, self.units[actor.index()].spec.actions.get(index)) {
+        if !self.can_insert_effects(actor, index) {
             return Ok(());
         }
         let self_cast = target == Target::SelfUnit;
@@ -981,7 +977,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter_map(move |(action, a)| {
                 (a.kind == ActionKind::Basic
                     && Some(a.sp_cost) == tier
-                    && self.affordable(actor, a, CastMode::Normal))
+                    && self.affordable(actor, action, CastMode::Normal))
                 .then_some(BoundOperation { actor, action })
             })
     }
@@ -1007,7 +1003,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(_) if a.kind == ActionKind::Basic && a.sp_cost != tier => false,
                     _ => {
                         matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-                            && self.affordable(actor, a, CastMode::Normal)
+                            && self.affordable(actor, action, CastMode::Normal)
                     }
                 };
                 legal.then_some(BoundOperation { actor, action })
@@ -1047,11 +1043,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         turns.chain(ultimates.iter().filter_map(move |op| {
             let i = op.actor;
-            if !self.affordable(
-                i,
-                self.units[i.index()].spec.actions.get(op.action),
-                CastMode::Normal,
-            ) || !self.can_act(i)
+            if !self.affordable(i, op.action, CastMode::Normal)
+                || !self.can_act(i)
                 || self.pending.has_ultimate(i)
             {
                 return None;

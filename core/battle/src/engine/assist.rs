@@ -60,7 +60,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return None;
                 }
                 let action = caster.spec.actions.choices.assist?;
-                if !self.affordable(owner, caster.spec.actions.get(action), CastMode::Normal) {
+                if !self.affordable(owner, action, CastMode::Normal) {
                     return None;
                 }
                 Some(BoundOperation {

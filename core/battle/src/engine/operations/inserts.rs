@@ -29,17 +29,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn inserted_effect_ready(
         &mut self,
         actor: UnitId,
-        skill: &Action,
+        action: ActionId,
         watched: Option<usize>,
         primary: Option<UnitId>,
     ) -> Result<bool, String> {
+        let skill = self.units[actor.index()].spec.actions.get(action);
         if primary
             .is_some_and(|i| i != actor && !self.can_use_bound_target(actor, (&skill.id).into(), i))
         {
             return Ok(false);
         }
         let Some(index) = watched else {
-            return Ok(self.can_insert_effects(actor, skill));
+            return Ok(self.can_insert_effects(actor, action));
         };
         if !self.watch_can_cast(index)? {
             return Ok(false);
@@ -69,7 +70,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let previous = std::mem::replace(&mut self.bound_target, primary);
         self.pending.active_effect = Some((actor, action));
         let result = (|| {
-            if !self.inserted_effect_ready(actor, skill, watched, primary)? {
+            if !self.inserted_effect_ready(actor, action, watched, primary)? {
                 return Ok(BattleEvent::InsertEffectsAbort);
             }
             let start = BattleEvent::InsertEffectsStart;
@@ -88,7 +89,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.pending.starting_target = None;
                 notified?;
                 if self.pending.active_effect != Some((actor, action))
-                    || !self.inserted_effect_ready(actor, skill, watched, primary)?
+                    || !self.inserted_effect_ready(actor, action, watched, primary)?
                 {
                     return Ok(BattleEvent::InsertEffectsAbort);
                 }

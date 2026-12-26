@@ -111,20 +111,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map(|i| (i, self.units[i.index()].spec.rule_id))
     }
 
-    fn action_modifier_allows(&self, actor: UnitId, action: &Action) -> bool {
+    fn action_modifier_allows(&self, actor: UnitId, id: ActionId) -> bool {
         let unit = &self.units[actor.index()];
-        self.input
-            .mechanics
-            .action_modifier_requirements
-            .get(&unit.spec.rule_id)
-            .and_then(|actions| actions.get(&action.id))
-            .is_none_or(|(id, required)| self.modifier_index.has(&unit.modifiers, id) == *required)
+        unit.spec.actions.choices.selections[id.0]
+            .requirement
+            .is_none_or(|(key, required)| unit.modifiers.contains(key) == required)
     }
-
-    pub(super) fn character_allows(&self, actor: UnitId, action: &Action) -> bool {
-        let allowed = self.action_modifier_allows(actor, action)
+    pub(super) fn character_allows(&self, actor: UnitId, id: ActionId) -> bool {
+        let table = &self.units[actor.index()].spec.actions;
+        let action = table.get(id);
+        let allowed = self.action_modifier_allows(actor, id)
             && self.breath_allows(actor, action)
-            && self.form_allows(actor, action)
+            && table.choices.selections[id.0]
+                .form_checks
+                .is_none_or(|checks| {
+                    checks
+                        .iter()
+                        .all(|c| matches!(self.condition(actor, c), Ok(true)))
+                })
             && self
                 .listeners
                 .performers
@@ -147,10 +151,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index: ActionId,
     ) -> Result<Option<ActionId>, String> {
         let index = self.performance_index(actor, index)?;
-        let actions = &self.units[actor.index()].spec.actions;
-        Ok(self
-            .action_modifier_allows(actor, actions.get(index))
-            .then_some(index))
+        Ok(self.action_modifier_allows(actor, index).then_some(index))
     }
 
     pub(super) fn bind_primary(

@@ -22,6 +22,7 @@ pub(in crate::engine) struct Form<'a> {
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn bind_transformations(
         s: &'a Scenario,
+        modifiers: &modifier_index::ModifierIndex<'a>,
     ) -> Result<FormActions<'a>, String> {
         let mut bindings = BTreeMap::<UnitId, _>::new();
         for (owner, rule) in &s.mechanics.transformations {
@@ -66,7 +67,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             let mut table = ActionTable::new(&rule.entity_actions);
-            table.bind(rule.entity_id, &s.mechanics)?;
+            table.bind(rule.entity_id, &s.mechanics, modifiers)?;
             let finisher =
                 Self::follow_up_index(&table, rule.entity_id, &rule.finisher, "finisher")?;
             bindings.insert(*owner, (table, finisher));
@@ -108,17 +109,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.restore_dynamic_value(form.entity, form.owner, key, value)?;
         }
         Ok(())
-    }
-
-    pub(super) fn form_allows(&self, actor: UnitId, action: &Action) -> bool {
-        let Some(form) = self.active_form(actor) else {
-            return true;
-        };
-        form.rule.required.get(&action.id).is_none_or(|checks| {
-            checks
-                .iter()
-                .all(|c| matches!(self.condition(actor, c), Ok(true)))
-        })
     }
 
     pub(super) fn enter_form(&mut self, actor: UnitId, action: &str) -> Result<(), String> {

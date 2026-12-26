@@ -774,7 +774,7 @@ pub(super) struct State<'a, F> {
     pub(super) public_order: Vec<UnitId>,
     pub(super) public_ids: PublicIds,
     pub(super) occupation: Option<&'a HpOccupation>,
-    pub(super) control: Option<(UnitId, &'a MindControl)>,
+    pub(super) control: Option<(UnitId, operations::ControlActions<'a>)>,
     /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
     pub(super) field: FieldIndex,
     pub(super) axes: Vec<Axis>,
@@ -978,7 +978,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         s.validate_basic_enhancements()?;
-        let form_actions = Self::bind_transformations(s)?;
+        let modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
+        let form_actions = Self::bind_transformations(s, &modifier_index)?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
             if owner.index() >= s.allies.len()
@@ -996,7 +997,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         s.validate_enemy_phases()?;
         scheduler::validate_priorities(s)?;
-        let control = Self::prepare_control(s)?;
+        let control = Self::prepare_control(s, &modifier_index)?;
         for (&id, phases) in &s.mechanics.enemy_phases {
             for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
                 validate_action_energy(id, actions)?;
@@ -1115,7 +1116,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
-        let modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
+
         let initial_count = s
             .mechanics
             .queue_capacity
@@ -1177,10 +1178,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
         let element_profiles = Self::prepare_memosprites(s, &units[..s.allies.len()])?;
-        for unit in &mut units {
-            unit.spec.actions.bind(unit.spec.rule_id, rules)?;
-            unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
-        }
         let opening = s.mechanics.opening_battle_event.as_ref().map(|event| {
             let id = UnitId(units.len());
             units.push(CombatUnit::auxiliary(
@@ -1191,6 +1188,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ));
             (id, event.id.clone())
         });
+        for unit in &mut units {
+            unit.spec
+                .actions
+                .bind(unit.spec.rule_id, rules, &modifier_index)?;
+            unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
+        }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);
         let has_hit_healing = s.mechanics.modifier_definitions.values().any(|definition| {
@@ -1775,8 +1778,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
-    pub(super) fn affordable(&self, actor: UnitId, action: &Action, mode: CastMode) -> bool {
+    pub(super) fn affordable(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
         let unit = &self.units[actor.index()];
+        let action = unit.spec.actions.get(id);
         let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
         let can_pay = free
             || action.energy_cost <= unit.energy
@@ -1785,7 +1789,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && unit
                 .ultimate_resource
                 .is_none_or(|balance| balance.allows(unit, action))
-            && self.character_allows(actor, action)
+            && self.character_allows(actor, id)
             && !self.mutual_controlled(actor)
             && match action.kind {
                 ActionKind::Basic => true,

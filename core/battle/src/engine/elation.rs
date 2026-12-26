@@ -308,21 +308,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         star.promotion.as_ref().is_some_and(|rule| {
             (rule.include_back || m.ally_row(actor.index()) == BattleRow::Front)
                 && (unit.id == star.owner || moment.performers.iter().any(|p| p.owner == unit.id))
-                && self.living_holder(star.owner, Some(&rule.status))
+                && self.modifier_index.promotion.is_some_and(|id| {
+                    self.units[star.owner.index()].alive()
+                        && self.units[star.owner.index()].modifiers.contains(id)
+                })
         })
-    }
-
-    fn living_holder(&self, owner: UnitId, status: Option<&str>) -> bool {
-        let unit = &self.units[owner.index()];
-        unit.alive() && status.is_none_or(|id| self.modifier_index.has(&unit.modifiers, id))
     }
 
     /// 指定动作的自动施放和代行伤害均以当前存活的标记持有者为准。
-    pub(in crate::engine) fn designated_ally(&self, rule: &DesignationRules) -> Option<UnitId> {
-        self.living_allies().find(|&i| {
-            self.modifier_index
-                .has(&self.units[i.index()].modifiers, &rule.status)
-        })
+    pub(in crate::engine) fn designated_ally(&self) -> Option<UnitId> {
+        let id = self.modifier_index.designation?;
+        self.living_allies()
+            .find(|&i| self.units[i.index()].modifiers.contains(id))
     }
 
     /// 返回当前代行者、伤害属性和要额外计入的攻击类别。
@@ -338,7 +335,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         else {
             return Ok(None);
         };
-        let Some(source) = self.designated_ally(rule) else {
+        let Some(source) = self.designated_ally() else {
             return Ok(None);
         };
         let element = rule
@@ -535,7 +532,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .mechanics
             .finale
             .as_ref()
-            .filter(|s| self.units[actor.index()].ally && self.living_holder(s.owner, None))
+            .filter(|s| self.units[actor.index()].ally && self.units[s.owner.index()].alive())
             .map_or((0., 0.), |s| {
                 let echo = if s.ally_banger_ratio > 0.
                     && s.owner == self.units[actor.index()].spec.rule_id
@@ -773,11 +770,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .designation
             .as_ref()
             .filter(|_| {
-                moment
-                    .emanator_status
-                    .as_ref()
-                    .is_some_and(|id| self.modifier_index.has(&unit.modifiers, id))
-                    && self.living_holder(star.owner, None)
+                self.modifier_index
+                    .emanator
+                    .is_some_and(|id| unit.modifiers.contains(id))
+                    && self.units[star.owner.index()].alive()
             })
             .map_or(0., |d| match stat {
                 Attribute::Elation => d.elation,

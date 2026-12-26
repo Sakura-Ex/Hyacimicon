@@ -2,10 +2,17 @@
 use super::*;
 use crate::expression::Expression;
 
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ControlActions<'a> {
+    mutual: ModifierId,
+    self_harm: ModifierId,
+    action: &'a Action,
+}
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn prepare_control(
         input: &'a Scenario,
-    ) -> Result<Option<(UnitId, &'a MindControl)>, String> {
+        modifiers: &modifier_index::ModifierIndex<'_>,
+    ) -> Result<Option<(UnitId, ControlActions<'a>)>, String> {
         let rules = &input.mechanics;
         for (id, &hits) in &rules.mind_control_hits {
             if hits == 0 || input.enemy(*id).is_none() {
@@ -34,7 +41,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("invalid mind control configuration".into());
         }
-        Ok(Some((c.owner, c)))
+        Ok(Some((
+            c.owner,
+            ControlActions {
+                mutual: modifiers.known(&c.mutual),
+                self_harm: modifiers.known(&c.self_harm),
+                action: &c.action,
+            },
+        )))
     }
 
     fn controlled_by(&self, actor: UnitId, owner: UnitId, id: ModifierId) -> bool {
@@ -49,7 +63,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.control.is_some_and(|(owner, c)| {
             !self.units[actor.index()].ally
                 && self.units[owner.index()].alive()
-                && self.controlled_by(actor, owner, self.modifier_index.known(&c.mutual))
+                && self.controlled_by(actor, owner, c.mutual)
         })
     }
 
@@ -81,8 +95,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         // 暂离暂停施加者的能力，保留尚未到期的控制状态。
         let active = self.units[owner.index()].hp > 0.;
-        let mutual_id = self.modifier_index.known(&c.mutual);
-        let self_harm = self.modifier_index.known(&c.self_harm);
+        let mutual_id = c.mutual;
+        let self_harm = c.self_harm;
         for &i in self.field.side(false) {
             if !active || !self.units[i.index()].alive() {
                 self.units[i.index()]
@@ -149,7 +163,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 pool = candidates(true);
             }
         }
-        let id = if mutual { &c.mutual } else { &c.self_harm };
+        let id = self.modifier_index[if mutual { c.mutual } else { c.self_harm }].name;
         let target = match pool.as_mut_slice() {
             [] => return Ok(()),
             [i] => *i,
@@ -162,7 +176,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             owner,
             id.into(),
             &Effect::AddModifier {
-                id: id.clone(),
+                id: id.to_owned(),
                 target: Target::AbilityTarget,
                 stacks: Expression::Constant { value: 1. },
             },
@@ -187,10 +201,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        let id = if self.controlled_by(actor, owner, self.modifier_index.known(&c.self_harm)) {
-            &c.self_harm
+        let id = if self.controlled_by(actor, owner, c.self_harm) {
+            self.modifier_index[c.self_harm].name
         } else if self.mutual_controlled(actor) && self.charm_target(owner, actor).is_none() {
-            &c.mutual
+            self.modifier_index[c.mutual].name
         } else {
             return Ok(());
         };
@@ -257,7 +271,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let target = self.charm_target(owner, actor).unwrap_or(actor);
         self.execute_action(
             actor,
-            &c.action,
+            c.action,
             None,
             CastMode::Controlled(owner),
             Some(target),

@@ -268,7 +268,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actions: &'a [Action],
     ) -> Result<(), String> {
         let mut table = ActionTable::new(actions);
-        table.bind(index, &self.input.mechanics)?;
+        table.bind(index, &self.input.mechanics, &self.modifier_index)?;
         self.pending.replace_actions(index);
         self.field.ultimates.retain(|op| op.actor != index);
         self.units[index.index()].spec.actions = table;

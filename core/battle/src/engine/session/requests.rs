@@ -83,7 +83,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     .spec
                     .actions
                     .still_binds(slot, action)
-                    && self.state.affordable(actor, action, CastMode::Normal)
+                    && self.state.affordable(actor, slot, CastMode::Normal)
             })
         {
             self.state.extra_tier = 0;
@@ -219,7 +219,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             if !self.begin_extra_turn(actor, Some((action, skill)), cancel)? {
                 return Ok(());
             }
-        } else if !self.state.affordable(actor, skill, mode) {
+        } else if !self.state.affordable(actor, action, mode) {
             if replay {
                 return self.state.request_replay_turn(actor);
             }

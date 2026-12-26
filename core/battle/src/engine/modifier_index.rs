@@ -21,6 +21,10 @@ pub(super) struct Entry<'a> {
 /// 各分支共享按名称排序的只读切片。下标即编号，无须为反查再建一张表。
 #[derive(Clone)]
 pub(super) struct ModifierIndex<'a> {
+    pub(super) promotion: Option<ModifierId>,
+    pub(super) designation: Option<ModifierId>,
+    pub(super) emanator: Option<ModifierId>,
+    breaks: [ModifierId; 7],
     entries: Arc<[Entry<'a>]>,
 }
 
@@ -46,14 +50,32 @@ impl<'a> ModifierIndex<'a> {
             });
         }
         entries.sort_unstable_by_key(|entry| entry.name);
+        let lookup = |name: &str| Self::lookup(&entries, name);
+        let star = rules.finale.as_ref();
         Self {
+            promotion: star
+                .and_then(|s| s.promotion.as_ref())
+                .and_then(|r| lookup(&r.status)),
+            designation: star
+                .and_then(|s| s.designation.as_ref())
+                .and_then(|r| lookup(&r.status)),
+            emanator: rules
+                .aha_moment
+                .as_ref()
+                .and_then(|m| m.emanator_status.as_deref())
+                .and_then(lookup),
+            breaks: Element::ALL
+                .map(|e| lookup(effects::break_status_id(e)).expect("七种击破状态已登记")),
             entries: entries.into(),
         }
     }
 
     /// 未注册的查询名称保持未命中，施加效果由调用方报告缺失定义。
     pub fn resolve(&self, name: &str) -> Option<ModifierId> {
-        self.entries
+        Self::lookup(&self.entries, name)
+    }
+    fn lookup(entries: &[Entry<'_>], name: &str) -> Option<ModifierId> {
+        entries
             .binary_search_by(|entry| entry.name.cmp(name))
             .ok()
             .map(ModifierId)
@@ -64,8 +86,8 @@ impl<'a> ModifierIndex<'a> {
         self.resolve(name).expect("状态名称已经过场景校验")
     }
 
-    pub fn has(&self, book: &ModifierBook<'_>, name: &str) -> bool {
-        self.resolve(name).is_some_and(|id| book.contains(id))
+    pub fn break_id(&self, element: Element) -> ModifierId {
+        self.breaks[element as usize]
     }
 
     /// 结果和观测共用状态名称和施加者的公开身份。

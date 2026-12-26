@@ -61,12 +61,11 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = op.actor;
         let unit = &self.units[actor.index()];
         let action = unit.spec.actions.get(op.action);
+        let selection = &unit.spec.actions.choices.selections[op.action.0];
         let rules = &self.input.mechanics;
         if let Some(rule) = self.ally_action_rule(actor, action) {
-            if let Some((id, minimum)) = &rule.required_status {
-                if self.sp[self.side(actor)] < *minimum
-                    || !self.modifier_index.has(&unit.modifiers, id)
-                {
+            if let Some((id, minimum)) = selection.ally_status {
+                if self.sp[self.side(actor)] < minimum || !unit.modifiers.contains(id) {
                     return false;
                 }
             }
@@ -84,7 +83,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return false;
         }
-        let selection = &unit.spec.actions.choices.selections[op.action.0];
+
         if let Some((rule, basic_score, skill_score)) = selection.blast {
             let points = usize::from(self.sp[self.side(actor)]);
             let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
@@ -99,8 +98,8 @@ impl<F: DamageFormula> State<'_, F> {
                 return false;
             }
         }
-        if let Some((rule, scoring)) = selection.marked {
-            if !self.prefer_marked_attack(actor, rule, scoring) {
+        if let Some((rule, scoring, key)) = selection.marked {
+            if !self.prefer_marked_attack(actor, rule, scoring, key) {
                 return false;
             }
         }
@@ -116,21 +115,9 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return false;
         }
-        if let Some(id) = self
-            .input
-            .mechanics
-            .auto_skip_with_modifier
-            .get(&unit.spec.rule_id)
-            .and_then(|actions| actions.get(&action.id))
-        {
-            let threshold = self
-                .input
-                .mechanics
-                .auto_skip_below_sp
-                .get(&unit.spec.rule_id)
-                .and_then(|actions| actions.get(&action.id));
-            if threshold.is_none_or(|&limit| self.sp[self.side(actor)] < limit)
-                && self.modifier_index.has(&unit.modifiers, id)
+        if let Some((id, threshold)) = selection.skip {
+            if threshold.is_none_or(|limit| self.sp[self.side(actor)] < limit)
+                && unit.modifiers.contains(id)
             {
                 return false;
             }
@@ -139,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
             return false;
         }
         self.ally_choice(actor, action).is_none_or(|rule| {
-            self.sp[self.side(actor)] >= rule.refresh_sp || self.designated_ally(rule).is_none()
+            self.sp[self.side(actor)] >= rule.refresh_sp || self.designated_ally().is_none()
         })
     }
 
@@ -149,15 +136,13 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         rule: &AutoMarkedAttack,
         scoring: BlastScoring,
+        key: ModifierId,
     ) -> bool {
         let unit = &self.units[actor.index()];
         let mut marked = 0;
         let mut best = f64::NEG_INFINITY;
         for target in self.candidates(actor, !unit.ally) {
-            if self
-                .modifier_index
-                .has(&self.units[target.index()].modifiers, &rule.modifier)
-            {
+            if self.units[target.index()].modifiers.contains(key) {
                 marked += 1;
             }
             best = best.max(self.common_attack_score(target, scoring).0);
@@ -230,7 +215,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .choices
                 .refresh
                 .iter()
-                .any(|&id| self.affordable(owner, caster.spec.actions.get(id), CastMode::Normal))
+                .any(|&id| self.affordable(owner, id, CastMode::Normal))
     }
 
     fn automatic_form_action(

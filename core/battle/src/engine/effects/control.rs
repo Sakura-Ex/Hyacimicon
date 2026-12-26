@@ -30,19 +30,14 @@ pub(super) fn dispellable(
 impl<F: DamageFormula> State<'_, F> {
     /// 纯插入效果受行动禁用和控制约束。单独封锁追击时仍可救援。
     /// 直接读生效中的状态，连同不可驱散的控制、共享状态和击破控制一起检查。
-    pub(in crate::engine) fn can_insert_effects(&self, actor: UnitId, skill: &Action) -> bool {
+    pub(in crate::engine) fn can_insert_effects(&self, actor: UnitId, id: ActionId) -> bool {
         let unit = &self.units[actor.index()];
-        if self
-            .input
-            .mechanics
-            .insert_ability(unit.spec.rule_id, &skill.id)
-            .is_some_and(|rule| rule.permission == InsertPermission::Alive)
-        {
+        if unit.spec.actions.choices.selections[id.0].alive_insert {
             return unit.alive()
                 && (unit.ally || !self.enemy_timeline_suspension.active())
-                && self.character_allows(actor, skill);
+                && self.character_allows(actor, id);
         }
-        self.can_rescue(actor) && self.character_allows(actor, skill)
+        self.can_rescue(actor) && self.character_allows(actor, id)
     }
 
     /// 检查救援与普通插入效果共用的行动权限，包括不可驱散控制和击破控制。

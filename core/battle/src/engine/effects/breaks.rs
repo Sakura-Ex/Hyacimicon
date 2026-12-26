@@ -493,8 +493,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let element = s.element;
         let kind = status_kind(element);
+        #[cfg(feature = "diagnostics")]
         let id = status_id(element);
-        let key = self.modifier_index.known(id);
+        let key = self.modifier_index.break_id(element);
         let axis = self.units[victim.index()].axis;
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;

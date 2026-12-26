@@ -550,16 +550,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if w.running {
             return Ok(false);
         }
-        let skill = self.units[w.actor.index()].spec.actions.get(w.action);
+
         let allowed = if w.kind == RequestKind::InsertEffects {
-            self.can_insert_effects(w.actor, skill)
+            self.can_insert_effects(w.actor, w.action)
         } else {
             let mode = if w.kind == RequestKind::FreeUltimate {
                 CastMode::FreeUltimate
             } else {
                 CastMode::Normal
             };
-            self.can_act(w.actor) && self.affordable(w.actor, skill, mode)
+            self.can_act(w.actor) && self.affordable(w.actor, w.action, mode)
         };
         Ok(allowed
             && (if w.needs_enemy_target {

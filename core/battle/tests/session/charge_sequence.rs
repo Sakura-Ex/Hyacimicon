@@ -276,3 +276,13 @@ fn sequence_requires_a_unique_child_in_its_owners_table() {
         );
     }
 }
+
+#[test]
+fn unknown_modifier_for_a_bound_action_is_rejected_at_setup() {
+    let mut s = sequence(2.);
+    s.mechanics.action_modifier_requirements.insert(
+        UnitId(0),
+        [("ultimate".into(), ("undeclared".into(), true))].into(),
+    );
+    assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains("undeclared")));
+}
