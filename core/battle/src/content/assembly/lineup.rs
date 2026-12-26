@@ -1,4 +1,9 @@
-//! 从已有队员实例组装战斗。角色编号只用于查表，存档仍保存已装好的规则。
+//! 把角色养成和队伍输入安装到战斗场景。
+//!
+//! 空阵容用 [`crate::model::Scenario::install_units`] 创建队员，已有具名队员用
+//! [`crate::model::Scenario::install_lineup`] 绑定 [`CharacterBuild`]。
+//! 两条路径都接收一份 [`TeamBuild`]。成功后场景保存已装好的规则并锁定阵容，
+//! 失败时丢弃场景副本，可更正输入后重试。
 use super::*;
 use crate::elements::{Element, ElementProfile};
 use std::collections::BTreeMap;
@@ -11,12 +16,19 @@ use std::collections::BTreeMap;
     serde(deny_unknown_fields)
 )]
 pub struct SkillLevels {
+    /// 普攻等级，1 至 6，默认 5。
     pub basic: u8,
+    /// 战技等级，1 至 10，默认 8。
     pub skill: u8,
+    /// 终结技等级，1 至 10，默认 8。
     pub ultimate: u8,
+    /// 天赋等级，1 至 10，默认 8。
     pub talent: u8,
+    /// 忆灵技等级，1 至 6，默认 5。
     pub memosprite_skill: u8,
+    /// 忆灵天赋等级，1 至 6，默认 5。
     pub memosprite_talent: u8,
+    /// 欢愉技等级，1 至 10，默认 10。
     pub elation: u8,
 }
 
@@ -40,9 +52,13 @@ impl Default for SkillLevels {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+/// 角色三项额外能力的解锁状态，默认全部解锁。
 pub struct Traces {
+    /// 第一项额外能力是否解锁。
     pub b1: bool,
+    /// 第二项额外能力是否解锁。
     pub b2: bool,
+    /// 第三项额外能力是否解锁。
     pub b3: bool,
 }
 
@@ -56,13 +72,32 @@ impl Default for Traces {
     }
 }
 
-/// 在具名手写场景中将角色养成绑定到已有队员。完整阵容由 UnitDefinition 自动生成绑定。
+/// 在具名手写场景中将角色养成绑定到已有队员。
+///
+/// 按实例 ID 匹配，同一角色的多个实例须分别绑定。使用 [`crate::content::UnitDefinition`]
+/// 创建队员时，装配方自动生成绑定。
+///
+/// # 示例
+///
+/// 为已有队员指定星魂和零入场能量。
+///
+/// ```
+/// use battle_core::content::CharacterBuild;
+///
+/// let mut build = CharacterBuild::new("clara", 1107);
+/// assert_eq!(build.initial_energy, None);
+/// build.eidolons = 2;
+/// build.initial_energy = Some(0.);
+/// assert_eq!(build.config.eidolons, 2);
+/// assert_eq!(build.owner, "clara");
+/// ```
 #[derive(Clone, Debug)]
 pub struct CharacterBuild {
-    /// 对应 Scenario.allies 中的实例 ID。
+    /// 转化前场景中的友方实例 ID，须非空白且唯一。
     pub owner: String,
+    /// 该实例的养成，可通过绑定直接读写其字段。
     pub config: CharacterConfig,
-    /// 优先于单位已有能量和玩法初始值，允许明确指定零。
+    /// 显式值须在零与实际能量上限之间，含两端。缺省时优先沿用单位已有的非零能量，再用形态入场值。
     pub initial_energy: Option<f64>,
 }
 
@@ -88,20 +123,28 @@ impl std::ops::DerefMut for CharacterBuild {
 pub struct CharacterConfig {
     /// 基础角色或货币战争形态的编号。
     pub id: u32,
+    /// 本场星级，从 1 开始，上限由对应形态的成长规则决定。
     pub stars: u8,
+    /// 常规星魂数，0 至 6。
     pub eidolons: u8,
-    /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。
+    /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。重复编号逐件计数，植入物另占槽位。
+    /// 装配时据此同步普通装备件数，具体装备效果由调用方通过装备回调安装。
     pub equipment_ids: Vec<u32>,
+    /// 银狼的控制台选项，按星级从低到高排列。仅支持控制台的形态可传非空列表。
     pub silver_wolf_console: Vec<u32>,
     /// 运营提供的个人 ExtraHeight，不含羁绊档位。
     pub extra_height: u32,
     /// 独立于常规星魂的额外星魂开关。
     pub ex_rank: bool,
+    /// 星魂加级前的技能等级，装配时逐项检查，包括未使用的技能。
     pub levels: SkillLevels,
+    /// 角色的额外能力开关。
     pub traces: Traces,
+    /// 是否使用入战秘技。显式次数为正时装配方会开启此项。
     pub technique: bool,
-    /// 零沿用 technique，正数指定入战前使用秘技的次数。
+    /// 零沿用 `technique`，正数指定入战前使用秘技的次数。超过一次时须由该形态和站位支持。
     pub technique_uses: u8,
+    /// 可选基础击破面板。等级倍率和韧性单位须为正，击破特攻可为零，三者均须有限。
     pub break_damage: Option<BreakDamage>,
 }
 
@@ -140,6 +183,7 @@ impl CharacterBuild {
         }
     }
 
+    /// 将已有实例 ID 与角色编号配对，使用 [`CharacterConfig::new`] 的默认养成，保留能量缺省值。
     pub fn new(owner: impl Into<String>, id: u32) -> Self {
         Self {
             owner: owner.into(),
@@ -150,7 +194,8 @@ impl CharacterBuild {
 }
 
 impl CharacterConfig {
-    /// 使用对应形态的试用技能等级创建角色养成。
+    /// 创建一星、零星魂、额外能力全开且未使用秘技的角色养成。
+    /// 优先使用对应形态的试用技能等级。查不到编号时使用 [`SkillLevels`] 默认值，留场参战时须有角色注册记录。
     pub fn new(id: u32) -> Self {
         Self {
             id,
@@ -174,15 +219,21 @@ impl CharacterConfig {
 /// 按队员实例提供自动选人依据。最终输出权重与技能评分使用的标签分开传入。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AllyScore {
+    /// 最终输出权重，须为有限值。
     pub carry_weight: f64,
+    /// 技能标签的最高权重，须为有限值。
     pub max_skill_tag_weight: f64,
-    /// 角色 AI 的 DamageCarry 标签值，供翡翠等角色选择队友。
+    /// 角色 AI 的 DamageCarry 标签值，须为有限值，供翡翠等角色选择队友。
     pub damage_carry: f64,
-    /// 角色 AI 的 DamageNeedAttack 标签，缺省值由具体选人规则提供。
+    /// 角色 AI 的 DamageNeedAttack 标签，指定时须有限且非负，缺省值由具体选人规则提供。
     pub damage_need_attack: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default)]
+/// 运营层为本次整队装配提供的共享参数。
+///
+/// 具名参数使用转化前的实例 ID。自动创建队员时用 [`crate::content::UnitDefinition::ally_key`]
+/// 生成对应键。装配会消费这份输入，重试时可重新构造或预先克隆。
 pub struct TeamBuild {
     /// 账号世界等级。遐蝶在五级及以上按八十级计算新蕊上限，缺省时按在场最高等级推算。
     pub world_level: Option<u8>,
@@ -193,7 +244,7 @@ pub struct TeamBuild {
     pub castorice_trial: bool,
     /// 以攻击触发本场战斗的队员实例。缺省时按角色的无开战者规则选人。
     pub initiator: Option<String>,
-    /// 本关基础攻击力，供按关卡基础量结算的效果使用。
+    /// 本关基础攻击力，须有限且非负，默认零，供按关卡基础量结算的效果使用。
     pub level_base_attack: f64,
     /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
     pub phainon_flame: u32,
@@ -215,9 +266,13 @@ pub struct TeamBuild {
     pub member_traits: BTreeMap<String, Vec<u32>>,
     /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
     pub trailblaze_stars: Option<u32>,
+    /// 本场已选的饮月分支，供角色和双龙吟联动读取。
     pub imbibitor_lunae: Vec<ImbibitorLunaePath>,
+    /// 运营确认激活的双龙吟配对，装完角色和养成被动后绑定。
     pub twin_dragons: Option<TwinDragonsBuild>,
+    /// 货币战争克拉拉使用的史瓦罗配置。
     pub svarog: SvarogBuild,
+    /// 整队共用的时刻配置，角色登记参演信息后统一安装。
     pub moment: Option<AhaMoment>,
     /// 按队员实例 ID 提供评分。后台翡翠在开战和重签时从当前前台选人。
     pub scores: BTreeMap<String, AllyScore>,
@@ -271,7 +326,8 @@ impl Scenario {
         }
     }
 
-    /// 每位队员提供一份配置，按 allies 的顺序一次安装全队规则。
+    /// 为每位已有队员提供一份配置，按实例 ID 匹配，按场景友方顺序安装。
+    /// 队员动作应为空或为占位等待动作。缺失、重复、未知的绑定或已有其他动作都会导致装配失败。
     /// 安装成功后锁定阵容，失败时保留原场景，可更正输入后重试。
     /// 直接组装时由调用方传入原阵容羁绊。整队共享一次时刻输入。
     pub fn install_lineup(
@@ -288,7 +344,7 @@ impl Scenario {
     }
 
     /// 未列入 lineup 的队友沿用手写配置，随全队一起锁定。
-    /// 白厄转化的前台队友仍需提供编号和星级。
+    /// 白厄转化的前台队友仍需提供编号和星级。绑定按实例 ID 匹配，失败时保留原场景。
     pub fn install_lineup_with_fixed_allies(
         &mut self,
         lineup: &[CharacterBuild],
@@ -304,7 +360,8 @@ impl Scenario {
     }
 
     /// 一次组装完整阵容。入场转化后、安装角色前，为每位留场者应用装备。
-    /// 回调依次接收场景、战斗下标和原阵容下标。
+    /// 每位参战者调用一次，依次传入场景副本、最终友方下标和转化前的场景下标。
+    /// 原下标对应 `allies` 的顺序，绑定切片可按其他顺序提供。
     /// 回调可调整面板和装备效果，须保留阵容身份、站位、参与资格、星魂、羁绊和普通装备件数。
     pub fn install_lineup_with_equipment(
         &mut self,
@@ -316,7 +373,9 @@ impl Scenario {
     }
 
     /// 按留场顺序从原阵容下标取出实际受益的装备，逐件应用到战斗下标。
-    /// 每次回调后立即核对阵容，失败时跳过后续装备并回滚整个场景。
+    /// 每位参战者调用一次 `items`，按迭代顺序将场景副本、最终下标和单件装备传给 `equip`。
+    /// 每件完成后检查 [`Self::install_lineup_with_equipment`] 的阵容约束。
+    /// 失败时停止迭代并回滚场景，回调在场景外产生的副作用保留。
     pub fn install_lineup_with_items<I: IntoIterator>(
         &mut self,
         lineup: &[CharacterBuild],
@@ -334,6 +393,14 @@ impl Scenario {
     }
 
     /// 在空友方阵容中按输入顺序创建单位，安装全队角色、光锥和遗器套装。
+    ///
+    /// 传入非空的 [`crate::content::UnitDefinition`] 切片。先校验养成和装备目录，再处理转化，
+    /// 为参战者安装角色、光锥和套装，最后绑定队伍联动。成功后用 [`Self::unit_definition`] 查询。
+    ///
+    /// # 错误
+    ///
+    /// 阵容已锁定、已有友方、输入为空、配置无效或安装失败时，场景保持调用前的状态。
+    /// 成功后如需更换阵容，请从装配前的场景副本开始。
     pub fn install_units(
         &mut self,
         units: &[UnitDefinition],
@@ -350,6 +417,9 @@ impl Scenario {
     }
 
     /// 按转化前的场景下标为指定队员安装定义。其余队友沿用手写规则。
+    ///
+    /// 保留原实例 ID，替换面板和初始生命，按定义或形态重新确定入场能量。
+    /// 下标越界、重复指定队员或安装失败时保留原场景。成功后固定队友也随阵容一起锁定。
     pub fn install_units_with_fixed_allies(
         &mut self,
         units: &[(usize, UnitDefinition)],
@@ -365,7 +435,47 @@ impl Scenario {
         )
     }
 
-    /// 运营装备按原阵容下标取出，在安装角色和养成被动前应用到留场单位。
+    /// 在 [`Self::install_units`] 的转化和角色安装之间逐件应用运营装备。
+    ///
+    /// 仅对留场参战者按最终顺序调用 `items`，参数是转化前的输入下标。
+    /// 按返回的迭代顺序调用 `equip`，传入场景副本、最终友方下标和装备。
+    /// 每件都须保持 [`Self::install_lineup_with_equipment`] 的阵容约束。
+    /// 失败时停止处理并回滚场景，闭包捕获的外部状态由调用方恢复。
+    ///
+    /// # 示例
+    ///
+    /// 运营装备改变场景面板，装配记录仍保留账号输入。
+    ///
+    /// ```
+    /// use battle_core::content::{UnitCatalog, UnitDefinition, TeamBuild};
+    /// # use battle_core::model::{Scenario, SkillPoints, Stats};
+    /// # let stats = Stats {
+    /// #     level: 80, max_hp: 3000., attack: 1500., defense: 900., speed: 100., taunt: 1.,
+    /// #     crit_rate: 0., crit_damage: 0., damage_bonus: 0., defense_reduction: 0.,
+    /// #     defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+    /// #     damage_reduction: 0., independent_multiplier: 1., toughness_broken: false,
+    /// #     healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Default::default(), max_av: 1000., max_actions: 100,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![], waves: vec![],
+    /// # };
+    /// let clara = UnitDefinition::new(1107, stats);
+    /// let base = clara.stats.attack;
+    /// let bonuses = [[10., 20.]];
+    /// scene.install_units_with_items(
+    ///     &[clara], TeamBuild::default(), UnitCatalog::default(),
+    ///     |original| bonuses[original],
+    ///     |draft, index, bonus| {
+    ///         draft.allies[index].stats.attack += bonus;
+    ///         Ok(())
+    ///     },
+    /// ).unwrap();
+    /// assert_eq!(scene.allies[0].stats.attack, base + 30.);
+    /// assert_eq!(scene.unit_definition(0).unwrap().stats.attack, base);
+    /// ```
     pub fn install_units_with_items<I: IntoIterator>(
         &mut self,
         units: &[UnitDefinition],
@@ -390,7 +500,11 @@ impl Scenario {
         Ok(())
     }
 
-    /// 在运营组装的原星级面板上结算苏乐达畅饮。场格、队员和配置按相同顺序传入。
+    /// 在安装阵容前用给定种子结算苏乐达畅饮。场格、队员和配置按相同顺序传入。
+    ///
+    /// 选中队员后同步提高传入配置的星级并更新场景生命、速度和玩法面板。后续安装应使用更新后的配置。
+    /// 未选中时返回成功且保留原值。已升星、阵容已锁定、名单或面板不匹配、计算结果非有限时返回错误。
+    /// 本步骤独立生效，后续装配失败时保留升星结果。
     pub fn apply_soulglad(
         &mut self,
         lineup: &mut [CharacterBuild],

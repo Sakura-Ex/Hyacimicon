@@ -1,8 +1,21 @@
-//! 角色养成中的光锥编号与叠影等级。
+//! 把配置表编号和叠影等级填入 [`LightConeBuild`]，交给 [`crate::content::UnitDefinition`]。
+//! 装配时由 [`crate::content::UnitCatalog`] 按编号查找规则，再根据实际站位和命途决定是否安装被动。
 
 use std::num::NonZeroU16;
 
 /// 对应 4.8.0 `EquipmentConfig.EquipmentID` 的非零光锥编号。
+///
+/// 编号可用于查表和推断星级。是否有安装规则由本场目录决定。
+///
+/// ```
+/// use battle_core::content::LightConeId;
+///
+/// assert_eq!(LightConeId::new(0), None);
+/// let id = LightConeId::A_GROUNDED_ASCENT;
+/// assert_eq!(id.raw(), 23034);
+/// assert_eq!((id.series(), id.rarity()), (23, Some(5)));
+/// assert_eq!(LightConeId::new(1).unwrap().rarity(), None);
+/// ```
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
@@ -51,6 +64,32 @@ impl LightConeId {
 }
 
 /// 角色装备的光锥及其叠影等级。
+///
+/// 光锥和遗器使用独立的编号类型。即使原始数值相同，也要按配置表选择对应类型。
+///
+/// ```
+/// use battle_core::content::{LightConeBuild, LightConeId, RelicSetId};
+///
+/// let cone_id = LightConeId::new(1).unwrap();
+/// let set_id = RelicSetId::new(1).unwrap();
+/// assert_eq!(cone_id.raw(), set_id.raw());
+/// let id = cone_id;
+/// let cone = LightConeBuild { id, superimposition: 1 };
+/// assert_eq!(cone.id.raw(), 1);
+/// ```
+///
+/// 把套装编号填入光锥字段会产生类型错误。
+///
+/// ```compile_fail
+/// use battle_core::content::{LightConeBuild, LightConeId, RelicSetId};
+///
+/// let cone_id = LightConeId::new(1).unwrap();
+/// let set_id = RelicSetId::new(1).unwrap();
+/// assert_eq!(cone_id.raw(), set_id.raw());
+/// let id = set_id;
+/// let cone = LightConeBuild { id, superimposition: 1 };
+/// assert_eq!(cone.id.raw(), 1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct LightConeBuild {
