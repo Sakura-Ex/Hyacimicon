@@ -235,7 +235,7 @@ struct Dispatch<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: usize,
     actor: usize,
-    action: &'s str,
+    action: crate::engine::EffectOrigin<'s>,
 }
 
 impl<F> Values for Dispatch<'_, '_, F> {
@@ -341,7 +341,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn performer_event<E: ActionSignal + 'a>(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         event: E,
     ) -> Result<(), String> {
         if !self.units[actor].ally || self.is_opening_event(actor) {
@@ -359,7 +359,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     actor,
                     action,
                 },
-                action,
+                action
+                    .action()
+                    .ok_or("performer event requires an action")?,
                 event,
             )?;
         }

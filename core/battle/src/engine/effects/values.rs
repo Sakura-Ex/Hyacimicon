@@ -20,7 +20,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn set_dynamic_value(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         key: &crate::variables::ValueKey,
         value: &Expression,
         target: Target,
@@ -63,7 +63,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn set_local_variable(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         id: VariableId,
         value: &Expression,
     ) -> Result<(), String> {
@@ -220,8 +220,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let values = self.performer_values(recipient);
                 let effects = on_gain(&values, old, amount);
                 let key = unit.dynamic_values.resource_key(id).clone();
-                let sources = self.listeners.value_sources.clone();
-                let (action, _) = sources.resolve(&key);
+                let action = EffectOrigin::Variable(&key);
                 self.apply_effects(recipient, action, &effects)?;
             }
         }

@@ -35,7 +35,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn dispatch_debuff(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipient: usize,
     ) -> Result<(), String> {
         self.dispatch_event(
@@ -119,7 +119,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn can_apply_modifier(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         _id: &str,
         recipient: usize,
         summon: Option<SummonId>,
@@ -156,7 +156,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn add_modifier(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         id: &str,
         stacks: &Expression,
         target: Target,
@@ -336,7 +336,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(f64::from(_count)),
                 );
                 if let Some(before) = weakness_before {
-                    self.record_weakness_change(recipient, before, Some(id));
+                    self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
             if summon.is_none()
@@ -372,7 +372,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn redistribute_modifier(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         id: &str,
         from_exit: bool,
     ) -> Result<(), String> {
@@ -449,7 +449,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn transfer_modifier(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         id: &str,
         target: Target,
     ) -> Result<(), String> {
@@ -536,7 +536,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn remove_modifier(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         id: &str,
         from_any_source: bool,
         target: Target,
@@ -623,7 +623,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
                 if let Some(before) = weakness_before {
-                    self.record_weakness_change(recipient, before, Some(id));
+                    self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
         }

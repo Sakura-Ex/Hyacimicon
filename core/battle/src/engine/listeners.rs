@@ -103,7 +103,7 @@ pub(super) struct CalculatedDamage<'e> {
     /// 本次实际承伤单位的下标。
     pub victim: usize,
     /// 产生本击的动作名称。
-    pub action: &'e str,
+    pub action: crate::engine::EffectOrigin<'e>,
     /// 护盾吸收前的伤害量，尚未按剩余生命截断。
     pub amount: f64,
     /// 本击是否为真实伤害。
@@ -111,7 +111,8 @@ pub(super) struct CalculatedDamage<'e> {
 }
 
 type DamageFn<F> = fn(&mut State<'_, F>, IndependentId, CalculatedDamage<'_>) -> Result<(), String>;
-type DeathFn<F> = fn(&mut State<'_, F>, IndependentId, usize, &str) -> Result<bool, String>;
+type DeathFn<F> =
+    fn(&mut State<'_, F>, IndependentId, usize, EffectOrigin<'_>) -> Result<bool, String>;
 type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize);
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
@@ -130,26 +131,7 @@ pub(super) enum Subscription<'a, F> {
 
 /// 从计时条或资源键定位事件编号。到期效果可能继续派发回能、伤害等事件，
 /// 因此索引也包含仅在这些后续事件上声明的动作名。
-#[derive(Default)]
-pub(super) struct ValueSources<'a> {
-    by_key: std::collections::BTreeMap<ValueKey, (&'a str, EventNameId)>,
-    /// 普通构建中未被任何监听引用的键没有原名。为效果选一个同样没有监听的来源，
-    /// 即使场景显式筛选空动作名，后续事件也能保持原有的匹配结果。
-    #[cfg(not(feature = "diagnostics"))]
-    unmatched: String,
-}
-
-impl ValueSources<'_> {
-    /// 诊断构建始终保留计时条原名，包括没有专属监听、仅由通用监听响应的键。
-    pub(super) fn resolve<'s>(&'s self, key: &'s ValueKey) -> (&'s str, Option<EventNameId>) {
-        let source = self.by_key.get(key);
-        #[cfg(feature = "diagnostics")]
-        let action = key.as_str();
-        #[cfg(not(feature = "diagnostics"))]
-        let action = source.map_or(self.unmatched.as_str(), |&(name, _)| name);
-        (action, source.map(|&(_, id)| id))
-    }
-}
+type ValueSources = std::collections::BTreeMap<ValueKey, EventNameId>;
 
 #[derive(Clone)]
 /// 本场战斗的事件索引、持续监听和独立单位回调。分支独立维护名单与运行标记。
@@ -165,7 +147,7 @@ pub(super) struct Registry<'a, F> {
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
     /// 建场后各分支共享同一份计时条来源索引。
-    pub(super) value_sources: std::sync::Arc<ValueSources<'a>>,
+    pub(super) value_sources: std::sync::Arc<ValueSources>,
     pub(super) by_event: [EventHooks; BattleEvent::COUNT],
     damage: Vec<(IndependentId, DamageFn<F>)>,
     after_death: Vec<(IndependentId, DeathFn<F>)>,
@@ -365,15 +347,12 @@ impl<'a, F> Registry<'a, F> {
         for t in mechanics.triggers_by_priority().rev() {
             let source_name = t.action.as_deref().map(|name| {
                 let id = registry.names.bind(name);
-                sources.by_key.insert(ValueKey::from(name), (name, id));
+                sources.insert(ValueKey::from(name), id);
                 id
             });
             registry.register(Subscription::Trigger(t, source_name));
         }
-        #[cfg(not(feature = "diagnostics"))]
-        while registry.names.lookup(&sources.unmatched).is_some() {
-            sources.unmatched.push('_');
-        }
+
         registry.value_sources = std::sync::Arc::new(sources);
         Ok(registry)
     }
@@ -441,7 +420,7 @@ impl<F> State<'_, F> {
     pub(super) fn notify_independent_death(
         &mut self,
         target: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         for i in 0..self.listeners.after_death.len() {
             let (owner, callback) = self.listeners.after_death[i];
@@ -497,7 +476,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             if self.units[actor].alive() && self.condition(actor, condition)? {
                 self.record_resolution(self.units[actor].spec.id, id)?;
-                self.apply_effects(actor, id, effects)?;
+                self.apply_effects(actor, id.into(), effects)?;
                 return Ok(true);
             }
         }

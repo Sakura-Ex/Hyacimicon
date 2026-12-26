@@ -18,23 +18,19 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
         let companion_rate = self.companions.combo_rate(actor);
-        static BASE: std::sync::LazyLock<crate::variables::ValueKey> =
-            std::sync::LazyLock::new(|| crate::model::CURRENCY_WARS_BASE_COMBO_RATE.into());
-        static BONUS: std::sync::LazyLock<crate::variables::ValueKey> =
-            std::sync::LazyLock::new(|| crate::model::CURRENCY_WARS_COMBO_RATE.into());
         let base_rate = self.units[actor]
             .dynamic_values
-            .get(&BASE)
+            .get(&self.builtin_keys.base_combo)
             .copied()
             .unwrap_or_default();
-        let key = &*BONUS;
+        let key = &self.builtin_keys.combo;
         let bonus = self.units[actor]
             .dynamic_values
             .get(key)
             .copied()
             .unwrap_or_default();
         let rate = (companion_rate + base_rate + bonus).min(1.);
-        if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
+        if rate > 0. && self.roll_effect(actor, (&action.id).into(), actor, rate)? {
             self.units[actor].dynamic_values.update(key, |_| 0.);
             // 插入时重新选招，按实际选择支付战技点。
             self.request_extra_turn(actor, InsertActionPriority::Normal)?;

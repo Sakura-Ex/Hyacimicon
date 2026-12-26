@@ -33,7 +33,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         self.change_energy(
             actor,
             to,
-            id,
+            id.into(),
             amount,
             if fixed { FixedEffect } else { RegularEffect },
         )
@@ -49,12 +49,12 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         if target.is_some() {
             self.bound_target = target;
         }
-        let result = self.apply_effects(actor, id, &[effect]);
+        let result = self.apply_effects(actor, id.into(), &[effect]);
         self.bound_target = saved;
         result
     }
     fn first(&mut self, actor: usize, id: &str, target: Target) -> Result<Option<usize>, String> {
-        Ok(self.targets(actor, id, target)?.next())
+        Ok(self.targets(actor, id.into(), target)?.next())
     }
     fn summon(&mut self, owner: usize, id: &str) -> Result<(), String> {
         self.summon_memosprite(owner, id)
@@ -121,7 +121,12 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         amount: f64,
     ) -> Result<(), String> {
         let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
-        let result = self.resolve_hit(actor.into(), target, action, DamageResult::plain(amount));
+        let result = self.resolve_hit(
+            actor.into(),
+            target,
+            action.into(),
+            DamageResult::plain(amount),
+        );
         self.damage_attack_type = saved;
         result
     }

@@ -125,7 +125,7 @@ impl<F: DamageFormula> State<'_, F> {
             "starskiff_damage_accumulated",
             actor,
             Some(target),
-            Some(_action),
+            Some(_action.label()),
             Some(total),
             None,
         );
@@ -142,8 +142,8 @@ impl<F: DamageFormula> State<'_, F> {
         trace!(self, "starskiff_turn", source, None, None, None, None);
         self.record_resolution("starskiff", ACTION)?;
         self.actions += 1;
-        self.dispatch_source(BattleEvent::ActionStart, source, ACTION)?;
-        self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION)?;
+        self.dispatch_source(BattleEvent::ActionStart, source, ACTION.into())?;
+        self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION.into())?;
         trace!(self, "action", source, None, Some(ACTION), None, None);
         let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
             return Err("expected starskiff axis".into());
@@ -194,14 +194,14 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             // 火伤和后续分摊真伤属于同一次星槎攻击。
-            if !self.before_being_attacked(source, victim, ACTION)? {
+            if !self.before_being_attacked(source, victim, ACTION.into())? {
                 continue;
             }
             let (input, retention) =
                 self.hit_input(None, victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;
             *original = amount;
-            self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;
+            self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
         }
         targets.retain(|&(i, _)| self.units[i].alive());
         if split > 0.0 && !targets.is_empty() {
@@ -209,16 +209,16 @@ impl<F: DamageFormula> State<'_, F> {
             self.damage_attack_type = Some(AttackType::TrueDamage);
             for &(victim, _) in &targets {
                 if self.units[victim].alive() {
-                    self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;
+                    self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
                 }
             }
             self.damage_attack_type = None;
         }
-        self.dispatch_source(BattleEvent::AfterAttack, source, ACTION)?;
+        self.dispatch_source(BattleEvent::AfterAttack, source, ACTION.into())?;
         if self.observes_received_attack() {
             for (victim, damage) in targets {
                 if self.units[victim].alive() {
-                    self.dispatch_received_attack(source, victim, ACTION, damage)?;
+                    self.dispatch_received_attack(source, victim, ACTION.into(), damage)?;
                 }
             }
         }
@@ -235,7 +235,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(0.0),
             None
         );
-        self.dispatch_source(BattleEvent::ActionEnd, source, ACTION)?;
+        self.dispatch_source(BattleEvent::ActionEnd, source, ACTION.into())?;
         trace!(self, "action_end", source, None, Some(ACTION), None, None);
         Ok(())
     }

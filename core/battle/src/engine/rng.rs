@@ -82,7 +82,7 @@ impl HitRng<'_> {
     pub(super) fn roll_lucky_hit(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         _victim: usize,
         rate: f64,
     ) -> Result<bool, String> {
@@ -93,7 +93,7 @@ impl HitRng<'_> {
         if let Some(recorded) = self.recorded_random.as_mut() {
             let actor = recorded_unit_id(self.units, _actor, "actor")?;
             let victim = recorded_unit_id(self.units, _victim, "lucky hit target")?;
-            let result = recorded.take("lucky_hit", actor, _action, Some(victim))?;
+            let result = recorded.take("lucky_hit", actor, _action.label(), Some(victim))?;
             return Ok(matches!(
                 result,
                 super::recorded_rng::RecordedResult::LuckyHit { lucky: true, .. }
@@ -110,7 +110,7 @@ impl HitRng<'_> {
     pub(super) fn roll_critical(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         _victim: usize,
         rate: f64,
     ) -> Result<bool, String> {
@@ -122,7 +122,7 @@ impl HitRng<'_> {
             }
             let actor = recorded_unit_id(self.units, _actor, "actor")?;
             let victim = recorded_unit_id(self.units, _victim, "critical target")?;
-            let result = recorded.take("critical", actor, _action, Some(victim))?;
+            let result = recorded.take("critical", actor, _action.label(), Some(victim))?;
             return Ok(matches!(
                 result,
                 super::recorded_rng::RecordedResult::Critical { critical: true, .. }
@@ -136,12 +136,12 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_damage_element(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
     ) -> Result<Element, String> {
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
             let actor = recorded_unit_id(&self.units, _actor, "actor")?;
-            let result = recorded.take("damage_element", actor, _action, None)?;
+            let result = recorded.take("damage_element", actor, _action.label(), None)?;
             let recorded_rng::RecordedResult::DamageElement { element } = result else {
                 return Err("expected recorded damage element".into());
             };
@@ -154,7 +154,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_effect_integer(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         min: u32,
         max: u32,
     ) -> Result<u32, String> {
@@ -167,7 +167,7 @@ impl<F: DamageFormula> State<'_, F> {
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
             let actor = recorded_unit_id(&self.units, _actor, "actor")?;
-            let result = recorded.take("random_integer", actor, _action, None)?;
+            let result = recorded.take("random_integer", actor, _action.label(), None)?;
             let super::recorded_rng::RecordedResult::RandomInteger { value } = result else {
                 return Err("expected recorded random integer".into());
             };
@@ -191,7 +191,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn roll_effect(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         _target: usize,
         rate: f64,
     ) -> Result<bool, String> {
@@ -202,7 +202,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(recorded) = self.recorded_random.as_mut() {
             let actor = recorded_unit_id(&self.units, _actor, "actor")?;
             let target = recorded_unit_id(&self.units, _target, "effect target")?;
-            let result = recorded.take("effect_chance", actor, _action, Some(target))?;
+            let result = recorded.take("effect_chance", actor, _action.label(), Some(target))?;
             return Ok(matches!(
                 result,
                 super::recorded_rng::RecordedResult::EffectChance { success: true, .. }
@@ -249,7 +249,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_by_score(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         ids: &mut [usize],
     ) -> Result<usize, String> {
         let scores = &self.units[actor].dynamic_values;
@@ -297,7 +297,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_target(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         candidates: &[usize],
         draw: TargetDraw,
     ) -> Result<usize, String> {
@@ -357,7 +357,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn recorded_target(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         candidates: &[usize],
         draw: TargetDraw,
     ) -> Result<usize, String> {
@@ -375,7 +375,7 @@ impl<F: DamageFormula> State<'_, F> {
             .recorded_random
             .as_mut()
             .ok_or("recorded random source is missing")?
-            .take(draw.kind(), source, action, None)?;
+            .take(draw.kind(), source, action.label(), None)?;
         let target = result.target().ok_or("expected a recorded target result")?;
         let mut eligible = candidates
             .iter()

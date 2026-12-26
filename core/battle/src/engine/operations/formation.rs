@@ -73,7 +73,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn can_use_bound_target(
         &self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         i: usize,
     ) -> bool {
         if self.selectable(actor, i) {
@@ -86,6 +86,9 @@ impl<F: DamageFormula> State<'_, F> {
             return false;
         }
         let caster = &self.units[actor].spec;
+        let Some(action) = action.action() else {
+            return false;
+        };
         caster.actions.get(id).id == action
             && self
                 .input
@@ -212,7 +215,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn announce_attack_selection(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
         let Some(effects) = explicit.or_else(|| {
@@ -268,7 +271,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn select_group(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         q: TargetSelection,
     ) -> Result<(Targets, state::TargetFrame), String> {
         use TargetArea as A;
@@ -915,7 +918,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn draw_group(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         q: TargetSelection,
         ids: &mut [usize],
     ) -> Result<Targets, String> {

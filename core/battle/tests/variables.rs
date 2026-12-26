@@ -309,3 +309,31 @@ fn registration_owns_the_generated_name() {
         2.
     );
 }
+
+#[test]
+fn shared_keys_preserve_distinct_inputs_and_axis_identity() {
+    use battle_core::variables::ValueKey;
+    let values = std::collections::BTreeMap::from([
+        (ValueKey::from(""), 1),
+        (ValueKey::from(" "), 2),
+        (ValueKey::from("\t"), 3),
+    ]);
+    assert_eq!(values.len(), 3);
+    assert!(values.keys().all(ValueKey::is_empty));
+    assert_eq!(ValueKey::default(), ValueKey::from(""));
+    let axis = ValueKey::from("count").timer_axis_id("a");
+    assert_eq!(
+        axis,
+        ValueKey::from(String::from("count")).timer_axis_id("a")
+    );
+    assert_ne!(axis, ValueKey::from("count").timer_axis_id("b"));
+    assert_ne!(axis, ValueKey::from("other").timer_axis_id("a"));
+    #[cfg(feature = "diagnostics")]
+    {
+        let json = serde_json::to_string(&values).unwrap();
+        assert_eq!(
+            serde_json::from_str::<std::collections::BTreeMap<ValueKey, i32>>(&json).unwrap(),
+            values
+        );
+    }
+}

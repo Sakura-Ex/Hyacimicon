@@ -435,7 +435,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let self_cast = target == Target::SelfUnit;
-        let mut targets = self.targets(actor, id, target)?;
+        let mut targets = self.targets(actor, id.into(), target)?;
         let Some(target) = targets.next() else {
             return Ok(());
         };
@@ -1198,8 +1198,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
                 let timer = &self.timers[slot];
                 // 展示给策略的轴 ID 由持有者和计时条键组成，调度始终使用轴位。
-                use std::fmt::Write;
-                write!(name, "/{}", timer.key).map_err(|e| e.to_string())?;
+                timer.axis_id.clone_into(&mut name);
                 (timer.speed, timer.speed * u.remaining)
             } else {
                 (u.speed, u.remaining)
@@ -1309,7 +1308,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         match mode {
             CastMode::Controlled(_) if primary_target == Some(actor) => {}
             CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
-            _ => self.apply_attack_effects(actor, &action.id, &action.effects)?,
+            _ => self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?,
         }
         self.finish_action(actor, action, summon)
     }
@@ -1389,7 +1388,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }) {
             let (prefix, following) = remaining.split_at(next);
-            self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
+            self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
             target.validate_segment_selector()?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
                 segment.offset = from + next;
@@ -1397,9 +1396,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
             // 无可选目标时仍执行尾段的资源和状态清理。
-            self.apply_attack_effects(actor, &skill.id, &remaining[next..])?;
+            self.apply_attack_effects(actor, (&skill.id).into(), &remaining[next..])?;
         } else {
-            self.apply_attack_effects(actor, &skill.id, remaining)?;
+            self.apply_attack_effects(actor, (&skill.id).into(), remaining)?;
         }
         self.finish_action(actor, skill, None)
     }
@@ -1418,7 +1417,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if let Some(i) = target {
                 self.bound_target = Some(i);
             } else {
-                self.apply_effects(actor, &skill.id, &skill.effects[offset..=offset])?;
+                self.apply_effects(actor, (&skill.id).into(), &skill.effects[offset..=offset])?;
             }
             return self.advance_turn_segments(
                 Segment {
@@ -1433,10 +1432,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let selected = match target {
             Some(i) => Some(i),
-            None => self.scored_enemy(actor, &skill.id, key, true)?,
+            None => self.scored_enemy(actor, (&skill.id).into(), key, true)?,
         };
         if let Some(i) = selected {
-            self.apply_to_context_target(actor, &skill.id, i, 1, effects)?;
+            self.apply_to_context_target(actor, (&skill.id).into(), i, 1, effects)?;
         }
         let from = offset + 1;
         let next = skill
@@ -1457,7 +1456,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let skill = self.units[actor].spec.actions.get(segment.action);
         while segment.offset < skill.effects.len() {
             let (prefix, following) = skill.effects[from..].split_at(segment.offset - from);
-            self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
+            self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
                 self.segment = Some(segment);
                 return Ok(());
@@ -1469,7 +1468,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .unwrap_or(skill.effects.len());
             segment.index += 1;
         }
-        self.apply_attack_effects(actor, &skill.id, &skill.effects[from..])?;
+        self.apply_attack_effects(actor, (&skill.id).into(), &skill.effects[from..])?;
         self.finish_action(actor, skill, None)
     }
 
@@ -1560,18 +1559,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let acting_unit = self.acting_unit();
         self.character_before(acting_unit, self.units[actor].ally);
-        self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
+        self.dispatch(
+            BattleEvent::ActionStart,
+            Some(actor),
+            Some((&action.id).into()),
+        )?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。
         self.resource_event(
             BattleEvent::SkillPointsSpent,
             actor,
             actor,
-            &action.id,
+            (&action.id).into(),
             f64::from(spent),
         )?;
         if spent > 0 && acting_unit.is_some() && self.units[actor].ally {
             self.unit_event(
-                Some(&action.id),
+                Some((&action.id).into()),
                 super::performers::Spent(spent),
                 Some(actor),
             )?;
@@ -1581,11 +1584,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 BattleEvent::EnergySpent,
                 actor,
                 actor,
-                &action.id,
+                (&action.id).into(),
                 action.energy_cost,
             )?;
         }
-        self.dispatch(BattleEvent::BeforeSkillUse, Some(actor), Some(&action.id))?;
+        self.dispatch(
+            BattleEvent::BeforeSkillUse,
+            Some(actor),
+            Some((&action.id).into()),
+        )?;
         trace!(
             self,
             "action",
@@ -1607,14 +1614,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
     ) -> Result<(), String> {
         if self.attack.snapshot.is_some() && !self.attack.completed {
-            self.finish_attack(actor, &action.id)?;
+            self.finish_attack(actor, (&action.id).into())?;
         }
-        self.resolve_action_targets(actor, &action.id)?;
+        self.resolve_action_targets(actor, (&action.id).into())?;
         self.current_summon = None;
         if self.units[actor].alive() {
             self.change_points(
                 actor,
-                &action.id,
+                (&action.id).into(),
                 f64::from(action.sp_gain),
                 resources::ResourceOrigin::Action,
             )?;
@@ -1622,14 +1629,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.change_energy(
                     actor,
                     actor,
-                    &action.id,
+                    (&action.id).into(),
                     action.energy_gain,
                     resources::ResourceOrigin::Action,
                 )?;
             }
         }
         self.character_end(Some((actor, action, summon.is_none())))?;
-        self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(&action.id))?;
+        self.dispatch(
+            BattleEvent::ActionEnd,
+            Some(actor),
+            Some((&action.id).into()),
+        )?;
         trace!(
             self,
             "action_end",

@@ -40,7 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
         event: BattleEvent,
         actor: usize,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
         if amount == 0.0 {
@@ -74,7 +74,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn energy_targets(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         amount: f64,
         origin: ResourceOrigin,
@@ -88,7 +88,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         base: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
@@ -116,7 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "energy",
                 actor,
                 Some(recipient),
-                Some(action),
+                Some(action.label()),
                 Some(actual),
                 None
             );
@@ -141,7 +141,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         let unit = &self.units[recipient];
         if let Some(balance) = unit.ultimate_resource {
@@ -175,7 +175,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         recipient: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         value: f64,
     ) -> Result<(), String> {
         let unit = &self.units[recipient];
@@ -197,7 +197,7 @@ impl<F: DamageFormula> State<'_, F> {
             "ultimate_resource",
             actor,
             Some(recipient),
-            Some(_action),
+            Some(_action.label()),
             Some(next - _before),
             None
         );
@@ -208,7 +208,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn change_ultimate_resource(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         amount: f64,
     ) -> Result<(), String> {
@@ -254,7 +254,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn recover_skill_points(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         amount: u8,
         reserve: &crate::variables::ValueKey,
         cap: u8,
@@ -279,7 +279,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn refill_skill_points(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         reserve: &crate::variables::ValueKey,
     ) -> Result<(), String> {
         let side = self.side(actor);
@@ -300,7 +300,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn change_points(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         points: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
@@ -320,7 +320,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "skill_points",
                 actor,
                 Some(actor),
-                Some(action),
+                Some(action.label()),
                 Some(actual),
                 None
             );

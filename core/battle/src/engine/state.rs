@@ -692,6 +692,7 @@ pub(super) struct State<'a, F> {
     pub(super) companions: super::companions::Links,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
+    pub(super) builtin_keys: &'static crate::variables::BuiltinKeys,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
     #[cfg(feature = "diagnostics")]
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
@@ -1109,6 +1110,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
         });
         Ok(Self {
+            builtin_keys: crate::variables::BuiltinKeys::shared(),
             has_hit_healing,
             input,
             element_profiles,
@@ -1229,7 +1231,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.health.max_hp * (f64::from(percent) / 100.0),
                 "opening shield",
             )?;
-            if self.convert_support(index, "opening_shield", shield)? {
+            if self.convert_support(index, "opening_shield".into(), shield)? {
                 continue;
             }
             self.units[index].shields.opening = shield;
@@ -1268,7 +1270,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 change: EventResult::DirectLoss(amount),
                 ..Default::default()
             };
-            self.settle_hp_loss(index, context, "opening_hp_loss", &[])?;
+            self.settle_hp_loss(index, context, "opening_hp_loss".into(), &[])?;
         }
         Ok(())
     }

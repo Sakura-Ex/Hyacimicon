@@ -156,7 +156,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
         self.begin_action(actor, skill, None, mode, None)?;
-        self.apply_effects(actor, &skill.id, &skill.effects)?;
+        self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_sequence(Segment {
             actor,
             action,
@@ -215,7 +215,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None => self.sequence_action(actor, automatic::charge_action(rule, energy))?,
         };
         let child = self.units[actor].spec.actions.get(index);
-        self.apply_effects(actor, &rule.ultimate, &child.effects)?;
+        self.apply_effects(actor, (&rule.ultimate).into(), &child.effects)?;
         if !self.units[actor].alive() {
             return Ok(());
         }
@@ -249,7 +249,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
         self.begin_action(actor, skill, None, mode, primary)?;
-        self.apply_effects(actor, &skill.id, &skill.effects)?;
+        self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_combo(
             Segment {
                 actor,
@@ -269,10 +269,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.ensure_attack(actor, action)?;
+        self.ensure_attack(actor, action.into())?;
         let opened = self.begin_segment();
-        self.apply_effects(actor, action, effects)?;
-        self.end_segment(actor, action, opened)
+        self.apply_effects(actor, action.into(), effects)?;
+        self.end_segment(actor, action.into(), opened)
     }
 
     /// 主目标退场时保留原绑定，不把剩余攻击移给下一位敌人。
@@ -309,7 +309,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.apply_sequence_action(actor, rule, Some(release))?;
             }
         }
-        self.apply_attack_effects(actor, &skill.id, &rule.finish)?;
+        self.apply_attack_effects(actor, (&skill.id).into(), &rule.finish)?;
         self.finish_action(actor, skill, None)
     }
 }

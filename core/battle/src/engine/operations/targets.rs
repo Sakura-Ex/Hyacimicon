@@ -88,7 +88,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn scored_enemy(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         key: &crate::variables::ValueKey,
         manual: bool,
     ) -> Result<Option<usize>, String> {
@@ -273,7 +273,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn targets(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
         let side = self.units[actor].ally;
@@ -340,7 +340,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn random_enemy(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Option<usize>, String> {
         let side = self.units[actor].ally;

@@ -6,16 +6,17 @@ use std::fmt;
 /// 用完整名称的 UTF-8 字节生成稳定的数字标识。计时器、跨单位读取和
 /// 资源规则比较该标识，持有 [`super::VariableId`] 时可直接访问槽位。
 /// 开启 diagnostics 后，键额外携带原名以便导出回放。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ValueKey {
     id: [u8; 32],
+    blank: bool,
     #[cfg(feature = "diagnostics")]
     name: std::sync::Arc<str>,
 }
 impl ValueKey {
     /// 空白名称保留给场景校验。
     pub fn is_empty(&self) -> bool {
-        self.id == [0; 32]
+        self.blank
     }
     /// 诊断输出中的原始名称。
     #[cfg(feature = "diagnostics")]
@@ -23,14 +24,25 @@ impl ValueKey {
         &self.name
     }
 }
+impl Default for ValueKey {
+    fn default() -> Self {
+        Self::from("")
+    }
+}
+impl ValueKey {
+    /// 返回计时条在策略观测中的稳定标识。两个构建使用相同的数字键。
+    pub fn timer_axis_id(&self, owner: &str) -> String {
+        format!(
+            "{owner}/timer/{:x}",
+            sha2::digest::Output::<Sha256>::from(self.id)
+        )
+    }
+}
 impl From<&str> for ValueKey {
     fn from(name: &str) -> Self {
         Self {
-            id: if name.trim().is_empty() {
-                [0; 32]
-            } else {
-                Sha256::digest(name.as_bytes()).into()
-            },
+            id: Sha256::digest(name.as_bytes()).into(),
+            blank: name.trim().is_empty(),
             #[cfg(feature = "diagnostics")]
             name: name.into(),
         }

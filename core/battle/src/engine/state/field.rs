@@ -527,14 +527,14 @@ mod tests {
         assert_eq!(state.primary(actor), 4);
         assert_eq!(
             state
-                .targets(0, "check", Target::AllEnemies)
+                .targets(0, "check".into(), Target::AllEnemies)
                 .unwrap()
                 .collect::<Vec<_>>(),
             [2]
         );
         assert_eq!(
             state
-                .targets(2, "check", Target::AllEnemies)
+                .targets(2, "check".into(), Target::AllEnemies)
                 .unwrap()
                 .collect::<Vec<_>>(),
             [0, 1, 3]

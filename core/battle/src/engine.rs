@@ -9,6 +9,39 @@ use crate::{
 };
 use rand_chacha::ChaCha8Rng;
 
+/// 效果执行期间保留最初的来源。变量触发的后续事件沿用同一个键，
+/// 即使没有专属监听，也能与动作来源和无来源事件区分。
+#[derive(Clone, Copy, Debug)]
+enum EffectOrigin<'a> {
+    Action(&'a str),
+    Variable(&'a crate::variables::ValueKey),
+}
+impl<'a> EffectOrigin<'a> {
+    fn action(self) -> Option<&'a str> {
+        match self {
+            Self::Action(id) => Some(id),
+            Self::Variable(_) => None,
+        }
+    }
+    #[cfg(feature = "diagnostics")]
+    fn label(self) -> &'a str {
+        match self {
+            Self::Action(id) => id,
+            Self::Variable(key) => key.as_str(),
+        }
+    }
+}
+impl<'a> From<&'a str> for EffectOrigin<'a> {
+    fn from(id: &'a str) -> Self {
+        Self::Action(id)
+    }
+}
+impl<'a> From<&'a String> for EffectOrigin<'a> {
+    fn from(id: &'a String) -> Self {
+        Self::Action(id)
+    }
+}
+
 // 编译时排除回放及其参数构造，正式执行保留同一套规则分派。
 macro_rules! trace {
     ($state:expr, $kind:expr, $actor:expr, $target:expr, $($argument:expr),* $(,)?) => {

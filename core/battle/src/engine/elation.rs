@@ -92,7 +92,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         if count != 0 {
-            self.gain_punchlines(MOMENT_AXIS, f64::from(count))?;
+            self.gain_punchlines(MOMENT_AXIS.into(), f64::from(count))?;
         }
         Ok(())
     }
@@ -201,7 +201,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.change_energy(
                     owner,
                     owner,
-                    MOMENT_AXIS,
+                    MOMENT_AXIS.into(),
                     energy,
                     resources::ResourceOrigin::RegularEffect,
                 )?;
@@ -238,7 +238,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(refund),
                     None
                 );
-                self.gain_punchlines(MOMENT_AXIS, refund)?;
+                self.gain_punchlines(MOMENT_AXIS.into(), refund)?;
             }
         }
         self.seed_punchlines(config)?;
@@ -256,7 +256,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn gain_punchlines(
         &mut self,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
         if !amount.is_finite() || amount < 0. {
@@ -275,7 +275,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "punchlines",
                 owner,
                 None,
-                Some(action),
+                Some(action.label()),
                 Some(total),
                 None
             );
@@ -300,7 +300,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "punchlines",
                 Source::Axis(axis),
                 None,
-                Some(action),
+                Some(action.label()),
                 Some(total),
                 None,
             );
@@ -484,7 +484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     && c.actor == hit.actor
                     && self
                         .current_action
-                        .is_some_and(|a| a.definition.id == hit.action)
+                        .is_some_and(|a| Some(a.definition.id.as_str()) == hit.action.action())
             }) {
                 cast.damage = finite(cast.damage + hit.amount, "requested elation damage")?;
             }

@@ -77,7 +77,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         batch: &mut DamageBatch,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
         self.stage_dot(batch, dot.source, victim, action, dot, 1.)
@@ -88,7 +88,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         source: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
         self.deal_dot(source, victim, action, dot, 1.)
@@ -98,7 +98,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         source: usize,
         victim: usize,
-        id: &str,
+        id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
         multiplier: f64,
     ) -> Result<(), String> {
@@ -112,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut DamageBatch,
         source: usize,
         victim: usize,
-        id: &str,
+        id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
         multiplier: f64,
     ) -> Result<(), String> {
@@ -147,7 +147,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn detonate_random(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         victim: usize,
         count: u32,
     ) -> Result<(), String> {
@@ -166,7 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         victim: usize,
         detonation: Option<(f64, Option<Element>)>,
-        sample: Option<(usize, &str, u32)>,
+        sample: Option<(usize, crate::engine::EffectOrigin<'_>, u32)>,
     ) -> Result<(), String> {
         let lives = self.units[victim].revivals_left;
         let (ratio, filter) = detonation.unwrap_or((1., None));
@@ -223,7 +223,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let before = self.dispatch_event(
                         event,
                         Some(victim.into()),
-                        Some(id),
+                        Some(id.into()),
                         None,
                         EventContext {
                             source: Some(source.into()),
@@ -260,7 +260,13 @@ impl<F: DamageFormula> State<'_, F> {
                     dot.ticked = true;
                 }
             }
-            self.deal_dot(dot.source, victim, id, &dot, ratio * f64::from(stacks))?;
+            self.deal_dot(
+                dot.source,
+                victim,
+                id.into(),
+                &dot,
+                ratio * f64::from(stacks),
+            )?;
         }
         if !breaks.is_empty()
             && self.units[victim].alive()

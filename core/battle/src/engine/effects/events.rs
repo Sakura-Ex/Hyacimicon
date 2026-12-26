@@ -3,13 +3,6 @@ use crate::engine::listeners::HookOwner;
 use crate::engine::operations::Targets;
 use crate::engine::*;
 
-/// 普通事件按动作名匹配。计时条在到期时已按数字键取到编号，缺少编号时仅匹配不限键的监听。
-#[derive(Clone, Copy)]
-enum EventOrigin<'a> {
-    Action(Option<&'a str>),
-    Timer(&'a str, Option<EventNameId>),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) enum Source {
     Unit(usize),
@@ -39,7 +32,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         source: Source,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if matches!(source, Source::Axis(_)) {
             match event {
@@ -92,7 +85,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         subject: Option<usize>,
-        action: Option<&str>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
     ) -> Result<(), String> {
         let source = subject.map(Source::Unit);
         let target = match event {
@@ -120,7 +113,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         attacker: Source,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
         if self
@@ -171,7 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
             "before_being_attacked",
             attacker,
             Some(recipient),
-            Some(action),
+            Some(action.label()),
             None,
             None,
         );
@@ -191,7 +184,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         attacker: Source,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         damage: f64,
     ) -> Result<(), String> {
         trace!(
@@ -199,7 +192,7 @@ impl<F: DamageFormula> State<'_, F> {
             "after_being_attacked",
             attacker,
             Some(recipient),
-            Some(action),
+            Some(action.label()),
             None,
             None,
         );
@@ -242,7 +235,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn dispatch_front_attacks(
         &mut self,
         attacker: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipients: &[(usize, f64)],
     ) -> Result<(), String> {
         use BattleEvent::{AfterFrontCharacterAttacked, AfterFrontTargetAttacked};
@@ -299,7 +292,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         subject: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         reaction: Reaction,
         context: EventContext,
     ) -> Result<(), String> {
@@ -323,44 +316,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         subject: Option<Source>,
-        action: Option<&str>,
-        reaction: Option<Reaction>,
-        context: EventContext,
-    ) -> Result<(), String> {
-        self.dispatch_origin(
-            event,
-            subject,
-            EventOrigin::Action(action),
-            reaction,
-            context,
-        )
-    }
-
-    /// 到期事件以主人为主体和来源。动作名传给效果和回放，筛选沿用到期键查到的编号。
-    pub(in crate::engine) fn dispatch_timer(
-        &mut self,
-        owner: usize,
-        action: &str,
-        id: Option<EventNameId>,
-    ) -> Result<(), String> {
-        let source = Some(Source::Unit(owner));
-        self.dispatch_origin(
-            BattleEvent::TimerExpired,
-            source,
-            EventOrigin::Timer(action, id),
-            None,
-            EventContext {
-                source,
-                ..Default::default()
-            },
-        )
-    }
-
-    fn dispatch_origin(
-        &mut self,
-        event: BattleEvent,
-        subject: Option<Source>,
-        origin: EventOrigin<'_>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
@@ -385,13 +341,10 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event);
             return Ok(());
         }
-        let (action, source_name) = match origin {
-            EventOrigin::Action(action) => (
-                action,
-                action.and_then(|name| self.listeners.names.lookup(name)),
-            ),
-            EventOrigin::Timer(action, id) => (Some(action), id),
-        };
+        let source_name = action.and_then(|source| match source {
+            EffectOrigin::Action(name) => self.listeners.names.lookup(name),
+            EffectOrigin::Variable(key) => self.listeners.value_sources.get(key).copied(),
+        });
         self.event_depth += 1;
         let previous = std::mem::replace(&mut self.reaction, reaction);
         let previous_event = std::mem::replace(&mut self.event, context);
@@ -435,7 +388,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         subject: Option<usize>,
-        action: Option<&str>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
         source_name: Option<EventNameId>,
         subject_axis: Option<usize>,
         tick_turn: bool,
@@ -647,13 +600,17 @@ impl<F: DamageFormula> State<'_, F> {
                     subject_axis
                         .map(TraceAxis)
                         .or_else(|| subject.map(Source::Unit)),
-                    action,
+                    action.map(EffectOrigin::label),
                     None,
                     None,
                 );
                 let previous = self.current_summon;
                 self.current_summon = summon;
-                let result = self.apply_effects(owner, action.unwrap_or("event"), effects);
+                let result = self.apply_effects(
+                    owner,
+                    action.unwrap_or(EffectOrigin::Action("event")),
+                    effects,
+                );
                 self.current_summon = previous;
                 result?;
             }
@@ -714,7 +671,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         target: usize,
         context: EventContext,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         broken: &[shield::Layer],
     ) -> Result<(), String> {
         let zero = self.prepare_loss(target, context)?;
@@ -759,7 +716,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         target: usize,
         context: EventContext,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         broken: &[shield::Layer],
         zero: bool,
     ) -> Result<(), String> {
@@ -860,7 +817,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         target: usize,
         context: EventContext,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if self.units[target].pending_zero {
             self.dispatch_event(
@@ -880,7 +837,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn guard_loss(
         &mut self,
         target: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if self.units[target].pending_zero {
             self.shared_death_guard(target, action)?;
@@ -899,7 +856,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         target: usize,
         context: EventContext,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {
             let unit = &self.units[target];
@@ -925,7 +882,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn restore_reviving_unit(
         &mut self,
         target: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         let r = self.units[target]
             .spec
@@ -946,7 +903,7 @@ impl<F: DamageFormula> State<'_, F> {
             "revive",
             target,
             Some(target),
-            Some(_action),
+            Some(_action.label()),
             Some(self.units[target].hp),
             None,
         );
@@ -954,7 +911,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 对应 ForceKill 的静默死亡并允许复活。直接归零，保留复活次数消耗和召唤物清理。
-    pub(super) fn force_defeat_self(&mut self, actor: usize, action: &str) -> Result<(), String> {
+    pub(super) fn force_defeat_self(
+        &mut self,
+        actor: usize,
+        action: crate::engine::EffectOrigin<'_>,
+    ) -> Result<(), String> {
         if !self.units[actor].alive() {
             return Ok(());
         }
@@ -978,7 +939,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         target: usize,
         context: EventContext,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         notify_death: bool,
     ) -> Result<(), String> {
         // 施加者死亡后移除伤害监听。已经占据的生命由目标自身持有。
@@ -990,7 +951,7 @@ impl<F: DamageFormula> State<'_, F> {
             "death",
             target,
             Some(target),
-            Some(action),
+            Some(action.label()),
             None,
             None
         );

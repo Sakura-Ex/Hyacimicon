@@ -29,7 +29,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: Source,
         reporter: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         let unit = &self.units[reporter];
         if unit.ally
@@ -58,7 +58,7 @@ impl<F: DamageFormula> State<'_, F> {
             "reporter_killer_mark",
             reporter,
             mark,
-            Some(action),
+            Some(action.label()),
             None,
             None
         );
@@ -81,8 +81,11 @@ impl<F: DamageFormula> State<'_, F> {
             .reporter_killer
             .filter(|&target| self.is_primary_enemy(reporter, target));
         let target = if self.opening_turn == Some(reporter) || mark.is_none() {
-            let target =
-                self.draw_reporter_target(reporter, action, TargetDraw::ReporterDeathTarget)?;
+            let target = self.draw_reporter_target(
+                reporter,
+                action.into(),
+                TargetDraw::ReporterDeathTarget,
+            )?;
             trace!(
                 self,
                 "reporter_death_target_fallback",
@@ -107,7 +110,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn draw_reporter_target(
         &mut self,
         reporter: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         draw: TargetDraw,
     ) -> Result<Option<usize>, String> {
         let candidates: Vec<_> = self

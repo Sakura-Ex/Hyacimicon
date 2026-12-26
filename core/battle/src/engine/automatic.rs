@@ -354,7 +354,10 @@ impl<F: DamageFormula> State<'_, F> {
             if ids.is_empty() {
                 return Ok(None);
             }
-            Some((self.draw_by_score(actor, &action.id, &mut ids)?, bonus))
+            Some((
+                self.draw_by_score(actor, (&action.id).into(), &mut ids)?,
+                bonus,
+            ))
         } else {
             None
         };

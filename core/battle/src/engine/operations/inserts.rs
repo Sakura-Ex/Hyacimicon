@@ -14,7 +14,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.dispatch_event(
             event,
             source,
-            Some(id),
+            Some(id.into()),
             None,
             EventContext {
                 source,
@@ -33,7 +33,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         watched: Option<usize>,
         primary: Option<usize>,
     ) -> Result<bool, String> {
-        if primary.is_some_and(|i| i != actor && !self.can_use_bound_target(actor, &skill.id, i)) {
+        if primary
+            .is_some_and(|i| i != actor && !self.can_use_bound_target(actor, (&skill.id).into(), i))
+        {
             return Ok(false);
         }
         let Some(index) = watched else {
@@ -96,7 +98,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.record_resolution(caster, &skill.id)?;
                 self.listeners.persistent[index].running = true;
             }
-            self.apply_effects(actor, &skill.id, &skill.effects)?;
+            self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
             Ok::<_, String>(BattleEvent::InsertEffectsFinish)
         })();
         self.pending.active_effect = None;

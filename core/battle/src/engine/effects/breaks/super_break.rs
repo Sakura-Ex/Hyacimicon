@@ -97,7 +97,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn finish_group_super_breaks(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         for item in std::mem::take(&mut self.attack.group_super_breaks) {
             let victim = item.victim;
@@ -119,7 +119,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         snapshot: SuperBreakSnapshot,
     ) -> Result<(), String> {
         let lives = self.units[victim].revivals_left;
@@ -145,7 +145,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: Element,
         base: f64,
         factor: f64,
