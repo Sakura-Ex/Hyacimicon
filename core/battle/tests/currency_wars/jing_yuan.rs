@@ -461,3 +461,26 @@ fn s2_resumes_once_per_batch_when_two_enemies_arrive_together() {
         assert_eq!(r.ally_skill_points, if row == Front { 5 } else { 4 });
     }
 }
+
+#[test]
+fn another_refill_before_the_lord_resumes_does_not_queue_a_fresh_attack() {
+    for count in [3, 4] {
+        let mut s = raw(Back, count, 5.);
+        s.mechanics.queue_capacity = Some(1);
+        s.max_av = 100.;
+        for foe in &mut s.waves[0][..count - 1] {
+            foe.initial_hp = 1.;
+        }
+        let mut arrival = Trigger::new(
+            PEER,
+            BattleEvent::EnemyReinforced,
+            vec![damage(1000., Target::AllEnemies)],
+        );
+        arrival.uses = (count - 2) as u32;
+        s.mechanics.triggers.push(arrival);
+        let r = simulate(&install(s, build(S2, 0.), 5), 42).unwrap();
+        close(target_loss(&r, UnitId(count + 1)), 80.);
+        assert_eq!(r.actions, 2);
+        assert_eq!(r.ally_skill_points, 4);
+    }
+}

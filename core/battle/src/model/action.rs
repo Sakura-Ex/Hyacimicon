@@ -325,6 +325,7 @@ pub enum Effect {
     /// 启用同一主人指定动作的空闲召唤轴。立即行动或轴位已满时直接排队。
     DeploySingleUseSummon { action: String, immediate: bool },
     /// 令施放者唯一在场的常驻召唤物插入一次行动，保留自然行动距离。
+    /// 同一召唤物已有待执行的续击时保留最早请求。其他即时行动各自排队。
     ResumeSummon,
     /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
     DismissSummon,

@@ -177,6 +177,9 @@ impl PendingQueue {
             TargetPolicy::ResumeTurn => self.turns.iter().any(|(_, p)| {
                 p.actor == request.actor && p.target_policy == TargetPolicy::ResumeTurn
             }),
+            TargetPolicy::ResumeSummon => self.abilities.iter().any(|(_, p)| {
+                p.summon == request.summon && p.target_policy == TargetPolicy::ResumeSummon
+            }),
             _ if request.kind == RequestKind::InsertEffects => {
                 self.abilities.iter().any(|(_, p)| {
                     p.kind == request.kind && p.actor == request.actor && p.action == request.action

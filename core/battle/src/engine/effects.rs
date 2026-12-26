@@ -58,17 +58,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let summon = template.ok_or_else(|| format!("missing single-use summon {action:?}"))?;
-        self.enqueue_summon(owner, summon)
+        self.enqueue_summon(owner, summon, state::TargetPolicy::Normal)
     }
 
-    fn enqueue_summon(&mut self, owner: UnitId, summon: SummonId) -> Result<(), String> {
+    fn enqueue_summon(
+        &mut self,
+        owner: UnitId,
+        summon: SummonId,
+        target_policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         self.enqueue(Pending {
             actor: owner,
             summon: Some(summon),
             kind: RequestKind::FollowUp,
             action: Some(ActionId(0)),
             primary_target: None,
-            target_policy: state::TargetPolicy::Normal,
+            target_policy,
         })
     }
 
@@ -588,7 +593,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if active.next().is_some() {
                         return Err("resume requires one active permanent summon".into());
                     }
-                    self.enqueue_summon(actor, SummonId(index))?;
+                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::ResumeSummon)?;
                 }
             }
             Effect::ControlSummon {
@@ -631,7 +636,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
                 if immediate && active {
-                    self.enqueue_summon(actor, SummonId(index))?;
+                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::Normal)?;
                 }
             }
             Effect::DismissSummon => {
