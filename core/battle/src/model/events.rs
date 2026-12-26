@@ -57,7 +57,7 @@ pub enum BattleEvent {
     AttackStart,
     /// 动作直接攻击在段内伤害前逐个通知首次选中的敌对目标。主体和来源为攻击者。
     BeforeAttackHit,
-    /// 一次敌对攻击首次命中该单位，读取本击防御属性之前。主体为受击者，来源为攻击者。
+    /// 其他单位的一次攻击首次命中该单位（含同阵营），读取本击防御属性之前。主体为受击者，来源为攻击者。
     BeforeBeingAttacked,
     /// 一段攻击的所有目标完成结算。
     AttackSegmentEnd,
@@ -67,7 +67,7 @@ pub enum BattleEvent {
     AfterAttack,
     /// 整次攻击收尾一次，携带原主目标和累计命中名单。
     AttackCompleted,
-    /// 敌对攻击收尾时，实际受击且仍存活的单位响应。
+    /// 其他单位的攻击收尾时，实际受击且仍存活的单位响应，包含同阵营直接命中。
     AfterBeingAttacked,
     /// 敌方一次攻击命中存活前台角色后通知一次，排除忆灵。主体为攻击者。
     AfterFrontCharacterAttacked,
