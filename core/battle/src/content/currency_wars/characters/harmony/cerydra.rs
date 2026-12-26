@@ -2,8 +2,9 @@
 use crate::{
     content::characters::{
         harmony::cerydra::{
-            generated_parameters::{season, Season, BACK_E3_AMP, BACK_E4_DAMAGE, BACK_E5_AMP},
-            install_with, skill_effects, MERIT, SKILL,
+            install_with,
+            parameters::{season, Season, BACK_E3_AMP, BACK_E4_DAMAGE, BACK_E5_AMP},
+            skill_effects, MERIT, SKILL,
         },
         support::{change, grant},
     },

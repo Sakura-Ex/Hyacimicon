@@ -1,6 +1,7 @@
 //! 刻律德菈的军功归属、充能、爵位晋升与奇袭结算。
+mod generated_keys;
 mod generated_listeners;
-pub(crate) mod generated_parameters;
+pub(crate) mod parameters;
 
 use crate::{
     content::{
@@ -16,23 +17,16 @@ use crate::{
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
-use generated_parameters as params;
+use generated_keys::*;
+pub(crate) use generated_keys::{MERIT, SKILL};
+use parameters as params;
 use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("cerydra.basic");
-pub(crate) const SKILL: ActionKey = ActionKey::new("cerydra.skill");
-const ULTIMATE: ActionKey = ActionKey::new("cerydra.ultimate");
-
-pub(crate) const MERIT: ModifierKey = ModifierKey::new("cerydra.merit");
-const PEERAGE: ModifierKey = ModifierKey::new("cerydra.peerage");
 const COMBO: ModifierKey = ModifierKey::new("cerydra.combo");
 const BASIC_BONUS: ModifierKey = ModifierKey::new("cerydra.peerage.basic");
 const SUPPORT: ModifierKey = ModifierKey::new("cerydra.support");
-const SPEED: ModifierKey = ModifierKey::new("cerydra.speed");
 const TRACES: ModifierKey = ModifierKey::new("cerydra.traces");
 
-const CHARGE: VariableKey = VariableKey::new(0, "cerydra.charge");
-const REMAINING: VariableKey = VariableKey::new(1, "cerydra.remaining");
 const ULTIMATE_USED: VariableKey = VariableKey::new(2, "cerydra.ultimate_used");
 
 fn add(left: Expr, value: f64) -> Expr {
@@ -322,7 +316,7 @@ fn listeners(
     back: bool,
     ratio: f64,
 ) -> Result<(), String> {
-    let mut listen = |event, effects| {
+    let listen = |scene: &mut CharacterSetup<'_>, event, effects| {
         scene.add_modifier_trigger(MERIT.name(), ModifierTrigger { event, effects })
     };
     let eligible = Condition::Any {
@@ -332,6 +326,7 @@ fn listeners(
         ],
     };
     listen(
+        scene,
         BattleEvent::BeforeActionCopy,
         vec![when(
             all(vec![has(PEERAGE, EventSource), eligible]),
@@ -339,6 +334,7 @@ fn listeners(
         )],
     )?;
     listen(
+        scene,
         BattleEvent::BeforeSkillUse,
         vec![when(
             all(vec![
@@ -351,11 +347,14 @@ fn listeners(
         )],
     )?;
     if !back && b.traces.b3 {
-        let trigger = generated_listeners::recover_energy();
-        listen(trigger.event, trigger.effects)?;
+        scene.add_modifier_trigger(
+            generated_listeners::RECOVER_ENERGY_PARENT.name(),
+            generated_listeners::recover_energy(),
+        )?;
     }
     if !back && b.traces.b2 {
         listen(
+            scene,
             BattleEvent::BeforeSkillUse,
             vec![when(
                 all(vec![
@@ -367,8 +366,13 @@ fn listeners(
             )],
         )?;
     }
-    listen(BattleEvent::AttackCompleted, vec![pursued(ratio, back)])?;
     listen(
+        scene,
+        BattleEvent::AttackCompleted,
+        vec![pursued(ratio, back)],
+    )?;
+    listen(
+        scene,
         BattleEvent::ActionEnd,
         vec![when(
             all(vec![Condition::CopiedAction, has(PEERAGE, EventSource)]),
@@ -380,6 +384,7 @@ fn listeners(
         )],
     )?;
     listen(
+        scene,
         BattleEvent::FormExit,
         vec![Effect::Conditional {
             condition: compare(CHARGE, Comparison::GreaterEqual, 6.),

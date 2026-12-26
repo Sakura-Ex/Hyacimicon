@@ -1,4 +1,6 @@
 //! 那刻夏的弱点植入、质性揭露和升华。
+mod generated_keys;
+
 use crate::{
     content::{
         characters::{
@@ -14,19 +16,14 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
     variables::VariableId,
 };
+pub(crate) use generated_keys::SKILL;
+use generated_keys::*;
 use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("anaxa.basic");
-pub(crate) const SKILL: ActionKey = ActionKey::new("anaxa.skill");
-const ULTIMATE: ActionKey = ActionKey::new("anaxa.ultimate");
 const TALENT: ModifierKey = ModifierKey::new("anaxa.talent");
-const TEAM: ModifierKey = ModifierKey::new("anaxa.erudition");
-const BONUS: ModifierKey = ModifierKey::new("anaxa.skill_bonus");
-const SUBLIMATION: ModifierKey = ModifierKey::new("anaxa.sublimation");
 const CONTROL: ModifierKey = ModifierKey::new("anaxa.control");
 const DEFENSE: ModifierKey = ModifierKey::new("anaxa.defense_down");
 const RESISTANCE: ModifierKey = ModifierKey::new("anaxa.resistance_down");
-const ATTACK: ModifierKey = ModifierKey::new("anaxa.attack");
 const IMPLANTS: [(Element, ModifierKey); 7] = [
     (Element::Physical, ModifierKey::new("anaxa.physical")),
     (Wind, ModifierKey::new("anaxa.wind")),

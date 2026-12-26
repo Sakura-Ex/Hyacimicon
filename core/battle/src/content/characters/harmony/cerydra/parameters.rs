@@ -1,4 +1,4 @@
-//! 刻律德菈的养成倍率与 S2 星级参数。由 `battle-codegen generate avatar` 生成。
+//! 刻律德菈的本体与赛季倍率。按技能等级和星级读取，战斗事件由角色模块登记。
 use crate::content::characters::skill_growth_steps as growth;
 use crate::content::CharacterBuild;
 

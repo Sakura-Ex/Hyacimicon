@@ -1,5 +1,7 @@
 //! 波提欧的绝命对峙与优势口袋。战技保留当前回合，强化普攻由对峙标记限定主目标。
 
+mod generated_keys;
+
 use crate::{
     content::characters::{
         attack_damage, attack_hit, n, skill_growth_steps as growth,
@@ -11,24 +13,14 @@ use crate::{
     mechanics::attributes::{Attribute, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_keys::*;
 use Target::{AbilityTarget, ContextTarget, EventTarget, SelfUnit, TeamAuraRecipients};
 
-const BASIC: ActionKey = ActionKey::new("boothill/basic");
-const ENHANCED: ActionKey = ActionKey::new("boothill/enhanced_basic");
-const SKILL: ActionKey = ActionKey::new("boothill/skill");
-const ULT: ActionKey = ActionKey::new("boothill/ultimate");
-const POCKET: VariableKey = VariableKey::new(0, "boothill/pocket");
 const START: VariableKey = VariableKey::new(1, "boothill/attack_pocket");
-const DUEL: ModifierKey = ModifierKey::new("boothill/duel");
-const MARK: ModifierKey = ModifierKey::new("boothill/mark");
 const BROKEN: ModifierKey = ModifierKey::new("boothill/broken");
-const WEAK: ModifierKey = ModifierKey::new("boothill/weakness");
 const DELAY: ModifierKey = ModifierKey::new("boothill/delay");
 const TEAM: ModifierKey = ModifierKey::new("boothill/team_break");
 const PASSIVE: ModifierKey = ModifierKey::new("boothill/passive");
-const E2: ModifierKey = ModifierKey::new("boothill/break_effect");
-const CD: ModifierKey = ModifierKey::new("boothill/cooldown");
-const TECH: ModifierKey = ModifierKey::new("boothill/technique");
 
 #[derive(Clone, Copy)]
 /// 角色形态决定额外击破倍率、韧性上限、层数上限和队伍加成。

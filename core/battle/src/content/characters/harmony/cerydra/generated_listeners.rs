@@ -1,7 +1,8 @@
-//! 军功持有者施放普攻或战技时，为刻律德菈恢复能量。由 `battle-codegen generate avatar` 生成。
+//! 角色监听器及其挂载的父修饰器。
 use crate::content::prelude::*;
-
-/// 由前台刻律德菈解锁第三行迹后登记到军功。复制的战技也会独立触发回能。
+/// 登记此回调的父修饰器。
+pub(super) const RECOVER_ENERGY_PARENT: ModifierKey = super::generated_keys::MERIT;
+/// 构造安装时登记的触发器。
 pub(super) fn recover_energy() -> ModifierTrigger {
     ModifierTrigger {
         event: BattleEvent::BeforeSkillUse,
