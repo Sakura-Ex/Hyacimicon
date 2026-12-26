@@ -209,7 +209,7 @@ pub(crate) fn switch(judgment: bool) -> Vec<Effect> {
             condition: has(active).into(),
         },
         vec![
-            remove(old, AllAllies),
+            Effect::RevokeModifier { id: old.into() },
             PROGRESS.set(n(0.)),
             apply(active, target),
         ],
@@ -460,7 +460,7 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
                 TURNS.set(add(TURNS, n(-1.))),
                 when(
                     check(TURNS, Comparison::Equal, 0.),
-                    vec![remove(FLAG, AllAllies)],
+                    vec![Effect::RevokeModifier { id: FLAG.into() }],
                 ),
             ],
         )],

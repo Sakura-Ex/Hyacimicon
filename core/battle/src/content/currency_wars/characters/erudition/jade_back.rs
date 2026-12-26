@@ -504,7 +504,7 @@ fn back<'a>(
             trigger(
                 BattleEvent::Death,
                 Some(owner),
-                vec![remove(contract, Target::AllAllies)],
+                vec![Effect::RevokeModifier { id: contract.id() }],
             ),
             trigger(BattleEvent::AttackCompleted, None, vec![front_attack]),
             trigger(BattleEvent::AttackCompleted, Some(owner), vec![self_attack]),

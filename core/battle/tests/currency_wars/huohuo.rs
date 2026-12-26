@@ -361,6 +361,30 @@ fn charms_save_a_whole_team_but_eventually_run_out() {
 }
 
 #[test]
+fn death_revokes_speed_from_restrained_allies() {
+    let mut b = build(121702);
+    b.eidolons = 1;
+    b.traces.b1 = true;
+    let mut s = scene(b, Front, 1);
+    s.allies[0].initial_hp = 1.;
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    s.waves[0][0].stats.speed = 400.;
+    s.waves[0][0].actions = vec![action(
+        "lethal",
+        vec![lock, damage(2000., Target::AllEnemies)],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, HUOHUO).alive);
+    let ally = state(&r, ALLY_A);
+    assert!(ally.alive);
+    assert!(ally.modifiers.iter().any(|m| m.id == "cw/status/restraint"));
+    assert!(!ally.modifiers.iter().any(|m| m.id == "huohuo.speed"));
+}
+
+#[test]
 fn front_second_rank_saves_exactly_two_allies_while_provision_is_active() {
     let mut b = build(1217);
     b.eidolons = 2;
@@ -375,6 +399,7 @@ fn front_second_rank_saves_exactly_two_allies_while_provision_is_active() {
     assert_eq!(survivors.len(), 2);
     for u in survivors {
         close(u.hp, 500.);
+        assert!(!u.modifiers.iter().any(|m| m.id == "huohuo.speed"));
     }
 }
 

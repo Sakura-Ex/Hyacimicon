@@ -285,7 +285,7 @@ pub(crate) fn install(
             trigger(
                 BattleEvent::Death,
                 Some(owner),
-                vec![remove(TEAM, AllAllies)],
+                vec![crate::content::characters::support::revoke(TEAM)],
             ),
         ]);
     }

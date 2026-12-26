@@ -160,7 +160,7 @@ pub(crate) fn eidolons(
             scene,
             BattleEvent::MemospriteExit,
             Some(id),
-            vec![remove(PEN, AllAllies)],
+            vec![crate::content::characters::support::revoke(PEN)],
         );
     }
 

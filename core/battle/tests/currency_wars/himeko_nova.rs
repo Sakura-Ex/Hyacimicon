@@ -142,6 +142,28 @@ fn flag_amplifies_two_future_basics_and_expires_at_third_start() {
     close(value(state(&r, H), "flag_turns"), 0.);
 }
 #[test]
+fn flag_expires_while_its_holder_is_restrained() {
+    let mut s = setup(raw(1), build(1510));
+    s.allies[1].initial_hp = 1.;
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(H.into()),
+        uses: 1,
+        ..Trigger::new(FIRST, BattleEvent::ActionEnd, vec![lock])
+    });
+    let moves = ["skill", "basic", "basic", "basic"];
+    for n in [1, 4] {
+        s.max_actions = n;
+        let r = run(&s, &moves[..n as usize]);
+        let held = |id: &str| state(&r, A).modifiers.iter().any(|m| m.id == id);
+        assert!(held("cw/status/restraint"));
+        assert_eq!(held("himeko_departure.flag"), n == 1);
+    }
+}
+#[test]
 fn teammate_spends_the_shared_use_then_skill_reopens_it() {
     let mut s = raw(1);
     s.allies[1].stats.speed = 120.;

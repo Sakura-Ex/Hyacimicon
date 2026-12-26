@@ -151,7 +151,10 @@ fn consume(b: &CharacterBuild) -> Vec<Effect> {
             vec![Condition::Not {
                 condition: available(TURNS).into(),
             }],
-            vec![remove(SPEED, AllAllies), remove(HEALING, SelfUnit)],
+            vec![
+                Effect::RevokeModifier { id: SPEED.into() },
+                remove(HEALING, SelfUnit),
+            ],
         ));
     }
     effects
@@ -432,13 +435,6 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
         opening.push(SAVES.set(n(2.)));
         let mut save = consume(b);
         save.extend([spend(SAVES), Effect::PreventDeathHeal { fraction: 0.5 }]);
-        // 濒死目标尚未进入全队选人范围，保命完成后补清最后一回合的加速。
-        save.push(when(
-            vec![Condition::Not {
-                condition: available(TURNS).into(),
-            }],
-            vec![remove(SPEED, EventTarget)],
-        ));
         scene.add_trigger_at(
             -70,
             listener(
@@ -487,7 +483,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
             scene,
             BattleEvent::Death,
             true,
-            vec![remove(SPEED, AllAllies)],
+            vec![Effect::RevokeModifier { id: SPEED.into() }],
         );
     }
     let mut reset = vec![TURNS.set(n(0.)), remove(HOLD_SKILL, SelfUnit)];
