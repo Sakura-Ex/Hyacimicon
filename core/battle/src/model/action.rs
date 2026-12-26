@@ -1345,6 +1345,10 @@ pub enum Condition {
     },
     /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
     ToughnessBroken { target: Target },
+    /// 查询单个目标的行动权限，包含存活与行动轴暂停检查。控制状态可另用 HasStatusKind 判断。
+    CanAct { target: Target },
+    /// 查询单个存活目标的状态类别，包含不可驱散、击破和共享状态。负面类别包含控制。
+    HasStatusKind { target: Target, kind: StatusKind },
     /// 本次前台攻击命中过持有指定状态的敌人，含此次攻击击倒的目标。
     FrontAttackHitModifier { id: String },
     /// 队友本次攻击曾命中持有指定状态的敌人，含后台、忆灵及队友召唤物。

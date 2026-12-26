@@ -1550,3 +1550,60 @@ fn persistent_free_ultimate_waits_for_permission_even_if_already_queued() {
         close(r.elapsed_av, 100.);
     }
 }
+
+#[test]
+fn selected_units_report_action_permission_and_control_separately() {
+    use battle_core::modifiers::Property;
+    for (kind, permission, expected) in [
+        (StatusKind::Control, Permission::FollowUp, 11.),
+        (StatusKind::Debuff, Permission::Action, 0.),
+        (StatusKind::Debuff, Permission::FollowUp, 1.),
+    ] {
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+        s.max_av = 1.;
+        let lock = timed_status(
+            &mut s,
+            "hold",
+            kind,
+            1,
+            &[Property::Restrict(permission)],
+            None,
+            Target::AllEnemies,
+        )
+        .unwrap();
+        let probe = |condition, amount| Effect::Conditional {
+            condition,
+            then_effects: vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+            else_effects: vec![],
+        };
+        s.mechanics.register_trigger(hook(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![
+                lock,
+                Effect::WithTargets {
+                    selection: TargetSelection::new(TargetSide::Opposing),
+                    effects: vec![
+                        probe(
+                            Condition::CanAct {
+                                target: Target::ContextTarget,
+                            },
+                            1.,
+                        ),
+                        probe(
+                            Condition::HasStatusKind {
+                                target: Target::ContextTarget,
+                                kind: StatusKind::Control,
+                            },
+                            10.,
+                        ),
+                    ],
+                },
+            ],
+        ));
+        close(state(&run(s), UnitId(0)).energy, expected);
+    }
+}

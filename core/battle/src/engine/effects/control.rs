@@ -63,18 +63,20 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 检查救援与普通插入效果共用的行动权限，包括不可驱散控制和击破控制。
     pub(in crate::engine) fn can_rescue(&self, actor: UnitId) -> bool {
-        let unit = &self.units[actor.index()];
-        self.can_act(actor)
-            && !self.mutual_controlled(actor)
-            && !unit
+        self.can_act(actor) && !self.has_status_kind(actor, StatusKind::Control)
+    }
+
+    pub(super) fn has_status_kind(&self, actor: UnitId, kind: StatusKind) -> bool {
+        (kind.includes(StatusKind::Control) && self.mutual_controlled(actor))
+            || self.units[actor.index()]
                 .modifiers
                 .instances
                 .iter()
                 .any(|m| match &m.break_tick {
-                    Some(tick) => super::breaks::status_kind(tick.element) == StatusKind::Control,
+                    Some(tick) => kind.includes(super::breaks::status_kind(tick.element)),
                     None => self.modifier_index[m.state.id]
                         .status
-                        .is_some_and(|rule| rule.kind == StatusKind::Control),
+                        .is_some_and(|rule| kind.includes(rule.kind)),
                 })
     }
 
