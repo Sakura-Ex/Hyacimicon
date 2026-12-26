@@ -170,3 +170,5 @@ cargo test --locked -p battle-core
 cargo test --locked -p battle-core --all-features
 cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ```
+
+建场按各单位的动作表绑定连击、蓄力、吐息和助战，按修饰器定义绑定动作门槛。建场还会检查首领所有后续阶段的替换动作，未登记的修饰器会报告所属单位和名称。转阶段时使用已绑定的动作表，撤销旧表的待执行请求。运行时才确定施放者的请求使用实际执行者的动作表解析。部分自动选人规则、通用效果和条件仍按声明名查找定义。按来源叠层的状态通过施加者实例号区分，重召后旧状态保留原施加者。
