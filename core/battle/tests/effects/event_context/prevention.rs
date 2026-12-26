@@ -9,14 +9,14 @@ fn point_floor_respects_current_hp_and_recoverable_cap() {
         let mut s = lethal_case(950.);
         s.add_permanent_wound().unwrap();
         s.mechanics.triggers.push(hook(
-            "hero",
+            UnitId(0),
             BattleEvent::HpLost,
             vec![Effect::RestoreEventHpPoints { amount }],
         ));
         let r = simulate(&s, 42).unwrap();
         // 1000 - 950 × 20% = 810。低于当前生命的下限保留原值。
-        close(state(&r, "hero").recoverable_hp_cap, 810.);
-        close(state(&r, "hero").hp, expected);
+        close(state(&r, UnitId(0)).recoverable_hp_cap, 810.);
+        close(state(&r, UnitId(0)).hp, expected);
     }
 }
 
@@ -25,7 +25,7 @@ fn point_floor_requires_a_positive_finite_amount_and_hp_loss_context() {
     for amount in [0., -1., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut s = lethal_case(1000.);
         s.mechanics.triggers.push(hook(
-            "helper",
+            UnitId(1),
             BattleEvent::BeforeIncapacitation,
             vec![Effect::RestoreEventHpPoints { amount }],
         ));
@@ -35,7 +35,7 @@ fn point_floor_requires_a_positive_finite_amount_and_hp_loss_context() {
     }
     let mut s = lethal_case(1000.);
     s.mechanics.triggers.push(hook(
-        "helper",
+        UnitId(1),
         BattleEvent::Hit,
         vec![Effect::RestoreEventHpPoints { amount: 1. }],
     ));
@@ -61,15 +61,15 @@ fn both_restore_inputs_keep_their_json_and_trace_the_actual_increase() {
         let mut s = lethal_case(1000.);
         s.add_permanent_wound().unwrap();
         s.mechanics.triggers.push(hook(
-            "helper",
+            UnitId(1),
             BattleEvent::BeforeIncapacitation,
             vec![effect],
         ));
         let r = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
         let mut events = r.events.iter().filter(|e| e.kind == "restore_hp");
         let e = events.next().unwrap();
-        assert_eq!(e.actor, "helper");
-        assert_eq!(e.target.as_deref(), Some("hero"));
+        assert_eq!(e.actor, EventId::Unit(UnitId(1)));
+        assert_eq!(e.target.clone(), Some(EventId::Unit(UnitId(0))));
         assert_eq!(e.amount, Some(restored));
         assert!(events.next().is_none());
     }
@@ -87,7 +87,7 @@ fn write(key: &str, value: Expression) -> Effect {
     }
 }
 
-fn cocoon(subject: &str, cost: f64) -> Trigger {
+fn cocoon(subject: UnitId, cost: f64) -> Trigger {
     let balance = Variable {
         key: "newbud".into(),
     };
@@ -125,7 +125,7 @@ fn cocoon(subject: &str, cost: f64) -> Trigger {
     };
     Trigger {
         subject: Some(subject.into()),
-        ..hook("helper", BattleEvent::BeforeIncapacitation, vec![protect])
+        ..hook(UnitId(1), BattleEvent::BeforeIncapacitation, vec![protect])
     }
 }
 
@@ -139,12 +139,12 @@ fn scene(cost: f64, balance: f64) -> Scenario {
         BattlePosition::Line { row: Back, slot: 0 },
     ];
     s.mechanics.dynamic_values.insert(
-        "helper".into(),
+        UnitId(1),
         [("newbud".into(), balance), ("used".into(), 0.)].into(),
     );
     s.mechanics.triggers.extend([
-        cocoon("hero", cost),
-        hook("helper", BattleEvent::Heal, vec![reward(40.)]),
+        cocoon(UnitId(0), cost),
+        hook(UnitId(1), BattleEvent::Heal, vec![reward(40.)]),
     ]);
     s
 }
@@ -157,8 +157,8 @@ fn each_star_threshold_prevents_once_without_healing_or_system_revival() {
             s.allies[0].stats.incoming_healing_bonus = 0.5;
             s.allies[1].stats.healing_bonus = 1.;
             let r = simulate(&s, 42).unwrap();
-            let hero = state(&r, "hero");
-            let owner = state(&r, "helper");
+            let hero = state(&r, UnitId(0));
+            let owner = state(&r, UnitId(1));
             let saved = extra >= 0.;
             close(hero.hp, if saved { 1. } else { 500. });
             assert_eq!(hero.revivals_left, u8::from(saved));
@@ -179,7 +179,7 @@ fn insufficient_balance_leaves_the_same_front_ally_eligible_after_revival() {
     let mut s = scene(10_000., 9_999.);
     // 合成补款时点，用于检查同一监听在下次致命伤时仍然有效。
     s.mechanics.triggers.push(hook(
-        "helper",
+        UnitId(1),
         BattleEvent::Revive,
         vec![write("newbud", Constant { value: 10_000. })],
     ));
@@ -187,10 +187,10 @@ fn insufficient_balance_leaves_the_same_front_ally_eligible_after_revival() {
         .effects
         .push(damage(1000., Target::AllEnemies));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 1.);
-    assert_eq!(state(&r, "hero").revivals_left, 0);
-    close(state(&r, "helper").energy, 11.);
-    close(state(&r, "helper").dynamic_values[&"newbud".into()], 0.);
+    close(state(&r, UnitId(0)).hp, 1.);
+    assert_eq!(state(&r, UnitId(0)).revivals_left, 0);
+    close(state(&r, UnitId(1)).energy, 11.);
+    close(state(&r, UnitId(1)).dynamic_values[&"newbud".into()], 0.);
 }
 
 #[test]
@@ -198,11 +198,11 @@ fn next_action_uses_system_revival_after_the_one_save_is_spent() {
     let mut s = scene(10_000., 20_000.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 500.);
-    assert_eq!(state(&r, "hero").revivals_left, 0);
-    close(state(&r, "helper").energy, 11.);
+    close(state(&r, UnitId(0)).hp, 500.);
+    assert_eq!(state(&r, UnitId(0)).revivals_left, 0);
+    close(state(&r, UnitId(1)).energy, 11.);
     close(
-        state(&r, "helper").dynamic_values[&"newbud".into()],
+        state(&r, UnitId(1)).dynamic_values[&"newbud".into()],
         10_000.,
     );
 }
@@ -210,17 +210,18 @@ fn next_action_uses_system_revival_after_the_one_save_is_spent() {
 #[test]
 fn two_front_allies_in_one_aoe_share_one_save_even_with_twice_the_cost() {
     let mut s = scene(30_000., 60_000.);
-    s.allies.push(unit("second", 1.));
+    s.allies.push(unit(UnitId(2), 1.));
+    crate::common::number_enemies(&mut s);
     s.mechanics.ally_positions.push(BattlePosition::Line {
         row: Front,
         slot: 1,
     });
-    s.mechanics.triggers.push(cocoon("second", 30_000.));
+    s.mechanics.triggers.push(cocoon(UnitId(2), 30_000.));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 1.);
-    assert!(!state(&r, "second").alive);
+    close(state(&r, UnitId(0)).hp, 1.);
+    assert!(!state(&r, UnitId(2)).alive);
     close(
-        state(&r, "helper").dynamic_values[&"newbud".into()],
+        state(&r, UnitId(1)).dynamic_values[&"newbud".into()],
         30_000.,
     );
 }
@@ -228,14 +229,15 @@ fn two_front_allies_in_one_aoe_share_one_save_even_with_twice_the_cost() {
 #[test]
 fn lethal_front_hp_cost_and_lethal_back_row_damage_do_not_consume_the_save() {
     let mut s = scene(50_000., 50_000.);
-    let mut reserve = unit("reserve", 1.);
+    let mut reserve = unit(UnitId(2), 1.);
     reserve.initial_hp = 100.;
     s.allies.push(reserve);
+    crate::common::number_enemies(&mut s);
     s.mechanics
         .ally_positions
         .push(BattlePosition::Line { row: Back, slot: 1 });
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::BattleStart,
         vec![Effect::ConsumeHp {
             cost: HpCost::Current { ratio: 1. },
@@ -245,12 +247,12 @@ fn lethal_front_hp_cost_and_lethal_back_row_damage_do_not_consume_the_save() {
     ));
     s.waves[0][0].actions[0].effects = vec![damage(100., Target::AllEnemies)];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 400.);
-    assert_eq!(state(&r, "hero").revivals_left, 0);
-    assert!(!state(&r, "reserve").alive);
+    close(state(&r, UnitId(0)).hp, 400.);
+    assert_eq!(state(&r, UnitId(0)).revivals_left, 0);
+    assert!(!state(&r, UnitId(2)).alive);
     close(
-        state(&r, "helper").dynamic_values[&"newbud".into()],
+        state(&r, UnitId(1)).dynamic_values[&"newbud".into()],
         50_000.,
     );
-    close(state(&r, "helper").dynamic_values[&"used".into()], 0.);
+    close(state(&r, UnitId(1)).dynamic_values[&"used".into()], 0.);
 }

@@ -8,14 +8,17 @@ use BattleEvent::{
 use EventValue::{AttackId, HitIndex, SegmentIndex, TargetCount};
 
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![action("skill", effects)];
-    let mut s = scenario(vec![hero], vec![vec![unit("a", 1.), unit("b", 1.)]]);
+    let mut s = scenario(
+        vec![hero],
+        vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)]],
+    );
     s.max_actions = 1;
     s
 }
 
-fn listen(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn listen(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
@@ -41,7 +44,7 @@ fn check(mut s: Scenario, expected: &[(BattleEvent, EventValue, &[u8])]) -> Batt
     for &(event, field, _) in expected {
         let key = format!("{event:?}_{field:?}");
         s.mechanics.triggers.push(listen(
-            "hero",
+            UnitId(0),
             BattleEvent::BattleStart,
             vec![write(&key, E::Constant { value: 1. })],
         ));
@@ -58,10 +61,10 @@ fn check(mut s: Scenario, expected: &[(BattleEvent, EventValue, &[u8])]) -> Batt
         };
         s.mechanics
             .triggers
-            .push(listen("hero", event, vec![write(&key, next)]));
+            .push(listen(UnitId(0), event, vec![write(&key, next)]));
     }
     let r = simulate(&s, 42).unwrap();
-    let values = &state(&r, "hero").dynamic_values;
+    let values = &state(&r, UnitId(0)).dynamic_values;
     for &(event, field, digits) in expected {
         let key = format!("{event:?}_{field:?}");
         let sequence = digits.iter().fold(1., |acc, &n| acc * 10. + f64::from(n));
@@ -70,7 +73,7 @@ fn check(mut s: Scenario, expected: &[(BattleEvent, EventValue, &[u8])]) -> Batt
     r
 }
 
-fn receive(id: &str) -> Trigger {
+fn receive(id: UnitId) -> Trigger {
     listen(
         id,
         AfterBeingAttacked,
@@ -108,7 +111,9 @@ fn two_attacks_in_one_action_reset_counters_and_recipients() {
             effects: vec![damage(7., Target::AbilityTarget)],
         },
     ]);
-    s.mechanics.triggers.extend([receive("a"), receive("b")]);
+    s.mechanics
+        .triggers
+        .extend([receive(UnitId(1)), receive(UnitId(2))]);
     let r = check(
         s,
         &[
@@ -128,10 +133,10 @@ fn two_attacks_in_one_action_reset_counters_and_recipients() {
         ],
     );
     // 每个实际受击者按攻击实例回能一次。第二次攻击只命中 a。
-    close(state(&r, "a").energy, 3.);
-    close(state(&r, "b").energy, 1.);
-    close(state(&r, "a").hp, 963.);
-    close(state(&r, "b").hp, 970.);
+    close(state(&r, UnitId(1)).energy, 3.);
+    close(state(&r, UnitId(2)).energy, 1.);
+    close(state(&r, UnitId(1)).hp, 963.);
+    close(state(&r, UnitId(2)).hp, 970.);
 }
 
 #[test]
@@ -148,7 +153,7 @@ fn each_bounce_finishes_one_segment_after_all_its_damage_effects() {
         }],
     }]);
     s.waves[0].truncate(1);
-    s.mechanics.triggers.push(receive("a"));
+    s.mechanics.triggers.push(receive(UnitId(1)));
     let r = check(
         s,
         &[
@@ -159,8 +164,8 @@ fn each_bounce_finishes_one_segment_after_all_its_damage_effects() {
             (AfterAttack, HitIndex, &[6]),
         ],
     );
-    close(state(&r, "a").hp, 985.);
-    close(state(&r, "a").energy, 1.);
+    close(state(&r, UnitId(1)).hp, 985.);
+    close(state(&r, UnitId(1)).energy, 1.);
 }
 
 #[test]
@@ -171,20 +176,23 @@ fn nested_listener_attack_restores_outer_hit_and_recipient_list() {
             damage(20., Target::AbilityTarget),
         ],
     }]);
-    s.allies.push(unit("partner", 1.));
+    s.allies.push(unit(UnitId(1), 1.));
+    crate::common::number_enemies(&mut s);
     // 先注册追击监听器，记录器会先看到内层两次命中，再看到恢复后的外层首次命中。
     s.mechanics.triggers.push(Trigger {
-        subject: Some("hero".into()),
+        subject: Some(UnitId(0).into()),
         uses: 1,
         ..listen(
-            "partner",
+            UnitId(1),
             Hit,
             vec![Effect::AttackInstance {
                 effects: vec![damage(5., Target::AllEnemies)],
             }],
         )
     });
-    s.mechanics.triggers.extend([receive("a"), receive("b")]);
+    s.mechanics
+        .triggers
+        .extend([receive(UnitId(2)), receive(UnitId(3))]);
     let r = check(
         s,
         &[
@@ -200,8 +208,8 @@ fn nested_listener_attack_restores_outer_hit_and_recipient_list() {
             (AfterAttack, TargetCount, &[2, 1]),
         ],
     );
-    close(state(&r, "a").energy, 3.);
-    close(state(&r, "b").energy, 2.);
+    close(state(&r, UnitId(2)).energy, 3.);
+    close(state(&r, UnitId(3)).energy, 2.);
 }
 
 #[test]
@@ -235,7 +243,9 @@ fn explicit_attack_finishes_once_even_with_manual_finish_markers() {
     let mut s = scene(vec![Effect::AttackInstance {
         effects: repeated_finishes(),
     }]);
-    s.mechanics.triggers.extend([receive("a"), receive("b")]);
+    s.mechanics
+        .triggers
+        .extend([receive(UnitId(1)), receive(UnitId(2))]);
     let r = check(
         s,
         &[
@@ -245,14 +255,16 @@ fn explicit_attack_finishes_once_even_with_manual_finish_markers() {
             (AfterAttack, TargetCount, &[2]),
         ],
     );
-    close(state(&r, "a").energy, 1.);
-    close(state(&r, "b").energy, 1.);
+    close(state(&r, UnitId(1)).energy, 1.);
+    close(state(&r, UnitId(2)).energy, 1.);
 }
 
 #[test]
 fn manual_finishes_share_counters_but_only_notify_new_recipients() {
     let mut s = scene(repeated_finishes());
-    s.mechanics.triggers.extend([receive("a"), receive("b")]);
+    s.mechanics
+        .triggers
+        .extend([receive(UnitId(1)), receive(UnitId(2))]);
     let r = check(
         s,
         &[
@@ -267,8 +279,8 @@ fn manual_finishes_share_counters_but_only_notify_new_recipients() {
         ],
     );
     // 中间的空收尾没有受击者。末次只有 a 再次受击。
-    close(state(&r, "a").energy, 2.);
-    close(state(&r, "b").energy, 1.);
+    close(state(&r, UnitId(1)).energy, 2.);
+    close(state(&r, UnitId(2)).energy, 1.);
 }
 
 #[test]
@@ -289,14 +301,16 @@ fn energy_listener_damage_stays_out_of_both_enclosing_attacks() {
         ],
     }]);
     s.mechanics.triggers.push(Trigger {
-        subject: Some("hero".into()),
+        subject: Some(UnitId(0).into()),
         ..listen(
-            "hero",
+            UnitId(0),
             BattleEvent::EnergyGained,
             vec![damage(5., Target::AllEnemies)],
         )
     });
-    s.mechanics.triggers.extend([receive("a"), receive("b")]);
+    s.mechanics
+        .triggers
+        .extend([receive(UnitId(1)), receive(UnitId(2))]);
     let r = check(
         s,
         &[
@@ -309,10 +323,10 @@ fn energy_listener_damage_stays_out_of_both_enclosing_attacks() {
         ],
     );
     // b 只受监听器伤害，不进入两次显式攻击的受击名单。
-    close(state(&r, "a").hp, 935.);
-    close(state(&r, "a").energy, 3.);
-    close(state(&r, "b").hp, 995.);
-    close(state(&r, "b").energy, 0.);
+    close(state(&r, UnitId(1)).hp, 935.);
+    close(state(&r, UnitId(1)).energy, 3.);
+    close(state(&r, UnitId(2)).hp, 995.);
+    close(state(&r, UnitId(2)).energy, 0.);
 }
 
 #[test]
@@ -322,12 +336,13 @@ fn nested_attack_restores_the_finished_prefix_and_discards_listener_hits() {
         Effect::AttackFinish,
         Effect::AttackFinish,
     ]);
-    s.allies.push(unit("partner", 1.));
+    s.allies.push(unit(UnitId(1), 1.));
+    crate::common::number_enemies(&mut s);
     s.mechanics.triggers.extend([
         Trigger {
             uses: 1,
             ..listen(
-                "hero",
+                UnitId(0),
                 AfterAttack,
                 vec![
                     damage(2., Target::AllEnemies),
@@ -338,7 +353,7 @@ fn nested_attack_restores_the_finished_prefix_and_discards_listener_hits() {
             )
         },
         listen(
-            "partner",
+            UnitId(1),
             AfterAttack,
             vec![Effect::ForEachAttackTarget {
                 effects: vec![Effect::Energy {
@@ -347,8 +362,8 @@ fn nested_attack_restores_the_finished_prefix_and_discards_listener_hits() {
                 }],
             }],
         ),
-        receive("a"),
-        receive("b"),
+        receive(UnitId(2)),
+        receive(UnitId(3)),
     ]);
     let r = check(
         s,
@@ -359,8 +374,8 @@ fn nested_attack_restores_the_finished_prefix_and_discards_listener_hits() {
         ],
     );
     // 内层 3 号攻击同时命中 a、b。外层两次收尾都只遍历 a，第二次没有新增受击者。
-    close(state(&r, "a").energy, 34.);
-    close(state(&r, "b").energy, 13.);
+    close(state(&r, UnitId(2)).energy, 34.);
+    close(state(&r, UnitId(3)).energy, 13.);
 }
 
 #[test]
@@ -369,7 +384,7 @@ fn early_finish_does_not_hide_the_first_real_attack() {
         Effect::AttackFinish,
         damage(3., Target::AbilityTarget),
     ]);
-    s.mechanics.triggers.push(receive("a"));
+    s.mechanics.triggers.push(receive(UnitId(1)));
     let r = check(
         s,
         &[
@@ -378,7 +393,7 @@ fn early_finish_does_not_hide_the_first_real_attack() {
             (AfterAttack, HitIndex, &[1]),
         ],
     );
-    close(state(&r, "a").energy, 1.);
+    close(state(&r, UnitId(1)).energy, 1.);
 }
 
 #[test]
@@ -399,7 +414,7 @@ fn finish_before_the_first_bounce_hit_preserves_automatic_completion() {
         },
     ] {
         let mut s = scene(vec![bounce]);
-        s.mechanics.triggers.push(receive("a"));
+        s.mechanics.triggers.push(receive(UnitId(1)));
         let r = check(
             s,
             &[
@@ -409,7 +424,7 @@ fn finish_before_the_first_bounce_hit_preserves_automatic_completion() {
                 (AfterAttack, TargetCount, &[1]),
             ],
         );
-        close(state(&r, "a").energy, 1.);
+        close(state(&r, UnitId(1)).energy, 1.);
     }
 }
 
@@ -434,12 +449,13 @@ fn implicit_attack_finishes_once_with_original_target_and_attacker() {
         damage(3., Target::AbilityTarget),
         damage(2., Target::AllEnemies),
     ]);
-    s.allies.push(unit("partner", 1.));
+    s.allies.push(unit(UnitId(1), 1.));
+    crate::common::number_enemies(&mut s);
     s.mechanics.triggers.extend([
-        receive("a"),
-        receive("b"),
+        receive(UnitId(2)),
+        receive(UnitId(3)),
         listen(
-            "partner",
+            UnitId(1),
             AfterAttack,
             vec![
                 Effect::Energy {
@@ -462,10 +478,10 @@ fn implicit_attack_finishes_once_with_original_target_and_attacker() {
             (AfterAttack, TargetCount, &[2]),
         ],
     );
-    close(state(&r, "hero").energy, 5.);
-    close(state(&r, "partner").energy, 0.);
-    close(state(&r, "a").energy, 11.);
-    close(state(&r, "b").energy, 1.);
+    close(state(&r, UnitId(0)).energy, 5.);
+    close(state(&r, UnitId(1)).energy, 0.);
+    close(state(&r, UnitId(2)).energy, 11.);
+    close(state(&r, UnitId(3)).energy, 1.);
 }
 
 #[test]

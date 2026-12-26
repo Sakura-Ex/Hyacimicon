@@ -76,7 +76,19 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
 | 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
 
-当前工作区可以直接用手写场景验证战斗。角色注册、整队装配和整局接入分别在后续改动中提供。场景中出现的角色名可用作实例标识，技能来自场景给出的动作和效果。
+当前工作区可以直接用手写场景验证战斗。角色注册、整队装配和整局接入分别在后续改动中提供。技能来自场景给出的动作和效果。
+
+### 实例号与操作位置
+
+[UnitId](../../../core/battle/src/model/unit.rs) 标识本场战斗中的一个具体实例。手写场景按友方、全部波次的敌人、忆灵、按主人排序的变身实体从零连续编号。移动、暂离、复活和首领原地转阶段沿用原编号。同模板敌人和退场后重召的忆灵各有独立编号。[替换计划敌人](../../../core/battle/src/model/identity.rs)时，位置编号和计分权重保留，原敌人的专属规则及关联监听被移除。
+
+例如一名队员对两波各一名敌人，三者编号依次为 0、1、2。队员的忆灵预留 3 号。若第一波就召唤，公开单位列表依次为 0、1、3，此时 `Operation.actor == 2` 对应 `observation.units[2].id == UnitId(3)`。第二波出场后 2 号追加在列表末尾。按实例号查询战果时用 `result.units.iter().find(|unit| unit.id == id)`。
+
+`legal_primary_targets` 按在场顺序返回可选实例号，`submit_targeted` 使用其中一个编号。诊断 JSON 中单位身份用整数，独立轴用名字，计时条用 `{"owner": 0, "key": "countdown"}`。旧场景、操作脚本和指纹需要同步更新。示例见[队伍换波](../../../core/battle/examples/team-waves.json)和[配套操作](../../../core/battle/examples/team-waves-operations.json)。
+
+### 动作和修饰器
+
+建场按各单位的动作表绑定连击、蓄力、吐息和助战，按修饰器定义绑定动作门槛。首领换表时重新绑定选招规则。运行时才确定施放者的请求使用实际执行者的动作表解析。部分自动选人规则、通用效果和条件仍按声明名查找定义。按来源叠层的状态通过施加者实例号区分，重召后旧状态保留原施加者。
 
 ## 自动战斗与外部策略
 

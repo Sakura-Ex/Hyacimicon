@@ -140,7 +140,7 @@ impl Factors {
 #[derive(Clone)]
 struct Inheritance<'a> {
     snapshot: CurrencyWarsPanel,
-    owner: usize,
+    owner: UnitId,
     owner_base: &'a CurrencyWarsPanel,
     revision: u64,
     dynamic: Vec<(Stat, f64)>,
@@ -204,16 +204,16 @@ impl CurrencyWarsDamage<'_> {
 
     fn source_factors(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         units: &[CombatUnit<'_>],
     ) -> Result<Option<&Factors>, String> {
-        let Some(Some(entry)) = self.factors.get_mut(actor) else {
+        let Some(Some(entry)) = self.factors.get_mut(actor.index()) else {
             return Ok(None);
         };
-        let book = &units[actor].modifiers;
+        let book = &units[actor.index()].modifiers;
         let changed = entry.factors.revision != book.currency_wars_revision;
         let mut panel = if let Some(link) = &entry.inherited {
-            let owner = &units[link.owner].modifiers;
+            let owner = &units[link.owner.index()].modifiers;
             let live = !link.dynamic.is_empty();
             if !changed && (!live || link.revision == owner.currency_wars_revision) {
                 return Ok(Some(&entry.factors));
@@ -232,13 +232,17 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
-        if let Some(rule_bonus) = units[actor].amplification {
-            for rule in units[actor].value_rules.iter().filter(|r| r.damage_bonus) {
-                let value = units[actor].dynamic_values[rule.id];
+        if let Some(rule_bonus) = units[actor.index()].amplification {
+            for rule in units[actor.index()]
+                .value_rules
+                .iter()
+                .filter(|r| r.damage_bonus)
+            {
+                let value = units[actor.index()].dynamic_values[rule.id];
                 panel.damage_bonus += rule_bonus.damage_bonus(value);
             }
         }
-        if let Some(b) = &units[actor].borrowed {
+        if let Some(b) = &units[actor.index()].borrowed {
             panel.front.bonus += b.front_strength;
             panel.back.bonus += b.back_strength;
             panel.damage_bonus += b.damage_bonus;
@@ -251,32 +255,33 @@ impl CurrencyWarsDamage<'_> {
             ..Factors::new(&panel)?
         };
         if let Some(link) = &mut entry.inherited {
-            link.revision = units[link.owner].modifiers.currency_wars_revision;
+            link.revision = units[link.owner.index()].modifiers.currency_wars_revision;
         }
         Ok(Some(&entry.factors))
     }
 }
 
 impl DamageFormula for CurrencyWarsDamage<'_> {
-    fn register_form(&mut self, entity: usize, owner: usize) -> Result<(), String> {
-        let base = self.factors[owner]
+    fn register_form(&mut self, entity: UnitId, owner: UnitId) -> Result<(), String> {
+        let base = self.factors[owner.index()]
             .as_ref()
             .ok_or("missing form owner panel")?
             .base;
-        self.factors.resize_with(entity, || None);
-        self.factors.push(Some(Entry {
+        self.factors
+            .resize_with(self.factors.len().max(entity.index() + 1), || None);
+        self.factors[entity.index()] = Some(Entry {
             base,
             factors: Factors::new(base)?,
             inherited: None,
-        }));
+        });
         Ok(())
     }
 
     fn register_memosprite(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         template: usize,
-        owner: usize,
+        owner: UnitId,
         units: &[CombatUnit<'_>],
         rules: &[MemospriteInheritance],
     ) -> Result<(), String> {
@@ -294,11 +299,11 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
             })
             .peekable();
         if rules.peek().is_some() {
-            let owner_base = self.factors[owner]
+            let owner_base = self.factors[owner.index()]
                 .as_ref()
                 .ok_or("missing owner currency_wars panel")?
                 .base;
-            let book = &units[owner].modifiers;
+            let book = &units[owner.index()].modifiers;
             let source = Factors::effective(owner_base, book)?;
             let mut snapshot = base.clone();
             let mut dynamic = Vec::new();
@@ -325,13 +330,14 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 dynamic,
             }));
         }
-        self.factors.resize_with(actor, || None);
-        self.factors.push(Some(entry));
+        self.factors
+            .resize_with(self.factors.len().max(actor.index() + 1), || None);
+        self.factors[actor.index()] = Some(entry);
         Ok(())
     }
 
-    fn retention(&self, actor: usize) -> f64 {
-        match self.factors.get(actor) {
+    fn retention(&self, actor: UnitId) -> f64 {
+        match self.factors.get(actor.index()) {
             Some(Some(entry)) => entry.factors.retention,
             _ => 1.0,
         }
@@ -339,7 +345,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
 
     fn snapshot_break_factor(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         units: &[CombatUnit<'_>],
     ) -> Result<f64, String> {
         Ok(self
@@ -379,7 +385,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 _ => panel.direct,
             };
         }
-        if !units[hit.victim].modifiers.reduction_disabled() {
+        if !units[hit.victim.index()].modifiers.reduction_disabled() {
             result.amount *= self.retention(hit.victim);
         }
         finite(result.amount, "currency wars damage")?;

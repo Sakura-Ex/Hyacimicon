@@ -24,7 +24,7 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
 fn scene_with_blade(initial: f64) -> Scenario {
     // 已知前台持刀者装备两件，后台千冶·刃没有装备。
     let equipment = 2.;
-    let mut holder = unit("holder", 100.);
+    let mut holder = unit(UnitId(0), 100.);
     holder.stats.damage_bonus = 0.5 + 0.05 * equipment;
     holder.actions = vec![action(
         "sweep",
@@ -45,7 +45,7 @@ fn scene_with_blade(initial: f64) -> Scenario {
             }],
         }],
     )];
-    let mut forge = unit("forge", 95.);
+    let mut forge = unit(UnitId(1), 95.);
     forge.stats.max_hp = 100.;
     forge.initial_hp = 100.;
     forge.actions = vec![
@@ -54,7 +54,11 @@ fn scene_with_blade(initial: f64) -> Scenario {
     ];
     let mut s = scenario(
         vec![holder, forge],
-        vec![vec![unit("a", 1.), unit("b", 1.), unit("c", 1.)]],
+        vec![vec![
+            unit(UnitId(2), 1.),
+            unit(UnitId(3), 1.),
+            unit(UnitId(4), 1.),
+        ]],
     );
     s.max_actions = 1;
     s.max_av = 110.;
@@ -65,12 +69,12 @@ fn scene_with_blade(initial: f64) -> Scenario {
     for (id, profile) in &mut s.mechanics.element_profiles {
         profile.resistance.insert(Fire, 0.);
         profile.damage_bonus.insert(Fire, 0.);
-        if id == "forge" {
+        if *id == UnitId(1) {
             profile.damage_bonus.insert(Wind, 0.25);
         }
     }
     for enemy in &s.waves[0] {
-        s.mechanics.base_defense.insert(enemy.id.clone(), 0.);
+        s.mechanics.base_defense.insert(enemy.id, 0.);
     }
     s.mechanics.modifier_definitions.insert(
         "煞火缠身".into(),
@@ -92,7 +96,7 @@ fn scene_with_blade(initial: f64) -> Scenario {
     );
     s.mechanics
         .dynamic_values
-        .insert("forge".into(), [("charge".into(), initial)].into());
+        .insert(UnitId(1), [("charge".into(), initial)].into());
     s.mechanics.triggers.push(holder_listener(equipment));
     s
 }
@@ -144,9 +148,9 @@ fn holder_listener(equipment: f64) -> Trigger {
         },
     ];
     hook(
-        "forge",
+        UnitId(1),
         BattleEvent::AfterAttack,
-        Some("holder"),
+        Some(UnitId(0)),
         vec![
             Effect::ForEachAttackTarget {
                 effects: vec![extra, mark],
@@ -161,9 +165,9 @@ fn holder_listener(equipment: f64) -> Trigger {
 fn tempered_blade_hits_and_marks_each_recipient_once_but_charges_per_attack() {
     let mut s = scene_with_blade(0.);
     s.mechanics.triggers.push(hook(
-        "holder",
+        UnitId(0),
         BattleEvent::DamageResolved,
-        Some("forge"),
+        Some(UnitId(1)),
         vec![when(
             Condition::EventFlag {
                 flag: EventFlag::AdditionalDamage,
@@ -178,7 +182,7 @@ fn tempered_blade_hits_and_marks_each_recipient_once_but_charges_per_attack() {
         )],
     ));
     let r = simulate(&s, 42).unwrap();
-    for id in ["a", "b"] {
+    for id in [UnitId(2), UnitId(3)] {
         let target = state(&r, id);
         // 持刀者两段各 10 × 1.6，附伤取千冶·刃生命上限 100 × 1.44 × 风增伤 1.25。
         close(target.dynamic_values[&"from_forge".into()], 180.);
@@ -187,14 +191,14 @@ fn tempered_blade_hits_and_marks_each_recipient_once_but_charges_per_attack() {
             panic!("expected a single mark on {id}")
         };
         assert_eq!(
-            (mark.id.as_str(), mark.source.as_str()),
-            ("煞火缠身", "forge")
+            (mark.id.as_str(), &mark.source),
+            ("煞火缠身", &EventId::Unit(UnitId(1)))
         );
     }
-    let untouched = state(&r, "c");
+    let untouched = state(&r, UnitId(4));
     close(untouched.hp, 1000.);
     assert!(untouched.modifiers.is_empty());
-    close(state(&r, "forge").dynamic_values[&"charge".into()], 1.);
+    close(state(&r, UnitId(1)).dynamic_values[&"charge".into()], 1.);
 }
 
 fn burial(id: &str, kind: ActionKind, attack_type: AttackType) -> Action {
@@ -230,9 +234,9 @@ fn ninth_charge_queues_a_follow_up_distinct_from_an_extra_skill() {
     s.allies[1].actions[0].energy_gain = 30.;
     let flag = |key, condition| when(condition, vec![write(key, num(1.))]);
     s.mechanics.triggers.push(hook(
-        "forge",
+        UnitId(1),
         BattleEvent::Hit,
-        Some("forge"),
+        Some(UnitId(1)),
         vec![
             flag(
                 "skill",
@@ -265,7 +269,7 @@ fn ninth_charge_queues_a_follow_up_distinct_from_an_extra_skill() {
     for (actions, energy) in [(1, 25.), (2, 25.), (3, 55.)] {
         s.max_actions = actions;
         let r = simulate(&s, 42).unwrap();
-        let forge = state(&r, "forge");
+        let forge = state(&r, UnitId(1));
         let flags = &forge.dynamic_values;
         assert_eq!(r.actions, actions);
         close(flags[&"charge".into()], 0.);

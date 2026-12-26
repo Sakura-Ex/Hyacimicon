@@ -39,23 +39,23 @@ fn turn(session: &mut BattleSession<'_>) -> Decision {
 }
 
 fn interrupt_case() -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions.push(Action {
         kind: ActionKind::Skill,
         sp_cost: 1,
         ..action("skill", vec![damage(20.0, Target::AllEnemies)])
     });
-    let mut support = unit("support", 1.0);
+    let mut support = unit(UnitId(1), 1.0);
     support.actions.push(Action {
         kind: ActionKind::Ultimate,
         energy_cost: 20.0,
         sp_gain: 1,
         ..action("ult", vec![damage(10.0, Target::AbilityTarget)])
     });
-    let mut input = scenario(vec![hero, support], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![hero, support], vec![vec![unit(UnitId(2), 1.0)]]);
     input.max_av = 101.0;
     input.mechanics.triggers.push(hook(
-        "support",
+        UnitId(1),
         BattleEvent::TurnStart,
         vec![Effect::Energy {
             amount: 20.0,
@@ -74,9 +74,9 @@ fn targeted_ultimate_during_selection_restores_the_same_turn_and_refreshes_legal
     assert_eq!(first.legal.len(), 2);
     let ult = first.legal.iter().find(|op| op.actor == 1).unwrap().clone();
     assert!(session
-        .submit_targeted(first.id, ult.clone(), "missing")
+        .submit_targeted(first.id, ult.clone(), UnitId(999))
         .is_err());
-    session.submit_targeted(first.id, ult, "enemy").unwrap();
+    session.submit_targeted(first.id, ult, UnitId(2)).unwrap();
     let resumed = decision(&mut session);
     assert_eq!(resumed.point, DecisionPoint::NormalTurn);
     assert_ne!(first.id, resumed.id);
@@ -95,7 +95,7 @@ fn targeted_ultimate_during_selection_restores_the_same_turn_and_refreshes_legal
         .clone();
     session.submit(resumed.id, Some(skill)).unwrap();
     let result = finish(session);
-    close(state(&result, "enemy").hp, 970.0);
+    close(state(&result, UnitId(2)).hp, 970.0);
     let costs: Vec<_> = result
         .events
         .iter()
@@ -116,7 +116,7 @@ fn targeted_ultimate_during_selection_restores_the_same_turn_and_refreshes_legal
 fn queued_extra_turn_blocks_a_later_ultimate_until_the_natural_turn_ends() {
     let mut input = interrupt_case();
     input.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::TurnStart,
         vec![Effect::Request {
             kind: RequestKind::ExtraTurn,
@@ -177,7 +177,7 @@ fn a_lethal_interrupt_does_not_restore_a_dead_actors_choice() {
     let ult = first.legal.iter().find(|op| op.actor == 1).unwrap().clone();
     session.submit(first.id, Some(ult)).unwrap();
     let result = finish(session);
-    assert!(!state(&result, "hero").alive);
+    assert!(!state(&result, UnitId(0)).alive);
     assert_eq!(result.actions, 1);
     assert_eq!(
         result
@@ -214,26 +214,29 @@ fn an_ultimate_queued_first_at_turn_start_runs_before_the_normal_and_extra_actio
                 "normal_turn_start" | "normal_turn_end" | "action"
             )
         })
-        .map(|e| (e.actor.as_str(), e.action.as_deref().unwrap_or(&e.kind)))
+        .map(|e| (e.actor.clone(), e.action.as_deref().unwrap_or(&e.kind)))
         .collect();
     assert_eq!(
         events,
         [
-            ("hero", "normal_turn_start"),
-            ("support", "ult"),
-            ("hero", "wait"),
-            ("hero", "normal_turn_end"),
-            ("support", "wait")
+            (EventId::Unit(UnitId(0)), "normal_turn_start"),
+            (EventId::Unit(UnitId(1)), "ult"),
+            (EventId::Unit(UnitId(0)), "wait"),
+            (EventId::Unit(UnitId(0)), "normal_turn_end"),
+            (EventId::Unit(UnitId(1)), "wait")
         ]
     );
     let automatic = battle_core::engine::simulate(&input, 7).unwrap();
     assert_eq!(automatic.actions, 3);
-    close(state(&automatic, "enemy").hp, 990.0);
+    close(state(&automatic, UnitId(2)).hp, 990.0);
 }
 
 #[test]
 fn battle_clock_validates_explicit_cycle_allowances() {
-    let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     input.max_av = 199.0;
     input.mechanics.cycles = vec![50.0, 100.0];
     assert_eq!(
@@ -260,7 +263,10 @@ fn battle_clock_validates_explicit_cycle_allowances() {
 
 #[test]
 fn battle_clock_rejects_overflow_hidden_by_forward_rounding() {
-    let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     input.max_av = f64::from_bits(f64::MAX.to_bits() - 1);
     let half_ulp = 2.0_f64.powi(970);
     input.mechanics.cycles = vec![input.max_av, half_ulp, half_ulp, half_ulp];
@@ -276,7 +282,10 @@ fn battle_clock_rejects_overflow_hidden_by_forward_rounding() {
 
 #[test]
 fn battle_clock_preserves_battle_order_rounding_of_fractional_av() {
-    let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     input.max_av = 0.61;
     input.mechanics.cycles = vec![0.01, 0.1, 0.2, 0.3];
     let first = decision(&mut BattleSession::new(&input, 42).unwrap());
@@ -285,7 +294,10 @@ fn battle_clock_preserves_battle_order_rounding_of_fractional_av() {
 
 #[test]
 fn battle_clock_checks_aggregation_after_a_cycle_transition() {
-    let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     input.max_av = f64::from_bits(f64::MAX.to_bits() - 1);
     let half_ulp = 2.0_f64.powi(970);
     input.mechanics.cycles = vec![0.0, input.max_av, half_ulp, half_ulp, half_ulp];
@@ -296,11 +308,11 @@ fn battle_clock_checks_aggregation_after_a_cycle_transition() {
     );
 }
 
-fn hook(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn hook(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
-        subject: Some("hero".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         action: None,
         uses: 1,
         effects,
@@ -312,7 +324,7 @@ fn hook(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 #[test]
 fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
     for unlock in [false, true] {
-        let mut hero = unit("hero", 100.);
+        let mut hero = unit(UnitId(0), 100.);
         hero.initial_energy = 10.;
         for (id, energy_cost) in [("ready", 10.), ("later", 20.)] {
             hero.actions.push(Action {
@@ -321,7 +333,7 @@ fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
                 ..action(id, vec![damage(1., Target::AllEnemies)])
             });
         }
-        let mut ally = unit("ally", 1.);
+        let mut ally = unit(UnitId(1), 1.);
         ally.actions.push(Action {
             kind: ActionKind::InsertEffects,
             ..action(
@@ -332,7 +344,7 @@ fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
                 }],
             )
         });
-        let mut s = scenario(vec![hero, ally], vec![vec![unit("enemy", 1.)]]);
+        let mut s = scenario(vec![hero, ally], vec![vec![unit(UnitId(2), 1.)]]);
         s.max_av = 10.;
         let mut effects = vec![Effect::Request {
             kind: RequestKind::InsertEffects,
@@ -349,7 +361,7 @@ fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
             ));
         }
         s.mechanics
-            .register_trigger(Trigger::new("ally", BattleEvent::BattleStart, effects));
+            .register_trigger(Trigger::new(UnitId(1), BattleEvent::BattleStart, effects));
         let mut session = BattleSession::new(&s, 7).unwrap();
         let d = decision(&mut session);
         assert_eq!(d.legal.len(), 1);
@@ -370,12 +382,12 @@ fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
 
 #[test]
 fn paused_reads_invalid_choices_and_stale_ids_leave_the_decision_unchanged() {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     let mut skill = action("paid", vec![damage(10.0, Target::AllEnemies)]);
     skill.kind = ActionKind::Skill;
     skill.sp_cost = 1;
     hero.actions.insert(0, skill);
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
     s.ally_skill_points.initial = 3;
     s.max_actions = 1;
     let input = s;
@@ -429,7 +441,7 @@ fn paused_reads_invalid_choices_and_stale_ids_leave_the_decision_unchanged() {
     let result = finish(session);
     assert_eq!(result.actions, 1);
     assert_eq!(result.ally_skill_points, 2);
-    close(state(&result, "enemy").hp, 990.0);
+    close(state(&result, UnitId(1)).hp, 990.0);
 }
 
 #[test]
@@ -462,7 +474,7 @@ fn step_by_step_replays_the_full_existing_scenarios_and_independent_sessions() {
 
 #[test]
 fn shared_scenario_keeps_speed_and_break_local_to_each_session() {
-    let mut hero = unit("hero", 200.0);
+    let mut hero = unit(UnitId(0), 200.0);
     hero.actions = vec![action(
         "slow_and_break",
         vec![
@@ -476,21 +488,21 @@ fn shared_scenario_keeps_speed_and_break_local_to_each_session() {
             },
         ],
     )];
-    let mut enemy = unit("enemy", 100.0);
+    let mut enemy = unit(UnitId(1), 100.0);
     enemy.stats.toughness_broken = false;
     let mut input = scenario(vec![hero], vec![vec![enemy]]);
-    input.mechanics.toughness.insert("enemy".into(), 10.0);
+    input.mechanics.toughness.insert(UnitId(1), 10.0);
     input.max_actions = 1;
     let left = BattleSession::new(&input, 7).unwrap();
     let mut right = BattleSession::new(&input, 7).unwrap();
     let result = finish(left);
-    let broken = state(&result, "enemy");
+    let broken = state(&result, UnitId(1));
     close(broken.speed, 50.0);
     close(broken.toughness, 0.0);
 
     let start = turn(&mut right);
     let fresh = &start.observation.units[1];
-    assert_eq!(fresh.id, "enemy");
+    assert_eq!(fresh.id, UnitId(1));
     close(fresh.speed, 100.0);
     close(fresh.toughness, 10.0);
     close(input.waves[0][0].stats.speed, 100.0);
@@ -500,13 +512,17 @@ fn shared_scenario_keeps_speed_and_break_local_to_each_session() {
 #[test]
 fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
     let mut s = scenario(
-        vec![unit("a", 150.), unit("second", 140.), unit("c", 130.)],
-        vec![vec![unit("e", 1.)]],
+        vec![
+            unit(UnitId(0), 150.),
+            unit(UnitId(1), 140.),
+            unit(UnitId(2), 130.),
+        ],
+        vec![vec![unit(UnitId(3), 1.)]],
     );
     s.max_actions = 3;
     s.mechanics
         .dynamic_values
-        .insert("a".into(), [("z".into(), 0.)].into());
+        .insert(UnitId(0), [("z".into(), 0.)].into());
     for id in ["x", "replacement"] {
         s.mechanics.modifier_definitions.insert(
             id.into(),
@@ -549,8 +565,8 @@ fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
         .submit(first.id, first.legal.first().cloned())
         .unwrap();
     for (value, id, source, stacks, ticks) in [
-        (-0.0_f64, "x", "a", 1, 2),
-        (4., "replacement", "second", 3, 3),
+        (-0.0_f64, "x", UnitId(0), 1, 2),
+        (4., "replacement", UnitId(1), 3, 3),
     ] {
         let d = turn(&mut session);
         let u = &d.observation.units[0];
@@ -558,13 +574,8 @@ fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
         assert_eq!(u.modifiers.len(), 1);
         let m = &u.modifiers[0];
         assert_eq!(
-            (
-                m.id.as_str(),
-                m.source.as_str(),
-                m.stacks,
-                m.remaining_ticks
-            ),
-            (id, source, stacks, Some(ticks))
+            (m.id.as_str(), &m.source, m.stacks, m.remaining_ticks),
+            (id, &EventId::Unit(source), stacks, Some(ticks))
         );
         session.submit(d.id, d.legal.first().cloned()).unwrap();
     }
@@ -582,13 +593,17 @@ fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
 
 #[test]
 fn refreshed_observation_keeps_history_and_replaces_inactive_axes() {
-    let mut hero = unit("hero", 200.);
+    let mut hero = unit(UnitId(0), 200.);
     hero.actions = vec![action("clear", vec![damage(2000., Target::AllEnemies)])];
     let s = scenario(
         vec![hero],
         vec![
-            vec![unit("slow", 10.), unit("fast", 100.), unit("middle", 50.)],
-            vec![unit("z-first", 10.), unit("a-second", 10.)],
+            vec![
+                unit(UnitId(1), 10.),
+                unit(UnitId(2), 100.),
+                unit(UnitId(3), 50.),
+            ],
+            vec![unit(UnitId(4), 10.), unit(UnitId(5), 10.)],
         ],
     );
     let mut session = BattleSession::new(&s, 7).unwrap();
@@ -604,14 +619,29 @@ fn refreshed_observation_keeps_history_and_replaces_inactive_axes() {
             .map(|a| a.id.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(axis_ids(&first), ["hero", "fast", "middle", "slow"]);
-    assert_eq!(axis_ids(&second), ["hero", "z-first", "a-second"]);
+    assert_eq!(
+        axis_ids(&first),
+        [
+            EventId::Unit(UnitId(0)),
+            EventId::Unit(UnitId(2)),
+            EventId::Unit(UnitId(3)),
+            EventId::Unit(UnitId(1))
+        ]
+    );
+    assert_eq!(
+        axis_ids(&second),
+        [
+            EventId::Unit(UnitId(0)),
+            EventId::Unit(UnitId(4)),
+            EventId::Unit(UnitId(5))
+        ]
+    );
     let units = &second.observation.units;
     assert_eq!(units.len(), 6);
     assert!(units[1..4].iter().all(|u| !u.alive));
     assert!(units[4..].iter().all(|u| u.alive));
-    assert_eq!(units[4].id, "z-first");
-    assert_eq!(units[5].id, "a-second");
+    assert_eq!(units[4].id, UnitId(4));
+    assert_eq!(units[5].id, UnitId(5));
     assert!(session
         .submit(first.id, first.legal.first().cloned())
         .is_err());
@@ -640,7 +670,7 @@ fn linked_attacks_refresh_the_observers_charge_at_the_next_insert() {
     // 守卫反击后有 5 点，主人和忆灵的攻击各加 0.5 点。
     let joint = turn(&mut session);
     let observer = &joint.observation.units[1];
-    assert_eq!(observer.id, "observer");
+    assert_eq!(observer.id, UnitId(1));
     assert_eq!(observer.ultimate_resource, Some(5.));
     session
         .submit(joint.id, joint.legal.first().cloned())
@@ -695,13 +725,13 @@ fn automatic_matches_observed_choices_and_trace_for_fixed_seeds() {
 
 #[test]
 fn an_external_policy_can_choose_a_different_action_without_changing_the_engine() {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("basic", vec![damage(1.0, Target::AllEnemies)])];
     let mut skill = action("skill", vec![damage(1000.0, Target::AllEnemies)]);
     skill.kind = ActionKind::Skill;
     skill.sp_cost = 1;
     hero.actions.push(skill);
-    let mut enemy = unit("enemy", 50.0);
+    let mut enemy = unit(UnitId(1), 50.0);
     enemy.actions = vec![action("kill", vec![damage(1000.0, Target::AllEnemies)])];
     let mut s = scenario(vec![hero], vec![vec![enemy]]);
     s.ally_skill_points.initial = 3;
@@ -718,7 +748,7 @@ fn an_external_policy_can_choose_a_different_action_without_changing_the_engine(
 
 #[test]
 fn replacement_ultimates_keep_priority_and_visible_indices_after_opening_event() {
-    let ready = |id: &str| {
+    let ready = |id: UnitId| {
         let mut u = unit(id, 50.);
         u.initial_energy = 100.;
         for name in ["first", "second"] {
@@ -731,27 +761,31 @@ fn replacement_ultimates_keep_priority_and_visible_indices_after_opening_event()
         u
     };
     for queue in [false, true] {
-        let old = vec![unit("old-a", 50.), unit("old-b", 50.), unit("old-c", 50.)];
-        let new = vec![ready("low"), ready("high"), ready("tie")];
+        let old = vec![
+            unit(UnitId(1), 50.),
+            unit(UnitId(2), 50.),
+            unit(UnitId(3), 50.),
+        ];
+        let new = vec![ready(UnitId(4)), ready(UnitId(5)), ready(UnitId(6))];
         let waves = if queue {
             vec![old.into_iter().chain(new).collect()]
         } else {
             vec![old, new]
         };
-        let mut s = scenario(vec![unit("hero", 100.)], waves);
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], waves);
         s.mechanics.queue_capacity = queue.then_some(3);
         s.mechanics.opening_battle_event = Some(OpeningBattleEvent {
             id: "opening".into(),
-            stats: unit("unused", 100.).stats,
+            stats: unit(UnitId(0), 100.).stats,
             action: Action {
                 kind: ActionKind::FollowUp,
                 ..action("clear", vec![damage(2000., Target::AllEnemies)])
             },
         });
         s.mechanics.ultimate_priority = [
-            ("low".into(), i32::MIN),
-            ("high".into(), i32::MAX),
-            ("tie".into(), i32::MAX),
+            (UnitId(4), i32::MIN),
+            (UnitId(5), i32::MAX),
+            (UnitId(6), i32::MAX),
         ]
         .into();
         for (larger, order) in [(true, [5, 6, 4]), (false, [4, 5, 6])] {
@@ -776,13 +810,13 @@ fn replacement_ultimates_keep_priority_and_visible_indices_after_opening_event()
 
 #[test]
 fn selecting_an_ultimate_queues_it_and_payment_happens_on_actual_turn_entry() {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.initial_energy = 100.0;
     let mut ultimate = action("ultimate", vec![damage(1000.0, Target::AllEnemies)]);
     ultimate.kind = ActionKind::Ultimate;
     ultimate.energy_cost = 100.0;
     hero.actions.insert(0, ultimate);
-    let input = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    let input = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
     let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
     let d = decision(&mut session);
     assert_eq!(d.point, DecisionPoint::Insert);
@@ -790,7 +824,7 @@ fn selecting_an_ultimate_queues_it_and_payment_happens_on_actual_turn_entry() {
     session.submit(d.id, d.legal.first().cloned()).unwrap();
     let result = finish(session);
     assert_eq!(result.outcome, Outcome::Victory);
-    close(state(&result, "hero").energy, 0.0);
+    close(state(&result, UnitId(0)).energy, 0.0);
     assert_eq!(
         result
             .events
@@ -804,7 +838,10 @@ fn selecting_an_ultimate_queues_it_and_payment_happens_on_actual_turn_entry() {
 
 #[test]
 fn cancellation_while_waiting_returns_an_incomplete_snapshot_without_an_action() {
-    let input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    let input = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
     let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
     let d = turn(&mut session);
     close(d.observation.now, 100.0);
@@ -832,7 +869,7 @@ fn cancellation_while_waiting_returns_an_incomplete_snapshot_without_an_action()
 #[test]
 fn cancellation_after_insert_submission_prevents_time_advance_and_ultimate_payment() {
     for choose_ultimate in [false, true] {
-        let mut hero = unit("hero", 100.0);
+        let mut hero = unit(UnitId(0), 100.0);
         hero.initial_energy = 100.0;
         if choose_ultimate {
             let mut ultimate = action("ultimate", vec![damage(1000.0, Target::AllEnemies)]);
@@ -840,7 +877,7 @@ fn cancellation_after_insert_submission_prevents_time_advance_and_ultimate_payme
             ultimate.energy_cost = 100.0;
             hero.actions.insert(0, ultimate);
         }
-        let input = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+        let input = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
         let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
         let d = decision(&mut session);
         assert_eq!(d.point, DecisionPoint::Insert);
@@ -863,8 +900,8 @@ fn cancellation_after_insert_submission_prevents_time_advance_and_ultimate_payme
                 assert_eq!(result.termination, Termination::Cancelled);
                 assert_eq!(result.actions, 0);
                 close(result.elapsed_av, 0.0);
-                close(state(result, "hero").energy, 100.0);
-                close(state(result, "enemy").hp, 1000.0);
+                close(state(result, UnitId(0)).energy, 100.0);
+                close(state(result, UnitId(1)).hp, 1000.0);
                 assert!(!result.events.iter().any(|e| e.kind == "energy_cost"));
             }
             BattleStep::Decision(_) => panic!("resume must observe cancellation first"),
@@ -886,14 +923,14 @@ fn cancellation_after_insert_submission_prevents_time_advance_and_ultimate_payme
 
 #[test]
 fn execution_error_ends_the_session_and_cannot_be_retried_on_partially_changed_state() {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions[0].effects = vec![Effect::DynamicEnergy {
         amount: Expression::Variable {
             key: "missing".into(),
         },
         target: Target::SelfUnit,
     }];
-    let input = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    let input = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
     let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
     let d = turn(&mut session);
     let error = session.submit(d.id, d.legal.first().cloned()).unwrap_err();
@@ -903,9 +940,9 @@ fn execution_error_ends_the_session_and_cannot_be_retried_on_partially_changed_s
 }
 
 fn exhausted_during_action() -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("strike", vec![damage(1.0, Target::AllEnemies)])];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
     s.mechanics.currency_wars_revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
@@ -915,7 +952,7 @@ fn exhausted_during_action() -> Scenario {
     s.max_actions = 1;
     // 显式命中监听造成伤害，用于软件调度回归；没有隐含自伤或真实技能认定。
     s.mechanics.triggers = vec![hook(
-        "enemy",
+        UnitId(1),
         BattleEvent::Hit,
         vec![damage(1000.0, Target::AllEnemies)],
     )];
@@ -926,7 +963,7 @@ fn exhausted_during_action() -> Scenario {
 fn zero_budget_does_not_interrupt_an_entered_turn_and_turn_end_precedes_cycle_end() {
     let mut s = exhausted_during_action();
     s.mechanics.triggers.push(hook(
-        "hero",
+        UnitId(0),
         BattleEvent::TurnEnd,
         vec![Effect::Energy {
             amount: 7.0,
@@ -944,7 +981,7 @@ fn zero_budget_does_not_interrupt_an_entered_turn_and_turn_end_precedes_cycle_en
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
     assert_eq!(result.outcome, Outcome::Defeat);
     assert_eq!(result.actions, 1);
-    close(state(&result, "hero").energy, 7.0);
+    close(state(&result, UnitId(0)).energy, 7.0);
     close(result.elapsed_av, 100.0);
     close(result.penalty_av, 50.0);
     let turn_end = result
@@ -966,7 +1003,7 @@ fn elimination_is_an_independent_trigger_and_can_finish_before_the_countdown_tur
         let mut s = exhausted_during_action();
         if kill_at_end {
             s.mechanics.triggers.push(hook(
-                "hero",
+                UnitId(0),
                 BattleEvent::TurnEnd,
                 vec![damage(1000.0, Target::AllEnemies)],
             ));
@@ -988,7 +1025,7 @@ fn elimination_is_an_independent_trigger_and_can_finish_before_the_countdown_tur
 #[test]
 fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup() {
     for unit_before_cycle in [false, true] {
-        let mut hero = unit("hero", 100.0);
+        let mut hero = unit(UnitId(0), 100.0);
         let mut follow = action("follow", vec![damage(600.0, Target::AllEnemies)]);
         follow.kind = ActionKind::FollowUp;
         hero.actions = vec![
@@ -1005,7 +1042,7 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
             ),
             follow,
         ];
-        let mut enemy = unit("enemy", 1.0);
+        let mut enemy = unit(UnitId(1), 1.0);
         enemy.revival = Some(Revival {
             charges: 1,
             hp_fraction: 1.0,
@@ -1032,7 +1069,7 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
             },
         );
         let mut start = hook(
-            "hero",
+            UnitId(0),
             BattleEvent::BattleStart,
             vec![Effect::AddModifier {
                 id: "buff".into(),
@@ -1047,7 +1084,7 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
         if unit_before_cycle {
             assert_eq!(result.outcome, Outcome::Victory);
             assert_eq!(result.actions, 2);
-            close(state(&result, "enemy").hp, 0.0);
+            close(state(&result, UnitId(1)).hp, 0.0);
             let hit = result
                 .events
                 .iter()
@@ -1061,7 +1098,7 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
             assert_eq!(result.outcome, Outcome::Defeat);
             assert_eq!(result.termination, Termination::AvBudgetExhausted);
             assert_eq!(result.actions, 1);
-            close(state(&result, "enemy").hp, 1000.0);
+            close(state(&result, UnitId(1)).hp, 1000.0);
             let turn_end = result
                 .events
                 .iter()
@@ -1080,12 +1117,15 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
 #[test]
 fn zero_time_turn_bookkeeping_finishes_before_new_action_limits_or_cancellation() {
     for cancel_after_action in [false, true] {
-        let mut s = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+        let mut s = scenario(
+            vec![unit(UnitId(0), 100.0)],
+            vec![vec![unit(UnitId(1), 1.0)]],
+        );
         s.max_av = 100.0;
         s.max_actions = if cancel_after_action { 1000 } else { 1 };
         s.mechanics.unit_before_cycle = true;
         s.mechanics.triggers.push(hook(
-            "hero",
+            UnitId(0),
             BattleEvent::TurnEnd,
             vec![Effect::Energy {
                 amount: 7.0,
@@ -1109,7 +1149,7 @@ fn zero_time_turn_bookkeeping_finishes_before_new_action_limits_or_cancellation(
                 assert_eq!(result.outcome, Outcome::Defeat);
                 assert_eq!(result.termination, Termination::AvBudgetExhausted);
                 assert_eq!(result.actions, 1);
-                close(state(result, "hero").energy, 7.0);
+                close(state(result, UnitId(0)).energy, 7.0);
                 let turn_end = result
                     .events
                     .iter()
@@ -1130,13 +1170,13 @@ fn zero_time_turn_bookkeeping_finishes_before_new_action_limits_or_cancellation(
 
 #[test]
 fn declining_the_last_insert_finishes_the_expired_turn_before_new_cancellation() {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions[0].energy_gain = 100.0;
     let mut ultimate = action("ultimate", vec![damage(1.0, Target::AllEnemies)]);
     ultimate.kind = ActionKind::Ultimate;
     ultimate.energy_cost = 100.0;
     hero.actions.push(ultimate);
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
     s.max_av = 100.0;
     s.mechanics.unit_before_cycle = true;
     let input = s;
@@ -1159,7 +1199,7 @@ fn declining_the_last_insert_finishes_the_expired_turn_before_new_cancellation()
         BattleStep::Finished(result) => {
             assert_eq!(result.termination, Termination::AvBudgetExhausted);
             assert_eq!(result.actions, 1);
-            close(state(result, "hero").energy, 100.0);
+            close(state(result, UnitId(0)).energy, 100.0);
             assert!(result.events.iter().any(|e| e.kind == "normal_turn_end"));
             assert!(result.events.iter().any(|e| e.kind == "cycle_end"));
         }
@@ -1169,7 +1209,7 @@ fn declining_the_last_insert_finishes_the_expired_turn_before_new_cancellation()
 }
 
 fn mixed_ultimate_scene(forced_first: bool) -> Scenario {
-    let ready = |id: &str| {
+    let ready = |id: UnitId| {
         let mut u = unit(id, 100.);
         u.initial_energy = 100.;
         u.actions.push(Action {
@@ -1180,12 +1220,12 @@ fn mixed_ultimate_scene(forced_first: bool) -> Scenario {
         u
     };
     let mut s = scenario(
-        vec![ready("manual"), ready("forced")],
-        vec![vec![unit("enemy", 1.)]],
+        vec![ready(UnitId(0)), ready(UnitId(1))],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
-    s.mechanics.automatic_allies.insert("forced".into());
+    s.mechanics.automatic_allies.insert(UnitId(1));
     s.mechanics.larger_priority_first = forced_first;
-    s.mechanics.ultimate_priority = [("manual".into(), 1), ("forced".into(), 2)].into();
+    s.mechanics.ultimate_priority = [(UnitId(0), 1), (UnitId(1), 2)].into();
     s
 }
 
@@ -1223,16 +1263,16 @@ fn automatic_skip_is_respected_at_the_head_and_after_passing() {
         if let Effect::AddModifier { target, .. } = &mut hold {
             *target = Target::AllAllies;
         }
-        let mut start = hook("manual", BattleEvent::BattleStart, vec![hold]);
+        let mut start = hook(UnitId(0), BattleEvent::BattleStart, vec![hold]);
         start.subject = None;
         s.mechanics.triggers.push(start);
         for u in &s.allies {
             s.mechanics
                 .auto_skip_with_modifier
-                .insert(u.id.clone(), [("ult".into(), "hold".into())].into());
+                .insert(u.id, [("ult".into(), "hold".into())].into());
         }
         let automatic = simulate(&s, 42, true).unwrap();
-        close(state(&automatic, "forced").energy, 100.);
+        close(state(&automatic, UnitId(1)).energy, 100.);
         let mut session = BattleSession::new(&s, 42).unwrap();
         let d = decision(&mut session);
         assert_eq!(d.point, DecisionPoint::Insert);

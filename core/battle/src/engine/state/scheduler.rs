@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 /// 核对声明使用的实际动作表。敌人可以到后续阶段才解锁动作，忆灵和变身有自己的表。
 pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
     let m = &s.mechanics;
-    let has_action = |owner: &str, id: &str, request: Option<RequestKind>| {
+    let has_action = |owner: &UnitId, id: &str, request: Option<RequestKind>| {
         let accepts = |action: &Action| {
             action.id == id
                 && match request {
@@ -28,12 +28,12 @@ pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
                 .iter()
                 .chain(s.waves.iter().flatten())
                 .chain(m.memosprites.iter().map(|sprite| &sprite.unit))
-                .filter(|u| u.id == owner)
+                .filter(|u| u.id == *owner)
                 .map(|u| u.actions.as_slice())
                 .chain(
                     m.transformations
                         .values()
-                        .filter(|f| f.entity_id == owner)
+                        .filter(|f| f.entity_id == *owner)
                         .map(|f| f.entity_actions.as_slice()),
                 )
                 .chain(
@@ -46,9 +46,9 @@ pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
                 .flatten()
                 .any(accepts)
     };
-    for (owner, rules) in &m.insert_action_priorities {
+    for (&owner, rules) in &m.insert_action_priorities {
         for (index, rule) in rules.iter().enumerate() {
-            if !has_action(owner, &rule.action, Some(rule.kind))
+            if !has_action(&owner, &rule.action, Some(rule.kind))
                 || rules[..index]
                     .iter()
                     .any(|r| r.kind == rule.kind && r.action == rule.action)
@@ -57,9 +57,9 @@ pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
             }
         }
     }
-    for (owner, rules) in &m.insert_abilities {
+    for (&owner, rules) in &m.insert_abilities {
         for id in rules.keys() {
-            if !has_action(owner, id, None) {
+            if !has_action(&owner, id, None) {
                 return Err(format!("invalid insert_abilities[{owner:?}][{id:?}]"));
             }
         }
@@ -76,9 +76,9 @@ enum ReadyRequest {
 #[derive(Clone, Default)]
 pub(in crate::engine) struct PendingQueue {
     /// 一次纯效果内部的嵌套通知仍能看到该请求占用的位置。
-    pub(in crate::engine) active_effect: Option<(usize, ActionId)>,
+    pub(in crate::engine) active_effect: Option<(UnitId, ActionId)>,
     /// 开始通知期间单独保留原目标。嵌套监听可以临时切换选人上下文。
-    pub(in crate::engine) starting_target: Option<usize>,
+    pub(in crate::engine) starting_target: Option<UnitId>,
     turns: VecDeque<(InsertActionPriority, Pending)>,
     abilities: VecDeque<(InsertAbilityPriority, Pending)>,
 }
@@ -91,20 +91,20 @@ impl PendingQueue {
     }
 
     /// 换阶段后动作下标失效。未选招的回合和独立召唤物仍沿用自己的请求。
-    pub(in crate::engine) fn replace_actions(&mut self, actor: usize) {
+    pub(in crate::engine) fn replace_actions(&mut self, actor: UnitId) {
         self.turns
             .retain(|(_, p)| p.actor != actor || p.action.is_none());
         self.abilities
             .retain(|(_, p)| p.actor != actor || p.summon.is_some() || p.action.is_none());
     }
 
-    pub(in crate::engine) fn remove_actor(&mut self, actor: usize) {
+    pub(in crate::engine) fn remove_actor(&mut self, actor: UnitId) {
         self.clear_inserts(actor);
         self.turns.retain(|(_, p)| p.actor != actor);
         self.abilities.retain(|(_, p)| p.actor != actor);
     }
 
-    pub(in crate::engine) fn remove_summons(&mut self, owner: usize) {
+    pub(in crate::engine) fn remove_summons(&mut self, owner: UnitId) {
         self.abilities
             .retain(|(_, p)| p.actor != owner || p.summon.is_none());
     }
@@ -112,7 +112,7 @@ impl PendingQueue {
     /// 只撤销指定监听的插入位置，保持其他请求的相对顺序。
     pub(in crate::engine) fn cancel_ordered(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: ActionId,
         kind: RequestKind,
     ) {
@@ -121,7 +121,7 @@ impl PendingQueue {
         });
     }
 
-    pub(in crate::engine) fn clear_inserts(&mut self, actor: usize) {
+    pub(in crate::engine) fn clear_inserts(&mut self, actor: UnitId) {
         // 死亡或退场结束本次绑定。复活后可重新申请，不能继承原队列位置。
         if self.starting_target == Some(actor)
             || self.active_effect.is_some_and(|(owner, _)| owner == actor)
@@ -135,13 +135,13 @@ impl PendingQueue {
     }
 
     /// 重放排队至出队期间占用同一个连播名额，额外回合替代项也算在内。
-    pub(in crate::engine) fn has_pending_replay(&self, actor: usize) -> bool {
+    pub(in crate::engine) fn has_pending_replay(&self, actor: UnitId) -> bool {
         self.turns
             .iter()
             .any(|(_, p)| p.actor == actor && p.target_policy == TargetPolicy::ReplayUltimate)
     }
 
-    pub(in crate::engine) fn has_ultimate(&self, actor: usize) -> bool {
+    pub(in crate::engine) fn has_ultimate(&self, actor: UnitId) -> bool {
         self.turns
             .iter()
             .any(|(_, p)| p.actor == actor && p.kind == RequestKind::Ultimate)
@@ -149,7 +149,7 @@ impl PendingQueue {
     /// 统计本人同一动作尚未执行的追击，排除召唤物和其他插入行动。
     pub(in crate::engine) fn follow_ups(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: ActionId,
     ) -> impl Iterator<Item = &Pending> {
         self.abilities.iter().map(|(_, p)| p).filter(move |p| {
@@ -160,12 +160,12 @@ impl PendingQueue {
         })
     }
 
-    pub(in crate::engine) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
+    pub(in crate::engine) fn has_follow_up(&self, actor: UnitId, action: ActionId) -> bool {
         self.follow_ups(actor, action).next().is_some()
     }
 
     /// 持续监听的预选回合按招式去重，其他来源的额外回合仍可独立排队。
-    pub(in crate::engine) fn has_extra_skill_turn(&self, actor: usize, action: ActionId) -> bool {
+    pub(in crate::engine) fn has_extra_skill_turn(&self, actor: UnitId, action: ActionId) -> bool {
         self.turns.iter().any(|(_, p)| {
             p.kind == RequestKind::ExtraTurn && p.actor == actor && p.action == Some(action)
         })
@@ -204,12 +204,12 @@ impl PendingQueue {
 impl<F: DamageFormula> State<'_, F> {
     /// 动作下标绑定当前执行者的动作表。换阶段时先撤销旧请求，召唤轴不借用主人的动作下标。
     fn ability_priority(&self, request: &Pending) -> InsertAbilityPriority {
-        let caster = &self.units[request.actor];
+        let caster = &self.units[request.actor.index()];
         if let (None, Some(action)) = (request.summon, request.action) {
             if let Some(rule) = self
                 .input
                 .mechanics
-                .insert_ability(caster.spec.id, &caster.spec.actions.get(action).id)
+                .insert_ability(caster.spec.rule_id, &caster.spec.actions.get(action).id)
             {
                 return rule.priority;
             }
@@ -235,12 +235,12 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(action) = request.action else {
             return default;
         };
-        let caster = &self.units[request.actor];
+        let caster = &self.units[request.actor.index()];
         let Some(rules) = self
             .input
             .mechanics
             .insert_action_priorities
-            .get(caster.spec.id)
+            .get(&caster.spec.rule_id)
         else {
             return default;
         };
@@ -278,8 +278,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         self.pending.turns.iter().position(|(_, p)| {
             p.kind == RequestKind::ExtraTurn
-                && ids.contains(self.units[p.actor].spec.id)
-                && (self.units[p.actor].ally || !self.enemy_timeline_suspension.active())
+                && ids.contains(&self.units[p.actor.index()].spec.rule_id)
+                && (self.units[p.actor.index()].ally || !self.enemy_timeline_suspension.active())
         })
     }
 
@@ -294,13 +294,13 @@ impl<F: DamageFormula> State<'_, F> {
             turns.iter().position(|(_, p)| {
                 p.kind != RequestKind::ExtraTurn
                     && (!self.enemy_timeline_suspension.active()
-                        || self.units[p.actor].ally
-                        || !self.units[p.actor].alive())
+                        || self.units[p.actor.index()].ally
+                        || !self.units[p.actor.index()].alive())
             })
         } else if self.enemy_timeline_suspension.active() {
-            turns
-                .iter()
-                .position(|(_, p)| self.units[p.actor].ally || !self.units[p.actor].alive())
+            turns.iter().position(|(_, p)| {
+                self.units[p.actor.index()].ally || !self.units[p.actor.index()].alive()
+            })
         } else {
             (!turns.is_empty()).then_some(0)
         };
@@ -327,7 +327,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.ready_request().is_some()
     }
 
-    pub(in crate::engine) fn take_ending_extra_turn(&mut self) -> Option<usize> {
+    pub(in crate::engine) fn take_ending_extra_turn(&mut self) -> Option<UnitId> {
         let actor = self.closing_extra_turn?;
         if let Some(ReadyRequest::Turn(i)) = self.ready_request() {
             if matches!(

@@ -5,16 +5,7 @@ use std::collections::BTreeSet;
 impl Scenario {
     pub(crate) fn validate_enemy_phases(&self) -> Result<(), String> {
         for (id, phases) in &self.mechanics.enemy_phases {
-            let enemies = self.waves.iter().flatten().filter(|unit| unit.id == *id);
-            if id.trim().is_empty()
-                || enemies.count() != 1
-                || self.allies.iter().any(|unit| unit.id == *id)
-                || self
-                    .mechanics
-                    .memosprites
-                    .iter()
-                    .any(|sprite| sprite.unit.id == *id)
-            {
+            if self.enemy(*id).is_none() {
                 return Err(format!(
                     "enemy_phases requires a unique enemy instance {id:?}"
                 ));

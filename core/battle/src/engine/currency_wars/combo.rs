@@ -2,29 +2,30 @@
 //! 以 ExtraComboRate 初始化层数。GridFight_Origin_200402_StageAbility
 //! 846–1177 的通用监听在普攻或战技施放后判定，成功时将层数还原至基础值。
 use crate::engine::{Action, ActionKind, DamageFormula, InsertActionPriority, State};
+use crate::model::UnitId;
 
 impl<F: DamageFormula> State<'_, F> {
     /// 角色本人施放完成后、ActionEnd 前调用。仅有基础连击率时，成功与失败
     /// 均保留该概率。额外回合选出的普攻和战技同样可以触发下一次连击。
     pub(in crate::engine) fn try_currency_wars_combo(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: &Action,
     ) -> Result<(), String> {
         if !matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
-            || !self.units[actor].alive()
+            || !self.units[actor.index()].alive()
         {
             return Ok(());
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
         let companion_rate = self.companions.combo_rate(actor);
-        let base_rate = self.units[actor]
+        let base_rate = self.units[actor.index()]
             .dynamic_values
             .get(&self.builtin_keys.base_combo)
             .copied()
             .unwrap_or_default();
         let key = &self.builtin_keys.combo;
-        let bonus = self.units[actor].dynamic_values.get(key).copied();
+        let bonus = self.units[actor.index()].dynamic_values.get(key).copied();
         let rate = (companion_rate + base_rate + bonus.unwrap_or_default()).min(1.);
         if rate > 0. && self.roll_effect(actor, (&action.id).into(), actor, rate)? {
             if bonus.is_some() {

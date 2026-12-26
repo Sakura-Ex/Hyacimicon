@@ -40,9 +40,9 @@ enum Phase {
     /// 只允许当前执行者继续本次施放。
     Segment,
     /// 仅改变选档，同一回合继续选择，不重入调度边界。
-    Selecting(DecisionPoint, usize),
+    Selecting(DecisionPoint, UnitId),
     /// 插入动作触发了亡语，结算后再结束这个回合。
-    EndInsertedTurn(usize),
+    EndInsertedTurn(UnitId),
     /// 等待外部策略提交的决策。
     Awaiting(Decision),
     /// 统计只取摘要。分步调用首次取得完整结果后，重复读取共用同一份快照。
@@ -65,7 +65,7 @@ enum Phase {
 ///
 /// ```
 /// use battle_core::{engine::{BattleSession, BattleStep}, model::*};
-/// # fn unit(id: &str, speed: f64) -> Unit {
+/// # fn unit(id: battle_core::model::UnitId, speed: f64) -> Unit {
 /// #     let stats = Stats {
 /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
 /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
@@ -78,12 +78,12 @@ enum Phase {
 /// #         energy_cost: 0., energy_gain: 0.,
 /// #         effects: vec![Effect::Energy { amount: 0., target: Target::SelfUnit }],
 /// #     };
-/// #     Unit { id: id.into(), stats, initial_hp: 1000., initial_energy: 0.,
+/// #     Unit { id, stats, initial_hp: 1000., initial_energy: 0.,
 /// #            max_energy: 100., revival: None, actions: vec![wait] }
 /// # }
 /// let scene = Scenario {
-///     allies: vec![unit("hero", 100.)],
-///     waves: vec![vec![unit("enemy", 50.)]],
+///     allies: vec![unit(battle_core::model::UnitId(0), 100.)],
+///     waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
 ///     mechanics: Mechanics::default(),
 ///     ally_skill_points: SkillPoints { initial: 1, maximum: 5 },
 ///     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
@@ -210,7 +210,7 @@ impl<'input> BattleSession<'input> {
 
     /// 从当前合法操作读取单位和动作标识，供诊断脚本比对。
     #[cfg(feature = "diagnostics")]
-    pub(crate) fn operation_names(&self, op: &Operation) -> (&str, &str) {
+    pub(crate) fn operation_names(&self, op: &Operation) -> (UnitId, &str) {
         dispatch!(&self.inner, operation_names(op))
     }
 
@@ -283,12 +283,12 @@ impl<'input> BattleSession<'input> {
         dispatch!(&mut self.inner, submit(decision_id, choice))
     }
 
-    /// List unambiguous selectable IDs on the action’s target side for a legal action that binds a primary target.
+    /// 按在场顺序返回当前操作可指定的主目标实例。
     pub fn legal_primary_targets(
         &self,
         decision_id: u64,
         choice: &Operation,
-    ) -> Result<Vec<&str>, String> {
+    ) -> Result<Vec<UnitId>, String> {
         dispatch!(&self.inner, legal_primary_targets(decision_id, choice))
     }
 
@@ -299,7 +299,7 @@ impl<'input> BattleSession<'input> {
         &mut self,
         decision_id: u64,
         choice: Operation,
-        target: &str,
+        target: UnitId,
     ) -> Result<(), String> {
         dispatch!(
             &mut self.inner,
@@ -350,11 +350,11 @@ struct SessionCore<'input, F> {
     /// 下一个会话内递增决策编号。
     next_decision_id: u64,
     /// 助战操作以施放者为索引，回合收尾仍归选择操作的队员。
-    selecting_unit: Option<usize>,
+    selecting_unit: Option<UnitId>,
     assist_turn: bool,
     pending_assist: Option<assist::AssistCast<'input>>,
     /// 本次插入窗口已放弃的具体操作。收尾监听仍可解锁其他终结技。
-    declined_inserts: Vec<(usize, &'input Action)>,
+    declined_inserts: Vec<(UnitId, &'input Action)>,
     /// 当前互斥推进阶段。
     phase: Phase,
     buffers: DecisionBuffers,
@@ -405,9 +405,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     }
 
     #[cfg(feature = "diagnostics")]
-    fn operation_names(&self, op: &Operation) -> (&str, &str) {
-        let unit = &self.state.units[self.state.runtime_actor_index(op.actor)].spec;
-        (unit.id, &unit.actions.get(ActionId(op.action)).id)
+    fn operation_names(&self, op: &Operation) -> (UnitId, &str) {
+        let actor = self.state.runtime_actor_index(op.actor);
+        let action = self.state.units[actor.index()]
+            .spec
+            .actions
+            .get(ActionId(op.action));
+        (self.state.public_ids.unit(actor), &action.id)
     }
 
     #[cfg(feature = "diagnostics")]
@@ -443,27 +447,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
-        let weights = &input.mechanics.challenge_weights;
-        if !weights.is_empty() {
-            // 跨波同名敌人共用单只权重，进度仍逐个实例累计。同波编号必须唯一。
-            let mut ids = std::collections::BTreeMap::new();
-            for (wave, enemies) in input.waves.iter().enumerate() {
-                for enemy in enemies {
-                    if ids.insert(&enemy.id, wave) == Some(wave)
-                        || !weights.contains_key(&enemy.id)
-                        || (weights[&enemy.id] > 0
-                            && (!enemy.initial_hp.is_finite() || enemy.initial_hp <= 0.))
-                    {
-                        return Err(format!("invalid challenge weight roster at {}", enemy.id));
-                    }
-                }
-            }
-            if ids.len() != weights.len() || weights.values().all(|&w| w == 0) {
-                return Err(
-                    "challenge weights require the full roster and a positive total".into(),
-                );
-            }
-        }
         let mut state = State::new(
             input,
             seed,
@@ -473,11 +456,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         )?;
         #[cfg(feature = "diagnostics")]
         {
-            state.recorded_random = draws.map(super::recorded_rng::RecordedRandom::new);
+            if let Some(draws) = draws {
+                state.recorded_random = Some(super::recorded_rng::RecordedRandom::new(
+                    draws,
+                    state.public_ids.clone(),
+                )?);
+            }
         }
-        let first_wave = input.allies.len()..state.units.len();
-        for enemy in first_wave.clone() {
-            state.initialize_enemy_distance(enemy)?;
+        let initial_enemies = input
+            .mechanics
+            .queue_capacity
+            .unwrap_or(input.waves[0].len())
+            .min(input.waves[0].len());
+        let first_wave = &input.waves[0][..initial_enemies];
+        for enemy in first_wave {
+            state.initialize_enemy_distance(enemy.id)?;
         }
         state.install_revival_countdown()?;
         state.apply_opening_effects()?;
@@ -583,7 +576,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &self,
         decision_id: u64,
         choice: &Operation,
-    ) -> Result<Vec<&str>, String> {
+    ) -> Result<Vec<UnitId>, String> {
         let decision = self.awaiting_decision(decision_id)?;
         if !decision.legal.contains(choice) {
             return Err("policy returned an illegal operation".into());
@@ -592,19 +585,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.choosing_sequence() {
             return Ok(Vec::new());
         }
-        let mut names = std::collections::BTreeMap::new();
-        for (_, name) in self
+        Ok(self
             .state
             .primary_candidates(actor, ActionId(choice.action))?
-        {
-            names
-                .entry(name)
-                .and_modify(|unique| *unique = false)
-                .or_insert(true);
-        }
-        Ok(names
-            .into_iter()
-            .filter_map(|(name, unique)| unique.then_some(name))
+            .map(|id| self.state.public_ids.unit(id))
             .collect())
     }
 
@@ -612,7 +596,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         decision_id: u64,
         choice: Operation,
-        target: &str,
+        target: UnitId,
     ) -> Result<(), String> {
         self.submit_choice(decision_id, Some(choice), Some(target))
     }
@@ -631,7 +615,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         decision_id: u64,
         choice: Option<Operation>,
-        target: Option<&str>,
+        target: Option<UnitId>,
     ) -> Result<(), String> {
         let decision = self.awaiting_decision(decision_id)?;
         if choice
@@ -650,15 +634,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let primary_target = if let Some(target) = target {
             let op = choice.as_ref().ok_or("target requires an operation")?;
             let actor = self.state.runtime_actor_index(op.actor);
-            let action = self.state.units[actor]
+            let action = self.state.units[actor.index()]
                 .spec
                 .actions
                 .get(ActionId(op.action));
-            let mut matches = self
+            let selected = self
                 .state
                 .primary_candidates(actor, ActionId(op.action))?
-                .filter(|(_, name)| *name == target);
-            let (index, _) = matches.next().ok_or_else(|| {
+                .find(|&id| self.state.public_ids.unit(id) == target);
+            let Some(selected) = selected else {
                 let side = if point != DecisionPoint::SegmentTarget
                     && self.state.targets_allies(actor, action)
                 {
@@ -666,12 +650,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 } else {
                     "enemy"
                 };
-                format!("primary target {target:?} is not an active living {side}")
-            })?;
-            if matches.next().is_some() {
-                return Err(format!("ambiguous primary target {target:?}"));
-            }
-            Some(index)
+                return Err(format!(
+                    "primary target {target} is not an active living {side}"
+                ));
+            };
+            Some(selected)
         } else {
             None
         };
@@ -689,7 +672,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
         let choice = choice
-            .map(BoundOperation::from)
+            .map(|op| self.state.bound_operation(op))
             .or_else(|| self.state.forced_insert());
         let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
@@ -714,18 +697,19 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         point: DecisionPoint,
         choice: Option<BoundOperation>,
-        primary_target: Option<usize>,
+        primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         if point == DecisionPoint::SegmentTarget {
             return self.continue_segment(choice, primary_target);
         }
-        let choice = choice.map(|op| BoundOperation {
-            actor: self.state.runtime_actor_index(op.actor),
-            ..op
-        });
         let interrupt = point == DecisionPoint::NormalTurn
             && choice.as_ref().is_some_and(|op| {
-                self.state.units[op.actor].spec.actions.get(op.action).kind == ActionKind::Ultimate
+                self.state.units[op.actor.index()]
+                    .spec
+                    .actions
+                    .get(op.action)
+                    .kind
+                    == ActionKind::Ultimate
             });
         if point == DecisionPoint::Insert || interrupt {
             if let Some(op) = choice {
@@ -743,13 +727,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.phase = Phase::AfterInsert(InsertWindow::Answered);
         } else if let Some(op) = choice {
-            let action = self.state.units[op.actor].spec.actions.get(op.action);
-            if let Some(rule) = self
+            if let Some([next, _]) = self
                 .state
                 .basic_enhancement(op.actor)
-                .filter(|r| r.is_control(action))
+                .filter(|r| r.contains(&op.action))
             {
-                let enhance = action.id == rule.enhance;
+                let enhance = op.action == next;
                 let tier = if point == DecisionPoint::ExtraTurn {
                     &mut self.state.extra_tier
                 } else {
@@ -769,7 +752,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
-            if let Some(rule) = self.state.assist_rule(op.actor, &action.id) {
+            if let Some(rule) = self.state.assist_rule(op.actor, op.action) {
                 let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
                 let cast =
                     self.state
@@ -803,7 +786,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn continue_segment(
         &mut self,
         choice: Option<BoundOperation>,
-        target: Option<usize>,
+        target: Option<UnitId>,
     ) -> Result<(), String> {
         let segment = self.state.segment.ok_or("missing target segment")?;
         let actor = segment.actor;
@@ -828,7 +811,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    fn finish_turn_action(&mut self, point: DecisionPoint, actor: usize) {
+    fn finish_turn_action(&mut self, point: DecisionPoint, actor: UnitId) {
         if self.state.segment.is_some() {
             self.phase = Phase::Segment;
         } else if std::mem::take(&mut self.state.continue_turn) {
@@ -850,7 +833,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 完成动作和跳过选招都在此登记收尾。等插入的终结技和结束监听结清后，
     /// 再弹出本层回合，恢复外层持有人和累计耗点。
-    fn close_extra_turn(&mut self, actor: usize) {
+    fn close_extra_turn(&mut self, actor: UnitId) {
         // 即使没有结束监听，也要保留最后一刻的终结技插入机会。
         debug_assert!(self.state.closing_extra_turn.is_none());
         self.state.closing_extra_turn = Some(actor);
@@ -858,7 +841,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     }
 
     /// 插入窗口放弃后继续处理队列，回合无招可用时直接收尾。
-    fn skip_window(&mut self, point: DecisionPoint, actor: Option<usize>) {
+    fn skip_window(&mut self, point: DecisionPoint, actor: Option<UnitId>) {
         match actor {
             None => self.phase = Phase::AfterInsert(InsertWindow::Answered),
             Some(i) if point == DecisionPoint::ExtraTurn => self.close_extra_turn(i),
@@ -873,7 +856,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn decide_or_pause(
         &mut self,
         point: DecisionPoint,
-        actor: Option<usize>,
+        actor: Option<UnitId>,
         automatic: bool,
     ) -> Result<(), String> {
         self.selecting_unit = actor;
@@ -895,7 +878,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 return Ok(());
             }
-            if self.state.units[i].modifiers.restricted(Permission::Skill)
+            if self.state.units[i.index()]
+                .modifiers
+                .restricted(Permission::Skill)
                 && self.state.turn_actions(i, point).next().is_none()
             {
                 self.skip_window(point, actor);
@@ -903,7 +888,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         let automatic_turn = actor.is_some_and(|i| {
-            self.state.is_automatic_actor(i) || self.state.units[i].modifiers.automatic_turn()
+            self.state.is_automatic_actor(i)
+                || self.state.units[i.index()].modifiers.automatic_turn()
         });
         let (point, actor) = if automatic || automatic_turn {
             if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
@@ -982,26 +968,31 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let Some((owner, key)) = &input.mechanics.challenge_reduction else {
             return false;
         };
-        let Some(reduction) = self.state.ally_value(owner, key) else {
+        let Some(reduction) = self.state.ally_value(*owner, key) else {
             return false;
         };
         if !(0. < reduction && reduction <= 100.) {
             return false;
         }
         let weights = &input.mechanics.challenge_weights;
-        let weight = |id: &str| u64::from(weights.get(id).copied().unwrap_or(1));
+        let weight = |id: UnitId| {
+            if weights.is_empty() {
+                1
+            } else {
+                u64::from(weights[&id])
+            }
+        };
         let total: u64 = input
             .waves
             .iter()
             .flatten()
-            .map(|enemy| weight(&enemy.id))
+            .map(|enemy| weight(enemy.id))
             .sum();
         let defeated: u64 = self
             .state
-            .units
-            .iter()
-            .filter(|unit| !unit.ally && !unit.alive())
-            .map(|unit| weight(unit.spec.id))
+            .entrants()
+            .filter(|(_, unit)| !unit.ally && !unit.alive())
+            .map(|(id, _)| weight(id))
             .sum();
         total > 0 && 100. * defeated as f64 >= (100. - reduction) * total as f64
     }
@@ -1120,12 +1111,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 开始事件和补位都可能击倒单位。轮到普通或额外回合选招时，先把目标和费用结清。
     fn settle_turn_start(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
         let initial_actions = self.state.actions;
         loop {
-            if self.settle_field(cancel)? != FieldStatus::Active || !self.state.units[actor].alive()
+            if self.settle_field(cancel)? != FieldStatus::Active
+                || !self.state.units[actor.index()].alive()
             {
                 return Ok(false);
             }
@@ -1158,8 +1150,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         // 待执行追击仍在队列中，角色可以按动作去重。没有订阅时跳过扫描。
         let restored = BattleEvent::FollowUpReadyAfterControl;
         if self.state.listeners.observes(restored) {
-            for actor in 0..self.state.units.len() {
-                let unit = &self.state.units[actor];
+            for index in 0..self.state.public_order.len() {
+                let actor = self.state.public_order[index];
+                let unit = &self.state.units[actor.index()];
                 if !unit.modifiers.follow_up_recovered() {
                     continue;
                 }
@@ -1171,7 +1164,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 {
                     continue;
                 }
-                self.state.units[actor]
+                self.state.units[actor.index()]
                     .modifiers
                     .acknowledge_follow_up_recovery();
                 if alive {
@@ -1217,12 +1210,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state.retire_enemies();
             self.state.wave += 1;
-            let first_new = self.state.units.len();
-            for (slot, u) in input.waves[self.state.wave].iter().enumerate() {
+            let wave = &input.waves[self.state.wave];
+            for (slot, u) in wave.iter().enumerate() {
                 self.state.spawn_enemy(u, slot)?;
             }
-            self.state
-                .notify_enemy_entries(first_new..self.state.units.len())?;
+            self.state.notify_enemy_entries(wave)?;
             return self.state.dispatch(BattleEvent::WaveStart, None, None);
         }
         // 补位属于刚刚完成的结算。即便没有下一次行动，也先处理入场监听和连锁击杀。
@@ -1495,7 +1487,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     let user = self.pending_assist.map_or(segment.actor, |cast| cast.user);
                     if automatic
                         || self.state.is_automatic_actor(user)
-                        || !self.state.units[user].ally
+                        || !self.state.units[user.index()].ally
                     {
                         self.continue_segment(None, None)?;
                     } else {

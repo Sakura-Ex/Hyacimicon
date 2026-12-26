@@ -44,7 +44,7 @@ pub(in crate::engine) enum EventResult {
 #[derive(Clone, Copy, Default)]
 pub(in crate::engine) struct EventContext {
     pub source: Option<Source>,
-    pub target: Option<usize>,
+    pub target: Option<UnitId>,
     pub change: EventResult,
 }
 
@@ -118,7 +118,7 @@ impl EventContext {
         }
     }
 
-    pub(in crate::engine) fn matches(&self, actor: usize, flag: EventFlag) -> bool {
+    pub(in crate::engine) fn matches(&self, actor: UnitId, flag: EventFlag) -> bool {
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),

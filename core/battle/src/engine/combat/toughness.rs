@@ -22,14 +22,10 @@ impl<F: DamageFormula> State<'_, F> {
                     "toughness recovery target {id:?} initial toughness must be between zero and its maximum"
                 ));
             }
-            let mut enemies = input.waves.iter().flatten().filter(|unit| unit.id == *id);
-            let first = enemies
-                .next()
+            let enemy = input
+                .enemy(*id)
                 .ok_or_else(|| format!("unknown enemy toughness recovery target {id:?}"))?;
-            if std::iter::once(first)
-                .chain(enemies)
-                .any(|unit| unit.stats.toughness_broken != (current == 0.0))
-            {
+            if enemy.stats.toughness_broken != (current == 0.) {
                 return Err(format!(
                     "toughness recovery target {id:?} broken state conflicts with its initial gauge"
                 ));
@@ -39,19 +35,19 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// Restore the gauge after a living enemy's opening damage and callbacks.
-    pub(in crate::engine) fn recover_toughness(&mut self, actor: usize) -> Result<(), String> {
-        let unit = &mut self.units[actor];
+    pub(in crate::engine) fn recover_toughness(&mut self, actor: UnitId) -> Result<(), String> {
+        let unit = &mut self.units[actor.index()];
         let mechanics = &self.input.mechanics;
         if unit.ally
             || !unit.toughness_broken
-            || !mechanics.toughness_recovery.contains(unit.spec.id)
+            || !mechanics.toughness_recovery.contains(&unit.spec.rule_id)
         {
             return Ok(());
         }
         let maximum = unit.max_toughness.ok_or_else(|| {
             format!(
                 "toughness recovery target {:?} needs max_toughness",
-                unit.spec.id
+                unit.spec.rule_id
             )
         })?;
         unit.toughness = maximum;

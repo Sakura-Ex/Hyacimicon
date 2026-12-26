@@ -1,7 +1,7 @@
 //! Compare independent observations against the actual replay boundaries.
 use crate::{
     decision::Observation,
-    model::{BattleResult, Outcome, Termination, UnitResult},
+    model::{BattleResult, Outcome, Termination, UnitId, UnitResult},
 };
 use serde::{
     de::{
@@ -210,22 +210,17 @@ impl StateExpectation {
 
         let mut requested = BTreeSet::new();
         for expected in &self.units {
-            if !requested.insert(expected.id.as_str()) {
-                return Err(format!("duplicate expected unit ID {:?}", expected.id));
+            if !requested.insert(expected.id) {
+                return Err(format!("duplicate expected unit ID {}", expected.id));
             }
-            let mut matches = actual.units.iter().filter(|unit| unit.id == expected.id);
-            let actual = matches
-                .next()
-                .ok_or_else(|| format!("unit {:?} is not in this snapshot", expected.id))?;
-            if matches.next().is_some() {
-                return Err(format!(
-                    "unit {:?} is ambiguous in this snapshot",
-                    expected.id
-                ));
-            }
+            let actual = actual
+                .units
+                .iter()
+                .find(|unit| unit.id == expected.id)
+                .ok_or_else(|| format!("unit {} is not in this snapshot", expected.id))?;
             expected
                 .verify(actual)
-                .map_err(|error| format!("unit {:?}.{error}", expected.id))?;
+                .map_err(|error| format!("unit {}.{error}", expected.id))?;
         }
         Ok(())
     }
@@ -234,7 +229,7 @@ impl StateExpectation {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UnitExpectation {
-    id: String,
+    id: UnitId,
     #[serde(default, deserialize_with = "provided")]
     phase: Option<u32>,
     #[serde(default, deserialize_with = "provided")]

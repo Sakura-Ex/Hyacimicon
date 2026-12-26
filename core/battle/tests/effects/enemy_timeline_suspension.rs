@@ -7,7 +7,7 @@ use battle_core::{
 };
 use common::*;
 
-fn opening(owner: &str, effects: Vec<Effect>) -> Trigger {
+fn opening(owner: UnitId, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event: BattleEvent::BattleStart,
@@ -20,10 +20,10 @@ fn opening(owner: &str, effects: Vec<Effect>) -> Trigger {
     }
 }
 fn locked(duration_av: f64) -> Scenario {
-    let mut s = scenario(vec![unit("hero", 1.0)], vec![vec![unit("enemy", 1.0)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 1.0)], vec![vec![unit(UnitId(1), 1.0)]]);
     s.max_av = 60.0;
     s.mechanics.triggers.push(opening(
-        "hero",
+        UnitId(0),
         vec![
             Effect::SuspendEnemyActions { duration_av },
             Effect::SuspendCycleCountdown { duration_av },
@@ -48,15 +48,23 @@ fn time_buffer_precedes_the_cycle_while_allies_keep_moving() {
         let o = &d.observation;
         if d.point == DecisionPoint::NormalTurn {
             let actor = &o.units[d.legal[0].actor].id;
-            turns.push((actor.clone(), o.now));
+            turns.push((*actor, o.now));
             if o.now == 10.0 {
                 close(o.enemy_timeline_suspension.remaining_av, 15.0);
                 close(o.cycle_remaining_av, 60.0);
                 close(o.remaining_av, 60.0);
-                let enemy = o.axis.iter().find(|a| a.id == "enemy").unwrap();
+                let enemy = o
+                    .axis
+                    .iter()
+                    .find(|a| a.id == EventId::Unit(UnitId(1)))
+                    .unwrap();
                 close(enemy.remaining_distance, 10000.0);
                 close(enemy.waiting_av, 35.0);
-                let clock = o.axis.iter().find(|a| a.id == "$countdown").unwrap();
+                let clock = o
+                    .axis
+                    .iter()
+                    .find(|a| a.id == EventId::Axis("$countdown".into()))
+                    .unwrap();
                 close(clock.remaining_distance, 60.);
                 close(clock.waiting_av, 75.);
             }
@@ -69,8 +77,8 @@ fn time_buffer_precedes_the_cycle_while_allies_keep_moving() {
         session.submit(id, choice).unwrap();
     }
     let result = session.into_result().unwrap();
-    assert_eq!(turns[0], ("hero".into(), 10.0));
-    assert_eq!(turns[4], ("enemy".into(), 45.0));
+    assert_eq!(turns[0], (UnitId(0), 10.0));
+    assert_eq!(turns[4], (UnitId(1), 45.0));
     close(result.elapsed_av, 85.0);
     close(result.enemy_timeline_suspension.remaining_av, 0.0);
 }
@@ -115,7 +123,11 @@ fn resuming_only_the_cycle_preserves_a_declined_insert() {
     assert!(!first.legal.is_empty());
     close(first.observation.cycle_suspension.remaining_av, 15.);
     close(first.observation.enemy_timeline_suspension.remaining_av, 0.);
-    assert!(first.observation.axis.iter().all(|a| a.id != "$countdown"));
+    assert!(first
+        .observation
+        .axis
+        .iter()
+        .all(|a| a.id != EventId::Axis("$countdown".into())));
     let id = first.id;
     session.submit(id, None).unwrap();
     let BattleStep::Decision(next) = session.advance().unwrap() else {
@@ -132,7 +144,7 @@ fn arbitrary_duration_is_validated_and_overlapping_locks_do_not_refresh() {
     }
     let mut s = locked(17.5);
     s.mechanics.triggers.push(opening(
-        "hero",
+        UnitId(0),
         vec![
             Effect::SuspendEnemyActions { duration_av: 100. },
             Effect::SuspendCycleCountdown { duration_av: 100. },
@@ -140,7 +152,7 @@ fn arbitrary_duration_is_validated_and_overlapping_locks_do_not_refresh() {
     ));
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 77.5);
-    assert!(state(&r, "hero").dynamic_values.is_empty());
+    assert!(state(&r, UnitId(0)).dynamic_values.is_empty());
 }
 #[test]
 fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
@@ -155,7 +167,7 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
     });
     s.mechanics.triggers.push(Trigger {
         event: BattleEvent::TurnStart,
-        ..opening("hero", vec![damage(1000.0, Target::AllEnemies)])
+        ..opening(UnitId(0), vec![damage(1000.0, Target::AllEnemies)])
     });
     let result = simulate(&s, 42).unwrap();
     // 10 行动值时的回合开始监听耗尽第一轮。倒计时优先，首个动作在第二轮施放。
@@ -175,7 +187,11 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
         if o.cycle_remaining_av == 0. {
             close(o.now, 10.);
             close(o.enemy_timeline_suspension.remaining_av, 15.);
-            let clock = o.axis.iter().find(|a| a.id == "$countdown").unwrap();
+            let clock = o
+                .axis
+                .iter()
+                .find(|a| a.id == EventId::Axis("$countdown".into()))
+                .unwrap();
             close(clock.remaining_distance, 0.);
             close(clock.waiting_av, 0.);
             break;
@@ -198,7 +214,7 @@ fn queued_enemy_turn_waits_but_a_locked_follow_up_is_lost() {
         },
     ];
     s.mechanics.triggers.push(opening(
-        "enemy",
+        UnitId(1),
         vec![
             Effect::Request {
                 kind: RequestKind::ExtraTurn,
@@ -215,7 +231,7 @@ fn queued_enemy_turn_waits_but_a_locked_follow_up_is_lost() {
     let result = simulate(&s, 42).unwrap();
     assert_eq!(result.actions, 1);
     close(result.elapsed_av, 85.0);
-    close(state(&result, "hero").hp, 950.0);
+    close(state(&result, UnitId(0)).hp, 950.0);
     s.max_actions = 1;
     close(simulate(&s, 42).unwrap().elapsed_av, 25.0);
 }
@@ -239,7 +255,7 @@ fn ultimate_locks_enemy_and_countdown_but_not_the_summon() {
     });
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
-        owner: "hero".into(),
+        owner: UnitId(0),
         speed: 500.0,
         action: Action {
             kind: ActionKind::FollowUp,
@@ -252,8 +268,8 @@ fn ultimate_locks_enemy_and_countdown_but_not_the_summon() {
     close(result.elapsed_av, 20.0);
     close(result.enemy_timeline_suspension.remaining_av, 5.0);
     close(result.cycle_remaining_av, 60.0);
-    close(state(&result, "enemy").hp, 950.0);
-    close(state(&result, "hero").energy, 0.0);
+    close(state(&result, UnitId(1)).hp, 950.0);
+    close(state(&result, UnitId(0)).energy, 0.0);
 }
 
 #[test]

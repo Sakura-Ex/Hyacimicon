@@ -18,9 +18,9 @@
 //!
 //! ```
 //! use battle_core::{engine::simulate, expression::Expression, model::*, modifiers::*};
-//! # fn unit(id: &str, speed: f64) -> Unit {
+//! # fn unit(id: battle_core::model::UnitId, speed: f64) -> Unit {
 //! #     Unit {
-//! #         id: id.into(), initial_hp: 1000.0, initial_energy: 0.0, max_energy: 100.0, revival: None,
+//! #         id, initial_hp: 1000.0, initial_energy: 0.0, max_energy: 100.0, revival: None,
 //! #         stats: Stats {
 //! #             level: 1, max_hp: 1000.0, attack: 10.0, defense: 0.0, speed, taunt: 1.0,
 //! #             crit_rate: 0.0, crit_damage: 1.0, damage_bonus: 0.0, defense_reduction: 0.0,
@@ -40,7 +40,7 @@
 //! #         mechanics: Mechanics::default(), max_av: 1000.0, max_actions: 1,
 //! #         ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
 //! #         enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-//! #         allies: vec![unit("hero", 100.0)], waves: vec![vec![unit("enemy", 1.0)]],
+//! #         allies: vec![unit(battle_core::model::UnitId(0), 100.0)], waves: vec![vec![unit(battle_core::model::UnitId(1), 1.0)]],
 //! #     }
 //! # }
 //!
@@ -64,11 +64,12 @@
 //! let revoke = Effect::RevokeModifier { id: "boost".into() };
 //! scene.allies[0].actions[0].effects = vec![add.clone(), add, hit.clone(), revoke, hit];
 //! let result = simulate(&scene, 7).unwrap();
-//! let enemy = result.units.iter().find(|u| u.id == "enemy").unwrap();
+//! let enemy = result.units.iter().find(|u| u.id == battle_core::model::UnitId(1)).unwrap();
 //! assert_eq!(enemy.hp, 1000.0 - 175.0 - 100.0);
 //! ```
 
 use crate::mechanics::attributes::{Attribute, Layer};
+use crate::model::{EventId, UnitId};
 use crate::{
     expression::Expression,
     model::{BattleEvent, MemospriteStatusLink, Stats, StatusLinkMode},
@@ -304,7 +305,7 @@ pub enum CurrencyWarsProperty {
     IndependentBonus,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 按表达式计算的一项每层属性贡献。
@@ -344,7 +345,7 @@ pub enum TickUnit {
     Source,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 状态按指定事件和单位扣减寿命的规则。
@@ -361,7 +362,7 @@ pub struct Lifetime {
     pub ticks: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 属性状态的叠层、寿命和每层贡献定义。
@@ -491,8 +492,8 @@ impl ModifierDefinition {
 pub struct ModifierState {
     /// 状态定义的 ID。同一持有者可同时记录多个来源的同名状态。
     pub id: String,
-    /// 施加该状态的单位 ID。
-    pub source: String,
+    /// 施加该状态的单位实例或独立事件。
+    pub source: EventId,
     /// 结算时该实例实际持有的层数，已经过上限截断。
     pub stacks: u32,
     /// 剩余计时次数，`None` 表示常驻。到期实例从列表移除。
@@ -503,11 +504,11 @@ pub struct ModifierState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ModifierId(pub(crate) usize);
 
-/// 活动状态仅保留编号和来源名称的借用，导出时再生成外部状态。
+/// 活动状态持有修饰器编号和施加者的实例身份。
 #[derive(Clone, Copy)]
-pub(crate) struct ActiveModifier<'a> {
+pub(crate) struct ActiveModifier {
     pub(crate) id: ModifierId,
-    pub(crate) source: &'a str,
+    pub(crate) source: UnitId,
     pub(crate) stacks: u32,
     pub(crate) remaining_ticks: Option<u32>,
 }
@@ -516,11 +517,9 @@ pub(crate) struct ActiveModifier<'a> {
 #[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
-    pub state: ActiveModifier<'a>,
+    pub state: ActiveModifier,
     /// 独立区分本地状态和不同传递规则的同名状态。
     pub(crate) link: Option<&'a MemospriteStatusLink>,
-    /// 按来源计时时，用施加者的战斗实例下标匹配事件主体。
-    pub(crate) source_index: usize,
     /// 借用施加时选定的共享规则。
     pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
@@ -551,7 +550,7 @@ impl ModifierInstance<'_> {
     pub(crate) fn ticks_on(
         &self,
         event: BattleEvent,
-        subject: Option<usize>,
+        subject: Option<UnitId>,
         owner_is_subject: bool,
     ) -> bool {
         self.definition.lifetime.as_ref().is_some_and(|lifetime| {
@@ -560,7 +559,7 @@ impl ModifierInstance<'_> {
                 && (event.is_global()
                     || match lifetime.unit {
                         TickUnit::Owner => owner_is_subject,
-                        TickUnit::Source => subject == Some(self.source_index),
+                        TickUnit::Source => subject == Some(self.state.source),
                     })
         })
     }
@@ -641,7 +640,7 @@ pub(crate) struct ActiveDot {
 /// 技能持续伤害首次施加时记录的来源参数。
 pub(crate) struct DotSnapshot {
     /// 施加者在本场战斗的下标，施加者阵亡后仍保留。
-    pub source: usize,
+    pub source: UnitId,
     /// 每层基础伤害，当前层数与目标乘区在结算时读取。
     pub base_per_stack: f64,
     pub element: crate::elements::Element,
@@ -653,7 +652,7 @@ pub(crate) struct DotSnapshot {
 #[derive(Clone)]
 pub(crate) enum InheritedValue {
     Snapshot(f64),
-    Dynamic { owner: usize, ratio: f64 },
+    Dynamic { owner: UnitId, ratio: f64 },
 }
 
 /// 同一次遍历分开收集逐段倍率和攻击组倍率，逐段来源保留实例顺序。
@@ -756,18 +755,16 @@ impl<'a> ModifierBook<'a> {
     pub fn apply(
         &mut self,
         id: ModifierId,
-        source: (usize, &'a str),
+        source: UnitId,
         stacks: u32,
         definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
         dot: Option<DotSnapshot>,
     ) -> &mut ModifierInstance<'a> {
-        let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             m.state.id == id
                 && m.link.is_none()
-                && (definition.stack_mode == StackMode::ReplaceGlobal
-                    || m.source_index == source_index)
+                && (definition.stack_mode == StackMode::ReplaceGlobal || m.state.source == source)
         });
         let stacks = position
             .filter(|_| definition.stack_mode == StackMode::AddBySource)
@@ -800,7 +797,6 @@ impl<'a> ModifierBook<'a> {
                 stacks,
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
-            source_index,
             definition,
             values,
             dot,
@@ -854,14 +850,13 @@ impl<'a> ModifierBook<'a> {
         let position = self.instances.iter().position(|m| {
             m.link.is_some_and(|link| std::ptr::eq(link, rule))
                 && (source.definition.stack_mode == StackMode::ReplaceGlobal
-                    || m.source_index == source.source_index)
+                    || m.state.source == source.state.source)
         });
         self.install(
             position,
             ModifierInstance {
                 link: Some(rule),
                 state: source.state,
-                source_index: source.source_index,
                 definition: source.definition,
                 values: source.values.clone(),
                 dot: None,
@@ -886,7 +881,7 @@ impl<'a> ModifierBook<'a> {
                 book.instances.iter().find(|other| {
                     other.link.is_none()
                         && other.state.id == m.state.id
-                        && other.source_index == m.source_index
+                        && other.state.source == m.state.source
                 })
             }) {
                 m.state.remaining_ticks = original.state.remaining_ticks;
@@ -904,7 +899,7 @@ impl<'a> ModifierBook<'a> {
     pub(crate) fn attach_break_tick(
         &mut self,
         id: ModifierId,
-        source: usize,
+        source: UnitId,
         element: crate::elements::Element,
         per_stack: f64,
         action: u32,
@@ -912,7 +907,7 @@ impl<'a> ModifierBook<'a> {
         let instance = self
             .instances
             .iter_mut()
-            .find(|m| m.state.id == id && m.source_index == source)
+            .find(|m| m.state.id == id && m.state.source == source)
             .ok_or("missing break status")?;
         self.next_periodic_serial += 1;
         instance.break_tick = Some(Box::new(BreakTick {
@@ -926,7 +921,7 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 按状态编号和施加者实例查找持续伤害快照。
-    pub fn dot_snapshot(&self, id: ModifierId, source: usize) -> Option<&DotSnapshot> {
+    pub fn dot_snapshot(&self, id: ModifierId, source: UnitId) -> Option<&DotSnapshot> {
         self.instances
             .iter()
             .filter(|instance| instance.state.id == id)
@@ -952,18 +947,18 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 此实体是否持有该来源可单独撤销的状态。
-    pub(crate) fn has_source(&self, id: ModifierId, source: usize) -> bool {
+    pub(crate) fn has_source(&self, id: ModifierId, source: UnitId) -> bool {
         self.instances
             .iter()
-            .any(|m| m.state.id == id && !m.shared() && m.source_index == source)
+            .any(|m| m.state.id == id && !m.shared() && m.state.source == source)
     }
 
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
-    pub fn remove(&mut self, id: ModifierId, source: Option<usize>) -> (usize, bool) {
+    pub fn remove(&mut self, id: ModifierId, source: Option<UnitId>) -> (usize, bool) {
         let before = self.instances.len();
         let mut tracks_hp = false;
         self.instances.retain(|m| {
-            if m.state.id != id || m.shared() || source.is_some_and(|index| m.source_index != index)
+            if m.state.id != id || m.shared() || source.is_some_and(|index| m.state.source != index)
             {
                 return true;
             }
@@ -981,7 +976,7 @@ impl<'a> ModifierBook<'a> {
     pub fn tick(
         &mut self,
         event: BattleEvent,
-        subject: Option<usize>,
+        subject: Option<UnitId>,
         owner_is_subject: bool,
         mut on_expire: impl FnMut(ModifierId, u8),
     ) {

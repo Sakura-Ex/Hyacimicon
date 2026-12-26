@@ -25,12 +25,12 @@ fn hit(element: Element, ignore_weakness: f64, efficiency: f64) -> Effect {
 
 // 50 AV 时出手一次，未延后的敌人在 100 AV 行动。最大韧性 20 对应倍率 1。
 fn scene(element: Element) -> Scenario {
-    let mut hero = unit("hero", 200.);
+    let mut hero = unit(UnitId(0), 200.);
     let mut skill = action("break", vec![hit(element, 0., 0.)]);
     skill.sp_cost = 1;
     skill.kind = ActionKind::Skill;
     hero.actions = vec![skill, idle()];
-    let mut enemy = unit("enemy", 100.);
+    let mut enemy = unit(UnitId(1), 100.);
     enemy.stats.toughness_broken = false;
     enemy.actions = vec![action("reply", vec![damage(10., Target::AllEnemies)])];
     let mut s = scenario(vec![hero], vec![vec![enemy]]);
@@ -38,9 +38,9 @@ fn scene(element: Element) -> Scenario {
     s.max_av = 60.;
     s.mechanics
         .natural_weaknesses
-        .insert("enemy".into(), vec![element]);
-    s.mechanics.toughness.insert("enemy".into(), 10.);
-    s.mechanics.max_toughness.insert("enemy".into(), 20.);
+        .insert(UnitId(1), vec![element]);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
     s
 }
 #[test]
@@ -88,7 +88,7 @@ fn freeze_blocks_followups_requested_before_and_after_break() {
         effects.push(request);
         let r = simulate(&s, 5).unwrap();
         close(
-            state(&r, "hero").hp,
+            state(&r, UnitId(0)).hp,
             if element == Ice { 1000. } else { 800. },
         );
     }
@@ -112,8 +112,8 @@ fn detonation_selects_four_break_dots_and_leaves_control_alone() {
             target: Target::AllEnemies,
         });
         let r = simulate(&s, 1).unwrap();
-        close(state(&r, "enemy").hp, 1000. - initial - 1.5 * tick);
-        assert_eq!(state(&r, "enemy").modifiers.len(), 1);
+        close(state(&r, UnitId(1)).hp, 1000. - initial - 1.5 * tick);
+        assert_eq!(state(&r, UnitId(1)).modifiers.len(), 1);
     }
 }
 
@@ -132,7 +132,7 @@ fn seven_elements_use_distinct_coefficients_and_delay_once() {
         s.max_actions = 1;
         s.allies[0].actions[0].effects.push(hit(e, 0., 0.));
         let r = simulate(&s, 5).unwrap();
-        let u = state(&r, "enemy");
+        let u = state(&r, UnitId(1));
         close(u.hp, 1000. - initial);
         close(u.toughness, 0.);
         close(u.speed, speed);
@@ -153,11 +153,11 @@ fn periodic_damage_uses_rank_and_expires_after_two_openings() {
     ] {
         let mut s = scene(e);
         if elite {
-            s.mechanics.elite_enemies.insert("enemy".into());
+            s.mechanics.elite_enemies.insert(UnitId(1));
         }
         s.max_av = 330.;
         let r = simulate(&s, 2).unwrap();
-        let u = state(&r, "enemy");
+        let u = state(&r, UnitId(1));
         close(u.hp, hp);
         assert!(u.modifiers.is_empty());
     }
@@ -173,11 +173,11 @@ fn control_expires_at_opening_and_freeze_skips_then_advances() {
         let mut s = scene(e);
         s.max_av = av;
         let r = simulate(&s, 1).unwrap();
-        let u = state(&r, "enemy");
+        let u = state(&r, UnitId(1));
         close(u.hp, hp);
         close(u.speed, 100.);
         assert!(u.modifiers.is_empty());
-        close(state(&r, "hero").hp, if attacked { 990. } else { 1000. });
+        close(state(&r, UnitId(0)).hp, if attacked { 990. } else { 1000. });
     }
 }
 
@@ -188,21 +188,19 @@ fn quantum_counts_attacks_not_hits_and_caps_at_five() {
         s.allies[0].stats.speed = speed;
         s.allies[0].actions[1] = action("multi", vec![damage(0., Target::AllEnemies); 3]);
         s.max_av = 146.;
-        close(state(&simulate(&s, 0).unwrap(), "enemy").hp, expected);
+        close(state(&simulate(&s, 0).unwrap(), UnitId(1)).hp, expected);
     }
 }
 #[test]
 fn efficiency_stacks_and_bypass_only_affects_unmatched_targets() {
     let mut s = scene(Fire);
-    let mut other = unit("other", 100.);
+    let mut other = unit(UnitId(2), 100.);
     other.stats.toughness_broken = false;
     s.waves[0].push(other);
-    s.mechanics
-        .natural_weaknesses
-        .insert("other".into(), vec![Ice]);
-    for id in ["enemy", "other"] {
-        s.mechanics.toughness.insert(id.into(), 40.);
-        s.mechanics.max_toughness.insert(id.into(), 40.);
+    s.mechanics.natural_weaknesses.insert(UnitId(2), vec![Ice]);
+    for id in [UnitId(1), UnitId(2)] {
+        s.mechanics.toughness.insert(id, 40.);
+        s.mechanics.max_toughness.insert(id, 40.);
     }
     let buff = war_buff(&mut s, "eff", &[]);
     s.mechanics
@@ -217,8 +215,8 @@ fn efficiency_stacks_and_bypass_only_affects_unmatched_targets() {
     for (ratio, remaining) in [(0., 40.), (0.5, 30.), (1., 20.)] {
         s.allies[0].actions[0].effects = vec![buff.clone(), hit(Fire, ratio, 0.5)];
         let r = simulate(&s, 3).unwrap();
-        close(state(&r, "enemy").toughness, 20.);
-        close(state(&r, "other").toughness, remaining);
+        close(state(&r, UnitId(1)).toughness, 20.);
+        close(state(&r, UnitId(2)).toughness, remaining);
     }
 }
 #[test]
@@ -240,7 +238,7 @@ fn bypass_break_preserves_element_and_control_immunity_leaves_standard_delay() {
     s.allies[0].actions[0].effects = vec![guard, hit(Imaginary, 1., 0.)];
     s.max_actions = 1;
     let r = simulate(&s, 1).unwrap();
-    let u = state(&r, "enemy");
+    let u = state(&r, UnitId(1));
     close(u.hp, 950.);
     close(u.speed, 100.);
     close(u.remaining_distance, 7500.);
@@ -248,8 +246,8 @@ fn bypass_break_preserves_element_and_control_immunity_leaves_standard_delay() {
 #[test]
 fn implanted_weakness_is_active_immediately_and_removed_before_next_reduction() {
     let mut s = scene(Ice);
-    s.mechanics.toughness.insert("enemy".into(), 20.);
-    s.mechanics.natural_weaknesses.insert("hero".into(), vec![]);
+    s.mechanics.toughness.insert(UnitId(1), 20.);
+    s.mechanics.natural_weaknesses.insert(UnitId(0), vec![]);
     s.mechanics
         .modifier_weaknesses
         .insert("implant".into(), vec![Fire]);
@@ -267,15 +265,15 @@ fn implanted_weakness_is_active_immediately_and_removed_before_next_reduction() 
         },
         hit(Fire, 0., 0.),
     ];
-    close(state(&simulate(&s, 0).unwrap(), "enemy").toughness, 10.);
+    close(state(&simulate(&s, 0).unwrap(), UnitId(1)).toughness, 10.);
 }
 
 #[test]
 fn overlapping_implants_keep_remaining_and_natural_weaknesses() {
     let mut s = scene(Ice);
-    s.mechanics.toughness.insert("enemy".into(), 40.);
-    s.mechanics.max_toughness.insert("enemy".into(), 40.);
-    s.mechanics.natural_weaknesses.insert("hero".into(), vec![]);
+    s.mechanics.toughness.insert(UnitId(1), 40.);
+    s.mechanics.max_toughness.insert(UnitId(1), 40.);
+    s.mechanics.natural_weaknesses.insert(UnitId(0), vec![]);
     let mut effects = vec![];
     for id in ["first", "second"] {
         s.mechanics
@@ -297,7 +295,7 @@ fn overlapping_implants_keep_remaining_and_natural_weaknesses() {
     }
     effects.push(hit(Ice, 0., 0.));
     s.allies[0].actions[0].effects = effects;
-    close(state(&simulate(&s, 0).unwrap(), "enemy").toughness, 20.);
+    close(state(&simulate(&s, 0).unwrap(), UnitId(1)).toughness, 20.);
 }
 
 #[test]
@@ -307,7 +305,7 @@ fn same_attack_cannot_stack_its_own_entanglement() {
         .effects
         .push(damage(0., Target::AllEnemies));
     s.max_av = 146.;
-    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 890.);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 890.);
 }
 
 #[test]
@@ -319,7 +317,7 @@ fn break_effect_scales_extra_delay_and_damage_but_not_speed_or_standard_delay() 
         break_damage.break_effect = 1.;
     }
     let r = simulate(&s, 1).unwrap();
-    let u = state(&r, "enemy");
+    let u = state(&r, UnitId(1));
     close(u.hp, 900.);
     close(u.speed, 90.);
     close(u.remaining_distance, 13500.);
@@ -335,7 +333,7 @@ fn dispel_removes_slow_without_reversing_delay() {
         target: Target::AllEnemies,
     });
     let r = simulate(&s, 1).unwrap();
-    let u = state(&r, "enemy");
+    let u = state(&r, UnitId(1));
     close(u.speed, 100.);
     close(u.remaining_distance, 10500.);
     assert!(u.modifiers.is_empty());
@@ -347,7 +345,7 @@ fn partial_bypass_breaks_with_the_attack_element_and_keeps_resistance() {
     s.waves[0][0].stats.resistance = 0.2;
     s.allies[0].actions[0].effects = vec![hit(Fire, 0.5, 0.); 2];
     let r = simulate(&s, 2).unwrap();
-    let u = state(&r, "enemy");
+    let u = state(&r, UnitId(1));
     close(u.toughness, 0.);
     close(u.hp, 840.);
     assert_eq!(u.modifiers[0].id, "break/burn");
@@ -356,10 +354,10 @@ fn partial_bypass_breaks_with_the_attack_element_and_keeps_resistance() {
 #[test]
 fn second_tick_reads_recovered_gauge() {
     let mut s = scene(Fire);
-    s.mechanics.toughness_recovery.insert("enemy".into());
+    s.mechanics.toughness_recovery.insert(UnitId(1));
     s.max_av = 226.;
     let r = simulate(&s, 2).unwrap();
-    let u = state(&r, "enemy");
+    let u = state(&r, UnitId(1));
     close(u.hp, 610.);
     close(u.toughness, 20.);
 }

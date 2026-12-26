@@ -10,11 +10,6 @@ pub(in crate::engine) enum Next {
     Act(usize),
 }
 
-/// 本场战斗的单位表下标。
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(transparent)]
-pub(in crate::engine) struct UnitId(pub(in crate::engine) usize);
-
 /// 本场战斗的传统召唤物表下标。
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
@@ -35,8 +30,8 @@ pub(in crate::engine) enum AxisKind {
 }
 
 #[derive(Clone)]
-pub(in crate::engine) struct Axis<'a> {
-    pub id: &'a str,
+pub(in crate::engine) struct Axis {
+    pub id: EventId,
     pub kind: AxisKind,
     pub speed: f64,
     pub remaining: f64,
@@ -44,8 +39,8 @@ pub(in crate::engine) struct Axis<'a> {
     pub dormant: bool,
 }
 
-impl<'a> Axis<'a> {
-    pub fn new(id: &'a str, speed: f64, kind: AxisKind) -> Self {
+impl Axis {
+    pub fn new(id: EventId, speed: f64, kind: AxisKind) -> Self {
         Self {
             id,
             kind,
@@ -55,9 +50,9 @@ impl<'a> Axis<'a> {
             dormant: false,
         }
     }
-    pub fn unit(&self) -> usize {
+    pub fn unit(&self) -> UnitId {
         match self.kind {
-            AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
+            AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit,
             AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
                 unreachable!("unit-owned axis")
             }
@@ -67,7 +62,7 @@ impl<'a> Axis<'a> {
         match self.kind {
             AxisKind::Normal(id)
             | AxisKind::Summon { owner: id, .. }
-            | AxisKind::Timer { owner: id, .. } => !units[id.0].ally,
+            | AxisKind::Timer { owner: id, .. } => !units[id.index()].ally,
             AxisKind::Independent(_) | AxisKind::Countdown => false,
         }
     }
@@ -75,14 +70,14 @@ impl<'a> Axis<'a> {
         !self.dormant
             && self.owner_present(units)
             && !matches!(self.kind, AxisKind::Normal(id)
-                if units[id.0].modifiers.restricted(Permission::Timeline))
+                if units[id.index()].modifiers.restricted(Permission::Timeline))
     }
 
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {
         match self.kind {
             AxisKind::Normal(id)
             | AxisKind::Summon { owner: id, .. }
-            | AxisKind::Timer { owner: id, .. } => units[id.0].alive(),
+            | AxisKind::Timer { owner: id, .. } => units[id.index()].alive(),
             AxisKind::Independent(_) | AxisKind::Countdown => true,
         }
     }
@@ -99,22 +94,24 @@ impl<'a> Axis<'a> {
 #[derive(Clone)]
 pub(in crate::engine) struct SummonAxis<'a> {
     pub axis: usize,
+    /// 该轴可被主人控制出入场，并随变身转移。
+    pub controlled: bool,
     /// 召唤物自行改速时更新，主人加速结束后恢复到这个值。
     pub base_speed: f64,
     /// 记录施加时在场的召唤轴所关联的主人状态与施加者。
-    pub speed_links: Vec<(ModifierId, usize)>,
+    pub speed_links: Vec<(ModifierId, UnitId)>,
     pub action: &'a Action,
     pub modifiers: ModifierBook<'a>,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn primary(&self, actor: usize) -> usize {
-        self.units[actor]
+    pub(in crate::engine) fn primary(&self, actor: UnitId) -> usize {
+        self.units[actor.index()]
             .axis
             .expect("scheduled unit has a primary axis")
     }
 
-    pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis<'a>)> {
+    pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
         let ready = &self.ready_group;
         ready
             .iter()
@@ -210,13 +207,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .map(|summon| {
                 let axis = &self.axes[summon.axis];
+                let EventId::Axis(id) = &axis.id else {
+                    unreachable!("summon has a named axis")
+                };
                 SummonAxisResult {
-                    id: axis.id.to_owned(),
-                    owner: self.units[axis.unit()].spec.id.to_owned(),
+                    id: id.clone(),
+                    owner: self.public_ids.unit(axis.unit()),
                     speed: axis.speed,
                     remaining_distance: axis.remaining,
                     present: axis.active(&self.units),
-                    modifiers: self.modifier_index.states(&summon.modifiers),
+                    modifiers: self
+                        .modifier_index
+                        .states(&summon.modifiers, &self.public_ids),
                 }
             })
             .collect()

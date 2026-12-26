@@ -15,7 +15,7 @@ fn apply(name: &str, count: f64, target: Target) -> Effect {
     }
 }
 
-fn opening(actor: &str, effects: Vec<Effect>) -> Trigger {
+fn opening(actor: UnitId, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: actor.into(),
         event: BattleEvent::BattleStart,
@@ -46,8 +46,10 @@ fn follow(name: &str, amount: f64) -> Action {
 #[test]
 fn local_action_indices_and_modifier_names_do_not_alias() {
     for swap in [false, true] {
-        let mut left = unit("left", 100.);
-        let mut right = unit("right", 90.);
+        let left_id = UnitId(usize::from(swap));
+        let right_id = UnitId(usize::from(!swap));
+        let mut left = unit(left_id, 100.);
+        let mut right = unit(right_id, 90.);
         left.actions
             .extend([follow(NAME, 11.), follow("other", 111.)]);
         right
@@ -57,24 +59,24 @@ fn local_action_indices_and_modifier_names_do_not_alias() {
         if swap {
             party.reverse();
         }
-        let mut s = scenario(party, vec![vec![unit("target", 1.)]]);
+        let mut s = scenario(party, vec![vec![unit(UnitId(2), 1.)]]);
         s.max_actions = 2;
         damage_mark(&mut s, NAME, 0.);
-        for (actor, amount) in [("left", 2.), ("right", 3.)] {
+        for (actor, amount) in [(left_id, 2.), (right_id, 3.)] {
             s.mechanics.triggers.push(opening(
                 actor,
                 vec![apply(NAME, amount, Target::AllEnemies), request(NAME)],
             ));
         }
         let result = simulate(&s, 42).unwrap();
-        let target = state(&result, "target");
+        let target = state(&result, UnitId(2));
         close(target.hp, 966.);
         assert_eq!(target.modifiers.len(), 2);
-        for (actor, amount) in [("left", 2), ("right", 3)] {
+        for (actor, amount) in [(left_id, 2), (right_id, 3)] {
             assert!(target
                 .modifiers
                 .iter()
-                .any(|m| m.id == NAME && m.source == actor && m.stacks == amount));
+                .any(|m| m.id == NAME && m.source == EventId::Unit(actor) && m.stacks == amount));
         }
         #[cfg(feature = "diagnostics")]
         {
@@ -84,14 +86,15 @@ fn local_action_indices_and_modifier_names_do_not_alias() {
                 session.submit(id, op).unwrap();
             }
             let trace = session.into_result().unwrap();
-            let mut actors: Vec<_> = trace
+            let actors: Vec<_> = trace
                 .events
                 .iter()
                 .filter(|e| e.kind == "damage" && e.action.as_deref() == Some(NAME))
-                .map(|e| e.actor.as_str())
+                .map(|e| e.actor.clone())
                 .collect();
-            actors.sort_unstable();
-            assert_eq!(actors, ["left", "right"]);
+            assert_eq!(actors.len(), 2);
+            assert!(actors.contains(&EventId::Unit(left_id)));
+            assert!(actors.contains(&EventId::Unit(right_id)));
         }
     }
 }
@@ -99,21 +102,21 @@ fn local_action_indices_and_modifier_names_do_not_alias() {
 #[test]
 fn owner_only_removal_and_reapplication_are_independent_in_forks() {
     let mut s = scenario(
-        vec![unit("left", 100.), unit("right", 90.)],
-        vec![vec![unit("target", 1.)]],
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     s.max_actions = 1;
     damage_mark(&mut s, NAME, 0.);
     damage_mark(&mut s, "共鸣/010", 0.);
     s.mechanics.triggers.extend([
         opening(
-            "left",
+            UnitId(0),
             vec![
                 apply(NAME, 2., Target::AllEnemies),
                 apply("共鸣/010", 4., Target::AllEnemies),
             ],
         ),
-        opening("right", vec![apply(NAME, 3., Target::AllEnemies)]),
+        opening(UnitId(1), vec![apply(NAME, 3., Target::AllEnemies)]),
     ]);
     let remove = |from_any_source| Effect::RemoveModifier {
         id: NAME.into(),
@@ -155,16 +158,16 @@ fn owner_only_removal_and_reapplication_are_independent_in_forks() {
             child.submit(id, None).unwrap();
         }
         let result = child.into_result().unwrap();
-        let mods = &state(&result, "target").modifiers;
+        let mods = &state(&result, UnitId(2)).modifiers;
         assert!(mods.iter().any(|m| m.id == "共鸣/010" && m.stacks == 4));
         if index == 1 {
             assert_eq!(mods.len(), 1)
         } else {
             assert_eq!(mods.len(), 3);
-            for (source, count) in [("left", 1), ("right", 3)] {
-                assert!(mods
-                    .iter()
-                    .any(|m| m.id == NAME && m.source == source && m.stacks == count));
+            for (source, count) in [(UnitId(0), 1), (UnitId(1), 3)] {
+                assert!(mods.iter().any(|m| m.id == NAME
+                    && m.source == EventId::Unit(source)
+                    && m.stacks == count));
             }
         }
     }
@@ -172,7 +175,7 @@ fn owner_only_removal_and_reapplication_are_independent_in_forks() {
 
 #[test]
 fn names_and_indices_above_one_byte_do_not_wrap() {
-    let mut s = scenario(vec![unit("owner", 100.)], vec![vec![unit("target", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     for i in 1..=257 {
         let name = format!("slot-{i:03}");
@@ -180,7 +183,7 @@ fn names_and_indices_above_one_byte_do_not_wrap() {
         damage_mark(&mut s, &name, 0.);
     }
     s.mechanics.triggers.push(opening(
-        "owner",
+        UnitId(0),
         vec![
             apply("slot-001", 1., Target::SelfUnit),
             apply("slot-257", 2., Target::SelfUnit),
@@ -188,8 +191,8 @@ fn names_and_indices_above_one_byte_do_not_wrap() {
         ],
     ));
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "target").hp, 743.);
-    let mods = &state(&result, "owner").modifiers;
+    close(state(&result, UnitId(1)).hp, 743.);
+    let mods = &state(&result, UnitId(0)).modifiers;
     assert_eq!(mods.len(), 2);
     for (name, amount) in [("slot-001", 1), ("slot-257", 2)] {
         assert!(mods.iter().any(|m| m.id == name && m.stacks == amount));
@@ -199,27 +202,27 @@ fn names_and_indices_above_one_byte_do_not_wrap() {
 #[test]
 fn missing_action_cannot_resolve_to_a_teammates_move_or_to_zero() {
     let mut s = scenario(
-        vec![unit("left", 100.), unit("right", 90.)],
-        vec![vec![unit("target", 1.)]],
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     s.allies[1].actions.push(follow(NAME, 31.));
     s.mechanics
         .triggers
-        .push(opening("left", vec![request(NAME)]));
+        .push(opening(UnitId(0), vec![request(NAME)]));
     let error = simulate(&s, 42).unwrap_err();
     assert!(error.contains(NAME), "{error}");
 }
 
 #[test]
 fn a_phase_change_rebinds_names_and_dispatches_only_matching_listeners() {
-    let mut hero = unit("hero", 110.);
+    let mut hero = unit(UnitId(0), 110.);
     hero.actions = vec![action(NAME, vec![damage(1500., Target::AllEnemies)])];
-    let mut boss = unit("boss", 5.);
+    let mut boss = unit(UnitId(1), 5.);
     boss.actions.push(follow(NAME, 200.));
     let mut s = scenario(vec![hero], vec![vec![boss]]);
     s.max_actions = 2;
     s.mechanics.enemy_phases.insert(
-        "boss".into(),
+        UnitId(1),
         vec![EnemyPhase {
             max_hp: 500.,
             toughness: None,
@@ -229,21 +232,21 @@ fn a_phase_change_rebinds_names_and_dispatches_only_matching_listeners() {
     );
     s.mechanics.triggers.push(Trigger {
         event: BattleEvent::EnemyPhaseChanged,
-        subject: Some("boss".into()),
-        ..opening("boss", vec![request(NAME)])
+        subject: Some(UnitId(1).into()),
+        ..opening(UnitId(1), vec![request(NAME)])
     });
     for (subject, name, amount) in [
-        ("boss", NAME, 7.),
-        ("hero", NAME, 3.),
-        ("boss", "other", 20.),
-        ("hero", "unregistered", 40.),
+        (UnitId(1), NAME, 7.),
+        (UnitId(0), NAME, 3.),
+        (UnitId(1), "other", 20.),
+        (UnitId(0), "unregistered", 40.),
     ] {
         s.mechanics.triggers.push(Trigger {
             event: BattleEvent::ActionEnd,
             subject: Some(subject.into()),
             action: Some(name.into()),
             ..opening(
-                "hero",
+                UnitId(0),
                 vec![Effect::Energy {
                     target: Target::SelfUnit,
                     amount,
@@ -252,15 +255,15 @@ fn a_phase_change_rebinds_names_and_dispatches_only_matching_listeners() {
         });
     }
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "hero").hp, 969.);
-    close(state(&result, "hero").energy, 10.);
-    assert_eq!(state(&result, "boss").phase, 2);
+    close(state(&result, UnitId(0)).hp, 969.);
+    close(state(&result, UnitId(0)).energy, 10.);
+    assert_eq!(state(&result, UnitId(1)).phase, 2);
 }
 
 #[test]
 fn different_scenarios_can_assign_different_definitions_to_the_same_name() {
     for reverse in [false, true, false] {
-        let mut s = scenario(vec![unit("owner", 100.)], vec![vec![unit("target", 1.)]]);
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
         s.max_actions = 1;
         if reverse {
             damage_mark(&mut s, "000", 0.);
@@ -268,7 +271,7 @@ fn different_scenarios_can_assign_different_definitions_to_the_same_name() {
         damage_mark(&mut s, NAME, if reverse { 0.75 } else { 0.25 });
         s.mechanics
             .triggers
-            .push(opening("owner", vec![apply(NAME, 2., Target::SelfUnit)]));
+            .push(opening(UnitId(0), vec![apply(NAME, 2., Target::SelfUnit)]));
         s.allies[0].actions = vec![action(
             "strike",
             vec![
@@ -292,24 +295,24 @@ fn different_scenarios_can_assign_different_definitions_to_the_same_name() {
         )];
         let result = simulate(&s, 42).unwrap();
         close(
-            state(&result, "target").hp,
+            state(&result, UnitId(1)).hp,
             if reverse { 750. } else { 850. },
         );
-        close(state(&result, "owner").dynamic_values[&"seen".into()], 2.);
+        close(state(&result, UnitId(0)).dynamic_values[&"seen".into()], 2.);
     }
 }
 
 #[test]
 fn duplicate_names_preserve_declaration_order_and_unique_request_errors() {
-    let mut owner = unit("owner", 100.);
+    let mut owner = unit(UnitId(0), 100.);
     owner.actions.extend([follow(NAME, 13.), follow(NAME, 51.)]);
-    let mut s = scenario(vec![owner], vec![vec![unit("target", 1.)]]);
+    let mut s = scenario(vec![owner], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     s.mechanics
         .triggers
-        .push(opening("owner", vec![request(NAME)]));
+        .push(opening(UnitId(0), vec![request(NAME)]));
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "target").hp, 987.);
+    close(state(&result, UnitId(1)).hp, 987.);
     s.mechanics.triggers[0].effects = vec![Effect::RequestUniqueFollowUp {
         action: NAME.into(),
         inherit_primary: false,
@@ -319,4 +322,249 @@ fn duplicate_names_preserve_declaration_order_and_unique_request_errors() {
         message.contains("unique follow-up") && message.contains(NAME),
         "{message}"
     );
+}
+
+#[test]
+fn both_sides_of_a_target_score_bind_to_declared_units() {
+    let mut scene = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    for (actor, target, value) in [
+        (0, 2, 1.),
+        (usize::MAX, 1, 1.),
+        (0, 1, -1.),
+        (0, 1, f64::NAN),
+        (0, 1, f64::INFINITY),
+    ] {
+        scene.mechanics.target_scores = [(UnitId(actor), [(UnitId(target), value)].into())].into();
+        assert!(
+            matches!(BattleSession::new(&scene, 42), Err(e) if e.contains("target_scores")),
+            "actor {actor}, target {target}, score {value}"
+        );
+        #[cfg(feature = "diagnostics")]
+        if value.is_finite() {
+            let bytes = serde_json::to_vec(&scene).unwrap();
+            assert!(
+                matches!(battle_core::diagnostics::ScenarioFile::from_slice(&bytes), Err(e) if e.contains("target_scores"))
+            );
+        }
+    }
+    scene.mechanics.target_scores = [(UnitId(0), [(UnitId(1), 0.)].into())].into();
+    BattleSession::new(&scene, 42).unwrap();
+}
+
+#[test]
+fn invalid_instance_cannot_create_an_inert_rule_or_owner() {
+    let s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    let invalid = UnitId(2);
+    for field in [
+        "base_speed",
+        "dynamic_values",
+        "automatic_allies",
+        "controlled_summons",
+    ] {
+        let mut scene = s.clone();
+        match field {
+            "base_speed" => {
+                scene.mechanics.base_speed.insert(invalid, 1.);
+            }
+            "dynamic_values" => {
+                scene
+                    .mechanics
+                    .dynamic_values
+                    .insert(invalid, [("a".into(), 1.)].into());
+            }
+            "automatic_allies" => {
+                scene.mechanics.automatic_allies.insert(invalid);
+            }
+            "controlled_summons" => {
+                scene
+                    .mechanics
+                    .controlled_summons
+                    .insert("absent".into(), true);
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            matches!(BattleSession::new(&scene, 42), Err(e) if e.contains(field)),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn challenge_only_counts_defeated_enemies_that_have_entered() {
+    for queued in [false, true] {
+        let mut s = scenario(
+            vec![unit(UnitId(0), 100.)],
+            vec![vec![unit(UnitId(1), 1.)], vec![unit(UnitId(2), 1.)]],
+        );
+        if queued {
+            let reserve = s.waves.pop().unwrap();
+            s.waves[0].extend(reserve);
+            s.mechanics.queue_capacity = Some(1);
+        }
+        s.max_av = 1.;
+        s.mechanics
+            .dynamic_values
+            .insert(UnitId(0), [("reduction".into(), 3.)].into());
+        s.mechanics.challenge_reduction = Some((UnitId(0), "reduction".into()));
+        s.mechanics.challenge_weights = [(UnitId(1), 3), (UnitId(2), 97)].into();
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.termination, Termination::AvBudgetExhausted);
+        assert_eq!(r.units.len(), 2);
+        assert!(state(&r, UnitId(1)).alive);
+        close(r.elapsed_av, 1.);
+
+        s.max_av = 150.;
+        s.allies[0].actions = vec![action("strike", vec![damage(1200., Target::AllEnemies)])];
+        s.mechanics.challenge_weights = [(UnitId(1), 97), (UnitId(2), 3)].into();
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.termination, Termination::ChallengeProgressReached);
+        assert!(!state(&r, UnitId(1)).alive);
+        close(r.elapsed_av, 100.);
+    }
+}
+
+#[test]
+fn challenge_reduction_requires_a_participating_ally() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 100.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.mechanics.ally_positions = [BattleRow::Front, BattleRow::Back]
+        .map(|row| BattlePosition::Line { row, slot: 0 })
+        .into();
+    s.mechanics.roster_only.insert(1);
+    s.mechanics.challenge_reduction = Some((UnitId(1), "reduction".into()));
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("challenge_reduction"));
+}
+
+#[test]
+fn occupation_exclusions_bind_only_to_declared_enemies() {
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.mechanics.hp_occupation = Some(HpOccupation {
+        owner: UnitId(0),
+        loss_ratio: 0.25,
+        minimum: 0.1,
+        phase_retention: 1.,
+        phase_limit: 0.2,
+        excluded: [UnitId(1)].into(),
+    });
+    s.max_av = 1.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(1)).hp, 1000.);
+    for invalid in [UnitId(0), UnitId(2), UnitId(usize::MAX)] {
+        s.mechanics.hp_occupation.as_mut().unwrap().excluded = [invalid].into();
+        assert!(
+            matches!(BattleSession::new(&s,42), Err(e) if e.contains("hp_occupation.excluded"))
+        );
+    }
+}
+
+#[test]
+fn same_id_cannot_be_reused_across_waves_or_shared_with_the_roster() {
+    let valid = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 1.)], vec![unit(UnitId(2), 1.)]],
+    );
+    BattleSession::new(&valid, 42).unwrap();
+    for invalid in [0, 1, 3, usize::MAX] {
+        let mut input = valid.clone();
+        input.waves[1][0].id = UnitId(invalid);
+        let expected = format!("expected 2, got {invalid} in wave 2 slot 0");
+        assert!(matches!(BattleSession::new(&input,42),Err(e) if e.contains(&expected)));
+        #[cfg(feature = "diagnostics")]
+        {
+            let bytes = serde_json::to_vec(&input).unwrap();
+            assert!(
+                matches!(battle_core::diagnostics::ScenarioFile::from_slice(&bytes), Err(e) if e.contains(&expected))
+            );
+        }
+    }
+}
+
+#[test]
+fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_rules() {
+    let (ally, first, second) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(ally, 100.)],
+        vec![vec![unit(first, 80.)], vec![unit(second, 80.)]],
+    );
+    let m = &mut s.mechanics;
+    m.challenge_weights.extend([(first, 5), (second, 17)]);
+    for id in [first, second] {
+        m.boss_enemies.insert(id);
+        m.register_variable_key(id, VariableKey::new(0, "original"))
+            .unwrap();
+        m.dynamic_values
+            .entry(id)
+            .or_default()
+            .insert("original".into(), 1.);
+        m.target_scores.entry(ally).or_default().insert(id, 4.);
+        m.triggers.push(opening(id, vec![]));
+        m.priority_triggers.entry(1).or_default().push(Trigger {
+            subject: Some(EventId::Timer {
+                owner: id,
+                key: "clock".into(),
+            }),
+            ..opening(ally, vec![])
+        });
+    }
+    m.triggers.push(Trigger {
+        subject: Some(EventId::Unit(second)),
+        ..opening(ally, vec![])
+    });
+    m.triggers.push(Trigger {
+        owner: EventId::Axis("2".into()),
+        ..opening(ally, vec![])
+    });
+    let mut visited = Vec::new();
+    s.replace_planned_enemies(|index, original| {
+        visited.push((index, original.id));
+        (index == 1).then(|| unit(UnitId(99), 120.))
+    })
+    .unwrap();
+    assert_eq!(visited, [(0, first), (1, second)]);
+    assert_eq!(s.waves[0][0].id, first);
+    assert_eq!(s.waves[1][0].id, second);
+    close(s.waves[0][0].stats.speed, 80.);
+    close(s.waves[1][0].stats.speed, 120.);
+    let m = &mut s.mechanics;
+    assert_eq!(m.challenge_weights[&first], 5);
+    assert_eq!(m.challenge_weights[&second], 17);
+    assert_eq!(m.boss_enemies.iter().copied().collect::<Vec<_>>(), [first]);
+    assert!(!m.dynamic_values.contains_key(&second));
+    assert_eq!(m.dynamic_values[&first][&"original".into()], 1.);
+    assert_eq!(
+        m.target_scores[&ally].keys().copied().collect::<Vec<_>>(),
+        [first]
+    );
+    assert_eq!(m.triggers.len(), 2);
+    assert_eq!(m.triggers[0].owner, EventId::Unit(first));
+    assert_eq!(m.triggers[1].owner, EventId::Axis("2".into()));
+    assert_eq!(m.priority_triggers[&1].len(), 1);
+    assert_eq!(
+        m.priority_triggers[&1][0].subject,
+        Some(EventId::Timer {
+            owner: first,
+            key: "clock".into()
+        })
+    );
+    m.register_variable_key(second, VariableKey::new(0, "replacement"))
+        .unwrap();
+    assert!(m
+        .register_variable_key(first, VariableKey::new(0, "replacement"))
+        .is_err());
+}
+
+#[test]
+fn planned_enemy_replacement_validates_before_consuming_rolls() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 80.), unit(UnitId(1), 80.)]],
+    );
+    assert!(s
+        .replace_planned_enemies(|_, _| panic!("invalid scene must not consume a roll"))
+        .is_err());
 }

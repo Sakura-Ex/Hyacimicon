@@ -30,24 +30,19 @@ pub(super) fn dispellable(
 impl<F: DamageFormula> State<'_, F> {
     /// 纯插入效果受行动禁用和控制约束。单独封锁追击时仍可救援。
     /// 直接读生效中的状态，连同不可驱散的控制、共享状态和击破控制一起检查。
-    pub(in crate::engine) fn can_insert_effects(&self, actor: usize, skill: &Action) -> bool {
-        let unit = &self.units[actor];
-        if self
-            .input
-            .mechanics
-            .insert_ability(unit.spec.id, &skill.id)
-            .is_some_and(|rule| rule.permission == InsertPermission::Alive)
-        {
+    pub(in crate::engine) fn can_insert_effects(&self, actor: UnitId, id: ActionId) -> bool {
+        let unit = &self.units[actor.index()];
+        if unit.spec.actions.choices.selections[id.0].alive_insert {
             return unit.alive()
                 && (unit.ally || !self.enemy_timeline_suspension.active())
-                && self.character_allows(actor, skill);
+                && self.character_allows(actor, id);
         }
-        self.can_rescue(actor) && self.character_allows(actor, skill)
+        self.can_rescue(actor) && self.character_allows(actor, id)
     }
 
     /// 检查救援与普通插入效果共用的行动权限，包括不可驱散控制和击破控制。
-    pub(super) fn can_rescue(&self, actor: usize) -> bool {
-        let unit = &self.units[actor];
+    pub(super) fn can_rescue(&self, actor: UnitId) -> bool {
+        let unit = &self.units[actor.index()];
         self.can_act(actor)
             && !self.mutual_controlled(actor)
             && !unit
@@ -65,39 +60,36 @@ impl<F: DamageFormula> State<'_, F> {
     /// 记录触发时的持有者，按施加者消耗整组状态，避免误删其他来源。
     fn consume_protection(
         &mut self,
-        recipient: usize,
+        recipient: UnitId,
         death: bool,
-    ) -> Result<Option<(Vec<usize>, DeathProtection)>, String> {
-        let Some((id, source, ratio)) =
-            self.units[recipient]
-                .modifiers
-                .instances
-                .iter()
-                .find_map(|m| {
-                    let id = m.state.id;
-                    let source = m.source_index;
-                    if !self.units[source].alive() && !self.units[source].pending_zero {
-                        return None;
-                    }
-                    let ratio = if death {
-                        self.modifier_index[id].death_guard?
-                    } else {
-                        self.modifier_index[id].control_resist.then_some(1.)?
-                    };
-                    Some((id, source, ratio))
-                })
+    ) -> Result<Option<(Vec<UnitId>, DeathProtection)>, String> {
+        let Some((id, source, ratio)) = self.units[recipient.index()]
+            .modifiers
+            .instances
+            .iter()
+            .find_map(|m| {
+                let id = m.state.id;
+                let source = m.state.source;
+                if !self.units[source.index()].alive() && !self.units[source.index()].pending_zero {
+                    return None;
+                }
+                let ratio = if death {
+                    self.modifier_index[id].death_guard?
+                } else {
+                    self.modifier_index[id].control_resist.then_some(1.)?
+                };
+                Some((id, source, ratio))
+            })
         else {
             return Ok(None);
         };
         let holders: Vec<_> = self
-            .units
-            .iter()
-            .enumerate()
+            .entrants()
             .filter_map(|(i, unit)| {
                 unit.modifiers
                     .instances
                     .iter()
-                    .any(|m| m.source_index == source && m.state.id == id)
+                    .any(|m| m.state.source == source && m.state.id == id)
                     .then_some(i)
             })
             .collect();
@@ -120,8 +112,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn block_incoming_status(
         &mut self,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         kind: StatusKind,
     ) -> Result<bool, String> {
         if (kind == StatusKind::Control && self.resisted_controls.contains(&(actor, recipient)))
@@ -131,7 +123,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if kind != StatusKind::Control
             || self.input.mechanics.control_resists.is_empty()
-            || self.units[actor].ally == self.units[recipient].ally
+            || self.units[actor.index()].ally == self.units[recipient.index()].ally
         {
             return Ok(false);
         }
@@ -147,7 +139,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn shared_death_guard(
         &mut self,
-        recipient: usize,
+        recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if self.input.mechanics.death_guards.is_empty() {
@@ -178,9 +170,9 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn check_chance(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        recipient: usize,
+        recipient: UnitId,
         chance: Chance,
         control: bool,
     ) -> Result<bool, String> {
@@ -222,8 +214,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn dispel(
         &mut self,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         target: Target,
         kind: StatusKind,
         order: DispelOrder,
@@ -232,7 +224,7 @@ impl<F: DamageFormula> State<'_, F> {
         let summon = self.modifier_summon(target);
         let book = match summon {
             Some(i) => &self.summons[i.0].modifiers,
-            None => &self.units[recipient].modifiers,
+            None => &self.units[recipient.index()].modifiers,
         };
         let mut instances = book.instances.iter();
         let count = match order {
@@ -246,7 +238,7 @@ impl<F: DamageFormula> State<'_, F> {
             let id = m.state.id;
             if dispellable(m, kind, &self.modifier_index) && !ids.contains(&id) {
                 if matches!(order, DispelOrder::Latest) {
-                    let source = m.source_index;
+                    let source = m.state.source;
                     self.remove_modifier_from_targets(
                         actor,
                         id,

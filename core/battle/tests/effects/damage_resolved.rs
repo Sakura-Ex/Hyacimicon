@@ -8,18 +8,18 @@ use battle_core::{
 };
 
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![action("strike", effects)];
-    let mut s = scenario(vec![hero], vec![vec![unit("foe", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     s
 }
 
 fn listen(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event,
-        subject: Some("hero".into()),
+        subject: Some(UnitId(0).into()),
         action: None,
         uses: 0,
         effects,
@@ -49,7 +49,7 @@ fn shielded_damage_resolves_after_hit_and_before_shield_break() {
     let mut s = scene(vec![damage(30., Target::AllEnemies)]);
     s.mechanics.triggers = vec![
         Trigger {
-            owner: "foe".into(),
+            owner: UnitId(1).into(),
             subject: None,
             ..listen(
                 BattleEvent::BattleStart,
@@ -77,16 +77,16 @@ fn shielded_damage_resolves_after_hit_and_before_shield_break() {
             ],
         ),
         Trigger {
-            subject: Some("foe".into()),
+            subject: Some(UnitId(1).into()),
             ..listen(BattleEvent::ShieldBroken, vec![read("broken", "resolved")])
         },
     ];
     let r = simulate(&s, 42).unwrap();
-    let values = &state(&r, "hero").dynamic_values;
+    let values = &state(&r, UnitId(0)).dynamic_values;
     close(values[&"broken".into()], 30.);
     close(values[&"shield".into()], 30.);
     close(values[&"loss".into()], 0.);
-    close(state(&r, "foe").energy, 1.);
+    close(state(&r, UnitId(1)).energy, 1.);
 }
 
 #[test]
@@ -112,8 +112,8 @@ fn break_resolves_without_hit_and_hp_costs_are_excluded() {
         },
     ]);
     s.waves[0][0].stats.toughness_broken = false;
-    s.mechanics.toughness.insert("foe".into(), 10.);
-    s.mechanics.max_toughness.insert("foe".into(), 20.);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
     s.mechanics.opening_enemy_hp_loss_percent = 5;
     s.mechanics.triggers = vec![
         Trigger {
@@ -138,11 +138,11 @@ fn break_resolves_without_hit_and_hp_costs_are_excluded() {
         ),
     ];
     let r = simulate(&s, 42).unwrap();
-    let hero = state(&r, "hero");
+    let hero = state(&r, UnitId(0));
     close(hero.energy, 1.);
     close(hero.dynamic_values[&"damage".into()], 20.);
     close(hero.hp, 900.);
-    close(state(&r, "foe").hp, 930.);
+    close(state(&r, UnitId(1)).hp, 930.);
 }
 
 #[test]
@@ -174,8 +174,8 @@ fn nested_attack_cannot_change_the_outer_hit_snapshot() {
         ),
     ];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "foe").hp, 985.);
-    let values = &state(&r, "hero").dynamic_values;
+    close(state(&r, UnitId(1)).hp, 985.);
+    let values = &state(&r, UnitId(0)).dynamic_values;
     for field in fields {
         close(
             values[&format!("hit_{field:?}").into()],
@@ -253,7 +253,7 @@ fn additional_to(flat: f64, counts_as_hit: bool, target: Target) -> Effect {
 fn install_profiles(s: &mut Scenario) {
     for u in s.allies.iter().chain(s.waves.iter().flatten()) {
         s.mechanics.element_profiles.insert(
-            u.id.clone(),
+            u.id,
             ElementProfile {
                 damage_bonus: Element::ALL.into_iter().map(|e| (e, 0.)).collect(),
                 resistance: Element::ALL.into_iter().map(|e| (e, 0.)).collect(),
@@ -287,7 +287,7 @@ fn additional_damage_can_notify_hit_without_extending_the_attack() {
             additional(3., counts_as_hit),
         ]);
         s.waves[0][0].initial_hp = 900.;
-        s.waves[0].push(unit("other", 1.));
+        s.waves[0].push(unit(UnitId(2), 1.));
         install_profiles(&mut s);
         s.mechanics.triggers = vec![
             listen(AttackStart, vec![reward(10.)]),
@@ -320,7 +320,7 @@ fn additional_damage_can_notify_hit_without_extending_the_attack() {
                 ],
             ),
         ];
-        for id in ["foe", "other"] {
+        for id in [UnitId(1), UnitId(2)] {
             s.mechanics.triggers.push(Trigger {
                 owner: id.into(),
                 subject: None,
@@ -328,7 +328,7 @@ fn additional_damage_can_notify_hit_without_extending_the_attack() {
             });
         }
         let r = simulate(&s, 42).unwrap();
-        let hero = state(&r, "hero");
+        let hero = state(&r, UnitId(0));
         // Start + segment + direct hit + two resolutions, plus two optional flagged hits.
         close(hero.energy, if counts_as_hit { 47. } else { 41. });
         let v = &hero.dynamic_values;
@@ -337,10 +337,10 @@ fn additional_damage_can_notify_hit_without_extending_the_attack() {
         for key in ["attack", "targets", "hits", "segments"] {
             close(v[&key.into()], 1.);
         }
-        close(state(&r, "foe").hp, 885.);
-        close(state(&r, "foe").energy, 1.);
-        close(state(&r, "other").hp, 997.);
-        close(state(&r, "other").energy, 0.);
+        close(state(&r, UnitId(1)).hp, 885.);
+        close(state(&r, UnitId(1)).energy, 1.);
+        close(state(&r, UnitId(2)).hp, 997.);
+        close(state(&r, UnitId(2)).energy, 0.);
     }
 }
 
@@ -348,15 +348,16 @@ fn additional_damage_can_notify_hit_without_extending_the_attack() {
 fn after_attack_additional_damage_keeps_parent_id_and_uses_listener_as_source() {
     use BattleEvent::*;
     let mut s = scene(vec![damage(12., Target::AbilityTarget)]);
-    s.allies.push(unit("support", 2.));
+    s.allies.push(unit(UnitId(1), 2.));
+    crate::common::number_enemies(&mut s);
     install_profiles(&mut s);
     s.mechanics.triggers = vec![
         Trigger {
-            owner: "support".into(),
+            owner: UnitId(1).into(),
             ..listen(AfterAttack, vec![additional(3., false)])
         },
         Trigger {
-            subject: Some("support".into()),
+            subject: Some(UnitId(1).into()),
             ..listen(
                 DamageResolved,
                 vec![flagged(
@@ -377,14 +378,14 @@ fn after_attack_additional_damage_keeps_parent_id_and_uses_listener_as_source() 
         });
     }
     let r = simulate(&s, 42).unwrap();
-    let hero = state(&r, "hero");
+    let hero = state(&r, UnitId(0));
     close(hero.energy, 4.);
     close(
         hero.dynamic_values[&"parent".into()],
         hero.dynamic_values[&"attack".into()],
     );
     close(hero.dynamic_values[&"amount".into()], 3.);
-    close(state(&r, "foe").hp, 985.);
+    close(state(&r, UnitId(2)).hp, 985.);
 }
 
 #[test]
@@ -404,7 +405,7 @@ fn standalone_additional_damage_can_kill_without_an_attack() {
     }
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.outcome, Outcome::Victory);
-    close(state(&r, "hero").energy, 1.);
+    close(state(&r, UnitId(0)).energy, 1.);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -425,7 +426,7 @@ fn additional_damage_defaults_to_no_hit_notification() {
 
 fn ally_listener(effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: "support".into(),
+        owner: UnitId(1).into(),
         ..listen(BattleEvent::AfterAttack, effects)
     }
 }
@@ -446,9 +447,10 @@ fn ally_after_attack_visits_each_living_recipient_once() {
         damage(12., Target::AllEnemies),
         damage(8., Target::AllEnemies),
     ]);
-    s.allies.push(unit("support", 2.));
+    s.allies.push(unit(UnitId(1), 2.));
+    crate::common::number_enemies(&mut s);
     s.waves[0][0].initial_energy = 20.;
-    s.waves[0].extend([unit("fallen", 1.), unit("other", 1.)]);
+    s.waves[0].extend([unit(UnitId(3), 1.), unit(UnitId(4), 1.)]);
     s.waves[0][1].initial_hp = 10.;
     install_profiles(&mut s);
     s.mechanics.triggers = vec![
@@ -465,7 +467,7 @@ fn ally_after_attack_visits_each_living_recipient_once() {
             },
         ]),
         Trigger {
-            subject: Some("support".into()),
+            subject: Some(UnitId(1).into()),
             ..listen(
                 BattleEvent::DamageResolved,
                 vec![flagged(
@@ -480,25 +482,26 @@ fn ally_after_attack_visits_each_living_recipient_once() {
         },
     ];
     let r = simulate(&s, 42).unwrap();
-    let values = &state(&r, "support").dynamic_values;
+    let values = &state(&r, UnitId(1)).dynamic_values;
     close(values[&"targets".into()], 3.);
     close(values[&"hits".into()], 5.);
     // 一次攻击结束、两笔队友附伤、事件来源获得 5 点能量。
-    close(state(&r, "hero").energy, 17.);
-    close(state(&r, "hero").dynamic_values[&"parent".into()], 1.);
-    close(state(&r, "foe").energy, 27.);
-    close(state(&r, "other").energy, 7.);
-    close(state(&r, "foe").hp, 977.);
-    close(state(&r, "other").hp, 977.);
-    close(state(&r, "fallen").hp, 0.);
+    close(state(&r, UnitId(0)).energy, 17.);
+    close(state(&r, UnitId(0)).dynamic_values[&"parent".into()], 1.);
+    close(state(&r, UnitId(2)).energy, 27.);
+    close(state(&r, UnitId(4)).energy, 7.);
+    close(state(&r, UnitId(2)).hp, 977.);
+    close(state(&r, UnitId(4)).hp, 977.);
+    close(state(&r, UnitId(3)).hp, 0.);
 }
 
 #[test]
 fn ally_after_attack_rechecks_survivors_before_each_random_draw() {
     let mut s = scene(vec![damage(10., Target::AbilityTarget)]);
-    s.allies.push(unit("support", 2.));
+    s.allies.push(unit(UnitId(1), 2.));
+    crate::common::number_enemies(&mut s);
     s.waves[0][0].initial_hp = 15.;
-    s.waves[0].push(unit("unhit", 1.));
+    s.waves[0].push(unit(UnitId(3), 1.));
     install_profiles(&mut s);
     s.mechanics.triggers.push(ally_listener(vec![
         Effect::Repeat {
@@ -511,17 +514,18 @@ fn ally_after_attack_rechecks_survivors_before_each_random_draw() {
         record("targets", EventValue::TargetCount),
     ]));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "foe").hp, 0.);
-    close(state(&r, "unhit").hp, 1000.);
-    close(state(&r, "support").energy, 11.);
-    close(state(&r, "support").dynamic_values[&"targets".into()], 1.);
+    close(state(&r, UnitId(2)).hp, 0.);
+    close(state(&r, UnitId(3)).hp, 1000.);
+    close(state(&r, UnitId(1)).energy, 11.);
+    close(state(&r, UnitId(1)).dynamic_values[&"targets".into()], 1.);
 }
 
 #[test]
 fn ally_after_attack_restores_original_recipients_after_nested_attack() {
     let mut s = scene(vec![damage(10., Target::AbilityTarget)]);
-    s.allies.push(unit("support", 2.));
-    s.waves[0].push(unit("other", 1.));
+    s.allies.push(unit(UnitId(1), 2.));
+    crate::common::number_enemies(&mut s);
+    s.waves[0].push(unit(UnitId(3), 1.));
     s.mechanics.triggers = vec![
         ally_listener(vec![
             Effect::AttackInstance {
@@ -531,7 +535,7 @@ fn ally_after_attack_restores_original_recipients_after_nested_attack() {
             record("outer", EventValue::AttackId),
         ]),
         Trigger {
-            subject: Some("support".into()),
+            subject: Some(UnitId(1).into()),
             ..listen(
                 BattleEvent::AfterAttack,
                 vec![visit_for_energy(2.), record("inner", EventValue::AttackId)],
@@ -539,10 +543,10 @@ fn ally_after_attack_restores_original_recipients_after_nested_attack() {
         },
     ];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "foe").energy, 9.);
-    close(state(&r, "other").energy, 2.);
-    close(state(&r, "support").dynamic_values[&"outer".into()], 1.);
-    close(state(&r, "hero").dynamic_values[&"inner".into()], 2.);
+    close(state(&r, UnitId(2)).energy, 9.);
+    close(state(&r, UnitId(3)).energy, 2.);
+    close(state(&r, UnitId(1)).dynamic_values[&"outer".into()], 1.);
+    close(state(&r, UnitId(0)).dynamic_values[&"inner".into()], 2.);
 }
 
 #[test]
@@ -556,14 +560,15 @@ fn ally_after_attack_does_not_expose_recipients_to_other_events_or_opponents() {
         },
     ] {
         for (owner, event) in [
-            ("support", Hit),
-            ("support", AttackSegmentEnd),
-            ("support", EnergyGained),
-            ("support", ActionEnd),
-            ("foe", AfterAttack),
+            (UnitId(1), Hit),
+            (UnitId(1), AttackSegmentEnd),
+            (UnitId(1), EnergyGained),
+            (UnitId(1), ActionEnd),
+            (UnitId(2), AfterAttack),
         ] {
             let mut s = scene(vec![damage(1., Target::AbilityTarget)]);
-            s.allies.push(unit("support", 2.));
+            s.allies.push(unit(UnitId(1), 2.));
+            crate::common::number_enemies(&mut s);
             s.mechanics.triggers = vec![
                 listen(AfterAttack, vec![reward(1.)]),
                 Trigger {
@@ -602,7 +607,7 @@ fn manual_attack_totals_include_following_additional_damage_inside_a_loop() {
             vec![record("total", EventValue::AttackDamage)],
         ));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "foe").hp, 880.);
-        close(state(&r, "hero").dynamic_values[&"total".into()], 120.);
+        close(state(&r, UnitId(1)).hp, 880.);
+        close(state(&r, UnitId(0)).dynamic_values[&"total".into()], 120.);
     }
 }

@@ -1,5 +1,6 @@
 //! Replay recorded choices against independently calculated fixture results.
 mod elements;
+mod instances;
 
 use crate::common;
 
@@ -32,12 +33,19 @@ fn strike(amount: f64, target: Target, can_crit: bool) -> Effect {
 }
 
 fn input(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    input_with_allies(effects, vec![])
+}
+
+fn input_with_allies(effects: Vec<Effect>, teammates: Vec<Unit>) -> Scenario {
+    let mut hero = unit(UnitId(0), 100.0);
     hero.stats.crit_rate = 0.5;
     hero.actions = vec![action("strike", effects)];
+    let mut allies = vec![hero];
+    allies.extend(teammates);
+    let first = allies.len();
     let mut input = scenario(
-        vec![hero],
-        vec![vec![unit("left", 1.0), unit("right", 1.0)]],
+        allies,
+        vec![vec![unit(UnitId(first), 1.0), unit(UnitId(first + 1), 1.0)]],
     );
     input.max_actions = 1;
     input.waves[0][0].initial_hp = 500.0;
@@ -63,10 +71,10 @@ fn control_chance_replay_checks_target_and_skips_certain_rolls() {
         )
     };
     for success in [false, true] {
-        let report = run(&s, script("left", success), 42).unwrap();
+        let report = run(&s, script(UnitId(1), success), 42).unwrap();
         assert_eq!(damage_events(&report).len(), 1 + usize::from(success));
     }
-    assert!(run(&s, script("right", true), 42).is_err());
+    assert!(run(&s, script(UnitId(2), true), 42).is_err());
 }
 
 #[test]
@@ -111,7 +119,7 @@ fn control_replay_reports_adjusted_probability() {
         vec![draw(
             Some(1),
             "strike",
-            json!({"kind":"effect_chance","target":"left","success":false}),
+            json!({"kind":"effect_chance","target":1,"success":false}),
         )],
     );
     let report = run(&s, script, 5).unwrap();
@@ -127,8 +135,8 @@ fn skip() -> Value {
     json!({"point":"insert", "choice":{"kind":"skip"}})
 }
 
-fn normal_script(target: Option<&str>, outcomes: Vec<Value>) -> Value {
-    let mut choice = json!({"kind":"action", "actor":"hero", "action":"strike"});
+fn normal_script(target: Option<UnitId>, outcomes: Vec<Value>) -> Value {
+    let mut choice = json!({"kind":"action", "actor":0, "action":"strike"});
     if let Some(target) = target {
         choice["target"] = json!(target);
     }
@@ -137,10 +145,10 @@ fn normal_script(target: Option<&str>, outcomes: Vec<Value>) -> Value {
 }
 
 fn draw(step: Option<usize>, action: &str, result: Value) -> Value {
-    json!({"step":step, "actor":"hero", "action":action, "result":result})
+    json!({"step":step, "actor":0, "action":action, "result":result})
 }
 
-fn crit(step: Option<usize>, action: &str, target: &str, critical: bool) -> Value {
+fn crit(step: Option<usize>, action: &str, target: UnitId, critical: bool) -> Value {
     draw(
         step,
         action,
@@ -148,11 +156,11 @@ fn crit(step: Option<usize>, action: &str, target: &str, critical: bool) -> Valu
     )
 }
 
-fn target(kind: &str, id: &str) -> Value {
+fn target(kind: &str, id: UnitId) -> Value {
     draw(Some(1), "strike", json!({"kind":kind,"target":id}))
 }
 
-fn damage_events(report: &Value) -> Vec<(&str, f64, bool)> {
+fn damage_events(report: &Value) -> Vec<(UnitId, f64, bool)> {
     report["events"]
         .as_array()
         .unwrap()
@@ -160,7 +168,7 @@ fn damage_events(report: &Value) -> Vec<(&str, f64, bool)> {
         .filter(|e| e["kind"] == "damage")
         .map(|e| {
             (
-                e["target"].as_str().unwrap(),
+                serde_json::from_value(e["target"].clone()).unwrap(),
                 e["amount"].as_f64().unwrap(),
                 e["critical"].as_bool().unwrap(),
             )
@@ -170,14 +178,8 @@ fn damage_events(report: &Value) -> Vec<(&str, f64, bool)> {
 
 fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: "hero".into(),
-        event,
-        subject: None,
-        action: None,
         uses: 1,
-        effects,
-        expires_on: None,
-        duration: 0,
+        ..Trigger::new(UnitId(0), event, effects)
     }
 }
 
@@ -194,13 +196,13 @@ fn non_critical_damage_consumes_no_lucky_draw_even_with_a_panel() {
     let report = run(
         &battle,
         normal_script(
-            Some("right"),
+            Some(UnitId(2)),
             vec![
-                crit(Some(1), "strike", "right", false),
+                crit(Some(1), "strike", UnitId(2), false),
                 draw(
                     Some(1),
                     "strike",
-                    json!({"kind":"lucky_hit","target":"right","lucky":true}),
+                    json!({"kind":"lucky_hit","target":2,"lucky":true}),
                 ),
             ],
         ),
@@ -209,7 +211,7 @@ fn non_critical_damage_consumes_no_lucky_draw_even_with_a_panel() {
     .unwrap();
     assert_eq!(
         damage_events(&report),
-        [("right", 100.0, false), ("right", 200.0, false)]
+        [(UnitId(2), 100.0, false), (UnitId(2), 200.0, false)]
     );
 }
 
@@ -220,11 +222,11 @@ fn lucky_hit_records_are_independent_of_crit_and_check_the_target() {
         .mechanics
         .currency_wars
         .push(CurrencyWarsPanel::default());
-    let script = |target: &str| {
+    let script = |target: UnitId| {
         normal_script(
-            Some("right"),
+            Some(UnitId(2)),
             vec![
-                crit(Some(1), "strike", "right", true),
+                crit(Some(1), "strike", UnitId(2), true),
                 draw(
                     Some(1),
                     "strike",
@@ -234,10 +236,10 @@ fn lucky_hit_records_are_independent_of_crit_and_check_the_target() {
         )
     };
     for seed in [2, 17] {
-        let report = run(&battle, script("right"), seed).unwrap();
-        assert_eq!(damage_events(&report), [("right", 400.0, true)]);
+        let report = run(&battle, script(UnitId(2)), seed).unwrap();
+        assert_eq!(damage_events(&report), [(UnitId(2), 400.0, true)]);
     }
-    assert!(run(&battle, script("left"), 2)
+    assert!(run(&battle, script(UnitId(1)), 2)
         .unwrap_err()
         .contains("mismatch"));
 }
@@ -249,102 +251,114 @@ fn chosen_primary_random_enemy_and_two_critical_outcomes_drive_damage() {
         strike(100.0, Target::EnemyRandomUniform, true),
     ]);
     let outcomes = vec![
-        crit(Some(1), "strike", "right", false),
-        target("uniform_enemy", "left"),
-        crit(Some(1), "strike", "left", true),
+        crit(Some(1), "strike", UnitId(2), false),
+        target("uniform_enemy", UnitId(1)),
+        crit(Some(1), "strike", UnitId(1), true),
     ];
     for seed in [3, 42] {
         let report = run(
             &battle,
-            normal_script(Some("right"), outcomes.clone()),
+            normal_script(Some(UnitId(2)), outcomes.clone()),
             seed,
         )
         .unwrap();
         assert_eq!(
             damage_events(&report),
-            [("right", 100.0, false), ("left", 200.0, true)]
+            [(UnitId(2), 100.0, false), (UnitId(1), 200.0, true)]
         );
         assert_eq!(report["random_outcomes"], json!(outcomes));
     }
-    let bad = normal_script(Some("right"), outcomes[..1].to_vec());
+    let bad = normal_script(Some(UnitId(2)), outcomes[..1].to_vec());
     assert!(run(&battle, bad, 42)
         .unwrap_err()
         .contains("script step 1, decision 1: missing random outcome 1"));
 
     let mut wrong_step = outcomes.clone();
     wrong_step[1]["step"] = json!(2);
-    let bad = normal_script(Some("right"), wrong_step);
+    let bad = normal_script(Some(UnitId(2)), wrong_step);
     assert!(run(&battle, bad, 42)
         .unwrap_err()
         .contains("next record is for step Some(2)"));
 
     let mut wrong_kind = outcomes.clone();
     wrong_kind.swap(0, 1);
-    assert!(run(&battle, normal_script(Some("right"), wrong_kind), 42)
+    assert!(run(&battle, normal_script(Some(UnitId(2)), wrong_kind), 42)
         .unwrap_err()
         .contains("random outcome 0 mismatch"));
 
     let mut extra = outcomes.clone();
-    extra.push(crit(Some(1), "strike", "left", false));
-    assert!(run(&battle, normal_script(Some("right"), extra), 42)
+    extra.push(crit(Some(1), "strike", UnitId(1), false));
+    assert!(run(&battle, normal_script(Some(UnitId(2)), extra), 42)
         .unwrap_err()
         .contains("unused random outcome 3"));
     let mut wrong_source = outcomes;
-    wrong_source[0]["actor"] = json!("other");
-    assert!(run(&battle, normal_script(Some("right"), wrong_source), 42)
-        .unwrap_err()
-        .contains("random outcome 0 mismatch"));
+    wrong_source[0]["actor"] = json!(1);
+    assert!(
+        run(&battle, normal_script(Some(UnitId(2)), wrong_source), 42)
+            .unwrap_err()
+            .contains("random outcome 0 mismatch")
+    );
 }
 
 #[test]
-fn variable_critical_outcomes_require_unique_living_instance_ids() {
+fn critical_draws_distinguish_same_template_victims_in_hit_order() {
     let mut battle = input(vec![strike(100.0, Target::AllEnemies, true)]);
-    battle.waves[0][1].id = "left".into();
     let outcomes = vec![
-        crit(Some(1), "strike", "left", false),
-        crit(Some(1), "strike", "left", true),
+        crit(Some(1), "strike", UnitId(1), false),
+        crit(Some(1), "strike", UnitId(2), true),
     ];
-    let with_tape = normal_script(None, outcomes);
-    let error = run(&battle, with_tape.clone(), 42).unwrap_err();
-    assert!(
-        error.contains("ambiguous recorded critical target \"left\""),
-        "{error}"
+    let with_tape = normal_script(None, outcomes.clone());
+    let report = run(&battle, with_tape.clone(), 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(1), 100., false), (UnitId(2), 200., true)]
     );
-
+    assert_eq!(report["random_outcomes"], json!(outcomes));
+    let mut swapped = outcomes;
+    swapped.swap(0, 1);
+    let error = run(&battle, normal_script(None, swapped), 42).unwrap_err();
+    assert!(error.contains("random outcome 0 mismatch"), "{error}");
     let mut seeded = with_tape;
     seeded.as_object_mut().unwrap().remove("random_outcomes");
-    assert_eq!(damage_events(&run(&battle, seeded, 42).unwrap()).len(), 2);
+    assert_eq!(
+        damage_events(&run(&battle, seeded, 42).unwrap()),
+        [(UnitId(1), 200., true), (UnitId(2), 100., false)]
+    );
 
-    // A defeated instance with the same name does not hide a single living target.
+    // 首名敌人已被非暴击伤害击败，剩余判定只属于第二个实例。
     battle.allies[0].actions[0]
         .effects
         .insert(0, strike(1000.0, Target::EnemyLowestHp, false));
-    let script = normal_script(None, vec![crit(Some(1), "strike", "left", true)]);
+    let stale = normal_script(None, vec![crit(Some(1), "strike", UnitId(1), true)]);
+    assert!(run(&battle, stale, 42)
+        .unwrap_err()
+        .contains("random outcome 0 mismatch"));
+    let script = normal_script(None, vec![crit(Some(1), "strike", UnitId(2), true)]);
     let report = run(&battle, script, 42).unwrap();
     assert_eq!(
         damage_events(&report),
-        [("left", 1000.0, false), ("left", 200.0, true)]
+        [(UnitId(1), 1000.0, false), (UnitId(2), 200.0, true)]
     );
 }
 
 #[test]
 fn formation_draw_replays_only_from_the_filtered_pool() {
-    let mut battle = input(vec![Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::Row(BattleRow::Front),
-            order: TargetOrder::Random,
-            count: Some(1),
-            ..TargetSelection::new(TargetSide::Friendly)
-        },
-        effects: vec![Effect::ConsumeHp {
-            cost: HpCost::Max { ratio: 0.1 },
-            minimum_hp: 0.0,
-            target: Target::ContextTarget,
+    let mut battle = input_with_allies(
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Row(BattleRow::Front),
+                order: TargetOrder::Random,
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: 0.1 },
+                minimum_hp: 0.0,
+                target: Target::ContextTarget,
+            }],
         }],
-    }]);
-    battle
-        .allies
-        .extend([unit("friend", 1.0), unit("support", 1.0)]);
+        vec![unit(UnitId(1), 1.0), unit(UnitId(2), 1.0)],
+    );
     battle.mechanics.ally_positions = vec![
         BattlePosition::Line {
             row: BattleRow::Front,
@@ -357,22 +371,65 @@ fn formation_draw_replays_only_from_the_filtered_pool() {
         BattlePosition::Support,
     ];
     let script = |id| normal_script(None, vec![target("formation", id)]);
-    run(&battle, script("friend"), 42).unwrap();
-    assert!(run(&battle, script("support"), 42)
+    run(&battle, script(UnitId(1)), 42).unwrap();
+    assert!(run(&battle, script(UnitId(2)), 42)
         .unwrap_err()
         .contains("outside the current pool"));
 }
 
 #[test]
-fn variable_target_draws_require_a_unique_living_actor_id() {
-    let mut battle = input(vec![strike(100.0, Target::EnemyRandomUniform, false)]);
-    battle.allies.push(unit("hero", 1.0));
-    let script = normal_script(None, vec![target("uniform_enemy", "left")]);
-    let error = run(&battle, script, 42).unwrap_err();
-    assert!(
-        error.contains("ambiguous recorded actor \"hero\""),
-        "{error}"
+fn weighted_formation_draw_tracks_the_actor_and_excludes_zero_score_instances() {
+    let mut battle = input_with_allies(
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                order: TargetOrder::WeightedScore,
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![Effect::Energy {
+                target: Target::ContextTarget,
+                amount: 7.,
+            }],
+        }],
+        vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)],
     );
+    battle.mechanics.target_scores.insert(
+        UnitId(0),
+        [(UnitId(0), 1.), (UnitId(1), 0.), (UnitId(2), 3.)].into(),
+    );
+    battle
+        .mechanics
+        .target_scores
+        .insert(UnitId(1), [(UnitId(1), 1.)].into());
+    let script = |id| normal_script(None, vec![target("formation", id)]);
+    let report = run(&battle, script(UnitId(2)), 42).unwrap();
+    assert_eq!(report["units"][2]["energy"], 7.);
+    assert_eq!(report["units"][1]["energy"], 0.);
+    let error = run(&battle, script(UnitId(1)), 42).unwrap_err();
+    assert!(error.contains("outside the current pool"), "{error}");
+
+    let mut seeded = normal_script(None, vec![]);
+    seeded.as_object_mut().unwrap().remove("random_outcomes");
+    for (first, last, chosen) in [(1., 3., UnitId(2)), (3., 1., UnitId(0))] {
+        battle.mechanics.target_scores.insert(
+            UnitId(0),
+            [(UnitId(0), first), (UnitId(1), 0.), (UnitId(2), last)].into(),
+        );
+        let random = run(&battle, seeded.clone(), 42).unwrap();
+        let strict = run(&battle, script(chosen), 42).unwrap();
+        assert_eq!(random["units"][chosen.index()]["energy"], 7.);
+        assert_eq!(random["units"], strict["units"]);
+    }
+    // 单一正权重时无需抽取，全部为零时恢复全池等概率抽取。
+    battle
+        .mechanics
+        .target_scores
+        .insert(UnitId(0), [(UnitId(1), 1.)].into());
+    let report = run(&battle, normal_script(None, vec![]), 42).unwrap();
+    assert_eq!(report["units"][1]["energy"], 7.);
+    battle.mechanics.target_scores.remove(&UnitId(0));
+    let report = run(&battle, script(UnitId(1)), 42).unwrap();
+    assert_eq!(report["units"][1]["energy"], 7.);
 }
 
 #[test]
@@ -384,7 +441,7 @@ fn opening_can_consume_randomness_and_finish_without_a_decision() {
         BattleEvent::BattleStart,
         vec![strike(100.0, Target::AllEnemies, true)],
     ));
-    let observed = crit(None, "event", "left", true);
+    let observed = crit(None, "event", UnitId(1), true);
     let report = run(
         &battle,
         json!({"schema_version":1, "steps":[], "random_outcomes":[observed.clone()]}),
@@ -393,7 +450,7 @@ fn opening_can_consume_randomness_and_finish_without_a_decision() {
     .unwrap();
     assert_eq!(report["outcome"], "victory");
     assert_eq!(report["steps"], json!([]));
-    assert_eq!(damage_events(&report), [("left", 200.0, true)]);
+    assert_eq!(damage_events(&report), [(UnitId(1), 200.0, true)]);
     assert!(run(
         &battle,
         json!({"schema_version":1,"steps":[],"random_outcomes":[]}),
@@ -418,7 +475,7 @@ fn final_advance_can_consume_a_draw_with_no_following_decision() {
         BattleEvent::CycleEnd,
         vec![strike(100.0, Target::EnemyLowestHp, true)],
     ));
-    let observed = crit(Some(0), "event", "left", true);
+    let observed = crit(Some(0), "event", UnitId(1), true);
     let report = run(
         &battle,
         json!({"schema_version":1,"steps":[skip()],"random_outcomes":[observed]}),
@@ -426,7 +483,7 @@ fn final_advance_can_consume_a_draw_with_no_following_decision() {
     )
     .unwrap();
     assert_eq!(report["termination"], "av_budget_exhausted");
-    assert_eq!(damage_events(&report), [("left", 200.0, true)]);
+    assert_eq!(damage_events(&report), [(UnitId(1), 200.0, true)]);
     assert!(
         report["steps"][0]["event_after_submit"].as_u64()
             < report["steps"][0]["event_end"].as_u64()
@@ -458,12 +515,12 @@ fn an_insert_can_draw_during_a_later_step_than_its_submission() {
     ));
     let mut script = json!({
         "schema_version":1, "steps":[
-            {"point":"insert","choice":{"kind":"action","actor":"hero","action":"ultimate","target":"right"}},
+            {"point":"insert","choice":{"kind":"action","actor":0,"action":"ultimate","target":2}},
             skip()
-        ], "random_outcomes":[crit(Some(1),"ultimate","right",true)]
+        ], "random_outcomes":[crit(Some(1),"ultimate",UnitId(2),true)]
     });
     let report = run(&battle, script.clone(), 42).unwrap();
-    assert_eq!(damage_events(&report), [("right", 200.0, true)]);
+    assert_eq!(damage_events(&report), [(UnitId(2), 200.0, true)]);
     script["random_outcomes"][0]["step"] = json!(0);
     assert!(run(&battle, script, 42)
         .unwrap_err()
@@ -474,21 +531,21 @@ fn an_insert_can_draw_during_a_later_step_than_its_submission() {
 fn weighted_targets_require_positive_weights_and_live_instances() {
     let mut battle = input(vec![strike(100.0, Target::EnemyRandomTaunt, false)]);
     battle.waves[0][0].stats.taunt = 0.0;
-    battle.waves[0].push(unit("third", 1.0));
+    battle.waves[0].push(unit(UnitId(3), 1.0));
     assert!(run(
         &battle,
-        normal_script(None, vec![target("taunt_enemy", "left")]),
+        normal_script(None, vec![target("taunt_enemy", UnitId(1))]),
         42
     )
     .unwrap_err()
     .contains("illegal taunt_enemy target"));
     let report = run(
         &battle,
-        normal_script(None, vec![target("taunt_enemy", "third")]),
+        normal_script(None, vec![target("taunt_enemy", UnitId(3))]),
         42,
     )
     .unwrap();
-    assert_eq!(damage_events(&report), [("third", 100.0, false)]);
+    assert_eq!(damage_events(&report), [(UnitId(3), 100.0, false)]);
 
     battle.allies[0].actions[0].effects = vec![
         strike(600.0, Target::EnemyRandomUniform, false),
@@ -499,8 +556,8 @@ fn weighted_targets_require_positive_weights_and_live_instances() {
         normal_script(
             None,
             vec![
-                target("uniform_enemy", "left"),
-                target("uniform_enemy", "left")
+                target("uniform_enemy", UnitId(1)),
+                target("uniform_enemy", UnitId(1))
             ]
         ),
         42
@@ -512,8 +569,8 @@ fn weighted_targets_require_positive_weights_and_live_instances() {
         normal_script(
             None,
             vec![
-                target("uniform_enemy", "left"),
-                target("uniform_enemy", "right"),
+                target("uniform_enemy", UnitId(1)),
+                target("uniform_enemy", UnitId(2)),
             ],
         ),
         42,
@@ -521,7 +578,7 @@ fn weighted_targets_require_positive_weights_and_live_instances() {
     .unwrap();
     assert_eq!(
         damage_events(&report),
-        [("left", 600.0, false), ("right", 100.0, false)]
+        [(UnitId(1), 600.0, false), (UnitId(2), 100.0, false)]
     );
 }
 
@@ -535,26 +592,26 @@ fn retarget_draw_requires_an_enemy_that_this_action_has_already_hit() {
             empty_effects: vec![],
         },
     ]);
-    battle.waves[0].push(unit("decoy", 1.0));
+    battle.waves[0].push(unit(UnitId(3), 1.0));
     assert!(run(
         &battle,
-        normal_script(Some("right"), vec![target("hit_retarget", "decoy")]),
+        normal_script(Some(UnitId(2)), vec![target("hit_retarget", UnitId(3))]),
         42
     )
     .unwrap_err()
     .contains("illegal hit_retarget target"));
     let report = run(
         &battle,
-        normal_script(Some("right"), vec![target("hit_retarget", "left")]),
+        normal_script(Some(UnitId(2)), vec![target("hit_retarget", UnitId(1))]),
         42,
     )
     .unwrap();
     assert_eq!(
         damage_events(&report),
         [
-            ("right", 100.0, false),
-            ("left", 100.0, false),
-            ("left", 50.0, false)
+            (UnitId(2), 100.0, false),
+            (UnitId(1), 100.0, false),
+            (UnitId(1), 50.0, false)
         ]
     );
 }
@@ -575,17 +632,17 @@ fn nested_random_target_scopes_draw_once_and_restore_the_outer_target() {
     let script = normal_script(
         None,
         vec![
-            target("uniform_enemy", "left"),
-            target("uniform_enemy", "right"),
+            target("uniform_enemy", UnitId(1)),
+            target("uniform_enemy", UnitId(2)),
         ],
     );
     let report = run(&battle, script, 42).unwrap();
     assert_eq!(
         damage_events(&report),
         [
-            ("left", 100.0, false),
-            ("right", 50.0, false),
-            ("left", 25.0, false)
+            (UnitId(1), 100.0, false),
+            (UnitId(2), 50.0, false),
+            (UnitId(1), 25.0, false)
         ]
     );
 }
@@ -638,20 +695,20 @@ fn nested_attack_scope_does_not_replace_or_expand_the_outside_hits() {
             },
         ],
     }]);
-    let script = normal_script(Some("left"), vec![target("uniform_enemy", "right")]);
+    let script = normal_script(Some(UnitId(1)), vec![target("uniform_enemy", UnitId(2))]);
     let report = run(&battle, script, 42).unwrap();
     assert_eq!(
         damage_events(&report),
         [
-            ("left", 100.0, false),
-            ("right", 50.0, false),
-            ("left", 20.0, false),
-            ("right", 20.0, false),
+            (UnitId(1), 100.0, false),
+            (UnitId(2), 50.0, false),
+            (UnitId(1), 20.0, false),
+            (UnitId(2), 20.0, false),
         ]
     );
-    assert_eq!(report["units"][1]["id"], "left");
+    assert_eq!(report["units"][1]["id"], 1);
     assert_eq!(report["units"][1]["energy"], 7.0);
-    assert_eq!(report["units"][2]["id"], "right");
+    assert_eq!(report["units"][2]["id"], 2);
     assert_eq!(report["units"][2]["energy"], 5.0);
 }
 
@@ -683,42 +740,44 @@ fn attack_finish_listeners_see_the_same_recipients_after_additional_hits() {
             }],
         ),
     ];
-    let script = normal_script(Some("left"), vec![target("hit_retarget", "right")]);
+    let script = normal_script(Some(UnitId(1)), vec![target("hit_retarget", UnitId(2))]);
     let report = run(&battle, script, 42).unwrap();
     assert_eq!(
         damage_events(&report),
         [
-            ("left", 100.0, false),
-            ("left", 20.0, false),
-            ("right", 20.0, false),
-            ("right", 40.0, false),
+            (UnitId(1), 100.0, false),
+            (UnitId(1), 20.0, false),
+            (UnitId(2), 20.0, false),
+            (UnitId(2), 40.0, false),
         ]
     );
-    assert_eq!(report["units"][1]["id"], "left");
+    assert_eq!(report["units"][1]["id"], 1);
     assert_eq!(report["units"][1]["energy"], 7.0);
-    assert_eq!(report["units"][2]["id"], "right");
+    assert_eq!(report["units"][2]["id"], 2);
     assert_eq!(report["units"][2]["energy"], 0.0);
 }
 
 #[test]
 fn ally_after_attack_draw_uses_listener_identity_and_original_recipients() {
-    let mut battle = input(vec![
-        strike(100., Target::AbilityTarget, false),
-        strike(100., Target::EnemyLowestHp, false),
-    ]);
-    battle.allies.push(unit("support", 2.));
-    battle.waves[0].push(unit("decoy", 1.));
+    let mut battle = input_with_allies(
+        vec![
+            strike(100., Target::AbilityTarget, false),
+            strike(100., Target::EnemyLowestHp, false),
+        ],
+        vec![unit(UnitId(1), 2.)],
+    );
+    battle.waves[0].push(unit(UnitId(4), 1.));
     battle.mechanics.triggers = vec![
         Trigger {
-            subject: Some("hero".into()),
+            subject: Some(UnitId(0).into()),
             ..trigger(
                 BattleEvent::AfterAttack,
                 vec![strike(20., Target::AllEnemies, false)],
             )
         },
         Trigger {
-            owner: "support".into(),
-            subject: Some("hero".into()),
+            owner: UnitId(1).into(),
+            subject: Some(UnitId(0).into()),
             ..trigger(
                 BattleEvent::AfterAttack,
                 vec![Effect::RetargetAttackRandom {
@@ -733,13 +792,13 @@ fn ally_after_attack_draw_uses_listener_identity_and_original_recipients() {
     ];
     let script = |id| {
         let mut draw = target("hit_retarget", id);
-        draw["actor"] = json!("support");
-        normal_script(Some("right"), vec![draw])
+        draw["actor"] = json!(1);
+        normal_script(Some(UnitId(3)), vec![draw])
     };
-    assert!(run(&battle, script("decoy"), 42)
+    assert!(run(&battle, script(UnitId(4)), 42)
         .unwrap_err()
         .contains("illegal hit_retarget target"));
-    for (chosen, left, right) in [("left", 7., 0.), ("right", 0., 7.)] {
+    for (chosen, left, right) in [(UnitId(2), 7., 0.), (UnitId(3), 0., 7.)] {
         let report = run(&battle, script(chosen), 42).unwrap();
         assert_eq!(report["units"][2]["energy"], left);
         assert_eq!(report["units"][3]["energy"], right);
@@ -749,26 +808,28 @@ fn ally_after_attack_draw_uses_listener_identity_and_original_recipients() {
 
 #[test]
 fn a_foreign_finish_preserves_the_active_attackers_recipient_snapshot() {
-    let mut battle = input(vec![
-        strike(100.0, Target::AbilityTarget, false),
-        Effect::AttackFinish,
-    ]);
-    battle.allies.push(unit("helper", 1.0));
+    let mut battle = input_with_allies(
+        vec![
+            strike(100.0, Target::AbilityTarget, false),
+            Effect::AttackFinish,
+        ],
+        vec![unit(UnitId(1), 1.0)],
+    );
     battle.mechanics.triggers = vec![
         Trigger {
-            subject: Some("hero".into()),
+            subject: Some(UnitId(0).into()),
             ..trigger(
                 BattleEvent::AfterAttack,
                 vec![strike(20.0, Target::AllEnemies, false)],
             )
         },
         Trigger {
-            owner: "helper".into(),
-            subject: Some("hero".into()),
+            owner: UnitId(1).into(),
+            subject: Some(UnitId(0).into()),
             ..trigger(BattleEvent::AfterAttack, vec![Effect::AttackFinish])
         },
         Trigger {
-            subject: Some("helper".into()),
+            subject: Some(UnitId(1).into()),
             ..trigger(
                 BattleEvent::AfterAttack,
                 vec![Effect::ForEachAttackTarget {
@@ -780,10 +841,10 @@ fn a_foreign_finish_preserves_the_active_attackers_recipient_snapshot() {
             )
         },
     ];
-    let report = run(&battle, normal_script(Some("left"), vec![]), 42).unwrap();
-    assert_eq!(report["units"][2]["id"], "left");
+    let report = run(&battle, normal_script(Some(UnitId(2)), vec![]), 42).unwrap();
+    assert_eq!(report["units"][2]["id"], 2);
     assert_eq!(report["units"][2]["energy"], 3.0);
-    assert_eq!(report["units"][3]["id"], "right");
+    assert_eq!(report["units"][3]["id"], 3);
     assert_eq!(report["units"][3]["energy"], 0.0);
 }
 
@@ -794,10 +855,10 @@ fn deterministic_branches_are_inferred_and_null_recordings_are_rejected() {
     for (rate, expected) in [(0.0, 100.0), (1.0, 200.0)] {
         battle.allies[0].stats.crit_rate = rate;
         let report = run(&battle, normal_script(None, vec![]), 42).unwrap();
-        assert_eq!(damage_events(&report), [("left", expected, rate == 1.0)]);
+        assert_eq!(damage_events(&report), [(UnitId(1), expected, rate == 1.0)]);
         assert!(run(
             &battle,
-            normal_script(None, vec![crit(Some(1), "strike", "left", rate == 0.0)]),
+            normal_script(None, vec![crit(Some(1), "strike", UnitId(1), rate == 0.0)]),
             42
         )
         .unwrap_err()

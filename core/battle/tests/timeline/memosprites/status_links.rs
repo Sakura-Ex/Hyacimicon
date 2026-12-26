@@ -6,7 +6,7 @@ use StatusLinkMode::{Copy, Shared};
 
 fn link(direction: StatusLinkDirection, mode: StatusLinkMode) -> MemospriteStatusLink {
     MemospriteStatusLink {
-        memosprite: "sprite".into(),
+        memosprite: UnitId(2),
         modifier: "power".into(),
         direction,
         mode,
@@ -46,12 +46,12 @@ fn existing_and_refreshed_stacks_keep_one_original_clock() {
         });
         s.allies[0].actions[0].effects = vec![power.clone(), summon(), power, summon()];
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "enemy").hp, 980.);
-        let original = &state(&r, "owner").modifiers[0];
-        let received = &state(&r, "sprite").modifiers;
+        close(state(&r, UnitId(1)).hp, 980.);
+        let original = &state(&r, UnitId(0)).modifiers[0];
+        let received = &state(&r, UnitId(2)).modifiers;
         assert_eq!(original.remaining_ticks, Some(1));
         assert_eq!(received.len(), 1);
-        assert_eq!(received[0].source, "owner");
+        assert_eq!(received[0].source, EventId::Unit(UnitId(0)));
         assert_eq!(received[0].stacks, 2);
         assert_eq!(received[0].remaining_ticks, Some(1));
 
@@ -63,8 +63,8 @@ fn existing_and_refreshed_stacks_keep_one_original_clock() {
         s.allies[0].actions.push(idle());
         s.mechanics.memosprites[0].unit.stats.speed = 150.;
         let r = simulate(&s, 42).unwrap();
-        assert!(state(&r, "owner").modifiers.is_empty());
-        assert_eq!(state(&r, "sprite").modifiers.is_empty(), mode == Shared);
+        assert!(state(&r, UnitId(0)).modifiers.is_empty());
+        assert_eq!(state(&r, UnitId(2)).modifiers.is_empty(), mode == Shared);
     }
 }
 
@@ -74,7 +74,7 @@ fn original_removal_only_withdraws_shared_effect() {
         let (mut s, power) = linked(mode);
         s.allies[0].actions[0].effects = vec![summon(), power, remove()];
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "enemy").hp, hp);
+        close(state(&r, UnitId(1)).hp, hp);
     }
 }
 
@@ -97,11 +97,11 @@ fn opposite_directions_keep_local_instances_and_do_not_relay() {
         strike(Scale::Attack),
     ];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "enemy").hp, 965.);
-    for id in ["owner", "sprite"] {
+    close(state(&r, UnitId(1)).hp, 965.);
+    for id in [UnitId(0), UnitId(2)] {
         let active = &state(&r, id).modifiers;
         assert_eq!(active.len(), 1);
-        assert_eq!(active[0].source, "owner");
+        assert_eq!(active[0].source, EventId::Unit(UnitId(0)));
     }
 }
 
@@ -121,9 +121,7 @@ fn recall_and_reentry_rebuild_shared_health_and_speed() {
     s.allies[0].actions[0].effects = vec![
         power.clone(),
         summon(),
-        Effect::DismissMemosprite {
-            id: "sprite".into(),
-        },
+        Effect::DismissMemosprite { id: UnitId(2) },
         power,
         summon(),
     ];
@@ -141,8 +139,8 @@ fn recall_and_reentry_rebuild_shared_health_and_speed() {
 #[test]
 fn linked_speed_ratio_uses_each_holders_own_base() {
     let (mut s, power) = linked(Shared);
-    s.mechanics.base_speed.insert("owner".into(), 80.);
-    s.mechanics.base_speed.insert("sprite".into(), 120.);
+    s.mechanics.base_speed.insert(UnitId(0), 80.);
+    s.mechanics.base_speed.insert(UnitId(2), 120.);
     s.mechanics
         .modifier_definitions
         .get_mut("power")
@@ -154,8 +152,8 @@ fn linked_speed_ratio_uses_each_holders_own_base() {
     s.max_actions = 1;
     s.allies[0].actions[0].effects = vec![power.clone(), summon(), power];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "owner").speed, 140.);
-    close(state(&r, "sprite").speed, 260.);
+    close(state(&r, UnitId(0)).speed, 140.);
+    close(state(&r, UnitId(2)).speed, 260.);
 }
 
 #[test]

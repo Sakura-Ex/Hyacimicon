@@ -63,8 +63,8 @@ pub enum Scale {
 ///
 /// ```
 /// use battle_core::{engine::simulate, model::*};
-/// # let unit = |id: &str, speed: f64| Unit {
-/// #     id: id.into(), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// # let unit = |id: battle_core::model::UnitId, speed: f64| Unit {
+/// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
 /// #     stats: Stats {
 /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
 /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
@@ -81,9 +81,9 @@ pub enum Scale {
 /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 10,
 /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
 /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-/// #     allies: vec![unit("ally", 100.)], waves: vec![vec![unit("enemy", 50.)]],
+/// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
 /// # };
-/// # scene.waves[0].push(unit("second", 50.));
+/// # scene.waves[0].push(unit(battle_core::model::UnitId(2), 50.));
 /// let cost = Effect::ConsumeHp {
 ///     cost: HpCost::Current { ratio: 0.25 }, minimum_hp: 1., target: Target::ContextTarget,
 /// };
@@ -257,8 +257,8 @@ pub enum EnemyTargetSelection {
 ///
 /// ```
 /// use battle_core::{engine::simulate, model::*};
-/// # let unit = |id: &str, speed: f64| Unit {
-/// #     id: id.into(), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// # let unit = |id: battle_core::model::UnitId, speed: f64| Unit {
+/// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
 /// #     stats: Stats {
 /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
 /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
@@ -275,7 +275,7 @@ pub enum EnemyTargetSelection {
 /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 10,
 /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
 /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-/// #     allies: vec![unit("ally", 100.)], waves: vec![vec![unit("enemy", 50.)]],
+/// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
 /// # };
 /// let target = Target::SelfUnit;
 /// scene.allies[0].actions[0].effects = vec![
@@ -287,7 +287,7 @@ pub enum EnemyTargetSelection {
 ///     Effect::Heal { scale: Scale::MaxHp, ratio: 0.1, flat: 0., target },
 /// ];
 /// let result = simulate(&scene, 7).unwrap();
-/// let ally = result.units.iter().find(|u| u.id == "ally").unwrap();
+/// let ally = result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap();
 /// assert_eq!((ally.hp, ally.shield), (101., 60.));
 /// ```
 ///
@@ -384,12 +384,12 @@ pub enum Effect {
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。
     Linked { event: LinkSignal },
-    /// 主人召唤指定忆灵。同名实例在场时保留其状态。
-    SummonMemosprite { id: String },
+    /// 主人召唤指定忆灵。该忆灵仍在场时保留当前实例的状态。
+    SummonMemosprite { id: UnitId },
     /// 按继承后的生命上限比例召唤忆灵。比例在零到一之间且大于零，入场监听可读到该生命值。
-    SummonMemospriteAtHp { id: String, fraction: f64 },
+    SummonMemospriteAtHp { id: UnitId, fraction: f64 },
     /// 主人收回忆灵，或忆灵自行离场。
-    DismissMemosprite { id: String },
+    DismissMemosprite { id: UnitId },
     /// 从闭区间等概率抽取一个整数，写入施放者的持久变量。
     RandomInteger {
         key: crate::variables::ValueKey,
@@ -512,7 +512,7 @@ pub enum Effect {
     AttackInstance { effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
-        memosprite: String,
+        memosprite: UnitId,
         effects: Vec<Effect>,
     },
     /// 在子效果内为来源的指定命中类别添加一个别名。
@@ -979,7 +979,7 @@ pub enum Effect {
         inherit_primary: bool,
     },
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
-    RequestLinkedFollowUp { memosprite: String, action: String },
+    RequestLinkedFollowUp { memosprite: UnitId, action: String },
     /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
     /// 分组追击继承本组最后命中的主目标，完整攻击追击继承已命中的起始主目标。
     RequestFollowUpOnAllyAttack { action: String },
@@ -1029,7 +1029,7 @@ pub enum Effect {
         /// 选择主人，单独选中忆灵时仅调整该忆灵。
         target: Target,
         /// 由组装方按技能限制列出的免拉条实例，连同其召唤物一起跳过。
-        excluded: Vec<String>,
+        excluded: Vec<UnitId>,
         /// 拉条成功后给主目标附加一层指定状态。
         after: Option<String>,
     },
@@ -1089,8 +1089,8 @@ pub enum Comparison {
 ///
 /// ```
 /// use battle_core::{engine::simulate, model::*};
-/// # let unit = |id: &str, speed: f64| Unit {
-/// #     id: id.into(), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// # let unit = |id: battle_core::model::UnitId, speed: f64| Unit {
+/// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
 /// #     stats: Stats {
 /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
 /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
@@ -1107,7 +1107,7 @@ pub enum Comparison {
 /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 10,
 /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
 /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-/// #     allies: vec![unit("ally", 100.)], waves: vec![vec![unit("enemy", 50.)]],
+/// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
 /// # };
 /// scene.allies[0].actions[0].effects = vec![Effect::Conditional {
 ///     condition: Condition::All { conditions: vec![
@@ -1119,7 +1119,7 @@ pub enum Comparison {
 ///     else_effects: vec![],
 /// }];
 /// let result = simulate(&scene, 7).unwrap();
-/// assert_eq!(result.units.iter().find(|u| u.id == "ally").unwrap().energy, 15.);
+/// assert_eq!(result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap().energy, 15.);
 /// ```
 pub enum Condition {
     /// 单个绑定目标拥有存活忆灵或在场传统召唤轴。直接选中忆灵时也成立。
@@ -1471,8 +1471,8 @@ impl Effect {
     ///
     /// ```
     /// use battle_core::{engine::simulate, model::*};
-    /// # let unit = |id: &str, speed: f64| Unit {
-    /// #     id: id.into(), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// # let unit = |id: battle_core::model::UnitId, speed: f64| Unit {
+    /// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
     /// #     stats: Stats {
     /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
     /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
@@ -1489,7 +1489,7 @@ impl Effect {
     /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 10,
     /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
     /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-    /// #     allies: vec![unit("ally", 100.)], waves: vec![vec![unit("enemy", 50.)]],
+    /// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
     /// # };
     /// let actions = &mut scene.allies[0].actions;
     /// actions.push(Action::insert_effects("spend", vec![
@@ -1502,7 +1502,7 @@ impl Effect {
     /// ];
     /// let result = simulate(&scene, 7).unwrap();
     /// assert_eq!(result.actions, 1);
-    /// assert_eq!(result.units.iter().find(|u| u.id == "ally").unwrap().energy, 90.);
+    /// assert_eq!(result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap().energy, 90.);
     ///
     /// scene.allies[0].actions[0].effects = vec![Effect::request_insert_effects("missing")];
     /// assert!(simulate(&scene, 7).unwrap_err().contains("unknown inserted effect action"));

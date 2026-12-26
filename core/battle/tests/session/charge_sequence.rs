@@ -21,7 +21,7 @@ fn change(key: &str, amount: f64) -> Effect {
 }
 
 fn sequence(remaining: f64) -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.initial_energy = 100.;
     hero.actions.extend([
         Action {
@@ -44,20 +44,20 @@ fn sequence(remaining: f64) -> Scenario {
             )
         },
     ]);
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     let remaining = s
         .mechanics
-        .variables_for("hero")
+        .variables_for(UnitId(0))
         .variable("remaining", remaining)
         .unwrap();
     let resource = s
         .mechanics
-        .variables_for("hero")
+        .variables_for(UnitId(0))
         .variable("stored", 0.)
         .unwrap();
     s.mechanics.charge_sequences.insert(
-        "hero".into(),
+        UnitId(0),
         ChargeSequence {
             ultimate: "ultimate".into(),
             charge: "charge".into(),
@@ -119,13 +119,16 @@ fn all_segments_and_the_final_release_share_one_action() {
             (result.actions, result.termination),
             (1, Termination::ActionLimit)
         );
-        close(state(&result, "hero").energy, 0.);
+        close(state(&result, UnitId(0)).energy, 0.);
         close(
-            state(&result, "hero").dynamic_values[&"remaining".into()],
+            state(&result, UnitId(0)).dynamic_values[&"remaining".into()],
             0.,
         );
-        close(state(&result, "hero").dynamic_values[&"stored".into()], 0.);
-        close(state(&result, "enemy").hp, 979.);
+        close(
+            state(&result, UnitId(0)).dynamic_values[&"stored".into()],
+            0.,
+        );
+        close(state(&result, UnitId(1)).hp, 979.);
     }
 }
 
@@ -134,17 +137,18 @@ fn a_released_hit_supplies_the_chase_target_even_when_the_outer_ultimate_is_empt
     for (remaining, choices) in [(1., &[2][..]), (2., &[2, 3, 2][..])] {
         let mut s = sequence(remaining);
         s.max_actions = 2;
-        let mut hunter = unit("hunter", 1.);
+        let mut hunter = unit(UnitId(1), 1.);
         hunter.actions.push(Action {
             kind: ActionKind::FollowUp,
             ..action("chase", vec![damage(100., Target::AbilityTarget)])
         });
         s.allies.push(hunter);
+        crate::common::number_enemies(&mut s);
         s.waves[0][0].initial_hp = 500.;
-        s.waves[0].push(unit("other", 1.));
+        s.waves[0].push(unit(UnitId(3), 1.));
         s.mechanics
             .charge_sequences
-            .get_mut("hero")
+            .get_mut(&UnitId(0))
             .unwrap()
             .finish
             .clear();
@@ -156,8 +160,8 @@ fn a_released_hit_supplies_the_chase_target_even_when_the_outer_ultimate_is_empt
             damage(10., Target::AbilityTarget),
         ];
         s.mechanics.triggers.push(Trigger {
-            owner: "hunter".into(),
-            subject: Some("hero".into()),
+            owner: UnitId(1).into(),
+            subject: Some(UnitId(0).into()),
             event: BattleEvent::AfterAttack,
             action: None,
             uses: 0,
@@ -181,8 +185,8 @@ fn a_released_hit_supplies_the_chase_target_even_when_the_outer_ultimate_is_empt
                     session.submit(id, None).unwrap();
                 }
                 for r in [session.into_result().unwrap(), simulate(&s, seed).unwrap()] {
-                    close(state(&r, "enemy").hp, 400. - 10. * remaining);
-                    close(state(&r, "other").hp, 1000.);
+                    close(state(&r, UnitId(2)).hp, 400. - 10. * remaining);
+                    close(state(&r, UnitId(3)).hp, 1000.);
                 }
             }
         }
@@ -244,7 +248,7 @@ fn a_fork_can_cancel_at_an_unsubmitted_segment_without_changing_the_parent() {
         (1, Termination::Cancelled)
     );
     close(
-        state(cancelled, "hero").dynamic_values[&"stored".into()],
+        state(cancelled, UnitId(0)).dynamic_values[&"stored".into()],
         1.,
     );
     choose(&mut parent, DecisionPoint::SegmentTarget, 3).unwrap();
@@ -253,5 +257,32 @@ fn a_fork_can_cancel_at_an_unsubmitted_segment_without_changing_the_parent() {
         panic!("unexpected segment")
     };
     assert_eq!(done.termination, Termination::ActionLimit);
-    close(state(done, "enemy").hp, 979.);
+    close(state(done, UnitId(1)).hp, 979.);
+}
+
+#[test]
+fn sequence_requires_a_unique_child_in_its_owners_table() {
+    for duplicate in [false, true] {
+        let mut s = sequence(2.);
+        let release = s.allies[0].actions[3].clone();
+        s.waves[0][0].actions.push(release.clone());
+        if duplicate {
+            s.allies[0].actions.push(release);
+        } else {
+            s.allies[0].actions.remove(3);
+        }
+        assert!(
+            matches!(BattleSession::new(&s, 42), Err(e) if e.contains("sequence action") && e.contains("release"))
+        );
+    }
+}
+
+#[test]
+fn unknown_modifier_for_a_bound_action_is_rejected_at_setup() {
+    let mut s = sequence(2.);
+    s.mechanics.action_modifier_requirements.insert(
+        UnitId(0),
+        [("ultimate".into(), ("undeclared".into(), true))].into(),
+    );
+    assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains("undeclared")));
 }

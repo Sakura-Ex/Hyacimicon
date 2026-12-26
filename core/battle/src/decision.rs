@@ -6,7 +6,7 @@ use crate::model::*;
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 当前合法操作中的执行者与技能索引。
 pub struct Operation {
-    /// 本场执行者索引或回放中的执行者 ID。
+    /// 公开单位列表中的执行者位置。
     pub actor: usize,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub action: usize,
@@ -30,7 +30,7 @@ pub enum DecisionPoint {
 /// 当前可见的一个排期位置。列表按预计等待 AV 稳定排序。
 ///
 /// 普通角色到点取得行动权，召唤物执行自己的动作，独立单位按自身规则响应。
-/// 关联计时条使用 `主人 ID/名称`，轮次独立单位使用 `$countdown`。
+/// 关联计时条按主人和局部键区分，轮次独立单位使用 `$countdown`。
 /// 两者都可以参与排序，且不消耗自然回合。策略应从合法操作列表选择动作。
 ///
 /// 例如速度为 1 的轮次轴还剩 60 AV，暂停还剩 15 AV，
@@ -41,9 +41,9 @@ pub struct AxisPosition {
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
     )]
-    pub summon_owner: Option<String>,
+    pub summon_owner: Option<UnitId>,
     /// 所属对象的稳定标识。
-    pub id: String,
+    pub id: EventId,
     /// 到达行动点的剩余距离。暂停期间自然推进量为零。
     pub remaining_distance: f64,
     /// 行动条速度。自然推进期间每 AV 扣除对应距离。

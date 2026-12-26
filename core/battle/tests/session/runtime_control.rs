@@ -24,7 +24,7 @@ fn add(key: &str, n: f64) -> Expression {
 
 #[test]
 fn counter_threshold_branches_read_updated_state_and_keep_fractional_progress() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![Action {
         kind: ActionKind::Skill,
         ..action(
@@ -46,22 +46,25 @@ fn counter_threshold_branches_read_updated_state_and_keep_fractional_progress() 
             ],
         )
     }];
-    let mut s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     s.mechanics.dynamic_values.insert(
-        "a".into(),
+        UnitId(0),
         [("count".into(), 0.0), ("persistent".into(), 7.0)].into(),
     );
     s.max_actions = 5;
     for trace in [false, true] {
         let r = simulate(&s.clone(), 8, trace).unwrap();
-        close(state(&r, "a").dynamic_values[&"count".into()], 1.0);
-        close(state(&r, "a").dynamic_values[&"persistent".into()], 9.0);
+        close(state(&r, UnitId(0)).dynamic_values[&"count".into()], 1.0);
+        close(
+            state(&r, UnitId(0)).dynamic_values[&"persistent".into()],
+            9.0,
+        );
     }
 }
 
 #[test]
 fn loop_count_is_captured_once_and_missing_branch_value_stays_unread() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "loop",
         vec![Effect::Conditional {
@@ -81,20 +84,20 @@ fn loop_count_is_captured_once_and_missing_branch_value_stays_unread() {
             else_effects: vec![set("unused", var("missing"))],
         }],
     )];
-    let mut s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     s.mechanics
         .dynamic_values
-        .insert("a".into(), [("count".into(), 3.0)].into());
+        .insert(UnitId(0), [("count".into(), 3.0)].into());
     s.max_actions = 1;
     let r = simulate(&s, 1, false).unwrap();
-    close(state(&r, "a").energy, 6.0);
-    close(state(&r, "a").dynamic_values[&"count".into()], 0.0);
+    close(state(&r, UnitId(0)).energy, 6.0);
+    close(state(&r, UnitId(0)).dynamic_values[&"count".into()], 0.0);
 }
 
 #[test]
 fn runtime_loop_counts_remain_bounded() {
     for count in [-1.0, 0.5, 10001.0] {
-        let mut a = unit("a", 100.0);
+        let mut a = unit(UnitId(0), 100.0);
         a.actions = vec![action(
             "loop",
             vec![Effect::Repeat {
@@ -102,7 +105,7 @@ fn runtime_loop_counts_remain_bounded() {
                 effects: vec![],
             }],
         )];
-        let input = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+        let input = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
         assert!(simulate(&input, 0, false)
             .unwrap_err()
             .contains("repeat count"));
@@ -111,7 +114,7 @@ fn runtime_loop_counts_remain_bounded() {
 
 #[test]
 fn nested_damage_keeps_one_action_target() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "hits",
         vec![Effect::Repeat {
@@ -126,10 +129,13 @@ fn nested_damage_keeps_one_action_target() {
             }],
         }],
     )];
-    let mut s = scenario(vec![a], vec![vec![unit("e1", 1.0), unit("e2", 1.0)]]);
+    let mut s = scenario(
+        vec![a],
+        vec![vec![unit(UnitId(1), 1.0), unit(UnitId(2), 1.0)]],
+    );
     s.max_actions = 1;
     let r = simulate(&s, 1, true).unwrap();
-    close(state(&r, "e1").hp, 0.0);
-    close(state(&r, "e2").hp, 1000.0);
+    close(state(&r, UnitId(1)).hp, 0.0);
+    close(state(&r, UnitId(2)).hp, 1000.0);
     assert_eq!(r.events.iter().filter(|e| e.kind == "damage").count(), 1);
 }

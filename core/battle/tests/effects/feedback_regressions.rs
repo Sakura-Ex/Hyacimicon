@@ -5,9 +5,9 @@ use battle_core::model::*;
 use common::*;
 
 fn boundary_scenario() -> Scenario {
-    let mut ally = unit("ally", 123.45000000000009);
+    let mut ally = unit(UnitId(0), 123.45000000000009);
     ally.actions = vec![action("hit", vec![damage(1000.0, Target::EnemyLowestHp)])];
-    let mut input = scenario(vec![ally], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![ally], vec![vec![unit(UnitId(1), 1.0)]]);
     // The exact original action is one representable AV below this deadline.
     input.max_av = 81.00445524503843;
     input
@@ -41,9 +41,9 @@ fn json_roundtrip_preserves_neighboring_speed_bits() {
 }
 
 fn penalty_scenario(penalty: f64) -> Scenario {
-    let mut ally = unit("ally", 200.0);
+    let mut ally = unit(UnitId(0), 200.0);
     ally.actions = vec![action("hit", vec![damage(1000.0, Target::EnemyLowestHp)])];
-    let mut enemy = unit("enemy", 100.0);
+    let mut enemy = unit(UnitId(1), 100.0);
     enemy.revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
@@ -144,7 +144,7 @@ fn heal(target: Target) -> Effect {
 
 #[test]
 fn effective_negative_support_modifiers_execute_with_hand_computed_amounts() {
-    let mut actor = unit("actor", 200.0);
+    let mut actor = unit(UnitId(0), 200.0);
     actor.stats.healing_bonus = -0.25;
     actor.stats.shield_bonus = -0.25;
     actor.actions = vec![action(
@@ -161,14 +161,14 @@ fn effective_negative_support_modifiers_execute_with_hand_computed_amounts() {
             },
         ],
     )];
-    let mut patient = unit("patient", 100.0);
+    let mut patient = unit(UnitId(1), 100.0);
     patient.initial_hp = 100.0;
     patient.stats.incoming_healing_bonus = -0.25;
-    let mut input = scenario(vec![actor, patient], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![actor, patient], vec![vec![unit(UnitId(2), 1.0)]]);
     input.max_actions = 1;
     let result = simulate(&input, 17, true).unwrap();
-    assert_eq!(state(&result, "patient").hp, 150.0);
-    assert_eq!(state(&result, "patient").shield, 75.0);
+    assert_eq!(state(&result, UnitId(1)).hp, 150.0);
+    assert_eq!(state(&result, UnitId(1)).shield, 75.0);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn completed_loss_is_kept_when_batch_cancels_before_next_trial() {
 
 #[test]
 fn support_modifiers_accept_zero_effect_and_reject_below_minus_one() {
-    let mut actor = unit("actor", 200.0);
+    let mut actor = unit(UnitId(0), 200.0);
     actor.initial_hp = 100.0;
     actor.stats.healing_bonus = -0.5;
     actor.stats.incoming_healing_bonus = -0.5;
@@ -223,11 +223,11 @@ fn support_modifiers_accept_zero_effect_and_reject_below_minus_one() {
             },
         ],
     )];
-    let mut input = scenario(vec![actor], vec![vec![unit("enemy", 1.0)]]);
+    let mut input = scenario(vec![actor], vec![vec![unit(UnitId(1), 1.0)]]);
     input.max_actions = 1;
     let result = simulate(&input.clone(), 17, false).unwrap();
-    assert_eq!(state(&result, "actor").hp, 100.0);
-    assert_eq!(state(&result, "actor").shield, 0.0);
+    assert_eq!(state(&result, UnitId(0)).hp, 100.0);
+    assert_eq!(state(&result, UnitId(0)).shield, 0.0);
 }
 
 #[test]

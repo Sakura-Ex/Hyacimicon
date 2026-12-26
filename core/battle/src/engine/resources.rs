@@ -38,8 +38,8 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn resource_event(
         &mut self,
         event: BattleEvent,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
@@ -73,7 +73,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn energy_targets(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
         amount: f64,
@@ -86,8 +86,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn change_energy(
         &mut self,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         base: f64,
         origin: ResourceOrigin,
@@ -102,7 +102,7 @@ impl<F: DamageFormula> State<'_, F> {
             base
         };
         finite(amount, "energy change")?;
-        let unit = &mut self.units[recipient];
+        let unit = &mut self.units[recipient.index()];
         if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
             return Ok(());
         }
@@ -139,11 +139,11 @@ impl<F: DamageFormula> State<'_, F> {
     /// 补到当前形态的施放门槛。已达门槛时保留余额和已有奖励。
     pub(super) fn activate_ultimate(
         &mut self,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let unit = &self.units[recipient];
+        let unit = &self.units[recipient.index()];
         if let Some(balance) = unit.ultimate_resource {
             let threshold = balance.threshold(unit);
             if balance.amount(unit) < threshold {
@@ -173,14 +173,17 @@ impl<F: DamageFormula> State<'_, F> {
     /// 激活和增减共用写入入口。动态余额沿用变量事件，嵌套效果可立即读取新值。
     fn write_ultimate_resource(
         &mut self,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         _action: crate::engine::EffectOrigin<'_>,
         value: f64,
     ) -> Result<(), String> {
-        let unit = &self.units[recipient];
+        let unit = &self.units[recipient.index()];
         let Some(mut balance) = unit.ultimate_resource else {
-            return Err(format!("missing ultimate resource for {:?}", unit.spec.id));
+            return Err(format!(
+                "missing ultimate resource for {:?}",
+                unit.spec.rule_id
+            ));
         };
         let _before = match balance.storage {
             BalanceStorage::Bound(id) => return self.write_resource(actor, recipient, id, value),
@@ -191,7 +194,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let next = balance.clamp(unit, value, || self.elation_promoted(recipient));
         balance.storage = BalanceStorage::Direct(next);
-        self.units[recipient].ultimate_resource = Some(balance);
+        self.units[recipient.index()].ultimate_resource = Some(balance);
         trace!(
             self,
             "ultimate_resource",
@@ -207,18 +210,21 @@ impl<F: DamageFormula> State<'_, F> {
     /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。
     pub(super) fn change_ultimate_resource(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
         amount: f64,
     ) -> Result<(), String> {
         for recipient in self.targets(actor, action, target)? {
-            let unit = &self.units[recipient];
+            let unit = &self.units[recipient.index()];
             if !unit.alive() {
                 continue;
             }
             let Some(balance) = unit.ultimate_resource else {
-                return Err(format!("missing ultimate resource for {:?}", unit.spec.id));
+                return Err(format!(
+                    "missing ultimate resource for {:?}",
+                    unit.spec.rule_id
+                ));
             };
             let next = balance.amount(unit) + amount;
             self.write_ultimate_resource(actor, recipient, action, next)?;
@@ -236,10 +242,10 @@ impl<F: DamageFormula> State<'_, F> {
     /// 读取已登记的战技点储备。储备和共享余额都以整数点计量。
     fn reserved_points(
         &self,
-        actor: usize,
+        actor: UnitId,
         key: &crate::variables::ValueKey,
     ) -> Result<u8, String> {
-        let value = self.units[actor]
+        let value = self.units[actor.index()]
             .dynamic_values
             .get(key)
             .copied()
@@ -253,7 +259,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 用恢复前的缺口计算溢出，避免获得战技点的回调改变本次记录量。
     pub(super) fn recover_skill_points(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         amount: u8,
         reserve: &crate::variables::ValueKey,
@@ -278,7 +284,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 逐点派发恢复事件。每次先扣除储备，再让监听者读取最新余额。
     pub(super) fn refill_skill_points(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         reserve: &crate::variables::ValueKey,
     ) -> Result<(), String> {
@@ -299,7 +305,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn change_points(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         points: f64,
         origin: ResourceOrigin,

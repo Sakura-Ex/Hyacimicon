@@ -3,7 +3,7 @@ use super::*;
 fn dynamic_reduction() -> Scenario {
     let mut s = scene();
     s.mechanics.memosprite_inheritance.insert(
-        "sprite".into(),
+        UnitId(2),
         vec![inheritance(
             InheritedStat::DamageReduction,
             InheritanceMode::Dynamic,
@@ -18,16 +18,11 @@ fn dismissed_sprite_keeps_reduction_before_later_owner_buff() {
     s.allies[0].stats.damage_reduction = 0.2;
     s.mechanics.memosprites[0].unit.stats.damage_reduction = 0.7;
     let guard = stat_bonus(&mut s, "guard", Property::DamageReduction, 0.75);
-    s.allies[0].actions[0].effects = vec![
-        summon(),
-        Effect::DismissMemosprite {
-            id: "sprite".into(),
-        },
-        guard,
-    ];
+    s.allies[0].actions[0].effects =
+        vec![summon(), Effect::DismissMemosprite { id: UnitId(2) }, guard];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "owner").damage_reduction, 0.8);
-    close(state(&r, "sprite").damage_reduction, 0.8);
+    close(state(&r, UnitId(0)).damage_reduction, 0.8);
+    close(state(&r, UnitId(2)).damage_reduction, 0.8);
 }
 
 #[test]

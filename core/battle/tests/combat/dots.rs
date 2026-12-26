@@ -26,15 +26,19 @@ fn detonate(ratio: f64, element: Option<Element>) -> Effect {
 }
 fn scene() -> Scenario {
     let mut s = scenario(
-        vec![unit("a", 200.), unit("b", 180.), unit("trigger", 150.)],
-        vec![vec![unit("enemy", 100.)]],
+        vec![
+            unit(UnitId(0), 200.),
+            unit(UnitId(1), 180.),
+            unit(UnitId(2), 150.),
+        ],
+        vec![vec![unit(UnitId(3), 100.)]],
     );
     s.max_av = 75.;
     s.allies[1].stats.attack = 20.;
     s.allies[2].stats.attack = 99.;
-    for id in ["a", "b", "trigger", "enemy"] {
+    for id in [UnitId(0), UnitId(1), UnitId(2), UnitId(3)] {
         s.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: Element::ALL.map(|e| (e, 0.)).into(),
                 resistance: Element::ALL.map(|e| (e, 0.)).into(),
@@ -48,7 +52,7 @@ fn scene() -> Scenario {
         ("fire", Fire),
     ] {
         s.mechanics.modifier_definitions.insert(
-            id.into(),
+            id.to_owned(),
             ModifierDefinition {
                 stack_mode: StackMode::AddBySource,
                 max_stacks: 3,
@@ -80,7 +84,7 @@ fn scene() -> Scenario {
 }
 #[test]
 fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
-    for (owner, expected) in [("b", 23.2), ("enemy", 20.)] {
+    for (owner, expected) in [(UnitId(1), 23.2), (UnitId(3), 20.)] {
         let mut s = scene();
         s.max_actions = 1;
         s.mechanics.modifier_definitions.insert(
@@ -106,7 +110,7 @@ fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
         ));
         s.mechanics
             .dynamic_values
-            .entry("a".into())
+            .entry(UnitId(0))
             .or_default()
             .insert("ratio".into(), 2.);
         s.allies[0].actions = vec![action(
@@ -123,7 +127,7 @@ fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
             ],
         )];
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "enemy").hp, 1000. - 10. - expected);
+        close(state(&r, UnitId(3)).hp, 1000. - 10. - expected);
     }
 }
 #[test]
@@ -131,13 +135,13 @@ fn stacked_and_independent_dots_use_original_sources_and_live_resistance() {
     let mut s = scene();
     s.mechanics
         .element_profiles
-        .get_mut("enemy")
+        .get_mut(&UnitId(3))
         .unwrap()
         .resistance
         .insert(Thunder, 0.2);
     let r = simulate(&s, 1).unwrap();
-    close(state(&r, "enemy").hp, 1000. - 30. * 0.8 * 2.5 - 60. * 2.);
-    assert_eq!(state(&r, "enemy").modifiers.len(), 5);
+    close(state(&r, UnitId(3)).hp, 1000. - 30. * 0.8 * 2.5 - 60. * 2.);
+    assert_eq!(state(&r, UnitId(3)).modifiers.len(), 5);
 }
 #[cfg(feature = "diagnostics")]
 #[test]
@@ -147,7 +151,15 @@ fn detonation_keeps_actor_and_does_not_roll_crit() {
     let r = battle_core::diagnostics::simulate(&s, 1, true).unwrap();
     let hits: Vec<_> = r.events.iter().filter(|e| e.kind == "damage").collect();
     assert_eq!(hits.len(), 7);
-    for (hit, owner) in hits.iter().zip(["a", "b", "a", "a", "b", "b", "b"]) {
+    for (hit, owner) in hits.iter().zip([
+        EventId::Unit(UnitId(0)),
+        EventId::Unit(UnitId(1)),
+        EventId::Unit(UnitId(0)),
+        EventId::Unit(UnitId(0)),
+        EventId::Unit(UnitId(1)),
+        EventId::Unit(UnitId(1)),
+        EventId::Unit(UnitId(1)),
+    ]) {
         assert_eq!(hit.actor, owner);
         assert_eq!(hit.critical, Some(false));
         assert_eq!(hit.attack_type, Some(AttackType::Dot));
@@ -172,8 +184,8 @@ fn instant_dot_has_no_timer_and_detonations_preserve_both_ticks() {
         },
     );
     let r = simulate(&s, 1).unwrap();
-    close(state(&r, "enemy").hp, 1000. - 198. - 15. - 180. - 180.);
-    assert!(state(&r, "enemy").modifiers.is_empty());
+    close(state(&r, UnitId(3)).hp, 1000. - 198. - 15. - 180. - 180.);
+    assert!(state(&r, UnitId(3)).modifiers.is_empty());
 }
 #[test]
 fn direct_hit_applies_shock_but_each_dot_only_resolves_damage() {
@@ -216,14 +228,14 @@ fn direct_hit_applies_shock_but_each_dot_only_resolves_damage() {
             else_effects: vec![],
         };
         for (owner, event, effect) in [
-            ("a", BattleEvent::Hit, hit_damage),
-            ("b", BattleEvent::DamageResolved, count),
-            ("trigger", BattleEvent::DamageResolved, dot),
+            (UnitId(0), BattleEvent::Hit, hit_damage),
+            (UnitId(1), BattleEvent::DamageResolved, count),
+            (UnitId(2), BattleEvent::DamageResolved, dot),
         ] {
             s.mechanics.triggers.push(Trigger {
                 owner: owner.into(),
                 event,
-                subject: Some("a".into()),
+                subject: Some(UnitId(0).into()),
                 action: None,
                 uses: 0,
                 effects: vec![effect],
@@ -232,10 +244,10 @@ fn direct_hit_applies_shock_but_each_dot_only_resolves_damage() {
             });
         }
         let r = simulate(&s, 1).unwrap();
-        close(state(&r, "enemy").hp, 1000. - 5. - 10.);
-        close(state(&r, "a").energy, 5.);
-        close(state(&r, "b").energy, 2.);
-        close(state(&r, "trigger").energy, 1.);
+        close(state(&r, UnitId(3)).hp, 1000. - 5. - 10.);
+        close(state(&r, UnitId(0)).energy, 5.);
+        close(state(&r, UnitId(1)).energy, 2.);
+        close(state(&r, UnitId(2)).energy, 1.);
     }
 }
 
@@ -249,18 +261,16 @@ fn reviving_cancels_remaining_sources() {
         av_penalty: 0.,
     });
     s.allies[2].actions[0].effects = vec![detonate(1., None)];
-    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 500.);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(3)).hp, 500.);
 }
 #[test]
 fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
     let mut s = scene();
 
     s.waves[0][0].stats.toughness_broken = false;
-    s.mechanics.toughness.insert("enemy".into(), 10.);
-    s.mechanics.max_toughness.insert("enemy".into(), 20.);
-    s.mechanics
-        .natural_weaknesses
-        .insert("enemy".into(), vec![Fire]);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
+    s.mechanics.natural_weaknesses.insert(UnitId(1), vec![Fire]);
     s.max_av = 235.;
     s.ally_skill_points.initial = 1;
     let mut skill = action(
@@ -287,10 +297,16 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
     skill.sp_cost = 1;
     s.allies[0].actions = vec![skill, idle()];
     s.allies.truncate(1);
+    s.waves[0][0].id = UnitId(1);
+    let enemy = s.mechanics.element_profiles.remove(&UnitId(3)).unwrap();
+    s.mechanics
+        .element_profiles
+        .retain(|id, _| *id == UnitId(0));
+    s.mechanics.element_profiles.insert(UnitId(1), enemy);
     let r = simulate(&s, 1).unwrap();
     // 首次击破 200，立即两倍，之后自然跳两次。
-    close(state(&r, "enemy").hp, 1000. - 200. - 4. * 110.);
-    assert!(state(&r, "enemy").modifiers.is_empty());
+    close(state(&r, UnitId(1)).hp, 1000. - 200. - 4. * 110.);
+    assert!(state(&r, UnitId(1)).modifiers.is_empty());
 }
 
 #[test]
@@ -301,9 +317,9 @@ fn detonating_inside_opening_listener_does_not_expire_unprocessed_dots() {
     s.allies[0].stats.speed = 190.;
     s.allies[2].actions = vec![idle()];
     s.mechanics.triggers.push(Trigger {
-        owner: "trigger".into(),
+        owner: UnitId(2).into(),
         event: BattleEvent::BeforeDotDamage,
-        subject: Some("enemy".into()),
+        subject: Some(UnitId(3).into()),
         action: None,
         uses: 1,
         effects: vec![apply("fire"), detonate(2., None)],
@@ -311,7 +327,7 @@ fn detonating_inside_opening_listener_does_not_expire_unprocessed_dots() {
         duration: 0,
     });
     let r = simulate(&s, 1).unwrap();
-    let target = state(&r, "enemy");
+    let target = state(&r, UnitId(3));
     // 新挂的火伤参加本次引爆，首次自然跳伤留给下回合。
     close(target.hp, 1000. - 3. * 90. - 2. * 99.);
     assert_eq!(target.modifiers.len(), 6);
@@ -383,7 +399,7 @@ fn periodic_damage_stops_on_the_old_health_bar_before_the_boss_acts() {
     s.allies[2].actions = vec![idle()];
     s.waves[0][0].initial_hp = 2.;
     s.mechanics.enemy_phases.insert(
-        "enemy".into(),
+        UnitId(3),
         vec![EnemyPhase {
             max_hp: 500.,
             toughness: None,
@@ -395,9 +411,9 @@ fn periodic_damage_stops_on_the_old_health_bar_before_the_boss_acts() {
         }],
     );
     let r = simulate(&s, 1).unwrap();
-    let boss = state(&r, "enemy");
+    let boss = state(&r, UnitId(3));
     assert_eq!(boss.phase, 2);
     close(boss.hp, 500.);
     assert!(boss.modifiers.is_empty());
-    close(state(&r, "a").hp, 983.);
+    close(state(&r, UnitId(0)).hp, 983.);
 }

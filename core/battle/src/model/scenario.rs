@@ -138,7 +138,7 @@ pub struct AssistSkill {
     pub self_use: crate::variables::ValueKey,
     /// 名单下标从 1 开始，0 表示未匹配。
     pub partner_index: crate::variables::ValueKey,
-    pub partners: Vec<String>,
+    pub partners: Vec<UnitId>,
     pub self_free: bool,
     pub extra_turn: bool,
     pub all_extra: bool,
@@ -153,7 +153,7 @@ pub struct AssistSkill {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct Transformation {
-    pub entity_id: String,
+    pub entity_id: UnitId,
     pub entity_actions: Vec<Action>,
     pub enter_effects: Vec<Effect>,
     /// 归队时写回原主的变量。
@@ -232,7 +232,7 @@ impl BasicEnhancement {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct MindControl {
-    pub owner: String,
+    pub owner: UnitId,
     pub mutual: String,
     pub self_harm: String,
     pub action: Action,
@@ -309,8 +309,8 @@ pub struct DynamicValueRule {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 仅用于自动选择友方的评分。升格时为指定实例叠加额外权重。
 pub struct AllyPreference {
-    pub weights: BTreeMap<String, f64>,
-    pub promoted: Option<(String, f64)>,
+    pub weights: BTreeMap<UnitId, f64>,
+    pub promoted: Option<(UnitId, f64)>,
     /// 按目标输出权重抽取一人后增加的分数，手动指定时跳过抽取。
     pub random_bonus: Option<f64>,
 }
@@ -330,32 +330,32 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub charge_sequences: BTreeMap<String, ChargeSequence>,
+    pub charge_sequences: BTreeMap<UnitId, ChargeSequence>,
     /// 以持有者实例登记锁定同一目标的连续攻击。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub combo_sequences: BTreeMap<String, ComboSequence>,
+    pub combo_sequences: BTreeMap<UnitId, ComboSequence>,
     /// 按实际施放者 ID 登记的共享助战技。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub assist_skills: BTreeMap<String, AssistSkill>,
+    pub assist_skills: BTreeMap<UnitId, AssistSkill>,
     /// 按完整敌方阵容配置击败权重。空表按每个实例一份计算。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub challenge_weights: std::collections::BTreeMap<String, u32>,
+    pub challenge_weights: std::collections::BTreeMap<UnitId, u32>,
     /// 挑战上限降低的百分点，读取指定队员的持久变量。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub challenge_reduction: Option<(String, crate::variables::ValueKey)>,
-    /// 由施放者控制出入场的常驻召唤轴，值为开战时是否在场。
+    pub challenge_reduction: Option<(UnitId, crate::variables::ValueKey)>,
+    /// 按召唤轴名登记可控的常驻召唤物，值为开战时是否在场。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
@@ -366,7 +366,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub transformations: std::collections::BTreeMap<String, Transformation>,
+    pub transformations: std::collections::BTreeMap<UnitId, Transformation>,
     /// 本场参战时运营层已确定的羁绊人数和门槛，按运营目录下标排列。
     #[cfg_attr(
         feature = "diagnostics",
@@ -378,19 +378,19 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub basic_enhancements: std::collections::BTreeMap<String, BasicEnhancement>,
+    pub basic_enhancements: std::collections::BTreeMap<UnitId, BasicEnhancement>,
     /// 按施放者 ID 指定普攻优先消耗的自身状态，每层抵扣一点战技点。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub skill_point_substitutes: std::collections::BTreeMap<String, String>,
+    pub skill_point_substitutes: std::collections::BTreeMap<UnitId, String>,
     /// 持有指定状态时战技免付战技点，状态的消耗时机由角色动作定义。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub free_skill_modifiers: BTreeMap<String, String>,
+    pub free_skill_modifiers: BTreeMap<UnitId, String>,
     /// 有限敌人队列的在场槽位数。启用时容量须为正，所有敌人按顺序列在唯一一波中。
     #[cfg_attr(
         feature = "diagnostics",
@@ -402,7 +402,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub enemy_phases: std::collections::BTreeMap<String, Vec<EnemyPhase>>,
+    pub enemy_phases: std::collections::BTreeMap<UnitId, Vec<EnemyPhase>>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -413,31 +413,31 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub mind_control_resistant: std::collections::BTreeSet<String>,
+    pub mind_control_resistant: std::collections::BTreeSet<UnitId>,
     /// 自妨候补实例。可互妨时仍参加互妨抽取，其他自妨候选为空时参加自妨抽取。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub mind_control_fallback: std::collections::BTreeSet<String>,
+    pub mind_control_fallback: std::collections::BTreeSet<UnitId>,
     /// 受控怪魅惑技能的伤害段数。按敌方实例 ID 配置，缺省一段。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub mind_control_hits: std::collections::BTreeMap<String, u8>,
+    pub mind_control_hits: std::collections::BTreeMap<UnitId, u8>,
     /// 完全排除于心控和互妨攻击选人的敌方实例。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub mind_control_excluded: std::collections::BTreeSet<String>,
+    pub mind_control_excluded: std::collections::BTreeSet<UnitId>,
     /// 我方单位收到治疗或护盾时，按给定倍率和单次上限改为自身耗血。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub support_costs: std::collections::BTreeMap<String, SupportCost>,
+    pub support_costs: std::collections::BTreeMap<UnitId, SupportCost>,
     /// 首批在场敌人直接失去的生命，以各自生命上限的百分比给出。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub opening_enemy_hp_loss_percent: u16,
@@ -453,7 +453,7 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub shield_bonuses:
-        std::collections::BTreeMap<String, std::collections::BTreeMap<u32, ShieldBonuses>>,
+        std::collections::BTreeMap<UnitId, std::collections::BTreeMap<u32, ShieldBonuses>>,
     /// 新敌人初始行动距离的可选延迟比例，等概率抽取。空表沿用默认距离。
     #[cfg_attr(
         feature = "diagnostics",
@@ -471,25 +471,25 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub supply_only_memosprites: std::collections::BTreeSet<String>,
+    pub supply_only_memosprites: std::collections::BTreeSet<UnitId>,
     /// 代偿其他友方致命损血的忆灵及其耗血倍率，按忆灵实例编号索引。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub memosprite_lethal_guards: BTreeMap<String, f64>,
+    pub memosprite_lethal_guards: BTreeMap<UnitId, f64>,
     /// 按守护者实例编号登记。多个守护者按队伍顺序检查，本次仅支付一份费用。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub front_lethal_guards: BTreeMap<String, FrontLethalGuard>,
+    pub front_lethal_guards: BTreeMap<UnitId, FrontLethalGuard>,
     /// 按忆灵实例编号登记的连续吐息选招规则。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub breath_sequences: BTreeMap<String, BreathSequence>,
+    pub breath_sequences: BTreeMap<UnitId, BreathSequence>,
     /// 按忆灵、状态和方向配置共享或复制规则。
     #[cfg_attr(
         feature = "diagnostics",
@@ -501,7 +501,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub memosprite_inheritance: std::collections::BTreeMap<String, Vec<MemospriteInheritance>>,
+    pub memosprite_inheritance: std::collections::BTreeMap<UnitId, Vec<MemospriteInheritance>>,
     /// Traditional summons configured for the starting allied roster.
     #[cfg_attr(
         feature = "diagnostics",
@@ -529,7 +529,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub elation_skills: BTreeMap<String, ElationSkillRules>,
+    pub elation_skills: BTreeMap<UnitId, ElationSkillRules>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -553,13 +553,13 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub reporter_photos: std::collections::BTreeMap<String, String>,
+    pub reporter_photos: std::collections::BTreeMap<UnitId, String>,
     /// Explicit immutable natural weaknesses. Missing units remain unknown.
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub natural_weaknesses: std::collections::BTreeMap<String, Vec<crate::elements::Element>>,
+    pub natural_weaknesses: std::collections::BTreeMap<UnitId, Vec<crate::elements::Element>>,
     /// Weakness contributions owned by the corresponding active modifier instance.
     #[cfg_attr(
         feature = "diagnostics",
@@ -568,14 +568,7 @@ pub struct Mechanics {
     pub modifier_weaknesses: std::collections::BTreeMap<String, Vec<crate::elements::Element>>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的七元素面板。
-    pub element_profiles: std::collections::BTreeMap<String, crate::elements::ElementProfile>,
-    /// 同名敌人的基础抗性不一致时，记录装配中需按入场实例取值的缺省元素。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "BTreeMap::is_empty")
-    )]
-    pub(crate) instance_resistance_elements:
-        BTreeMap<String, std::collections::BTreeSet<crate::elements::Element>>,
+    pub element_profiles: std::collections::BTreeMap<UnitId, crate::elements::ElementProfile>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 本场共用的属性状态规则，按状态 ID 关联。
     pub modifier_definitions:
@@ -621,23 +614,29 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub base_attack: std::collections::BTreeMap<String, f64>,
+    pub base_attack: std::collections::BTreeMap<UnitId, f64>,
     /// 速度增幅的计算基数。入场速度仍使用 Stats.speed。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub base_speed: std::collections::BTreeMap<String, f64>,
+    pub base_speed: std::collections::BTreeMap<UnitId, f64>,
     /// Unmodified base defense by unit ID for in-battle defense ratio changes.
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub base_defense: std::collections::BTreeMap<String, f64>,
+    pub base_defense: std::collections::BTreeMap<UnitId, f64>,
+    /// 施放者按目标实例登记的有限非负选敌分数。缺项时由选择规则决定是否参加抽取。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub target_scores: std::collections::BTreeMap<UnitId, std::collections::BTreeMap<UnitId, f64>>,
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<
-        String,
+        UnitId,
         std::collections::BTreeMap<crate::variables::ValueKey, f64>,
     >,
     /// 各实例的私有变量布局。初值统一取自 dynamic_values，同一键的初值和局部槽共享数值。
@@ -645,7 +644,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub(crate) variable_keys: BTreeMap<String, crate::variables::VariableLayout>,
+    pub(crate) variable_keys: BTreeMap<UnitId, crate::variables::VariableLayout>,
     /// Empty uses one cycle of max_av. Otherwise their sum must equal max_av.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub cycles: Vec<f64>,
@@ -694,128 +693,128 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub ally_target_actions: std::collections::BTreeMap<UnitId, std::collections::BTreeSet<String>>,
     /// Basic and Skill actions reserved for explicit requests.
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub request_only_actions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub request_only_actions: BTreeMap<UnitId, std::collections::BTreeSet<String>>,
     /// 允许手动选择所有可选友方，自动操作按施放者与招式读取偏好。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub ally_preferences: BTreeMap<String, BTreeMap<String, AllyPreference>>,
+    pub ally_preferences: BTreeMap<UnitId, BTreeMap<String, AllyPreference>>,
     /// 施放者实例和动作对应的额外选友规则。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub ally_action_rules: BTreeMap<String, BTreeMap<String, AllyActionRule>>,
+    pub ally_action_rules: BTreeMap<UnitId, BTreeMap<String, AllyActionRule>>,
     /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub ally_target_weights: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>,
+    pub ally_target_weights: BTreeMap<UnitId, BTreeMap<String, BTreeMap<UnitId, f64>>>,
     /// 优先选择首领和精英，同级优先持有指定状态的目标。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub strong_enemy_targets: BTreeMap<String, BTreeMap<String, String>>,
+    pub strong_enemy_targets: BTreeMap<UnitId, BTreeMap<String, String>>,
     /// 按队员与动作登记自动选敌的属性和评分权重，仅在省略主目标时使用。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub break_blast_targets: BTreeMap<String, BTreeMap<String, BlastScoring>>,
+    pub break_blast_targets: BTreeMap<UnitId, BTreeMap<String, BlastScoring>>,
     /// 按施放者和动作登记的分段选敌评分。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub enemy_scores: BTreeMap<String, BTreeMap<String, EnemyScore>>,
+    pub enemy_scores: BTreeMap<UnitId, BTreeMap<String, EnemyScore>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub enemy_target_modifiers:
-        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+        std::collections::BTreeMap<UnitId, std::collections::BTreeMap<String, String>>,
     /// 不参加自然回合，仍可响应插入请求和施放终结技。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub inactive_turns: std::collections::BTreeSet<String>,
+    pub inactive_turns: std::collections::BTreeSet<UnitId>,
     /// 这些单位的终结技由效果请求施放，手动与自动选招均跳过。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub trigger_only_ultimates: std::collections::BTreeSet<String>,
+    pub trigger_only_ultimates: std::collections::BTreeSet<UnitId>,
     /// 这些单位取得额外回合时，先执行请求再开放终结技插入窗口。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub uninterruptible_extra_turns: std::collections::BTreeSet<String>,
+    pub uninterruptible_extra_turns: std::collections::BTreeSet<UnitId>,
     /// 指定执行者行动结束时也扣自身回合。同名动作和关联召唤物各自计时。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub turn_ticks_on_actor: std::collections::BTreeSet<String>,
+    pub turn_ticks_on_actor: std::collections::BTreeSet<UnitId>,
     /// 这些单位在我方行动期间暂缓自动终结技，保留手动插入窗口。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub auto_wait_for_team_action: std::collections::BTreeSet<String>,
+    pub auto_wait_for_team_action: std::collections::BTreeSet<UnitId>,
     /// 自动选招时，持有指定状态的队员跳过对应招式。手动操作仍可刷新。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub auto_skip_with_modifier: BTreeMap<String, BTreeMap<String, String>>,
+    pub auto_skip_with_modifier: BTreeMap<UnitId, BTreeMap<String, String>>,
     /// 限制同单位、同动作的状态跳过规则。战技点低于阈值时才跳过，达到阈值时可刷新。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub auto_skip_below_sp: BTreeMap<String, BTreeMap<String, u8>>,
+    pub auto_skip_below_sp: BTreeMap<UnitId, BTreeMap<String, u8>>,
     /// 按施放者和群攻动作登记自动评分，手动选招与额外施放不读取该表。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub auto_marked_attacks: BTreeMap<String, BTreeMap<String, AutoMarkedAttack>>,
+    pub auto_marked_attacks: BTreeMap<UnitId, BTreeMap<String, AutoMarkedAttack>>,
     /// 按施放者和动作登记扩散战技的自动选招规则。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub auto_blast_attacks: BTreeMap<String, BTreeMap<String, AutoBlastAttack>>,
+    pub auto_blast_attacks: BTreeMap<UnitId, BTreeMap<String, AutoBlastAttack>>,
     /// 以当前最低生命比例为依据，按施放者与动作分别配置自动治疗。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub auto_healing: BTreeMap<String, BTreeMap<String, AutoHeal>>,
+    pub auto_healing: BTreeMap<UnitId, BTreeMap<String, AutoHeal>>,
     /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub action_modifier_requirements: BTreeMap<String, BTreeMap<String, (String, bool)>>,
+    pub action_modifier_requirements: BTreeMap<UnitId, BTreeMap<String, (String, bool)>>,
     /// 这些队员在外部决策模式下也自动行动和插入终结技。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub automatic_allies: std::collections::BTreeSet<String>,
+    pub automatic_allies: std::collections::BTreeSet<UnitId>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 默认优先级（零）的监听器，按登记顺序执行。
     pub triggers: Vec<Trigger>,
@@ -830,13 +829,13 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub insert_abilities: BTreeMap<String, BTreeMap<String, InsertAbilityRule>>,
+    pub insert_abilities: BTreeMap<UnitId, BTreeMap<String, InsertAbilityRule>>,
     /// 按执行者声明的插入行动顺序。未指定的终结技和额外回合使用普通优先级。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub insert_action_priorities: BTreeMap<String, Vec<InsertActionRule>>,
+    pub insert_action_priorities: BTreeMap<UnitId, Vec<InsertActionRule>>,
     /// 参战队员在战场结算后持续检查的条件。
     #[cfg_attr(
         feature = "diagnostics",
@@ -845,53 +844,53 @@ pub struct Mechanics {
     pub persistent_listeners: Vec<PersistentListener>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 单位当前韧性或按单位关联的初始韧性。
-    pub toughness: std::collections::BTreeMap<String, f64>,
+    pub toughness: std::collections::BTreeMap<UnitId, f64>,
     /// 按单位 ID 组装的击破公式用最大韧性，与其 `stance_unit` 同单位。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub max_toughness: std::collections::BTreeMap<String, f64>,
+    pub max_toughness: std::collections::BTreeMap<UnitId, f64>,
     /// 精英及首领使用对应的裂伤比例和风化层数。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub elite_enemies: std::collections::BTreeSet<String>,
+    pub elite_enemies: std::collections::BTreeSet<UnitId>,
     /// 明确标记的首领，包含没有阶段切换的首领。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub boss_enemies: std::collections::BTreeSet<String>,
+    pub boss_enemies: std::collections::BTreeSet<UnitId>,
     /// Enemies that restore their main gauge during a natural turn opening.
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
-    pub toughness_recovery: std::collections::BTreeSet<String>,
+    pub toughness_recovery: std::collections::BTreeSet<UnitId>,
     /// 按实例 ID 绑定终结技资源。每个持有者共用一份余额，所有终结技的普通能量费用须为零。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub resources: std::collections::BTreeMap<String, ResourceDefinition>,
+    pub resources: std::collections::BTreeMap<UnitId, ResourceDefinition>,
     /// 指定变身前的终结技门槛，变身后替换普攻并停用战技。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     #[cfg_attr(feature = "diagnostics", serde(rename = "ultimate_forms"))]
-    pub resource_forms: std::collections::BTreeMap<String, UltimateForm>,
+    pub resource_forms: std::collections::BTreeMap<UnitId, UltimateForm>,
     /// 按角色实例登记额外容量所需的修饰与生效时的终结技资源上限。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub resource_overflow: BTreeMap<String, (String, f64)>,
+    pub resource_overflow: BTreeMap<UnitId, (String, f64)>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
-    pub ultimate_priority: std::collections::BTreeMap<String, i32>,
+    pub ultimate_priority: std::collections::BTreeMap<UnitId, i32>,
     /// Explicit tie policy pending game observation; never inferred from numeric values.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub larger_priority_first: bool,
@@ -979,11 +978,10 @@ pub struct UltimateForm {
 impl Scenario {
     pub(crate) fn validate_basic_enhancements(&self) -> Result<(), String> {
         for (owner, rule) in &self.mechanics.basic_enhancements {
-            let mut units = self.allies.iter().filter(|unit| unit.id == *owner);
-            if !units
-                .next()
+            if !self
+                .allies
+                .get(owner.index())
                 .is_some_and(|unit| rule.valid_for(&unit.actions))
-                || units.next().is_some()
             {
                 return Err(format!("invalid basic enhancement for {owner:?}"));
             }
@@ -993,8 +991,7 @@ impl Scenario {
 
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
         for (id, rule) in &self.mechanics.resources {
-            if id.trim().is_empty()
-                || !rule.maximum.is_finite()
+            if !rule.maximum.is_finite()
                 || !(0.0..=rule.maximum).contains(&rule.initial)
                 || !(rule.threshold > 0. && rule.threshold <= rule.maximum)
                 || rule
@@ -1043,24 +1040,23 @@ impl Scenario {
                     .resources
                     .get(id)
                     .is_some_and(|r| (r.threshold..=r.maximum).contains(&form.initial_threshold))
-                || !self.allies.iter().any(|u| {
-                    u.id == *id
-                        && u.actions
-                            .iter()
-                            .any(|a| a.kind == ActionKind::Basic && a.id == form.enhanced_basic)
+                || !self.allies.get(id.index()).is_some_and(|u| {
+                    u.actions
+                        .iter()
+                        .any(|a| a.kind == ActionKind::Basic && a.id == form.enhanced_basic)
                 })
             {
                 return Err(format!("invalid ultimate form for {id:?}"));
             }
         }
         for id in self.mechanics.resources.keys() {
-            let mut matching = self
-                .allies
-                .iter()
-                .chain(self.waves.iter().flatten())
-                .chain(self.mechanics.memosprites.iter().map(|s| &s.unit))
-                .filter(|u| u.id == *id);
-            let Some(unit) = matching.next().filter(|_| matching.next().is_none()) else {
+            let Some(unit) = self.allies.get(id.index()).or_else(|| {
+                self.waves
+                    .iter()
+                    .flatten()
+                    .chain(self.mechanics.memosprites.iter().map(|s| &s.unit))
+                    .find(|u| u.id == *id)
+            }) else {
                 return Err(format!("ultimate resource needs a unique unit {id:?}"));
             };
             let mut ultimates = unit
@@ -1144,7 +1140,7 @@ impl SupportCost {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct HpOccupation {
-    pub owner: String,
+    pub owner: UnitId,
     pub loss_ratio: f64,
     pub minimum: f64,
     pub phase_retention: f64,
@@ -1152,19 +1148,12 @@ pub struct HpOccupation {
 
     /// 禁止占据生命的目标，包括仍由共享生命主单位承受损血的从属单位。
     #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub excluded: std::collections::BTreeSet<String>,
+    pub excluded: std::collections::BTreeSet<UnitId>,
 }
 
 impl HpOccupation {
-    pub(crate) fn validate(&self, scene: &Scenario) -> Result<usize, String> {
-        let index = scene
-            .allies
-            .iter()
-            .position(|u| u.id == self.owner)
-            .ok_or("missing HP occupation owner")?;
-        if !scene.is_participant(index)
-            || self.owner.trim().is_empty()
-            || scene.allies[index + 1..].iter().any(|u| u.id == self.owner)
+    pub(crate) fn validate(&self, scene: &Scenario) -> Result<(), String> {
+        if !scene.is_participant(self.owner.index())
             || !(0.0..=1.0).contains(&self.loss_ratio)
             || !(0.0..=1.0).contains(&self.phase_retention)
             || !(0.0..1.0).contains(&self.phase_limit)
@@ -1173,7 +1162,12 @@ impl HpOccupation {
             return Err("invalid HP occupation rule".into());
         }
 
-        Ok(index)
+        for &id in &self.excluded {
+            if scene.enemy(id).is_none() {
+                return Err(format!("unknown enemy {id} in hp_occupation.excluded"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1222,7 +1216,6 @@ impl Default for Mechanics {
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
-            instance_resistance_elements: Default::default(),
             modifier_definitions: Default::default(),
             status_rules: Default::default(),
             damage_shares: Default::default(),
@@ -1233,6 +1226,7 @@ impl Default for Mechanics {
             base_attack: Default::default(),
             base_speed: Default::default(),
             base_defense: Default::default(),
+            target_scores: Default::default(),
             dynamic_values: Default::default(),
             variable_keys: Default::default(),
             cycles: vec![],
@@ -1306,8 +1300,10 @@ pub struct Starskiff {
     pub id: String,
     /// Effective panel, including the event's final speed.
     pub stats: Stats,
+    /// 星槎的元素加成独立于场上单位。
+    pub element_profile: crate::elements::ElementProfile,
     /// IDs of eligible starting allies. Their traditional summons also contribute.
-    pub members: Vec<String>,
+    pub members: Vec<UnitId>,
     /// Assembled base damage per opponent for the Fire portion.
     pub fire_base_damage: f64,
     /// Raw fleet trait level. The extra split is enabled from level two.

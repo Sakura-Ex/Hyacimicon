@@ -18,7 +18,7 @@ fn remove(id: &str, all: bool) -> Effect {
         target: Target::EnemyLowestHp,
     }
 }
-fn mount(owner: &str, effects: Vec<Effect>) -> Trigger {
+fn mount(owner: UnitId, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event: BattleEvent::BattleStart,
@@ -32,10 +32,7 @@ fn mount(owner: &str, effects: Vec<Effect>) -> Trigger {
 }
 fn install(s: &mut Scenario, id: &str, elements: Vec<Element>, lifetime: Option<Lifetime>) {
     for u in s.allies.iter().chain(s.waves.iter().flatten()) {
-        s.mechanics
-            .natural_weaknesses
-            .entry(u.id.clone())
-            .or_default();
+        s.mechanics.natural_weaknesses.entry(u.id).or_default();
     }
     s.mechanics.modifier_weaknesses.insert(id.into(), elements);
     s.mechanics.modifier_definitions.insert(
@@ -51,23 +48,23 @@ fn install(s: &mut Scenario, id: &str, elements: Vec<Element>, lifetime: Option<
 
 #[test]
 fn natural_and_attached_weaknesses_are_unioned_without_implicit_resistance_change() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "hit",
         vec![add("all"), damage(100.0, Target::AbilityTarget)],
     )];
-    let mut e = unit("e", 1.0);
+    let mut e = unit(UnitId(1), 1.0);
     e.stats.resistance = 0.2;
     let mut s = scenario(vec![a], vec![vec![e]]);
     install(&mut s, "all", Element::ALL.to_vec(), None);
     s.mechanics
         .natural_weaknesses
-        .insert("e".into(), vec![Element::Wind, Element::Fire]);
+        .insert(UnitId(1), vec![Element::Wind, Element::Fire]);
     s.max_actions = 1;
     let input = s;
     for trace in [false, true] {
         let r = simulate(&input, 3, trace).unwrap();
-        let e = state(&r, "e");
+        let e = state(&r, UnitId(1));
         let w = e.weaknesses.as_ref().unwrap();
         assert_eq!(w.natural.len(), 2);
         assert_eq!(w.attached.len(), 7);
@@ -78,26 +75,29 @@ fn natural_and_attached_weaknesses_are_unioned_without_implicit_resistance_chang
 
 #[test]
 fn refresh_and_source_removal_preserve_other_sources_and_natural_weaknesses() {
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action("remove_own", vec![remove("wind", false)])];
-    let mut s = scenario(vec![a, unit("b", 1.0)], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(
+        vec![a, unit(UnitId(1), 1.0)],
+        vec![vec![unit(UnitId(2), 1.0)]],
+    );
     install(&mut s, "wind", vec![Element::Wind], None);
     s.mechanics
         .natural_weaknesses
-        .insert("e".into(), vec![Element::Fire]);
+        .insert(UnitId(2), vec![Element::Fire]);
     s.mechanics.triggers = vec![
-        mount("a", vec![add("wind"), add("wind")]),
-        mount("b", vec![add("wind")]),
+        mount(UnitId(0), vec![add("wind"), add("wind")]),
+        mount(UnitId(1), vec![add("wind")]),
     ];
     s.max_actions = 1;
     let r = simulate(&s.clone(), 0, true).unwrap();
-    let e = state(&r, "e");
+    let e = state(&r, UnitId(2));
     assert_eq!(e.modifiers.len(), 1);
-    assert_eq!(e.modifiers[0].source, "b");
+    assert_eq!(e.modifiers[0].source, EventId::Unit(UnitId(1)));
     assert_eq!(e.weaknesses.as_ref().unwrap().all.len(), 2);
     s.allies[0].actions[0].effects.push(remove("wind", true));
     let r = simulate(&s, 0, true).unwrap();
-    let w = state(&r, "e").weaknesses.as_ref().unwrap();
+    let w = state(&r, UnitId(2)).weaknesses.as_ref().unwrap();
     assert!(w.attached.is_empty());
     assert_eq!(w.all, [Element::Fire].into());
     let counts: Vec<_> = r
@@ -111,7 +111,10 @@ fn refresh_and_source_removal_preserve_other_sources_and_natural_weaknesses() {
 
 #[test]
 fn owner_expiry_is_observed_before_same_event_listener_attaches_another_element() {
-    let mut s = scenario(vec![unit("a", 1.0)], vec![vec![unit("e", 100.0)]]);
+    let mut s = scenario(
+        vec![unit(UnitId(0), 1.0)],
+        vec![vec![unit(UnitId(1), 100.0)]],
+    );
     install(
         &mut s,
         "wind",
@@ -125,13 +128,13 @@ fn owner_expiry_is_observed_before_same_event_listener_attaches_another_element(
     install(&mut s, "ice", vec![Element::Ice], None);
     s.mechanics
         .natural_weaknesses
-        .insert("e".into(), vec![Element::Physical]);
+        .insert(UnitId(1), vec![Element::Physical]);
     s.mechanics.triggers = vec![
-        mount("a", vec![add("wind")]),
+        mount(UnitId(0), vec![add("wind")]),
         Trigger {
-            owner: "a".into(),
+            owner: EventId::Unit(UnitId(0)),
             event: BattleEvent::TurnEnd,
-            subject: Some("e".into()),
+            subject: Some(EventId::Unit(UnitId(1))),
             action: None,
             uses: 1,
             effects: vec![add("ice")],
@@ -156,7 +159,7 @@ fn owner_expiry_is_observed_before_same_event_listener_attaches_another_element(
         serde_json::to_value(&r).unwrap(),
         serde_json::to_value(&automatic).unwrap()
     );
-    let w = state(&r, "e").weaknesses.as_ref().unwrap();
+    let w = state(&r, UnitId(1)).weaknesses.as_ref().unwrap();
     assert_eq!(w.all, [Element::Physical, Element::Ice].into());
     let counts: Vec<_> = r
         .events
@@ -170,8 +173,8 @@ fn owner_expiry_is_observed_before_same_event_listener_attaches_another_element(
 #[test]
 fn simultaneous_expiry_records_one_change_per_unit_after_all_expirations() {
     let mut s = scenario(
-        vec![unit("a", 200.)],
-        vec![["covered", "natural", "empty", "unknown"]
+        vec![unit(UnitId(0), 200.)],
+        vec![[UnitId(1), UnitId(2), UnitId(3), UnitId(4)]
             .map(|id| unit(id, 1.))
             .to_vec()],
     );
@@ -191,14 +194,17 @@ fn simultaneous_expiry_records_one_change_per_unit_after_all_expirations() {
     }
     s.mechanics
         .natural_weaknesses
-        .insert("natural".into(), vec![Element::Wind, Element::Ice]);
-    s.mechanics.natural_weaknesses.remove("unknown");
+        .insert(UnitId(2), vec![Element::Wind, Element::Ice]);
+    s.mechanics.natural_weaknesses.remove(&UnitId(4));
     let all = |id: &str| Effect::AddModifier {
         id: id.into(),
         stacks: Expression::Constant { value: 1. },
         target: Target::AllEnemies,
     };
-    s.mechanics.triggers = vec![mount("a", vec![add("permanent"), all("ice"), all("wind")])];
+    s.mechanics.triggers = vec![mount(
+        UnitId(0),
+        vec![add("permanent"), all("ice"), all("wind")],
+    )];
     let r = simulate(&s, 0, true).unwrap();
     let expired: Vec<_> = r
         .events
@@ -212,13 +218,19 @@ fn simultaneous_expiry_records_one_change_per_unit_after_all_expirations() {
         .filter(|e| e.kind == "weakness_count" && e.index > expired[0].index)
         .map(|e| {
             assert!(e.index > expired[7].index);
-            (e.actor.as_str(), e.amount.unwrap())
+            (e.actor.clone(), e.amount.unwrap())
         })
         .collect();
     // 第一名仍持有全部附加弱点。第二名失去的附加弱点和自然弱点重合。
-    assert_eq!(counts, [("natural", 2.), ("empty", 0.)]);
     assert_eq!(
-        state(&r, "covered")
+        counts,
+        [
+            (EventId::Unit(UnitId(2)), 2.),
+            (EventId::Unit(UnitId(3)), 0.)
+        ]
+    );
+    assert_eq!(
+        state(&r, UnitId(1))
             .weaknesses
             .as_ref()
             .unwrap()
@@ -226,13 +238,13 @@ fn simultaneous_expiry_records_one_change_per_unit_after_all_expirations() {
             .len(),
         7
     );
-    assert!(state(&r, "unknown").weaknesses.is_none());
+    assert!(state(&r, UnitId(4)).weaknesses.is_none());
 }
 
 #[test]
 fn automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats() {
     use battle_core::{decision::Automatic, diagnostics::simulate_with_policy};
-    let mut s = scenario(vec![unit("a", 200.)], vec![vec![unit("e", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 200.)], vec![vec![unit(UnitId(1), 1.)]]);
     install(&mut s, "ice_guard", vec![Element::Ice], None);
     s.mechanics
         .modifier_definitions
@@ -259,14 +271,14 @@ fn automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats()
         serde_json::to_vec(&direct).unwrap(),
         serde_json::to_vec(&observed).unwrap()
     );
-    let enemy = state(&direct, "e");
+    let enemy = state(&direct, UnitId(1));
     assert_eq!(
         enemy.dynamic_values[&"counter".into()].to_bits(),
         (-0.0_f64).to_bits()
     );
     assert_eq!(enemy.modifiers.len(), 1);
     assert_eq!(enemy.modifiers[0].id, "ice_guard");
-    assert_eq!(enemy.modifiers[0].source, "a");
+    assert_eq!(enemy.modifiers[0].source, EventId::Unit(UnitId(0)));
     close(enemy.damage_reduction, 0.25);
     assert!(enemy
         .weaknesses
@@ -278,10 +290,18 @@ fn automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats()
 
 #[test]
 fn unknown_natural_input_is_distinct_from_empty() {
-    let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("e", 1.0)]]);
-    s.mechanics.natural_weaknesses.insert("e".into(), vec![]);
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.0)],
+        vec![vec![unit(UnitId(1), 1.0)]],
+    );
+    s.mechanics.natural_weaknesses.insert(UnitId(1), vec![]);
     s.max_actions = 1;
     let r = simulate(&s, 0, false).unwrap();
-    assert!(state(&r, "a").weaknesses.is_none());
-    assert!(state(&r, "e").weaknesses.as_ref().unwrap().all.is_empty());
+    assert!(state(&r, UnitId(0)).weaknesses.is_none());
+    assert!(state(&r, UnitId(1))
+        .weaknesses
+        .as_ref()
+        .unwrap()
+        .all
+        .is_empty());
 }

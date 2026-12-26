@@ -8,7 +8,7 @@
   "enemy_skill_points": {"initial": 0, "maximum": 5},
   "allies": [
     {
-      "id": "owner",
+      "id": 0,
       "stats": {
         "level": 1, "max_hp": 100, "attack": 30, "defense": 0, "speed": 125, "taunt": 1, "crit_rate": 0,
         "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -40,7 +40,7 @@
               ]
             },
             {
-              "type": "linked_attack_instance", "memosprite": "sprite",
+              "type": "linked_attack_instance", "memosprite": 6,
               "effects": [
                 {
                   "type": "damage", "scale": "attack", "ratio": 1, "flat": 0, "hits": 1, "can_crit": false,
@@ -53,7 +53,7 @@
       ]
     },
     {
-      "id": "observer",
+      "id": 1,
       "stats": {
         "level": 1, "max_hp": 100, "attack": 120, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
         "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -74,7 +74,7 @@
       ]
     },
     {
-      "id": "guard",
+      "id": 2,
       "stats": {
         "level": 1, "max_hp": 100, "attack": 20, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
         "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -100,7 +100,7 @@
   "waves": [
     [
       {
-        "id": "raider",
+        "id": 3,
         "stats": {
           "level": 1, "max_hp": 110, "attack": 10, "defense": 0, "speed": 200, "taunt": 1, "crit_rate": 0,
           "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -127,7 +127,7 @@
         ]
       },
       {
-        "id": "scout",
+        "id": 4,
         "stats": {
           "level": 1, "max_hp": 100, "attack": 10, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
           "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -138,7 +138,7 @@
         "actions": []
       },
       {
-        "id": "tower",
+        "id": 5,
         "stats": {
           "level": 1, "max_hp": 120, "attack": 10, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
           "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -163,9 +163,9 @@
     ],
     "memosprites": [
       {
-        "owner": "owner", "position": {"line": {"row": "back", "slot": 1}}, "dismiss_on_owner_death": true,
+        "owner": 0, "position": {"line": {"row": "back", "slot": 1}}, "dismiss_on_owner_death": true,
         "unit": {
-          "id": "sprite",
+          "id": 6,
           "stats": {
             "level": 1, "max_hp": 100, "attack": 10, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
             "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
@@ -178,22 +178,22 @@
         }
       }
     ],
-    "resources": {"observer": {"initial": 4, "maximum": 12, "threshold": 6, "cost": 6}},
+    "resources": {"1": {"initial": 4, "maximum": 12, "threshold": 6, "cost": 6}},
     "triggers": [
       {
-        "owner": "owner", "event": "battle_start", "uses": 0, "duration": 0,
-        "effects": [{"type": "summon_memosprite", "id": "sprite"}]
+        "owner": 0, "event": "battle_start", "uses": 0, "duration": 0,
+        "effects": [{"type": "summon_memosprite", "id": 6}]
       },
       {
-        "owner": "guard", "event": "after_front_character_attacked", "uses": 0, "duration": 0,
+        "owner": 2, "event": "after_front_character_attacked", "uses": 0, "duration": 0,
         "effects": [{"type": "request_counter_on_ally_attacked", "action": "counter", "on_invalid": "cancel"}]
       },
       {
-        "owner": "observer", "event": "after_attack", "subject": "guard", "uses": 0, "duration": 0,
+        "owner": 1, "event": "after_attack", "subject": 2, "uses": 0, "duration": 0,
         "effects": [{"type": "ultimate_resource", "amount": {"op": "constant", "value": 1}, "target": "self_unit"}]
       },
       {
-        "owner": "observer", "event": "after_attack", "subject": "owner", "uses": 0, "duration": 0,
+        "owner": 1, "event": "after_attack", "subject": 0, "uses": 0, "duration": 0,
         "effects": [
           {"type": "ultimate_resource", "amount": {"op": "constant", "value": 0.5}, "target": "self_unit"},
           {
@@ -204,7 +204,7 @@
         ]
       },
       {
-        "owner": "observer", "event": "after_attack", "subject": "sprite", "uses": 0, "duration": 0,
+        "owner": 1, "event": "after_attack", "subject": 6, "uses": 0, "duration": 0,
         "effects": [{"type": "ultimate_resource", "amount": {"op": "constant", "value": 0.5}, "target": "self_unit"}]
       }
     ]

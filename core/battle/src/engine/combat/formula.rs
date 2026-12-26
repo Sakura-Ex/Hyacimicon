@@ -11,8 +11,8 @@ pub(in crate::engine) enum HitKind {
 }
 
 pub(in crate::engine) struct HitContext<'a> {
-    pub actor: usize,
-    pub victim: usize,
+    pub actor: UnitId,
+    pub victim: UnitId,
     pub action: crate::engine::EffectOrigin<'a>,
     pub kind: HitKind,
     pub basic: bool,
@@ -40,28 +40,28 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
-    fn register_form(&mut self, _entity: usize, _owner: usize) -> Result<(), String> {
+    fn register_form(&mut self, _entity: UnitId, _owner: UnitId) -> Result<(), String> {
         Ok(())
     }
 
     fn register_memosprite(
         &mut self,
-        _actor: usize,
+        _actor: UnitId,
         _template: usize,
-        _owner: usize,
+        _owner: UnitId,
         _units: &[CombatUnit<'_>],
         _rules: &[MemospriteInheritance],
     ) -> Result<(), String> {
         Ok(())
     }
 
-    fn retention(&self, _actor: usize) -> f64 {
+    fn retention(&self, _actor: UnitId) -> f64 {
         1.0
     }
 
     fn snapshot_break_factor(
         &mut self,
-        _actor: usize,
+        _actor: UnitId,
         _units: &[CombatUnit<'_>],
     ) -> Result<f64, String> {
         Ok(1.)
@@ -107,14 +107,14 @@ impl<F: DamageFormula> State<'_, F> {
         mut hit: HitContext<'_>,
     ) -> Result<DamageResult, String> {
         // 装备按攻击来源实时读取。忆灵沿用主人件数，实际增幅取自出手者身上的光环。
-        let modifiers = &self.units[hit.actor].modifiers;
+        let modifiers = &self.units[hit.actor.index()].modifiers;
         if modifiers.tracks_equipment_damage {
             let owner = if self.is_participating_character(hit.actor) {
-                self.roster_index(hit.actor)
+                self.owner_id(hit.actor)
             } else {
                 self.memosprite_owner(hit.actor).unwrap_or(hit.actor)
             };
-            if let Some(&count) = self.units[owner]
+            if let Some(&count) = self.units[owner.index()]
                 .dynamic_values
                 .get(&self.builtin_keys.equipment_count)
             {
@@ -130,8 +130,6 @@ impl<F: DamageFormula> State<'_, F> {
             lucky_hits: &mut self.lucky_hits,
             #[cfg(feature = "diagnostics")]
             recorded_random: &mut self.recorded_random,
-            #[cfg(feature = "diagnostics")]
-            units: &self.units,
         };
         let result = self.formula.calculate(&hit, &mut rng, &self.units)?;
         #[cfg(feature = "diagnostics")]

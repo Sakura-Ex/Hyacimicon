@@ -4,15 +4,15 @@ use crate::modifiers::ModifierDefinition;
 
 #[derive(Clone, Copy)]
 pub(super) struct ActiveLink<'a> {
-    owner: usize,
-    sprite: usize,
+    owner: UnitId,
+    sprite: UnitId,
     key: ModifierId,
     rule: &'a MemospriteStatusLink,
     definition: &'a ModifierDefinition,
 }
 
 impl<'a> ActiveLink<'a> {
-    fn endpoints(self) -> (usize, usize) {
+    fn endpoints(self) -> (UnitId, UnitId) {
         match self.rule.direction {
             StatusLinkDirection::OwnerToSprite => (self.owner, self.sprite),
             StatusLinkDirection::SpriteToOwner => (self.sprite, self.owner),
@@ -24,8 +24,8 @@ impl<'a> ActiveLink<'a> {
         self,
         units: &'u mut [CombatUnit<'a>],
     ) -> (&'u ModifierBook<'a>, &'u mut ModifierBook<'a>) {
-        let (before, after) = units.split_at_mut(self.sprite);
-        let owner = &mut before[self.owner].modifiers;
+        let (before, after) = units.split_at_mut(self.sprite.index());
+        let owner = &mut before[self.owner.index()].modifiers;
         let sprite = &mut after[0].modifiers;
         match self.rule.direction {
             StatusLinkDirection::OwnerToSprite => (owner, sprite),
@@ -36,31 +36,33 @@ impl<'a> ActiveLink<'a> {
     fn transfer<F: DamageFormula>(
         self,
         state: &mut State<'a, F>,
-        source: Option<usize>,
+        source: Option<UnitId>,
     ) -> Result<bool, String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
         let rule = state.modifier_index[self.key].status;
         let mut changed = false;
         // 免控会移除两侧的共享状态，先固定待传递实例，避免依赖移除前的下标。
-        let instances: Vec<_> = state.units[from]
+        let instances: Vec<_> = state.units[from.index()]
             .modifiers
             .instances
             .iter()
             .filter(|instance| {
                 instance.link.is_none()
                     && instance.state.id == self.key
-                    && source.is_none_or(|index| instance.source_index == index)
+                    && source.is_none_or(|index| instance.state.source == index)
             })
             .cloned()
             .collect();
         for instance in instances {
             if let Some(rule) = rule {
-                if state.block_incoming_status(instance.source_index, target, rule.kind)? {
+                if state.block_incoming_status(instance.state.source, target, rule.kind)? {
                     continue;
                 }
             }
-            state.units[target].modifiers.receive(self.rule, &instance);
+            state.units[target.index()]
+                .modifiers
+                .receive(self.rule, &instance);
             changed = true;
         }
         Ok(changed)
@@ -116,9 +118,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn bind_status_links(&mut self, sprite: usize, owner: usize) -> Result<(), String> {
+    pub(super) fn bind_status_links(
+        &mut self,
+        sprite: UnitId,
+        owner: UnitId,
+    ) -> Result<(), String> {
         let m = &self.input.mechanics;
-        let id = self.units[sprite].spec.id;
+        let id = self.units[sprite.index()].spec.rule_id;
         let mut hp = false;
         for rule in &m.memosprite_status_links {
             if rule.memosprite != id {
@@ -147,7 +153,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn unbind_status_links(&mut self, sprite: usize) -> Result<(), String> {
+    pub(super) fn unbind_status_links(&mut self, sprite: UnitId) -> Result<(), String> {
         let mut refresh = None;
         let mut speed = false;
         self.status_links.retain(|link| {
@@ -156,7 +162,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let (_, target) = link.endpoints();
             if link.rule.mode == StatusLinkMode::Shared
-                && self.units[target].modifiers.sync_shared(link.rule, None)
+                && self.units[target.index()]
+                    .modifiers
+                    .sync_shared(link.rule, None)
                 && target != sprite
             {
                 if link.definition.tracks_hp() {
@@ -178,9 +186,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 只转发本地施加成功的状态。移除只同步共享实例，复制状态沿用接收方时钟。
     pub(in crate::engine) fn update_status_links(
         &mut self,
-        holder: usize,
+        holder: UnitId,
         id: ModifierId,
-        applied_by: Option<usize>,
+        applied_by: Option<UnitId>,
     ) -> Result<(), String> {
         for i in 0..self.status_links.len() {
             let link = self.status_links[i];
@@ -208,7 +216,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn sync_status_clocks(
         &mut self,
         event: BattleEvent,
-        deferred_hp: &mut Vec<usize>,
+        deferred_hp: &mut Vec<UnitId>,
     ) {
         for link in &self.status_links {
             if link.rule.mode == StatusLinkMode::Shared

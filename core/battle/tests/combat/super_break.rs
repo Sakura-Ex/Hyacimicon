@@ -26,15 +26,15 @@ fn hit(element: Element, ratio: Option<f64>) -> Effect {
 }
 
 fn scene() -> Scenario {
-    let mut hero = unit("hero", 200.);
+    let mut hero = unit(UnitId(0), 200.);
     hero.actions = vec![action("strike", vec![hit(Element::Imaginary, Some(0.5))])];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 100.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 100.)]]);
     s.max_actions = 1;
-    s.mechanics.toughness.insert("enemy".into(), 0.);
-    s.mechanics.max_toughness.insert("enemy".into(), 20.);
+    s.mechanics.toughness.insert(UnitId(1), 0.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
     s.mechanics
         .natural_weaknesses
-        .insert("enemy".into(), vec![Element::Imaginary]);
+        .insert(UnitId(1), vec![Element::Imaginary]);
     s
 }
 
@@ -65,9 +65,9 @@ fn super_break_snapshots_mode_bonus_until_next_segment() {
         *target = Target::AllEnemies;
     }
     s.mechanics.triggers.push(Trigger {
-        owner: "enemy".into(),
+        owner: UnitId(1).into(),
         event: BattleEvent::HpLost,
-        subject: Some("enemy".into()),
+        subject: Some(UnitId(1).into()),
         action: None,
         uses: 1,
         expires_on: None,
@@ -80,30 +80,30 @@ fn super_break_snapshots_mode_bonus_until_next_segment() {
         hit(Element::Imaginary, Some(0.5)),
     ];
     // 第一段 50 + 50，第二段 100 + 100。
-    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 700.);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 700.);
 }
 
 #[test]
 fn each_segment_checks_its_own_target_before_reduction() {
     let mut s = scene();
-    for (id, current) in [("short", 5.), ("exact", 10.), ("long", 20.)] {
+    for (id, current) in [(UnitId(2), 5.), (UnitId(3), 10.), (UnitId(4), 20.)] {
         let mut enemy = unit(id, 100.);
         enemy.stats.toughness_broken = false;
         s.waves[0].push(enemy);
-        s.mechanics.toughness.insert(id.into(), current);
-        s.mechanics.max_toughness.insert(id.into(), 20.);
+        s.mechanics.toughness.insert(id, current);
+        s.mechanics.max_toughness.insert(id, 20.);
         s.mechanics
             .natural_weaknesses
-            .insert(id.into(), vec![Element::Fire]);
+            .insert(id, vec![Element::Fire]);
     }
     // 普通火击破 200，超击破每段 50。溢出的 5 点不会额外转化。
     s.allies[0].actions[0].effects = vec![hit(Element::Fire, Some(0.5)); 2];
     let r = simulate(&s, 1).unwrap();
     for (id, hp, count) in [
-        ("enemy", 900., 0),
-        ("short", 750., 1),
-        ("exact", 750., 1),
-        ("long", 800., 1),
+        (UnitId(1), 900., 0),
+        (UnitId(2), 750., 1),
+        (UnitId(3), 750., 1),
+        (UnitId(4), 800., 1),
     ] {
         let u = state(&r, id);
         close(u.hp, hp);
@@ -117,12 +117,10 @@ fn each_segment_checks_its_own_target_before_reduction() {
 fn each_element_uses_the_same_conversion_and_its_own_resistance() {
     for element in Element::ALL {
         let mut s = scene();
-        s.mechanics.max_toughness.insert("enemy".into(), 500.);
-        s.mechanics
-            .natural_weaknesses
-            .insert("enemy".into(), vec![]);
+        s.mechanics.max_toughness.insert(UnitId(1), 500.);
+        s.mechanics.natural_weaknesses.insert(UnitId(1), vec![]);
         s.mechanics.element_profiles.insert(
-            "enemy".into(),
+            UnitId(1),
             ElementProfile {
                 resistance: [(element, 0.2)].into(),
                 damage_bonus: Default::default(),
@@ -134,7 +132,7 @@ fn each_element_uses_the_same_conversion_and_its_own_resistance() {
         hero.stats.damage_bonus = 3.;
         hero.actions[0].effects = vec![hit(element, Some(1.))];
         let r = simulate(&s, 1).unwrap();
-        close(state(&r, "enemy").hp, 920.);
+        close(state(&r, UnitId(1)).hp, 920.);
     }
 }
 
@@ -165,9 +163,7 @@ fn efficiency_conversion_break_effect_and_mode_bonuses_are_separate() {
         break_damage.stance_unit = 30.;
         break_damage.break_effect = 0.5;
     }
-    s.mechanics
-        .natural_weaknesses
-        .insert("enemy".into(), vec![]);
+    s.mechanics.natural_weaknesses.insert(UnitId(1), vec![]);
     s.mechanics.currency_wars.push(CurrencyWarsPanel {
         break_bonus: 0.5,
         basic_bonus: 2.,
@@ -181,7 +177,7 @@ fn efficiency_conversion_break_effect_and_mode_bonuses_are_separate() {
     s.allies[0].actions[0].effects = vec![add, strike];
     let r = simulate(&s, 1).unwrap();
     close(
-        state(&r, "enemy").hp,
+        state(&r, UnitId(1)).hp,
         1000. - 100. * 1.5 * 0.5 * 2. * 1.25 * 1.5 * 0.8 * 1.1,
     );
 }
@@ -204,7 +200,7 @@ fn granted_conversion_is_independent_and_disappears_on_removal() {
         normal,
     ];
     let r = simulate(&s, 1).unwrap();
-    close(state(&r, "enemy").hp, 800.);
+    close(state(&r, UnitId(1)).hp, 800.);
     #[cfg(feature = "diagnostics")]
     {
         let r = battle_core::diagnostics::simulate(&s, 1, true).unwrap();
@@ -214,7 +210,7 @@ fn granted_conversion_is_independent_and_disappears_on_removal() {
             .filter(|e| e.kind == "super_break_damage")
             .map(|e| {
                 assert_eq!(e.critical, Some(false));
-                assert_eq!(e.target.as_deref(), Some("enemy"));
+                assert_eq!(e.target.clone(), Some(EventId::Unit(UnitId(1))));
                 e.amount.unwrap()
             })
             .collect();
@@ -239,7 +235,7 @@ fn shield_and_revival_stop_damage_from_spilling_into_the_next_life() {
     s.allies[0].actions[0].effects.insert(0, grant);
     for (shield, expected) in [(10., 500.), (125., 15.)] {
         s.mechanics.triggers = vec![Trigger {
-            owner: "enemy".into(),
+            owner: UnitId(1).into(),
             subject: None,
             action: None,
             event: BattleEvent::BattleStart,
@@ -256,8 +252,8 @@ fn shield_and_revival_stop_damage_from_spilling_into_the_next_life() {
             }],
         }];
         let r = simulate(&s, 1).unwrap();
-        close(state(&r, "enemy").hp, expected);
-        close(state(&r, "enemy").shield, 0.);
+        close(state(&r, UnitId(1)).hp, expected);
+        close(state(&r, UnitId(1)).shield, 0.);
     }
 }
 
@@ -266,10 +262,10 @@ fn recovery_restores_the_normal_gauge_path() {
     let mut s = scene();
     s.max_actions = 3;
     s.allies[0].stats.speed = 150.;
-    s.mechanics.toughness_recovery.insert("enemy".into());
+    s.mechanics.toughness_recovery.insert(UnitId(1));
     let r = simulate(&s, 1).unwrap();
-    close(state(&r, "enemy").hp, 950.);
-    close(state(&r, "enemy").toughness, 10.);
+    close(state(&r, UnitId(1)).hp, 950.);
+    close(state(&r, UnitId(1)).toughness, 10.);
 }
 
 #[test]
@@ -277,7 +273,7 @@ fn break_vulnerability_adds_to_regular_vulnerability_only_on_break_hits() {
     let mut s = scene();
     s.waves[0][0].stats.vulnerability = 0.1;
     s.waves[0][0].stats.toughness_broken = false;
-    s.mechanics.toughness.insert("enemy".into(), 10.);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
     let mut debuff = buff(&mut s, "exposed", &[(Property::BreakVulnerability, 0.3)]);
     if let Effect::AddModifier { target, .. } = &mut debuff {
         *target = Target::AllEnemies;
@@ -291,7 +287,7 @@ fn break_vulnerability_adds_to_regular_vulnerability_only_on_break_hits() {
     ];
     // 虚数首次击破和超击破各 50，两种易伤加算。直伤只读取通用易伤。
     close(
-        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).hp,
         1000. - 100. * 1.4 - 100. * 1.1,
     );
 }
@@ -304,7 +300,7 @@ fn stacked_grant_is_one_conversion_and_other_sources_keep_their_own_hits() {
     s.allies[0].actions[0].effects =
         vec![grant.clone(), grant, second, hit(Element::Imaginary, None)];
     let result = simulate(&s, 4).unwrap();
-    close(state(&result, "enemy").hp, 875.);
+    close(state(&result, UnitId(1)).hp, 875.);
     #[cfg(feature = "diagnostics")]
     {
         let r = battle_core::diagnostics::simulate(&s, 4, true).unwrap();
@@ -331,7 +327,7 @@ fn old_json_stays_opt_in_and_new_json_round_trips() {
         let effect: Effect = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(serde_json::to_value(&effect).unwrap(), raw);
         s.allies[0].actions[0].effects = vec![effect];
-        close(state(&simulate(&s, 1).unwrap(), "enemy").hp, hp);
+        close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, hp);
     }
 }
 
@@ -344,7 +340,7 @@ fn invalid_multipliers_fail_and_zero_contributes_no_hit() {
     }
     let mut s = scene();
     s.allies[0].actions[0].effects = vec![hit(Element::Fire, Some(0.))];
-    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 1000.);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 1000.);
 }
 
 #[test]
@@ -357,11 +353,11 @@ fn locked_gauge_still_converts_only_eligible_reduction() {
     ] {
         let mut s = scene();
         s.waves[0][0].stats.toughness_broken = false;
-        s.mechanics.toughness.insert("enemy".into(), 20.);
+        s.mechanics.toughness.insert(UnitId(1), 20.);
         if !weak {
             s.mechanics
                 .natural_weaknesses
-                .get_mut("enemy")
+                .get_mut(&UnitId(1))
                 .unwrap()
                 .clear();
         }
@@ -386,15 +382,15 @@ fn locked_gauge_still_converts_only_eligible_reduction() {
         }
         s.allies[0].actions[0].effects = vec![lock, grant, strike];
         let r = simulate(&s, 1).unwrap();
-        close(state(&r, "enemy").toughness, 20.);
-        close(state(&r, "enemy").hp, 1000. - loss);
+        close(state(&r, UnitId(1)).toughness, 20.);
+        close(state(&r, UnitId(1)).hp, 1000. - loss);
     }
 }
 #[test]
 fn fixed_reduction_ignores_efficiency_and_weakness_and_uses_source() {
     let mut s = scene();
     s.waves[0][0].stats.toughness_broken = false;
-    s.mechanics.toughness.insert("enemy".into(), 20.);
+    s.mechanics.toughness.insert(UnitId(1), 20.);
     let grant = buff(
         &mut s,
         "zone",
@@ -418,6 +414,6 @@ fn fixed_reduction_ignores_efficiency_and_weakness_and_uses_source() {
     };
     s.allies[0].actions[0].effects = vec![grant, fixed];
     let r = simulate(&s, 1).unwrap();
-    close(state(&r, "enemy").toughness, 10.);
-    close(state(&r, "enemy").hp, 955.);
+    close(state(&r, UnitId(1)).toughness, 10.);
+    close(state(&r, UnitId(1)).hp, 955.);
 }

@@ -9,7 +9,7 @@ use battle_core::{
 
 #[test]
 fn empty_waves_are_reported_before_session_or_batch_execution() {
-    let s = scenario(vec![unit("hero", 100.)], vec![]);
+    let s = scenario(vec![unit(UnitId(0), 100.)], vec![]);
     assert!(BattleSession::new(&s, 42).is_err());
     assert!(run_batch(
         &s,
@@ -24,25 +24,25 @@ fn empty_waves_are_reported_before_session_or_batch_execution() {
 
 #[test]
 fn a_finite_queue_requires_slots_and_exactly_one_wave() {
-    let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("first", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.mechanics.queue_capacity = Some(0);
     assert!(BattleSession::new(&s, 42).is_err());
     s.mechanics.queue_capacity = Some(usize::MAX);
     assert!(BattleSession::new(&s, 42).is_err());
     s.mechanics.queue_capacity = Some(2);
     let queue = simulate(&s, 42).unwrap().queue.unwrap();
-    assert_eq!(queue.active_slots, [Some("first".into()), None]);
-    s.waves.push(vec![unit("second", 1.)]);
+    assert_eq!(queue.active_slots, [Some(UnitId(1)), None]);
+    s.waves.push(vec![unit(UnitId(2), 1.)]);
     assert!(BattleSession::new(&s, 42).is_err());
 }
 
 #[test]
 fn later_enemies_honor_inactive_turns_in_waves_and_queue() {
     for queue in [false, true] {
-        let mut hero = unit("hero", 100.);
+        let mut hero = unit(UnitId(0), 100.);
         hero.actions = vec![action("sweep", vec![damage(1500., Target::AllEnemies)])];
-        let first = unit("first", 1.);
-        let mut reserve = unit("reserve", 200.);
+        let first = unit(UnitId(1), 1.);
+        let mut reserve = unit(UnitId(2), 200.);
         reserve.actions = vec![action("counter", vec![damage(1500., Target::AllEnemies)])];
         let mut s = scenario(
             vec![hero],
@@ -54,7 +54,7 @@ fn later_enemies_honor_inactive_turns_in_waves_and_queue() {
         );
         s.mechanics.queue_capacity = queue.then_some(1);
         assert_eq!(simulate(&s, 42).unwrap().outcome, Outcome::Defeat);
-        s.mechanics.inactive_turns.insert("reserve".into());
+        s.mechanics.inactive_turns.insert(UnitId(2));
         let result = simulate(&s, 42).unwrap();
         assert_eq!((result.outcome, result.actions), (Outcome::Victory, 2));
         close(result.elapsed_av, 200.);
@@ -64,26 +64,26 @@ fn later_enemies_honor_inactive_turns_in_waves_and_queue() {
 #[test]
 fn a_queued_callback_settles_elimination_phase_or_refill_before_the_first_decision() {
     for next in ["victory", "phase", "reserve"] {
-        let mut hero = unit("hero", 100.);
+        let mut hero = unit(UnitId(0), 100.);
         hero.initial_energy = 100.;
         hero.actions.push(finisher());
         hero.actions
             .push(Action::insert_effects("aid", idle().effects));
-        let mut s = scenario(vec![hero], vec![vec![unit("first", 1.)]]);
+        let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
         if next == "phase" {
             s.mechanics.enemy_phases.insert(
-                "first".into(),
+                UnitId(1),
                 vec![EnemyPhase {
                     max_hp: 500.,
                     ..Default::default()
                 }],
             );
         } else if next == "reserve" {
-            s.waves[0].push(unit("reserve", 1.));
+            s.waves[0].push(unit(UnitId(2), 1.));
             s.mechanics.queue_capacity = Some(1);
         }
         s.mechanics.persistent_listeners.push(PersistentListener {
-            owner: "hero".into(),
+            owner: UnitId(0),
             condition: Condition::HasLivingEnemy,
             response: PersistentResponse::InsertEffects {
                 action: "aid".into(),
@@ -108,16 +108,16 @@ fn a_queued_callback_settles_elimination_phase_or_refill_before_the_first_decisi
             ));
             let r = session.into_result().unwrap();
             assert_eq!((r.outcome, r.actions), (Outcome::Victory, 0));
-            close(state(&r, "hero").energy, 100.);
+            close(state(&r, UnitId(0)).energy, 100.);
         } else {
             let BattleStep::Decision(d) = session.advance().unwrap() else {
                 panic!("missing insert")
             };
             assert_eq!(d.point, DecisionPoint::Insert);
             assert!(d.observation.units.iter().any(|u| if next == "phase" {
-                u.id == "first" && u.hp == 500.
+                u.id == UnitId(1) && u.hp == 500.
             } else {
-                u.id == "reserve" && u.hp == 1000.
+                u.id == UnitId(2) && u.hp == 1000.
             }));
         }
     }
@@ -130,7 +130,7 @@ fn inserted_effect_requeue_cannot_evade_the_runtime_budget() {
         action: Some("rescue".into()),
         target: Target::SelfUnit,
     };
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![
         action("start", vec![request.clone()]),
         Action {
@@ -138,7 +138,7 @@ fn inserted_effect_requeue_cannot_evade_the_runtime_budget() {
             ..action("rescue", vec![request])
         },
     ];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 2;
     // 即使保护失效，也让这条回归能自行结束。
     let mut remaining = 20_000;
@@ -157,22 +157,22 @@ fn inserted_effect_requeue_cannot_evade_the_runtime_budget() {
         s.max_actions = limit;
         let result = simulate(&s, 42).unwrap();
         assert_eq!(result.actions, limit);
-        close(state(&result, "hero").energy, energy);
+        close(state(&result, UnitId(0)).energy, energy);
     }
 }
 
 #[test]
 fn unaffordable_turns_end_in_both_manual_and_automatic_sessions() {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![Action {
         kind: ActionKind::Skill,
         sp_cost: 1,
         ..action("skill", vec![damage(100., Target::AbilityTarget)])
     }];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.ally_skill_points.initial = 1;
     s.max_av = 320.;
-    s.mechanics.inactive_turns.insert("enemy".into());
+    s.mechanics.inactive_turns.insert(UnitId(1));
     let mut battle = BattleSession::new(&s, 42).unwrap();
     while let BattleStep::Decision(d) = battle.advance().unwrap() {
         let choice = if d.point == DecisionPoint::Insert {
@@ -188,7 +188,7 @@ fn unaffordable_turns_end_in_both_manual_and_automatic_sessions() {
             (result.actions, result.termination),
             (1, Termination::AvBudgetExhausted)
         );
-        close(state(&result, "enemy").hp, 900.);
+        close(state(&result, UnitId(1)).hp, 900.);
     }
     let batch = run_batch(
         &s,
@@ -204,12 +204,12 @@ fn unaffordable_turns_end_in_both_manual_and_automatic_sessions() {
 
 #[test]
 fn a_later_enemy_phase_can_introduce_a_resource_ultimate() {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![action("strike", vec![damage(1500., Target::AbilityTarget)])];
-    let mut s = scenario(vec![hero], vec![vec![unit("boss", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.mechanics
         .resources
-        .insert("boss".into(), ResourceDefinition::paid(2., 2., 2.));
+        .insert(UnitId(1), ResourceDefinition::paid(2., 2., 2.));
     let ult = Action {
         kind: ActionKind::Ultimate,
         ..action("finisher", vec![damage(1500., Target::AbilityTarget)])
@@ -222,12 +222,12 @@ fn a_later_enemy_phase_can_introduce_a_resource_ultimate() {
     };
     s.mechanics
         .enemy_phases
-        .insert("boss".into(), vec![phase.clone()]);
+        .insert(UnitId(1), vec![phase.clone()]);
     let result = simulate(&s, 42).unwrap();
     assert_eq!((result.actions, result.outcome), (2, Outcome::Defeat));
-    assert_eq!(state(&result, "boss").phase, 2);
+    assert_eq!(state(&result, UnitId(1)).phase, 2);
     phase.actions.as_mut().unwrap()[1].energy_cost = 1.;
-    s.mechanics.enemy_phases.insert("boss".into(), vec![phase]);
+    s.mechanics.enemy_phases.insert(UnitId(1), vec![phase]);
     assert!(simulate(&s, 42).unwrap_err().contains("zero energy_cost"));
     s.mechanics.enemy_phases.clear();
     assert!(simulate(&s, 42)
@@ -252,11 +252,11 @@ fn true_damage_actions_allow_a_manual_primary_enemy() {
             750.,
         ),
     ] {
-        let mut hero = unit("hero", 100.);
+        let mut hero = unit(UnitId(0), 100.);
         hero.actions = vec![action("hit", vec![effect])];
         let mut s = scenario(
             vec![hero],
-            vec![vec![unit("first", 1.), unit("second", 1.)]],
+            vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)]],
         );
         s.max_actions = 1;
         let mut battle = BattleSession::new(&s, 42).unwrap();
@@ -269,19 +269,19 @@ fn true_damage_actions_allow_a_manual_primary_enemy() {
             let op = d.legal[0].clone();
             assert_eq!(
                 battle.legal_primary_targets(id, &op).unwrap(),
-                ["first", "second"]
+                [UnitId(1), UnitId(2)]
             );
-            battle.submit_targeted(id, op, "second").unwrap();
+            battle.submit_targeted(id, op, UnitId(2)).unwrap();
         }
         let result = battle.into_result().unwrap();
-        close(state(&result, "first").hp, 1000.);
-        close(state(&result, "second").hp, hp);
+        close(state(&result, UnitId(1)).hp, 1000.);
+        close(state(&result, UnitId(2)).hp, hp);
     }
 }
 
 fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         subject: None,
         event,
         action: None,
@@ -293,13 +293,13 @@ fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 fn skill_only() -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![Action {
         kind: ActionKind::Skill,
         sp_cost: 1,
         ..action("strike", vec![damage(1_000., Target::AbilityTarget)])
     }];
-    let mut s = scenario(vec![hero], vec![vec![unit("first", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_av = 150.;
     s
 }
@@ -330,7 +330,7 @@ fn repeated_skips_at_the_same_av_have_a_budget() {
     assert!(remaining > 0);
     s.mechanics.triggers[0].uses = 5;
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "hero").energy, 5.);
+    close(state(&result, UnitId(0)).energy, 5.);
     assert_eq!(
         (result.actions, result.termination),
         (0, Termination::AvBudgetExhausted)
@@ -359,13 +359,13 @@ fn a_held_ultimate_cannot_force_an_unaffordable_turn() {
         .push(trigger(BattleEvent::BattleStart, vec![hold]));
     s.mechanics
         .auto_skip_with_modifier
-        .insert("hero".into(), [("ult".into(), "hold".into())].into());
+        .insert(UnitId(0), [("ult".into(), "hold".into())].into());
     let result = simulate(&s, 42).unwrap();
     assert_eq!(
         (result.actions, result.termination),
         (0, Termination::AvBudgetExhausted)
     );
-    close(state(&result, "hero").energy, 100.);
+    close(state(&result, UnitId(0)).energy, 100.);
     let mut manual = BattleSession::new(&s, 42).unwrap();
     while let BattleStep::Decision(d) = manual.advance().unwrap() {
         assert_eq!(d.point, DecisionPoint::Insert);
@@ -380,14 +380,14 @@ fn an_automatic_actor_can_insert_a_finisher_when_it_skips_the_only_turn_action()
     let mut s = skill_only();
     s.ally_skill_points.initial = 1;
     s.allies[0].actions.push(finisher());
-    s.mechanics.automatic_allies.insert("hero".into());
+    s.mechanics.automatic_allies.insert(UnitId(0));
     let mut hold = damage_mark(&mut s, "hold", 0.);
     if let Effect::AddModifier { target, .. } = &mut hold {
         *target = Target::SelfUnit;
     }
     s.mechanics
         .auto_skip_with_modifier
-        .insert("hero".into(), [("strike".into(), "hold".into())].into());
+        .insert(UnitId(0), [("strike".into(), "hold".into())].into());
     s.mechanics.triggers.push(trigger(
         BattleEvent::TurnStart,
         vec![
@@ -409,7 +409,7 @@ fn an_automatic_actor_can_insert_a_finisher_when_it_skips_the_only_turn_action()
     for result in [automatic, session.into_result().unwrap()] {
         assert_eq!(result.termination, Termination::EnemiesDefeated);
         assert_eq!((result.actions, result.ally_skill_points), (1, 1));
-        close(state(&result, "hero").energy, 0.);
+        close(state(&result, UnitId(0)).energy, 0.);
     }
 }
 
@@ -418,7 +418,7 @@ fn reinforcements() -> Scenario {
     s.ally_skill_points.initial = 1;
     s.allies[0].initial_energy = 100.;
     s.allies[0].actions.push(finisher());
-    s.waves[0].extend([unit("second", 1.), unit("third", 1.)]);
+    s.waves[0].extend([unit(UnitId(2), 1.), unit(UnitId(3), 1.)]);
     s.mechanics.queue_capacity = Some(1);
     s
 }
@@ -490,9 +490,9 @@ fn an_inactive_enemy_can_use_an_ultimate_only_phase() {
     ult.energy_cost = 0.;
     s.mechanics
         .resources
-        .insert("first".into(), ResourceDefinition::paid(1., 1., 1.));
+        .insert(UnitId(1), ResourceDefinition::paid(1., 1., 1.));
     s.mechanics.enemy_phases.insert(
-        "first".into(),
+        UnitId(1),
         vec![EnemyPhase {
             max_hp: 1000.,
             actions: Some(vec![ult]),
@@ -500,7 +500,7 @@ fn an_inactive_enemy_can_use_an_ultimate_only_phase() {
         }],
     );
     assert!(BattleSession::new(&s, 42).is_err());
-    s.mechanics.inactive_turns.insert("first".into());
+    s.mechanics.inactive_turns.insert(UnitId(1));
     let result = simulate(&s, 42).unwrap();
     assert_eq!((result.outcome, result.actions), (Outcome::Defeat, 2));
     close(result.elapsed_av, 100.);
@@ -530,7 +530,7 @@ fn a_skipped_extra_turn_still_closes_its_event_pair() {
         ));
     }
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "hero").energy, 11.);
+    close(state(&result, UnitId(0)).energy, 11.);
     assert_eq!(result.actions, 0);
 }
 
@@ -542,7 +542,7 @@ fn turn_opening_casualties_refill_before_selecting_or_spending_resources() {
         (BattleEvent::ExtraTurnStart, Some("strike")),
     ] {
         let mut s = skill_only();
-        s.waves[0].push(unit("reserve", 1.));
+        s.waves[0].push(unit(UnitId(2), 1.));
         s.mechanics.queue_capacity = Some(1);
         s.ally_skill_points.initial = 1;
         if event == BattleEvent::ExtraTurnStart {
@@ -565,7 +565,7 @@ fn turn_opening_casualties_refill_before_selecting_or_spending_resources() {
             (1, Outcome::Victory),
             "{event:?} {action:?}"
         );
-        close(state(&r, "reserve").hp, 0.);
+        close(state(&r, UnitId(2)).hp, 0.);
     }
 }
 
@@ -574,7 +574,7 @@ fn a_missing_enemy_list_cannot_grant_a_free_victory() {
     let mut s = skill_only();
     s.waves[0].clear();
     assert!(BattleSession::new(&s, 42).is_err());
-    s.waves.insert(0, vec![unit("first", 1.)]);
+    s.waves.insert(0, vec![unit(UnitId(1), 1.)]);
     assert!(BattleSession::new(&s, 42).is_err());
 }
 

@@ -69,9 +69,9 @@ pub fn idle() -> Action {
 }
 
 /// 构造具有指定速度的最小合成人工单位。
-pub fn unit(id: &str, speed: f64) -> Unit {
+pub fn unit(id: UnitId, speed: f64) -> Unit {
     Unit {
-        id: id.into(),
+        id,
         stats: Stats {
             level: 1,
             max_hp: 1000.0,
@@ -121,6 +121,14 @@ pub fn scenario(allies: Vec<Unit>, waves: Vec<Vec<Unit>>) -> Scenario {
     }
 }
 
+/// 在测试夹具扩充友方阵容后、登记敌方规则前，按波次给敌人分配连续编号。
+#[cfg(test)]
+pub fn number_enemies(s: &mut Scenario) {
+    for (i, unit) in s.waves.iter_mut().flatten().enumerate() {
+        unit.id = UnitId(s.allies.len() + i);
+    }
+}
+
 /// 检查浮点结果与独立手算期望的绝对误差。
 pub fn close(actual: f64, expected: f64) {
     assert!(
@@ -130,7 +138,7 @@ pub fn close(actual: f64, expected: f64) {
 }
 
 /// 按单位 ID 取得最终状态，样例保证该单位已经入场。
-pub fn state<'a>(result: &'a BattleResult, id: &str) -> &'a UnitResult {
+pub fn state(result: &BattleResult, id: UnitId) -> &UnitResult {
     result
         .units
         .iter()

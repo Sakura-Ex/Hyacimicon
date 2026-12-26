@@ -8,7 +8,7 @@ use battle_core::{
 
 fn hook(event: BattleEvent, effect: Effect) -> Trigger {
     Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event,
         subject: None,
         action: None,
@@ -30,11 +30,11 @@ fn gain(target: Target, amount: f64) -> Effect {
 }
 
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![action("split", effects)];
-    let mut first = unit("first", 1.);
+    let mut first = unit(UnitId(1), 1.);
     first.initial_hp = 900.;
-    let mut s = scenario(vec![hero], vec![vec![first, unit("other", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![first, unit(UnitId(2), 1.)]]);
     s.max_actions = 1;
     s.mechanics.triggers.push(hook(
         BattleEvent::BattleStart,
@@ -78,18 +78,18 @@ fn enemy_segment_drops_initial_ally_weights_and_rejects_a_friendly_hit() {
     ]);
     s.mechanics
         .ally_target_actions
-        .insert("hero".into(), ["split".into()].into());
+        .insert(UnitId(0), ["split".into()].into());
     s.mechanics.ally_target_weights.insert(
-        "hero".into(),
-        [("split".into(), [("hero".into(), 1.)].into())].into(),
+        UnitId(0),
+        [("split".into(), [(UnitId(0), 1.)].into())].into(),
     );
     for preselected in [true, false] {
         if !preselected {
             s.mechanics.triggers.clear();
         }
         let auto = simulate(&s, 42).unwrap();
-        close(state(&auto, "hero").energy, 20.);
-        close(state(&auto, "first").hp, 800.);
+        close(state(&auto, UnitId(0)).energy, 20.);
+        close(state(&auto, UnitId(1)).hp, 800.);
         let mut session = BattleSession::new(&s, 42).unwrap();
         if !preselected {
             loop {
@@ -99,8 +99,8 @@ fn enemy_segment_drops_initial_ally_weights_and_rejects_a_friendly_hit() {
                 let id = d.id;
                 if d.point == DecisionPoint::NormalTurn {
                     let op = d.legal[0].clone();
-                    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), ["hero"]);
-                    session.submit_targeted(id, op, "hero").unwrap();
+                    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [UnitId(0)]);
+                    session.submit_targeted(id, op, UnitId(0)).unwrap();
                     break;
                 }
                 session.submit(id, None).unwrap();
@@ -109,15 +109,17 @@ fn enemy_segment_drops_initial_ally_weights_and_rejects_a_friendly_hit() {
         let (id, op) = segment(&mut session);
         assert_eq!(
             session.legal_primary_targets(id, &op).unwrap(),
-            ["first", "other"]
+            [UnitId(1), UnitId(2)]
         );
-        let error = session.submit_targeted(id, op.clone(), "hero").unwrap_err();
+        let error = session
+            .submit_targeted(id, op.clone(), UnitId(0))
+            .unwrap_err();
         assert!(error.contains("enemy"), "{error}");
-        session.submit_targeted(id, op, "other").unwrap();
+        session.submit_targeted(id, op, UnitId(2)).unwrap();
         let result = done(session);
-        close(state(&result, "hero").hp, 1000.);
-        close(state(&result, "hero").energy, 20.);
-        close(state(&result, "other").hp, 900.);
+        close(state(&result, UnitId(0)).hp, 1000.);
+        close(state(&result, UnitId(0)).energy, 20.);
+        close(state(&result, UnitId(2)).hp, 900.);
     }
 }
 
@@ -135,11 +137,11 @@ fn attack_completion_refers_to_the_original_target_across_a_fork() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     let (id, op) = segment(&mut session);
     let mut fork = session.fork().unwrap();
-    session.submit_targeted(id, op.clone(), "other").unwrap();
+    session.submit_targeted(id, op.clone(), UnitId(2)).unwrap();
     fork.submit(id, Some(op)).unwrap();
     for result in [done(session), done(fork)] {
-        close(state(&result, "first").energy, 10.);
-        close(state(&result, "other").energy, 0.);
+        close(state(&result, UnitId(1)).energy, 10.);
+        close(state(&result, UnitId(2)).energy, 0.);
     }
 }
 
@@ -156,17 +158,17 @@ fn manual_attack_finishes_before_resource_only_segments() {
         gain(Target::SelfUnit, 10.),
     ));
     let auto = simulate(&s, 42).unwrap();
-    close(state(&auto, "hero").energy, 10.);
+    close(state(&auto, UnitId(0)).energy, 10.);
     let mut session = BattleSession::new(&s, 42).unwrap();
     let (id, op) = segment(&mut session);
     let BattleStep::Decision(d) = session.advance().unwrap() else {
         panic!("lost segment")
     };
     close(d.observation.units[0].energy, 10.);
-    session.submit_targeted(id, op, "other").unwrap();
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
     let result = done(session);
-    close(state(&result, "hero").energy, 10.);
-    close(state(&result, "other").energy, 3.);
+    close(state(&result, UnitId(0)).energy, 10.);
+    close(state(&result, UnitId(2)).energy, 3.);
 }
 
 #[test]
@@ -184,10 +186,10 @@ fn attack_groups_spanning_two_targets_still_complete_once() {
     ]);
     let mut session = BattleSession::new(&s, 42).unwrap();
     let (id, op) = segment(&mut session);
-    session.submit_targeted(id, op, "other").unwrap();
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
     let result = done(session);
-    close(state(&result, "first").energy, 11.);
-    close(state(&result, "other").energy, 1.);
+    close(state(&result, UnitId(1)).energy, 11.);
+    close(state(&result, UnitId(2)).energy, 1.);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -204,8 +206,8 @@ fn replay_lists_enemies_for_a_segment_without_a_damage_target() {
         gain(Target::AbilityTarget, 3.),
     ]);
     let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
-    for target in [None, Some("other")] {
-        let mut choice = json!({"kind":"action","actor":"hero","action":"split"});
+    for target in [None, Some(UnitId(2))] {
+        let mut choice = json!({"kind":"action","actor":0,"action":"split"});
         if let Some(name) = target {
             choice["target"] = json!(name);
         }
@@ -218,10 +220,10 @@ fn replay_lists_enemies_for_a_segment_without_a_damage_target() {
         let steps = serde_json::to_value(&report).unwrap();
         assert_eq!(
             steps["steps"][1]["legal"][0]["primary_targets"],
-            json!(["first", "other"])
+            json!([UnitId(1), UnitId(2)])
         );
         close(
-            state(report.battle_result(), target.unwrap_or("first")).energy,
+            state(report.battle_result(), target.unwrap_or(UnitId(1))).energy,
             3.,
         );
     }
@@ -271,7 +273,7 @@ fn a_scored_ultimate_completes_a_manually_ended_attack_with_no_tail() {
     action.energy_cost = 100.;
     s.allies[0].actions.push(idle());
     let result = simulate(&s, 42).unwrap();
-    close(state(&result, "hero").energy, 10.);
+    close(state(&result, UnitId(0)).energy, 10.);
     assert_eq!(result.actions, 1);
 }
 
@@ -297,8 +299,8 @@ fn scoring_another_enemy_keeps_the_attack_open_with_either_selection_mode() {
         action.energy_cost = 100.;
         s.allies[0].actions.push(idle());
         let result = simulate(&s, 42).unwrap();
-        close(state(&result, "first").hp, 800.);
-        close(state(&result, "hero").energy, 10.);
+        close(state(&result, UnitId(1)).hp, 800.);
+        close(state(&result, UnitId(0)).energy, 10.);
         assert_eq!(result.actions, 1);
     }
 }
@@ -319,15 +321,15 @@ fn a_resource_only_loop_sees_the_completed_attack_before_the_next_selection() {
         gain(Target::SelfUnit, 10.),
     ));
     let auto = simulate(&s, 42).unwrap();
-    close(state(&auto, "hero").energy, 0.);
+    close(state(&auto, UnitId(0)).energy, 0.);
     let mut session = BattleSession::new(&s, 42).unwrap();
     let (id, op) = segment(&mut session);
     let BattleStep::Decision(d) = session.advance().unwrap() else {
         panic!("lost segment")
     };
     close(d.observation.units[0].energy, 10.);
-    session.submit_targeted(id, op, "other").unwrap();
-    close(state(&done(session), "hero").energy, 0.);
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
+    close(state(&done(session), UnitId(0)).energy, 0.);
 }
 
 #[test]
@@ -355,8 +357,8 @@ fn an_attack_inside_a_loop_keeps_the_completion_window_open() {
         panic!("lost segment")
     };
     close(d.observation.units[0].energy, 0.);
-    session.submit_targeted(id, op, "other").unwrap();
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
     let r = done(session);
-    close(state(&r, "hero").energy, 10.);
-    close(state(&r, "other").hp, 900.);
+    close(state(&r, UnitId(0)).energy, 10.);
+    close(state(&r, UnitId(2)).hp, 900.);
 }

@@ -2,11 +2,11 @@
 use super::*;
 use BattleEvent::{Hit, MemospriteEnter, MemospriteExit};
 
-fn listen(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn listen(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
-        subject: Some("sprite".into()),
+        subject: Some(UnitId(2).into()),
         action: None,
         uses: 0,
         effects,
@@ -20,9 +20,7 @@ fn energy(amount: f64, target: Target) -> Effect {
 }
 
 fn dismiss() -> Effect {
-    Effect::DismissMemosprite {
-        id: "sprite".into(),
-    }
+    Effect::DismissMemosprite { id: UnitId(2) }
 }
 
 #[test]
@@ -32,16 +30,16 @@ fn repeated_summon_and_recall_dispatch_once_per_instance() {
     s.allies[0].actions[0].effects.push(dismiss());
     s.mechanics.triggers = vec![
         listen(
-            "enemy",
+            UnitId(1),
             MemospriteEnter,
             vec![
                 energy(1., Target::EventSource),
                 energy(2., Target::EventTarget),
             ],
         ),
-        listen("owner", MemospriteExit, vec![summon()]),
+        listen(UnitId(0), MemospriteExit, vec![summon()]),
         listen(
-            "sprite",
+            UnitId(2),
             MemospriteExit,
             vec![
                 energy(10., Target::EventSource),
@@ -55,41 +53,41 @@ fn repeated_summon_and_recall_dispatch_once_per_instance() {
     assert!(!r.units[2].alive && r.units[3].alive);
     close(r.units[2].energy, 2.);
     close(r.units[3].energy, 2.);
-    close(state(&r, "owner").energy, 12.);
+    close(state(&r, UnitId(0)).energy, 12.);
 }
 
 #[test]
 fn self_dismissal_and_final_death_trigger_exit_but_immediate_revival_does_not() {
     let mut s = scene();
     s.mechanics.triggers.push(listen(
-        "sprite",
+        UnitId(2),
         MemospriteExit,
         vec![energy(5., Target::EventSource)],
     ));
     s.mechanics.memosprites[0].unit.actions[0].effects = vec![dismiss()];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "owner").energy, 5.);
+    close(state(&r, UnitId(0)).energy, 5.);
 
     s.max_av = 130.;
     let enemy = &mut s.waves[0][0];
     enemy.stats.speed = 80.;
     enemy.actions = vec![action("hit", vec![damage(120., Target::AllEnemies)])];
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "sprite").alive);
-    close(state(&r, "owner").energy, 5.);
+    assert!(!state(&r, UnitId(2)).alive);
+    close(state(&r, UnitId(0)).energy, 5.);
     s.mechanics.memosprites[0].unit.revival = Some(Revival {
         charges: 1,
         hp_fraction: 0.5,
         av_penalty: 0.,
     });
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "sprite").hp, 50.);
-    close(state(&r, "owner").energy, 0.);
+    close(state(&r, UnitId(2)).hp, 50.);
+    close(state(&r, UnitId(0)).energy, 0.);
 }
 
 fn linked(id: &str) -> Effect {
     Effect::RequestLinkedFollowUp {
-        memosprite: "sprite".into(),
+        memosprite: UnitId(2),
         action: id.into(),
     }
 }
@@ -108,23 +106,23 @@ fn linked_follow_ups_attribute_each_hit_to_the_performer() {
     let mut s = linked_scene();
     s.mechanics
         .triggers
-        .push(listen("owner", MemospriteEnter, vec![linked("assist")]));
+        .push(listen(UnitId(0), MemospriteEnter, vec![linked("assist")]));
     let mut reply = action("reply", vec![damage(40., Target::AllEnemies)]);
     reply.kind = ActionKind::FollowUp;
     s.allies[0].actions.push(reply);
     s.mechanics.triggers.push(listen(
-        "sprite",
+        UnitId(2),
         Hit,
         vec![energy(3., Target::EventSource), linked("reply")],
     ));
     s.mechanics.triggers.push(Trigger {
-        subject: Some("owner".into()),
-        ..listen("owner", Hit, vec![energy(4., Target::EventSource)])
+        subject: Some(UnitId(0).into()),
+        ..listen(UnitId(0), Hit, vec![energy(4., Target::EventSource)])
     });
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "enemy").hp, 930.);
-    close(state(&r, "sprite").energy, 3.);
-    close(state(&r, "owner").energy, 4.);
+    close(state(&r, UnitId(1)).hp, 930.);
+    close(state(&r, UnitId(2)).energy, 3.);
+    close(state(&r, UnitId(0)).energy, 4.);
 }
 
 #[test]
@@ -139,7 +137,7 @@ fn queued_assist_is_discarded_before_same_action_reentry() {
     ];
     let r = simulate(&s, 42).unwrap();
     assert!(!r.units[2].alive && r.units[3].alive);
-    close(state(&r, "enemy").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 1000.);
 }
 
 #[test]
@@ -147,7 +145,7 @@ fn linked_follow_up_rejects_unrelated_requesters_and_wrong_action_kinds() {
     let mut s = linked_scene();
     s.mechanics
         .triggers
-        .push(listen("enemy", MemospriteEnter, vec![linked("assist")]));
+        .push(listen(UnitId(1), MemospriteEnter, vec![linked("assist")]));
     let error = simulate(&s, 42).unwrap_err();
     assert!(
         error.contains("invalid linked follow-up requester"),

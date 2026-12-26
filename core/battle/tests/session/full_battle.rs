@@ -8,11 +8,11 @@ use common::*;
 
 /// 构造同时两人在场、总共四名敌人的最小队列。
 fn queued() -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("strike", vec![damage(1000.0, Target::AllEnemies)])];
     let mut input = scenario(
         vec![hero],
-        vec![(0..4).map(|i| unit(&format!("e{i}"), 10.0)).collect()],
+        vec![(0..4).map(|i| unit(UnitId(i + 1), 10.0)).collect()],
     );
     input.max_av = 500.0;
     input.mechanics.queue_capacity = Some(2);

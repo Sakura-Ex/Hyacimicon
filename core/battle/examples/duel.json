@@ -19,7 +19,7 @@
   },
   "allies": [
     {
-      "id": "hero",
+      "id": 0,
       "stats": {
         "level": 80,
         "max_hp": 100,
@@ -72,7 +72,7 @@
   "waves": [
     [
       {
-        "id": "enemy",
+        "id": 1,
         "stats": {
           "level": 80,
           "max_hp": 150,

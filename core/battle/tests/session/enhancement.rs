@@ -12,7 +12,7 @@ fn scene() -> Scenario {
         kind: ActionKind::Skill,
         ..action(id, vec![])
     };
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![
         control("enhance"),
         action("basic", vec![damage(10., Target::AllEnemies)]),
@@ -22,11 +22,11 @@ fn scene() -> Scenario {
         },
         control("cancel"),
     ];
-    let mut s = scenario(vec![hero], vec![vec![unit("boss", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.ally_skill_points.initial = 1;
     s.max_actions = 1;
     s.mechanics.basic_enhancements.insert(
-        "hero".into(),
+        UnitId(0),
         BasicEnhancement {
             enhance: "enhance".into(),
             cancel: "cancel".into(),
@@ -92,7 +92,7 @@ fn alternating_enhancement_and_cancel_cannot_evade_the_scheduling_budget() {
 fn enhancing_and_attacking_still_costs_one_action() {
     let r = simulate(&scene(), 42).unwrap();
     assert_eq!((r.actions, r.ally_skill_points), (1, 0));
-    close(state(&r, "boss").hp, 900.);
+    close(state(&r, UnitId(1)).hp, 900.);
 }
 
 #[test]
@@ -100,10 +100,10 @@ fn a_request_only_basic_cannot_unlock_a_higher_tier() {
     let mut s = scene();
     s.mechanics
         .request_only_actions
-        .insert("hero".into(), ["enhanced".into()].into());
+        .insert(UnitId(0), ["enhanced".into()].into());
     let r = simulate(&s, 42).unwrap();
     assert_eq!((r.actions, r.ally_skill_points), (1, 1));
-    close(state(&r, "boss").hp, 990.);
+    close(state(&r, UnitId(1)).hp, 990.);
     let mut session = BattleSession::new(&s, 42).unwrap();
     while let BattleStep::Decision(d) = session.advance().unwrap() {
         if d.point == DecisionPoint::NormalTurn {
@@ -130,7 +130,7 @@ fn skipping_an_enhanced_basic_does_not_leave_the_automatic_policy_stuck() {
         *target = Target::SelfUnit;
     }
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -141,12 +141,12 @@ fn skipping_an_enhanced_basic_does_not_leave_the_automatic_policy_stuck() {
     });
     s.mechanics
         .auto_skip_with_modifier
-        .insert("hero".into(), [("enhanced".into(), "hold".into())].into());
+        .insert(UnitId(0), [("enhanced".into(), "hold".into())].into());
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "boss").hp, 990.);
+    close(state(&r, UnitId(1)).hp, 990.);
     // 外部首项策略仍能选择该档。内置偏好不会删掉手动候选。
     let first = simulate_with_policy(&s, 42, &mut || false, &mut Automatic).unwrap();
-    close(state(&first, "boss").hp, 900.);
+    close(state(&first, UnitId(1)).hp, 900.);
     // 手动施放仍可选择该档。
     let r = simulate_with_policy(
         &s,
@@ -155,5 +155,5 @@ fn skipping_an_enhanced_basic_does_not_leave_the_automatic_policy_stuck() {
         &mut |_, _: &Observation, legal: &[Operation]| legal.first().cloned(),
     )
     .unwrap();
-    close(state(&r, "boss").hp, 900.);
+    close(state(&r, UnitId(1)).hp, 900.);
 }

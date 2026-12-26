@@ -26,7 +26,7 @@
   },
   "allies": [
     {
-      "id": "reviver",
+      "id": 0,
       "stats": {
         "level": 80,
         "max_hp": 100,
@@ -78,7 +78,7 @@
   "waves": [
     [
       {
-        "id": "striker",
+        "id": 1,
         "stats": {
           "level": 80,
           "max_hp": 400,

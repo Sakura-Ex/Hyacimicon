@@ -20,8 +20,8 @@ fn trace_digest() {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     let mut queue = scenario(
-        vec![unit("h", 200.)],
-        vec![(0..40).map(|i| unit(&format!("e{i}"), 100.)).collect()],
+        vec![unit(UnitId(0), 200.)],
+        vec![(1..=40).map(|i| unit(UnitId(i), 100.)).collect()],
     );
     queue.mechanics.queue_capacity = Some(4);
     queue.max_av = 10000.;
@@ -69,10 +69,13 @@ fn main() {
 }
 // 击破增幅在击破前生效。普通火击破基础量 15，增幅 50% 后为 22.5。
 fn check_break_bonus() {
-    let mut s = scenario(vec![unit("h", 200.)], vec![vec![unit("e", 100.)]]);
+    let mut s = scenario(
+        vec![unit(UnitId(0), 200.)],
+        vec![vec![unit(UnitId(1), 100.)]],
+    );
     s.max_actions = 1;
-    s.mechanics.toughness.insert("e".into(), 10.);
-    s.mechanics.max_toughness.insert("e".into(), 10.);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.mechanics.max_toughness.insert(UnitId(1), 10.);
     s.waves[0][0].stats.toughness_broken = false;
     s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
     let buff = war_buff(
@@ -85,7 +88,7 @@ fn check_break_bonus() {
     );
     s.allies[0].actions = vec![action("attack", vec![buff, elemental_break(Element::Fire)])];
     let r = simulate(&s, 5).unwrap();
-    close(state(&r, "e").hp, 977.5);
+    close(state(&r, UnitId(1)).hp, 977.5);
 }
 fn elemental_break(element: Element) -> Effect {
     Effect::ElementalToughness {
@@ -104,8 +107,8 @@ fn elemental_break(element: Element) -> Effect {
 }
 fn compare_prevention() {
     for gate in [None, Some(Target::EventTarget), Some(Target::SelfUnit)] {
-        let hero = unit("h", 1.);
-        let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
+        let hero = unit(UnitId(0), 1.);
+        let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 100.)]]);
         s.mechanics.currency_wars_revival = Some(Revival {
             charges: 1,
             hp_fraction: 0.5,
@@ -123,8 +126,8 @@ fn compare_prevention() {
             }],
         };
         s.mechanics.triggers.push(Trigger {
-            owner: "h".into(),
-            subject: Some("h".into()),
+            owner: UnitId(0).into(),
+            subject: Some(UnitId(0).into()),
             event: BattleEvent::BeforeIncapacitation,
             action: None,
             uses: 1,
@@ -133,15 +136,16 @@ fn compare_prevention() {
             effects,
         });
         let r = simulate(&s, 5).unwrap();
-        let u = state(&r, "h");
+        let u = state(&r, UnitId(0));
         println!("gate {gate:?}: HP {} revivals {}", u.hp, u.revivals_left);
     }
 }
 fn compare_lifetimes() {
-    for id in ["different", "fast"] {
+    // 同速基准外，保留原有的 100 和 80 速度组合。控制时间按实例分别扣减。
+    for speed in [80., 100.] {
         let mut s = scenario(
-            vec![unit("h", 200.)],
-            vec![vec![unit("fast", 100.), unit(id, 80.)]],
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![unit(UnitId(1), 100.), unit(UnitId(2), speed)]],
         );
         s.mechanics.queue_capacity = Some(2);
         s.max_av = 140.;
@@ -160,15 +164,15 @@ fn compare_lifetimes() {
             u.actions = vec![action("reply", vec![damage(100., Target::AllEnemies)])];
         }
         let r = simulate(&s, 5).unwrap();
-        println!("lock same_id={} HP {}", id == "fast", state(&r, "h").hp);
+        println!("lock second_speed={speed} HP {}", state(&r, UnitId(0)).hp);
     }
 }
 fn compare_refills() {
-    for same in [false, true] {
-        let id = if same { "a" } else { "b" };
+    // 同模板敌人按实例登记，分别比较仅补位者、两者和仅首位持有监听的结果。
+    for owners in [&[UnitId(2)][..], &[UnitId(1), UnitId(2)], &[UnitId(1)]] {
         let mut s = scenario(
-            vec![unit("h", 200.)],
-            vec![vec![unit("a", 100.), unit(id, 100.)]],
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![unit(UnitId(1), 100.), unit(UnitId(2), 100.)]],
         );
         s.mechanics.queue_capacity = Some(1);
         s.max_av = 160.;
@@ -176,26 +180,31 @@ fn compare_refills() {
         skill.sp_cost = 1;
         s.ally_skill_points.initial = 1;
         s.allies[0].actions = vec![skill, idle()];
-        s.mechanics.triggers.push(Trigger {
-            owner: id.into(),
-            subject: Some(id.into()),
-            event: BattleEvent::TurnStart,
-            action: None,
-            uses: 0,
-            duration: 0,
-            expires_on: None,
-            effects: vec![damage(100., Target::AllEnemies)],
-        });
+        for &id in owners {
+            s.mechanics.triggers.push(Trigger {
+                owner: id.into(),
+                subject: Some(id.into()),
+                event: BattleEvent::TurnStart,
+                action: None,
+                uses: 0,
+                duration: 0,
+                expires_on: None,
+                effects: vec![damage(100., Target::AllEnemies)],
+            });
+        }
         let r = simulate(&s, 5).unwrap();
-        println!("refill same {same} hp {}", state(&r, "h").hp);
+        println!("refill listeners={owners:?} hp {}", state(&r, UnitId(0)).hp);
     }
 }
 fn compare_freeze() {
     for elem in [Element::Fire, Element::Ice] {
-        let mut s = scenario(vec![unit("h", 200.)], vec![vec![unit("e", 100.)]]);
+        let mut s = scenario(
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![unit(UnitId(1), 100.)]],
+        );
         s.max_av = 140.;
-        s.mechanics.toughness.insert("e".into(), 10.);
-        s.mechanics.max_toughness.insert("e".into(), 10.);
+        s.mechanics.toughness.insert(UnitId(1), 10.);
+        s.mechanics.max_toughness.insert(UnitId(1), 10.);
         s.waves[0][0].stats.toughness_broken = false;
         let mut f = action("counter", vec![damage(100., Target::AllEnemies)]);
         f.kind = ActionKind::FollowUp;
@@ -212,14 +221,14 @@ fn compare_freeze() {
             ],
         )];
         let r = simulate(&s, 5).unwrap();
-        println!("freeze {elem:?} hp {}", state(&r, "h").hp);
+        println!("freeze {elem:?} hp {}", state(&r, UnitId(0)).hp);
     }
 }
 fn compare_centers() {
     for single in [true, false] {
         let mut s = scenario(
-            vec![unit("h", 200.)],
-            vec![vec![unit("a", 10.), unit("b", 10.)]],
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![unit(UnitId(1), 10.), unit(UnitId(2), 10.)]],
         );
         s.max_actions = 1;
         let lock = crate::common::restrict_turn(
@@ -242,14 +251,17 @@ fn compare_centers() {
         let r = simulate(&s, 5).unwrap();
         println!(
             "single {single} hp {} {}",
-            state(&r, "a").hp,
-            state(&r, "b").hp
+            state(&r, UnitId(1)).hp,
+            state(&r, UnitId(2)).hp
         );
     }
 }
 fn measure_queue() {
     for n in [16, 64, 256, 1024] {
-        let mut s = scenario(vec![unit("h", 200.)], vec![vec![unit("e", 1.); n]]);
+        let mut s = scenario(
+            vec![unit(UnitId(0), 200.)],
+            vec![(1..=n).map(|i| unit(UnitId(i), 1.)).collect()],
+        );
         s.allies[0].actions = vec![action("sweep", vec![damage(2000., Target::AllEnemies)])];
         s.mechanics.queue_capacity = Some(1);
         s.max_actions = 2000;
@@ -263,8 +275,8 @@ fn measure_selection() {
     for n in [4, 8, 16, 64, 128] {
         for explicit in [false, true] {
             let mut s = scenario(
-                (0..n).map(|i| unit(&format!("a{i}"), 200.)).collect(),
-                vec![vec![unit("e", 1.)]],
+                (0..n).map(|i| unit(UnitId(i), 200.)).collect(),
+                vec![vec![unit(UnitId(n), 1.)]],
             );
             if explicit {
                 s.mechanics.ally_positions = (0..n)
@@ -310,15 +322,18 @@ fn measure_selection() {
 // 相同的火弱点，改变是否查弱点。保持扣韧次数、目标和伤害结果一致。
 fn measure_weakness() {
     for bypass in [false, true] {
-        let mut s = scenario(vec![unit("hero", 200.)], vec![vec![unit("enemy", 100.)]]);
+        let mut s = scenario(
+            vec![unit(UnitId(0), 200.)],
+            vec![vec![unit(UnitId(1), 100.)]],
+        );
         s.max_actions = 1;
         s.waves[0][0].stats.toughness_broken = false;
         s.mechanics.natural_weaknesses.insert(
-            "enemy".into(),
+            UnitId(1),
             vec![Element::Fire, Element::Ice, Element::Thunder],
         );
-        s.mechanics.toughness.insert("enemy".into(), 2000.);
-        s.mechanics.max_toughness.insert("enemy".into(), 2000.);
+        s.mechanics.toughness.insert(UnitId(1), 2000.);
+        s.mechanics.max_toughness.insert(UnitId(1), 2000.);
         let mut hit = elemental_break(Element::Fire);
         if let Effect::ElementalToughness {
             ref mut ignore_weakness,
@@ -329,15 +344,15 @@ fn measure_weakness() {
         }
         s.allies[0].actions = vec![action("reduce", vec![hit; 100])];
         let result = simulate(&s, 5).unwrap();
-        close(state(&result, "enemy").toughness, 1000.);
+        close(state(&result, UnitId(1)).toughness, 1000.);
         bench(&format!("100 reductions, bypass={bypass}"), &s, 500);
     }
 }
 fn measure_dynamic_updates() {
     use battle_core::expression::Expression;
     let mut s = scenario(
-        (0..4).map(|i| unit(&format!("ally{i}"), 200.)).collect(),
-        vec![vec![unit("enemy", 1.)]],
+        (0..4).map(|i| unit(UnitId(i), 200.)).collect(),
+        vec![vec![unit(UnitId(4), 1.)]],
     );
     s.max_actions = 1;
     for writes in [1, 32] {

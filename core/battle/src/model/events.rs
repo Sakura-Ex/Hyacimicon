@@ -298,6 +298,32 @@ pub enum RequestKind {
     FollowUp,
 }
 
+/// 事件参与者和行动轴的身份。传统召唤物与独立轴有各自的名字，
+/// 关联计时条用主人和计时条的局部键标识。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(untagged, deny_unknown_fields)
+)]
+pub enum EventId {
+    /// 本次战斗中的单位实例。
+    Unit(UnitId),
+    /// 传统召唤物或独立轴。
+    Axis(String),
+    /// 单位名下的计时条。
+    Timer {
+        owner: UnitId,
+        key: crate::variables::ValueKey,
+    },
+}
+
+impl From<UnitId> for EventId {
+    fn from(owner: UnitId) -> Self {
+        Self::Unit(owner)
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -306,18 +332,18 @@ pub enum RequestKind {
 /// `owner` 决定谁执行效果，`subject` 筛选事件主体，`action` 筛选动作。
 /// 监听 [BattleEvent::TimerExpired] 时，主体为持有计时条的单位。建场时把 `action`
 /// 声明的键名绑定到 [数字键](crate::variables::ValueKey)，到期时按键筛选。
-/// 单位监听按场上实例计次。同名单位补位或换波后重新计次。传统召唤物按轴位
+/// 单位监听按场上实例计次。补位、换波或重召的新实例单独计次。传统召唤物按轴位
 /// 保存自己的监听寿命，主人和召唤物可以分别响应同一事件。
 ///
 /// 使用 [Trigger::new] 创建常驻监听。有限次数在执行效果前扣除，
 /// 到期检查先于该事件的监听执行，避免嵌套事件重复使用最后一次机会。
 pub struct Trigger {
     /// 监听器所属的单位或传统召唤物 ID。
-    pub owner: String,
+    pub owner: EventId,
     /// 监听或寿命计时匹配的规则事件。
     pub event: BattleEvent,
     /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
-    pub subject: Option<String>,
+    pub subject: Option<EventId>,
     /// 场景中的来源筛选条件。普通动作填动作 ID，计时条到期填装配时的键名，省略则不限。
     pub action: Option<String>,
     /// 剩余可触发次数。零表示不限次数。
@@ -333,7 +359,7 @@ pub struct Trigger {
 
 impl Trigger {
     /// 创建无次数和期限限制的监听。可通过结构体更新语法指定筛选条件与寿命。
-    pub fn new(owner: impl Into<String>, event: BattleEvent, effects: Vec<Effect>) -> Self {
+    pub fn new(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Self {
         Self {
             owner: owner.into(),
             event,
@@ -459,14 +485,14 @@ impl Mechanics {
     /// use battle_core::model::{BattleEvent, Effect, Mechanics, Target, Trigger};
     ///
     /// let mut rules = Mechanics::default();
-    /// let opening = |owner: &str| Trigger::new(owner, BattleEvent::BattleStart, vec![
+    /// let opening = |owner: battle_core::model::UnitId| Trigger::new(owner, BattleEvent::BattleStart, vec![
     ///     Effect::Energy { amount: 5.0, target: Target::SelfUnit },
     /// ]);
-    /// rules.register_trigger(opening("甲"));
-    /// rules.register_trigger_at(-1, opening("乙"));
-    /// rules.register_trigger_at(0, opening("丙"));
-    /// let owners: Vec<_> = rules.triggers_by_priority().map(|t| t.owner.as_str()).collect();
-    /// assert_eq!(owners, ["乙", "甲", "丙"]);
+    /// rules.register_trigger(opening(battle_core::model::UnitId(0)));
+    /// rules.register_trigger_at(-1, opening(battle_core::model::UnitId(1)));
+    /// rules.register_trigger_at(0, opening(battle_core::model::UnitId(2)));
+    /// let owners: Vec<_> = rules.triggers_by_priority().map(|t| t.owner.clone()).collect();
+    /// assert_eq!(owners, [battle_core::model::UnitId(1), battle_core::model::UnitId(0), battle_core::model::UnitId(2)].map(battle_core::model::EventId::Unit));
     /// ```
     pub fn triggers_by_priority(&self) -> impl DoubleEndedIterator<Item = &Trigger> {
         self.priority_triggers
@@ -483,21 +509,21 @@ impl Mechanics {
     /// use battle_core::model::{InsertAbilityPriority, InsertPermission, Mechanics};
     ///
     /// let mut rules = Mechanics::default();
-    /// let rule = rules.set_insert_ability_priority("医师", "自救", InsertAbilityPriority::HealSelf);
+    /// let rule = rules.set_insert_ability_priority(battle_core::model::UnitId(0), "自救", InsertAbilityPriority::HealSelf);
     /// assert_eq!(rule.permission, InsertPermission::CanAct);
     /// rule.permission = InsertPermission::Alive;
-    /// let updated = rules.set_insert_ability_priority("医师", "自救", InsertAbilityPriority::RecoverSelf);
+    /// let updated = rules.set_insert_ability_priority(battle_core::model::UnitId(0), "自救", InsertAbilityPriority::RecoverSelf);
     /// assert_eq!(updated.permission, InsertPermission::Alive);
     /// assert_eq!(updated.priority, InsertAbilityPriority::RecoverSelf);
     /// ```
     pub fn set_insert_ability_priority(
         &mut self,
-        owner: &str,
+        owner: UnitId,
         action: &str,
         priority: InsertAbilityPriority,
     ) -> &mut InsertAbilityRule {
         self.insert_abilities
-            .entry(owner.into())
+            .entry(owner)
             .or_default()
             .entry(action.into())
             .and_modify(|rule| rule.priority = priority)
@@ -508,8 +534,8 @@ impl Mechanics {
             })
     }
 
-    pub(crate) fn insert_ability(&self, owner: &str, action: &str) -> Option<&InsertAbilityRule> {
-        self.insert_abilities.get(owner)?.get(action)
+    pub(crate) fn insert_ability(&self, owner: UnitId, action: &str) -> Option<&InsertAbilityRule> {
+        self.insert_abilities.get(&owner)?.get(action)
     }
 
     /// 为指定执行者、请求方式和动作登记插入行动的次序。同一项再次登记时更新原值。
@@ -519,15 +545,12 @@ impl Mechanics {
     /// 此处登记的是排序规则，实际请求由效果或监听器发起。
     pub fn set_insert_action_priority(
         &mut self,
-        owner: &str,
+        owner: UnitId,
         kind: RequestKind,
         action: &str,
         priority: InsertActionPriority,
     ) {
-        let rules = self
-            .insert_action_priorities
-            .entry(owner.into())
-            .or_default();
+        let rules = self.insert_action_priorities.entry(owner).or_default();
         if let Some(rule) = rules
             .iter_mut()
             .find(|r| r.kind == kind && r.action == action)
@@ -552,8 +575,8 @@ impl Trigger {
     ///
     /// ```
     /// use battle_core::{engine::simulate, expression::Expression, model::*};
-    /// # let unit = |id: &str| Unit {
-    /// #     id: id.into(), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// # let unit = |id: battle_core::model::UnitId| Unit {
+    /// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
     /// #     stats: Stats {
     /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed: 100., taunt: 1.,
     /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
@@ -571,40 +594,35 @@ impl Trigger {
     /// #     mechanics: Mechanics::default(), max_av: 50., max_actions: 10,
     /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
     /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-    /// #     allies: vec![unit("守卫")], waves: vec![vec![unit("对手")]],
+    /// #     allies: vec![unit(battle_core::model::UnitId(0))], waves: vec![vec![unit(battle_core::model::UnitId(1))]],
     /// # };
     /// let timer = |key: &str| Effect::SetTimer {
     ///     key: key.into(), speed: 100., remaining_av: Expression::Constant { value: 10. },
     /// };
     /// let energy = |amount| Effect::Energy { amount, target: Target::SelfUnit };
     /// scene.mechanics.triggers.extend([
-    ///     Trigger::new("守卫", BattleEvent::BattleStart, vec![
+    ///     Trigger::new(battle_core::model::UnitId(0), BattleEvent::BattleStart, vec![
     ///         timer("冷却"), timer("预警"), timer("巡逻"),
     ///     ]),
-    ///     Trigger::on_timer("守卫", "冷却", vec![energy(10.)]),
-    ///     Trigger::new("守卫", BattleEvent::TimerExpired, vec![energy(1.)]),
+    ///     Trigger::on_timer(battle_core::model::UnitId(0), "冷却", vec![energy(10.)]),
+    ///     Trigger::new(battle_core::model::UnitId(0), BattleEvent::TimerExpired, vec![energy(1.)]),
     ///     Trigger {
     ///         action: Some("预警".into()), uses: 1,
-    ///         ..Trigger::new("守卫", BattleEvent::EnergyGained, vec![energy(3.)])
+    ///         ..Trigger::new(battle_core::model::UnitId(0), BattleEvent::EnergyGained, vec![energy(3.)])
     ///     },
     ///     // 未指定专属监听的「巡逻」仍有独立来源，空动作名的奖励应保持未触发。
     ///     Trigger {
     ///         action: Some(String::new()), uses: 1,
-    ///         ..Trigger::new("守卫", BattleEvent::EnergyGained, vec![energy(50.)])
+    ///         ..Trigger::new(battle_core::model::UnitId(0), BattleEvent::EnergyGained, vec![energy(50.)])
     ///     },
     /// ]);
     /// let result = simulate(&scene, 7).unwrap();
-    /// let guard = result.units.iter().find(|u| u.id == "守卫").unwrap();
+    /// let guard = result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap();
     /// assert_eq!(guard.energy, 16.);
     /// ```
-    pub fn on_timer(
-        owner: impl Into<String>,
-        key: impl Into<String>,
-        effects: Vec<Effect>,
-    ) -> Self {
-        let owner = owner.into();
+    pub fn on_timer(owner: UnitId, key: impl Into<String>, effects: Vec<Effect>) -> Self {
         Self {
-            subject: Some(owner.clone()),
+            subject: Some(owner.into()),
             action: Some(key.into()),
             ..Self::new(owner, BattleEvent::TimerExpired, effects)
         }
@@ -624,8 +642,8 @@ impl Trigger {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct PersistentListener {
-    /// 初始参战队员 ID。
-    pub owner: String,
+    /// 初始参战队员实例 ID。
+    pub owner: UnitId,
     /// 以持有者为求值单位检查资源、冷却和形态等要求。有序响应另用 `eligible` 筛选目标。
     pub condition: Condition,
     /// 条件成立时的响应。
@@ -672,9 +690,9 @@ pub enum OrderedSource {
 ///
 /// ```
 /// use battle_core::{engine::simulate, model::*};
-/// # fn unit(id: &str, speed: f64) -> Unit {
+/// # fn unit(id: battle_core::model::UnitId, speed: f64) -> Unit {
 /// #     Unit {
-/// #         id: id.into(), initial_hp: 1000.0, initial_energy: 0.0, max_energy: 100.0, revival: None,
+/// #         id, initial_hp: 1000.0, initial_energy: 0.0, max_energy: 100.0, revival: None,
 /// #         stats: Stats {
 /// #             level: 1, max_hp: 1000.0, attack: 10.0, defense: 0.0, speed, taunt: 1.0,
 /// #             crit_rate: 0.0, crit_damage: 1.0, damage_bonus: 0.0, defense_reduction: 0.0,
@@ -693,14 +711,14 @@ pub enum OrderedSource {
 /// #     mechanics: Mechanics::default(), max_av: 1000.0, max_actions: 1,
 /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
 /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-/// #     allies: vec![unit("医师", 120.0), unit("守卫", 100.0)], waves: vec![vec![unit("对手", 90.0)]],
+/// #     allies: vec![unit(battle_core::model::UnitId(0), 120.0), unit(battle_core::model::UnitId(1), 100.0)], waves: vec![vec![unit(battle_core::model::UnitId(2), 90.0)]],
 /// # };
 /// scene.allies[1].initial_hp = 500.0;
 /// scene.allies[0].actions.push(Action::insert_effects("急救", vec![
 ///     Effect::Heal { scale: Scale::Attack, ratio: 0.0, flat: 200.0, target: Target::AbilityTarget },
 /// ]));
 /// scene.mechanics.persistent_listeners.push(PersistentListener {
-///     owner: "医师".into(),
+///     owner: battle_core::model::UnitId(0),
 ///     condition: Condition::FrontHpAtMost { fraction: 0.5 },
 ///     response: PersistentResponse::Ordered {
 ///         action: "急救".into(),
@@ -712,7 +730,7 @@ pub enum OrderedSource {
 ///     },
 /// });
 /// let result = simulate(&scene, 42).unwrap();
-/// let guard = result.units.iter().find(|u| u.id == "守卫").unwrap();
+/// let guard = result.units.iter().find(|u| u.id == battle_core::model::UnitId(1)).unwrap();
 /// assert_eq!(guard.hp, 700.0);
 /// assert_eq!(result.actions, 1);
 /// ```
