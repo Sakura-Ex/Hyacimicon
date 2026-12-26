@@ -156,7 +156,7 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),
-                basic: false,
+                direct_action: None,
                 input,
                 retention,
                 factor: 1.,

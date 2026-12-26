@@ -43,6 +43,8 @@ pub struct CurrencyWarsPanel {
     /// 各增幅字段分别累计同一乘区的加成。
     pub damage_bonus: f64,
     pub basic_bonus: f64,
+    /// 战技直接伤害的增幅。附加伤害使用自身类别的倍率。
+    pub skill_bonus: f64,
     pub dot_bonus: f64,
     pub break_bonus: f64,
     pub lucky_hit_rate: f64,
@@ -65,6 +67,7 @@ impl Default for CurrencyWarsPanel {
             correction_per_eidolon: 0.0,
             damage_bonus: 0.0,
             basic_bonus: 0.0,
+            skill_bonus: 0.0,
             dot_bonus: 0.0,
             break_bonus: 0.0,
             lucky_hit_rate: 0.05,

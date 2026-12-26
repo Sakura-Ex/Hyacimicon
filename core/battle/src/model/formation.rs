@@ -15,6 +15,13 @@ pub enum SingleAttackScoring {
     Health,
     /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。
     HealthWithDotBonus,
+    /// 目标弱点种类数达到下限时，给普通单攻评分加分。
+    HealthWithWeaknessBonus {
+        /// 天然和临时弱点去重后的最低种类数。
+        minimum: u8,
+        /// 达到下限后增加的固定分值。
+        bonus: u8,
+    },
     /// 生命比例越高分值越高，再乘敌人强度系数。
     HighHealth,
     /// 普通单攻评分另加一成强敌优先分。

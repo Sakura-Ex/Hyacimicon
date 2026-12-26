@@ -569,6 +569,10 @@ impl<F: DamageFormula> State<'_, F> {
             MidHealth => weight * middle,
             MidHealthWithStrength => weight * middle * multiplier + 20. * level,
             Health | HealthWithDotBonus => weight * self.single_health_score(i),
+            HealthWithWeaknessBonus { minimum, bonus } => {
+                let qualified = self.weakness_count(i) >= u32::from(minimum);
+                weight * self.single_health_score(i) + if qualified { f64::from(bonus) } else { 0. }
+            }
             Toughness | ImplantBlast => 0.,
         }
     }

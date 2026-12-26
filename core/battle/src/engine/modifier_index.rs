@@ -20,6 +20,8 @@ pub(super) struct Entry<'a> {
     pub triggers: &'a [ModifierTrigger],
 }
 
+type ImplantBindings<'a> = HashMap<Declaration<'a>, Box<[(u8, ModifierId)]>>;
+
 /// 各分支共享按名称排序的只读切片。下标即编号，无须为反查再建一张表。
 #[derive(Clone)]
 pub(super) struct ModifierIndex<'a> {
@@ -29,6 +31,7 @@ pub(super) struct ModifierIndex<'a> {
     breaks: [ModifierId; 7],
     bound: Arc<HashMap<Declaration<'a>, Option<ModifierId>>>,
     entries: Arc<[Entry<'a>]>,
+    implants: Arc<ImplantBindings<'a>>,
 }
 
 impl<'a> ModifierIndex<'a> {
@@ -58,6 +61,7 @@ impl<'a> ModifierIndex<'a> {
         let star = rules.finale.as_ref();
         Self {
             bound: Arc::default(),
+            implants: Arc::default(),
             promotion: star
                 .and_then(|s| s.promotion.as_ref())
                 .and_then(|r| lookup(&r.status)),
@@ -75,7 +79,11 @@ impl<'a> ModifierIndex<'a> {
         }
     }
 
-    pub fn bind(&mut self, modifiers: &[(&'a str, bool)]) -> Result<(), String> {
+    pub fn bind(
+        &mut self,
+        modifiers: &[(&'a str, bool)],
+        implants: &[(&'a [String], u32, u32)],
+    ) -> Result<(), String> {
         let mut bound = HashMap::with_capacity(modifiers.len());
         for &(name, required) in modifiers {
             let key = Self::lookup(&self.entries, name);
@@ -84,8 +92,51 @@ impl<'a> ModifierIndex<'a> {
             }
             bound.insert(Declaration(name), key);
         }
+        let mut groups = HashMap::with_capacity(implants.len());
+        for &(names, missing, attached) in implants {
+            let first = names.first().ok_or("empty weakness implant")?;
+            if names.len() > Element::ALL.len() {
+                return Err("too many weakness implant candidates".into());
+            }
+            let weight = missing.max(attached);
+            if weight == 0 || weight.checked_mul(names.len() as u32).is_none() {
+                return Err("invalid or overflowing weakness implant weights".into());
+            }
+            let mut seen = 0u8;
+            let mut candidates = Vec::with_capacity(names.len());
+            for name in names {
+                let key = self.required(name)?;
+                let entry = self[key];
+                if entry.definition.is_none() {
+                    return Err(format!("unknown modifier definition {name}"));
+                }
+                let &[element] = entry.weaknesses else {
+                    return Err(format!("implant requires a single weakness for {name}"));
+                };
+                let bit = 1u8 << element as u8;
+                if seen & bit != 0 {
+                    return Err(format!("duplicate implant element for {name}"));
+                }
+                seen |= bit;
+                candidates.push((bit, key));
+            }
+            groups.insert(Declaration(first), candidates.into_boxed_slice());
+        }
+        self.implants = Arc::new(groups);
         self.bound = Arc::new(bound);
         Ok(())
+    }
+
+    /// 按建场时的声明取出各候选的属性位和修饰器编号。
+    pub fn implant_candidates<'b>(
+        &'b self,
+        names: &'b [String],
+    ) -> Result<&'b [(u8, ModifierId)], String> {
+        names
+            .first()
+            .and_then(|first| self.implants.get(&Declaration(first)))
+            .map(Box::as_ref)
+            .ok_or_else(|| "unbound weakness implant".into())
     }
 
     /// 未注册的查询名称保持未命中，施加效果由调用方报告缺失定义。

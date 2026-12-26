@@ -46,6 +46,7 @@ struct Factors {
     revision: u64,
     direct: f64,
     basic: f64,
+    skill: f64,
     dot: f64,
     break_damage: f64,
     retention: f64,
@@ -105,6 +106,7 @@ impl Factors {
         let bonus = 1.0 + panel.damage_bonus;
         let direct = correction * strength * bonus * panel.independent_multiplier;
         let basic = direct * (1.0 + panel.basic_bonus);
+        let skill = direct * (1.0 + panel.skill_bonus);
         let dot = direct * (1.0 + panel.dot_bonus);
         let break_damage = direct * (1.0 + panel.break_bonus);
         let lucky_multiplier = 1.0 + panel.lucky_hit_damage;
@@ -113,11 +115,13 @@ impl Factors {
             strength,
             bonus,
             1.0 + panel.basic_bonus,
+            1.0 + panel.skill_bonus,
             1.0 + panel.dot_bonus,
             1.0 + panel.break_bonus,
             panel.independent_multiplier,
             direct,
             basic,
+            skill,
             dot,
             break_damage,
             panel.lucky_hit_damage,
@@ -133,6 +137,7 @@ impl Factors {
             revision: 0,
             direct,
             basic,
+            skill,
             dot,
             break_damage,
             retention: panel.retention(),
@@ -446,7 +451,11 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
             result.amount *= match hit.kind {
                 HitKind::Break | HitKind::BreakDot => panel.break_damage,
                 HitKind::Attack(AttackType::Dot) => panel.dot,
-                HitKind::Attack(AttackType::Direct) if hit.basic => panel.basic,
+                HitKind::Attack(AttackType::Direct) => match hit.direct_action {
+                    Some(ActionKind::Basic) => panel.basic,
+                    Some(ActionKind::Skill) => panel.skill,
+                    _ => panel.direct,
+                },
                 _ => panel.direct,
             };
         }

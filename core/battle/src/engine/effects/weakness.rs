@@ -9,6 +9,67 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    fn natural_mask(&self, owner: UnitId) -> u8 {
+        let rule = self.units[owner.index()].spec.rule_id;
+        self.input
+            .mechanics
+            .natural_weaknesses
+            .get(&rule)
+            .map_or(0, |elements| element_mask(elements.iter().copied()))
+    }
+
+    /// 合并天然和附加弱点后统计不同属性的个数。
+    pub(in crate::engine) fn weakness_count(&self, owner: UnitId) -> u32 {
+        (self.natural_mask(owner) | self.attached_mask(owner)).count_ones()
+    }
+
+    /// 按目标当前弱点分配候选权重。存活目标存在正权重候选时消耗一次抽取。
+    pub(super) fn implant_weakness(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+        modifiers: &[String],
+        missing_weight: u32,
+        attached_weight: u32,
+    ) -> Result<(), String> {
+        let owner = self.expression_target(actor, target)?;
+        if !self.units[owner.index()].alive() {
+            return Ok(());
+        }
+        let natural = self.natural_mask(owner);
+        let attached = self.attached_mask(owner);
+        let candidates = self.modifier_index.implant_candidates(modifiers)?;
+        let mut total = 0u32;
+        let mut choices = [None; Element::ALL.len()];
+        for (slot, &(bit, key)) in choices.iter_mut().zip(candidates) {
+            if natural & bit == 0 {
+                total += if attached & bit == 0 {
+                    missing_weight
+                } else {
+                    attached_weight
+                };
+                *slot = Some((total, key));
+            }
+        }
+        if total == 0 {
+            return Ok(());
+        }
+        let draw = self.draw_effect_integer(actor, action, 1, total)?;
+        let (_, key) = choices
+            .into_iter()
+            .flatten()
+            .find(|&(upper, _)| draw <= upper)
+            .ok_or("missing implant selection")?;
+        self.add_modifier(
+            actor,
+            action,
+            key,
+            &crate::expression::Expression::Constant { value: 1. },
+            target,
+        )
+    }
+
     /// 合并给定的自然弱点、实时植入与全属性覆盖。选敌可传空切片，削韧先校验必需输入。
     pub(in crate::engine) fn matches_weakness(
         &self,

@@ -256,6 +256,10 @@ pub enum Property {
     InsertVulnerability,
     /// 目标具有指定属性弱点时，持有者获得的伤害加成。
     DamageBonusAgainstWeakness(crate::elements::Element),
+    /// 受击者当前弱点种类数达到下限时，持有者获得伤害加成。
+    DamageBonusAtWeaknessCount { minimum: u8 },
+    /// 受击者每有一种弱点，持有者在本次命中额外无视的防御比例。
+    DefenseIgnorePerWeakness,
     /// 战技直接命中的暴击伤害加成。
     SkillCritDamage,
     /// 追加攻击命中时额外计入增伤。

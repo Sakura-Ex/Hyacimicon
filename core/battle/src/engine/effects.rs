@@ -383,6 +383,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let affects_speed = matches!(
             effect,
             Effect::AddModifier { .. }
+                | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
                 | Effect::RemoveModifier { .. }
@@ -1293,6 +1294,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.apply_to_context_target(actor, action, selected, 1, effects)?;
                 }
             }
+            Effect::ImplantRandomWeakness {
+                target,
+                ref modifiers,
+                missing_weight,
+                attached_weight,
+            } => self.implant_weakness(
+                actor,
+                action,
+                target,
+                modifiers,
+                missing_weight,
+                attached_weight,
+            )?,
             Effect::AddModifier {
                 ref id,
                 ref stacks,

@@ -80,6 +80,7 @@ pub(crate) mod elation {
     pub(crate) mod yao_guang;
 }
 pub(crate) mod erudition {
+    pub(crate) mod anaxa;
     pub(crate) mod himeko_departure;
     pub(crate) mod jade_back;
     pub(crate) mod jing_yuan;

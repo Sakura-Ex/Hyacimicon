@@ -1204,10 +1204,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let super::declarations::References {
             requests,
             modifiers,
+            implants,
             group_marks,
             ..
         } = super::declarations::References::collect(s, &modifier_index)?;
-        modifier_index.bind(&modifiers)?;
+        modifier_index.bind(&modifiers, &implants)?;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {

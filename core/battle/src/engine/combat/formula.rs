@@ -16,7 +16,7 @@ pub(in crate::engine) struct HitContext<'a> {
     pub victim: UnitId,
     pub action: crate::engine::EffectOrigin<'a>,
     pub kind: HitKind,
-    pub basic: bool,
+    pub direct_action: Option<ActionKind>,
     pub input: math::DamageInput,
     pub retention: f64,
     pub factor: f64,

@@ -279,6 +279,10 @@ pub struct TeamBuild {
     pub hysilens_ultimates: u32,
     /// 运营层确认本场生效的海瑟音专属奇美拉 503 星级。未生效时为 0，生效时为 1 至 3。
     pub hysilens_chimera_stars: u8,
+    /// 那刻夏入战前的魔术技巧总层数。下一场使用结算值 `anaxa.magic_layers`，单次未配对的战技留在本场。
+    pub anaxa_magic_layers: u32,
+    /// 运营层确认生效的 510 号奇美拉星级。0 表示未启用，生效时填 1 至 3。
+    pub anaxa_chimera_stars: u8,
     /// 绯英本场的幻月游戏规则与进度。
     pub moon_game: MoonGame,
     /// 绯英此前累计的增伤层数。战后从本人 `evanescia/amplification` 读取含初值的总层数。
@@ -755,6 +759,11 @@ impl Scenario {
         if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
             return Err("currency wars panels must match allies".into());
         }
+        crate::content::currency_wars::characters::erudition::anaxa::install_chimera(
+            &mut scene.mechanics.currency_wars,
+            &slots,
+            team.input.anaxa_chimera_stars,
+        )?;
         for &(i, build, reg) in &registered {
             team.base_ids.insert(build.owner, reg.base_id);
             team.ranks.push((reg.base_id, build.eidolons));

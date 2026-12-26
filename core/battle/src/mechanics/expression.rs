@@ -114,6 +114,8 @@ pub enum Expression {
         /// 为假时取绝对值。为真时零韧性直接返回零，非零时须有有效上限。
         ratio: bool,
     },
+    /// 读取目标当前的弱点种类数，天然和临时弱点按属性去重。
+    WeaknessCount { target: Target },
     /// 读取目标的韧性上限，已击破时仍可读取。未配置上限时返回错误。
     TargetMaxToughness {
         /// 提供韧性上限的绑定单位。
@@ -295,6 +297,7 @@ pub(crate) enum TargetValue<'a> {
     },
     ModifierStacks(Target, &'a str),
     Toughness(Target, bool),
+    WeaknessCount(Target),
     MaxToughness(Target),
     Context(TargetContextField),
 }
@@ -424,6 +427,7 @@ impl Expression {
             Self::ModifierStacks { id, target } => {
                 target_value(TargetValue::ModifierStacks(*target, id))?
             }
+            Self::WeaknessCount { target } => target_value(TargetValue::WeaknessCount(*target))?,
             Self::TargetMaxToughness { target } => {
                 target_value(TargetValue::MaxToughness(*target))?
             }

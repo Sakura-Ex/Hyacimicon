@@ -603,6 +603,17 @@ pub enum Effect {
         /// 没有合适的存活已命中目标时执行的效果。
         empty_effects: Vec<Effect>,
     },
+    /// 排除天然弱点后按权重选取一种属性并施加对应状态。总权重为零时跳过抽取。
+    ImplantRandomWeakness {
+        /// 接收弱点的单个单位。
+        target: Target,
+        /// 每项登记一个不同属性的单弱点修饰器，按声明顺序抽取。建场时检查重复、缺失和权重上限。
+        modifiers: Vec<String>,
+        /// 每个尚未拥有的属性的权重。
+        missing_weight: u32,
+        /// 每个已由临时状态提供的属性的权重。
+        attached_weight: u32,
+    },
     /// 按定义施加或刷新属性状态。
     AddModifier {
         /// 所属对象的稳定标识。

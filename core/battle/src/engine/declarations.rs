@@ -28,6 +28,7 @@ pub(super) struct References<'a, 'i> {
     pub requests: Requests<'a>,
     local: Vec<&'a str>,
     pub modifiers: Vec<(&'a str, bool)>,
+    pub implants: Vec<(&'a [String], u32, u32)>,
 }
 impl<'a, 'i> References<'a, 'i> {
     pub fn collect(
@@ -37,6 +38,7 @@ impl<'a, 'i> References<'a, 'i> {
         let mut refs = Self {
             index,
             modifiers: vec![],
+            implants: vec![],
             group_marks: vec![],
             requests: Requests::new(),
             local: vec![],
@@ -281,6 +283,15 @@ impl<'a, 'i> References<'a, 'i> {
                 } => {
                     self.request(action);
                     self.effects(on_queued);
+                }
+                ImplantRandomWeakness {
+                    modifiers,
+                    missing_weight,
+                    attached_weight,
+                    ..
+                } => {
+                    self.implants
+                        .push((modifiers, *missing_weight, *attached_weight));
                 }
                 AddModifier { id, .. }
                 | RedistributeModifier { id, .. }

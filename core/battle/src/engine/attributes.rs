@@ -330,6 +330,10 @@ impl<F: DamageFormula> State<'_, F> {
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?.index()].energy)
                 }
+                TargetValue::WeaknessCount(target) => {
+                    let i = self.expression_target(owner, target)?;
+                    Ok(f64::from(self.weakness_count(i)))
+                }
                 TargetValue::MaxToughness(target) => {
                     let i = self.expression_target(owner, target)?;
                     let unit = &self.units[i.index()];

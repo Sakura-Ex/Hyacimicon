@@ -1012,7 +1012,33 @@ const THE_HERTA: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const ANAXA: CharacterRegistration = CharacterRegistration {
+    id: 1405,
+    #[cfg(feature = "diagnostics")]
+    name: "那刻夏",
+    base_id: 1405,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::content::characters::erudition::anaxa::install_with(scene, build, team)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    ANAXA,
+    CharacterRegistration {
+        id: 140502,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 70.,
+        install: crate::content::currency_wars::characters::erudition::anaxa::install,
+        ..ANAXA
+    },
     THE_HERTA,
     CharacterRegistration {
         id: 140102,

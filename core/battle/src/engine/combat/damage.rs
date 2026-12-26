@@ -267,6 +267,9 @@ impl<F: DamageFormula> State<'_, F> {
                     Property::DamageBonusAgainstDot(element) => {
                         self.units[victim.index()].modifiers.has_dot(element)
                     }
+                    Property::DamageBonusAtWeaknessCount { minimum } => {
+                        self.weakness_count(victim) >= u32::from(minimum)
+                    }
                     Property::DamageBonusAgainstWeakness(element) => {
                         let natural = self
                             .input
@@ -279,6 +282,10 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     _ => false,
                 })?;
+                let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
+                if ignore != 0. {
+                    attacker.defense_ignore += ignore * f64::from(self.weakness_count(victim));
+                }
                 let ultimate =
                     attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
                 if can_crit {
@@ -322,17 +329,16 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .delta(Property::UltimateVulnerability)?;
                 }
-                let basic = direct
-                    && self.attack.owner == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| a.kind == ActionKind::Basic);
+                let direct_action = self
+                    .current_action
+                    .filter(|_| direct && self.attack.owner == Some(actor))
+                    .map(|a| a.kind);
                 let mut result = self.calculate_damage(HitContext {
                     actor,
                     victim,
                     action,
                     kind: HitKind::Attack(attack_type),
-                    basic,
+                    direct_action,
                     input,
                     retention,
                     factor,
@@ -375,7 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
                             victim: target,
                             action,
                             kind: HitKind::Attack(attack_type),
-                            basic,
+                            direct_action,
                             input,
                             retention,
                             factor: factor * crit * hit.lucky_multiplier.unwrap_or(1.),
@@ -955,7 +961,7 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 action,
                 kind,
-                basic: false,
+                direct_action: None,
                 input,
                 retention,
                 factor: match phase {
