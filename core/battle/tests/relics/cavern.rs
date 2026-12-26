@@ -243,3 +243,49 @@ fn hunter_boosts_the_ultimate_and_expires_after_two_owner_turns() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
 }
+
+#[test]
+fn boxer_gains_one_stack_per_attack_and_caps_at_five() {
+    // 物理普攻白值 22，固定加成 11。每次攻击后多得 1.1 点攻击，前一击不追溯。
+    for (actions, sum_of_layers) in [(1, 0.), (2, 1.), (7, 20.)] {
+        let mut s = dressed("105", "synthetic-inner", 200.);
+        neutral_target(&mut s);
+        s.waves[0][0].stats.speed = 20.;
+        s.max_actions = actions;
+        s.allies[0].stats.attack += 11.;
+        s.allies[0].actions[0].effects = vec![elemental_hit(Element::Physical, 1., 0., false)];
+        let dealt = 1000. - state(&settle(&s), UnitId(1)).hp;
+        close(
+            dealt,
+            (33. * f64::from(actions) + 1.1 * sum_of_layers) * 1.1,
+        );
+    }
+}
+
+#[test]
+fn boxer_counts_a_received_multi_hit_attack_once_and_ignores_idle_actions() {
+    for (attacked, expected) in [(false, 22.), (true, 23.1)] {
+        let mut s = dressed("105", "synthetic-inner", 100.);
+        s.waves[0][0].stats.speed = 150.;
+        if attacked {
+            s.waves[0][0].actions[0].effects = vec![Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 1.,
+                hits: 3,
+                can_crit: false,
+                target: Target::AllEnemies,
+            }];
+        }
+        s.allies[0].actions[0].effects = vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 1.,
+            flat: 0.,
+            hits: 1,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }];
+        s.max_actions = 2;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}

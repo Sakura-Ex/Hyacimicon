@@ -16,24 +16,78 @@ fn when(condition: Condition, effect: Effect) -> Effect {
     }
 }
 
-fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect) -> Trigger {
+fn on_owner(owner: UnitId, event: BattleEvent, effect: Effect) -> Trigger {
     Trigger {
         subject: Some(owner.into()),
-        ..Trigger::new(
-            owner,
-            event,
-            vec![when(Condition::ActionKind { kind }, effect)],
-        )
+        ..Trigger::new(owner, event, vec![effect])
     }
 }
 
+fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect) -> Trigger {
+    on_owner(owner, event, when(Condition::ActionKind { kind }, effect))
+}
+
+/// 登记穿戴者自身的属性增益。单层效果刷新，多层效果按同一施加者累计。
+fn personal_buff(
+    scene: &mut Scenario,
+    owner: UnitId,
+    set: &str,
+    property: Property,
+    amount: f64,
+    max_stacks: u32,
+    lifetime: Option<Lifetime>,
+) -> Result<Effect, String> {
+    let id = format!("relics/{owner}/{set}");
+    let definition = ModifierDefinition {
+        stack_mode: if max_stacks == 1 {
+            StackMode::ReplaceBySource
+        } else {
+            StackMode::AddBySource
+        },
+        max_stacks,
+        lifetime,
+        properties: vec![PropertyChange {
+            property,
+            value: number(amount),
+        }],
+    };
+    scene
+        .mechanics
+        .register_modifier(&id, definition, None)
+        .map_err(|name| format!("duplicate relic modifier {name}"))?;
+    Ok(Effect::AddModifier {
+        id,
+        stacks: number(1.0),
+        target: Target::SelfUnit,
+    })
+}
+
 impl RelicLoadout<'_> {
-    /// 两套四件效果都在施放前生效，按穿戴者自然回合收尾计时。
-    pub(super) fn install_skill_buff(
+    pub(super) fn install_cavern_buff(
         &self,
         scene: &mut Scenario,
         owner: UnitId,
     ) -> Result<(), String> {
+        // 拳王按整次攻击收尾加层，多段命中合计一次。出手和受击共用五层上限。
+        if self.counts.get("105") == Some(&4) {
+            require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
+            let stack = personal_buff(
+                scene,
+                owner,
+                "105",
+                Property::AttackAddedRatio,
+                0.05,
+                5,
+                None,
+            )?;
+            for event in [BattleEvent::AfterAttack, BattleEvent::AfterBeingAttacked] {
+                scene
+                    .mechanics
+                    .register_trigger(on_owner(owner, event, stack.clone()));
+            }
+            return Ok(());
+        }
+        // 乐队和猎人都在施放前生效，按穿戴者自然回合收尾计时。
         let (set, kind, property, amount, ticks) = if self.counts.get("109") == Some(&4) {
             require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
             (
@@ -48,37 +102,15 @@ impl RelicLoadout<'_> {
         } else {
             return Ok(());
         };
-        let id = format!("relics/{owner}/{set}");
+        let lifetime = Lifetime {
+            event: BattleEvent::TurnEnd,
+            unit: TickUnit::Owner,
+            ticks,
+        };
+        let buff = personal_buff(scene, owner, set, property, amount, 1, Some(lifetime))?;
         scene
             .mechanics
-            .register_modifier(
-                &id,
-                ModifierDefinition {
-                    stack_mode: StackMode::ReplaceBySource,
-                    max_stacks: 1,
-                    lifetime: Some(Lifetime {
-                        event: BattleEvent::TurnEnd,
-                        unit: TickUnit::Owner,
-                        ticks,
-                    }),
-                    properties: vec![PropertyChange {
-                        property,
-                        value: number(amount),
-                    }],
-                },
-                None,
-            )
-            .map_err(|name| format!("duplicate relic modifier {name}"))?;
-        scene.mechanics.register_trigger(on_action(
-            owner,
-            BattleEvent::BeforeSkillUse,
-            kind,
-            Effect::AddModifier {
-                id,
-                stacks: number(1.0),
-                target: Target::SelfUnit,
-            },
-        ));
+            .register_trigger(on_action(owner, BattleEvent::BeforeSkillUse, kind, buff));
         Ok(())
     }
 

@@ -129,7 +129,7 @@ impl RelicLoadout<'_> {
                 return Err(format!("duplicate relic modifier {id}"));
             }
         }
-        self.install_skill_buff(scene, owner)?;
+        self.install_cavern_buff(scene, owner)?;
         if let Some(id) = passive {
             scene
                 .mechanics

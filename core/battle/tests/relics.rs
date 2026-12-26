@@ -67,6 +67,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("304", 2, Attribute::DefensePercent, 0.15),
         ("307", 2, Attribute::BreakEffect, 0.16),
         ("311", 2, Attribute::AttackPercent, 0.12),
+        ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
     ] {
         data.set_properties
@@ -279,6 +280,7 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     hero.stats.healing_bonus = panel.outgoing_healing_boost;
     let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 60.)]]);
     for (account_element, element) in [
+        (AccountElement::Physical, Element::Physical),
         (AccountElement::Ice, Element::Ice),
         (AccountElement::Wind, Element::Wind),
         (AccountElement::Lightning, Element::Thunder),
@@ -326,6 +328,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
         ("109", 4),
         ("110", 4),
         ("111", 4),
+        ("105", 4),
         ("104", 4),
     ] {
         for pieces in 0..=required {
@@ -400,6 +403,7 @@ fn neutral_target(s: &mut Scenario) {
         battle_core::elements::ElementProfile {
             damage_bonus: BTreeMap::new(),
             resistance: BTreeMap::from([
+                (Element::Physical, 0.),
                 (Element::Ice, 0.),
                 (Element::Wind, 0.),
                 (Element::Thunder, 0.),
