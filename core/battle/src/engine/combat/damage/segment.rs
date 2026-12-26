@@ -88,7 +88,9 @@ impl<F: DamageFormula> State<'_, F> {
             batch.shared = true;
         }
         if !batch.shared {
-            return self.resolve_damage(actor, victim, action, hit, origin);
+            return self
+                .resolve_damage(actor, victim, action, hit, origin)
+                .map(|_| ());
         }
         batch.hits.push(PlannedHit {
             actor,

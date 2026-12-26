@@ -613,9 +613,7 @@ impl<F: DamageFormula> State<'_, F> {
             attack.target_count = self.attack.targets.len();
         }
         if let Some(segment) = &mut self.attack.segment_targets {
-            if self.units[actor.index()].ally != self.units[victim.index()].ally
-                && !segment.iter().any(|&(i, _)| i == victim)
-            {
+            if actor != victim && !segment.iter().any(|&(i, _)| i == victim) {
                 segment.push((victim, 0.));
             }
         }
@@ -760,13 +758,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// Apply damage and route hit and death callbacks using the current hit classification.
+    /// 返回屏障判定后、护盾吸收前的伤害，供独立攻击逐目标报告。
     pub(in crate::engine) fn resolve_hit(
         &mut self,
         actor: Source,
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
-    ) -> Result<(), String> {
+    ) -> Result<f64, String> {
         self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
     }
 
@@ -777,14 +776,18 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
-    ) -> Result<(), String> {
+    ) -> Result<f64, String> {
         let (context, broken) = self.apply_hit(actor, victim, action, hit, origin)?;
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
         let result = self.settle_hp_loss(victim, context, action, &broken);
         self.damage_element = active_element;
         self.damage_attack_type = active_attack_type;
-        result
+        result?;
+        Ok(context
+            .damage()
+            .ok_or("missing resolved damage report")?
+            .amount)
     }
 
     fn apply_hit(
@@ -952,8 +955,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if amount > 0. && self.barrier_blocks(victim, kind)? {
             amount = 0.;
-            if (matches!(actor, Source::Axis(_))
-                || self.attack_snapshot().is_some() && actor.unit() == self.attack.owner)
+            // 收尾附伤由更深一层的监听器执行，事件携带所属攻击的编号。
+            let in_group = self.attack_snapshot().is_some()
+                || self
+                    .event
+                    .attack_snapshot()
+                    .zip(self.attack.snapshot)
+                    .is_some_and(|(event, frame)| event.id == frame.id);
+            if (matches!(actor, Source::Axis(_)) || in_group && actor.unit() == self.attack.owner)
                 && !self.attack.blocked_targets.contains(&victim)
             {
                 self.attack.blocked_targets.push(victim);

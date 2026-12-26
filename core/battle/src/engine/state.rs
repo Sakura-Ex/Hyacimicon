@@ -696,12 +696,12 @@ pub(super) struct ExtraTurn {
     pub(super) roster_spent: u32,
 }
 
-/// A free action that retains the defeated runtime owner and lethal source.
+/// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
     pub(super) owner: UnitId,
     pub(super) action: ActionId,
-    pub(super) source: UnitId,
+    pub(super) source: Option<UnitId>,
 }
 
 /// Runtime participants of the current instance-owned reaction.

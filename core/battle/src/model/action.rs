@@ -1027,6 +1027,11 @@ pub enum Effect {
         /// 退场者动作表中的免费追击标识。
         action: String,
     },
+    /// 本人永久退场时申请无主目标的免费追击。由动作自行选择范围，允许同阵营击杀。
+    RequestUntargetedDeathRattle {
+        /// 退场者动作表中的免费追击标识。
+        action: String,
+    },
     /// 主人立即行动，当前召唤物按原顺序紧随其后。保留下回合的提前量。
     AdvanceWithSummons {
         /// 选择主人，单独选中忆灵时仅调整该忆灵。

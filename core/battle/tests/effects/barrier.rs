@@ -118,3 +118,76 @@ fn area_hit_only_spends_the_barrier_that_blocked_damage() {
     assert!(state(&r, UnitId(1)).modifiers.is_empty());
     assert_eq!(state(&r, UnitId(2)).modifiers.len(), 1);
 }
+
+fn fire_panel() -> battle_core::elements::ElementProfile {
+    use battle_core::elements::Element;
+    battle_core::elements::ElementProfile {
+        damage_bonus: [(Element::Fire, 0.)].into(),
+        resistance: [(Element::Fire, 0.)].into(),
+    }
+}
+
+#[test]
+fn finishing_damage_spends_the_barrier_of_the_parent_attack() {
+    use battle_core::elements::{DamageElement, Element};
+    let mut s = battle(true, vec![damage(0., Target::AllEnemies)]);
+    for id in [UnitId(0), UnitId(1)] {
+        s.mechanics.element_profiles.insert(id, fire_panel());
+    }
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::AfterAttack,
+        vec![Effect::AdditionalDamage {
+            from_context: false,
+            scale: Scale::Attack,
+            ratio: Constant { value: 0. },
+            flat: Constant { value: 20. },
+            element: DamageElement::Fixed {
+                element: Element::Fire,
+            },
+            attack_type: AttackType::Pursued,
+            counts_as_hit: false,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }],
+    ));
+    let r = simulate(&s, 0).unwrap();
+    let target = state(&r, UnitId(1));
+    close(target.hp, 1000.);
+    assert!(target.modifiers.is_empty());
+}
+
+#[test]
+fn starskiff_reports_damage_after_the_barrier() {
+    let mut s = battle(true, vec![damage(1., Target::AllEnemies)]);
+    s.mechanics.element_profiles.insert(UnitId(1), fire_panel());
+    s.max_av = 60.;
+    s.mechanics.starskiff = Some(Starskiff {
+        id: "fleet".into(),
+        stats: unit(UnitId(0), 200.).stats,
+        element_profile: fire_panel(),
+        members: vec![UnitId(0)],
+        fire_base_damage: 100.,
+        trait_level: 1,
+        true_damage_ratio: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::UnitAttacked,
+            vec![Effect::SetDynamicValue {
+                key: "received".into(),
+                target: Target::SelfUnit,
+                value: battle_core::expression::Expression::Event {
+                    field: EventValue::TargetAttackDamage,
+                },
+            }],
+        )
+    });
+    let r = simulate(&s, 0).unwrap();
+    let target = state(&r, UnitId(1));
+    close(target.hp, 1000.);
+    assert!(target.modifiers.is_empty());
+    close(state(&r, UnitId(0)).dynamic_values[&"received".into()], 0.);
+}

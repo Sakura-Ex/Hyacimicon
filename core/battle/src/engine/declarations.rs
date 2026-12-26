@@ -264,7 +264,8 @@ impl<'a, 'i> References<'a, 'i> {
                 | RequestFollowUpOnOwnAttack { action }
                 | RequestReactiveFollowUp { action, .. }
                 | RequestCounter { action }
-                | RequestDeathRattle { action } => self.request(action),
+                | RequestDeathRattle { action }
+                | RequestUntargetedDeathRattle { action } => self.request(action),
                 RequestCounterOnAllyAttacked {
                     action, on_queued, ..
                 }
