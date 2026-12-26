@@ -1,4 +1,5 @@
 //! 遗器与位面饰品的账号转换、战斗结算和诊断回读。
+mod cavern;
 mod planar;
 
 use std::{collections::BTreeMap, path::Path};
@@ -55,6 +56,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
     data.trials[0].relics.planar_set_id = planar.into();
     for (id, pieces, attr, value) in [
         ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
+        ("103", 2, Attribute::DefensePercent, 0.15),
         ("308", 2, Attribute::EnergyRegenerationRate, 0.05),
     ] {
         data.set_properties
@@ -281,7 +283,7 @@ fn from_account(account: &PlayableAccount) -> Scenario {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn only_a_complete_set_on_a_participant_registers_effects() {
-    for (id, required) in [("101", 4), ("308", 2)] {
+    for (id, required) in [("101", 4), ("308", 2), ("103", 4)] {
         for pieces in 0..=required {
             for active in [true, false] {
                 let mut s = scenario(

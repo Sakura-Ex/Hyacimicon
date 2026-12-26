@@ -17,6 +17,7 @@
 | --- | --- | --- | --- |
 | [101 云无留迹的过客](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L3-L28) | 二件治疗量 +10% | 四件在首波开战时为己方恢复 1 个战技点，受上限约束。不同穿戴者分别结算，换波和复活不重发。 | [Ability51011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L11) |
 | [308 生命的翁瓦克](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L583-L606) | 二件能量恢复效率 +5% | 首波开战时速度 ≥120，穿戴者行动提前 40%。之后变速不会重新触发。普通回能读取效率，固定回能保持原量。 | [Ability53081](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4737) |
+| [103 净庭教宗的圣骑士](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L71-L100) | 二件防御力 +15% | 四件使穿戴者提供的护盾量提高 20%，按护盾提供者结算。 | [Ability51031](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L125) |
 
 ## 验证
 

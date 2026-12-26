@@ -92,6 +92,13 @@ impl RelicLoadout<'_> {
                 value: number(self.energy_regeneration_rate - 1.0),
             });
         }
+        // 净庭教宗的圣骑士四件套只加成持有者提供的护盾。
+        if self.counts.get("103") == Some(&4) {
+            properties.push(PropertyChange {
+                property: Property::Bonus(Attribute::ShieldBonus),
+                value: number(0.20),
+            });
+        }
         if !properties.is_empty() {
             let id = format!("relics/{owner}");
             scene
