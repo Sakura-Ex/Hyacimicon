@@ -445,15 +445,28 @@ fn sixth_rank_manual_recast_is_available_before_the_guests_next_action() {
     b.initial_energy = Some(55.);
     let mut s = install(raw(Front), b);
     s.max_actions = 4;
-    let r = play(
-        &s,
-        &[
-            (0, Skill, None),
-            (0, Skill, None),
-            (0, Ultimate, Some(ALLY)),
-            (0, Ultimate, Some(ALLY)),
-        ],
-    );
+    let recast = |target| {
+        play(
+            &s,
+            &[
+                (0, Skill, None),
+                (0, Skill, None),
+                (0, Ultimate, Some(ALLY)),
+                (0, Ultimate, target),
+            ],
+        )
+    };
+    let r = recast(Some(ALLY));
+    let implicit = recast(None);
+    assert_eq!(r.outcome, implicit.outcome);
+    assert_eq!(r.actions, implicit.actions);
+    close(r.elapsed_av, implicit.elapsed_av);
+    for id in [OWNER, ALLY] {
+        let (a, b) = (state(&r, id), state(&implicit, id));
+        close(a.energy, b.energy);
+        close(a.remaining_distance, b.remaining_distance);
+    }
+    close(value(&implicit, "robin_sp.overflow"), 0.);
     close(state(&r, OWNER).energy, 5.);
     close(value(&r, "robin_sp.overflow"), 0.);
     close(state(&r, ALLY).energy, 43.2);

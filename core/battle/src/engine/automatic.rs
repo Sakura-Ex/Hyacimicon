@@ -260,7 +260,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let friendly = self.targets_allies(actor, id);
         if friendly {
-            return self.preferred_ally(actor, id);
+            return Ok(self.preferred_ally(actor, id)?.or_else(|| {
+                self.lowest_hp_among(
+                    self.candidates(actor, true)
+                        .filter(|&i| self.accepts_primary(actor, id, i)),
+                )
+            }));
         }
         let preferred = if self.units[actor.index()].ally {
             if let Some(rule) = selection.enemy {
@@ -376,7 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
         let selection = self.selection(actor, id);
         let weights = selection.weights.or_else(|| preference.map(|p| &p.weights));
         if weights.is_none() && rule.is_none() {
-            return Ok(self.lowest_hp_target(actor, true));
+            return Ok(None);
         }
         let mode = rule.and_then(|r| r.charge_advance);
         let weight_for = |i: UnitId| {

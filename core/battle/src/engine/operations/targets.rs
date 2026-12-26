@@ -244,13 +244,20 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
+        self.lowest_hp_among(self.candidates(actor, ally))
+    }
+
+    /// 从已筛选的候选中选择生命比例最低者，平局保留迭代顺序。
+    pub(in crate::engine) fn lowest_hp_among(
+        &self,
+        candidates: impl Iterator<Item = UnitId>,
+    ) -> Option<UnitId> {
         // 阵营列表保持入场顺序，比例相同时保留先入场者。
         let ratio = |i: UnitId| {
             let unit = &self.units[i.index()];
             unit.hp / unit.health.max_hp
         };
-        self.candidates(actor, ally)
-            .min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
+        candidates.min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
