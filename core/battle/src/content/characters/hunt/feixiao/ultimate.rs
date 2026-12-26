@@ -1,7 +1,7 @@
 //! 凿破大荒。每段在首击前判定击破状态，尾击与连击共用同一攻击和主目标。
 use super::*;
-const BLADE: &str = "feixiao/blade";
-const AXE: &str = "feixiao/axe";
+const BLADE: ActionKey = ActionKey::new("feixiao/blade");
+const AXE: ActionKey = ActionKey::new("feixiao/axe");
 /// 连击调度按键查询剩余段数，飞霄的每段攻击直接扣减同一槽。
 pub(crate) const LEFT: VariableKey = VariableKey::new(3, "feixiao/remaining");
 pub(super) const STACKS: VariableKey = VariableKey::new(4, "feixiao/ultimate_stacks");
@@ -59,7 +59,8 @@ pub(crate) struct Ultimate {
     pub matched: E,
     pub unmatched: E,
     pub finisher: E,
-    pub opening: Vec<Effect>,
+    /// 每次施放开始时写入本次段数，连击期间战勋变化留到下次施放生效。
+    pub segments: Effect,
     pub after_choice: Vec<Effect>,
     pub after_finisher: Vec<Effect>,
     pub cleanup: Vec<Effect>,
@@ -73,7 +74,7 @@ impl Ultimate {
             matched: n(ratio + (0.15 + 0.015 * steps)),
             unmatched: n(ratio),
             finisher: n(0.96 + 0.064 * steps),
-            opening: vec![LEFT.set(n(6.)), STACKS.set(n(0.))],
+            segments: LEFT.set(n(6.)),
             after_choice: vec![],
             after_finisher: vec![],
             cleanup: vec![LEFT.set(n(0.)), STACKS.set(n(0.))],
@@ -111,12 +112,17 @@ impl Ultimate {
     }
 
     /// 本次段数由施放前的勋阶决定。主目标提前退场时也要清理本次计数。
+    /// 登记两种连击选择、主目标锁定和终结技结束时的清理效果。
     pub(super) fn install(self, scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
         let blade = self.choice(b, true);
         let axe = self.choice(b, false);
         let mut finish = hit(b, self.finisher, 1., 0.);
         finish.extend(self.after_finisher);
-        scene.add_action(action(ULT, ActionKind::Ultimate, self.opening));
+        scene.add_action(action(
+            ULT,
+            ActionKind::Ultimate,
+            vec![self.segments, STACKS.set(n(0.))],
+        ));
         scene.add_action(blade);
         scene.add_action(axe);
         scene.set_combo_sequence(ComboSequence {
@@ -127,7 +133,7 @@ impl Ultimate {
             finish: classify(b, finish),
         });
         scene.add_trigger(own_hook(
-            b.owner,
+            scene.owner(),
             BattleEvent::ActionEnd,
             Some(ULT),
             self.cleanup,

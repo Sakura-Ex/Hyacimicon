@@ -5,6 +5,7 @@ use crate::{
         attack_damage,
         hunt::feixiao::{self as base, add, branch, compare, times},
         n,
+        support::when,
     },
     content::prelude::*,
     elements::Element::Wind,
@@ -40,7 +41,7 @@ fn spread(b: &CharacterBuild, rank: E, ratio: E, stance: f64) -> Effect {
             vec![drain(1.)],
         ));
     }
-    let others = branch(
+    let others = when(
         compare(
             E::TargetContext {
                 field: TargetContextField::IsPrimary,
@@ -49,7 +50,6 @@ fn spread(b: &CharacterBuild, rank: E, ratio: E, stance: f64) -> Effect {
             0.,
         ),
         hits.clone(),
-        vec![],
     );
     let area = |area, effects| Effect::WithTargets {
         selection: TargetSelection {
@@ -84,11 +84,6 @@ pub(crate) fn install(
     let rank = add(MERIT.read(), n(gift));
     let at = |v| compare(rank.clone(), Comparison::GreaterEqual, v);
     let segments = |n_segments| base::LEFT.set(n(n_segments));
-    let opening = vec![branch(
-        at(120.),
-        vec![segments(15.)],
-        vec![branch(at(20.), vec![segments(9.)], vec![])],
-    )];
     let excess = E::Maximum {
         left: add(rank.clone(), n(-120.)).into(),
         right: n(0.).into(),
@@ -112,12 +107,16 @@ pub(crate) fn install(
     );
 
     // 战勋在每次施放后变化。段数、扩散目标和超额加成保留对战斗变量的引用。
-    let ultimate = &mut skills.ultimate;
+    let mut ultimate = skills.ultimate;
     let boost = |value: &E| add(times(value.clone(), n(scale)), extra.clone());
     ultimate.matched = boost(&ultimate.matched);
     ultimate.unmatched = boost(&ultimate.unmatched);
     ultimate.finisher = boost(&ultimate.finisher);
-    ultimate.opening.extend(opening);
+    ultimate.segments = branch(
+        at(120.),
+        vec![segments(15.)],
+        vec![branch(at(20.), vec![segments(9.)], vec![ultimate.segments])],
+    );
     ultimate
         .after_choice
         .push(spread(b, rank.clone(), ratio.clone(), 5. / 3.));
@@ -126,5 +125,6 @@ pub(crate) fn install(
         left: add(MERIT.read(), n(1.)).into(),
         right: n(f64::from(u32::MAX)).into(),
     }));
+    skills.ultimate = ultimate;
     skills.install(scene)
 }

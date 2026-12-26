@@ -383,3 +383,18 @@ fn restored_combo_locks_a_nonfirst_target_and_excludes_it_from_secondary_damage(
         close(enemy_loss(&r, i), base * 10. * 0.6);
     }
 }
+
+#[test]
+fn allied_namesakes_never_spend_feixiaos_combo_or_award_merit() {
+    for name in ["other", "feixiao/ultimate", "feixiao/skill"] {
+        let mut s = raw(Front, 1);
+        s.allies[1].stats.speed = 200.;
+        s.allies[1].actions = vec![action(name, vec![damage(1., Target::AllEnemies)])];
+        s.max_actions = 1;
+        let r = simulate(&install(s, build(S2, 0.), 19), 42).unwrap();
+        let actor = state(&r, FEIXIAO);
+        close(actor.dynamic_values[&MERIT.into()], 19.);
+        close(charge(&r), 0.5);
+        assert!(!actor.modifiers.iter().any(|m| m.id=="feixiao/attack"));
+    }
+}

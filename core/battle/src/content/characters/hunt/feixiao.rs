@@ -1,27 +1,33 @@
 //! 飞霄本体。依据 4.7 dfdfe3337 的 1220 技能、行迹、星魂和 Avatar_Feixiao_00。
 //! 飞黄只在攻击收尾结算。战技自带追击与队友触发的限次追击各自入队。
 use crate::{
-    content::characters::{attack_hit, n, skill_growth_steps as growth},
+    content::characters::{
+        attack_hit, n, skill_growth_steps as growth,
+        support::{change, grant, when},
+    },
     content::prelude::*,
     elements::Element::Wind,
     expression::Expression as E,
     mechanics::attributes::Attribute,
-    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    modifiers::{Lifetime, ModifierDefinition, Property, StackMode, TickUnit},
 };
 use Target::{AbilityTarget, SelfUnit};
 mod ultimate;
 pub(crate) use ultimate::{scaled, LEFT};
 
-const SKILL: &str = "feixiao/skill";
-const FOLLOW: &str = "feixiao/follow_up";
-const ULT: &str = "feixiao/ultimate";
+const BASIC: ActionKey = ActionKey::new("feixiao/basic");
+const SKILL: ActionKey = ActionKey::new("feixiao/skill");
+const FOLLOW: ActionKey = ActionKey::new("feixiao/follow_up");
+const ULT: ActionKey = ActionKey::new("feixiao/ultimate");
 const READY: VariableKey = VariableKey::new(0, "feixiao/follow_ready");
 const COUNT: VariableKey = VariableKey::new(1, "feixiao/e2_count");
 const OVERFLOW: VariableKey = VariableKey::new(2, "feixiao/overflow");
-const BOOST: &str = "feixiao/damage";
-const SPEED: &str = "feixiao/speed";
-const POWER: &str = "feixiao/attack";
-const CRIT: &str = "feixiao/technique_crit";
+const INSERT_CRIT: ModifierKey = ModifierKey::new("feixiao/insert_crit");
+const PENETRATION: ModifierKey = ModifierKey::new("feixiao/penetration");
+const BOOST: ModifierKey = ModifierKey::new("feixiao/damage");
+const SPEED: ModifierKey = ModifierKey::new("feixiao/speed");
+const POWER: ModifierKey = ModifierKey::new("feixiao/attack");
+const CRIT: ModifierKey = ModifierKey::new("feixiao/technique_crit");
 
 /// 一次安装所需的飞黄获取规则和终结技。普攻、战技与追击共用本体实现。
 pub(crate) struct Skills<'a> {
@@ -77,10 +83,6 @@ pub(crate) fn branch(
     }
 }
 
-fn when(c: Condition, e: Vec<Effect>) -> Effect {
-    branch(c, e, vec![])
-}
-
 fn all(conditions: Vec<Condition>) -> Condition {
     Condition::All { conditions }
 }
@@ -91,7 +93,7 @@ fn own() -> Condition {
     }
 }
 
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -103,37 +105,30 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     }
 }
 
+/// 把事件限定在当前飞霄实例，可进一步限定到她的某个动作。
 fn own_hook(
     owner: UnitId,
     event: BattleEvent,
-    action: Option<&str>,
+    action: Option<ActionKey>,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
         subject: Some(owner.into()),
-        action: action.map(str::to_owned),
+        action: action.map(String::from),
         ..Trigger::new(owner, event, effects)
-    }
-}
-
-fn apply(id: &str) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target: SelfUnit,
-        stacks: n(1.),
     }
 }
 
 fn register(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    key: ModifierKey,
     property: Property,
     value: f64,
     turns: Option<u32>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            key.name(),
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
@@ -142,14 +137,11 @@ fn register(
                     unit: TickUnit::Owner,
                     ticks,
                 }),
-                properties: vec![PropertyChange {
-                    property,
-                    value: n(value),
-                }],
+                properties: vec![change(property, value)],
             },
             None,
         )
-        .map_err(|_| format!("conflicting modifier {id}"))
+        .map_err(|id| format!("conflicting modifier {id}"))
 }
 
 fn gain(amount: E) -> Effect {
@@ -205,7 +197,7 @@ fn charge(b: &CharacterBuild) -> Effect {
     count
 }
 
-fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
+fn counters(owner: UnitId, b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
     use BattleEvent::*;
     let valid = all(vec![
         Condition::TeamAttackHitEnemy,
@@ -240,13 +232,9 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
     }
     reset.extend([READY.set(n(1.)), COUNT.set(n(0.))]);
     vec![
-        Trigger::new(
-            b.owner,
-            AttackCompleted,
-            vec![when(valid, vec![count]), chase],
-        ),
+        Trigger::new(owner, AttackCompleted, vec![when(valid, vec![count]), chase]),
         own_hook(
-            b.owner,
+            owner,
             AttackCompleted,
             Some(SKILL),
             vec![when(
@@ -256,9 +244,9 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
                 }],
             )],
         ),
-        own_hook(b.owner, TurnStart, None, reset),
+        own_hook(owner, TurnStart, None, reset),
         own_hook(
-            b.owner,
+            owner,
             BeforeSkillUse,
             Some(ULT),
             vec![when(
@@ -288,7 +276,7 @@ fn direct(b: &CharacterBuild, skill: bool) -> Action {
         )
     } else {
         (
-            "feixiao/basic",
+            BASIC,
             ActionKind::Basic,
             0.5 + 0.1 * f64::from(b.levels.basic + u8::from(b.eidolons >= 3) - 1),
             10.,
@@ -321,10 +309,10 @@ fn follow(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, 
         0.3 + 0.03 * steps,
         Some(2),
     )?;
-    let mut effects = vec![apply(BOOST)];
+    let mut effects = vec![grant(BOOST, SelfUnit)];
     if b.eidolons >= 4 {
         register(scene, SPEED, Property::SpeedAddedRatio, 0.08, Some(2))?;
-        effects.push(apply(SPEED));
+        effects.push(grant(SPEED, SelfUnit));
     }
     let hits = attack_hit(
         Wind,
@@ -364,7 +352,7 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
     scene.add_wave_opening(
         priority::EnterBattle::CharacterDamage,
         vec![
-            apply(CRIT),
+            grant(CRIT, SelfUnit),
             Effect::AttackInstance { effects: hits },
             Effect::RemoveModifier {
                 id: CRIT.into(),
@@ -394,46 +382,41 @@ impl Skills<'_> {
         }
         scene.declare_variable(LEFT)?;
         scene.declare_variable(ultimate::STACKS)?;
-        scene.add_triggers(counters(b, self.charge));
+        let owner = scene.owner();
+        scene.add_triggers(counters(owner, b, self.charge));
         let mut opening = vec![];
         if b.traces.b1 {
             opening.push(gain(n(3.)));
         }
         if b.traces.b2 {
-            register(
-                scene,
-                "feixiao/insert_crit",
-                Property::InsertCritDamage,
-                0.36,
-                None,
-            )?;
-            opening.push(apply("feixiao/insert_crit"));
+            register(scene, INSERT_CRIT, Property::InsertCritDamage, 0.36, None)?;
+            opening.push(grant(INSERT_CRIT, SelfUnit));
         }
         if b.traces.b3 {
             register(scene, POWER, Property::AttackAddedRatio, 0.48, Some(3))?;
             scene.add_trigger(own_hook(
-                b.owner,
+                owner,
                 BattleEvent::BeforeSkillUse,
                 Some(SKILL),
-                vec![apply(POWER)],
+                vec![grant(POWER, SelfUnit)],
             ));
         }
         if b.eidolons >= 6 {
             register(
                 scene,
-                "feixiao/penetration",
+                PENETRATION,
                 Property::UltimateResistancePenetration,
                 0.2,
                 None,
             )?;
-            opening.push(apply("feixiao/penetration"));
+            opening.push(grant(PENETRATION, SelfUnit));
         }
         if b.technique {
             opening.push(gain(n(1.)));
             technique(scene, b)?;
         }
         scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
-        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
         let chase = follow(scene, b)?;
         scene.set_actions(vec![direct(b, true), direct(b, false), chase]);
         self.ultimate.install(scene, b);
