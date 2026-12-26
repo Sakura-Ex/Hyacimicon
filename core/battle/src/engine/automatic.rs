@@ -84,41 +84,27 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return false;
         }
-        if let Some(rule) = rules
-            .auto_blast_attacks
-            .get(&unit.spec.rule_id)
-            .and_then(|actions| actions.get(&action.id))
-        {
-            let scores = &rules.break_blast_targets[&unit.spec.rule_id];
+        let selection = &unit.spec.actions.choices.selections[op.action.0];
+        if let Some((rule, basic_score, skill_score)) = selection.blast {
             let points = usize::from(self.sp[self.side(actor)]);
             let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
             let basic = self
                 .candidates(actor, !unit.ally)
-                .map(|i| self.common_attack_score(i, scores[&rule.attack]).0)
+                .map(|i| self.common_attack_score(i, basic_score).0)
                 .fold(f64::NEG_INFINITY, f64::max);
-            let Ok(Some((_, skill))) = self.best_blast(actor, scores[&action.id]) else {
+            let Ok(Some((_, skill))) = self.best_blast(actor, skill_score) else {
                 return false;
             };
             if skill + bonus < basic {
                 return false;
             }
         }
-        if let Some(rule) = rules
-            .auto_marked_attacks
-            .get(&unit.spec.rule_id)
-            .and_then(|actions| actions.get(&action.id))
-        {
-            if !self.prefer_marked_attack(actor, rule) {
+        if let Some((rule, scoring)) = selection.marked {
+            if !self.prefer_marked_attack(actor, rule, scoring) {
                 return false;
             }
         }
-        if let Some(rule) = self
-            .input
-            .mechanics
-            .auto_healing
-            .get(&unit.spec.rule_id)
-            .and_then(|actions| actions.get(&action.id))
-        {
+        if let Some(rule) = selection.heal {
             if !self.should_heal(actor, rule) {
                 return false;
             }
@@ -158,17 +144,13 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 只统计可选敌人，在一次遍历中同时求出单攻最高分。平分沿用动作登记顺序。
-    fn prefer_marked_attack(&self, actor: UnitId, rule: &AutoMarkedAttack) -> bool {
+    fn prefer_marked_attack(
+        &self,
+        actor: UnitId,
+        rule: &AutoMarkedAttack,
+        scoring: BlastScoring,
+    ) -> bool {
         let unit = &self.units[actor.index()];
-        let Some(&scoring) = self
-            .input
-            .mechanics
-            .break_blast_targets
-            .get(&unit.spec.rule_id)
-            .and_then(|actions| actions.get(&rule.attack))
-        else {
-            return false;
-        };
         let mut marked = 0;
         let mut best = f64::NEG_INFINITY;
         for target in self.candidates(actor, !unit.ally) {
@@ -245,8 +227,10 @@ impl<F: DamageFormula> State<'_, F> {
             || !caster
                 .spec
                 .actions
-                .named(&rule.refresh_action)
-                .any(|(_, a)| self.affordable(owner, a, CastMode::Normal))
+                .choices
+                .refresh
+                .iter()
+                .any(|&id| self.affordable(owner, caster.spec.actions.get(id), CastMode::Normal))
     }
 
     fn automatic_form_action(
@@ -254,12 +238,10 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         point: DecisionPoint,
     ) -> Result<BoundOperation, String> {
-        let form = self.form.as_ref().ok_or("missing active transformation")?;
-        for (id, checks) in &form.rule.actions {
-            let action = self.units[actor.index()].spec.actions.find(id, |_| true);
+        for &(action, checks) in &self.units[actor.index()].spec.actions.choices.priority {
             let Some(op) = self
                 .turn_candidates(actor, point)
-                .find(|op| op.actor == actor && Some(op.action) == action)
+                .find(|op| op.actor == actor && op.action == action)
             else {
                 continue;
             };
@@ -439,23 +421,5 @@ impl<F: DamageFormula> State<'_, F> {
         let id = self.modifier_index.resolve(id)?;
         self.candidates(actor, false)
             .find(|&i| self.units[i.index()].modifiers.contains(id))
-    }
-}
-
-/// 连击每一段重新观察锁定目标的韧性。
-pub(super) fn combo_action(rule: &ComboSequence, broken: bool) -> &str {
-    if broken {
-        &rule.broken
-    } else {
-        &rule.intact
-    }
-}
-
-/// 仍有充能次数时，按阈值决定继续充能或提前释放。
-pub(super) fn charge_action(rule: &ChargeSequence, energy: f64) -> &str {
-    if energy > 0. && energy >= f64::from(rule.release_at) {
-        &rule.release
-    } else {
-        &rule.charge
     }
 }

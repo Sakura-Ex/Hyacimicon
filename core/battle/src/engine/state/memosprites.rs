@@ -362,7 +362,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[owner.index()].alive() || self.sprite_on_field(id).is_some() {
             return Ok(());
         }
-        let mut unit = CombatUnit::new(&sprite.unit, true, sprite.position, m);
+        // 重召复用声明时绑定的动作表，生命、变量和监听次数按新实例初始化。
+        let actions = self.units[id.index()].spec.actions.clone();
+        let mut unit = CombatUnit::with_actions(&sprite.unit, true, sprite.position, m, actions);
         let mut hp_ratio = None;
         if let Some(rules) = m.memosprite_inheritance.get(&id) {
             let mut values = Vec::with_capacity(rules.len());

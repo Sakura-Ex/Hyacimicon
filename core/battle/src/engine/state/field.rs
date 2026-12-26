@@ -262,12 +262,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    fn replace_enemy_actions(&mut self, index: UnitId, actions: &'a [Action]) {
+    fn replace_enemy_actions(
+        &mut self,
+        index: UnitId,
+        actions: &'a [Action],
+    ) -> Result<(), String> {
+        let mut table = ActionTable::new(actions);
+        table.bind(index, &self.input.mechanics)?;
         self.pending.replace_actions(index);
         self.field.ultimates.retain(|op| op.actor != index);
-        self.units[index.index()].spec.actions = ActionTable::new(actions);
+        self.units[index.index()].spec.actions = table;
 
         self.install_ultimates(index);
+        Ok(())
     }
 
     /// 动作结束后统一恢复同批归零的敌人，再依次通知阶段事件。
@@ -320,7 +327,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
 
                 if let Some(actions) = next.actions.as_deref() {
-                    self.replace_enemy_actions(index, actions);
+                    self.replace_enemy_actions(index, actions)?;
                 }
             }
 

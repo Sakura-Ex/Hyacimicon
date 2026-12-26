@@ -59,9 +59,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 {
                     return None;
                 }
-                let action = caster.spec.actions.find(&rule.action, |a| {
-                    a.kind == ActionKind::Skill && self.affordable(owner, a, CastMode::Normal)
-                })?;
+                let action = caster.spec.actions.choices.assist?;
+                if !self.affordable(owner, caster.spec.actions.get(action), CastMode::Normal) {
+                    return None;
+                }
                 Some(BoundOperation {
                     actor: owner,
                     action,

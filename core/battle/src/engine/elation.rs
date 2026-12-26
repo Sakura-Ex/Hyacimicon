@@ -629,25 +629,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 按实际施放时的升格状态选择欢愉技，星神使用压轴动作。
-    pub(super) fn elation_skill(&self, owner: UnitId) -> Option<&'a str> {
-        let m = &self.input.mechanics;
-        if let Some(star) = m.finale.as_ref().filter(|s| s.owner == owner) {
-            return Some(&star.action);
-        }
-        let p = m
-            .aha_moment
-            .as_ref()?
-            .performers
-            .iter()
-            .find(|p| p.owner == owner)?;
-        if let Some(promoted) = &p.promoted_action {
-            if self.elation_promoted(owner) {
-                return Some(promoted);
-            }
-        }
-        Some(&p.action)
+    pub(super) fn elation_skill(&self, owner: UnitId) -> Option<ActionId> {
+        let choices = &self.units[owner.index()].spec.actions.choices;
+        choices
+            .promoted
+            .filter(|_| self.elation_promoted(owner))
+            .or(choices.elation)
     }
-
     /// 登记一次定点施放。独立请求不消耗全队笑点，也不触发整次时刻的收尾。
     pub(super) fn request_elation(
         &mut self,
@@ -698,14 +686,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.can_act(actor) || !self.has_selectable_enemy(actor) {
             return Ok(());
         }
-        let id = self
-            .elation_skill(self.units[actor.index()].spec.rule_id)
-            .ok_or("missing performer")?;
-        let index = self.units[actor.index()]
-            .spec
-            .actions
-            .find(id, |_| true)
-            .ok_or("missing requested skill")?;
+        let index = self.elation_skill(actor).ok_or("missing requested skill")?;
         let Some(index) = self.moment_action(actor, index)? else {
             return Ok(());
         };
@@ -738,7 +719,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn perform_skill(&mut self, actor: UnitId, id: &str) -> Result<(), String> {
+    fn perform_skill(&mut self, actor: UnitId) -> Result<(), String> {
         if !self.can_act(actor)
             || !self
                 .field
@@ -748,11 +729,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        let action = self.units[actor.index()]
-            .spec
-            .actions
-            .find(id, |_| true)
-            .ok_or_else(|| format!("missing elation skill {id}"))?;
+        let action = self.elation_skill(actor).ok_or("missing elation skill")?;
         if let Some(index) = self.moment_action(actor, action)? {
             self.act(actor, index, CastMode::Moment, None)?;
             self.independents.performers.push(actor);
@@ -812,11 +789,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 }
 
 impl<F: DamageFormula> moment::MomentTurn for State<'_, F> {
-    fn promoted(&self, owner: UnitId) -> Result<bool, String> {
-        Ok(self.elation_promoted(owner))
-    }
-    fn cast(&mut self, owner: UnitId, skill: &str) -> Result<(), String> {
-        self.perform_skill(owner, skill)
+    fn cast(&mut self, owner: UnitId) -> Result<(), String> {
+        self.perform_skill(owner)
     }
 
     fn needs_field_update(&self) -> bool {

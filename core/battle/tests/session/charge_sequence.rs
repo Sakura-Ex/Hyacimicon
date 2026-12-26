@@ -259,3 +259,20 @@ fn a_fork_can_cancel_at_an_unsubmitted_segment_without_changing_the_parent() {
     assert_eq!(done.termination, Termination::ActionLimit);
     close(state(done, UnitId(1)).hp, 979.);
 }
+
+#[test]
+fn sequence_requires_a_unique_child_in_its_owners_table() {
+    for duplicate in [false, true] {
+        let mut s = sequence(2.);
+        let release = s.allies[0].actions[3].clone();
+        s.waves[0][0].actions.push(release.clone());
+        if duplicate {
+            s.allies[0].actions.push(release);
+        } else {
+            s.allies[0].actions.remove(3);
+        }
+        assert!(
+            matches!(BattleSession::new(&s, 42), Err(e) if e.contains("sequence action") && e.contains("release"))
+        );
+    }
+}

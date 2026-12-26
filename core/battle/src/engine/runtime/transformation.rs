@@ -65,7 +65,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
-            let table = ActionTable::new(&rule.entity_actions);
+            let mut table = ActionTable::new(&rule.entity_actions);
+            table.bind(rule.entity_id, &s.mechanics)?;
             let finisher =
                 Self::follow_up_index(&table, rule.entity_id, &rule.finisher, "finisher")?;
             bindings.insert(*owner, (table, finisher));

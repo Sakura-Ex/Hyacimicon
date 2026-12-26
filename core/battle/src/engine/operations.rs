@@ -812,8 +812,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let Some(executor) = self.active_partner(actor, partner) else {
             // 搭档缺席时仍按模板报告无效的追击配置。
-            let actions = ActionTable::new(&partner.actions);
-            Self::follow_up_index(&actions, partner.id, action, "linked follow-up")?;
+            let actions = &self.units[partner.id.index()].spec.actions;
+            Self::follow_up_index(actions, partner.id, action, "linked follow-up")?;
             return Ok(());
         };
         let spec = &self.units[executor.index()].spec;
@@ -964,14 +964,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
     ) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
         let unit = &self.units[actor.index()];
-        let request_only = self
-            .input
-            .mechanics
-            .request_only_actions
-            .get(&unit.spec.rule_id);
-        unit.spec.actions.entries().filter(move |(_, a)| {
-            !request_only.is_some_and(|ids| ids.contains(&a.id))
-                && self.assist_rule(actor, &a.id).is_none()
+        let actions = &unit.spec.actions;
+        actions.entries().filter(move |(id, _)| {
+            !actions.choices.selections[id.0].request_only && actions.choices.assist != Some(*id)
         })
     }
 
@@ -1078,11 +1073,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 助战的操作权归当前回合的队员，即使登记者由系统控制也能手选。
     pub(super) fn is_forced_operation(&self, op: &BoundOperation) -> bool {
         let actor = op.actor;
-        self.assist_rule(
-            actor,
-            &self.units[actor.index()].spec.actions.get(op.action).id,
-        )
-        .is_none()
+        self.units[actor.index()].spec.actions.choices.assist != Some(op.action)
             && self.is_automatic_actor(actor)
     }
 
@@ -1182,20 +1173,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             debug_assert_eq!(point, DecisionPoint::SegmentTarget);
             legal.clear();
             if let Some(rule) = self.combo(segment.actor, segment.action) {
-                for id in [&rule.broken, &rule.intact] {
+                for id in [rule.broken, rule.intact] {
                     legal.push(Operation {
                         actor: self.observed_actor_index(segment.actor),
-                        action: self.sequence_action(segment.actor, id)?.0,
+                        action: id.0,
                     });
                 }
             } else if let Some(rule) = self.breath_sequence(segment.actor, segment.action) {
                 let claw = self
                     .can_end_breath(segment.actor, rule)
-                    .then_some(rule.claw.as_str());
+                    .then_some(rule.claw);
                 for id in std::iter::once(self.breath_skill(segment.actor, rule)).chain(claw) {
                     legal.push(Operation {
                         actor: self.observed_actor_index(segment.actor),
-                        action: self.sequence_action(segment.actor, id)?.0,
+                        action: id.0,
                     });
                 }
             } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
@@ -1504,19 +1495,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
+        let table = &self.units[actor.index()].spec.actions;
         if action.kind == ActionKind::FollowUp
-            && (self
-                .input
-                .mechanics
-                .combo_sequences
-                .get(&self.units[actor.index()].spec.rule_id)
-                .is_some_and(|r| action.id == r.broken || action.id == r.intact)
-                || self
-                    .input
-                    .mechanics
-                    .charge_sequences
-                    .get(&self.units[actor.index()].spec.rule_id)
-                    .is_some_and(|rule| action.id == rule.charge || action.id == rule.release))
+            && (table.choices.combo.is_some_and(|r| {
+                table.still_binds(r.broken, action) || table.still_binds(r.intact, action)
+            }) || table.choices.charge.is_some_and(|r| {
+                table.still_binds(r.charge, action) || table.still_binds(r.release, action)
+            }))
         {
             return Err("sequence choices require an active ultimate".into());
         }

@@ -379,10 +379,25 @@ impl<'a> CombatUnit<'a> {
 
     /// 按所属类型的初始配置建立独立运行状态。
     fn new(unit: &'a Unit, ally: bool, position: BattlePosition, mechanics: &'a Mechanics) -> Self {
+        Self::with_actions(
+            unit,
+            ally,
+            position,
+            mechanics,
+            ActionTable::new(&unit.actions),
+        )
+    }
+    fn with_actions(
+        unit: &'a Unit,
+        ally: bool,
+        position: BattlePosition,
+        mechanics: &'a Mechanics,
+        actions: ActionTable<'a>,
+    ) -> Self {
         let spec = UnitSpec {
             rule_id: unit.id,
             stats: &unit.stats,
-            actions: ActionTable::new(&unit.actions),
+            actions,
             max_energy: unit.max_energy,
             revival: unit.revival.as_ref(),
         };
@@ -1163,6 +1178,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
         let element_profiles = Self::prepare_memosprites(s, &units[..s.allies.len()])?;
         for unit in &mut units {
+            unit.spec.actions.bind(unit.spec.rule_id, rules)?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
         let opening = s.mechanics.opening_battle_event.as_ref().map(|event| {

@@ -404,8 +404,7 @@ fn check_skill(unit: &Unit, id: &str) -> Result<(), String> {
 
 /// 整个回合只允许顺序施放，不向参演者暴露调度队列。
 pub(crate) trait MomentTurn {
-    fn promoted(&self, owner: UnitId) -> Result<bool, String>;
-    fn cast(&mut self, owner: UnitId, skill: &str) -> Result<(), String>;
+    fn cast(&mut self, owner: UnitId) -> Result<(), String>;
     fn needs_field_update(&self) -> bool;
 }
 
@@ -417,19 +416,14 @@ pub(crate) fn perform(
     next: usize,
 ) -> Result<Option<usize>, String> {
     for (index, p) in moment.performers.iter().enumerate().skip(next) {
-        let skill = if turn.promoted(p.owner)? {
-            p.promoted_action.as_ref().unwrap_or(&p.action)
-        } else {
-            &p.action
-        };
-        turn.cast(p.owner, skill)?;
+        turn.cast(p.owner)?;
         let remaining = index + 1;
         if (remaining < moment.performers.len() || star.is_some()) && turn.needs_field_update() {
             return Ok(Some(remaining));
         }
     }
     if let Some(star) = star {
-        turn.cast(star.owner, &star.action)?;
+        turn.cast(star.owner)?;
     }
     Ok(None)
 }
