@@ -1,3 +1,6 @@
 [submodule "docs/game-data"]
 	path = docs/game-data
 	url = https://github.com/Sakura-Ex/Hyacimicon-data.git
+[submodule "tools/battle-codegen"]
+	path = tools/battle-codegen
+	url = https://github.com/Sakura-Ex/Hyacimicon-codegen.git
