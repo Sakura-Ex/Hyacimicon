@@ -568,3 +568,31 @@ fn planned_enemy_replacement_validates_before_consuming_rolls() {
         .replace_planned_enemies(|_, _| panic!("invalid scene must not consume a roll"))
         .is_err());
 }
+
+#[test]
+fn later_phase_modifier_gates_are_checked_before_the_first_turn() {
+    let boss = UnitId(1);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(boss, 50.)]]);
+    let phase = EnemyPhase {
+        max_hp: 500.,
+        toughness: None,
+        clear_modifiers: false,
+        actions: None,
+    };
+    s.mechanics.enemy_phases.insert(
+        boss,
+        vec![
+            phase.clone(),
+            EnemyPhase {
+                actions: Some(vec![action("phase3_skill", vec![])]),
+                ..phase
+            },
+        ],
+    );
+    s.mechanics.action_modifier_requirements.insert(
+        boss,
+        [("phase3_skill".into(), ("missing_modifier".into(), true))].into(),
+    );
+    assert!(matches!(BattleSession::new(&s,42), Err(e)
+        if e.contains("missing_modifier") && e.contains("UnitId(1)")));
+}

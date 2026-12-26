@@ -262,24 +262,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    fn replace_enemy_actions(
-        &mut self,
-        index: UnitId,
-        actions: &'a [Action],
-    ) -> Result<(), String> {
-        let mut table = ActionTable::new(actions);
-        table.bind(
-            index,
-            &self.input.mechanics,
-            &self.modifier_index,
-            &self.listeners.names,
-        )?;
+    fn replace_enemy_actions(&mut self, index: UnitId, table: ActionTable<'a>) {
         self.pending.replace_actions(index);
         self.field.ultimates.retain(|op| op.actor != index);
         self.units[index.index()].spec.actions = table;
 
         self.install_ultimates(index);
-        Ok(())
     }
 
     /// 动作结束后统一恢复同批归零的敌人，再依次通知阶段事件。
@@ -290,10 +278,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
             for &index in &batch {
                 let unit = &mut self.units[index.index()];
+                let phase_key = (unit.spec.rule_id, unit.phase as usize - 1);
                 let next = rules
                     .enemy_phases
-                    .get(&unit.spec.rule_id)
-                    .and_then(|phases| phases.get(unit.phase as usize - 1))
+                    .get(&phase_key.0)
+                    .and_then(|phases| phases.get(phase_key.1))
                     .ok_or_else(|| {
                         format!(
                             "missing next enemy phase for {:?} at phase {}",
@@ -331,8 +320,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.toughness_broken = maximum == 0.;
                 }
 
-                if let Some(actions) = next.actions.as_deref() {
-                    self.replace_enemy_actions(index, actions)?;
+                if let Some(table) = self
+                    .phase_actions
+                    .as_ref()
+                    .and_then(|tables| tables.get(&phase_key))
+                {
+                    self.replace_enemy_actions(index, table.clone());
                 }
             }
 

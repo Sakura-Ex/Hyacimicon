@@ -12,6 +12,10 @@ use super::*;
 use field::FieldIndex;
 use memosprites::HpInheritance;
 
+// 仅为声明了替换动作的阶段分配表。下标与 enemy_phases 中的顺序一致，分支共享绑定结果。
+type PhaseActions<'a> =
+    std::sync::Arc<std::collections::BTreeMap<(UnitId, usize), ActionTable<'a>>>;
+
 type ElementProfiles = std::collections::BTreeMap<UnitId, crate::elements::ElementProfile>;
 
 fn has_finite_wait(distance: f64, speed: f64) -> bool {
@@ -756,6 +760,7 @@ impl PublicIds {
 pub(super) struct State<'a, F> {
     pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
+    phase_actions: Option<PhaseActions<'a>>,
     pub(super) form_actions: super::runtime::FormActions,
     pub(super) defeated_enemies: u32,
     pub(super) companions: super::companions::Links,
@@ -995,11 +1000,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.validate_enemy_phases()?;
         scheduler::validate_priorities(s)?;
         let control = Self::prepare_control(s, &modifier_index)?;
-        for (&id, phases) in &s.mechanics.enemy_phases {
-            for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
-                validate_action_energy(id, actions)?;
-            }
-        }
         let companions = Bindings::links(&s.mechanics.characters, s)?;
         for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
             if !valid_initial_energy(unit, unit.max_energy) {
@@ -1174,6 +1174,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
+        let mut phase_actions = std::collections::BTreeMap::new();
+        for (&id, phases) in &rules.enemy_phases {
+            for (offset, phase) in phases.iter().enumerate() {
+                if let Some(actions) = phase.actions.as_deref() {
+                    validate_action_energy(id, actions)?;
+                    let mut table = ActionTable::new(actions);
+                    table.bind(id, rules, &modifier_index, &listeners.names)?;
+                    phase_actions.insert((id, offset), table);
+                }
+            }
+        }
         let element_profiles = Self::prepare_memosprites(s, &units[..s.allies.len()])?;
         let opening = s.mechanics.opening_battle_event.as_ref().map(|event| {
             let id = UnitId(units.len());
@@ -1224,6 +1235,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
+            phase_actions: (!phase_actions.is_empty()).then(|| std::sync::Arc::new(phase_actions)),
             defeated_enemies: 0,
             companions,
             pending: Default::default(),
