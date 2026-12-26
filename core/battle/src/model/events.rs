@@ -455,6 +455,8 @@ pub enum InsertAbilityPriority {
     BuffAlly = super::priority::InsertAbility::BuffAlly as u32,
     /// 使队友发动攻击。
     AllyAttack = super::priority::InsertAbility::AllyAttack as u32,
+    /// 敌方自身状态变化。
+    EnemyBuffSelf = super::priority::InsertAbility::EnemyBuffSelf as u32,
     /// 敌方本人插入攻击。
     EnemyAttack = super::priority::InsertAbility::EnemyAttack as u32,
     /// 未分类的插入能力。

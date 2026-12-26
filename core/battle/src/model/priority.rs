@@ -134,7 +134,7 @@ pub enum InsertAbility {
     EnemyReviveAlly = 175,
     /// `MonsterHealOthers` 待设计。
     EnemyHealAlly = 178,
-    /// `MonsterBuffSelf` 待设计。
+    /// `MonsterBuffSelf` 敌方自身状态变化。
     EnemyBuffSelf = 185,
     /// `MonsterBuffSelf_Elation` 待设计。
     EnemyElationBuffSelf = 186,
