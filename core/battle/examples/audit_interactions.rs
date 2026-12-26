@@ -343,7 +343,7 @@ fn measure_dynamic_updates() {
     for writes in [1, 32] {
         let effects = (0..4)
             .map(|i| Effect::SetDynamicValue {
-                key: format!("dynamic.value.key_{i}"),
+                key: format!("dynamic.value.key_{i}").into(),
                 value: Expression::Constant { value: -(i as f64) },
                 target: Target::AllAllies,
             })
@@ -360,7 +360,7 @@ fn measure_dynamic_updates() {
         let result = simulate(&s, 5).unwrap();
         for ally in result.units.iter().filter(|u| u.ally) {
             assert_eq!(ally.dynamic_values.len(), 4);
-            assert!(ally.dynamic_values["dynamic.value.key_0"].is_sign_negative());
+            assert!(ally.dynamic_values[&"dynamic.value.key_0".into()].is_sign_negative());
         }
         bench(&format!("variable writes {writes}"), &s, 100);
     }

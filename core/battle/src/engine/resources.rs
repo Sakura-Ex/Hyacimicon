@@ -234,7 +234,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 读取已登记的战技点储备。储备和共享余额都以整数点计量。
-    fn reserved_points(&self, actor: usize, key: &str) -> Result<u8, String> {
+    fn reserved_points(
+        &self,
+        actor: usize,
+        key: &crate::variables::ValueKey,
+    ) -> Result<u8, String> {
         let value = self.units[actor]
             .dynamic_values
             .get(key)
@@ -252,7 +256,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
         amount: u8,
-        reserve: &str,
+        reserve: &crate::variables::ValueKey,
         cap: u8,
     ) -> Result<(), String> {
         let side = self.side(actor);
@@ -276,7 +280,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         action: &str,
-        reserve: &str,
+        reserve: &crate::variables::ValueKey,
     ) -> Result<(), String> {
         let side = self.side(actor);
         let count = self

@@ -94,7 +94,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 只有约定归队时交还的变量在变身期间改由临时实体持有。
-    pub(in crate::engine) fn ally_value(&self, owner: &str, key: &str) -> Option<f64> {
+    pub(in crate::engine) fn ally_value(
+        &self,
+        owner: &str,
+        key: &crate::variables::ValueKey,
+    ) -> Option<f64> {
         let holder = if let Some(form) = self.form.as_ref().filter(|form| {
             self.units[form.owner].spec.id == owner
                 && form.rule.returned_values.iter().any(|k| k == key)

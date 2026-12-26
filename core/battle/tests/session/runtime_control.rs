@@ -54,8 +54,8 @@ fn counter_threshold_branches_read_updated_state_and_keep_fractional_progress() 
     s.max_actions = 5;
     for trace in [false, true] {
         let r = simulate(&s.clone(), 8, trace).unwrap();
-        close(state(&r, "a").dynamic_values["count"], 1.0);
-        close(state(&r, "a").dynamic_values["persistent"], 9.0);
+        close(state(&r, "a").dynamic_values[&"count".into()], 1.0);
+        close(state(&r, "a").dynamic_values[&"persistent".into()], 9.0);
     }
 }
 
@@ -88,7 +88,7 @@ fn loop_count_is_captured_once_and_missing_branch_value_stays_unread() {
     s.max_actions = 1;
     let r = simulate(&s, 1, false).unwrap();
     close(state(&r, "a").energy, 6.0);
-    close(state(&r, "a").dynamic_values["count"], 0.0);
+    close(state(&r, "a").dynamic_values[&"count".into()], 0.0);
 }
 
 #[test]

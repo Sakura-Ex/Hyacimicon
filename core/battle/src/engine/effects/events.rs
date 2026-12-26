@@ -3,6 +3,13 @@ use crate::engine::listeners::HookOwner;
 use crate::engine::operations::Targets;
 use crate::engine::*;
 
+/// 普通事件按动作名匹配。计时条在到期时已按数字键取到编号，缺少编号时仅匹配不限键的监听。
+#[derive(Clone, Copy)]
+enum EventOrigin<'a> {
+    Action(Option<&'a str>),
+    Timer(&'a str, Option<EventNameId>),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) enum Source {
     Unit(usize),
@@ -320,6 +327,43 @@ impl<F: DamageFormula> State<'_, F> {
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
+        self.dispatch_origin(
+            event,
+            subject,
+            EventOrigin::Action(action),
+            reaction,
+            context,
+        )
+    }
+
+    /// 到期事件以主人为主体和来源。动作名传给效果和回放，筛选沿用到期键查到的编号。
+    pub(in crate::engine) fn dispatch_timer(
+        &mut self,
+        owner: usize,
+        action: &str,
+        id: Option<EventNameId>,
+    ) -> Result<(), String> {
+        let source = Some(Source::Unit(owner));
+        self.dispatch_origin(
+            BattleEvent::TimerExpired,
+            source,
+            EventOrigin::Timer(action, id),
+            None,
+            EventContext {
+                source,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn dispatch_origin(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<Source>,
+        origin: EventOrigin<'_>,
+        reaction: Option<Reaction>,
+        context: EventContext,
+    ) -> Result<(), String> {
         self.refresh_ordered()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
@@ -341,6 +385,13 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event);
             return Ok(());
         }
+        let (action, source_name) = match origin {
+            EventOrigin::Action(action) => (
+                action,
+                action.and_then(|name| self.listeners.names.lookup(name)),
+            ),
+            EventOrigin::Timer(action, id) => (Some(action), id),
+        };
         self.event_depth += 1;
         let previous = std::mem::replace(&mut self.reaction, reaction);
         let previous_event = std::mem::replace(&mut self.event, context);
@@ -352,7 +403,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event);
         }
         let result = self
-            .run_listeners(event, unit, action, subject_axis, tick_turn)
+            .run_listeners(event, unit, action, source_name, subject_axis, tick_turn)
             .and_then(|()| {
                 // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
                 if let Some(Reaction::Prevention {
@@ -385,6 +436,7 @@ impl<F: DamageFormula> State<'_, F> {
         event: BattleEvent,
         subject: Option<usize>,
         action: Option<&str>,
+        source_name: Option<EventNameId>,
         subject_axis: Option<usize>,
         tick_turn: bool,
     ) -> Result<(), String> {
@@ -508,7 +560,6 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
-        let source_name = action.and_then(|name| self.listeners.names.lookup(name));
         let mut next = entry.first;
         while let Some(t) = self.listeners.hooks.get(next) {
             let index = next;

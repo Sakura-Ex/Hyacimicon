@@ -295,7 +295,7 @@ fn different_scenarios_can_assign_different_definitions_to_the_same_name() {
             state(&result, "target").hp,
             if reverse { 750. } else { 850. },
         );
-        close(state(&result, "owner").dynamic_values["seen"], 2.);
+        close(state(&result, "owner").dynamic_values[&"seen".into()], 2.);
     }
 }
 

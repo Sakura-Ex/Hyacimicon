@@ -47,7 +47,10 @@ fn check(mut s: Scenario, expected: &[(BattleEvent, EventValue, &[u8])]) -> Batt
         ));
         let next = E::Add {
             left: E::Multiply {
-                left: E::Variable { key: key.clone() }.into(),
+                left: E::Variable {
+                    key: key.clone().into(),
+                }
+                .into(),
                 right: E::Constant { value: 10. }.into(),
             }
             .into(),
@@ -62,7 +65,7 @@ fn check(mut s: Scenario, expected: &[(BattleEvent, EventValue, &[u8])]) -> Batt
     for &(event, field, digits) in expected {
         let key = format!("{event:?}_{field:?}");
         let sequence = digits.iter().fold(1., |acc, &n| acc * 10. + f64::from(n));
-        assert_eq!(values[&key], sequence, "{key}: {digits:?}");
+        assert_eq!(values[&key.as_str().into()], sequence, "{key}: {digits:?}");
     }
     r
 }

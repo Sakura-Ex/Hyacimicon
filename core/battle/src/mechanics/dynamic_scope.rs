@@ -1,4 +1,7 @@
-//! Explicit transient storage for sourced ability and task-template invocations.
+//! 按单位和调用范围保存能力、任务模板的临时变量。
+//!
+//! 表达式和写入效果共用装配好的数字键。每次调用创建独立的帧，退出时整帧释放。
+use crate::variables::ValueKey;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +34,7 @@ struct Frame {
     /// 临时变量所属调用范围。
     scope: DynamicScope,
     /// 仅属于本次临时调用的变量表。
-    values: BTreeMap<String, f64>,
+    values: BTreeMap<ValueKey, f64>,
 }
 
 #[derive(Clone, Default)]
@@ -52,9 +55,8 @@ impl ScopeFrames {
         self.0.pop();
     }
     /// 从最内层匹配 owner 与 scope 的帧中读取变量。
-    pub fn get(&self, owner: usize, scope: DynamicScope, key: &str) -> Option<f64> {
-        // A matching inner frame shadows the whole outer frame, even when the
-        // requested key is absent. Never fall through to a previous invocation.
+    pub fn get(&self, owner: usize, scope: DynamicScope, key: &ValueKey) -> Option<f64> {
+        // 先确定调用帧，再在该帧中查键。内层帧即使尚未写入这个键，也会遮蔽外层帧。
         self.0
             .iter()
             .rev()
@@ -66,7 +68,7 @@ impl ScopeFrames {
         &mut self,
         owner: usize,
         scope: DynamicScope,
-        key: &str,
+        key: &ValueKey,
         value: f64,
     ) -> Result<(), String> {
         let frame = self
@@ -75,7 +77,12 @@ impl ScopeFrames {
             .rev()
             .find(|f| f.owner == owner && f.scope == scope)
             .ok_or_else(|| format!("no active {scope:?} dynamic scope for owner"))?;
-        frame.values.insert(key.into(), value);
+        // 效果可重复执行，调用帧持有自己的键。覆盖已有值时沿用帧内的键。
+        if let Some(slot) = frame.values.get_mut(key) {
+            *slot = value;
+        } else {
+            frame.values.insert(key.clone(), value);
+        }
         Ok(())
     }
 }

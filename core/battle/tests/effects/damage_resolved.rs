@@ -83,9 +83,9 @@ fn shielded_damage_resolves_after_hit_and_before_shield_break() {
     ];
     let r = simulate(&s, 42).unwrap();
     let values = &state(&r, "hero").dynamic_values;
-    close(values["broken"], 30.);
-    close(values["shield"], 30.);
-    close(values["loss"], 0.);
+    close(values[&"broken".into()], 30.);
+    close(values[&"shield".into()], 30.);
+    close(values[&"loss".into()], 0.);
     close(state(&r, "foe").energy, 1.);
 }
 
@@ -140,7 +140,7 @@ fn break_resolves_without_hit_and_hp_costs_are_excluded() {
     let r = simulate(&s, 42).unwrap();
     let hero = state(&r, "hero");
     close(hero.energy, 1.);
-    close(hero.dynamic_values["damage"], 20.);
+    close(hero.dynamic_values[&"damage".into()], 20.);
     close(hero.hp, 900.);
     close(state(&r, "foe").hp, 930.);
 }
@@ -178,15 +178,18 @@ fn nested_attack_cannot_change_the_outer_hit_snapshot() {
     let values = &state(&r, "hero").dynamic_values;
     for field in fields {
         close(
-            values[&format!("hit_{field:?}")],
-            values[&format!("resolved_{field:?}")],
+            values[&format!("hit_{field:?}").into()],
+            values[&format!("resolved_{field:?}").into()],
         );
     }
-    close(values["restored_id"], values["hit_AttackId"]);
-    close(values["resolved_Damage"], 12.);
-    close(values["resolved_HitIndex"], 1.);
-    close(values["resolved_SegmentIndex"], 1.);
-    close(values["resolved_TargetCount"], 1.);
+    close(
+        values[&"restored_id".into()],
+        values[&"hit_AttackId".into()],
+    );
+    close(values[&"resolved_Damage".into()], 12.);
+    close(values[&"resolved_HitIndex".into()], 1.);
+    close(values[&"resolved_SegmentIndex".into()], 1.);
+    close(values[&"resolved_TargetCount".into()], 1.);
 }
 
 #[test]
@@ -329,10 +332,10 @@ fn additional_damage_can_notify_hit_without_extending_the_attack() {
         // Start + segment + direct hit + two resolutions, plus two optional flagged hits.
         close(hero.energy, if counts_as_hit { 47. } else { 41. });
         let v = &hero.dynamic_values;
-        close(v["parent"], v["attack"]);
-        close(v["amount"], 3.);
+        close(v[&"parent".into()], v[&"attack".into()]);
+        close(v[&"amount".into()], 3.);
         for key in ["attack", "targets", "hits", "segments"] {
-            close(v[key], 1.);
+            close(v[&key.into()], 1.);
         }
         close(state(&r, "foe").hp, 885.);
         close(state(&r, "foe").energy, 1.);
@@ -376,8 +379,11 @@ fn after_attack_additional_damage_keeps_parent_id_and_uses_listener_as_source() 
     let r = simulate(&s, 42).unwrap();
     let hero = state(&r, "hero");
     close(hero.energy, 4.);
-    close(hero.dynamic_values["parent"], hero.dynamic_values["attack"]);
-    close(hero.dynamic_values["amount"], 3.);
+    close(
+        hero.dynamic_values[&"parent".into()],
+        hero.dynamic_values[&"attack".into()],
+    );
+    close(hero.dynamic_values[&"amount".into()], 3.);
     close(state(&r, "foe").hp, 985.);
 }
 
@@ -475,11 +481,11 @@ fn ally_after_attack_visits_each_living_recipient_once() {
     ];
     let r = simulate(&s, 42).unwrap();
     let values = &state(&r, "support").dynamic_values;
-    close(values["targets"], 3.);
-    close(values["hits"], 5.);
+    close(values[&"targets".into()], 3.);
+    close(values[&"hits".into()], 5.);
     // 一次攻击结束、两笔队友附伤、事件来源获得 5 点能量。
     close(state(&r, "hero").energy, 17.);
-    close(state(&r, "hero").dynamic_values["parent"], 1.);
+    close(state(&r, "hero").dynamic_values[&"parent".into()], 1.);
     close(state(&r, "foe").energy, 27.);
     close(state(&r, "other").energy, 7.);
     close(state(&r, "foe").hp, 977.);
@@ -508,7 +514,7 @@ fn ally_after_attack_rechecks_survivors_before_each_random_draw() {
     close(state(&r, "foe").hp, 0.);
     close(state(&r, "unhit").hp, 1000.);
     close(state(&r, "support").energy, 11.);
-    close(state(&r, "support").dynamic_values["targets"], 1.);
+    close(state(&r, "support").dynamic_values[&"targets".into()], 1.);
 }
 
 #[test]
@@ -535,8 +541,8 @@ fn ally_after_attack_restores_original_recipients_after_nested_attack() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "foe").energy, 9.);
     close(state(&r, "other").energy, 2.);
-    close(state(&r, "support").dynamic_values["outer"], 1.);
-    close(state(&r, "hero").dynamic_values["inner"], 2.);
+    close(state(&r, "support").dynamic_values[&"outer".into()], 1.);
+    close(state(&r, "hero").dynamic_values[&"inner".into()], 2.);
 }
 
 #[test]
@@ -597,6 +603,6 @@ fn manual_attack_totals_include_following_additional_damage_inside_a_loop() {
         ));
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "foe").hp, 880.);
-        close(state(&r, "hero").dynamic_values["total"], 120.);
+        close(state(&r, "hero").dynamic_values[&"total".into()], 120.);
     }
 }

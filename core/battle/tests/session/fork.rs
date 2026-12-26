@@ -137,7 +137,13 @@ fn an_execution_error_cannot_escape_the_child_or_be_forked_again() {
     let mut failed = root.fork().unwrap();
     let bad = d.legal.iter().find(|op| op.action == 1).cloned().unwrap();
     let error = failed.submit(d.id, Some(bad)).unwrap_err();
-    assert_eq!(error, "unresolved dynamic key missing");
+    assert_eq!(
+        error,
+        format!(
+            "unresolved dynamic key {}",
+            battle_core::variables::ValueKey::from("missing")
+        )
+    );
     reject_fork(&failed);
     assert_eq!(failed.advance().unwrap_err(), error);
     let good = d.legal.iter().find(|op| op.action == 0).cloned().unwrap();
@@ -223,6 +229,12 @@ fn local_variable_writes_stay_in_the_selected_fork() {
             .clone();
         session.submit(turn.id, Some(op)).unwrap();
     }
-    assert_eq!(state(&finish(child), "hero").dynamic_values["decision"], 2.);
-    assert_eq!(state(&finish(root), "hero").dynamic_values["decision"], 1.);
+    assert_eq!(
+        state(&finish(child), "hero").dynamic_values[&"decision".into()],
+        2.
+    );
+    assert_eq!(
+        state(&finish(root), "hero").dynamic_values[&"decision".into()],
+        1.
+    );
 }

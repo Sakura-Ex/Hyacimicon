@@ -5,6 +5,7 @@
 use crate::{
     elements::Element,
     model::{BreakDamage, Effect, Target},
+    variables::ValueKey,
 };
 
 /// 计算属性加成时的目标面板。`own` 表示目标是持有者，升格状态取自持有者。
@@ -33,29 +34,48 @@ impl ResourceId {
         self.0 as usize
     }
 
-    /// 将场景中的变量名解析到当前持有者的资源表。
-    pub(crate) fn resolve(keys: &[&str], key: &str) -> Option<Self> {
-        let index = keys.iter().position(|&name| name == key)?;
+    /// 按数字键查找当前持有者的资源编号。编号取决于声明顺序。
+    pub(crate) fn resolve(keys: &[ValueKey], key: &ValueKey) -> Option<Self> {
+        let index = keys.iter().position(|candidate| candidate == key)?;
         u8::try_from(index).ok().map(Self)
     }
 }
 
-/// 参演实例各自持有一组连续数值。场景名称按角色声明的顺序对应本地编号。
+/// 参演实例按 [`ResourceId`] 读写连续存放的数值。分支共享键表，各自保存数值。
 #[derive(Clone)]
 pub struct Counters {
-    keys: &'static [&'static str],
+    keys: std::sync::Arc<[ValueKey]>,
     values: Box<[f64]>,
 }
 
 impl Counters {
+    /// 建场时按声明顺序转换变量键。引擎绑定时从持有者的变量表填入初值。
+    /// 同一组最多声明 256 个互异的键，首项对应编号 0。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use battle_core::model::performers::{Counters, ResourceId};
+    ///
+    /// let mut counters = Counters::new(&["charge", "turns"]);
+    /// let turns = ResourceId::new(1);
+    /// counters[turns] = 2.;
+    /// assert_eq!(counters[turns], 2.);
+    /// assert_eq!(counters[ResourceId::new(0)], 0.);
+    /// ```
     pub fn new(keys: &'static [&'static str]) -> Self {
         Self {
-            keys,
+            keys: keys.iter().copied().map(ValueKey::from).collect(),
             values: vec![0.; keys.len()].into_boxed_slice(),
         }
     }
-    pub(crate) fn keys(&self) -> &'static [&'static str] {
-        self.keys
+
+    pub(crate) fn keys(&self) -> &[ValueKey] {
+        &self.keys
+    }
+
+    pub(crate) fn key(&self, id: ResourceId) -> &ValueKey {
+        &self.keys[id.index()]
     }
 }
 

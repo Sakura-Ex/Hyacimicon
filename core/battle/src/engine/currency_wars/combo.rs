@@ -18,12 +18,16 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
         let companion_rate = self.companions.combo_rate(actor);
+        static BASE: std::sync::LazyLock<crate::variables::ValueKey> =
+            std::sync::LazyLock::new(|| crate::model::CURRENCY_WARS_BASE_COMBO_RATE.into());
+        static BONUS: std::sync::LazyLock<crate::variables::ValueKey> =
+            std::sync::LazyLock::new(|| crate::model::CURRENCY_WARS_COMBO_RATE.into());
         let base_rate = self.units[actor]
             .dynamic_values
-            .get(crate::model::CURRENCY_WARS_BASE_COMBO_RATE)
+            .get(&BASE)
             .copied()
             .unwrap_or_default();
-        let key = crate::model::CURRENCY_WARS_COMBO_RATE;
+        let key = &*BONUS;
         let bonus = self.units[actor]
             .dynamic_values
             .get(key)

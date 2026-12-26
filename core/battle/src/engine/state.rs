@@ -2,6 +2,7 @@
 mod dynamic;
 mod field;
 use crate::model::performers::ResourceId;
+use crate::variables::ValueKey;
 mod memosprites;
 mod scheduler;
 pub(super) use scheduler::PendingQueue;
@@ -218,7 +219,7 @@ pub(super) struct UnitSpec<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum BalanceStorage<'a> {
     Direct(f64),
-    Dynamic(&'a str),
+    Dynamic(&'a ValueKey),
     Bound(ResourceId),
 }
 
@@ -236,7 +237,7 @@ pub(super) struct UltimateBalance<'a> {
 }
 
 impl<'a> UltimateBalance<'a> {
-    pub(super) fn dynamic_key(&self) -> Option<&'a str> {
+    pub(super) fn dynamic_key(&self) -> Option<&'a ValueKey> {
         match self.storage {
             BalanceStorage::Direct(_) | BalanceStorage::Bound(_) => None,
             BalanceStorage::Dynamic(key) => Some(key),
@@ -341,6 +342,7 @@ pub(super) struct CombatUnit<'a> {
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
+    pub(super) target_score: crate::variables::ValueKey,
     pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
@@ -396,7 +398,7 @@ impl<'a> CombatUnit<'a> {
                 .resources
                 .get(&unit.id)
                 .map(|rule| UltimateBalance {
-                    storage: rule.dynamic_key.as_deref().map_or(
+                    storage: rule.dynamic_key.as_ref().map_or(
                         BalanceStorage::Direct(rule.initial),
                         BalanceStorage::Dynamic,
                     ),
@@ -492,6 +494,7 @@ impl<'a> CombatUnit<'a> {
             energy,
             ultimate_resource: None,
             toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
+            target_score: crate::model::target_score_key(spec.id).into(),
             dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.id),
             value_rules: &[],
             amplification: None,

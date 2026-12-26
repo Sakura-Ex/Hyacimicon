@@ -112,7 +112,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    fn sequence_value(&self, actor: usize, key: &str) -> f64 {
+    fn sequence_value(&self, actor: usize, key: &crate::variables::ValueKey) -> f64 {
         self.units[actor]
             .dynamic_values
             .get(key)

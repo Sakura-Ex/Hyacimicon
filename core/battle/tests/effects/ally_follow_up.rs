@@ -149,12 +149,12 @@ fn two_teammates_share_one_charge_reset_at_the_hunters_own_turn_start() {
     let hunter = state(&r, "hunter");
     close(hunter.energy, 10.);
     assert_eq!(r.ally_skill_points, 1);
-    close(hunter.dynamic_values["turns"], 1.);
-    close(hunter.dynamic_values["ready"], 0.);
+    close(hunter.dynamic_values[&"turns".into()], 1.);
+    close(hunter.dynamic_values[&"ready".into()], 0.);
     // 队友的两个独立攻击结束后，追击各有自己的编号 3 和 7，重新计命中。
-    close(hunter.dynamic_values["attack"], 7.);
-    close(hunter.dynamic_values["hits"], 1.);
-    close(hunter.dynamic_values["targets"], 1.);
+    close(hunter.dynamic_values[&"attack".into()], 7.);
+    close(hunter.dynamic_values[&"hits".into()], 1.);
+    close(hunter.dynamic_values[&"targets".into()], 1.);
 }
 
 fn install_wind_profiles(s: &mut Scenario) {

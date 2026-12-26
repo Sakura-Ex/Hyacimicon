@@ -115,11 +115,14 @@ fn regular_and_additional_casts_share_all_segments_and_only_pay_the_regular_cost
         close(hero.energy, 60.);
         close(state(&r, "first").hp, if points == 0 { 955. } else { 930. });
         let values = &hero.dynamic_values;
-        close(values["skills"], if points == 0 { 1. } else { 2. });
-        close(values["extra"], 1.);
-        close(values["follow"], 0.);
-        close(values["payments"], if points == 0 { 0. } else { 1. });
-        close(values["turns"], 1.);
+        close(values[&"skills".into()], if points == 0 { 1. } else { 2. });
+        close(values[&"extra".into()], 1.);
+        close(values[&"follow".into()], 0.);
+        close(
+            values[&"payments".into()],
+            if points == 0 { 0. } else { 1. },
+        );
+        close(values[&"turns".into()], 1.);
     }
 }
 

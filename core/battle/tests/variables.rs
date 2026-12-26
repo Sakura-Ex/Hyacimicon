@@ -1,4 +1,4 @@
-//! 验证持有者局部编号、表达式与观测名称之间的映射。
+//! 验证持有者局部编号、变量键与回放名称之间的映射。
 use crate::common::{action, scenario, state, unit};
 use battle_core::{
     engine::simulate,
@@ -7,26 +7,27 @@ use battle_core::{
 use battle_core::{
     expression::Expression,
     model::{Effect, Target},
-    variables::{VariableDefinition, VariableId, VariableRegistrar},
+    variables::{ValueKey, VariableDefinition, VariableId, VariableRegistrar},
 };
 
 #[derive(Default)]
-struct Registrar(Vec<(String, f64)>);
+struct Registrar(Vec<(ValueKey, f64)>);
 
 impl VariableRegistrar for Registrar {
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
-        let key = format!("scope.{name}");
+        let key = ValueKey::from(format!("scope.{name}"));
         if self.0.iter().any(|(k, _)| k == &key) {
-            return Err(key);
+            // 默认构建的键仅保存数字标识，装配错误直接引用传入的声明名。
+            return Err(format!("scope.{name}"));
         }
-        self.0.push((key.clone(), initial));
+        self.0.push((key, initial));
         Ok(VariableId::new((self.0.len() - 1) as u16))
     }
 }
 
 battle_core::variables! {
-    Fields(enabled: bool) prefix "unit." {
-        count = if enabled { 3. } else { 0. };
+    Fields(enabled: bool) {
+        count as "unit.count" = if enabled { 3. } else { 0. };
         turns as "remaining" = 1.;
     }
 }
@@ -40,8 +41,8 @@ fn variables_bind_scoped_names_and_reuse_them_for_reads_and_writes() {
     assert_eq!(
         setup.0,
         [
-            ("scope.unit.count".to_owned(), 3.),
-            ("scope.remaining".to_owned(), 1.)
+            ("scope.unit.count".into(), 3.),
+            ("scope.remaining".into(), 1.)
         ]
     );
     assert_eq!(std::mem::size_of::<VariableId>(), 2);
@@ -70,14 +71,14 @@ fn variables_reject_invalid_definitions_before_registering_them() {
 #[test]
 fn variables_propagate_alias_collisions_to_the_install_transaction() {
     battle_core::variables! {
-        Aliases prefix "unit." {
+        Aliases {
             count = 1.;
-            other as "unit.count" = 2.;
+            other as "count" = 2.;
         }
     }
     let mut setup = Registrar::default();
-    assert!(matches!(Aliases::bind(&mut setup), Err(key) if key == "scope.unit.count"));
-    assert_eq!(setup.0, [("scope.unit.count".to_owned(), 1.)]);
+    assert!(matches!(Aliases::bind(&mut setup), Err(key) if key == "scope.count"));
+    assert_eq!(setup.0, [("scope.count".into(), 1.)]);
 }
 
 fn num(value: f64) -> Expression {
@@ -116,12 +117,12 @@ fn sample() -> Scenario {
 }
 
 #[test]
-fn local_ids_are_per_owner_and_named_access_uses_the_same_values() {
+fn local_ids_are_per_owner_and_keyed_access_uses_the_same_values() {
     let result = simulate(&sample(), 42).unwrap();
     for (owner, count, remaining) in [("a", 14., 4.), ("b", 11., 1.)] {
         let values = &state(&result, owner).dynamic_values;
-        assert_eq!(values["unit.count"], count);
-        assert_eq!(values["remaining"], remaining);
+        assert_eq!(values[&"unit.count".into()], count);
+        assert_eq!(values[&"remaining".into()], remaining);
         assert_eq!(values.len(), 2);
     }
 }
@@ -133,9 +134,12 @@ fn missing_value_uses_default_but_missing_id_is_an_error() {
         .dynamic_values
         .get_mut("a")
         .unwrap()
-        .remove("remaining");
+        .remove(&"remaining".into());
     let result = simulate(&s, 42).unwrap();
-    assert_eq!(state(&result, "a").dynamic_values["unit.count"], 113.);
+    assert_eq!(
+        state(&result, "a").dynamic_values[&"unit.count".into()],
+        113.
+    );
     let bad = VariableId::new(u16::MAX);
     for effect in [
         Effect::SetLocalVariable {
@@ -188,8 +192,8 @@ fn slot_256_can_be_written_without_overwriting_slot_zero() {
     )];
     let result = simulate(&s, 42).unwrap();
     let values = &state(&result, "a").dynamic_values;
-    assert_eq!(values["field_0"], 0.);
-    assert_eq!(values["field_256"], 257.);
+    assert_eq!(values[&"field_0".into()], 0.);
+    assert_eq!(values[&"field_256".into()], 257.);
 }
 
 #[test]
@@ -222,7 +226,7 @@ fn local_write_respects_ultimate_resource_limit() {
     resource.dynamic_key = Some("unit.count".into());
     s.mechanics.resources.insert("a".into(), resource);
     let result = simulate(&s, 42).unwrap();
-    assert_eq!(state(&result, "a").dynamic_values["unit.count"], 8.);
+    assert_eq!(state(&result, "a").dynamic_values[&"unit.count".into()], 8.);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -250,7 +254,7 @@ fn registration_skips_reserved_ids_and_never_reassigns_a_name() {
         .is_err());
     assert!(rules.variables_for("a").variable("reserved", 9.).is_err());
     assert!(rules.variables_for("a").variable("unit.count", 9.).is_err());
-    assert_eq!(rules.dynamic_values["a"]["unit.count"], 3.);
+    assert_eq!(rules.dynamic_values["a"][&"unit.count".into()], 3.);
     assert_eq!(
         rules
             .variables_for("a")
@@ -262,7 +266,7 @@ fn registration_skips_reserved_ids_and_never_reassigns_a_name() {
     assert!(fields
         .count
         .read_or(1.)
-        .evaluate(&|_| panic!("unexpected string lookup"))
+        .evaluate(&|_| panic!("局部编号应由持有者布局解析"))
         .is_err());
 }
 
@@ -270,6 +274,11 @@ fn registration_skips_reserved_ids_and_never_reassigns_a_name() {
 #[test]
 fn replay_layout_rejects_duplicate_names_and_preserves_holes() {
     let mut json = serde_json::to_value(sample()).unwrap();
+    // 回放中的初值表使用声明名，槽表也按原始登记顺序保存这些名称。
+    assert_eq!(
+        json["mechanics"]["dynamic_values"]["a"],
+        serde_json::json!({"unit.count": 3.0, "remaining": 1.0})
+    );
     let names = &mut json["mechanics"]["variable_keys"]["a"];
     assert_eq!(*names, serde_json::json!(["unit.count", "remaining"]));
     *names = serde_json::json!(["unit.count", "unit.count"]);
@@ -295,5 +304,8 @@ fn registration_owns_the_generated_name() {
     assert_eq!(id.index(), 0);
     assert!(vars.variable("set.101.stacks", 0.).is_err());
     drop(vars);
-    assert_eq!(mechanics.dynamic_values["owner"]["set.101.stacks"], 2.);
+    assert_eq!(
+        mechanics.dynamic_values["owner"][&"set.101.stacks".into()],
+        2.
+    );
 }

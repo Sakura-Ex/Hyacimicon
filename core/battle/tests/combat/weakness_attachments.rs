@@ -261,7 +261,7 @@ fn automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats()
     );
     let enemy = state(&direct, "e");
     assert_eq!(
-        enemy.dynamic_values["counter"].to_bits(),
+        enemy.dynamic_values[&"counter".into()].to_bits(),
         (-0.0_f64).to_bits()
     );
     assert_eq!(enemy.modifiers.len(), 1);

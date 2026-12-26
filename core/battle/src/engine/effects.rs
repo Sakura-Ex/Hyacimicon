@@ -892,7 +892,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     &format!("{}_dynamic_value", scope.name()),
                     actor,
                     Some(actor),
-                    Some(key),
+                    Some(key.as_str()),
                     Some(amount),
                     None,
                 );

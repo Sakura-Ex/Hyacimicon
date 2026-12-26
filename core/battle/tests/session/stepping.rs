@@ -554,7 +554,7 @@ fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
     ] {
         let d = turn(&mut session);
         let u = &d.observation.units[0];
-        assert_eq!(u.dynamic_values["z"].to_bits(), value.to_bits());
+        assert_eq!(u.dynamic_values[&"z".into()].to_bits(), value.to_bits());
         assert_eq!(u.modifiers.len(), 1);
         let m = &u.modifiers[0];
         assert_eq!(

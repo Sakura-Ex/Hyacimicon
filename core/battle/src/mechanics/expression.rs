@@ -1,18 +1,20 @@
 //! 用 [`Expression`] 描述动作、效果和动态属性在求值时需要的数值。
 //!
-//! 单独计算公式时，用 [`Expression::evaluate`] 提供具名变量的查询函数。
+//! 装配时将完整变量名转为 [`ValueKey`]。求值时，[`Expression::evaluate`]
+//! 将节点中的数字键借给查询函数，同一个键可用于多次求值。
 //! 查询返回 `None` 表示缺值，默认值只用于本次计算。
 //!
 //! ```
-//! use battle_core::expression::Expression;
+//! use battle_core::{expression::Expression, variables::ValueKey};
 //!
-//! let stacks = Expression::VariableOrDefault { key: "stacks".into(), default: 1.0 };
+//! let key = ValueKey::from("stacks");
+//! let stacks = Expression::VariableOrDefault { key: key.clone(), default: 1.0 };
 //! let bonus = Expression::Multiply {
 //!     left: Box::new(stacks),
 //!     right: Box::new(Expression::Constant { value: 5.0 }),
 //! };
 //! assert_eq!(bonus.evaluate(&|_| None).unwrap(), 5.0);
-//! assert_eq!(bonus.evaluate(&|key| (key == "stacks").then_some(0.0)).unwrap(), 0.0);
+//! assert_eq!(bonus.evaluate(&|candidate| (candidate == &key).then_some(0.0)).unwrap(), 0.0);
 //! ```
 //!
 //! 临时变量另用 [`Expression::evaluate_with_scopes`] 提供查询。涉及局部编号、属性、
@@ -22,7 +24,7 @@ use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
     model::Target,
-    variables::VariableId,
+    variables::{ValueKey, VariableId},
 };
 
 #[derive(Clone, Debug)]
@@ -114,10 +116,10 @@ pub enum Expression {
     },
     /// 读取绑定目标的持久变量，未写入时返回给定初值。
     TargetVariable {
-        /// 按此单位的名称表查询，适合跨单位读取。
+        /// 先解析绑定单位，再查询该单位的持久变量表。
         target: Target,
-        /// 变量完整名称，含装配时添加的前缀。
-        key: String,
+        /// 由完整变量名（含装配前缀）生成的数字键。
+        key: ValueKey,
         /// 仅在已找到单位但变量缺值时使用，已有的零值会保留。
         default: f64,
     },
@@ -151,15 +153,15 @@ pub enum Expression {
         /// 槽位为空时参与计算的数值。
         default: f64,
     },
-    /// 按名称读取单位持久变量。
+    /// 按数字键读取单位持久变量。
     Variable {
-        /// 求值单位的完整变量名，缺值时返回错误。
-        key: String,
+        /// 求值单位的持久变量键，缺值时返回错误。
+        key: ValueKey,
     },
     /// 读取单位持久变量，尚未写入时使用指定初值。
     VariableOrDefault {
-        /// 求值单位的完整变量名。
-        key: String,
+        /// 求值单位的持久变量键。
+        key: ValueKey,
         /// 仅在缺值时使用，已有的零值会保留。
         default: f64,
     },
@@ -167,8 +169,8 @@ pub enum Expression {
     ScopedVariable {
         /// 临时变量所属调用范围。
         scope: DynamicScope,
-        /// 本次调用中的临时变量名。
-        key: String,
+        /// 本次调用中的临时变量键。
+        key: ValueKey,
     },
     /// 计算两侧之和。
     Add {
@@ -269,12 +271,12 @@ pub enum TargetContextField {
 pub(crate) enum VariableRef<'a> {
     /// 按装配时分配的编号直接访问槽位。
     Local(VariableId),
-    /// 按场景指定的名称访问变量或资源。
-    Named(&'a str),
+    /// 借用节点中的数字键访问变量或资源。
+    Key(&'a ValueKey),
 }
 
 pub(crate) enum TargetValue<'a> {
-    Variable(Target, &'a str, f64),
+    Variable(Target, &'a ValueKey, f64),
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
     UltimateResource(Target),
@@ -307,58 +309,60 @@ impl Expression {
             read: Read::default(),
         }
     }
-    /// 用 `lookup` 逐次查询具名持久变量并计算结果。
+    /// 用 `lookup` 逐次查询以数字键标识的持久变量并计算结果。
     ///
-    /// 每访问一个具名变量节点就查询一次，同名节点也各自查询。缺值时仅
+    /// 每访问一个具名变量节点就查询一次，使用相同键的节点也各自查询。缺值时仅
     /// [`Self::VariableOrDefault`] 可使用默认值。临时变量、局部编号和战斗数据在此入口不可用。
     /// 缺值、非有限结果或除零时返回错误。可修正输入后重新求值，已执行的回调副作用会保留。
     ///
     /// ```
-    /// # use battle_core::expression::Expression;
+    /// # use battle_core::{expression::Expression, variables::ValueKey};
+    /// let cap = ValueKey::from("cap");
     /// let ratio = Expression::Divide {
     ///     left: Box::new(Expression::Variable { key: "hp".into() }),
-    ///     right: Box::new(Expression::Variable { key: "cap".into() }),
+    ///     right: Box::new(Expression::Variable { key: cap.clone() }),
     /// };
     /// let error = ratio.evaluate(&|key| {
-    ///     assert_eq!(key, "cap");
+    ///     assert_eq!(key, &cap);
     ///     Some(0.0)
     /// }).unwrap_err();
     /// assert_eq!(error, "dynamic division by zero");
     /// ```
-    pub fn evaluate(&self, lookup: &impl Fn(&str) -> Option<f64>) -> Result<f64, String> {
+    pub fn evaluate(&self, lookup: &impl Fn(&ValueKey) -> Option<f64>) -> Result<f64, String> {
         self.evaluate_with_scopes(lookup, &|_, _| None)
     }
-    /// 用 `lookup` 查询具名持久变量，用 `scoped` 按调用范围和名称查询临时变量。
+    /// 用 `lookup` 查询以数字键标识的持久变量，用 `scoped` 按调用范围和键查询临时变量。
     ///
     /// 调用方提供当前求值单位的两种查询。临时查询返回 `None` 时直接报错，
     /// 即使持久变量中存在同名值。其余求值顺序和错误与 [`Self::evaluate`] 相同。
     /// 局部编号需要持有者布局，[`Self::LocalVariableOrDefault`] 在此入口也会报错。
     ///
     /// ```
-    /// use battle_core::{dynamic_scope::DynamicScope, expression::Expression};
+    /// use battle_core::{dynamic_scope::DynamicScope, expression::Expression, variables::ValueKey};
     ///
+    /// let count = ValueKey::from("count");
     /// let delta = Expression::Subtract {
-    ///     left: Box::new(Expression::Variable { key: "count".into() }),
+    ///     left: Box::new(Expression::Variable { key: count.clone() }),
     ///     right: Box::new(Expression::ScopedVariable {
     ///         scope: DynamicScope::Ability,
-    ///         key: "count".into(),
+    ///         key: count.clone(),
     ///     }),
     /// };
-    /// let saved = |key: &str| (key == "count").then_some(5.0);
-    /// let current = |scope, key: &str| {
-    ///     (scope == DynamicScope::Ability && key == "count").then_some(2.0)
+    /// let saved = |key: &ValueKey| (key == &count).then_some(5.0);
+    /// let current = |scope, key: &ValueKey| {
+    ///     (scope == DynamicScope::Ability && key == &count).then_some(2.0)
     /// };
     /// assert_eq!(delta.evaluate_with_scopes(&saved, &current).unwrap(), 3.0);
     /// assert!(delta.evaluate(&saved).is_err());
     /// ```
     pub fn evaluate_with_scopes(
         &self,
-        lookup: &impl Fn(&str) -> Option<f64>,
-        scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
+        lookup: &impl Fn(&ValueKey) -> Option<f64>,
+        scoped: &impl Fn(DynamicScope, &ValueKey) -> Option<f64>,
     ) -> Result<f64, String> {
         self.evaluate_in(
             &|variable| match variable {
-                VariableRef::Named(key) => Ok(lookup(key)),
+                VariableRef::Key(key) => Ok(lookup(key)),
                 VariableRef::Local(id) => Err(format!(
                     "local variable {} requires owner context",
                     id.index()
@@ -376,7 +380,7 @@ impl Expression {
     pub(crate) fn evaluate_in(
         &self,
         lookup: &impl Fn(VariableRef<'_>) -> Result<Option<f64>, String>,
-        scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
+        scoped: &impl Fn(DynamicScope, &ValueKey) -> Option<f64>,
         attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
         event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
@@ -433,10 +437,10 @@ impl Expression {
             Self::LocalVariableOrDefault { id, default } => {
                 lookup(VariableRef::Local(*id))?.unwrap_or(*default)
             }
-            Self::Variable { key } => lookup(VariableRef::Named(key))?
+            Self::Variable { key } => lookup(VariableRef::Key(key))?
                 .ok_or_else(|| format!("unresolved dynamic key {key}"))?,
             Self::VariableOrDefault { key, default } => {
-                lookup(VariableRef::Named(key))?.unwrap_or(*default)
+                lookup(VariableRef::Key(key))?.unwrap_or(*default)
             }
             Self::ScopedVariable { scope, key } => scoped(*scope, key)
                 .ok_or_else(|| format!("unresolved {scope:?} dynamic key {key}"))?,

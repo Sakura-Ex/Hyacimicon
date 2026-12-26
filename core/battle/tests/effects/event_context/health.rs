@@ -108,8 +108,8 @@ fn consumption_uses_payers_hp_skips_shield_and_stops_at_floor() {
     let hero = state(&r, "hero");
     close(hero.hp, 833.0);
     close(hero.energy, 2.0);
-    close(hero.dynamic_values["requested"], 40.0);
-    close(hero.dynamic_values["paid"], 29.0);
+    close(hero.dynamic_values[&"requested".into()], 40.0);
+    close(hero.dynamic_values[&"paid".into()], 29.0);
     let ally = state(&r, "ally");
     close(ally.hp, 1.0);
     close(ally.shield, 200.0);
@@ -144,7 +144,7 @@ fn zero_allowed_consumption_can_restore_or_enter_incapacitation() {
         close(state(&r, "hero").hp, if restore { 1000.0 } else { 0.0 });
         close(state(&r, "ally").energy, if restore { 0.0 } else { 1.0 });
         if !restore {
-            close(state(&r, "ally").dynamic_values["loss"], 1000.0);
+            close(state(&r, "ally").dynamic_values[&"loss".into()], 1000.0);
         }
     }
 }
@@ -175,9 +175,9 @@ fn healing_reports_per_recipient_values_including_full_hp() {
     for (id, raw, actual) in [("hero", 120.0, 0.0), ("ally", 150.0, 50.0)] {
         let u = state(&r, id);
         close(u.hp, 1000.0);
-        close(u.dynamic_values["raw"], raw);
-        close(u.dynamic_values["actual"], actual);
-        close(u.dynamic_values["overflow"], raw - actual);
+        close(u.dynamic_values[&"raw".into()], raw);
+        close(u.dynamic_values[&"actual".into()], actual);
+        close(u.dynamic_values[&"overflow".into()], raw - actual);
     }
 }
 
@@ -218,9 +218,9 @@ fn nested_heal_uses_actual_cost_and_preserves_outer_event() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "hero").hp, 61.0);
     let values = &state(&r, "ally").dynamic_values;
-    close(values["paid"], 40.0);
-    close(values["restored"], 60.0);
-    close(values["overflow"], 0.0);
+    close(values[&"paid".into()], 40.0);
+    close(values[&"restored".into()], 60.0);
+    close(values[&"overflow".into()], 0.0);
 }
 
 #[test]

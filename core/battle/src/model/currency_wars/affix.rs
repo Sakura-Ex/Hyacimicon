@@ -125,7 +125,7 @@ impl Scenario {
             if m.modifier_id_in_use(&id)
                 || m.dynamic_values
                     .get(owner)
-                    .is_some_and(|values| values.contains_key(REDUCTION))
+                    .is_some_and(|values| values.contains_key(&REDUCTION.into()))
             {
                 return Err(format!(
                     "incompatible permanent_wound talent configuration for {owner:?}"

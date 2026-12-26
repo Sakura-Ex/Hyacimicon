@@ -134,10 +134,10 @@ fn six_preset_strikes_and_a_finisher_share_one_attack_and_read_the_live_break() 
     let r = cast(&s);
     let hero = state(&r, "hero");
     assert_eq!(r.actions, 1);
-    close(hero.dynamic_values["id"], 1.);
-    close(hero.dynamic_values["segments"], 7.);
-    close(hero.dynamic_values["hits"], 7.);
-    close(hero.dynamic_values["targets"], 1.);
+    close(hero.dynamic_values[&"id".into()], 1.);
+    close(hero.dynamic_values[&"segments".into()], 7.);
+    close(hero.dynamic_values[&"hits".into()], 7.);
+    close(hero.dynamic_values[&"targets".into()], 1.);
     // 前两段各削韧 5 × 2，第二段后击破。击破事件已见新状态，其余五段均读到已击破。
     close(hero.energy, 2. * 10. + 7. + 5.);
     close(state(&r, "main").toughness, 0.);

@@ -8,20 +8,24 @@
 //! use battle_core::{model::{Effect, Mechanics}, variables};
 //!
 //! variables! {
-//!     Skill prefix "skill." {
-//!         stacks = 0.0;
-//!         limit = 3.0;
+//!     Skill {
+//!         stacks as "skill.stacks" = 0.0;
+//!         limit as "skill.limit" = 3.0;
 //!     }
 //! }
 //! let mut rules = Mechanics::default();
 //! let skill = Skill::bind(&mut rules.variables_for("actor")).unwrap();
 //! let fill = skill.stacks.set(skill.limit.read());
 //! assert!(matches!(fill, Effect::SetLocalVariable { id, .. } if id == skill.stacks.id()));
-//! assert_eq!(rules.dynamic_values["actor"]["skill.stacks"], 0.0);
+//! assert_eq!(rules.dynamic_values["actor"][&"skill.stacks".into()], 0.0);
 //! ```
 //!
-//! 同一持有者的各个来源共用名称和编号空间。分支复制相同布局时可沿用句柄，
-//! 各分支独立更新数值。重新装配时重新绑定，跨单位按名称读取用 [`Expression::TargetVariable`]。
+//! 装配时将声明名转换为 [`ValueKey`]，再为每个持有者分配局部 [`VariableId`]。
+//! 同一持有者的各个来源共用编号空间。分支复制相同布局时可沿用句柄，各分支独立更新数值。
+//! 重新装配时重新绑定。跨单位读取时将装配好的键传给 [`Expression::TargetVariable`]。
+
+mod value_key;
+pub use value_key::ValueKey;
 
 use crate::{
     expression::Expression,
@@ -48,50 +52,51 @@ impl VariableId {
     }
 }
 
-/// 场景和运行分支共享持有者的布局。追加声明时按需复制索引，名称继续共享。
+/// 场景和运行分支共享持有者的布局。追加声明时按需复制槽表和反向索引。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VariableLayout(Arc<Slots>);
 
-/// 同一名称由顺序表和反向索引共享。空位留给后续声明，缺少初值的已登记槽仍保留名称。
+/// 槽表按局部编号保存变量键，反向索引供跨单位访问时定位目标持有者的槽号。
+/// 空位留给后续声明。已登记的槽即使暂时缺值，也保留键和编号的对应关系。
 #[derive(Clone, Debug, Default)]
 struct Slots {
-    names: Vec<Option<Arc<str>>>,
-    ids: BTreeMap<Arc<str>, VariableId>,
+    keys: Vec<Option<ValueKey>>,
+    ids: BTreeMap<ValueKey, VariableId>,
+    /// 从零开始的第一个空位，等于槽表长度时从末尾追加。
     next: usize,
 }
 
 impl VariableLayout {
     /// 返回含预留空位的槽数组长度。
     pub(crate) fn len(&self) -> usize {
-        self.0.names.len()
+        self.0.keys.len()
     }
 
-    /// 取已登记槽的观测名。
-    pub(crate) fn name(&self, index: usize) -> Option<&str> {
-        self.0.names.get(index)?.as_deref()
+    /// 返回已登记槽的变量键。下标越界和预留空位都返回 `None`。
+    pub(crate) fn key(&self, index: usize) -> Option<&ValueKey> {
+        self.0.keys.get(index)?.as_ref()
     }
 
-    /// 为名称访问定位本持有者的槽号。
-    pub(crate) fn id(&self, name: &str) -> Option<VariableId> {
-        self.0.ids.get(name).copied()
+    /// 按变量键查找当前持有者的局部编号，未登记的键返回 `None`。
+    pub(crate) fn id(&self, key: &ValueKey) -> Option<VariableId> {
+        self.0.ids.get(key).copied()
     }
 
     /// 显式槽与自动分配共用冲突检查。游标始终指向最小可用编号。
-    fn register(&mut self, index: usize, name: &str) -> Result<VariableId, String> {
+    fn register(&mut self, index: usize, key: ValueKey) -> Result<VariableId, String> {
         let id = VariableId::new(u16::try_from(index).map_err(|_| "too many local variables")?);
-        if name.trim().is_empty() || self.name(index).is_some() || self.0.ids.contains_key(name) {
+        if key.is_empty() || self.key(index).is_some() || self.id(&key).is_some() {
             return Err(format!(
-                "invalid or duplicate local variable {index}/{name:?}"
+                "invalid or duplicate local variable {index}/{key:?}"
             ));
         }
         let slots = Arc::make_mut(&mut self.0);
-        let name = Arc::<str>::from(name);
-        if index >= slots.names.len() {
-            slots.names.resize(index + 1, None);
+        if index >= slots.keys.len() {
+            slots.keys.resize(index + 1, None);
         }
-        slots.names[index] = Some(name.clone());
-        slots.ids.insert(name, id);
-        while slots.names.get(slots.next).is_some_and(Option::is_some) {
+        slots.keys[index] = Some(key.clone());
+        slots.ids.insert(key, id);
+        while slots.keys.get(slots.next).is_some_and(Option::is_some) {
             slots.next += 1;
         }
         Ok(id)
@@ -102,7 +107,7 @@ impl VariableLayout {
 #[cfg(feature = "diagnostics")]
 impl serde::Serialize for VariableLayout {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.names.iter().map(Option::as_deref))
+        serializer.collect_seq(&self.0.keys)
     }
 }
 
@@ -110,14 +115,14 @@ impl serde::Serialize for VariableLayout {
 impl<'de> serde::Deserialize<'de> for VariableLayout {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::Error;
-        let names = Vec::<Option<String>>::deserialize(deserializer)?;
-        if names.len() > usize::from(u16::MAX) + 1 {
+        let keys = Vec::<Option<ValueKey>>::deserialize(deserializer)?;
+        if keys.len() > usize::from(u16::MAX) + 1 {
             return Err(D::Error::custom("too many local variables"));
         }
         let mut layout = Self::default();
-        for (index, name) in names.into_iter().enumerate() {
-            if let Some(name) = name {
-                layout.register(index, &name).map_err(D::Error::custom)?;
+        for (index, key) in keys.into_iter().enumerate() {
+            if let Some(key) = key {
+                layout.register(index, key).map_err(D::Error::custom)?;
             }
         }
         Ok(layout)
@@ -135,10 +140,12 @@ impl VariableRegistrar for OwnerVariables<'_> {
         if owner.trim().is_empty() || name.trim().is_empty() || !initial.is_finite() {
             return Err(format!("invalid variable {owner:?}/{name:?}"));
         }
+        // 装配时转换一次，初值表和局部布局使用同一个键。
+        let key = ValueKey::from(name);
         let values = &mut self.mechanics.dynamic_values;
         if values
             .get(owner)
-            .is_some_and(|entries| entries.contains_key(name))
+            .is_some_and(|entries| entries.contains_key(&key))
         {
             return Err(format!("duplicate variable {owner:?}/{name:?}"));
         }
@@ -148,11 +155,11 @@ impl VariableRegistrar for OwnerVariables<'_> {
             .entry(owner.to_owned())
             .or_default();
         let index = layout.0.next;
-        let id = layout.register(index, name)?;
+        let id = layout.register(index, key.clone())?;
         values
             .entry(owner.to_owned())
             .or_default()
-            .insert(name.to_owned(), initial);
+            .insert(key, initial);
         Ok(id)
     }
 }
@@ -181,7 +188,7 @@ impl Mechanics {
         self.variable_keys
             .entry(owner.to_owned())
             .or_default()
-            .register(key.index(), key.name())?;
+            .register(key.index(), ValueKey::from(key))?;
         Ok(())
     }
 
@@ -209,10 +216,10 @@ impl Mechanics {
 /// variables! { Pair { first = 1.0; second as "first" = 2.0; } }
 /// let mut draft = Mechanics::default();
 /// assert!(Pair::bind(&mut draft.variables_for("actor")).is_err());
-/// assert_eq!(draft.dynamic_values["actor"]["first"], 1.0);
+/// assert_eq!(draft.dynamic_values["actor"][&"first".into()], 1.0);
 /// ```
 pub trait VariableRegistrar {
-    /// 登记名称和初值，返回本持有者内唯一的编号。
+    /// 装配时接收声明名，将其转换为 [`ValueKey`] 并登记初值，返回持有者内唯一的编号。
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String>;
 }
 
@@ -275,7 +282,7 @@ impl VariableDefinition {
 
 /// 声明可跨技能文件共享的变量集合，装配时按声明顺序绑定。
 ///
-/// 类型名之前可写可见性，之后可写参数列表和 `prefix "前缀"`。每个字段写成
+/// 类型名之前可写可见性，之后可写装配参数列表。每个字段写成
 /// `字段名 = 初值;` 或 `字段名 as "完整名称" = 初值;`。生成的同名结构体含公开的
 /// [`BoundVariable`](crate::variables::BoundVariable) 字段，字段上的文档会一并保留。
 /// 类型名在当前模块内、字段名在结构体内须唯一。为该类型扩展方法时，
@@ -307,16 +314,16 @@ impl VariableDefinition {
 /// assert_eq!(Vars::DEFINITIONS[0].name, "stacks");
 /// ```
 ///
-/// `NAMES` 按声明顺序列出名称。`prefix` 直接拼接字段名，分隔符写在前缀里；
-/// `as` 指定完整名称。带参数列表时用 `definitions(参数…)` 查看初值。
+/// `NAMES` 按声明顺序列出名称。默认使用字段名，`as` 可指定完整名称。
+/// 带参数列表时用 `definitions(参数…)` 查看初值。
 /// 每次 `bind(登记器, 参数…)` 先计算全部初值，再逐项登记。
 /// 最终名称重复会在登记时失败，已登记的字段由调用方的装配事务回滚。
 ///
 /// ```
 /// use battle_core::variables;
 /// variables! {
-///     pub Vars(can_save: bool) prefix "mydei." {
-///         saves = if can_save { 3. } else { 0. };
+///     pub Vars(can_save: bool) {
+///         saves as "mydei.saves" = if can_save { 3. } else { 0. };
 ///         charge as "energy" = 0.;
 ///     }
 /// }
@@ -325,21 +332,21 @@ impl VariableDefinition {
 /// assert_eq!(Vars::definitions(false)[0].initial, 0.);
 /// ```
 ///
-/// 同一持有者需要多组字段时，为各组选择不同前缀，并核对所有显式名称。
+/// 同一持有者需要多组同名字段时，用 `as` 为每个字段指定唯一的登记名。
 #[macro_export]
 macro_rules! variables {
-    ($vis:vis $name:ident $(prefix $prefix:literal)? { $($fields:tt)+ }) => {
-        $crate::variables! { @generate [const] [concat!($($prefix)?)] $vis $name() { $($fields)+ } }
+    ($vis:vis $name:ident { $($fields:tt)+ }) => {
+        $crate::variables! { @generate [const] $vis $name() { $($fields)+ } }
         impl $name {
             /// 固定初值的声明无需装配参数即可枚举。
             pub const DEFINITIONS: [$crate::variables::VariableDefinition; Self::NAMES.len()] =
                 Self::definitions();
         }
     };
-    ($vis:vis $name:ident ($($args:tt)*) $(prefix $prefix:literal)? { $($fields:tt)+ }) => {
-        $crate::variables! { @generate [] [concat!($($prefix)?)] $vis $name($($args)*) { $($fields)+ } }
+    ($vis:vis $name:ident ($($args:tt)*) { $($fields:tt)+ }) => {
+        $crate::variables! { @generate [] $vis $name($($args)*) { $($fields)+ } }
     };
-    (@generate [$($qualifier:tt)*] [$prefix:expr] $vis:vis $name:ident ($($arg:ident : $ty:ty),* $(,)?) {
+    (@generate [$($qualifier:tt)*] $vis:vis $name:ident ($($arg:ident : $ty:ty),* $(,)?) {
         $($(#[doc = $doc:literal])* $field:ident $(as $stable:literal)? = $initial:expr;)+
     }) => {
         /// 当前内容安装时绑定的全部变量句柄。
@@ -347,16 +354,16 @@ macro_rules! variables {
             $($(#[doc = $doc])* pub $field: $crate::variables::BoundVariable,)+
         }
         impl $name {
-            /// 声明名清单。安装上下文可在绑定时追加作用域前缀。
+            /// 按字段声明顺序列出传给登记器的名称。
             pub const NAMES: &'static [&'static str] = &[
-                $($crate::variables!(@name [$prefix] $field $($stable)?),)+
+                $($crate::variables!(@name $field $($stable)?),)+
             ];
 
             /// 计算本次装配的完整声明，不登记到场景。
             pub $($qualifier)* fn definitions($($arg: $ty),*)
                 -> [$crate::variables::VariableDefinition; Self::NAMES.len()] {
                 [$($crate::variables::VariableDefinition {
-                    name: $crate::variables!(@name [$prefix] $field $($stable)?),
+                    name: $crate::variables!(@name $field $($stable)?),
                     initial: $initial,
                 },)+]
             }
@@ -374,6 +381,6 @@ macro_rules! variables {
     };
     (@values [const]) => { Self::DEFINITIONS };
     (@values [] $($arg:ident),*) => { Self::definitions($($arg),*) };
-    (@name [$prefix:expr] $field:ident) => { concat!($prefix, stringify!($field)) };
-    (@name [$prefix:expr] $field:ident $stable:literal) => { $stable };
+    (@name $field:ident) => { stringify!($field) };
+    (@name $field:ident $stable:literal) => { $stable };
 }

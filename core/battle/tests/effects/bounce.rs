@@ -270,7 +270,7 @@ fn random_bounce_draws_every_segment_and_blast_uses_its_own_primary_and_distance
         .triggers
         .push(track_target(BattleEvent::AttackSegmentEnd));
     let r = replay_bounces(&s, None, &["b", "c", "b"]).unwrap();
-    close(state(&r, "hero").dynamic_values["segments"], 1.);
+    close(state(&r, "hero").dynamic_values[&"segments".into()], 1.);
     for (id, loss, energy) in [
         ("a", 7.5, 0.),
         ("b", 20., 4.),
@@ -561,7 +561,7 @@ fn ally_after_summon_bounces_counts_and_retargets_the_same_distinct_hits() {
         assert_eq!(r.actions, 1);
         close(state(r, "hero").energy, 2.); // 一次开始，一次收尾。
         close(state(r, "support").energy, 4.);
-        close(state(r, "support").dynamic_values["hits"], 9.);
+        close(state(r, "support").dynamic_values[&"hits".into()], 9.);
         let hits: Vec<_> = r
             .events
             .iter()

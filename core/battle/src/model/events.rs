@@ -134,7 +134,7 @@ pub enum BattleEvent {
     SkillPointsSpent,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
-    /// 关联计时条自然到期，主体为拥有者，动作名为计时条的 key。
+    /// 关联计时条自然到期，主体为持有者。用 [Trigger::on_timer] 指定要监听的键。
     TimerExpired,
     /// 实际主动耗血后，事件主体为付出生命的单位。
     HpConsumed,
@@ -304,7 +304,8 @@ pub enum RequestKind {
 /// 单位或传统召唤物在匹配事件上执行效果的监听规则。
 ///
 /// `owner` 决定谁执行效果，`subject` 筛选事件主体，`action` 筛选动作。
-/// 例如监听 [BattleEvent::TimerExpired] 时，主体为持有计时条的单位，动作名是计时条的键。
+/// 监听 [BattleEvent::TimerExpired] 时，主体为持有计时条的单位。建场时把 `action`
+/// 声明的键名绑定到 [数字键](crate::variables::ValueKey)，到期时按键筛选。
 /// 单位监听按场上实例计次。同名单位补位或换波后重新计次。传统召唤物按轴位
 /// 保存自己的监听寿命，主人和召唤物可以分别响应同一事件。
 ///
@@ -317,7 +318,7 @@ pub struct Trigger {
     pub event: BattleEvent,
     /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
     pub subject: Option<String>,
-    /// 与事件携带的名称精确匹配。普通动作填动作 ID，计时条到期填键名，省略则不限。
+    /// 场景中的来源筛选条件。普通动作填动作 ID，计时条到期填装配时的键名，省略则不限。
     pub action: Option<String>,
     /// 剩余可触发次数。零表示不限次数。
     pub uses: u32,
@@ -543,17 +544,58 @@ impl Mechanics {
 }
 
 impl Trigger {
-    /// 只响应指定实例名下该键的自然到期。取消与重设均不产生到期事件。
+    /// 响应指定实例名下该键的自然到期。取消与重设均不产生到期事件。
+    ///
+    /// 装配时用同一个名称创建 [Effect::SetTimer] 的键和这里的筛选条件。
+    /// 下例中三条计时条同时到期，每条都回 1 点能量。「冷却」额外回 10 点，
+    /// 「预警」引发的回能再触发一次 3 点奖励。「巡逻」只触发通用监听。
     ///
     /// ```
-    /// use battle_core::model::{BattleEvent, Effect, Target, Trigger};
-    ///
-    /// let trigger = Trigger::on_timer("守卫", "冷却", vec![
-    ///     Effect::Energy { amount: 10.0, target: Target::SelfUnit },
+    /// use battle_core::{engine::simulate, expression::Expression, model::*};
+    /// # let unit = |id: &str| Unit {
+    /// #     id: id.into(), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// #     stats: Stats {
+    /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed: 100., taunt: 1.,
+    /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+    /// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0.,
+    /// #         vulnerability: 0., damage_reduction: 0., independent_multiplier: 1.,
+    /// #         toughness_broken: true, healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// #     },
+    /// #     actions: vec![Action {
+    /// #         id: "等待".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+    /// #         energy_cost: 0., energy_gain: 0.,
+    /// #         effects: vec![Effect::Energy { amount: 0., target: Target::SelfUnit }],
+    /// #     }],
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Mechanics::default(), max_av: 50., max_actions: 10,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![unit("守卫")], waves: vec![vec![unit("对手")]],
+    /// # };
+    /// let timer = |key: &str| Effect::SetTimer {
+    ///     key: key.into(), speed: 100., remaining_av: Expression::Constant { value: 10. },
+    /// };
+    /// let energy = |amount| Effect::Energy { amount, target: Target::SelfUnit };
+    /// scene.mechanics.triggers.extend([
+    ///     Trigger::new("守卫", BattleEvent::BattleStart, vec![
+    ///         timer("冷却"), timer("预警"), timer("巡逻"),
+    ///     ]),
+    ///     Trigger::on_timer("守卫", "冷却", vec![energy(10.)]),
+    ///     Trigger::new("守卫", BattleEvent::TimerExpired, vec![energy(1.)]),
+    ///     Trigger {
+    ///         action: Some("预警".into()), uses: 1,
+    ///         ..Trigger::new("守卫", BattleEvent::EnergyGained, vec![energy(3.)])
+    ///     },
+    ///     // 未指定专属监听的「巡逻」仍有独立来源，空动作名的奖励应保持未触发。
+    ///     Trigger {
+    ///         action: Some(String::new()), uses: 1,
+    ///         ..Trigger::new("守卫", BattleEvent::EnergyGained, vec![energy(50.)])
+    ///     },
     /// ]);
-    /// assert_eq!(trigger.event, BattleEvent::TimerExpired);
-    /// assert_eq!(trigger.subject.as_deref(), Some("守卫"));
-    /// assert_eq!(trigger.action.as_deref(), Some("冷却"));
+    /// let result = simulate(&scene, 7).unwrap();
+    /// let guard = result.units.iter().find(|u| u.id == "守卫").unwrap();
+    /// assert_eq!(guard.energy, 16.);
     /// ```
     pub fn on_timer(
         owner: impl Into<String>,

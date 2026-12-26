@@ -346,7 +346,10 @@ fn dynamic_attack_matches_damage_expression_and_target_order() {
         };
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "enemy").hp, 1000. - expected);
-        close(state(&r, "sprite").dynamic_values["attack"], expected);
+        close(
+            state(&r, "sprite").dynamic_values[&"attack".into()],
+            expected,
+        );
         close(state(&r, strongest).energy, 1.);
     }
 }
@@ -438,7 +441,7 @@ fn dynamic_defense_uses_each_units_own_base_defense() {
     ];
     // 主人防御 40 + 20 × 0.5，忆灵防御 12 + 8 × 0.5 + 50 × 0.5。
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "sprite").dynamic_values["defense"], 41.);
+    close(state(&r, "sprite").dynamic_values[&"defense".into()], 41.);
     close(state(&r, "enemy").hp, 959.);
 }
 

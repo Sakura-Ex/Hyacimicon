@@ -165,7 +165,7 @@ fn only_distinct_queued_counters_consume_a_charge() {
         let r = simulate(&s, 7).unwrap();
         assert_eq!(r.actions, 1 + charges);
         close(state(&r, "attacker").hp, 1000. - 100. * charges as f64);
-        close(state(&r, "defender").dynamic_values["charges"], 0.);
+        close(state(&r, "defender").dynamic_values[&"charges".into()], 0.);
     }
 }
 

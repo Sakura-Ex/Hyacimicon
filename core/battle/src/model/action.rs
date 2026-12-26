@@ -391,7 +391,11 @@ pub enum Effect {
     /// 主人收回忆灵，或忆灵自行离场。
     DismissMemosprite { id: String },
     /// 从闭区间等概率抽取一个整数，写入施放者的持久变量。
-    RandomInteger { key: String, min: u32, max: u32 },
+    RandomInteger {
+        key: crate::variables::ValueKey,
+        min: u32,
+        max: u32,
+    },
     /// 按施放者实时表达式进行一次固定概率判定，保留当前目标上下文。
     DynamicChance {
         probability: crate::expression::Expression,
@@ -440,8 +444,8 @@ pub enum Effect {
     SetScopedDynamicValue {
         /// 临时变量所属调用范围。
         scope: crate::dynamic_scope::DynamicScope,
-        /// 单位或临时作用域中的变量名。
-        key: String,
+        /// 单位或临时作用域中的变量键。
+        key: crate::variables::ValueKey,
         /// 要写入、计算或应用的数值。
         value: crate::expression::Expression,
     },
@@ -532,7 +536,7 @@ pub enum Effect {
     },
     /// 按敌方动态值最高者绑定 ContextTarget。终结技顶层 manual 段在执行前独占选敌。
     WithScoredEnemy {
-        key: String,
+        key: crate::variables::ValueKey,
         manual: bool,
         effects: Vec<Effect>,
     },
@@ -627,8 +631,8 @@ pub enum Effect {
     /// 归零时派发 [BattleEvent::TimerExpired]。用 [Trigger] 的 `subject` 匹配主人，
     /// 用 `action` 匹配键名。此效果创建的计时条静默到期，保留已回答的插入窗口。
     SetTimer {
-        /// 专用动态变量名，计时期间可读取剩余 AV。
-        key: String,
+        /// 专用动态变量键，计时期间可读取剩余 AV。
+        key: crate::variables::ValueKey,
         /// 在行动条上显示的固定速度。
         speed: f64,
         /// 每次从当前时刻重新计时，零表示取消。
@@ -637,8 +641,8 @@ pub enum Effect {
     /// 保留剩余路程，按新速度更新执行者的关联计时条及同名剩余行动值。
     /// 已取消或到期的计时条保持原状。
     SetTimerSpeed {
-        /// 与 [Self::SetTimer] 使用同一名称。
-        key: String,
+        /// 与 [Self::SetTimer] 使用同一键。
+        key: crate::variables::ValueKey,
         /// 在执行者的变量环境中计算的正数，包含当前全部加速层数。
         speed: crate::expression::Expression,
     },
@@ -652,17 +656,17 @@ pub enum Effect {
         target: Target,
     },
     /// 以执行者自身为目标，在本人的变量环境中求值并写入已登记的局部槽位。
-    /// 与按名称写入自身一样，暂离时跳过，零血待结算且本人是事件目标时仍可写入。
+    /// 与按共享键写入自身一样，暂离时跳过，零血待结算且本人是事件目标时仍可写入。
     SetLocalVariable {
         /// 执行者装配时分配的局部编号。
         id: crate::variables::VariableId,
         /// 写入前计算的数值，可读取该槽位的旧值。
         value: crate::expression::Expression,
     },
-    /// 按接收者的变量环境计算并按名称写入持久变量。
+    /// 按接收者的变量环境计算并按共享键写入持久变量。
     SetDynamicValue {
-        /// 单位或临时作用域中的变量名。
-        key: String,
+        /// 单位或临时作用域中的变量键。
+        key: crate::variables::ValueKey,
         /// 要写入、计算或应用的数值。
         value: crate::expression::Expression,
         /// 执行时用于选取接收者的规则。
@@ -690,15 +694,15 @@ pub enum Effect {
     RecoverSkillPoints {
         /// 本次尝试恢复的点数。
         amount: u8,
-        /// 角色组装时登记的储备变量名。
-        reserve: String,
+        /// 角色组装时登记的储备变量键。
+        reserve: crate::variables::ValueKey,
         /// 多次溢出合计可保留的点数。
         cap: u8,
     },
     /// 在同阵营参战角色的回合结束事件中逐点消耗储备，直至补满或用尽。
     RefillSkillPoints {
         /// 扣减监听者名下的储备变量。
-        reserve: String,
+        reserve: crate::variables::ValueKey,
     },
     /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
