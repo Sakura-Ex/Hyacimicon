@@ -11,6 +11,14 @@ fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect
     on_owner(owner, event, when(Condition::ActionKind { kind }, effect))
 }
 
+/// 同一攻击可以分组收尾。整次攻击结束时，按累计命中名单给受击者加一次。
+fn on_attacked(owner: UnitId, effect: Effect) -> Trigger {
+    let hit = Condition::All {
+        conditions: vec![Condition::EventSourceIsEnemy, Condition::AttackHitSelf],
+    };
+    Trigger::new(owner, BattleEvent::AttackCompleted, vec![when(hit, effect)])
+}
+
 impl RelicLoadout<'_> {
     pub(super) fn install_cavern_buff(
         &self,
@@ -31,11 +39,9 @@ impl RelicLoadout<'_> {
                     ticks: 2,
                 }),
             )?;
-            scene.mechanics.register_trigger(on_owner(
-                owner,
-                BattleEvent::AfterBeingAttacked,
-                stack.clone(),
-            ));
+            scene
+                .mechanics
+                .register_trigger(on_attacked(owner, stack.clone()));
             scene.mechanics.register_trigger(on_owner(
                 owner,
                 BattleEvent::HpConsumed,
@@ -54,11 +60,12 @@ impl RelicLoadout<'_> {
                 5,
                 None,
             )?;
-            for event in [BattleEvent::AfterAttack, BattleEvent::AfterBeingAttacked] {
-                scene
-                    .mechanics
-                    .register_trigger(on_owner(owner, event, stack.clone()));
-            }
+            scene.mechanics.register_trigger(on_owner(
+                owner,
+                BattleEvent::AttackCompleted,
+                stack.clone(),
+            ));
+            scene.mechanics.register_trigger(on_attacked(owner, stack));
             return Ok(());
         }
         // 乐队和猎人都在施放前生效，按穿戴者自然回合收尾计时。

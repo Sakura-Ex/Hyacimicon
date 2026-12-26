@@ -385,3 +385,62 @@ fn longevous_distinguishes_ally_costs_from_enemy_costs_and_attacks() {
         close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
     }
 }
+
+#[test]
+fn received_stacks_count_distinct_hostile_attacks_that_hit_the_wearer() {
+    let hit = damage(1., Target::AllEnemies);
+    for (effects, stacks) in [
+        (two_hits(hit.clone(), false), 1.),
+        (two_hits(hit, true), 2.),
+        (
+            vec![Effect::Toughness {
+                amount: 1.,
+                target: Target::AllEnemies,
+            }],
+            0.,
+        ),
+        (vec![damage(0., Target::AllEnemies)], 1.),
+    ] {
+        for (outer, expected) in [("105", 22. + 1.1 * stacks), ("113", 5. + 8. * stacks)] {
+            let mut s = dressed(outer, "synthetic-inner", 150.);
+            s.waves[0][0].stats.speed = 200.;
+            s.waves[0][0].actions[0].effects = effects.clone();
+            s.allies[0].stats.toughness_broken = false;
+            s.mechanics.toughness.insert(UnitId(0), 10.);
+            s.allies[0].actions[0].effects = vec![if outer == "105" {
+                Effect::Damage {
+                    scale: Scale::Attack,
+                    ratio: 1.,
+                    flat: 0.,
+                    hits: 1,
+                    can_crit: false,
+                    target: Target::AllEnemies,
+                }
+            } else {
+                crit_rate_hit()
+            }];
+            s.max_actions = 2;
+            close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+        }
+    }
+}
+
+#[test]
+fn received_stack_needs_both_an_enemy_source_and_a_hit_on_the_wearer() {
+    let mut s = dressed("113", "synthetic-inner", 150.);
+    s.allies[0].stats.defense = 0.;
+    let mut ally = unit(UnitId(1), 220.);
+    ally.initial_hp = 50.;
+    // 队友先打到穿戴者。随后敌人只打到队友。两次均不能给莳者加层。
+    ally.actions[0].effects = vec![damage(1., Target::AllAllies)];
+    s.allies.push(ally);
+    crate::common::number_enemies(&mut s);
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions[0].effects = vec![damage(1., Target::EnemyLowestHp)];
+    s.allies[0].actions[0].effects = vec![crit_rate_hit()];
+    s.max_actions = 3;
+    let result = settle(&s);
+    close(state(&result, UnitId(0)).hp, 999.);
+    close(state(&result, UnitId(1)).hp, 48.);
+    close(1000. - state(&result, UnitId(2)).hp, 5.);
+}

@@ -468,3 +468,18 @@ fn crit_rate_hit() -> Effect {
         target: Target::AllEnemies,
     }
 }
+
+/// 两个独立攻击各自收尾，单次分组攻击中间多一个空收尾标记。
+fn two_hits(hit: Effect, separate: bool) -> Vec<Effect> {
+    if separate {
+        vec![Effect::AttackInstance { effects: vec![hit] }; 2]
+    } else {
+        vec![
+            hit.clone(),
+            Effect::AttackFinish,
+            Effect::AttackFinish,
+            hit,
+            Effect::AttackFinish,
+        ]
+    }
+}

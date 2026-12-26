@@ -125,7 +125,7 @@ impl RelicLoadout<'_> {
                 number(0.60),
                 1,
                 Some(Lifetime {
-                    event: BattleEvent::AfterAttack,
+                    event: BattleEvent::AttackCompleted,
                     unit: TickUnit::Owner,
                     ticks: 1,
                 }),

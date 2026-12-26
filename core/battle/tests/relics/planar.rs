@@ -385,3 +385,18 @@ fn pan_cosmic_requires_base_attack_before_installing_other_effects() {
     s.mechanics.base_attack.insert(UnitId(0), 10.);
     gear.install(&mut s, 0).unwrap();
 }
+
+#[test]
+fn boxer_and_differentiator_wait_for_the_whole_attack() {
+    // 前两组都属于首次攻击时，两次暴击率均为 65%，收尾后只叠一层拳王。
+    for (separate, damage, attack) in [(false, 130., 23.1), (true, 70., 24.2)] {
+        let mut s = dressed("105", "305", 160.);
+        s.allies[0].stats.crit_damage = 1.2;
+        let mut effects = two_hits(crit_rate_hit(), separate);
+        effects.push(personal_shield(Scale::Attack));
+        s.allies[0].actions[0].effects = effects;
+        let result = settle(&s);
+        close(1000. - state(&result, UnitId(1)).hp, damage);
+        close(state(&result, UnitId(0)).shield, attack);
+    }
+}
