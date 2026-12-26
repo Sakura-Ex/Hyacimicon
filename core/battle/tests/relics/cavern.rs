@@ -451,3 +451,40 @@ fn received_stacks_exclude_self_hits_and_attacks_on_other_units() {
         close(1000. - state(&result, UnitId(2)).hp, expected);
     }
 }
+
+#[test]
+fn received_stacks_follow_the_summon_owner_even_on_a_controlled_axis() {
+    // 普通轴给主人记一次出手，受控轴保留自己的出手身份。两者受击都看实际主人。
+    for (owner, controlled, attack, crit) in [
+        (1, true, 23.1, 13.),
+        (1, false, 23.1, 13.),
+        (0, true, 22., 5.),
+        (0, false, 23.1, 5.),
+    ] {
+        for (outer, probe, expected) in [
+            ("105", attack_stat_hit(), attack),
+            ("113", crit_rate_hit(), crit),
+        ] {
+            let mut s = dressed(outer, "synthetic-inner", 150.);
+            s.allies[0].stats.defense = 0.;
+            s.allies[0].actions[0].effects = vec![probe];
+            s.allies.push(unit(UnitId(1), 70.));
+            crate::common::number_enemies(&mut s);
+            let mut strike = action("strike", two_hits(damage(1., Target::AllAllies), false));
+            strike.kind = ActionKind::FollowUp;
+            s.mechanics.traditional_summons.push(TraditionalSummon {
+                id: "summon".into(),
+                owner: UnitId(owner),
+                speed: 200.,
+                action: strike,
+            });
+            if controlled {
+                s.mechanics.controlled_summons.insert("summon".into(), true);
+            }
+            s.max_actions = 2;
+            let result = settle(&s);
+            close(state(&result, UnitId(0)).hp, 998.);
+            close(1000. - state(&result, UnitId(2)).hp, expected);
+        }
+    }
+}
