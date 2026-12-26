@@ -36,7 +36,6 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
         vec![unit(BLADE, 100.), ally],
         vec![vec![unit(UnitId(2), 1.)]],
     );
-    s.max_actions = 1;
     let blade = {
         let mut b = super::build_at(BLADE, 120502, Some(0.));
         b.stars = 3;
@@ -44,13 +43,16 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
     };
     s.install_lineup_with_fixed_allies(&[blade], TeamBuild::default())
         .unwrap();
-    for _ in 0..2 {
+    for (limit, remaining) in [(1, 2.), (2, 1.), (1, 2.)] {
+        s.max_actions = limit;
         let r = simulate(&s, 42).unwrap();
         let b = state(&r, BLADE);
-        close(b.hp, 1000.);
+        if limit == 1 {
+            close(b.hp, 1000.);
+        }
         let buff = b.modifiers.iter().find(|m| m.id == damage_id).unwrap();
         assert_eq!(buff.source, EventId::Unit(BLADE));
-        close(b.dynamic_values[&"blade.extra_remaining".into()], 1.);
+        close(b.dynamic_values[&"blade.extra_remaining".into()], remaining);
         let other = state(&r, UnitId(1));
         close(other.hp, 1.);
         assert!(!other
