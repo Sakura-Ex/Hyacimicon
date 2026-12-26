@@ -1299,6 +1299,8 @@ pub enum Condition {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
+    TriggeredBlockDamage,
     /// 检查当前事件所关联的命中类别。
     HitAttackType {
         /// 本次命中类别。

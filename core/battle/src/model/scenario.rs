@@ -605,6 +605,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub status_rules: std::collections::BTreeMap<String, StatusRule>,
+    /// 按状态 ID 登记持有者的单位事件响应。原状态到期或移除时停止监听。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub modifier_triggers: std::collections::BTreeMap<String, Vec<ModifierTrigger>>,
     /// 由状态施加者承担的伤害比例。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1244,6 +1250,7 @@ impl Default for Mechanics {
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
             status_rules: Default::default(),
+            modifier_triggers: Default::default(),
             damage_shares: Default::default(),
             team_damage_shares: Default::default(),
             control_resists: Default::default(),

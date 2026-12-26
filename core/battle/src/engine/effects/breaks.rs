@@ -642,7 +642,11 @@ impl<F: DamageFormula> State<'_, F> {
                 BreakPhase::Periodic,
             )?;
             let (mut report, broken) = self.apply_damage(
-                HitKind::Break,
+                if element.supports_dot() {
+                    HitKind::BreakDot
+                } else {
+                    HitKind::Break
+                },
                 actor.into(),
                 victim,
                 id.into(),

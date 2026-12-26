@@ -470,6 +470,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.attack.hit_shields.clear();
             self.attack.segment_targets = Some(segment);
         }
+        self.attack.blocked_targets.clear();
         Ok(())
     }
 

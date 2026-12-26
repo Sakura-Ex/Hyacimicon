@@ -134,6 +134,8 @@ pub(super) struct AttackFrame {
     pub(super) guard_candidate: Option<UnitId>,
     pub(super) guard_offered: bool,
     pub(super) guarded_target: Option<UnitId>,
+    /// 本攻击组实际触发屏障的受击者。独立攻击帧分别记录。
+    pub(super) blocked_targets: Vec<UnitId>,
     /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
     pub(super) finished_len: Option<usize>,
 }
@@ -175,6 +177,7 @@ impl AttackFrame {
         self.guard_candidate = None;
         self.guard_offered = false;
         self.guarded_target = None;
+        self.blocked_targets.clear();
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
         self.hp_loss_targets.clear();
@@ -713,6 +716,7 @@ pub(super) enum Reaction {
         form_heal: Option<f64>,
     },
     Received {
+        blocked: bool,
         recipient: UnitId,
         source: Source,
     },

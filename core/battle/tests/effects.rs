@@ -1,6 +1,7 @@
 mod ally_follow_up;
 mod attack_reactions;
 mod attributes;
+mod barrier;
 mod bounce;
 mod damage_resolved;
 mod death_rattle;
@@ -17,6 +18,7 @@ mod extra_skill;
 mod feedback_regressions;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
+mod modifier_triggers;
 #[cfg(feature = "diagnostics")]
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]

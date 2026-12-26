@@ -427,6 +427,16 @@ impl<F: DamageFormula> State<'_, F> {
         Vec::new()
     }
 
+    fn barrier_blocks(&self, victim: UnitId, kind: HitKind) -> Result<bool, String> {
+        Ok(
+            !matches!(kind, HitKind::Attack(AttackType::Dot) | HitKind::BreakDot)
+                && self.units[victim.index()]
+                    .modifiers
+                    .delta(Property::BlockDamageExcludeDot)?
+                    > 0.,
+        )
+    }
+
     /// 分摊产生独立扣盾与损血事件，保留原攻击来源，不增加命中和选中次数。
     pub(in crate::engine) fn split_hit(
         &mut self,
@@ -441,6 +451,12 @@ impl<F: DamageFormula> State<'_, F> {
             && self.attack_snapshot().is_some()
             && self.attack.owner == Some(source)
         {
+            return Ok(());
+        }
+        if self.barrier_blocks(
+            victim,
+            HitKind::Attack(self.source_attack_type(source.into())),
+        )? {
             return Ok(());
         }
         let mut shares = self.damage_distribution(victim);
@@ -934,6 +950,15 @@ impl<F: DamageFormula> State<'_, F> {
         {
             amount = 0.;
         }
+        if amount > 0. && self.barrier_blocks(victim, kind)? {
+            amount = 0.;
+            if (matches!(actor, Source::Axis(_))
+                || self.attack_snapshot().is_some() && actor.unit() == self.attack.owner)
+                && !self.attack.blocked_targets.contains(&victim)
+            {
+                self.attack.blocked_targets.push(victim);
+            }
+        }
         let target = &mut self.units[victim.index()];
         let (absorbed, broken) = target.shields.absorb(amount);
         let incoming = amount - absorbed;
@@ -963,7 +988,7 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             match kind {
                 HitKind::Attack(_) => "damage",
-                HitKind::Break => "break_damage",
+                HitKind::Break | HitKind::BreakDot => "break_damage",
                 HitKind::SuperBreak => "super_break_damage",
             },
             actor,
@@ -1028,7 +1053,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .unit()
                     .and_then(|i| self.regarded_hit_attack_type(i, kind)),
             )),
-            HitKind::Break | HitKind::SuperBreak => None,
+            HitKind::Break | HitKind::BreakDot | HitKind::SuperBreak => None,
         };
         Ok((
             DamageReport {

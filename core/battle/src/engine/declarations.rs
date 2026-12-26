@@ -77,6 +77,9 @@ impl<'a, 'i> References<'a, 'i> {
         {
             refs.effects(&t.effects);
         }
+        for listener in m.modifier_triggers.values().flatten() {
+            refs.effects(&listener.effects);
+        }
         for l in &m.persistent_listeners {
             refs.condition(&l.condition);
             match &l.response {
