@@ -166,3 +166,24 @@ fn failed_install_does_not_leave_half_an_outfit() {
     assert!(gear.install(&mut s, 0).is_err());
     assert_eq!(serde_json::to_value(&s).unwrap(), occupied);
 }
+
+#[test]
+fn thief_does_not_regenerate_for_breaking_an_ally() {
+    let mut s = dressed("111", "synthetic-inner", 120.);
+    s.allies.push(unit(UnitId(1), 100.));
+    crate::common::number_enemies(&mut s);
+    s.allies[1].initial_hp = 500.;
+    s.allies[1].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.allies[0].actions[0].effects = vec![Effect::Toughness {
+        amount: 10.,
+        target: Target::AllyLowestHp,
+    }];
+    let result = settle(&s);
+    close(state(&result, UnitId(0)).energy, 0.);
+    #[cfg(feature = "diagnostics")]
+    assert!(reload_and_run(&s, true)
+        .events
+        .iter()
+        .any(|event| event.kind == "break" && event.target == Some(EventId::Unit(UnitId(1)))));
+}

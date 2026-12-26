@@ -81,14 +81,21 @@ impl RelicLoadout<'_> {
                 },
             ));
         }
-        // 流星追迹的怪盗。击破事件的主体是敌人，来源才是削空韧性的人。
+        // 流星追迹的怪盗。事件主体是被击破者，需同时检查来源与目标阵营。
         if self.counts.get("111") == Some(&4) {
             scene.mechanics.register_trigger(Trigger::new(
                 owner,
                 BattleEvent::Break,
                 vec![when(
-                    Condition::EventFlag {
-                        flag: EventFlag::SourceIsSelf,
+                    Condition::All {
+                        conditions: vec![
+                            Condition::EventFlag {
+                                flag: EventFlag::SourceIsSelf,
+                            },
+                            Condition::Not {
+                                condition: Box::new(Condition::EventTargetInTeam),
+                            },
+                        ],
                     },
                     Effect::RegenerateEnergy {
                         amount: number(3.0),
