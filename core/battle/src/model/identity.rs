@@ -52,6 +52,7 @@ macro_rules! unit_rule_fields {
             insert_abilities,
             insert_action_priorities,
             toughness,
+            toughness_bars,
             max_toughness,
             resources,
             resource_forms,

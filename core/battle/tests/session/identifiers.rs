@@ -495,6 +495,7 @@ fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_
     m.challenge_weights.extend([(first, 5), (second, 17)]);
     for id in [first, second] {
         m.boss_enemies.insert(id);
+        m.toughness_bars.insert(id, 3);
         m.register_variable_key(id, VariableKey::new(0, "original"))
             .unwrap();
         m.dynamic_values
@@ -531,6 +532,7 @@ fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_
     close(s.waves[0][0].stats.speed, 80.);
     close(s.waves[1][0].stats.speed, 120.);
     let m = &mut s.mechanics;
+    assert_eq!(m.toughness_bars, [(first, 3)].into());
     assert_eq!(m.challenge_weights[&first], 5);
     assert_eq!(m.challenge_weights[&second], 17);
     assert_eq!(m.boss_enemies.iter().copied().collect::<Vec<_>>(), [first]);
