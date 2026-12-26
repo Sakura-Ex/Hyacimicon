@@ -236,7 +236,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 已有状态加层
 
-`Effect::AddModifierStacks` 对选中的本地实例逐个加层，沿用各自的上限、来源、快照和剩余时间。缺少状态时跳过。纠缠的自然加层仍按攻击实例去重，技能主动追加与自然加层独立。
+`Effect::AddModifierStacks` 对选中的本地实例逐个加层，沿用各自的上限、来源、快照和剩余时间。缺少状态时跳过。加层后重新计算速度和货币战争属性，忆灵共享状态同步层数，复制状态独立计层。纠缠的自然加层仍按攻击实例去重，技能主动追加与自然加层独立。
 
 
 ### 按命中目标监听状态

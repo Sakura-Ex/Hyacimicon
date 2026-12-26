@@ -992,6 +992,34 @@ impl<'a> ModifierBook<'a> {
         );
     }
 
+    /// 仅改变已有实例的层数，保留快照和时钟，并让依赖层数的属性重新计算。
+    pub(crate) fn add_existing_stacks(
+        &mut self,
+        key: ModifierId,
+        source: Option<UnitId>,
+        amount: u32,
+    ) -> bool {
+        let mut changed = false;
+        for mark in &mut self.instances {
+            if mark.shared()
+                || mark.state.id != key
+                || source.is_some_and(|id| mark.state.source != id)
+            {
+                continue;
+            }
+            let old = mark.state.stacks;
+            mark.add_stacks(amount);
+            if old != mark.state.stacks {
+                changed = true;
+                self.speed_dirty |= mark.definition.tracks_speed();
+                if mark.has_currency_wars() {
+                    self.currency_wars_revision += 1;
+                }
+            }
+        }
+        changed
+    }
+
     /// 共享状态只在原持有者处扣减寿命。断开链接时清理全部对应实例。
     pub(crate) fn sync_shared(
         &mut self,
@@ -999,6 +1027,7 @@ impl<'a> ModifierBook<'a> {
         source: Option<&Self>,
     ) -> bool {
         let before = self.instances.len();
+        let mut stacks_changed = false;
         self.instances.retain_mut(|m| {
             if !m.link.is_some_and(|link| std::ptr::eq(link, rule)) {
                 return true;
@@ -1012,6 +1041,14 @@ impl<'a> ModifierBook<'a> {
                         && other.state.source == m.state.source
                 })
             }) {
+                if m.state.stacks != original.state.stacks {
+                    m.state.stacks = original.state.stacks;
+                    stacks_changed = true;
+                    self.speed_dirty |= m.definition.tracks_speed();
+                    if m.has_currency_wars() {
+                        self.currency_wars_revision += 1;
+                    }
+                }
                 m.state.remaining_ticks = original.state.remaining_ticks;
                 return true;
             }
@@ -1021,7 +1058,7 @@ impl<'a> ModifierBook<'a> {
             }
             false
         });
-        self.instances.len() != before
+        stacks_changed || self.instances.len() != before
     }
 
     pub(crate) fn attach_break_tick(

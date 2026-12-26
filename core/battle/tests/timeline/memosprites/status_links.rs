@@ -188,3 +188,41 @@ fn independent_links_forward_only_the_new_instance() {
         }
     }
 }
+
+#[test]
+fn adding_stacks_updates_speed_and_only_shared_links() {
+    for mode in [Shared, Copy] {
+        let (mut s, power) = linked(mode);
+        s.mechanics.base_speed.insert(UnitId(0), 80.);
+        s.mechanics.base_speed.insert(UnitId(2), 120.);
+        s.mechanics
+            .modifier_definitions
+            .get_mut("power")
+            .unwrap()
+            .properties = vec![PropertyChange {
+            property: Property::SpeedAddedRatio,
+            value: Expression::Constant { value: 0.25 },
+        }];
+        s.max_actions = 1;
+        s.allies[0].actions[0].effects = vec![
+            power,
+            summon(),
+            Effect::AddModifierStacks {
+                id: "power".into(),
+                amount: 1,
+                from_any_source: false,
+                target: Target::SelfUnit,
+            },
+        ];
+        let r = simulate(&s, 42).unwrap();
+        let owner = state(&r, UnitId(0));
+        let sprite = state(&r, UnitId(2));
+        assert_eq!(owner.modifiers[0].stacks, 2);
+        close(owner.speed, 140.);
+        assert_eq!(
+            sprite.modifiers[0].stacks,
+            if mode == Shared { 2 } else { 1 }
+        );
+        close(sprite.speed, if mode == Shared { 260. } else { 230. });
+    }
+}
