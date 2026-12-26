@@ -1,6 +1,7 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
 use super::{modifier_index::ModifierIndex, ModifierId};
 use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Mechanics};
+use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
 
@@ -34,6 +35,17 @@ pub(in crate::engine) struct BoundBreath<'a> {
 }
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
+    pub ally: Option<&'a AllyActionRule>,
+    pub designation: Option<&'a DesignationRules>,
+    pub friendly: bool,
+    pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
+    pub preference: Option<&'a AllyPreference>,
+    pub bonuses: Vec<(ModifierId, f64, f64)>,
+    pub enemy: Option<&'a EnemyScore>,
+    pub scoring: Option<BlastScoring>,
+    pub strong: bool,
+    pub mark: Option<ModifierId>,
+    pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
     pub event_name: Option<EventNameId>,
     pub requirement: Option<(ModifierId, bool)>,
@@ -217,14 +229,49 @@ impl<'a> ActionTable<'a> {
                     })
                 })
                 .transpose()?;
-            let ally_status = m
-                .ally_action_rules
-                .get(&owner)
-                .and_then(|r| r.get(&a.id))
+            let ally = m.ally_action_rules.get(&owner).and_then(|r| r.get(&a.id));
+            let ally_status = ally
                 .and_then(|r| r.required_status.as_ref())
                 .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
                 .transpose()?;
+            let bonuses = ally
+                .into_iter()
+                .flat_map(|r| &r.score_modifiers)
+                .filter_map(|(key, add, mul)| Some((modifiers.resolve(key)?, *add, *mul)))
+                .collect();
+            let strong = m
+                .strong_enemy_targets
+                .get(&owner)
+                .and_then(|r| r.get(&a.id));
+            let mark = strong
+                .or_else(|| m.enemy_target_modifiers.get(&owner)?.get(&a.id))
+                .and_then(|id| modifiers.resolve(id));
+            let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
             choices.selections.push(Selection {
+                ally,
+                bonuses,
+                mark,
+                strong: strong.is_some(),
+                friendly: m
+                    .ally_target_actions
+                    .get(&owner)
+                    .is_some_and(|r| r.contains(&a.id)),
+                weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
+                preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
+                enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),
+                designation: m
+                    .finale
+                    .as_ref()
+                    .filter(|f| f.owner == owner)
+                    .and_then(|f| f.designation.as_ref())
+                    .filter(|r| r.action == a.id),
+                scoring: scores.and_then(|r| r.get(&a.id)).copied(),
+                heal_attack: match heal {
+                    Some(AutoHeal::CompareAttack { attack, .. }) => {
+                        scores.and_then(|r| r.get(attack)).copied()
+                    }
+                    _ => None,
+                },
                 event_name: events.lookup(&a.id),
                 requirement,
                 skip,
@@ -239,7 +286,7 @@ impl<'a> ActionTable<'a> {
                     .is_some_and(|ids| ids.contains(&a.id)),
                 blast,
                 marked,
-                heal: m.auto_healing.get(&owner).and_then(|r| r.get(&a.id)),
+                heal,
             });
         }
         self.choices = Arc::new(choices);

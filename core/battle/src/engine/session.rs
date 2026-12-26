@@ -634,17 +634,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let primary_target = if let Some(target) = target {
             let op = choice.as_ref().ok_or("target requires an operation")?;
             let actor = self.state.runtime_actor_index(op.actor);
-            let action = self.state.units[actor.index()]
-                .spec
-                .actions
-                .get(ActionId(op.action));
             let selected = self
                 .state
                 .primary_candidates(actor, ActionId(op.action))?
                 .find(|&id| self.state.public_ids.unit(id) == target);
             let Some(selected) = selected else {
                 let side = if point != DecisionPoint::SegmentTarget
-                    && self.state.targets_allies(actor, action)
+                    && self.state.targets_allies(actor, ActionId(op.action))
                 {
                     "ally"
                 } else {

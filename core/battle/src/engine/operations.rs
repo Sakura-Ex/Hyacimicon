@@ -543,7 +543,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || ambiguous
             || skill.kind != ActionKind::Skill
             || skill.energy_cost != 0.
-            || self.targets_allies(actor, skill)
+            || self.targets_allies(actor, index)
             || targets::has_bound_enemy_hit(&skill.effects, 0)
             || !(has_area_attack(&skill.effects, 0)
                 || skill.effects.iter().any(|effect| {
@@ -724,7 +724,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if id.is_empty()
             || matches.next().is_some()
             || skill.kind != kind
-            || self.targets_allies(actor, skill)
+            || self.targets_allies(actor, index)
             || !targets::has_bound_enemy_hit(&skill.effects, 0)
         {
             return Err(format!(
@@ -1520,7 +1520,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let primary_target = if segmented {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
-            self.forced_primary(actor, action).or(primary_target)
+            slot.and_then(|id| self.forced_primary(actor, id))
+                .or(primary_target)
         } else {
             primary_target
         };
@@ -1532,15 +1533,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.bound_target = if segmented
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (assist
-                && !self.targets_allies(actor, action)
+                && !slot.is_some_and(|id| self.targets_allies(actor, id))
                 && !targets::has_bound_enemy_hit(&action.effects, 0))
         {
             None
         } else if assist && primary_target.is_some() {
             // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
             primary_target
+        } else if let Some(id) = slot {
+            self.bind_primary(actor, id, primary_target)?
         } else {
-            self.bind_primary(actor, action, primary_target, summon.is_some())?
+            primary_target
+                .or_else(|| self.companion_target(actor, action))
+                .or_else(|| self.lowest_hp_target(actor, !self.units[actor.index()].ally))
         };
         self.continue_turn = false;
         // The event uses the follow-up queue without becoming a character follow-up.

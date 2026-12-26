@@ -147,13 +147,8 @@ impl<F: DamageFormula> State<'_, F> {
         self.selectable(actor, index) && unit.ally != self.units[actor.index()].ally
     }
 
-    pub(in crate::engine) fn targets_allies(&self, actor: UnitId, action: &Action) -> bool {
-        let bindings = &self.input.mechanics.ally_target_actions;
-        !bindings.is_empty()
-            && self.units[actor.index()].ally
-            && bindings
-                .get(&self.units[actor.index()].spec.rule_id)
-                .is_some_and(|ids| ids.contains(&action.id))
+    pub(in crate::engine) fn targets_allies(&self, actor: UnitId, id: ActionId) -> bool {
+        self.units[actor.index()].ally && self.selection(actor, id).friendly
     }
 
     fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
@@ -171,13 +166,14 @@ impl<F: DamageFormula> State<'_, F> {
             })
     }
 
-    pub(super) fn forced_primary(&self, actor: UnitId, action: &Action) -> Option<UnitId> {
+    pub(super) fn forced_primary(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
+        let action = self.units[actor.index()].spec.actions.get(id);
         let source = self.taunt_source(actor)?;
         (matches!(
             action.kind,
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-        ) && !self.targets_allies(actor, action)
-            && self.accepts_primary(actor, action, source)
+        ) && !self.targets_allies(actor, id)
+            && self.accepts_primary(actor, id, source)
             && bound_enemy_hit(&action.effects, 0, false))
         .then_some(source)
     }
@@ -214,24 +210,25 @@ impl<F: DamageFormula> State<'_, F> {
             .segment
             .is_some_and(|s| s.actor == actor && s.action == action);
         let combo = self.combo(actor, action).is_some();
+        let id = action;
         let action = self.units[actor.index()].spec.actions.get(action);
         if !selecting_segment && action.next_target_segment(0).is_some() {
             return Err("segmented ultimate selects targets after launch".into());
         }
         // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
-        let friendly = !selecting_segment && self.targets_allies(actor, action);
+        let friendly = !selecting_segment && self.targets_allies(actor, id);
         if !selecting_segment && !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
         let forced = if selecting_segment {
             self.active_taunt_source(actor)
         } else {
-            self.forced_primary(actor, action)
+            self.forced_primary(actor, id)
         };
         Ok(self
             .candidates(actor, friendly == self.units[actor.index()].ally)
             .filter(move |&i| forced.is_none_or(|source| source == i))
-            .filter(move |&i| selecting_segment || self.accepts_primary(actor, action, i)))
+            .filter(move |&i| selecting_segment || self.accepts_primary(actor, id, i)))
     }
 
     pub(in crate::engine) fn candidates(
@@ -244,18 +241,6 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .copied()
             .filter(move |&i| self.selectable(actor, i))
-    }
-
-    pub(in crate::engine) fn front_weights(
-        &self,
-        actor: UnitId,
-        action: &Action,
-    ) -> Option<&std::collections::BTreeMap<UnitId, f64>> {
-        self.input
-            .mechanics
-            .ally_target_weights
-            .get(&self.units[actor.index()].spec.rule_id)?
-            .get(&action.id)
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {

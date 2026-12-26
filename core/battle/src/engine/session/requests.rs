@@ -167,7 +167,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let replay = request.target_policy == state::TargetPolicy::ReplayUltimate;
         if replay {
             primary = primary.filter(|&i| {
-                self.state.selectable(actor, i) && self.state.accepts_primary(actor, skill, i)
+                self.state.selectable(actor, i) && self.state.accepts_primary(actor, action, i)
             });
         }
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
