@@ -28,6 +28,8 @@ pub(in crate::engine) struct DamageResult {
     pub amount: f64,
     pub critical: bool,
     pub lucky_multiplier: Option<f64>,
+    /// 本次命中是否携带灼烧标记，分摊时传给每个接收者。
+    pub burn: bool,
 }
 
 impl DamageResult {
@@ -36,6 +38,7 @@ impl DamageResult {
             amount,
             critical: false,
             lucky_multiplier: None,
+            burn: false,
         }
     }
 }
@@ -107,6 +110,7 @@ impl DamageFormula for StandardDamage {
             amount,
             critical,
             lucky_multiplier: None,
+            burn: false,
         })
     }
 }

@@ -294,6 +294,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 选人和子效果的 IsPrimary、Distance 共用一次定位。中心退场时仍按落点原格扩散。
         let opposing = |&i: &UnitId| self.units[i.index()].ally != self.units[actor.index()].ally;
         let frame = match q.area {
+            A::EventSplash => self.target_scope(self.event.target.filter(opposing), 1),
             A::ContextBlast | A::ContextSplash => {
                 let center = self
                     .context_target
@@ -878,6 +879,7 @@ impl<F: DamageFormula> State<'_, F> {
                 | A::Splash
                 | A::ContextBlast
                 | A::ContextSplash
+                | A::EventSplash
                 | A::Neighbors
                 | A::AbilitySplash
                 | A::ContextAllyBlast

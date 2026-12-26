@@ -3,6 +3,21 @@ use super::DamageBatch;
 use crate::engine::*;
 use crate::modifiers::DotSnapshot;
 
+/// 单次结算的倍率和灼烧标记。伤害属性保留在持续伤害快照中。
+struct DotTick {
+    multiplier: f64,
+    burn: bool,
+}
+
+impl DotTick {
+    fn instant(dot: &DotSnapshot) -> Self {
+        Self {
+            multiplier: 1.,
+            burn: dot.element == Element::Fire,
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
     pub(super) fn team_dot_bonus(&self, actor: UnitId) -> Result<f64, String> {
@@ -91,7 +106,14 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.stage_dot(batch, dot.source, victim, action, dot, 1.)
+        self.stage_dot(
+            batch,
+            dot.source,
+            victim,
+            action,
+            dot,
+            DotTick::instant(dot),
+        )
     }
 
     /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
@@ -102,7 +124,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.deal_dot(source, victim, action, dot, 1.)
+        self.deal_dot(source, victim, action, dot, DotTick::instant(dot))
     }
 
     fn deal_dot(
@@ -111,10 +133,10 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
-        multiplier: f64,
+        tick: DotTick,
     ) -> Result<(), String> {
         let mut batch = self.damage_batch(&[victim]);
-        self.stage_dot(&mut batch, source, victim, id, dot, multiplier)?;
+        self.stage_dot(&mut batch, source, victim, id, dot, tick)?;
         self.finish_damage_batch(id, batch)
     }
 
@@ -125,10 +147,10 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
-        multiplier: f64,
+        tick: DotTick,
     ) -> Result<(), String> {
         let calculate = |state: &mut Self, victim| {
-            let (input, retention) = state.dot_input(victim, dot, multiplier)?;
+            let (input, retention) = state.dot_input(victim, dot, tick.multiplier)?;
             state.calculate_damage(HitContext {
                 actor: dot.source,
                 victim,
@@ -142,6 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
             })
         };
         let mut hit = calculate(self, victim)?;
+        hit.burn = tick.burn;
         let previous_type = self.damage_attack_type.replace(AttackType::Dot);
         let previous_element = self.damage_element.replace(dot.element);
         let result = self
@@ -249,11 +272,13 @@ impl<F: DamageFormula> State<'_, F> {
                 if event == BattleEvent::BeforeDotDamage && detonation.is_some() {
                     continue;
                 }
-                let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial)
-                else {
+                let modifiers = &self.units[victim.index()].modifiers;
+                let Some((position, _, dot)) = modifiers.active_dot(serial) else {
                     break;
                 };
-                if event == BattleEvent::BeforeBurnDamage && dot.element != Element::Fire {
+                if event == BattleEvent::BeforeBurnDamage
+                    && !modifiers.instances[position].matches_dot(Element::Fire)
+                {
                     break;
                 }
                 let source = dot.source;
@@ -293,7 +318,11 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 id.into(),
                 &dot,
-                ratio * f64::from(stacks),
+                DotTick {
+                    multiplier: ratio * f64::from(stacks),
+                    burn: self.units[victim.index()].modifiers.instances[position]
+                        .matches_dot(Element::Fire),
+                },
             )?;
         }
         if !breaks.is_empty()

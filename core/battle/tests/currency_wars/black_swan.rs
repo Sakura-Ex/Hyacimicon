@@ -342,3 +342,84 @@ fn technique_rolls_independently_for_every_enemy_with_a_stable_seed() {
     }
     assert!(varied);
 }
+
+#[test]
+fn lethal_natural_tick_still_splashes_both_neighbors() {
+    let mut b = build(BASE);
+    b.traces.b1 = true;
+    let mut s = scene(b, Front, 4, 2);
+    accuracy(&mut s);
+    s.waves[0][1].stats.speed = 90.;
+    s.waves[0][1].initial_hp = 11.;
+    s.max_av = 130.;
+    let r = play(&s, &[(0, Basic, Some(MID))]);
+    close(state(&r, MID).hp, 0.);
+    close(loss(&r, 0), 18.);
+    close(loss(&r, 2), 18.);
+    close(loss(&r, 3), 0.);
+}
+
+#[test]
+fn first_lethal_dot_can_complete_memory_before_the_next_turn() {
+    let mut s = scene(build(S2), Back, 2, 3);
+    accuracy(&mut s);
+    s.mechanics
+        .dynamic_values
+        .get_mut(&B)
+        .unwrap()
+        .insert("black_swan.memory".into(), 4.);
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].initial_hp = 1.;
+    s.max_av = 45.;
+    let r = simulate(&s, 55).unwrap();
+    close(state(&r, E).hp, 0.);
+    close(state(&r, B).dynamic_values[&"black_swan.memory".into()], 0.);
+    assert!(loss(&r, 1) > 30.);
+}
+
+#[test]
+fn arcana_triggers_firekiss_once_without_changing_its_damage_element() {
+    let mut s = quantum_scene(vec![(unit(B, 100.), Front), (unit(A, 1.), Front)], 1);
+    s.mechanics.currency_wars.clear();
+    add_elements(&mut s, &[Element::Wind, Element::Fire]);
+    s.waves[0][0].stats.speed = 90.;
+    s.max_actions = 2;
+    let mut b = build(BASE);
+    b.traces.b1 = true;
+    s.install_lineup(&[b, build_at(A, 1210, Some(0.))], TeamBuild::default())
+        .unwrap();
+    accuracy(&mut s);
+    let r = play(&s, &[(0, Basic, Some(E))]);
+    close(loss(&r, 0), 10. + 30. * 1.07);
+    assert_eq!(
+        state(&r, E)
+            .modifiers
+            .iter()
+            .filter(|m| m.id == "guinaifen.firekiss")
+            .map(|m| m.stacks)
+            .sum::<u32>(),
+        1
+    );
+}
+
+#[test]
+fn back_firekiss_reads_arcana_as_burn_after_a_natural_tick() {
+    let mut s = quantum_scene(vec![(unit(B, 100.), Front), (unit(A, 1.), Back)], 1);
+    add_elements(&mut s, &[Element::Wind, Element::Fire]);
+    s.waves[0][0].stats.speed = 300.;
+    s.max_actions = 1;
+    let mut b = build(S2);
+    b.eidolons = 2;
+    s.install_lineup(&[b, build_at(A, 121002, Some(0.))], TeamBuild::default())
+        .unwrap();
+    let r = simulate(&s, 55).unwrap();
+    assert_eq!(
+        state(&r, E)
+            .modifiers
+            .iter()
+            .filter(|m| m.id == "guinaifen.firekiss")
+            .map(|m| m.stacks)
+            .sum::<u32>(),
+        1
+    );
+}

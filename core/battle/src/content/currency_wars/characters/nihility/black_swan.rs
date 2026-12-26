@@ -83,16 +83,11 @@ fn memory(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, chance: f64) -> Re
     ));
     scene.add_trigger(Trigger::new(
         b.owner,
-        BattleEvent::DamageResolved,
+        BattleEvent::BeforeDotHit,
         vec![when(
-            Condition::All {
-                conditions: vec![
-                    base::dot_hit(),
-                    Condition::OwnerHasModifier {
-                        id: WINDOW.into(),
-                        target: EventTarget,
-                    },
-                ],
+            Condition::OwnerHasModifier {
+                id: WINDOW.into(),
+                target: EventTarget,
             },
             vec![
                 close(EventTarget),

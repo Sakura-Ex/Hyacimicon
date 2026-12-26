@@ -473,11 +473,7 @@ impl<F: DamageFormula> State<'_, F> {
                     source.into(),
                     target,
                     action,
-                    DamageResult {
-                        amount,
-                        critical: hit.critical,
-                        lucky_multiplier: hit.lucky_multiplier,
-                    },
+                    DamageResult { amount, ..*hit },
                     DamageOrigin::Shared,
                 )?;
             }
@@ -790,6 +786,30 @@ impl<F: DamageFormula> State<'_, F> {
             .amount)
     }
 
+    /// 在原始持续伤害扣血前通知监听者，分摊份额不重复派发。
+    pub(in crate::engine) fn before_dot_hit(
+        &mut self,
+        source: Source,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+    ) -> Result<(), String> {
+        let event = BattleEvent::BeforeDotHit;
+        if !self.listeners.observes(event) {
+            return Ok(());
+        }
+        self.dispatch_event(
+            event,
+            Some(victim.into()),
+            Some(action),
+            None,
+            EventContext {
+                source: Some(source),
+                target: Some(victim),
+                change: EventResult::None,
+            },
+        )
+    }
+
     fn apply_hit(
         &mut self,
         actor: Source,
@@ -798,13 +818,12 @@ impl<F: DamageFormula> State<'_, F> {
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
-        let (mut report, broken) = self.apply_damage(
-            HitKind::Attack(self.source_attack_type(actor)),
-            actor,
-            victim,
-            action,
-            hit,
-        )?;
+        let kind = self.source_attack_type(actor);
+        if kind == AttackType::Dot && !matches!(origin, DamageOrigin::Shared) {
+            self.before_dot_hit(actor, victim, action)?;
+        }
+        let (mut report, broken) =
+            self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
         match origin {
             DamageOrigin::Direct => {}
             DamageOrigin::Shared => {
@@ -1076,6 +1095,7 @@ impl<F: DamageFormula> State<'_, F> {
                 attack: self.attack_snapshot(),
                 additional: false,
                 shared: false,
+                burn: hit.burn,
                 counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),
                 dot_element: match kind {
                     HitKind::Attack(AttackType::Dot) => self.damage_element,

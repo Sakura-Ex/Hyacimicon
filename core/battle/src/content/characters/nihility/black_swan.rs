@@ -192,7 +192,7 @@ impl Arcana {
             }],
         );
         let splash = area(
-            TargetArea::ContextSplash,
+            TargetArea::EventSplash,
             vec![Effect::InstantDot {
                 element: Wind,
                 ratio: self.splash,
@@ -212,20 +212,21 @@ impl Arcana {
                 else_effects: vec![halve],
             }
         };
-        Effect::Chance {
+        let update = |effect| Effect::Chance {
             chance: Chance::Fixed(1.),
             target: EventTarget,
-            effects: vec![Effect::Conditional {
-                condition: own(NATURAL, ContextTarget),
-                then_effects: vec![
-                    remove(NATURAL, ContextTarget),
-                    reduce,
-                    grant(IGNORE, SelfUnit),
-                    splash,
-                    remove(IGNORE, SelfUnit),
-                ],
-                else_effects: vec![trim],
-            }],
+            effects: vec![effect],
+        };
+        Effect::Conditional {
+            condition: own(NATURAL, EventTarget),
+            then_effects: vec![
+                revoke(NATURAL),
+                update(reduce),
+                grant(IGNORE, SelfUnit),
+                splash,
+                remove(IGNORE, SelfUnit),
+            ],
+            else_effects: vec![update(trim)],
         }
     }
 }
@@ -450,7 +451,7 @@ pub(crate) fn install_arcana(
 }
 
 /// 识别己方造成的持续伤害，排除同一次伤害产生的分摊份额。
-pub(crate) fn dot_hit() -> Condition {
+fn dot_hit() -> Condition {
     Condition::All {
         conditions: vec![
             Condition::TeamDamageToEnemy,

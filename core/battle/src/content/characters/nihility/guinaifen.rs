@@ -300,7 +300,12 @@ pub(crate) fn install_kit(
         (
             BattleEvent::DamageResolved,
             Condition::All {
-                conditions: vec![enemy, Condition::DotElement { element: Fire }],
+                conditions: vec![
+                    enemy,
+                    Condition::EventFlag {
+                        flag: EventFlag::BurnDamage,
+                    },
+                ],
             },
         )
     } else {

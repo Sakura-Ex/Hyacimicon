@@ -77,6 +77,8 @@ pub enum BattleEvent {
     BeforeBurnDamage,
     /// 技能持续伤害自然跳伤前，含灼烧。
     BeforeDotDamage,
+    /// 持续伤害扣盾扣血前通知原目标，含引爆、即时和击破持续伤害，排除分摊。
+    BeforeDotHit,
     /// 动作的所有直接攻击结束后、结算动作收益前，按首次预告顺序逐个通知敌方目标。
     /// 同一施放跨段、跨攻击实例去重，包含弹射候选和等待转阶段的目标。
     /// 已退场目标、召唤物代行和监听器派生的攻击不计。来源是施放者，目标是原敌人实例。
@@ -243,6 +245,8 @@ pub enum EventFlag {
     Lethal,
     /// 当前目标承接的分摊份额。原受击者保留的伤害不带此标记。
     SharedDamage,
+    /// 当前伤害带有灼烧标记，包含被视为灼烧的风属性奥迹。
+    BurnDamage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

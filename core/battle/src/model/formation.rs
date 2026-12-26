@@ -134,6 +134,8 @@ pub enum TargetArea {
     ContextBlast,
     /// 仅当前 ContextTarget 左右各一格。
     ContextSplash,
+    /// 事件目标左右相邻的敌人，中心归零时仍按其原格定位。
+    EventSplash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +260,7 @@ impl TargetSelection {
                         | TargetArea::Splash
                         | TargetArea::ContextBlast
                         | TargetArea::ContextSplash
+                        | TargetArea::EventSplash
                 ))
             || (!friendly
                 && (self.exclude_self
