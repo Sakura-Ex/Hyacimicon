@@ -67,6 +67,34 @@ fn basic_hits_one_enemy_and_recovers_resources() {
     assert_eq!(r.ally_skill_points, 5);
 }
 #[test]
+fn third_eidolon_adds_one_basic_level_independent_of_skill_level() {
+    for (rank, expected) in [(2, 5.), (3, 6.)] {
+        let mut b = build(BASE);
+        b.eidolons = rank;
+        b.levels.basic = 1;
+        b.levels.skill = 5;
+        let mut s = raw(BASE, Front);
+        s.max_actions = 1;
+        let r = play(&base(s, b), &[(0, Basic, Some(E))]);
+        close(loss(&r, 0), expected);
+    }
+}
+
+#[test]
+fn level_seven_ultimate_uses_the_growth_breakpoint_and_only_hits_the_other_enemy_once() {
+    let mut b = build(BASE);
+    b.levels.ultimate = 7;
+    b.levels.talent = 1;
+    b.initial_energy = Some(130.);
+    let mut s = raw(BASE, Front);
+    s.max_actions = 1;
+    let r = play(&base(s, b), &[(0, Ultimate, None)]);
+    let direct = loss(&r, 0).min(loss(&r, 1));
+    close(direct, 11.8 * 2.04);
+    close(loss(&r, 0) + loss(&r, 1) - 2. * direct, 11.8 * 0.30);
+}
+
+#[test]
 fn merit_supplies_flat_attack_and_a_separate_wind_hit_on_the_chosen_enemy() {
     let s = base(raw(BASE, Front), build(BASE));
     let r = play(&s, &[(0, Skill, Some(A)), (1, Basic, Some(F))]);

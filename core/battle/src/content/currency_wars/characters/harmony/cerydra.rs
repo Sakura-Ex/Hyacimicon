@@ -1,7 +1,10 @@
 //! 刻律德菈的赛季面板、后台自动授勋与原生连击成员的普攻奇袭。
 use crate::{
     content::characters::{
-        harmony::cerydra::{install_with, skill_effects, MERIT, SKILL},
+        harmony::cerydra::{
+            generated_parameters::{season, Season, BACK_E3_AMP, BACK_E4_DAMAGE, BACK_E5_AMP},
+            install_with, skill_effects, MERIT, SKILL,
+        },
         support::{change, grant},
     },
     content::{currency_wars::height, prelude::*},
@@ -59,21 +62,22 @@ fn install_back(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     team: &Team,
-    i: usize,
+    params: &Season,
 ) -> Result<(), String> {
     scene.set_automatic();
-    scene.scale_speed([1.6, 2., 2.4, 2.8][i]);
-    let amp = 0.03 * f64::from(u8::from(b.eidolons >= 3) + u8::from(b.eidolons >= 5));
+    scene.scale_speed(params.speed);
+    let amp = BACK_E3_AMP * f64::from(u8::from(b.eidolons >= 3))
+        + BACK_E5_AMP * f64::from(u8::from(b.eidolons >= 5));
     scene.add_team_multiplier(amp, amp);
     if b.eidolons >= 4 {
-        scene.add_team_damage_bonus(0.25);
+        scene.add_team_damage_bonus(BACK_E4_DAMAGE);
     }
     scene.register_modifier(
         PASSIVE.name(),
         ModifierDefinition {
             properties: vec![
                 change(Property::Bonus(Attribute::CritRate), 1.),
-                change(Property::CritDamage, [3., 3.6, 4.2, 4.8][i]),
+                change(Property::CritDamage, params.self_crit),
             ],
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
@@ -109,12 +113,10 @@ pub(crate) fn install(
         return Err("Cerydra requires 1 to 4 stars".into());
     }
     let i = usize::from(b.stars - 1);
-    let power = [100., 160., 220., 280.][i];
+    let params = season(i);
+    let power = params.power;
     scene.set_panel_base(Some(power), Some(power), 0.5, 0.)?;
-    scene.set_value(
-        CURRENCY_WARS_BASE_COMBO_RATE.into(),
-        [0.15, 0.20, 0.30, 0.40][i],
-    );
+    scene.set_value(CURRENCY_WARS_BASE_COMBO_RATE.into(), params.combo_rate);
     if scene.row() == BattleRow::Front {
         return install_with(scene, b, team, None);
     }
@@ -132,12 +134,12 @@ pub(crate) fn install(
         .collect();
     let s2 = S2 {
         combo,
-        crit: [0.30, 0.40, 0.50, 0.60][i],
-        pen: [0.08, 0.12, 0.16, 0.20][i],
-        attack: [0.20, 0.24, 0.28, 0.32][i],
-        additional: [0.80, 1., 1.44, 2.24][i],
-        merit_crit: [0.15, 0.20, 0.25, 0.30][i] * (1. + layers),
+        crit: params.crit,
+        pen: params.pen,
+        attack: params.attack,
+        additional: params.additional,
+        merit_crit: params.merit_crit * (1. + layers),
     };
     install_with(scene, b, team, Some(s2))?;
-    install_back(scene, b, team, i)
+    install_back(scene, b, team, &params)
 }

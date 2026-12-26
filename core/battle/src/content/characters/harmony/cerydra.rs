@@ -1,8 +1,10 @@
 //! 刻律德菈的军功归属、充能、爵位晋升与奇袭结算。
+pub(crate) mod generated_parameters;
+
 use crate::{
     content::{
         characters::{
-            attack_hit, n, skill_growth_steps as growth,
+            attack_hit, n,
             support::{change, grant, has, revoke, when},
         },
         currency_wars::characters::harmony::cerydra::S2,
@@ -13,6 +15,7 @@ use crate::{
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_parameters as params;
 use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
 const BASIC: ActionKey = ActionKey::new("cerydra.basic");
@@ -147,14 +150,13 @@ fn traces(b: &CharacterBuild) -> Vec<PropertyChange> {
 fn buffs(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
+    base: &params::Base,
     back: Option<&S2>,
 ) -> Result<f64, String> {
-    let skill = growth(b.levels.skill + 2 * u8::from(b.eidolons >= 3));
-    let talent = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 5));
-    let crit = back.map_or(0.36 + 0.036 * skill, |s| s.crit);
-    let pen = back.map_or(0.08 + 0.002 * skill, |s| s.pen);
-    let ratio = back.map_or(0.18 + 0.006 * talent, |s| s.attack);
-    let mut extra = back.map_or(0.30 + 0.03 * talent, |s| s.additional);
+    let (crit, pen, ratio, mut extra) = match back {
+        Some(s) => (s.crit, s.pen, s.attack, s.additional),
+        None => (base.crit, base.pen, base.attack, base.additional),
+    };
     let mut merit = vec![conversion(
         Attribute::Attack,
         Expr::Multiply {
@@ -175,21 +177,27 @@ fn buffs(
         merit.push(change(Property::CritDamage, s.merit_crit));
     }
     if b.eidolons >= 1 {
-        merit.push(change(Property::Bonus(Attribute::DefenseIgnore), 0.16));
-        peerage.push(change(Property::SkillDefenseIgnore, 0.20));
+        merit.push(change(
+            Property::Bonus(Attribute::DefenseIgnore),
+            params::E1_MERIT,
+        ));
+        peerage.push(change(Property::SkillDefenseIgnore, params::E1_PEERAGE));
         if back.is_some() {
-            peerage.push(change(Property::BasicDefenseIgnore, 0.20));
+            peerage.push(change(Property::BasicDefenseIgnore, params::E1_PEERAGE));
         }
     }
     if b.eidolons >= 2 {
-        merit.push(change(Property::DamageBonus, 0.40));
-        support.push(change(Property::DamageBonus, 1.60));
+        merit.push(change(Property::DamageBonus, params::E2_MERIT));
+        support.push(change(Property::DamageBonus, params::E2_SUPPORT));
     }
     if b.eidolons >= 6 {
-        let pen = change(Property::Bonus(Attribute::ResistancePenetration), 0.20);
+        let pen = change(
+            Property::Bonus(Attribute::ResistancePenetration),
+            params::E6_PEN,
+        );
         merit.push(pen.clone());
         support.push(pen);
-        extra += 3.;
+        extra += params::E6_ADDITIONAL;
     }
     define(scene, MERIT, merit)?;
     define(scene, PEERAGE, peerage)?;
@@ -258,7 +266,10 @@ pub(crate) fn skill_effects(b: &CharacterBuild, back: bool) -> Vec<Effect> {
         out.extend([grant(SPEED, SelfUnit), grant(SPEED, target)]);
     }
     if b.eidolons >= 1 {
-        out.push(Effect::Energy { amount: 2., target });
+        out.push(Effect::Energy {
+            amount: params::E1_ENERGY,
+            target,
+        });
     }
     out.push(Effect::Conditional {
         condition: has(MERIT, target),
@@ -401,7 +412,7 @@ fn listeners(
 }
 
 /// 重置附伤次数。没有军功持有者时先授予首位前台角色，再获得两点充能。
-fn ultimate(b: &CharacterBuild) -> Vec<Effect> {
+fn ultimate(b: &CharacterBuild, base_ratio: f64) -> Vec<Effect> {
     let mut effects = vec![
         REMAINING.set(n(20.)),
         when(
@@ -422,8 +433,12 @@ fn ultimate(b: &CharacterBuild) -> Vec<Effect> {
             )],
         ),
     ];
-    let level = b.levels.ultimate + 2 * u8::from(b.eidolons >= 5);
-    let ratio = 1.44 + 0.096 * growth(level) + if b.eidolons >= 4 { 2.4 } else { 0. };
+    let ratio = base_ratio
+        + if b.eidolons >= 4 {
+            params::E4_ULTIMATE
+        } else {
+            0.
+        };
     effects.extend(attack_hit(
         Element::Wind,
         Target::AllEnemies,
@@ -512,7 +527,8 @@ pub(crate) fn install_with(
     back: Option<S2>,
 ) -> Result<(), String> {
     scene.set_variable(CHARGE, 0.)?;
-    let ratio = buffs(scene, b, back.as_ref())?;
+    let base = params::base(b);
+    let ratio = buffs(scene, b, &base, back.as_ref())?;
     listeners(scene, b, back.is_some(), ratio)?;
     if let Some(s) = back {
         let marks = s
@@ -536,12 +552,11 @@ pub(crate) fn install_with(
     }
     opening(scene, b, team)?;
     targeting(scene, team);
-    let level = b.levels.basic + u8::from(b.eidolons >= 3);
     let mut basic = attack_hit(
         Element::Wind,
         AbilityTarget,
         AttackType::Direct,
-        n(0.4 + 0.1 * f64::from(level)),
+        n(base.basic),
         10.,
         b.break_damage,
     );
@@ -572,7 +587,7 @@ pub(crate) fn install_with(
             energy_gain: 5.,
             sp_cost: 0,
             sp_gain: 0,
-            effects: ultimate(b),
+            effects: ultimate(b, base.ultimate),
         },
     ]);
     Ok(())
