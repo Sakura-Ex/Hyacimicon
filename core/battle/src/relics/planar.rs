@@ -8,26 +8,27 @@ use crate::{
     modifiers::{Property, PropertyChange},
 };
 
-/// 正门槛下，属性与门槛的比值截到 0～1 再向下取整，得到未达标的 0 或达标的 1。
+/// 先把属性限制在零到正门槛之间，再除以门槛并向下取整，得到 0 或 1。
+/// 门槛小于 1 时先除后截断会让很大的有限值溢出。
 /// 运行时按当前总值求值，变速或状态移除后无需另行维护开关。
 fn threshold(stat: Attribute, minimum: f64, bonus: f64) -> Expression {
-    let ratio = Expression::Divide {
-        left: Box::new(Expression::Attribute {
-            stat,
-            read: Read::Total,
-        }),
-        right: Box::new(number(minimum)),
-    };
     let bounded = Expression::Minimum {
-        left: Box::new(number(1.0)),
+        left: Box::new(number(minimum)),
         right: Box::new(Expression::Maximum {
             left: Box::new(number(0.0)),
-            right: Box::new(ratio),
+            right: Box::new(Expression::Attribute {
+                stat,
+                read: Read::Total,
+            }),
         }),
+    };
+    let ratio = Expression::Divide {
+        left: Box::new(bounded),
+        right: Box::new(number(minimum)),
     };
     Expression::Multiply {
         left: Box::new(Expression::Floor {
-            value: Box::new(bounded),
+            value: Box::new(ratio),
         }),
         right: Box::new(number(bonus)),
     }

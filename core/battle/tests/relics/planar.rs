@@ -78,6 +78,7 @@ fn belobog_rechecks_effect_hit_rate_and_uses_base_defense() {
     for (hit, buff, remove, rate) in [
         (0.49, false, false, 0.15),
         (0.50, false, false, 0.30),
+        (f64::MAX, false, false, 0.30),
         (0.49, true, false, 0.30),
         (0.49, true, true, 0.15),
     ] {
