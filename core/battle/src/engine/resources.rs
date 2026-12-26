@@ -184,8 +184,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let _before = match balance.storage {
             BalanceStorage::Bound(id) => return self.write_resource(actor, recipient, id, value),
-            BalanceStorage::Dynamic(key) => {
-                return self.write_dynamic_value(actor, recipient, key, value);
+            BalanceStorage::Dynamic(slot) => {
+                return self.write_slot(actor, recipient, slot, value);
             }
             BalanceStorage::Direct(amount) => amount,
         };

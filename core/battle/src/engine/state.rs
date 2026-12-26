@@ -1,5 +1,6 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod dynamic;
+pub(super) use dynamic::ValueSlot;
 mod field;
 use crate::model::performers::ResourceId;
 use crate::variables::ValueKey;
@@ -215,18 +216,18 @@ pub(super) struct UnitSpec<'a> {
     pub(super) revival: Option<&'a Revival>,
 }
 
-/// 建场时将参演者的动态余额绑定到本人资源编号，其他动态余额沿用场景键。
+/// 建场时将参演者的动态余额绑定到本人资源编号，其他动态余额绑定持有者槽号。
 #[derive(Clone, Copy)]
-pub(super) enum BalanceStorage<'a> {
+pub(super) enum BalanceStorage {
     Direct(f64),
-    Dynamic(&'a ValueKey),
+    Dynamic(ValueSlot),
     Bound(ResourceId),
 }
 
 /// 入场时绑定施放条件。动作权限、表达式和观测均从同一存储位置读取余额。
 #[derive(Clone, Copy)]
 pub(super) struct UltimateBalance<'a> {
-    pub(super) storage: BalanceStorage<'a>,
+    pub(super) storage: BalanceStorage,
     maximum: f64,
     promoted_maximum: Option<f64>,
     threshold: f64,
@@ -237,7 +238,7 @@ pub(super) struct UltimateBalance<'a> {
 }
 
 impl<'a> UltimateBalance<'a> {
-    pub(super) fn dynamic_key(&self) -> Option<&'a ValueKey> {
+    pub(super) fn dynamic_slot(&self) -> Option<ValueSlot> {
         match self.storage {
             BalanceStorage::Direct(_) | BalanceStorage::Bound(_) => None,
             BalanceStorage::Dynamic(key) => Some(key),
@@ -247,11 +248,9 @@ impl<'a> UltimateBalance<'a> {
     pub(super) fn amount(&self, unit: &CombatUnit<'_>) -> f64 {
         match self.storage {
             BalanceStorage::Direct(value) => value,
-            BalanceStorage::Dynamic(key) => unit
-                .dynamic_values
-                .get(key)
-                .copied()
-                .expect("validated resource"),
+            BalanceStorage::Dynamic(slot) => {
+                unit.dynamic_values.read(slot).expect("validated resource")
+            }
             BalanceStorage::Bound(id) => unit.dynamic_values[id],
         }
     }
@@ -342,7 +341,7 @@ pub(super) struct CombatUnit<'a> {
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
-    pub(super) target_score: crate::variables::ValueKey,
+    pub(super) target_score: ValueKey,
     pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
@@ -398,10 +397,12 @@ impl<'a> CombatUnit<'a> {
                 .resources
                 .get(&unit.id)
                 .map(|rule| UltimateBalance {
-                    storage: rule.dynamic_key.as_ref().map_or(
-                        BalanceStorage::Direct(rule.initial),
-                        BalanceStorage::Dynamic,
-                    ),
+                    storage: rule
+                        .dynamic_key
+                        .as_ref()
+                        .map_or(BalanceStorage::Direct(rule.initial), |key| {
+                            BalanceStorage::Dynamic(instance.dynamic_values.reserve(key))
+                        }),
                     maximum: rule.maximum,
                     promoted_maximum: rule.promoted_maximum,
                     threshold: rule.threshold,

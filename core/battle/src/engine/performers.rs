@@ -196,8 +196,11 @@ pub(super) fn bind<'a>(
         }
         // 计数器绑定成功后，按场景数字键解析一次。后续付款和观测直接使用资源编号。
         if let Some(balance) = &mut unit.ultimate_resource {
-            if let Some(resource) = balance
-                .dynamic_key()
+            if let Some(resource) = s
+                .mechanics
+                .resources
+                .get(id)
+                .and_then(|r| r.dynamic_key.as_ref())
                 .and_then(|key| unit.dynamic_values.resolve(key))
             {
                 balance.storage = state::BalanceStorage::Bound(resource);

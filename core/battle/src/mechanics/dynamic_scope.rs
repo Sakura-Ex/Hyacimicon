@@ -1,8 +1,7 @@
 //! 按单位和调用范围保存能力、任务模板的临时变量。
 //!
-//! 表达式和写入效果共用装配好的数字键。每次调用创建独立的帧，退出时整帧释放。
-use crate::variables::ValueKey;
-use std::collections::BTreeMap;
+//! 规则为每帧显式分配槽号，表达式和写入效果共用这组编号。每次调用退出时整帧释放。
+use crate::variables::VariableId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -33,8 +32,8 @@ struct Frame {
     owner: usize,
     /// 临时变量所属调用范围。
     scope: DynamicScope,
-    /// 仅属于本次临时调用的变量表。
-    values: BTreeMap<ValueKey, f64>,
+    /// 按槽号保存本次调用的值。跳过的槽保持未写入状态。
+    values: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Default)]
@@ -47,7 +46,7 @@ impl ScopeFrames {
         self.0.push(Frame {
             owner,
             scope,
-            values: BTreeMap::new(),
+            values: Vec::new(),
         });
     }
     /// 移除当前最内层调用帧。
@@ -55,20 +54,20 @@ impl ScopeFrames {
         self.0.pop();
     }
     /// 从最内层匹配 owner 与 scope 的帧中读取变量。
-    pub fn get(&self, owner: usize, scope: DynamicScope, key: &ValueKey) -> Option<f64> {
-        // 先确定调用帧，再在该帧中查键。内层帧即使尚未写入这个键，也会遮蔽外层帧。
+    pub fn get(&self, owner: usize, scope: DynamicScope, id: VariableId) -> Option<f64> {
+        // 先确定调用帧，再查槽。内层帧未写入的槽也会遮蔽外层同号槽。
         self.0
             .iter()
             .rev()
             .find(|f| f.owner == owner && f.scope == scope)
-            .and_then(|f| f.values.get(key).copied())
+            .and_then(|f| f.values.get(id.index()).copied().flatten())
     }
     /// 写入最内层匹配帧，缺少活动调用时返回错误。
     pub fn set(
         &mut self,
         owner: usize,
         scope: DynamicScope,
-        key: &ValueKey,
+        id: VariableId,
         value: f64,
     ) -> Result<(), String> {
         let frame = self
@@ -77,12 +76,11 @@ impl ScopeFrames {
             .rev()
             .find(|f| f.owner == owner && f.scope == scope)
             .ok_or_else(|| format!("no active {scope:?} dynamic scope for owner"))?;
-        // 效果可重复执行，调用帧持有自己的键。覆盖已有值时沿用帧内的键。
-        if let Some(slot) = frame.values.get_mut(key) {
-            *slot = value;
-        } else {
-            frame.values.insert(key.clone(), value);
+        let index = id.index();
+        if index >= frame.values.len() {
+            frame.values.resize(index + 1, None);
         }
+        frame.values[index] = Some(value);
         Ok(())
     }
 }

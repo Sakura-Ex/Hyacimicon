@@ -11,10 +11,12 @@ pub(in crate::engine) struct Timer {
     /// 主人暂离或所属时间轴暂停时保持原剩余量，按新时钟平移截止时刻。
     deadline: f64,
     pub(in crate::engine) speed: f64,
-    /// 同一持有者按装配时确定的键复用轴位。纯计时条还用此键写回剩余行动值。
+    /// 同一持有者按装配时确定的键复用轴位。到期事件按此键筛选。
     pub(in crate::engine) key: ValueKey,
     /// 附带动作时执行一次并开放插入。纯计时条由到期监听负责收尾。
     action: Option<Box<Effect>>,
+    /// 纯计时条独占剩余行动值槽，附带动作的计时条不占用字段。
+    remaining_slot: Option<state::ValueSlot>,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -32,16 +34,12 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 仅生效中的纯计时条占用持有者的变量，行动计时器的同名键仍可写入。
-    pub(in crate::engine) fn active_timer_keys(
-        &self,
-        owner: usize,
-    ) -> impl Iterator<Item = &ValueKey> {
-        self.timers.iter().filter_map(move |timer| {
+    pub(in crate::engine) fn timer_owns_slot(&self, owner: usize, slot: state::ValueSlot) -> bool {
+        self.timers.iter().any(|timer| {
             let axis = &self.axes[timer.axis];
-            (!axis.dormant
-                && timer.action.is_none()
-                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner))
-            .then_some(&timer.key)
+            !axis.dormant
+                && timer.remaining_slot == Some(slot)
+                && matches!(axis.kind,AxisKind::Timer{owner:id,..} if id.0==owner)
         })
     }
 
@@ -71,10 +69,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !deadline.is_finite() || remaining == 0. {
             return Err("timer speed produces invalid remaining AV".into());
         }
-        self.units[owner]
-            .dynamic_values
-            .update(key, |_| remaining)
+        let slot = timer
+            .remaining_slot
             .ok_or_else(|| format!("missing timer value {key:?}"))?;
+        self.units[owner].dynamic_values.write(slot, remaining);
         timer.speed = speed;
         timer.deadline = deadline;
         axis.remaining = remaining;
@@ -102,6 +100,22 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Err("timer requires a name, positive speed and finite non-negative AV".into());
         }
+        let remaining_slot = if action.is_none() {
+            let unit = &mut self.units[owner];
+            if unit.dynamic_values.resolve(key).is_some() {
+                return Err(format!("timer conflicts with resource {key:?}"));
+            }
+            let slot = unit.dynamic_values.reserve(key);
+            if unit
+                .ultimate_resource
+                .is_some_and(|b| b.dynamic_slot() == Some(slot))
+            {
+                return Err(format!("timer conflicts with resource {key:?}"));
+            }
+            Some(slot)
+        } else {
+            None
+        };
         let current = self.timers.iter().position(|t| {
             &t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
         });
@@ -112,6 +126,9 @@ impl<F: DamageFormula> State<'_, F> {
             slot
         } else {
             if remaining_av == 0. {
+                if let Some(slot) = remaining_slot {
+                    self.store_slot(owner, owner, slot, remaining_av);
+                }
                 return Ok(());
             }
             let slot = self.timers.len();
@@ -129,6 +146,7 @@ impl<F: DamageFormula> State<'_, F> {
                 deadline,
                 speed,
                 key: key.clone(),
+                remaining_slot,
                 action: None,
             });
             slot
@@ -140,6 +158,9 @@ impl<F: DamageFormula> State<'_, F> {
         timer.speed = speed;
         axis.remaining = remaining_av;
         axis.dormant = remaining_av == 0.;
+        if let Some(slot) = remaining_slot {
+            self.store_slot(owner, owner, slot, remaining_av);
+        }
         Ok(())
     }
 
@@ -166,10 +187,10 @@ impl<F: DamageFormula> State<'_, F> {
             let AxisKind::Timer { owner, .. } = axis.kind else {
                 unreachable!()
             };
-            if timer.action.is_none() {
+            if let Some(slot) = timer.remaining_slot {
                 self.units[owner.0]
                     .dynamic_values
-                    .update(&timer.key, |_| axis.remaining);
+                    .write(slot, axis.remaining);
             }
             due |= axis.remaining == 0.;
         }

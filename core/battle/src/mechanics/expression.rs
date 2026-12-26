@@ -165,12 +165,12 @@ pub enum Expression {
         /// 仅在缺值时使用，已有的零值会保留。
         default: f64,
     },
-    /// 读取求值单位最内层匹配调用帧的临时变量。该帧缺值时直接报错，外层同名值被遮蔽。
+    /// 读取求值单位最内层匹配帧的临时槽。该槽未写入时直接报错，外层同号槽被遮蔽。
     ScopedVariable {
         /// 临时变量所属调用范围。
         scope: DynamicScope,
-        /// 本次调用中的临时变量键。
-        key: ValueKey,
+        /// 由本帧的写入效果和读取表达式共用的槽号。
+        id: VariableId,
     },
     /// 计算两侧之和。
     Add {
@@ -331,26 +331,26 @@ impl Expression {
     pub fn evaluate(&self, lookup: &impl Fn(&ValueKey) -> Option<f64>) -> Result<f64, String> {
         self.evaluate_with_scopes(lookup, &|_, _| None)
     }
-    /// 用 `lookup` 查询以数字键标识的持久变量，用 `scoped` 按调用范围和键查询临时变量。
+    /// 用 `lookup` 查询持久变量，用 `scoped` 按调用范围和帧内槽号查询临时变量。
     ///
     /// 调用方提供当前求值单位的两种查询。临时查询返回 `None` 时直接报错，
-    /// 即使持久变量中存在同名值。其余求值顺序和错误与 [`Self::evaluate`] 相同。
+    /// 不回退到持久变量。其余求值顺序和错误与 [`Self::evaluate`] 相同。
     /// 局部编号需要持有者布局，[`Self::LocalVariableOrDefault`] 在此入口也会报错。
     ///
     /// ```
-    /// use battle_core::{dynamic_scope::DynamicScope, expression::Expression, variables::ValueKey};
+    /// use battle_core::{dynamic_scope::DynamicScope, expression::Expression, variables::{ValueKey, VariableId}};
     ///
     /// let count = ValueKey::from("count");
     /// let delta = Expression::Subtract {
     ///     left: Box::new(Expression::Variable { key: count.clone() }),
     ///     right: Box::new(Expression::ScopedVariable {
     ///         scope: DynamicScope::Ability,
-    ///         key: count.clone(),
+    ///         id: VariableId::new(0),
     ///     }),
     /// };
     /// let saved = |key: &ValueKey| (key == &count).then_some(5.0);
-    /// let current = |scope, key: &ValueKey| {
-    ///     (scope == DynamicScope::Ability && key == &count).then_some(2.0)
+    /// let current = |scope, id| {
+    ///     (scope == DynamicScope::Ability && id == VariableId::new(0)).then_some(2.0)
     /// };
     /// assert_eq!(delta.evaluate_with_scopes(&saved, &current).unwrap(), 3.0);
     /// assert!(delta.evaluate(&saved).is_err());
@@ -358,7 +358,7 @@ impl Expression {
     pub fn evaluate_with_scopes(
         &self,
         lookup: &impl Fn(&ValueKey) -> Option<f64>,
-        scoped: &impl Fn(DynamicScope, &ValueKey) -> Option<f64>,
+        scoped: &impl Fn(DynamicScope, VariableId) -> Option<f64>,
     ) -> Result<f64, String> {
         self.evaluate_in(
             &|variable| match variable {
@@ -380,7 +380,7 @@ impl Expression {
     pub(crate) fn evaluate_in(
         &self,
         lookup: &impl Fn(VariableRef<'_>) -> Result<Option<f64>, String>,
-        scoped: &impl Fn(DynamicScope, &ValueKey) -> Option<f64>,
+        scoped: &impl Fn(DynamicScope, VariableId) -> Option<f64>,
         attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
         event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
@@ -442,8 +442,8 @@ impl Expression {
             Self::VariableOrDefault { key, default } => {
                 lookup(VariableRef::Key(key))?.unwrap_or(*default)
             }
-            Self::ScopedVariable { scope, key } => scoped(*scope, key)
-                .ok_or_else(|| format!("unresolved {scope:?} dynamic key {key}"))?,
+            Self::ScopedVariable { scope, id } => scoped(*scope, *id)
+                .ok_or_else(|| format!("unresolved {scope:?} dynamic slot {}", id.index()))?,
             Self::Add { left, right } => eval(left)? + eval(right)?,
             Self::Subtract { left, right } => eval(left)? - eval(right)?,
             Self::Multiply { left, right } => eval(left)? * eval(right)?,

@@ -444,9 +444,9 @@ pub enum Effect {
     SetScopedDynamicValue {
         /// 临时变量所属调用范围。
         scope: crate::dynamic_scope::DynamicScope,
-        /// 单位或临时作用域中的变量键。
-        key: crate::variables::ValueKey,
-        /// 要写入、计算或应用的数值。
+        /// 本帧内显式分配的槽号。不同帧可从零开始独立编号。
+        id: crate::variables::VariableId,
+        /// 先求值，再写入指定槽。重复写入会覆盖原值。
         value: crate::expression::Expression,
     },
     /// 按关卡基础伤害结算的羁绊攻击。amount 已包含段权重和羁绊倍率。

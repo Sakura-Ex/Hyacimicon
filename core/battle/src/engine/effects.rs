@@ -858,44 +858,53 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::WithDynamicScope { scope, ref effects } => {
                 self.dynamic_scopes.push(actor, scope);
-                trace!(
-                    self,
-                    &format!("{}_scope_enter", scope.name()),
-                    actor,
-                    Some(actor),
-                    Some(action.label()),
-                    None,
-                    None,
-                );
+                #[cfg(feature = "diagnostics")]
+                if self.trace {
+                    trace!(
+                        self,
+                        &format!("{}_scope_enter", scope.name()),
+                        actor,
+                        Some(actor),
+                        Some(action.label()),
+                        None,
+                        None,
+                    );
+                }
                 let result = self.apply_effects(actor, action, effects);
                 self.dynamic_scopes.pop();
-                trace!(
-                    self,
-                    &format!("{}_scope_exit", scope.name()),
-                    actor,
-                    Some(actor),
-                    Some(action.label()),
-                    None,
-                    None,
-                );
+                #[cfg(feature = "diagnostics")]
+                if self.trace {
+                    trace!(
+                        self,
+                        &format!("{}_scope_exit", scope.name()),
+                        actor,
+                        Some(actor),
+                        Some(action.label()),
+                        None,
+                        None,
+                    );
+                }
                 result?;
             }
             Effect::SetScopedDynamicValue {
                 scope,
-                ref key,
+                id,
                 ref value,
             } => {
                 let amount = self.evaluate(actor, value)?;
-                self.dynamic_scopes.set(actor, scope, key, amount)?;
-                trace!(
-                    self,
-                    &format!("{}_dynamic_value", scope.name()),
-                    actor,
-                    Some(actor),
-                    Some(key.as_str()),
-                    Some(amount),
-                    None,
-                );
+                self.dynamic_scopes.set(actor, scope, id, amount)?;
+                #[cfg(feature = "diagnostics")]
+                if self.trace {
+                    trace!(
+                        self,
+                        &format!("{}_dynamic_value", scope.name()),
+                        actor,
+                        Some(actor),
+                        Some(&format!("slot {}", id.index())),
+                        Some(amount),
+                        None,
+                    );
+                }
             }
             Effect::CriticalAdditionalDamage {
                 element,
@@ -1244,15 +1253,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref remaining_av,
             } => {
                 let av = self.evaluate(actor, remaining_av)?;
-                if self.units[actor].dynamic_values.resolve(key).is_some()
-                    || self.units[actor]
-                        .ultimate_resource
-                        .is_some_and(|b| b.dynamic_key() == Some(key))
-                {
-                    return Err(format!("timer conflicts with resource {key:?}"));
-                }
                 self.set_timer(actor, key, speed, av, None)?;
-                self.store_dynamic_value(actor, actor, key, av)?;
             }
             Effect::SetTimerSpeed { ref key, ref speed } => {
                 let speed = self.evaluate(actor, speed)?;
