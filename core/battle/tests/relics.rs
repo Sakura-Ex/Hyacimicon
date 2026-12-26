@@ -1,4 +1,4 @@
-//! 控制面板、行动和敌方血量，观察过客的治疗与战技点结算。
+//! 遗器与位面饰品的账号转换、战斗结算和诊断回读。
 use std::{collections::BTreeMap, path::Path};
 
 use account_core::{
@@ -14,15 +14,44 @@ use battle_core::{engine::simulate, expression::Expression, model::*, relics::in
 
 use crate::common::{action, close, damage, scenario, state, unit};
 
-/// 沿用公开试用模板，替换外圈套装。常驻加成只由账号转换计算。
-fn trial(outer: &str) -> PlayableAccount {
+/// 固定种子先跑内存场景。启用诊断时，对比同一场景保存、回读后的完整结算。
+fn settle(s: &Scenario) -> BattleResult {
+    let result = simulate(s, 42).unwrap();
+    #[cfg(feature = "diagnostics")]
+    {
+        let replay = reload_and_run(s, false);
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            serde_json::to_value(&replay).unwrap(),
+        );
+    }
+    result
+}
+
+#[cfg(feature = "diagnostics")]
+fn reload_and_run(s: &Scenario, trace: bool) -> BattleResult {
+    use battle_core::diagnostics::{self, ScenarioFile};
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
+    diagnostics::simulate(&file.battle, 42, trace).unwrap()
+}
+
+/// 沿用公开试用模板，替换套装和白值速度。常驻加成只由账号转换计算。
+fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../account/tests/fixtures/reference");
     let mut data = PlayableData::from_dir(&root, &root.join("traces.json")).unwrap();
     data.trials[0].relics.outer_set_id = outer.into();
-    data.set_properties.insert(
-        "101".into(),
-        BTreeMap::from([(2, BTreeMap::from([(Attribute::OutgoingHealingBoost, 0.1)]))]),
-    );
+    data.characters[0].base.speed = speed;
+    data.trials[0]
+        .relics
+        .stats
+        .insert(Attribute::EffectHitRate, hit);
+    data.trials[0].relics.planar_set_id = planar.into();
+    for (id, pieces, attr, value) in [("101", 2, Attribute::OutgoingHealingBoost, 0.10)] {
+        data.set_properties
+            .entry(id.into())
+            .or_default()
+            .insert(pieces, BTreeMap::from([(attr, value)]));
+    }
     let raw = RawAccount {
         schema_version: RAW_ACCOUNT_SCHEMA_VERSION,
         config_id: "trial".into(),
@@ -41,7 +70,7 @@ fn trial(outer: &str) -> PlayableAccount {
 }
 
 fn battle(outer: &str) -> Scenario {
-    let account = trial(outer);
+    let account = trial(outer, "synthetic-inner", 120., 0.);
     let character = &account.characters[0];
     let counts = character.relics.set_counts(&account.owned_relics).unwrap();
     let mut healer = unit(UnitId(1), 120.);
@@ -70,7 +99,7 @@ fn battle(outer: &str) -> Scenario {
 #[test]
 fn converted_panel_heals_once_and_four_pieces_grant_one_point() {
     for (outer, healed, sp) in [("synthetic-outer", 1000., 3), ("101", 1100., 4)] {
-        let result = simulate(&battle(outer), 42).unwrap();
+        let result = settle(&battle(outer));
         assert_eq!(result.outcome, Outcome::Victory);
         assert_eq!(result.actions, 1);
         close(state(&result, UnitId(0)).hp - 100., healed);
@@ -89,7 +118,7 @@ fn mixed_outer_sets_do_not_award_a_starting_point() {
         s.ally_skill_points.initial = 3;
         let counts = BTreeMap::from([("101", count), ("102", 4 - count)]);
         install_passerby(&mut s, 0, &counts).unwrap();
-        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 3);
+        assert_eq!(settle(&s).ally_skill_points, 3);
     }
 }
 
@@ -108,16 +137,16 @@ fn only_participants_can_supply_opening_points() {
     let counts = BTreeMap::from([("101", 4)]);
     assert!(install_passerby(&mut s, 2, &counts).is_err());
     install_passerby(&mut s, 1, &counts).unwrap();
-    assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 3);
+    assert_eq!(settle(&s).ally_skill_points, 3);
     install_passerby(&mut s, 0, &counts).unwrap();
-    assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 4);
+    assert_eq!(settle(&s).ally_skill_points, 4);
 }
 
 #[test]
 fn distinct_wearers_each_grant_a_point() {
     let mut s = battle("101");
     install_passerby(&mut s, 0, &BTreeMap::from([("101", 4)])).unwrap();
-    assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 5);
+    assert_eq!(settle(&s).ally_skill_points, 5);
 }
 
 #[test]
@@ -126,7 +155,7 @@ fn capped_start_and_later_wave_do_not_refund_spent_points() {
     s.ally_skill_points.initial = 5;
     s.allies[1].actions[0].sp_cost = 1;
     s.waves.push(vec![unit(UnitId(3), 60.)]);
-    let result = simulate(&s, 42).unwrap();
+    let result = settle(&s);
     assert_eq!(result.waves_cleared, 2);
     assert_eq!(result.ally_skill_points, 3);
 }
@@ -145,7 +174,7 @@ fn reviving_the_wearer_does_not_repeat_battle_start() {
     s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.max_actions = 1;
     install_passerby(&mut s, 0, &BTreeMap::from([("101", 4)])).unwrap();
-    let result = simulate(&s, 42).unwrap();
+    let result = settle(&s);
     assert_eq!(state(&result, UnitId(0)).revivals_left, 0);
     close(state(&result, UnitId(0)).hp, 1000.);
     assert_eq!(result.ally_skill_points, 1);
@@ -170,20 +199,16 @@ fn opening_point_is_resolved_in_character_buff_order() {
                 }],
             ),
         );
-        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, expected);
+        assert_eq!(settle(&s).ally_skill_points, expected);
     }
 }
 
 #[cfg(feature = "diagnostics")]
 #[test]
 fn diagnostic_reload_preserves_the_opening_and_heal() {
-    use battle_core::diagnostics::{self, ScenarioFile};
-
     let s = battle("101");
-    let bytes = serde_json::to_vec(&s).unwrap();
-    let file = ScenarioFile::from_slice(&bytes).unwrap();
-    let original = simulate(&s, 42).unwrap();
-    let replayed = diagnostics::simulate(&file.battle, 42, true).unwrap();
+    let replayed = reload_and_run(&s, true);
+    let original = settle(&s);
     assert_eq!(original.ally_skill_points, replayed.ally_skill_points);
     close(
         state(&original, UnitId(0)).hp,
