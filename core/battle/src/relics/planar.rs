@@ -77,17 +77,23 @@ impl RelicLoadout<'_> {
                 vec![stack],
             ));
         }
-        if self.counts.get("308") == Some(&2) {
-            opening_if(
-                scene,
-                owner,
-                Attribute::Speed,
-                120.0,
-                Effect::Advance {
-                    fraction: 0.40,
-                    target: Target::SelfUnit,
-                },
-            );
+        // 翁瓦克和神的瞬息欢愉只在首波开战时推进一次行动。
+        for (set, stat, minimum) in [
+            ("308", Attribute::Speed, 120.0),
+            ("329", Attribute::Elation, 0.40),
+        ] {
+            if self.counts.get(set) == Some(&2) {
+                opening_if(
+                    scene,
+                    owner,
+                    stat,
+                    minimum,
+                    Effect::Advance {
+                        fraction: 0.40,
+                        target: Target::SelfUnit,
+                    },
+                );
+            }
         }
         Ok(())
     }

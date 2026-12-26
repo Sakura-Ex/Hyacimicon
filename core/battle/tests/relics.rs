@@ -45,15 +45,12 @@ fn reload_and_run(s: &Scenario, trace: bool) -> BattleResult {
 }
 
 /// 沿用公开试用模板，替换套装和白值速度。常驻加成只由账号转换计算。
-fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
+fn trial(outer: &str, planar: &str, speed: f64, stats: &[(Attribute, f64)]) -> PlayableAccount {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../account/tests/fixtures/reference");
     let mut data = PlayableData::from_dir(&root, &root.join("traces.json")).unwrap();
     data.trials[0].relics.outer_set_id = outer.into();
     data.characters[0].base.speed = speed;
-    data.trials[0]
-        .relics
-        .stats
-        .insert(Attribute::EffectHitRate, hit);
+    data.trials[0].relics.stats.extend(stats.iter().copied());
     data.trials[0].relics.planar_set_id = planar.into();
     for id in ["106", "328"] {
         data.set_properties.entry(id.into()).or_default();
@@ -70,6 +67,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("304", 2, Attribute::DefensePercent, 0.15),
         ("307", 2, Attribute::BreakEffect, 0.16),
         ("311", 2, Attribute::AttackPercent, 0.12),
+        ("329", 2, Attribute::SpeedPercent, 0.06),
         ("113", 2, Attribute::HpPercent, 0.12),
         ("313", 2, Attribute::CritRate, 0.04),
         ("305", 2, Attribute::CritDamage, 0.16),
@@ -99,7 +97,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
 }
 
 fn battle(outer: &str) -> Scenario {
-    let account = trial(outer, "synthetic-inner", 120., 0.);
+    let account = trial(outer, "synthetic-inner", 120., &[]);
     let character = &account.characters[0];
     let counts = character.relics.set_counts(&account.owned_relics).unwrap();
     let mut healer = unit(UnitId(1), 120.);
@@ -272,7 +270,12 @@ fn dressed(outer: &str, planar: &str, speed: f64) -> Scenario {
 }
 
 fn dressed_with_hit(outer: &str, planar: &str, speed: f64, hit: f64) -> Scenario {
-    from_account(&trial(outer, planar, speed, hit))
+    from_account(&trial(
+        outer,
+        planar,
+        speed,
+        &[(Attribute::EffectHitRate, hit)],
+    ))
 }
 
 fn from_account(account: &PlayableAccount) -> Scenario {
@@ -335,6 +338,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("109", 4..=4),
         ("110", 4..=4),
         ("111", 4..=4),
+        ("329", 2..=2),
         ("328", 2..=2),
         ("113", 4..=4),
         ("313", 2..=2),
@@ -376,7 +380,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
 }
 
 fn fire_break(outer: &str, planar: &str, speed: f64) -> Scenario {
-    let account = trial(outer, planar, speed, 0.);
+    let account = trial(outer, planar, speed, &[]);
     let mut s = from_account(&account);
     fire_target(&mut s);
     s.allies[0].actions[0].effects = vec![fire_hit(account.characters[0].panel.break_effect)];

@@ -5,7 +5,7 @@
 ## 装配
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
-2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。暴击伤害使用账号面板的额外伤害比率。削韧动作的 `BreakDamage.break_effect` 接收账号击破特攻。 元素增伤写进穿戴者的 `ElementProfile.damage_bonus`。
+2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。暴击伤害使用账号面板的额外伤害比率。削韧动作的 `BreakDamage.break_effect` 接收账号击破特攻。 元素增伤写进穿戴者的 `ElementProfile.damage_bonus`。有阿哈时刻时，将账号面板的 `elation` 按穿戴者编号写入 `AhaMoment.elation`。
 3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
@@ -33,11 +33,12 @@
 | [313 无主荒星茨冈尼亚](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L926-L949) | 二件暴击率 +4% | 每击败一个敌人，穿戴者的暴击伤害提高 4%，最多 10 层。队友击败的敌人也计入。 | [Ability53131](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L5890) |
 | [113 宝命长存的莳者](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L658-L693) | 二件生命上限 +12% | 四件受击后或被我方单位实际消耗生命时，暴击率提高 8%，持续 2 个穿戴者回合，最多 2 层。自身耗血也生效。 | [Ability51131](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L1140) |
 | [328 寰宇生研院](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L1826-L1842) | 无静态加成 | 首波开战时，能量上限超过 200 的部分每点增伤约 0.2%，最多 32%。计算使用表中系数 0.0019999999。 | [Ability53281](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/Equip/Equip44.json#L1720) |
+| [329 神的瞬息欢愉](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L1924-L1947) | 二件速度 +6% | 首波开战时，欢愉度 ≥40% 则穿戴者行动提前 40%。 | [Ability53291](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/Equip/Equip47.json#L415) |
 
 猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
 
 ## 验证
 
-表内链接固定到 TurnBasedGameData 4.7。已逐项核对 4.8 的[属性和参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json)和[能力配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/RelicAbility.json)，包括[寰宇生研院](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip44.json)，表中各套一致。
+表内链接固定到 TurnBasedGameData 4.7。已逐项核对 4.8 的[属性和参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json)和[能力配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/RelicAbility.json)，包括[寰宇生研院](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip44.json)和[神的瞬息欢愉](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip47.json)，表中各套一致。
 
 运行 `cargo test --locked -p battle-core --test battle --features diagnostics relics::`。[合成战斗](../../../core/battle/tests/relics.rs)经过账号转换与回读，使用相同种子比较内存场景和诊断回读的结算。例如过客和翁瓦克同时生效时，速度 120 的角色在 50 AV 首次行动，初始 3 点战技点变为 4 点。没有接入整局选人流程，实际游戏结算仍待对账。

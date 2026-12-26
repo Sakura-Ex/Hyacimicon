@@ -236,3 +236,42 @@ fn institute_uses_max_energy_above_two_hundred_and_caps_the_bonus() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
 }
+
+#[test]
+fn fleeting_elation_reads_the_opening_panel_and_only_advances_once() {
+    for (elation, distance) in [(0.39, 10000.), (0.40, 6000.), (0.41, 6000.)] {
+        let account = trial(
+            "synthetic-outer",
+            "329",
+            100.,
+            &[(Attribute::Elation, elation)],
+        );
+        let mut s = from_account(&account);
+        close(s.allies[0].stats.speed, 106.);
+        // 只让穿戴者行动两次。阿哈轴提供欢愉度，但本场轮不到它出手。
+        s.waves[0][0].stats.speed = 20.;
+        s.mechanics.ally_positions = vec![BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        }];
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::Elation,
+            ..action("elation", vec![])
+        });
+        s.mechanics.aha_moment = Some(AhaMoment {
+            speed: 1.,
+            base_damage: 1.,
+            elation: BTreeMap::from([(UnitId(0), account.characters[0].panel.elation)]),
+            performers: vec![AhaPerformer {
+                owner: UnitId(0),
+                number: 1,
+                action: "elation".into(),
+                promoted_action: None,
+            }],
+            ..Default::default()
+        });
+        close(settle(&s).elapsed_av, distance / 106.);
+        s.max_actions = 2;
+        close(settle(&s).elapsed_av, (distance + 10000.) / 106.);
+    }
+}

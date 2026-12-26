@@ -338,7 +338,7 @@ fn spend_hp(target: Target) -> Effect {
 
 #[test]
 fn longevous_counts_paid_hp_costs_and_expires_after_two_owner_turns() {
-    let account = trial("113", "synthetic-inner", 200., 0.);
+    let account = trial("113", "synthetic-inner", 200., &[]);
     let hp = account.characters[0].panel.hp.total();
     close(hp, 123.2);
     // 先插入一次耗血的终结技，再用普通回合读取暴击率。最后一组没有可扣的生命。
