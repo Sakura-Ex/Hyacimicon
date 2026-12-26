@@ -557,7 +557,10 @@ pub enum Effect {
     DynamicBounce {
         hits: crate::expression::Expression,
         selection: BounceSelection,
-        /// 每次重复命中的系数，取值为 0 至 1。子效果用 `Expression::RepeatFactor` 读取累乘结果。
+        /// 每次重复命中的系数，取值为 0 至 1。子效果通过
+        /// [`Expression::TargetContext`](crate::expression::Expression::TargetContext)
+        /// 读取累乘结果，将 `field` 设为
+        /// [`TargetContextField::RepeatFactor`](crate::expression::TargetContextField::RepeatFactor)。
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
