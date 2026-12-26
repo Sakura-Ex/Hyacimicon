@@ -5,6 +5,7 @@ mod ashveil;
 mod aventurine;
 mod aventurine_sp;
 mod bailu;
+mod black_swan;
 mod blade;
 mod blade_lineup;
 mod blade_sp;

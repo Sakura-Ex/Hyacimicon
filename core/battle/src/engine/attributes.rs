@@ -529,11 +529,30 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
-    pub(super) fn resistance(&self, actor: UnitId, base: f64) -> Result<f64, String> {
+    pub(super) fn resistance(
+        &self,
+        actor: UnitId,
+        base: f64,
+        element: Option<Element>,
+    ) -> Result<f64, String> {
         let base = self
             .weakness_override(actor)
             .map_or(base, |adjust| adjust(base));
-        self.modified_attribute::<false>(actor, Attribute::Resistance, Read::Total, None, base)
+        let value = self.modified_attribute::<false>(
+            actor,
+            Attribute::Resistance,
+            Read::Total,
+            None,
+            base,
+        )?;
+        let modifiers = &self.units[actor.index()].modifiers;
+        if let Some(element) = element {
+            let delta = modifiers.delta(Property::ResistanceDeltaIfDot(element))?;
+            if delta != 0. && modifiers.has_dot(element) {
+                return finite(value + delta, "resistance against DOT element");
+            }
+        }
+        Ok(value)
     }
 
     fn modified_attribute<const INHERITING: bool>(

@@ -47,6 +47,7 @@ pub(crate) mod harmony {
 pub(crate) mod support;
 pub(crate) mod nihility {
     pub(crate) mod acheron;
+    pub(crate) mod black_swan;
     pub(crate) mod blade_sp;
     pub(crate) mod cipher;
     pub(crate) mod dahlia;

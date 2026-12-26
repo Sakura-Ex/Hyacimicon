@@ -122,6 +122,10 @@ pub enum Property {
     },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
+    /// 同一个持续伤害状态同时满足风化、裂伤、灼烧和触电筛选，伤害属性保持原值。
+    AllDotStatuses,
+    /// 目标持有指定属性的持续伤害状态时，该属性的抗性改变量。
+    ResistanceDeltaIfDot(crate::elements::Element),
     /// 技能持续伤害的增伤，与普通增伤加算。
     DotDamageBonus,
     /// 持有者在场时为同阵营的技能与击破持续伤害提供独立增幅，按伤害结算时的层数加算。
@@ -585,6 +589,17 @@ impl ModifierInstance<'_> {
                     .map(|tick| tick.element)
                     .filter(|element| element.supports_dot())
             })
+    }
+
+    /// 判断实例能否被指定类型的状态查询或引爆选中。
+    pub(crate) fn matches_dot(&self, element: crate::elements::Element) -> bool {
+        self.dot_element() == Some(element)
+            || (self.dot.is_some()
+                && element.supports_dot()
+                && self
+                    .values
+                    .iter()
+                    .any(|&(property, value)| property == Property::AllDotStatuses && value > 0.))
     }
 
     pub(crate) fn ticks_on(
@@ -1133,9 +1148,7 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn has_dot(&self, element: crate::elements::Element) -> bool {
-        self.instances
-            .iter()
-            .any(|m| m.dot_element() == Some(element))
+        self.instances.iter().any(|m| m.matches_dot(element))
     }
 
     /// 结算时读取目标状态，普通攻击与持续伤害共用。

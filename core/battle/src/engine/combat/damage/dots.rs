@@ -210,10 +210,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
         for m in &self.units[victim.index()].modifiers.instances {
-            let Some(element) = m.dot_element() else {
-                continue;
-            };
-            if filter.is_some_and(|e| e != element) {
+            if !filter.map_or_else(|| m.dot_element().is_some(), |e| m.matches_dot(e)) {
                 continue;
             }
             if let Some(dot) = &m.dot {

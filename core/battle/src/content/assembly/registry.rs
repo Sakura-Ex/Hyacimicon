@@ -640,6 +640,21 @@ const GUINAIFEN: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::content::characters::nihility::guinaifen::install,
 };
+const BLACK_SWAN: CharacterRegistration = CharacterRegistration {
+    id: 1307,
+    #[cfg(feature = "diagnostics")]
+    name: "黑天鹅",
+    growth: STANDARD,
+    base_id: 1307,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: crate::content::characters::nihility::black_swan::install,
+};
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
     #[cfg(feature = "diagnostics")]
@@ -1115,6 +1130,15 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 60.,
         install: crate::content::currency_wars::characters::nihility::guinaifen::install,
         ..GUINAIFEN
+    },
+    BLACK_SWAN,
+    CharacterRegistration {
+        id: 130702,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 60.,
+        install: crate::content::currency_wars::characters::nihility::black_swan::install,
+        ..BLACK_SWAN
     },
     JIAOQIU,
     CharacterRegistration {

@@ -128,6 +128,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [052 灵砂](../../../core/battle/tests/currency_wars/lingsha.rs) | 丰饶 1222、S2 前后台 122202 一至四星，浮元行动轴、驱散、急救与醇醉 |
 | [053 三月七·巡猎](../../../core/battle/tests/currency_wars/march_7th_hunt.rs) | 巡猎 1224、S2 前后台 122402 一至四星，拜师、充能、强化普攻、师父强度转化与战后成长 |
 | [054 忘归人](../../../core/battle/tests/currency_wars/fugue.rs) | 虚无 1225、S2 前后台 122502 一至四星，狐祈、强化普攻、虚韧性、超击破和击破羁绊联动 |
+| [055 黑天鹅](../../../core/battle/tests/currency_wars/black_swan.rs) | 强化本体 1307、S2 前后台 130702 一至四星，奥迹、揭露、四类持续伤害引爆和后台追击 |
 
 桂乃芬的终结技引爆技能和击破灼烧，保留剩余回合。四魂按本人施加的灼烧回能，分摊给其他目标的份额不重复回能。S2 前台普攻的行迹与攻击结束时的赋能分别判定燎印，同一次战技的多段弹射对每名受击者只判定一次赋能。
 
@@ -144,6 +145,10 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 按 4.8.0（1d1c113d0）的 Mar_7th_10、YaoGuang 和 SilverWolf999 本体、S2 技能表与 Ability 核对。自动拜师偏好仍待实战校准。银狼控制台 353405、353505 的扑满替换与掉落仍需敌人模板和奖励结算支持。可对照[本体技能](https://www.icy-veins.com/honkai-star-rail/the-hunt-march-7th-profile)、[货币战争三月七](https://wiki.biligame.com/sr/货币战争/三月七•巡猎)、[爻光](https://wiki.biligame.com/sr/爻光)和[银狼 LV.999](https://www.prydwen.gg/star-rail/characters/silver-wolf-lv-999)。
 
 忘归人、罗刹和椒丘按 4.8.0（TurnBasedGameData 1d1c113d0）本体、S2 技能表和 Ability 核对。站位和星级以 GridFightRoleStar 为准。可对照[忘归人机制](https://www.hoyolab.com/article/35857162)、[罗刹](https://wiki.biligame.com/sr/货币战争/罗刹)和[椒丘](https://hsr.keqingmains.com/q/jiaoqiu-quickguide/)。忘归人自动战技按组装时的击破特攻和输出权重选人，战斗中属性变化后的重新评分待接入。
+
+黑天鹅按 4.8.0（1d1c113d0）Advanced BlackSwan、GridFightRoleStar、GridFightBackBESkillConfig 和 S2 BattleEvent 核对。奥迹同时符合风化、裂伤、灼烧和触电筛选。每个目标上的一份奥迹在一次引爆中造成一次风属性伤害。自然结算时向相邻目标扩散，揭露期间保留层数。后台用战技和敌方回合的持续伤害积累记忆，每五点触发追击。参见[强化前后对照](https://www.hsrarchive.cc/characters/1307/enhancement-comparison/)、[强化机制](https://www.prydwen.gg/star-rail/characters/black-swan)及[货币战争黑天鹅](https://wiki.biligame.com/sr/货币战争/黑天鹅)。
+
+飞霄按同版本 Feixiao、GridFightFrontSkill 和 S2 Ability 核对。终结技施放时按战勋确定段数，星级赠送的战勋仅用于本场判档。可对照[飞霄连击说明](https://hsr.keqingmains.com/q/feixiao-quickguide/)。
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 

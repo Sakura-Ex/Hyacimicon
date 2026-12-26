@@ -740,7 +740,7 @@ impl<F: DamageFormula> State<'_, F> {
             defense_reduction: attacker.defense_reduction
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
             defense_ignore: attacker.defense_ignore,
-            resistance: self.resistance(victim, resistance)?,
+            resistance: self.resistance(victim, resistance, element)?,
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus
                 + unit.modifiers.delta(Property::DamageBonusTaken)?,
@@ -868,7 +868,7 @@ impl<F: DamageFormula> State<'_, F> {
             defense_reduction: self.total(actor, Attribute::DefenseReduction)?
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
             defense_ignore: self.attack_defense_ignore(actor)?,
-            resistance: self.resistance(victim, resistance)?,
+            resistance: self.resistance(victim, resistance, Some(element))?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: if matches!(phase, BreakPhase::Super(_)) {
                 0.

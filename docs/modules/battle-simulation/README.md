@@ -215,6 +215,12 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 [运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
 
+## 持续伤害与羁绊
+
+`Property::AllDotStatuses` 让一个持续伤害实例同时满足四种状态的查询和引爆条件。伤害仍使用实例的原始属性。按属性减抗时，`ResistanceDeltaIfDot` 在每次结算时检查受击者当前持有的状态。
+
+治疗羁绊 201002 的队伍减伤和增伤由整队组装写入一次。成员治疗量按 `TeamBuild.member_traits` 登记，调用方需要同步传入羁绊档位和成员归属。
+
 ## 韧性恢复
 
 原韧性耗尽后，战报用 `exo_toughness` 单独记录剩余额外韧性。敌人保持弱点击破状态，恢复原韧性或切换阶段时清空额外韧性。单条虚韧性从下一段开始扣除。多重韧性允许同一段连续击破，优先于单条虚韧性。每次额外击破先触发 `ExoBreak`，再触发 `Break`。队友提供的超击破按攻击组、目标、生命阶段和来源累计。
