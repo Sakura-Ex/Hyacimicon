@@ -541,3 +541,49 @@ fn two_hits(hit: Effect, separate: bool) -> Vec<Effect> {
         ]
     }
 }
+
+#[test]
+fn sprite_inherits_the_panel_without_copying_shared_relics_twice() {
+    use battle_core::mechanics::attributes::Attribute as BattleStat;
+
+    // 完整继承主人的常规面板，同时单独获得一份共享套装加成。
+    for mode in [InheritanceMode::Dynamic, InheritanceMode::Snapshot] {
+        for (outer, planar, stat, inherited, expected) in [
+            (
+                "124",
+                "319",
+                BattleStat::CritRate,
+                InheritedStat::CritRate,
+                74.,
+            ),
+            (
+                "124",
+                "319",
+                BattleStat::CritDamage,
+                InheritedStat::CritDamage,
+                256.,
+            ),
+            (
+                "101",
+                "320",
+                BattleStat::HealingBonus,
+                InheritedStat::HealingBonus,
+                60.,
+            ),
+        ] {
+            let speed = if outer == "124" { 100. } else { 180. };
+            let account = trial(outer, planar, speed, &[]);
+            let mut s = with_sprite(&account, stat_hit(stat));
+            s.allies[0].stats.max_hp = 5000.;
+            s.mechanics.memosprite_inheritance.insert(
+                UnitId(2),
+                vec![MemospriteInheritance {
+                    stat: inherited,
+                    mode,
+                    ratio: 1.,
+                }],
+            );
+            close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+        }
+    }
+}

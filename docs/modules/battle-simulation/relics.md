@@ -19,7 +19,7 @@
 
 出云或坠星二件使用 `loadout.install_with_team(&mut scene, index, &team)?`。按 `scene.allies` 的顺序为每一位队员提供 `RelicTeammate`，包括未参战者。命途取角色资料的 `path`，可直接使用账号的 `GamePath`。没有命途的角色不参与同命途匹配。坠星读取开拓同行角色组（`AstralExpress`）的成员资格，由调用方为当前角色形态提供 `astral_express`。资料只在装配时使用，诊断场景保存判定后的效果。
 
-穿戴者与忆灵共享的套装效果由装配登记到 `Mechanics.memosprite_status_links`，按模板的 `owner` 关联。忆灵入场时接收对应效果，不要再把同一份加成计入忆灵面板或属性继承。
+穿戴者与忆灵共享的套装效果由装配登记到 `Mechanics.memosprite_status_links`，按模板的 `owner` 关联。忆灵入场时直接接收一份效果。装配用 `ExcludeFromInheritance` 将这份效果从继承的面板中扣除，快照继承和动态继承都保留其余面板加成。
 
 ## 已接入的效果
 

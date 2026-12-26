@@ -105,6 +105,22 @@ fn personal_buff(
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<Effect, String> {
+    wearer_buff(
+        scene,
+        id,
+        vec![PropertyChange { property, value }],
+        max_stacks,
+        lifetime,
+    )
+}
+
+fn wearer_buff(
+    scene: &mut Scenario,
+    id: String,
+    properties: Vec<PropertyChange>,
+    max_stacks: u32,
+    lifetime: Option<Lifetime>,
+) -> Result<Effect, String> {
     let definition = ModifierDefinition {
         stack_mode: if max_stacks == 1 {
             StackMode::ReplaceBySource
@@ -113,7 +129,7 @@ fn personal_buff(
         },
         max_stacks,
         lifetime,
-        properties: vec![PropertyChange { property, value }],
+        properties,
     };
     scene
         .mechanics
@@ -135,7 +151,15 @@ fn share_with_memosprite(
 ) -> Result<(), String> {
     use crate::model::{MemospriteStatusLink, StatusLinkDirection, StatusLinkMode};
 
-    let buff = personal_buff(scene, id.clone(), change.property, change.value, 1, None)?;
+    // 忆灵直接接收这份效果，继承主人的同项属性时必须排除它。
+    let properties = vec![
+        change,
+        PropertyChange {
+            property: Property::ExcludeFromInheritance,
+            value: number(1.0),
+        },
+    ];
+    let buff = wearer_buff(scene, id.clone(), properties, 1, None)?;
     let rules = &mut scene.mechanics;
     for sprite in rules.memosprites.iter().filter(|m| m.owner == owner) {
         rules.memosprite_status_links.push(MemospriteStatusLink {
@@ -283,29 +307,8 @@ assert_eq!(scene.mechanics.modifier_definitions.len(), before);
         let planar = self.planar_buffs(scene, wearer, team)?;
         self.install_cavern_buff(scene, wearer)?;
         if let Some(id) = passive {
-            scene
-                .mechanics
-                .register_modifier(
-                    &id,
-                    ModifierDefinition {
-                        stack_mode: StackMode::ReplaceBySource,
-                        max_stacks: 1,
-                        lifetime: None,
-                        properties,
-                    },
-                    None,
-                )
-                .map_err(|name| format!("duplicate relic modifier {name}"))?;
-            opening(
-                scene,
-                owner,
-                EnterBattle::GlobalBuff,
-                vec![Effect::AddModifier {
-                    id,
-                    stacks: number(1.0),
-                    target: Target::SelfUnit,
-                }],
-            );
+            let buff = wearer_buff(scene, id, properties, 1, None)?;
+            opening(scene, owner, EnterBattle::GlobalBuff, vec![buff]);
         }
         self.planar_triggers(scene, owner, planar)?;
         self.cavern_triggers(scene, owner);
