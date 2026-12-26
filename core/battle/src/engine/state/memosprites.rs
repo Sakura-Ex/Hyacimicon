@@ -166,7 +166,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || rule.breath == rule.finish
                 || rule.limit == 0
                 || !m.dynamic_values.get(&sprite.owner).is_some_and(|values| {
-                    values.contains_key(&rule.ardor) && values.contains_key(&rule.turns)
+                    [rule.ardor, rule.turns].iter().all(|id| {
+                        m.variable_keys
+                            .get(&sprite.owner)
+                            .and_then(|layout| layout.key(id.index()))
+                            .is_some_and(|key| values.contains_key(key))
+                    })
                 })
             {
                 return Err(format!("invalid breath sequence for {id:?}"));

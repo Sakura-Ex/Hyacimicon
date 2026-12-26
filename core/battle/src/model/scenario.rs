@@ -70,8 +70,8 @@ pub struct ChargeSequence {
     pub ultimate: String,
     pub charge: String,
     pub release: String,
-    pub remaining: crate::variables::ValueKey,
-    pub resource: crate::variables::ValueKey,
+    pub remaining: crate::variables::VariableId,
+    pub resource: crate::variables::VariableId,
     pub release_at: u8,
     pub finish: Vec<Effect>,
 }
@@ -102,12 +102,12 @@ pub struct BreathSequence {
     pub claw: String,
     /// 生命不足且主人无替代资源时取代战技的终演。
     pub finish: String,
-    /// 主人持有的替代资源键。
-    pub ardor: crate::variables::ValueKey,
+    /// 主人持有的替代资源槽。
+    pub ardor: crate::variables::VariableId,
     /// 单次战技消耗的生命上限比例。
     pub cost_fraction: f64,
     /// 主人记录的忆灵已完成回合数。
-    pub turns: crate::variables::ValueKey,
+    pub turns: crate::variables::VariableId,
     /// 到达最后一回合时，战技必须连续施放至终演。
     pub limit: u8,
 }
@@ -121,7 +121,7 @@ pub struct ComboSequence {
     /// 自动操作按每段开始时的击破状态选择子动作。
     pub broken: String,
     pub intact: String,
-    pub remaining: crate::variables::ValueKey,
+    pub remaining: crate::variables::VariableId,
     pub finish: Vec<Effect>,
 }
 

@@ -7,7 +7,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[actor];
         let charged = self
             .memosprite_owner(actor)
-            .is_some_and(|owner| self.sequence_value(owner, &rule.ardor) > 0.);
+            .is_some_and(|owner| self.sequence_value(owner, rule.ardor).is_ok_and(|v| v > 0.));
         if charged || unit.hp > unit.health.max_hp * rule.cost_fraction {
             &rule.breath
         } else {
@@ -18,7 +18,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 已完成倒数第二个回合时，下一次行动必须连续施放至终演。
     pub(super) fn can_end_breath(&self, actor: usize, rule: &BreathSequence) -> bool {
         self.memosprite_owner(actor).is_some_and(|owner| {
-            self.sequence_value(owner, &rule.turns) + 1. < f64::from(rule.limit)
+            self.sequence_value(owner, rule.turns)
+                .is_ok_and(|v| v + 1. < f64::from(rule.limit))
         })
     }
 
@@ -112,12 +113,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    fn sequence_value(&self, actor: usize, key: &crate::variables::ValueKey) -> f64 {
-        self.units[actor]
+    fn sequence_value(
+        &self,
+        actor: usize,
+        id: crate::variables::VariableId,
+    ) -> Result<f64, String> {
+        Ok(self.units[actor]
             .dynamic_values
-            .get(key)
-            .copied()
-            .unwrap_or_default()
+            .get_local(id)?
+            .unwrap_or_default())
     }
 
     pub(super) fn sequence_action(&self, actor: usize, id: &str) -> Result<ActionId, String> {
@@ -139,7 +143,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             action: self.sequence_action(segment.actor, &rule.charge)?.0,
         });
-        if self.sequence_value(segment.actor, &rule.resource) > 0. {
+        if self.sequence_value(segment.actor, rule.resource)? > 0. {
             legal.push(Operation {
                 actor,
                 action: self.sequence_action(segment.actor, &rule.release)?.0,
@@ -185,9 +189,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.sequence_action(actor, automatic::combo_action(rule, broken))?
             };
             let child = self.units[actor].spec.actions.get(id);
-            let before = self.sequence_value(actor, &rule.remaining);
+            let before = self.sequence_value(actor, rule.remaining)?;
             self.combo_segment(actor, &rule.ultimate, &child.effects)?;
-            if self.sequence_value(actor, &rule.remaining) >= before {
+            if self.sequence_value(actor, rule.remaining)? >= before {
                 return Err(format!("combo action {} consumed no segment", child.id));
             }
             segment.index += 1;
@@ -208,8 +212,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rule: &ChargeSequence,
         choice: Option<ActionId>,
     ) -> Result<(), String> {
-        let remaining = self.sequence_value(actor, &rule.remaining);
-        let energy = self.sequence_value(actor, &rule.resource);
+        let remaining = self.sequence_value(actor, rule.remaining)?;
+        let energy = self.sequence_value(actor, rule.resource)?;
         let index = match choice {
             Some(index) => index,
             None => self.sequence_action(actor, automatic::charge_action(rule, energy))?,
@@ -221,7 +225,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
 
         // 释放若能补回充能次数，两个子动作就能交替恢复彼此的消耗。
-        let after = self.sequence_value(actor, &rule.remaining);
+        let after = self.sequence_value(actor, rule.remaining)?;
         let consumed = if child.id == rule.charge {
             after < remaining
         } else if after > remaining {
@@ -230,7 +234,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 child.id
             ));
         } else {
-            self.sequence_value(actor, &rule.resource) < energy
+            self.sequence_value(actor, rule.resource)? < energy
         };
         if !consumed {
             return Err(format!("sequence action {} consumed no resource", child.id));
@@ -284,7 +288,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .bound_target
                 .is_some_and(|i| self.is_primary_enemy(actor, i))
         {
-            if self.sequence_value(actor, &rule.remaining) > 0. {
+            if self.sequence_value(actor, rule.remaining)? > 0. {
                 self.segment = Some(segment);
                 return Ok(());
             }
@@ -300,11 +304,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or("missing sequence rule")?;
         let skill = self.units[actor].spec.actions.get(segment.action);
         if self.units[actor].alive() && self.has_segment_target(actor) {
-            if self.sequence_value(actor, &rule.remaining) > 0. {
+            if self.sequence_value(actor, rule.remaining)? > 0. {
                 self.segment = Some(segment);
                 return Ok(());
             }
-            if self.sequence_value(actor, &rule.resource) > 0. {
+            if self.sequence_value(actor, rule.resource)? > 0. {
                 let release = self.sequence_action(actor, &rule.release)?;
                 self.apply_sequence_action(actor, rule, Some(release))?;
             }

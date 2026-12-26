@@ -50,6 +50,10 @@ impl VariableKey {
     }
 
     /// 返回本地数值槽下标，须与持有者登记的键一起核对。
+    pub const fn id(self) -> crate::variables::VariableId {
+        self.slot
+    }
+
     pub(crate) const fn index(self) -> usize {
         self.slot.index()
     }
