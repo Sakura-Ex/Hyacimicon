@@ -1,6 +1,8 @@
 //! 在阵容装配阶段将套装的动态效果登记到 [`Scenario`]，由战斗会话执行。
 //! 账号面板已包含常驻属性。用 [`RelicLoadout::install`] 为每位参战者登记整份配装。
 
+mod planar;
+
 use std::collections::BTreeMap;
 
 use crate::{
@@ -70,7 +72,7 @@ impl RelicLoadout<'_> {
     ///
     /// # 错误
     ///
-    /// 下标越界、倍率无效或装配状态重名时保留原场景，修正输入后可重试。
+    /// 下标越界、倍率无效、缺少所需白值或装配状态重名时保留原场景，修正输入后可重试。
     pub fn install(&self, scene: &mut Scenario, wearer: usize) -> Result<(), String> {
         let owner = scene
             .allies
@@ -85,6 +87,7 @@ impl RelicLoadout<'_> {
         }
 
         let mut properties = Vec::new();
+        self.planar_properties(scene, owner, &mut properties)?;
         // 引擎的常规回能自带 1.0。固定回能不读这项属性。
         if self.energy_regeneration_rate != 1.0 {
             properties.push(PropertyChange {

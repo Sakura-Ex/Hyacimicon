@@ -5,19 +5,21 @@
 ## 装配
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
-2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。
+2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。
 3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
 ## 已接入的效果
 
 首波开战时先登记常驻战斗属性，再在角色增益阶段（`EnterBattle::CharacterBuff`，−80）处理战技点和首次行动提前。
+实时门槛在使用该属性时读取总值。跨回门槛以下时，额外加成随之撤销。
 
 | 套装与参数 | 账号面板 | 战斗规则 | 能力配置 |
 | --- | --- | --- | --- |
 | [101 云无留迹的过客](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L3-L28) | 二件治疗量 +10% | 四件在首波开战时为己方恢复 1 个战技点，受上限约束。不同穿戴者分别结算，换波和复活不重发。 | [Ability51011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L11) |
 | [308 生命的翁瓦克](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L583-L606) | 二件能量恢复效率 +5% | 首波开战时速度 ≥120，穿戴者行动提前 40%。之后变速不会重新触发。普通回能读取效率，固定回能保持原量。 | [Ability53081](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4737) |
 | [103 净庭教宗的圣骑士](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L71-L100) | 二件防御力 +15% | 四件使穿戴者提供的护盾量提高 20%，按护盾提供者结算。 | [Ability51031](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L125) |
+| [301 太空封印站](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L408-L431) | 二件攻击力 +12% | 实时速度 ≥120 时，另加攻击力白值的 12%。 | [Ability53011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L3434) |
 
 ## 验证
 
