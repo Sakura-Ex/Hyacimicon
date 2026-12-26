@@ -123,7 +123,7 @@ impl Ultimate {
             ultimate: ULT.into(),
             broken: BLADE.into(),
             intact: AXE.into(),
-            remaining: LEFT.into(),
+            remaining: LEFT.id(),
             finish: classify(b, finish),
         });
         scene.add_trigger(hook(

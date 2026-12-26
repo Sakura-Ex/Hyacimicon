@@ -312,9 +312,9 @@ pub(super) fn install(
         breath: BREATH.into(),
         claw: CLAW.into(),
         finish: WINGS.into(),
-        ardor: ARDOR.into(),
+        ardor: ARDOR.id(),
         cost_fraction: COST,
-        turns: TURNS.into(),
+        turns: TURNS.id(),
         limit: TURN_LIMIT,
     });
     Ok(())

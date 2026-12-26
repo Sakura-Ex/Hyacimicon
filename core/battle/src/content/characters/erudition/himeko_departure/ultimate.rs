@@ -109,8 +109,8 @@ pub(crate) fn install(
         ultimate: ULTIMATE.into(),
         charge: BEAM.into(),
         release: PULSE.into(),
-        remaining: REMAINING.into(),
-        resource: SOURCE.into(),
+        remaining: REMAINING.id(),
+        resource: SOURCE.id(),
         release_at: cap,
         finish: last,
     });
