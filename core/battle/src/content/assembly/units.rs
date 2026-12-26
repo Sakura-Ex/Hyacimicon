@@ -299,6 +299,11 @@ impl CharacterRules {
         if self.units.is_empty() && !self.lineup_installed {
             return Ok(());
         }
+        if self.lineup_installed && self.units.is_empty() && !scene.allies.is_empty() {
+            return Err(
+                "missing unit records: reassemble the lineup and export the scenario again".into(),
+            );
+        }
         if self.units.len() != scene.allies.len() || !self.lineup_installed {
             return Err("unit lineup length mismatch".into());
         }

@@ -210,6 +210,14 @@ fn replay_preserves_loadouts_and_rejects_swapped_owners() {
         assert!(json.contains(name), "{name}");
     }
     simulate(&restored, 2).unwrap();
+    let mut missing_units: serde_json::Value = serde_json::from_str(&json).unwrap();
+    missing_units["mechanics"]["characters"]
+        .as_object_mut()
+        .unwrap()
+        .remove("units")
+        .unwrap();
+    let incomplete: Scenario = serde_json::from_value(missing_units).unwrap();
+    assert!(simulate(&incomplete, 2).unwrap_err().contains("reassemble"));
     restored.allies.push(unit("late", 1.));
     assert!(simulate(&restored, 2)
         .unwrap_err()
