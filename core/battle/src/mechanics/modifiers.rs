@@ -516,6 +516,8 @@ pub(crate) struct ActiveModifier {
 /// 状态定义与施加或刷新时求值的属性快照。
 #[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
+    /// 持有者内的安装序号，避免嵌套事件移除后重加的同名状态接收旧事件。
+    pub(crate) serial: u64,
     /// 所属对象的当前运行状态。
     pub state: ActiveModifier,
     /// 独立区分本地状态和不同传递规则的同名状态。
@@ -668,7 +670,7 @@ pub(crate) struct SuperBreakGrants {
 pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
-    next_periodic_serial: u64,
+    next_serial: u64,
     /// 曾有正值的行动或追击限制。结算到调度边界时合并同批刷新与移除。
     follow_up_blocked: bool,
     /// 行动轴每次推进都要检查暂停。未装过暂停状态的单位可跳过实例遍历。
@@ -779,8 +781,8 @@ impl<'a> ModifierBook<'a> {
             let serial = match prior {
                 Some(dot) => dot.serial,
                 None => {
-                    self.next_periodic_serial += 1;
-                    self.next_periodic_serial
+                    self.next_serial += 1;
+                    self.next_serial
                 }
             };
             Box::new(ActiveDot {
@@ -790,6 +792,7 @@ impl<'a> ModifierBook<'a> {
             })
         });
         let instance = ModifierInstance {
+            serial: 0,
             link: None,
             state: ActiveModifier {
                 id,
@@ -808,7 +811,9 @@ impl<'a> ModifierBook<'a> {
         &mut self.instances[index]
     }
 
-    pub(crate) fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
+    pub(crate) fn install(&mut self, position: Option<usize>, mut instance: ModifierInstance<'a>) {
+        self.next_serial += 1;
+        instance.serial = self.next_serial;
         use crate::model::Permission;
         self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
             matches!(
@@ -855,6 +860,7 @@ impl<'a> ModifierBook<'a> {
         self.install(
             position,
             ModifierInstance {
+                serial: 0,
                 link: Some(rule),
                 state: source.state,
                 definition: source.definition,
@@ -909,13 +915,13 @@ impl<'a> ModifierBook<'a> {
             .iter_mut()
             .find(|m| m.state.id == id && m.state.source == source)
             .ok_or("missing break status")?;
-        self.next_periodic_serial += 1;
+        self.next_serial += 1;
         instance.break_tick = Some(Box::new(BreakTick {
             element,
             per_stack,
             action,
             ticked: false,
-            serial: self.next_periodic_serial,
+            serial: self.next_serial,
         }));
         Ok(())
     }

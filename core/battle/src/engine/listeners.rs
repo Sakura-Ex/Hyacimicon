@@ -25,12 +25,16 @@ pub(super) struct EventHooks {
     pub(super) expiry: usize,
     /// 即使没有响应，也要检查状态寿命。
     pub(super) ticks_modifiers: bool,
+    pub(super) reacts_modifiers: bool,
 }
 
 impl EventHooks {
     /// 判断此事件是否有分派工作，具体实例的剩余次数在遍历时检查。
     pub(super) fn active(self) -> bool {
-        self.first != usize::MAX || self.expiry != usize::MAX || self.ticks_modifiers
+        self.first != usize::MAX
+            || self.expiry != usize::MAX
+            || self.ticks_modifiers
+            || self.reacts_modifiers
     }
 }
 
@@ -201,6 +205,7 @@ impl<'a, F> Registry<'a, F> {
             first: usize::MAX,
             expiry: usize::MAX,
             ticks_modifiers: false,
+            reacts_modifiers: false,
         }; BattleEvent::COUNT];
         let mut registry = Self {
             performers: std::sync::Arc::new(performers::bind(scenario, units, modifiers)?),
@@ -381,6 +386,17 @@ impl<'a, F> Registry<'a, F> {
             registry.register(Subscription::Trigger(t, source_name));
         }
 
+        for (id, rules) in &mechanics.modifier_triggers {
+            if !mechanics.modifier_definitions.contains_key(id) {
+                return Err(format!("unknown trigger modifier {id}"));
+            }
+            for rule in rules {
+                if rule.event.is_global() {
+                    return Err(format!("modifier {id} requires a unit event"));
+                }
+                registry.by_event[rule.event as usize].reacts_modifiers = true;
+            }
+        }
         registry.value_sources = std::sync::Arc::new(sources);
         Ok(registry)
     }

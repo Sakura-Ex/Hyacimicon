@@ -327,6 +327,27 @@ impl From<UnitId> for EventId {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// 状态持有者是事件主体时，以该状态的原施加者身份执行效果。
+/// 仅响应存活单位自身的事件。事件来源和目标保持原语义。
+///
+/// ```
+/// use battle_core::model::{BattleEvent, Effect, ModifierTrigger, Target};
+/// let listener = ModifierTrigger {
+///     event: BattleEvent::AfterBeingAttacked,
+///     effects: vec![Effect::Energy { amount: 1., target: Target::EventTarget }],
+/// };
+/// assert_eq!(listener.event, BattleEvent::AfterBeingAttacked);
+/// ```
+pub struct ModifierTrigger {
+    /// 监听持有者的单位事件。
+    pub event: BattleEvent,
+    /// 依次执行。SelfUnit 指施加者，受击事件的 EventTarget 指持有者。
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 单位或传统召唤物在匹配事件上执行效果的监听规则。
 ///
 /// `owner` 决定谁执行效果，`subject` 筛选事件主体，`action` 筛选动作。
