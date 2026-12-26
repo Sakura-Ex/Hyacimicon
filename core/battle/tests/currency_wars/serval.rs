@@ -538,3 +538,31 @@ fn named_notes_feed_the_bound_bounce_count_without_leaking_across_forks() {
     );
     assert_eq!(layers(&basic, 0, 3), 0);
 }
+
+#[test]
+fn technique_checks_existing_shock_before_applying_its_own() {
+    for preexisting in [false, true] {
+        let mut b = build(1103);
+        b.technique = true;
+        b.eidolons = 2;
+        let mut s = scene(b, 2);
+        if preexisting {
+            opening(
+                &mut s,
+                "electric",
+                Property::Dot(Element::Thunder),
+                Target::AllEnemies,
+            );
+            let prior = s.mechanics.triggers.pop().unwrap();
+            s.mechanics.register_trigger_at(-93, prior);
+        }
+        hit(&mut s);
+        s.max_av = 1.;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, SERVAL).energy, if preexisting { 8. } else { 0. });
+        close(
+            loss(&r, 0) + loss(&r, 1),
+            5. + if preexisting { 14.4 } else { 0. },
+        );
+    }
+}

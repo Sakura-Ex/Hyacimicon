@@ -375,7 +375,7 @@ fn hp_loss(input: &CharacterBuild, limit: Option<f64>) -> Vec<Effect> {
     effects
 }
 
-fn register(
+pub(crate) fn register(
     scene: &mut CharacterSetup<'_>,
     id: ModifierKey,
     properties: Vec<PropertyChange>,

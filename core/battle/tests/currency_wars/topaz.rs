@@ -384,3 +384,23 @@ fn fire_weakness_and_debt_are_independent_when_the_enemy_is_not_marked() {
     close(target_loss(&r, MID), 11.5);
     close(r.summon_axes[0].remaining_distance, 1000.);
 }
+
+#[test]
+fn an_untargetable_last_enemy_keeps_debt_until_a_replacement_exists() {
+    let mut b = build(BASE, 0.);
+    b.eidolons = 1;
+    let mut s = raw(Front, 1, 400.);
+    s.allies[1].stats.speed = 350.;
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::AllEnemies, None);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(TOPAZ.into()),
+        ..Trigger::new(TOPAZ, BattleEvent::ActionEnd, vec![hide])
+    });
+    let r = play(
+        &install(s, b, 2),
+        &[(0, Skill, Some(FIRST)), (1, Basic, None)],
+    );
+    for name in ["topaz.debt", "topaz.enforced"] {
+        assert!(state(&r, FIRST).modifiers.iter().any(|m| m.id == name));
+    }
+}

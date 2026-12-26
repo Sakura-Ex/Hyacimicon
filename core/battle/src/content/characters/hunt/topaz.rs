@@ -165,7 +165,10 @@ fn debt(
         subject: Some(b.owner.into()),
         ..Trigger::new(b.owner, BattleEvent::Death, cleanup)
     });
-    let refill = mark(b, Target::EnemyRandomUniform);
+    let refill = when(
+        Condition::HasSelectableEnemy,
+        vec![mark(b, Target::EnemyRandomUniform)],
+    );
     scene.add_wave_opening(priority::EnterBattle::CharacterBuff, vec![refill.clone()]);
     for event in [BattleEvent::TurnStart, BattleEvent::ActionStart] {
         scene.add_trigger(Trigger::new(

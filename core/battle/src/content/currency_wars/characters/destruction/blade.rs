@@ -2,11 +2,15 @@
 //! GridFightFrontSkill 03/04/98/99 和 Avatar_GridFight_S2_Ren_00_Ability。
 
 use crate::{
-    content::characters::{destruction::blade as base, n as number, support::when},
+    content::characters::{
+        destruction::blade as base,
+        n as number,
+        support::{grant, revoke, when},
+    },
     content::prelude::{
         priority, Action, ActionKey, ActionKind, AttackType, BattleEvent, BattleRow,
         CharacterBuild, CharacterSetup, Comparison, Condition, Effect, HpStepBonus, LimitScope,
-        RequestKind, SupportCost, Target, Trigger, VariableKey,
+        ModifierKey, RequestKind, SupportCost, Target, Trigger, VariableKey,
     },
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
@@ -17,6 +21,7 @@ use base::CHARGE;
 
 const CHARGE_LIMIT_KEY: u32 = 12050204;
 const LEFT: VariableKey = VariableKey::new(2, "blade.extra_remaining");
+const EXHAUSTED: ModifierKey = ModifierKey::new("blade.extra_exhausted");
 const EXTRA: ActionKey = ActionKey::new("blade.extra");
 const NORMAL: ActionKey = ActionKey::new("blade.charged");
 
@@ -65,7 +70,7 @@ fn recovery(buff: &str, restore: Effect) -> Vec<Effect> {
                     Condition::HasLivingEnemy,
                 ],
             },
-            vec![change(LEFT, -1.), request(EXTRA)],
+            vec![request(EXTRA)],
         ),
     ]
 }
@@ -164,7 +169,10 @@ fn build_front(input: &CharacterBuild) -> Result<BladeFront, String> {
             ]
         },
         triggers: [
-            trigger(BattleEvent::TurnStart, vec![LEFT.set(number(2.0))]),
+            trigger(
+                BattleEvent::TurnStart,
+                vec![LEFT.set(number(2.0)), revoke(EXHAUSTED)],
+            ),
             trigger(BattleEvent::HpLost, vec![low_hp, charge(limit)]),
             Trigger::new(owner, BattleEvent::TurnStart, vec![retry.clone()]),
             Trigger::new(owner, BattleEvent::WaveStart, vec![retry]),
@@ -187,7 +195,15 @@ fn pursuit(input: &CharacterBuild, id: ActionKey, ratio: f64) -> Action {
     // 两种追击的自耗仍按录像约定占用本行动充能次数。
     let mut effects = vec![charge_once(vec![])];
     if id == EXTRA {
-        effects.push(base::consume(0.1));
+        // Free_Phase01 在执行时扣次。最后一次先关闭后续排队动作，再处理自身耗血。
+        effects.extend([
+            change(LEFT, -1.),
+            when(
+                compare(LEFT, Comparison::Equal, 0.),
+                vec![grant(EXHAUSTED, Target::SelfUnit)],
+            ),
+            base::consume(0.1),
+        ]);
     }
     for share in [0.33, 0.33, 0.34] {
         effects.extend(base::hit(
@@ -286,6 +302,12 @@ pub(crate) fn install(
     scene.set_variable(LEFT, 2.)?;
     let kit = build_front(input)?;
     scene.install_blade_front_talents(kit)?;
+    base::register(scene, EXHAUSTED, vec![], 1, None)?;
+    if !scene.require_action_modifier(EXTRA.name(), EXHAUSTED.name(), false) {
+        return Err(format!(
+            "conflicting Blade extra attack requirement for {owner:?}"
+        ));
+    }
     scene.add_action(ultimate(input, multiplier));
     scene.set_panel_base(Some(strength), None, 0.5, 0.05)?;
     scene.add_trigger(Trigger {

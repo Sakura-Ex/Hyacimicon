@@ -325,10 +325,10 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(),
             true,
             hit(input, ContextTarget, AttackType::Maze, 0.5, 0.),
         );
-        // 随机单体直伤后全体判定触电，留给后续攻击触发天赋。
+        // DamagePerformFinish 先让天赋结算已有触电，再给全体判定秘技触电。
         scene.add_opening(
             priority::EnterBattle::CharacterDamage,
-            vec![damage, apply(MAZE, AllEnemies)],
+            vec![damage, Effect::AttackFinish, apply(MAZE, AllEnemies)],
         );
     }
     Ok(())

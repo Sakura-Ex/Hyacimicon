@@ -40,8 +40,8 @@ fn wound_and_life_drain_chain_two_extras_at_unchanged_panel_hp() {
     let mut s = encounter();
     for (limit, stacks, remaining, av) in [
         (4, 5, 0.0, 125.0),
-        (5, 6, 1.0, 200.0),
-        (6, 7, 0.0, 200.0),
+        (5, 6, 2.0, 200.0),
+        (6, 7, 1.0, 200.0),
         (7, 8, 0.0, 200.0),
         (8, 8, 0.0, 250.0),
     ] {
@@ -95,7 +95,7 @@ fn wound_and_life_drain_keep_chaining_with_a_relaxed_limit() {
     close(r.elapsed_av, 200.0);
     assert_eq!(r.actions, 37);
     close(b.hp, 2529.9);
-    close(b.dynamic_values[&"blade.extra_remaining".into()], 67.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 68.0);
     assert_eq!(
         b.modifiers
             .iter()
@@ -174,7 +174,7 @@ fn threshold_is_strict_and_zero_recovers_before_incapacitation() {
     let b = state(&r, BLADE);
     assert!(b.alive);
     close(b.hp, 1000.0);
-    close(b.dynamic_values[&"blade.extra_remaining".into()], 1.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 2.0);
     close(b.dynamic_values[&"blade.charge".into()], 1.0);
 }
 
@@ -336,5 +336,18 @@ fn front_stars_scale_both_the_hit_and_the_low_hp_bonus() {
         let blade = state(&result, BLADE);
         close(blade.hp, 900.);
         close(blade.dynamic_values[&"blade.charge".into()], 1.);
+    }
+}
+
+#[test]
+fn recovery_spends_each_free_attack_at_execution_even_when_three_are_requested() {
+    let mut s = scene(vec![cost(1.); 3], 2);
+    for (actions, left) in [(1, 2.), (2, 1.), (3, 0.)] {
+        s.max_actions = actions;
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, BLADE).dynamic_values[&"blade.extra_remaining".into()],
+            left,
+        );
     }
 }
