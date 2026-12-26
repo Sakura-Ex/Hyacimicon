@@ -10,7 +10,7 @@ use account_core::{
         conversion::{convert_playable_account, ConversionRequest},
         PlayableAccount,
     },
-    reference::PlayableData,
+    reference::{Element as AccountElement, PlayableData},
     RawAccount, RAW_ACCOUNT_SCHEMA_VERSION,
 };
 use battle_core::{
@@ -58,6 +58,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
     for (id, pieces, attr, value) in [
         ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
         ("103", 2, Attribute::DefensePercent, 0.15),
+        ("110", 2, Attribute::WindDamageBoost, 0.10),
         ("308", 2, Attribute::EnergyRegenerationRate, 0.05),
         ("301", 2, Attribute::AttackPercent, 0.12),
         ("304", 2, Attribute::DefensePercent, 0.15),
@@ -269,6 +270,22 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     hero.stats.defense = panel.defense.total();
     hero.stats.healing_bonus = panel.outgoing_healing_boost;
     let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 60.)]]);
+    for (account_element, element) in [
+        (AccountElement::Wind, Element::Wind),
+        (AccountElement::Lightning, Element::Thunder),
+    ] {
+        if let Some(&value) = panel.elemental_damage_boost.get(&account_element) {
+            s.mechanics
+                .element_profiles
+                .entry(UnitId(0))
+                .or_insert_with(|| battle_core::elements::ElementProfile {
+                    damage_bonus: BTreeMap::new(),
+                    resistance: BTreeMap::new(),
+                })
+                .damage_bonus
+                .insert(element, value);
+        }
+    }
     s.mechanics.base_attack.insert(UnitId(0), panel.attack.base);
     s.mechanics
         .base_defense
@@ -297,6 +314,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
         ("304", 2),
         ("307", 2),
         ("311", 2),
+        ("110", 4),
     ] {
         for pieces in 0..=required {
             for active in [true, false] {
@@ -361,5 +379,27 @@ fn fire_hit(break_effect: f64) -> Effect {
             break_effect,
         },
         target: Target::AllEnemies,
+    }
+}
+
+fn neutral_target(s: &mut Scenario) {
+    s.mechanics.element_profiles.insert(
+        s.waves[0][0].id,
+        battle_core::elements::ElementProfile {
+            damage_bonus: BTreeMap::new(),
+            resistance: BTreeMap::from([(Element::Wind, 0.), (Element::Thunder, 0.)]),
+        },
+    );
+}
+
+fn elemental_hit(element: Element, ratio: f64, flat: f64) -> Effect {
+    Effect::ElementalDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: ratio },
+        flat: Expression::Constant { value: flat },
+        element: battle_core::elements::DamageElement::Fixed { element },
+        attack_type: AttackType::Direct,
+        can_crit: false,
+        target: Target::EnemyLowestHp,
     }
 }

@@ -5,7 +5,7 @@
 ## 装配
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
-2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。 削韧动作的 `BreakDamage.break_effect` 接收账号击破特攻。
+2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。 削韧动作的 `BreakDamage.break_effect` 接收账号击破特攻。 元素增伤写进穿戴者的 `ElementProfile.damage_bonus`。
 3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
@@ -23,6 +23,7 @@
 | [304 筑城者的贝洛伯格](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L483-L506) | 二件防御力 +15% | 实时效果命中 ≥50% 时，另加防御力白值的 15%。 | [Ability53041](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4154) |
 | [307 盗贼公国塔利亚](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L558-L581) | 二件击破特攻 +16% | 实时速度 ≥145 时，击破特攻另加 20%。 | [Ability53071](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4589) |
 | [311 苍穹战线格拉默](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L793-L822) | 二件攻击力 +12% | 实时速度 ≥135 时增伤 12%，达到 160 后改为 18%。 | [Ability53111](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L5598) |
+| [110 晨昏交界的翔鹰](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L302-L331) | 二件风属性伤害 +10% | 穿戴者施放终结技后，四件使自身行动提前 25%。 | [Ability51101](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L886) |
 
 ## 验证
 

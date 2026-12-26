@@ -1,6 +1,7 @@
 //! 在阵容装配阶段将套装的动态效果登记到 [`Scenario`]，由战斗会话执行。
 //! 账号面板已包含常驻属性。用 [`RelicLoadout::install`] 为每位参战者登记整份配装。
 
+mod cavern;
 mod planar;
 
 use std::collections::BTreeMap;
@@ -163,6 +164,7 @@ impl RelicLoadout<'_> {
                 }],
             );
         }
+        self.cavern_triggers(scene, owner);
         install_passerby(scene, wearer, self.counts)
     }
 }
