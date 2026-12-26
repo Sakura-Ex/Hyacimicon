@@ -114,7 +114,7 @@ fn break_ends_only_the_affected_members_phase() {
 }
 
 #[test]
-fn progress_tracks_the_total_even_with_additive_stacks() {
+fn progress_tracks_the_total_across_stack_modes() {
     let mut s = scene();
     s.max_av = 101.;
     s.mechanics
@@ -122,14 +122,18 @@ fn progress_tracks_the_total_even_with_additive_stacks() {
         .get_mut("shared")
         .unwrap()
         .threshold = 3;
-    s.mechanics
-        .modifier_definitions
-        .get_mut("count")
-        .unwrap()
-        .stack_mode = StackMode::AddBySource;
-    let r = simulate(&s, 0).unwrap();
-    for id in [UnitId(1), UnitId(2)] {
-        assert_eq!(state(&r, id).modifiers[0].stacks, 2);
+    for mode in [StackMode::AddBySource, StackMode::Independent] {
+        s.mechanics
+            .modifier_definitions
+            .get_mut("count")
+            .unwrap()
+            .stack_mode = mode;
+        let r = simulate(&s, 0).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let marks = &state(&r, id).modifiers;
+            assert_eq!(marks.len(), 1);
+            assert_eq!(marks[0].stacks, 2);
+        }
     }
 }
 
