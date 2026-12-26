@@ -472,3 +472,50 @@ fn giant_tree_heals_at_the_highest_live_wearer_speed_tier() {
         close(state(&settle(&s), UnitId(0)).hp, 500. + total);
     }
 }
+
+fn spend(points: f64) -> Effect {
+    Effect::SkillPoints {
+        amount: Expression::Constant { value: -points },
+    }
+}
+
+#[test]
+fn livestream_counts_actual_costs_from_the_wearer_only() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+    // 先支付施放费用，再按实际余额扣点。队友在同回合扣掉的点数不计入。
+    for (cost, ally_spend, deduction, expected) in [
+        (1, 0., 2., 98.),
+        (0, 0., 4., 98.),
+        (1, 1., 2., 66.),
+        (0, 1., 3., 66.),
+    ] {
+        let mut s = dressed("synthetic-outer", "324", 200.);
+        s.allies.push(unit(UnitId(1), 50.));
+        crate::common::number_enemies(&mut s);
+        let mut skill = action("pay", vec![spend(deduction), stat_hit(CritDamage)]);
+        skill.kind = ActionKind::Skill;
+        skill.sp_cost = cost;
+        s.allies[0].actions = vec![skill, crate::common::idle()];
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(1),
+            BattleEvent::ActionStart,
+            vec![spend(ally_spend)],
+        ));
+        let result = settle(&s);
+        assert_eq!(result.ally_skill_points, 0);
+        close(1000. - state(&result, UnitId(2)).hp, expected);
+    }
+}
+
+#[test]
+fn livestream_resets_at_turn_start_and_lasts_three_wearer_turns() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+    // 每回合消耗 1 点不能跨回合累加。首回合消耗 3 点时，第四次出手已无加成。
+    for (cost, total) in [(1., 264.), (3., 360.)] {
+        let mut s = dressed("synthetic-outer", "324", 200.);
+        s.waves[0][0].stats.speed = 20.;
+        s.allies[0].actions[0].effects = vec![spend(cost), stat_hit(CritDamage)];
+        s.max_actions = 4;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, total);
+    }
+}

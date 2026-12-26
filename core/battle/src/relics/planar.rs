@@ -73,6 +73,7 @@ pub(super) struct PlanarBuffs {
     sigonia: Option<String>,
     bone: Option<String>,
     tree: Option<String>,
+    livestream: Option<String>,
     institute: Option<String>,
 }
 
@@ -102,6 +103,7 @@ impl RelicLoadout<'_> {
             sigonia: personal("313")?,
             bone: personal("319")?,
             tree: personal("320")?,
+            livestream: personal("324")?,
             institute: personal("328")?,
         })
     }
@@ -171,6 +173,9 @@ impl RelicLoadout<'_> {
         if let Some(id) = buffs.tree {
             let bonus = speed_tiers((135.0, 0.12), (180.0, 0.20));
             share_with_memosprite(scene, owner, id, live(Attribute::HealingBonus, bonus))?;
+        }
+        if let Some(id) = buffs.livestream {
+            livestream(scene, owner, id)?;
         }
         // 寰宇生研院只在角色开战增益阶段读取能量上限。系数保留套装表原值。
         if let Some(id) = buffs.institute {
@@ -261,4 +266,64 @@ impl RelicLoadout<'_> {
         }
         Ok(())
     }
+}
+
+/// 天国@直播间在每次自然回合开始时开放计数，只累计穿戴者本人的实付。
+/// 首次回合开始前不计数，达到门槛后本回合不再刷新。
+fn livestream(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), String> {
+    use crate::model::EventValue;
+
+    let buff = personal_buff(
+        scene,
+        id,
+        Property::CritDamage,
+        number(0.32),
+        1,
+        Some(Lifetime {
+            event: BattleEvent::TurnEnd,
+            unit: TickUnit::Owner,
+            ticks: 3,
+        }),
+    )?;
+    const SPENT: &str = "relics/324/spent";
+    let spent = Expression::VariableOrDefault {
+        key: SPENT.into(),
+        default: 3.0,
+    };
+    let record = |value| Effect::SetDynamicValue {
+        key: SPENT.into(),
+        value,
+        target: Target::SelfUnit,
+    };
+    let below_limit = Condition::Compare {
+        left: spent.clone(),
+        comparison: Comparison::Less,
+        right: number(3.0),
+    };
+    let add_cost = record(Expression::Add {
+        left: Box::new(spent.clone()),
+        right: Box::new(Expression::Event {
+            field: EventValue::ResourceAmount,
+        }),
+    });
+    let reached = Condition::Compare {
+        left: spent,
+        comparison: Comparison::GreaterEqual,
+        right: number(3.0),
+    };
+    scene.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::TurnStart,
+        vec![record(number(0.0))],
+    ));
+    scene.mechanics.register_trigger(on_owner(
+        owner,
+        BattleEvent::SkillPointsSpent,
+        Effect::Conditional {
+            condition: below_limit,
+            then_effects: vec![add_cost, when(reached, buff)],
+            else_effects: vec![],
+        },
+    ));
+    Ok(())
 }
