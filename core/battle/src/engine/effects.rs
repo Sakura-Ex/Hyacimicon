@@ -58,18 +58,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let summon = template.ok_or_else(|| format!("missing single-use summon {action:?}"))?;
-        self.enqueue_summon(owner, summon)
+        self.enqueue_summon(owner, summon, state::TargetPolicy::Normal)
     }
 
-    fn enqueue_summon(&mut self, owner: UnitId, summon: SummonId) -> Result<(), String> {
+    fn enqueue_summon(
+        &mut self,
+        owner: UnitId,
+        summon: SummonId,
+        target_policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         self.enqueue(Pending {
             actor: owner,
             summon: Some(summon),
             kind: RequestKind::FollowUp,
             action: Some(ActionId(0)),
             primary_target: None,
-            target_policy: state::TargetPolicy::Normal,
+            target_policy,
         })
+    }
+
+    fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {
+        if target.is_some_and(|i| {
+            actor == i || self.units[actor.index()].ally != self.units[i.index()].ally
+        }) {
+            return true;
+        }
+        let owner = self.memosprite_owner(actor).unwrap_or(actor);
+        !self.units[owner.index()]
+            .modifiers
+            .restricted(Permission::AdvanceOthers)
+            || target.is_some_and(|i| owner == self.memosprite_owner(i).unwrap_or(i))
     }
 
     /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
@@ -124,6 +142,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<(), String> {
+        if fraction > 0. && !self.allows_advance(_actor, Some(self.axes[axis].unit())) {
+            return Ok(());
+        }
         if self.axes[axis].dormant && self.axes[axis].speed == 0. {
             return Ok(());
         }
@@ -397,7 +418,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    fn effect_step(
+    pub(super) fn effect_step(
         &mut self,
         affects_speed: bool,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -561,6 +582,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 immediate,
             } => self.deploy_single_use_summon(actor, id.into(), immediate)?,
+            Effect::ResumeSummon => {
+                let mut active = self.summons.iter().enumerate().filter(|(_, summon)| {
+                    let axis = &self.axes[summon.axis];
+                    axis.unit() == actor
+                        && axis.active(&self.units)
+                        && !matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+                });
+                if let Some((index, _)) = active.next() {
+                    if active.next().is_some() {
+                        return Err("resume requires one active permanent summon".into());
+                    }
+                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::ResumeSummon)?;
+                }
+            }
             Effect::ControlSummon {
                 ref id,
                 active,
@@ -601,7 +636,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
                 if immediate && active {
-                    self.enqueue_summon(actor, SummonId(index))?;
+                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::Normal)?;
                 }
             }
             Effect::DismissSummon => {
@@ -703,6 +738,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::AdvanceMoment { fraction } => {
                 if !(0.0..=1.).contains(&fraction) {
                     return Err("invalid moment advance".into());
+                }
+                if !self.allows_advance(actor, None) {
+                    return Ok(());
                 }
                 let (index, axis) = self
                     .axes
@@ -1323,7 +1361,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::ActImmediately => self.make_unit_ready(actor)?,
             Effect::MakeTargetReady { target } => {
                 for recipient in self.targets(actor, action, target)? {
-                    self.make_unit_ready(recipient)?;
+                    if self.allows_advance(actor, Some(recipient)) {
+                        self.make_unit_ready(recipient)?;
+                    }
                 }
             }
             Effect::SetLocalVariable { id, ref value } => {
@@ -1567,6 +1607,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .iter()
                         .any(|&id| id == self.units[recipient.index()].spec.rule_id)
                     {
+                        continue;
+                    }
+                    if !self.allows_advance(actor, Some(recipient)) {
                         continue;
                     }
                     self.advance_with_summons(recipient)?;

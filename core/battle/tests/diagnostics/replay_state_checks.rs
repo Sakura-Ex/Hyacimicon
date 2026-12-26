@@ -12,6 +12,7 @@ use battle_core::{
 use common::{action, damage, scenario, unit};
 use serde_json::{json, Value};
 
+#[cfg(not(feature = "roster"))]
 #[test]
 fn core_rejects_roster_inputs_instead_of_dropping_rules() {
     let s = scenario(
@@ -387,4 +388,38 @@ fn settlement_counts_defeated_instances_and_honors_unentered_enemy_weights() {
             format!("settlement weight refers to non-enemy unit {invalid}")
         );
     }
+}
+
+#[cfg(feature = "roster")]
+#[test]
+fn changing_diagnostic_names_preserves_fingerprint_trace_and_rules() {
+    use battle_core::content::{TeamBuild, UnitCatalog, UnitDefinition};
+
+    let mut scene = scenario(vec![], vec![vec![unit(UnitId(1), 1.)]]);
+    scene.max_actions = 1;
+    let build = UnitDefinition::new(1107, unit(UnitId(0), 100.).stats);
+    scene
+        .install_units(&[build], TeamBuild::default(), UnitCatalog::default())
+        .unwrap();
+    let original = file(&scene);
+    let mut value = serde_json::to_value(&scene).unwrap();
+    let parse =
+        |value: &Value| ScenarioFile::from_slice(&serde_json::to_vec(value).unwrap()).unwrap();
+    let name = &mut value["mechanics"]["characters"]["names"]["0"]["character"];
+    assert!(name.is_string());
+    *name = json!("展示名");
+    let renamed = parse(&value);
+    let restored = serde_json::to_value(&renamed.battle).unwrap();
+    assert_eq!(
+        restored["mechanics"]["characters"]["names"]["0"]["character"],
+        "展示名"
+    );
+    assert_eq!(original.fingerprint, renamed.fingerprint);
+    let simulate = |file: &ScenarioFile| {
+        serde_json::to_value(battle_core::diagnostics::simulate(&file.battle, 42, true).unwrap())
+            .unwrap()
+    };
+    assert_eq!(simulate(&original), simulate(&renamed));
+    value["max_actions"] = json!(2);
+    assert_ne!(original.fingerprint, parse(&value).fingerprint);
 }

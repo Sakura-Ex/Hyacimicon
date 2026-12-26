@@ -1302,14 +1302,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
         let s = &self.summons[i.0];
-        self.execute_action(
-            self.axes[s.axis].unit(),
-            s.action,
-            None,
-            Some(i),
-            CastMode::Normal,
-            None,
-        )
+        let owner = self.axes[s.axis].unit();
+        if self.units[owner.index()]
+            .modifiers
+            .delta(Property::SummonRequiresUncontrolledOwner)?
+            > 0.
+            && !self.can_rescue(owner)
+        {
+            return Ok(());
+        }
+        self.execute_action(owner, s.action, None, Some(i), CastMode::Normal, None)
     }
     fn execute_action(
         &mut self,

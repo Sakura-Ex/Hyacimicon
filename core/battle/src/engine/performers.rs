@@ -39,6 +39,9 @@ pub(super) struct Index<'a> {
     pub(super) unit_cast: Reactions<'a, Cast>,
     pub(super) punchlines: Reactions<'a, Punchlines>,
     pub(super) banger: Reactions<'a, Banger>,
+    pub(super) energy: Reactions<'a, Energy>,
+    pub(super) transfers: Vec<(UnitId, f64, f64)>,
+    pub(super) banger_expired: Reactions<'a, BangerExpired>,
     pub(super) spent: Reactions<'a, Spent>,
     pub(super) control: Reactions<'a, Control>,
     pub(super) resume: Vec<(UnitId, Continuation)>,
@@ -176,6 +179,11 @@ pub(super) fn bind<'a>(
                 Rule::UnitCast(h) => index.unit_cast.push((owner, base, h)),
                 Rule::Punchlines(h) => index.punchlines.push((owner, base, h)),
                 Rule::Banger(h) => index.banger.push((owner, base, h)),
+                Rule::Energy(h) => index.energy.push((owner, base, h)),
+                Rule::TransferBanger { fraction, bonus } => {
+                    index.transfers.push((owner, fraction, bonus))
+                }
+                Rule::BangerExpired(h) => index.banger_expired.push((owner, base, h)),
                 Rule::Spent(h) => index.spent.push((owner, base, h)),
                 Rule::Control(h) => index.control.push((owner, base, h)),
                 Rule::Continue(h) => index.resume.push((owner, h)),

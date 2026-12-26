@@ -442,6 +442,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if amount == 0. {
             return Ok(());
         }
+        // 转入方向严格按参演编号递增。同一批好活仅对留在持有者身上的份额触发获得事件。
+        let mut amount = amount;
+        for i in 0..self.listeners.performers.transfers.len() {
+            let (owner, fraction, bonus) = self.listeners.performers.transfers[i];
+            if owner == actor || !self.units[owner.index()].alive() {
+                continue;
+            }
+            let number = |id: UnitId| {
+                self.input
+                    .mechanics
+                    .aha_moment
+                    .as_ref()?
+                    .performers
+                    .iter()
+                    .find(|p| p.owner == id)
+                    .map(|p| p.number)
+            };
+            if let (Some(from), Some(to)) = (number(actor), number(owner)) {
+                if from < to {
+                    let moved = amount * fraction;
+                    amount -= moved;
+                    self.gain_banger(owner, moved)?;
+                    if bonus > 0. {
+                        self.gain_banger(owner, moved * bonus)?;
+                    }
+                }
+            }
+        }
         let _total = finite(self.banger(actor) + amount, "banger")?;
         let turns = self.elation_rules(actor).banger_turns();
         // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
@@ -482,13 +510,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) {
-        self.independents.bangers.retain_mut(|(id, _, left)| {
+    fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) -> Result<(), String> {
+        let mut expired = 0.;
+        self.independents.bangers.retain_mut(|(id, amount, left)| {
             if *id == actor {
                 *left -= 1;
+                if *left == 0 {
+                    expired += *amount;
+                }
             }
             *left > 0
         });
+        if expired > 0. {
+            self.unit_event(None, super::performers::BangerExpired(expired), Some(actor))?;
+        }
+        Ok(())
     }
 
     /// 取仍在场的参战角色持有的最高好活当赏。多份状态先逐人合并，再取最高值。

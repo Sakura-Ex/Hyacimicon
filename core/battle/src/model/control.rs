@@ -6,6 +6,10 @@ pub enum Permission {
     Action,
     /// 限制期间禁止行动并暂停本人的自然行动条。召唤物轴和关联计时条继续推进。
     Timeline,
+    /// 暂停本人的自然行动条，保留终结技等插入动作。
+    NaturalTurn,
+    /// 禁止持有者与其召唤物拉动其他友方的行动条，仍可拉动自身。
+    AdvanceOthers,
     Skill,
     Ultimate,
     FollowUp,

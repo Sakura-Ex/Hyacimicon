@@ -1,6 +1,7 @@
 //! 内置自动战斗。选招只读战况，执行时按需从目标随机流抽选加分者。
 //! 角色用场景配置提供偏好。外部策略可以独立选择任何合法操作。
 use super::*;
+use crate::model::ChargeAdvance;
 
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn automatic_operation(
@@ -69,11 +70,8 @@ impl<F: DamageFormula> State<'_, F> {
                     return false;
                 }
             }
-            if rule.needs_energy
-                && !self.candidates(actor, true).any(|i| {
-                    self.accepts_primary(actor, op.action, i)
-                        && self.can_restore_ally_energy(actor, i)
-                })
+            if (rule.needs_energy || selection.auto_target_lock.is_some())
+                && self.automatic_allies(actor, op.action).next().is_none()
             {
                 return false;
             }
@@ -262,7 +260,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let friendly = self.targets_allies(actor, id);
         if friendly {
-            return self.preferred_ally(actor, id);
+            return Ok(self.preferred_ally(actor, id)?.or_else(|| {
+                self.lowest_hp_among(
+                    self.candidates(actor, true)
+                        .filter(|&i| self.accepts_primary(actor, id, i)),
+                )
+            }));
         }
         let preferred = if self.units[actor.index()].ally {
             if let Some(rule) = selection.enemy {
@@ -294,21 +297,77 @@ impl<F: DamageFormula> State<'_, F> {
         actor != target && unit.energy < unit.spec.max_energy
     }
 
+    fn automatic_allies(&self, actor: UnitId, id: ActionId) -> impl Iterator<Item = UnitId> + '_ {
+        let selection = self.selection(actor, id);
+        let needs_energy = selection.ally.is_some_and(|rule| rule.needs_energy);
+        let lock = selection.auto_target_lock;
+        self.candidates(actor, true).filter(move |&i| {
+            self.accepts_primary(actor, id, i)
+                && (!needs_energy || self.can_restore_ally_energy(actor, i))
+                && !lock.is_some_and(|key| self.units[i.index()].modifiers.has_source(key, actor))
+        })
+    }
+
+    fn advance_delay(&self, target: UnitId) -> f64 {
+        self.units[target.index()]
+            .axis
+            .map(|index| &self.axes[index])
+            .filter(|axis| axis.active(&self.units) && axis.speed > 0.)
+            .map_or(0., |axis| axis.remaining / axis.speed)
+    }
+
+    fn charge_advance_score(
+        &self,
+        target: UnitId,
+        mode: ChargeAdvance,
+        weight: f64,
+        team_power: f64,
+        bonus: f64,
+    ) -> (bool, f64) {
+        let unit = &self.units[target.index()];
+        let normal = unit.spec.max_energy > 0.;
+        let charge = if !normal {
+            // 独立资源没有普通能量进度，按未满档乘特殊资源系数。
+            100. * 0.1
+        } else if unit.energy < unit.spec.max_energy {
+            100.
+        } else {
+            1.
+        };
+        let delay = self.advance_delay(target);
+        let score = delay + charge + bonus;
+        match mode {
+            // 普通能量目标存在时优先这一组。全员使用独立资源时仍能选人。
+            ChargeAdvance::DamageCarry => (normal, 10. * weight.clamp(0., 100.) + score),
+            ChargeAdvance::TeamPower => {
+                let share = if team_power > 0. {
+                    weight.max(0.) / team_power
+                } else {
+                    0.
+                };
+                let score = 10. * (60. + 40. * share) + score;
+                (
+                    true,
+                    if delay <= 0. {
+                        score * 0.00010000006
+                    } else {
+                        score
+                    },
+                )
+            }
+        }
+    }
+
     fn preferred_ally(&mut self, actor: UnitId, id: ActionId) -> Result<Option<UnitId>, String> {
         let action = self.units[actor.index()].spec.actions.get(id);
         let selection = self.selection(actor, id);
         let rule = selection.ally;
-        let needs_energy = rule.is_some_and(|r| r.needs_energy);
         let preference = selection.preference;
         let promoted = preference
             .and_then(|p| p.promoted.as_ref())
             .filter(|_| self.elation_promoted(actor));
         let random = if let Some(bonus) = preference.and_then(|p| p.random_bonus) {
-            let mut ids: Vec<_> = self
-                .candidates(actor, true)
-                .filter(|&i| self.accepts_primary(actor, id, i))
-                .filter(|&i| !needs_energy || self.can_restore_ally_energy(actor, i))
-                .collect();
+            let mut ids: Vec<_> = self.automatic_allies(actor, id).collect();
             if ids.is_empty() {
                 return Ok(None);
             }
@@ -322,33 +381,47 @@ impl<F: DamageFormula> State<'_, F> {
         let selection = self.selection(actor, id);
         let weights = selection.weights.or_else(|| preference.map(|p| &p.weights));
         if weights.is_none() && rule.is_none() {
-            return Ok(self.lowest_hp_target(actor, true));
+            return Ok(None);
         }
-        let mut best = None;
-        for i in self.candidates(actor, true) {
-            if !self.accepts_primary(actor, id, i)
-                || (needs_energy && !self.can_restore_ally_energy(actor, i))
-            {
-                continue;
-            }
-            let weight = weights
+        let mode = rule.and_then(|r| r.charge_advance);
+        let weight_for = |i: UnitId| {
+            weights
                 .and_then(|w| w.get(&self.units[i.index()].spec.rule_id))
                 .copied()
-                .unwrap_or_default();
-            let weight = weight
-                + promoted
-                    .filter(|(owner, _)| *owner == self.units[i.index()].spec.rule_id)
-                    .map_or(0., |(_, bonus)| *bonus);
-            let mut weight = weight
-                + random
-                    .filter(|(target, _)| *target == i)
-                    .map_or(0., |(_, bonus)| bonus);
+                .unwrap_or_default()
+        };
+        let team_power = if matches!(mode, Some(ChargeAdvance::TeamPower)) {
+            finite(
+                self.living_participants()
+                    .map(|i| weight_for(i).max(0.))
+                    .sum(),
+                "team power",
+            )?
+        } else {
+            0.
+        };
+        let mut best = None;
+        for i in self.automatic_allies(actor, id) {
+            let weight = weight_for(i);
+            let promotion = promoted
+                .filter(|(owner, _)| *owner == self.units[i.index()].spec.rule_id)
+                .map_or(0., |(_, bonus)| *bonus);
+            let draw = random
+                .filter(|(target, _)| *target == i)
+                .map_or(0., |(_, bonus)| bonus);
+            let (preferred, mut weight) = match mode {
+                Some(mode) => {
+                    self.charge_advance_score(i, mode, weight, team_power, promotion + draw)
+                }
+                None => (true, weight + promotion + draw),
+            };
             for &(key, add, multiply) in &selection.bonuses {
                 if self.units[i.index()].modifiers.has_source(key, actor) {
                     weight = (weight + add) * multiply;
                 }
             }
             let score = (
+                preferred,
                 finite(weight, "ally score")?,
                 self.total(i, Attribute::Attack)?,
             );

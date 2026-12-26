@@ -324,6 +324,9 @@ pub enum Effect {
     MaxHpTrueDamage { ratio: f64, target: Target },
     /// 启用同一主人指定动作的空闲召唤轴。立即行动或轴位已满时直接排队。
     DeploySingleUseSummon { action: String, immediate: bool },
+    /// 令施放者唯一在场的常驻召唤物插入一次行动，保留自然行动距离。
+    /// 同一召唤物已有待执行的续击时保留最早请求。其他即时行动各自排队。
+    ResumeSummon,
     /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
     DismissSummon,
     /// 切换常驻召唤物在场状态，或令已在场的召唤物插入一次行动。
@@ -1167,6 +1170,17 @@ pub enum Condition {
     },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。
+    AlliedSource {
+        // 传统召唤轴沿用主人阵位，忆灵按自身阵位检查。
+        row: Option<BattleRow>,
+    },
+    /// 指定单位或其召唤主人持有当前监听者施加的状态时成立。
+    OwnerHasModifier {
+        // 召唤轴和忆灵按主人查询，来源限定为当前监听者。
+        target: Target,
+        id: String,
+    },
     /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。
     EventSourceIsEnemy,
     /// 当前逐目标作用域的接收者是事件来源。
@@ -1203,6 +1217,8 @@ pub enum Condition {
     IsNormalEnemy { target: Target },
     /// 目标身上存在可解除的负面状态，含控制和击破。
     HasDispellableDebuff { target: Target },
+    /// 目标持有负值的速度百分比或固定速度修饰器。
+    Slowed { target: Target },
     /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
     EventTargetOnRow { row: BattleRow },
     /// 当前持有者具备发起追加攻击的权限。
@@ -1219,6 +1235,14 @@ pub enum Condition {
     TeamAttackHitEnemy,
     /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
     AttackIncludesFollowUp,
+    /// 当前命中属于追加攻击，包含同时视作追加攻击的其他动作。
+    IncomingFollowUp,
+    /// 当前自然回合由本单位名下的召唤物发起。
+    OwnSummonTurn,
+    /// 当前动作由我方忆灵或其他队员的传统召唤物施放。
+    OtherAlliedSummonAction,
+    /// 本组攻击命中过持有指定来源标记的目标。按命中时的状态判断，目标随后阵亡仍计入。
+    GroupHitOwnedModifier { id: String, follow_up: bool },
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
     EnemyAttackHitFront,
     /// 敌方整次攻击命中过前台阵容角色，忆灵单独受击时不成立。

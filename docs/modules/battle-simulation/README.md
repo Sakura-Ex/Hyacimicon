@@ -4,9 +4,53 @@
 
 ## 规则与执行
 
-[场景模型](../../../core/battle/src/model.rs)定义动作、监听器和联动接口。建场时通过 `Bindings` 读取规则，独立引擎使用[空规则集](../../../core/battle/src/empty.rs)。[战斗会话](../../../core/battle/src/engine/session.rs)按分支复制联动状态。
+[场景模型](../../../core/battle/src/model.rs)定义动作、监听器和联动接口。建场时通过 `Bindings` 读取规则，关闭角色特性时使用[空规则集](../../../core/battle/src/empty.rs)。[战斗会话](../../../core/battle/src/engine/session.rs)按分支复制联动状态。
 
-手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。回放加载会拒绝依赖外部角色配置的场景。
+手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。关闭角色特性时，回放加载会拒绝依赖外部角色配置的场景。
+
+## 独立构建战斗核心
+
+默认特性 `roster` 提供角色注册、整队组装和玩法角色。手写场景直接提供动作和效果，关闭默认特性即可单独构建战斗核心。作为依赖使用时设置 `default-features = false`。诊断和回放可单独开启，含角色专属配置的输入会被拒绝。
+
+```powershell
+cargo test --locked -p battle-core --no-default-features
+cargo test --locked -p battle-core --no-default-features --features diagnostics
+```
+
+## 新增角色或规则
+
+战斗保留一个 crate。调用方从 `battle_core::model` 读取场景类型，从 `battle_core::content` 导入角色与整队组装接口。[入口](../../../core/battle/src/lib.rs)按构建特性选用内置角色或空规则集。
+
+- [content](../../../core/battle/src/content.rs) 管理整队组装、基础角色和玩法形态。角色在这里读取养成配置，生成动作、数值和规则。
+- [model](../../../core/battle/src/model.rs) 定义核心所需的场景、结果和规则接口。建场时通过 `Bindings` 读取监听器并绑定联动实例。
+- [engine](../../../core/battle/src/engine.rs) 处理战斗结算。联动的可变状态随战斗分支复制。内容通过回调读取战况和请求操作，不能直接操作引擎状态。
+
+星神压轴的场景字段 `mechanics.finale` 保存解析后的 `FinaleRules`。回放会重新核对参演者、指定动作和联动主人。
+
+[边界测试](../../../core/battle/tests/boundaries.rs)检查引用方向。独立验收时可在副本中移走 `src/content.rs` 和 `src/content/`，再执行上面的两条命令。
+
+### 装配角色、光锥和遗器
+
+在友方列表为空的场景上调用 `Scenario::install_units`。每位队员提供一份 [UnitDefinition](../../../core/battle/src/content/assembly/units.rs)，数组顺序就是阵容顺序。角色图鉴编号用于查表。装配自动按顺序给队友编号，`TeamBuild` 中的队友引用填 `UnitId(输入下标)`。手写敌人从 `UnitId(units.len())` 开始，按波次和波内顺序连续编号。
+
+```rust
+let mut clara = UnitDefinition::new(1107, stats);
+clara.character.eidolons = 1;
+clara.initial_energy = Some(0.);
+scene.install_units(&[clara], TeamBuild::default(), UnitCatalog::default())?;
+```
+
+构造时默认满生命。初始能量为 `None` 时使用实际形态的入场值，`Some(0.)` 表示从零开始。账号层计算静态面板，汇总六个遗器槽位，只传激活的套装。三个可选条目最多容纳两套外圈二件套和一套位面饰品。外圈四件套只传一个四件条目，安装函数同时处理两个档位。
+
+已有手写队友的场景用 `install_units_with_fixed_allies` 传入下标与定义的配对。指定位置使用定义中的面板和资源，其余队友保留手写规则。已有面板的手写场景可用 `install_lineup`。运营装备通过 `install_units_with_items` 按下标取出。
+
+`UnitCatalog` 提供本场用到的光锥和套装规则。缺失或重复的编号会使整队装配回滚。装配先完成全队角色安装，再按最终友方下标逐人处理。每人先安装光锥，再按套装编号升序安装遗器，然后处理下一人。全队装配完成后绑定队伍联动。前台光锥按角色实际命途激活，后台光锥按后台规则激活。静态面板保留调用方传入的数值。
+
+旧版已装配的非空阵容若缺少 `mechanics.characters.units`，请从原始阵容和未装配的场景模板重新装配，再导出诊断场景。回放按最终下标检查队员数量和身份。未装配的手写场景可以省略该字段。
+
+`Scenario::unit_definition(i)` 用最终友方下标查询完整定义，角色编号取实际生效形态。手写队友和未参战成员保留下标，查询返回空。战斗效果通过 [UnitSetup](../../../core/battle/src/content/assembly/unit_setup.rs) 登记，修饰器按下标和来源区分，变量按持有者和来源区分。复活时给队伍加速用 `add_speed_aura`，确保速度快照取得加速后的值。参见[整队测试](../../../core/battle/tests/units.rs)。
+
+开启 `diagnostics` 时，角色、光锥和套装注册项提供 `name`。装配后的场景在 `mechanics.characters.names` 中按队员标识保存展示名，套装名称与排序后的套装条目一一对应。运行时按原有编号和规则执行，展示名不参与匹配。
 
 ### 声明装配变量
 
@@ -63,7 +107,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- re
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/duel.json 16 42
 ```
 
-[单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。
+[单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。[那刻夏样例](anaxa-scenario.md)演示排队补位、弹射选敌和额外施放。
 
 ## Rust 接口
 
@@ -76,17 +120,19 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
 | 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
 
-当前工作区可以直接用手写场景验证战斗。角色注册、整队装配和整局接入分别在后续改动中提供。技能来自场景给出的动作和效果。
+手写场景使用显式动作和效果。使用图鉴中的角色时，先按[角色开发与进度](characters.md)选择形态、配置养成和组装阵容。两种场景共用同一套战斗入口。运营棋子跨战持久化。整局层在每场战斗装配时重新建立对应关系。
 
 ### 实例号与操作位置
 
-[UnitId](../../../core/battle/src/model/unit.rs) 标识本场战斗中的一个具体实例。手写场景按友方、全部波次的敌人、忆灵、按主人排序的变身实体从零连续编号。移动、暂离、复活和首领原地转阶段沿用原编号。同模板敌人和退场后重召的忆灵各有独立编号。[替换计划敌人](../../../core/battle/src/model/identity.rs)时，位置编号和计分权重保留，原敌人的专属规则及关联监听被移除。
+[身份绑定与验证](unit-id-migration.md)说明单位、技能和修饰器编号的作用域及回放检查。
 
-例如一名队员对两波各一名敌人，三者编号依次为 0、1、2。队员的忆灵预留 3 号。若第一波就召唤，公开单位列表依次为 0、1、3，此时 `Operation.actor == 2` 对应 `observation.units[2].id == UnitId(3)`。第二波出场后 2 号追加在列表末尾。按实例号查询战果时用 `result.units.iter().find(|unit| unit.id == id)`。
+[`UnitId`](../../../core/battle/src/model/unit.rs) 在一场战斗内标识一个具体实例。手写场景从零依次编号，顺序为友方、全部波次的敌人、忆灵和按主人排序的变身实体。转阶段、复活、暂离再归队都沿用原编号。另一只同模板敌人、退场后重召的忆灵各有自己的编号。
 
-`legal_primary_targets` 按在场顺序返回可选实例号，`submit_targeted` 使用其中一个编号。诊断 JSON 中单位身份用整数，独立轴用名字，计时条用 `{"owner": 0, "key": "countdown"}`。旧场景、操作脚本和指纹需要同步更新。示例见[队伍换波](../../../core/battle/examples/team-waves.json)和[配套操作](../../../core/battle/examples/team-waves-operations.json)。
+组装前用 `Scenario::replace_planned_enemies` 依次处理各波敌人。替换保留原位置的编号和计分权重，移除原敌人的专属规则与关联监听。组装后敌人仍沿用输入时的实例号。
 
-### 动作和修饰器
+例如一名队员对两波各一名敌人，三者编号依次为 0、1、2。队员的忆灵预留 3 号。若第一波就召唤，公开单位列表依次为 0、1、3，此时 `Operation.actor == 2` 对应 `observation.units[2].id == UnitId(3)`。第二波出场后 2 号追加在列表末尾。按 ID 取战果时用 `result.units.iter().find(|unit| unit.id == id)`。
+
+`legal_primary_targets` 按当前可选目标的在场顺序返回 `Vec<UnitId>`。`submit_targeted` 接收其中一个实例号。策略需要最低血量或特定站位时，应读取对应单位的观测值再决定。诊断 JSON 中单位身份用整数，独立轴用名字，计时条用 `{"owner": 0, "key": "countdown"}`。示例见[队伍换波](../../../core/battle/examples/team-waves.json)和[配套操作](../../../core/battle/examples/team-waves-operations.json)。
 
 新增运行时逻辑时，先看调用方是否已有编号。下表列出从名称进入引擎的位置和绑定后的用法。
 
@@ -106,7 +152,9 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 状态监听单位事件
 
-在 `Mechanics.modifier_triggers` 中按状态 ID 注册 `ModifierTrigger`。事件主体存活时，引擎先处理到期状态，再依次执行主体直接持有的状态响应，最后执行单位监听。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除再重加或替换后的新实例从下次事件开始响应。
+角色在 `CharacterSetup::register_modifier` 后用 `add_modifier_trigger(key.name(), trigger)` 登记。光锥和套装使用 `UnitSetup::register_modifier` 返回的完整 ID 调用 `add_modifier_trigger(&id, trigger)`。登记时检查定义和事件类型，装备还校验持有者与来源。错误通过 `?` 返回时，整队组装回滚。符玄的穷观阵使用 `UnitAttacked`，每名直接持阵的受击者按组为符玄回能。
+
+手写场景在 `Mechanics.modifier_triggers` 中按状态 ID 注册 `ModifierTrigger`。事件主体存活时，引擎先处理到期状态，再依次执行主体直接持有的状态响应，最后执行单位监听。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除再重加或替换后的新实例从下次事件开始响应。
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 
@@ -132,7 +180,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ## 调度与场景输入
 
-- [优先级表](../../../core/battle/src/model/priority.rs)区分事件、插入行动和插入能力。持续条件在结算边界复查，纯效果用 `Action::insert_effects` 登记。追击通过独立动作执行。
+- [优先级表](../../../core/battle/src/model/priority.rs)区分事件、插入行动和插入能力。持续条件在结算边界复查，纯效果用 `Action::insert_effects` 登记。追击通过独立动作执行。敌人战吼在救援队友之后、阶段切换之前执行。纯效果可用 `InsertAbilityRule.condition` 在出队和开始通知后复查资格，失败时分派 `InsertEffectsAbort`。持续监听还会在申请前检查该条件。
 - `SuspendEnemyActions` 暂停敌方行动，`SuspendCycleCountdown` 暂停轮次。通过 `mechanics.currency_wars_revival` 安装复活倒计时，个人正罚时要求场景已安装倒计时。
 - 传统召唤物直接配置 `speed`。状态随 `turn_ticks_on_actor` 指定的执行者计时，灼烧采用火属性持续伤害。弹射和盾量上限都接受表达式，固定值使用常量。
 
@@ -159,13 +207,25 @@ cargo test --locked -p battle-core --all-features
 cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ```
 
+建场按各单位的动作表绑定连击、蓄力、吐息和助战，按修饰器定义绑定动作门槛。建场还会检查首领所有后续阶段的替换动作，未登记的修饰器会报告所属单位和名称。转阶段时使用已绑定的动作表，撤销旧表的待执行请求。运行时才确定施放者的请求使用实际执行者的动作表解析。部分自动选人规则、通用效果和条件仍按声明名查找定义。按来源叠层的状态通过施加者实例号区分，重召后旧状态保留原施加者。
+
 ## 共享阶段
 
 在 `Mechanics.shared_phases` 登记 [SharedPhase](../../../core/battle/src/model/scenario.rs)，用 `phase_members` 关联单位。至少有一名参与者存活时，同阵营的指定事件每次累计一点。建场时检查阈值在 1 到 10000 之间，且不超过进度状态的层数上限。进度层数显示当前累计值，累加型状态只补差额。入场或复活的成员按当前阶段同步状态，入场或复活本身也可计数。达到阈值后按插入能力优先级切换，进度状态替换为生效状态。成员可按指定事件提前退出，最后一名参与者退场时清空进度和待执行的切换。
 
 [运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
 
+## 持续伤害与羁绊
+
+`Property::AllDotStatuses` 让一个持续伤害实例同时满足四种状态的查询和引爆条件。伤害仍使用实例的原始属性。按属性减抗时，`ResistanceDeltaIfDot` 在每次结算时检查受击者当前持有的状态。
+
+治疗羁绊 201002 的队伍减伤和增伤由整队组装写入一次。成员治疗量按 `TeamBuild.member_traits` 登记，调用方需要同步传入羁绊档位和成员归属。
+
 ## 韧性恢复
+
+原韧性耗尽后，战报用 `exo_toughness` 单独记录剩余额外韧性。敌人保持弱点击破状态，恢复原韧性或切换阶段时清空额外韧性。单条虚韧性从下一段开始扣除。多重韧性允许同一段连续击破，优先于单条虚韧性。每次额外击破先触发 `ExoBreak`，再触发 `Break`。队友提供的超击破按攻击组、目标、生命阶段和来源累计。
+
+S2 击破羁绊 200502 按 4.8.0 的 GridFightTraitLayer、GridFightTraitMazebuff 和 GridFight_Origin_200502_StageAbility 登记。档位决定多重韧性，成员的速度和击破伤害加成由 `TeamBuild.member_traits` 指定。原条和额外条击破时的独立随机弱点伤害尚缺关卡施法者的击破参数。单条虚韧性的溢出处理、多重韧性的附带状态与推条、当次击破易伤时点待实战校准。
 
 敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
 

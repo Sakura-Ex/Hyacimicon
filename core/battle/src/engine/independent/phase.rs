@@ -106,7 +106,9 @@ impl<F: DamageFormula> State<'_, F> {
             .ok_or("missing phase modifier definition")?
             .stack_mode;
         let count = if old > n || (old > 0 && mode == StackMode::ExtendBySource) {
-            self.remove_modifier_from_targets(u, key, Some(u), None, Targets::One(Some(u)))?;
+            self.effect_step(true, |state| {
+                state.remove_modifier_from_targets(u, key, Some(u), None, Targets::One(Some(u)))
+            })?;
             n
         } else if mode == StackMode::AddBySource {
             n - old
@@ -117,15 +119,17 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let summon = self.current_summon.take();
-        let result = self.add_modifier(
-            u,
-            entry.name.into(),
-            key,
-            &Expression::Constant {
-                value: f64::from(count),
-            },
-            Target::SelfUnit,
-        );
+        let result = self.effect_step(true, |state| {
+            state.add_modifier(
+                u,
+                entry.name.into(),
+                key,
+                &Expression::Constant {
+                    value: f64::from(count),
+                },
+                Target::SelfUnit,
+            )
+        });
         self.current_summon = summon;
         result
     }

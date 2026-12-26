@@ -56,6 +56,7 @@ pub(super) struct Selection<'a> {
     pub ability: Option<&'a super::InsertAbilityRule>,
     pub priorities: Vec<&'a super::InsertActionRule>,
     pub ally_status: Option<(ModifierId, u8)>,
+    pub auto_target_lock: Option<ModifierId>,
     pub blast: Option<(&'a AutoBlastAttack, BlastScoring, BlastScoring)>,
     pub marked: Option<(&'a AutoMarkedAttack, BlastScoring, ModifierId)>,
     pub heal: Option<&'a AutoHeal>,
@@ -247,6 +248,10 @@ impl<'a> ActionTable<'a> {
                 .and_then(|r| r.required_status.as_ref())
                 .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
                 .transpose()?;
+            let auto_target_lock = ally
+                .and_then(|r| r.auto_target_lock.as_ref())
+                .map(modifier)
+                .transpose()?;
             let bonuses = ally
                 .into_iter()
                 .flat_map(|r| &r.score_modifiers)
@@ -289,6 +294,7 @@ impl<'a> ActionTable<'a> {
                 requirement,
                 skip,
                 ally_status,
+                auto_target_lock,
                 form_checks: form.and_then(|r| r.required.get(&a.id)).map(Vec::as_slice),
                 enhanced_form_basic: m
                     .resource_forms

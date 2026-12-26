@@ -311,6 +311,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.refresh_hp_limits()?;
                 unit.hp = unit.health.recoverable_hp_cap.min(unit.health.max_hp);
 
+                unit.exo = Default::default();
                 unit.max_toughness = next.toughness.or(unit.max_toughness);
                 if let Some(maximum) = unit
                     .max_toughness

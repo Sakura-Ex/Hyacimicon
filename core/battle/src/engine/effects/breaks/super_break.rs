@@ -46,10 +46,10 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let grants = modifiers.super_break_grants(broken)?;
         let super_break = super_break.filter(|&v| v > 0.);
-        let grouped = (grants.skill > 0. || grants.trace > 0.)
+        let personal = self.current_summon.is_none() && (grants.skill > 0. || grants.trace > 0.);
+        let grouped = (personal || !grants.team.is_empty())
             && self.attack.is_current(actor, self.event_depth)
-            && self.attack.boundary != AttackBoundary::Listener
-            && self.current_summon.is_none();
+            && self.attack.boundary != AttackBoundary::Listener;
         let immediate = super_break.is_some() || !grants.segment.is_empty();
         if !immediate && !grouped {
             return Ok(None);
@@ -63,25 +63,52 @@ impl<F: DamageFormula> State<'_, F> {
                 * (1. + bonus).max(0.),
             "super break base",
         )?;
-        let factor = self.formula.snapshot_break_factor(actor, &self.units)?;
+        let bonus = modifiers.delta(Property::BreakDamageBonus)?;
+        let factor = finite(
+            self.formula.snapshot_break_factor(actor, &self.units)? * (1. + bonus).max(0.),
+            "super break factor",
+        )?;
         if grouped {
             let lives = self.units[victim.index()].revivals_left;
+            let phase = self.units[victim.index()].phase;
             let pending = &mut self.attack.group_super_breaks;
-            let skill = finite(base * factor * grants.skill, "skill super break")?;
-            let trace = finite(base * factor * grants.trace, "trace super break")?;
-            if let Some(entry) = pending.iter_mut().find(|item| {
-                item.victim == victim && item.lives == lives && item.element == element
+            let entry = if let Some(entry) = pending.iter_mut().find(|item| {
+                item.victim == victim
+                    && item.lives == lives
+                    && item.phase == phase
+                    && item.element == element
             }) {
-                entry.skill = finite(entry.skill + skill, "skill super break")?;
-                entry.trace = finite(entry.trace + trace, "trace super break")?;
+                entry
             } else {
+                let index = pending.len();
                 pending.push(GroupSuperBreak {
                     victim,
                     lives,
+                    phase,
                     element,
-                    skill,
-                    trace,
+                    skill: 0.,
+                    trace: 0.,
+                    team: Vec::new(),
                 });
+                &mut pending[index]
+            };
+            if personal {
+                entry.skill = finite(
+                    entry.skill + base * factor * grants.skill,
+                    "skill super break",
+                )?;
+                entry.trace = finite(
+                    entry.trace + base * factor * grants.trace,
+                    "trace super break",
+                )?;
+            }
+            for (source, ratio) in grants.team {
+                let value = finite(base * factor * ratio, "team super break")?;
+                if let Some((_, sum)) = entry.team.iter_mut().find(|(id, _)| *id == source) {
+                    *sum = finite(*sum + value, "team super break")?;
+                } else {
+                    entry.team.push((source, value));
+                }
             }
         }
         Ok(immediate.then_some(SuperBreakSnapshot {
@@ -93,7 +120,7 @@ impl<F: DamageFormula> State<'_, F> {
         }))
     }
 
-    /// 按目标依次结算技能和行迹。目标复活后跳过复活前积累的伤害。
+    /// 按目标分别结算技能、行迹和队友提供的超击破。复活或转阶段后丢弃之前累计的伤害。
     pub(in crate::engine) fn finish_group_super_breaks(
         &mut self,
         actor: UnitId,
@@ -101,9 +128,12 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         for item in std::mem::take(&mut self.attack.group_super_breaks) {
             let victim = item.victim;
-            for base in [item.skill, item.trace] {
+            for base in [item.skill, item.trace]
+                .into_iter()
+                .chain(item.team.into_iter().map(|(_, amount)| amount))
+            {
                 let unit = &self.units[victim.index()];
-                if !unit.alive() || unit.revivals_left != item.lives {
+                if !unit.alive() || unit.revivals_left != item.lives || unit.phase != item.phase {
                     break;
                 }
                 if base > 0. {
@@ -123,9 +153,10 @@ impl<F: DamageFormula> State<'_, F> {
         snapshot: SuperBreakSnapshot,
     ) -> Result<(), String> {
         let lives = self.units[victim.index()].revivals_left;
+        let phase = self.units[victim.index()].phase;
         for ratio in snapshot.skill.into_iter().chain(snapshot.grants) {
             let unit = &self.units[victim.index()];
-            if !unit.alive() || unit.revivals_left != lives {
+            if !unit.alive() || unit.revivals_left != lives || unit.phase != phase {
                 break;
             }
             self.deal_super_break(

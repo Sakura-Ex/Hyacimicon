@@ -46,38 +46,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn selection(&self, actor: UnitId, id: ActionId) -> &action::Selection<'a> {
         &self.units[actor.index()].spec.actions.choices.selections[id.0]
     }
+    fn front_only(&self, actor: UnitId, id: ActionId) -> bool {
+        let selection = self.selection(actor, id);
+        selection.ally.is_some_and(|rule| rule.front_only)
+            || (selection.friendly
+                && self.units[actor.index()].position == Some(BattlePosition::Beyond)
+                && self.memosprite_owner(actor).is_some())
+    }
+
     pub(super) fn accepts_primary(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
-        if self
-            .selection(actor, id)
-            .ally
-            .is_some_and(|rule| rule.merge_memosprite)
+        let selection = self.selection(actor, id);
+        let front_only = self.front_only(actor, id);
+        if front_only && !self.units[target.index()].on_row(BattleRow::Front) {
+            return false;
+        }
+        if selection.designation.is_some()
+            || selection.ally.is_some_and(|rule| rule.other_character)
+        {
+            return self.other_ally(actor, target);
+        }
+        if selection.ally.is_some_and(|rule| rule.merge_memosprite)
             && self.memosprite_owner(target).is_some_and(|owner| {
                 self.selectable(actor, owner)
-                    && (self.selection(actor, id).weights.is_none()
-                        || self.units[owner.index()].on_row(BattleRow::Front))
+                    && (!front_only || self.units[owner.index()].on_row(BattleRow::Front))
             })
         {
             return false;
         }
-        if self.selection(actor, id).weights.is_some() {
+        if front_only {
             return self.units[target.index()].ally
                 && (self.units[actor.index()].position != Some(BattlePosition::Beyond)
                     || self.is_participating_character(target))
-                && self.units[target.index()].on_row(BattleRow::Front)
                 && self.selectable(actor, target);
-        }
-        if self.selection(actor, id).designation.is_some() {
-            return self.other_ally(actor, target);
         }
         true
     }
 
     fn other_ally(&self, actor: UnitId, target: UnitId) -> bool {
-        target != actor
-            && self
-                .roster_position(target)
-                .is_some_and(|index| self.input.is_participant(index))
-            && self.selectable(actor, target)
+        target != actor && self.is_participating_character(target) && self.selectable(actor, target)
     }
 
     /// 按参战顺序列出其余可选队员，排除召唤物和独立事件。
@@ -112,10 +118,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .get(&actor)
                 .is_none_or(|check| check(&action.id, &self.performer_values(actor)));
         let allowed = allowed && self.companions.allows(actor, &action.id);
+        let selection = self.selection(actor, id);
+        let needs_target = selection.designation.is_some()
+            || selection.ally.is_some_and(|rule| rule.other_character)
+            || self.front_only(actor, id);
         allowed
-            && (self.selection(actor, id).designation.is_none()
-                || self.teammates(actor).next().is_some())
-            && (self.selection(actor, id).weights.is_none()
+            && (!needs_target
                 || self
                     .living_allies()
                     .any(|i| self.accepts_primary(actor, id, i)))
