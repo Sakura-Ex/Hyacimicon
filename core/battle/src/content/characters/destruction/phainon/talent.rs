@@ -75,8 +75,7 @@ fn recipient() -> Condition {
 pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     use BattleEvent::*;
     modifiers(scene, b)?;
-    let owner = scene.owner().to_owned();
-    let me = Some(owner.clone());
+    let owner = scene.owner();
     let mut opening = vec![];
     if b.traces.b1 {
         opening.push(flame(1.));
@@ -106,19 +105,19 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     let mut listen = |event, subject, action: Option<ActionKey>, effects| {
         scene.add_trigger(Trigger {
-            owner: owner.clone(),
-            event,
             subject,
             action: action.map(String::from),
-            uses: 0,
-            effects,
-            expires_on: None,
-            duration: 0,
+            ..Trigger::new(owner, event, effects)
         })
     };
     // 一魂在本体发动终结技时生效。实体继承增益，归队后本体继续计算剩余持续时间。
     if b.eidolons >= 1 {
-        listen(BeforeSkillUse, me.clone(), Some(ULTIMATE), vec![apply(E1)]);
+        listen(
+            BeforeSkillUse,
+            Some(owner.into()),
+            Some(ULTIMATE),
+            vec![apply(E1)],
+        );
     }
     if b.technique {
         listen(WaveStart, None, None, vec![request(TECHNIQUE)]);
@@ -132,7 +131,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     );
     listen(
         BeforeBeingAttacked,
-        me.clone(),
+        Some(owner.into()),
         None,
         vec![when(
             not(at_least(ATTACKED.read(), 1.)),
@@ -182,7 +181,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         listen(ActionEnd, None, None, vec![ENERGY_READY.set(n(0.))]);
         listen(
             EnergyGained,
-            me.clone(),
+            Some(owner.into()),
             None,
             vec![when(
                 all(vec![
@@ -196,7 +195,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     // 退回本次实际到账的普通能量，保留独立结算的火种。
     listen(
         EnergyGained,
-        me.clone(),
+        Some(owner.into()),
         None,
         vec![Effect::DynamicEnergy {
             amount: Expr::Negate {

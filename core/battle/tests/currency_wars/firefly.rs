@@ -11,25 +11,33 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::Front;
 const BASE: u32 = 1310;
 const S2: u32 = 131002;
+const SAM: UnitId = UnitId(0);
+const PARTNER: UnitId = UnitId(1);
+const FIRST: UnitId = UnitId(2);
+const SECOND: UnitId = UnitId(3);
+const THIRD: UnitId = UnitId(4);
 fn raw(base: bool) -> Scenario {
+    with_foes(base, 3)
+}
+fn with_foes(base: bool, n: usize) -> Scenario {
     let mut s = elation_scene(
-        vec![(unit("sam", 100.), Front), (unit("p", 1.), Front)],
-        3,
+        vec![(unit(SAM, 100.), Front), (unit(PARTNER, 1.), Front)],
+        n,
         base,
     );
     add_elements(&mut s, &[Element::Fire]);
     for foe in &mut s.waves[0] {
         foe.stats.toughness_broken = false;
-        s.mechanics.toughness.insert(foe.id.clone(), 500.);
-        s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
+        s.mechanics.toughness.insert(foe.id, 500.);
+        s.mechanics.max_toughness.insert(foe.id, 500.);
         s.mechanics
             .natural_weaknesses
-            .insert(foe.id.clone(), vec![Element::Physical]);
+            .insert(foe.id, vec![Element::Physical]);
     }
     s
 }
 fn build(id: u32, energy: f64) -> CharacterBuild {
-    let mut b = build_at("sam", id, Some(energy));
+    let mut b = build_at(SAM, id, Some(energy));
     b.break_damage = Some(BreakDamage {
         level_multiplier: 100.,
         stance_unit: 10.,
@@ -48,18 +56,18 @@ fn ordinary_skill_floors_hp_fills_energy_and_advances_only_the_next_turn() {
         let mut s = raw(true);
         s.allies[0].initial_hp = initial;
         let mut s = installed(s, build(BASE, 0.));
-        let r = play(&s, &[(0, Skill, Some("f1"))]);
-        close(state(&r, "sam").hp, hp);
-        close(state(&r, "sam").energy, 240.);
+        let r = play(&s, &[(0, Skill, Some(SECOND))]);
+        close(state(&r, SAM).hp, hp);
+        close(state(&r, SAM).energy, 240.);
         close(enemy_loss(&r, 1), 18.);
         assert_eq!(r.ally_skill_points, 2);
         s.max_actions = 3;
         let r = play(
             &s,
             &[
-                (0, Skill, Some("f1")),
-                (0, Basic, Some("f0")),
-                (0, Basic, Some("f0")),
+                (0, Skill, Some(SECOND)),
+                (0, Basic, Some(FIRST)),
+                (0, Basic, Some(FIRST)),
             ],
         );
         close(r.elapsed_av, 275.);
@@ -74,10 +82,10 @@ fn combustion_pulls_sam_then_expires_on_its_own_clock() {
         &s,
         &[
             (0, Ultimate, None),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f1")),
+            (0, Basic, Some(FIRST)),
+            (0, Basic, Some(FIRST)),
+            (0, Basic, Some(FIRST)),
+            (0, Basic, Some(SECOND)),
         ],
     );
     close(enemy_loss(&r, 0), 54.);
@@ -94,11 +102,11 @@ fn enhanced_skill_implants_all_three_before_reducing_toughness() {
         s.allies[0].initial_hp = 500.;
         let mut s = installed(s, b);
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some("f1"))]);
+        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some(SECOND))]);
         close(r.elapsed_av, 0.);
-        close(state(&r, "sam").hp, 750.);
+        close(state(&r, SAM).hp, 750.);
         assert_eq!(r.ally_skill_points, if rank == 0 { 2 } else { 3 });
-        for (id, base) in [("f0", 15.), ("f1", 30.), ("f2", 15.)] {
+        for (id, base) in [(FIRST, 15.), (SECOND, 30.), (THIRD, 15.)] {
             close(
                 state(&r, id).toughness,
                 500. - base * if rank == 6 { 2. } else { 1.5 },
@@ -111,14 +119,14 @@ fn base_energy_floor_and_forked_action_choices_do_not_leak() {
     let s = installed(raw(true), build(BASE, 0.));
     let mut session = BattleSession::new(&s, 42).unwrap();
     let d = super::next_decision(&mut session);
-    close(super::observed(&d, "sam").energy, 120.);
+    close(super::observed(&d, SAM).energy, 120.);
     let fork = session.fork().unwrap();
-    let basic = super::play_steps(&s, session, &[(0, Basic, Some("f0"))]);
-    let skill = super::play_steps(&s, fork, &[(0, Skill, Some("f0"))]);
-    close(state(&basic, "sam").energy, 140.);
-    close(state(&basic, "sam").hp, 1000.);
-    close(state(&skill, "sam").hp, 600.);
-    close(state(&skill, "sam").energy, 240.);
+    let basic = super::play_steps(&s, session, &[(0, Basic, Some(FIRST))]);
+    let skill = super::play_steps(&s, fork, &[(0, Skill, Some(FIRST))]);
+    close(state(&basic, SAM).energy, 140.);
+    close(state(&basic, SAM).hp, 1000.);
+    close(state(&skill, SAM).hp, 600.);
+    close(state(&skill, SAM).energy, 240.);
 }
 #[test]
 fn s2_auto_uses_the_enhanced_attack_after_the_base_deadline() {
@@ -132,7 +140,7 @@ fn s2_auto_uses_the_enhanced_attack_after_the_base_deadline() {
 fn broken(s: &mut Scenario) {
     for foe in &mut s.waves[0] {
         foe.stats.toughness_broken = true;
-        s.mechanics.toughness.insert(foe.id.clone(), 0.);
+        s.mechanics.toughness.insert(foe.id, 0.);
     }
 }
 
@@ -146,7 +154,7 @@ fn upgraded_super_break_thresholds_and_direct_damage_cap_are_independent() {
         b.traces.b2 = true;
         let mut s = installed(s, b);
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some("f1"))]);
+        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some(SECOND))]);
         let main = 10. * (2. + 0.2 * be.min(3.6)) + 100. * 4.5 * (1. + be) * 1.2 * rate;
         close(enemy_loss(&r, 1), main);
         close(enemy_loss(&r, 0), main / 2.);
@@ -162,7 +170,7 @@ fn dahlia_zone_stacks_with_sams_conversion_in_both_install_orders() {
         let mut sam = build(BASE, 240.);
         sam.break_damage.as_mut().unwrap().break_effect = 1.5;
         sam.traces.b2 = trace;
-        let mut d = build_at("p", 1321, Some(0.));
+        let mut d = build_at(PARTNER, 1321, Some(0.));
         d.technique = zone;
         d.break_damage = Some(BreakDamage {
             level_multiplier: 100.,
@@ -175,7 +183,7 @@ fn dahlia_zone_stacks_with_sams_conversion_in_both_install_orders() {
         }
         s.install_lineup(&party, TeamBuild::default()).unwrap();
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some("f1"))]);
+        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some(SECOND))]);
         enemy_loss(&r, 1)
     };
     let combined = run(true, true, false);
@@ -205,12 +213,12 @@ fn second_eidolon_grants_one_extra_turn_for_simultaneous_breaks() {
             &s,
             &[
                 (0, Ultimate, None),
-                (0, Skill, Some("f1")),
-                (0, Basic, Some("f1")),
+                (0, Skill, Some(SECOND)),
+                (0, Basic, Some(SECOND)),
             ],
         );
         close(r.elapsed_av, if rank == 1 { 62.5 } else { 0. });
-        assert!(s.waves[0].iter().all(|u| state(&r, &u.id).toughness == 0.));
+        assert!(s.waves[0].iter().all(|u| state(&r, u.id).toughness == 0.));
     }
 }
 
@@ -218,16 +226,15 @@ fn second_eidolon_grants_one_extra_turn_for_simultaneous_breaks() {
 fn reversed_installation_preserves_sam_and_phainon_replacement() {
     for fatal in [true, false] {
         let run = |reverse: bool| {
-            let mut s = raw(true);
-            s.waves[0].truncate(1);
-            s.mechanics.base_speed.insert("p".into(), 100.);
+            let mut s = with_foes(true, 1);
+            s.mechanics.base_speed.insert(PARTNER, 100.);
             s.allies[1].stats.speed = 100.;
-            let mut party = [build(BASE, 0.), build_at("p", 1408, None)];
+            let mut party = [build(BASE, 0.), build_at(PARTNER, 1408, None)];
             if reverse {
                 party.reverse();
             }
             s.install_lineup(&party, TeamBuild::default()).unwrap();
-            s.mechanics.resources.get_mut("p").unwrap().initial = 15.;
+            s.mechanics.resources.get_mut(&PARTNER).unwrap().initial = 15.;
             if fatal {
                 let foe = &mut s.waves[0][0];
                 foe.stats.speed = 80.;
@@ -240,7 +247,7 @@ fn reversed_installation_preserves_sam_and_phainon_replacement() {
         let a = run(false);
         let b = run(true);
         for r in [&a, &b] {
-            let sam = state(r, "sam");
+            let sam = state(r, SAM);
             assert!(
                 sam.alive && !sam.absent,
                 "fatal={fatal}, AV={}, actions={}",
@@ -249,7 +256,8 @@ fn reversed_installation_preserves_sam_and_phainon_replacement() {
             );
             close(sam.hp, 1000.);
             close(sam.energy, 120.);
-            let k = state(r, "p/khaslana");
+            const KHASLANA: UnitId = UnitId(3);
+            let k = state(r, KHASLANA);
             assert!(k.absent);
             assert_eq!(k.dynamic_values[&"phainon.remaining".into()] > 0., fatal);
         }
@@ -269,12 +277,13 @@ fn overload_heals_once_implants_every_enemy_and_counts_whole_speed_steps() {
             s.allies[0].initial_hp = 250.;
             let s = installed(s, b);
             let r = play(&s, &[(0, Ultimate, None)]);
-            close(state(&r, "sam").hp, 750.);
-            close(state(&r, "sam").energy, 5.);
+            close(state(&r, SAM).hp, 750.);
+            close(state(&r, SAM).energy, 5.);
             assert_eq!(r.ally_skill_points, 3);
-            for i in 0..3 {
+            assert_eq!(s.waves[0].len(), 3);
+            for (i, enemy) in s.waves[0].iter().enumerate() {
                 close(
-                    state(&r, &format!("f{i}")).toughness,
+                    state(&r, enemy.id).toughness,
                     500. - if delta < 0. { 35. } else { 36. },
                 );
                 let power = [125., 200., 275., 350.][star as usize - 1];
@@ -288,9 +297,9 @@ fn s2_fixed_energy_and_enhanced_skill_cost() {
     for (kind, gain, sp) in [(Basic, 10., 4), (Skill, 15., 2)] {
         let mut s = installed(raw(false), build(S2, 0.));
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, None), (0, kind, Some("f1"))]);
+        let r = play(&s, &[(0, Ultimate, None), (0, kind, Some(SECOND))]);
         close(r.elapsed_av, 0.);
-        close(state(&r, "sam").energy, 5. + gain);
+        close(state(&r, SAM).energy, 5. + gain);
         assert_eq!(r.ally_skill_points, sp);
     }
 }
@@ -301,9 +310,9 @@ fn overload_converts_once_per_target_and_only_after_break() {
     for (star, stance, rate) in [(1, 34., 0.8), (2, 35., 1.), (3, 36., 1.2), (4, 38., 1.4)] {
         let mut s = raw(false);
         s.waves[0][0].stats.toughness_broken = true;
-        s.mechanics.toughness.insert("f0".into(), 0.);
-        s.mechanics.toughness.insert("f1".into(), 1.);
-        s.mechanics.toughness.insert("f2".into(), 25.);
+        s.mechanics.toughness.insert(FIRST, 0.);
+        s.mechanics.toughness.insert(SECOND, 1.);
+        s.mechanics.toughness.insert(THIRD, 25.);
         let mut b = build(S2, 240.);
         b.stars = star;
         let s = installed(s, b);
@@ -324,25 +333,24 @@ fn overload_converts_once_per_target_and_only_after_break() {
 }
 #[test]
 fn technique_applies_fire_weakness_before_the_first_basic_in_each_wave() {
-    let mut s = raw(true);
-    let next = s.waves[0][1].clone();
-    s.waves[0].truncate(1);
+    let mut s = with_foes(true, 2);
+    let next = s.waves[0].pop().unwrap();
     s.waves.push(vec![next]);
     s.waves[0][0].initial_hp = 1.;
     let mut b = build(BASE, 0.);
     b.technique = true;
     s.max_actions = 3;
     let s = installed(s, b);
-    let r = play(&s, &[(0, Basic, Some("f1"))]);
+    let r = play(&s, &[(0, Basic, Some(SECOND))]);
     close(enemy_loss(&r, 1), 27.);
-    close(state(&r, "f1").toughness, 470.);
+    close(state(&r, SECOND).toughness, 470.);
 }
 
 #[test]
 fn battle_cry_refills_and_advances_only_on_wave_one() {
-    let mut s = raw(false);
-    s.waves[0].truncate(1);
-    s.waves.push(s.waves[0].clone());
+    let mut s = with_foes(false, 2);
+    let next = s.waves[0].pop().unwrap();
+    s.waves.push(vec![next]);
     s.waves[0][0].initial_hp = 1.;
     let mut s = installed(s, build(S2, 0.));
     s.max_actions = 3;
@@ -350,11 +358,14 @@ fn battle_cry_refills_and_advances_only_on_wave_one() {
         &s,
         &[
             (0, Ultimate, None),
-            (0, Basic, Some("f0")),
-            (0, Basic, Some("f0")),
+            // 终结技击杀首波敌人，接下来的两次普攻都选择第二波的同模板实例。
+            (0, Basic, Some(SECOND)),
+            (0, Basic, Some(SECOND)),
         ],
     );
-    close(state(&r, "sam").energy, 25.);
+    assert!(!state(&r, FIRST).alive);
+    assert!(state(&r, SECOND).alive);
+    close(state(&r, SAM).energy, 25.);
     close(r.elapsed_av, 62.5);
 }
 
@@ -372,16 +383,13 @@ fn first_trace_counts_broken_targets_and_delays_the_timer_up_to_three_times() {
         &s,
         &[
             (0, Ultimate, None),
-            (0, Skill, Some("f1")),
-            (0, Basic, Some("f1")),
-            (0, Basic, Some("f1")),
-            (0, Basic, Some("f1")),
+            (0, Skill, Some(SECOND)),
+            (0, Basic, Some(SECOND)),
+            (0, Basic, Some(SECOND)),
+            (0, Basic, Some(SECOND)),
         ],
     );
-    close(
-        state(&r, "sam").dynamic_values[&"firefly.delays".into()],
-        3.,
-    );
+    close(state(&r, SAM).dynamic_values[&"firefly.delays".into()], 3.);
     let expiry = 13000. / 70.;
     close(r.elapsed_av, expiry + 100. - (expiry - 125.) * 1.6);
 }
@@ -391,12 +399,12 @@ fn attack_conversion_uses_only_complete_tens_over_eighteen_hundred() {
     for (atk, be) in [(1809., 0.), (1810., 0.008), (1821., 0.016)] {
         let mut s = raw(true);
         s.allies[0].stats.attack = atk;
-        s.mechanics.base_attack.insert("sam".into(), atk);
+        s.mechanics.base_attack.insert(SAM, atk);
         let mut b = build(BASE, 240.);
         b.traces.b3 = true;
         let mut s = installed(s, b);
         s.max_actions = 2;
-        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some("f1"))]);
+        let r = play(&s, &[(0, Ultimate, None), (0, Skill, Some(SECOND))]);
         close(enemy_loss(&r, 1), atk * (2. + 0.2 * be) * 0.9);
     }
 }
@@ -405,9 +413,8 @@ fn attack_conversion_uses_only_complete_tens_over_eighteen_hundred() {
 #[test]
 fn skill_and_trace_settle_separately_and_do_not_hit_a_revived_target() {
     for lethal in [false, true] {
-        let mut s = raw(false);
+        let mut s = with_foes(false, 1);
         broken(&mut s);
-        s.waves[0].truncate(1);
         if lethal {
             let foe = &mut s.waves[0][0];
             foe.initial_hp = 100.;
@@ -443,7 +450,7 @@ fn combustion_and_extra_turn_variables_do_not_reuse_template_slots() {
             let mut s = raw(id == BASE);
             s.mechanics
                 .dynamic_values
-                .entry("sam".into())
+                .entry(SAM)
                 .or_default()
                 .insert(key.into(), 1.);
             super::rejected_install(&mut s, |s| {
@@ -461,15 +468,15 @@ fn burn_reduction_is_maximal_and_out_of_form_it_tracks_lost_hp() {
         s.waves[0][0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
         let s = installed(s, build(BASE, 0.));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "sam").hp, initial - loss);
+        close(state(&r, SAM).hp, initial - loss);
     }
     let mut s = raw(true);
     s.waves[0][0].stats.speed = 200.;
     s.waves[0][0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
     let mut s = installed(s, build(BASE, 240.));
     s.max_actions = 3;
-    let r = play(&s, &[(0, Ultimate, None), (0, Basic, Some("f0"))]);
-    close(state(&r, "sam").hp, 940.);
+    let r = play(&s, &[(0, Ultimate, None), (0, Basic, Some(FIRST))]);
+    close(state(&r, SAM).hp, 940.);
 }
 
 #[test]
@@ -477,7 +484,7 @@ fn auto_blast_prefers_two_neighbors_until_an_edge_boss_takes_priority() {
     for boss in [false, true] {
         let mut s = raw(true);
         if boss {
-            s.mechanics.boss_enemies.insert("f0".into());
+            s.mechanics.boss_enemies.insert(FIRST);
         }
         let mut s = installed(s, build(BASE, 240.));
         s.max_actions = 2;
@@ -490,7 +497,7 @@ fn auto_blast_prefers_two_neighbors_until_an_edge_boss_takes_priority() {
         .into_iter()
         .enumerate()
         {
-            close(state(&r, &format!("f{i}")).toughness, 500. - stance);
+            close(state(&r, s.waves[0][i].id).toughness, 500. - stance);
         }
     }
 }

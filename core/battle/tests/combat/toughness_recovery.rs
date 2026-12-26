@@ -7,16 +7,16 @@ use common::action;
 use common::{damage, scenario, unit};
 
 fn recovery_case(broken: bool) -> Scenario {
-    let mut enemy = unit("enemy", 80.0);
+    let mut enemy = unit(UnitId(1), 80.0);
     enemy.stats.toughness_broken = broken;
-    let mut input = scenario(vec![unit("hero", 200.0)], vec![vec![enemy]]);
+    let mut input = scenario(vec![unit(UnitId(0), 200.0)], vec![vec![enemy]]);
     input.max_av = 155.0;
-    input.mechanics.toughness_recovery.insert("enemy".into());
-    input.mechanics.max_toughness.insert("enemy".into(), 90.0);
+    input.mechanics.toughness_recovery.insert(UnitId(1));
+    input.mechanics.max_toughness.insert(UnitId(1), 90.0);
     input
         .mechanics
         .toughness
-        .insert("enemy".into(), if broken { 0.0 } else { 90.0 });
+        .insert(UnitId(1), if broken { 0.0 } else { 90.0 });
     input
 }
 
@@ -28,21 +28,25 @@ fn gauge_inputs_must_be_valid_for_every_opted_in_enemy() {
         .err()
         .unwrap()
         .contains("max_toughness"));
-    input.mechanics.max_toughness.insert("enemy".into(), 90.0);
-    input.mechanics.toughness.insert("enemy".into(), 100.0);
+    input.mechanics.max_toughness.insert(UnitId(1), 90.0);
+    input.mechanics.toughness.insert(UnitId(1), 100.0);
     assert!(BattleSession::new(&input, 7)
         .err()
         .unwrap()
         .contains("between zero"));
-    input.mechanics.toughness.insert("enemy".into(), 25.0);
+    input.mechanics.toughness.insert(UnitId(1), 25.0);
     assert!(BattleSession::new(&input, 7)
         .err()
         .unwrap()
         .contains("broken state"));
-    input.mechanics.toughness.insert("enemy".into(), 0.0);
-    let mut same_id = input.waves[0][0].clone();
-    same_id.stats.toughness_broken = false;
-    input.waves.push(vec![same_id]);
+    input.mechanics.toughness.insert(UnitId(1), 0.0);
+    let mut second = input.waves[0][0].clone();
+    second.id = UnitId(2);
+    second.stats.toughness_broken = false;
+    input.mechanics.toughness_recovery.insert(second.id);
+    input.mechanics.max_toughness.insert(second.id, 90.0);
+    input.mechanics.toughness.insert(second.id, 0.0);
+    input.waves.push(vec![second]);
     assert!(BattleSession::new(&input, 7)
         .err()
         .unwrap()
@@ -56,7 +60,7 @@ fn the_normal_recovery_rule_does_not_run_on_an_extra_turn() {
     let mut input = recovery_case(true);
     input.max_actions = 1;
     input.mechanics.triggers.push(Trigger {
-        owner: "enemy".into(),
+        owner: UnitId(1).into(),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -73,7 +77,7 @@ fn the_normal_recovery_rule_does_not_run_on_an_extra_turn() {
     assert_eq!(result.termination, Termination::ActionLimit);
     assert_eq!(result.actions, 1);
     common::close(result.elapsed_av, 0.0);
-    common::close(common::state(&result, "enemy").toughness, 0.0);
+    common::close(common::state(&result, UnitId(1)).toughness, 0.0);
 }
 
 #[test]
@@ -88,9 +92,9 @@ fn ordinary_opening_elimination_finishes_before_recovery_or_action() {
             input.mechanics.toughness_recovery.clear();
         }
         input.mechanics.triggers.push(Trigger {
-            owner: "enemy".into(),
+            owner: UnitId(1).into(),
             event: BattleEvent::TurnStart,
-            subject: Some("enemy".into()),
+            subject: Some(UnitId(1).into()),
             action: None,
             uses: 1,
             expires_on: None,
@@ -101,7 +105,7 @@ fn ordinary_opening_elimination_finishes_before_recovery_or_action() {
         assert_eq!(result.termination, Termination::AlliesDefeated);
         assert_eq!(result.actions, 0);
         common::close(result.elapsed_av, 125.0);
-        common::close(common::state(&result, "enemy").toughness, 0.0);
+        common::close(common::state(&result, UnitId(1)).toughness, 0.0);
     }
 }
 
@@ -113,9 +117,9 @@ fn give_enemy_a_burn(input: &mut Scenario) {
         modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
     };
 
-    for id in ["hero", "enemy"] {
+    for id in [UnitId(0), UnitId(1)] {
         input.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: [(Element::Fire, 0.0)].into(),
                 resistance: [(Element::Fire, 0.0)].into(),
@@ -141,7 +145,7 @@ fn give_enemy_a_burn(input: &mut Scenario) {
         },
     );
     input.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -174,7 +178,7 @@ fn burn_sees_the_broken_state_then_recovery_restores_the_gauge_and_damage_factor
         ],
     )];
     let result = simulate(&input, 42, true).unwrap();
-    let enemy = common::state(&result, "enemy");
+    let enemy = common::state(&result, UnitId(1));
     common::close(enemy.hp, 620.0);
     common::close(enemy.toughness, 0.0);
     let events: Vec<_> = result

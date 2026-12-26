@@ -5,44 +5,44 @@ use crate::model::performers::{AttackBonus, Context, Counters, Panel, Values};
 use std::collections::BTreeMap;
 
 /// 每个事件保留登记顺序。回调前复制持有者和只读引用，允许效果嵌套派发。
-pub(super) type Actions<'a, E> = Vec<(usize, &'a dyn OnAction<E>)>;
-pub(super) type Reactions<'a, E> = Vec<(usize, &'static str, &'a dyn OnUnit<E>)>;
+pub(super) type Actions<'a, E> = Vec<(UnitId, &'a dyn OnAction<E>)>;
+pub(super) type Reactions<'a, E> = Vec<(UnitId, &'static str, &'a dyn OnUnit<E>)>;
 type Check = fn(&dyn Values) -> bool;
 type Permission = fn(&str, &dyn Values) -> bool;
 type Immunity = fn(StatusKind, &dyn Values) -> bool;
-type FieldBonus<'a> = (usize, ModifierId, f64, Option<&'a dyn Bonus>);
+type FieldBonus<'a> = (UnitId, ModifierId, f64, Option<&'a dyn Bonus>);
 
 /// 建场后只读。属性按查询键分组，个人规则按实例查找，团队规则按登记顺序执行。
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    attributes: BTreeMap<Attribute, Vec<(usize, Scope, &'a dyn Bonus)>>,
+    attributes: BTreeMap<Attribute, Vec<(UnitId, Scope, &'a dyn Bonus)>>,
     pub(super) fields: BTreeMap<Attribute, Vec<FieldBonus<'a>>>,
-    pub(super) attacks: Vec<(usize, &'a dyn AttackBonus)>,
-    modifiers: BTreeMap<usize, &'static Effect>,
+    pub(super) attacks: Vec<(UnitId, &'a dyn AttackBonus)>,
+    modifiers: BTreeMap<UnitId, &'static Effect>,
     pub(super) cast: Actions<'a, Cast>,
     pub(super) attack_end: Actions<'a, AttackEnd>,
     pub(super) action_end: Actions<'a, ActionEnd>,
-    pending: Vec<(usize, &'static str, Check)>,
-    replace: BTreeMap<usize, &'a dyn Replacement>,
-    pub(super) after: Vec<(usize, f64)>,
+    pending: Vec<(UnitId, &'static str, Check)>,
+    replace: BTreeMap<UnitId, &'a dyn Replacement>,
+    pub(super) after: Vec<(UnitId, f64)>,
     pub(super) team_speed: bool,
-    pub(super) defense: Vec<(usize, f64)>,
-    pub(super) multiplier: Vec<(usize, f64)>,
-    pub(super) extra: Vec<(usize, f64)>,
-    pub(super) borrow: BTreeMap<usize, f64>,
+    pub(super) defense: Vec<(UnitId, f64)>,
+    pub(super) multiplier: Vec<(UnitId, f64)>,
+    pub(super) extra: Vec<(UnitId, f64)>,
+    pub(super) borrow: BTreeMap<UnitId, f64>,
     pub(super) weakness: Option<fn(f64) -> f64>,
-    pub(super) allows: BTreeMap<usize, Permission>,
-    pub(super) immune: BTreeMap<usize, Immunity>,
-    pub(super) critical: BTreeMap<usize, &'a dyn Critical>,
-    pub(super) points: BTreeMap<usize, &'a dyn MomentPoints>,
-    pub(super) merry: BTreeMap<usize, &'a dyn Merrymaking>,
+    pub(super) allows: BTreeMap<UnitId, Permission>,
+    pub(super) immune: BTreeMap<UnitId, Immunity>,
+    pub(super) critical: BTreeMap<UnitId, &'a dyn Critical>,
+    pub(super) points: BTreeMap<UnitId, &'a dyn MomentPoints>,
+    pub(super) merry: BTreeMap<UnitId, &'a dyn Merrymaking>,
     pub(super) unit_cast: Reactions<'a, Cast>,
     pub(super) punchlines: Reactions<'a, Punchlines>,
     pub(super) banger: Reactions<'a, Banger>,
     pub(super) spent: Reactions<'a, Spent>,
     pub(super) control: Reactions<'a, Control>,
-    pub(super) resume: Vec<(usize, Continuation)>,
-    pub(super) special: BTreeMap<usize, &'a dyn SpecialAttack>,
+    pub(super) resume: Vec<(UnitId, Continuation)>,
+    pub(super) special: BTreeMap<UnitId, &'a dyn SpecialAttack>,
 }
 
 /// 事件类型固定对应的处理器和来源范围，派发点只传入事件数据。
@@ -69,8 +69,8 @@ impl ActionSignal for ActionEnd {
     }
 }
 
-fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(), String> {
-    let unit = &s.allies[owner];
+fn validate_owner(s: &Scenario, owner: UnitId, base: &str) -> Result<(), String> {
+    let unit = &s.allies[owner.index()];
     let has_skill = unit
         .actions
         .iter()
@@ -97,19 +97,12 @@ pub(super) fn bind<'a>(
 ) -> Result<Index<'a>, String> {
     let mut index = Index::default();
     let listeners = Bindings::listeners(&s.mechanics.characters);
-    for (id, registration) in listeners {
-        let owner = s
-            .allies
-            .iter()
-            .position(|u| u.id == id)
-            .ok_or_else(|| format!("invalid performer owner {id:?}"))?;
-        let unit = units.get_mut(owner).ok_or_else(|| {
-            format!(
-                "invalid dynamic value rule owner {owner}: out of bounds for {} allies",
-                s.allies.len()
-            )
-        })?;
-        let id = unit.spec.id;
+    for (owner, registration) in listeners {
+        if owner.index() >= s.allies.len() {
+            return Err(format!("invalid performer owner {owner}"));
+        }
+        let unit = &mut units[owner.index()];
+        let id = unit.spec.rule_id;
         if unit.absent {
             return Err(format!(
                 "invalid dynamic value rule owner {owner}: {id:?} is not a participant"
@@ -199,7 +192,7 @@ pub(super) fn bind<'a>(
             if let Some(resource) = s
                 .mechanics
                 .resources
-                .get(id)
+                .get(&id)
                 .and_then(|r| r.dynamic_key.as_ref())
                 .and_then(|key| unit.dynamic_values.resolve(key))
             {
@@ -236,20 +229,23 @@ impl Values for Slots<'_> {
 
 struct Dispatch<'s, 'a, F> {
     state: &'s mut State<'a, F>,
-    owner: usize,
-    actor: usize,
+    owner: UnitId,
+    actor: UnitId,
     action: crate::engine::EffectOrigin<'s>,
 }
 
 impl<F> Values for Dispatch<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner].dynamic_values.bound.as_ref()
+        self.state.units[self.owner.index()]
+            .dynamic_values
+            .bound
+            .as_ref()
     }
 }
 
 impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
     fn counters_mut(&mut self) -> &mut Counters {
-        self.state.units[self.owner]
+        self.state.units[self.owner.index()]
             .dynamic_values
             .bound
             .as_mut()
@@ -259,7 +255,7 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.actor == self.owner
     }
     fn front(&self) -> bool {
-        self.state.units[self.actor].on_row(BattleRow::Front)
+        self.state.units[self.actor.index()].on_row(BattleRow::Front)
     }
     fn in_moment(&self) -> bool {
         self.state.independents.moment_damage.is_some()
@@ -294,8 +290,8 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn performer_panel(&self, actor: usize, owner: usize) -> Panel {
-        let u = &self.units[actor];
+    pub(super) fn performer_panel(&self, actor: UnitId, owner: UnitId) -> Panel {
+        let u = &self.units[actor.index()];
         Panel {
             own: actor == owner,
             enemy: !u.ally,
@@ -305,7 +301,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .input
                 .mechanics
                 .base_speed
-                .get(u.spec.id)
+                .get(&u.spec.rule_id)
                 .copied()
                 .unwrap_or(u.spec.stats.speed),
             promoted: self.elation_promoted(owner),
@@ -313,20 +309,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(super) fn performer_values(&self, owner: usize) -> Slots<'_> {
+    pub(super) fn performer_values(&self, owner: UnitId) -> Slots<'_> {
         Slots {
-            unit: &self.units[owner],
+            unit: &self.units[owner.index()],
         }
     }
 
     /// 只读取该属性的来源。自身常驻项保留退场后的面板语义。
-    pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute, mut bonus: f64) -> f64 {
+    pub(super) fn performer_attribute(
+        &self,
+        actor: UnitId,
+        stat: Attribute,
+        mut bonus: f64,
+    ) -> f64 {
         if let Some(entries) = self.listeners.performers.attributes.get(&stat) {
             for &(owner, scope, rule) in entries {
                 let applies = match scope {
                     Scope::Personal => actor == owner,
-                    Scope::Enemies => !self.units[actor].ally && self.units[owner].alive(),
-                    Scope::Allies => self.units[actor].ally && self.units[owner].alive(),
+                    Scope::Enemies => {
+                        !self.units[actor.index()].ally && self.units[owner.index()].alive()
+                    }
+                    Scope::Allies => {
+                        self.units[actor.index()].ally && self.units[owner.index()].alive()
+                    }
                 };
                 if applies {
                     bonus += rule.bonus(
@@ -343,16 +348,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 施放只通知本人，两个结束事件也通知队友。嵌套效果可能改变下一位来源的存活状态。
     pub(super) fn performer_event<E: ActionSignal + 'a>(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         event: E,
     ) -> Result<(), String> {
-        if !self.units[actor].ally || self.is_opening_event(actor) {
+        if !self.units[actor.index()].ally || self.is_opening_event(actor) {
             return Ok(());
         }
         for i in 0..E::handlers(&self.listeners.performers).len() {
             let (owner, handler) = E::handlers(&self.listeners.performers)[i];
-            if !self.units[owner].alive() || (E::OWNER_ONLY && owner != actor) {
+            if !self.units[owner.index()].alive() || (E::OWNER_ONLY && owner != actor) {
                 continue;
             }
             handler.handle(
@@ -371,10 +376,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn performance_index(
         &self,
-        actor: usize,
+        actor: UnitId,
         index: ActionId,
     ) -> Result<ActionId, String> {
-        let unit = &self.units[actor];
+        let unit = &self.units[actor.index()];
         let actions = &unit.spec.actions;
         if actions.get(index).kind != ActionKind::Elation {
             return Ok(index);
@@ -399,10 +404,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(index)
     }
 
-    pub(super) fn pending_performance(&self) -> Result<Option<(usize, ActionId)>, String> {
-        for &(i, base, pending) in &self.listeners.performers.pending {
-            let unit = &self.units[i];
-            if !unit.alive() || !pending(&self.performer_values(i)) || !self.can_act(i) {
+    pub(super) fn pending_performance(&self) -> Result<Option<(UnitId, ActionId)>, String> {
+        for &(id, base, pending) in &self.listeners.performers.pending {
+            let unit = &self.units[id.index()];
+            if !unit.alive() || !pending(&self.performer_values(id)) || !self.can_act(id) {
                 continue;
             }
             let index = unit
@@ -411,8 +416,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .find(base, |a| a.kind == ActionKind::Elation)
                 .ok_or("missing threshold performance")?;
             // 替换后检查权限。受限的请求保留到实际施放，继续检查后续持有者。
-            if let Some(action) = self.moment_action(i, index)? {
-                return Ok(Some((i, action)));
+            if let Some(action) = self.moment_action(id, index)? {
+                return Ok(Some((id, action)));
             }
         }
         Ok(None)

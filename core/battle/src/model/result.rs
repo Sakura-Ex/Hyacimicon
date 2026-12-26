@@ -1,4 +1,5 @@
 //! 单局、单位与回放记录的输出格式。
+use crate::model::UnitId;
 
 /// 单一调度目标的暂停状态。敌方行动与轮次各持一份，按实际经过的 AV 独立倒数。
 ///
@@ -77,7 +78,7 @@ pub enum Termination {
     Cancelled,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 供策略及最终结果共用的当前单位状态。
 pub struct UnitResult {
@@ -91,7 +92,7 @@ pub struct UnitResult {
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
     )]
-    pub form_owner: Option<String>,
+    pub form_owner: Option<UnitId>,
     /// 直接伤害的综合减免，含基础、活动状态和货币战争面板。
     #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "zero_reduction"))]
     pub damage_reduction: f64,
@@ -101,8 +102,8 @@ pub struct UnitResult {
         serde(skip_serializing_if = "Option::is_none")
     )]
     pub weaknesses: Option<crate::weakness::WeaknessState>,
-    /// 所属对象的稳定标识。
-    pub id: String,
+    /// 本场战斗中的稳定实例身份。
+    pub id: UnitId,
     /// 当前阶段从 1 开始，未配置后续阶段的单位始终为 1。
     pub phase: u32,
     /// 是否属于我方。
@@ -147,8 +148,8 @@ pub struct UnitResult {
 pub struct SummonAxisResult {
     /// 轴位 ID。
     pub id: String,
-    /// 执行动作的角色 ID。
-    pub owner: String,
+    /// 执行动作的角色实例身份。
+    pub owner: UnitId,
     /// 当前速度。
     pub speed: f64,
     /// 距下次行动的剩余距离。
@@ -166,9 +167,9 @@ pub struct QueueResult {
     /// 有限队列同时在场的槽位数。
     pub capacity: usize,
     /// 各槽当前的存活单位 ID，空槽为 None。
-    pub active_slots: Vec<Option<String>>,
+    pub active_slots: Vec<Option<UnitId>>,
     /// 尚未入场的敌人 ID，保持队列顺序。
-    pub remaining_ids: Vec<String>,
+    pub remaining_ids: Vec<UnitId>,
 }
 
 #[derive(Clone, Debug)]

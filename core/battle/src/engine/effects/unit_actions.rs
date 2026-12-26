@@ -50,14 +50,17 @@ impl UnitSignal for Control {
 
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
-    owner: usize,
+    owner: UnitId,
     action: crate::engine::EffectOrigin<'s>,
     own: bool,
 }
 
 impl<F> Values for ActionContext<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner].dynamic_values.bound.as_ref()
+        self.state.units[self.owner.index()]
+            .dynamic_values
+            .bound
+            .as_ref()
     }
 }
 
@@ -70,7 +73,9 @@ impl<F: DamageFormula> UnitContext for ActionContext<'_, '_, F> {
         if !value.is_finite() {
             return Err(format!(
                 "nonfinite {}",
-                self.state.units[i].dynamic_values.resource_key(slot)
+                self.state.units[i.index()]
+                    .dynamic_values
+                    .resource_key(slot)
             ));
         }
         self.state.write_resource(i, i, slot, value)
@@ -88,7 +93,7 @@ impl<F: DamageFormula> UnitContext for ActionContext<'_, '_, F> {
 
 impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
     fn alive(&self) -> bool {
-        self.state.units[self.owner].alive()
+        self.state.units[self.owner.index()].alive()
     }
     fn extra_turn(&self) -> bool {
         self.state.in_extra_turn(self.owner)
@@ -193,9 +198,9 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         let i = self.owner;
         let targets = self.state.targets(i, self.action, Target::AllEnemies)?;
         let Some(victim) = targets.max_by(|&a, &b| {
-            self.state.units[a]
+            self.state.units[a.index()]
                 .hp
-                .total_cmp(&self.state.units[b].hp)
+                .total_cmp(&self.state.units[b.index()].hp)
                 .then(b.cmp(&a))
         }) else {
             return Ok(());
@@ -213,8 +218,8 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn weakness_override(&self, target: usize) -> Option<fn(f64) -> f64> {
-        if self.units[target].ally {
+    pub(in crate::engine) fn weakness_override(&self, target: UnitId) -> Option<fn(f64) -> f64> {
+        if self.units[target.index()].ally {
             return None;
         }
         self.listeners.performers.weakness
@@ -225,15 +230,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         action: Option<crate::engine::EffectOrigin<'_>>,
         event: E,
-        actor: Option<usize>,
+        actor: Option<UnitId>,
     ) -> Result<(), String> {
         for i in 0..E::handlers(&self.listeners.performers).len() {
             let (owner, base, handler) = E::handlers(&self.listeners.performers)[i];
             let own = actor == Some(owner);
             let allowed = match E::AUDIENCE {
                 Audience::Caster => own,
-                Audience::Living => self.units[owner].alive(),
-                Audience::LivingOwner => own && self.units[owner].alive(),
+                Audience::Living => self.units[owner.index()].alive(),
+                Audience::LivingOwner => own && self.units[owner.index()].alive(),
                 Audience::All => true,
             };
             if !allowed {
@@ -255,15 +260,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn control_applied(
         &mut self,
-        source: usize,
-        target: usize,
+        source: UnitId,
+        target: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         self.unit_event(
             Some(action),
             Control {
-                source_ally: self.units[source].ally,
-                target_ally: self.units[target].ally,
+                source_ally: self.units[source.index()].ally,
+                target_ally: self.units[target.index()].ally,
             },
             None,
         )
@@ -271,7 +276,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn unit_attack(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         attack: SkillAttack,
     ) -> Result<(), String> {

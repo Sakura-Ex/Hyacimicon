@@ -242,10 +242,7 @@ pub(super) fn install(
             // SkillMazeInLevel 的领域自身不发动攻击。只有触发战斗的角色
             // 在开战削韧时能获得额外倍率，其他人的秘技和后续行动均不继承。
             scene.add_opening(priority::EnterBattle::BeforeBattle, deploy());
-            let starter = scene.participants().find_map(|(i, unit)| {
-                (team.input.initiator.as_ref() == Some(&unit.id)).then_some(i)
-            });
-            if let Some(i) = starter {
+            if let Some(starter) = team.input.initiator {
                 register(
                     scene,
                     TECH,
@@ -256,7 +253,7 @@ pub(super) fn install(
                 scene.add_opening(
                     priority::EnterBattle::BeforeBattle,
                     vec![allies(
-                        TargetArea::Ally(i),
+                        TargetArea::Ally(starter),
                         vec![apply(TECH, ContextTarget)],
                     )],
                 );

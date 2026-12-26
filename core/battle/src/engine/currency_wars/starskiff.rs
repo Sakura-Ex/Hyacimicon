@@ -6,7 +6,7 @@ const ACTION: &str = "starskiff_attack";
 pub(in crate::engine) struct StarskiffState {
     #[cfg(feature = "diagnostics")]
     axis: usize,
-    members: Vec<usize>,
+    members: Vec<UnitId>,
     damage_total: f64,
 }
 
@@ -19,12 +19,6 @@ impl<F: DamageFormula> State<'_, F> {
         let mechanics = &self.input.mechanics;
         let id = &config.id;
         if id.is_empty()
-            || self
-                .input
-                .allies
-                .iter()
-                .chain(self.input.waves.iter().flatten())
-                .any(|unit| unit.id == *id)
             || mechanics.traditional_summons.iter().any(|s| s.id == *id)
             || mechanics
                 .opening_battle_event
@@ -52,21 +46,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut members = Vec::with_capacity(config.members.len());
         for member in &config.members {
-            let mut matches = self
-                .input
-                .allies
-                .iter()
-                .enumerate()
-                .filter(|(_, ally)| ally.id == *member);
-            let (index, _) = matches
-                .next()
-                .ok_or_else(|| format!("unknown starskiff fleet ally {member:?}"))?;
-            if matches.next().is_some() || members.contains(&index) {
+            if !self.input.is_participant(member.index()) || members.contains(member) {
                 return Err(format!(
-                    "ambiguous or repeated starskiff fleet ally {member:?}"
+                    "unknown or repeated starskiff fleet ally {member:?}"
                 ));
             }
-            members.push(index);
+            members.push(*member);
         }
 
         let (listener, _axis) = self.register_independent(
@@ -140,7 +125,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let source = Source::Axis(axis);
         trace!(self, "starskiff_turn", source, None, None, None, None);
-        self.record_resolution("starskiff", ACTION)?;
+        self.record_resolution(None, ACTION)?;
         self.actions += 1;
         self.dispatch_source(BattleEvent::ActionStart, source, ACTION.into())?;
         self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION.into())?;
@@ -179,18 +164,19 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         let fire = Some(Element::Fire);
-        let attacker = self.element_stats(config.stats.clone(), &config.id, fire)?;
+        let attacker =
+            Self::element_stats(config.stats.clone(), Some(&config.element_profile), fire)?;
         let mut targets: Vec<_> = self
             .field
             .side(false)
             .iter()
             .copied()
-            .filter(|&i| self.units[i].alive())
+            .filter(|&i| self.units[i.index()].alive())
             .map(|i| (i, 0.))
             .collect();
         for (victim, original) in &mut targets {
             let victim = *victim;
-            if !self.units[victim].alive() {
+            if !self.units[victim.index()].alive() {
                 continue;
             }
             // 火伤和后续分摊真伤属于同一次星槎攻击。
@@ -203,12 +189,12 @@ impl<F: DamageFormula> State<'_, F> {
             *original = amount;
             self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
         }
-        targets.retain(|&(i, _)| self.units[i].alive());
+        targets.retain(|&(i, _)| self.units[i.index()].alive());
         if split > 0.0 && !targets.is_empty() {
             let amount = split / targets.len() as f64;
             self.damage_attack_type = Some(AttackType::TrueDamage);
             for &(victim, _) in &targets {
-                if self.units[victim].alive() {
+                if self.units[victim.index()].alive() {
                     self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
                 }
             }
@@ -217,7 +203,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.dispatch_source(BattleEvent::AfterAttack, source, ACTION.into())?;
         if self.observes_received_attack() {
             for (victim, damage) in targets {
-                if self.units[victim].alive() {
+                if self.units[victim.index()].alive() {
                     self.dispatch_received_attack(source, victim, ACTION.into(), damage)?;
                 }
             }

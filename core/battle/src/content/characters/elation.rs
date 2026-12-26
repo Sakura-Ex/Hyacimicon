@@ -8,12 +8,12 @@ pub(crate) mod yao_guang;
 #[cfg(test)]
 mod registration_tests {
     use super::{silver_wolf_999::SilverWolf999, yao_guang::YaoGuang};
-    use crate::content::prelude::CharacterBuild;
+    use crate::content::prelude::{CharacterBuild, UnitId};
     use crate::model::performers::registration::Rule;
 
     #[test]
     fn a_field_and_an_attack_bonus_do_not_subscribe_to_action_events() {
-        let yao = YaoGuang::default();
+        let yao = YaoGuang::base(&CharacterBuild::new(UnitId(0), 1502));
         let registration = yao.register();
         assert!(registration.counters.is_none());
         assert!(registration
@@ -32,7 +32,7 @@ mod registration_tests {
 
     #[test]
     fn wolf_registers_trace_and_rank_rules_independently_and_only_once() {
-        let mut build = CharacterBuild::new("wolf", 1506);
+        let mut build = CharacterBuild::new(UnitId(0), 1506);
         for rank in [0, 3, 4, 5, 6] {
             for enabled in [false, true] {
                 build.eidolons = rank;

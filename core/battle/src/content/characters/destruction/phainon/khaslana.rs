@@ -154,9 +154,8 @@ fn actions(b: &CharacterBuild) -> Vec<Action> {
     actions
 }
 
-fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
+fn passives(b: &CharacterBuild, entity: UnitId) -> Vec<(i32, Trigger)> {
     use BattleEvent::*;
-    let me = Some(entity.to_owned());
     // MAvatar_Phainon_00_Ultra 在 OnLimboWaitHeal 请求自救和最终一击。
     let mut rescue = Trigger::new(
         entity,
@@ -171,7 +170,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
             Effect::PreventFormDeath { heal_ratio: 0.25 },
         ],
     );
-    rescue.subject = me.clone();
+    rescue.subject = Some(entity.into());
     let mut listeners = vec![(-80, rescue)];
     let mut listen = |event, subject, action: Option<ActionKey>, effects| {
         listeners.push((
@@ -195,7 +194,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     );
     listen(
         AfterAttack,
-        me.clone(),
+        Some(entity.into()),
         None,
         vec![Effect::Heal {
             scale: Scale::MaxHp,
@@ -207,7 +206,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     if b.eidolons >= 6 {
         listen(
             DamageResolved,
-            me.clone(),
+            Some(entity.into()),
             Some(RAIN),
             vec![when(
                 not(Condition::HitAttackType {
@@ -229,7 +228,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     let fury = || set(STACKS, add(var(STACKS), n(1.)));
     listen(
         AfterBeingAttacked,
-        me.clone(),
+        Some(entity.into()),
         None,
         vec![when(has(GUARD), vec![fury(), set(ATTACKED, n(1.))])],
     );
@@ -257,7 +256,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     );
     let mut start = vec![when(has(GUARD), vec![request(COUNTER)])];
     start.extend(count_enemies());
-    listen(ExtraTurnStart, me, None, start);
+    listen(ExtraTurnStart, Some(entity.into()), None, start);
     listeners
 }
 
@@ -268,8 +267,8 @@ pub(super) fn install(
     base: f64,
     speed_bonus_ratio: f64,
 ) -> Result<(), String> {
-    let entity_id = scene.khaslana_id();
-    let listeners = passives(input, &entity_id);
+    let entity_id = scene.next_transformation_id();
+    let listeners = passives(input, entity_id);
     let mut enter = vec![gain(n(4.)), apply(FORM)];
     enter.extend(count_enemies());
     let mut end_effects = vec![Effect::AddModifier {

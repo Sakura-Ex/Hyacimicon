@@ -68,20 +68,20 @@ impl<'a> ModifierIndex<'a> {
         self.resolve(name).is_some_and(|id| book.contains(id))
     }
 
-    /// 在结果和观测边界恢复外部状态名称与施加者名称。
-    pub fn snapshot(&self, state: ActiveModifier<'_>) -> ModifierState {
+    /// 结果和观测共用状态名称和施加者的公开身份。
+    pub fn snapshot(&self, state: ActiveModifier, ids: &PublicIds) -> ModifierState {
         ModifierState {
             id: self[state.id].name.to_owned(),
-            source: state.source.to_owned(),
+            source: ids.source(state.source),
             stacks: state.stacks,
             remaining_ticks: state.remaining_ticks,
         }
     }
 
-    pub fn states(&self, book: &ModifierBook<'_>) -> Vec<ModifierState> {
+    pub fn states(&self, book: &ModifierBook<'_>, ids: &PublicIds) -> Vec<ModifierState> {
         book.instances
             .iter()
-            .map(|m| self.snapshot(m.state))
+            .map(|m| self.snapshot(m.state, ids))
             .collect()
     }
 }

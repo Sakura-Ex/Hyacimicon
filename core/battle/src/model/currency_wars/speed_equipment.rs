@@ -1,7 +1,7 @@
 //! S2 进阶装备的战斗效果。装备静态词条由开战面板提供。
 use crate::{
     expression::Expression,
-    model::{BattleEvent, Effect, Scenario, Target, Trigger},
+    model::{BattleEvent, Effect, Scenario, Target, Trigger, UnitId},
     modifiers::{
         CurrencyWarsProperty as CW, ModifierDefinition, Property, PropertyChange, StackMode,
     },
@@ -9,8 +9,8 @@ use crate::{
 
 impl Scenario {
     /// 反重力皮靴（items-009）。每个自然回合开始时叠一层。
-    pub fn add_anti_gravity_boots(&mut self, owner: &str) -> Result<(), String> {
-        if !self.mechanics.base_speed.contains_key(owner) {
+    pub fn add_anti_gravity_boots(&mut self, owner: UnitId) -> Result<(), String> {
+        if !self.mechanics.base_speed.contains_key(&owner) {
             return Err(format!("missing base_speed for {owner:?}"));
         }
         self.add_speed_equipment(
@@ -22,7 +22,7 @@ impl Scenario {
     }
 
     /// 光速螺旋桨（items-015）。按持有者总速度计算当前站位的强度增幅。
-    pub fn add_light_speed_propeller(&mut self, owner: &str) -> Result<(), String> {
+    pub fn add_light_speed_propeller(&mut self, owner: UnitId) -> Result<(), String> {
         self.add_speed_equipment(
             owner,
             "items-015",
@@ -36,17 +36,18 @@ impl Scenario {
 
     fn add_speed_equipment(
         &mut self,
-        owner: &str,
+        owner: UnitId,
         item: &str,
         event: BattleEvent,
         parts: &[(Property, f64)],
     ) -> Result<(), String> {
         if self.mechanics.currency_wars.len() != self.allies.len()
-            || !self.participants().any(|(_, u)| u.id == owner)
+            || !self.is_participant(owner.index())
         {
             return Err(format!("missing currency_wars ally {owner:?}"));
         }
-        let id = format!("cw/{item}/{owner}/{}", self.mechanics.triggers.len());
+        // 同一种装备共用定义。监听按装备份数登记，层数由施加者分别持有。
+        let id = format!("cw/{item}");
         let definition = ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
@@ -59,13 +60,17 @@ impl Scenario {
                 })
                 .collect(),
         };
-        self.mechanics
-            .register_modifier(&id, definition, None)
-            .map_err(|id| format!("modifier id already used: {id}"))?;
+        let shared = self.mechanics.modifier_definitions.get(&id) == Some(&definition)
+            && !self.mechanics.status_rules.contains_key(&id);
+        if !shared {
+            self.mechanics
+                .register_modifier(&id, definition, None)
+                .map_err(|id| format!("modifier id already used: {id}"))?;
+        }
         self.mechanics.register_trigger(Trigger {
             owner: owner.into(),
             event,
-            subject: (event == BattleEvent::TurnStart).then(|| owner.into()),
+            subject: (event == BattleEvent::TurnStart).then_some(owner.into()),
             action: None,
             uses: 0,
             expires_on: None,

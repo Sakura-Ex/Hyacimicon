@@ -14,39 +14,46 @@ fn adjacent(pos: BattlePosition, anchor: Option<BattlePosition>) -> bool {
     )
 }
 
-/// 群体效果和阵型筛选共用阵位顺序。同排从左到右，同格再按实例排列。
-pub(super) fn formation_key(pos: BattlePosition, i: usize) -> (u8, usize, usize) {
+/// 同排从左到右，同格和无格位时按入场顺序。
+pub(super) fn formation_key(pos: BattlePosition, entry: usize) -> (u8, usize, usize) {
     match pos {
-        BattlePosition::Line { row, slot } => (u8::from(row == BattleRow::Back), slot, i),
-        BattlePosition::Support => (2, i, i),
-        BattlePosition::Beyond => (3, i, i),
+        BattlePosition::Line { row, slot } => (u8::from(row == BattleRow::Back), slot, entry),
+        BattlePosition::Support => (2, 0, entry),
+        BattlePosition::Beyond => (3, 0, entry),
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Candidate {
     key: f64,
     secondary: bool,
-    row: u8,
-    slot: usize,
-    index: usize,
+    formation: (u8, usize, usize),
+    id: UnitId,
 }
 
 impl Candidate {
+    /// 只有已写入的前缀参与排序，空闲槽沿用施放者的有效编号。
+    fn buffer(actor: UnitId) -> [Self; INLINE_CANDIDATES] {
+        [Self {
+            key: 0.,
+            secondary: false,
+            formation: (0, 0, 0),
+            id: actor,
+        }; INLINE_CANDIDATES]
+    }
+
     fn compare(&self, other: &Self) -> std::cmp::Ordering {
         self.key
             .total_cmp(&other.key)
             .then_with(|| self.secondary.cmp(&other.secondary))
-            .then_with(|| self.row.cmp(&other.row))
-            .then_with(|| self.slot.cmp(&other.slot))
-            .then_with(|| self.index.cmp(&other.index))
+            .then_with(|| self.formation.cmp(&other.formation))
     }
 }
 
 impl<F: DamageFormula> State<'_, F> {
     /// 复用普通、精英、首领三档强度，供状态重排和自动选敌使用。
-    pub(in crate::engine) fn enemy_rank(&self, i: usize) -> usize {
-        let id = self.units[i].spec.id;
+    pub(in crate::engine) fn enemy_rank(&self, i: UnitId) -> usize {
+        let id = self.units[i.index()].spec.rule_id;
         if self.is_boss(id) {
             2
         } else {
@@ -54,16 +61,19 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
-        self.target_in_play(actor, i) && !self.units[i].modifiers.restricted(Permission::Target)
+    pub(in crate::engine) fn selectable(&self, actor: UnitId, i: UnitId) -> bool {
+        self.target_in_play(actor, i)
+            && !self.units[i.index()]
+                .modifiers
+                .restricted(Permission::Target)
     }
 
-    fn target_in_play(&self, actor: usize, i: usize) -> bool {
-        let u = &self.units[i];
+    fn target_in_play(&self, actor: UnitId, i: UnitId) -> bool {
+        let u = &self.units[i.index()];
         u.alive()
             && match u.position {
                 Some(BattlePosition::Beyond) => false,
-                Some(BattlePosition::Support) => u.ally == self.units[actor].ally,
+                Some(BattlePosition::Support) => u.ally == self.units[actor.index()].ally,
                 _ => true,
             }
     }
@@ -72,9 +82,9 @@ impl<F: DamageFormula> State<'_, F> {
     /// 等待期间的目标限制不影响该次施放时，其他技能、群选、邻位仍要正常选人。
     pub(in crate::engine) fn can_use_bound_target(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        i: usize,
+        i: UnitId,
     ) -> bool {
         if self.selectable(actor, i) {
             return true;
@@ -85,7 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
         if actor != owner || self.bound_target != Some(i) || !self.target_in_play(actor, i) {
             return false;
         }
-        let caster = &self.units[actor].spec;
+        let caster = &self.units[actor.index()].spec;
         let Some(action) = action.action() else {
             return false;
         };
@@ -93,23 +103,25 @@ impl<F: DamageFormula> State<'_, F> {
             && self
                 .input
                 .mechanics
-                .insert_ability(caster.id, action)
+                .insert_ability(caster.rule_id, action)
                 .is_some_and(|rule| rule.keep_unselectable_target)
     }
 
     /// 持续条件和逐目标效果共用同一个阵容与阵位判断。
-    pub(in crate::engine) fn roster_on_row(&self, i: usize, row: BattleRow) -> bool {
-        self.is_participating_character(i) && self.units[i].alive() && self.units[i].on_row(row)
+    pub(in crate::engine) fn roster_on_row(&self, i: UnitId, row: BattleRow) -> bool {
+        self.is_participating_character(i)
+            && self.units[i.index()].alive()
+            && self.units[i.index()].on_row(row)
     }
 
     /// 施放前只读取已经绑定或可确定的目标，避免预先抽取随机目标。
-    pub(in crate::engine) fn skill_targets_ally(&self, recipient: usize) -> Result<bool, String> {
+    pub(in crate::engine) fn skill_targets_ally(&self, recipient: UnitId) -> Result<bool, String> {
         let Some(active) = self.current_action else {
             return Ok(false);
         };
         let caster = active.actor;
         if self.event.source.and_then(Source::unit) != Some(caster)
-            || self.units[caster].ally != self.units[recipient].ally
+            || self.units[caster.index()].ally != self.units[recipient.index()].ally
         {
             return Ok(false);
         }
@@ -188,7 +200,7 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
                 TargetArea::AllyBlast(i) => {
-                    if i >= self.input.allies.len() {
+                    if i.index() >= self.input.allies.len() {
                         return Err("selected ally index outside roster".into());
                     }
                     Some(i)
@@ -199,7 +211,7 @@ impl<F: DamageFormula> State<'_, F> {
                 _ => self.bound_target,
             };
             let frame = self.target_scope(center, 1);
-            let side = self.field.side(self.units[caster].ally);
+            let side = self.field.side(self.units[caster.index()].ally);
             if self
                 .ordered_group(caster, *q, side, &frame)?
                 .any(|i| i == recipient)
@@ -214,7 +226,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 随机、条件和弹射落点留到实际选中时再通知。
     pub(in crate::engine) fn announce_attack_selection(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
@@ -270,7 +282,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn select_group(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         q: TargetSelection,
     ) -> Result<(Targets, state::TargetFrame), String> {
@@ -278,12 +290,12 @@ impl<F: DamageFormula> State<'_, F> {
         use TargetOrder as O;
         q.validate()?;
         if let A::Ally(i) | A::AllyIncludingUnselectable(i) | A::AllyBlast(i) = q.area {
-            if !self.units[actor].ally || i >= self.input.allies.len() {
+            if !self.units[actor.index()].ally || i.index() >= self.input.allies.len() {
                 return Err("selected ally index outside roster".into());
             }
         }
         // 选人和子效果的 IsPrimary、Distance 共用一次定位。中心退场时仍按落点原格扩散。
-        let opposing = |&i: &usize| self.units[i].ally != self.units[actor].ally;
+        let opposing = |&i: &UnitId| self.units[i.index()].ally != self.units[actor.index()].ally;
         let frame = match q.area {
             A::ContextBlast | A::ContextSplash => {
                 let center = self
@@ -314,17 +326,22 @@ impl<F: DamageFormula> State<'_, F> {
                     .ok_or("context ally blast requires a friendly context target")?;
                 self.target_scope(Some(center), 1)
             }
-            A::AllyBlast(index) => self.target_scope(Some(index), 1),
+            A::AllyBlast(id) => self.target_scope(Some(id), 1),
             A::Neighbors => self.target_scope(Some(actor), 1),
             A::AbilitySplash => self.target_scope(self.bound_target.filter(|i| !opposing(i)), 1),
             _ => self.target_scope(self.bound_target, 1),
         };
-        let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
-        let indices = match &q.area {
+        let ally = self.units[actor.index()].ally == (q.side == TargetSide::Friendly);
+        let finished;
+        let indices: &[UnitId] = match &q.area {
             A::Ally(i) | A::AllyIncludingUnselectable(i) => std::slice::from_ref(i),
-            A::AttackTargets => self
-                .finished_attack_recipients(actor)
-                .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
+            A::AttackTargets => {
+                finished = self
+                    .finished_attack_recipients(actor)
+                    .ok_or("attack_targets requires a direct after_attack from self or an ally")?
+                    .to_vec();
+                &finished
+            }
             _ => self.field.side(ally),
         };
         let targets = if let O::BreakBlast {
@@ -353,20 +370,24 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let mut pool = self.ordered_group(actor, all, indices, &frame)?;
             let ids = pool.as_mut_slice();
-            let scores = &self.units[actor].dynamic_values;
+            let scores = self
+                .input
+                .mechanics
+                .target_scores
+                .get(&self.units[actor.index()].spec.rule_id);
             let mut best = (f64::NEG_INFINITY, f64::NEG_INFINITY);
             let mut tied = 0;
             for pos in 0..ids.len() {
                 let i = ids[pos];
-                let unit = &self.units[i];
+                let unit = &self.units[i.index()];
                 let score = if q.order == O::StrongestRandom {
                     (self.enemy_rank(i) as f64, unit.hp)
                 } else if q.order == O::LowestShield {
                     let shield = unit.shields.total();
                     (-shield, if shield == 0. { -unit.hp } else { 0. })
                 } else {
-                    let key = &unit.target_score;
-                    let Some(&score) = scores.get(key) else {
+                    let Some(&score) = scores.and_then(|scores| scores.get(&unit.spec.rule_id))
+                    else {
                         continue;
                     };
                     (score, 0.)
@@ -401,7 +422,7 @@ impl<F: DamageFormula> State<'_, F> {
                     best = Some(candidate);
                 }
             })?;
-            Targets::One(best.map(|c| c.index))
+            Targets::One(best.map(|c| c.id))
         } else if matches!(q.order, O::Random | O::WeightedScore) {
             let mut targets = self.ordered_group(actor, q, indices, &frame)?;
             self.draw_group(actor, action, q, targets.as_mut_slice())?
@@ -418,25 +439,27 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 后台默认攻击按当前生命值选一名加分对象，同血量沿用候选顺序。
-    fn lowest_current_hp(&self, ids: &[usize], enabled: bool) -> Option<usize> {
+    fn lowest_current_hp(&self, ids: &[UnitId], enabled: bool) -> Option<UnitId> {
         if !enabled {
             return None;
         }
-        ids.iter()
-            .copied()
-            .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp))
+        ids.iter().copied().min_by(|&a, &b| {
+            self.units[a.index()]
+                .hp
+                .total_cmp(&self.units[b.index()].hp)
+        })
     }
 
     /// 按可选邻位、强度、本人施加的层数和最低生命加分，平分时沿用阵位顺序。
     pub(in crate::engine) fn scored_primary(
         &self,
-        actor: usize,
+        actor: UnitId,
         rule: &crate::model::EnemyScore,
-    ) -> Result<Option<usize>, String> {
+    ) -> Result<Option<UnitId>, String> {
         let pool = self.ordered_group(
             actor,
             TargetSelection::new(TargetSide::Opposing),
-            self.field.side(!self.units[actor].ally),
+            self.field.side(!self.units[actor.index()].ally),
             &self.target_scope(None, 1),
         )?;
         let ids: Vec<_> = pool.collect();
@@ -448,11 +471,11 @@ impl<F: DamageFormula> State<'_, F> {
         let mut best = None;
         let mut highest = f64::NEG_INFINITY;
         for &i in &ids {
-            let unit = &self.units[i];
+            let unit = &self.units[i.index()];
             let neighbors = ids
                 .iter()
                 .filter(|&&j| {
-                    self.units[j]
+                    self.units[j.index()]
                         .position
                         .is_some_and(|p| adjacent(p, unit.position))
                 })
@@ -461,7 +484,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .modifiers
                 .instances
                 .iter()
-                .find(|m| m.state.id == key && m.source_index == actor && !m.shared())
+                .find(|m| m.state.id == key && m.state.source == actor && !m.shared())
                 .map_or(0., |m| f64::from(m.state.stacks));
             let mut score = rule.strength[self.enemy_rank(i)] + rule.neighbors[neighbors.min(2)];
             if lowest == Some(i) {
@@ -483,12 +506,16 @@ impl<F: DamageFormula> State<'_, F> {
     /// 普通单攻的选招与选敌共用血量、敌人强度和弱点击破评分。
     pub(in crate::engine) fn common_attack_score(
         &self,
-        i: usize,
+        i: UnitId,
         rule: BlastScoring,
     ) -> (f64, bool) {
-        let unit = &self.units[i];
+        let unit = &self.units[i.index()];
         let [single, weak, _] = rule.weights.map(|weight| f64::from(weight) / 100.);
-        let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
+        let natural = self
+            .input
+            .mechanics
+            .natural_weaknesses
+            .get(&unit.spec.rule_id);
         let matches = self.matches_weakness(i, rule.element, natural.map_or(&[], Vec::as_slice));
         let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
         let fixed = 100. - rule.weights.into_iter().map(f64::from).sum::<f64>();
@@ -509,13 +536,13 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 按单攻项的生命曲线和强度倍率评分。强敌优先项独立加权，强度每档计一百分。
-    fn weighted_health_score(&self, i: usize, source: SingleAttackScoring, weight: f64) -> f64 {
+    fn weighted_health_score(&self, i: UnitId, source: SingleAttackScoring, weight: f64) -> f64 {
         use SingleAttackScoring::*;
-        let unit = &self.units[i];
+        let unit = &self.units[i.index()];
         let hp = (unit.hp / unit.health.max_hp).clamp(0., 1.);
-        let (level, multiplier) = if self.is_boss(unit.spec.id) {
+        let (level, multiplier) = if self.is_boss(unit.spec.rule_id) {
             (4., 3. + 2. / 3.)
-        } else if self.elite_or_boss(unit.spec.id) {
+        } else if self.elite_or_boss(unit.spec.rule_id) {
             (3., 2.)
         } else {
             (1., 1.)
@@ -548,14 +575,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// BasePp_Common_SingleAttack 在两成生命以内取满分，之后线性下降到满血的 1 分。
-    fn single_health_score(&self, i: usize) -> f64 {
-        let unit = &self.units[i];
+    fn single_health_score(&self, i: UnitId) -> f64 {
+        let unit = &self.units[i.index()];
         let ratio = (unit.hp / unit.health.max_hp).clamp(0.2, 1.);
         let health = 1. + 99. * (1. - ratio) / 0.8;
         // 普通、精英、首领分别按 1、3、4 档。
-        let strength = if self.is_boss(unit.spec.id) {
+        let strength = if self.is_boss(unit.spec.rule_id) {
             0.7
-        } else if self.elite_or_boss(unit.spec.id) {
+        } else if self.elite_or_boss(unit.spec.rule_id) {
             0.9
         } else {
             1.25
@@ -567,14 +594,14 @@ impl<F: DamageFormula> State<'_, F> {
     /// 锁韧优先于弱点匹配，天然弱点和已植入的弱点使用同一档。
     fn implant_blast_score(
         &self,
-        i: usize,
+        i: UnitId,
         matches: bool,
         neighbors: usize,
     ) -> Result<f64, String> {
-        let unit = &self.units[i];
-        let (strength, priority) = if self.is_boss(unit.spec.id) {
+        let unit = &self.units[i.index()];
+        let (strength, priority) = if self.is_boss(unit.spec.rule_id) {
             (900., 1.)
-        } else if self.elite_or_boss(unit.spec.id) {
+        } else if self.elite_or_boss(unit.spec.rule_id) {
             (800., 1.)
         } else {
             (20., 0.1)
@@ -602,18 +629,18 @@ impl<F: DamageFormula> State<'_, F> {
     /// 场景的普通、精英和首领分别采用对应类别的首档强度。
     pub(in crate::engine) fn break_blast_target(
         &self,
-        actor: usize,
+        actor: UnitId,
         scoring: BlastScoring,
-    ) -> Result<Option<usize>, String> {
+    ) -> Result<Option<UnitId>, String> {
         Ok(self.best_blast(actor, scoring)?.map(|(target, _)| target))
     }
 
     /// 自动选招与实际选敌共用候选、邻位判定和分值，平分时保留首个阵位。
     pub(in crate::engine) fn best_blast(
         &self,
-        actor: usize,
+        actor: UnitId,
         scoring: BlastScoring,
-    ) -> Result<Option<(usize, f64)>, String> {
+    ) -> Result<Option<(UnitId, f64)>, String> {
         let BlastScoring {
             single: source,
             weights,
@@ -629,7 +656,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut pool = self.ordered_group(
             actor,
             TargetSelection::new(TargetSide::Opposing),
-            self.field.side(!self.units[actor].ally),
+            self.field.side(!self.units[actor.index()].ally),
             &self.target_scope(None, 1),
         )?;
         let ids = pool.as_mut_slice();
@@ -641,11 +668,11 @@ impl<F: DamageFormula> State<'_, F> {
         let mut best = None;
         let mut best_score = f64::NEG_INFINITY;
         for &i in ids.iter() {
-            let unit = &self.units[i];
+            let unit = &self.units[i.index()];
             let neighbors = if neighbor > 0. || source == SingleAttackScoring::ImplantBlast {
                 ids.iter()
                     .filter(|&&j| {
-                        self.units[j]
+                        self.units[j.index()]
                             .position
                             .is_some_and(|p| adjacent(p, unit.position))
                     })
@@ -675,9 +702,9 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     0.1
                 };
-                let strength = if self.is_boss(unit.spec.id) {
+                let strength = if self.is_boss(unit.spec.rule_id) {
                     30.
-                } else if self.elite_or_boss(unit.spec.id) {
+                } else if self.elite_or_boss(unit.spec.rule_id) {
                     20.
                 } else {
                     1.4
@@ -707,13 +734,13 @@ impl<F: DamageFormula> State<'_, F> {
     /// 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。
     fn ranked_prefix(
         &self,
-        actor: usize,
+        actor: UnitId,
         q: TargetSelection,
-        indices: &[usize],
+        indices: &[UnitId],
         frame: &state::TargetFrame,
         limit: usize,
     ) -> Result<Targets, String> {
-        let mut small = [Candidate::default(); INLINE_CANDIDATES];
+        let mut small = Candidate::buffer(actor);
         let mut used = 0;
         self.visit_candidates(actor, q, indices, frame, |candidate| {
             let mut at = used;
@@ -731,18 +758,18 @@ impl<F: DamageFormula> State<'_, F> {
             }
             small[at] = candidate;
         })?;
-        Ok(small[..used].iter().map(|c| c.index).collect())
+        Ok(small[..used].iter().map(|c| c.id).collect())
     }
 
     fn ordered_group(
         &self,
-        actor: usize,
+        actor: UnitId,
         q: TargetSelection,
-        indices: &[usize],
+        indices: &[UnitId],
         frame: &state::TargetFrame,
     ) -> Result<Targets, String> {
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
-        let mut small = [Candidate::default(); INLINE_CANDIDATES];
+        let mut small = Candidate::buffer(actor);
         let mut used = 0;
         let mut large = Vec::new();
         self.visit_candidates(actor, q, indices, frame, |candidate| {
@@ -762,7 +789,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         })?;
         if large.is_empty() && used <= 1 {
-            return Ok(Targets::One((used == 1).then_some(small[0].index)));
+            return Ok(Targets::One((used == 1).then_some(small[0].id)));
         }
         let pool = if large.is_empty() {
             &mut small[..used]
@@ -781,16 +808,16 @@ impl<F: DamageFormula> State<'_, F> {
             pool.select_nth_unstable_by(n, Candidate::compare);
             pool[..n].sort_unstable_by(Candidate::compare);
         }
-        Ok(pool[..n].iter().map(|c| c.index).collect())
+        Ok(pool[..n].iter().map(|c| c.id).collect())
     }
 
     // 遍历顺序和可选条件共用，按所需名额选择收集方式。
     #[inline(always)]
     fn visit_candidates(
         &self,
-        actor: usize,
+        actor: UnitId,
         q: TargetSelection,
-        indices: &[usize],
+        indices: &[UnitId],
         frame: &state::TargetFrame,
         mut visit: impl FnMut(Candidate),
     ) -> Result<(), String> {
@@ -800,7 +827,7 @@ impl<F: DamageFormula> State<'_, F> {
         if q.area == A::All && !q.exclude_self {
             for &i in indices {
                 if self.selectable(actor, i) {
-                    if let Some(pos) = self.units[i].position {
+                    if let Some(pos) = self.units[i.index()].position {
                         visit(self.rank_candidate(q.order, i, pos, false)?);
                     }
                 }
@@ -819,7 +846,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         let centered = ally_blast || matches!(q.area, A::Blast | A::ContextBlast);
         for &i in indices {
-            let u = &self.units[i];
+            let u = &self.units[i.index()];
             if (q.exclude_self && i == actor) || !u.alive() {
                 continue;
             }
@@ -830,9 +857,10 @@ impl<F: DamageFormula> State<'_, F> {
                 A::All => true,
                 // 间接全体可越过暂时的选中限制，后援仍只接受友方全体效果。
                 A::AllIncludingUnselectable => {
-                    pos != P::Beyond && (pos != P::Support || u.ally == self.units[actor].ally)
+                    pos != P::Beyond
+                        && (pos != P::Support || u.ally == self.units[actor.index()].ally)
                 }
-                A::AttackTargets => u.ally != self.units[actor].ally,
+                A::AttackTargets => u.ally != self.units[actor.index()].ally,
                 A::Ally(index) => u.ally && i == index,
                 A::AllyIncludingUnselectable(index) => u.ally && i == index && pos != P::Beyond,
                 A::Support => pos == P::Support,
@@ -882,12 +910,12 @@ impl<F: DamageFormula> State<'_, F> {
     fn rank_candidate(
         &self,
         order: TargetOrder,
-        i: usize,
+        i: UnitId,
         pos: BattlePosition,
         secondary: bool,
     ) -> Result<Candidate, String> {
         use TargetOrder as O;
-        let u = &self.units[i];
+        let u = &self.units[i.index()];
         let key = match order {
             O::LowestHp => u.hp,
             O::LowestHpRatio => u.hp / u.health.max_hp,
@@ -905,22 +933,20 @@ impl<F: DamageFormula> State<'_, F> {
             | O::LowestShield
             | O::BreakBlast { .. } => 0.0,
         };
-        let (row, slot, _) = formation_key(pos, i);
         Ok(Candidate {
             key,
             secondary,
-            row,
-            slot,
-            index: i,
+            formation: formation_key(pos, self.observed_actor_index(i)),
+            id: i,
         })
     }
 
     fn draw_group(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         q: TargetSelection,
-        ids: &mut [usize],
+        ids: &mut [UnitId],
     ) -> Result<Targets, String> {
         let mut len = ids.len();
         if len == 0 {

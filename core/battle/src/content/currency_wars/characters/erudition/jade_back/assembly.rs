@@ -52,16 +52,12 @@ pub(crate) fn install(
     }
     // 评分绑定候选人的实例编号，由通用选人逻辑按当时的在场名单读取。
     for (target, score) in kit.scores {
-        if scene.set_value(target_score_key(&target), score).is_some() {
+        if scene.set_target_score(target, score).is_some() {
             return Err(format!("conflicting Jade target score for {target:?}"));
         }
     }
     for (key, definition) in kit.modifiers {
-        let id = ScopedModifier {
-            owner: scene.owner(),
-            key,
-        }
-        .id();
+        let id = ScopedModifier { owner, key }.id();
         scene
             .register_modifier(&id, definition, None)
             .map_err(|id| format!("conflicting Jade modifier {id}"))?;

@@ -113,8 +113,8 @@ fn hits(build: AglaeaBuild, main: f64, side: f64, parts: &[(f64, f64)]) -> Vec<E
     effects
 }
 
-/// 构造主人的四个动作和衣匠独立使用的忆灵技。连携后半段绑定本次组装的衣匠实例名。
-pub(crate) fn actions(build: AglaeaBuild, id: &str, energy: f64) -> (Vec<Action>, Action) {
+/// 构造主人的四个动作和衣匠独立使用的忆灵技。连携后半段引用衣匠的预分配身份。
+pub(crate) fn actions(build: AglaeaBuild, id: UnitId, energy: f64) -> (Vec<Action>, Action) {
     // 普攻和忆灵技均从五份起步，每升一级增加一份。
     let basic = 4. + f64::from(build.basic_level + u8::from(build.eidolons >= 3));
     let spirit = 4. + f64::from(build.memosprite_skill_level + u8::from(build.eidolons >= 5));
@@ -153,7 +153,7 @@ pub(crate) fn actions(build: AglaeaBuild, id: &str, energy: f64) -> (Vec<Action>
                     effects: pair(&[(0.25, 0.25); 4]),
                 },
                 Effect::LinkedAttackInstance {
-                    memosprite: id.into(),
+                    memosprite: id,
                     effects: pair(&[(1., 1.)]),
                 },
             ],

@@ -144,7 +144,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 再向同一条生命结算段首已获得的超击破。没有结界时，转化从击破后的下一段开始。
     pub(super) fn reduce_toughness(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         amount: f64,
         target: Target,
@@ -168,16 +168,16 @@ impl<F: DamageFormula> State<'_, F> {
             if linked && !self.can_act(actor) {
                 break;
             }
-            if !self.units[recipient].alive() {
+            if !self.units[recipient.index()].alive() {
                 continue;
             }
-            let before = self.units[recipient].toughness;
+            let before = self.units[recipient.index()].toughness;
             let maximum = if let Some((element, _)) = profile {
                 self.checked_gauge(recipient, before, element.name())?
             } else {
                 None
             };
-            let broken = before == 0. && self.units[recipient].toughness_broken;
+            let broken = before == 0. && self.units[recipient.index()].toughness_broken;
             let reduction = self.effective_reduction(actor, recipient, amount, mode, broken)?;
             // 转化取本段可削韧量。锁韧与剩余韧性只限制实际扣除量，击破当段也仅转化一次。
             let conversion = if broken || before > 0. {
@@ -185,7 +185,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 None
             };
-            let locked = self.units[recipient]
+            let locked = self.units[recipient.index()]
                 .modifiers
                 .delta(Property::ToughnessLock)?
                 > 0.;
@@ -195,7 +195,7 @@ impl<F: DamageFormula> State<'_, F> {
                 (before - reduction).max(0.)
             };
             if before > after
-                && self.units[actor].ally != self.units[recipient].ally
+                && self.units[actor.index()].ally != self.units[recipient.index()].ally
                 && self.attack.is_current(actor, self.event_depth)
             {
                 let loss = if let Some(snapshot) = &mut self.attack.snapshot {
@@ -206,7 +206,7 @@ impl<F: DamageFormula> State<'_, F> {
                 *loss = finite(*loss + (before - after), "attack toughness loss")?;
             }
             if !(before > 0.0 && after == 0.0) {
-                self.units[recipient].toughness = after;
+                self.units[recipient.index()].toughness = after;
                 if let Some(snapshot) = conversion {
                     self.apply_super_break(actor, recipient, action, snapshot)?;
                 }
@@ -214,7 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
 
             if self.listeners.observes(BattleEvent::BeforeBreak) {
-                let lives = self.units[recipient].revivals_left;
+                let lives = self.units[recipient.index()].revivals_left;
                 self.dispatch_event(
                     BattleEvent::BeforeBreak,
                     Some(recipient.into()),
@@ -226,13 +226,13 @@ impl<F: DamageFormula> State<'_, F> {
                         change: EventResult::None,
                     },
                 )?;
-                let unit = &self.units[recipient];
+                let unit = &self.units[recipient.index()];
                 if !unit.alive() || unit.revivals_left != lives || unit.toughness_broken {
                     continue;
                 }
             }
             let damage = if let Some((element, p)) = profile {
-                let id = self.units[recipient].spec.id;
+                let id = self.units[recipient.index()].spec.rule_id;
                 let max = maximum.ok_or_else(|| {
                     format!(
                         "missing max_toughness for {} break target {id}",
@@ -252,9 +252,9 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 None
             };
-            let revivals_left = self.units[recipient].revivals_left;
-            self.units[recipient].toughness = after;
-            self.units[recipient].toughness_broken = true;
+            let revivals_left = self.units[recipient.index()].revivals_left;
+            self.units[recipient.index()].toughness = after;
+            self.units[recipient.index()].toughness_broken = true;
             trace!(
                 self,
                 "break",
@@ -278,8 +278,8 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
             // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
             if let Some((amount, snapshot)) = damage.filter(|_| {
-                self.units[recipient].alive()
-                    && self.units[recipient].revivals_left == revivals_left
+                self.units[recipient.index()].alive()
+                    && self.units[recipient.index()].revivals_left == revivals_left
             }) {
                 let (report, broken) = self.apply_damage(
                     HitKind::Break,
@@ -291,15 +291,15 @@ impl<F: DamageFormula> State<'_, F> {
                 context.change = EventResult::Damage(report);
                 self.settle_hp_loss(recipient, context, action, &broken)?;
                 if matches!(mode, Reduction::Elemental { .. })
-                    && self.units[recipient].alive()
-                    && self.units[recipient].revivals_left == revivals_left
+                    && self.units[recipient.index()].alive()
+                    && self.units[recipient.index()].revivals_left == revivals_left
                 {
                     self.apply_break_status(actor, recipient, action, snapshot)?;
                 }
             }
             if let Some(snapshot) = conversion.filter(|_| {
-                self.units[recipient].alive()
-                    && self.units[recipient].revivals_left == revivals_left
+                self.units[recipient.index()].alive()
+                    && self.units[recipient.index()].revivals_left == revivals_left
             }) {
                 self.apply_super_break(actor, recipient, action, snapshot)?;
             }
@@ -310,8 +310,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 独立的击破伤害沿用元素系数和最大韧性，只结算伤害与生命变化。
     pub(super) fn additional_break_damage(
         &mut self,
-        actor: usize,
-        victim: usize,
+        actor: UnitId,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
         ratio: f64,
@@ -324,10 +324,15 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         profile.validate(element.name())?;
-        let unit = &self.units[victim];
+        let unit = &self.units[victim.index()];
         let max = self
             .checked_gauge(victim, unit.toughness, element.name())?
-            .ok_or_else(|| format!("missing max_toughness for break target {}", unit.spec.id))?;
+            .ok_or_else(|| {
+                format!(
+                    "missing max_toughness for break target {}",
+                    unit.spec.rule_id
+                )
+            })?;
         let snapshot = self.break_snapshot(actor, victim, element, max, profile)?;
         let amount = self.break_amount(
             actor,
@@ -355,8 +360,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 未破韧时按实时弱点和无视比例折算，已破韧时按技能全额削韧计算转化。
     fn effective_reduction(
         &self,
-        actor: usize,
-        recipient: usize,
+        actor: UnitId,
+        recipient: UnitId,
         amount: f64,
         mode: Reduction,
         broken: bool,
@@ -388,7 +393,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 合计技能和状态的弱点击破效率。效率降至零以下时本段不削韧。
     fn adjusted_reduction(
         &self,
-        actor: usize,
+        actor: UnitId,
         amount: f64,
         efficiency: f64,
     ) -> Result<f64, String> {
@@ -400,7 +405,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 合并养成面板与实时击破特攻，供击破和超击破共用。
-    fn break_effect(&self, actor: usize, p: BreakDamage) -> Result<f64, String> {
+    fn break_effect(&self, actor: UnitId, p: BreakDamage) -> Result<f64, String> {
         let effect = finite(
             p.break_effect + self.total(actor, Attribute::BreakEffect)?,
             "break effect",
@@ -414,12 +419,12 @@ impl<F: DamageFormula> State<'_, F> {
     /// 校验当前韧性与已配置的上限。需要上限的调用方负责报告缺失的目标。
     pub(in crate::engine) fn checked_gauge(
         &self,
-        recipient: usize,
+        recipient: UnitId,
         before: f64,
         label: &str,
     ) -> Result<Option<f64>, String> {
-        let id = self.units[recipient].spec.id;
-        let max = self.units[recipient].max_toughness;
+        let id = self.units[recipient.index()].spec.rule_id;
+        let max = self.units[recipient.index()].max_toughness;
         if !before.is_finite() || before < 0.0 {
             return Err(format!(
                 "{label} break target {id} current toughness must be finite and non-negative"
@@ -443,8 +448,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn break_snapshot(
         &self,
-        actor: usize,
-        victim: usize,
+        actor: UnitId,
+        victim: UnitId,
         element: Element,
         max: f64,
         p: BreakDamage,
@@ -454,8 +459,8 @@ impl<F: DamageFormula> State<'_, F> {
         let multiplier = 1. + effect;
         let level = p.level_multiplier;
         let base = level * (2. + max / p.stance_unit) / 4.;
-        let unit = &self.units[victim];
-        let elite = self.elite_or_boss(unit.spec.id);
+        let unit = &self.units[victim.index()];
+        let elite = self.elite_or_boss(unit.spec.rule_id);
         let (coef, tick, stacks, delay) = match element {
             Physical => (
                 2.,
@@ -481,8 +486,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn apply_break_status(
         &mut self,
-        actor: usize,
-        victim: usize,
+        actor: UnitId,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         s: Snapshot,
     ) -> Result<(), String> {
@@ -490,7 +495,7 @@ impl<F: DamageFormula> State<'_, F> {
         let kind = status_kind(element);
         let id = status_id(element);
         let key = self.modifier_index.known(id);
-        let axis = self.units[victim].axis;
+        let axis = self.units[victim.index()].axis;
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;
         }
@@ -522,27 +527,19 @@ impl<F: DamageFormula> State<'_, F> {
         if element == Element::Ice {
             values.push((Property::Restrict(Permission::Action), 1.));
         } else if element == Element::Imaginary {
-            let u = &self.units[victim];
+            let u = &self.units[victim.index()];
             let base = self
                 .input
                 .mechanics
                 .base_speed
-                .get(u.spec.id)
+                .get(&u.spec.rule_id)
                 .copied()
                 .unwrap_or(u.spec.stats.speed);
             values.push((Property::Bonus(Attribute::Speed), -0.1 * base));
             self.prepare_speed(victim, false)?;
         }
-        let source = self.units[actor].spec.id;
-        let book = &mut self.units[victim].modifiers;
-        let instance = book.apply(
-            key,
-            (actor, source),
-            s.stacks,
-            definition(element),
-            values,
-            None,
-        );
+        let book = &mut self.units[victim.index()].modifiers;
+        let instance = book.apply(key, actor, s.stacks, definition(element), values, None);
         let _stacks = instance.state.stacks;
         book.attach_break_tick(key, actor, element, s.per_stack, self.actions)?;
         self.has_normal_turn_start_end = true;
@@ -570,8 +567,8 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 先结算回合开始伤害，再由 NormalTurnStartEnd 统一扣除寿命。
-    pub(in crate::engine) fn tick_breaks(&mut self, victim: usize) -> Result<bool, String> {
-        let scheduled: Vec<_> = self.units[victim]
+    pub(in crate::engine) fn tick_breaks(&mut self, victim: UnitId) -> Result<bool, String> {
+        let scheduled: Vec<_> = self.units[victim.index()]
             .modifiers
             .instances
             .iter()
@@ -582,14 +579,14 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn resolve_break_ticks(
         &mut self,
-        victim: usize,
+        victim: UnitId,
         scheduled: Vec<u64>,
         detonation: Option<f64>,
     ) -> Result<bool, String> {
         let mut frozen = false;
-        let lives = self.units[victim].revivals_left;
+        let lives = self.units[victim.index()].revivals_left;
         for serial in scheduled {
-            let unit = &mut self.units[victim];
+            let unit = &mut self.units[victim.index()];
             if !unit.alive() || unit.revivals_left != lives {
                 break;
             }
@@ -603,7 +600,7 @@ impl<F: DamageFormula> State<'_, F> {
                         tick.ticked = true;
                     }
                     Some((
-                        m.source_index,
+                        m.state.source,
                         tick.element,
                         m.state.id,
                         tick.per_stack * f64::from(m.state.stacks) * detonation.unwrap_or(1.),
@@ -639,8 +636,8 @@ impl<F: DamageFormula> State<'_, F> {
             };
             self.settle_hp_loss(victim, context, id.into(), &broken)?;
             if element == Element::Ice
-                && self.units[victim].alive()
-                && self.units[victim].revivals_left == lives
+                && self.units[victim.index()].alive()
+                && self.units[victim.index()].revivals_left == lives
             {
                 frozen = true;
                 self.shift_axis(actor, id.into(), self.primary(victim), 0.5, true, None)?;

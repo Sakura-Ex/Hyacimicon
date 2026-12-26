@@ -3,7 +3,7 @@ mod dynamic;
 pub(super) use dynamic::ValueSlot;
 mod field;
 use crate::model::performers::ResourceId;
-use crate::variables::ValueKey;
+
 mod memosprites;
 mod scheduler;
 pub(super) use scheduler::PendingQueue;
@@ -12,7 +12,7 @@ use super::*;
 use field::FieldIndex;
 use memosprites::HpInheritance;
 
-type ElementProfiles = std::collections::BTreeMap<String, crate::elements::ElementProfile>;
+type ElementProfiles = std::collections::BTreeMap<UnitId, crate::elements::ElementProfile>;
 
 fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
@@ -25,7 +25,7 @@ fn valid_initial_energy(unit: &Unit, effective_max: f64) -> bool {
         && (0.0..=effective_max).contains(&unit.initial_energy)
 }
 
-pub(super) fn validate_action_energy(id: &str, actions: &[Action]) -> Result<(), String> {
+pub(super) fn validate_action_energy(id: UnitId, actions: &[Action]) -> Result<(), String> {
     for action in actions {
         if action.kind == ActionKind::InsertEffects
             && (!action.valid_insert_effects()
@@ -76,7 +76,7 @@ pub(super) enum AttackBoundary {
 /// 同一目标本次生命内的攻击组超击破。两项基础伤害均已计入各段的来源乘数。
 #[derive(Clone)]
 pub(super) struct GroupSuperBreak {
-    pub(super) victim: usize,
+    pub(super) victim: UnitId,
     pub(super) lives: u8,
     pub(super) element: Element,
     pub(super) skill: f64,
@@ -90,14 +90,14 @@ pub(super) struct AttackFrame {
     pub(super) hit_modifiers: Vec<ModifierId>,
     /// 同时监听分组和完整攻击时，保留先前分组命中过的状态。
     pub(super) prior_hit_modifiers: Vec<ModifierId>,
-    pub(super) owner: Option<usize>,
+    pub(super) owner: Option<UnitId>,
     pub(super) depth: u32,
     pub(super) snapshot: Option<AttackSnapshot>,
     /// 攻击开启时的主目标。分段选敌只改变后续效果的当前绑定。
-    pub(super) original_target: Option<usize>,
+    pub(super) original_target: Option<UnitId>,
     /// 完整攻击保留起始目标的命中记录。每组单独记录最后实际命中的主目标。
     pub(super) original_hit: bool,
-    pub(super) group_primary_hit: Option<usize>,
+    pub(super) group_primary_hit: Option<UnitId>,
     /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
     pub(super) completed: bool,
     /// 首次伤害开启隐式攻击时，一并计入先前的削韧。
@@ -109,15 +109,15 @@ pub(super) struct AttackFrame {
     pub(super) linked: bool,
     pub(super) boundary: AttackBoundary,
     /// 首次命中顺序。收尾回调仅能在末尾追加，恢复时截去临时追加的部分。
-    pub(super) targets: Vec<usize>,
+    pub(super) targets: Vec<UnitId>,
     /// 破盾之前可能已经命中，首次实际损血单独记录。
-    pub(super) hp_loss_targets: Vec<usize>,
+    pub(super) hp_loss_targets: Vec<UnitId>,
     /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
-    pub(super) announced_targets: Vec<usize>,
+    pub(super) announced_targets: Vec<UnitId>,
     /// 有受击监听时按首次命中顺序累计各目标本组原伤害。
-    pub(super) segment_targets: Option<Vec<(usize, f64)>>,
+    pub(super) segment_targets: Option<Vec<(UnitId, f64)>>,
     /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。
-    pub(super) hit_shields: Vec<(usize, usize, u32)>,
+    pub(super) hit_shields: Vec<(UnitId, UnitId, u32)>,
     /// 手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
     pub(super) insert_hit: bool,
@@ -125,15 +125,15 @@ pub(super) struct AttackFrame {
     pub(super) any_insert_hit: bool,
     pub(super) front_target_notified: bool,
     /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
-    pub(super) guard_candidate: Option<usize>,
+    pub(super) guard_candidate: Option<UnitId>,
     pub(super) guard_offered: bool,
-    pub(super) guarded_target: Option<usize>,
+    pub(super) guarded_target: Option<UnitId>,
     /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
     pub(super) finished_len: Option<usize>,
 }
 
 impl AttackFrame {
-    pub(super) fn hit_primary(&self) -> Option<usize> {
+    pub(super) fn hit_primary(&self) -> Option<UnitId> {
         if self.completed {
             self.original_target.filter(|_| self.original_hit)
         } else {
@@ -141,11 +141,11 @@ impl AttackFrame {
         }
     }
 
-    pub(super) fn is_current(&self, actor: usize, depth: u32) -> bool {
+    pub(super) fn is_current(&self, actor: UnitId, depth: u32) -> bool {
         self.depth == depth && self.owner == Some(actor)
     }
 
-    pub(super) fn insert_target(&mut self, target: usize) -> bool {
+    pub(super) fn insert_target(&mut self, target: UnitId) -> bool {
         if self.targets.contains(&target) {
             return false;
         }
@@ -187,7 +187,7 @@ impl AttackFrame {
 /// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
 #[derive(Clone, Copy)]
 pub(super) struct TargetFrame {
-    pub(super) primary: Option<usize>,
+    pub(super) primary: Option<UnitId>,
     /// 当前选人以动作主目标为中心。遍历全体或随机选人即使落在同一单位也不继承。
     pub(super) from_primary: bool,
     pub(super) anchor: Option<BattlePosition>,
@@ -199,7 +199,7 @@ pub(super) struct TargetFrame {
 #[derive(Clone, Copy)]
 pub(super) struct BounceFrame {
     /// 逐段扩散使用落点原格，直接伤害的参照仍由 TargetFrame 保存。
-    pub(super) landing: usize,
+    pub(super) landing: UnitId,
     pub(super) anchor: Option<BattlePosition>,
     pub(super) index: u8,
     pub(super) previous_hits: u8,
@@ -209,7 +209,8 @@ pub(super) struct BounceFrame {
 /// 角色和独立事件共用的只读视图，动作和效果由场景持有。
 #[derive(Clone)]
 pub(super) struct UnitSpec<'a> {
-    pub(super) id: &'a str,
+    /// 读取场景规则的首个预留编号。再次召唤或变身沿用规则，实际实例由单位表下标标识。
+    pub(super) rule_id: UnitId,
     pub(super) stats: &'a Stats,
     pub(super) actions: ActionTable<'a>,
     pub(super) max_energy: f64,
@@ -315,7 +316,7 @@ impl<'a> UltimateBalance<'a> {
 #[derive(Clone)]
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
-    pub(super) form_owner: Option<usize>,
+    pub(super) form_owner: Option<UnitId>,
     pub(super) phase: u32,
     pub(super) max_toughness: Option<f64>,
     /// 入场或直接设定的速度，不含活动状态。
@@ -341,7 +342,6 @@ pub(super) struct CombatUnit<'a> {
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
-    pub(super) target_score: ValueKey,
     pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
@@ -356,7 +356,9 @@ pub(super) struct CombatUnit<'a> {
     /// 归零后等待保命结算。恢复或进入无法战斗即清除，避免嵌套伤害重复结算。
     pub(super) pending_zero: bool,
     /// Most recent photo mark, stored by runtime instance.
-    pub(super) reporter_killer: Option<usize>,
+    pub(super) reporter_killer: Option<UnitId>,
+    /// 公开战斗记录中的入场位置，退场后仍保留。待入场单位和独立事件没有位置。
+    pub(super) entry: Option<usize>,
 }
 
 impl<'a> CombatUnit<'a> {
@@ -370,7 +372,7 @@ impl<'a> CombatUnit<'a> {
             balance.form_modifier = balance.form.and_then(|form| index.resolve(&form.modifier));
             balance.overflow = mechanics
                 .resource_overflow
-                .get(self.spec.id)
+                .get(&self.spec.rule_id)
                 .map(|(name, maximum)| (index.known(name), *maximum));
         }
     }
@@ -378,7 +380,7 @@ impl<'a> CombatUnit<'a> {
     /// 按所属类型的初始配置建立独立运行状态。
     fn new(unit: &'a Unit, ally: bool, position: BattlePosition, mechanics: &'a Mechanics) -> Self {
         let spec = UnitSpec {
-            id: &unit.id,
+            rule_id: unit.id,
             stats: &unit.stats,
             actions: ActionTable::new(&unit.actions),
             max_energy: unit.max_energy,
@@ -438,14 +440,14 @@ impl<'a> CombatUnit<'a> {
 
     /// 独立事件使用一个无资源消耗的追加动作。
     pub(super) fn auxiliary(
-        id: &'a str,
+        id: UnitId,
         stats: &'a Stats,
         action: &'a Action,
-        index: usize,
         mechanics: &Mechanics,
     ) -> Self {
+        let index = id.index();
         let spec = UnitSpec {
-            id,
+            rule_id: id,
             stats,
             actions: ActionTable::new(std::slice::from_ref(action)),
             max_energy: 0.0,
@@ -477,7 +479,7 @@ impl<'a> CombatUnit<'a> {
             hp_basis: spec.stats.max_hp,
             converted_hp: 0.,
             phase: 1,
-            max_toughness: mechanics.max_toughness.get(spec.id).copied(),
+            max_toughness: mechanics.max_toughness.get(&spec.rule_id).copied(),
             occupied_hp: 0.,
             health: crate::expression::HealthValues {
                 initial_max_hp: spec.stats.max_hp,
@@ -494,9 +496,12 @@ impl<'a> CombatUnit<'a> {
             shields: Default::default(),
             energy,
             ultimate_resource: None,
-            toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
-            target_score: crate::model::target_score_key(spec.id).into(),
-            dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.id),
+            toughness: mechanics
+                .toughness
+                .get(&spec.rule_id)
+                .copied()
+                .unwrap_or(0.0),
+            dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.rule_id),
             value_rules: &[],
             amplification: None,
             borrowed: None,
@@ -506,12 +511,13 @@ impl<'a> CombatUnit<'a> {
             absent: false,
             pending_zero: false,
             reporter_killer: None,
+            entry: None,
         }
     }
 
     /// 首次入场、换波和补位均从下限开始。原地转阶段由 retained_occupation 折算。
     fn initialize_occupation(&mut self, rule: &HpOccupation) -> Result<(), String> {
-        if rule.excluded.contains(self.spec.id) {
+        if rule.excluded.contains(&self.spec.rule_id) {
             return Ok(());
         }
         let ratio = rule.minimum;
@@ -551,7 +557,7 @@ impl<'a> CombatUnit<'a> {
         if maximum <= 0.0 {
             return Err(format!(
                 "nonpositive modified max HP for {:?}",
-                self.spec.id
+                self.spec.rule_id
             ));
         }
         self.health.max_hp = maximum;
@@ -561,8 +567,15 @@ impl<'a> CombatUnit<'a> {
         Ok(())
     }
 
+    /// 首次入场时同时登记两个方向的对应关系。
+    fn enter(&mut self, id: UnitId, order: &mut Vec<UnitId>) {
+        debug_assert!(self.entry.is_none());
+        self.entry = Some(order.len());
+        order.push(id);
+    }
+
     pub(super) fn alive(&self) -> bool {
-        self.hp > 0.0 && !self.absent
+        self.entry.is_some() && self.hp > 0.0 && !self.absent
     }
 
     pub(super) fn on_row(&self, row: BattleRow) -> bool {
@@ -573,6 +586,7 @@ impl<'a> CombatUnit<'a> {
     fn refresh_snapshot_lists(
         &self,
         previous: &mut UnitResult,
+        ids: &PublicIds,
         index: &super::modifier_index::ModifierIndex<'_>,
     ) {
         self.dynamic_values.snapshot(&mut previous.dynamic_values);
@@ -586,14 +600,14 @@ impl<'a> CombatUnit<'a> {
         for (old, current) in states.iter_mut().zip(active) {
             let state = current.state;
             index[state.id].name.clone_into(&mut old.id);
-            state.source.clone_into(&mut old.source);
+            old.source = ids.source(state.source);
             old.stacks = state.stacks;
             old.remaining_ticks = state.remaining_ticks;
         }
         states.extend(
             active[states.len()..]
                 .iter()
-                .map(|m| index.snapshot(m.state)),
+                .map(|m| index.snapshot(m.state, ids)),
         );
     }
 }
@@ -622,14 +636,14 @@ pub(super) enum TargetPolicy {
 /// 完整动作结束后等待调度的插入请求。
 pub(super) struct Pending {
     /// 本场执行者索引或回放中的执行者 ID。
-    pub(super) actor: usize,
+    pub(super) actor: UnitId,
     /// 本次请求的调度方式。
     pub(super) kind: RequestKind,
     pub(super) summon: Option<SummonId>,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub(super) action: Option<ActionId>,
     /// 登记时的主目标实例，可能已经退场。
-    pub(super) primary_target: Option<usize>,
+    pub(super) primary_target: Option<UnitId>,
     pub(super) target_policy: TargetPolicy,
 }
 
@@ -650,16 +664,16 @@ impl NaturalTurn {
 /// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
 #[derive(Clone, Copy)]
 pub(super) struct ExtraTurn {
-    pub(super) owner: usize,
+    pub(super) owner: UnitId,
     pub(super) roster_spent: u32,
 }
 
 /// A free action that retains the defeated runtime owner and lethal source.
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
-    pub(super) owner: usize,
+    pub(super) owner: UnitId,
     pub(super) action: ActionId,
-    pub(super) source: usize,
+    pub(super) source: UnitId,
 }
 
 /// Runtime participants of the current instance-owned reaction.
@@ -667,22 +681,64 @@ pub(super) struct PendingDeathRattle {
 pub(super) enum Reaction {
     Guard,
     HpLoss {
-        recipient: usize,
+        recipient: UnitId,
     },
     Prevention {
-        recipient: usize,
+        recipient: UnitId,
         form_heal: Option<f64>,
     },
     Received {
-        recipient: usize,
+        recipient: UnitId,
         source: Source,
     },
     FrontAttacked,
     DeathRattle {
-        recipient: usize,
+        recipient: UnitId,
         source: Source,
     },
 }
+/// 开场事件在实例表中占一个内部执行槽。公开编号只跳过这个槽，
+/// 即使首次入场时机不同，同一战斗里的预留编号和历史编号也保持稳定。
+#[derive(Clone)]
+pub(super) struct PublicIds {
+    pub(super) opening: Option<(UnitId, String)>,
+}
+
+impl PublicIds {
+    pub(super) fn unit(&self, id: UnitId) -> UnitId {
+        match &self.opening {
+            Some((slot, _)) if id > *slot => UnitId(id.index() - 1),
+            _ => id,
+        }
+    }
+
+    pub(super) fn source(&self, actor: UnitId) -> EventId {
+        match &self.opening {
+            Some((slot, name)) if *slot == actor => EventId::Axis(name.clone()),
+            _ => EventId::Unit(self.unit(actor)),
+        }
+    }
+
+    pub(super) fn axis(&self, id: &EventId) -> EventId {
+        match id {
+            EventId::Unit(actor) => self.source(*actor),
+            EventId::Timer { owner, key } => EventId::Timer {
+                owner: self.unit(*owner),
+                key: key.clone(),
+            },
+            EventId::Axis(name) => EventId::Axis(name.clone()),
+        }
+    }
+
+    #[cfg(feature = "diagnostics")]
+    pub(super) fn internal(&self, id: UnitId) -> Option<UnitId> {
+        match &self.opening {
+            Some((slot, _)) if id >= *slot => id.index().checked_add(1).map(UnitId),
+            _ => Some(id),
+        }
+    }
+}
+
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 #[derive(Clone)]
 pub(super) struct State<'a, F> {
@@ -697,13 +753,16 @@ pub(super) struct State<'a, F> {
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
     #[cfg(feature = "diagnostics")]
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
-    /// 已经入场的单位，死亡记录保留。
+    /// 按预分配编号索引的单位表。死亡和退场实例保留，编号不复用。
     pub(super) units: Vec<CombatUnit<'a>>,
-    pub(super) occupation_owner: Option<usize>,
-    pub(super) control: Option<(usize, &'a MindControl)>,
+    /// 已入场且对策略公开的单位，按入场顺序排列。隐藏开场事件不在其中。
+    pub(super) public_order: Vec<UnitId>,
+    pub(super) public_ids: PublicIds,
+    pub(super) occupation: Option<&'a HpOccupation>,
+    pub(super) control: Option<(UnitId, &'a MindControl)>,
     /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
     pub(super) field: FieldIndex,
-    pub(super) axes: Vec<Axis<'a>>,
+    pub(super) axes: Vec<Axis>,
     pub(super) timers: Vec<timeline::timer::Timer>,
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 同刻按技能指定顺序行动的轴。开始自然回合时消费，常规同速顺序保持原样。
@@ -719,9 +778,7 @@ pub(super) struct State<'a, F> {
     /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
     pub(super) has_hit_healing: bool,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
-    pub(super) pending_phases: Vec<usize>,
-    /// 独立开场事件在执行者表中的索引。
-    opening_event_actor: Option<usize>,
+    pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
     /// 当前自然回合。
     pub(super) turn: Option<NaturalTurn>,
@@ -733,14 +790,14 @@ pub(super) struct State<'a, F> {
     /// 当前动作是否要求在同一回合重新选招。
     pub(super) continue_turn: bool,
     /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
-    pub(super) continuations: Vec<(DecisionPoint, usize, u8, bool)>,
+    pub(super) continuations: Vec<(DecisionPoint, UnitId, u8, bool)>,
     /// 从额外回合开始监听到结束监听，最内层回合持有人优先于被打断的自然回合。
     /// 终结技和追击插入时保留原回合归属。
     pub(super) extra_turns: Vec<ExtraTurn>,
     /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
-    pub(super) closing_extra_turn: Option<usize>,
+    pub(super) closing_extra_turn: Option<UnitId>,
     /// Turn owner during its opening effects, before selection or action.
-    pub(super) opening_turn: Option<usize>,
+    pub(super) opening_turn: Option<UnitId>,
     /// 本场监听器的剩余次数和寿命。
     pub(super) listeners: listeners::Registry<'a, F>,
     /// 嵌套事件的当前深度。
@@ -749,7 +806,7 @@ pub(super) struct State<'a, F> {
     pub(super) effect_depth: u32,
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
-    pub(super) speed_targets: Vec<usize>,
+    pub(super) speed_targets: Vec<UnitId>,
     /// 场上动态继承主人生命上限的忆灵。
     has_team_hp_conversion: bool,
     hp_inheritance: Vec<HpInheritance>,
@@ -757,10 +814,10 @@ pub(super) struct State<'a, F> {
     pub(super) modifier_index: super::modifier_index::ModifierIndex<'a>,
     status_links: Vec<status_links::ActiveLink<'a>>,
     /// 触发后保护同一行动内的持有者，按控制来源区分嵌套攻击。
-    pub(super) resisted_controls: Vec<(usize, usize)>,
+    pub(super) resisted_controls: Vec<(UnitId, UnitId)>,
     /// 本行动受保护的单位。首次免死取走治疗比例，余下各段保留生命下限。
-    pub(super) protected_allies: Vec<(usize, Option<super::effects::DeathProtection>)>,
-    pub(super) spent_death_guards: Vec<(usize, ModifierId)>,
+    pub(super) protected_allies: Vec<(UnitId, Option<super::effects::DeathProtection>)>,
+    pub(super) spent_death_guards: Vec<(UnitId, ModifierId)>,
     /// 从 ActionStart 到 ActionEnd 保留施放者、动作定义和执行方式。
     pub(super) current_action: Option<operations::ActiveAction<'a>>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
@@ -768,14 +825,14 @@ pub(super) struct State<'a, F> {
     /// 已启动终结技的下一段执行位置。
     pub(super) segment: Option<operations::Segment>,
     /// Action 入口绑定的技能目标。
-    pub(super) bound_target: Option<usize>,
+    pub(super) bound_target: Option<UnitId>,
     /// 临时重选作用域中的目标。
-    pub(super) context_target: Option<usize>,
+    pub(super) context_target: Option<UnitId>,
     pub(super) target_frame: Option<TargetFrame>,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
-    pub(super) action_targets: Vec<usize>,
+    pub(super) action_targets: Vec<UnitId>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
     /// Runtime participants for the current reaction event only.
@@ -816,7 +873,7 @@ pub(super) struct State<'a, F> {
     pub(super) damage_attack_type: Option<AttackType>,
 
     /// Active aliases scoped to a runtime source, in order of entry.
-    pub(super) attack_type_aliases: Vec<(usize, AttackType, AttackType)>,
+    pub(super) attack_type_aliases: Vec<(UnitId, AttackType, AttackType)>,
     /// Whether the assembled rules use the natural turn's opening-phase end.
     pub(super) has_normal_turn_start_end: bool,
     /// Whether assembled rules subscribe to the permanent-death event.
@@ -826,34 +883,34 @@ pub(super) struct State<'a, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn can_act(&self, actor: usize) -> bool {
-        let unit = &self.units[actor];
+    pub(super) fn can_act(&self, actor: UnitId) -> bool {
+        let unit = &self.units[actor.index()];
         unit.alive()
             && !unit.modifiers.restricted(Permission::Action)
             && (unit.ally || !self.enemy_timeline_suspension.active())
     }
 
     /// Read the actor's current stat for a damage, heal, or shield effect.
-    pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
+    pub(super) fn scale(&self, actor: UnitId, scale: Scale) -> Result<f64, String> {
         match scale {
             Scale::Attack => self.total(actor, Attribute::Attack),
             Scale::Defense => self.effective_defense(actor),
-            Scale::MaxHp => Ok(self.units[actor].health.max_hp),
+            Scale::MaxHp => Ok(self.units[actor.index()].health.max_hp),
         }
     }
 
-    pub(super) fn effective_defense(&self, actor: usize) -> Result<f64, String> {
+    pub(super) fn effective_defense(&self, actor: UnitId) -> Result<f64, String> {
         self.total(actor, Attribute::Defense)
     }
 
     /// 防御力百分比按单位自己的白值计算。
     pub(super) fn modified_defense(
         &self,
-        actor: usize,
+        actor: UnitId,
         defense: f64,
         ratio: f64,
     ) -> Result<f64, String> {
-        let id = self.units[self.roster_index(actor)].spec.id;
+        let id = self.owner_id(actor);
         let defense = if ratio == 0.0 {
             defense
         } else {
@@ -861,7 +918,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .input
                 .mechanics
                 .base_defense
-                .get(id)
+                .get(&id)
                 .ok_or_else(|| format!("missing base defense for unit {id}"))?;
             if !base.is_finite() || *base < 0.0 {
                 return Err(format!(
@@ -901,7 +958,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 );
             }
         }
-        s.validate_opposing_ids()?;
+        s.validate_lineup_ids()?;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
@@ -909,7 +966,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let form_actions = Self::bind_transformations(s)?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
-            if !s.allies.iter().any(|unit| unit.id == *owner)
+            if owner.index() >= s.allies.len()
                 || !marker.is_some_and(|m| m.properties.is_empty())
                 || s.mechanics.modifier_weaknesses.contains_key(id)
                 || s.mechanics
@@ -925,18 +982,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.validate_enemy_phases()?;
         scheduler::validate_priorities(s)?;
         let control = Self::prepare_control(s)?;
-        for (id, phases) in &s.mechanics.enemy_phases {
+        for (&id, phases) in &s.mechanics.enemy_phases {
             for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
                 validate_action_energy(id, actions)?;
             }
         }
         let companions = Bindings::links(&s.mechanics.characters, s)?;
-        let occupation_owner = s
-            .mechanics
-            .hp_occupation
-            .as_ref()
-            .map(|rule| rule.validate(s))
-            .transpose()?;
         for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
             if !valid_initial_energy(unit, unit.max_energy) {
                 return Err(format!(
@@ -944,7 +995,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.id
                 ));
             }
-            validate_action_energy(&unit.id, &unit.actions)?;
+            validate_action_energy(unit.id, &unit.actions)?;
         }
         for id in Element::ALL.map(super::effects::break_status_id) {
             if s.mechanics.modifier_definitions.contains_key(id) {
@@ -952,18 +1003,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let rules = &s.mechanics;
-        for id in &rules.turn_ticks_on_actor {
-            if id.trim().is_empty()
-                || !(rules.memosprites.iter().any(|m| m.unit.id == *id)
-                    || s.allies
-                        .iter()
-                        .chain(s.waves.iter().flatten())
-                        .any(|u| u.id == *id)
-                    || rules.transformations.values().any(|r| r.entity_id == *id))
-            {
-                return Err(format!("turn_ticks_on_actor for unknown unit {id:?}"));
-            }
-        }
         for (id, ratio) in rules.damage_shares.iter().chain(&rules.death_guards).chain(
             rules
                 .team_damage_shares
@@ -1004,12 +1043,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     "base_attack for {id:?} must be finite and nonnegative"
                 ));
             }
-            if id.is_empty()
-                || !s
-                    .allies
-                    .iter()
-                    .chain(s.waves.iter().flatten())
-                    .any(|unit| unit.id == *id)
+            if !s
+                .allies
+                .iter()
+                .chain(s.waves.iter().flatten())
+                .any(|unit| unit.id == *id)
             {
                 return Err(format!("base_attack for unknown unit {id:?}"));
             }
@@ -1036,7 +1074,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
         Self::validate_reporter_photos(s)?;
         for (id, cost) in &s.mechanics.support_costs {
-            if !s.allies.iter().any(|unit| unit.id == *id) || !cost.is_valid() {
+            if id.index() >= s.allies.len() || !cost.is_valid() {
                 return Err(format!("invalid support cost for {id:?}"));
             }
         }
@@ -1068,7 +1106,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .queue_capacity
             .unwrap_or(first_wave.len())
             .min(first_wave.len());
-        let mut units = Vec::with_capacity(s.allies.len() + initial_count);
+        let mut units: Vec<CombatUnit<'a>> = Vec::new();
+        let mut public_order = Vec::with_capacity(s.allies.len() + initial_count);
         let mut next_slot = [0; 2];
         for (i, ally) in s.roster() {
             let pos = s
@@ -1085,20 +1124,57 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 });
             let mut unit = CombatUnit::new(ally, true, pos, &s.mechanics);
             unit.absent = !s.is_participant(i);
+            unit.enter(ally.id, &mut public_order);
+            units.push(unit);
+        }
+        for (wave_index, wave) in s.waves.iter().enumerate() {
+            for (slot, enemy) in wave.iter().enumerate() {
+                let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
+                if wave_index == 0 && slot < initial_count {
+                    unit.enter(enemy.id, &mut public_order);
+                    if let Some(rule) = &s.mechanics.hp_occupation {
+                        unit.initialize_occupation(rule)?;
+                    }
+                } else {
+                    unit.position = None;
+                }
+                units.push(unit);
+            }
+        }
+        for sprite in &s.mechanics.memosprites {
+            let mut unit = CombatUnit::new(&sprite.unit, true, sprite.position, &s.mechanics);
+            unit.position = None;
+            units.push(unit);
+        }
+        for (owner, rule) in &s.mechanics.transformations {
+            let owner_unit = &s.allies[owner.index()];
+            let spec = UnitSpec {
+                rule_id: rule.entity_id,
+                stats: &owner_unit.stats,
+                actions: ActionTable::new(&rule.entity_actions),
+                max_energy: 0.,
+                revival: None,
+            };
+            let mut unit =
+                CombatUnit::from_spec(spec, true, BattlePosition::Support, 0., 0., &s.mechanics);
+            unit.position = None;
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
-        let element_profiles = Self::prepare_memosprites(s, &units)?;
-        for (slot, enemy) in first_wave.iter().take(initial_count).enumerate() {
-            let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
-            if let Some(rule) = &s.mechanics.hp_occupation {
-                unit.initialize_occupation(rule)?;
-            }
-            units.push(unit);
-        }
+        let element_profiles = Self::prepare_memosprites(s, &units[..s.allies.len()])?;
         for unit in &mut units {
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
+        let opening = s.mechanics.opening_battle_event.as_ref().map(|event| {
+            let id = UnitId(units.len());
+            units.push(CombatUnit::auxiliary(
+                id,
+                &event.stats,
+                &event.action,
+                &s.mechanics,
+            ));
+            (id, event.id.clone())
+        });
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);
         let has_hit_healing = s.mechanics.modifier_definitions.values().any(|definition| {
@@ -1119,7 +1195,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             recorded_random: None,
             field,
             units,
-            occupation_owner,
+            public_order,
+            public_ids: PublicIds { opening },
+            occupation: s.mechanics.hp_occupation.as_ref(),
             control,
             axes,
             timers: Vec::new(),
@@ -1145,7 +1223,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             closing_extra_turn: None,
             opening_turn: None,
             event_depth: 0,
-            opening_event_actor: None,
             independents: Independents::default(),
             effect_depth: 0,
             speed_targets: Vec::new(),
@@ -1217,14 +1294,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 仅初始化首批单位。后续补位、换波和复活沿用常规入场流程。
     pub(super) fn apply_opening_effects(&mut self) -> Result<(), String> {
         let mechanics = &self.input.mechanics;
-        let first_wave_end = self.units.len();
+        let first_wave_end = self.public_order.len();
         let shields = &mechanics.opening_ally_shield_percent;
         let allies = self.input.allies.len();
         if !shields.is_empty() && shields.len() != allies {
             return Err("opening_ally_shield_percent must be empty or match allies".into());
         }
         for (index, &percent) in shields.iter().enumerate() {
-            let unit = &mut self.units[index];
+            let index = UnitId(index);
+            let unit = &mut self.units[index.index()];
             if percent == 0 || !unit.alive() {
                 continue;
             }
@@ -1235,7 +1313,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.convert_support(index, "opening_shield".into(), shield)? {
                 continue;
             }
-            self.units[index].shields.opening = shield;
+            self.units[index.index()].shields.opening = shield;
             trace!(
                 self,
                 "opening_shield",
@@ -1251,7 +1329,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         for index in allies..first_wave_end {
-            let unit = &mut self.units[index];
+            let index = UnitId(index);
+            let unit = &mut self.units[index.index()];
             if !unit.alive() {
                 continue;
             }
@@ -1282,13 +1361,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if summons.is_empty() {
             return Ok(());
         }
-        let mut ids: std::collections::HashSet<_> = self
-            .input
-            .allies
-            .iter()
-            .chain(self.input.waves.iter().flatten())
-            .map(|unit| unit.id.as_str())
-            .collect();
+        let mut ids = std::collections::HashSet::new();
         for summon in summons {
             let id = &summon.id;
             if id.is_empty() || !ids.insert(id.as_str()) {
@@ -1296,22 +1369,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     "invalid or duplicate traditional summon ID: {id:?}"
                 ));
             }
-            let mut matching_owners = self
-                .input
-                .allies
-                .iter()
-                .enumerate()
-                .filter(|(_, unit)| unit.id == summon.owner);
-            let (owner, _) = matching_owners.next().ok_or_else(|| {
-                format!(
-                    "traditional summon {id} has unknown ally owner {}",
-                    summon.owner
-                )
-            })?;
-            if matching_owners.next().is_some() {
+            let owner = summon.owner;
+            if owner.index() >= self.input.allies.len() {
                 return Err(format!(
-                    "traditional summon {id} has ambiguous ally owner {}",
-                    summon.owner
+                    "traditional summon {id} has unknown ally owner {owner}"
                 ));
             }
             let action = &summon.action;
@@ -1331,24 +1392,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     "traditional summon {id} needs finite positive speed"
                 ));
             }
-            if !self.units[owner].alive() {
+            if !self.units[owner.index()].alive() {
                 continue;
             }
             let index = SummonId(self.summons.len());
             self.listeners.bind_summon(id, index);
             let mut slot = Axis::new(
-                id,
+                EventId::Axis(id.clone()),
                 speed,
                 AxisKind::Summon {
-                    owner: UnitId(owner),
+                    owner,
                     summon: index,
                 },
             );
+            let control = self.input.mechanics.controlled_summons.get(id);
             slot.dormant = matches!(action.effects.last(), Some(Effect::DismissSummon))
-                || self.input.mechanics.controlled_summons.get(id) == Some(&false);
+                || control == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 axis,
+                controlled: control.is_some(),
                 base_speed: speed,
                 speed_links: Vec::new(),
                 action,
@@ -1376,20 +1439,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         let id = event.id.as_str();
-        let mut ids = self
-            .input
-            .allies
-            .iter()
-            .chain(self.input.waves.iter().flatten())
-            .map(|unit| unit.id.as_str())
-            .chain(
-                self.input
-                    .mechanics
-                    .traditional_summons
-                    .iter()
-                    .map(|summon| summon.id.as_str()),
-            );
-        if id.is_empty() || ids.any(|unit_id| unit_id == id) {
+        if id.is_empty()
+            || self
+                .input
+                .mechanics
+                .traditional_summons
+                .iter()
+                .any(|s| s.id == id)
+        {
             return Err(format!(
                 "invalid or duplicate opening battle event ID: {id:?}"
             ));
@@ -1409,17 +1466,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
 
-        // The shared action code needs a stable actor index. With no life pool,
-        // the event is excluded from combatant targeting and the natural axis.
-        let actor = self.units.len();
-        self.units.push(CombatUnit::auxiliary(
-            id,
-            &event.stats,
-            action,
-            actor,
-            &self.input.mechanics,
-        ));
-        self.opening_event_actor = Some(actor);
+        let actor = self
+            .public_ids
+            .opening
+            .as_ref()
+            .expect("opening event has an execution slot")
+            .0;
         self.enqueue(Pending {
             summon: None,
             actor,
@@ -1431,29 +1483,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 区分独立伤害来源与参战单位。
-    pub(super) fn is_opening_event(&self, actor: usize) -> bool {
-        self.opening_event_actor == Some(actor)
+    pub(super) fn is_opening_event(&self, actor: UnitId) -> bool {
+        self.public_ids
+            .opening
+            .as_ref()
+            .is_some_and(|(slot, _)| *slot == actor)
     }
 
-    /// 将执行者索引转换为公开单位列表中的位置。
-    pub(super) fn observed_actor_index(&self, actor: usize) -> usize {
-        actor - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
+    /// 按入场先后遍历全部历史实例，涵盖暂离、退场和倒下的单位。
+    pub(super) fn entrants(&self) -> impl Iterator<Item = (UnitId, &CombatUnit<'a>)> {
+        self.public_order
+            .iter()
+            .map(|&id| (id, &self.units[id.index()]))
     }
 
-    /// 将已核对的公开操作索引还原为内部执行者位置。
-    pub(super) fn runtime_actor_index(&self, actor: usize) -> usize {
-        actor + usize::from(self.opening_event_actor.is_some_and(|event| event <= actor))
+    /// 将已入场执行者的实例号转换为公开列表中的位置。
+    pub(super) fn observed_actor_index(&self, actor: UnitId) -> usize {
+        self.units[actor.index()]
+            .entry
+            .expect("actor has entered the battle")
+    }
+
+    /// 将已核对的公开操作索引还原为内部单位身份。
+    pub(super) fn runtime_actor_index(&self, actor: usize) -> UnitId {
+        self.public_order[actor]
+    }
+
+    /// 公开单位数量，不含隐藏开场事件和尚未入场的预分配单位。
+    pub(super) fn public_unit_count(&self) -> usize {
+        self.public_order.len()
     }
 
     /// 首波结束时清除尚未执行的开场请求，保留其他已登记动作。
     pub(super) fn expire_opening_battle_event(&mut self) {
-        if let Some(actor) = self.opening_event_actor {
-            self.pending.remove_actor(actor);
+        if let Some((actor, _)) = &self.public_ids.opening {
+            self.pending.remove_actor(*actor);
         }
     }
 
     /// 开场事件的单次预登记请求仅能在首波执行。
-    pub(super) fn can_execute_request(&self, actor: usize) -> bool {
+    pub(super) fn can_execute_request(&self, actor: UnitId) -> bool {
         if self.is_opening_event(actor) {
             self.wave == 0
         } else {
@@ -1461,31 +1530,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// 临时实体沿用原主的队伍配置，运行状态和动作按自身下标读取。
-    pub(super) fn roster_index(&self, actor: usize) -> usize {
-        self.units[actor].form_owner.unwrap_or(actor)
+    /// 临时形态沿用原主的身份与队伍配置。
+    pub(super) fn owner_id(&self, actor: UnitId) -> UnitId {
+        let unit = &self.units[actor.index()];
+        unit.form_owner.unwrap_or(unit.spec.rule_id)
+    }
+
+    /// 单位在原阵容中的输入位置。忆灵和独立事件没有阵容角色身份。
+    pub(super) fn roster_position(&self, actor: UnitId) -> Option<usize> {
+        let owner = self.owner_id(actor);
+        (owner.index() < self.input.allies.len()).then_some(owner.index())
     }
 
     /// 临时实体代表原主参战，忆灵和独立事件没有阵容角色身份。
-    pub(super) fn is_participating_character(&self, actor: usize) -> bool {
-        self.input.is_participant(self.roster_index(actor))
+    pub(super) fn is_participating_character(&self, actor: UnitId) -> bool {
+        self.roster_position(actor)
+            .is_some_and(|index| self.input.is_participant(index))
     }
 
     /// 原阵容中仍在场且存活的参战队员。
-    pub(super) fn living_participants(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn living_participants(&self) -> impl Iterator<Item = UnitId> + '_ {
         self.input
             .participants()
-            .map(|(i, _)| i)
-            .filter(|&i| self.units[i].alive())
+            .map(|(_, ally)| ally.id)
+            .filter(|&id| self.units[id.index()].alive())
     }
 
     /// 当前存活的友方，包含入场的忆灵和临时实体。
-    pub(super) fn living_allies(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn living_allies(&self) -> impl Iterator<Item = UnitId> + '_ {
         self.field
             .side(true)
             .iter()
             .copied()
-            .filter(|&i| self.units[i].alive())
+            .filter(|&i| self.units[i.index()].alive())
     }
 
     /// 临时实体可维持战斗，忆灵不能单独维持战斗。
@@ -1494,11 +1571,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || self
                 .form
                 .as_ref()
-                .is_some_and(|f| self.units[f.entity].alive())
+                .is_some_and(|f| self.units[f.entity.index()].alive())
     }
 
     /// 返回显式命中类别或来源的默认类别。
-    pub(super) fn hit_attack_type(&self, actor: usize) -> AttackType {
+    pub(super) fn hit_attack_type(&self, actor: UnitId) -> AttackType {
         self.damage_attack_type.unwrap_or_else(|| {
             if self.is_opening_event(actor) {
                 AttackType::Insert
@@ -1519,7 +1596,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 优先使用当前来源最内层的显式别名，再检查持有者的终结技状态。
     pub(super) fn regarded_hit_attack_type(
         &self,
-        actor: usize,
+        actor: UnitId,
         original: AttackType,
     ) -> Option<AttackType> {
         self.attack_type_aliases
@@ -1528,17 +1605,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .find_map(|&(source, from, to)| (source == actor && from == original).then_some(to))
             .or_else(|| {
                 (original == AttackType::Ultimate
-                    && self.units[actor].modifiers.instances.iter().any(|m| {
-                        m.values
-                            .iter()
-                            .any(|&(p, v)| p == Property::UltimateAsFollowUp && v > 0.)
-                    }))
+                    && self.units[actor.index()]
+                        .modifiers
+                        .instances
+                        .iter()
+                        .any(|m| {
+                            m.values
+                                .iter()
+                                .any(|&(p, v)| p == Property::UltimateAsFollowUp && v > 0.)
+                        }))
                 .then_some(AttackType::Insert)
             })
     }
 
     /// Retain departed instances for snapshots and invalidate their pending requests.
-    pub(super) fn dismiss_summons(&mut self, owner: usize) {
+    pub(super) fn dismiss_summons(&mut self, owner: UnitId) {
         if self.summons.is_empty() {
             return;
         }
@@ -1560,46 +1641,49 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.pending.remove_summons(owner);
     }
 
-    /// 新建条目和会话复用的条目共用一份实时字段更新逻辑。
-    fn refresh_unit_snapshot(&self, index: usize, out: &mut UnitResult) -> Result<(), String> {
-        let unit = &self.units[index];
-        debug_assert_eq!(out.id, unit.spec.id);
+    /// 观测复用上次的变长列表，标量字段从当前实例读取。
+    fn unit_snapshot(
+        &self,
+        index: UnitId,
+        previous: Option<&mut UnitResult>,
+    ) -> Result<UnitResult, String> {
+        let unit = &self.units[index.index()];
+        let (weaknesses, dynamic_values, modifiers) = if let Some(old) = previous {
+            debug_assert_eq!(old.id, self.public_ids.unit(index));
+            self.refresh_weaknesses(index, &mut old.weaknesses);
+            (
+                old.weaknesses.take(),
+                std::mem::take(&mut old.dynamic_values),
+                std::mem::take(&mut old.modifiers),
+            )
+        } else {
+            (self.weakness_state(index), Default::default(), Vec::new())
+        };
         let axis = unit.axis.map(|i| &self.axes[i]);
         let retention = self.damage_retention(index)? * self.formula.retention(index);
-        out.ally = unit.ally;
-        out.phase = unit.phase;
-        out.hp = unit.hp;
-        out.max_hp = unit.health.max_hp;
-        out.recoverable_hp_cap = unit.health.recoverable_hp_cap;
-        out.accumulated_hp_loss = unit.health.accumulated_hp_loss;
-        out.shield = unit.shields.total();
-        out.energy = unit.energy;
-        out.ultimate_resource = unit.ultimate_resource.map(|balance| balance.amount(unit));
-        out.damage_reduction = 1.0 - retention;
-        out.alive = unit.hp > 0.;
-        out.absent = unit.absent;
-        out.form_owner = unit.form_owner.map(|i| self.units[i].spec.id.to_owned());
-        out.revivals_left = unit.revivals_left;
-        out.remaining_distance = axis.map_or(0., |a| a.remaining);
-        out.speed = axis.map_or(0., |a| a.speed);
-        out.toughness = unit.toughness;
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn unit_snapshot<const FINAL: bool>(&self, index: usize) -> Result<UnitResult, String> {
-        let unit = &self.units[index];
-        let mut out = UnitResult {
-            id: unit.spec.id.to_owned(),
-            weaknesses: self.weakness_state(index),
-            ..Default::default()
-        };
-        self.refresh_unit_snapshot(index, &mut out)?;
-        if !FINAL {
-            unit.dynamic_values.snapshot(&mut out.dynamic_values);
-            out.modifiers = self.modifier_index.states(&unit.modifiers);
-        }
-        Ok(out)
+        Ok(UnitResult {
+            id: self.public_ids.unit(index),
+            weaknesses,
+            dynamic_values,
+            modifiers,
+            ally: unit.ally,
+            phase: unit.phase,
+            hp: unit.hp,
+            max_hp: unit.health.max_hp,
+            recoverable_hp_cap: unit.health.recoverable_hp_cap,
+            accumulated_hp_loss: unit.health.accumulated_hp_loss,
+            shield: unit.shields.total(),
+            energy: unit.energy,
+            ultimate_resource: unit.ultimate_resource.map(|balance| balance.amount(unit)),
+            damage_reduction: 1.0 - retention,
+            alive: unit.hp > 0.,
+            absent: unit.absent,
+            form_owner: unit.form_owner.map(|owner| self.public_ids.unit(owner)),
+            revivals_left: unit.revivals_left,
+            remaining_distance: axis.map_or(0., |a| a.remaining),
+            speed: axis.map_or(0., |a| a.speed),
+            toughness: unit.toughness,
+        })
     }
 
     /// 公开单位按入场顺序追加。会话只对外借出决策，回收的每个槽仍对应原实例。
@@ -1607,17 +1691,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         mut units: Vec<UnitResult>,
     ) -> Result<Vec<UnitResult>, String> {
-        let count = self.observed_actor_index(self.units.len());
+        let count = self.public_unit_count();
         debug_assert!(units.len() <= count);
-        for (i, old) in units.iter_mut().enumerate() {
-            let index = self.runtime_actor_index(i);
-            self.refresh_weaknesses(index, &mut old.weaknesses);
-            self.refresh_unit_snapshot(index, old)?;
-            self.units[index].refresh_snapshot_lists(old, &self.modifier_index);
+        for (old, &id) in units.iter_mut().zip(&self.public_order) {
+            *old = self.unit_snapshot(id, Some(old))?;
+            self.units[id.index()].refresh_snapshot_lists(
+                old,
+                &self.public_ids,
+                &self.modifier_index,
+            );
         }
         units.reserve(count - units.len());
-        for i in units.len()..count {
-            units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i))?);
+        for &id in &self.public_order[units.len()..] {
+            let mut out = self.unit_snapshot(id, None)?;
+            let unit = &self.units[id.index()];
+            unit.dynamic_values.snapshot(&mut out.dynamic_values);
+            out.modifiers = self
+                .modifier_index
+                .states(&unit.modifiers, &self.public_ids);
+            units.push(out);
         }
         self.project_characters(&mut units);
         Ok(units)
@@ -1631,19 +1723,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !units.is_empty() {
             return self.unit_snapshots(units);
         }
-        let count = self.observed_actor_index(self.units.len());
+        let count = self.public_unit_count();
         // 动态继承和跨单位转化依赖其他单位的状态，全部读完后再移走。
         let mut snapshots = Vec::with_capacity(count);
-        for i in 0..count {
-            snapshots.push(self.unit_snapshot::<true>(self.runtime_actor_index(i))?);
+        for &id in &self.public_order {
+            snapshots.push(self.unit_snapshot(id, None)?);
         }
-        for (i, snapshot) in snapshots.iter_mut().enumerate() {
-            let index = self.runtime_actor_index(i);
-            let unit = &mut self.units[index];
+        for (snapshot, &id) in snapshots.iter_mut().zip(&self.public_order) {
+            let unit = &mut self.units[id.index()];
             snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values).into_map();
             snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
                 .into_iter()
-                .map(|modifier| self.modifier_index.snapshot(modifier.state))
+                .map(|modifier| {
+                    self.modifier_index
+                        .snapshot(modifier.state, &self.public_ids)
+                })
                 .collect();
         }
         self.project_characters(&mut snapshots);
@@ -1651,8 +1745,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 返回执行者所属资源侧的索引，零为我方。
-    pub(super) fn side(&self, actor: usize) -> usize {
-        usize::from(!self.units[actor].ally)
+    pub(super) fn side(&self, actor: UnitId) -> usize {
+        usize::from(!self.units[actor.index()].ally)
     }
 
     /// 按资源侧索引读取组装时确定的共享战技点上限。
@@ -1665,8 +1759,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
-    pub(super) fn affordable(&self, actor: usize, action: &Action, mode: CastMode) -> bool {
-        let unit = &self.units[actor];
+    pub(super) fn affordable(&self, actor: UnitId, action: &Action, mode: CastMode) -> bool {
+        let unit = &self.units[actor.index()];
         let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
         let can_pay = free
             || action.energy_cost <= unit.energy
@@ -1697,12 +1791,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
 pub(super) struct ResolutionBudget<'a> {
     av: f64,
     pub(super) count: u32,
-    recent: std::collections::VecDeque<(&'a str, &'a str)>,
+    recent: std::collections::VecDeque<(Option<UnitId>, &'a str)>,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 每个完整行动和每次持续效果响应占一次。仅在超限时格式化最近的调用记录。
-    pub(super) fn record_resolution(&mut self, owner: &'a str, id: &'a str) -> Result<(), String> {
+    pub(super) fn record_resolution(
+        &mut self,
+        owner: Option<UnitId>,
+        id: &'a str,
+    ) -> Result<(), String> {
         const LIMIT: u32 = 10_000;
         let budget = &mut self.resolutions;
         let now = self.timeline.now();

@@ -34,7 +34,7 @@ impl Registry for Remembrance {
         Weaver::notify(&mut self.weavers, notice);
     }
 
-    fn enter(&mut self, owner: usize, actor: usize) -> Option<OnEnter> {
+    fn enter(&mut self, owner: UnitId, actor: UnitId) -> Option<OnEnter> {
         Weaver::enter_sprite(&mut self.weavers, owner, actor)
     }
 
@@ -55,7 +55,7 @@ impl CharacterRules {
     }
 }
 
-/// 按主人实例保存的组装参数。运行时索引在建场时重新绑定。
+/// 按主人实例保存组装参数。忆灵在每次入场时绑定当前实例。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     feature = "diagnostics",

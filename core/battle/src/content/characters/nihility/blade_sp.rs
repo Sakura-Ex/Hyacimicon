@@ -143,9 +143,9 @@ fn status(
         .map_err(|id| format!("conflicting Blade SP modifier {id}"))
 }
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
-    let subject = own.then(|| scene.owner().to_owned());
+    let subject = own.then(|| scene.owner().into());
     scene.add_trigger(Trigger {
-        owner: String::new(),
+        owner: scene.owner().into(),
         subject,
         event,
         action: None,
@@ -549,9 +549,11 @@ pub(crate) fn install(
             Property::DamageBonus,
             if b.eidolons >= 4 { 1. } else { 0.5 },
         )];
-        if team.paths.iter().any(|(owner, path)| {
-            owner.as_str() != scene.owner() && *path == CharacterPath::Nihility
-        }) {
+        if team
+            .paths
+            .iter()
+            .any(|(owner, path)| *owner != scene.owner() && *path == CharacterPath::Nihility)
+        {
             shared.push(bonus(Property::UltimateDamageBonus, 0.75));
         } else {
             zone.push(bonus(Property::DamageBonus, 0.75));

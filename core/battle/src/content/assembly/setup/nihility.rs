@@ -23,7 +23,7 @@ impl CharacterSetup<'_> {
             return Err("conflicting mind control rules".into());
         }
         self.mechanics.mind_control = Some(MindControl {
-            owner: self.allies[self.index].id.clone(),
+            owner: self.allies[self.index].id,
             mutual: mutual.into(),
             self_harm: self_harm.into(),
             action,

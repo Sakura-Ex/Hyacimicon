@@ -7,7 +7,10 @@ use battle_core::{
 };
 
 fn duel() -> Scenario {
-    let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("arm", 120.)]]);
+    arena(vec![unit(UnitId(0), 100.)], vec![unit(UnitId(1), 120.)])
+}
+fn arena(allies: Vec<Unit>, enemies: Vec<Unit>) -> Scenario {
+    let mut s = scenario(allies, vec![enemies]);
     s.max_av = 150.;
     s.allies[0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
     s
@@ -22,14 +25,15 @@ fn cleanse(count: Option<u16>) -> Effect {
 #[test]
 fn restraint_expires_only_on_break_of_its_own_arm() {
     for rescue in [false, true] {
-        let mut s = duel();
+        let mut s = arena(
+            vec![unit(UnitId(0), 100.), unit(UnitId(1), 80.)],
+            vec![unit(UnitId(2), 120.), unit(UnitId(3), 1.)],
+        );
         s.allies[0].initial_hp = 500.;
-        s.allies.push(unit("helper", 80.));
-        s.waves[0].push(unit("other", 1.));
-        s.mechanics.toughness.insert("other".into(), 10.);
+        s.mechanics.toughness.insert(UnitId(3), 10.);
         s.mechanics
             .toughness
-            .insert("arm".into(), if rescue { 10. } else { 20. });
+            .insert(UnitId(2), if rescue { 10. } else { 20. });
         let bind = s.register_restraint().unwrap();
         s.waves[0][0].actions = vec![action(
             "grip",
@@ -57,10 +61,10 @@ fn restraint_expires_only_on_break_of_its_own_arm() {
         )];
         let r = simulate(&s, 1).unwrap();
         assert_eq!(r.actions, if rescue { 4 } else { 3 });
-        close(state(&r, "other").hp, if rescue { 900. } else { 1000. });
-        close(state(&r, "helper").hp, 950.);
-        close(state(&r, "hero").hp, if rescue { 550. } else { 500. });
-        assert_eq!(state(&r, "hero").modifiers.is_empty(), rescue);
+        close(state(&r, UnitId(3)).hp, if rescue { 900. } else { 1000. });
+        close(state(&r, UnitId(1)).hp, 950.);
+        close(state(&r, UnitId(0)).hp, if rescue { 550. } else { 500. });
+        assert_eq!(state(&r, UnitId(0)).modifiers.is_empty(), rescue);
     }
 }
 #[test]
@@ -84,9 +88,9 @@ fn target_lock_allows_acting_and_skill_lock_allows_basic() {
     .unwrap();
     s.waves[0][0].actions = vec![action("lock", vec![lock, damage(100., Target::AllEnemies)])];
     let r = simulate(&s, 2).unwrap();
-    close(state(&r, "hero").hp, 1000.);
-    close(state(&r, "arm").hp, 900.);
-    assert!(state(&r, "hero").modifiers.is_empty());
+    close(state(&r, UnitId(0)).hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 900.);
+    assert!(state(&r, UnitId(0)).modifiers.is_empty());
 }
 #[test]
 fn overlapping_controls_survive_partial_dispel_and_expire_after_skipped_turn() {
@@ -97,10 +101,10 @@ fn overlapping_controls_survive_partial_dispel_and_expire_after_skipped_turn() {
         s.waves[0][0].actions = vec![action("lock", vec![a, b, cleanse(count)])];
         let r = simulate(&s, 1).unwrap();
         close(
-            state(&r, "arm").hp,
+            state(&r, UnitId(1)).hp,
             if count.is_some() { 1000. } else { 900. },
         );
-        assert!(state(&r, "hero").modifiers.is_empty());
+        assert!(state(&r, UnitId(0)).modifiers.is_empty());
     }
 }
 #[test]
@@ -144,7 +148,7 @@ fn immunity_and_resistance_gate_control_independently() {
             Some(chance),
         ));
         s.waves[0][0].actions = vec![action("lock", effects)];
-        close(state(&simulate(&s, 1).unwrap(), "arm").hp, expected);
+        close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, expected);
     }
 }
 #[test]
@@ -197,9 +201,9 @@ fn queued_actions_recheck_permission_before_paying() {
             s.waves[0][0].actions = vec![action("queue", effects)];
             s.max_av = 90.;
             let r = simulate(&s, 1).unwrap();
-            close(state(&r, "arm").hp, if blocked { 1000. } else { 950. });
+            close(state(&r, UnitId(1)).hp, if blocked { 1000. } else { 950. });
             if kind == ActionKind::Ultimate {
-                close(state(&r, "hero").energy, if blocked { 30. } else { 0. });
+                close(state(&r, UnitId(0)).energy, if blocked { 30. } else { 0. });
             }
         }
     }

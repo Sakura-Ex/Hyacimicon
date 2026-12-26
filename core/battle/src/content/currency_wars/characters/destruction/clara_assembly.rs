@@ -22,7 +22,7 @@ pub(crate) fn install(
     scene.add_front_strength(strength);
     scene.add_back_strength(strength);
     if svarog.has(1004) {
-        let owner = scene.owner().to_owned();
+        let owner = scene.owner();
         const ELITE: ModifierKey = ModifierKey::new("clara.elite");
         let id = format!("{}/{owner}", ELITE.name());
         scene

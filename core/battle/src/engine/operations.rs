@@ -13,7 +13,7 @@ use super::*;
 pub(super) enum CastMode {
     Normal,
     /// 受控者执行动作，效果由控制者的面板结算。
-    Controlled(usize),
+    Controlled(UnitId),
     Moment,
     Prepaid(u8),
     ExtraTurn(Option<u8>),
@@ -34,7 +34,7 @@ impl CastMode {
 #[derive(Clone, Copy)]
 pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
-    actor: usize,
+    actor: UnitId,
     by_summon: bool,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
@@ -42,7 +42,7 @@ pub(super) struct ActiveAction<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn in_extra_turn(&self, actor: usize) -> bool {
+    pub(super) fn in_extra_turn(&self, actor: UnitId) -> bool {
         self.current_action
             .is_some_and(|a| a.actor == actor && matches!(a.mode, CastMode::ExtraTurn(_)))
     }
@@ -50,7 +50,7 @@ impl<F: DamageFormula> State<'_, F> {
 
 #[derive(Clone, Copy)]
 pub(super) struct Segment {
-    pub(super) actor: usize,
+    pub(super) actor: UnitId,
     pub(super) action: ActionId,
     offset: usize,
     index: usize,
@@ -58,7 +58,7 @@ pub(super) struct Segment {
 }
 
 impl Segment {
-    pub(super) fn operation(self, actor: usize) -> BoundOperation {
+    pub(super) fn operation(self, actor: UnitId) -> BoundOperation {
         BoundOperation {
             actor,
             action: self.action,
@@ -154,12 +154,12 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn action_caster(&self) -> Option<usize> {
+    pub(super) fn action_caster(&self) -> Option<UnitId> {
         self.current_action.map(|a| a.actor)
     }
 
     /// 传统召唤物借用主人索引派发事件，直到动作结束都要区分实际执行者。
-    pub(super) fn acting_unit(&self) -> Option<usize> {
+    pub(super) fn acting_unit(&self) -> Option<UnitId> {
         self.current_action
             .filter(|a| !a.by_summon)
             .map(|a| a.actor)
@@ -168,18 +168,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 先检查战技免耗，再计算强化普攻抵扣。返回实付点数和需要扣层的状态位置。
     pub(super) fn sp_payment(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: &Action,
         mode: CastMode,
     ) -> (u8, Option<usize>) {
         let cost = mode.sp_cost(action);
         if cost > 0 && action.kind == ActionKind::Skill {
-            let unit = &self.units[actor];
+            let unit = &self.units[actor.index()];
             if self
                 .input
                 .mechanics
                 .free_skill_modifiers
-                .get(unit.spec.id)
+                .get(&unit.spec.rule_id)
                 .is_some_and(|key| self.modifier_index.has(&unit.modifiers, key))
             {
                 return (0, None);
@@ -188,12 +188,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if cost == 0 || action.kind != ActionKind::Basic {
             return (cost, None);
         }
-        let unit = &self.units[actor];
+        let unit = &self.units[actor.index()];
         let Some(id) = self
             .input
             .mechanics
             .skill_point_substitutes
-            .get(unit.spec.id)
+            .get(&unit.spec.rule_id)
         else {
             return (cost, None);
         };
@@ -203,7 +203,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .instances
             .iter()
             .enumerate()
-            .find(|(_, m)| m.link.is_none() && m.source_index == actor && m.state.id == id);
+            .find(|(_, m)| m.link.is_none() && m.state.source == actor && m.state.id == id);
         match stacks {
             Some((index, m)) => {
                 let used = m.state.stacks.min(u32::from(cost)) as u8;
@@ -214,10 +214,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 调用前已确认可支付。保留实付值供行动开始后的资源事件使用。
-    pub(super) fn pay(&mut self, actor: usize, action: &Action, mode: CastMode) -> u8 {
+    pub(super) fn pay(&mut self, actor: UnitId, action: &Action, mode: CastMode) -> u8 {
         let (spent, substitute) = self.sp_payment(actor, action, mode);
         if let Some(index) = substitute {
-            let instances = &mut self.units[actor].modifiers.instances;
+            let instances = &mut self.units[actor.index()].modifiers.instances;
             let remaining = instances[index].state.stacks - u32::from(action.sp_cost - spent);
             instances[index].state.stacks = remaining;
             if remaining == 0 {
@@ -231,7 +231,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.input
                     .mechanics
                     .skill_point_substitutes
-                    .get(self.units[actor].spec.id)
+                    .get(&self.units[actor.index()].spec.rule_id)
                     .map(String::as_str),
                 Some(f64::from(action.sp_cost - spent)),
                 None
@@ -240,7 +240,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let side = self.side(actor);
         self.sp[side] -= spent;
         if action.kind == ActionKind::Ultimate {
-            if let Some(balance) = &mut self.units[actor].ultimate_resource {
+            if let Some(balance) = &mut self.units[actor.index()].ultimate_resource {
                 let Some(_cost) = balance.spend() else {
                     return spent;
                 };
@@ -256,7 +256,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return spent;
             }
         }
-        self.units[actor].energy -= action.energy_cost;
+        self.units[actor.index()].energy -= action.energy_cost;
         trace!(
             self,
             "energy_cost",
@@ -281,13 +281,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|a| a.kind == ActionKind::Ultimate)
             .ok_or("replay requires an ultimate")?;
         let actor = active.actor;
-        if !self.units[actor].alive() || self.pending.has_pending_replay(actor) {
+        if !self.units[actor.index()].alive() || self.pending.has_pending_replay(actor) {
             return Ok(());
         }
         if !self.affordable(actor, active.definition, CastMode::FreeUltimate) {
             return self.request_replay_turn(actor);
         }
-        let index = self.units[actor]
+        let index = self.units[actor.index()]
             .spec
             .actions
             .find(&active.definition.id, |a| {
@@ -309,7 +309,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 原终结技受限时，沿用连播优先级和待执行标记。
-    pub(super) fn request_replay_turn(&mut self, actor: usize) -> Result<(), String> {
+    pub(super) fn request_replay_turn(&mut self, actor: UnitId) -> Result<(), String> {
         self.enqueue_if_new(
             Pending {
                 actor,
@@ -327,7 +327,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 没有预选动作时，顺序由发起回合的技能或玩法明确给出。
     pub(super) fn request_extra_turn(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         priority: InsertActionPriority,
     ) -> Result<(), String> {
         self.enqueue_if_new(
@@ -388,7 +388,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.trace_actor(request.actor, request.summon),
             None,
             None,
-            Some(self.units[request.actor].request_balance(request.kind)),
+            Some(self.units[request.actor.index()].request_balance(request.kind)),
             None,
         );
         let queued = if request.kind == RequestKind::InsertEffects
@@ -397,7 +397,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let id = request.action.ok_or("missing inserted effect action")?;
             Some((
                 request.actor,
-                &self.units[request.actor].spec.actions.get(id).id,
+                &self.units[request.actor.index()].spec.actions.get(id).id,
                 request.primary_target,
             ))
         } else {
@@ -425,13 +425,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn request_insert_effects(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         requested: Option<&str>,
         target: Target,
     ) -> Result<(), String> {
         let id = requested.ok_or("missing inserted effect action")?;
-        let index = Self::insert_effect_index(&self.units[actor].spec.actions, id)?;
-        if !self.can_insert_effects(actor, self.units[actor].spec.actions.get(index)) {
+        let index = Self::insert_effect_index(&self.units[actor.index()].spec.actions, id)?;
+        if !self.can_insert_effects(actor, self.units[actor.index()].spec.actions.get(index)) {
             return Ok(());
         }
         let self_cast = target == Target::SelfUnit;
@@ -459,7 +459,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 只允许本人在普攻或战技中登记。保留原目标实例，出队时再检查能否选中。
     pub(super) fn request_extra_skill(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         requested: Option<&str>,
         target: Target,
     ) -> Result<(), String> {
@@ -467,14 +467,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if target != Target::SelfUnit {
                 return Err("assist requires self_unit".into());
             }
-            if !self.units[actor].alive()
+            if !self.units[actor.index()].alive()
                 || self
                     .current_action
                     .is_some_and(|a| a.actor == actor && a.mode == CastMode::ExtraSkill)
             {
                 return Ok(());
             }
-            let index = self.units[actor]
+            let index = self.units[actor.index()]
                 .spec
                 .actions
                 .find(id, |a| a.kind == ActionKind::Skill)
@@ -495,7 +495,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .current_action
             .filter(|a| a.actor == actor && matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
             .ok_or("extra_skill requires the caster's own basic attack or skill")?;
-        if active.mode == CastMode::ExtraSkill || !self.units[actor].alive() {
+        if active.mode == CastMode::ExtraSkill || !self.units[actor.index()].alive() {
             return Ok(());
         }
         let id = requested
@@ -505,7 +505,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(primary) = self.bound_target else {
             return Ok(());
         };
-        if self.units[primary].ally == self.units[actor].ally {
+        if self.units[primary.index()].ally == self.units[actor.index()].ally {
             return Err("extra_skill requires an opposing primary target".into());
         }
         self.enqueue(Pending {
@@ -520,8 +520,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 开战监听和传统召唤物都以主人为 actor，出队时由主人施放。
     /// 全队增益和覆盖不可选队员的全队光环都无需绑定主目标。
-    pub(super) fn request_area_skill(&mut self, actor: usize, id: &str) -> Result<(), String> {
-        if !self.units[actor].alive() {
+    pub(super) fn request_area_skill(&mut self, actor: UnitId, id: &str) -> Result<(), String> {
+        if !self.units[actor.index()].alive() {
             return Ok(());
         }
         if let Some(active) = self.current_action {
@@ -533,7 +533,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err("area skill requires the caster's own action".into());
             }
         }
-        let mut actions = self.units[actor].spec.actions.named(id);
+        let mut actions = self.units[actor.index()].spec.actions.named(id);
         let (index, skill) = actions
             .next()
             .ok_or_else(|| format!("unknown area skill {id:?}"))?;
@@ -569,14 +569,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn request_unique_follow_up(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         id: &str,
     ) -> Result<(), String> {
         if self.current_summon.is_some() {
             return Err("traditional summons cannot request a unit's follow-up".into());
         }
-        let unit = &self.units[actor].spec;
-        let index = Self::follow_up_index(&unit.actions, unit.id, id, "follow-up")?;
+        let unit = &self.units[actor.index()].spec;
+        let index = Self::follow_up_index(&unit.actions, actor, id, "follow-up")?;
         if self.pending.has_follow_up(actor, index) {
             return Ok(());
         }
@@ -587,7 +587,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 群攻、纯随机攻击和监听器内的独立攻击没有可继承的主目标。
     pub(super) fn request_follow_up_on_ally_attack(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         id: &str,
         unique: bool,
     ) -> Result<(), String> {
@@ -606,7 +606,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 追击只继承实际命中的主目标。队友可能执行子动作，外层技能不一定声明选敌。
         let primary_target = self.attack.hit_primary().filter(|&i| {
             self.attack.depth == 0
-                && self.units[i].ally != self.units[actor].ally
+                && self.units[i.index()].ally != self.units[actor.index()].ally
                 && self.current_action.is_some_and(|active| {
                     self.attack.owner == Some(active.actor) || self.attack.linked
                 })
@@ -624,7 +624,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 只认当前前台受击事件的攻击者。攻击者是否仍可选留到出队时判断。
     pub(super) fn request_counter_on_ally_attacked(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         row: BattleRow,
         id: &str,
         on_invalid: CounterFallback,
@@ -644,8 +644,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .is_none_or(|current| current.id != attack.id)
             || self.current_summon.is_some()
             || !self.is_participating_character(actor)
-            || !self.units[actor].alive()
-            || !self.units[actor].on_row(row)
+            || !self.units[actor.index()].alive()
+            || !self.units[actor.index()].on_row(row)
         {
             return Ok(false);
         }
@@ -677,7 +677,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 同一动作等待期间合并重复请求。目标有效性和随机抽取留到执行资格检查之后。
     pub(super) fn request_reactive_follow_up(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         id: &str,
         prefer_source: bool,
     ) -> Result<(), String> {
@@ -695,18 +695,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             kind: RequestKind::FollowUp,
             action: Some(index),
-            primary_target: self
+            primary_target: (self
                 .event
                 .source
                 .and_then(Source::unit)
-                .filter(|_| prefer_source),
+                .filter(|_| prefer_source)),
             target_policy: state::TargetPolicy::EnemyOrRandom,
         })
     }
 
     fn unique_enemy_action(
         &self,
-        actor: usize,
+        actor: UnitId,
         id: &str,
         kind: ActionKind,
         request: &str,
@@ -716,7 +716,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ActionKind::FollowUp => "follow-up",
             _ => unreachable!("expected a skill or follow-up"),
         };
-        let mut matches = self.units[actor].spec.actions.named(id);
+        let mut matches = self.units[actor.index()].spec.actions.named(id);
         let (index, skill) = matches
             .next()
             .ok_or_else(|| format!("unknown {request} action {id:?}"))?;
@@ -736,8 +736,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 由模板核对主人与忆灵的双向关系。两种联动都以实际出手者的在场实例结算。
     fn linked_partner(
         &self,
-        actor: usize,
-        memosprite: &str,
+        actor: UnitId,
+        memosprite: UnitId,
         operation: &str,
     ) -> Result<&'a Unit, String> {
         let sprite = self
@@ -747,40 +747,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .find(|s| s.unit.id == memosprite)
             .ok_or_else(|| format!("unknown memosprite {memosprite:?} for {operation}"))?;
-        let requester = &self.units[actor];
-        let partner = if actor < self.input.allies.len() && requester.spec.id == sprite.owner {
-            &sprite.unit
-        } else if requester.ally && requester.spec.id == memosprite {
-            self.input
-                .allies
-                .iter()
-                .find(|ally| ally.id == sprite.owner)
-                .ok_or_else(|| format!("missing owner for memosprite {memosprite:?}"))?
-        } else {
-            return Err(format!(
-                "invalid {operation} requester {:?} for memosprite {memosprite:?}",
-                requester.spec.id
-            ));
-        };
+        let requester = &self.units[actor.index()];
+        let partner =
+            if actor.index() < self.input.allies.len() && requester.spec.rule_id == sprite.owner {
+                &sprite.unit
+            } else if requester.ally && requester.spec.rule_id == memosprite {
+                &self.input.allies[sprite.owner.index()]
+            } else {
+                return Err(format!(
+                    "invalid {operation} requester {:?} for memosprite {memosprite:?}",
+                    requester.spec.rule_id
+                ));
+            };
         Ok(partner)
     }
 
-    fn active_partner(&self, actor: usize, partner: &Unit) -> Option<usize> {
-        let requester = &self.units[actor];
+    fn active_partner(&self, actor: UnitId, partner: &Unit) -> Option<UnitId> {
+        let requester = &self.units[actor.index()];
         if !requester.alive() || requester.position.is_none() {
             return None;
         }
         self.living_allies()
-            .find(|&i| self.units[i].spec.id == partner.id)
+            .find(|&id| self.units[id.index()].spec.rule_id == partner.id)
     }
 
     /// 只允许施放者自己的效果树调用。监听器与嵌套搭档不能借用外层施放者。
     pub(super) fn linked_attacker(
         &self,
-        actor: usize,
-        memosprite: &str,
+        actor: UnitId,
+        memosprite: UnitId,
         effects: &[Effect],
-    ) -> Result<Option<usize>, String> {
+    ) -> Result<Option<UnitId>, String> {
         if self.event_depth != 0
             || self.current_summon.is_some()
             || self.action_caster() != Some(actor)
@@ -805,8 +802,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 按模板核对关系和动作，再将请求绑定到当前在场的执行者实例。
     pub(super) fn request_linked_follow_up(
         &mut self,
-        actor: usize,
-        memosprite: &str,
+        actor: UnitId,
+        memosprite: UnitId,
         action: &str,
     ) -> Result<(), String> {
         let partner = self.linked_partner(actor, memosprite, "linked follow-up")?;
@@ -816,17 +813,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(executor) = self.active_partner(actor, partner) else {
             // 搭档缺席时仍按模板报告无效的追击配置。
             let actions = ActionTable::new(&partner.actions);
-            Self::follow_up_index(&actions, &partner.id, action, "linked follow-up")?;
+            Self::follow_up_index(&actions, partner.id, action, "linked follow-up")?;
             return Ok(());
         };
-        let spec = &self.units[executor].spec;
-        let index = Self::follow_up_index(&spec.actions, spec.id, action, "linked follow-up")?;
+        let spec = &self.units[executor.index()].spec;
+        let index = Self::follow_up_index(&spec.actions, spec.rule_id, action, "linked follow-up")?;
         self.enqueue_follow_up(executor, index)
     }
 
     pub(super) fn follow_up_index(
         actions: &ActionTable<'_>,
-        owner: &str,
+        owner: UnitId,
         action: &str,
         label: &str,
     ) -> Result<ActionId, String> {
@@ -836,7 +833,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 持续监听和即时请求共用同一动作下标，名称重复或类型不符时拒绝绑定。
     pub(super) fn request_action_index(
         actions: &ActionTable<'_>,
-        owner: &str,
+        owner: UnitId,
         action: &str,
         kind: ActionKind,
         label: &str,
@@ -853,7 +850,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn enqueue_follow_up(
         &mut self,
-        executor: usize,
+        executor: UnitId,
         index: ActionId,
     ) -> Result<(), String> {
         self.enqueue(Pending {
@@ -896,12 +893,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// Register a resource-free reaction for a permanently defeated unit.
     pub(super) fn enqueue_death_rattle(
         &mut self,
-        owner: usize,
-        source: usize,
+        owner: UnitId,
+        source: UnitId,
         requested_action: &str,
     ) -> Result<(), String> {
-        let action =
-            Self::death_rattle_action_index(&self.units[owner].spec.actions, requested_action)?;
+        let action = Self::death_rattle_action_index(
+            &self.units[owner.index()].spec.actions,
+            requested_action,
+        )?;
         if !self.is_primary_enemy(owner, source) {
             trace!(
                 self,
@@ -941,12 +940,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn basic_enhancement(&self, actor: usize) -> Option<&BasicEnhancement> {
-        let unit = &self.units[actor];
+    pub(super) fn basic_enhancement(&self, actor: UnitId) -> Option<&BasicEnhancement> {
+        let unit = &self.units[actor.index()];
         if !unit.ally {
             return None;
         }
-        self.input.mechanics.basic_enhancements.get(unit.spec.id)
+        self.input
+            .mechanics
+            .basic_enhancements
+            .get(&unit.spec.rule_id)
     }
 
     fn turn_tier(&self, point: DecisionPoint) -> u8 {
@@ -959,10 +961,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn selectable_actions(
         &self,
-        actor: usize,
+        actor: UnitId,
     ) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
-        let unit = &self.units[actor];
-        let request_only = self.input.mechanics.request_only_actions.get(unit.spec.id);
+        let unit = &self.units[actor.index()];
+        let request_only = self
+            .input
+            .mechanics
+            .request_only_actions
+            .get(&unit.spec.rule_id);
         unit.spec.actions.entries().filter(move |(_, a)| {
             !request_only.is_some_and(|ids| ids.contains(&a.id))
                 && self.assist_rule(actor, &a.id).is_none()
@@ -972,33 +978,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 下一档能直接施放的普攻。强化按钮和自动选招共用这份候选。
     pub(super) fn enhanced_basics(
         &self,
-        actor: usize,
+        actor: UnitId,
         point: DecisionPoint,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let tier = self.turn_tier(point).checked_add(1);
-        let visible = self.observed_actor_index(actor);
         self.selectable_actions(actor)
             .filter_map(move |(action, a)| {
                 (a.kind == ActionKind::Basic
                     && Some(a.sp_cost) == tier
                     && self.affordable(actor, a, CastMode::Normal))
-                .then_some(BoundOperation {
-                    actor: visible,
-                    action,
-                })
+                .then_some(BoundOperation { actor, action })
             })
     }
 
     pub(super) fn turn_actions(
         &self,
-        actor: usize,
+        actor: UnitId,
         point: DecisionPoint,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let rule = self.basic_enhancement(actor);
         let tier = self.turn_tier(point);
-        let visible = self.observed_actor_index(actor);
         let can_enhance = rule.is_some()
-            && !self.units[actor].modifiers.restricted(Permission::Skill)
+            && !self.units[actor.index()]
+                .modifiers
+                .restricted(Permission::Skill)
             && self.enhanced_basics(actor, point).next().is_some();
         let own = self
             .selectable_actions(actor)
@@ -1012,19 +1015,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             && self.affordable(actor, a, CastMode::Normal)
                     }
                 };
-                legal.then_some(BoundOperation {
-                    actor: visible,
-                    action,
-                })
+                legal.then_some(BoundOperation { actor, action })
             });
         self.assist_operations(actor, tier).chain(own)
+    }
+
+    /// 内部绑定操作转为公开操作位置。
+    pub(super) fn public_operation(&self, op: BoundOperation) -> Operation {
+        Operation {
+            actor: self.observed_actor_index(op.actor),
+            action: op.action.0,
+        }
+    }
+
+    /// 已校验的公开操作还原为内部实例身份。
+    pub(super) fn bound_operation(&self, op: Operation) -> BoundOperation {
+        BoundOperation {
+            actor: self.runtime_actor_index(op.actor),
+            action: ActionId(op.action),
+        }
     }
 
     /// 回合操作在前，就绪终结技在后。内置策略和外部调用方都从这里取候选。
     pub(super) fn legal_operations(
         &self,
         point: DecisionPoint,
-        actor: Option<usize>,
+        actor: Option<UnitId>,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let turns = actor
             .into_iter()
@@ -1038,7 +1054,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let i = op.actor;
             if !self.affordable(
                 i,
-                self.units[i].spec.actions.get(op.action),
+                self.units[i.index()].spec.actions.get(op.action),
                 CastMode::Normal,
             ) || !self.can_act(i)
                 || self.pending.has_ultimate(i)
@@ -1046,41 +1062,47 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return None;
             }
             Some(BoundOperation {
-                actor: self.observed_actor_index(i),
+                actor: i,
                 action: op.action,
             })
         }))
     }
 
-    pub(super) fn is_automatic_actor(&self, actor: usize) -> bool {
+    pub(super) fn is_automatic_actor(&self, actor: UnitId) -> bool {
         self.input
             .mechanics
             .automatic_allies
-            .contains(self.units[self.roster_index(actor)].spec.id)
+            .contains(&self.owner_id(actor))
     }
 
     /// 助战的操作权归当前回合的队员，即使登记者由系统控制也能手选。
     pub(super) fn is_forced_operation(&self, op: &BoundOperation) -> bool {
-        let actor = self.runtime_actor_index(op.actor);
-        self.assist_rule(actor, &self.units[actor].spec.actions.get(op.action).id)
-            .is_none()
+        let actor = op.actor;
+        self.assist_rule(
+            actor,
+            &self.units[actor.index()].spec.actions.get(op.action).id,
+        )
+        .is_none()
             && self.is_automatic_actor(actor)
     }
 
     /// 同一槽位的动作可以在转阶段时更换。放弃记录绑定到原动作定义。
-    pub(super) fn insert_definition(&self, op: &Operation) -> (usize, &'a Action) {
+    pub(super) fn insert_definition(&self, op: &Operation) -> (UnitId, &'a Action) {
         let actor = self.runtime_actor_index(op.actor);
         (
             actor,
-            self.units[actor].spec.actions.get(ActionId(op.action)),
+            self.units[actor.index()]
+                .spec
+                .actions
+                .get(ActionId(op.action)),
         )
     }
 
-    fn declined_insert(&self, op: BoundOperation, declined: &[(usize, &Action)]) -> bool {
-        let actor = self.runtime_actor_index(op.actor);
+    fn declined_insert(&self, op: BoundOperation, declined: &[(UnitId, &Action)]) -> bool {
+        let actor = op.actor;
         declined.iter().any(|&(i, action)| {
             i == actor
-                && self.units[actor]
+                && self.units[actor.index()]
                     .spec
                     .actions
                     .still_binds(op.action, action)
@@ -1088,7 +1110,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 续选和到期回合只为可实际选择的终结技保留插入窗口。
-    pub(super) fn has_insert_choice(&self, automatic: bool, declined: &[(usize, &Action)]) -> bool {
+    pub(super) fn has_insert_choice(
+        &self,
+        automatic: bool,
+        declined: &[(UnitId, &Action)],
+    ) -> bool {
         self.legal_operations(DecisionPoint::Insert, None)
             .any(|op| {
                 !self.declined_insert(op, declined)
@@ -1101,8 +1127,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn prepare_manual_operations(
         &self,
         point: DecisionPoint,
-        actor: Option<usize>,
-        declined: &[(usize, &Action)],
+        actor: Option<UnitId>,
+        declined: &[(UnitId, &Action)],
         buffers: &mut DecisionBuffers,
     ) -> ManualWindow {
         let legal = &mut buffers.legal;
@@ -1112,11 +1138,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|op| point != DecisionPoint::Insert || !self.declined_insert(*op, declined));
         let mut skipped = false;
         if self.input.mechanics.automatic_allies.is_empty() {
-            legal.extend(operations.map(Operation::from));
+            legal.extend(operations.map(|op| self.public_operation(op)));
         } else {
             for op in operations {
                 if !self.is_forced_operation(&op) {
-                    legal.push(op.into());
+                    legal.push(self.public_operation(op));
                 } else if !self.automatic_choice(actor, &op) {
                     skipped = true;
                 } else if point != DecisionPoint::Insert || legal.is_empty() {
@@ -1175,38 +1201,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
                 self.sequence_choices(segment, rule, &mut legal)?;
             } else {
-                legal.push(
-                    segment
-                        .operation(self.observed_actor_index(segment.actor))
-                        .into(),
-                );
+                legal.push(self.public_operation(segment.operation(segment.actor)));
             }
         }
-        // 上次的排列仅用于复用字符串容量，先按本次入场顺序写入，再稳定排序。
+        // 先按本次入场顺序写入，再稳定排序。
         let mut count = 0;
         // 轮次轴有独立实体时也向策略展示，调度仍按轮次边界处理。
         let clock = &self.axes[COUNTDOWN];
         let visible_clock =
             matches!(clock.kind, AxisKind::Independent(_)).then_some((COUNTDOWN, clock));
         for (index, u) in visible_clock.into_iter().chain(self.active_axes()) {
-            let mut slot = axis.get_mut(count);
-            let mut name = slot
-                .as_deref_mut()
-                .map(|p| std::mem::take(&mut p.id))
-                .unwrap_or_default();
-            u.id.clone_into(&mut name);
+            let slot = axis.get_mut(count);
             let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
                 let timer = &self.timers[slot];
-                // 展示给策略的轴 ID 由持有者和计时条键组成，调度始终使用轴位。
-                timer.axis_id.clone_into(&mut name);
                 (timer.speed, timer.speed * u.remaining)
             } else {
                 (u.speed, u.remaining)
             };
             let position = AxisPosition {
-                id: name,
+                id: self.public_ids.axis(&u.id),
                 summon_owner: match u.kind {
-                    AxisKind::Summon { owner, .. } => Some(self.units[owner.0].spec.id.to_owned()),
+                    AxisKind::Summon { owner, .. } => Some(self.public_ids.unit(owner)),
                     _ => None,
                 },
                 remaining_distance,
@@ -1246,7 +1261,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let point = if point == DecisionPoint::NormalTurn
             && legal.first().is_some_and(|op| {
                 let actor = self.runtime_actor_index(op.actor);
-                self.units[actor].spec.actions.get(ActionId(op.action)).kind == ActionKind::Ultimate
+                self.units[actor.index()]
+                    .spec
+                    .actions
+                    .get(ActionId(op.action))
+                    .kind
+                    == ActionKind::Ultimate
             }) {
             DecisionPoint::Insert
         } else {
@@ -1263,22 +1283,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 执行一个完整动作，依次处理绑定、付费、效果、收益与结束事件。
     pub(super) fn act(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         index: ActionId,
         mode: CastMode,
-        primary_target: Option<usize>,
+        primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         if mode == CastMode::ExtraSkill {
             if let Some(rule) =
-                self.assist_rule(actor, &self.units[actor].spec.actions.get(index).id)
+                self.assist_rule(actor, &self.units[actor.index()].spec.actions.get(index).id)
             {
                 self.mark_assist(actor, actor, rule)?;
             }
         }
-        self.begin_elation_borrow(actor, mode, self.units[actor].spec.actions.get(index).kind)?;
+        self.begin_elation_borrow(
+            actor,
+            mode,
+            self.units[actor.index()].spec.actions.get(index).kind,
+        )?;
         let result = self.execute_action(
             actor,
-            self.units[actor].spec.actions.get(index),
+            self.units[actor.index()].spec.actions.get(index),
             None,
             mode,
             primary_target,
@@ -1298,11 +1322,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     fn execute_action(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: &'a Action,
         summon: Option<SummonId>,
         mode: CastMode,
-        primary_target: Option<usize>,
+        primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         self.begin_action(actor, action, summon, mode, primary_target)?;
         match mode {
@@ -1316,12 +1340,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 与普通施放共用一次付费、事件与攻击帧。续行只推进效果下标。
     pub(super) fn start_segments(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: ActionId,
         mode: CastMode,
         first: usize,
     ) -> Result<(), String> {
-        let skill = self.units[actor].spec.actions.get(action);
+        let skill = self.units[actor.index()].spec.actions.get(action);
         self.begin_action(actor, skill, None, mode, None)?;
         self.advance_segments(
             Segment {
@@ -1338,12 +1362,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
     pub(super) fn act_turn(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: ActionId,
         mode: CastMode,
-        primary: Option<usize>,
+        primary: Option<UnitId>,
     ) -> Result<(), String> {
-        let skill = self.units[actor].spec.actions.get(action);
+        let skill = self.units[actor.index()].spec.actions.get(action);
         let breath = self.breath_sequence(actor, action);
         if breath.is_none() && !reselects_enemy(skill) {
             return self.act(actor, action, mode, primary);
@@ -1378,7 +1402,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn advance_turn_segments(&mut self, mut segment: Segment, from: usize) -> Result<(), String> {
         let actor = segment.actor;
-        let skill = self.units[actor].spec.actions.get(segment.action);
+        let skill = self.units[actor.index()].spec.actions.get(segment.action);
         let remaining = &skill.effects[from..];
         if let Some((next, target)) = remaining.iter().enumerate().find_map(|(i, effect)| {
             if let Effect::SelectNextEnemy { target } = effect {
@@ -1390,7 +1414,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (prefix, following) = remaining.split_at(next);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
             target.validate_segment_selector()?;
-            if self.units[actor].alive() && self.has_segment_target(actor) {
+            if self.units[actor.index()].alive() && self.has_segment_target(actor) {
                 segment.offset = from + next;
                 self.segment = Some(segment);
                 return Ok(());
@@ -1403,7 +1427,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.finish_action(actor, skill, None)
     }
 
-    pub(super) fn resume_segment(&mut self, target: Option<usize>) -> Result<(), String> {
+    pub(super) fn resume_segment(&mut self, target: Option<UnitId>) -> Result<(), String> {
         let segment = self.segment.take().ok_or("missing target segment")?;
         let Segment {
             actor,
@@ -1412,7 +1436,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             index,
             turn,
         } = segment;
-        let skill = self.units[actor].spec.actions.get(action);
+        let skill = self.units[actor.index()].spec.actions.get(action);
         if turn.is_some() {
             if let Some(i) = target {
                 self.bound_target = Some(i);
@@ -1453,11 +1477,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn advance_segments(&mut self, mut segment: Segment, mut from: usize) -> Result<(), String> {
         let actor = segment.actor;
-        let skill = self.units[actor].spec.actions.get(segment.action);
+        let skill = self.units[actor.index()].spec.actions.get(segment.action);
         while segment.offset < skill.effects.len() {
             let (prefix, following) = skill.effects[from..].split_at(segment.offset - from);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
-            if self.units[actor].alive() && self.has_segment_target(actor) {
+            if self.units[actor.index()].alive() && self.has_segment_target(actor) {
                 self.segment = Some(segment);
                 return Ok(());
             }
@@ -1474,24 +1498,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn begin_action(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: &'a Action,
         summon: Option<SummonId>,
         mode: CastMode,
-        primary_target: Option<usize>,
+        primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         if action.kind == ActionKind::FollowUp
             && (self
                 .input
                 .mechanics
                 .combo_sequences
-                .get(self.units[actor].spec.id)
+                .get(&self.units[actor.index()].spec.rule_id)
                 .is_some_and(|r| action.id == r.broken || action.id == r.intact)
                 || self
                     .input
                     .mechanics
                     .charge_sequences
-                    .get(self.units[actor].spec.id)
+                    .get(&self.units[actor.index()].spec.rule_id)
                     .is_some_and(|rule| action.id == rule.charge || action.id == rule.release))
         {
             return Err("sequence choices require an active ultimate".into());
@@ -1504,7 +1528,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .input
                     .mechanics
                     .elation_skills
-                    .contains_key(self.units[actor].spec.id))
+                    .contains_key(&self.units[actor.index()].spec.rule_id))
         {
             return Err("elation skill requires the independent moment axis".into());
         }
@@ -1554,11 +1578,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 时刻中的连续施放共享一次独立轴行动预算。
         if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
-            self.record_resolution(self.units[actor].spec.id, &action.id)?;
+            self.record_resolution(Some(actor), &action.id)?;
             self.actions += 1;
         }
         let acting_unit = self.acting_unit();
-        self.character_before(acting_unit, self.units[actor].ally);
+        self.character_before(acting_unit, self.units[actor.index()].ally);
         self.dispatch(
             BattleEvent::ActionStart,
             Some(actor),
@@ -1572,7 +1596,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (&action.id).into(),
             f64::from(spent),
         )?;
-        if spent > 0 && acting_unit.is_some() && self.units[actor].ally {
+        if spent > 0 && acting_unit.is_some() && self.units[actor.index()].ally {
             self.unit_event(
                 Some((&action.id).into()),
                 super::performers::Spent(spent),
@@ -1609,7 +1633,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn finish_action(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: &'a Action,
         summon: Option<SummonId>,
     ) -> Result<(), String> {
@@ -1618,14 +1642,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.resolve_action_targets(actor, (&action.id).into())?;
         self.current_summon = None;
-        if self.units[actor].alive() {
+        if self.units[actor.index()].alive() {
             self.change_points(
                 actor,
                 (&action.id).into(),
                 f64::from(action.sp_gain),
                 resources::ResourceOrigin::Action,
             )?;
-            if action.energy_gain != 0.0 && self.units[actor].alive() {
+            if action.energy_gain != 0.0 && self.units[actor.index()].alive() {
                 self.change_energy(
                     actor,
                     actor,

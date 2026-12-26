@@ -218,19 +218,6 @@ fn winner(ratio: f64) -> Action {
     }
 }
 
-fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger {
-        owner: String::new(),
-        event,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    }
-}
-
 fn define(
     scene: &mut CharacterSetup<'_>,
     id: &str,
@@ -251,7 +238,8 @@ fn define(
 }
 
 fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
-    let mut lock = trigger(
+    let mut lock = Trigger::new(
+        scene.owner(),
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
@@ -271,7 +259,8 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
             BattleEvent::EnemyReinforced,
             BattleEvent::EnemyPhaseChanged,
         ] {
-            scene.add_trigger(trigger(
+            scene.add_trigger(Trigger::new(
+                scene.owner(),
                 event,
                 vec![Effect::AddModifier {
                     id: RES_DOWN.into(),
@@ -379,7 +368,7 @@ pub(crate) fn install(
         BattleEvent::EnemyPhaseChanged,
         BattleEvent::EnemyReinforced,
     ] {
-        scene.add_trigger(trigger(event, vec![request_win()]));
+        scene.add_trigger(Trigger::new(scene.owner(), event, vec![request_win()]));
     }
     Ok(())
 }

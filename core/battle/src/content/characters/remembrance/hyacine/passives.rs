@@ -101,8 +101,6 @@ pub(crate) fn eidolons(
     loss_row: Option<BattleRow>,
     penetration: impl FnOnce(Vec<Effect>) -> Effect,
 ) -> Result<(), String> {
-    let owner = &input.owner;
-
     if input.eidolons >= 1 {
         let effect = heal(EventSource, 0.08, 0.);
 
@@ -141,7 +139,7 @@ pub(crate) fn eidolons(
     }
 
     if input.eidolons >= 6 {
-        let id = format!("{owner}/ica");
+        let id = scene.next_memosprite_id();
 
         status(
             scene,
@@ -156,12 +154,12 @@ pub(crate) fn eidolons(
 
         let grant = penetration(vec![apply(PEN, ContextTarget)]);
 
-        listen(scene, BattleEvent::MemospriteEnter, Some(&id), vec![grant]);
+        listen(scene, BattleEvent::MemospriteEnter, Some(id), vec![grant]);
 
         listen(
             scene,
             BattleEvent::MemospriteExit,
-            Some(&id),
+            Some(id),
             vec![remove(PEN, AllAllies)],
         );
     }

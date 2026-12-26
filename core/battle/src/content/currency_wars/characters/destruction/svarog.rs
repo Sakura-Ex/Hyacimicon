@@ -102,7 +102,7 @@ fn action(id: ActionKey, effects: Vec<Effect>) -> Action {
 /// 开场与周期响指复用同一组效果。每次叠加一层，层数按施加者独立记录。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Result<(), String> {
     let snap = Snap::new(build);
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let mut effects = Vec::new();
     if snap.layers > 0 {
         const DAMAGE: ModifierKey = ModifierKey::new("svarog.damage");
@@ -140,7 +140,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
             priority::EnterBattle::CharacterBuff as i32,
             Trigger {
                 uses: 1,
-                ..Trigger::new(&owner, BattleEvent::BattleStart, effects.clone())
+                ..Trigger::new(owner, BattleEvent::BattleStart, effects.clone())
             },
         );
     }
@@ -186,7 +186,7 @@ fn emergency(scene: &mut CharacterSetup<'_>, effects: Vec<Effect>) -> Result<(),
         });
     }
     let trigger = friendly(
-        TargetArea::Ally(scene.index()),
+        TargetArea::Ally(scene.owner()),
         vec![Effect::Conditional {
             condition: Condition::Not {
                 condition: Box::new(Condition::HasModifier {

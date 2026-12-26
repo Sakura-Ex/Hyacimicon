@@ -75,29 +75,30 @@ pub(super) fn register(scene: &mut CharacterSetup<'_>, stars: u8) -> Result<(), 
 impl Mechanics {
     /// 用 S2 怪物模板配置一个敌方实例的支配规则。重配时替换该实例的旧分类和段数。
     ///
+    /// `instance` 指向本场某一波的具体敌人。同模板敌人分别登记。
     /// `monster_id` 与 `unique_id` 分别对应 MonsterID 和 MonsterUniqueID。
     /// 缺少魅惑技能时传入 `None`，有魅惑技能时传入实际伤害段数。
     /// 临时免疫和行动限制由战斗在每次补控时判断。
     pub fn configure_kafka_enemy(
         &mut self,
-        instance: &str,
+        instance: UnitId,
         monster_id: u32,
         unique_id: u32,
         rank: u8,
         charm_hits: Option<std::num::NonZeroU8>,
     ) {
-        self.mind_control_excluded.remove(instance);
-        self.mind_control_resistant.remove(instance);
-        self.mind_control_hits.remove(instance);
-        self.mind_control_fallback.remove(instance);
+        self.mind_control_excluded.remove(&instance);
+        self.mind_control_resistant.remove(&instance);
+        self.mind_control_hits.remove(&instance);
+        self.mind_control_fallback.remove(&instance);
         if monster_id == 3012033 {
-            self.mind_control_excluded.insert(instance.into());
+            self.mind_control_excluded.insert(instance);
             return;
         }
         if let Some(hits) = charm_hits.filter(|_| rank < 4) {
-            self.mind_control_hits.insert(instance.into(), hits.get());
+            self.mind_control_hits.insert(instance, hits.get());
         } else {
-            self.mind_control_resistant.insert(instance.into());
+            self.mind_control_resistant.insert(instance);
         }
 
         // 初选与补控共用同一组自妨候补。4.8 新增唯一编号 300303 至 300305。
@@ -118,7 +119,7 @@ impl Mechanics {
                     | 403205000
             )
         {
-            self.mind_control_fallback.insert(instance.into());
+            self.mind_control_fallback.insert(instance);
         }
     }
 }

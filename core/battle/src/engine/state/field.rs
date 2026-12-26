@@ -5,28 +5,33 @@ use super::*;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) struct Ultimate {
     priority: i64,
-    pub(in crate::engine) actor: usize,
+    entry: usize,
+    pub(in crate::engine) actor: UnitId,
     pub(in crate::engine) action: ActionId,
 }
 
 impl Ultimate {
     fn for_unit<'a>(
-        actor: usize,
+        actor: UnitId,
+        entry: usize,
         unit: &'a UnitSpec<'_>,
         rules: &'a Mechanics,
     ) -> impl Iterator<Item = Self> + 'a {
         unit.actions.entries().filter_map(move |(action, a)| {
-            if a.kind != ActionKind::Ultimate || rules.trigger_only_ultimates.contains(unit.id) {
+            if a.kind != ActionKind::Ultimate
+                || rules.trigger_only_ultimates.contains(&unit.rule_id)
+            {
                 return None;
             }
             // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。
-            let priority = i64::from(*rules.ultimate_priority.get(unit.id).unwrap_or(&0));
+            let priority = i64::from(*rules.ultimate_priority.get(&unit.rule_id).unwrap_or(&0));
             Some(Self {
                 priority: if rules.larger_priority_first {
                     -priority
                 } else {
                     priority
                 },
+                entry,
                 actor,
                 action,
             })
@@ -37,12 +42,12 @@ impl Ultimate {
 /// 只有入场、退场与补位流程修改这些索引。动作结算中仍需单独检查存活。
 #[derive(Clone)]
 pub(in crate::engine) struct FieldIndex {
-    members: Vec<usize>,
+    members: Vec<UnitId>,
     ally_count: usize,
     axes: Vec<usize>,
     ultimates: Vec<Ultimate>,
     queue_next: usize,
-    queue_slots: Vec<Option<usize>>,
+    queue_slots: Vec<Option<UnitId>>,
 }
 
 impl FieldIndex {
@@ -50,22 +55,26 @@ impl FieldIndex {
         s: &'a Scenario,
         units: &mut [CombatUnit<'a>],
         budget: f64,
-    ) -> Result<(Self, Vec<Axis<'a>>), String> {
+    ) -> Result<(Self, Vec<Axis>), String> {
         let mut axes = Vec::with_capacity(
             1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
         );
         axes.push(Axis {
             remaining: budget,
-            ..Axis::new("$countdown", 1.0, AxisKind::Countdown)
+            ..Axis::new(EventId::Axis("$countdown".into()), 1.0, AxisKind::Countdown)
         });
-        let initial_count = units.len() - s.allies.len();
+        let first_wave = &s.waves[0];
+        let initial_count = s
+            .mechanics
+            .queue_capacity
+            .unwrap_or(first_wave.len())
+            .min(first_wave.len());
         let capacity = s.mechanics.queue_capacity.unwrap_or(0);
         let mut queue_slots = Vec::new();
         queue_slots
             .try_reserve_exact(capacity)
             .map_err(|_| "queue_capacity is too large")?;
-        queue_slots
-            .extend((0..capacity).map(|i| (i < initial_count).then_some(s.allies.len() + i)));
+        queue_slots.extend((0..capacity).map(|i| first_wave.get(i).map(|unit| unit.id)));
         let mut field = Self {
             members: Vec::with_capacity(units.len()),
             ally_count: 0,
@@ -74,7 +83,9 @@ impl FieldIndex {
             queue_next: initial_count,
             queue_slots,
         };
-        for (owner, unit) in units.iter_mut().enumerate() {
+        for unit in units.iter_mut() {
+            let owner = unit.spec.rule_id;
+            let Some(entry) = unit.entry else { continue };
             if unit.absent {
                 continue;
             }
@@ -82,21 +93,21 @@ impl FieldIndex {
             field.register(owner, unit.ally);
             field
                 .ultimates
-                .extend(Ultimate::for_unit(owner, &unit.spec, &s.mechanics));
+                .extend(Ultimate::for_unit(owner, entry, &unit.spec, &s.mechanics));
             unit.axis = Some(axes.len());
             let mut axis = Axis::new(
-                unit.spec.id,
+                unit.spec.rule_id.into(),
                 unit.spec.stats.speed,
-                AxisKind::Normal(UnitId(owner)),
+                AxisKind::Normal(owner),
             );
-            axis.dormant = s.mechanics.inactive_turns.contains(unit.spec.id);
+            axis.dormant = s.mechanics.inactive_turns.contains(&unit.spec.rule_id);
             axes.push(axis);
         }
         field.ultimates.sort_unstable();
         Ok((field, axes))
     }
 
-    fn register(&mut self, actor: usize, ally: bool) {
+    fn register(&mut self, actor: UnitId, ally: bool) {
         if ally {
             self.members.insert(self.ally_count, actor);
             self.ally_count += 1;
@@ -106,11 +117,11 @@ impl FieldIndex {
     }
 
     /// 友方在前，各阵营内部保持入场顺序。
-    pub(in crate::engine) fn members(&self) -> &[usize] {
+    pub(in crate::engine) fn members(&self) -> &[UnitId] {
         &self.members
     }
 
-    pub(in crate::engine) fn side(&self, ally: bool) -> &[usize] {
+    pub(in crate::engine) fn side(&self, ally: bool) -> &[UnitId] {
         let (allies, enemies) = self.members.split_at(self.ally_count);
         if ally {
             allies
@@ -139,7 +150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .field
                 .side(false)
                 .iter()
-                .any(|&i| self.units[i].alive())
+                .any(|&i| self.units[i.index()].alive())
     }
 
     pub(in crate::engine) fn queue_result(&self) -> Option<QueueResult> {
@@ -152,14 +163,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .field
                     .queue_slots
                     .iter()
-                    .map(|i| {
-                        i.filter(|&i| self.units[i].alive())
-                            .map(|i| self.units[i].spec.id.to_owned())
-                    })
+                    .map(|i| i.filter(|&i| self.units[i.index()].alive()))
                     .collect(),
                 remaining_ids: self.input.waves[0][self.field.queue_next..]
                     .iter()
-                    .map(|u| u.id.clone())
+                    .map(|u| u.id)
                     .collect(),
             })
     }
@@ -167,7 +175,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 在入场效果前初始化敌人的行动距离。
     pub(in crate::engine) fn initialize_enemy_distance(
         &mut self,
-        actor: usize,
+        actor: UnitId,
     ) -> Result<(), String> {
         let ratios = &self.input.mechanics.enemy_spawn_delay_ratios;
         if ratios.is_empty() {
@@ -196,57 +204,70 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 运行时变速或改变距离后，仍须能计算有限的等待时间。
     pub(in crate::engine) fn check_enemy_spawn_axis(
         &self,
-        actor: usize,
+        actor: UnitId,
         distance: f64,
         speed: f64,
     ) -> Result<(), String> {
-        let unit = &self.units[actor];
+        let unit = &self.units[actor.index()];
         if !unit.ally
             && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
             && !has_finite_wait(distance, speed)
         {
             return Err(format!(
                 "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
-                unit.spec.id
+                unit.spec.rule_id
             ));
         }
         Ok(())
     }
 
     /// 新轴追加到调度顺序末尾，历史轴下标始终有效。
-    pub(in crate::engine) fn append_axis(&mut self, axis: Axis<'a>) -> usize {
+    pub(in crate::engine) fn append_axis(&mut self, axis: Axis) -> usize {
         let index = self.axes.len();
         self.field.axes.push(index);
         self.axes.push(axis);
         index
     }
 
-    /// 同名敌人也使用新的运行时下标和行动轴。
+    /// 后续波次和队列补位沿用建场时为该敌人分配的实例。
     pub(in crate::engine) fn spawn_enemy(
         &mut self,
         spec: &'a Unit,
         slot: usize,
-    ) -> Result<usize, String> {
-        let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
-        if self.occupation_owner.is_some() {
-            if let Some(rule) = &self.input.mechanics.hp_occupation {
-                unit.initialize_occupation(rule)?;
-            }
+    ) -> Result<UnitId, String> {
+        let id = spec.id;
+        let unit = &mut self.units[id.index()];
+        unit.position = Some(BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        });
+        if let Some(rule) = self.occupation {
+            unit.initialize_occupation(rule)?;
         }
-        let index = self.enter_unit(unit);
-        self.initialize_enemy_distance(index)?;
-        Ok(index)
+        self.activate(id);
+        self.initialize_enemy_distance(id)?;
+        Ok(id)
     }
 
-    fn replace_enemy_actions(&mut self, index: usize, actions: &'a [Action]) {
-        self.pending.replace_actions(index);
-        self.field.ultimates.retain(|op| op.actor != index);
-        self.units[index].spec.actions = ActionTable::new(actions);
-
-        for ult in Ultimate::for_unit(index, &self.units[index].spec, &self.input.mechanics) {
+    fn install_ultimates(&mut self, index: UnitId) {
+        let entry = self.observed_actor_index(index);
+        for ult in Ultimate::for_unit(
+            index,
+            entry,
+            &self.units[index.index()].spec,
+            &self.input.mechanics,
+        ) {
             let at = self.field.ultimates.partition_point(|other| other < &ult);
             self.field.ultimates.insert(at, ult);
         }
+    }
+
+    fn replace_enemy_actions(&mut self, index: UnitId, actions: &'a [Action]) {
+        self.pending.replace_actions(index);
+        self.field.ultimates.retain(|op| op.actor != index);
+        self.units[index.index()].spec.actions = ActionTable::new(actions);
+
+        self.install_ultimates(index);
     }
 
     /// 动作结束后统一恢复同批归零的敌人，再依次通知阶段事件。
@@ -254,18 +275,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         while !self.pending_phases.is_empty() {
             let batch = std::mem::take(&mut self.pending_phases);
             let rules = &self.input.mechanics;
-            let occupation_active = self.occupation_owner.is_some();
 
             for &index in &batch {
-                let unit = &mut self.units[index];
+                let unit = &mut self.units[index.index()];
                 let next = rules
                     .enemy_phases
-                    .get(unit.spec.id)
+                    .get(&unit.spec.rule_id)
                     .and_then(|phases| phases.get(unit.phase as usize - 1))
                     .ok_or_else(|| {
                         format!(
                             "missing next enemy phase for {:?} at phase {}",
-                            unit.spec.id, unit.phase
+                            unit.spec.rule_id, unit.phase
                         )
                     })?;
 
@@ -276,10 +296,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.hp_basis = next.max_hp;
                 unit.health.initial_max_hp = next.max_hp;
 
-                unit.occupied_hp = rules
-                    .hp_occupation
-                    .as_ref()
-                    .filter(|rule| occupation_active && !rule.excluded.contains(unit.spec.id))
+                unit.occupied_hp = self
+                    .occupation
+                    .filter(|rule| !rule.excluded.contains(&unit.spec.rule_id))
                     .map_or(0., |rule| unit.retained_occupation(rule));
 
                 if next.clear_modifiers {
@@ -294,7 +313,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.max_toughness = next.toughness.or(unit.max_toughness);
                 if let Some(maximum) = unit
                     .max_toughness
-                    .or_else(|| rules.toughness.get(unit.spec.id).copied())
+                    .or_else(|| rules.toughness.get(&unit.spec.rule_id).copied())
                 {
                     unit.toughness = maximum;
                     unit.toughness_broken = maximum == 0.;
@@ -314,7 +333,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     index,
                     Some(index),
                     None,
-                    Some(f64::from(self.units[index].phase)),
+                    Some(f64::from(self.units[index.index()].phase)),
                     None
                 );
                 self.dispatch_event(
@@ -333,43 +352,61 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 历史实例和轴只向末尾追加，阵营分区只调整场上名单。
-    pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
+    /// 忆灵和临时形态首次入场使用预留位置，重召时追加独立实例。
+    pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> UnitId {
+        let first = unit.spec.rule_id;
         unit.bind_resource_modifiers(&self.modifier_index, &self.input.mechanics);
-        let index = self.units.len();
-        self.field.register(index, unit.ally);
-        for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {
-            let at = self.field.ultimates.partition_point(|other| other < &ult);
-            self.field.ultimates.insert(at, ult);
-        }
-        let mut axis = Axis::new(
-            unit.spec.id,
-            unit.spec.stats.speed,
-            AxisKind::Normal(UnitId(index)),
-        );
-        axis.dormant = self.input.mechanics.inactive_turns.contains(unit.spec.id);
-        unit.axis = Some(self.append_axis(axis));
-        self.units.push(unit);
+        let index = if self.units[first.index()].entry.is_some() {
+            let id = UnitId(self.units.len());
+            self.units.push(unit);
+            self.listeners.bind_instance(first, id);
+            id
+        } else {
+            self.units[first.index()] = unit;
+            first
+        };
+        self.activate(index);
         index
     }
 
-    pub(super) fn remove_memosprite(&mut self, actor: usize) -> Result<(), String> {
+    fn activate(&mut self, index: UnitId) {
+        let unit = &mut self.units[index.index()];
+        unit.enter(index, &mut self.public_order);
+        self.field.register(index, unit.ally);
+        self.install_ultimates(index);
+        let mut axis = Axis::new(
+            index.into(),
+            self.units[index.index()].spec.stats.speed,
+            AxisKind::Normal(index),
+        );
+        axis.dormant = self
+            .input
+            .mechanics
+            .inactive_turns
+            .contains(&self.units[index.index()].spec.rule_id);
+        let axis_index = self.append_axis(axis);
+        self.units[index.index()].axis = Some(axis_index);
+    }
+
+    pub(super) fn remove_memosprite(&mut self, actor: UnitId) -> Result<(), String> {
         // 退场实例仍会出现在观测和终局结果中，固定此刻来自主人的减伤。
         let stat = Attribute::DamageReduction;
         if let Some(InheritedValue::Dynamic { owner, ratio }) =
-            self.units[actor].modifiers.inherited(stat)
+            self.units[actor.index()].modifiers.inherited(stat)
         {
             let value = self.inheritance_snapshot(*owner, stat, *ratio)?;
-            self.units[actor].modifiers.freeze_inheritance(stat, value);
+            self.units[actor.index()]
+                .modifiers
+                .freeze_inheritance(stat, value);
         }
-        self.units[actor].hp = 0.;
+        self.units[actor.index()].hp = 0.;
         self.remove_ally(actor);
         trace!(self, "memosprite_exit", actor, None, None, None, None);
         Ok(())
     }
 
-    pub(in crate::engine) fn remove_ally(&mut self, actor: usize) {
-        let unit = &mut self.units[actor];
+    pub(in crate::engine) fn remove_ally(&mut self, actor: UnitId) {
+        let unit = &mut self.units[actor.index()];
         unit.position = None;
         self.field.members.retain(|&i| i != actor);
         self.field.ally_count -= 1;
@@ -384,7 +421,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
     pub(in crate::engine) fn retire_enemies(&mut self) {
         self.field.members.retain(|&i| {
-            let unit = &mut self.units[i];
+            let unit = &mut self.units[i.index()];
             if unit.ally || unit.alive() {
                 return true;
             }
@@ -393,7 +430,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
         self.field
             .ultimates
-            .retain(|op| self.units[op.actor].position.is_some());
+            .retain(|op| self.units[op.actor.index()].position.is_some());
         self.field.axes.retain(|&i| {
             let axis = &self.axes[i];
             // 休眠轴仍属于场上的主人，补位后可以在原位置重新启用。
@@ -402,13 +439,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 使用装载时固定的实例区间。前一个回调即使打倒后续敌人，也不能抹去其入场事实。
-    pub(in crate::engine) fn notify_enemy_entries(
-        &mut self,
-        batch: std::ops::Range<usize>,
-    ) -> Result<(), String> {
+    pub(in crate::engine) fn notify_enemy_entries(&mut self, batch: &[Unit]) -> Result<(), String> {
         if self.listeners.observes(BattleEvent::EnemyEntered) {
-            for index in batch {
-                self.dispatch(BattleEvent::EnemyEntered, Some(index), None)?;
+            for unit in batch {
+                self.dispatch(BattleEvent::EnemyEntered, Some(unit.id), None)?;
             }
         }
         Ok(())
@@ -421,10 +455,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let mut retired = false;
         let previous = self.field.queue_next;
-        let first_new = self.units.len();
         let queue = &self.input.waves[0];
         for slot in 0..self.field.queue_slots.len() {
-            if self.field.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
+            if self.field.queue_slots[slot].is_some_and(|i| self.units[i.index()].alive()) {
                 continue;
             }
             if !retired && self.field.queue_slots[slot].is_some() {
@@ -451,7 +484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let reinforced = self.field.queue_next != previous;
         if reinforced {
-            self.notify_enemy_entries(first_new..self.units.len())?;
+            self.notify_enemy_entries(&queue[previous..self.field.queue_next])?;
             self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
         }
         Ok(reinforced)
@@ -470,7 +503,8 @@ mod tests {
         .unwrap()
         .battle;
         let mut red = s.allies[0].clone();
-        red.id = "red".into();
+        red.id = UnitId(1);
+        s.waves[0][0].id = UnitId(2);
         s.allies.push(red);
         s.mechanics.ally_positions = vec![
             BattlePosition::Line {
@@ -486,7 +520,7 @@ mod tests {
         let mut state = State::new(&s, 1, StandardDamage, false).unwrap();
         for hp in [0., 1.] {
             state.units[0].hp = hp;
-            let expected = if hp > 0. { vec![0] } else { vec![] };
+            let expected = if hp > 0. { vec![UnitId(0)] } else { vec![] };
             assert_eq!(state.living_participants().collect::<Vec<_>>(), expected);
             assert_eq!(state.living_allies().collect::<Vec<_>>(), expected);
             assert_eq!(state.allies_present(), hp > 0.);
@@ -503,12 +537,26 @@ mod tests {
         .unwrap()
         .battle;
         let mut second = scene.allies[0].clone();
-        second.id = "second".into();
+        second.id = UnitId(1);
         scene.allies.push(second);
         let mut guest = scene.allies[0].clone();
-        guest.id = "guest".into();
+        guest.id = UnitId(4);
+        scene.waves[0][0].id = UnitId(2);
+        let mut later = scene.waves[0][0].clone();
+        later.id = UnitId(3);
+        scene.waves.push(vec![later]);
+        scene.mechanics.memosprites.push(Memosprite {
+            owner: UnitId(0),
+            unit: guest.clone(),
+            position: BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 2,
+            },
+            dismiss_on_owner_death: true,
+            currency_wars: None,
+        });
         let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
-        let enemy = &scene.waves[0][0];
+        let enemy = &scene.waves[1][0];
         let actor = state.enter_unit(CombatUnit::new(
             &guest,
             true,
@@ -518,38 +566,44 @@ mod tests {
             },
             &scene.mechanics,
         ));
-        assert_eq!(actor, 3);
-        assert_eq!(state.field.members(), &[0, 1, 3, 2]);
-        assert_eq!(state.field.side(true), &[0, 1, 3]);
-        assert_eq!(state.field.side(false), &[2]);
+        assert_eq!(actor, UnitId(4));
+        assert_eq!(
+            state.field.members(),
+            &[UnitId(0), UnitId(1), UnitId(4), UnitId(2)]
+        );
+        assert_eq!(state.field.side(true), &[UnitId(0), UnitId(1), UnitId(4)]);
+        assert_eq!(state.field.side(false), &[UnitId(2)]);
         assert_eq!(state.field.axes(), &[0, 1, 2, 3, 4]);
-        assert_eq!(state.primary(2), 3);
+        assert_eq!(state.primary(UnitId(2)), 3);
         assert_eq!(state.primary(actor), 4);
         assert_eq!(
             state
-                .targets(0, "check".into(), Target::AllEnemies)
+                .targets(UnitId(0), "check".into(), Target::AllEnemies)
                 .unwrap()
                 .collect::<Vec<_>>(),
-            [2]
+            [UnitId(2)]
         );
         assert_eq!(
             state
-                .targets(2, "check".into(), Target::AllEnemies)
+                .targets(UnitId(2), "check".into(), Target::AllEnemies)
                 .unwrap()
                 .collect::<Vec<_>>(),
-            [0, 1, 3]
+            [UnitId(0), UnitId(1), UnitId(4)]
         );
 
         state.units[2].hp = 0.;
         state.retire_enemies();
-        assert_eq!(state.spawn_enemy(enemy, 0).unwrap(), 4);
-        assert_eq!(state.field.members(), &[0, 1, 3, 4]);
-        assert_eq!(state.field.side(false), &[4]);
+        assert_eq!(state.spawn_enemy(enemy, 0).unwrap(), UnitId(3));
+        assert_eq!(
+            state.field.members(),
+            &[UnitId(0), UnitId(1), UnitId(4), UnitId(3)]
+        );
+        assert_eq!(state.field.side(false), &[UnitId(3)]);
         assert_eq!(state.field.axes(), &[0, 1, 2, 4, 5]);
         assert_eq!(state.primary(actor), 4);
         assert_eq!(state.units[2].position, None);
-        assert_eq!(state.units[4].spec.id, enemy.id);
-        assert_eq!(state.observed_actor_index(4), 4);
+        assert_eq!(state.units[3].spec.rule_id, enemy.id);
+        assert_eq!(state.observed_actor_index(UnitId(3)), 4);
         assert_eq!(state.runtime_actor_index(3), actor);
     }
 }

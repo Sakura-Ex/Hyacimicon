@@ -1,7 +1,7 @@
-//! Explicit provisional business settlement, separate from combat outcome.
-use crate::model::Outcome;
+//! 开发场景按敌人实例计算临时结算进度和整局生命。
+use crate::model::{Outcome, Scenario, UnitId};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -10,7 +10,7 @@ pub struct SettlementPolicy {
     /// 临时结算策略的名称。
     pub name: String,
     /// 每个敌人实例贡献的正进度权重。
-    pub enemy_weights: BTreeMap<String, f64>,
+    pub enemy_weights: BTreeMap<UnitId, f64>,
     /// 免除罚血所需的最低击败进度。
     pub minimum_progress: f64,
     /// 临时结算前的整局 HP。
@@ -23,6 +23,27 @@ pub struct SettlementPolicy {
     pub recovery: f64,
 }
 
+impl SettlementPolicy {
+    /// 为所有波次和待补位敌人核对权重，确保进度分母是有限正数。
+    pub(super) fn validate_enemies(&self, battle: &Scenario) -> Result<(), String> {
+        let enemies: BTreeSet<_> = battle.waves.iter().flatten().map(|unit| unit.id).collect();
+        let mut total = 0.;
+        for (&id, &weight) in &self.enemy_weights {
+            if !enemies.contains(&id) {
+                return Err(format!("settlement weight refers to non-enemy unit {id}"));
+            }
+            if weight <= 0. {
+                return Err(format!("settlement weight must be positive for enemy {id}"));
+            }
+            total += weight;
+        }
+        if !total.is_finite() || total <= 0. {
+            return Err("settlement requires a finite positive total weight".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 /// 开发工具侧临时结算的进度与实际 HP 变化。
 pub struct SettlementResult {
@@ -31,7 +52,7 @@ pub struct SettlementResult {
     /// 本次使用的完整临时结算规则。
     pub policy: SettlementPolicy,
     /// 已经入场且最终死亡的敌人 ID。
-    pub defeated_ids: Vec<String>,
+    pub defeated_ids: Vec<UnitId>,
     /// 已击败敌人的权重合计。
     pub defeated_weight: f64,
     /// 全部敌人权重合计，包含尚未入场者。
@@ -58,17 +79,15 @@ pub struct SettlementResult {
     pub run_alive: Option<bool>,
 }
 
-/// 开发报告生成时计算一次临时结算；未完成战斗保留未应用状态。
+/// 生成开发报告时计算一次临时结算，未完成战斗保留未应用状态。
 pub(crate) fn settle(
     policy: &SettlementPolicy,
-    defeated_ids: Vec<String>,
+    defeated_ids: Vec<UnitId>,
     outcome: Outcome,
 ) -> SettlementResult {
     let total_weight = policy.enemy_weights.values().sum::<f64>();
-    // Use the same key order as the denominator, including when input queue order differs.
-    let defeated = defeated_ids
-        .iter()
-        .collect::<std::collections::BTreeSet<_>>();
+    // 按与总权重一致的实例顺序求和，消除击败顺序引起的浮点差异。
+    let defeated = defeated_ids.iter().collect::<BTreeSet<_>>();
     let defeated_weight = policy
         .enemy_weights
         .iter()

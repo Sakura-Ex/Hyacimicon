@@ -1,6 +1,7 @@
 //! 4.8.0 S2 前台 140202「金玫之剑舞」。TurnBasedGameData 1d1c113d0，
 //! GridFightRoleStar、GridFightFrontSkill 1402029901..=1402029903。
 //! 下方行号对应 Avatar_GridFight_S2_Aglaea_00_Ability.json。
+use crate::model::UnitId;
 use crate::{
     content::characters::remembrance::aglaea::{assembly, weaving_keys as key},
     content::prelude::{ActionKey, CharacterBuild, CharacterRegistration, CharacterSetup, Team},
@@ -18,7 +19,7 @@ pub(crate) fn install(
     let rates = Rates::at(stars)?;
     let id = assembly::prepare(scene, build)?;
     scene.set_panel_base(Some(rates.front), None, 0.25, 0.)?;
-    assembly::install_pair(scene, &id, build, Some(stars))
+    assembly::install_pair(scene, id, build, Some(stars))
 }
 
 /// 1402029901 至 1402029903 的星级参数。剑锋按整数百分点累计，伤害与连击率使用比例。
@@ -58,10 +59,10 @@ impl Rates {
 /// 4.8 脚本的 Bit_Alive 要求衣匠存活。引擎在连携出手前检查当前实例，
 /// 此处只接收连携段的实际伤害，衣匠独立回合的忆灵技不计入。
 #[derive(Clone, Default)]
-pub(crate) struct PairHits(Vec<(usize, f64)>);
+pub(crate) struct PairHits(Vec<(UnitId, f64)>);
 
 impl PairHits {
-    pub(crate) fn record(&mut self, target: usize, amount: f64) {
+    pub(crate) fn record(&mut self, target: UnitId, amount: f64) {
         if let Some((_, sum)) = self.0.iter_mut().find(|(i, _)| *i == target) {
             *sum += amount;
         } else {
@@ -138,7 +139,7 @@ impl SwordDance {
         &mut self,
         action: ActionKey,
         hits: &mut PairHits,
-    ) -> Option<Vec<(usize, f64)>> {
+    ) -> Option<Vec<(UnitId, f64)>> {
         if action == key::ULTIMATE {
             self.after_ultimate();
         }

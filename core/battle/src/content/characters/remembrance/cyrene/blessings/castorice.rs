@@ -21,19 +21,15 @@ const COUNT: VariableId = VariableId::new(0);
 /// 由昔涟撤回祝福。覆盖已阵亡或暂离的遐蝶，避免归队后沿用失效的额外容量。
 pub(super) fn install(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
     status(scene, BLESSING.name(), vec![], None)?;
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
+    let demiurge = scene.next_memosprite_id();
     let clear = vec![Effect::RemoveModifier {
         id: BLESSING.into(),
         target: Target::ParticipantRoster,
         from_any_source: true,
     }];
-    listen(scene, BattleEvent::Death, Some(&owner), clear.clone());
-    listen(
-        scene,
-        BattleEvent::MemospriteExit,
-        Some(&format!("{owner}/cyrene")),
-        clear,
-    );
+    listen(scene, BattleEvent::Death, Some(owner), clear.clone());
+    listen(scene, BattleEvent::MemospriteExit, Some(demiurge), clear);
     Ok(())
 }
 
@@ -129,22 +125,23 @@ pub(crate) fn bind(
     team: &Team,
     maximum: f64,
 ) -> Result<(), String> {
-    let Some((cyrene, _)) = team.base_ids().iter().find(|(_, id)| **id == BASE_ID) else {
+    let Some((&cyrene, _)) = team.base_ids().iter().find(|(_, id)| **id == BASE_ID) else {
         return Ok(());
     };
     scene.set_variable(RATE, 0.)?;
     scene.set_variable(BONUS, 0.)?;
-    let dragon = format!("{}/dragon", scene.owner());
+    let dragon = scene.next_memosprite_id();
+    let demiurge = scene.memosprite_id(cyrene);
     listen(
         scene,
         BattleEvent::MemospriteEnter,
-        Some(&dragon),
+        Some(dragon),
         vec![enter()],
     );
     listen(
         scene,
         BattleEvent::MemospriteExit,
-        Some(&dragon),
+        Some(dragon),
         vec![write_bonus(n(0.))],
     );
     // 两人的组装顺序不固定。用已授予的倍率判定是否需要清账，避免依赖祝福移除的先后。
@@ -163,11 +160,11 @@ pub(crate) fn bind(
             }),
         ],
     );
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     listen(
         scene,
         BattleEvent::Revive,
-        Some(&owner),
+        Some(owner),
         vec![when(
             not(has(BLESSING.name(), SelfUnit)),
             vec![expire.clone()],
@@ -182,7 +179,7 @@ pub(crate) fn bind(
     listen(
         scene,
         BattleEvent::MemospriteExit,
-        Some(&format!("{cyrene}/cyrene")),
+        Some(demiurge),
         vec![expire],
     );
     Ok(())

@@ -11,9 +11,9 @@ use common::*;
 
 /// 提供局面层已经选好阵容与技能的最小战斗配置。
 fn prepared() -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("strike", vec![damage(1000.0, Target::AllEnemies)])];
-    scenario(vec![hero], vec![vec![unit("enemy", 10.0)]])
+    scenario(vec![hero], vec![vec![unit(UnitId(1), 10.0)]])
 }
 
 #[test]
@@ -59,12 +59,15 @@ fn cancellation_and_batch_frequencies_keep_their_runtime_meaning() {
 
 #[test]
 fn timed_trigger_requires_positive_duration_and_unlimited_trigger_still_runs() {
-    let mut input = scenario(vec![unit("hero", 1.0)], vec![vec![unit("enemy", 200.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 1.0)],
+        vec![vec![unit(UnitId(1), 200.0)]],
+    );
     input.max_av = 125.0;
     input.mechanics.triggers.push(Trigger {
-        owner: "enemy".into(),
+        owner: UnitId(1).into(),
         event: BattleEvent::TurnEnd,
-        subject: Some("enemy".into()),
+        subject: Some(UnitId(1).into()),
         action: None,
         uses: 0,
         effects: vec![Effect::Energy {
@@ -76,7 +79,7 @@ fn timed_trigger_requires_positive_duration_and_unlimited_trigger_still_runs() {
     });
     assert_eq!(
         BattleSession::new(&input, 7).err().as_deref(),
-        Some("mechanics.triggers[0].duration must be positive when expires_on is set (owner \"enemy\")"),
+        Some("mechanics.triggers[0].duration must be positive when expires_on is set (owner Unit(UnitId(1)))"),
     );
 
     let mut grouped = input.clone();
@@ -89,12 +92,12 @@ fn timed_trigger_requires_positive_duration_and_unlimited_trigger_still_runs() {
     );
     input.mechanics.triggers[0].duration = 2;
     let timed = simulate(&input, 7).unwrap();
-    close(state(&timed, "enemy").energy, 7.0);
+    close(state(&timed, UnitId(1)).energy, 7.0);
 
     input.mechanics.triggers[0].expires_on = None;
     input.mechanics.triggers[0].duration = 0;
     let unlimited = simulate(&input, 7).unwrap();
-    close(state(&unlimited, "enemy").energy, 14.0);
+    close(state(&unlimited, UnitId(1)).energy, 14.0);
 }
 
 #[test]
@@ -108,25 +111,28 @@ fn invalid_insert_declarations_fail_before_the_first_turn() {
             .err()
             .expect("应在建场时拒绝无效的插入声明")
     };
-    assert!(problem(&s).contains("invalid or duplicate inserted effect \"hero\"/\"save\""));
+    assert!(problem(&s).contains("invalid or duplicate inserted effect UnitId(0)/\"save\""));
     s.allies[0].actions[1].sp_gain = 0;
     assert!(BattleSession::new(&s, 7).is_ok());
     s.mechanics.set_insert_action_priority(
-        "hero",
+        UnitId(0),
         RequestKind::InsertEffects,
         "save",
         InsertActionPriority::Chain,
     );
-    assert!(problem(&s).contains("insert_action_priorities[\"hero\"][0]"));
+    assert!(problem(&s).contains("insert_action_priorities[UnitId(0)][0]"));
     s.mechanics.insert_action_priorities.clear();
     s.mechanics
-        .set_insert_ability_priority("hero", "missing", InsertAbilityPriority::HealSelf);
-    assert!(problem(&s).contains("insert_abilities[\"hero\"][\"missing\"]"));
+        .set_insert_ability_priority(UnitId(0), "missing", InsertAbilityPriority::HealSelf);
+    assert!(problem(&s).contains("insert_abilities[UnitId(0)][\"missing\"]"));
 }
 
 #[test]
 fn ordinary_timed_modifier_requires_positive_ticks() {
-    let mut input = scenario(vec![unit("hero", 1.0)], vec![vec![unit("enemy", 200.0)]]);
+    let mut input = scenario(
+        vec![unit(UnitId(0), 1.0)],
+        vec![vec![unit(UnitId(1), 200.0)]],
+    );
     input.max_actions = 1;
     input.mechanics.modifier_definitions.insert(
         "opening_buff".into(),
@@ -142,7 +148,7 @@ fn ordinary_timed_modifier_requires_positive_ticks() {
         },
     );
     input.mechanics.triggers.push(Trigger {
-        owner: "enemy".into(),
+        owner: UnitId(1).into(),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -170,7 +176,7 @@ fn ordinary_timed_modifier_requires_positive_ticks() {
         .unwrap()
         .ticks = 2;
     let result = simulate(&input, 7).unwrap();
-    let modifiers = &state(&result, "enemy").modifiers;
+    let modifiers = &state(&result, UnitId(1)).modifiers;
     assert_eq!(modifiers.len(), 1);
     assert_eq!(modifiers[0].id, "opening_buff");
     assert_eq!(modifiers[0].remaining_ticks, Some(1));

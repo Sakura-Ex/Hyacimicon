@@ -33,7 +33,7 @@ fn performer(id: u32, element: Element) -> Scenario {
     s.waves[0][0].initial_hp = 1_000_000.;
     for unit in s.allies.iter().chain(&s.waves[0]) {
         s.mechanics.element_profiles.insert(
-            unit.id.clone(),
+            unit.id,
             ElementProfile {
                 damage_bonus: [(element, 0.)].into(),
                 resistance: [(element, 0.)].into(),
@@ -44,11 +44,11 @@ fn performer(id: u32, element: Element) -> Scenario {
         row: BattleRow::Front,
         ..Default::default()
     });
-    let mut b = CharacterBuild::new("hero", id);
+    let mut b = CharacterBuild::new(s.allies[0].id, id);
     b.initial_energy = Some(0.);
     s.mechanics
         .base_speed
-        .insert("hero".into(), s.allies[0].stats.speed);
+        .insert(s.allies[0].id, s.allies[0].stats.speed);
     s.install_lineup(
         &[b],
         TeamBuild {

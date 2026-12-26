@@ -22,7 +22,7 @@ impl InstalledRules {
 impl Bindings for InstalledRules {
     fn listeners(
         &self,
-    ) -> impl Iterator<Item = (&str, performers::registration::Registration<'_>)> {
+    ) -> impl Iterator<Item = (UnitId, performers::registration::Registration<'_>)> {
         std::iter::empty()
     }
     fn links(&self, _: &Scenario) -> Result<links::Links, String> {

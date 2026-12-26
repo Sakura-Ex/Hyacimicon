@@ -13,7 +13,7 @@ pub(super) fn sync() -> Effect {
 }
 
 /// 入场和每次入账后检查满槽。等待出手时继续接收保命扣费，避免重复请求晦翼。
-pub(super) fn request(id: &str) -> Effect {
+pub(super) fn request(id: UnitId) -> Effect {
     when(
         Condition::All {
             conditions: vec![
@@ -25,14 +25,14 @@ pub(super) fn request(id: &str) -> Effect {
         vec![
             QUEUED.set(n(1.)),
             Effect::RequestLinkedFollowUp {
-                memosprite: id.into(),
+                memosprite: id,
                 action: WINGS.into(),
             },
         ],
     )
 }
 
-pub(super) fn gain(amount: Expr, id: &str) -> Effect {
+pub(super) fn gain(amount: Expr, id: UnitId) -> Effect {
     let balance = Expr::Minimum {
         left: n(MAX).into(),
         right: add(NEWBUD.read(), amount).into(),
@@ -44,7 +44,7 @@ pub(super) fn gain(amount: Expr, id: &str) -> Effect {
 }
 
 /// CountMemberRatio 每次统计在场的前后台角色，忆灵可贡献生命变化但不计人数。
-fn record(id: &str, field: EventValue, loss: bool) -> Effect {
+fn record(id: UnitId, field: EventValue, loss: bool) -> Effect {
     let mut effects = vec![
         MEMBERS.set(n(0.)),
         Effect::WithTargets {
@@ -119,7 +119,7 @@ pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     i: usize,
-    id: &str,
+    id: UnitId,
 ) -> Result<(), String> {
     status(
         scene,
@@ -152,7 +152,7 @@ pub(super) fn install(
         );
         for event in [BattleEvent::MemospriteEnter, BattleEvent::Revive] {
             scene.add_trigger(Trigger::new(
-                "",
+                b.owner,
                 event,
                 vec![when(
                     Condition::All {
@@ -183,12 +183,12 @@ pub(super) fn install(
         );
     }
     scene.add_trigger(Trigger::new(
-        "",
+        b.owner,
         BattleEvent::UnitHpLost,
         vec![record(id, EventValue::HpLoss, true)],
     ));
     scene.add_trigger(Trigger::new(
-        "",
+        b.owner,
         BattleEvent::Heal,
         vec![record(id, EventValue::Healing, false)],
     ));

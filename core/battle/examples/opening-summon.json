@@ -8,7 +8,7 @@
     "traditional_summons": [
       {
         "id": "summon",
-        "owner": "owner",
+        "owner": 0,
         "speed": 80,
         "action": {
           "id": "summon_strike",
@@ -44,7 +44,7 @@
   },
   "allies": [
     {
-      "id": "owner",
+      "id": 0,
       "stats": {
         "level": 1,
         "max_hp": 1000,
@@ -93,7 +93,7 @@
   "waves": [
     [
       {
-        "id": "enemy",
+        "id": 1,
         "stats": {
           "level": 1,
           "max_hp": 1000,

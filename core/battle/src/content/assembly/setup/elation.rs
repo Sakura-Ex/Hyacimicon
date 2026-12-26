@@ -21,7 +21,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn register_elation_skill(&mut self, rules: ElationSkillRules) -> bool {
         self.mechanics
             .elation_skills
-            .insert(self.allies[self.index].id.clone(), rules)
+            .insert(self.allies[self.index].id, rules)
             .is_none()
     }
 
@@ -36,7 +36,7 @@ impl CharacterSetup<'_> {
     /// 将砂金·戏浪的专属规则绑定到当前实例 ID，重复登记时保留原持有者并返回错误。
     pub(crate) fn register_aventurine_sp(&mut self, kit: AventurineSp) -> Result<(), String> {
         self.check_aventurine_sp()?;
-        self.mechanics.characters.aventurine_sp = Some((self.allies[self.index].id.clone(), kit));
+        self.mechanics.characters.aventurine_sp = Some((self.allies[self.index].id, kit));
         Ok(())
     }
 
@@ -49,9 +49,8 @@ impl CharacterSetup<'_> {
     }
 
     /// 用当前实例 ID 设置爻光的规则持有者，重复登记时保留原持有者并返回错误。
-    pub(crate) fn register_yao_guang(&mut self, mut kit: YaoGuang) -> Result<(), String> {
+    pub(crate) fn register_yao_guang(&mut self, kit: YaoGuang) -> Result<(), String> {
         self.check_yao_guang()?;
-        kit.owner.clone_from(&self.allies[self.index].id);
         self.mechanics.characters.yao_guang = Some(kit);
         Ok(())
     }
@@ -64,14 +63,12 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
-    /// 按实例名绑定银狼的欢愉规则，持有者的额外回合不可打断。
+    /// 按实例绑定银狼的欢愉规则，持有者的额外回合不可打断。
     pub(crate) fn register_silver_wolf_999(&mut self, kit: SilverWolf999) -> Result<(), String> {
         self.check_silver_wolf_999()?;
-        let owner = &self.allies[self.index].id;
-        self.mechanics.characters.silver_wolf_999 = Some((owner.clone(), kit));
-        self.mechanics
-            .uninterruptible_extra_turns
-            .insert(owner.clone());
+        let owner = self.owner();
+        self.mechanics.characters.silver_wolf_999 = Some((owner, kit));
+        self.mechanics.uninterruptible_extra_turns.insert(owner);
         Ok(())
     }
 

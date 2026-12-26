@@ -1,5 +1,5 @@
 //! 欢愉角色共享一个时刻，参演顺序和升格选择由命途维护。
-use super::{ActionKind, BattleRow, Mechanics, Scenario, StatusKind, Unit};
+use super::{ActionKind, BattleRow, Mechanics, Scenario, StatusKind, Unit, UnitId};
 use std::collections::BTreeMap;
 pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
 pub(crate) const OPENING_BANGER: f64 = 20.;
@@ -43,7 +43,7 @@ impl AhaBonuses {
     serde(deny_unknown_fields)
 )]
 pub struct AhaPerformer {
-    pub owner: String,
+    pub owner: UnitId,
     pub number: u32,
     pub action: String,
     pub promoted_action: Option<String>,
@@ -92,10 +92,10 @@ pub struct AhaMoment {
     /// ElationBasicLevelDamage，80 级为 7535.107。笑点在命中时另算。
     pub base_damage: f64,
     /// 指定羁绊阿哈的面板载体时，每次施放前读取该单位的实时增量。
-    pub bonus_source: Option<String>,
+    pub bonus_source: Option<UnitId>,
     /// 未指定载体时使用的独立羁绊面板。
     pub bonuses: AhaBonuses,
-    pub elation: BTreeMap<String, f64>,
+    pub elation: BTreeMap<UnitId, f64>,
     /// 已登记增益的完整 ID，例如 cw/status/emanator。
     pub emanator_status: Option<String>,
     pub performers: Vec<AhaPerformer>,
@@ -113,32 +113,40 @@ impl AhaMoment {
 
 /// 共享轴末尾的动作与被动规则。组装方已将养成、形态和技能等级换算成战斗参数。
 /// 只有压轴动作时，可将各可选规则留空。运行时只查在场状态、速度与资源余额。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
     derive(serde::Deserialize, serde::Serialize),
-    serde(default, deny_unknown_fields)
+    serde(deny_unknown_fields)
 )]
 pub struct FinaleRules {
     /// 压轴施放者的参战实例编号。
-    pub owner: String,
+    pub owner: UnitId,
     /// 登记在施放者动作表中的零消耗欢愉技。
     pub action: String,
     /// 启用玩法面板和参演者强化规则。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub enhanced: bool,
     /// 仅覆盖施放者在共享轴内借用面板的比例。缺省时沿用该单位的欢愉技规则。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub borrow: Option<f64>,
     /// 施放者存活时为全队提供的增笑比例。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub team_merrymaking: f64,
     /// 施放者造成欢愉伤害时借用其他存活队友好活当赏的比例。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub ally_banger_ratio: f64,
     /// 按速度下限严格递增排列，每档分别为速度下限和欢愉度增量。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub speed_tiers: Vec<[f64; 2]>,
     /// 参演者切换强化动作的条件和时刻结束时的返还规则。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub promotion: Option<PromotionRules>,
     /// 指定其他参战队员的动作和该队员的伤害参数。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub designation: Option<DesignationRules>,
     /// 每次常规时刻内至多触发一次的笑点奖励。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
     pub reward: Option<PunchlineReward>,
 }
 
@@ -173,9 +181,9 @@ pub struct DesignationRules {
     /// 已有存活持有者时，自动再次指定所需的最低战技点。
     pub refresh_sp: u8,
     /// 按队员实例编号登记的自动选择权重。未登记者权重为零。
-    pub weights: BTreeMap<String, f64>,
+    pub weights: BTreeMap<UnitId, f64>,
     /// 按队员实例编号登记的代行伤害属性。
-    pub elements: BTreeMap<String, crate::elements::Element>,
+    pub elements: BTreeMap<UnitId, crate::elements::Element>,
     /// 代行欢愉伤害同时计入的攻击类别。
     pub attack_alias: super::AttackType,
     /// 指定增益生效期间增加的欢愉度。
@@ -186,13 +194,13 @@ pub struct DesignationRules {
 
 impl DesignationRules {
     /// 每次选人时只比较当前可选队员，同分优先取编队下标较小者。
-    pub(crate) fn choose_ally<'a>(
+    pub(crate) fn choose_ally(
         &self,
-        candidates: impl Iterator<Item = (usize, &'a str)>,
-    ) -> Option<usize> {
-        let weight = |id: &str| self.weights.get(id).copied().unwrap_or_default();
+        candidates: impl Iterator<Item = (UnitId, UnitId)>,
+    ) -> Option<UnitId> {
+        let weight = |id: UnitId| self.weights.get(&id).copied().unwrap_or_default();
         candidates
-            .max_by(|(a, left), (b, right)| weight(left).total_cmp(&weight(right)).then(b.cmp(a)))
+            .max_by(|(a, left), (b, right)| weight(*left).total_cmp(&weight(*right)).then(b.cmp(a)))
             .map(|(i, _)| i)
     }
 }
@@ -272,16 +280,11 @@ impl Mechanics {
 }
 
 impl AhaMoment {
-    /// 核对共享轴、面板来源与参演动作，返回星神所在的队员下标。
-    pub(crate) fn validate(
-        &self,
-        scene: &Scenario,
-        installed: bool,
-    ) -> Result<Option<usize>, String> {
+    /// 核对共享轴、面板来源与参演动作。
+    pub(crate) fn validate(&self, scene: &Scenario, installed: bool) -> Result<(), String> {
         let allies = &scene.allies;
         let m = &scene.mechanics;
         let star = m.finale.as_ref();
-        let waves = &scene.waves;
         let moment = self;
         let b = &moment.bonuses;
         if m.aha_moment.is_some() != installed
@@ -304,16 +307,6 @@ impl AhaMoment {
             ]
             .into_iter()
             .any(|v| !v.is_finite() || v < 0.)
-            || allies
-                .iter()
-                .chain(waves.iter().flatten())
-                .any(|u| u.id == MOMENT_AXIS)
-            || m.memosprites.iter().any(|s| s.unit.id == MOMENT_AXIS)
-            || m.traditional_summons.iter().any(|s| s.id == MOMENT_AXIS)
-            || m.starskiff.as_ref().is_some_and(|s| s.id == MOMENT_AXIS)
-            || m.opening_battle_event
-                .as_ref()
-                .is_some_and(|s| s.id == MOMENT_AXIS)
         {
             return Err("invalid or duplicate Aha moment or missing currency wars panels".into());
         }
@@ -327,20 +320,20 @@ impl AhaMoment {
                 return Err(format!("expected a registered emanator buff {id:?}"));
             }
         }
-        let ally = |id: &str| {
-            let mut found = m.participants(allies).filter(|(_, u)| u.id == id);
-            found
-                .next()
-                .filter(|_| !id.is_empty() && found.next().is_none())
+        let ally = |id: UnitId| {
+            allies
+                .get(id.index())
+                .filter(|_| m.participates(id.index()))
+                .map(|unit| (id.index(), unit))
                 .ok_or_else(|| format!("expected unique Aha participant {id:?}"))
         };
-        if let Some(source) = &moment.bonus_source {
+        if let Some(source) = moment.bonus_source {
             let (i, _) = ally(source)?;
             if i >= m.currency_wars.len() {
                 return Err("missing Aha bonus source panel".into());
             }
         }
-        for (owner, rules) in &m.elation_skills {
+        for (&owner, rules) in &m.elation_skills {
             ally(owner)?;
             if rules.extra_banger_turns > u8::MAX - 2
                 || [
@@ -355,34 +348,31 @@ impl AhaMoment {
                 return Err(format!("invalid elation skill rules for {owner}"));
             }
         }
-        let index = if let Some(star) = star {
-            let (index, unit) = ally(&star.owner)?;
+        if let Some(star) = star {
+            let (index, unit) = ally(star.owner)?;
             if m.line_row(index) != Some(BattleRow::Front) || star.action.is_empty() {
                 return Err("invalid front Aha or duplicate finale".into());
             }
             check_skill(unit, &star.action)?;
             star.validate(m, unit)?;
-            Some(index)
-        } else {
-            None
-        };
-        for (id, value) in &moment.elation {
+        }
+        for (&id, value) in &moment.elation {
             ally(id)?;
             if !value.is_finite() || *value < 0. {
                 return Err("invalid elation".into());
             }
         }
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::<UnitId>::new();
         if let Some(s) = star {
-            seen.insert(s.owner.as_str());
+            seen.insert(s.owner);
         };
         let mut last = None;
         for p in &moment.performers {
-            if !seen.insert(p.owner.as_str()) || last.is_some_and(|n| n >= p.number) {
+            if !seen.insert(p.owner) || last.is_some_and(|n| n >= p.number) {
                 return Err("duplicate performer or invalid performance order".into());
             }
             last = Some(p.number);
-            let (i, unit) = ally(&p.owner)?;
+            let (i, unit) = ally(p.owner)?;
             if m.line_row(i).is_none() {
                 return Err(format!("performer {:?} must be in a battle row", p.owner));
             }
@@ -391,7 +381,7 @@ impl AhaMoment {
                 check_skill(unit, id)?;
             }
         }
-        Ok(index)
+        Ok(())
     }
 }
 
@@ -414,8 +404,8 @@ fn check_skill(unit: &Unit, id: &str) -> Result<(), String> {
 
 /// 整个回合只允许顺序施放，不向参演者暴露调度队列。
 pub(crate) trait MomentTurn {
-    fn promoted(&self, owner: &str) -> Result<bool, String>;
-    fn cast(&mut self, owner: &str, skill: &str) -> Result<(), String>;
+    fn promoted(&self, owner: UnitId) -> Result<bool, String>;
+    fn cast(&mut self, owner: UnitId, skill: &str) -> Result<(), String>;
     fn needs_field_update(&self) -> bool;
 }
 
@@ -427,19 +417,19 @@ pub(crate) fn perform(
     next: usize,
 ) -> Result<Option<usize>, String> {
     for (index, p) in moment.performers.iter().enumerate().skip(next) {
-        let skill = if turn.promoted(&p.owner)? {
+        let skill = if turn.promoted(p.owner)? {
             p.promoted_action.as_ref().unwrap_or(&p.action)
         } else {
             &p.action
         };
-        turn.cast(&p.owner, skill)?;
+        turn.cast(p.owner, skill)?;
         let remaining = index + 1;
         if (remaining < moment.performers.len() || star.is_some()) && turn.needs_field_update() {
             return Ok(Some(remaining));
         }
     }
     if let Some(star) = star {
-        turn.cast(&star.owner, &star.action)?;
+        turn.cast(star.owner, &star.action)?;
     }
     Ok(None)
 }

@@ -5,10 +5,12 @@ use crate::modifiers::DotSnapshot;
 
 impl<F: DamageFormula> State<'_, F> {
     /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
-    pub(super) fn team_dot_bonus(&self, actor: usize) -> Result<f64, String> {
-        self.units
+    pub(super) fn team_dot_bonus(&self, actor: UnitId) -> Result<f64, String> {
+        self.field
+            .side(self.units[actor.index()].ally)
             .iter()
-            .filter(|unit| unit.ally == self.units[actor].ally && unit.alive())
+            .map(|id| &self.units[id.index()])
+            .filter(|unit| unit.alive())
             .try_fold(0., |sum, unit| {
                 Ok(sum + unit.modifiers.delta(Property::IndependentDotBonus)?)
             })
@@ -16,7 +18,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn capture_dot(
         &self,
-        actor: usize,
+        actor: UnitId,
         element: Element,
         ratio: f64,
     ) -> Result<DotSnapshot, String> {
@@ -37,7 +39,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("base DOT damage per stack must be non-negative".into());
         }
         let mut attacker = self.attack_stats(actor, Some(element))?;
-        attacker.damage_bonus += self.units[actor]
+        attacker.damage_bonus += self.units[actor.index()]
             .modifiers
             .delta(Property::DotDamageBonus)?;
         attacker.crit_damage = 0.;
@@ -51,7 +53,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn dot_input(
         &self,
-        victim: usize,
+        victim: UnitId,
         dot: &DotSnapshot,
         multiplier: f64,
     ) -> Result<(math::DamageInput, f64), String> {
@@ -64,10 +66,10 @@ impl<F: DamageFormula> State<'_, F> {
             Some(dot.element),
         )?;
         input.independent_multiplier += self.team_dot_bonus(dot.source)?;
-        input.damage_bonus += self.units[dot.source]
+        input.damage_bonus += self.units[dot.source.index()]
             .modifiers
-            .bonus_against_dot(&self.units[victim].modifiers)?;
-        input.vulnerability += self.units[victim]
+            .bonus_against_dot(&self.units[victim.index()].modifiers)?;
+        input.vulnerability += self.units[victim.index()]
             .modifiers
             .delta(Property::DotVulnerability)?;
         Ok((input, retention))
@@ -76,7 +78,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn instant_dot(
         &mut self,
         batch: &mut DamageBatch,
-        victim: usize,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
@@ -86,8 +88,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
     pub(in crate::engine) fn instant_dot_from(
         &mut self,
-        source: usize,
-        victim: usize,
+        source: UnitId,
+        victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
@@ -96,8 +98,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn deal_dot(
         &mut self,
-        source: usize,
-        victim: usize,
+        source: UnitId,
+        victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
         multiplier: f64,
@@ -110,8 +112,8 @@ impl<F: DamageFormula> State<'_, F> {
     fn stage_dot(
         &mut self,
         batch: &mut DamageBatch,
-        source: usize,
-        victim: usize,
+        source: UnitId,
+        victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
         multiplier: f64,
@@ -146,9 +148,9 @@ impl<F: DamageFormula> State<'_, F> {
     /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
     pub(in crate::engine) fn detonate_random(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        victim: usize,
+        victim: UnitId,
         count: u32,
     ) -> Result<(), String> {
         self.resolve_dot_selection(victim, Some((1., None)), Some((actor, action, count)))
@@ -156,7 +158,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn resolve_dots(
         &mut self,
-        victim: usize,
+        victim: UnitId,
         detonation: Option<(f64, Option<Element>)>,
     ) -> Result<(), String> {
         self.resolve_dot_selection(victim, detonation, None)
@@ -164,15 +166,15 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn resolve_dot_selection(
         &mut self,
-        victim: usize,
+        victim: UnitId,
         detonation: Option<(f64, Option<Element>)>,
-        sample: Option<(usize, crate::engine::EffectOrigin<'_>, u32)>,
+        sample: Option<(UnitId, crate::engine::EffectOrigin<'_>, u32)>,
     ) -> Result<(), String> {
-        let lives = self.units[victim].revivals_left;
+        let lives = self.units[victim.index()].revivals_left;
         let (ratio, filter) = detonation.unwrap_or((1., None));
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
-        for m in &self.units[victim].modifiers.instances {
+        for m in &self.units[victim.index()].modifiers.instances {
             let Some(element) = m.dot_element() else {
                 continue;
             };
@@ -206,12 +208,15 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for (key, serial) in scheduled {
             let id = self.modifier_index[key].name;
-            if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
+            if !self.units[victim.index()].alive()
+                || self.units[victim.index()].revivals_left != lives
+            {
                 return Ok(());
             }
             if detonation.is_none() {
                 for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
-                    let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial) else {
+                    let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial)
+                    else {
                         break;
                     };
                     if event == BattleEvent::BeforeBurnDamage && dot.element != Element::Fire {
@@ -234,19 +239,23 @@ impl<F: DamageFormula> State<'_, F> {
                     self.context_target = previous_target;
                     self.target_frame = previous_frame;
                     before?;
-                    if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
+                    if !self.units[victim.index()].alive()
+                        || self.units[victim.index()].revivals_left != lives
+                    {
                         return Ok(());
                     }
                 }
             }
-            let Some((position, stacks, dot)) = self.units[victim].modifiers.active_dot(serial)
+            let Some((position, stacks, dot)) =
+                self.units[victim.index()].modifiers.active_dot(serial)
             else {
                 continue;
             };
             let mut dot = dot.clone();
             // 自然跳伤和引爆均重读目标生命上限，来源攻击力上限沿用施加时的快照。
             if dot.element == Element::Physical {
-                let definition = self.units[victim].modifiers.instances[position].definition;
+                let definition =
+                    self.units[victim.index()].modifiers.instances[position].definition;
                 for change in &definition.properties {
                     if let Property::CappedBleed { max_hp_percent } = change.property {
                         let hp = self.scale(victim, Scale::MaxHp)?;
@@ -256,7 +265,8 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             if detonation.is_none() {
-                if let Some(dot) = &mut self.units[victim].modifiers.instances[position].dot {
+                if let Some(dot) = &mut self.units[victim.index()].modifiers.instances[position].dot
+                {
                     dot.ticked = true;
                 }
             }
@@ -269,8 +279,8 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
         }
         if !breaks.is_empty()
-            && self.units[victim].alive()
-            && self.units[victim].revivals_left == lives
+            && self.units[victim.index()].alive()
+            && self.units[victim.index()].revivals_left == lives
         {
             self.resolve_break_ticks(victim, breaks, Some(ratio))?;
         }

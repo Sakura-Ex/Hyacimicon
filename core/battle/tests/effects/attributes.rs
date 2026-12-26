@@ -35,9 +35,9 @@ fn apply(s: &mut Scenario, id: &str, property: Property, value: E) -> Effect {
     }
 }
 fn setup() -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.initial_hp = 100.0;
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.0)]]);
     s.max_actions = 1;
     s
 }
@@ -98,8 +98,8 @@ fn shared_break_effect_counts_for_total_damage_but_not_basic_healing() {
         ],
     )];
     let result = simulate(&s, 7).unwrap();
-    close(state(&result, "hero").hp, 100.0 + 2.0 * 109.4);
-    close(state(&result, "enemy").hp, 1000.0 - 142.8 - 118.8);
+    close(state(&result, UnitId(0)).hp, 100.0 + 2.0 * 109.4);
+    close(state(&result, UnitId(1)).hp, 1000.0 - 142.8 - 118.8);
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn healing_ignores_shared_break_but_tracks_ordinary_break_until_expiry() {
         .unwrap()
         .max_stacks = 1;
     close(
-        state(&simulate(&s, 7).unwrap(), "hero").hp,
+        state(&simulate(&s, 7).unwrap(), UnitId(0)).hp,
         100.0 + 2.0 * 134.55 + 4.0 * 184.8,
     );
 }
@@ -199,7 +199,7 @@ fn attack_conversion_excludes_the_whole_extra_buff_and_counts_basic_snapshot() {
         vec![core, report, extra, hit.clone(), flat, hit],
     )];
     close(
-        state(&simulate(&s, 7).unwrap(), "enemy").hp,
+        state(&simulate(&s, 7).unwrap(), UnitId(1)).hp,
         1000.0 - 154.4 - 164.8,
     );
 }
@@ -207,7 +207,7 @@ fn attack_conversion_excludes_the_whole_extra_buff_and_counts_basic_snapshot() {
 #[test]
 fn live_and_snapshot_read_the_applying_unit_at_different_times() {
     let mut s = setup();
-    let mut ally = unit("ally", 90.0);
+    let mut ally = unit(UnitId(1), 90.0);
     ally.stats.attack = 20.0;
     ally.actions = vec![action(
         "hit",
@@ -221,6 +221,7 @@ fn live_and_snapshot_read_the_applying_unit_at_different_times() {
         }],
     )];
     s.allies.push(ally);
+    crate::common::number_enemies(&mut s);
     s.max_actions = 2;
     let mut live = apply(
         &mut s,
@@ -242,7 +243,7 @@ fn live_and_snapshot_read_the_applying_unit_at_different_times() {
     let bonus = apply(&mut s, "bonus", Property::Bonus(Attack), num(5.0));
     s.allies[0].actions = vec![action("give", vec![live, snap, bonus.clone(), bonus])];
     close(
-        state(&simulate(&s, 7).unwrap(), "enemy").hp,
+        state(&simulate(&s, 7).unwrap(), UnitId(2)).hp,
         1000.0 - (20.0 + 10.0 + 20.0),
     );
 }
@@ -312,7 +313,7 @@ fn live_speed_uses_restored_hp_without_resetting_distance() {
             ),
         );
         let hook = |event, subject, effect| Trigger {
-            owner: "hero".into(),
+            owner: UnitId(0).into(),
             event,
             subject,
             action: None,
@@ -323,17 +324,17 @@ fn live_speed_uses_restored_hp_without_resetting_distance() {
         };
         s.mechanics.triggers.extend([
             hook(BattleEvent::BattleStart, None, haste),
-            hook(BattleEvent::TurnEnd, Some("enemy".into()), effect),
+            hook(BattleEvent::TurnEnd, Some(UnitId(1).into()), effect),
         ]);
         if prevent {
             s.mechanics.triggers.push(hook(
                 BattleEvent::HpLost,
-                Some("hero".into()),
+                Some(UnitId(0).into()),
                 Effect::RestoreEventHp { fraction: 0.5 },
             ));
         }
         let r = simulate(&s, 42).unwrap();
-        let hero = state(&r, "hero");
+        let hero = state(&r, UnitId(0));
         close(hero.hp, hp);
         let speed = 100. + hp * 0.1;
         close(hero.speed, speed);

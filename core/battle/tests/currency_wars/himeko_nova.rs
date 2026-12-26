@@ -12,8 +12,10 @@ use battle_core::{
     model::*,
 };
 use BattleRow::Front;
-const H: &str = "nova";
-const A: &str = "friend";
+const H: UnitId = UnitId(0);
+const A: UnitId = UnitId(1);
+const FIRST: UnitId = UnitId(2);
+const SECOND: UnitId = UnitId(3);
 const PREFIX: &str = "himeko_departure.";
 fn build(id: u32) -> CharacterBuild {
     super::build_at(H, id, Some(0.))
@@ -72,7 +74,7 @@ fn basic_hits_only_selected_enemy_and_refunds_one_point() {
     let mut session = BattleSession::new(&s, 42).unwrap();
     let d = next(&mut session);
     let op = choose(&s, &d, "basic");
-    session.submit_targeted(d.id, op, "f1").unwrap();
+    session.submit_targeted(d.id, op, SECOND).unwrap();
     session.advance().unwrap();
     let r = session.into_result().unwrap();
     close(loss(&r, 0), 0.);
@@ -224,7 +226,7 @@ fn pulse_at_one_has_no_bounce_and_does_not_consume_a_beam() {
     fire(&mut session, &s, "beam");
     fire(&mut session, &s, "pulse");
     let d = fire(&mut session, &s, "beam");
-    close(seen(&d, "f0").hp, 100000. - 5.2);
+    close(seen(&d, FIRST).hp, 100000. - 5.2);
     assert!(find(&s, &d, "pulse").is_none());
     for _ in 0..4 {
         fire(&mut session, &s, "beam");
@@ -242,7 +244,7 @@ fn pulse_spends_all_charge_and_three_beams_can_refill_it() {
     let d = fire(&mut session, &s, "beam");
     close(value(seen(&d, H), "source"), 0.);
     close(
-        seen(&d, "f0").hp,
+        seen(&d, FIRST).hp,
         100000. - 10. * (3. * 0.32 + 0.2 + 3. * 0.3),
     );
     for _ in 0..2 {
@@ -297,7 +299,7 @@ fn first_beam_clearing_a_wave_does_not_offer_dead_targets() {
     let mut session = launch(&s);
     fire(&mut session, &s, "beam");
     let r = finish(session);
-    assert!(!state(&r, "f0").alive);
+    assert!(!state(&r, FIRST).alive);
     assert_eq!(r.actions, 1);
 }
 #[test]
@@ -305,7 +307,7 @@ fn boss_phase_change_does_not_take_the_remaining_beams() {
     let mut s = full(build(1510));
     s.waves[0][0].initial_hp = 1.;
     s.mechanics.enemy_phases.insert(
-        "f0".into(),
+        FIRST,
         vec![EnemyPhase {
             max_hp: 7777.,
             ..Default::default()
@@ -316,7 +318,7 @@ fn boss_phase_change_does_not_take_the_remaining_beams() {
     fire(&mut session, &s, "beam");
     let d = next(&mut session);
     assert_eq!(d.point, DecisionPoint::NormalTurn);
-    close(seen(&d, "f0").hp, 7777.);
+    close(seen(&d, FIRST).hp, 7777.);
 }
 #[test]
 fn e1_adds_a_bounce_e2_multiplies_the_whole_assist() {
@@ -524,10 +526,10 @@ fn technique_repeats_on_wave_entry_without_spending_a_skill_point() {
     s.waves.push(vec![second]);
     s.waves[0][0].initial_hp = 1.;
     s.max_actions = 3;
-    let r = super::play(&setup(s, b), &[(0, ActionKind::Basic, Some("f0"))]);
+    let r = super::play(&setup(s, b), &[(0, ActionKind::Basic, Some(FIRST))]);
     assert_eq!(r.actions, 3);
-    assert!(!state(&r, "f0").alive);
-    assert!(state(&r, "f1").alive);
+    assert!(!state(&r, FIRST).alive);
+    assert!(state(&r, SECOND).alive);
     assert_eq!(r.ally_skill_points, 4);
     close(value(state(&r, H), "flag_turns"), 3.);
 }
@@ -566,11 +568,11 @@ fn replay_allows_beam_or_pulse_without_an_enemy_target_and_records_a_single_acti
 fn assist_unlocks_universal_toughness_for_following_basics() {
     let mut s = raw(1);
     s.waves[0][0].stats.toughness_broken = false;
-    s.mechanics.toughness.insert("f0".into(), 100.);
-    s.mechanics.max_toughness.insert("f0".into(), 100.);
+    s.mechanics.toughness.insert(FIRST, 100.);
+    s.mechanics.max_toughness.insert(FIRST, 100.);
     s.mechanics
         .natural_weaknesses
-        .insert("f0".into(), vec![Element::Ice]);
+        .insert(FIRST, vec![Element::Ice]);
     let mut b = build(1510);
     b.break_damage = Some(BreakDamage {
         level_multiplier: 100.,
@@ -578,12 +580,12 @@ fn assist_unlocks_universal_toughness_for_following_basics() {
         break_effect: 0.,
     });
     let mut s = setup(s, b);
-    close(state(&run(&s, &["basic"]), "f0").toughness, 100.);
-    let after = state(&run(&s, &["assist"]), "f0").toughness;
+    close(state(&run(&s, &["basic"]), FIRST).toughness, 100.);
+    let after = state(&run(&s, &["assist"]), FIRST).toughness;
     close(after, 70.);
     s.max_actions = 2;
     close(
-        state(&run(&s, &["assist", "basic"]), "f0").toughness,
+        state(&run(&s, &["assist", "basic"]), FIRST).toughness,
         after - 10.,
     );
 }
@@ -701,14 +703,14 @@ fn e4_penetration_for_friends_starts_on_the_first_assist() {
             .submit(d.id, Some(choose(&s, &d, "assist")))
             .unwrap();
         let d = next(&mut session);
-        let hp = seen(&d, "f0").hp;
+        let hp = seen(&d, FIRST).hp;
         session
             .submit(
                 d.id,
                 Some(d.legal.iter().find(|op| op.actor == 1).unwrap().clone()),
             )
             .unwrap();
-        close(hp - state(&finish(session), "f0").hp, expected);
+        close(hp - state(&finish(session), FIRST).hp, expected);
     }
 }
 

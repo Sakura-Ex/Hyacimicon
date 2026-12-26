@@ -6,7 +6,6 @@ use crate::variables::ValueKey;
 #[derive(Clone)]
 pub(in crate::engine) struct Timer {
     axis: usize,
-    pub(in crate::engine) axis_id: String,
     /// 固定截止时刻用于反算剩余 AV，避免逐步扣减的舍入误差拆散同刻事件。
     /// 主人暂离或所属时间轴暂停时保持原剩余量，按新时钟平移截止时刻。
     deadline: f64,
@@ -21,12 +20,12 @@ pub(in crate::engine) struct Timer {
 
 impl<F: DamageFormula> State<'_, F> {
     /// 取消该主人绑定的到期动作，保留轴位供下次重设。
-    pub(in crate::engine) fn cancel_timer_action(&mut self, owner: usize, key: &ValueKey) {
+    pub(in crate::engine) fn cancel_timer_action(&mut self, owner: UnitId, key: &ValueKey) {
         for timer in &self.timers {
             let axis = &mut self.axes[timer.axis];
             if &timer.key == key
                 && timer.action.is_some()
-                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id == owner)
             {
                 axis.dormant = true;
             }
@@ -34,19 +33,19 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 仅生效中的纯计时条占用持有者的变量，行动计时器的同名键仍可写入。
-    pub(in crate::engine) fn timer_owns_slot(&self, owner: usize, slot: state::ValueSlot) -> bool {
+    pub(in crate::engine) fn timer_owns_slot(&self, owner: UnitId, slot: state::ValueSlot) -> bool {
         self.timers.iter().any(|timer| {
             let axis = &self.axes[timer.axis];
             !axis.dormant
                 && timer.remaining_slot == Some(slot)
-                && matches!(axis.kind,AxisKind::Timer{owner:id,..} if id.0==owner)
+                && matches!(axis.kind,AxisKind::Timer{owner:id,..} if id==owner)
         })
     }
 
     /// 变速只改变余下路程的耗时。同刻已经归零的条仍由本轮到期循环结算。
     pub(in crate::engine) fn set_timer_speed(
         &mut self,
-        owner: usize,
+        owner: UnitId,
         key: &ValueKey,
         speed: f64,
     ) -> Result<(), String> {
@@ -56,7 +55,7 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(timer) = self.timers.iter_mut().find(|timer| {
             &timer.key == key
                 && timer.action.is_none()
-                && matches!(self.axes[timer.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+                && matches!(self.axes[timer.axis].kind, AxisKind::Timer { owner: id, .. } if id == owner)
         }) else {
             return Ok(());
         };
@@ -72,7 +71,9 @@ impl<F: DamageFormula> State<'_, F> {
         let slot = timer
             .remaining_slot
             .ok_or_else(|| format!("missing timer value {key:?}"))?;
-        self.units[owner].dynamic_values.sync_timer(slot, remaining);
+        self.units[owner.index()]
+            .dynamic_values
+            .sync_timer(slot, remaining);
         timer.speed = speed;
         timer.deadline = deadline;
         axis.remaining = remaining;
@@ -82,7 +83,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 同一实例的同名计时条复用轴位。零值直接取消，取消不派发到期事件。
     pub(in crate::engine) fn set_timer(
         &mut self,
-        owner: usize,
+        owner: UnitId,
         key: &ValueKey,
         speed: f64,
         remaining_av: f64,
@@ -101,7 +102,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("timer requires a name, positive speed and finite non-negative AV".into());
         }
         let remaining_slot = if action.is_none() {
-            let unit = &mut self.units[owner];
+            let unit = &mut self.units[owner.index()];
             if unit.dynamic_values.resolve(key).is_some() {
                 return Err(format!("timer conflicts with resource {key:?}"));
             }
@@ -117,7 +118,7 @@ impl<F: DamageFormula> State<'_, F> {
             None
         };
         let current = self.timers.iter().position(|t| {
-            &t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+            &t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id == owner)
         });
         let slot = if let Some(slot) = current {
             if self.timers[slot].action.is_some() != action.is_some() {
@@ -133,15 +134,14 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let slot = self.timers.len();
             let axis = self.append_axis(Axis::new(
-                self.units[owner].spec.id,
-                1.,
-                AxisKind::Timer {
-                    owner: UnitId(owner),
-                    slot,
+                EventId::Timer {
+                    owner,
+                    key: key.to_owned(),
                 },
+                1.,
+                AxisKind::Timer { owner, slot },
             ));
             self.timers.push(Timer {
-                axis_id: key.timer_axis_id(self.units[owner].spec.id),
                 axis,
                 deadline,
                 speed,
@@ -188,7 +188,7 @@ impl<F: DamageFormula> State<'_, F> {
                 unreachable!()
             };
             if let Some(slot) = timer.remaining_slot {
-                self.units[owner.0]
+                self.units[owner.index()]
                     .dynamic_values
                     .sync_timer(slot, axis.remaining);
             }
@@ -215,10 +215,10 @@ impl<F: DamageFormula> State<'_, F> {
             let key = timer.key.clone();
             let action = EffectOrigin::Variable(&key);
             if let Some(effect) = timer.action.clone() {
-                self.apply_effect(owner.0, action, &effect)?;
+                self.apply_effect(owner, action, &effect)?;
                 next = Next::Boundary;
             }
-            self.dispatch(BattleEvent::TimerExpired, Some(owner.0), Some(action))?;
+            self.dispatch(BattleEvent::TimerExpired, Some(owner), Some(action))?;
         }
         Ok(Some(next))
     }

@@ -81,17 +81,18 @@ pub(super) fn install(
             )],
         );
     }
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
+    let demiurge = scene.next_memosprite_id();
     let remove_aura = vec![
         clear(REGULAR, Target::EnemyAuraRecipients),
         clear(PATRON_DOWN, Target::EnemyAuraRecipients),
     ];
     for index in ciphers {
-        let unit = scene.allies()[index].id.clone();
+        let unit = scene.allies()[index].id;
         listen(
             scene,
             BattleEvent::Death,
-            Some(&unit),
+            Some(unit),
             vec![when(
                 not(has(BLESSING.name(), Target::AllAllies)),
                 remove_aura.clone(),
@@ -106,9 +107,9 @@ pub(super) fn install(
     listen(
         scene,
         BattleEvent::MemospriteExit,
-        Some(&format!("{owner}/cyrene")),
+        Some(demiurge),
         expire.clone(),
     );
-    listen(scene, BattleEvent::Death, Some(&owner), expire);
+    listen(scene, BattleEvent::Death, Some(owner), expire);
     Ok(())
 }

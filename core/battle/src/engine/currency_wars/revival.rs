@@ -47,14 +47,8 @@ impl<F: DamageFormula> State<'_, F> {
                 unit.revivals_left = rule.charges;
             }
         }
-        let name = self.axes[COUNTDOWN].id;
-        if s.allies
-            .iter()
-            .chain(s.waves.iter().flatten())
-            .any(|u| u.id == name)
-            || rules.memosprites.iter().any(|m| m.unit.id == name)
-            || rules.traditional_summons.iter().any(|m| m.id == name)
-            || rules.transformations.values().any(|t| t.entity_id == name)
+        let name = "$countdown";
+        if rules.traditional_summons.iter().any(|m| m.id == name)
             || rules.starskiff.as_ref().is_some_and(|a| a.id == name)
             || rules
                 .opening_battle_event
@@ -93,10 +87,10 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn revive_from_countdown(
         &mut self,
         id: IndependentId,
-        target: usize,
+        target: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
-        let Some(rule) = self.units[target].spec.revival else {
+        let Some(rule) = self.units[target.index()].spec.revival else {
             return Ok(false);
         };
         let amount = rule.av_penalty;

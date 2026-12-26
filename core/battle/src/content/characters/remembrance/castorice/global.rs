@@ -90,7 +90,7 @@ pub(crate) fn install(scene: &mut Scenario) -> Result<(), String> {
             key.name()
         ));
     }
-    let owners: Vec<_> = scene.participants().map(|(_, u)| u.id.clone()).collect();
+    let owners: Vec<_> = scene.participants().map(|(_, u)| u.id).collect();
     let m = &mut scene.mechanics;
     for key in keys {
         let definition = ModifierDefinition {
@@ -108,13 +108,13 @@ pub(crate) fn install(scene: &mut Scenario) -> Result<(), String> {
     }
     for owner in owners {
         let own = |event, effect| Trigger {
-            subject: Some(owner.clone()),
-            ..Trigger::new(&owner, event, vec![effect])
+            subject: Some(owner.into()),
+            ..Trigger::new(owner, event, vec![effect])
         };
         m.register_trigger_at(
             priority::EnterBattle::GlobalBuff as i32,
             Trigger::new(
-                &owner,
+                owner,
                 BattleEvent::BattleStart,
                 vec![apply(READY, SelfUnit)],
             ),
@@ -129,7 +129,7 @@ pub(crate) fn install(scene: &mut Scenario) -> Result<(), String> {
             BattleEvent::ActionStart,
             BattleEvent::TurnStart,
         ] {
-            m.register_trigger(Trigger::new(&owner, event, vec![close_window()]));
+            m.register_trigger(Trigger::new(owner, event, vec![close_window()]));
         }
         m.register_trigger_at(
             priority::PhaseOne::Default as i32,
@@ -138,7 +138,7 @@ pub(crate) fn install(scene: &mut Scenario) -> Result<(), String> {
         // 治疗按实际增量判定，覆盖受击后仅余不足一点生命的小数情况。
         // Heal 的主体是治疗者，必须另查接收者。直接恢复生命则由 HpChanged 补查。
         m.register_trigger(Trigger::new(
-            &owner,
+            owner,
             BattleEvent::Heal,
             vec![when(
                 Condition::All {

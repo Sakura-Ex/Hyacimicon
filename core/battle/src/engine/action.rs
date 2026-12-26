@@ -1,5 +1,6 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
-use super::{Action, Operation};
+use super::Action;
+use crate::model::UnitId;
 use std::{collections::HashMap, sync::Arc};
 
 type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
@@ -67,26 +68,8 @@ impl<'a> ActionTable<'a> {
 /// 引擎生成的合法操作，或已通过当前决策窗口校验的手动选择。
 #[derive(Clone, Copy)]
 pub(super) struct BoundOperation {
-    pub(super) actor: usize,
+    pub(super) actor: UnitId,
     pub(super) action: ActionId,
-}
-
-impl From<BoundOperation> for Operation {
-    fn from(op: BoundOperation) -> Self {
-        Self {
-            actor: op.actor,
-            action: op.action.0,
-        }
-    }
-}
-
-impl From<Operation> for BoundOperation {
-    fn from(op: Operation) -> Self {
-        Self {
-            actor: op.actor,
-            action: ActionId(op.action),
-        }
-    }
 }
 
 /// 监听器按全场名称匹配，覆盖不同单位的同名技能及状态、独立事件等来源。

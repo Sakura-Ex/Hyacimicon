@@ -40,7 +40,7 @@ fn install_coins(scene: &mut CharacterSetup<'_>, initial: u32) -> Result<(), Str
         right: Box::new(n(1.)),
     };
     scene.add_trigger(Trigger::new(
-        "",
+        scene.owner(),
         BattleEvent::EnemyDefeated,
         vec![COINS.set(next)],
     ));

@@ -31,7 +31,7 @@ cargo test --locked -p battle-core --no-default-features --features diagnostics
 
 ### 装配角色、光锥和遗器
 
-在友方列表为空的场景上调用 `Scenario::install_units`。每位队员提供一份 [UnitDefinition](../../../core/battle/src/content/assembly/units.rs)，数组顺序就是转化前的阵容顺序。角色编号用于查表，场景自动生成内部标识。队伍联动需要具名引用时，可用 `UnitDefinition::ally_key(输入下标)`。
+在友方列表为空的场景上调用 `Scenario::install_units`。每位队员提供一份 [UnitDefinition](../../../core/battle/src/content/assembly/units.rs)，数组顺序就是转化前的阵容顺序。角色图鉴编号用于查表。装配自动按顺序给队友编号，`TeamBuild` 中的队友引用填 `UnitId(输入下标)`。手写敌人从 `UnitId(units.len())` 开始，按波次和波内顺序连续编号。
 
 ```rust
 let mut clara = UnitDefinition::new(1107, stats);
@@ -42,7 +42,7 @@ scene.install_units(&[clara], TeamBuild::default(), UnitCatalog::default())?;
 
 构造时默认满生命。初始能量为 `None` 时使用实际形态的入场值，`Some(0.)` 表示从零开始。账号层计算静态面板，汇总六个遗器槽位，只传激活的套装。三个可选条目最多容纳两套外圈二件套和一套位面饰品。外圈四件套只传一个四件条目，安装函数同时处理两个档位。
 
-已有手写队友的场景用 `install_units_with_fixed_allies` 传入下标与定义的配对。指定位置使用定义中的面板和资源，其余队友保留手写规则。已有具名角色场景可用 `install_lineup`。运营装备通过 `install_units_with_items` 按转化前的下标取出。
+已有手写队友的场景用 `install_units_with_fixed_allies` 传入下标与定义的配对。指定位置使用定义中的面板和资源，其余队友保留手写规则。已有面板的手写场景可用 `install_lineup`。运营装备通过 `install_units_with_items` 按转化前的下标取出。
 
 `UnitCatalog` 提供本场用到的光锥和套装规则。缺失或重复的编号会使整队装配回滚。装配先完成入场转化和全队角色安装，再按最终友方下标逐人处理。每人先安装光锥，再按套装编号升序安装遗器，然后处理下一人。全队装配完成后绑定队伍联动。前台光锥按角色实际命途激活，后台光锥按后台规则激活。静态面板保留调用方传入的数值。
 
@@ -120,7 +120,17 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
 | 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
 
-手写场景使用显式动作和效果。使用图鉴中的角色时，先按[角色开发与进度](characters.md)选择形态、配置养成和组装阵容。两种场景共用同一套战斗入口。整局接入仍在开发中。
+手写场景使用显式动作和效果。使用图鉴中的角色时，先按[角色开发与进度](characters.md)选择形态、配置养成和组装阵容。两种场景共用同一套战斗入口。运营棋子跨战持久化。整局层在每场战斗装配时重新建立对应关系。
+
+### 实例号与操作位置
+
+[`UnitId`](../../../core/battle/src/model/unit.rs) 在一场战斗内标识一个具体实例。手写场景从零依次编号，顺序为友方、全部波次的敌人、忆灵和按主人排序的变身实体。转阶段、复活、暂离再归队都沿用原编号。另一只同模板敌人、退场后重召的忆灵各有自己的编号。
+
+组装前用 `Scenario::replace_planned_enemies` 依次处理各波敌人。替换保留原位置的编号和计分权重，移除原敌人的专属规则与关联监听。需要跨越阵容转化时，先记下回调给出的跨波次序号，组装完成后再从对应位置读取最终实例号。
+
+例如一名队员对两波各一名敌人，三者编号依次为 0、1、2。队员的忆灵预留 3 号。若第一波就召唤，公开单位列表依次为 0、1、3，此时 `Operation.actor == 2` 对应 `observation.units[2].id == UnitId(3)`。第二波出场后 2 号追加在列表末尾。按 ID 取战果时用 `result.units.iter().find(|unit| unit.id == id)`。
+
+`legal_primary_targets` 按当前可选目标的在场顺序返回 `Vec<UnitId>`。`submit_targeted` 接收其中一个实例号。策略需要最低血量或特定站位时，应读取对应单位的观测值再决定。诊断 JSON 中单位身份用整数，独立轴用名字，计时条用 `{"owner": 0, "key": "countdown"}`。示例见[队伍换波](../../../core/battle/examples/team-waves.json)和[配套操作](../../../core/battle/examples/team-waves-operations.json)。
 
 ## 自动战斗与外部策略
 

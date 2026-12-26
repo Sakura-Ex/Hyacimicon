@@ -7,11 +7,11 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("blade", id, Some(0.))
+    super::build_at(UnitId(1), id, Some(0.))
 }
 fn draft(b: &CharacterBuild, row: BattleRow, n: usize) -> Scenario {
     let mut s = quantum_scene(
-        vec![(unit("peer", 1.), Front), (unit("blade", 100.), row)],
+        vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 100.), row)],
         n,
     );
     super::add_elements(&mut s, &[Element::Wind]);
@@ -43,11 +43,11 @@ fn peer(s: &mut Scenario, effects: Vec<Effect>) {
 fn shard_sword_scales_from_hp_and_recovers_a_point() {
     let mut s = scene(build(1205), Front, 2);
     s.allies[1].stats.attack = 12345.;
-    let r = play(&s, &[(1, Basic, Some("f1"))]);
+    let r = play(&s, &[(1, Basic, Some(UnitId(3)))]);
     close(loss(&r, 0), 0.);
     close(loss(&r, 1), 500.);
-    close(state(&r, "blade").energy, 20.);
-    close(state(&r, "blade").hp, 1000.);
+    close(state(&r, UnitId(1)).energy, 20.);
+    close(state(&r, UnitId(1)).hp, 1000.);
     assert_eq!(r.ally_skill_points, 4);
 }
 
@@ -57,13 +57,13 @@ fn hellscape_keeps_the_turn_and_enhances_three_basics_only() {
         let mut s = scene(build(1205), Front, 4);
         s.max_actions = n + 1;
         let mut steps = vec![(1, Skill, None)];
-        steps.extend(vec![(1, Basic, Some("f1")); n as usize]);
+        steps.extend(vec![(1, Basic, Some(UnitId(3))); n as usize]);
         let r = play(&s, &steps);
         let enhanced = f64::from(n.min(3));
         close(r.elapsed_av, f64::from(n) * 100.);
-        close(state(&r, "blade").hp, 700. - 100. * enhanced);
+        close(state(&r, UnitId(1)).hp, 700. - 100. * enhanced);
         close(
-            state(&r, "blade").energy,
+            state(&r, UnitId(1)).energy,
             30. * enhanced + if n == 4 { 20. } else { 0. },
         );
         close(
@@ -82,8 +82,8 @@ fn low_health_costs_stop_at_one_and_only_count_actual_loss() {
     let mut s = scene(build(1205), Front, 1);
     s.allies[1].initial_hp = 125.;
     s.max_actions = 2;
-    let r = play(&s, &[(1, Skill, None), (1, Basic, Some("f0"))]);
-    let u = state(&r, "blade");
+    let r = play(&s, &[(1, Skill, None), (1, Basic, Some(UnitId(2)))]);
+    let u = state(&r, UnitId(1));
     close(u.hp, 1.);
     close(u.accumulated_hp_loss, 124.);
 }
@@ -100,8 +100,8 @@ fn ultimate_uses_its_own_cost_then_clears_the_ledger() {
         b.initial_energy = Some(130.);
         b.stars = stars;
         let s = scene(b, Front, 4);
-        let r = play(&s, &[(1, Ultimate, Some("f1"))]);
-        let u = state(&r, "blade");
+        let r = play(&s, &[(1, Ultimate, Some(UnitId(3)))]);
+        let u = state(&r, UnitId(1));
         close(u.hp, 1000. - cost);
         close(u.energy, 5.);
         close(u.accumulated_hp_loss, 0.);
@@ -118,8 +118,8 @@ fn low_health_ultimate_sets_half_hp_without_adding_a_loss() {
     b.initial_energy = Some(130.);
     let mut s = scene(b, Front, 1);
     s.allies[1].initial_hp = 100.;
-    let r = play(&s, &[(1, Ultimate, Some("f0"))]);
-    close(state(&r, "blade").hp, 500.);
+    let r = play(&s, &[(1, Ultimate, Some(UnitId(2)))]);
+    close(state(&r, UnitId(1)).hp, 500.);
     close(loss(&r, 0), 1500.);
 }
 
@@ -137,12 +137,12 @@ fn five_separate_attacks_charge_one_follow_up_even_with_two_hits_each() {
     s.max_actions = 5;
     let before = simulate(&s, 42).unwrap();
     close(loss(&before, 0), 0.);
-    close(state(&before, "blade").hp, 600.);
+    close(state(&before, UnitId(1)).hp, 600.);
     s.max_actions = 6;
     let r = simulate(&s, 42).unwrap();
     close(loss(&r, 0), 1300.);
     close(loss(&r, 1), 1300.);
-    close(state(&r, "blade").hp, 850.);
+    close(state(&r, UnitId(1)).hp, 850.);
 }
 
 #[test]
@@ -168,11 +168,11 @@ fn front_turns_heal_and_shield_into_costs_with_a_per_effect_cap() {
         ],
     );
     let r = simulate(&s, 42).unwrap();
-    let u = state(&r, "blade");
+    let u = state(&r, UnitId(1));
     close(u.shield, 0.);
     close(u.hp, 650.);
     close(u.dynamic_values[&"blade.charge".into()], 1.);
-    close(state(&r, "peer").shield, 800.);
+    close(state(&r, UnitId(0)).shield, 800.);
 }
 
 #[test]
@@ -184,8 +184,8 @@ fn front_converts_reduction_to_damage_without_mitigating_incoming_hits() {
     foe.actions = vec![action("strike", vec![damage(120., Target::AllEnemies)])];
     let incoming = simulate(&s, 42).unwrap();
     s.waves[0][0].stats.speed = 1.;
-    let r = play(&s, &[(1, Basic, Some("f0"))]);
-    close(state(&incoming, "blade").hp, 880.);
+    let r = play(&s, &[(1, Basic, Some(UnitId(2)))]);
+    close(state(&incoming, UnitId(1)).hp, 880.);
     close(loss(&r, 0), 500. * 1.75 * 1.5 * 1.25);
 }
 
@@ -200,7 +200,7 @@ fn back_opens_at_half_and_uses_enhanced_basic_without_spending_points() {
         b.stars = stars;
         let s = scene(b, Back, 2);
         let r = simulate(&s, 42).unwrap();
-        let u = state(&r, "blade");
+        let u = state(&r, UnitId(1));
         close(u.hp, 400.);
         close(
             loss(&r, 0) + loss(&r, 1),
@@ -216,7 +216,7 @@ fn back_mirrors_once_per_action_with_a_quarter_hp_ceiling() {
         let mut s = scene(build(120502), Back, 1);
         peer(&mut s, vec![pay(ratio), pay(0.05)]);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "blade").hp, hp);
+        close(state(&r, UnitId(1)).hp, hp);
     }
 }
 
@@ -225,7 +225,7 @@ fn automatic_fixed_seed_all_forms_and_eidolons() {
     for (id, row) in [(1205, Front), (120502, Front), (120502, Back)] {
         for stars in 1..=if id == 1205 { 1 } else { 3 } {
             for rank in 0..=6 {
-                let mut b = CharacterBuild::new("blade", id);
+                let mut b = CharacterBuild::new(UnitId(1), id);
                 b.eidolons = rank;
                 b.stars = stars;
                 let mut s = scene(b, row, 3);
@@ -238,7 +238,8 @@ fn automatic_fixed_seed_all_forms_and_eidolons() {
                 }
                 let r = simulate(&s, 42).unwrap();
                 assert!(
-                    state(&r, "f0").hp + state(&r, "f1").hp + state(&r, "f2").hp < 3e7,
+                    state(&r, UnitId(2)).hp + state(&r, UnitId(3)).hp + state(&r, UnitId(4)).hp
+                        < 3e7,
                     "{id} {row:?} E{rank} {stars}"
                 );
                 assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
@@ -253,8 +254,8 @@ fn first_eidolon_adds_lost_hp_to_the_primary_target_only() {
     b.eidolons = 1;
     let mut s = scene(b, Front, 2);
     s.max_actions = 2;
-    let r = play(&s, &[(1, Skill, None), (1, Basic, Some("f0"))]);
-    close(state(&r, "blade").accumulated_hp_loss, 400.);
+    let r = play(&s, &[(1, Skill, None), (1, Basic, Some(UnitId(2)))]);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 400.);
     close(loss(&r, 0), (1300. + 1.5 * 400.) * 1.4);
     close(loss(&r, 1), 520. * 1.4);
 }
@@ -269,8 +270,8 @@ fn technique_pays_once_and_hits_every_enemy_before_the_first_turn() {
     for i in 0..3 {
         close(loss(&r, i), 400.);
     }
-    close(state(&r, "blade").hp, 800.);
-    close(state(&r, "blade").accumulated_hp_loss, 200.);
+    close(state(&r, UnitId(1)).hp, 800.);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 200.);
 }
 
 #[test]
@@ -290,11 +291,11 @@ fn healing_trace_feeds_the_ultimate_without_lowering_current_hp() {
         }],
     );
     let r = play(&s, &[(0, Basic, None)]);
-    close(state(&r, "blade").hp, 320.);
+    close(state(&r, UnitId(1)).hp, 320.);
     s.max_actions = 2;
-    let r = play(&s, &[(0, Basic, None), (1, Ultimate, Some("f0"))]);
+    let r = play(&s, &[(0, Basic, None), (1, Ultimate, Some(UnitId(2)))]);
     close(loss(&r, 0), 1500. + 1.2 * 30.);
-    close(state(&r, "blade").hp, 500.);
+    close(state(&r, UnitId(1)).hp, 500.);
 }
 
 #[test]
@@ -309,13 +310,13 @@ fn back_recovery_waits_for_the_action_end_and_is_not_a_heal() {
             );
         }
         s.mechanics.register_trigger(Trigger {
-            subject: Some("peer".into()),
-            ..Trigger::new("blade", BattleEvent::ActionEnd, effects)
+            subject: Some(EventId::Unit(UnitId(0))),
+            ..Trigger::new(UnitId(1), BattleEvent::ActionEnd, effects)
         });
         s.mechanics.register_trigger(Trigger {
-            subject: Some("blade".into()),
+            subject: Some(EventId::Unit(UnitId(1))),
             ..Trigger::new(
-                "blade",
+                UnitId(1),
                 BattleEvent::Heal,
                 vec![Effect::Energy {
                     amount: 1.,
@@ -326,7 +327,7 @@ fn back_recovery_waits_for_the_action_end_and_is_not_a_heal() {
         peer(&mut s, vec![]);
         s.max_actions = 1;
         let r = simulate(&s, 42).unwrap();
-        let blade = state(&r, "blade");
+        let blade = state(&r, UnitId(1));
         // 开场先扣 500，第一次耗血停在 1。第二次耗血尚未回满，无生命可再扣。
         close(blade.accumulated_hp_loss, 999.);
         close(blade.hp, 1000.);
@@ -349,7 +350,7 @@ fn back_low_hp_recovers_then_uses_a_free_ultimate_and_resets_loss() {
         s.allies[0].stats.speed = 500.;
         s.max_actions = 3;
         let r = simulate(&s, 42).unwrap();
-        let u = state(&r, "blade");
+        let u = state(&r, UnitId(1));
         close(u.hp, 1000.);
         close(u.accumulated_hp_loss, 0.);
         close(loss(&r, 0), (2000. + 1.6 * 1000.) * 1.75 * 1.5 * 1.5);
@@ -366,7 +367,7 @@ fn front_takes_the_full_hit_before_it_spends_a_free_recovery_attack() {
     foe.actions = vec![action("fatal", vec![damage(999., Target::AllEnemies)])];
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    let u = state(&r, "blade");
+    let u = state(&r, UnitId(1));
     close(u.hp, 900.);
     close(u.dynamic_values[&"blade.extra_remaining".into()], 1.);
     close(u.dynamic_values[&"blade.charge".into()], 1.);
@@ -385,15 +386,15 @@ fn combined_reductions_convert_once_and_leave_team_defense_in_place() {
     foe.actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
     let incoming = simulate(&s, 42).unwrap();
     s.waves[0][0].stats.speed = 1.;
-    let r = play(&s, &[(1, Basic, Some("f0"))]);
-    close(state(&incoming, "blade").hp, 900.);
-    close(state(&incoming, "peer").hp, 940.);
+    let r = play(&s, &[(1, Basic, Some(UnitId(2)))]);
+    close(state(&incoming, UnitId(1)).hp, 900.);
+    close(state(&incoming, UnitId(0)).hp, 940.);
     close(loss(&r, 0), 500. * 1.75 * 1.5 * 1.4);
 }
 
 #[test]
 fn free_ultimate_request_neither_spends_energy_nor_requires_a_full_bar() {
-    let mut s = quantum_scene(vec![(unit("caster", 100.), Front)], 1);
+    let mut s = quantum_scene(vec![(unit(UnitId(0), 100.), Front)], 1);
     let mut ult = action("ult", vec![damage(55., Target::AllEnemies)]);
     ult.kind = Ultimate;
     ult.energy_cost = 100.;
@@ -401,7 +402,7 @@ fn free_ultimate_request_neither_spends_energy_nor_requires_a_full_bar() {
     s.allies[0].actions.push(ult);
     s.allies[0].initial_energy = 12.;
     s.mechanics.triggers.push(Trigger {
-        owner: "caster".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::BattleStart,
         subject: None,
         action: None,
@@ -416,7 +417,7 @@ fn free_ultimate_request_neither_spends_energy_nor_requires_a_full_bar() {
     });
     let r = simulate(&s, 42).unwrap();
     close(loss(&r, 0), 55.);
-    close(state(&r, "caster").energy, 12.);
+    close(state(&r, UnitId(0)).energy, 12.);
     close(r.elapsed_av, 0.);
     assert_eq!(r.ally_skill_points, 0);
 }
@@ -434,7 +435,7 @@ fn sixth_eidolon_launches_after_four_hits_with_extra_damage() {
     let r = simulate(&s, 42).unwrap();
     close(loss(&r, 0), (1430. + 500.) * 1.2);
     close(r.elapsed_av, 80.);
-    close(state(&r, "blade").hp, 1000.);
+    close(state(&r, UnitId(1)).hp, 1000.);
 }
 
 #[test]
@@ -448,7 +449,7 @@ fn skill_returns_to_the_same_decision_without_starting_another_turn() {
         s.max_actions = 2;
         if extra {
             s.mechanics.triggers.push(Trigger {
-                owner: "blade".into(),
+                owner: EventId::Unit(UnitId(1)),
                 event: BattleEvent::BattleStart,
                 subject: None,
                 action: None,
@@ -463,9 +464,9 @@ fn skill_returns_to_the_same_decision_without_starting_another_turn() {
             });
         }
         s.mechanics.triggers.push(Trigger {
-            owner: "blade".into(),
+            owner: EventId::Unit(UnitId(1)),
             event: BattleEvent::ExtraTurnStart,
-            subject: Some("blade".into()),
+            subject: Some(EventId::Unit(UnitId(1))),
             action: None,
             uses: 0,
             expires_on: None,
@@ -519,12 +520,12 @@ fn first_trace_keeps_half_the_capped_loss_after_ultimate() {
     b.traces.b1 = true;
     b.initial_energy = Some(130.);
     let s = scene(b, Front, 1);
-    let r = play(&s, &[(1, Ultimate, Some("f0"))]);
+    let r = play(&s, &[(1, Ultimate, Some(UnitId(2)))]);
     close(
-        state(&r, "blade").dynamic_values[&"blade.loss".into()],
+        state(&r, UnitId(1)).dynamic_values[&"blade.loss".into()],
         250.,
     );
-    close(state(&r, "blade").accumulated_hp_loss, 0.);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 0.);
 }
 
 #[test]
@@ -533,7 +534,7 @@ fn back_ultimate_requires_the_health_trigger_even_at_full_energy() {
     b.initial_energy = Some(130.);
     let s = scene(b, Back, 1);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "blade").hp, 400.);
+    close(state(&r, UnitId(1)).hp, 400.);
     close(loss(&r, 0), 1700. * 1.75 * 1.5 * 1.4);
 }
 
@@ -547,13 +548,13 @@ fn ready_ultimate_can_interrupt_hellscape_then_resume_enhanced_basic() {
         &s,
         &[
             (1, Skill, None),
-            (1, Ultimate, Some("f0")),
-            (1, Basic, Some("f0")),
+            (1, Ultimate, Some(UnitId(2))),
+            (1, Basic, Some(UnitId(2))),
         ],
     );
     close(r.elapsed_av, 100.);
-    close(state(&r, "blade").hp, 400.);
-    close(state(&r, "blade").energy, 35.);
+    close(state(&r, UnitId(1)).hp, 400.);
+    close(state(&r, UnitId(1)).energy, 35.);
     close(loss(&r, 0), (1500. + 1.2 * 500. + 1300.) * 1.4);
 }
 
@@ -563,8 +564,8 @@ fn fourth_rank_triggers_when_hp_reaches_half_from_above() {
     b.eidolons = 4;
     b.initial_energy = Some(130.);
     let s = scene(b, Front, 1);
-    let r = play(&s, &[(1, Ultimate, Some("f0"))]);
-    close(state(&r, "blade").max_hp, 1200.);
+    let r = play(&s, &[(1, Ultimate, Some(UnitId(2)))]);
+    close(state(&r, UnitId(1)).max_hp, 1200.);
 }
 
 #[test]
@@ -576,7 +577,7 @@ fn front_charged_attack_after_five_actions_costs_hp_and_cannot_charge_itself() {
     s.waves[0][0].actions = vec![action("multi", vec![damage(5., Target::AllEnemies); 3])];
     s.max_actions = 6;
     let r = simulate(&s, 42).unwrap();
-    let u = state(&r, "blade");
+    let u = state(&r, UnitId(1));
     close(u.hp, 825.);
     close(u.dynamic_values[&"blade.charge".into()], 0.);
     close(loss(&r, 0), 1300. * 1.75 * 1.5 * 1.2);
@@ -587,7 +588,7 @@ fn back_charge_counts_entry_and_four_enhanced_basics_then_follows_before_another
     let mut s = scene(build(120502), Back, 1);
     s.max_actions = 5;
     let r = simulate(&s, 42).unwrap();
-    let u = state(&r, "blade");
+    let u = state(&r, UnitId(1));
     // 四次普攻后剩 100 生命，追击先耗血至 1。三段伤害结束后才回满并获得增伤。
     close(u.hp, 1000.);
     close(loss(&r, 0), (4. * 1700. + 1800.) * 1.4 * 1.75 * 1.5);
@@ -608,7 +609,7 @@ fn front_rechecks_full_charge_without_interrupting_an_open_turn() {
         s.allies[1].initial_hp = 800.;
         s.mechanics
             .dynamic_values
-            .get_mut("blade")
+            .get_mut(&UnitId(1))
             .unwrap()
             .insert("blade.charge".into(), 4.);
         s.waves[0][0].stats.speed = 500.;
@@ -620,13 +621,13 @@ fn front_rechecks_full_charge_without_interrupting_an_open_turn() {
             }
             s.mechanics.register_trigger(Trigger {
                 uses: 1,
-                subject: Some("f0".into()),
-                ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+                subject: Some(EventId::Unit(UnitId(2))),
+                ..Trigger::new(UnitId(2), BattleEvent::ActionEnd, vec![lock])
             });
             s.mechanics.register_trigger(Trigger {
-                subject: Some("f0".into()),
+                subject: Some(EventId::Unit(UnitId(2))),
                 ..Trigger::new(
-                    "peer",
+                    UnitId(0),
                     BattleEvent::TurnStart,
                     vec![Effect::RemoveModifier {
                         id: "cw/status/restraint".into(),
@@ -640,7 +641,7 @@ fn front_rechecks_full_charge_without_interrupting_an_open_turn() {
         // 第二次敌方回合开始时解控。已开始的自然回合先执行，追击随后消费满层。
         assert_eq!(r.actions, 5);
         close(
-            state(&r, "blade").dynamic_values[&"blade.charge".into()],
+            state(&r, UnitId(1)).dynamic_values[&"blade.charge".into()],
             if control { 2. } else { 3. },
         );
         close(loss(&r, 0), 4095.);
@@ -658,7 +659,7 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     s.allies[1].initial_hp = 800.;
     s.mechanics
         .dynamic_values
-        .get_mut("blade")
+        .get_mut(&UnitId(1))
         .unwrap()
         .insert("blade.charge".into(), 3.);
     s.waves[0][0].stats.speed = 333.;
@@ -681,13 +682,13 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     }
     s.mechanics.register_trigger(Trigger {
         uses: 1,
-        subject: Some("f0".into()),
-        ..Trigger::new("peer", BattleEvent::ActionEnd, vec![block])
+        subject: Some(EventId::Unit(UnitId(2))),
+        ..Trigger::new(UnitId(0), BattleEvent::ActionEnd, vec![block])
     });
     s.mechanics.register_trigger(Trigger {
         uses: 1,
-        subject: Some("f0".into()),
-        ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+        subject: Some(EventId::Unit(UnitId(2))),
+        ..Trigger::new(UnitId(2), BattleEvent::ActionEnd, vec![lock])
     });
     peer(
         &mut s,
@@ -701,7 +702,7 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     assert_eq!(blocked.actions, 2);
     close(loss(&blocked, 0), 0.);
     close(
-        state(&blocked, "blade").dynamic_values[&"blade.charge".into()],
+        state(&blocked, UnitId(1)).dynamic_values[&"blade.charge".into()],
         4.,
     );
     // 第二份限制在敌方回合结束后仍生效，到队友行动结束时才解除。
@@ -717,7 +718,7 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     let recovered = simulate(&s, 42).unwrap();
     assert_eq!(recovered.actions, 3);
     close(
-        state(&recovered, "blade").dynamic_values[&"blade.charge".into()],
+        state(&recovered, UnitId(1)).dynamic_values[&"blade.charge".into()],
         0.,
     );
     assert!(loss(&recovered, 0) > 0.);
@@ -735,9 +736,9 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
         .insert("hidden".into(), hidden);
     s.mechanics.register_trigger(Trigger {
         uses: 1,
-        subject: Some("f0".into()),
+        subject: Some(EventId::Unit(UnitId(2))),
         ..Trigger::new(
-            "f0",
+            UnitId(2),
             BattleEvent::ActionEnd,
             vec![Effect::AddModifier {
                 id: "hidden".into(),
@@ -749,14 +750,14 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     let waiting = simulate(&s, 42).unwrap();
     assert_eq!(waiting.actions, 2);
     close(
-        state(&waiting, "blade").dynamic_values[&"blade.charge".into()],
+        state(&waiting, UnitId(1)).dynamic_values[&"blade.charge".into()],
         4.,
     );
     s.max_av = 65.;
     let visible = simulate(&s, 42).unwrap();
     assert_eq!(visible.actions, 4);
     close(
-        state(&visible, "blade").dynamic_values[&"blade.charge".into()],
+        state(&visible, UnitId(1)).dynamic_values[&"blade.charge".into()],
         0.,
     );
     assert!(loss(&visible, 0) > 0.);
@@ -768,17 +769,17 @@ fn back_charge_resumes_after_unlock_before_the_next_turn() {
     // 开场和队友耗血的镜像各贡献一点，合计满五点。
     s.mechanics
         .dynamic_values
-        .get_mut("blade")
+        .get_mut(&UnitId(1))
         .unwrap()
         .insert("blade.charge".into(), 3.);
     peer(&mut s, vec![pay(0.1)]);
     s.max_av = 41.;
     s.max_actions = 5;
-    super::block_follow_until(&mut s, "blade", BattleEvent::BattleStart, None, "peer");
+    super::block_follow_until(&mut s, UnitId(1), BattleEvent::BattleStart, None, UnitId(0));
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 2);
     close(
-        state(&r, "blade").dynamic_values[&"blade.charge".into()],
+        state(&r, UnitId(1)).dynamic_values[&"blade.charge".into()],
         0.,
     );
     assert!(loss(&r, 0) > 0.);
@@ -791,7 +792,7 @@ fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
         s.allies[1].initial_hp = 750.;
         s.mechanics
             .dynamic_values
-            .get_mut("blade")
+            .get_mut(&UnitId(1))
             .unwrap()
             .insert("blade.charge".into(), 3.);
         let hide = restrict_turn(
@@ -803,9 +804,9 @@ fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
         );
         peer(&mut s, vec![hide, pay(0.25)]);
         let show = Trigger {
-            subject: Some("peer".into()),
+            subject: Some(EventId::Unit(UnitId(0))),
             ..Trigger::new(
-                "peer",
+                UnitId(0),
                 BattleEvent::ActionEnd,
                 vec![Effect::RevokeModifier {
                     id: "cw/status/hidden".into(),
@@ -822,7 +823,7 @@ fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
         for limit in [2, 5] {
             s.max_actions = limit;
             let r = simulate(&s, 42).unwrap();
-            let blade = state(&r, "blade");
+            let blade = state(&r, UnitId(1));
             close(
                 blade.dynamic_values[&"blade.back.pending_ultimate".into()],
                 0.,

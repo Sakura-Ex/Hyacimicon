@@ -126,9 +126,9 @@ impl Ultimate {
             remaining: LEFT.id(),
             finish: classify(b, finish),
         });
-        scene.add_trigger(hook(
+        scene.add_trigger(own_hook(
+            b.owner,
             BattleEvent::ActionEnd,
-            Some(&b.owner),
             Some(ULT),
             self.cleanup,
         ));

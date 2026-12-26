@@ -336,9 +336,9 @@ fn automatic(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(
     register(scene, COVERED, vec![], None, 1, false)?;
     for event in [BattleEvent::NormalTurnStartEnd, BattleEvent::ExtraTurnStart] {
         scene.add_trigger(Trigger {
-            subject: Some(input.owner.clone()),
+            subject: Some(input.owner.into()),
             ..Trigger::new(
-                "",
+                input.owner,
                 event,
                 vec![
                     grant(COVERED, SelfUnit),
@@ -454,8 +454,8 @@ pub(crate) fn install_kit(
         opening.push(grant(PEARLS, SelfUnit));
     }
     scene.add_trigger(Trigger {
-        subject: Some(input.owner.clone()),
-        ..Trigger::new("", BattleEvent::Death, vec![revoke(ZONE)])
+        subject: Some(input.owner.into()),
+        ..Trigger::new(input.owner, BattleEvent::Death, vec![revoke(ZONE)])
     });
     let mut clear = vec![revoke(FIELD), revoke(PENDING)];
     if share {
@@ -463,23 +463,23 @@ pub(crate) fn install_kit(
         clear.push(revoke(SHARE));
         for event in [BattleEvent::MemospriteEnter, BattleEvent::Revive] {
             scene.add_trigger(Trigger::new(
-                "",
+                input.owner,
                 event,
                 vec![when(has(ZONE, SelfUnit), share_pearls())],
             ));
         }
     }
     scene.add_trigger(Trigger {
-        subject: Some(input.owner.clone()),
+        subject: Some(input.owner.into()),
         ..Trigger::new(
-            "",
+            input.owner,
             BattleEvent::TurnStart,
             vec![when(absent(ZONE, SelfUnit), clear)],
         )
     });
     for event in [BattleEvent::EnemyEntered, BattleEvent::EnemyPhaseChanged] {
         scene.add_trigger(Trigger::new(
-            "",
+            input.owner,
             event,
             vec![when(has(ZONE, SelfUnit), vec![grant(FIELD, EventTarget)])],
         ));
@@ -499,7 +499,7 @@ pub(crate) fn install_kit(
         );
     }
     scene.add_trigger(Trigger::new(
-        "",
+        input.owner,
         BattleEvent::BeforeFirstHit,
         vec![when(
             Condition::EventSourceInTeam,
@@ -514,7 +514,7 @@ pub(crate) fn install_kit(
             .collect(),
     };
     scene.add_trigger(Trigger::new(
-        "",
+        input.owner,
         BattleEvent::DamageResolved,
         vec![when(
             all(vec![
@@ -577,7 +577,7 @@ pub(crate) fn install_kit(
     };
     for event in [BattleEvent::AfterAttack, BattleEvent::NormalTurnStartEnd] {
         scene.add_trigger(Trigger::new(
-            "",
+            input.owner,
             event,
             vec![when(has(ZONE, SelfUnit), vec![flush.clone()])],
         ));

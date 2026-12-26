@@ -104,8 +104,8 @@ fn skill(b: &CharacterBuild, abyss: f64) -> Action {
 
 fn trigger(b: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: String::new(),
-        subject: (event == BattleEvent::TurnStart).then(|| b.owner.clone()),
+        owner: b.owner.into(),
+        subject: (event == BattleEvent::TurnStart).then(|| b.owner.into()),
         event,
         action: None,
         uses: 0,

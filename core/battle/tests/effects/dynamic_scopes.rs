@@ -44,7 +44,7 @@ fn add(left: Expression, right: Expression) -> Expression {
 #[test]
 fn repeated_ability_and_nested_template_invocations_isolate_same_slot_counters() {
     use DynamicScope::{Ability, TaskTemplate};
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "skill",
         vec![Effect::Repeat {
@@ -93,15 +93,15 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_slot_counters()
             )],
         }],
     )];
-    let mut s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     s.mechanics
         .dynamic_values
-        .insert("a".into(), [("_count".into(), 90.0)].into());
+        .insert(UnitId(0), [("_count".into(), 90.0)].into());
     s.max_actions = 1;
     let input = s;
     for trace in [false, true] {
         let r = simulate(&input, 0, trace).unwrap();
-        let a = state(&r, "a");
+        let a = state(&r, UnitId(0));
         close(a.energy, 10.0);
         assert_eq!(
             a.dynamic_values.get(&ValueKey::from("snapshot")),
@@ -131,7 +131,7 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_slot_counters()
 #[test]
 fn inner_missing_value_never_falls_through_to_outer_frame_or_persistent_storage() {
     use DynamicScope::Ability;
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "skill",
         vec![frame(
@@ -153,10 +153,10 @@ fn inner_missing_value_never_falls_through_to_outer_frame_or_persistent_storage(
             ],
         )],
     )];
-    let mut s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
     s.mechanics
         .dynamic_values
-        .insert("a".into(), [("_count".into(), 99.0)].into());
+        .insert(UnitId(0), [("_count".into(), 99.0)].into());
     assert_eq!(
         simulate(&s, 0, false).unwrap_err(),
         "unresolved Ability dynamic slot 0"
@@ -179,9 +179,9 @@ fn frame_is_unavailable_after_invocation_and_cannot_be_created_by_a_write() {
             "no active Ability dynamic scope for owner",
         ),
     ] {
-        let mut a = unit("a", 100.0);
+        let mut a = unit(UnitId(0), 100.0);
         a.actions = vec![action("skill", effects)];
-        let s = scenario(vec![a], vec![vec![unit("e", 1.0)]]);
+        let s = scenario(vec![a], vec![vec![unit(UnitId(1), 1.0)]]);
         assert_eq!(simulate(&s, 0, false).unwrap_err(), expected);
     }
 }
@@ -189,7 +189,7 @@ fn frame_is_unavailable_after_invocation_and_cannot_be_created_by_a_write() {
 #[test]
 fn another_owner_cannot_read_the_callers_active_ability_frame() {
     use DynamicScope::Ability;
-    let mut a = unit("a", 100.0);
+    let mut a = unit(UnitId(0), 100.0);
     a.actions = vec![action(
         "skill",
         vec![frame(
@@ -197,11 +197,14 @@ fn another_owner_cannot_read_the_callers_active_ability_frame() {
             vec![set(Ability, num(4.0)), damage(1.0, Target::AbilityTarget)],
         )],
     )];
-    let mut s = scenario(vec![a, unit("b", 1.0)], vec![vec![unit("e", 1.0)]]);
+    let mut s = scenario(
+        vec![a, unit(UnitId(1), 1.0)],
+        vec![vec![unit(UnitId(2), 1.0)]],
+    );
     s.mechanics.triggers.push(Trigger {
-        owner: "b".into(),
+        owner: EventId::Unit(UnitId(1)),
         event: BattleEvent::Hit,
-        subject: Some("a".into()),
+        subject: Some(EventId::Unit(UnitId(0))),
         action: None,
         uses: 1,
         effects: vec![copy("stolen".into(), read(Ability))],

@@ -205,7 +205,7 @@ pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     kit: &Kit,
-    id: &str,
+    id: UnitId,
 ) -> Result<(), String> {
     for key in [COUNT, RATE, AMOUNT] {
         scene.set_variable(key, 0.)?;
@@ -248,7 +248,7 @@ pub(super) fn install(
     listen(
         scene,
         BattleEvent::Death,
-        Some(&b.owner),
+        Some(b.owner),
         vec![
             remove(FIELD, Target::DefeatedSelf),
             remove(RES_DOWN, Target::EnemyAuraRecipients),
@@ -257,7 +257,7 @@ pub(super) fn install(
     listen(
         scene,
         BattleEvent::Revive,
-        Some(&b.owner),
+        Some(b.owner),
         vec![when(
             has(DRAGON, OwnedMemosprite),
             vec![
@@ -319,7 +319,7 @@ pub(super) fn install(
         scene.ensure_base_speed(scene.unit().stats.speed);
         register(scene, SPEED, Some((Property::SpeedAddedRatio, 0.4)))?;
         opening.push(speed());
-        listen(scene, BattleEvent::HpChanged, Some(&b.owner), vec![speed()]);
+        listen(scene, BattleEvent::HpChanged, Some(b.owner), vec![speed()]);
     }
     if b.eidolons >= 4 {
         register(
@@ -332,7 +332,7 @@ pub(super) fn install(
         listen(
             scene,
             BattleEvent::Death,
-            Some(&b.owner),
+            Some(b.owner),
             vec![Effect::RevokeModifier { id: HEAL.into() }],
         );
         listen(

@@ -24,7 +24,7 @@ fn base() -> Scenario {
 
 fn prepare(base: &Scenario, stars: u8) -> Scenario {
     let mut s = base.clone();
-    let mut blade = CharacterBuild::new("hero", 120502);
+    let mut blade = CharacterBuild::new(s.allies[0].id, 120502);
     blade.stars = stars;
     s.install_lineup(&[blade], TeamBuild::default()).unwrap();
     s

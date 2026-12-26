@@ -77,6 +77,11 @@ const PERFORMER: Growth = Growth {
 };
 
 impl CharacterRegistration {
+    /// 白厄的前台形态创建独立变身实体，后台直接使用常驻形态。
+    pub(super) fn installs_transformation(&self, row: BattleRow) -> bool {
+        self.base_id == PHAINON.base_id && row == BattleRow::Front
+    }
+
     pub(super) fn trial_levels(&self) -> SkillLevels {
         let mut levels = SkillLevels::default();
         if let Some(level) = self.growth.trial_elation {

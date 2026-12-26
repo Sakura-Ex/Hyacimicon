@@ -54,7 +54,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn set_shield_bonuses(&mut self, key: u32, bonuses: ShieldBonuses) {
         self.mechanics
             .shield_bonuses
-            .entry(self.allies[self.index].id.clone())
+            .entry(self.allies[self.index].id)
             .or_default()
             .insert(key, bonuses);
     }
@@ -66,9 +66,7 @@ impl CharacterSetup<'_> {
             .iter()
             .chain(m.memosprites.iter().map(|sprite| &sprite.unit))
         {
-            m.base_defense
-                .entry(unit.id.clone())
-                .or_insert(unit.stats.defense);
+            m.base_defense.entry(unit.id).or_insert(unit.stats.defense);
         }
     }
 
@@ -90,15 +88,14 @@ impl CharacterSetup<'_> {
     /// 按实际前台顺序补齐附伤所需的属性，保留手写队员和各波敌人已有的数值。
     pub(crate) fn prepare_front_elements(
         &mut self,
-        elements: &BTreeMap<String, Element>,
+        elements: &BTreeMap<UnitId, Element>,
         fallback: Element,
     ) -> Vec<(usize, Element)> {
         let mut front = Vec::new();
         for (i, ally) in self.allies.iter().enumerate() {
             if self.mechanics.line_row(i) == Some(BattleRow::Front) {
                 let element = elements.get(&ally.id).copied().unwrap_or(fallback);
-                self.mechanics
-                    .prepare_element(&ally.id, self.waves, element);
+                self.mechanics.prepare_element(ally.id, self.waves, element);
                 front.push((i, element));
             }
         }

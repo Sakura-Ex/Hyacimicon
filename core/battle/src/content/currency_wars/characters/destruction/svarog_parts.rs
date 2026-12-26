@@ -59,7 +59,7 @@ fn fraction(target: Target, ratio: f64) -> Expr {
 }
 
 fn summon(
-    owner: &str,
+    owner: UnitId,
     action: ActionKey,
     slot: usize,
     speed: f64,
@@ -67,7 +67,7 @@ fn summon(
 ) -> TraditionalSummon {
     TraditionalSummon {
         id: format!("{}/{owner}/{slot}", action.name()),
-        owner: owner.into(),
+        owner,
         speed,
         action: Action {
             id: action.into(),

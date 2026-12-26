@@ -137,7 +137,7 @@ fn statuses(
     Ok(())
 }
 
-fn own(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn own(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
         subject: Some(owner.into()),
         ..Trigger::new(owner, event, effects)
@@ -146,10 +146,10 @@ fn own(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 
 /// 二魂在自然回合开始时重置。一次扩散可按击破人数多次延长计时条，额外回合只申请一次。
 fn on_hit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, permanent: bool) {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let mut rewards = vec![];
     if b.eidolons >= 2 {
-        scene.add_trigger(own(&owner, BattleEvent::TurnStart, vec![EXTRA.set(n(0.))]));
+        scene.add_trigger(own(owner, BattleEvent::TurnStart, vec![EXTRA.set(n(0.))]));
         rewards.push(when(
             compare(EXTRA.read(), Comparison::Equal, 0.),
             vec![
@@ -186,7 +186,7 @@ fn on_hit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, permanent: bool) {
             };
             scene.add_trigger(Trigger {
                 action: Some(action.into()),
-                ..Trigger::new(&owner, event, vec![when(source, rewards.clone())])
+                ..Trigger::new(owner, event, vec![when(source, rewards.clone())])
             });
         }
     }
@@ -202,7 +202,7 @@ pub(super) fn install(
     scene.declare_variable(REMAINING_AV)?;
     scene.set_variable(DELAYS, 0.)?;
     scene.set_variable(EXTRA, 0.)?;
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let mut opening = vec![];
     if b.traces.b3 {
         opening.push(grant(CONVERSION, SelfUnit));
@@ -212,7 +212,7 @@ pub(super) fn install(
     } else {
         opening.push(grant(GUARD, SelfUnit));
         scene.add_trigger(own(
-            &owner,
+            owner,
             BattleEvent::HpChanged,
             vec![when(
                 Condition::Not {
@@ -222,17 +222,17 @@ pub(super) fn install(
             )],
         ));
         scene.add_trigger(own(
-            &owner,
+            owner,
             BattleEvent::Death,
             vec![timer(n(0.)), remove(COMBUSTION)],
         ));
         scene.add_trigger(Trigger::on_timer(
-            &owner,
+            owner,
             TIMER,
             vec![remove(COMBUSTION), grant(GUARD, SelfUnit)],
         ));
     }
-    scene.add_trigger(own(&owner, BattleEvent::Revive, opening.clone()));
+    scene.add_trigger(own(owner, BattleEvent::Revive, opening.clone()));
     let energy = Expr::TargetEnergy { target: SelfUnit };
     opening.push(when(
         compare(energy.clone(), Comparison::Less, 120.),
@@ -243,7 +243,7 @@ pub(super) fn install(
     ));
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     scene.add_trigger(own(
-        &owner,
+        owner,
         BattleEvent::EnergyGained,
         vec![when(
             compare(energy, Comparison::GreaterEqual, 240.),

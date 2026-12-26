@@ -8,7 +8,7 @@ fn with_panel(mode: InheritanceMode, stats: &[Stat]) -> Scenario {
     s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
     s.mechanics.memosprites[0].currency_wars = Some(CurrencyWarsPanel::default());
     s.mechanics.memosprite_inheritance.insert(
-        "sprite".into(),
+        UnitId(2),
         stats
             .iter()
             .map(|&stat| inheritance(InheritedStat::CurrencyWars(stat), mode))
@@ -42,7 +42,7 @@ fn strength_tracks_owner_speed_and_sprite_bonuses_preserve_snapshot() {
             .extend([own, damage(20., Target::AllEnemies)]);
         // 主人从 10 档升至 20 档，继承一半，忆灵第二次命中另有 20%。
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "enemy").hp, 1000. - expected);
+        close(state(&r, UnitId(1)).hp, 1000. - expected);
     }
 }
 
@@ -71,10 +71,10 @@ fn correction_strength_independent_bonus_and_reduction_keep_their_own_factors() 
     e.actions = vec![action("aoe", vec![damage(40., Target::AllEnemies)])];
     let r = simulate(&s, 42).unwrap();
     // 20 × 1.5 强度 × 1.2 补正 × (2 自身独立倍率 + 0.25 继承增幅)。
-    close(state(&r, "enemy").hp, 919.);
+    close(state(&r, UnitId(1)).hp, 919.);
     // 40 × 0.75 × (1 - 0.6 × 0.5)。
-    close(state(&r, "sprite").hp, 79.);
-    close(state(&r, "sprite").damage_reduction, 0.475);
+    close(state(&r, UnitId(2)).hp, 79.);
+    close(state(&r, UnitId(2)).damage_reduction, 0.475);
 }
 
 #[test]

@@ -61,15 +61,15 @@ pub(crate) struct Skills {
     pub borrow: f64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
     derive(serde::Deserialize, serde::Serialize),
     serde(deny_unknown_fields)
 )]
 pub struct YaoGuang {
-    pub(crate) owner: String,
-    pub(crate) ally_elements: BTreeMap<String, Element>,
+    pub(crate) owner: UnitId,
+    pub(crate) ally_elements: BTreeMap<UnitId, Element>,
     pub(crate) rank: u8,
     pub(crate) reactions: Reactions,
     /// 后台心灵感应使用阿哈二魂档。升格状态在附伤和终结技各自结算时判断。
@@ -111,7 +111,7 @@ impl YaoGuang {
         let scale = |level| 0.1 + 0.01 * growth(level);
         let bounce = scale(l.elation + e3 + e5);
         Self {
-            owner: b.owner.clone(),
+            owner: b.owner,
             rank: b.eidolons,
             basic: 3. * basic,
             splash: basic,
@@ -127,7 +127,11 @@ impl YaoGuang {
             speed_trace: b.traces.b1,
             crit_damage: if b.traces.b2 { 0.6 } else { 0. },
             extend: b.traces.b3,
-            ..Self::default()
+            ally_elements: BTreeMap::new(),
+            reactions: Reactions::default(),
+            enhanced_manifold: false,
+            axis_speed: 0.,
+            own_elation: 0.,
         }
     }
 
@@ -146,7 +150,7 @@ impl YaoGuang {
 impl AttackBonus for YaoGuang {
     fn additional(
         &self,
-        attacker: &str,
+        attacker: UnitId,
         banger: f64,
         spent_sp: bool,
         promoted: &dyn Fn() -> bool,
@@ -160,7 +164,7 @@ impl AttackBonus for YaoGuang {
         };
         Some(Additional {
             action: FORTUNE,
-            element: *self.ally_elements.get(attacker)?,
+            element: *self.ally_elements.get(&attacker)?,
             ratio: self.talent * self.fortune_multiplier(promoted()),
             repeats,
             all_targets,

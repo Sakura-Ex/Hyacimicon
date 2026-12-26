@@ -226,14 +226,14 @@ fn listeners(
     counters: &[VariableKey],
     extra: Vec<Effect>,
 ) {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let own = |event, effects| Trigger {
-        subject: Some(owner.clone()),
-        ..Trigger::new(&owner, event, effects)
+        subject: Some(owner.into()),
+        ..Trigger::new(owner, event, effects)
     };
     for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
         scene.add_trigger(Trigger::new(
-            &owner,
+            owner,
             event,
             vec![
                 grant(TALENT, TeamAuraRecipients),
@@ -265,7 +265,7 @@ fn listeners(
     death.extend([revoke(TALENT), revoke(SONG), revoke(DAMAGE), timer(0.)]);
     scene.add_trigger(own(BattleEvent::Death, death));
     close.push(Effect::ActImmediately);
-    scene.add_trigger(Trigger::on_timer(&owner, TIME, close));
+    scene.add_trigger(Trigger::on_timer(owner, TIME, close));
 
     // 天赋每次完整攻击结算一次，二魂额外回能在协奏外也生效。
     let mut attack = vec![
@@ -279,7 +279,7 @@ fn listeners(
         attack.push(when(active(CONCERTO), extra));
     }
     scene.add_trigger(Trigger::new(
-        &owner,
+        owner,
         BattleEvent::AttackCompleted,
         vec![when(Condition::EventSourceInTeam, attack)],
     ));

@@ -10,15 +10,17 @@ use battle_core::{
 };
 use BattleRow::{Back, Front};
 
+const TRIBBIE: UnitId = UnitId(0);
+
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("t", id, Some(0.))
+    super::build_at(TRIBBIE, id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = super::quantum_scene(
         vec![
-            (unit("t", 100.), row),
-            (unit("a", 90.), Front),
-            (unit("b", 1.), Front),
+            (unit(TRIBBIE, 100.), row),
+            (unit(UnitId(1), 90.), Front),
+            (unit(UnitId(2), 1.), Front),
         ],
         n,
     );
@@ -27,7 +29,7 @@ fn raw(row: BattleRow, n: usize) -> Scenario {
     for u in &s.waves[0] {
         s.mechanics
             .natural_weaknesses
-            .insert(u.id.clone(), vec![Element::Quantum]);
+            .insert(u.id, vec![Element::Quantum]);
     }
     s
 }
@@ -46,9 +48,9 @@ fn ult(rank: u8, n: usize) -> Scenario {
     b.eidolons = rank;
     scene(b, Front, n)
 }
-const U: (usize, ActionKind, Option<&str>) = (0, ActionKind::Ultimate, None);
-const A: (usize, ActionKind, Option<&str>) = (1, ActionKind::Basic, None);
-const S: (usize, ActionKind, Option<&str>) = (0, ActionKind::Skill, None);
+const U: (usize, ActionKind, Option<UnitId>) = (0, ActionKind::Ultimate, None);
+const A: (usize, ActionKind, Option<UnitId>) = (1, ActionKind::Basic, None);
+const S: (usize, ActionKind, Option<UnitId>) = (0, ActionKind::Skill, None);
 fn give_ult(s: &mut Scenario, i: usize) {
     let mut u = action("assist", vec![damage(10., Target::AllEnemies)]);
     u.kind = ActionKind::Ultimate;
@@ -59,11 +61,16 @@ fn give_ult(s: &mut Scenario, i: usize) {
 #[test]
 fn basic_is_a_chosen_hp_blast() {
     let s = scene(build(1403), Front, 4);
-    let r = play(&s, &[(0, ActionKind::Basic, Some("f2"))]);
-    for (f, d) in [("f0", 0.), ("f1", 150.), ("f2", 300.), ("f3", 150.)] {
+    let r = play(&s, &[(0, ActionKind::Basic, Some(UnitId(5)))]);
+    for (f, d) in [
+        (UnitId(3), 0.),
+        (UnitId(4), 150.),
+        (UnitId(5), 300.),
+        (UnitId(6), 150.),
+    ] {
         close(loss(&r, f), d);
     }
-    close(state(&r, "t").energy, 20.);
+    close(state(&r, TRIBBIE).energy, 20.);
     assert_eq!(r.ally_skill_points, 4);
 }
 #[test]
@@ -71,8 +78,8 @@ fn skill_pays_once_and_grants_team_penetration() {
     let mut s = scene(build(1403), Front, 1);
     s.max_actions = 2;
     let r = play(&s, &[S, A]);
-    close(loss(&r, "f0"), 24.8);
-    close(state(&r, "t").energy, 30.);
+    close(loss(&r, UnitId(3)), 24.8);
+    close(state(&r, TRIBBIE).energy, 30.);
     assert_eq!(r.ally_skill_points, 2);
 }
 #[test]
@@ -80,8 +87,8 @@ fn technique_grants_numinosity_before_first_basic() {
     let mut b = build(1403);
     b.technique = true;
     let s = scene(b, Front, 1);
-    let r = play(&s, &[(0, ActionKind::Basic, Some("f0"))]);
-    close(loss(&r, "f0"), 372.);
+    let r = play(&s, &[(0, ActionKind::Basic, Some(UnitId(3)))]);
+    close(loss(&r, UnitId(3)), 372.);
     assert_eq!(r.ally_skill_points, 4);
 }
 #[test]
@@ -90,17 +97,17 @@ fn ultimate_opens_zone_before_its_own_damage_and_concentrates_on_one_enemy() {
     s.waves[0][0].initial_hp -= 10.;
     s.waves[0][2].initial_hp -= 20.;
     let r = play(&s, &[U]);
-    close(loss(&r, "f0"), 400.);
-    close(loss(&r, "f2"), 410.);
-    close(loss(&r, "f1"), 390. + 3. * 156.);
-    close(state(&r, "t").energy, 5.);
+    close(loss(&r, UnitId(3)), 400.);
+    close(loss(&r, UnitId(5)), 410.);
+    close(loss(&r, UnitId(4)), 390. + 3. * 156.);
+    close(state(&r, TRIBBIE).energy, 5.);
 }
 #[test]
 fn second_eidolon_adds_one_instance_and_amplifies_all_instances() {
     for (e, additional) in [(0, 120.), (2, 2. * 120. * 1.2)] {
         let r = play(&ult(e, 1), &[U]);
         let base = (300. + additional) * 1.3;
-        close(loss(&r, "f0"), if e == 0 { base } else { base * 1.24 });
+        close(loss(&r, UnitId(3)), if e == 0 { base } else { base * 1.24 });
     }
 }
 #[test]
@@ -110,7 +117,7 @@ fn trace_three_counts_unique_targets_instead_of_hits() {
     let mut s = scene(b, Front, 3);
     s.max_actions = 2;
     let r = play(&s, &[S, A]);
-    close(state(&r, "t").energy, 30. + 30. + 3. * 1.5);
+    close(state(&r, TRIBBIE).energy, 30. + 30. + 3. * 1.5);
 }
 #[test]
 fn trace_two_scales_with_the_whole_party() {
@@ -119,7 +126,7 @@ fn trace_two_scales_with_the_whole_party() {
     b.initial_energy = Some(120.);
     let s = scene(b, Front, 1);
     let r = play(&s, &[U]);
-    close(state(&r, "t").max_hp, 1270.);
+    close(state(&r, TRIBBIE).max_hp, 1270.);
 }
 #[test]
 fn trace_two_uses_participant_hp_without_renumbering_the_roster() {
@@ -130,23 +137,21 @@ fn trace_two_uses_participant_hp_without_renumbering_the_roster() {
     b.traces.b2 = true;
     b.initial_energy = Some(120.);
     s.install_lineup_with_fixed_allies(
-        &[b, CharacterBuild::new("a", 140202)],
+        &[b, CharacterBuild::new(UnitId(1), 140202)],
         TeamBuild::default(),
     )
     .unwrap();
     assert_eq!(
-        s.roster()
-            .map(|(i, u)| (i, u.id.as_str()))
-            .collect::<Vec<_>>(),
-        [(0, "t"), (1, "a"), (2, "b")]
+        s.roster().map(|(i, u)| (i, u.id)).collect::<Vec<_>>(),
+        [(0, TRIBBIE), (1, UnitId(1)), (2, UnitId(2))]
     );
     assert_eq!(s.participants().map(|(i, _)| i).collect::<Vec<_>>(), [0, 2]);
     assert!(!s.is_participant(3));
-    assert!(s.add_light_speed_propeller("a").is_err());
-    s.add_light_speed_propeller("b").unwrap();
+    assert!(s.add_light_speed_propeller(UnitId(1)).is_err());
+    s.add_light_speed_propeller(UnitId(2)).unwrap();
     let r = play(&s, &[U]);
     // 缇宝与 b 各有 1000 生命，不参战的队友不计入 9% 转化。
-    close(state(&r, "t").max_hp, 1180.);
+    close(state(&r, TRIBBIE).max_hp, 1180.);
 }
 
 #[test]
@@ -164,8 +169,8 @@ fn two_allies_have_distinct_follow_up_allowances() {
             (2, ActionKind::Ultimate, None),
         ],
     );
-    close(loss(&r, "f0"), 20. + 180. + 180. * 1.72);
-    close(state(&r, "t").energy, 10.);
+    close(loss(&r, UnitId(3)), 20. + 180. + 180. * 1.72);
+    close(state(&r, TRIBBIE).energy, 10.);
 }
 #[test]
 fn same_ally_cannot_trigger_twice_until_tribbie_uses_ultimate() {
@@ -174,12 +179,12 @@ fn same_ally_cannot_trigger_twice_until_tribbie_uses_ultimate() {
     s.max_actions = 3;
     let a = (1, ActionKind::Ultimate, None);
     let r = play(&s, &[a, a]);
-    close(loss(&r, "f0"), 200.);
+    close(loss(&r, UnitId(3)), 200.);
     s.max_actions = 5;
     let r = play(&s, &[a, U, a]);
     // 连续插入终结技先于已入队的两次追击结算。
-    close(loss(&r, "f0"), 10. + 546. + 169. + 2. * 390.);
-    close(state(&r, "t").energy, 15.);
+    close(loss(&r, UnitId(3)), 10. + 546. + 169. + 2. * 390.);
+    close(state(&r, TRIBBIE).energy, 15.);
 }
 
 fn war(stars: u8, row: BattleRow, n: usize) -> Scenario {
@@ -192,9 +197,9 @@ fn front_skill_uses_star_penetration_and_manual_sp() {
     for (stars, p) in [(1, 0.24), (2, 0.30), (3, 0.45)] {
         let mut s = war(stars, Front, 1);
         s.max_actions = 2;
-        assert!(!s.mechanics.automatic_allies.contains("t"));
+        assert!(!s.mechanics.automatic_allies.contains(&TRIBBIE));
         let r = play(&s, &[S, A]);
-        close(loss(&r, "f0"), 20. * (1. + p));
+        close(loss(&r, UnitId(3)), 20. * (1. + p));
         assert_eq!(r.ally_skill_points, 2);
     }
 }
@@ -203,26 +208,28 @@ fn backline_opens_for_free_and_charges_per_front_attack_and_distinct_victim() {
     for n in [1, 3] {
         let mut s = war(1, Back, n);
         s.max_actions = 2;
-        assert!(s.mechanics.automatic_allies.contains("t"));
+        assert!(s.mechanics.automatic_allies.contains(&TRIBBIE));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "t").energy, 30. + 2. + n as f64);
+        close(state(&r, TRIBBIE).energy, 30. + 2. + n as f64);
         assert_eq!(r.ally_skill_points, 3);
-        close(loss(&r, "f0"), 24.8);
+        close(loss(&r, UnitId(3)), 24.8);
     }
 }
 #[test]
 fn opening_skill_and_fourth_eidolon_include_a_temporarily_untargetable_frontliner() {
     let mut s = raw(Back, 1);
     let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
-    s.mechanics
-        .register_trigger_at(-90, Trigger::new("a", BattleEvent::BattleStart, vec![hide]));
+    s.mechanics.register_trigger_at(
+        -90,
+        Trigger::new(UnitId(1), BattleEvent::BattleStart, vec![hide]),
+    );
     let mut b = build(140302);
     b.eidolons = 4;
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s.max_av = 1.;
     let r = simulate(&s, 42).unwrap();
-    let effects = &state(&r, "a").modifiers;
+    let effects = &state(&r, UnitId(1)).modifiers;
     for id in ["cw/status/hide", "tribbie.team", "tribbie.e4"] {
         assert!(effects.iter().any(|m| m.id == id), "{id} {effects:?}");
     }
@@ -234,11 +241,11 @@ fn revelation_gives_phainon_one_coreflame_for_the_whole_team_skill() {
     s.mechanics.currency_wars.clear();
     s.allies[1].actions.clear();
     super::add_elements(&mut s, &[Element::Physical]);
-    let p = super::build_at("a", 1408, Some(0.));
+    let p = super::build_at(UnitId(1), 1408, Some(0.));
     s.install_lineup_with_fixed_allies(&[build(1403), p], TeamBuild::default())
         .unwrap();
     let r = play(&s, &[S]);
-    assert_eq!(state(&r, "a").ultimate_resource, Some(1.));
+    assert_eq!(state(&r, UnitId(1)).ultimate_resource, Some(1.));
 }
 
 #[test]
@@ -255,9 +262,9 @@ fn backline_opening_fills_the_last_thirty_energy_and_automatically_casts() {
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, 0.);
-        close(state(&r, "t").energy, 5.);
+        close(state(&r, TRIBBIE).energy, 5.);
         close(
-            loss(&r, "f0"),
+            loss(&r, UnitId(3)),
             1000. * (hit + extra) * strength * 1.5 * (1. + pen) * 1.3,
         );
     }
@@ -292,8 +299,8 @@ fn trace_two_updates_when_an_ally_gains_max_hp_during_zone() {
         stacks: Expression::Constant { value: 1. },
     }];
     let r = play(&s, &[U, S, A]);
-    close(state(&r, "a").max_hp, 1500.);
-    close(state(&r, "t").max_hp, 1315.);
+    close(state(&r, UnitId(1)).max_hp, 1500.);
+    close(state(&r, TRIBBIE).max_hp, 1315.);
 }
 
 #[test]
@@ -302,10 +309,10 @@ fn zone_only_selects_among_attacked_targets() {
     s.waves[0][0].initial_hp = 50000.;
     s.max_actions = 3;
     s.allies[1].actions[0].effects = vec![damage(10., Target::AbilityTarget); 2];
-    let r = play(&s, &[U, S, (1, ActionKind::Basic, Some("f0"))]);
-    close(loss(&r, "f1"), 390. + 2. * 156.);
+    let r = play(&s, &[U, S, (1, ActionKind::Basic, Some(UnitId(3)))]);
+    close(loss(&r, UnitId(4)), 390. + 2. * 156.);
     close(
-        50000. - state(&r, "f0").hp,
+        50000. - state(&r, UnitId(3)).hp,
         390. + (20. + 120.) * 1.24 * 1.3,
     );
 }
@@ -316,7 +323,7 @@ fn rocket_parts_reject_legacy_values_on_either_row_and_leave_the_template_intact
         let mut s = raw(row, 1);
         s.mechanics
             .dynamic_values
-            .entry("t".into())
+            .entry(TRIBBIE)
             .or_default()
             .insert("tribbie.parts".into(), 7.);
         let error = super::rejected_install(&mut s, |s| {
@@ -343,21 +350,24 @@ fn the_triggering_ultimate_completes_the_fifth_rocket_before_follow_up() {
             amount: 50.,
         });
     let steps = [
-        (0, ActionKind::Basic, Some("f0")),
+        (0, ActionKind::Basic, Some(UnitId(3))),
         (1, ActionKind::Ultimate, None),
     ];
     let first = play(&s, &steps[..1]);
     close(
-        state(&first, "t").dynamic_values[&"tribbie.parts".into()],
+        state(&first, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
         9.,
     );
     s.max_actions = 3;
     let r = play(&s, &steps);
     close(
-        loss(&r, "f0") - loss(&first, "f0"),
+        loss(&r, UnitId(3)) - loss(&first, UnitId(3)),
         10. + 1000. * 1.75 * 1.5 * (0.18 + 5. * 0.09),
     );
-    close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
+    close(
+        state(&r, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
+        1.,
+    );
 }
 
 #[test]
@@ -373,14 +383,17 @@ fn a_lethal_rocket_does_not_redirect_later_missiles() {
         play(&s, &[(1, ActionKind::Ultimate, None)])
     };
     let reference = fire(None);
-    let hits = [loss(&reference, "f0"), loss(&reference, "f1")];
+    let hits = [loss(&reference, UnitId(3)), loss(&reference, UnitId(4))];
     // 四枚火箭中至少两枚飞向同一名敌人。
     let fragile = usize::from(hits[1] > hits[0]);
     let survivor = 1 - fragile;
     let r = fire(Some(fragile));
-    assert!(!state(&r, &format!("f{fragile}")).alive);
-    close(loss(&r, &format!("f{survivor}")), hits[survivor]);
-    close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
+    assert!(!state(&r, UnitId(3 + fragile)).alive);
+    close(loss(&r, UnitId(3 + survivor)), hits[survivor]);
+    close(
+        state(&r, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
+        1.,
+    );
 }
 
 #[test]
@@ -393,7 +406,7 @@ fn rockets_use_opening_parts_and_spend_them_on_first_follow_up() {
         s.max_actions = 2;
         let r = play(&s, &[(1, ActionKind::Ultimate, None)]);
         close(
-            loss(&r, "f0"),
+            loss(&r, UnitId(3)),
             10. + 1000. * ratio * strength * 1.5 * (1. + f64::from(parts / 2) * 0.5),
         );
     }
@@ -426,7 +439,7 @@ fn extra_height_increases_the_teams_lucky_hit_damage() {
         s.max_actions = 2;
         let r = play(&s, &[S, A]);
         close(
-            loss(&r, "f0"),
+            loss(&r, UnitId(3)),
             20. * 1.24 * (2. + 0.15 + 0.15 * f64::from(layers)),
         );
     }
@@ -438,7 +451,7 @@ fn sixth_eidolon_triggers_follow_up_on_own_ultimate() {
     s.max_actions = 2;
     let r = play(&s, &[U]);
     close(r.elapsed_av, 0.);
-    close(state(&r, "t").energy, 10.);
+    close(state(&r, TRIBBIE).energy, 10.);
 }
 
 #[test]
@@ -446,30 +459,30 @@ fn next_wave_is_selected_if_the_triggering_ultimate_kills_every_enemy() {
     let mut s = scene(build(1403), Front, 1);
     give_ult(&mut s, 1);
     let mut next = s.waves[0][0].clone();
-    next.id = "next".into();
+    next.id = UnitId(4);
     s.mechanics
         .element_profiles
-        .insert("next".into(), s.mechanics.element_profiles["f0"].clone());
+        .insert(UnitId(4), s.mechanics.element_profiles[&UnitId(3)].clone());
     s.waves.push(vec![next]);
     s.waves[0][0].initial_hp = 5.;
     s.max_actions = 2;
     let r = play(&s, &[(1, ActionKind::Ultimate, None)]);
-    close(loss(&r, "next"), 180.);
+    close(loss(&r, UnitId(4)), 180.);
 }
 
 #[test]
 fn zone_follows_the_party_to_new_enemies() {
     let mut s = ult(0, 1);
     let mut next = s.waves[0][0].clone();
-    next.id = "next".into();
+    next.id = UnitId(4);
     s.mechanics
         .element_profiles
-        .insert("next".into(), s.mechanics.element_profiles["f0"].clone());
+        .insert(UnitId(4), s.mechanics.element_profiles[&UnitId(3)].clone());
     s.waves.push(vec![next]);
     s.waves[0][0].initial_hp = 5.;
     s.max_actions = 3;
     let r = play(&s, &[U, S, A]);
-    close(loss(&r, "next"), (20. + 120.) * 1.24 * 1.3);
+    close(loss(&r, UnitId(4)), (20. + 120.) * 1.24 * 1.3);
 }
 
 #[test]
@@ -479,12 +492,12 @@ fn auto_maintains_three_turn_skill_but_manual_can_refresh() {
     s.max_actions = 4;
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.ally_skill_points, 3);
-    close(state(&r, "t").energy, 100.);
-    close(loss(&r, "f0"), 2. * 300. * 1.24);
+    close(state(&r, TRIBBIE).energy, 100.);
+    close(loss(&r, UnitId(3)), 2. * 300. * 1.24);
     s.max_actions = 2;
     let r = play(&s, &[S, S]);
     assert_eq!(r.ally_skill_points, 1);
-    close(state(&r, "t").energy, 60.);
+    close(state(&r, TRIBBIE).energy, 60.);
 }
 
 #[test]
@@ -493,7 +506,7 @@ fn zone_ends_at_second_tribbie_turn_start() {
     s.max_actions = 5;
     let r = play(&s, &[U, S, A, S, A]);
     close(
-        loss(&r, "f0"),
+        loss(&r, UnitId(3)),
         546. + (20. + 120.) * 1.24 * 1.3 + 20. * 1.24,
     );
 }
@@ -503,7 +516,7 @@ fn first_eidolon_concentrates_the_whole_attacks_damage_including_overkill() {
     let mut s = ult(1, 2);
     s.waves[0][1].initial_hp = 1.;
     let r = play(&s, &[U]);
-    close(loss(&r, "f0"), 390. + 312. + (390. * 2. + 312.) * 0.24);
+    close(loss(&r, UnitId(3)), 390. + 312. + (390. * 2. + 312.) * 0.24);
 }
 
 #[test]
@@ -512,7 +525,7 @@ fn backline_never_takes_a_natural_turn() {
     s.max_actions = 4;
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 3. * 10000. / 90.);
-    close(state(&r, "t").energy, 39.);
+    close(state(&r, TRIBBIE).energy, 39.);
 }
 
 #[test]
@@ -537,9 +550,12 @@ fn backline_rockets_spend_all_parts_then_credit_the_follow_up_once() {
     s.allies[1].initial_energy = 50.;
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
-    close(loss(&r, "f0"), 10. + 5. * 180. * 1.75 * 1.5 * 1.24);
-    close(state(&r, "t").energy, 38.);
-    close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
+    close(loss(&r, UnitId(3)), 10. + 5. * 180. * 1.75 * 1.5 * 1.24);
+    close(state(&r, TRIBBIE).energy, 38.);
+    close(
+        state(&r, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
+        1.,
+    );
 }
 #[test]
 fn sixth_eidolon_spends_the_ultimate_replenishment_before_earning_one_part() {
@@ -551,13 +567,16 @@ fn sixth_eidolon_spends_the_ultimate_replenishment_before_earning_one_part() {
         let mut s = scene(b, Front, 1);
         let first = play(&s, &[U]);
         close(
-            state(&first, "t").dynamic_values[&"tribbie.parts".into()],
+            state(&first, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
             cap,
         );
         s.max_actions = 2;
         let r = play(&s, &[U]);
-        close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
-        assert!(loss(&r, "f0") > loss(&first, "f0"));
+        close(
+            state(&r, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
+            1.,
+        );
+        assert!(loss(&r, UnitId(3)) > loss(&first, UnitId(3)));
     }
 }
 
@@ -569,7 +588,10 @@ fn ultimate_caps_parts_before_a_teammate_triggers_rockets() {
         b.initial_energy = Some(120.);
         let s = scene(b, Front, 1);
         let r = play(&s, &[U]);
-        close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], cap);
+        close(
+            state(&r, TRIBBIE).dynamic_values[&"tribbie.parts".into()],
+            cap,
+        );
     }
 }
 
@@ -578,8 +600,8 @@ fn trace_three_excludes_tribbie_herself() {
     let mut b = build(1403);
     b.traces.b3 = true;
     let s = scene(b, Front, 3);
-    let r = play(&s, &[(0, ActionKind::Basic, Some("f1"))]);
-    close(state(&r, "t").energy, 50.);
+    let r = play(&s, &[(0, ActionKind::Basic, Some(UnitId(4)))]);
+    close(state(&r, TRIBBIE).energy, 50.);
 }
 
 #[test]
@@ -610,8 +632,8 @@ fn front_ignores_backline_ultimate_for_follow_up_quota() {
         .unwrap();
     s.max_actions = 2;
     let r = play(&s, &[(1, ActionKind::Ultimate, None), S]);
-    close(loss(&r, "f0"), 10.);
-    close(state(&r, "t").energy, 30.);
+    close(loss(&r, UnitId(3)), 10.);
+    close(state(&r, TRIBBIE).energy, 30.);
 }
 
 #[test]
@@ -632,7 +654,10 @@ fn fourth_eidolon_defense_ignore_tracks_the_skill_variant() {
         } else {
             play(&s, &[S, A])
         };
-        close(loss(&r, "f0"), 20. * 1.24 * independent / (2. - ignore));
+        close(
+            loss(&r, UnitId(3)),
+            20. * 1.24 * independent / (2. - ignore),
+        );
     }
 }
 
@@ -644,7 +669,7 @@ fn sixth_eidolon_amplifies_the_follow_up_not_the_allied_ultimate() {
     give_ult(&mut s, 1);
     s.max_actions = 2;
     let r = play(&s, &[(1, ActionKind::Ultimate, None)]);
-    close(loss(&r, "f0"), 10. + 198. * 8.29);
+    close(loss(&r, UnitId(3)), 10. + 198. * 8.29);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -657,8 +682,8 @@ fn replay_preserves_dormant_axis_and_manual_refresh_rules() {
         let a = simulate(&s, 42).unwrap();
         let b = simulate(&restored, 42).unwrap();
         close(a.elapsed_av, b.elapsed_av);
-        close(state(&a, "t").energy, state(&b, "t").energy);
-        for id in ["f0", "f1", "f2"] {
+        close(state(&a, TRIBBIE).energy, state(&b, TRIBBIE).energy);
+        for id in [UnitId(3), UnitId(4), UnitId(5)] {
             close(loss(&a, id), loss(&b, id));
         }
     }

@@ -4,7 +4,7 @@
 mod mutation;
 use super::ResourceId;
 use crate::model::performers::Counters;
-use crate::model::Mechanics;
+use crate::model::{Mechanics, UnitId};
 use crate::variables::{ValueKey, VariableId, VariableLayout};
 use std::{collections::BTreeMap, ops::Index, sync::Arc};
 
@@ -42,14 +42,14 @@ impl Index<ResourceId> for DynamicValues {
 }
 
 impl DynamicValues {
-    pub(in crate::engine) fn for_owner(mechanics: &Mechanics, owner: &str) -> Self {
-        let layout = mechanics.variable_keys.get(owner).cloned();
+    pub(in crate::engine) fn for_owner(mechanics: &Mechanics, owner: UnitId) -> Self {
+        let layout = mechanics.variable_keys.get(&owner).cloned();
         let mut values = Self {
             slots: vec![None; layout.as_ref().map_or(0, VariableLayout::len)],
             layout,
             ..Self::default()
         };
-        if let Some(initial) = mechanics.dynamic_values.get(owner) {
+        if let Some(initial) = mechanics.dynamic_values.get(&owner) {
             for (key, &value) in initial {
                 let slot = values.reserve(key);
                 values.write(slot, value);
@@ -114,7 +114,7 @@ impl DynamicValues {
     /// 初值缺失、键重复或与私有槽冲突时，持有者的状态保持原样。
     pub(in crate::engine) fn bind(
         &mut self,
-        owner: &str,
+        owner: UnitId,
         mut state: Counters,
     ) -> Result<(), String> {
         let keys = state.keys();
@@ -240,6 +240,7 @@ impl DynamicValues {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::UnitId;
 
     #[test]
     fn registered_counters_keep_local_order_and_clone_independently() {
@@ -252,7 +253,7 @@ mod tests {
             (ordinary.clone(), 3.),
         ]));
         values
-            .bind("actor", Counters::new(&["late", "early"]))
+            .bind(UnitId(0), Counters::new(&["late", "early"]))
             .unwrap();
         let first = ResourceId::new(0);
         assert_eq!(values[first], 1.25);
@@ -268,7 +269,7 @@ mod tests {
         assert_eq!(snapshot[&ordinary], 3.);
         assert_eq!(snapshot, branch.into_map());
         assert!(values
-            .bind("actor", Counters::new(&["early", "late"]))
+            .bind(UnitId(0), Counters::new(&["early", "late"]))
             .is_err());
     }
 
@@ -278,15 +279,15 @@ mod tests {
         let key = VariableKey::new(2, "hero/count");
         let other = VariableKey::new(2, "ally/count");
         let mut rules = Mechanics::default();
-        for (owner, k) in [("hero", key), ("ally", other)] {
+        for (owner, k) in [(UnitId(8), key), (UnitId(1), other)] {
             rules.register_variable_key(owner, k).unwrap();
             rules.dynamic_values.insert(
-                owner.into(),
+                owner,
                 ValueMap::from([(k.into(), 0.), ("legacy".into(), 4.)]),
             );
         }
-        let mut hero = DynamicValues::for_owner(&rules, "hero");
-        let ally = DynamicValues::for_owner(&rules, "ally");
+        let mut hero = DynamicValues::for_owner(&rules, UnitId(8));
+        let ally = DynamicValues::for_owner(&rules, UnitId(1));
         let id = crate::variables::VariableId::new(2);
         let hero_key = ValueKey::from(key);
         let ally_key = ValueKey::from(other);
@@ -347,7 +348,7 @@ mod tests {
         let original = ValueMap::from([("x".into(), 1.), ("y".into(), 2.)]);
         for keys in [&["x", "x"][..], &["x", "missing"][..]] {
             let mut v = DynamicValues::from(original.clone());
-            assert!(v.bind("a", Counters::new(keys)).is_err());
+            assert!(v.bind(UnitId(0), Counters::new(keys)).is_err());
             assert_eq!(v.into_map(), original);
         }
     }

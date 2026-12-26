@@ -360,17 +360,17 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
         statuses.insert(DOT_VULNERABILITY, debuff);
     }
 
-    let trigger = |event, subject: Option<&str>, effects| Trigger {
-        owner: String::new(),
+    let trigger = |event, subject: Option<UnitId>, effects| Trigger {
+        owner: input.owner.into(),
         event,
-        subject: subject.map(str::to_owned),
+        subject: subject.map(Into::into),
         action: None,
         uses: 0,
         effects,
         expires_on: None,
         duration: 0,
     };
-    let owner = Some(input.owner.as_str());
+    let owner = Some(input.owner);
     let mut triggers = Vec::new();
     let mut opening = Vec::new();
     let mut team = Vec::new();

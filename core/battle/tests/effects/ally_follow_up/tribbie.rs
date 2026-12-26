@@ -31,7 +31,7 @@ fn mark(order: TargetOrder, amount: f64) -> Effect {
 fn attack(effects: Vec<Effect>, response: Vec<Effect>) -> Scenario {
     let mut s = scene(effects);
     s.max_actions = 1;
-    s.mechanics.triggers = vec![hook("hunter", AfterAttack, Some("ally"), response)];
+    s.mechanics.triggers = vec![hook(UnitId(1), AfterAttack, Some(UnitId(0)), response)];
     s
 }
 
@@ -67,9 +67,9 @@ fn tribbies_additional_damage_compares_locking_once_with_reselecting_per_hit() {
     let mut s = attack(vec![sweep()], vec![]);
     s.waves[0][0].initial_hp = 960.;
     s.waves[0][1].initial_hp = 900.;
-    for id in ["hunter", "a", "b", "c"] {
+    for id in [UnitId(1), UnitId(2), UnitId(3), UnitId(4)] {
         s.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: [(Quantum, 0.)].into(),
                 resistance: [(Quantum, 0.)].into(),
@@ -86,15 +86,15 @@ fn tribbies_additional_damage_compares_locking_once_with_reselecting_per_hit() {
         let r = simulate(&s, 7).unwrap();
         #[cfg(feature = "diagnostics")]
         let r = battle_core::diagnostics::simulate(&s, 7, true).unwrap();
-        close(state(&r, "a").hp, hp_a);
-        close(state(&r, "b").hp, hp_b);
-        close(state(&r, "c").hp, 1000.);
+        close(state(&r, UnitId(2)).hp, hp_a);
+        close(state(&r, UnitId(3)).hp, hp_b);
+        close(state(&r, UnitId(4)).hp, 1000.);
         assert_eq!(r.actions, 1);
         #[cfg(feature = "diagnostics")]
         assert_eq!(
             r.events
                 .iter()
-                .filter(|e| e.kind == "damage" && e.actor == "hunter")
+                .filter(|e| e.kind == "damage" && e.actor == EventId::Unit(UnitId(1)))
                 .map(|e| e.attack_type)
                 .collect::<Vec<_>>(),
             [Some(AttackType::Direct); 2]
@@ -113,7 +113,7 @@ fn current_hp_maximum_hp_and_health_ratio_choose_different_units() {
             mark(LowestHpRatio, 4.),
         ],
     );
-    s.waves[0].push(unit("d", 1.));
+    s.waves[0].push(unit(UnitId(5), 1.));
     for (enemy, (hp, max)) in
         s.waves[0]
             .iter_mut()
@@ -123,7 +123,12 @@ fn current_hp_maximum_hp_and_health_ratio_choose_different_units() {
         enemy.stats.max_hp = max;
     }
     let r = simulate(&s, 7).unwrap();
-    for (id, energy) in [("a", 1.), ("b", 2.), ("c", 0.), ("d", 4.)] {
+    for (id, energy) in [
+        (UnitId(2), 1.),
+        (UnitId(3), 2.),
+        (UnitId(4), 0.),
+        (UnitId(5), 4.),
+    ] {
         close(state(&r, id).energy, energy);
     }
 }
@@ -155,23 +160,23 @@ fn formation_breaks_ties_and_both_listeners_keep_the_outer_frozen_prefix() {
     s.mechanics.triggers.insert(
         0,
         hook(
-            "ally",
+            UnitId(0),
             AfterAttack,
-            Some("ally"),
+            Some(UnitId(0)),
             vec![damage(1., Target::AllEnemies), mark(HighestHp, 1.)],
         ),
     );
     s.mechanics.triggers.push(hook(
-        "ally",
+        UnitId(0),
         AfterAttack,
-        Some("hunter"),
+        Some(UnitId(1)),
         vec![mark(HighestHp, 4.)],
     ));
     let r = simulate(&s, 7).unwrap();
-    close(state(&r, "a").energy, 3.);
-    close(state(&r, "b").energy, 0.);
-    close(state(&r, "c").energy, 4.);
-    close(state(&r, "ally").energy, 0.);
+    close(state(&r, UnitId(2)).energy, 3.);
+    close(state(&r, UnitId(3)).energy, 0.);
+    close(state(&r, UnitId(4)).energy, 4.);
+    close(state(&r, UnitId(0)).energy, 0.);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -182,13 +187,13 @@ fn strict_draws_exclude_missed_dead_and_forbidden_targets_and_skip_empty_pools()
         ScenarioFile,
     };
     use serde_json::json;
-    let play = |s: &Scenario, target: Option<&str>| -> Result<BattleResult, String> {
+    let play = |s: &Scenario, target: Option<UnitId>| -> Result<BattleResult, String> {
         let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap())?;
         let draws: Vec<_> = target
             .into_iter()
             .map(|id| {
                 json!({
-                    "step":1, "actor":"hunter", "action":"strike",
+                    "step":1, "actor":1, "action":"strike",
                     "result":{"kind":"formation","target":id}
                 })
             })
@@ -196,17 +201,20 @@ fn strict_draws_exclude_missed_dead_and_forbidden_targets_and_skip_empty_pools()
         let script: ReplayScript = serde_json::from_value(json!({
             "schema_version":1, "steps":[
                 {"point":"insert","choice":{"kind":"skip"}},
-                {"point":"normal_turn","choice":{"kind":"action","actor":"ally","action":"strike"}}
+                {"point":"normal_turn","choice":{"kind":"action","actor":0,"action":"strike"}}
             ], "random_outcomes":draws
         }))
         .unwrap();
         Ok(replay(&file, 42, &script)?.battle_result().clone())
     };
     let mut s = attack(vec![sweep()], vec![mark(TargetOrder::Random, 8.)]);
-    assert!(play(&s, Some("c"))
+    assert!(play(&s, Some(UnitId(4)))
         .unwrap_err()
         .contains("illegal formation target"));
-    close(state(&play(&s, Some("a")).unwrap(), "a").energy, 8.);
+    close(
+        state(&play(&s, Some(UnitId(2))).unwrap(), UnitId(2)).energy,
+        8.,
+    );
 
     // a 上限最高但已死，b 先入选再被禁选。c 尚可选，却从未被命中。
     s.waves[0][0].stats.max_hp = 2000.;
@@ -225,19 +233,19 @@ fn strict_draws_exclude_missed_dead_and_forbidden_targets_and_skip_empty_pools()
         mark(TargetOrder::Random, 8.),
     ];
     let r = play(&s, None).unwrap();
-    assert!(!state(&r, "a").alive);
-    close(state(&r, "b").energy, 3.);
-    close(state(&r, "c").energy, 0.);
+    assert!(!state(&r, UnitId(2)).alive);
+    close(state(&r, UnitId(3)).energy, 3.);
+    close(state(&r, UnitId(4)).energy, 0.);
 }
 
 #[test]
 fn only_direct_after_attack_callbacks_on_the_attackers_side_can_select_recipients() {
     for (owner, event) in [
-        ("ally", BattleEvent::Hit),
-        ("hunter", BattleEvent::AttackSegmentEnd),
-        ("ally", BattleEvent::EnergyGained),
-        ("hunter", BattleEvent::EnergyGained),
-        ("a", AfterAttack),
+        (UnitId(0), BattleEvent::Hit),
+        (UnitId(1), BattleEvent::AttackSegmentEnd),
+        (UnitId(0), BattleEvent::EnergyGained),
+        (UnitId(1), BattleEvent::EnergyGained),
+        (UnitId(2), AfterAttack),
     ] {
         let mut s = attack(
             vec![sweep()],
@@ -263,10 +271,15 @@ fn talent_selects_own_completed_hits_and_rejects_friendly_scope() {
     s.waves[0][0].initial_hp = 400.;
     let mark = damage_mark(&mut s, "cw/focus/ally/mark", 0.1);
     let response = choose(HighestHp, mark);
-    s.mechanics.triggers = vec![hook("ally", AfterAttack, Some("ally"), vec![response])];
+    s.mechanics.triggers = vec![hook(
+        UnitId(0),
+        AfterAttack,
+        Some(UnitId(0)),
+        vec![response],
+    )];
     let r = simulate(&s, 42).unwrap();
-    assert_eq!(state(&r, "b").modifiers[0].id, "cw/focus/ally/mark");
-    for other in ["a", "c"] {
+    assert_eq!(state(&r, UnitId(3)).modifiers[0].id, "cw/focus/ally/mark");
+    for other in [UnitId(2), UnitId(4)] {
         assert!(state(&r, other).modifiers.is_empty());
     }
     let Effect::WithTargets { selection, .. } = &mut s.mechanics.triggers[0].effects[0] else {

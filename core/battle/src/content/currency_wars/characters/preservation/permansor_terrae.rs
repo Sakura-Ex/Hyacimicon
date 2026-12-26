@@ -71,20 +71,16 @@ fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     }
 }
 fn listener(
+    owner: UnitId,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<UnitId>,
     action: Option<ActionKey>,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
-        owner: String::new(),
-        event,
-        subject: subject.map(String::from),
+        subject: subject.map(Into::into),
         action: action.map(Into::into),
-        uses: 0,
-        effects,
-        expires_on: None,
-        duration: 0,
+        ..Trigger::new(owner, event, effects)
     }
 }
 fn advance(fraction: f64) -> Effect {
@@ -215,7 +211,7 @@ fn skill(shield: Effect, scored: bool, has_cyrene: bool) -> Action {
 
 /// 龙灵先驱散再加盾，随后发动一次四段追击。同袍的附伤沿用自己的属性和暴击。
 fn spirit(
-    front_elements: &[(usize, Element)],
+    front_elements: impl Iterator<Item = (UnitId, Element)>,
     shield: Effect,
     ratio: f64,
     input: &CharacterBuild,
@@ -242,10 +238,10 @@ fn spirit(
             2.. => 2.,
             _ => 1.,
         };
-    for &(i, element) in front_elements {
+    for (id, element) in front_elements {
         // BattleEventOwner 从 AllTeamMemberWithUnselectable 中查找同袍。
         attack.push(allies(
-            TargetArea::AllyIncludingUnselectable(i),
+            TargetArea::AllyIncludingUnselectable(id),
             vec![when(
                 has_bond(ContextTarget),
                 vec![Effect::AdditionalDamage {
@@ -268,7 +264,7 @@ fn spirit(
         attack.push(when(
             blessed(DRAGON),
             vec![allies(
-                TargetArea::AllyIncludingUnselectable(i),
+                TargetArea::AllyIncludingUnselectable(id),
                 vec![when(
                     has_bond(ContextTarget),
                     vec![Effect::AdditionalDamage {
@@ -406,8 +402,11 @@ pub(crate) fn install(
     } else {
         shield(spirit_amount)
     };
+    let companions = front_elements
+        .into_iter()
+        .map(|(index, element)| (scene.allies()[index].id, element));
     let spirit_action = spirit(
-        &front_elements,
+        companions,
         spirit_shield,
         [1., 2., 4.][star],
         input,
@@ -422,18 +421,18 @@ pub(crate) fn install(
     scene
         .add_summon(TraditionalSummon {
             id: SPIRIT.into(),
-            owner: scene.owner().into(),
+            owner: scene.owner(),
             speed: [220., 280., 340.][star],
             action: spirit_action,
         })
         .map_err(|_| duplicate)?;
     // Base_Tingyun_CompareDPT 的标签默认值为 0.1，DamageCarry 指数为 2。
-    for (id, score) in &team.input.scores {
+    for (&id, score) in &team.input.scores {
         let weight = score.damage_carry.max(0.).powi(2) * score.damage_need_attack.unwrap_or(0.1);
         if !weight.is_finite() {
             return Err("invalid comrade weight".into());
         }
-        scene.set_value(target_score_key(id), weight);
+        scene.set_target_score(id, weight);
     }
 
     scene.set_variable(DEPLOYED, 0.)?;
@@ -447,13 +446,16 @@ pub(crate) fn install(
             .set_variable(twin_dragons::CHARGE, twin_dragons::INITIAL_CHARGE)
             .map_err(|_| "conflicting twin dragons charge")?;
     }
+    // 龙灵由腾荒执行，行动结束事件以主人为主体，动作名区分龙灵与本人。
     scene.add_trigger(listener(
+        scene.owner(),
         BattleEvent::ActionEnd,
         Some(scene.owner()),
         Some(SPIRIT),
         vec![deploy()],
     ));
     scene.add_trigger(listener(
+        scene.owner(),
         BattleEvent::AttackStart,
         None,
         None,
@@ -461,12 +463,13 @@ pub(crate) fn install(
     ));
 
     // PassiveSkill01 按参战饮月的实例监听，本体和 S2 均生效，与双龙吟无关。
-    for (subject, &base_id) in team.base_ids() {
+    for (&subject, &base_id) in team.base_ids() {
         if base_id != 1213 || rank == 0 {
             continue;
         }
         let ultimate = Some(crate::content::characters::destruction::imbibitor_lunae::ULTIMATE);
         scene.add_trigger(listener(
+            scene.owner(),
             BattleEvent::BeforeSkillUse,
             Some(subject),
             ultimate,
@@ -474,6 +477,7 @@ pub(crate) fn install(
         ));
         if rank >= 2 {
             scene.add_trigger(listener(
+                scene.owner(),
                 BattleEvent::ActionEnd,
                 Some(subject),
                 ultimate,
@@ -544,6 +548,7 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
         ]
     };
     scene.add_trigger(listener(
+        scene.owner(),
         BattleEvent::ActionEnd,
         Some(scene.owner()),
         Some(SKILL),
@@ -556,7 +561,7 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
         BattleEvent::Death,
         BattleEvent::Revive,
     ] {
-        scene.add_trigger(listener(event, None, None, refresh()));
+        scene.add_trigger(listener(scene.owner(), event, None, None, refresh()));
     }
     Ok(())
 }

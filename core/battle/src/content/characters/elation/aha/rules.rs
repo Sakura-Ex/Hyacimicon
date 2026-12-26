@@ -10,14 +10,14 @@ impl AhaBuild {
     /// 扩展万相覆盖后台参演者，压轴借用全部玩法面板增量。
     pub(crate) fn resolve_finale(
         self,
-        owner: &str,
+        owner: UnitId,
         action: ActionKey,
         front: Option<(f64, f64)>,
     ) -> FinaleRules {
         let enhanced = front.is_some();
         let (elation, crit_damage) = front.unwrap_or_default();
         FinaleRules {
-            owner: owner.into(),
+            owner,
             action: action.into(),
             enhanced,
             borrow: enhanced.then_some(1.),

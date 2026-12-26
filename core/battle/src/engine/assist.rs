@@ -4,25 +4,25 @@ use super::*;
 /// 分段助战仍归交出选招权的队员。最后一段完成后再结算奖励和额外回合。
 #[derive(Clone, Copy)]
 pub(super) struct AssistCast<'a> {
-    pub(super) user: usize,
-    owner: usize,
+    pub(super) user: UnitId,
+    owner: UnitId,
     rule: &'a AssistSkill,
     partner: bool,
     repeat: bool,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn assist_rule(&self, owner: usize, id: &str) -> Option<&'a AssistSkill> {
+    pub(super) fn assist_rule(&self, owner: UnitId, id: &str) -> Option<&'a AssistSkill> {
         self.input
             .mechanics
             .assist_skills
-            .get(self.units[owner].spec.id)
+            .get(&self.units[owner.index()].spec.rule_id)
             .filter(|rule| rule.action == id)
     }
 
     pub(super) fn assist_operations(
         &self,
-        user: usize,
+        user: UnitId,
         tier: u8,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         self.input
@@ -30,23 +30,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .assist_skills
             .iter()
             .filter_map(move |(id, rule)| {
-                let unit = &self.units[user];
+                let unit = &self.units[user.index()];
                 if tier != 0
                     || !unit.ally
-                    || !self.input.is_participant(user)
+                    || !self.is_participating_character(user)
                     || !self.can_act(user)
                     || unit.modifiers.automatic_turn()
                     || unit.modifiers.restricted(Permission::Skill)
                     || !(unit.on_row(BattleRow::Front)
                         || unit.on_row(BattleRow::Back)
-                            && rule.partners.iter().any(|p| p == unit.spec.id))
+                            && rule.partners.contains(&unit.spec.rule_id))
                 {
                     return None;
                 }
-                let owner = self
-                    .living_participants()
-                    .find(|&i| self.units[i].spec.id == id.as_str())?;
-                let caster = &self.units[owner];
+                let owner = *id;
+                if !self.is_participating_character(owner) {
+                    return None;
+                }
+                let caster = &self.units[owner.index()];
                 if !self.can_act(owner)
                     || (owner != user || !rule.self_free)
                         && caster
@@ -62,7 +63,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     a.kind == ActionKind::Skill && self.affordable(owner, a, CastMode::Normal)
                 })?;
                 Some(BoundOperation {
-                    actor: self.observed_actor_index(owner),
+                    actor: owner,
                     action,
                 })
             })
@@ -70,14 +71,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn mark_assist(
         &mut self,
-        owner: usize,
-        user: usize,
+        owner: UnitId,
+        user: UnitId,
         rule: &AssistSkill,
     ) -> Result<bool, String> {
         let index = rule
             .partners
             .iter()
-            .position(|id| id == self.units[user].spec.id);
+            .position(|&id| id == self.units[user.index()].spec.rule_id);
         self.write_dynamic_value(
             user,
             owner,
@@ -95,15 +96,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn cast_assist(
         &mut self,
-        user: usize,
+        user: UnitId,
         op: &BoundOperation,
         rule: &'a AssistSkill,
-        primary: Option<usize>,
+        primary: Option<UnitId>,
         point: DecisionPoint,
         repeat: bool,
     ) -> Result<AssistCast<'a>, String> {
         let owner = op.actor;
-        let action = self.units[owner].spec.actions.get(op.action);
+        let action = self.units[owner.index()].spec.actions.get(op.action);
         // 指定和自动选择的队友都在交权时确定。付款监听可以使其退场，不能改选另一名队友。
         let primary = if self.targets_allies(owner, action) {
             self.bind_primary(owner, action, primary, false)?
@@ -112,7 +113,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let partner = self.mark_assist(owner, user, rule)?;
         if user != owner || !rule.self_free {
-            let charges = *self.units[owner]
+            let charges = *self.units[owner.index()]
                 .dynamic_values
                 .get(&rule.charges)
                 .ok_or("missing assist charges")?;
@@ -161,7 +162,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             partner,
             repeat,
         } = cast;
-        if self.units[owner].alive() {
+        if self.units[owner.index()].alive() {
             let effects = if user == owner {
                 &rule.self_effects
             } else {
@@ -176,7 +177,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && !repeat
             && rule.extra_turn
             && (partner || rule.all_extra)
-            && self.units[user].alive()
+            && self.units[user.index()].alive()
         {
             self.enqueue(Pending {
                 actor: user,

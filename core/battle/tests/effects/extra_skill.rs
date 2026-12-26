@@ -12,9 +12,9 @@ fn request(id: Option<&str>, target: Target) -> Effect {
 
 fn hook(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: "hero".into(),
+        owner: UnitId(0).into(),
         event,
-        subject: Some("hero".into()),
+        subject: Some(UnitId(0).into()),
         action: None,
         uses: 0,
         effects,
@@ -24,7 +24,7 @@ fn hook(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 fn scene(points: u8) -> Scenario {
-    let mut hero = unit("hero", 100.);
+    let mut hero = unit(UnitId(0), 100.);
     hero.actions = vec![
         Action {
             kind: ActionKind::Skill,
@@ -37,7 +37,7 @@ fn scene(points: u8) -> Scenario {
             ..action("basic", vec![damage(10., Target::AbilityTarget)])
         },
     ];
-    let mut s = scenario(vec![hero], vec![vec![unit("first", 1.)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_av = 120.;
     s.max_actions = 4;
     s.ally_skill_points.initial = points;
@@ -81,7 +81,7 @@ fn regular_and_additional_casts_share_all_segments_and_only_pay_the_regular_cost
         let keys = ["skills", "extra", "follow", "payments", "turns"];
         s.mechanics
             .dynamic_values
-            .insert("hero".into(), keys.map(|key| (key.into(), 0.)).into());
+            .insert(UnitId(0), keys.map(|key| (key.into(), 0.)).into());
         s.mechanics.triggers.extend([
             Trigger {
                 action: Some("skill".into()),
@@ -111,9 +111,12 @@ fn regular_and_additional_casts_share_all_segments_and_only_pay_the_regular_cost
         assert_eq!(r.termination, Termination::AvBudgetExhausted);
         assert_eq!(r.actions, 2);
         assert_eq!(r.ally_skill_points, points.saturating_sub(1));
-        let hero = state(&r, "hero");
+        let hero = state(&r, UnitId(0));
         close(hero.energy, 60.);
-        close(state(&r, "first").hp, if points == 0 { 955. } else { 930. });
+        close(
+            state(&r, UnitId(1)).hp,
+            if points == 0 { 955. } else { 930. },
+        );
         let values = &hero.dynamic_values;
         close(values[&"skills".into()], if points == 0 { 1. } else { 2. });
         close(values[&"extra".into()], 1.);
@@ -132,7 +135,9 @@ fn negative_energy_cost_cannot_refund_an_extra_skill() {
     s.allies[0].actions[0].energy_cost = -170.;
     s.allies[0].actions[0].energy_gain = 0.;
     let error = simulate(&s, 42).unwrap_err();
-    assert!(error.contains("energy_cost") && error.contains("hero") && error.contains("skill"));
+    assert!(
+        error.contains("energy_cost") && error.contains("UnitId(0)") && error.contains("skill")
+    );
 }
 
 #[test]
@@ -149,8 +154,14 @@ fn rechecks_skill_permission_and_energy_after_the_original_action() {
         s.allies[0].actions[1].effects.push(restrict);
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, casts, "{lock:?} with cost {cost}");
-        close(state(&r, "hero").energy, if casts == 1 { 30. } else { 40. });
-        close(state(&r, "first").hp, if casts == 1 { 990. } else { 983. });
+        close(
+            state(&r, UnitId(0)).energy,
+            if casts == 1 { 30. } else { 40. },
+        );
+        close(
+            state(&r, UnitId(1)).hp,
+            if casts == 1 { 990. } else { 983. },
+        );
     }
 }
 
@@ -159,7 +170,7 @@ fn skips_unselectable_targets_and_spends_nothing_with_an_empty_pool() {
     for other in [false, true] {
         let mut s = scene(0);
         if other {
-            s.waves[0].push(unit("other", 1.));
+            s.waves[0].push(unit(UnitId(2), 1.));
         }
         let hide = crate::common::restrict_turn(
             &mut s,
@@ -170,13 +181,13 @@ fn skips_unselectable_targets_and_spends_nothing_with_an_empty_pool() {
         );
         s.allies[0].actions[1].effects.push(hide);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "first").hp, 990.);
+        close(state(&r, UnitId(1)).hp, 990.);
         if other {
             assert_eq!(r.actions, 2);
-            close(state(&r, "other").hp, 993.);
+            close(state(&r, UnitId(2)).hp, 993.);
         } else {
             assert_eq!(r.actions, 1);
-            close(state(&r, "hero").energy, 30.);
+            close(state(&r, UnitId(0)).energy, 30.);
         }
     }
 }
@@ -208,7 +219,7 @@ fn rejects_missing_ambiguous_friendly_or_non_skill_requests() {
     friendly
         .mechanics
         .ally_target_actions
-        .insert("hero".into(), ["skill".into()].into());
+        .insert(UnitId(0), ["skill".into()].into());
     let mut unbound = scene(0);
     unbound.allies[0].actions[0].effects = vec![damage(7., Target::AllEnemies)];
     for invalid in [duplicate, friendly, unbound] {
@@ -221,8 +232,9 @@ fn rejects_missing_ambiguous_friendly_or_non_skill_requests() {
 #[test]
 fn rejects_another_owners_listener_and_requests_outside_a_cast() {
     let mut other = scene(0);
-    other.allies.push(unit("helper", 1.));
-    other.mechanics.triggers[0].owner = "helper".into();
+    other.allies.push(unit(UnitId(1), 1.));
+    crate::common::number_enemies(&mut other);
+    other.mechanics.triggers[0].owner = UnitId(1).into();
     let mut outside = scene(0);
     outside.mechanics.triggers[0].event = BattleEvent::TurnStart;
     for invalid in [other, outside] {
@@ -233,7 +245,7 @@ fn rejects_another_owners_listener_and_requests_outside_a_cast() {
 }
 
 #[cfg(feature = "diagnostics")]
-fn replay_primary(s: &Scenario, replacement: Option<&str>) -> Result<BattleResult, String> {
+fn replay_primary(s: &Scenario, replacement: Option<UnitId>) -> Result<BattleResult, String> {
     use battle_core::diagnostics::{
         replay::{replay, ReplayScript},
         ScenarioFile,
@@ -245,7 +257,7 @@ fn replay_primary(s: &Scenario, replacement: Option<&str>) -> Result<BattleResul
         .into_iter()
         .map(|target| {
             json!({
-                "step": 2, "actor": "hero", "action": "skill",
+                "step": 2, "actor": 0, "action": "skill",
                 "result": {"kind": "uniform_enemy", "target": target}
             })
         })
@@ -254,7 +266,7 @@ fn replay_primary(s: &Scenario, replacement: Option<&str>) -> Result<BattleResul
         "schema_version": 1,
         "steps": [
             {"point":"insert","choice":{"kind":"skip"}},
-            {"point":"normal_turn","choice":{"kind":"action","actor":"hero","action":"basic","target":"first"}},
+            {"point":"normal_turn","choice":{"kind":"action","actor":0,"action":"basic","target":1}},
             {"point":"insert","choice":{"kind":"skip"}}
         ],
         "random_outcomes": draws
@@ -267,12 +279,12 @@ fn replay_primary(s: &Scenario, replacement: Option<&str>) -> Result<BattleResul
 fn keeps_the_manual_primary_without_drawing_or_opening_an_extra_turn() {
     let mut s = scene(0);
     s.max_actions = 2;
-    let mut low = unit("low", 1.);
+    let mut low = unit(UnitId(2), 1.);
     low.initial_hp = 100.;
     s.waves[0].push(low);
     let r = replay_primary(&s, None).unwrap();
-    close(state(&r, "first").hp, 983.);
-    close(state(&r, "low").hp, 100.);
+    close(state(&r, UnitId(1)).hp, 983.);
+    close(state(&r, UnitId(2)).hp, 100.);
     close(r.elapsed_av, 100.);
     let order: Vec<_> = r
         .events
@@ -301,9 +313,9 @@ fn draws_after_refill_and_rejects_a_dead_or_locked_recorded_target() {
     s.max_actions = 2;
     s.mechanics.queue_capacity = Some(3);
     s.waves[0][0].initial_hp = 10.;
-    let mut hidden = unit("hidden", 1.);
+    let mut hidden = unit(UnitId(2), 1.);
     hidden.initial_hp = 50.;
-    s.waves[0].extend([hidden, unit("other", 1.), unit("reserve", 1.)]);
+    s.waves[0].extend([hidden, unit(UnitId(3), 1.), unit(UnitId(4), 1.)]);
     let hide = crate::common::restrict_turn(
         &mut s,
         "hide",
@@ -312,15 +324,15 @@ fn draws_after_refill_and_rejects_a_dead_or_locked_recorded_target() {
         None,
     );
     s.allies[0].actions[1].effects.push(hide);
-    for target in ["first", "hidden"] {
+    for target in [UnitId(1), UnitId(2)] {
         let err = replay_primary(&s, Some(target)).unwrap_err();
         assert!(err.contains("illegal uniform_enemy target"), "{err}");
     }
-    for selected in ["other", "reserve"] {
+    for selected in [UnitId(3), UnitId(4)] {
         let r = replay_primary(&s, Some(selected)).unwrap();
-        assert!(!state(&r, "first").alive);
-        close(state(&r, "hidden").hp, 50.);
+        assert!(!state(&r, UnitId(1)).alive);
+        close(state(&r, UnitId(2)).hp, 50.);
         close(state(&r, selected).hp, 993.);
-        close(state(&r, "hero").energy, 60.);
+        close(state(&r, UnitId(0)).energy, 60.);
     }
 }

@@ -122,10 +122,10 @@ pub(crate) fn install_front(
     {
         scene.set_resource_overflow(blessing::BLESSING, kit.maximum * 2.)?;
     }
-    let id = format!("{}/dragon", scene.owner());
-    talent::install(scene, b, &kit, &id)?;
-    dragon::install(scene, b, team, &kit)?;
-    actions::install(scene, b, team, &kit, &id)
+    let id = scene.next_memosprite_id();
+    talent::install(scene, b, &kit, id)?;
+    dragon::install(scene, b, &kit, id)?;
+    actions::install(scene, b, team, &kit, id)
 }
 
 /// 主人连携与死龙攻击共用一魂模板。每次命中前按当前目标生命比例选择倍率。
@@ -187,11 +187,11 @@ fn remove(key: ModifierKey, target: Target) -> Effect {
 fn listen(
     scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<UnitId>,
     effects: Vec<Effect>,
 ) {
     let mut trigger = Trigger::new(scene.owner(), event, effects);
-    trigger.subject = subject.map(str::to_owned);
+    trigger.subject = subject.map(Into::into);
     scene.add_trigger(trigger);
 }
 fn add(left: Expr, right: Expr) -> Expr {

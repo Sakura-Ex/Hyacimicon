@@ -107,7 +107,7 @@ fn hit(b: &CharacterBuild, target: Target, base: Expr, toughness: f64, wings: bo
 }
 
 /// 二魂补充量在下一次战技开始时一次性结算，随后逐人扣除当前生命并发动扩散攻击。
-fn skill(b: &CharacterBuild, i: usize, dragon: &str) -> Action {
+fn skill(b: &CharacterBuild, i: usize, dragon: UnitId) -> Action {
     let mut effects = vec![];
     if b.eidolons >= 2 {
         effects.push(when(
@@ -164,11 +164,11 @@ pub(crate) fn install(
     for key in [NEWBUD, USED, MEMBERS, RATIO, QUEUED, CYCLING, REFILL] {
         scene.set_variable(key, 0.)?;
     }
-    let id = format!("{}/dragon", scene.owner());
-    scene.set_actions(vec![skill(b, i, &id)]);
+    let id = scene.next_memosprite_id();
+    scene.set_actions(vec![skill(b, i, id)]);
     // 后台战技按单攻、弱点击破、邻位分别计 10%、20%、70%，再给当前生命最低者加分。
     scene.prefer_weighted_blast_with_lowest_hp(SKILL, Element::Quantum, [10, 20, 70]);
     let step = storm::install(scene, b)?;
-    talent::install(scene, b, i, &id)?;
-    dragon::install(scene, b, i, &id, step)
+    talent::install(scene, b, i, id)?;
+    dragon::install(scene, b, i, id, step)
 }

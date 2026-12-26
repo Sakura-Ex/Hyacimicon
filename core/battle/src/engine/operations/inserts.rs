@@ -6,9 +6,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn notify_insert_effect(
         &mut self,
         event: BattleEvent,
-        actor: usize,
+        actor: UnitId,
         id: &str,
-        target: Option<usize>,
+        target: Option<UnitId>,
     ) -> Result<(), String> {
         let source = Some(actor.into());
         self.dispatch_event(
@@ -28,10 +28,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 开始通知后若患者变更，结束本次请求，下一次复查再选择新的患者。
     fn inserted_effect_ready(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         skill: &Action,
         watched: Option<usize>,
-        primary: Option<usize>,
+        primary: Option<UnitId>,
     ) -> Result<bool, String> {
         if primary
             .is_some_and(|i| i != actor && !self.can_use_bound_target(actor, (&skill.id).into(), i))
@@ -56,8 +56,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let actor = request.actor;
         let action = request.action.ok_or("missing inserted effect action")?;
-        let caster = self.units[actor].spec.id;
-        let skill = self.units[actor].spec.actions.get(action);
+        let skill = self.units[actor.index()].spec.actions.get(action);
         let watched = self.request_watch(&request);
         // 预先绑定的实例也传给中止监听。名单型请求到出队时才选人。
         let primary = match (
@@ -95,7 +94,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if let Some(index) = watched {
-                self.record_resolution(caster, &skill.id)?;
+                self.record_resolution(Some(actor), &skill.id)?;
                 self.listeners.persistent[index].running = true;
             }
             self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;

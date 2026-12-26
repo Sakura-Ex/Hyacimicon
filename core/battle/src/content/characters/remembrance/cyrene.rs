@@ -136,13 +136,13 @@ fn define(
 fn listen(
     scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<UnitId>,
     effects: Vec<Effect>,
 ) {
     scene.add_trigger(Trigger {
         owner: scene.owner().into(),
         event,
-        subject: subject.map(str::to_owned),
+        subject: subject.map(Into::into),
         action: None,
         uses: 0,
         duration: 0,
@@ -216,11 +216,9 @@ pub(crate) fn gain(amount: f64) -> Vec<Effect> {
     effects
 }
 
-fn ultimate(input: &CharacterBuild) -> Action {
+fn ultimate(input: &CharacterBuild, id: UnitId) -> Action {
     let mut first = vec![
-        Effect::SummonMemosprite {
-            id: format!("{}/cyrene", input.owner),
-        },
+        Effect::SummonMemosprite { id },
         apply(STORIES, OwnedMemosprite),
         select(
             TargetArea::RosterRow(BattleRow::Front),
@@ -313,7 +311,7 @@ pub(crate) fn install_with_field(
         action(SKILL, ActionKind::Skill, skill),
         action(BASIC, ActionKind::Basic, basic),
         action(ENHANCED_BASIC, ActionKind::Basic, enhanced),
-        ultimate(input),
+        ultimate(input, scene.next_memosprite_id()),
     ]);
     if scene.has_ultimate_resource() {
         return Err(format!("conflicting Cyrene resource for {}", scene.owner()));

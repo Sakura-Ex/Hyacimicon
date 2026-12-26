@@ -8,6 +8,10 @@ use battle_core::{
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
+const OTHER: UnitId = UnitId(0);
+const CARRY: UnitId = UnitId(1);
+const TERRA: UnitId = UnitId(2);
+
 fn solo(stars: u8, rank: u8) -> Scenario {
     scored(stars, rank, 0., 5.)
 }
@@ -15,25 +19,25 @@ fn solo(stars: u8, rank: u8) -> Scenario {
 fn scored(stars: u8, rank: u8, first: f64, second: f64) -> Scenario {
     let mut s = super::quantum_scene(
         vec![
-            (unit("other", 1.), BattleRow::Front),
-            (unit("carry", 1.), BattleRow::Front),
-            (unit("terra", 100.), BattleRow::Back),
+            (unit(OTHER, 1.), BattleRow::Front),
+            (unit(CARRY, 1.), BattleRow::Front),
+            (unit(TERRA, 100.), BattleRow::Back),
         ],
         2,
     );
-    let mut b = CharacterBuild::new("terra", 141402);
+    let mut b = CharacterBuild::new(TERRA, 141402);
     b.stars = stars;
     b.eidolons = rank;
     let mut team = TeamBuild::default();
     team.scores.insert(
-        "carry".into(),
+        CARRY,
         AllyScore {
             damage_carry: second,
             ..Default::default()
         },
     );
     team.scores.insert(
-        "other".into(),
+        OTHER,
         AllyScore {
             damage_carry: first,
             ..Default::default()
@@ -54,11 +58,11 @@ fn auto_skill_binds_only_the_carry_and_shields_both_fronts() {
                 .iter()
                 .any(|m| m.id == "twin_dragons.comrade")
         };
-        assert!(bound("carry") && !bound("other"));
-        close(state(&r, "other").shield, amount);
-        close(state(&r, "carry").shield, amount);
-        close(state(&r, "terra").shield, 0.);
-        close(state(&r, "f0").hp, 100000.);
+        assert!(bound(CARRY) && !bound(OTHER));
+        close(state(&r, OTHER).shield, amount);
+        close(state(&r, CARRY).shield, amount);
+        close(state(&r, TERRA).shield, 0.);
+        close(state(&r, UnitId(3)).hp, 100000.);
     }
 }
 
@@ -69,9 +73,9 @@ fn spirit_repeats_at_its_own_speed_without_a_joint_attack() {
         s.max_actions = 3;
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, 100. + 20000. / speed);
-        assert!(state(&r, "f0").hp < 100000.);
-        close(state(&r, "f0").hp, state(&r, "f1").hp);
-        assert!(!state(&r, "terra")
+        assert!(state(&r, UnitId(3)).hp < 100000.);
+        close(state(&r, UnitId(3)).hp, state(&r, UnitId(4)).hp);
+        assert!(!state(&r, TERRA)
             .dynamic_values
             .contains_key(&"twin_dragons.charge".into()));
     }
@@ -98,9 +102,9 @@ fn shield_ceiling_tracks_in_battle_attack_and_shield_bonus() {
         },
     );
     s.mechanics.triggers.push(Trigger {
-        owner: "terra".into(),
+        owner: TERRA.into(),
         event: BattleEvent::ActionEnd,
-        subject: Some("terra".into()),
+        subject: Some(TERRA.into()),
         action: None,
         uses: 1,
         expires_on: None,
@@ -113,7 +117,7 @@ fn shield_ceiling_tracks_in_battle_attack_and_shield_bonus() {
     });
     let r = simulate(&s, 42).unwrap();
     close(
-        state(&r, "carry").shield,
+        state(&r, CARRY).shield,
         3. * (1010. * 0.44 + 600.) * 0.8 * 1.25,
     );
 }
@@ -124,7 +128,7 @@ fn spirit_hits_four_times_per_enemy_and_additional_damage_is_not_a_hit() {
     s.max_actions = 2;
     s.mechanics.triggers.push(Trigger {
         event: BattleEvent::Hit,
-        owner: "other".into(),
+        owner: OTHER.into(),
         subject: None,
         action: None,
         uses: 0,
@@ -136,7 +140,7 @@ fn spirit_hits_four_times_per_enemy_and_additional_damage_is_not_a_hit() {
         }],
     });
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "other").energy, 8.);
+    close(state(&r, OTHER).energy, 8.);
 }
 
 #[test]
@@ -150,7 +154,7 @@ fn ranks_three_and_five_buff_the_team_and_six_requires_a_comrade() {
             let r = simulate(&s, 42).unwrap();
             let vulnerability = if rank == 6 && after { 1.2 } else { 1. };
             close(
-                100000. - state(&r, "f0").hp,
+                100000. - state(&r, UnitId(3)).hp,
                 100. * multiplier * vulnerability,
             );
         }
@@ -164,7 +168,7 @@ fn second_rank_doubles_only_the_spirit_shield() {
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
         let factor = if rank == 2 { 2. } else { 1. };
-        close(state(&r, "carry").shield, (604.4 + 302.1 * factor) * 0.8);
+        close(state(&r, CARRY).shield, (604.4 + 302.1 * factor) * 0.8);
     }
 }
 
@@ -223,24 +227,24 @@ fn imbibitors_ultimate_refunds_a_point_and_advances_the_spirit() {
     for rank in 0..=2 {
         let mut s = super::quantum_scene(
             vec![
-                (unit("moon", 1.), BattleRow::Front),
-                (unit("terra", 100.), BattleRow::Back),
+                (unit(UnitId(0), 1.), BattleRow::Front),
+                (unit(UnitId(1), 100.), BattleRow::Back),
             ],
             1,
         );
-        let mut moon = CharacterBuild::new("moon", 121302);
+        let mut moon = CharacterBuild::new(UnitId(0), 121302);
         moon.initial_energy = Some(0.);
         moon.traces = Traces {
             b1: false,
             b2: false,
             b3: false,
         };
-        let mut terra = CharacterBuild::new("terra", 141402);
+        let mut terra = CharacterBuild::new(UnitId(1), 141402);
         terra.eidolons = rank;
         let team = TeamBuild {
             twin_dragons: Some(TwinDragonsBuild {
-                imbibitor: "moon".into(),
-                companion: "terra".into(),
+                imbibitor: UnitId(0),
+                companion: UnitId(1),
                 level_base_attack: 10.,
             }),
             ..Default::default()
@@ -248,8 +252,8 @@ fn imbibitors_ultimate_refunds_a_point_and_advances_the_spirit() {
         s.install_lineup(&[moon, terra], team).unwrap();
         s.mechanics.triggers.push(Trigger {
             event: BattleEvent::ActionEnd,
-            owner: "moon".into(),
-            subject: Some("terra".into()),
+            owner: UnitId(0).into(),
+            subject: Some(UnitId(1).into()),
             action: None,
             uses: 1,
             expires_on: None,
@@ -275,8 +279,8 @@ fn additional_damage_uses_the_comrades_crit_and_reports_the_comrade_as_source() 
     s.max_actions = 2;
     s.mechanics.triggers.push(Trigger {
         event: BattleEvent::DamageResolved,
-        owner: "other".into(),
-        subject: Some("carry".into()),
+        owner: OTHER.into(),
+        subject: Some(CARRY.into()),
         action: None,
         uses: 0,
         expires_on: None,
@@ -289,15 +293,15 @@ fn additional_damage_uses_the_comrades_crit_and_reports_the_comrade_as_source() 
     let before = simulate(&s, 42).unwrap();
     s.allies[1].stats.crit_rate = 1.;
     let after = simulate(&s, 42).unwrap();
-    assert!(state(&after, "f0").hp < state(&before, "f0").hp);
-    close(state(&after, "other").energy, 2.);
+    assert!(state(&after, UnitId(3)).hp < state(&before, UnitId(3)).hp);
+    close(state(&after, OTHER).energy, 2.);
 }
 
 #[test]
 fn auto_target_is_weighted_not_locked_to_the_top_scorer() {
     let s = scored(1, 0, 1., 2.);
     let chosen = |seed| {
-        state(&simulate(&s, seed).unwrap(), "carry")
+        state(&simulate(&s, seed).unwrap(), CARRY)
             .modifiers
             .iter()
             .any(|m| m.id == "twin_dragons.comrade")
@@ -320,7 +324,8 @@ fn a_named_enemy_or_fixed_ally_cannot_refund_points_for_imbibitor_lunae() {
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.ally_skill_points, 0);
         assert!(s.mechanics.triggers.iter().all(|t| {
-            t.owner != "terra" || t.action.as_deref() != Some("imbibitor_lunae.ultimate")
+            t.owner != EventId::Unit(TERRA)
+                || t.action.as_deref() != Some("imbibitor_lunae.ultimate")
         }));
     }
 }
@@ -330,12 +335,12 @@ fn both_refund_listeners_bind_to_each_real_imbibitor_without_an_active_bond() {
     use BattleRow::{Back, Front};
     for id in [1213, 121302] {
         let mut s = super::quantum_scene(
-            vec![(unit("terra", 1.), Back), (unit("moon", 100.), Front)],
+            vec![(unit(UnitId(0), 1.), Back), (unit(UnitId(1), 100.), Front)],
             1,
         );
-        let mut terra = CharacterBuild::new("terra", 141402);
+        let mut terra = CharacterBuild::new(UnitId(0), 141402);
         terra.eidolons = 2;
-        let mut moon = CharacterBuild::new("moon", id);
+        let mut moon = CharacterBuild::new(UnitId(1), id);
         moon.initial_energy = Some(0.);
         s.install_lineup(&[moon, terra], TeamBuild::default())
             .unwrap();
@@ -344,15 +349,16 @@ fn both_refund_listeners_bind_to_each_real_imbibitor_without_an_active_bond() {
             .triggers
             .iter()
             .filter(|t| {
-                t.owner == "terra" && t.action.as_deref() == Some("imbibitor_lunae.ultimate")
+                t.owner == EventId::Unit(UnitId(0))
+                    && t.action.as_deref() == Some("imbibitor_lunae.ultimate")
             })
-            .map(|t| (t.event, t.subject.as_deref()))
+            .map(|t| (t.event, t.subject.clone()))
             .collect();
         assert_eq!(
             listeners,
             [
-                (BattleEvent::BeforeSkillUse, Some("moon")),
-                (BattleEvent::ActionEnd, Some("moon")),
+                (BattleEvent::BeforeSkillUse, Some(EventId::Unit(UnitId(1)))),
+                (BattleEvent::ActionEnd, Some(EventId::Unit(UnitId(1)))),
             ]
         );
     }
@@ -363,27 +369,32 @@ fn healing_path_speed_uses_the_supplied_or_inferred_base_in_either_field_order()
     use BattleRow::{Back, Front};
     for white in [None, Some(1.5)] {
         for hyacine_first in [true, false] {
-            let mut party = vec![(unit("h", 100.), Front), (unit("terra", 9.6), Back)];
+            let (hyacine, companion) = if hyacine_first {
+                (UnitId(0), UnitId(1))
+            } else {
+                (UnitId(1), UnitId(0))
+            };
+            let mut party = vec![(unit(hyacine, 100.), Front), (unit(companion, 9.6), Back)];
             if !hyacine_first {
                 party.reverse();
             }
             let mut s = super::quantum_scene(party, 1);
             if let Some(speed) = white {
-                s.mechanics.base_speed.insert("terra".into(), speed);
+                s.mechanics.base_speed.insert(companion, speed);
             }
-            let mut terra = CharacterBuild::new("terra", 141402);
+            let mut terra = CharacterBuild::new(companion, 141402);
             terra.stars = 3;
             let team = TeamBuild {
                 imbibitor_lunae: vec![ImbibitorLunaePath::Healing],
                 ..Default::default()
             };
-            s.install_lineup(&[terra, CharacterBuild::new("h", 140902)], team)
+            s.install_lineup(&[terra, CharacterBuild::new(hyacine, 140902)], team)
                 .unwrap();
-            let terra = s.allies.iter().find(|u| u.id == "terra").unwrap();
+            let terra = &s.allies[companion.index()];
             // 初始速度 9.6 已含三星的 300% 增幅和后台 2.4 倍，缺省白值为 1。
             let base = white.unwrap_or(1.);
             close(terra.stats.speed, 9.6 + base * 2. * 2.4);
-            close(s.mechanics.base_speed["terra"], base);
+            close(s.mechanics.base_speed[&companion], base);
         }
     }
 }
@@ -393,8 +404,8 @@ fn changing_comrade_clears_the_previous_bond_even_when_targeting_is_blocked() {
     let mut s = solo(1, 6);
     let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
     s.mechanics.triggers.push(Trigger {
-        owner: "carry".into(),
-        subject: Some("terra".into()),
+        owner: CARRY.into(),
+        subject: Some(TERRA.into()),
         action: None,
         event: BattleEvent::ActionEnd,
         uses: 1,
@@ -412,12 +423,12 @@ fn changing_comrade_clears_the_previous_bond_even_when_targeting_is_blocked() {
             .iter()
             .any(|m| m.id == "twin_dragons.comrade")
     };
-    assert!(state(&r, "carry")
+    assert!(state(&r, CARRY)
         .modifiers
         .iter()
         .any(|m| m.id == "cw/status/hidden"));
-    assert!(bound("other"));
-    assert!(!bound("carry"));
+    assert!(bound(OTHER));
+    assert!(!bound(CARRY));
 }
 
 #[test]
@@ -425,12 +436,12 @@ fn a_dragon_spirit_dispels_an_unselectable_frontliner() {
     let mut s = solo(1, 0);
     let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
     s.mechanics
-        .register_trigger(Trigger::new("other", BattleEvent::BattleStart, vec![hide]));
+        .register_trigger(Trigger::new(OTHER, BattleEvent::BattleStart, vec![hide]));
     for turns in 1..=2 {
         s.max_actions = turns;
         let r = simulate(&s, 42).unwrap();
         assert_eq!(
-            state(&r, "other")
+            state(&r, OTHER)
                 .modifiers
                 .iter()
                 .any(|m| m.id == "cw/status/hidden"),

@@ -191,9 +191,9 @@ pub(super) fn install(
         let fire_sources = scene
             .participants()
             .filter(|(_, unit)| team.elements.get(&unit.id) == Some(&Element::Fire))
-            .map(|(i, _)| {
+            .map(|(_, unit)| {
                 allies(
-                    TargetArea::Ally(i),
+                    TargetArea::Ally(unit.id),
                     vec![when(
                         Condition::ContextTargetIsEventSource,
                         vec![apply(IMPLANTED, EventTarget), apply(REFUND, EventSource)],
@@ -246,7 +246,7 @@ pub(super) fn install(
                 BattleEvent::AfterAttack,
                 vec![when(Condition::TeamAttackHitEnemy, effects)],
             );
-            trigger.subject = Some(unit.id.clone());
+            trigger.subject = Some(unit.id.into());
             triggers.push(trigger);
         }
     }

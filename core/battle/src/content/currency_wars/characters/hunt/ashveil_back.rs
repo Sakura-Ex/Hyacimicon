@@ -140,8 +140,8 @@ pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Re
         r.trigger(BattleEvent::EnemyPhaseChanged, None, enemy_transition),
         // 796–890。只看前台本次攻击命中的旧标记。无充能仍固定回能。
         r.on_attack(Condition::FrontAttackHitModifier { id: BAIT.into() }),
-        r.trigger(BattleEvent::Death, Some(&input.owner), r.cleanup()),
-        r.trigger(BattleEvent::Revive, Some(&input.owner), revive),
+        r.trigger(BattleEvent::Death, Some(input.owner), r.cleanup()),
+        r.trigger(BattleEvent::Revive, Some(input.owner), revive),
     ];
     triggers.extend(r.aura_triggers());
     Ok(Kit {

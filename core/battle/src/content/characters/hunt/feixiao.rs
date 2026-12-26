@@ -103,21 +103,16 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     }
 }
 
-fn hook(
+fn own_hook(
+    owner: UnitId,
     event: BattleEvent,
-    subject: Option<&str>,
     action: Option<&str>,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
-        owner: String::new(),
-        event,
-        subject: subject.map(str::to_owned),
+        subject: Some(owner.into()),
         action: action.map(str::to_owned),
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
+        ..Trigger::new(owner, event, effects)
     }
 }
 
@@ -245,15 +240,14 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
     }
     reset.extend([READY.set(n(1.)), COUNT.set(n(0.))]);
     vec![
-        hook(
+        Trigger::new(
+            b.owner,
             AttackCompleted,
-            None,
-            None,
             vec![when(valid, vec![count]), chase],
         ),
-        hook(
+        own_hook(
+            b.owner,
             AttackCompleted,
-            Some(&b.owner),
             Some(SKILL),
             vec![when(
                 Condition::CanFollowUp,
@@ -262,10 +256,10 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
                 }],
             )],
         ),
-        hook(TurnStart, Some(&b.owner), None, reset),
-        hook(
+        own_hook(b.owner, TurnStart, None, reset),
+        own_hook(
+            b.owner,
             BeforeSkillUse,
-            Some(&b.owner),
             Some(ULT),
             vec![when(
                 all(vec![
@@ -417,9 +411,9 @@ impl Skills<'_> {
         }
         if b.traces.b3 {
             register(scene, POWER, Property::AttackAddedRatio, 0.48, Some(3))?;
-            scene.add_trigger(hook(
+            scene.add_trigger(own_hook(
+                b.owner,
                 BattleEvent::BeforeSkillUse,
-                Some(&b.owner),
                 Some(SKILL),
                 vec![apply(POWER)],
             ));

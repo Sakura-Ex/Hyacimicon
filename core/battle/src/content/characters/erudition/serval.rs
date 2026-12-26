@@ -268,7 +268,7 @@ fn dot(
 }
 
 fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
-    let trigger = |owner: &str, event, effects| Trigger {
+    let trigger = |owner: UnitId, event, effects| Trigger {
         owner: owner.into(),
         event,
         subject: Some(owner.into()),

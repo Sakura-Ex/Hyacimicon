@@ -146,7 +146,7 @@ fn status(
 fn listen(
     scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<UnitId>,
     effects: Vec<Effect>,
 ) {
     scene.add_trigger(listener(scene.owner(), event, subject, effects));
@@ -154,13 +154,13 @@ fn listen(
 
 /// 构造风堇或小伊卡的监听，可限定触发事件的单位。
 fn listener(
-    owner: &str,
+    owner: UnitId,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<UnitId>,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
-        subject: subject.map(str::to_owned),
+        subject: subject.map(Into::into),
         ..Trigger::new(owner, event, effects)
     }
 }
@@ -204,7 +204,7 @@ fn heal(target: Target, ratio: f64, flat: f64) -> Effect {
 }
 
 /// 战技和终结技先召唤并分组治疗，终结技随后进入雨过天晴。
-fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
+fn cast(input: &CharacterBuild, id: UnitId, ultimate: bool) -> Action {
     let level = if ultimate {
         input.levels.ultimate + 2 * u8::from(input.eidolons >= 3)
     } else {
@@ -223,9 +223,7 @@ fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
 
     let (team, ica) = if ultimate { (1.25, 1.5) } else { (1., 1.25) };
 
-    let mut effects = vec![Effect::SummonMemosprite {
-        id: format!("{}/ica", input.owner),
-    }];
+    let mut effects = vec![Effect::SummonMemosprite { id }];
 
     if input.traces.b2 {
         effects.push(Effect::Dispel {
@@ -288,11 +286,12 @@ pub(crate) fn install(
     // 普攻按普通单攻与弱点击破评分，BaseWeight 对所有候选相同。
     scene.prefer_common_attack(HYACINE_BASIC, Element::Wind, [40, 30], false);
     scene.set_auto_ultimate_priority(priority::AutoUltimate::Heal);
-    scene.set_actions(vec![cast(input, false), basic, cast(input, true)]);
+    let id = scene.next_memosprite_id();
+    scene.set_actions(vec![cast(input, id, false), basic, cast(input, id, true)]);
 
     let ratio = 0.02 * f64::from(4 + input.levels.memosprite_skill + e3);
 
-    install_ica(scene, input, ica_skill(input, ratio), ica::talent(input))?;
+    install_ica(scene, id, ica_skill(input, ratio), ica::talent(input))?;
     passives::traces(scene, input)?;
     if input.eidolons >= 2 {
         scene.prepare_ally_speeds();
@@ -329,8 +328,6 @@ pub(crate) fn install(
         }),
     )?;
 
-    let id = format!("{}/ica", input.owner);
-
     let energy = |amount| Effect::RegenerateEnergy {
         amount: n(amount),
         target: SelfUnit,
@@ -340,7 +337,7 @@ pub(crate) fn install(
     listen(
         scene,
         BattleEvent::MemospriteEnter,
-        Some(&id),
+        Some(id),
         vec![energy(15.)],
     );
 
@@ -348,9 +345,9 @@ pub(crate) fn install(
     scene.add_trigger(Trigger {
         uses: 1,
         ..listener(
-            &input.owner,
+            input.owner,
             BattleEvent::MemospriteEnter,
-            Some(&id),
+            Some(id),
             vec![energy(30.)],
         )
     });
@@ -358,7 +355,7 @@ pub(crate) fn install(
     listen(
         scene,
         BattleEvent::MemospriteExit,
-        Some(&id),
+        Some(id),
         vec![Effect::Advance {
             fraction: 0.3,
             target: SelfUnit,

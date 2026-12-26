@@ -24,17 +24,11 @@ fn when(condition: Condition, effect: Effect) -> Effect {
         else_effects: vec![],
     }
 }
-fn listen(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn listen(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: owner.into(),
         subject: (!matches!(event, BattleEvent::ActionEnd | BattleEvent::AttackCompleted))
-            .then(|| owner.into()),
-        event,
-        effects,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+            .then_some(owner.into()),
+        ..Trigger::new(owner, event, effects)
     }
 }
 
@@ -58,7 +52,7 @@ pub(crate) fn install(
         _ => return Err("Imbibitor Lunae requires 1 to 3 stars".into()),
     };
     scene.set_panel_base(Some([200., 320., 2000.][i]), None, 1.25, 0.1)?;
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let extra = skill_point_bonus(input);
     let maximum = scene.skill_point_maximum();
     let mut natural = vec![];
@@ -69,14 +63,14 @@ pub(crate) fn install(
     }
     natural.push(gain_scales([2., 2., 3.][i]));
     let mut triggers = vec![
-        listen(&owner, BattleEvent::TurnStart, natural),
+        listen(owner, BattleEvent::TurnStart, natural),
         listen(
-            &owner,
+            owner,
             BattleEvent::ExtraTurnStart,
             vec![gain_scales([3., 3., 6.][i])],
         ),
         listen(
-            &owner,
+            owner,
             BattleEvent::ActionEnd,
             vec![when(
                 Condition::EventSourceInTeam,
@@ -92,11 +86,11 @@ pub(crate) fn install(
     let counter_enabled = paths.contains(&ImbibitorLunaePath::Counter);
     if paths.contains(&ImbibitorLunaePath::Combo) {
         scene.set_variable(COMBO, 0.)?;
-        triggers.push(combo(&owner, [0.04, 0.06, 0.10][i]));
+        triggers.push(combo(owner, [0.04, 0.06, 0.10][i]));
     }
     if counter_enabled {
         scene.set_variable(RECEIVED, 0.)?;
-        triggers.push(counter_trigger(&owner));
+        triggers.push(counter_trigger(owner));
     }
     // 逆鳞上限八层，额外星魂再加一层。前三档已由基础角色提供。
     let extra_costs = maximum
@@ -122,7 +116,7 @@ pub(crate) fn install(
 }
 
 /// 连击只累计本人实际支付的共享战技点，逆鳞抵扣和预览强化均不计入。
-fn combo(owner: &str, per_point: f64) -> Trigger {
+fn combo(owner: UnitId, per_point: f64) -> Trigger {
     let increase = Expr::Multiply {
         left: Box::new(Expr::Event {
             field: EventValue::ResourceAmount,
@@ -144,7 +138,7 @@ fn combo(owner: &str, per_point: f64) -> Trigger {
 }
 
 /// 每次完整攻击计数一次，受控时保留计数，排队时为同名追击预留额度。
-fn counter_trigger(owner: &str) -> Trigger {
+fn counter_trigger(owner: UnitId) -> Trigger {
     listen(
         owner,
         BattleEvent::AttackCompleted,

@@ -56,10 +56,10 @@ fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Actio
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    ids: &BTreeMap<String, u32>,
+    ids: &BTreeMap<UnitId, u32>,
 ) -> Result<(), String> {
-    let owner = &input.owner;
-    let id = format!("{owner}/cyrene");
+    let owner = input.owner;
+    let id = scene.next_memosprite_id();
     let cast = blessings::on_cast(scene, input, ids);
     let mut grant = cast.clone();
     grant.extend(blessings::grant(scene, input, AbilityTarget, ids));
@@ -78,7 +78,7 @@ pub(super) fn install(
     }
     // 自动选择优先尚可获得收益的祝福。临时祝福消失后重新开放选招。
     grant.push(apply(AUTO_ATTACK, SelfUnit));
-    let weights: BTreeMap<String, f64> = scene
+    let weights: BTreeMap<UnitId, f64> = scene
         .participants()
         .filter(|(i, _)| scene.ally_row(*i) == BattleRow::Front)
         .map(|(_, unit)| {
@@ -87,25 +87,23 @@ pub(super) fn install(
                 // 4.8 GameCoreConstValue 的 ForeverEffectChrysos 包含赛飞儿和遐蝶。
                 Some(1403 | 1406..=1408) => 2.,
                 Some(1409 | 1414) => 0.01,
-                _ if unit.id == *owner => 0.,
+                _ if unit.id == owner => 0.,
                 _ => 1.,
             };
-            (unit.id.clone(), weight)
+            (unit.id, weight)
         })
         .collect();
+    // 同权时沿用留场顺序中的最后一位，决定谁的行动结束会重新开放祝福。
     let preferred = weights
         .iter()
-        .filter(|(unit, _)| *unit != owner)
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(unit, _)| unit.clone());
+        .filter(|(unit, _)| **unit != owner)
+        .max_by(|(a, x), (b, y)| x.total_cmp(y).then(a.cmp(b)))
+        .map(|(&unit, _)| unit);
     let actions = vec![
         action(MEMO_SKILL, ActionKind::Skill, grant),
         dance(input, false, cast.clone()),
         dance(input, true, cast),
     ];
-    if scene.memosprite_conflict(&id) {
-        return Err(format!("conflicting Demiurge for {owner}"));
-    }
     for key in [RECEIVED, FIRST_STORY, AUTO_ATTACK] {
         define(scene, key, 1, vec![])?;
     }
@@ -121,9 +119,6 @@ pub(super) fn install(
     stats.healing_bonus = 0.;
     stats.defense_ignore = 0.;
     stats.resistance_penetration = 0.;
-    scene
-        .element_profile(owner)
-        .ok_or("missing Cyrene element")?;
     let inherited = [
         InheritedStat::MaxHp,
         InheritedStat::Attack,
@@ -144,16 +139,10 @@ pub(super) fn install(
     })
     .collect();
     let mut triggers = Vec::new();
-    let mut listen = |event, subject: Option<&str>, effects| {
+    let mut listen = |event, subject: Option<UnitId>, effects| {
         triggers.push(Trigger {
-            owner: id.clone(),
-            event,
-            subject: subject.map(str::to_owned),
-            action: None,
-            uses: 0,
-            duration: 0,
-            expires_on: None,
-            effects,
+            subject: subject.map(Into::into),
+            ..Trigger::new(id, event, effects)
         });
     };
     if let Some(unit) = preferred {
@@ -165,7 +154,7 @@ pub(super) fn install(
         if let Some(key) = refresh {
             listen(
                 BattleEvent::ActionEnd,
-                Some(&unit),
+                Some(unit),
                 vec![when(
                     not(has(key, EventSource)),
                     vec![remove(AUTO_ATTACK, SelfUnit)],
@@ -175,7 +164,7 @@ pub(super) fn install(
     } else {
         listen(
             BattleEvent::MemospriteEnter,
-            Some(&id),
+            Some(id),
             vec![apply(AUTO_ATTACK, SelfUnit)],
         );
     }
@@ -196,7 +185,7 @@ pub(super) fn install(
         }
     }
     let mut sprite = scene.register_memosprite(
-        "cyrene",
+        id,
         stats,
         actions,
         BattlePosition::Beyond,

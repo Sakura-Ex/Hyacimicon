@@ -198,9 +198,9 @@ fn statuses(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, k: &Kit) -> Resu
 /// 并按当前技能配置获得笑点。多段攻击只产生一次天赋收益。
 fn attack_income(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, k: &Kit) {
     scene.add_trigger(Trigger {
-        subject: Some(b.owner.clone()),
+        subject: Some(b.owner.into()),
         ..Trigger::new(
-            "",
+            b.owner,
             BattleEvent::AfterAttack,
             vec![
                 Effect::Energy {
@@ -229,10 +229,10 @@ fn traces(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), Stri
         properties.push(prop(Property::Bonus(Attribute::CritRate), 0.15));
 
         scene.add_trigger(Trigger {
-            subject: Some(b.owner.clone()),
+            subject: Some(b.owner.into()),
             action: Some(ULTIMATE.into()),
             ..Trigger::new(
-                "",
+                b.owner,
                 BattleEvent::ActionEnd,
                 vec![Effect::SkillPoints { amount: n(1.) }],
             )
@@ -243,7 +243,7 @@ fn traces(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), Stri
         define(scene, BONUS, Vec::new(), None)?;
 
         scene.add_trigger(Trigger::new(
-            "",
+            b.owner,
             BattleEvent::ActionEnd,
             vec![when(
                 Condition::All {
@@ -267,8 +267,8 @@ fn traces(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), Stri
     );
 
     scene.add_trigger(Trigger {
-        subject: Some(b.owner.clone()),
-        ..Trigger::new("", BattleEvent::Revive, vec![apply(PASSIVE, SelfUnit)])
+        subject: Some(b.owner.into()),
+        ..Trigger::new(b.owner, BattleEvent::Revive, vec![apply(PASSIVE, SelfUnit)])
     });
 
     // Skill02_Player_40_Check 在自动战斗时保留一个战技点。

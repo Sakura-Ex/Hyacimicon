@@ -268,7 +268,7 @@ pub(crate) fn common(
     let weights = team
         .scores
         .iter()
-        .map(|(id, s)| (id.clone(), s.carry_weight))
+        .map(|(id, s)| (*id, s.carry_weight))
         .collect();
     scene.set_ally_target(r.ultimate.name(), Some(weights));
     status(scene, BURDEN, vec![], None)?;

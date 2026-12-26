@@ -37,7 +37,7 @@ fn add(left: Expr, right: Expr) -> Expr {
 
 /// 构造由风堇持有的常驻监听。
 fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger::new(input.owner.clone(), event, effects)
+    Trigger::new(input.owner, event, effects)
 }
 
 /// 同时满足全部条件时执行效果。
@@ -121,7 +121,7 @@ fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> 
             right: add(RAINBOW.read_or(0.), n([1., 1., 2.][i])).into(),
         })],
     );
-    gain.subject = Some(input.owner.clone());
+    gain.subject = Some(input.owner.into());
     gain.action = Some(HYACINE_ULTIMATE.into());
     let health = |target, field| Expr::TargetHealth { target, field };
     // ScanRainbowHeal 和 HealByTargetMaxHP 均使用 AllLightTeam.RemoveServant。
@@ -228,7 +228,7 @@ fn sky(
             value: n(1.),
         }],
     );
-    mark.subject = Some(format!("{}/ica", input.owner));
+    mark.subject = Some(scene.next_memosprite_id().into());
     scene.add_trigger(mark);
     let sky = vec![apply(SKY, Target::TeamAuraRecipients)];
     scene.add_opening(priority::EnterBattle::CharacterBuff, sky.clone());
@@ -294,7 +294,7 @@ pub(crate) fn install(
             BattleEvent::Revive,
             vec![apply(TRAITS, Target::SelfUnit)],
         );
-        revive.subject = Some(input.owner.clone());
+        revive.subject = Some(input.owner.into());
         scene.add_opening(
             priority::EnterBattle::CharacterBuff,
             vec![apply(TRAITS, Target::SelfUnit)],

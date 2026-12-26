@@ -19,7 +19,7 @@ const HP: ModifierKey = ModifierKey::new("mydei.hp");
 const TOTAL: VariableKey = VariableKey::new(6, "mydei.front_healing");
 
 /// 未激活反击时固定前台一号位。激活后仅在前台反击成员中按装备数量、最终站位排序。
-fn recipient(scene: &CharacterSetup<'_>, team: &Team) -> Option<usize> {
+fn recipient(scene: &CharacterSetup<'_>, team: &Team) -> Option<UnitId> {
     const COUNTER: u32 = 200802;
     let active = scene
         .trait_status()
@@ -33,7 +33,7 @@ fn recipient(scene: &CharacterSetup<'_>, team: &Team) -> Option<usize> {
             }
             let slot = scene.line_slot(i)?;
             if !active {
-                return (slot == 0).then_some((std::cmp::Reverse(0), slot, i));
+                return (slot == 0).then_some((std::cmp::Reverse(0), slot, u.id));
             }
             if !team
                 .input
@@ -48,10 +48,10 @@ fn recipient(scene: &CharacterSetup<'_>, team: &Team) -> Option<usize> {
                 .get(&u.id)
                 .copied()
                 .unwrap_or_default();
-            Some((std::cmp::Reverse(count), slot, i))
+            Some((std::cmp::Reverse(count), slot, u.id))
         })
         .min()
-        .map(|(_, _, i)| i)
+        .map(|(_, _, id)| id)
 }
 
 /// 前台治疗量跨行动累计。按整档回复本人，保留未满两千的余数。
@@ -193,10 +193,10 @@ pub(crate) fn install(
         scene.scale_speed(speed);
         let ranks = u8::from(b.eidolons >= 3) + u8::from(b.eidolons >= 5);
         scene.add_team_multiplier(0.08 * f64::from(ranks), 0.);
-        if let Some(i) = recipient(scene, team) {
+        if let Some(id) = recipient(scene, team) {
             opening.push(Effect::WithTargets {
                 selection: TargetSelection {
-                    area: TargetArea::AllyIncludingUnselectable(i),
+                    area: TargetArea::AllyIncludingUnselectable(id),
                     ..TargetSelection::new(TargetSide::Friendly)
                 },
                 effects: vec![grant(POWER, ContextTarget)],
@@ -207,7 +207,7 @@ pub(crate) fn install(
             BattleEvent::HpLost,
             vec![Effect::RestoreEventHp { fraction: 0.001 }],
         );
-        lock.subject = Some(scene.owner().to_owned());
+        lock.subject = Some(scene.owner().into());
         scene.add_trigger(lock);
         shared_heal(scene, if b.eidolons >= 2 { 0.012 } else { 0.01 })?;
         rules.back = Some(Back {

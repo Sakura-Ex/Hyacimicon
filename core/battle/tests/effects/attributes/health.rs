@@ -36,7 +36,7 @@ fn removing_one_source_refreshes_health_and_speed_before_the_next_effect() {
             property: Property::Bonus(Speed),
             value: num(25.0),
         });
-    let mut support = unit("support", 200.0);
+    let mut support = unit(UnitId(1), 200.0);
     support.actions = vec![action(
         "share",
         vec![Effect::AddModifier {
@@ -46,6 +46,7 @@ fn removing_one_source_refreshes_health_and_speed_before_the_next_effect() {
         }],
     )];
     s.allies.push(support);
+    crate::common::number_enemies(&mut s);
     let remove = |from_any_source| Effect::RemoveModifier {
         id: "boost".into(),
         from_any_source,
@@ -68,14 +69,14 @@ fn removing_one_source_refreshes_health_and_speed_before_the_next_effect() {
     let result = simulate(&s, 42).unwrap();
     // 先以 100 速度走 50 AV，剩余 5000 距离以 125 速度走完。
     close(result.elapsed_av, 90.0);
-    let values = &state(&result, "hero").dynamic_values;
+    let values = &state(&result, UnitId(0)).dynamic_values;
     close(values[&"both_hp".into()], 1200.0);
     close(values[&"both_speed".into()], 150.0);
     close(values[&"shared_hp".into()], 1100.0);
     close(values[&"shared_speed".into()], 125.0);
     close(values[&"base_hp".into()], 1000.0);
     close(values[&"base_speed".into()], 100.0);
-    close(state(&result, "support").max_hp, 1100.0);
+    close(state(&result, UnitId(1)).max_hp, 1100.0);
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn stacked_limits_refresh_on_removal_and_expiry_without_fabricating_loss() {
         ],
     )];
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.dynamic_values[&"max".into()], 1700.0);
     close(b.dynamic_values[&"cap".into()], 1400.0);
     close(b.dynamic_values[&"paid".into()], 170.0);
@@ -146,7 +147,7 @@ fn revival_respects_cap_while_costs_use_maximum() {
         av_penalty: 0.0,
     });
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.max_hp, 400.0);
     close(b.recoverable_hp_cap, 100.0);
     close(b.hp, 100.0);
@@ -162,7 +163,7 @@ fn blade_recovery_respects_cap_while_costs_use_maximum() {
     // 转化队员跳过中途治疗，改用直接恢复验证阈值。
     s.allies[0].actions[0].effects.remove(3);
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.max_hp, 400.0);
     close(b.recoverable_hp_cap, 100.0);
     close(b.hp, 100.0);
@@ -173,8 +174,8 @@ fn blade_recovery_respects_cap_while_costs_use_maximum() {
 fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
     let mut s = setup();
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
-        subject: Some("hero".into()),
+        owner: UnitId(0).into(),
+        subject: Some(UnitId(0).into()),
         action: None,
         event: BattleEvent::HpLost,
         effects: vec![Effect::Conditional {
@@ -215,7 +216,7 @@ fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
         ],
     )];
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.dynamic_values[&"during".into()], 100.0);
     close(b.dynamic_values[&"sum".into()], 1500.0);
     close(b.dynamic_values[&"limited".into()], 900.0);
@@ -237,7 +238,7 @@ fn blade_recalculates_support_and_incoming_damage_at_a_new_hp_step() {
     s.waves[0][0].actions = vec![action("hit", vec![damage(100.0, Target::AllEnemies)])];
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.accumulated_hp_loss, 52.0 + 102.0);
     close(b.hp, 12000.0 - 154.0);
 }
@@ -272,7 +273,7 @@ fn permanent_wound_uses_only_damage_that_passes_the_shield() {
         }],
     )];
     let result = simulate(&s, 42).unwrap();
-    let hero = state(&result, "hero");
+    let hero = state(&result, UnitId(0));
     close(hero.hp, 60.0);
     close(hero.accumulated_hp_loss, 40.0);
     close(hero.max_hp, 1000.0);
@@ -303,7 +304,7 @@ fn permanent_wound_counts_actual_loss_independently_of_reset_and_reaches_recorde
     effects.extend([save("capped", E::RecoverableHpCap), lock, fill()]);
     s.allies[0].actions = vec![action("lose", effects)];
     let result = simulate(&s, 42).unwrap();
-    let b = state(&result, "hero");
+    let b = state(&result, UnitId(0));
     close(b.dynamic_values[&"first".into()], 25299.0 * 0.9);
     close(b.dynamic_values[&"second".into()], 25299.0 * 0.8);
     close(b.dynamic_values[&"capped".into()], 10119.6);
@@ -336,12 +337,12 @@ fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_panel_hp() 
         ],
     )];
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.max_hp, 25299.0);
     close(b.recoverable_hp_cap, 2529.9);
     close(b.hp, 2529.9);
     close(b.accumulated_hp_loss, 0.0);
-    close(state(&r, "enemy").accumulated_hp_loss, 505.98);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 505.98);
 }
 
 #[test]
@@ -359,7 +360,7 @@ fn expiring_lock_lifts_the_ceiling_without_healing() {
     });
     s.allies[0].actions = vec![action("lock", vec![lock, fill()])];
     let r = simulate(&s, 42).unwrap();
-    let b = state(&r, "hero");
+    let b = state(&r, UnitId(0));
     close(b.recoverable_hp_cap, 1000.0);
     close(b.hp, 1.0);
     close(b.accumulated_hp_loss, 0.0);

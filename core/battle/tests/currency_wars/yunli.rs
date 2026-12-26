@@ -9,17 +9,23 @@ use battle_core::{
 };
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
+
+const YUNLI: UnitId = UnitId(0);
+
 const BASE: u32 = 1221;
 const S2: u32 = 122102;
 fn build(id: u32) -> CharacterBuild {
-    build_at("y", id, Some(0.))
+    build_at(YUNLI, id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
-    let mut s = quantum_scene(vec![(unit("y", 100.), row), (unit("a", 1.), Front)], n);
+    let mut s = quantum_scene(
+        vec![(unit(YUNLI, 100.), row), (unit(UnitId(1), 1.), Front)],
+        n,
+    );
     s.ally_skill_points.initial = 2;
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
-        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
+        s.mechanics.base_attack.insert(u.id, u.stats.attack);
     }
     add_elements(&mut s, &[Element::Imaginary, Element::Physical]);
     s
@@ -65,18 +71,21 @@ fn manual_basic_and_skill_targeting_healing_and_costs_across_all_ranks() {
         let mut session = BattleSession::new(&s, 42).unwrap();
         let _ = super::next_decision(&mut session);
         let fork = session.fork().unwrap();
-        let left = super::play_steps(&s, session, &[(0, Basic, Some("f3"))]);
-        let right = super::play_steps(&s, fork, &[(0, Skill, Some("f1"))]);
+        let left = super::play_steps(&s, session, &[(0, Basic, Some(UnitId(5)))]);
+        let right = super::play_steps(&s, fork, &[(0, Skill, Some(UnitId(3)))]);
         close(enemy_loss(&left, 3), if rank >= 3 { 11. } else { 10. });
         close(enemy_loss(&left, 1), 0.);
         let main = if rank >= 5 { 13.2 } else { 12. };
         for (i, x) in [main / 2., main, main / 2., 0.].into_iter().enumerate() {
             close(enemy_loss(&right, i), x);
         }
-        close(state(&left, "y").hp, 300.);
-        close(state(&right, "y").hp, if rank >= 5 { 525.7 } else { 503. });
-        close(state(&left, "y").energy, 20.);
-        close(state(&right, "y").energy, 30.);
+        close(state(&left, YUNLI).hp, 300.);
+        close(
+            state(&right, YUNLI).hp,
+            if rank >= 5 { 525.7 } else { 503. },
+        );
+        close(state(&left, YUNLI).energy, 20.);
+        close(state(&right, YUNLI).energy, 30.);
         assert_eq!(left.ally_skill_points, 3);
         assert_eq!(right.ally_skill_points, 1);
     }
@@ -91,8 +100,8 @@ fn separate_attacks_grant_energy_but_share_a_pending_counter() {
         attack(&mut s, 2, vec![burst; groups]);
         let r = simulate(&install(s, build(BASE)), 42).unwrap();
         let n = groups as f64;
-        close(state(&r, "y").hp, 1000. - 3. * n);
-        close(state(&r, "y").energy, 15. * n + 5.);
+        close(state(&r, YUNLI).hp, 1000. - 3. * n);
+        close(state(&r, YUNLI).energy, 15. * n + 5.);
         for (i, x) in [0., 6., 12., 6.].into_iter().enumerate() {
             close(enemy_loss(&r, i), x);
         }
@@ -103,8 +112,8 @@ fn ally_only_damage_without_parry_does_not_counter() {
     let mut s = raw(Front, 2);
     attack(&mut s, 0, vec![slot(1)]);
     let r = simulate(&install(s, build(BASE)), 42).unwrap();
-    close(state(&r, "a").hp, 990.);
-    close(state(&r, "y").energy, 0.);
+    close(state(&r, UnitId(1)).hp, 990.);
+    close(state(&r, YUNLI).energy, 0.);
     close(sum(&r, 2), 0.);
 }
 fn parry(mut b: CharacterBuild, effects: Vec<Effect>) -> BattleResult {
@@ -128,7 +137,7 @@ fn parry_remains_until_cull_executes_without_queuing_a_second_counter() {
         ],
     );
     close(enemy_loss(&r, 0), 22. + 6. * 7.2);
-    close(state(&r, "y").hp, 940.);
+    close(state(&r, YUNLI).hp, 940.);
 }
 #[test]
 fn missed_parry_slashes_and_sixth_eidolon_converts_enemy_support_to_cull() {
@@ -175,7 +184,7 @@ fn ultimate_spends_half_the_maximum_and_cannot_repeat_during_parry() {
         .legal
         .iter()
         .all(|op| s.allies[op.actor].actions[op.action].kind != Ultimate));
-    close(super::observed(&d, "y").energy, 125.);
+    close(super::observed(&d, YUNLI).energy, 125.);
 }
 #[test]
 fn forced_taunt_overrides_high_ally_weight() {
@@ -185,8 +194,8 @@ fn forced_taunt_overrides_high_ally_weight() {
     s.allies[1].stats.taunt = 1e6;
     attack(&mut s, 0, vec![damage(10., Target::EnemyRandomTaunt)]);
     let r = play(&install(s, b), &[(0, Ultimate, None)]);
-    close(state(&r, "a").hp, 1000.);
-    close(state(&r, "y").hp, 990.);
+    close(state(&r, UnitId(1)).hp, 1000.);
+    close(state(&r, YUNLI).hp, 990.);
     close(enemy_loss(&r, 0), 65.2);
 }
 #[test]
@@ -198,12 +207,12 @@ fn parry_trace_ignores_control_and_reduces_incoming_damage() {
     let lock = restrict_turn(&mut s, "lock", Permission::Action, Target::AllEnemies, None);
     attack(&mut s, 0, vec![lock, damage(100., Target::AllEnemies)]);
     let r = play(&install(s, b), &[(0, Ultimate, None)]);
-    close(state(&r, "y").hp, 920.);
-    assert!(state(&r, "a")
+    close(state(&r, YUNLI).hp, 920.);
+    assert!(state(&r, UnitId(1))
         .modifiers
         .iter()
         .any(|m| m.id.ends_with("/lock")));
-    assert!(!state(&r, "y")
+    assert!(!state(&r, YUNLI)
         .modifiers
         .iter()
         .any(|m| m.id.ends_with("/lock")));
@@ -231,7 +240,7 @@ fn dead_attacker_retargets_a_living_enemy_on_either_row() {
             ],
         );
         let r = simulate(&install(s, build(S2)), 42).unwrap();
-        close(state(&r, "f0").hp, 0.);
+        close(state(&r, UnitId(2)).hp, 0.);
         assert!(enemy_loss(&r, 1) > 0.);
     }
 }
@@ -260,7 +269,7 @@ fn rear_ultimate_immediately_culls_with_no_parry_and_no_sp() {
         close(s.allies[0].max_energy, 120.);
         let r = play(&s, &[]);
         close(enemy_loss(&r, 0), 13. * power * 2.75 * (main + 6. * extra));
-        close(state(&r, "y").energy, 0.);
+        close(state(&r, YUNLI).energy, 0.);
         close(r.elapsed_av, 0.);
         assert_eq!(r.ally_skill_points, 2);
     }
@@ -273,8 +282,8 @@ fn back_consumes_one_opening_charge_then_only_gains_energy() {
         s.max_av = 50. * f64::from(attacks) + 1.;
         s.allies[1].stats.speed = 1.;
         let r = simulate(&install(s, build(S2)), 42).unwrap();
-        close(state(&r, "a").hp, 1000. - 3. * f64::from(attacks));
-        close(state(&r, "y").energy, 15. * f64::from(attacks));
+        close(state(&r, UnitId(1)).hp, 1000. - 3. * f64::from(attacks));
+        close(state(&r, YUNLI).energy, 15. * f64::from(attacks));
         let center = 13. * 1.25 * 2.75 * 2.4;
         for (i, x) in [center / 2., center, center / 2.].into_iter().enumerate() {
             close(enemy_loss(&r, i), x);
@@ -324,7 +333,7 @@ fn sixth_eidolon_adds_energy_once_per_attack_not_per_recipient() {
         s.allies[1].stats.speed = 500.;
         s.allies[1].actions = vec![action("hit", vec![damage(2., Target::AllEnemies); 3])];
         let r = play(&install(s, b), &[(1, Basic, None)]);
-        close(state(&r, "y").energy, gain);
+        close(state(&r, YUNLI).energy, gain);
     }
 }
 #[test]
@@ -347,7 +356,7 @@ fn equipment_only_amplifies_yunlis_follow_ups_and_caps_at_three_items() {
         let mut b = build(S2);
         b.equipment_ids = vec![353005; items];
         enemy_loss(
-            &play(&install(raw(Front, 1), b), &[(0, Basic, Some("f0"))]),
+            &play(&install(raw(Front, 1), b), &[(0, Basic, Some(UnitId(2)))]),
             0,
         )
     };
@@ -370,7 +379,7 @@ fn mixed(gear: usize, own: usize, reverse: bool, rank: u8) -> Scenario {
     let mut y = build(S2);
     y.equipment_ids = vec![353005; own];
     y.eidolons = rank;
-    let mut moon = build_at("a", 121302, Some(0.));
+    let mut moon = build_at(UnitId(1), 121302, Some(0.));
     moon.equipment_ids = vec![353005; gear];
     moon.eidolons = rank;
     s.allies[1].stats.speed = 120.;
@@ -405,13 +414,13 @@ fn mixed_party_replays_with_identical_energy_and_targets_in_both_orders() {
             s.max_av = 101.;
             let r = simulate(&s, 42).unwrap();
             assert!(r.actions >= 3);
-            assert!(state(&r, "y").energy > 0.);
+            assert!(state(&r, YUNLI).energy > 0.);
             assert_eq!(r.ally_skill_points, 0);
             r
         };
         let left = run(false);
         let right = run(true);
-        for id in ["a", "y", "f0", "f1", "f2"] {
+        for id in [UnitId(1), YUNLI, UnitId(2), UnitId(3), UnitId(4)] {
             close(state(&left, id).hp, state(&right, id).hp);
             close(state(&left, id).energy, state(&right, id).energy);
         }
@@ -428,7 +437,7 @@ fn back_yunli_does_not_take_a_natural_turn_or_charge_on_idle() {
     s.waves[0][0].actions = vec![idle()];
     s.max_actions = 3;
     let r = simulate(&install(s, build(S2)), 42).unwrap();
-    close(state(&r, "y").energy, 0.);
+    close(state(&r, YUNLI).energy, 0.);
     close(r.elapsed_av, 1000.);
     close(enemy_loss(&r, 0), 0.);
 }
@@ -475,7 +484,7 @@ fn implants_and_stale_template_counts_do_not_amplify_counters() {
             if stale {
                 s.mechanics
                     .dynamic_values
-                    .entry("y".into())
+                    .entry(YUNLI)
                     .or_default()
                     .insert(CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT.into(), 3.);
             }
@@ -498,7 +507,7 @@ fn repeated_enemy_turns_each_allow_a_new_counter() {
     s.max_av = 70.;
     let r = simulate(&install(s, build(BASE)), 42).unwrap();
     close(enemy_loss(&r, 0), 24.);
-    close(state(&r, "y").energy, 40.);
+    close(state(&r, YUNLI).energy, 40.);
 }
 #[test]
 fn attack_trace_buffs_the_counter_and_the_next_skill() {
@@ -508,9 +517,9 @@ fn attack_trace_buffs_the_counter_and_the_next_skill() {
     s.max_av = 101.;
     let mut b = build(BASE);
     b.traces.b3 = true;
-    let r = play(&install(s, b), &[(0, Skill, Some("f0"))]);
+    let r = play(&install(s, b), &[(0, Skill, Some(UnitId(2)))]);
     close(enemy_loss(&r, 0), 2. * 12. * 1.3);
-    close(state(&r, "y").hp, 500. + 200. + 0.3 * 13.);
+    close(state(&r, YUNLI).hp, 500. + 200. + 0.3 * 13.);
 }
 #[test]
 fn automatic_front_prefers_the_center_and_falls_back_to_basic_without_sp() {
@@ -558,7 +567,7 @@ fn extra_cast_during_parry_does_not_start_a_new_turn() {
             &[(1, Basic, None), (0, Ultimate, None), (1, Ultimate, None)],
         );
         assert!(
-            state(&r, "y")
+            state(&r, YUNLI)
                 .modifiers
                 .iter()
                 .any(|m| m.id == "yunli.parry"),

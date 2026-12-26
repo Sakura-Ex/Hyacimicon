@@ -1,5 +1,6 @@
 //! 验证持有者局部编号、变量键与回放名称之间的映射。
 use crate::common::{action, scenario, state, unit};
+use battle_core::model::UnitId;
 use battle_core::{
     engine::simulate,
     model::{ResourceDefinition, Scenario},
@@ -68,17 +69,17 @@ fn scoped_binding_keeps_the_final_registered_name() {
     impl VariableRegistrar for Scoped<'_> {
         fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
             self.0
-                .variables_for("a")
+                .variables_for(UnitId(0))
                 .variable(&format!("scope.{name}"), initial)
         }
     }
 
-    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     let fields = Fields::bind(&mut Scoped(&mut s.mechanics), true).unwrap();
     s.allies[0].actions = vec![action("copy", vec![fields.turns.set(fields.count.read())])];
     let result = simulate(&s, 42).unwrap();
-    let values = &state(&result, "a").dynamic_values;
+    let values = &state(&result, UnitId(0)).dynamic_values;
     assert_eq!(values[&"scope.remaining".into()], 3.);
 }
 
@@ -112,11 +113,11 @@ fn num(value: f64) -> Expression {
 
 fn sample() -> Scenario {
     let mut s = scenario(
-        vec![unit("a", 100.), unit("b", 90.)],
-        vec![vec![unit("foe", 1.)]],
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     s.max_actions = 2;
-    for (i, owner) in ["a", "b"].iter().enumerate() {
+    for (i, &owner) in [UnitId(0), UnitId(1)].iter().enumerate() {
         let fields = Fields::bind(&mut s.mechanics.variables_for(owner), i == 0).unwrap();
         assert_eq!(fields.count.id().index(), 0);
         s.allies[i].actions = vec![action(
@@ -144,7 +145,7 @@ fn sample() -> Scenario {
 #[test]
 fn local_ids_are_per_owner_and_keyed_access_uses_the_same_values() {
     let result = simulate(&sample(), 42).unwrap();
-    for (owner, count, remaining) in [("a", 14., 4.), ("b", 11., 1.)] {
+    for (owner, count, remaining) in [(UnitId(0), 14., 4.), (UnitId(1), 11., 1.)] {
         let values = &state(&result, owner).dynamic_values;
         assert_eq!(values[&"unit.count".into()], count);
         assert_eq!(values[&"remaining".into()], remaining);
@@ -161,7 +162,7 @@ fn matching_fields_use_each_recipient_and_preserve_empty_slots() {
     let count = VariableKey::new(0, "unit.count");
     s.mechanics
         .dynamic_values
-        .get_mut("a")
+        .get_mut(&UnitId(0))
         .unwrap()
         .remove(&count.into());
     s.allies[0].actions[0].effects = vec![
@@ -173,19 +174,19 @@ fn matching_fields_use_each_recipient_and_preserve_empty_slots() {
         },
     ];
     let result = simulate(&s, 42).unwrap();
-    assert_eq!(state(&result, "a").dynamic_values[&"copy".into()], 7.);
-    assert_eq!(state(&result, "b").dynamic_values[&"copy".into()], 0.);
+    assert_eq!(state(&result, UnitId(0)).dynamic_values[&"copy".into()], 7.);
+    assert_eq!(state(&result, UnitId(1)).dynamic_values[&"copy".into()], 0.);
 }
 
 #[test]
 fn transformation_reuses_the_owners_handle_for_the_same_slot_and_name() {
     use battle_core::model::{Action, ActionKind, Transformation, VariableKey};
 
-    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 3;
-    let fields = Fields::bind(&mut s.mechanics.variables_for("a"), true).unwrap();
+    let fields = Fields::bind(&mut s.mechanics.variables_for(UnitId(0)), true).unwrap();
     s.mechanics
-        .register_variable_key("form", VariableKey::new(0, "unit.count"))
+        .register_variable_key(UnitId(2), VariableKey::new(0, "unit.count"))
         .unwrap();
     s.allies[0].initial_energy = 100.;
     s.allies[0].actions.push(Action {
@@ -194,9 +195,9 @@ fn transformation_reuses_the_owners_handle_for_the_same_slot_and_name() {
         ..action("enter", vec![])
     });
     s.mechanics.transformations.insert(
-        "a".into(),
+        UnitId(0),
         Transformation {
-            entity_id: "form".into(),
+            entity_id: UnitId(2),
             entity_actions: vec![
                 crate::common::idle(),
                 Action {
@@ -225,17 +226,20 @@ fn transformation_reuses_the_owners_handle_for_the_same_slot_and_name() {
     );
     let result = simulate(&s, 42).unwrap();
     assert_eq!(
-        state(&result, "form").dynamic_values[&"unit.count".into()],
+        state(&result, UnitId(2)).dynamic_values[&"unit.count".into()],
         4.
     );
-    assert_eq!(state(&result, "a").dynamic_values[&"unit.count".into()], 3.);
+    assert_eq!(
+        state(&result, UnitId(0)).dynamic_values[&"unit.count".into()],
+        3.
+    );
     #[cfg(feature = "diagnostics")]
     {
         use battle_core::model::{Comparison, Condition};
         let wrong = VariableKey::new(0, "other.charge");
         s.mechanics
             .transformations
-            .get_mut("a")
+            .get_mut(&UnitId(0))
             .unwrap()
             .required
             .insert(
@@ -264,11 +268,11 @@ fn transformation_reuses_the_owners_handle_for_the_same_slot_and_name() {
 fn foreign_fields_reject_reads_defaults_and_writes_even_after_replay() {
     use battle_core::model::VariableKey;
 
-    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     let key = VariableKey::new(0, "other.count");
-    s.mechanics.register_variable_key("foe", key).unwrap();
-    let fields = Fields::bind(&mut s.mechanics.variables_for("a"), true).unwrap();
+    s.mechanics.register_variable_key(UnitId(1), key).unwrap();
+    let fields = Fields::bind(&mut s.mechanics.variables_for(UnitId(0)), true).unwrap();
     let copy = |target, value| Effect::SetDynamicValue {
         key: "copy".into(),
         target,
@@ -304,14 +308,14 @@ fn bound_write_checks_the_actor_even_when_the_slot_is_empty() {
     use battle_core::model::VariableKey;
 
     let mut s = scenario(
-        vec![unit("a", 100.), unit("b", 90.)],
-        vec![vec![unit("foe", 1.)]],
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
     );
     s.max_actions = 1;
     s.mechanics
-        .register_variable_key("a", VariableKey::new(0, "other.count"))
+        .register_variable_key(UnitId(0), VariableKey::new(0, "other.count"))
         .unwrap();
-    let fields = Fields::bind(&mut s.mechanics.variables_for("b"), true).unwrap();
+    let fields = Fields::bind(&mut s.mechanics.variables_for(UnitId(1)), true).unwrap();
     s.allies[0].actions = vec![action("write", vec![fields.count.set(num(5.))])];
     let error = simulate(&s, 42).unwrap_err();
     assert!(error.contains("local variable 0 field mismatch"), "{error}");
@@ -322,12 +326,12 @@ fn missing_value_uses_default_but_missing_id_is_an_error() {
     let mut s = sample();
     s.mechanics
         .dynamic_values
-        .get_mut("a")
+        .get_mut(&UnitId(0))
         .unwrap()
         .remove(&"remaining".into());
     let result = simulate(&s, 42).unwrap();
     assert_eq!(
-        state(&result, "a").dynamic_values[&"unit.count".into()],
+        state(&result, UnitId(0)).dynamic_values[&"unit.count".into()],
         113.
     );
     let bad = VariableId::new(u16::MAX);
@@ -359,7 +363,7 @@ fn missing_value_uses_default_but_missing_id_is_an_error() {
 fn slot_256_can_be_written_without_overwriting_slot_zero() {
     static NAMES: std::sync::LazyLock<Vec<String>> =
         std::sync::LazyLock::new(|| (0..=256).map(|i| format!("field_{i}")).collect());
-    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     let mut last = None;
     for (i, name) in NAMES.iter().enumerate() {
@@ -367,7 +371,7 @@ fn slot_256_can_be_written_without_overwriting_slot_zero() {
             name,
             initial: i as f64,
         }
-        .bind(&mut s.mechanics.variables_for("a"))
+        .bind(&mut s.mechanics.variables_for(UnitId(0)))
         .unwrap();
         assert_eq!(field.id().index(), i);
         last = Some(field);
@@ -381,7 +385,7 @@ fn slot_256_can_be_written_without_overwriting_slot_zero() {
         })],
     )];
     let result = simulate(&s, 42).unwrap();
-    let values = &state(&result, "a").dynamic_values;
+    let values = &state(&result, UnitId(0)).dynamic_values;
     assert_eq!(values[&"field_0".into()], 0.);
     assert_eq!(values[&"field_256".into()], 257.);
 }
@@ -414,9 +418,12 @@ fn local_write_respects_ultimate_resource_limit() {
     let mut resource = ResourceDefinition::paid(0., 8., 6.);
     resource.cost = None;
     resource.dynamic_key = Some("unit.count".into());
-    s.mechanics.resources.insert("a".into(), resource);
+    s.mechanics.resources.insert(UnitId(0), resource);
     let result = simulate(&s, 42).unwrap();
-    assert_eq!(state(&result, "a").dynamic_values[&"unit.count".into()], 8.);
+    assert_eq!(
+        state(&result, UnitId(0)).dynamic_values[&"unit.count".into()],
+        8.
+    );
 }
 
 #[cfg(feature = "diagnostics")]
@@ -434,20 +441,26 @@ fn registration_skips_reserved_ids_and_never_reassigns_a_name() {
     use battle_core::model::{Mechanics, VariableKey};
     let mut rules = Mechanics::default();
     rules
-        .register_variable_key("a", VariableKey::new(1, "reserved"))
+        .register_variable_key(UnitId(0), VariableKey::new(1, "reserved"))
         .unwrap();
-    let fields = Fields::bind(&mut rules.variables_for("a"), true).unwrap();
+    let fields = Fields::bind(&mut rules.variables_for(UnitId(0)), true).unwrap();
     assert_eq!(fields.count.id().index(), 0);
     assert_eq!(fields.turns.id().index(), 2);
     assert!(rules
-        .register_variable_key("a", VariableKey::new(2, "other"))
+        .register_variable_key(UnitId(0), VariableKey::new(2, "other"))
         .is_err());
-    assert!(rules.variables_for("a").variable("reserved", 9.).is_err());
-    assert!(rules.variables_for("a").variable("unit.count", 9.).is_err());
-    assert_eq!(rules.dynamic_values["a"][&"unit.count".into()], 3.);
+    assert!(rules
+        .variables_for(UnitId(0))
+        .variable("reserved", 9.)
+        .is_err());
+    assert!(rules
+        .variables_for(UnitId(0))
+        .variable("unit.count", 9.)
+        .is_err());
+    assert_eq!(rules.dynamic_values[&UnitId(0)][&"unit.count".into()], 3.);
     assert_eq!(
         rules
-            .variables_for("a")
+            .variables_for(UnitId(0))
             .variable("next", 0.)
             .unwrap()
             .index(),
@@ -466,19 +479,19 @@ fn replay_layout_rejects_duplicate_names_and_preserves_holes() {
     let mut json = serde_json::to_value(sample()).unwrap();
     // 回放中的初值表使用声明名，槽表也按原始登记顺序保存这些名称。
     assert_eq!(
-        json["mechanics"]["dynamic_values"]["a"],
+        json["mechanics"]["dynamic_values"]["0"],
         serde_json::json!({"unit.count": 3.0, "remaining": 1.0})
     );
-    let names = &mut json["mechanics"]["variable_keys"]["a"];
+    let names = &mut json["mechanics"]["variable_keys"]["0"];
     assert_eq!(*names, serde_json::json!(["unit.count", "remaining"]));
     *names = serde_json::json!(["unit.count", "unit.count"]);
     assert!(serde_json::from_value::<Scenario>(json.clone()).is_err());
-    json["mechanics"]["variable_keys"]["a"] = serde_json::json!(["unit.count", null, "remaining"]);
+    json["mechanics"]["variable_keys"]["0"] = serde_json::json!(["unit.count", null, "remaining"]);
     let mut s: Scenario = serde_json::from_value(json).unwrap();
     assert!(simulate(&s, 42).is_err());
     assert_eq!(
         s.mechanics
-            .variables_for("a")
+            .variables_for(UnitId(0))
             .variable("gap", 2.)
             .unwrap()
             .index(),
@@ -489,13 +502,13 @@ fn replay_layout_rejects_duplicate_names_and_preserves_holes() {
 #[test]
 fn registration_owns_the_generated_name() {
     let mut mechanics = battle_core::model::Mechanics::default();
-    let mut vars = mechanics.variables_for("owner");
+    let mut vars = mechanics.variables_for(UnitId(4));
     let id = vars.variable(&format!("set.{}.stacks", 101), 2.).unwrap();
     assert_eq!(id.index(), 0);
     assert!(vars.variable("set.101.stacks", 0.).is_err());
     drop(vars);
     assert_eq!(
-        mechanics.dynamic_values["owner"][&"set.101.stacks".into()],
+        mechanics.dynamic_values[&UnitId(4)][&"set.101.stacks".into()],
         2.
     );
 }

@@ -347,8 +347,8 @@ fn install_triggers(
     let mut listen = |event, own: bool, effects: Vec<Effect>| {
         if !effects.is_empty() {
             result.push(Trigger {
-                owner: String::new(),
-                subject: own.then(|| b.owner.clone()),
+                owner: b.owner.into(),
+                subject: own.then(|| b.owner.into()),
                 event,
                 action: None,
                 uses: 0,

@@ -6,23 +6,33 @@ use battle_core::{content::*, elements::Element, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 fn build(id: u32) -> CharacterBuild {
-    super::build_at("av", id, Some(0.))
+    super::build_at(UnitId(3), id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
-    let mut s = quantum_scene(
-        vec![
-            (unit("a", 1.), Front),
-            (unit("b", 1.), Front),
-            (unit("c", 1.), Front),
-            (unit("av", 100.), row),
-        ],
-        n,
-    );
+    raw_in_order(row, n, false)
+}
+
+fn raw_in_order(row: BattleRow, n: usize, aventurine_first: bool) -> Scenario {
+    let (av, peer) = if aventurine_first {
+        (UnitId(0), UnitId(3))
+    } else {
+        (UnitId(3), UnitId(0))
+    };
+    let mut party = vec![
+        (unit(peer, 1.), Front),
+        (unit(UnitId(1), 1.), Front),
+        (unit(UnitId(2), 1.), Front),
+        (unit(av, 100.), row),
+    ];
+    if aventurine_first {
+        party.swap(0, 3);
+    }
+    let mut s = quantum_scene(party, n);
     super::add_elements(&mut s, &[Element::Imaginary, Element::Wind]);
-    s.allies[3].stats.defense = 1000.;
+    s.allies[av.index()].stats.defense = 1000.;
     for u in &s.allies {
-        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
-        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
+        s.mechanics.base_attack.insert(u.id, u.stats.attack);
     }
     s.ally_skill_points.initial = 3;
     s
@@ -36,7 +46,7 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 fn blind(r: &BattleResult) -> f64 {
-    state(r, "av")
+    state(r, UnitId(3))
         .dynamic_values
         .get(&"aventurine.points".into())
         .copied()
@@ -56,10 +66,10 @@ fn slam(s: &mut Scenario, amount: f64, hits: usize) {
 fn basic_uses_defense_and_selects_one_enemy() {
     let mut s = raw(Front, 2);
     s.allies[3].stats.attack = 777.;
-    let r = play(&install(s, build(1304)), &[(3, Basic, Some("f1"))]);
+    let r = play(&install(s, build(1304)), &[(3, Basic, Some(UnitId(5)))]);
     close(loss(&r, 0), 0.);
     close(loss(&r, 1), 1000.);
-    close(state(&r, "av").energy, 20.);
+    close(state(&r, UnitId(3)).energy, 20.);
     assert_eq!(r.ally_skill_points, 4);
 }
 #[test]
@@ -71,10 +81,10 @@ fn skill_stacks_twice_and_respects_rank_five_levels() {
         for count in 1..=3 {
             s.max_actions = count;
             let r = play(&s, &vec![(3, Skill, None); count as usize]);
-            for id in ["a", "b", "c", "av"] {
+            for id in [UnitId(0), UnitId(1), UnitId(2), UnitId(3)] {
                 close(state(&r, id).shield, base * f64::from(count.min(2)));
             }
-            close(state(&r, "av").energy, 30. * f64::from(count));
+            close(state(&r, UnitId(3)).energy, 30. * f64::from(count));
             assert_eq!(u32::from(r.ally_skill_points), 3 - count);
         }
     }
@@ -89,8 +99,11 @@ fn opening_trace_grants_one_skill_shield_and_expires_per_recipient() {
     for count in [1, 3, 4] {
         s.max_actions = count;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "b").shield, 560.);
-        close(state(&r, "a").shield, if count == 1 { 560. } else { 0. });
+        close(state(&r, UnitId(1)).shield, 560.);
+        close(
+            state(&r, UnitId(0)).shield,
+            if count == 1 { 560. } else { 0. },
+        );
     }
 }
 #[test]
@@ -121,7 +134,7 @@ fn normal_follow_up_spends_seven_once_and_rank_four_adds_three_hits() {
         let r = simulate(&install(s, b), 42).unwrap();
         close(blind(&r), 3.);
         close(loss(&r, 0), expected);
-        close(state(&r, "av").energy, energy);
+        close(state(&r, UnitId(3)).energy, energy);
     }
 }
 #[test]
@@ -134,7 +147,7 @@ fn follow_up_tops_up_the_weakest_shield_twice() {
     s.max_actions = 3;
     s.allies[0].stats.shield_bonus = 0.;
     let r = simulate(&install(s, b), 42).unwrap();
-    let mut shields = ["a", "b", "c"].map(|id| state(&r, id).shield);
+    let mut shields = [UnitId(0), UnitId(1), UnitId(2)].map(|id| state(&r, id).shield);
     shields.sort_by(f64::total_cmp);
     close(shields[0], 726.);
     close(shields[1], 726.);
@@ -148,11 +161,11 @@ fn ultimate_marks_before_crit_and_e1_grants_a_skill_shield() {
         b.eidolons = rank;
         let mut s = raw(Front, 2);
         s.allies[3].stats.crit_rate = 1.;
-        let r = play(&install(s, b), &[(3, Ultimate, Some("f1"))]);
+        let r = play(&install(s, b), &[(3, Ultimate, Some(UnitId(5)))]);
         close(loss(&r, 0), 0.);
         close(loss(&r, 1), 2700. * 2.15);
-        close(state(&r, "a").shield, 560. * f64::from(rank));
-        close(state(&r, "av").energy, 5.);
+        close(state(&r, UnitId(0)).shield, 560. * f64::from(rank));
+        close(state(&r, UnitId(3)).energy, 5.);
         assert!((1. ..=7.).contains(&blind(&r)));
     }
 }
@@ -168,7 +181,10 @@ fn s2_panel_and_permissions_follow_actual_position() {
             close(p.front.base, strength);
             close(p.back.base, strength);
             close(p.base_correction, 2.);
-            assert_eq!(s.mechanics.automatic_allies.contains("av"), row == Back);
+            assert_eq!(
+                s.mechanics.automatic_allies.contains(&UnitId(3)),
+                row == Back
+            );
             assert_eq!(
                 s.allies[3].actions.iter().any(|a| a.kind == Basic),
                 row == Front
@@ -181,7 +197,7 @@ fn seeded_replays_cover_all_stars_and_eidolons() {
     for (id, row) in [(1304, Front), (130402, Front), (130402, Back)] {
         for stars in 1..=if id == 1304 { 1 } else { 3 } {
             for rank in 0..=6 {
-                let mut b = CharacterBuild::new("av", id);
+                let mut b = CharacterBuild::new(UnitId(3), id);
                 b.eidolons = rank;
                 b.stars = stars;
                 let mut s = raw(row, 3);
@@ -196,7 +212,7 @@ fn seeded_replays_cover_all_stars_and_eidolons() {
                 let s = install(s, b);
                 let r = simulate(&s, 42).unwrap();
                 assert!(r.actions >= 8);
-                assert!((0..3).any(|i| state(&r, &format!("f{i}")).hp < 1e8));
+                assert!((0..3).any(|i| state(&r, UnitId(4 + i)).hp < 1e8));
                 assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
             }
         }
@@ -224,7 +240,7 @@ fn control_guard_is_individual_and_only_consumed_once() {
         s.waves[0][0].stats.speed = 500.;
         s.waves[0][0].actions = vec![action("control", curses.to_vec())];
         let r = simulate(&install(s, b), 42).unwrap();
-        for name in ["a", "b", "c", "av"] {
+        for name in [UnitId(0), UnitId(1), UnitId(2), UnitId(3)] {
             let has = |suffix: &str| {
                 state(&r, name)
                     .modifiers
@@ -232,9 +248,9 @@ fn control_guard_is_individual_and_only_consumed_once() {
                     .any(|m| m.id.ends_with(suffix))
             };
             let protected = if row == Front {
-                name == "av"
+                name == UnitId(3)
             } else {
-                name != "av"
+                name != UnitId(3)
             };
             assert_eq!(has("first"), !protected, "{id} {name}");
             assert!(has("second"), "{id} {name}");
@@ -280,7 +296,7 @@ fn back_only_counts_shielded_front_allies_and_excludes_its_own_slot() {
     slam(&mut s, 1., 3);
     let r = simulate(&install(s, build(130402)), 42).unwrap();
     close(blind(&r), 6.);
-    close(state(&r, "av").shield, 0.);
+    close(state(&r, UnitId(3)).shield, 0.);
 }
 
 #[test]
@@ -302,7 +318,7 @@ fn ordinary_shields_cannot_substitute_for_fortified_wager() {
     s.max_actions = 2;
     let r = simulate(&install(s, build(1304)), 42).unwrap();
     close(blind(&r), 0.);
-    close(state(&r, "a").shield, 690.);
+    close(state(&r, UnitId(0)).shield, 690.);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -311,22 +327,22 @@ fn second_ten_in_both_formations_survive_reversed_registration_and_round_trip() 
     for row in [Front, Back] {
         let other = if row == Back { Front } else { Back };
         let roles = [
-            ("av", 130402, row),
-            ("wave", 151302, Front),
-            ("serval", 110302, Front),
-            ("blade", 120502, Front),
-            ("tribbie", 140302, other),
-            ("huo", 121702, Back),
-            ("hyacine", 140902, Back),
-            ("king", 604202, Back),
-            ("hanya", 121502, Back),
-            ("stranger", 150702, Back),
+            (UnitId(0), 130402, row),
+            (UnitId(1), 151302, Front),
+            (UnitId(2), 110302, Front),
+            (UnitId(3), 120502, Front),
+            (UnitId(4), 140302, other),
+            (UnitId(5), 121702, Back),
+            (UnitId(6), 140902, Back),
+            (UnitId(7), 604202, Back),
+            (UnitId(8), 121502, Back),
+            (UnitId(9), 150702, Back),
         ];
         let make = |reverse: bool| {
             let mut s = quantum_scene(
                 roles
                     .iter()
-                    .map(|&(name, _, row)| (unit(name, 100.), row))
+                    .map(|&(owner, _, row)| (unit(owner, 100.), row))
                     .collect(),
                 3,
             );
@@ -334,8 +350,8 @@ fn second_ten_in_both_formations_survive_reversed_registration_and_round_trip() 
                 u.stats.defense = 100.;
                 u.stats.max_hp = 10000.;
                 u.initial_hp = 10000.;
-                s.mechanics.base_attack.insert(u.id.clone(), 10.);
-                s.mechanics.base_speed.insert(u.id.clone(), 100.);
+                s.mechanics.base_attack.insert(u.id, 10.);
+                s.mechanics.base_speed.insert(u.id, 100.);
             }
             for u in &mut s.waves[0] {
                 u.stats.speed = 90.;
@@ -343,13 +359,13 @@ fn second_ten_in_both_formations_survive_reversed_registration_and_round_trip() 
                 u.initial_hp = 1e9;
                 u.actions = vec![action("hit", vec![damage(50., Target::AllEnemies); 2])];
                 s.mechanics.natural_weaknesses.insert(
-                    u.id.clone(),
+                    u.id,
                     vec![Element::Imaginary, Element::Wind, Element::Quantum],
                 );
             }
             s.ally_skill_points.initial = 3;
             s.max_actions = 60;
-            let mut builds = roles.map(|(name, id, _)| CharacterBuild::new(name, id));
+            let mut builds = roles.map(|(owner, id, _)| CharacterBuild::new(owner, id));
             if reverse {
                 builds.reverse();
             }
@@ -368,7 +384,7 @@ fn second_ten_in_both_formations_survive_reversed_registration_and_round_trip() 
         let s = make(false);
         for key in ["blade.charged", "blade.extra"] {
             assert_eq!(
-                s.mechanics.insert_abilities["blade"][key].priority,
+                s.mechanics.insert_abilities[&UnitId(3)][key].priority,
                 InsertAbilityPriority::Attack
             );
         }
@@ -399,13 +415,13 @@ fn each_star_has_distinct_team_luck_and_shield_cap() {
                 s.ally_skill_points.initial = 5;
                 s.max_actions = 4;
                 let r = play(&s, &[(3, Skill, None); 4]);
-                close(state(&r, "a").shield, 3. * shield);
+                close(state(&r, UnitId(0)).shield, 3. * shield);
             } else {
                 s.max_actions = 1;
                 let r = simulate(&s, 42).unwrap();
-                close(state(&r, "a").shield, 3. * shield);
-                close(state(&r, "av").shield, 0.);
-                close(state(&r, "av").energy, 30.);
+                close(state(&r, UnitId(0)).shield, 3. * shield);
+                close(state(&r, UnitId(3)).shield, 0.);
+                close(state(&r, UnitId(3)).energy, 30.);
             }
         }
     }
@@ -424,7 +440,7 @@ fn each_star_uses_its_own_ultimate_defense_multiplier() {
             s.mechanics.currency_wars[3].lucky_hit_damage = 0.;
             let s = install(s, b);
             let r = if row == Front {
-                play(&s, &[(3, Ultimate, Some("f0"))])
+                play(&s, &[(3, Ultimate, Some(UnitId(4)))])
             } else {
                 simulate(&s, 42).unwrap()
             };
@@ -435,7 +451,7 @@ fn each_star_uses_its_own_ultimate_defense_multiplier() {
                 (ratio - 1.).abs() < 1e-8 || (row == Back && (ratio - 1. - crit).abs() < 1e-8),
                 "{row:?} star {stars} got {ratio}"
             );
-            close(state(&r, "av").energy, 5.);
+            close(state(&r, UnitId(3)).energy, 5.);
         }
     }
 }
@@ -454,7 +470,7 @@ fn winner_is_a_separate_attack_and_does_not_bet_again() {
             let mut s = install(s, b);
             let run = |s: &Scenario| {
                 if row == Front {
-                    play(s, &[(3, Ultimate, Some("f0"))])
+                    play(s, &[(3, Ultimate, Some(UnitId(4)))])
                 } else {
                     simulate(s, 42).unwrap()
                 }
@@ -471,7 +487,7 @@ fn winner_is_a_separate_attack_and_does_not_bet_again() {
                     100. * 1.75 * 3. * if row == Front { 12. } else { 30. },
                 );
             }
-            let vars = &state(&after, "av").dynamic_values;
+            let vars = &state(&after, UnitId(3)).dynamic_values;
             for key in ["aventurine.stake", "aventurine.jackpots"] {
                 close(vars.get(&key.into()).copied().unwrap_or(0.), 0.);
             }
@@ -483,13 +499,13 @@ fn misses_exclude_the_previous_roll_and_keep_unspent_stakes() {
     let mut b = build(130402);
     b.initial_energy = Some(110.);
     let mut s = install(raw(Front, 1), b);
-    let vars = s.mechanics.dynamic_values.entry("av".into()).or_default();
+    let vars = s.mechanics.dynamic_values.entry(UnitId(3)).or_default();
     vars.insert("aventurine.last_roll".into(), 4.);
     vars.insert("aventurine.stake".into(), 9.);
     let mut rolls = std::collections::BTreeSet::new();
     for seed in 1..=200 {
         let r = simulate(&s, seed).unwrap();
-        let vars = &state(&r, "av").dynamic_values;
+        let vars = &state(&r, UnitId(3)).dynamic_values;
         let roll = vars[&"aventurine.last_roll".into()];
         assert!((1. ..=10.).contains(&roll) && roll != 4.);
         close(vars[&"aventurine.stake".into()], 9. + roll);
@@ -504,7 +520,7 @@ fn fourth_rank_defense_uses_base_stat_before_first_bounce() {
     b.traces.b2 = true;
     b.eidolons = 4;
     let mut s = raw(Front, 1);
-    s.mechanics.base_defense.insert("av".into(), 500.);
+    s.mechanics.base_defense.insert(UnitId(3), 500.);
     slam(&mut s, 1., 1);
     s.max_actions = 3;
     let r = simulate(&install(s, b), 42).unwrap();
@@ -519,7 +535,7 @@ fn rank_six_counts_shielded_teammates_and_excludes_self() {
         s.mechanics.opening_ally_shield_percent = (0..4)
             .map(|i| if i < count || i == 3 { 10 } else { 0 })
             .collect();
-        let r = play(&install(s, b), &[(3, Basic, Some("f0"))]);
+        let r = play(&install(s, b), &[(3, Basic, Some(UnitId(4)))]);
         close(loss(&r, 0), 1100. * 1.12 * (1. + 0.5 * f64::from(count)));
     }
 }
@@ -556,18 +572,18 @@ fn technique_uses_one_of_three_defense_bonuses_on_the_whole_opening_shield() {
     b.traces.b2 = true;
     let mut s = raw(Front, 1);
     s.allies[0].stats.speed = 300.;
-    s.mechanics.base_defense.insert("av".into(), 500.);
+    s.mechanics.base_defense.insert(UnitId(3), 500.);
     let s = install(s, b);
     let mut found = [false; 3];
     for seed in 1..=80 {
         let r = simulate(&s, seed).unwrap();
-        let amount = state(&r, "a").shield;
+        let amount = state(&r, UnitId(0)).shield;
         let i = [0.24, 0.36, 0.6]
             .iter()
             .position(|bonus| (amount - (320. + 0.24 * (1000. + 500. * bonus))).abs() < 1e-7)
             .expect("unexpected technique shield");
         found[i] = true;
-        close(state(&r, "av").shield, amount);
+        close(state(&r, UnitId(3)).shield, amount);
     }
     assert!(found.into_iter().all(|seen| seen));
 }
@@ -582,10 +598,10 @@ fn auto_preserves_points_while_manual_skill_can_reinforce_healthy_shields() {
     close(loss(&automatic, 0), 1000.);
     let manual = play(&s, &[(3, Skill, None)]);
     assert_eq!(manual.ally_skill_points, 2);
-    close(state(&manual, "a").shield, 1120.);
+    close(state(&manual, UnitId(0)).shield, 1120.);
     let missing = simulate(&install(raw(Front, 1), build(1304)), 42).unwrap();
     assert_eq!(missing.ally_skill_points, 2);
-    close(state(&missing, "a").shield, 560.);
+    close(state(&missing, UnitId(0)).shield, 560.);
 }
 #[test]
 fn second_rank_backline_reduces_resistance_and_team_rank_bonuses_stack() {
@@ -614,7 +630,7 @@ fn winning_and_crossing_seven_points_queue_both_followups_once() {
     let mut crossed = false;
     for seed in 1..=120 {
         let r = simulate(&s, seed).unwrap();
-        let av = state(&r, "av");
+        let av = state(&r, UnitId(3));
         if av.dynamic_values[&"aventurine.coin".into()] == 7. {
             crossed = true;
             close(blind(&r), 0.);
@@ -635,11 +651,11 @@ fn fourth_five_separate_opening_buffs_shields_and_attacks() {
     for back in [false, true] {
         let row = if back { Back } else { Front };
         let roles = [
-            ("av", 1304, row),
-            ("wave", 1513, Front),
-            ("serval", 1103, Front),
-            ("blade", 1205, row),
-            ("huo", 1217, row),
+            (UnitId(0), 1304, row),
+            (UnitId(1), 1513, Front),
+            (UnitId(2), 1103, Front),
+            (UnitId(3), 1205, row),
+            (UnitId(4), 1217, row),
         ];
         let mut s = quantum_scene(
             roles
@@ -658,8 +674,8 @@ fn fourth_five_separate_opening_buffs_shields_and_attacks() {
         );
         for u in &mut s.allies {
             u.stats.defense = 1000.;
-            s.mechanics.base_attack.insert(u.id.clone(), 10.);
-            s.mechanics.base_speed.insert(u.id.clone(), 100.);
+            s.mechanics.base_attack.insert(u.id, 10.);
+            s.mechanics.base_speed.insert(u.id, 100.);
         }
         let builds = roles.map(|(id, n, _)| {
             let mut b = CharacterBuild::new(id, if back { n * 100 + 2 } else { n });
@@ -683,33 +699,35 @@ fn fourth_five_separate_opening_buffs_shields_and_attacks() {
         )
         .unwrap();
         let m = &s.mechanics;
-        let opening = |owner: &str, at| {
-            assert!(
-                m.priority_triggers.get(&at).is_some_and(|ts| ts
-                    .iter()
-                    .any(|t| t.owner == owner && t.event == BattleEvent::BattleStart)),
-                "{owner} at {at}"
-            )
-        };
-        for id in ["av", "serval", "blade", "huo"] {
+        let opening =
+            |owner: UnitId, at| {
+                assert!(
+                    m.priority_triggers
+                        .get(&at)
+                        .is_some_and(|ts| ts.iter().any(|t| t.owner == EventId::Unit(owner)
+                            && t.event == BattleEvent::BattleStart)),
+                    "{owner} at {at}"
+                )
+            };
+        for id in [UnitId(0), UnitId(2), UnitId(3), UnitId(4)] {
             opening(id, -80);
         }
-        opening("av", -79);
+        opening(UnitId(0), -79);
         if !back {
-            for id in ["wave", "serval", "blade"] {
+            for id in [UnitId(1), UnitId(2), UnitId(3)] {
                 opening(id, -60);
             }
         }
-        let attack = |owner: &str, key: &str| {
+        let attack = |owner: UnitId, key: &str| {
             assert_eq!(
-                m.insert_abilities[owner][key].priority,
+                m.insert_abilities[&owner][key].priority,
                 InsertAbilityPriority::Attack
             )
         };
-        attack("av", "aventurine.follow_up");
-        attack("blade", "blade.follow");
+        attack(UnitId(0), "aventurine.follow_up");
+        attack(UnitId(3), "blade.follow");
         if back {
-            attack("av", "aventurine.winner_takes_all");
+            attack(UnitId(0), "aventurine.winner_takes_all");
         }
         simulate(&s, 42).unwrap();
     }
@@ -731,7 +749,7 @@ fn repeated_techniques_keep_the_best_roll_and_never_stack_bonuses() {
         let mut highest = 0.;
         for s in &inputs {
             let r = simulate(s, seed).unwrap();
-            let u = state(&r, "av");
+            let u = state(&r, UnitId(3));
             let roll = u.dynamic_values[&"aventurine.technique_draw".into()];
             let ratio = if roll <= 2. {
                 0.24
@@ -764,31 +782,33 @@ fn repeated_techniques_reject_unsupported_forms_before_install() {
 #[test]
 fn an_opening_defense_aura_reaches_the_garmentmaker_in_both_field_orders() {
     for aventurine_first in [true, false] {
-        let mut s = raw(Front, 1);
+        let (av_id, weaver) = if aventurine_first {
+            (UnitId(0), UnitId(3))
+        } else {
+            (UnitId(3), UnitId(0))
+        };
+        let mut s = raw_in_order(Front, 1, aventurine_first);
         s.mechanics.currency_wars.clear();
-        s.allies[0].stats.defense = 400.;
-        s.mechanics.base_defense.insert("a".into(), 100.);
-        if aventurine_first {
-            s.allies.swap(0, 3);
-        }
-        let mut av = build(1304);
+        s.allies[weaver.index()].stats.defense = 400.;
+        s.mechanics.base_defense.insert(weaver, 100.);
+        let mut av = super::build_at(av_id, 1304, Some(0.));
         av.technique = true;
         av.traces.b2 = true;
-        let mut aglaea = CharacterBuild::new("a", 1402);
+        let mut aglaea = CharacterBuild::new(weaver, 1402);
         aglaea.technique = true;
         aglaea.initial_energy = Some(0.);
-        s.mechanics.base_defense.insert("av".into(), 500.);
+        s.mechanics.base_defense.insert(av_id, 500.);
         s.install_lineup_with_fixed_allies(&[av, aglaea], TeamBuild::default())
             .unwrap();
         slam(&mut s, 100., 1);
         s.max_actions = 2;
         s.max_av = 25.;
         let r = simulate(&s, 42).unwrap();
-        assert!(state(&r, "a/garmentmaker").alive);
-        assert!(state(&r, "a/garmentmaker").shield > 0.);
-        close(s.mechanics.base_defense["a/garmentmaker"], 0.);
-        close(state(&r, "a/garmentmaker").shield, state(&r, "a").shield);
-        close(s.mechanics.base_defense["av"], 500.);
+        assert!(state(&r, UnitId(5)).alive);
+        assert!(state(&r, UnitId(5)).shield > 0.);
+        close(s.mechanics.base_defense[&UnitId(5)], 0.);
+        close(state(&r, UnitId(5)).shield, state(&r, weaver).shield);
+        close(s.mechanics.base_defense[&av_id], 500.);
     }
 }
 
@@ -807,7 +827,7 @@ fn winner_does_not_reuse_last_attacks_group_on_a_phasing_enemy() {
     for seed in [9, 19] {
         s.max_actions = 2;
         let r = simulate(&s, seed).unwrap();
-        let foe = state(&r, "f0");
+        let foe = state(&r, UnitId(4));
         close(foe.hp, 100000.);
         assert!(!foe
             .modifiers
@@ -818,11 +838,11 @@ fn winner_does_not_reuse_last_attacks_group_on_a_phasing_enemy() {
         again
             .mechanics
             .dynamic_values
-            .entry("av".into())
+            .entry(UnitId(3))
             .or_default()
             .insert("aventurine.jackpots".into(), 1.);
         let r = simulate(&again, seed).unwrap();
-        close(state(&r, "f0").hp, 80029.);
+        close(state(&r, UnitId(4)).hp, 80029.);
     }
 }
 
@@ -846,9 +866,9 @@ fn full_blind_bet_resumes_after_action_end_unlock_without_another_hit() {
     s.waves[0][0].actions[0].effects.insert(0, lock);
     let mut s = install(s, b);
     s.mechanics.register_trigger(Trigger {
-        subject: Some("f0".into()),
+        subject: Some(EventId::Unit(UnitId(4))),
         ..Trigger::new(
-            "f0",
+            UnitId(4),
             BattleEvent::ActionEnd,
             vec![Effect::RevokeModifier {
                 id: "cw/status/freeze".into(),
@@ -869,14 +889,14 @@ fn resumed_winner_spends_stakes_before_jackpots_and_rechecks_the_remainder() {
         s.allies[3].stats.defense = 100.;
         s.max_av = 21.;
         let mut s = install(s, build(130402));
-        let vars = s.mechanics.dynamic_values.entry("av".into()).or_default();
+        let vars = s.mechanics.dynamic_values.entry(UnitId(3)).or_default();
         vars.insert("aventurine.stake".into(), 11.);
         vars.insert("aventurine.jackpots".into(), 1.);
-        super::block_follow_until(&mut s, "av", BattleEvent::BattleStart, None, "a");
+        super::block_follow_until(&mut s, UnitId(3), BattleEvent::BattleStart, None, UnitId(0));
         for (limit, left) in [(2, 1.), (8, 0.)] {
             s.max_actions = limit;
             let r = simulate(&s, 42).unwrap();
-            let vars = &state(&r, "av").dynamic_values;
+            let vars = &state(&r, UnitId(3)).dynamic_values;
             close(vars[&"aventurine.stake".into()], 1.);
             close(vars[&"aventurine.jackpots".into()], left);
             assert_eq!(r.actions, limit.min(3));

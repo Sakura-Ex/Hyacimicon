@@ -16,7 +16,7 @@ fn cycle_boundary_can_change_the_next_round_without_touching_the_clock() {
     s.waves[0][0].stats.speed = 1.0;
     let buff = war_buff(&mut s, "last_round", &[(CW::IndependentBonus, 0.5)]);
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::CycleEnd,
         uses: 1,
         effects: vec![buff],
@@ -26,9 +26,9 @@ fn cycle_boundary_can_change_the_next_round_without_touching_the_clock() {
         duration: 0,
     });
     let result = simulate(&s, 1).unwrap();
-    close(state(&result, "enemy").hp, 750.0);
+    close(state(&result, UnitId(1)).hp, 750.0);
     close(result.elapsed_av, 100.0);
-    close(state(&result, "hero").damage_reduction, 0.2);
+    close(state(&result, UnitId(0)).damage_reduction, 0.2);
 }
 
 #[test]
@@ -69,11 +69,11 @@ fn current_stacks_replace_cached_factors_and_removal_restores_the_opening_panel(
         hit,
     ];
     close(
-        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).hp,
         1000.0 - 132.0 - 156.0 - 182.0 - 132.0,
     );
     s.mechanics.currency_wars.clear();
-    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 600.0);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 600.0);
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn independent_sources_add_and_only_active_row_gains_strength() {
     let b = war_buff(&mut s, "b", &[(CW::IndependentBonus, 0.5)]);
     s.allies[0].actions[0].effects = vec![a.clone(), a, b, damage(100.0, Target::AllEnemies)];
     close(
-        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).hp,
         1000.0 - 100.0 * (1.5 + 0.2 + 0.5) * 1.5,
     );
 }
@@ -129,7 +129,7 @@ fn hit_listener_changes_the_next_hit_and_expiration_restores_lucky_rate() {
         *can_crit = true;
     }
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::Hit,
         uses: 1,
         effects: vec![buff],
@@ -139,7 +139,7 @@ fn hit_listener_changes_the_next_hit_and_expiration_restores_lucky_rate() {
         duration: 0,
     });
     close(
-        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        state(&simulate(&s, 1).unwrap(), UnitId(1)).hp,
         1000.0 - 100.0 - 250.0 - 200.0,
     );
 }
@@ -154,17 +154,17 @@ fn traditional_summon_reads_owners_current_bonuses() {
     strike.kind = ActionKind::FollowUp;
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "helper".into(),
-        owner: "hero".into(),
+        owner: UnitId(0),
         speed: 150.0,
         action: strike,
     });
-    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 850.0);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 850.0);
 }
 
 fn duel(panel: CurrencyWarsPanel) -> Scenario {
-    let mut hero = unit("hero", 200.0);
+    let mut hero = unit(UnitId(0), 200.0);
     hero.actions = vec![action("strike", vec![damage(100.0, Target::AllEnemies)])];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 100.0)]]);
+    let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 100.0)]]);
     s.max_actions = 1;
     s.mechanics.currency_wars.push(panel);
     s
@@ -182,9 +182,9 @@ fn zero_crit_rate_keeps_lucky_eligibility_per_hit() {
         *can_crit = true;
     }
     effects.push(damage(50.0, Target::AllEnemies));
-    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 750.0);
+    close(state(&simulate(&s, 9).unwrap(), UnitId(1)).hp, 750.0);
     s.mechanics.currency_wars.clear();
-    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 850.0);
+    close(state(&simulate(&s, 9).unwrap(), UnitId(1)).hp, 850.0);
 }
 
 #[test]
@@ -203,9 +203,9 @@ fn row_strength_and_eidolon_correction_use_separate_multipliers() {
         ..Default::default()
     });
     close(s.mechanics.currency_wars[0].strength(), 260.0);
-    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 422.8);
+    close(state(&simulate(&s, 9).unwrap(), UnitId(1)).hp, 422.8);
     s.mechanics.currency_wars[0].row = BattleRow::Front;
-    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 778.0);
+    close(state(&simulate(&s, 9).unwrap(), UnitId(1)).hp, 778.0);
 }
 
 #[test]
@@ -222,9 +222,9 @@ fn basic_and_independent_bonuses_stack_with_run_and_original_damage() {
         dealt: 110,
         taken: 100,
     });
-    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 835.0);
+    close(state(&simulate(&s, 9).unwrap(), UnitId(1)).hp, 835.0);
     s.allies[0].actions[0].kind = ActionKind::Skill;
-    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 868.0);
+    close(state(&simulate(&s, 9).unwrap(), UnitId(1)).hp, 868.0);
 }
 
 #[test]
@@ -239,13 +239,13 @@ fn reductions_multiply_before_shield_and_the_panel_shows_the_total() {
     s.waves[0][0].actions = vec![action("strike", vec![damage(100.0, Target::AllEnemies)])];
     s.mechanics.opening_ally_shield_percent = vec![5];
     let result = simulate(&s, 3).unwrap();
-    let hero = state(&result, "hero");
+    let hero = state(&result, UnitId(0));
     close(hero.damage_reduction, 0.36);
     close(hero.shield, 0.0);
     close(hero.hp, 986.0);
     s.allies[0].stats.damage_reduction = 0.5;
     let result = simulate(&s, 3).unwrap();
-    let hero = state(&result, "hero");
+    let hero = state(&result, UnitId(0));
     close(hero.damage_reduction, 0.68);
     close(hero.shield, 18.0);
     close(hero.hp, 1000.0);
@@ -259,7 +259,7 @@ fn a_basic_attack_listener_does_not_inherit_the_basic_bonus() {
         ..Default::default()
     });
     s.mechanics.triggers.push(Trigger {
-        owner: "hero".into(),
+        owner: EventId::Unit(UnitId(0)),
         event: BattleEvent::Hit,
         uses: 1,
         effects: vec![damage(100.0, Target::AllEnemies)],
@@ -268,7 +268,7 @@ fn a_basic_attack_listener_does_not_inherit_the_basic_bonus() {
         expires_on: None,
         duration: 0,
     });
-    close(state(&simulate(&s, 0).unwrap(), "enemy").hp, 700.0);
+    close(state(&simulate(&s, 0).unwrap(), UnitId(1)).hp, 700.0);
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn lucky_hit_does_not_shift_the_critical_stream() {
 fn shared_damage_skips_an_enemy_already_at_zero_in_the_same_batch() {
     use crate::common::{action, damage, damage_mark, unit};
     use battle_core::model::{ActionKind, BattleRow, Effect, Target};
-    let mut s = super::quantum_scene(vec![(unit("a", 100.), BattleRow::Front)], 2);
+    let mut s = super::quantum_scene(vec![(unit(UnitId(0), 100.), BattleRow::Front)], 2);
     s.mechanics.currency_wars.clear();
     let mut link = damage_mark(&mut s, "link", 0.);
     let Effect::AddModifier { target, .. } = &mut link else {
@@ -335,13 +335,13 @@ fn shared_damage_skips_an_enemy_already_at_zero_in_the_same_batch() {
     for (hp, expected) in [(1000., 2), (1., 1)] {
         s.waves[0][0].initial_hp = hp;
         let r = super::play(&s, &[(0, ActionKind::Basic, None)]);
-        let hits = |id: &str| {
+        let hits = |id: UnitId| {
             r.events
                 .iter()
-                .filter(|e| e.kind == "damage" && e.target.as_deref() == Some(id))
+                .filter(|e| e.kind == "damage" && e.target == Some(id.into()))
                 .count()
         };
-        assert_eq!(hits("f0"), expected);
-        assert_eq!(hits("f1"), 2);
+        assert_eq!(hits(UnitId(1)), expected);
+        assert_eq!(hits(UnitId(2)), 2);
     }
 }

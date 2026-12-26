@@ -5,25 +5,21 @@ use crate::expression::Expression;
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn prepare_control(
         input: &'a Scenario,
-    ) -> Result<Option<(usize, &'a MindControl)>, String> {
+    ) -> Result<Option<(UnitId, &'a MindControl)>, String> {
         let rules = &input.mechanics;
         for (id, &hits) in &rules.mind_control_hits {
-            if hits == 0 || !input.waves.iter().flatten().any(|u| u.id == *id) {
+            if hits == 0 || input.enemy(*id).is_none() {
                 return Err(format!("invalid mind control hit count for {id:?}"));
             }
         }
         let Some(c) = &rules.mind_control else {
             return Ok(None);
         };
-        let mut owners = input
-            .allies
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| u.id == c.owner);
-        let (owner, _) = owners.next().ok_or("unknown mind control owner")?;
+        if c.owner.index() >= input.allies.len() {
+            return Err("unknown mind control owner".into());
+        }
         let a = &c.action;
-        if owners.next().is_some()
-            || c.mutual == c.self_harm
+        if c.mutual == c.self_harm
             || a.id.is_empty()
             || a.kind != ActionKind::Basic
             || a.sp_cost != 0
@@ -38,27 +34,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("invalid mind control configuration".into());
         }
-        Ok(Some((owner, c)))
+        Ok(Some((c.owner, c)))
     }
 
-    fn controlled_by(&self, actor: usize, owner: usize, id: ModifierId) -> bool {
-        self.units[actor]
+    fn controlled_by(&self, actor: UnitId, owner: UnitId, id: ModifierId) -> bool {
+        self.units[actor.index()]
             .modifiers
             .instances
             .iter()
-            .any(|m| m.source_index == owner && m.state.id == id)
+            .any(|m| m.state.source == owner && m.state.id == id)
     }
 
-    pub(in crate::engine) fn mutual_controlled(&self, actor: usize) -> bool {
+    pub(in crate::engine) fn mutual_controlled(&self, actor: UnitId) -> bool {
         self.control.is_some_and(|(owner, c)| {
-            !self.units[actor].ally
-                && self.units[owner].alive()
+            !self.units[actor.index()].ally
+                && self.units[owner.index()].alive()
                 && self.controlled_by(actor, owner, self.modifier_index.known(&c.mutual))
         })
     }
 
     /// 互妨只攻击其他敌人。生命相同时保留入场顺序。
-    fn charm_target(&self, owner: usize, actor: usize) -> Option<usize> {
+    fn charm_target(&self, owner: UnitId, actor: UnitId) -> Option<UnitId> {
         self.field
             .side(false)
             .iter()
@@ -70,9 +66,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .input
                         .mechanics
                         .mind_control_excluded
-                        .contains(self.units[i].spec.id)
+                        .contains(&self.units[i.index()].spec.rule_id)
             })
-            .min_by(|&a, &b| self.units[b].hp.total_cmp(&self.units[a].hp))
+            .min_by(|&a, &b| {
+                self.units[b.index()]
+                    .hp
+                    .total_cmp(&self.units[a.index()].hp)
+            })
     }
 
     pub(in crate::engine) fn refresh_control(&mut self) -> Result<(), String> {
@@ -80,13 +80,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         // 暂离暂停施加者的能力，保留尚未到期的控制状态。
-        let active = self.units[owner].hp > 0.;
+        let active = self.units[owner.index()].hp > 0.;
         let mutual_id = self.modifier_index.known(&c.mutual);
         let self_harm = self.modifier_index.known(&c.self_harm);
         for &i in self.field.side(false) {
-            if !active || !self.units[i].alive() {
-                self.units[i].modifiers.remove(mutual_id, Some(owner));
-                self.units[i].modifiers.remove(self_harm, Some(owner));
+            if !active || !self.units[i.index()].alive() {
+                self.units[i.index()]
+                    .modifiers
+                    .remove(mutual_id, Some(owner));
+                self.units[i.index()]
+                    .modifiers
+                    .remove(self_harm, Some(owner));
             } else if self.controlled_by(i, owner, mutual_id)
                 || self.controlled_by(i, owner, self_harm)
             {
@@ -98,15 +102,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
 
         let rules = &self.input.mechanics;
-        let eligible = |i: usize| {
+        let eligible = |i: UnitId| {
             self.is_primary_enemy(owner, i)
-                && !rules.mind_control_excluded.contains(self.units[i].spec.id)
+                && !rules
+                    .mind_control_excluded
+                    .contains(&self.units[i.index()].spec.rule_id)
                 && !self.status_immune(i, StatusKind::Debuff)
         };
-        let can_attack = |i: usize| {
-            let u = &self.units[i];
-            !self.is_boss(u.spec.id)
-                && !rules.mind_control_resistant.contains(u.spec.id)
+        let can_attack = |i: UnitId| {
+            let u = &self.units[i.index()];
+            !self.is_boss(u.spec.rule_id)
+                && !rules.mind_control_resistant.contains(&u.spec.rule_id)
                 && !self.status_immune(i, StatusKind::Control)
                 && !u.modifiers.restricted(Permission::Action)
                 && u.spec
@@ -132,7 +138,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .filter(|&i| {
                         eligible(i)
                             && (include_fallback
-                                || !rules.mind_control_fallback.contains(self.units[i].spec.id))
+                                || !rules
+                                    .mind_control_fallback
+                                    .contains(&self.units[i.index()].spec.rule_id))
                     })
                     .collect()
             };
@@ -169,11 +177,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 自妨保留原行动。互妨失去最后一个可攻击目标时按回合开始的自伤处理。
-    pub(in crate::engine) fn control_turn_start(&mut self, actor: usize) -> Result<(), String> {
+    pub(in crate::engine) fn control_turn_start(&mut self, actor: UnitId) -> Result<(), String> {
         let Some((owner, c)) = self.control else {
             return Ok(());
         };
-        if !self.units[owner].alive() || !self.units[actor].alive() || self.units[actor].ally {
+        if !self.units[owner.index()].alive()
+            || !self.units[actor.index()].alive()
+            || self.units[actor.index()].ally
+        {
             return Ok(());
         }
         let id = if self.controlled_by(actor, owner, self.modifier_index.known(&c.self_harm)) {
@@ -192,8 +203,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 互妨借用控制者面板，命中来源为受控怪。魅惑技能最后一段才引爆。
     pub(super) fn apply_controlled_attack(
         &mut self,
-        actor: usize,
-        owner: usize,
+        actor: UnitId,
+        owner: UnitId,
         action: &Action,
     ) -> Result<(), String> {
         let Some(victim) = self
@@ -206,10 +217,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .input
             .mechanics
             .mind_control_hits
-            .get(self.units[actor].spec.id)
+            .get(&self.units[actor.index()].spec.rule_id)
             .copied()
             .unwrap_or(1);
-        let lives = self.units[victim].revivals_left;
+        let lives = self.units[victim.index()].revivals_left;
         for effect in &action.effects {
             match effect {
                 Effect::InstantDot {
@@ -220,7 +231,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let dot = self.capture_dot(owner, *element, *ratio / f64::from(hits))?;
                     for _ in 0..hits {
                         if !self.is_primary_enemy(owner, victim)
-                            || self.units[victim].revivals_left != lives
+                            || self.units[victim.index()].revivals_left != lives
                         {
                             return Ok(());
                         }
@@ -229,7 +240,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 _ => {
                     if !self.is_primary_enemy(owner, victim)
-                        || self.units[victim].revivals_left != lives
+                        || self.units[victim.index()].revivals_left != lives
                     {
                         return Ok(());
                     }
@@ -240,7 +251,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(in crate::engine) fn force_control_action(&mut self, actor: usize) -> Result<(), String> {
+    pub(in crate::engine) fn force_control_action(&mut self, actor: UnitId) -> Result<(), String> {
         let (owner, c) = self.control.ok_or("missing mind control")?;
         // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
         let target = self.charm_target(owner, actor).unwrap_or(actor);

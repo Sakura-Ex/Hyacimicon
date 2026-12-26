@@ -1,4 +1,4 @@
-//! 后台死龙无独立回合。晦翼使用主人的生命上限，退场后以同一标识创建新实例。
+//! 后台死龙无独立回合。晦翼使用主人的生命上限，召唤规则绑定预分配的首个实例，重召由引擎分配新身份。
 use super::*;
 use crate::dynamic_scope::DynamicScope;
 use crate::variables::VariableId;
@@ -118,7 +118,7 @@ fn wings(b: &CharacterBuild, i: usize, step: f64) -> Action {
 }
 
 /// 复用后台面板。新蕊决定死龙生命，天赋增伤由本人和当前死龙分别持有。
-fn register(scene: &mut CharacterSetup<'_>, action: Action) -> Result<(), String> {
+fn register(scene: &mut CharacterSetup<'_>, id: UnitId, action: Action) -> Result<(), String> {
     let mut stats = scene.unit().stats.clone();
     stats.max_hp = MAX;
     stats.speed = 0.;
@@ -146,7 +146,7 @@ fn register(scene: &mut CharacterSetup<'_>, action: Action) -> Result<(), String
     // 后援位置保留主人的后台面板，并允许主人同步生命、施加增益。
     let position = BattlePosition::Support;
     let mut sprite =
-        scene.register_memosprite("dragon", stats, vec![action], position, inheritance, vec![])?;
+        scene.register_memosprite(id, stats, vec![action], position, inheritance, vec![])?;
     sprite.set_supply_only();
     sprite.extra_turns_only();
     sprite.set_automatic();
@@ -159,11 +159,11 @@ pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     i: usize,
-    id: &str,
+    id: UnitId,
     step: f64,
 ) -> Result<(), String> {
-    register(scene, wings(b, i, step))?;
-    let summon = Effect::SummonMemosprite { id: id.into() };
+    register(scene, id, wings(b, i, step))?;
+    let summon = Effect::SummonMemosprite { id };
     let mut enter = vec![QUEUED.set(n(0.)), talent::sync()];
     if b.eidolons >= 6 {
         enter.push(apply(PEN, OwnedMemosprite));
@@ -171,12 +171,12 @@ pub(super) fn install(
     enter.push(talent::request(id));
     scene.add_trigger(Trigger {
         subject: Some(id.into()),
-        ..Trigger::new("", BattleEvent::MemospriteEnter, enter)
+        ..Trigger::new(b.owner, BattleEvent::MemospriteEnter, enter)
     });
     let refresh = when(
         compare(CYCLING.read(), Comparison::Equal, 1.),
         vec![
-            Effect::DismissMemosprite { id: id.into() },
+            Effect::DismissMemosprite { id },
             NEWBUD.set(n(1.)),
             CYCLING.set(n(0.)),
             summon.clone(),
@@ -185,7 +185,7 @@ pub(super) fn install(
     scene.add_trigger(Trigger {
         subject: Some(id.into()),
         action: Some(WINGS.into()),
-        ..Trigger::new("", BattleEvent::ActionEnd, vec![refresh])
+        ..Trigger::new(b.owner, BattleEvent::ActionEnd, vec![refresh])
     });
     scene.add_opening(priority::EnterBattle::CharacterInsert, vec![summon]);
     Ok(())

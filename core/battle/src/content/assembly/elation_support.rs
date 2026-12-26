@@ -3,7 +3,7 @@ use super::*;
 impl CharacterSetup<'_> {
     pub(crate) fn register_performer(&mut self, action: &str) -> Result<(), String> {
         let index = self.index();
-        let owner = self.allies[index].id.as_str();
+        let owner = self.owner();
         // 星神接管时刻后，后续参演者继续在同一条轴上登记。
         let moment = self
             .moment
@@ -15,12 +15,12 @@ impl CharacterSetup<'_> {
                 return Err("conflicting Elation performance".into());
             }
         } else {
-            let mut number = index as u32 + 1;
+            let mut number = u32::try_from(index + 1).map_err(|_| "performer order overflow")?;
             while moment.performers.iter().any(|p| p.number == number) {
                 number = number.checked_add(1).ok_or("performer order overflow")?;
             }
             moment.performers.push(AhaPerformer {
-                owner: owner.to_owned(),
+                owner,
                 number,
                 action: action.into(),
                 promoted_action: None,
@@ -37,22 +37,18 @@ impl CharacterRules {
         &self,
     ) -> impl Iterator<
         Item = (
-            &str,
+            UnitId,
             crate::model::performers::registration::Registration<'_>,
         ),
     > {
         self.aventurine_sp
             .iter()
-            .map(|(id, kit)| (id.as_str(), kit.register()))
-            .chain(
-                self.yao_guang
-                    .iter()
-                    .map(|kit| (kit.owner.as_str(), kit.register())),
-            )
+            .map(|(id, kit)| (*id, kit.register()))
+            .chain(self.yao_guang.iter().map(|kit| (kit.owner, kit.register())))
             .chain(
                 self.silver_wolf_999
                     .iter()
-                    .map(|(id, kit)| (id.as_str(), kit.register())),
+                    .map(|(id, kit)| (*id, kit.register())),
             )
     }
 }

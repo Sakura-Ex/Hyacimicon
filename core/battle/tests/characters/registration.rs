@@ -32,10 +32,10 @@ fn base_feixiao_ignores_currency_wars_merit() {
     assert!(s.mechanics.currency_wars.is_empty());
     let r = simulate(&s, 42).unwrap();
     close(charge(&r), 0.);
-    assert!(!state(&r, "fei")
+    assert!(!state(&r, FEIXIAO)
         .dynamic_values
         .contains_key(&"feixiao/merit".into()));
-    close(state(&r, "f1").hp, s.waves[0][1].initial_hp);
+    close(state(&r, SECOND_ENEMY).hp, s.waves[0][1].initial_hp);
 }
 
 #[cfg(feature = "diagnostics")]

@@ -4,7 +4,7 @@ mod transformation;
 pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn character_attribute(&self, actor: usize, stat: Attribute) -> f64 {
+    pub(super) fn character_attribute(&self, actor: UnitId, stat: Attribute) -> f64 {
         let mut bonus = if self.companions.is_empty() {
             0.
         } else {
@@ -16,8 +16,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.performer_attribute(actor, stat, bonus)
     }
 
-    pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
-        if self.units[actor].modifiers.immune(kind) {
+    pub(super) fn status_immune(&self, actor: UnitId, kind: StatusKind) -> bool {
+        if self.units[actor.index()].modifiers.immune(kind) {
             return true;
         }
         if self.companion_immune(actor, kind) {
@@ -32,12 +32,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 指定状态重新分配时清理原队员身上的标记，包括暂时不可选的队员。
-    pub(super) fn clears_roster(&self, actor: usize, id: &str) -> bool {
+    pub(super) fn clears_roster(&self, actor: UnitId, id: &str) -> bool {
         self.input
             .mechanics
             .finale
             .as_ref()
-            .filter(|f| f.owner == self.units[actor].spec.id)
+            .filter(|f| f.owner == self.units[actor.index()].spec.rule_id)
             .and_then(|f| f.designation.as_ref())
             .is_some_and(|rule| rule.status == id)
     }
@@ -45,14 +45,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 施放者与动作编号均匹配时，手动选人和自动选人共用同一条指定规则。
     pub(super) fn ally_choice(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: &Action,
     ) -> Option<&'a DesignationRules> {
         self.input
             .mechanics
             .finale
             .as_ref()
-            .filter(|f| f.owner == self.units[actor].spec.id)?
+            .filter(|f| f.owner == self.units[actor.index()].spec.rule_id)?
             .designation
             .as_ref()
             .filter(|rule| rule.action == action.id)
@@ -61,33 +61,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 按参战实例和动作查找额外选友约束。
     pub(super) fn ally_action_rule(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: &Action,
     ) -> Option<&'a AllyActionRule> {
         self.input
             .mechanics
             .ally_action_rules
-            .get(self.units[actor].spec.id)?
+            .get(&self.units[actor.index()].spec.rule_id)?
             .get(&action.id)
     }
 
-    pub(super) fn accepts_primary(&self, actor: usize, action: &Action, target: usize) -> bool {
+    pub(super) fn accepts_primary(&self, actor: UnitId, action: &Action, target: UnitId) -> bool {
         if self
             .ally_action_rule(actor, action)
             .is_some_and(|rule| rule.merge_memosprite)
             && self.memosprite_owner(target).is_some_and(|owner| {
                 self.selectable(actor, owner)
                     && (self.front_weights(actor, action).is_none()
-                        || self.units[owner].on_row(BattleRow::Front))
+                        || self.units[owner.index()].on_row(BattleRow::Front))
             })
         {
             return false;
         }
         if self.front_weights(actor, action).is_some() {
-            return self.units[target].ally
-                && (self.units[actor].position != Some(BattlePosition::Beyond)
+            return self.units[target.index()].ally
+                && (self.units[actor.index()].position != Some(BattlePosition::Beyond)
                     || self.is_participating_character(target))
-                && self.units[target].on_row(BattleRow::Front)
+                && self.units[target.index()].on_row(BattleRow::Front)
                 && self.selectable(actor, target);
         }
         if self.ally_choice(actor, action).is_some() {
@@ -96,28 +96,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         true
     }
 
-    fn other_ally(&self, actor: usize, target: usize) -> bool {
-        target != actor && self.input.is_participant(target) && self.selectable(actor, target)
+    fn other_ally(&self, actor: UnitId, target: UnitId) -> bool {
+        target != actor
+            && self
+                .roster_position(target)
+                .is_some_and(|index| self.input.is_participant(index))
+            && self.selectable(actor, target)
     }
 
     /// 按参战顺序列出其余可选队员，排除召唤物和独立事件。
-    pub(super) fn teammates(&self, actor: usize) -> impl Iterator<Item = (usize, &str)> {
+    pub(super) fn teammates(&self, actor: UnitId) -> impl Iterator<Item = (UnitId, UnitId)> + '_ {
         self.living_participants()
             .filter(move |&i| i != actor && self.selectable(actor, i))
-            .map(|i| (i, self.units[i].spec.id))
+            .map(|i| (i, self.units[i.index()].spec.rule_id))
     }
 
-    fn action_modifier_allows(&self, actor: usize, action: &Action) -> bool {
-        let unit = &self.units[actor];
+    fn action_modifier_allows(&self, actor: UnitId, action: &Action) -> bool {
+        let unit = &self.units[actor.index()];
         self.input
             .mechanics
             .action_modifier_requirements
-            .get(unit.spec.id)
+            .get(&unit.spec.rule_id)
             .and_then(|actions| actions.get(&action.id))
             .is_none_or(|(id, required)| self.modifier_index.has(&unit.modifiers, id) == *required)
     }
 
-    pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
+    pub(super) fn character_allows(&self, actor: UnitId, action: &Action) -> bool {
         let allowed = self.action_modifier_allows(actor, action)
             && self.breath_allows(actor, action)
             && self.form_allows(actor, action)
@@ -139,11 +143,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 时刻内外都按实际欢愉技检查状态，普通选招的目标和资源条件由各自窗口处理。
     pub(super) fn moment_action(
         &self,
-        actor: usize,
+        actor: UnitId,
         index: ActionId,
     ) -> Result<Option<ActionId>, String> {
         let index = self.performance_index(actor, index)?;
-        let actions = &self.units[actor].spec.actions;
+        let actions = &self.units[actor.index()].spec.actions;
         Ok(self
             .action_modifier_allows(actor, actions.get(index))
             .then_some(index))
@@ -151,11 +155,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn bind_primary(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: &Action,
-        primary: Option<usize>,
+        primary: Option<UnitId>,
         summon: bool,
-    ) -> Result<Option<usize>, String> {
+    ) -> Result<Option<UnitId>, String> {
         if let Some(i) = primary {
             if !self.accepts_primary(actor, action, i) {
                 return Err("invalid primary teammate".into());
@@ -166,11 +170,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
-    pub(super) fn character_before(&mut self, actor: Option<usize>, ally: bool) {
+    pub(super) fn character_before(&mut self, actor: Option<UnitId>, ally: bool) {
         self.companions.before(actor, ally);
     }
 
-    pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
+    pub(super) fn character_cast(&mut self, actor: UnitId, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
             self.performer_event(
                 actor,
@@ -191,7 +195,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn character_end(
         &mut self,
-        cast: Option<(usize, &Action, bool)>,
+        cast: Option<(UnitId, &Action, bool)>,
     ) -> Result<(), String> {
         if let Some((actor, action, unit)) = cast {
             if unit && action.kind == ActionKind::Ultimate {
@@ -222,8 +226,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(form) = &self.form {
             let speed = self.form_speed(form);
             axis.push(AxisPosition {
-                id: format!("{}/countdown", self.units[form.entity].spec.id),
-                summon_owner: Some(self.units[form.owner].spec.id.to_owned()),
+                id: EventId::Timer {
+                    owner: self.public_ids.unit(form.entity),
+                    key: "countdown".into(),
+                },
+                summon_owner: Some(self.public_ids.unit(form.owner)),
                 remaining_distance: form.distance,
                 speed,
                 waiting_av: form.distance / speed,

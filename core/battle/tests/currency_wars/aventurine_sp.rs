@@ -7,7 +7,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    super::elation_build("wave", id)
+    super::elation_build(UnitId(0), id)
 }
 fn team(speed: f64) -> TeamBuild {
     TeamBuild {
@@ -20,9 +20,9 @@ fn team(speed: f64) -> TeamBuild {
     }
 }
 fn solo(b: CharacterBuild, speed: f64) -> Scenario {
-    let mut s = quantum_scene(vec![(unit("wave", 100.), Front)], 2);
+    let mut s = quantum_scene(vec![(unit(UnitId(0), 100.), Front)], 2);
     s.ally_skill_points.initial = 3;
-    s.mechanics.base_speed.insert("wave".into(), 100.);
+    s.mechanics.base_speed.insert(UnitId(0), 100.);
     if b.id == 1513 {
         s.mechanics.currency_wars.clear();
     }
@@ -33,15 +33,15 @@ fn solo(b: CharacterBuild, speed: f64) -> Scenario {
 #[test]
 fn basic_hits_only_the_selected_enemy_and_skill_hits_both() {
     let s = solo(build(1513), 1.);
-    let r = play(&s, &[(0, Basic, Some("f1"))]);
+    let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);
     close(loss(&r, 0), 0.);
     close(loss(&r, 1), 10.);
-    close(state(&r, "wave").energy, 20.);
+    close(state(&r, UnitId(0)).energy, 20.);
     assert_eq!(r.ally_skill_points, 4);
     let r = play(&s, &[(0, Skill, None)]);
     close(loss(&r, 0), 24. + 40. * (1. + 100. / 260.));
     close(loss(&r, 1), 24. + 40. * (1. + 100. / 260.));
-    close(state(&r, "wave").energy, 30.);
+    close(state(&r, UnitId(0)).energy, 30.);
     assert_eq!(r.ally_skill_points, 2);
 }
 
@@ -53,8 +53,8 @@ fn ultimate_costs_130_and_buffs_speed() {
     let r = play(&s, &[(0, Ultimate, None)]);
     close(loss(&r, 0), 40. + 72. * (1. + 100. / 260.));
     close(loss(&r, 1), 40. + 72. * (1. + 100. / 260.));
-    close(state(&r, "wave").speed, 130.);
-    close(state(&r, "wave").energy, 5.);
+    close(state(&r, UnitId(0)).speed, 130.);
+    close(state(&r, UnitId(0)).energy, 5.);
 }
 
 #[test]
@@ -62,11 +62,11 @@ fn war_front_registers_one_performer_and_back_only_contributes_to_roster() {
     let s = solo(build(151302), 150.);
     let m = s.mechanics.aha_moment.as_ref().unwrap();
     assert_eq!(m.performers.len(), 1);
-    assert_eq!(m.performers[0].owner, "wave");
+    assert_eq!(m.performers[0].owner, UnitId(0));
     let r = simulate(&s, 42).unwrap();
     assert!(loss(&r, 0) > 0. && loss(&r, 1) > 0.);
     let mut s = quantum_scene(
-        vec![(unit("wave", 100.), Back), (unit("friend", 80.), Front)],
+        vec![(unit(UnitId(0), 100.), Back), (unit(UnitId(1), 80.), Front)],
         1,
     );
     s.install_lineup_with_fixed_allies(&[build(151302)], team(100.))
@@ -95,7 +95,7 @@ fn every_rank_and_star_runs_automatically_and_replays() {
 }
 
 fn heat(r: &BattleResult) -> f64 {
-    state(r, "wave")
+    state(r, UnitId(0))
         .dynamic_values
         .get(&"aventurine_sp/heat".into())
         .copied()
@@ -105,12 +105,12 @@ fn heat(r: &BattleResult) -> f64 {
 // 队友每 50 AV 攻击一次，每次两段；砂金本人和敌人都来不及行动。
 fn partner(b: CharacterBuild, moment_speed: f64, max_av: f64) -> Scenario {
     let mut s = quantum_scene(
-        vec![(unit("wave", 1.), Front), (unit("peer", 200.), Front)],
+        vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 200.), Front)],
         1,
     );
     s.mechanics.currency_wars.clear();
     s.allies[1].actions = vec![action("double", vec![damage(1., Target::AllEnemies); 2])];
-    s.mechanics.base_speed.insert("wave".into(), 1.);
+    s.mechanics.base_speed.insert(UnitId(0), 1.);
     s.max_av = max_av;
     s.max_actions = 200;
     s.install_lineup_with_fixed_allies(&[b], team(moment_speed))
@@ -150,11 +150,10 @@ fn threshold_performance_attacks_the_newly_reinforced_enemy() {
     let mut s = partner(build(1513), 18., 501.);
     s.mechanics.queue_capacity = Some(1);
     let mut reserve = s.waves[0][0].clone();
-    reserve.id = "f1".into();
-    s.mechanics.element_profiles.insert(
-        reserve.id.clone(),
-        s.mechanics.element_profiles["f0"].clone(),
-    );
+    reserve.id = UnitId(3);
+    s.mechanics
+        .element_profiles
+        .insert(reserve.id, s.mechanics.element_profiles[&UnitId(2)].clone());
     s.waves[0].push(reserve);
     // 第十次攻击同时触发热度阈值和补位。后备敌人承受全体攻击和全部十段弹射。
     s.waves[0][0].initial_hp = 20.;
@@ -206,19 +205,22 @@ fn technique_grants_heat_and_extra_damage_on_the_first_skill() {
 fn mixed_aha_and_waveflair_have_one_axis_and_keep_field_order() {
     for stars in 1..=3 {
         let mut s = quantum_scene(
-            vec![(unit("aha", 100.), Front), (unit("wave", 95.), Front)],
+            vec![
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 95.), Front),
+            ],
             2,
         );
-        let mut b = build(151302);
+        let mut b = super::elation_build(UnitId(1), 151302);
         b.stars = stars;
         b.traces = Traces::default();
-        s.mechanics.base_speed.insert("wave".into(), 95.);
-        s.mechanics.base_speed.insert("aha".into(), 100.);
-        s.install_lineup(&[b, CharacterBuild::new("aha", 151112)], team(100.))
+        s.mechanics.base_speed.insert(UnitId(1), 95.);
+        s.mechanics.base_speed.insert(UnitId(0), 100.);
+        s.install_lineup(&[b, CharacterBuild::new(UnitId(0), 151112)], team(100.))
             .unwrap();
         let m = s.mechanics.aha_moment.as_ref().unwrap();
         assert_eq!(m.performers.len(), 1);
-        assert_eq!(m.performers[0].owner, "wave");
+        assert_eq!(m.performers[0].owner, UnitId(1));
         s.max_actions = 1;
         close(simulate(&s, 42).unwrap().elapsed_av, 10000. / 150.);
         close(
@@ -227,8 +229,8 @@ fn mixed_aha_and_waveflair_have_one_axis_and_keep_field_order() {
         );
         s.max_actions = 15;
         let r = simulate(&s, 42).unwrap();
-        assert_eq!(r.units[1].id, "wave");
-        assert!(state(&r, "f0").hp < 100000.);
+        assert_eq!(r.units[1].id, UnitId(1));
+        assert!(state(&r, UnitId(2)).hp < 100000.);
     }
 }
 
@@ -238,16 +240,16 @@ fn two_low_cost_candidates_share_one_promotion_and_keep_their_hp_ratio() {
     for seed in 0..64 {
         let mut s = quantum_scene(
             vec![
-                (unit("wave", 100.), Front),
-                (unit("welt", 100.), Front),
-                (unit("topaz", 100.), Back),
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 100.), Front),
+                (unit(UnitId(2), 100.), Back),
             ],
             1,
         );
         let mut lineup = [
             build(151302),
-            CharacterBuild::new("welt", 100402),
-            CharacterBuild::new("topaz", 111202),
+            CharacterBuild::new(UnitId(1), 100402),
+            CharacterBuild::new(UnitId(2), 111202),
         ];
         s.allies[1].initial_hp = 250.;
         s.allies[2].initial_hp = 250.;
@@ -272,13 +274,17 @@ fn two_low_cost_candidates_share_one_promotion_and_keep_their_hp_ratio() {
 #[test]
 fn soulglad_keeps_default_rows_when_creating_panels() {
     let mut s = scenario(
-        vec![unit("wave", 100.), unit("fox", 95.), unit("king", 90.)],
-        vec![vec![unit("foe", 1.)]],
+        vec![
+            unit(UnitId(0), 100.),
+            unit(UnitId(1), 95.),
+            unit(UnitId(2), 90.),
+        ],
+        vec![vec![unit(UnitId(3), 1.)]],
     );
     let mut lineup = [
         build(151302),
-        CharacterBuild::new("fox", 122002),
-        CharacterBuild::new("king", 604202),
+        CharacterBuild::new(UnitId(1), 122002),
+        CharacterBuild::new(UnitId(2), 604202),
     ];
     s.apply_soulglad(&mut lineup, 42).unwrap();
     assert_eq!(lineup[1].stars, 2);
@@ -292,10 +298,13 @@ fn soulglad_keeps_default_rows_when_creating_panels() {
 fn soulglad_skips_capped_units_and_transformed_sources() {
     for (role, stars) in [(100402, 4), (110502, 4), (121202, 3)] {
         let mut s = quantum_scene(
-            vec![(unit("wave", 100.), Front), (unit("partner", 100.), Front)],
+            vec![
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 100.), Front),
+            ],
             1,
         );
-        let mut other = CharacterBuild::new("partner", role);
+        let mut other = CharacterBuild::new(UnitId(1), role);
         other.stars = stars;
         let mut lineup = [build(151302), other];
         let before = format!("{s:?}");
@@ -305,16 +314,16 @@ fn soulglad_skips_capped_units_and_transformed_sources() {
     }
     let mut s = quantum_scene(
         vec![
-            (unit("wave", 100.), Front),
-            (unit("phainon", 95.), Front),
-            (unit("partner", 100.), Back),
+            (unit(UnitId(0), 100.), Front),
+            (unit(UnitId(1), 95.), Front),
+            (unit(UnitId(2), 100.), Back),
         ],
         1,
     );
     let mut lineup = [
         build(151302),
-        CharacterBuild::new("phainon", 140802),
-        CharacterBuild::new("partner", 100402),
+        CharacterBuild::new(UnitId(1), 140802),
+        CharacterBuild::new(UnitId(2), 100402),
     ];
     s.apply_soulglad(&mut lineup, 42).unwrap();
     assert_eq!(lineup[2].stars, 1);
@@ -323,9 +332,9 @@ fn soulglad_skips_capped_units_and_transformed_sources() {
 #[test]
 fn trial_defaults_leave_explicit_levels_and_other_roles_alone() {
     for id in [1513, 151302] {
-        assert_eq!(CharacterBuild::new("wave", id).levels.elation, 8);
+        assert_eq!(CharacterBuild::new(UnitId(0), id).levels.elation, 8);
     }
-    assert_eq!(CharacterBuild::new("aha", 151112).levels.elation, 10);
+    assert_eq!(CharacterBuild::new(UnitId(0), 151112).levels.elation, 10);
     let s = solo(build(151302), 1.);
     close(s.mechanics.currency_wars[0].base_correction, 0.25);
     close(s.mechanics.currency_wars[0].correction_per_eidolon, 0.);
@@ -336,7 +345,7 @@ fn opening_banger_lasts_through_turn_three_only() {
     for n in [3, 4] {
         let mut s = solo(build(1513), 1.);
         s.max_actions = n;
-        let mut steps = vec![(0, Basic, Some("f0")); n as usize - 1];
+        let mut steps = vec![(0, Basic, Some(UnitId(1))); n as usize - 1];
         steps.push((0, Skill, None));
         let r = play(&s, &steps);
         close(
@@ -376,7 +385,7 @@ fn second_rank_refills_four_heat_and_caps_at_fifty_even_with_sixth_rank() {
             let r = simulate(&s, 42).unwrap();
             close(heat(&r), h);
             close(
-                state(&r, "wave").dynamic_values[&"aventurine_sp/casts".into()],
+                state(&r, UnitId(0)).dynamic_values[&"aventurine_sp/casts".into()],
                 casts,
             );
         }
@@ -405,14 +414,14 @@ fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
     let mut s = partner(b, 1., 1001.);
     let mut permission = damage_mark(&mut s, "permission", 0.);
     s.mechanics.action_modifier_requirements.insert(
-        "wave".into(),
+        UnitId(0),
         [("aventurine_sp/elation".into(), ("permission".into(), true))].into(),
     );
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.termination, Termination::AvBudgetExhausted);
     close(loss(&r, 0), 40.);
     close(
-        state(&r, "wave").dynamic_values[&"aventurine_sp/pending".into()],
+        state(&r, UnitId(0)).dynamic_values[&"aventurine_sp/pending".into()],
         2.,
     );
 
@@ -425,7 +434,7 @@ fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
     foe.actions = vec![action("grant", vec![permission])];
     let resumed = simulate(&s, 42).unwrap();
     close(
-        state(&resumed, "wave").dynamic_values[&"aventurine_sp/pending".into()],
+        state(&resumed, UnitId(0)).dynamic_values[&"aventurine_sp/pending".into()],
         0.,
     );
     assert!(loss(&resumed, 0) > 40.);
@@ -434,10 +443,10 @@ fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
 #[test]
 fn team_attacks_only_change_the_registered_owners_heat() {
     let mut s = partner(build(1513), 18., 557.);
-    for id in ["wave", "peer"] {
-        let values = s.mechanics.dynamic_values.entry(id.into()).or_default();
+    for id in [UnitId(0), UnitId(1)] {
+        let values = s.mechanics.dynamic_values.entry(id).or_default();
         values.insert("untouched".into(), 37.);
-        if id == "peer" {
+        if id == UnitId(1) {
             values.insert("aventurine_sp/heat".into(), 16.);
         }
     }
@@ -446,10 +455,10 @@ fn team_attacks_only_change_the_registered_owners_heat() {
         let result = simulate(&s, 42).unwrap();
         close(heat(&result), expected);
         close(
-            state(&result, "peer").dynamic_values[&"aventurine_sp/heat".into()],
+            state(&result, UnitId(1)).dynamic_values[&"aventurine_sp/heat".into()],
             16.,
         );
-        for id in ["wave", "peer"] {
+        for id in [UnitId(0), UnitId(1)] {
             close(state(&result, id).dynamic_values[&"untouched".into()], 37.);
         }
     }
@@ -459,8 +468,8 @@ fn team_attacks_only_change_the_registered_owners_heat() {
 fn a_fixed_ally_cannot_inherit_the_performers_runtime_by_copying_its_counters() {
     use battle_core::engine::BattleSession;
     let mut s = partner(build(1513), 1., 51.);
-    let counters = s.mechanics.dynamic_values["wave"].clone();
-    s.mechanics.dynamic_values.insert("peer".into(), counters);
+    let counters = s.mechanics.dynamic_values[&UnitId(0)].clone();
+    s.mechanics.dynamic_values.insert(UnitId(1), counters);
     let skill = s.allies[0]
         .actions
         .iter()
@@ -469,13 +478,15 @@ fn a_fixed_ally_cannot_inherit_the_performers_runtime_by_copying_its_counters() 
         .clone();
     s.allies[1].actions.push(skill);
     BattleSession::new(&s, 42).unwrap();
+    let peer = UnitId(1);
+    let unknown = UnitId(3);
     for (owner, expected) in [
-        ("peer", "does not own and perform"),
-        ("unknown", "invalid performer owner"),
+        (peer, format!("invalid dynamic value rule owner {peer}: {peer:?} does not own and perform \"aventurine_sp/elation\"")),
+        (unknown, format!("invalid performer owner {unknown}")),
     ] {
-        s.mechanics.characters.aventurine_sp.as_mut().unwrap().0 = owner.into();
+        s.mechanics.characters.aventurine_sp.as_mut().unwrap().0 = owner;
         assert!(
-            matches!(BattleSession::new(&s, 42), Err(e) if e.contains(expected) && e.contains(owner)),
+            matches!(BattleSession::new(&s, 42), Err(e) if e == expected),
             "unexpected binding for {owner}"
         );
     }
@@ -489,7 +500,7 @@ fn a_blocked_enhanced_performance_keeps_its_pending_cast() {
     let _ = damage_mark(&mut s, "permission", 0.);
     for (blocked, casts, pending) in [(true, 2., 1.), (false, 3., 0.)] {
         s.mechanics.action_modifier_requirements.insert(
-            "wave".into(),
+            UnitId(0),
             [(
                 "aventurine_sp/all_in".into(),
                 ("permission".into(), blocked),
@@ -497,7 +508,7 @@ fn a_blocked_enhanced_performance_keeps_its_pending_cast() {
             .into(),
         );
         let r = simulate(&s, 42).unwrap();
-        let values = &state(&r, "wave").dynamic_values;
+        let values = &state(&r, UnitId(0)).dynamic_values;
         close(values[&"aventurine_sp/casts".into()], casts);
         close(values[&"aventurine_sp/pending".into()], pending);
         close(heat(&r), 22. + 4. * casts);
@@ -509,7 +520,7 @@ fn a_summon_using_a_frontline_ally_as_its_source_does_not_build_heat() {
     let mut s = partner(build(1513), 1., 51.);
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "guest".into(),
-        owner: "peer".into(),
+        owner: UnitId(1),
         speed: 300.,
         action: Action {
             kind: ActionKind::FollowUp,
@@ -531,7 +542,7 @@ fn a_teammate_using_the_ultimate_name_only_counts_as_a_teammate_attack_while_the
         foe.stats.speed = foe_speed;
         foe.actions = vec![action("strike", vec![damage(50., Target::EnemyLowestHp)])];
         let r = simulate(&s, 42).unwrap();
-        assert_eq!(state(&r, "wave").alive, alive);
+        assert_eq!(state(&r, UnitId(0)).alive, alive);
         close(loss(&r, 0), 2.);
         close(heat(&r), expected);
     }
@@ -549,7 +560,7 @@ fn two_attack_groups_give_heat_twice_and_old_dream_once() {
     close(loss(&r, 0), 4.);
     close(heat(&r), 4.);
     close(
-        state(&r, "wave").dynamic_values[&"aventurine_sp/old_dream".into()],
+        state(&r, UnitId(0)).dynamic_values[&"aventurine_sp/old_dream".into()],
         1.,
     );
 }
@@ -563,7 +574,7 @@ fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action
         let v = s
             .mechanics
             .dynamic_values
-            .get_mut("wave")
+            .get_mut(&UnitId(0))
             .unwrap()
             .remove(&key.as_str().into())
             .unwrap();
@@ -573,7 +584,7 @@ fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action
         );
         s.mechanics
             .dynamic_values
-            .get_mut("wave")
+            .get_mut(&UnitId(0))
             .unwrap()
             .insert(key.into(), v);
     }
@@ -581,7 +592,7 @@ fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action
         .modifier_definitions
         .remove("aventurine_sp/crit");
     assert!(
-        matches!(BattleSession::new(&s, 42), Err(e) if e.contains("invalid performer team modifier") && e.contains("wave"))
+        matches!(BattleSession::new(&s, 42), Err(e) if e.contains("invalid performer team modifier") && e.contains(&format!("{:?}", UnitId(0))))
     );
 }
 
@@ -589,13 +600,13 @@ fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action
 fn claras_counter_triggers_old_dream_once_per_attack() {
     for dream in [false, true] {
         let mut s = quantum_scene(
-            vec![(unit("wave", 1.), Front), (unit("clara", 1.), Front)],
+            vec![(unit(UnitId(0), 1.), Front), (unit(UnitId(1), 1.), Front)],
             1,
         );
         s.mechanics.currency_wars.clear();
         let mut b = build(1513);
         b.traces.b3 = dream;
-        s.install_lineup(&[b, super::build_at("clara", 1107, Some(0.))], team(1.))
+        s.install_lineup(&[b, super::build_at(UnitId(1), 1107, Some(0.))], team(1.))
             .unwrap();
         let foe = &mut s.waves[0][0];
         foe.stats.speed = 200.;
@@ -606,7 +617,7 @@ fn claras_counter_triggers_old_dream_once_per_attack() {
         assert!(loss(&r, 0) > 0.);
         close(heat(&r), if dream { 3. } else { 1. });
         close(
-            state(&r, "wave").dynamic_values[&"aventurine_sp/old_dream".into()],
+            state(&r, UnitId(0)).dynamic_values[&"aventurine_sp/old_dream".into()],
             f64::from(dream),
         );
     }
@@ -643,7 +654,7 @@ fn only_insert_damage_that_counts_as_a_hit_can_trigger_old_dream() {
         // 普攻结束一次。组内两段追击附伤均算命中时，只额外触发一次。
         close(heat(&r), if counts_as_hit { 5. } else { 3. });
         close(
-            state(&r, "wave").dynamic_values[&"aventurine_sp/old_dream".into()],
+            state(&r, UnitId(0)).dynamic_values[&"aventurine_sp/old_dream".into()],
             if counts_as_hit { 2. } else { 1. },
         );
     }
@@ -655,7 +666,7 @@ fn timer_attack_notifies_the_performer_without_an_action_id() {
     let mut scene = partner(build(1513), 18., 25.);
     scene.mechanics.triggers.extend([
         Trigger::new(
-            "peer",
+            UnitId(1),
             BattleEvent::BattleStart,
             vec![Effect::SetTimer {
                 key: "pulse".into(),
@@ -664,7 +675,7 @@ fn timer_attack_notifies_the_performer_without_an_action_id() {
             }],
         ),
         Trigger::on_timer(
-            "peer",
+            UnitId(1),
             "pulse",
             vec![Effect::AttackInstance {
                 effects: vec![damage(1., Target::AllEnemies); 2],

@@ -124,18 +124,18 @@ fn install_back(
         [0.5, 0.75, 1., 1.25][i],
     );
     install_buffs(scene, b, Some(blessing), Some(skill))?;
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     scene.add_trigger(Trigger {
-        subject: Some(owner.clone()),
+        subject: Some(owner.into()),
         ..Trigger::new(
-            &owner,
+            owner,
             BattleEvent::HpLost,
             vec![Effect::RestoreEventHp { fraction: 0.001 }],
         )
     });
     if b.eidolons >= 4 {
         scene.add_trigger(Trigger {
-            subject: Some(owner.clone()),
+            subject: Some(owner.into()),
             ..Trigger::new(
                 owner,
                 BattleEvent::TurnStart,

@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layer {
-    pub source: Option<usize>,
+    pub source: Option<UnitId>,
     pub key: Option<u32>,
     pub amount: f64,
     pub turns: u16,
@@ -14,7 +14,7 @@ pub(super) struct ShieldBook {
     pub opening: f64,
     layers: Vec<Layer>,
     // 冷却独立于盾层存续，破盾后重新授盾不重置。
-    control_cooldowns: Vec<(usize, u32, u16)>,
+    control_cooldowns: Vec<(UnitId, u32, u16)>,
 }
 
 impl ShieldBook {
@@ -22,11 +22,11 @@ impl ShieldBook {
         self.layers.iter().fold(self.opening, |n, s| n + s.amount)
     }
 
-    pub(super) fn keyed_layers(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+    pub(super) fn keyed_layers(&self) -> impl Iterator<Item = (UnitId, u32)> + '_ {
         self.layers.iter().filter_map(|s| Some((s.source?, s.key?)))
     }
 
-    pub(super) fn has(&self, source: usize, key: u32) -> bool {
+    pub(super) fn has(&self, source: UnitId, key: u32) -> bool {
         self.keyed_layers().any(|pair| pair == (source, key))
     }
 
@@ -122,19 +122,21 @@ impl ShieldBook {
 impl<F: DamageFormula> State<'_, F> {
     fn shield_bonuses(
         &self,
-        recipient: usize,
-    ) -> impl Iterator<Item = (usize, u32, ShieldBonuses)> + '_ {
+        recipient: UnitId,
+    ) -> impl Iterator<Item = (UnitId, u32, ShieldBonuses)> + '_ {
         let rules = &self.input.mechanics.shield_bonuses;
-        self.units[recipient]
+        self.units[recipient.index()]
             .shields
             .keyed_layers()
             .filter_map(move |(source, key)| {
-                let bonus = rules.get(self.units[source].spec.id)?.get(&key)?;
+                let bonus = rules
+                    .get(&self.units[source.index()].spec.rule_id)?
+                    .get(&key)?;
                 Some((source, key, *bonus))
             })
     }
 
-    pub(super) fn shield_attribute(&self, recipient: usize, stat: Attribute) -> f64 {
+    pub(super) fn shield_attribute(&self, recipient: UnitId, stat: Attribute) -> f64 {
         if !matches!(stat, Attribute::EffectRes | Attribute::CritDamage) {
             return 0.;
         }
@@ -150,14 +152,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 仅在实际施加控制时消耗一次免疫，普通资格查询不消耗。
-    pub(super) fn block_status(&mut self, recipient: usize, kind: StatusKind) -> bool {
+    pub(super) fn block_status(&mut self, recipient: UnitId, kind: StatusKind) -> bool {
         if self.status_immune(recipient, kind) {
             return true;
         }
         if kind != StatusKind::Control {
             return false;
         }
-        let cooldowns = &self.units[recipient].shields.control_cooldowns;
+        let cooldowns = &self.units[recipient.index()].shields.control_cooldowns;
         let ready = self
             .shield_bonuses(recipient)
             .find(|&(source, key, bonus)| {
@@ -168,7 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
         let Some((source, key, bonus)) = ready else {
             return false;
         };
-        self.units[recipient]
+        self.units[recipient.index()]
             .shields
             .control_cooldowns
             .push((source, key, bonus.control_cooldown));
@@ -178,7 +180,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn shield_event(
         &mut self,
         event: BattleEvent,
-        target: usize,
+        target: UnitId,
         layer: Layer,
         action: Option<crate::engine::EffectOrigin<'_>>,
     ) -> Result<(), String> {
@@ -213,7 +215,9 @@ impl<F: DamageFormula> State<'_, F> {
             if state.convert_support(recipient, action, layer.amount)? {
                 return Ok(());
             }
-            let actual = state.units[recipient].shields.grant(layer, cap, mode)?;
+            let actual = state.units[recipient.index()]
+                .shields
+                .grant(layer, cap, mode)?;
             trace!(
                 state,
                 "shield",
@@ -238,8 +242,8 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    pub(super) fn tick_shields(&mut self, actor: usize) -> Result<(), String> {
-        for expired in self.units[actor].shields.tick() {
+    pub(super) fn tick_shields(&mut self, actor: UnitId) -> Result<(), String> {
+        for expired in self.units[actor.index()].shields.tick() {
             trace!(
                 self,
                 "shield_expired",

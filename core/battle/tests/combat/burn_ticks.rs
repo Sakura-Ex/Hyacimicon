@@ -19,16 +19,16 @@ fn add(id: &str, target: Target) -> Effect {
 }
 
 fn trigger(
-    owner: &str,
+    owner: UnitId,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<UnitId>,
     uses: u32,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
         owner: owner.into(),
         event,
-        subject: subject.map(str::to_owned),
+        subject: subject.map(EventId::Unit),
         action: None,
         uses,
         effects,
@@ -55,18 +55,18 @@ fn modifier_value(property: Property, value: f64) -> PropertyChange {
 }
 
 fn burn_case() -> Scenario {
-    let mut caster = unit("caster", 200.0);
+    let mut caster = unit(UnitId(0), 200.0);
     caster.stats.attack = 1000.0;
     caster.stats.crit_rate = 1.0;
-    let mut enemy = unit("enemy", 100.0);
+    let mut enemy = unit(UnitId(1), 100.0);
     enemy.stats.max_hp = 100_000.0;
     enemy.initial_hp = enemy.stats.max_hp;
     enemy.stats.toughness_broken = false;
     let mut scenario = scenario(vec![caster], vec![vec![enemy]]);
     scenario.max_av = 410.0;
-    for id in ["caster", "enemy"] {
+    for id in [UnitId(0), UnitId(1)] {
         scenario.mechanics.element_profiles.insert(
-            id.into(),
+            id,
             ElementProfile {
                 damage_bonus: [(Element::Fire, 0.0)].into(),
                 resistance: [(Element::Fire, 0.0)].into(),
@@ -89,7 +89,7 @@ fn burn_case() -> Scenario {
         .modifier_definitions
         .insert("burn".into(), burn);
     scenario.mechanics.triggers.push(trigger(
-        "caster",
+        UnitId(0),
         BattleEvent::BattleStart,
         None,
         1,
@@ -109,7 +109,7 @@ fn active_dot_bonus_applies_after_burn_was_attached() {
     );
     s.mechanics.triggers[0].effects.push(buff);
     close(
-        state(&battle_core::engine::simulate(&s, 1).unwrap(), "enemy").hp,
+        state(&battle_core::engine::simulate(&s, 1).unwrap(), UnitId(1)).hp,
         100_000.0 - 3.0 * 2880.0 * 1.5,
     );
 }
@@ -127,7 +127,7 @@ fn non_critical_burn_keeps_dot_bonus_without_lucky_hits() {
     });
     let result = battle_core::engine::simulate(&input, 42).unwrap();
     // 3 次灼烧，每次 2880 × 1.25 × 1.5。
-    close(state(&result, "enemy").hp, 83_800.0);
+    close(state(&result, UnitId(1)).hp, 83_800.0);
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn burn_uses_three_recipient_natural_starts_and_expires_after_the_last_damage() 
     actions.push(ultimate);
     input.waves[0][0].initial_energy = 10.0;
     input.mechanics.triggers.push(trigger(
-        "enemy",
+        UnitId(1),
         BattleEvent::BattleStart,
         None,
         1,
@@ -168,8 +168,8 @@ fn burn_uses_three_recipient_natural_starts_and_expires_after_the_last_damage() 
     for (hit, av) in hits.iter().zip([100.0, 200.0, 300.0]) {
         close(hit.av, av);
         close(hit.amount.unwrap(), 2880.0);
-        assert_eq!(hit.actor, "caster");
-        assert_eq!(hit.target.as_deref(), Some("enemy"));
+        assert_eq!(hit.actor, EventId::Unit(UnitId(0)));
+        assert_eq!(hit.target.clone(), Some(EventId::Unit(UnitId(1))));
         assert_eq!(hit.critical, Some(false));
         assert_eq!(hit.attack_type, Some(AttackType::Dot));
     }
@@ -182,7 +182,7 @@ fn burn_uses_three_recipient_natural_starts_and_expires_after_the_last_damage() 
     assert!(report
         .units
         .iter()
-        .find(|unit| unit.id == "enemy")
+        .find(|unit| unit.id == UnitId(1))
         .unwrap()
         .modifiers
         .is_empty());
@@ -192,7 +192,10 @@ fn burn_uses_three_recipient_natural_starts_and_expires_after_the_last_damage() 
 #[cfg(feature = "diagnostics")]
 fn burn_uses_first_source_snapshot_but_reads_new_vulnerability_before_damage() {
     let mut input = burn_case();
-    input.allies.push(unit("oil_owner", 1.0));
+    input.allies.push(unit(UnitId(1), 1.0));
+    crate::common::number_enemies(&mut input);
+    let enemy = input.mechanics.element_profiles.remove(&UnitId(1)).unwrap();
+    input.mechanics.element_profiles.insert(UnitId(2), enemy);
     input.mechanics.modifier_definitions.insert(
         "damage_bonus".into(),
         modifier(1, vec![modifier_value(Property::DamageBonus, 0.5)]),
@@ -202,9 +205,9 @@ fn burn_uses_first_source_snapshot_but_reads_new_vulnerability_before_damage() {
         modifier(3, vec![modifier_value(Property::Vulnerability, 0.0625)]),
     );
     input.mechanics.triggers.push(trigger(
-        "caster",
+        UnitId(0),
         BattleEvent::TurnStart,
-        Some("caster"),
+        Some(UnitId(0)),
         1,
         vec![
             add("damage_bonus", Target::SelfUnit),
@@ -212,9 +215,9 @@ fn burn_uses_first_source_snapshot_but_reads_new_vulnerability_before_damage() {
         ],
     ));
     input.mechanics.triggers.push(trigger(
-        "oil_owner",
+        UnitId(1),
         BattleEvent::BeforeBurnDamage,
-        Some("enemy"),
+        Some(UnitId(2)),
         0,
         vec![add("firekiss", Target::ContextTarget)],
     ));
@@ -235,8 +238,8 @@ fn burn_uses_first_source_snapshot_but_reads_new_vulnerability_before_damage() {
     assert_eq!(applications.len(), 3);
     for ((hit, applied), expected) in hits.iter().zip(applications).zip([6120.0, 6480.0, 6840.0]) {
         close(hit.amount.unwrap(), expected);
-        assert_eq!(applied.actor, "oil_owner");
-        assert_eq!(applied.target.as_deref(), Some("enemy"));
+        assert_eq!(applied.actor, EventId::Unit(UnitId(1)));
+        assert_eq!(applied.target.clone(), Some(EventId::Unit(UnitId(2))));
         assert!(applied.index < hit.index);
     }
     input.mechanics.triggers.pop();
@@ -265,15 +268,15 @@ fn a_lethal_burn_clears_the_enemy_before_its_action() {
     let report = battle_core::engine::simulate(&input, 13).unwrap();
     assert_eq!(report.outcome, Outcome::Victory);
     close(report.remaining_av, 50.0);
-    close(state(&report, "caster").hp, 1000.0);
+    close(state(&report, UnitId(0)).hp, 1000.0);
     assert_eq!(report.actions, 1);
-    assert!(!state(&report, "enemy").alive);
+    assert!(!state(&report, UnitId(1)).alive);
 }
 
 #[test]
 #[cfg(feature = "diagnostics")]
 fn a_burn_created_during_the_opening_phase_keeps_all_its_ticks() {
-    for id in ["late_burn", "burn"] {
+    for id in ["burn", "late_burn"] {
         let mut input = burn_case();
         let mut effects = Vec::new();
         if id == "burn" {
@@ -288,9 +291,9 @@ fn a_burn_created_during_the_opening_phase_keeps_all_its_ticks() {
         }
         effects.push(add(id, Target::ContextTarget));
         input.mechanics.triggers.push(trigger(
-            "caster",
+            UnitId(0),
             BattleEvent::BeforeBurnDamage,
-            Some("enemy"),
+            Some(UnitId(1)),
             1,
             effects,
         ));
@@ -312,19 +315,20 @@ fn a_burn_created_during_the_opening_phase_keeps_all_its_ticks() {
 }
 
 #[test]
-fn same_id_burn_owners_keep_independent_lifetimes() {
+fn same_template_burn_owners_keep_independent_lifetimes() {
     let mut input = burn_case();
     let mut slower = input.waves[0][0].clone();
     slower.stats.speed = 80.0;
+    slower.id = UnitId(2);
+    input.mechanics.element_profiles.insert(
+        UnitId(2),
+        input.mechanics.element_profiles[&UnitId(1)].clone(),
+    );
     input.waves[0].push(slower);
     input.mechanics.queue_capacity = Some(2);
 
     let report = battle_core::engine::simulate(&input, 13).unwrap();
-    let enemies: Vec<_> = report
-        .units
-        .iter()
-        .filter(|unit| unit.id == "enemy")
-        .collect();
+    let enemies: Vec<_> = report.units.iter().filter(|unit| !unit.ally).collect();
     assert_eq!(enemies.len(), 2);
     for enemy in enemies {
         close(enemy.hp, 91_360.0);
@@ -333,9 +337,15 @@ fn same_id_burn_owners_keep_independent_lifetimes() {
 }
 
 #[test]
-fn source_only_removal_does_not_remove_another_same_id_casters_burn() {
+fn source_only_removal_does_not_remove_another_same_template_casters_burn() {
     let mut input = burn_case();
     let mut other = input.allies[0].clone();
+    other.id = UnitId(1);
+    input.waves[0][0].id = UnitId(2);
+    input.mechanics.element_profiles.insert(
+        UnitId(2),
+        input.mechanics.element_profiles[&UnitId(1)].clone(),
+    );
     other.stats.speed = 70.0;
     input.allies[0].stats.speed = 100.0;
     input.allies.push(other);
@@ -355,7 +365,7 @@ fn source_only_removal_does_not_remove_another_same_id_casters_burn() {
     )];
     input.allies[1].actions = vec![action("apply", vec![add("burn", Target::AllEnemies)])];
     let report = battle_core::engine::simulate(&input, 13).unwrap();
-    let target = state(&report, "enemy");
+    let target = state(&report, UnitId(2));
     close(target.hp, 94_240.0);
     assert_eq!(target.modifiers.len(), 2);
 }
@@ -365,9 +375,9 @@ fn burn_phase_elimination_is_checked_before_the_surviving_unit_can_act() {
     let mut input = burn_case();
     input.allies[0].stats.speed = 1.0;
     input.mechanics.triggers.push(trigger(
-        "enemy",
+        UnitId(1),
         BattleEvent::BeforeBurnDamage,
-        Some("enemy"),
+        Some(UnitId(1)),
         1,
         vec![damage(1000.0, Target::AllEnemies)],
     ));

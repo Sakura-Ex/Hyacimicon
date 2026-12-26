@@ -1,20 +1,25 @@
-//! Strict replay of observed random branches without overriding combat values.
-use crate::elements::Element;
+//! 严格回放逐次核对决策步骤、单位实例、技能和随机分支。
+use crate::{
+    elements::Element,
+    engine::PublicIds,
+    model::{EventId, UnitId},
+};
 use serde::{de::IntoDeserializer, Deserialize, Serialize};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RecordedDraw {
-    /// None spans initialization and the advance to the first decision.
+pub(crate) struct RecordedDraw<Actor = EventId> {
+    /// 省略时表示初始化到首个决策点之间的抽取。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     step: Option<usize>,
-    actor: String,
+    /// 脚本使用公开实例号或独立的开场事件名，建场后统一绑定到内部实例。
+    actor: Actor,
     action: String,
     result: RecordedResult,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::engine) enum RecordedResult {
     DamageElement {
@@ -22,37 +27,37 @@ pub(in crate::engine) enum RecordedResult {
         element: Element,
     },
     Critical {
-        target: String,
+        target: UnitId,
         critical: bool,
     },
     RandomInteger {
         value: u32,
     },
     EffectChance {
-        target: String,
+        target: UnitId,
         success: bool,
     },
     LuckyHit {
-        target: String,
+        target: UnitId,
         lucky: bool,
     },
     UniformEnemy {
-        target: String,
+        target: UnitId,
     },
     Formation {
-        target: String,
+        target: UnitId,
     },
     TauntEnemy {
-        target: String,
+        target: UnitId,
     },
     HitRetarget {
-        target: String,
+        target: UnitId,
     },
     ReporterMark {
-        target: String,
+        target: UnitId,
     },
     ReporterDeathTarget {
-        target: String,
+        target: UnitId,
     },
     EnemySpawnDelay {
         option: usize,
@@ -84,7 +89,12 @@ impl RecordedResult {
         }
     }
 
-    pub(in crate::engine) fn target(&self) -> Option<&str> {
+    pub(in crate::engine) fn target(mut self) -> Option<UnitId> {
+        self.target_mut().copied()
+    }
+
+    // 绑定和读取共用这份字段清单，新增随机分支时由穷尽匹配提示归类。
+    fn target_mut(&mut self) -> Option<&mut UnitId> {
         match self {
             Self::EffectChance { target, .. }
             | Self::Critical { target, .. }
@@ -104,40 +114,100 @@ impl RecordedResult {
 
 #[derive(Clone)]
 pub(in crate::engine) struct RecordedRandom {
-    draws: VecDeque<RecordedDraw>,
+    draws: VecDeque<RecordedDraw<UnitId>>,
+    /// 报错时恢复脚本中的独立来源名和公开编号。
+    ids: PublicIds,
     step: Option<usize>,
     consumed: usize,
 }
 
 impl RecordedRandom {
-    pub(in crate::engine) fn new(draws: Vec<RecordedDraw>) -> Self {
-        Self {
-            draws: draws.into(),
+    /// 开场事件占用内部槽位，公开实例号跳过该槽。仅在建场时转换脚本副本，
+    /// 回放报告保留原始来源和目标，重召的每个实例各自匹配。
+    pub(in crate::engine) fn new(draws: Vec<RecordedDraw>, ids: PublicIds) -> Result<Self, String> {
+        let mut bound = VecDeque::with_capacity(draws.len());
+        for (index, mut draw) in draws.into_iter().enumerate() {
+            let internal = |id| {
+                ids.internal(id).ok_or_else(|| {
+                    format!("random outcome {index}: unit ID {id} overflows after opening event")
+                })
+            };
+            let actor = match (draw.actor, &ids.opening) {
+                (EventId::Unit(id), _) => internal(id)?,
+                (EventId::Axis(name), Some((slot, id))) if name == *id => *slot,
+                (source, ..) => {
+                    return Err(format!(
+                        "random outcome {index}: invalid random source {source:?}"
+                    ))
+                }
+            };
+            if let Some(target) = draw.result.target_mut() {
+                *target = internal(*target)?;
+            }
+            bound.push_back(RecordedDraw {
+                step: draw.step,
+                actor,
+                action: draw.action,
+                result: draw.result,
+            });
+        }
+        Ok(Self {
+            draws: bound,
+            ids,
             step: None,
             consumed: 0,
+        })
+    }
+
+    /// 报错时使用脚本中的执行者身份，避免提示用户填入隐藏的内部槽位。
+    pub(super) fn describe_source(&self, actor: UnitId, action: &str) -> String {
+        let source = match &self.ids.opening {
+            Some((slot, name)) if *slot == actor => format!("{name:?}"),
+            _ => format!("{:?}", self.ids.unit(actor)),
+        };
+        format!("{source}/{action:?}")
+    }
+
+    fn describe_draw(&self, draw: &RecordedDraw<UnitId>) -> String {
+        let mut result = draw.result;
+        if let Some(target) = result.target_mut() {
+            *target = self.ids.unit(*target);
         }
+        format!(
+            "step {:?}, {result:?} from {}",
+            draw.step,
+            self.describe_source(draw.actor, &draw.action)
+        )
     }
 
     pub(in crate::engine) fn set_step(&mut self, step: usize) {
         self.step = Some(step);
     }
 
+    /// 核对本次抽取。命中类判定还要核对已经确定的受击者。
     pub(in crate::engine) fn take(
         &mut self,
         kind: &str,
-        actor: &str,
+        actor: UnitId,
         action: &str,
-        hit_target: Option<&str>,
+        hit_target: Option<UnitId>,
     ) -> Result<RecordedResult, String> {
         let index = self.consumed;
-        let expected = format!("{kind} from {actor:?}/{action:?} for {hit_target:?}");
+        let expected = || {
+            let source = self.describe_source(actor, action);
+            match hit_target {
+                Some(id) => format!("{kind} from {source} for {:?}", self.ids.unit(id)),
+                None => format!("{kind} from {source}"),
+            }
+        };
         let draw = self
             .draws
             .front()
-            .ok_or_else(|| format!("missing random outcome {index}: {expected}"))?;
+            .ok_or_else(|| format!("missing random outcome {index}: {}", expected()))?;
         if draw.step > self.step {
             return Err(format!(
-                "missing random outcome {index}: {expected}; next record is for step {:?}",
+                "missing random outcome {index}: {}; next record is for step {:?}",
+                expected(),
                 draw.step
             ));
         }
@@ -148,7 +218,9 @@ impl RecordedRandom {
             || hit_target.is_some_and(|target| draw.result.target() != Some(target))
         {
             return Err(format!(
-                "random outcome {index} mismatch: expected {expected}, got {draw:?}"
+                "random outcome {index} mismatch: expected {}, got {}",
+                expected(),
+                self.describe_draw(draw)
             ));
         }
         let draw = self
@@ -159,11 +231,15 @@ impl RecordedRandom {
         Ok(draw.result)
     }
 
-    /// Reject records left in the finished interval, or any leftover at terminal.
+    /// 每个区间结束时核对剩余记录，终局时必须全部用完。
     pub(in crate::engine) fn check_remaining(&self, terminal: bool) -> Result<(), String> {
         if let Some(next) = self.draws.front() {
             if terminal || next.step <= self.step {
-                return Err(format!("unused random outcome {}: {next:?}", self.consumed));
+                return Err(format!(
+                    "unused random outcome {}: {}",
+                    self.consumed,
+                    self.describe_draw(next)
+                ));
             }
         }
         Ok(())

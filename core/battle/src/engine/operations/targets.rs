@@ -6,19 +6,22 @@ const INLINE: usize = 6;
 
 /// 效果执行前固定目标与次序，回调期间无需持有对战场的借用。
 pub(in crate::engine) enum Targets {
-    One(Option<usize>),
+    One(Option<UnitId>),
     Small {
-        indices: [usize; INLINE],
+        indices: [UnitId; INLINE],
         remaining: std::ops::Range<usize>,
     },
-    Many(std::vec::IntoIter<usize>),
+    Many(std::vec::IntoIter<UnitId>),
 }
 
-impl FromIterator<usize> for Targets {
-    fn from_iter<I: IntoIterator<Item = usize>>(values: I) -> Self {
+impl FromIterator<UnitId> for Targets {
+    fn from_iter<I: IntoIterator<Item = UnitId>>(values: I) -> Self {
         let mut values = values.into_iter();
-        let mut indices = [0; INLINE];
-        let mut len = 0;
+        let Some(first) = values.next() else {
+            return Self::One(None);
+        };
+        let mut indices = [first; INLINE];
+        let mut len = 1;
         while let Some(i) = values.next() {
             if len == INLINE {
                 let mut all =
@@ -39,7 +42,7 @@ impl FromIterator<usize> for Targets {
 }
 
 impl Targets {
-    pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [usize] {
+    pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [UnitId] {
         match self {
             Self::One(index) => index.as_mut_slice(),
             Self::Small { indices, remaining } => &mut indices[remaining.clone()],
@@ -49,10 +52,10 @@ impl Targets {
 }
 
 impl Iterator for Targets {
-    type Item = usize;
+    type Item = UnitId;
 
     #[inline]
-    fn next(&mut self) -> Option<usize> {
+    fn next(&mut self) -> Option<UnitId> {
         match self {
             Self::One(index) => index.take(),
             Self::Small { indices, remaining } => remaining.next().map(|i| indices[i]),
@@ -62,17 +65,17 @@ impl Iterator for Targets {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(in crate::engine) fn elite_or_boss(&self, id: &str) -> bool {
-        self.input.mechanics.elite_enemies.contains(id) || self.is_boss(id)
+    pub(in crate::engine) fn elite_or_boss(&self, id: UnitId) -> bool {
+        self.input.mechanics.elite_enemies.contains(&id) || self.is_boss(id)
     }
 
-    pub(in crate::engine) fn is_boss(&self, id: &str) -> bool {
+    pub(in crate::engine) fn is_boss(&self, id: UnitId) -> bool {
         let m = &self.input.mechanics;
-        m.boss_enemies.contains(id) || m.enemy_phases.contains_key(id)
+        m.boss_enemies.contains(&id) || m.enemy_phases.contains_key(&id)
     }
 
-    pub(in crate::engine) fn debuff_count(&self, i: usize) -> usize {
-        self.units[i]
+    pub(in crate::engine) fn debuff_count(&self, i: UnitId) -> usize {
+        self.units[i.index()]
             .modifiers
             .instances
             .iter()
@@ -87,11 +90,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn scored_enemy(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         key: &crate::variables::ValueKey,
         manual: bool,
-    ) -> Result<Option<usize>, String> {
+    ) -> Result<Option<UnitId>, String> {
         if manual && self.event_depth == 0 && self.action_caster() == Some(actor) {
             if let Some(i) = self.active_taunt_source(actor) {
                 return Ok(Some(i));
@@ -99,11 +102,11 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut best = None;
         let mut tied = Vec::new();
-        for i in self.candidates(actor, !self.units[actor].ally) {
-            let u = &self.units[i];
+        for i in self.candidates(actor, !self.units[actor.index()].ally) {
+            let u = &self.units[i.index()];
             let score = (
                 u.dynamic_values.get(key).copied().unwrap_or_default(),
-                !manual && self.elite_or_boss(u.spec.id),
+                !manual && self.elite_or_boss(u.spec.rule_id),
                 if manual { 0 } else { self.debuff_count(i) },
             );
             if best.is_none_or(|old| score > old) {
@@ -123,38 +126,38 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 救援只要求敌人仍存活，即使其暂时不能成为攻击目标。
-    pub(in crate::engine) fn has_living_enemy(&self, actor: usize) -> bool {
+    pub(in crate::engine) fn has_living_enemy(&self, actor: UnitId) -> bool {
         self.field
-            .side(!self.units[actor].ally)
+            .side(!self.units[actor.index()].ally)
             .iter()
-            .any(|&i| self.units[i].alive())
+            .any(|&i| self.units[i.index()].alive())
     }
 
     /// 条件表达式和解控后的追击复查使用相同的主目标范围。
-    pub(in crate::engine) fn has_selectable_enemy(&self, actor: usize) -> bool {
+    pub(in crate::engine) fn has_selectable_enemy(&self, actor: UnitId) -> bool {
         self.field
-            .side(!self.units[actor].ally)
+            .side(!self.units[actor.index()].ally)
             .iter()
             .any(|&i| self.is_primary_enemy(actor, i))
     }
 
     /// Only living regular opponents may be selected as primary enemies.
-    pub(in crate::engine) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
-        let unit = &self.units[index];
-        self.selectable(actor, index) && unit.ally != self.units[actor].ally
+    pub(in crate::engine) fn is_primary_enemy(&self, actor: UnitId, index: UnitId) -> bool {
+        let unit = &self.units[index.index()];
+        self.selectable(actor, index) && unit.ally != self.units[actor.index()].ally
     }
 
-    pub(in crate::engine) fn targets_allies(&self, actor: usize, action: &Action) -> bool {
+    pub(in crate::engine) fn targets_allies(&self, actor: UnitId, action: &Action) -> bool {
         let bindings = &self.input.mechanics.ally_target_actions;
         !bindings.is_empty()
-            && self.units[actor].ally
+            && self.units[actor.index()].ally
             && bindings
-                .get(self.units[actor].spec.id)
+                .get(&self.units[actor.index()].spec.rule_id)
                 .is_some_and(|ids| ids.contains(&action.id))
     }
 
-    fn taunt_source(&self, actor: usize) -> Option<usize> {
-        self.units[actor]
+    fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
+        self.units[actor.index()]
             .modifiers
             .instances
             .iter()
@@ -163,12 +166,12 @@ impl<F: DamageFormula> State<'_, F> {
                 (m.values
                     .iter()
                     .any(|&(p, v)| p == Property::ForcedTaunt && v > 0.0)
-                    && self.is_primary_enemy(actor, m.source_index))
-                .then_some(m.source_index)
+                    && self.is_primary_enemy(actor, m.state.source))
+                .then_some(m.state.source)
             })
     }
 
-    pub(super) fn forced_primary(&self, actor: usize, action: &Action) -> Option<usize> {
+    pub(super) fn forced_primary(&self, actor: UnitId, action: &Action) -> Option<UnitId> {
         let source = self.taunt_source(actor)?;
         (matches!(
             action.kind,
@@ -179,7 +182,7 @@ impl<F: DamageFormula> State<'_, F> {
         .then_some(source)
     }
 
-    fn active_taunt_source(&self, actor: usize) -> Option<usize> {
+    fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
         let active = self.current_action?;
         if self.event_depth != 0
             || self.current_summon.is_some()
@@ -195,8 +198,8 @@ impl<F: DamageFormula> State<'_, F> {
         self.taunt_source(actor)
     }
 
-    pub(super) fn has_segment_target(&self, actor: usize) -> bool {
-        self.candidates(actor, !self.units[actor].ally)
+    pub(super) fn has_segment_target(&self, actor: UnitId) -> bool {
+        self.candidates(actor, !self.units[actor.index()].ally)
             .next()
             .is_some()
     }
@@ -204,14 +207,14 @@ impl<F: DamageFormula> State<'_, F> {
     /// Return selectable runtime instances for an already validated operation.
     pub(in crate::engine) fn primary_candidates(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: ActionId,
-    ) -> Result<impl Iterator<Item = (usize, &str)> + '_, String> {
+    ) -> Result<impl Iterator<Item = UnitId> + '_, String> {
         let selecting_segment = self
             .segment
             .is_some_and(|s| s.actor == actor && s.action == action);
         let combo = self.combo(actor, action).is_some();
-        let action = self.units[actor].spec.actions.get(action);
+        let action = self.units[actor.index()].spec.actions.get(action);
         if !selecting_segment && action.next_target_segment(0).is_some() {
             return Err("segmented ultimate selects targets after launch".into());
         }
@@ -226,17 +229,16 @@ impl<F: DamageFormula> State<'_, F> {
             self.forced_primary(actor, action)
         };
         Ok(self
-            .candidates(actor, friendly == self.units[actor].ally)
+            .candidates(actor, friendly == self.units[actor.index()].ally)
             .filter(move |&i| forced.is_none_or(|source| source == i))
-            .filter(move |&i| selecting_segment || self.accepts_primary(actor, action, i))
-            .map(|index| (index, self.units[index].spec.id)))
+            .filter(move |&i| selecting_segment || self.accepts_primary(actor, action, i)))
     }
 
     pub(in crate::engine) fn candidates(
         &self,
-        actor: usize,
+        actor: UnitId,
         ally: bool,
-    ) -> impl Iterator<Item = usize> + '_ {
+    ) -> impl Iterator<Item = UnitId> + '_ {
         self.field
             .side(ally)
             .iter()
@@ -246,25 +248,24 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn front_weights(
         &self,
-        actor: usize,
+        actor: UnitId,
         action: &Action,
-    ) -> Option<&std::collections::BTreeMap<String, f64>> {
+    ) -> Option<&std::collections::BTreeMap<UnitId, f64>> {
         self.input
             .mechanics
             .ally_target_weights
-            .get(self.units[actor].spec.id)?
+            .get(&self.units[actor.index()].spec.rule_id)?
             .get(&action.id)
     }
 
-    pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
-        self.lowest_hp_among(self.candidates(actor, ally))
-    }
-
-    fn lowest_hp_among(&self, candidates: impl Iterator<Item = usize>) -> Option<usize> {
-        candidates
-            .map(|i| (self.units[i].hp / self.units[i].health.max_hp, i))
-            .min_by(|(left, a), (right, b)| left.total_cmp(right).then(a.cmp(b)))
-            .map(|(_, index)| index)
+    pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
+        // 阵营列表保持入场顺序，比例相同时保留先入场者。
+        let ratio = |i: UnitId| {
+            let unit = &self.units[i.index()];
+            unit.hp / unit.health.max_hp
+        };
+        self.candidates(actor, ally)
+            .min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
@@ -272,11 +273,11 @@ impl<F: DamageFormula> State<'_, F> {
     #[inline(always)]
     pub(in crate::engine) fn targets(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
-        let side = self.units[actor].ally;
+        let side = self.units[actor.index()].ally;
         let selected = match target {
             Target::ParticipantRoster => {
                 return Err("participant_roster requires a modifier effect".into());
@@ -289,19 +290,21 @@ impl<F: DamageFormula> State<'_, F> {
                 .event
                 .source
                 .and_then(Source::unit)
-                .filter(|&i| self.units[i].alive()),
-            Target::EventTarget => self.event.target.filter(|&i| self.units[i].alive()),
-            Target::ActionCaster => self.action_caster().filter(|&i| self.units[i].alive()),
+                .filter(|&i| self.units[i.index()].alive()),
+            Target::EventTarget => self.event.target.filter(|&i| self.units[i.index()].alive()),
+            Target::ActionCaster => self
+                .action_caster()
+                .filter(|&i| self.units[i.index()].alive()),
             Target::ContextTarget => {
                 let index = self
                     .context_target
                     .ok_or("context target used outside a retarget scope")?;
-                self.units[index].alive().then_some(index)
+                self.units[index.index()].alive().then_some(index)
             }
             Target::AbilityTarget => self
                 .bound_target
                 .filter(|&i| self.can_use_bound_target(actor, action, i)),
-            Target::SelfUnit => self.units[actor].alive().then_some(actor),
+            Target::SelfUnit => self.units[actor.index()].alive().then_some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
             Target::AbilityTargetMemosprite => self
                 .bound_target
@@ -325,13 +328,15 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(Targets::One(selected))
     }
 
-    fn all_targets(&self, actor: usize, target: Target) -> Targets {
-        let ally = self.units[actor].ally == (target == Target::AllAllies);
+    fn all_targets(&self, actor: UnitId, target: Target) -> Targets {
+        let ally = self.units[actor.index()].ally == (target == Target::AllAllies);
         let mut targets: Targets = self.candidates(actor, ally).collect();
         targets.as_mut_slice().sort_unstable_by_key(|&i| {
             super::formation::formation_key(
-                self.units[i].position.unwrap_or(BattlePosition::Beyond),
-                i,
+                self.units[i.index()]
+                    .position
+                    .unwrap_or(BattlePosition::Beyond),
+                self.observed_actor_index(i),
             )
         });
         targets
@@ -339,11 +344,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn random_enemy(
         &mut self,
-        actor: usize,
+        actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
-    ) -> Result<Option<usize>, String> {
-        let side = self.units[actor].ally;
+    ) -> Result<Option<UnitId>, String> {
+        let side = self.units[actor.index()].ally;
         let mut candidates: Targets = self.candidates(actor, !side).collect();
         let candidates = candidates.as_mut_slice();
         if candidates.is_empty() {

@@ -14,10 +14,10 @@
 //!     }
 //! }
 //! let mut rules = Mechanics::default();
-//! let skill = Skill::bind(&mut rules.variables_for("actor")).unwrap();
+//! let skill = Skill::bind(&mut rules.variables_for(battle_core::model::UnitId(0))).unwrap();
 //! let fill = skill.stacks.set(skill.limit.read());
 //! assert!(matches!(fill, Effect::SetLocalVariable { id, .. } if id == skill.stacks.id()));
-//! assert_eq!(rules.dynamic_values["actor"][&"skill.stacks".into()], 0.0);
+//! assert_eq!(rules.dynamic_values[&battle_core::model::UnitId(0)][&"skill.stacks".into()], 0.0);
 //! ```
 //!
 //! 装配时将声明名转换为 [`ValueKey`]，再为每个持有者分配局部 [`VariableId`]。
@@ -29,7 +29,7 @@ pub use value_key::ValueKey;
 
 use crate::{
     expression::Expression,
-    model::{Effect, Mechanics, VariableKey},
+    model::{Effect, Mechanics, UnitId, VariableKey},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -195,37 +195,30 @@ impl<'de> serde::Deserialize<'de> for VariableLayout {
 
 struct OwnerVariables<'a> {
     mechanics: &'a mut Mechanics,
-    owner: &'a str,
+    owner: UnitId,
 }
 
 impl VariableRegistrar for OwnerVariables<'_> {
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
         let owner = self.owner;
-        if owner.trim().is_empty() || name.trim().is_empty() || !initial.is_finite() {
+        if name.trim().is_empty() || !initial.is_finite() {
             return Err(format!("invalid variable {owner:?}/{name:?}"));
         }
         // 装配时转换一次，初值表和局部布局使用同一个键。
         let key = ValueKey::from(name);
         let values = &mut self.mechanics.dynamic_values;
         if values
-            .get(owner)
+            .get(&owner)
             .is_some_and(|entries| entries.contains_key(&key))
         {
             return Err(format!("duplicate variable {owner:?}/{name:?}"));
         }
-        let layout = self
-            .mechanics
-            .variable_keys
-            .entry(owner.to_owned())
-            .or_default();
+        let layout = self.mechanics.variable_keys.entry(owner).or_default();
         let index = layout.0.next;
         let id = layout.register(index, key.clone())?;
         #[cfg(feature = "diagnostics")]
         let id = id.bind_key(&key);
-        values
-            .entry(owner.to_owned())
-            .or_default()
-            .insert(key, initial);
+        values.entry(owner).or_default().insert(key, initial);
         Ok(id)
     }
 }
@@ -241,18 +234,18 @@ impl Mechanics {
     /// use battle_core::{model::{Mechanics, VariableKey}, variables::VariableRegistrar};
     ///
     /// let mut rules = Mechanics::default();
-    /// rules.register_variable_key("a", VariableKey::new(0, "limit")).unwrap();
-    /// assert!(rules.register_variable_key("a", VariableKey::new(0, "other")).is_err());
-    /// let a = rules.variables_for("a").variable("count", 0.0).unwrap();
-    /// let b = rules.variables_for("b").variable("count", 0.0).unwrap();
+    /// rules.register_variable_key(battle_core::model::UnitId(0), VariableKey::new(0, "limit")).unwrap();
+    /// assert!(rules.register_variable_key(battle_core::model::UnitId(0), VariableKey::new(0, "other")).is_err());
+    /// let a = rules.variables_for(battle_core::model::UnitId(0)).variable("count", 0.0).unwrap();
+    /// let b = rules.variables_for(battle_core::model::UnitId(1)).variable("count", 0.0).unwrap();
     /// assert_eq!((a.index(), b.index()), (1, 0));
     /// ```
-    pub fn register_variable_key(&mut self, owner: &str, key: VariableKey) -> Result<(), String> {
-        if owner.trim().is_empty() || key.name().trim().is_empty() {
+    pub fn register_variable_key(&mut self, owner: UnitId, key: VariableKey) -> Result<(), String> {
+        if key.name().trim().is_empty() {
             return Err(format!("invalid variable {owner:?}/{key:?}"));
         }
         self.variable_keys
-            .entry(owner.to_owned())
+            .entry(owner)
             .or_default()
             .register(key.index(), ValueKey::from(key))?;
         Ok(())
@@ -263,7 +256,7 @@ impl Mechanics {
     /// `owner` 使用参战实例 ID。每次调用 [`VariableRegistrar::variable`] 时才检查输入，
     /// 分配最小空闲槽号，并把初值写入 [`Self::dynamic_values`]。空白 ID 或名称、
     /// 非有限初值、已有同名初值或登记、全部 65536 个槽位用尽都会使本次登记失败。
-    pub fn variables_for<'a>(&'a mut self, owner: &'a str) -> impl VariableRegistrar + 'a {
+    pub fn variables_for<'a>(&'a mut self, owner: UnitId) -> impl VariableRegistrar + 'a {
         OwnerVariables {
             mechanics: self,
             owner,
@@ -283,8 +276,8 @@ impl Mechanics {
 /// # use battle_core::{model::Mechanics, variables};
 /// variables! { Pair { first = 1.0; second as "first" = 2.0; } }
 /// let mut draft = Mechanics::default();
-/// assert!(Pair::bind(&mut draft.variables_for("actor")).is_err());
-/// assert_eq!(draft.dynamic_values["actor"][&"first".into()], 1.0);
+/// assert!(Pair::bind(&mut draft.variables_for(battle_core::model::UnitId(0))).is_err());
+/// assert_eq!(draft.dynamic_values[&battle_core::model::UnitId(0)][&"first".into()], 1.0);
 /// ```
 pub trait VariableRegistrar {
     /// 装配时接收声明名，将其转换为 [`ValueKey`] 并登记初值，返回持有者内唯一的编号。
@@ -462,11 +455,18 @@ fn temporary_frames_address_bound_and_explicit_ids_by_slot() {
     let scope = DynamicScope::Ability;
     let bound = VariableKey::new(2, "count").id();
     let explicit = VariableId::new(2);
-    frames.push(0, scope);
-    frames.set(0, scope, bound, 3.).unwrap();
-    assert_eq!(frames.get(0, scope, explicit), Some(3.));
-    frames.set(0, scope, explicit, 4.).unwrap();
-    assert_eq!(frames.get(0, scope, bound), Some(4.));
+    frames.push(crate::model::UnitId(0), scope);
+    frames
+        .set(crate::model::UnitId(0), scope, bound, 3.)
+        .unwrap();
+    assert_eq!(
+        frames.get(crate::model::UnitId(0), scope, explicit),
+        Some(3.)
+    );
+    frames
+        .set(crate::model::UnitId(0), scope, explicit, 4.)
+        .unwrap();
+    assert_eq!(frames.get(crate::model::UnitId(0), scope, bound), Some(4.));
 }
 
 /// 固定规则共用的键在建场时一次性解析。后续执行及会话分支共用同一份键。

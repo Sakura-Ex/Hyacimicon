@@ -10,7 +10,7 @@ pub(crate) fn install(
 ) -> Result<(), String> {
     let build = build(input);
     let id = prepare(scene, build)?;
-    install_pair(scene, &id, build, None)
+    install_pair(scene, id, build, None)
 }
 
 pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
@@ -23,23 +23,18 @@ pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
 }
 
 /// 核对主人的排位、能量和动作表，返回该主人独占的衣匠编号。
-pub(crate) fn prepare(
-    scene: &mut CharacterSetup<'_>,
-    build: AglaeaBuild,
-) -> Result<String, String> {
+pub(crate) fn prepare(scene: &CharacterSetup<'_>, build: AglaeaBuild) -> Result<UnitId, String> {
     build.validate()?;
     let unit = scene.unit();
     let owner = scene.owner();
-    let id = super::Aglaea::sprite_id(owner);
     if scene.line_row(scene.index()) != Some(BattleRow::Front)
         || unit.max_energy != 350.
         || scene.has_ultimate_resource()
-        || scene.memosprite_conflict(&id)
         || !unit.actions.is_empty()
     {
         return Err(format!("incompatible Aglaea configuration for {owner}"));
     }
-    Ok(id)
+    Ok(scene.next_memosprite_id())
 }
 
 const SPEED_RATIO: f64 = 0.35;
@@ -47,7 +42,7 @@ const SPEED_RATIO: f64 = 0.35;
 /// 登记衣匠的动态继承和独立回合。提供星级时同时启用该主人的剑舞。
 pub(crate) fn install_pair(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: UnitId,
     build: AglaeaBuild,
     stars: Option<u8>,
 ) -> Result<(), String> {
@@ -92,14 +87,7 @@ pub(crate) fn install_pair(
         row: BattleRow::Front,
         slot: scene.next_memosprite_slot(),
     };
-    let mut sprite = scene.register_memosprite(
-        super::Aglaea::SPRITE_SUFFIX,
-        stats,
-        vec![skill],
-        position,
-        rules,
-        vec![],
-    )?;
+    let mut sprite = scene.register_memosprite(id, stats, vec![skill], position, rules, vec![])?;
     sprite.inherit_base_speed(SPEED_RATIO);
     sprite.set_automatic();
     for (priority, effect) in opening(build, id) {
@@ -111,12 +99,15 @@ pub(crate) fn install_pair(
 }
 
 /// 秘技初始化时先召唤衣匠，使其能接收开场护盾。补能和攻击分别在各自档位结算。
-fn opening(build: AglaeaBuild, id: &str) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
+fn opening(
+    build: AglaeaBuild,
+    id: UnitId,
+) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
     use priority::EnterBattle::{CharacterBuff, CharacterDamage, CreateMemosprite};
     [
         build
             .technique
-            .then(|| (CreateMemosprite, Effect::SummonMemosprite { id: id.into() })),
+            .then_some((CreateMemosprite, Effect::SummonMemosprite { id })),
         build.point_b3.then_some((
             CharacterBuff,
             Effect::Linked {

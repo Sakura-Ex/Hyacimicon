@@ -333,7 +333,7 @@ pub(crate) fn install_with(
     p: &Parameters,
     upgrades: &Upgrades,
 ) -> Result<(), String> {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     if scene.has_ultimate_resource() {
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
@@ -402,7 +402,7 @@ pub(crate) fn install_with(
         });
     }
     let trigger = |event, subject, effects| Trigger {
-        owner: owner.clone(),
+        owner: owner.into(),
         event,
         subject,
         action: None,
@@ -421,7 +421,7 @@ pub(crate) fn install_with(
         register(scene, REDUCTION, reduction)?;
         scene.add_trigger(trigger(
             BattleEvent::AfterBeingAttacked,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![apply(REDUCTION, SelfUnit)],
         ));
     }
@@ -429,14 +429,10 @@ pub(crate) fn install_with(
     scene.add_triggers([
         trigger(
             BattleEvent::Revive,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![CHARGE.set(n(0.)), apply(TALENT, SelfUnit)],
         ),
-        trigger(
-            BattleEvent::BeforeBeingAttacked,
-            Some(owner.clone()),
-            before,
-        ),
+        trigger(BattleEvent::BeforeBeingAttacked, Some(owner.into()), before),
         trigger(
             BattleEvent::AttackCompleted,
             None,
@@ -445,7 +441,7 @@ pub(crate) fn install_with(
         // PassiveATKCount 与 WarriorMode 同期到期。回合结束的监听器在状态到期后执行。
         trigger(
             BattleEvent::TurnEnd,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![Effect::Conditional {
                 condition: Condition::HasModifier {
                     id: GUARD.into(),
@@ -457,7 +453,7 @@ pub(crate) fn install_with(
         ),
         trigger(
             BattleEvent::Death,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![
                 CHARGE.set(n(0.)),
                 Effect::RemoveModifier {

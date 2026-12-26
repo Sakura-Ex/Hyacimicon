@@ -30,14 +30,14 @@ const E4: ModifierKey = ModifierKey::new("e4");
 const E5: ModifierKey = ModifierKey::new("e5");
 const E6: ModifierKey = ModifierKey::new("e6");
 
-/// 后台状态随翡翠实例隔离。组装与效果使用同一规则生成原有场景名称。
+/// 后台状态按翡翠实例隔离。组装和效果共用同一个修饰器名称。
 #[derive(Clone, Copy)]
-struct ScopedModifier<'a> {
-    owner: &'a str,
+struct ScopedModifier {
+    owner: UnitId,
     key: ModifierKey,
 }
 
-impl ScopedModifier<'_> {
+impl ScopedModifier {
     fn id(self) -> String {
         format!("cw/jade/{}/{}", self.owner, self.key.name())
     }
@@ -112,27 +112,27 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn apply(id: ScopedModifier<'_>, target: Target) -> Effect {
+fn apply(id: ScopedModifier, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.id(),
         target,
         stacks: n(1.),
     }
 }
-fn remove(id: ScopedModifier<'_>, target: Target) -> Effect {
+fn remove(id: ScopedModifier, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.id(),
         target,
         from_any_source: false,
     }
 }
-fn has(id: ScopedModifier<'_>, target: Target) -> Condition {
+fn has(id: ScopedModifier, target: Target) -> Condition {
     Condition::HasModifier {
         id: id.id(),
         target,
     }
 }
-fn missing(id: ScopedModifier<'_>, target: Target) -> Condition {
+fn missing(id: ScopedModifier, target: Target) -> Condition {
     Condition::Not {
         condition: Box::new(has(id, target)),
     }
@@ -187,7 +187,7 @@ fn basic(r: &Rates) -> Action {
     }
 }
 
-fn ultimate(r: &Rates, energy: f64, ignore: Option<ScopedModifier<'_>>) -> Action {
+fn ultimate(r: &Rates, energy: f64, ignore: Option<ScopedModifier>) -> Action {
     // 暂按重置为两次处理，终结技自己的收尾充能可以触发强化追击。
     let mut effects = vec![ENHANCED.set(n(2.))];
     if let Some(id) = ignore {
@@ -207,9 +207,9 @@ fn ultimate(r: &Rates, energy: f64, ignore: Option<ScopedModifier<'_>>) -> Actio
 
 fn follow_up(
     r: &Rates,
-    pawn: ScopedModifier<'_>,
-    boost: Option<ScopedModifier<'_>>,
-    crit: Option<ScopedModifier<'_>>,
+    pawn: ScopedModifier,
+    boost: Option<ScopedModifier>,
+    crit: Option<ScopedModifier>,
 ) -> Action {
     // “立即获得”按本次伤害已享受新层处理。计数同步封顶，用于二魂阈值。
     let mut effects = vec![
@@ -306,7 +306,7 @@ fn charge(compensate: bool) -> Effect {
 }
 
 struct JadeBack {
-    scores: BTreeMap<String, f64>,
+    scores: BTreeMap<UnitId, f64>,
     modifiers: BTreeMap<ModifierKey, ModifierDefinition>,
     actions: [Action; 3],
     opening: Vec<Effect>,
@@ -330,18 +330,18 @@ fn collector_score(input: &AllyScore) -> Option<f64> {
 }
 
 fn back<'a>(
-    owner: &str,
+    owner: UnitId,
     stars: u8,
     energy: f64,
     eid: u8,
-    scores: impl Iterator<Item = (&'a String, &'a AllyScore)>,
+    scores: impl Iterator<Item = (&'a UnitId, &'a AllyScore)>,
 ) -> Result<JadeBack, String> {
     let r = Rates::at(stars)?;
     let mut collector_scores = BTreeMap::new();
-    for (id, input) in scores {
+    for (&id, input) in scores {
         let score = collector_score(input)
             .ok_or_else(|| format!("unsupported Jade AI inputs for {id:?}: {input:?}"))?;
-        collector_scores.insert(id.clone(), score);
+        collector_scores.insert(id, score);
     }
     let mut modifiers = BTreeMap::new();
     let mut register = |key: ModifierKey, definition| {
@@ -483,15 +483,9 @@ fn back<'a>(
     retry.push(automatic);
     let renew = when(absent.clone(), retry);
     opening.push(renew.clone());
-    let trigger = |event, subject: Option<&str>, effects| Trigger {
-        owner: owner.into(),
-        event,
-        subject: subject.map(str::to_owned),
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
+    let trigger = |event, subject: Option<UnitId>, effects| Trigger {
+        subject: subject.map(Into::into),
+        ..Trigger::new(owner, event, effects)
     };
     Ok(JadeBack {
         scores: collector_scores,

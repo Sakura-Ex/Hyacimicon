@@ -10,19 +10,19 @@ use battle_core::{
 };
 use BattleRow::{Back, Front};
 
-const U: (usize, ActionKind, Option<&str>) = (0, ActionKind::Ultimate, None);
-const B: (usize, ActionKind, Option<&str>) = (0, ActionKind::Basic, Some("f0"));
-const S: (usize, ActionKind, Option<&str>) = (0, ActionKind::Skill, None);
-const A: (usize, ActionKind, Option<&str>) = (1, ActionKind::Basic, None);
+const U: (usize, ActionKind, Option<UnitId>) = (0, ActionKind::Ultimate, None);
+const B: (usize, ActionKind, Option<UnitId>) = (0, ActionKind::Basic, Some(UnitId(3)));
+const S: (usize, ActionKind, Option<UnitId>) = (0, ActionKind::Skill, None);
+const A: (usize, ActionKind, Option<UnitId>) = (1, ActionKind::Basic, None);
 fn build(id: u32, energy: f64) -> CharacterBuild {
-    super::build_at("m", id, Some(energy))
+    super::build_at(UnitId(0), id, Some(energy))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = super::quantum_scene(
         vec![
-            (unit("m", 100.), row),
-            (unit("a", 90.), Front),
-            (unit("b", 1.), Front),
+            (unit(UnitId(0), 100.), row),
+            (unit(UnitId(1), 90.), Front),
+            (unit(UnitId(2), 1.), Front),
         ],
         n,
     );
@@ -50,20 +50,20 @@ fn base(actions: u32) -> Scenario {
 fn basic_taunts_only_the_selected_target_and_restores_sp() {
     let s = install(raw(Front, 2), build(1507, 0.), 1);
     let r = play(&s, &[B]);
-    close(loss(&r, "f0"), 500.);
-    close(loss(&r, "f1"), 0.);
-    close(state(&r, "m").energy, 20.);
+    close(loss(&r, UnitId(3)), 500.);
+    close(loss(&r, UnitId(4)), 0.);
+    close(state(&r, UnitId(0)).energy, 20.);
     assert_eq!(r.ally_skill_points, 4);
-    assert!(!state(&r, "f0").modifiers.is_empty());
-    assert!(state(&r, "f1").modifiers.is_empty());
+    assert!(!state(&r, UnitId(3)).modifiers.is_empty());
+    assert!(state(&r, UnitId(4)).modifiers.is_empty());
 }
 #[test]
 fn first_ultimate_pays_hp_and_opens_without_dealing_damage() {
     let r = play(&base(1), &[U]);
-    close(state(&r, "m").hp, 800.);
-    close(state(&r, "m").energy, 5.);
-    close(loss(&r, "f0"), 0.);
-    assert!(!state(&r, "f0").modifiers.is_empty());
+    close(state(&r, UnitId(0)).hp, 800.);
+    close(state(&r, UnitId(0)).energy, 5.);
+    close(loss(&r, UnitId(3)), 0.);
+    assert!(!state(&r, UnitId(3)).modifiers.is_empty());
 }
 #[test]
 fn skill_is_locked_before_opening() {
@@ -92,8 +92,8 @@ fn low_hp_clamps_at_one_and_only_basic_is_available() {
         s.allies[0].initial_hp = hp;
         let s = install(s, build(1507, 160.), 2);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "m").hp, 1.);
-        close(state(&r, "m").energy, 25.);
+        close(state(&r, UnitId(0)).hp, 1.);
+        close(state(&r, UnitId(0)).energy, 25.);
         assert_eq!(r.ally_skill_points, 4);
     }
 }
@@ -102,19 +102,19 @@ fn unlocked_skill_spends_hp_without_sp_and_bounces_on_the_last_enemy() {
     let mut s = base(2);
     s.ally_skill_points.initial = 0;
     let r = play(&s, &[U, S]);
-    close(state(&r, "m").hp, 700.);
-    close(state(&r, "m").energy, 35.);
+    close(state(&r, UnitId(0)).hp, 700.);
+    close(state(&r, UnitId(0)).energy, 35.);
     assert_eq!(r.ally_skill_points, 0);
-    let dmg = loss(&r, "f0");
+    let dmg = loss(&r, UnitId(3));
     let normal = 1000. * (0.72 + 4. * 0.24) * 1.5;
     assert!((normal..=normal * 2.6 + 1e-6).contains(&dmg), "{dmg}");
 }
 #[test]
 fn enhanced_basic_keeps_resource_gain_and_doubles_the_base_ratio() {
     let r = play(&base(2), &[U, B]);
-    close(state(&r, "m").hp, 800.);
+    close(state(&r, UnitId(0)).hp, 800.);
     assert_eq!(r.ally_skill_points, 4);
-    let dmg = loss(&r, "f0");
+    let dmg = loss(&r, UnitId(3));
     assert!(
         (0..=5).any(|crits| (dmg - 1500. - 480. * f64::from(crits)).abs() < 1e-6),
         "{dmg}"
@@ -128,7 +128,7 @@ fn ally_hits_use_opening_vulnerability_and_team_trace() {
         let mut s = raw(Front, 2);
         s.allies[1].stats.speed = 150.;
         let r = play(&install(s, b, 2), &[U, A]);
-        for id in ["f0", "f1"] {
+        for id in [UnitId(3), UnitId(4)] {
             close(loss(&r, id), expected);
         }
     }
@@ -140,8 +140,8 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
     s.allies[1].stats.speed = 1.;
     let s = install(s, build(1507, 160.), 2);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "m").hp, 800.);
-    close(loss(&r, "f0"), 750.);
+    close(state(&r, UnitId(0)).hp, 800.);
+    close(loss(&r, UnitId(3)), 750.);
 
     // 到期发生在两次动作之间。结界自行消失，下一条输入直接选自然回合。
     let mut session = BattleSession::new(&s, 42).unwrap();
@@ -161,8 +161,10 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
             assert_eq!(d.point, battle_core::decision::DecisionPoint::NormalTurn);
             close(d.observation.now, 10_000. / 60.);
             assert!(d.observation.axis.iter().all(|a| a.id
-                != battle_core::variables::ValueKey::from("blade_sp.remaining_av")
-                    .timer_axis_id("m")));
+                != battle_core::model::EventId::Timer {
+                    owner: battle_core::model::UnitId(0),
+                    key: battle_core::variables::ValueKey::from("blade_sp.remaining_av")
+                }));
             return;
         }
         let id = d.id;
@@ -171,8 +173,10 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
             .axis
             .iter()
             .find(|a| {
-                a.id == battle_core::variables::ValueKey::from("blade_sp.remaining_av")
-                    .timer_axis_id("m")
+                a.id == battle_core::model::EventId::Timer {
+                    owner: battle_core::model::UnitId(0),
+                    key: battle_core::variables::ValueKey::from("blade_sp.remaining_av"),
+                }
             })
             .unwrap();
         assert!(timer.summon_owner.is_none());
@@ -188,31 +192,40 @@ fn lethal_damage_ends_the_zone_and_heals_once() {
     s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::AllEnemies)])];
     let mut s = install(s, build(1507, 160.), 2);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "m").hp, 500.);
+    close(state(&r, UnitId(0)).hp, 500.);
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
-    close(loss(&r, "f0"), 750.);
+    close(loss(&r, UnitId(3)), 750.);
 }
 #[test]
 fn zone_saves_blade_before_huohuo_e2() {
     // 藿藿先登记。开界耗血后，敌人连续两次攻击生命比例最低的千冶·刃。
-    let mut s = super::quantum_scene(vec![(unit("huo", 90.), Front), (unit("m", 100.), Front)], 1);
+    let mut s = super::quantum_scene(
+        vec![
+            (unit(UnitId(0), 90.), Front),
+            (unit(UnitId(1), 100.), Front),
+        ],
+        1,
+    );
     super::add_elements(&mut s, &[Element::Fire, Element::Wind]);
-    let mut huo = super::build_at("huo", 121702, Some(0.));
+    let mut huo = super::build_at(UnitId(0), 121702, Some(0.));
     huo.eidolons = 2;
     huo.traces.b1 = true;
     s.waves[0][0].stats.speed = 300.;
     s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::EnemyLowestHp)])];
-    s.install_lineup(&[huo, build(150702, 160.)], TeamBuild::default())
-        .unwrap();
+    s.install_lineup(
+        &[huo, super::build_at(UnitId(1), 150702, Some(160.))],
+        TeamBuild::default(),
+    )
+    .unwrap();
 
     for (actions, remaining) in [(2, 2.), (3, 1.)] {
         s.max_actions = actions;
         let r = simulate(&s, 42).unwrap();
-        let blade = state(&r, "m");
+        let blade = state(&r, UnitId(1));
         close(blade.hp, 500.);
         assert!(!blade.modifiers.iter().any(|m| m.id == "blade_sp.zone"));
-        let values = &state(&r, "huo").dynamic_values;
+        let values = &state(&r, UnitId(0)).dynamic_values;
         close(values[&"huohuo.saves".into()], remaining);
         close(values[&"huohuo.divine_turns".into()], remaining);
     }
@@ -232,8 +245,8 @@ fn taunt_overrides_weight_but_not_aoe() {
     )];
     let s = install(s, build(1507, 0.), 2);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "m").hp, 940.);
-    close(state(&r, "a").hp, 990.);
+    close(state(&r, UnitId(0)).hp, 940.);
+    close(state(&r, UnitId(1)).hp, 990.);
 }
 #[test]
 fn trace_one_floors_starting_energy_without_reducing_a_higher_value() {
@@ -241,7 +254,7 @@ fn trace_one_floors_starting_energy_without_reducing_a_higher_value() {
         let mut b = build(1507, initial);
         b.traces.b1 = true;
         let r = play(&install(raw(Front, 1), b, 1), &[B]);
-        close(state(&r, "m").energy, expected);
+        close(state(&r, UnitId(0)).energy, expected);
     }
 }
 #[test]
@@ -258,9 +271,9 @@ fn trace_one_banks_at_most_eighty_energy_and_swaps_ultimate() {
     let mut b = build(1507, 160.);
     b.traces.b1 = true;
     let r = play(&install(s, b, 3), &[U, A, U]);
-    close(state(&r, "m").hp, 800.);
-    close(state(&r, "m").energy, 85.);
-    assert!(loss(&r, "f0") >= 5250.);
+    close(state(&r, UnitId(0)).hp, 800.);
+    close(state(&r, UnitId(0)).energy, 85.);
+    assert!(loss(&r, UnitId(3)) >= 5250.);
 }
 
 fn rapid_attacks(row: BattleRow, id: u32, n: usize, actions: u32) -> BattleResult {
@@ -277,15 +290,15 @@ fn rapid_attacks(row: BattleRow, id: u32, n: usize, actions: u32) -> BattleResul
 fn ninth_attack_triggers_once_and_follow_up_starts_the_next_cycle() {
     for n in [1, 3] {
         let eight = rapid_attacks(Front, 1507, n, 9);
-        close(state(&eight, "m").hp, 800.);
+        close(state(&eight, UnitId(0)).hp, 800.);
         let nine = rapid_attacks(Front, 1507, n, 11);
-        close(state(&nine, "m").hp, 700.);
-        close(state(&nine, "m").energy, 60.);
-        assert!(loss(&nine, "f0") > 1000.);
+        close(state(&nine, UnitId(0)).hp, 700.);
+        close(state(&nine, UnitId(0)).energy, 60.);
+        assert!(loss(&nine, UnitId(3)) > 1000.);
         let sixteen = rapid_attacks(Front, 1507, n, 18);
-        close(state(&sixteen, "m").hp, 700.);
+        close(state(&sixteen, UnitId(0)).hp, 700.);
         let seventeen = rapid_attacks(Front, 1507, n, 20);
-        close(state(&seventeen, "m").hp, 600.);
+        close(state(&seventeen, UnitId(0)).hp, 600.);
     }
 }
 #[test]
@@ -297,12 +310,12 @@ fn back_row_automatic_skill_spends_no_hp_or_sp() {
         let mut s = raw(Back, 1);
         s.ally_skill_points.initial = 0;
         let s = install(s, b, 1);
-        assert!(s.mechanics.automatic_allies.contains("m"));
+        assert!(s.mechanics.automatic_allies.contains(&UnitId(0)));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "m").hp, 1000.);
-        close(state(&r, "m").energy, 30.);
+        close(state(&r, UnitId(0)).hp, 1000.);
+        close(state(&r, UnitId(0)).energy, 30.);
         assert_eq!(r.ally_skill_points, 0);
-        assert!(loss(&r, "f0") > 2600.);
+        assert!(loss(&r, UnitId(3)) > 2600.);
     }
 }
 #[test]
@@ -314,7 +327,7 @@ fn back_row_zone_applies_to_the_first_ally_attack() {
         let mut s = raw(Back, 2);
         s.allies[1].stats.speed = 500.;
         let r = simulate(&install(s, b, 1), 42).unwrap();
-        for f in ["f0", "f1"] {
+        for f in [UnitId(3), UnitId(4)] {
             close(loss(&r, f), 10. * (1. + bonus) * (1. + vuln));
         }
     }
@@ -322,20 +335,20 @@ fn back_row_zone_applies_to_the_first_ally_attack() {
 #[test]
 fn back_row_requires_nine_attacks_not_nine_targets() {
     let eight = rapid_attacks(Back, 150702, 3, 8);
-    close(state(&eight, "m").energy, 0.);
+    close(state(&eight, UnitId(0)).energy, 0.);
     let nine = rapid_attacks(Back, 150702, 3, 10);
-    close(state(&nine, "m").energy, 55.);
-    close(state(&nine, "m").hp, 1000.);
-    assert!(loss(&nine, "f0") > 1000.);
+    close(state(&nine, UnitId(0)).energy, 55.);
+    close(state(&nine, UnitId(0)).hp, 1000.);
+    assert!(loss(&nine, UnitId(3)) > 1000.);
 }
 fn holder(stars: u8, extra: bool, resist: f64, kill: bool) -> Scenario {
     let mut s = raw(Front, 3);
     s.allies[1].stats.speed = 130.;
     s.allies[1].actions.clear();
-    for id in ["f0", "f1", "f2"] {
+    for id in [UnitId(3), UnitId(4), UnitId(5)] {
         s.mechanics
             .element_profiles
-            .get_mut(id)
+            .get_mut(&id)
             .unwrap()
             .resistance
             .insert(Element::Quantum, resist);
@@ -349,7 +362,7 @@ fn holder(stars: u8, extra: bool, resist: f64, kill: bool) -> Scenario {
         m.equipment_ids = vec![3];
     }
     let mut t = build(1403, 0.);
-    t.owner = "a".into();
+    t.owner = UnitId(1);
     t.equipment_ids = vec![1, 2];
     s.install_lineup_with_fixed_allies(&[t, m], TeamBuild::default())
         .unwrap();
@@ -359,11 +372,11 @@ fn holder(stars: u8, extra: bool, resist: f64, kill: bool) -> Scenario {
 fn third_five_open_with_forge_before_buffs_and_snapshot_after_haste() {
     for (blade, support) in [(Front, Back), (Back, Front)] {
         let roles = [
-            ("m", 150702, blade),
-            ("t", 140302, support),
-            ("y", 140902, support),
-            ("h", 121502, Back),
-            ("pam", 604202, Back),
+            (UnitId(0), 150702, blade),
+            (UnitId(1), 140302, support),
+            (UnitId(2), 140902, support),
+            (UnitId(3), 121502, Back),
+            (UnitId(4), 604202, Back),
         ];
         for reverse in [false, true] {
             let mut s = super::quantum_scene(
@@ -391,17 +404,20 @@ fn third_five_open_with_forge_before_buffs_and_snapshot_after_haste() {
             .unwrap();
             let m = &s.mechanics;
             for (id, at) in [
-                ("m", -90),
-                ("m", -80),
-                ("t", -80),
-                ("y", -80),
-                ("h", -80),
-                ("pam", -80),
+                (UnitId(0), -90),
+                (UnitId(0), -80),
+                (UnitId(1), -80),
+                (UnitId(2), -80),
+                (UnitId(3), -80),
+                (UnitId(4), -80),
             ] {
                 assert!(
-                    m.priority_triggers.get(&at).is_some_and(|ts| ts
-                        .iter()
-                        .any(|t| t.owner == id && t.event == BattleEvent::BattleStart)),
+                    m.priority_triggers
+                        .get(&at)
+                        .is_some_and(|ts| ts
+                            .iter()
+                            .any(|t| t.owner == EventId::Unit(id)
+                                && t.event == BattleEvent::BattleStart)),
                     "{id} at {at}"
                 );
             }
@@ -410,19 +426,19 @@ fn third_five_open_with_forge_before_buffs_and_snapshot_after_haste() {
             } else {
                 "blade_sp.back.follow"
             };
-            for (owner, key) in [("m", follow), ("t", "tribbie.follow")] {
+            for (owner, key) in [(UnitId(0), follow), (UnitId(1), "tribbie.follow")] {
                 assert_eq!(
-                    m.insert_abilities[owner][key].priority,
+                    m.insert_abilities[&owner][key].priority,
                     InsertAbilityPriority::Attack
                 );
             }
             assert_eq!(
-                m.insert_abilities["y"]["hyacine.rainbow_heal"].priority,
+                m.insert_abilities[&UnitId(2)]["hyacine.rainbow_heal"].priority,
                 InsertAbilityPriority::HealAlly
             );
             let result = simulate(&s, 42).unwrap();
             // 寒鸦面板速度 100，风堇的 20% 加速按寒鸦白值 110 计算。
-            close(state(&result, "h").speed, (100. + 110. * 0.2) * 1.6);
+            close(state(&result, UnitId(3)).speed, (100. + 110. * 0.2) * 1.6);
         }
     }
 }
@@ -432,10 +448,10 @@ fn forged_blade_uses_total_equipment_and_only_one_living_target() {
     for (stars, base) in [(1, 0.5), (2, 0.6), (3, 0.8)] {
         for extra in [false, true] {
             let s = holder(stars, extra, 0., false);
-            let r = play(&s, &[(1, ActionKind::Basic, Some("f1"))]);
+            let r = play(&s, &[(1, ActionKind::Basic, Some(UnitId(4)))]);
             let boost = 1. + base * (if extra { 1.3 } else { 1.2 });
             let mut excess = 0;
-            for (f, d) in [("f0", 150.), ("f1", 300.), ("f2", 150.)] {
+            for (f, d) in [(UnitId(3), 150.), (UnitId(4), 300.), (UnitId(5), 150.)] {
                 let diff = loss(&r, f) - d * boost;
                 if diff > 1e-6 {
                     excess += 1;
@@ -453,10 +469,10 @@ fn forged_blade_ignores_dead_targets_and_uses_the_holders_element() {
     let attack = |resist| {
         let r = play(
             &holder(1, false, resist, true),
-            &[(1, ActionKind::Basic, Some("f1"))],
+            &[(1, ActionKind::Basic, Some(UnitId(4)))],
         );
-        close(state(&r, "f1").hp, 0.);
-        loss(&r, "f0") + loss(&r, "f2")
+        close(state(&r, UnitId(4)).hp, 0.);
+        loss(&r, UnitId(3)) + loss(&r, UnitId(5))
     };
     let total = attack(0.);
     assert!(total > 1500.);
@@ -472,7 +488,7 @@ fn forge_random_target_survives_replay_and_varies_with_seed() {
     for seed in 0..32 {
         let run = |s: &Scenario| {
             let r = simulate(s, seed).unwrap();
-            ["f0", "f1", "f2"].map(|id| loss(&r, id))
+            [UnitId(3), UnitId(4), UnitId(5)].map(|id| loss(&r, id))
         };
         let hits = run(&s);
         assert_eq!(hits, run(&restored));
@@ -498,11 +514,11 @@ fn saved_charges_chain_twice_after_a_heal_from_one_hp() {
     )];
     let mut s = install(s, build(1507, 160.), 18);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "m").hp, 1.);
+    close(state(&r, UnitId(0)).hp, 1.);
     s.max_actions = 21;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "m").hp, 301.);
-    close(state(&r, "m").energy, 115.);
+    close(state(&r, UnitId(0)).hp, 301.);
+    close(state(&r, UnitId(0)).energy, 115.);
 }
 #[test]
 fn technique_forces_the_first_enemy_attack_and_reduces_incoming_damage() {
@@ -513,8 +529,8 @@ fn technique_forces_the_first_enemy_attack_and_reduces_incoming_damage() {
     let mut b = build(1507, 0.);
     b.technique = true;
     let r = simulate(&install(s, b, 1), 42).unwrap();
-    close(state(&r, "a").hp, 200.);
-    close(state(&r, "m").hp, 990.);
+    close(state(&r, UnitId(1)).hp, 200.);
+    close(state(&r, UnitId(0)).hp, 990.);
 }
 #[test]
 fn trace_two_halves_damage_in_the_zone() {
@@ -524,8 +540,8 @@ fn trace_two_halves_damage_in_the_zone() {
     let mut b = build(1507, 160.);
     b.traces.b2 = true;
     let r = simulate(&install(s, b, 2), 42).unwrap();
-    close(state(&r, "a").hp, 900.);
-    close(state(&r, "m").hp, 750.);
+    close(state(&r, UnitId(1)).hp, 900.);
+    close(state(&r, UnitId(0)).hp, 750.);
 }
 #[test]
 fn second_eidolon_reduces_the_attack_requirement_to_seven_in_both_forms() {
@@ -536,12 +552,12 @@ fn second_eidolon_reduces_the_attack_requirement_to_seven_in_both_forms() {
         b.eidolons = 2;
         let mut s = install(s, b, count - 2);
         let r = simulate(&s, 42).unwrap();
-        assert!(loss(&r, "f0") < 500.);
+        assert!(loss(&r, UnitId(3)) < 500.);
         s.max_actions = count;
         let r = simulate(&s, 42).unwrap();
-        assert!(loss(&r, "f0") > 1000.);
+        assert!(loss(&r, UnitId(3)) > 1000.);
         if row == Back {
-            close(state(&r, "m").energy, 60.);
+            close(state(&r, UnitId(0)).energy, 60.);
         }
     }
 }
@@ -559,7 +575,7 @@ fn backline_eidolon_bonus_is_separate_from_regular_damage_bonus() {
         let mut b = build(150702, 0.);
         b.eidolons = rank;
         let r = simulate(&install(s, b, 1), 42).unwrap();
-        close(loss(&r, "f0"), expected);
+        close(loss(&r, UnitId(3)), expected);
     }
 }
 
@@ -594,25 +610,25 @@ fn an_extra_nihility_changes_the_ultimate_bonus_and_e2_adds_follow_up_bonus() {
         let mut lineup = vec![m];
         if partner {
             let mut k = build(1005, 0.);
-            k.owner = "b".into();
+            k.owner = UnitId(2);
             lineup.push(k);
         }
         s.install_lineup_with_fixed_allies(&lineup, TeamBuild::default())
             .unwrap();
         s.max_actions = 2;
         let r = play(&s, &[U, (1, ActionKind::Ultimate, None)]);
-        close(loss(&r, "f0"), expected);
+        close(loss(&r, UnitId(3)), expected);
     }
 }
 #[test]
 fn five_character_cleanup_replays_both_rows_independent_of_build_order() {
     for row in [Front, Back] {
         let roles = [
-            ("t", 140302, Front),
-            ("m", 150702, row),
-            ("h", 140902, if row == Front { Back } else { Front }),
-            ("p", 604202, Back),
-            ("a", 121502, Back),
+            (UnitId(0), 140302, Front),
+            (UnitId(1), 150702, row),
+            (UnitId(2), 140902, if row == Front { Back } else { Front }),
+            (UnitId(3), 604202, Back),
+            (UnitId(4), 121502, Back),
         ];
         let make = |reverse| {
             let mut s = super::quantum_scene(
@@ -650,7 +666,7 @@ fn five_character_cleanup_replays_both_rows_independent_of_build_order() {
         for seed in [1, 42, 123] {
             let r = simulate(&s, seed).unwrap();
             assert_eq!(r.actions, 45);
-            assert!(state(&r, "f0").hp < 1e9);
+            assert!(state(&r, UnitId(5)).hp < 1e9);
             assert_eq!(
                 format!("{r:?}"),
                 format!("{:?}", simulate(&reversed, seed).unwrap())
@@ -672,10 +688,10 @@ fn reaching_full_energy_cleanses_both_control_and_debuff() {
         let mut b = build(1507, 140.);
         b.traces.b1 = enabled;
         let r = simulate(&install(s, b, 2), 42).unwrap();
-        close(state(&r, "m").energy, 160.);
+        close(state(&r, UnitId(0)).energy, 160.);
         for id in ["cw/status/weak", "cw/status/stun"] {
             assert_eq!(
-                state(&r, "m").modifiers.iter().any(|m| m.id == id),
+                state(&r, UnitId(0)).modifiers.iter().any(|m| m.id == id),
                 !enabled
             );
         }
@@ -695,7 +711,7 @@ fn overflow_when_already_full_is_preserved_once() {
     let mut b = build(1507, 160.);
     b.traces.b1 = true;
     let r = play(&install(s, b, 2), &[A, U]);
-    close(state(&r, "m").energy, 38.);
+    close(state(&r, UnitId(0)).energy, 38.);
 }
 #[test]
 fn first_eidolon_extends_zone_past_original_expiry_after_a_follow_up() {
@@ -708,11 +724,11 @@ fn first_eidolon_extends_zone_past_original_expiry_after_a_follow_up() {
         let mut s = install(s, b, 3);
         s.mechanics
             .dynamic_values
-            .entry("m".into())
+            .entry(UnitId(0))
             .or_default()
             .insert("blade_sp.charge".into(), 9.);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "m").hp, hp);
+        close(state(&r, UnitId(0)).hp, hp);
     }
 }
 #[test]
@@ -723,7 +739,7 @@ fn tied_equipment_prefers_formation_order_over_build_order() {
         let mut m = build(150702, 0.);
         m.equipment_ids = vec![1];
         let mut t = build(1403, 0.);
-        t.owner = "a".into();
+        t.owner = UnitId(1);
         t.equipment_ids = vec![2];
         let mut builds = [m, t];
         if reverse {
@@ -732,7 +748,7 @@ fn tied_equipment_prefers_formation_order_over_build_order() {
         s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
             .unwrap();
         let r = play(&s, &[B]);
-        let dmg = loss(&r, "f0");
+        let dmg = loss(&r, UnitId(3));
         close(dmg, (500. + 1440.) * 1.6 * 1.75);
     }
 }
@@ -742,7 +758,7 @@ fn sixth_eidolon_skill_adds_one_extra_charge_in_the_back_row() {
         let mut b = build(150702, 0.);
         b.eidolons = rank;
         let r = simulate(&install(raw(Back, 1), b, 1), 42).unwrap();
-        let charge = &state(&r, "m").dynamic_values[&"blade_sp.back.charge".into()];
+        let charge = &state(&r, UnitId(0)).dynamic_values[&"blade_sp.back.charge".into()];
         close(*charge, if rank == 5 { 1. } else { 2. });
     }
 }
@@ -759,14 +775,14 @@ fn back_follow_up_resumes_at_its_own_threshold_after_unlock() {
         let key = "blade_sp.back.charge";
         s.mechanics
             .dynamic_values
-            .get_mut("m")
+            .get_mut(&UnitId(0))
             .unwrap()
             .insert(key.into(), threshold - 1.);
-        super::block_follow_until(&mut s, "m", BattleEvent::BattleStart, None, "a");
+        super::block_follow_until(&mut s, UnitId(0), BattleEvent::BattleStart, None, UnitId(1));
         let r = simulate(&s, 42).unwrap();
         // 队友攻击后立即解控。自身追击贡献下一轮的一层。
         assert_eq!(r.actions, 2);
-        close(state(&r, "m").dynamic_values[&key.into()], 1.);
+        close(state(&r, UnitId(0)).dynamic_values[&key.into()], 1.);
     }
 }
 
@@ -780,13 +796,16 @@ fn phasing_the_only_enemy_does_not_drop_a_ready_zone_follow_up() {
         s.max_av = 68.;
         s.mechanics
             .dynamic_values
-            .entry("m".into())
+            .entry(UnitId(0))
             .or_default()
             .insert("blade_sp.charge".into(), 8.);
         let r = play(&s, &[U, A]);
         assert_eq!(r.actions, 3);
-        close(state(&r, "m").dynamic_values[&"blade_sp.charge".into()], 1.);
-        assert!(state(&r, "f0").hp < 100000.);
+        close(
+            state(&r, UnitId(0)).dynamic_values[&"blade_sp.charge".into()],
+            1.,
+        );
+        assert!(state(&r, UnitId(3)).hp < 100000.);
     }
 }
 
@@ -805,7 +824,7 @@ fn zone_closes_for_restricted_holders_on_timeout_or_death_prevention() {
         b.traces.b3 = true;
         let mut s = install(s, b, 4);
         s.max_av = if early { 70. } else { 150. };
-        for owner in ["a", "f0"] {
+        for owner in [UnitId(1), UnitId(3)] {
             let hide = timed_status(
                 &mut s,
                 &format!("hide_{owner}"),
@@ -819,14 +838,14 @@ fn zone_closes_for_restricted_holders_on_timeout_or_death_prevention() {
             )
             .unwrap();
             s.mechanics.register_trigger(Trigger {
-                subject: Some("m".into()),
+                subject: Some(EventId::Unit(UnitId(0))),
                 ..Trigger::new(owner, BattleEvent::ActionEnd, vec![hide])
             });
         }
         let affected = [
-            ("m", "blade_sp.zone"),
-            ("a", "blade_sp.team"),
-            ("f0", "blade_sp.e1"),
+            (UnitId(0), "blade_sp.zone"),
+            (UnitId(1), "blade_sp.team"),
+            (UnitId(3), "blade_sp.e1"),
         ];
         for (limit, active) in [(1, true), (4, false)] {
             s.max_actions = limit;
@@ -839,7 +858,7 @@ fn zone_closes_for_restricted_holders_on_timeout_or_death_prevention() {
                 );
             }
             if early && !active {
-                close(state(&r, "m").hp, 500.);
+                close(state(&r, UnitId(0)).hp, 500.);
             }
         }
     }

@@ -1,5 +1,5 @@
 //! 4.7 dfdfe3337 后台 12170204、12170299，按 S2 Huohuo 的 Passive01 和 PC01 结算。
-use super::{apply, bonus, define, n, product, trigger, when, ULT};
+use super::{apply, bonus, define, n, product, when, ULT};
 use crate::{
     content::prelude::*,
     expression::{Expression as Expr, TargetHealthField},
@@ -161,7 +161,11 @@ pub(super) fn install(
         )?;
         opening.push(apply(RANK4, SelfUnit));
     }
-    let mut reset = trigger(BattleEvent::ActionEnd, vec![CLEANSES.set(n(6.))]);
+    let mut reset = Trigger::new(
+        scene.owner(),
+        BattleEvent::ActionEnd,
+        vec![CLEANSES.set(n(6.))],
+    );
     reset.subject = Some(scene.owner().into());
     reset.action = Some(ULT.into());
     scene.add_trigger(reset);
@@ -178,7 +182,8 @@ pub(super) fn install(
     opening.push(Effect::request_insert_effects(RESCUE));
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     // 持符锁血在逐目标结算时生效。群疗等到动作结束再复查并扣符。
-    scene.add_trigger(trigger(
+    scene.add_trigger(Trigger::new(
+        scene.owner(),
         BattleEvent::UnitHpLost,
         vec![
             protect(CHARMS, vec![Effect::RestoreEventHp { fraction: 0.0001 }]),
@@ -189,7 +194,8 @@ pub(super) fn install(
         // 濒死救援先于普通监听和玩法复活。二魂先治疗，再解除负面。
         scene.add_trigger_at(
             -70,
-            trigger(
+            Trigger::new(
+                scene.owner(),
                 BattleEvent::BeforeIncapacitation,
                 vec![protect(
                     REVIVES,
@@ -201,7 +207,8 @@ pub(super) fn install(
             ),
         );
     }
-    let mut listen = |event, effects| scene.add_trigger(trigger(event, effects));
+    let mut listen =
+        |event, effects| scene.add_trigger(Trigger::new(scene.owner(), event, effects));
     let front = || Condition::EventSourceOnRow {
         row: BattleRow::Front,
         roster_only: false,

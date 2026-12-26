@@ -4,9 +4,12 @@ use crate::common::*;
 use battle_core::{engine::simulate, expression::Expression, model::*};
 
 fn scene(effects: Vec<Effect>) -> Scenario {
-    let mut hero = unit("hero", 100.0);
+    let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action("skill", effects)];
-    let mut s = scenario(vec![hero, unit("ally", 2.0)], vec![vec![unit("foe", 1.0)]]);
+    let mut s = scenario(
+        vec![hero, unit(UnitId(1), 2.0)],
+        vec![vec![unit(UnitId(2), 1.0)]],
+    );
     s.max_actions = 1;
     s
 }
@@ -42,7 +45,7 @@ fn support_replacement_uses_raw_amount_and_preserves_other_recipients() {
         },
     ]);
     s.mechanics.support_costs.insert(
-        "ally".into(),
+        UnitId(1),
         SupportCost {
             hp_steps: None,
             ratio: 0.5,
@@ -53,15 +56,15 @@ fn support_replacement_uses_raw_amount_and_preserves_other_recipients() {
     s.allies[0].stats.healing_bonus = 0.2;
     s.allies[1].stats.incoming_healing_bonus = 0.5;
     s.mechanics.triggers = vec![Trigger {
-        subject: Some("ally".into()),
-        ..hook("ally", BattleEvent::HpConsumed, vec![reward(1.0)])
+        subject: Some(UnitId(1).into()),
+        ..hook(UnitId(1), BattleEvent::HpConsumed, vec![reward(1.0)])
     }];
     let result = simulate(&s, 42).unwrap();
-    let ally = state(&result, "ally");
+    let ally = state(&result, UnitId(1));
     close(ally.hp, 1000.0 - 50.0 - 85.0 - 250.0);
     close(ally.energy, 3.0);
     close(ally.shield, 0.0);
-    close(state(&result, "hero").shield, 600.0);
+    close(state(&result, UnitId(0)).shield, 600.0);
 }
 
 #[test]
@@ -85,14 +88,14 @@ fn consumption_uses_payers_hp_skips_shield_and_stops_at_floor() {
     s.mechanics.ally_damage_factor = 0.1;
     s.mechanics.triggers = vec![
         hook(
-            "ally",
+            UnitId(1),
             BattleEvent::HpLost,
             vec![when(EventFlag::HpConsumption, reward(1.0))],
         ),
         Trigger {
-            subject: Some("ally".into()),
+            subject: Some(UnitId(1).into()),
             ..hook(
-                "hero",
+                UnitId(0),
                 BattleEvent::HpConsumed,
                 vec![
                     record("requested", EventValue::RequestedHpCost),
@@ -101,16 +104,20 @@ fn consumption_uses_payers_hp_skips_shield_and_stops_at_floor() {
                 ],
             )
         },
-        hook("hero", BattleEvent::Hit, vec![reward(10.0)]),
-        hook("ally", BattleEvent::AfterBeingAttacked, vec![reward(10.0)]),
+        hook(UnitId(0), BattleEvent::Hit, vec![reward(10.0)]),
+        hook(
+            UnitId(1),
+            BattleEvent::AfterBeingAttacked,
+            vec![reward(10.0)],
+        ),
     ];
     let r = simulate(&s, 42).unwrap();
-    let hero = state(&r, "hero");
+    let hero = state(&r, UnitId(0));
     close(hero.hp, 833.0);
     close(hero.energy, 2.0);
     close(hero.dynamic_values[&"requested".into()], 40.0);
     close(hero.dynamic_values[&"paid".into()], 29.0);
-    let ally = state(&r, "ally");
+    let ally = state(&r, UnitId(1));
     close(ally.hp, 1.0);
     close(ally.shield, 200.0);
     close(ally.energy, 1.0);
@@ -127,10 +134,10 @@ fn zero_allowed_consumption_can_restore_or_enter_incapacitation() {
         if restore {
             s.mechanics
                 .triggers
-                .push(hook("hero", BattleEvent::HpLost, vec![hp_response()]));
+                .push(hook(UnitId(0), BattleEvent::HpLost, vec![hp_response()]));
         }
         s.mechanics.triggers.push(hook(
-            "ally",
+            UnitId(1),
             BattleEvent::Death,
             vec![
                 when(EventFlag::HpConsumption, reward(1.0)),
@@ -139,12 +146,12 @@ fn zero_allowed_consumption_can_restore_or_enter_incapacitation() {
         ));
         s.mechanics
             .triggers
-            .push(hook("ally", BattleEvent::Kill, vec![reward(10.0)]));
+            .push(hook(UnitId(1), BattleEvent::Kill, vec![reward(10.0)]));
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "hero").hp, if restore { 1000.0 } else { 0.0 });
-        close(state(&r, "ally").energy, if restore { 0.0 } else { 1.0 });
+        close(state(&r, UnitId(0)).hp, if restore { 1000.0 } else { 0.0 });
+        close(state(&r, UnitId(1)).energy, if restore { 0.0 } else { 1.0 });
         if !restore {
-            close(state(&r, "ally").dynamic_values[&"loss".into()], 1000.0);
+            close(state(&r, UnitId(1)).dynamic_values[&"loss".into()], 1000.0);
         }
     }
 }
@@ -168,11 +175,11 @@ fn healing_reports_per_recipient_values_including_full_hp() {
         });
     }
     s.mechanics.triggers.push(Trigger {
-        subject: Some("hero".into()),
-        ..hook("hero", BattleEvent::Heal, effects)
+        subject: Some(UnitId(0).into()),
+        ..hook(UnitId(0), BattleEvent::Heal, effects)
     });
     let r = simulate(&s, 42).unwrap();
-    for (id, raw, actual) in [("hero", 120.0, 0.0), ("ally", 150.0, 50.0)] {
+    for (id, raw, actual) in [(UnitId(0), 120.0, 0.0), (UnitId(1), 150.0, 50.0)] {
         let u = state(&r, id);
         close(u.hp, 1000.0);
         close(u.dynamic_values[&"raw".into()], raw);
@@ -194,7 +201,7 @@ fn nested_heal_uses_actual_cost_and_preserves_outer_event() {
     s.allies[1].stats.healing_bonus = 0.5;
     s.mechanics.triggers = vec![
         hook(
-            "ally",
+            UnitId(1),
             BattleEvent::HpConsumed,
             vec![
                 Effect::DynamicHeal {
@@ -207,7 +214,7 @@ fn nested_heal_uses_actual_cost_and_preserves_outer_event() {
             ],
         ),
         hook(
-            "ally",
+            UnitId(1),
             BattleEvent::Heal,
             vec![
                 record("restored", EventValue::EffectiveHealing),
@@ -216,8 +223,8 @@ fn nested_heal_uses_actual_cost_and_preserves_outer_event() {
         ),
     ];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 61.0);
-    let values = &state(&r, "ally").dynamic_values;
+    close(state(&r, UnitId(0)).hp, 61.0);
+    let values = &state(&r, UnitId(1)).dynamic_values;
     close(values[&"paid".into()], 40.0);
     close(values[&"restored".into()], 60.0);
     close(values[&"overflow".into()], 0.0);
@@ -233,7 +240,7 @@ fn consumption_and_received_attack_share_one_action_limit() {
     s.waves[0][0].stats.speed = 200.0;
     s.mechanics.triggers = vec![
         hook(
-            "hero",
+            UnitId(0),
             BattleEvent::AfterBeingAttacked,
             vec![
                 spend(HpCost::Max { ratio: 0.1 }, 1.0, Target::SelfUnit),
@@ -241,7 +248,7 @@ fn consumption_and_received_attack_share_one_action_limit() {
             ],
         ),
         hook(
-            "hero",
+            UnitId(0),
             BattleEvent::HpConsumed,
             vec![when(
                 EventFlag::TargetIsSelf,
@@ -250,8 +257,8 @@ fn consumption_and_received_attack_share_one_action_limit() {
         ),
     ];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "hero").hp, 890.0);
-    close(state(&r, "hero").energy, 1.0);
+    close(state(&r, UnitId(0)).hp, 890.0);
+    close(state(&r, UnitId(0)).energy, 1.0);
 }
 
 #[test]

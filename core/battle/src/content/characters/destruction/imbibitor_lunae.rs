@@ -406,7 +406,7 @@ pub(crate) fn install_with(
     input: &CharacterBuild,
     rules: Rules,
 ) -> Result<(), String> {
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let selection = BasicEnhancement {
         enhance: ENHANCE.into(),
         cancel: CANCEL.into(),
@@ -444,7 +444,7 @@ pub(crate) fn install_with(
         Some(if input.eidolons >= 4 { 2 } else { 1 }),
     )?;
     let trigger = |event, subject, effects| Trigger {
-        owner: owner.clone(),
+        owner: owner.into(),
         event,
         subject,
         action: None,
@@ -498,7 +498,7 @@ pub(crate) fn install_with(
         );
         scene.add_trigger(trigger(
             BattleEvent::Death,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![SPENT.set(n(0.))],
         ));
     }
@@ -519,7 +519,7 @@ pub(crate) fn install_with(
         opening.push(add(RESIST, 1.));
         scene.add_trigger(trigger(
             BattleEvent::Revive,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![add(RESIST, 1.)],
         ));
     }
@@ -565,7 +565,7 @@ pub(crate) fn install_with(
         ));
         scene.add_trigger(trigger(
             BattleEvent::Death,
-            Some(owner.clone()),
+            Some(owner.into()),
             vec![CHARGE.set(n(0.))],
         ));
     }

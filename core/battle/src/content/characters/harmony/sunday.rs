@@ -204,7 +204,7 @@ pub(crate) fn install_buffs(
         );
     }
 
-    let owner = scene.owner().to_owned();
+    let owner = scene.owner();
     let mut clear = vec![revoke(BLESSED)];
 
     if s2.is_some() {
@@ -229,8 +229,8 @@ pub(crate) fn install_buffs(
         (BattleEvent::Death, on_death),
     ] {
         scene.add_trigger(Trigger {
-            subject: Some(owner.clone()),
-            ..Trigger::new(&owner, event, effects)
+            subject: Some(owner.into()),
+            ..Trigger::new(owner, event, effects)
         });
     }
 
@@ -254,7 +254,7 @@ pub(crate) fn targeting(
     skill: ActionKey,
     ultimate: ActionKey,
     back: bool,
-) -> Result<std::collections::BTreeMap<String, f64>, String> {
+) -> Result<std::collections::BTreeMap<UnitId, f64>, String> {
     let mut weights = std::collections::BTreeMap::new();
     let mut draw = std::collections::BTreeMap::new();
 
@@ -262,8 +262,8 @@ pub(crate) fn targeting(
         let score = team.input.scores.get(&unit.id).copied().unwrap_or_default();
         let own = i == scene.index();
 
-        weights.insert(unit.id.clone(), if own { -1. } else { score.damage_carry });
-        draw.insert(unit.id.clone(), if own { 0. } else { score.carry_weight });
+        weights.insert(unit.id, if own { -1. } else { score.damage_carry });
+        draw.insert(unit.id, if own { 0. } else { score.carry_weight });
     }
 
     if !back {
@@ -325,9 +325,9 @@ pub(crate) fn install_with(
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
 
     if b.eidolons >= 4 {
-        let owner = scene.owner().to_owned();
+        let owner = scene.owner();
         scene.add_trigger(Trigger {
-            subject: Some(owner.clone()),
+            subject: Some(owner.into()),
             ..Trigger::new(
                 owner,
                 BattleEvent::TurnStart,

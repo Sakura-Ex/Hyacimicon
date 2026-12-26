@@ -1,6 +1,7 @@
 //! 共舞者、败谢和六魂的选人。选人时先遍历候选，再向胜出者施加状态。
 use super::*;
 
+/// 记录共舞者在留场阵容中的位置，供选人和复核时比较。效果按对应实例施加。
 const CHOSEN: VariableKey = VariableKey::new(3, "dahlia/chosen");
 const ELEMENT: VariableKey = VariableKey::new(4, "dahlia/element");
 const TOTAL: VariableKey = VariableKey::new(5, "dahlia/damage");
@@ -48,12 +49,15 @@ fn candidates(scene: &CharacterSetup<'_>, team: &Team, opening: bool, share: boo
         ELEMENT.set(n(Element::Fire as u8 as f64)),
     ];
     let mut grant = vec![];
-    for (i, unit) in scene.participants().filter(|(i, _)| *i != scene.index()) {
+    for (i, unit) in scene
+        .participants()
+        .filter(|(_, unit)| unit.id != scene.owner())
+    {
         let base = team
             .break_profiles
             .get(&unit.id)
             .map_or(0., |p| p.break_effect);
-        let score = if opening && team.input.initiator.as_ref() == Some(&unit.id) {
+        let score = if opening && team.input.initiator == Some(unit.id) {
             n(f64::MAX)
         } else {
             add(
@@ -71,7 +75,7 @@ fn candidates(scene: &CharacterSetup<'_>, team: &Team, opening: bool, share: boo
             .copied()
             .unwrap_or(Element::Fire);
         select.push(allies(
-            TargetArea::Ally(i),
+            TargetArea::Ally(unit.id),
             vec![when(
                 compare(score.clone(), Comparison::Greater, BEST.read_or(0.)),
                 vec![
@@ -84,7 +88,7 @@ fn candidates(scene: &CharacterSetup<'_>, team: &Team, opening: bool, share: boo
         grant.push(when(
             compare(CHOSEN.read_or(0.), Comparison::Equal, n(i as f64)),
             vec![allies(
-                TargetArea::Ally(i),
+                TargetArea::Ally(unit.id),
                 vec![apply(PARTNER, ContextTarget)],
             )],
         ));
@@ -119,11 +123,14 @@ fn share_others() -> Vec<Effect> {
 /// 临时离场、复活与开战者无效时均从剩余候选重选。
 fn recheck(scene: &CharacterSetup<'_>, team: &Team, share: bool) -> Vec<Effect> {
     let mut effects = vec![BEST.set(n(0.))];
-    for (i, _) in scene.participants().filter(|(i, _)| *i != scene.index()) {
+    for (i, unit) in scene
+        .participants()
+        .filter(|(_, unit)| unit.id != scene.owner())
+    {
         effects.push(when(
             compare(CHOSEN.read_or(0.), Comparison::Equal, n(i as f64)),
             vec![allies(
-                TargetArea::Ally(i),
+                TargetArea::Ally(unit.id),
                 vec![when(has(PARTNER, ContextTarget), vec![BEST.set(n(1.))])],
             )],
         ));

@@ -99,7 +99,7 @@ pub(super) fn install(
         BattleEvent::Revive,
     ] {
         scene.add_trigger(Trigger {
-            owner: scene.owner().to_owned(),
+            owner: scene.owner().into(),
             subject: None,
             event,
             action: None,

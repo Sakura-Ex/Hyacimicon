@@ -5,41 +5,45 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::Front;
 
 fn scene(b: CharacterBuild, speed: f64) -> Scenario {
-    let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 2, b.id == 1506);
+    scene_with_enemies(b, speed, 2)
+}
+
+fn scene_with_enemies(b: CharacterBuild, speed: f64, enemies: usize) -> Scenario {
+    let mut s = elation_scene(vec![(unit(UnitId(0), 100.), Front)], enemies, b.id == 1506);
     s.install_lineup(&[b], elation_team(speed)).unwrap();
     s
 }
-fn score(r: &BattleResult) -> f64 {
-    state(r, "wolf").dynamic_values[&"silver_wolf_999/score".into()]
+fn score(owner: UnitId, r: &BattleResult) -> f64 {
+    state(r, owner).dynamic_values[&"silver_wolf_999/score".into()]
 }
 #[test]
 fn skill_gains_five_more_points_than_basic_and_hits_both() {
-    let s = scene(elation_build("wolf", 1506), 1.);
-    let normal = play(&s, &[(0, Basic, Some("f1"))]);
-    close(state(&normal, "f0").hp, 100000.);
-    assert!(state(&normal, "f1").hp < 100000.);
+    let s = scene(elation_build(UnitId(0), 1506), 1.);
+    let normal = play(&s, &[(0, Basic, Some(UnitId(2)))]);
+    close(state(&normal, UnitId(1)).hp, 100000.);
+    assert!(state(&normal, UnitId(2)).hp < 100000.);
     let skill = play(&s, &[(0, Skill, None)]);
-    close(score(&skill) - score(&normal), 5.);
+    close(score(UnitId(0), &skill) - score(UnitId(0), &normal), 5.);
     assert_eq!(skill.ally_skill_points, 2);
-    for id in ["f0", "f1"] {
+    for id in [UnitId(1), UnitId(2)] {
         assert!(state(&skill, id).hp <= 99984.);
     }
 }
 #[test]
 fn untransformed_performance_adds_score_without_attacking() {
-    let r = simulate(&scene(elation_build("wolf", 1506), 200.), 42).unwrap();
-    close(score(&r), 17.);
-    close(state(&r, "f0").hp, 100000.);
-    close(state(&r, "f1").hp, 100000.);
+    let r = simulate(&scene(elation_build(UnitId(0), 1506), 200.), 42).unwrap();
+    close(score(UnitId(0), &r), 17.);
+    close(state(&r, UnitId(1)).hp, 100000.);
+    close(state(&r, UnitId(2)).hp, 100000.);
 }
 #[test]
 fn transform_advances_immediately_then_three_enhanced_basics_clear_score() {
-    let mut b = elation_build("wolf", 1506);
+    let mut b = elation_build(UnitId(0), 1506);
     b.initial_energy = Some(0.);
     let mut s = scene(b, 1.);
     s.mechanics
         .dynamic_values
-        .get_mut("wolf")
+        .get_mut(&UnitId(0))
         .unwrap()
         .insert("silver_wolf_999/score".into(), 59.);
     s.max_actions = 4;
@@ -52,35 +56,35 @@ fn transform_advances_immediately_then_three_enhanced_basics_clear_score() {
             (0, Basic, None),
         ],
     );
-    close(score(&r), 0.);
+    close(score(UnitId(0), &r), 0.);
     close(r.elapsed_av, 200.);
-    for id in ["f0", "f1"] {
+    for id in [UnitId(1), UnitId(2)] {
         assert!(state(&r, id).hp < 99900.);
     }
 }
 
 #[test]
 fn war_score_and_caps_are_independent_of_energy() {
-    let mut b = elation_build("wolf", 150602);
+    let mut b = elation_build(UnitId(0), 150602);
     b.initial_energy = Some(0.);
     let mut s = scene(b, 1.);
     let r = play(&s, &[(0, Ultimate, None)]);
-    close(score(&r), 61.);
+    close(score(UnitId(0), &r), 61.);
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+        state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
         3.,
     );
     s.mechanics
         .dynamic_values
-        .get_mut("wolf")
+        .get_mut(&UnitId(0))
         .unwrap()
         .insert("silver_wolf_999/score".into(), 299.);
-    close(score(&play(&s, &[(0, Ultimate, None)])), 300.);
+    close(score(UnitId(0), &play(&s, &[(0, Ultimate, None)])), 300.);
 }
 #[test]
 fn wave_change_during_resume_start_requeues_the_barrage() {
-    let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 3, false);
-    s.install_lineup(&[elation_build("wolf", 150602)], elation_team(1.))
+    let mut s = elation_scene(vec![(unit(UnitId(0), 100.), Front)], 3, false);
+    s.install_lineup(&[elation_build(UnitId(0), 150602)], elation_team(1.))
         .unwrap();
     let mut foes = s.waves.remove(0);
     for foe in &mut foes[..2] {
@@ -89,7 +93,7 @@ fn wave_change_during_resume_start_requeues_the_barrage() {
     s.waves = foes.into_iter().map(|foe| vec![foe]).collect();
     s.max_actions = 3;
     s.mechanics.triggers.push(Trigger::new(
-        "wolf",
+        UnitId(0),
         BattleEvent::ExtraTurnStart,
         vec![Effect::Conditional {
             condition: Condition::AfterFirstWave,
@@ -103,7 +107,7 @@ fn wave_change_during_resume_start_requeues_the_barrage() {
     );
     assert_eq!(r.waves_cleared, 2);
     close(r.elapsed_av, 0.);
-    let values = &state(&r, "wolf").dynamic_values;
+    let values = &state(&r, UnitId(0)).dynamic_values;
     close(values[&"silver_wolf_999/hits".into()], 0.);
     close(values[&"silver_wolf_999/remain".into()], 2.);
     assert!(super::enemy_loss(&r, 2) > 99.);
@@ -111,7 +115,7 @@ fn wave_change_during_resume_start_requeues_the_barrage() {
 
 #[test]
 fn cross_wave_barrage_resumes_at_the_same_av_and_charges_once() {
-    let mut s = scene(elation_build("wolf", 150602), 1.);
+    let mut s = scene(elation_build(UnitId(0), 150602), 1.);
     let next = s.waves[0].pop().unwrap();
     s.waves[0][0].initial_hp = 0.01;
     s.waves.push(vec![next]);
@@ -122,13 +126,13 @@ fn cross_wave_barrage_resumes_at_the_same_av_and_charges_once() {
     );
     close(r.elapsed_av, 0.);
     assert_eq!(r.waves_cleared, 1);
-    assert!(state(&r, "f1").hp < 99900.);
+    assert!(state(&r, UnitId(2)).hp < 99900.);
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+        state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
         2.,
     );
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/hits".into()],
+        state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/hits".into()],
         0.,
     );
 }
@@ -141,9 +145,9 @@ fn rejects_duplicate_wrong_tier_and_foreign_console_choices() {
         (150602, vec![353301, 353404]),
         (1502, vec![353302]),
     ] {
-        let mut b = elation_build("wolf", id);
+        let mut b = elation_build(UnitId(0), id);
         b.silver_wolf_console = ids;
-        let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 1, false);
+        let mut s = elation_scene(vec![(unit(UnitId(0), 100.), Front)], 1, false);
         assert!(s.install_lineup(&[b], elation_team(1.)).is_err());
         assert!(s.mechanics.aha_moment.is_none());
     }
@@ -155,7 +159,7 @@ fn every_console_choice_at_its_own_tier_installs_and_modifies_speed() {
         .chain(353501..=353508)
         .chain([353601])
     {
-        let mut b = elation_build("wolf", 150602);
+        let mut b = elation_build(UnitId(0), 150602);
         b.silver_wolf_console = match id {
             353301..=353304 => vec![id],
             353401..=353408 => vec![353301, id],
@@ -169,25 +173,25 @@ fn every_console_choice_at_its_own_tier_installs_and_modifies_speed() {
             _ => 170.,
         };
         let r = play(&scene(b, 1.), &[(0, Ultimate, None)]);
-        close(state(&r, "wolf").speed, speed);
+        close(state(&r, UnitId(0)).speed, speed);
     }
 }
 #[test]
 fn eidolon_two_extra_basic_is_free_only_in_currency_wars() {
     for (id, initial, remain) in [(1506, 119., 3.), (150602, 59., 4.)] {
-        let mut b = elation_build("wolf", id);
+        let mut b = elation_build(UnitId(0), id);
         b.eidolons = 2;
         let mut s = scene(b, 1.);
         s.mechanics
             .dynamic_values
-            .get_mut("wolf")
+            .get_mut(&UnitId(0))
             .unwrap()
             .insert("silver_wolf_999/score".into(), initial);
         s.max_actions = 2;
         let r = play(&s, &[(0, Ultimate, None), (0, Basic, None)]);
         close(r.elapsed_av, 0.);
         close(
-            state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+            state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
             remain,
         );
     }
@@ -195,12 +199,13 @@ fn eidolon_two_extra_basic_is_free_only_in_currency_wars() {
 #[test]
 fn only_basic_borrows_the_star_specific_share_of_damage_bonus() {
     for (stars, share) in [(1, 0.6), (2, 0.7), (3, 0.8)] {
-        let mut b = elation_build("wolf", 150602);
+        let mut b = elation_build(UnitId(0), 150602);
         b.stars = stars;
         let mut s = scene(b, 1.);
-        let hit =
-            |s: &Scenario, kind, target| 100000. - state(&play(s, &[(0, kind, target)]), "f0").hp;
-        let normal = hit(&s, Basic, Some("f0"));
+        let hit = |s: &Scenario, kind, target| {
+            100000. - state(&play(s, &[(0, kind, target)]), UnitId(1)).hp
+        };
+        let normal = hit(&s, Basic, Some(UnitId(1)));
         let skill = hit(&s, Skill, None);
         s.mechanics
             .aha_moment
@@ -208,7 +213,7 @@ fn only_basic_borrows_the_star_specific_share_of_damage_bonus() {
             .unwrap()
             .bonuses
             .damage_bonus = 1.;
-        close(hit(&s, Basic, Some("f0")), normal * (1. + share));
+        close(hit(&s, Basic, Some(UnitId(1))), normal * (1. + share));
         close(hit(&s, Skill, None), skill);
     }
 }
@@ -216,22 +221,24 @@ fn only_basic_borrows_the_star_specific_share_of_damage_bonus() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn a_kill_on_bullet_twenty_five_keeps_the_first_box() {
-    let mut s = scene(elation_build("wolf", 150602), 1.);
-    let next = s.waves[0].pop().unwrap();
-    s.max_actions = 2;
-    let control = play(&s, &[(0, Ultimate, None), (0, Basic, None)]);
+    let mut s = scene(elation_build(UnitId(0), 150602), 1.);
+    let mut single = scene_with_enemies(elation_build(UnitId(0), 150602), 1., 1);
+    single.max_actions = 2;
+    let control = play(&single, &[(0, Ultimate, None), (0, Basic, None)]);
     let hits = control
         .events
         .iter()
-        .filter(|e| e.kind == "damage" && e.actor == "wolf")
+        .filter(|e| e.kind == "damage" && e.actor == EventId::Unit(UnitId(0)))
         .take(25)
         .map(|e| e.amount.unwrap())
         .collect::<Vec<_>>();
     assert_eq!(hits.len(), 25);
+    s.max_actions = 2;
+    let next = s.waves[0].pop().unwrap();
     s.waves[0][0].initial_hp = hits.iter().sum::<f64>() - 0.001;
     s.waves.push(vec![next]);
     let interrupted = play(&s, &[(0, Ultimate, None), (0, Basic, None)]);
-    let vars = &state(&interrupted, "wolf").dynamic_values;
+    let vars = &state(&interrupted, UnitId(0)).dynamic_values;
     close(vars[&"silver_wolf_999/hits".into()], 75.);
     close(vars[&"silver_wolf_999/boxes".into()], 3.);
     close(vars[&"silver_wolf_999/resume".into()], 1.);
@@ -243,7 +250,7 @@ fn a_kill_on_bullet_twenty_five_keeps_the_first_box() {
     let first = resumed
         .events
         .iter()
-        .find(|e| e.kind == "damage" && e.target.as_deref() == Some("f1"))
+        .find(|e| e.kind == "damage" && e.target == Some(UnitId(2).into()))
         .unwrap();
     assert!(first.amount.unwrap() > hits[0] * 10.);
 }
@@ -266,10 +273,10 @@ fn capped_initial_score_and_runtime_crossings_refresh_damage_before_the_hit() {
         (299., 172.5),
         (300., 172.5),
     ] {
-        let mut s = scene(elation_build("wolf", 150602), 1.);
+        let mut s = scene(elation_build(UnitId(0), 150602), 1.);
         s.mechanics
             .dynamic_values
-            .get_mut("wolf")
+            .get_mut(&UnitId(0))
             .unwrap()
             .insert("silver_wolf_999/score".into(), initial);
         let skill = s.allies[0]
@@ -285,7 +292,7 @@ fn capped_initial_score_and_runtime_crossings_refresh_damage_before_the_hit() {
             damage(100., Target::AllEnemies),
         ];
         let r = play(&s, &[(0, Skill, None)]);
-        close(score(&r), 180.);
+        close(score(UnitId(0), &r), 180.);
         close(super::enemy_loss(&r, 0), first + 150. + 172.5);
         #[cfg(feature = "diagnostics")]
         {
@@ -303,11 +310,11 @@ fn capped_initial_score_and_runtime_crossings_refresh_damage_before_the_hit() {
 #[test]
 fn nested_score_rewards_are_local_and_only_cross_new_thresholds() {
     let mut s = elation_scene(
-        vec![(unit("wolf", 100.), Front), (unit("other", 1.), Front)],
+        vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)],
         1,
         false,
     );
-    let mut b = elation_build("wolf", 150602);
+    let mut b = elation_build(UnitId(0), 150602);
     b.eidolons = 2;
     s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
         .unwrap();
@@ -326,38 +333,38 @@ fn nested_score_rewards_are_local_and_only_cross_new_thresholds() {
         set_var(key, 120., Target::SelfUnit),
     ];
     let r = play(&s, &[(0, Skill, None)]);
-    close(state(&r, "other").dynamic_values[&key.into()], 999.);
-    close(score(&r), 120.);
+    close(state(&r, UnitId(1)).dynamic_values[&key.into()], 999.);
+    close(score(UnitId(0), &r), 120.);
     // 首次跨 120/240 两档，再次封顶不叠加。跌回 119 后重新跨过 120。
-    close(state(&r, "wolf").dynamic_values[&remain.into()], 6.);
+    close(state(&r, UnitId(0)).dynamic_values[&remain.into()], 6.);
 }
 
 #[test]
 fn score_rules_reject_unknown_and_absent_owners_before_battle() {
     use battle_core::engine::BattleSession;
     for (owner, reason) in [
-        ("missing", "invalid performer owner"),
-        ("idle", "not a participant"),
+        (UnitId(3), "invalid performer owner"),
+        (UnitId(1), "not a participant"),
     ] {
         let mut s = elation_scene(
             vec![
-                (unit("wolf", 100.), Front),
-                (unit("idle", 1.), BattleRow::Back),
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 1.), BattleRow::Back),
             ],
             1,
             false,
         );
         s.install_lineup(
             &[
-                elation_build("wolf", 150602),
-                CharacterBuild::new("idle", 121802),
+                elation_build(UnitId(0), 150602),
+                CharacterBuild::new(UnitId(1), 121802),
             ],
             elation_team(1.),
         )
         .unwrap();
-        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = owner.into();
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = owner;
         let Err(error) = BattleSession::new(&s, 42) else {
-            panic!("accepted owner {owner}")
+            panic!("accepted owner {owner:?}")
         };
         assert!(error.contains(reason), "{error}");
     }
@@ -367,7 +374,7 @@ fn score_rules_reject_unknown_and_absent_owners_before_battle() {
 fn score_converts_only_crit_rate_overflow_into_crit_damage() {
     // 天赋 10 级，每分提供 0.4% 暴击率。61 分中先补满缺口，余量按两倍增加暴伤。
     for rate in [0.99, 1.] {
-        let mut s = scene(elation_build("wolf", 150602), 1.);
+        let mut s = scene(elation_build(UnitId(0), 150602), 1.);
         s.allies[0].stats.crit_rate = rate;
         let mut hit = damage(100., Target::AllEnemies);
         if let Effect::Damage { can_crit, .. } = &mut hit {
@@ -380,7 +387,7 @@ fn score_converts_only_crit_rate_overflow_into_crit_damage() {
             .unwrap()
             .effects = vec![hit];
         let r = play(&s, &[(0, Skill, None)]);
-        close(score(&r), 61.);
+        close(score(UnitId(0), &r), 61.);
         close(
             super::enemy_loss(&r, 0),
             150. * (2. + 2. * (0.244 - (1. - rate))),
@@ -392,16 +399,16 @@ fn score_converts_only_crit_rate_overflow_into_crit_damage() {
 fn score_gate_and_modifier_requirement_both_apply_to_the_ultimate() {
     use battle_core::{decision::DecisionPoint, engine::BattleSession};
     for (initial, locked, ready) in [(58., false, false), (59., false, true), (59., true, false)] {
-        let mut s = scene(elation_build("wolf", 1506), 1.);
+        let mut s = scene(elation_build(UnitId(0), 1506), 1.);
         s.mechanics
             .dynamic_values
-            .get_mut("wolf")
+            .get_mut(&UnitId(0))
             .unwrap()
             .insert("silver_wolf_999/score".into(), initial);
         if locked {
             let _ = damage_mark(&mut s, "permission", 0.);
             s.mechanics.action_modifier_requirements.insert(
-                "wolf".into(),
+                UnitId(0),
                 [(
                     "silver_wolf_999/ultimate".into(),
                     ("permission".into(), true),
@@ -419,7 +426,7 @@ fn score_gate_and_modifier_requirement_both_apply_to_the_ultimate() {
         assert_eq!(d.point == DecisionPoint::Insert, ready);
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+            state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
             if ready { 3. } else { 0. },
         );
     }
@@ -428,8 +435,8 @@ fn score_gate_and_modifier_requirement_both_apply_to_the_ultimate() {
 #[test]
 fn enhanced_performance_uses_form_at_cast_and_last_basic_restores_normal_options() {
     use battle_core::engine::BattleSession;
-    let mut s = scene(elation_build("wolf", 1506), 200.);
-    let vars = s.mechanics.dynamic_values.get_mut("wolf").unwrap();
+    let mut s = scene(elation_build(UnitId(0), 1506), 200.);
+    let vars = s.mechanics.dynamic_values.get_mut(&UnitId(0)).unwrap();
     vars.insert("silver_wolf_999/remain".into(), 1.);
     vars.insert("silver_wolf_999/score".into(), 120.);
     // 时刻先出手。强化欢愉技造成伤害，本体欢愉技只增加隐藏分。
@@ -457,30 +464,30 @@ fn enhanced_performance_uses_form_at_cast_and_last_basic_restores_normal_options
 
 #[test]
 fn moment_after_the_last_enhanced_basic_uses_the_restored_skill() {
-    let mut s = scene(elation_build("wolf", 1506), 75.);
-    let vars = s.mechanics.dynamic_values.get_mut("wolf").unwrap();
+    let mut s = scene(elation_build(UnitId(0), 1506), 75.);
+    let vars = s.mechanics.dynamic_values.get_mut(&UnitId(0)).unwrap();
     vars.insert("silver_wolf_999/remain".into(), 1.);
     vars.insert("silver_wolf_999/score".into(), 120.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+        state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
         0.,
     );
-    close(score(&r), 16.);
+    close(score(UnitId(0), &r), 16.);
 }
 #[test]
 fn moment_checks_the_modifier_required_by_the_actual_skill() {
     for (required, can_attack) in [(true, false), (false, true)] {
-        let mut s = scene(elation_build("wolf", 1506), 200.);
+        let mut s = scene(elation_build(UnitId(0), 1506), 200.);
         s.mechanics
             .dynamic_values
-            .get_mut("wolf")
+            .get_mut(&UnitId(0))
             .unwrap()
             .insert("silver_wolf_999/remain".into(), 1.);
         let _ = damage_mark(&mut s, "permission", 0.);
         s.mechanics.action_modifier_requirements.insert(
-            "wolf".into(),
+            UnitId(0),
             [(
                 "silver_wolf_999/enhanced_elation".into(),
                 ("permission".into(), required),
@@ -500,14 +507,17 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
     use battle_core::engine::BattleSession;
     for id in [1506, 150602] {
         let mut s = elation_scene(
-            vec![(unit("wolf", 100.), Front), (unit("peer", 90.), Front)],
+            vec![
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 90.), Front),
+            ],
             1,
             id == 1506,
         );
-        s.install_lineup_with_fixed_allies(&[elation_build("wolf", id)], elation_team(120.))
+        s.install_lineup_with_fixed_allies(&[elation_build(UnitId(0), id)], elation_team(120.))
             .unwrap();
         BattleSession::new(&s, 42).unwrap();
-        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = "peer".into();
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = UnitId(1);
         assert!(
             BattleSession::new(&s, 42).is_err(),
             "accepted peer as the score owner for {id}"
@@ -524,21 +534,21 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
         lookalike
             .mechanics
             .dynamic_values
-            .entry("peer".into())
+            .entry(UnitId(1))
             .or_default()
             .insert("silver_wolf_999/score".into(), 100.);
         assert!(
             matches!(BattleSession::new(&lookalike, 42), Err(e) if e.contains("invalid dynamic value rule owner"))
         );
-        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = "wolf".into();
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = UnitId(0);
         BattleSession::new(&s, 42).unwrap();
     }
 }
 
-fn set_counter(s: &mut Scenario, name: &str, value: f64) {
+fn set_counter(s: &mut Scenario, owner: UnitId, name: &str, value: f64) {
     s.mechanics
         .dynamic_values
-        .get_mut("wolf")
+        .get_mut(&owner)
         .unwrap()
         .insert(format!("silver_wolf_999/{name}").into(), value);
 }
@@ -546,11 +556,11 @@ fn set_counter(s: &mut Scenario, name: &str, value: f64) {
 #[test]
 fn an_extra_barrage_resumes_across_two_waves_with_its_original_cost() {
     for (id, initial, remaining) in [(1506, 119., 3.), (150602, 59., 4.)] {
-        let mut b = elation_build("wolf", id);
+        let mut b = elation_build(UnitId(0), id);
         b.eidolons = 2;
-        let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 3, id == 1506);
+        let mut s = elation_scene(vec![(unit(UnitId(0), 100.), Front)], 3, id == 1506);
         s.install_lineup(&[b], elation_team(1.)).unwrap();
-        set_counter(&mut s, "score", initial);
+        set_counter(&mut s, UnitId(0), "score", initial);
         let mut foes = s.waves.remove(0);
         for foe in &mut foes[..2] {
             foe.initial_hp = 0.01;
@@ -568,7 +578,7 @@ fn an_extra_barrage_resumes_across_two_waves_with_its_original_cost() {
         );
         close(r.elapsed_av, 0.);
         assert_eq!(r.waves_cleared, 2);
-        let values = &state(&r, "wolf").dynamic_values;
+        let values = &state(&r, UnitId(0)).dynamic_values;
         close(values[&"silver_wolf_999/remain".into()], remaining);
         for key in ["hits", "boxes", "resume"] {
             close(values[&format!("silver_wolf_999/{key}").into()], 0.);
@@ -580,9 +590,9 @@ fn an_extra_barrage_resumes_across_two_waves_with_its_original_cost() {
 #[test]
 fn reward_and_resumed_barrage_use_distinct_priorities_in_the_same_window() {
     use battle_core::{decision::DecisionPoint, engine::BattleSession};
-    let mut b = elation_build("wolf", 1506);
+    let mut b = elation_build(UnitId(0), 1506);
     b.eidolons = 2;
-    let mut probe = unit("probe", 1.);
+    let mut probe = unit(UnitId(1), 1.);
     probe.actions = vec![action(
         "assist",
         vec![Effect::Energy {
@@ -590,29 +600,31 @@ fn reward_and_resumed_barrage_use_distinct_priorities_in_the_same_window() {
             target: Target::SelfUnit,
         }],
     )];
-    let mut s = elation_scene(vec![(unit("wolf", 100.), Front), (probe, Front)], 2, true);
+    let mut s = elation_scene(
+        vec![(unit(UnitId(0), 100.), Front), (probe, Front)],
+        2,
+        true,
+    );
     s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
         .unwrap();
-    set_counter(&mut s, "score", 119.);
+    set_counter(&mut s, UnitId(0), "score", 119.);
     let next = s.waves[0].pop().unwrap();
     s.waves[0][0].initial_hp = 0.01;
     s.waves.push(vec![next]);
     s.max_actions = 6;
     // 探针也不可打断，让两者在同一个执行窗口内比较。变身和首轮弹幕收尾各排一次。
-    s.mechanics
-        .uninterruptible_extra_turns
-        .insert("probe".into());
+    s.mechanics.uninterruptible_extra_turns.insert(UnitId(1));
     s.mechanics.set_insert_action_priority(
-        "probe",
+        UnitId(1),
         RequestKind::ExtraTurn,
         "assist",
         InsertActionPriority::Assist,
     );
     s.mechanics.register_trigger(Trigger {
-        subject: Some("wolf".into()),
+        subject: Some(UnitId(0).into()),
         uses: 2,
         ..Trigger::new(
-            "probe",
+            UnitId(1),
             BattleEvent::ActionEnd,
             vec![Effect::Request {
                 kind: RequestKind::ExtraTurn,
@@ -633,10 +645,10 @@ fn reward_and_resumed_barrage_use_distinct_priorities_in_the_same_window() {
         battle.submit(d.id, Some(op)).unwrap();
         d = super::next_decision(&mut battle);
         assert_eq!(d.point, DecisionPoint::ExtraTurn);
-        close(super::observed(&d, "probe").energy, energy);
+        close(super::observed(&d, UnitId(1)).energy, energy);
     }
     close(
-        super::observed(&d, "wolf").dynamic_values[&"silver_wolf_999/hits".into()],
+        super::observed(&d, UnitId(0)).dynamic_values[&"silver_wolf_999/hits".into()],
         99.,
     );
 }
@@ -644,23 +656,25 @@ fn reward_and_resumed_barrage_use_distinct_priorities_in_the_same_window() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn killing_with_the_last_bullet_leaves_only_the_final_hit() {
-    let mut s = scene(elation_build("wolf", 150602), 1.);
-    let next = s.waves[0].pop().unwrap();
-    s.max_actions = 2;
+    let mut s = scene(elation_build(UnitId(0), 150602), 1.);
+    let mut single = scene_with_enemies(elation_build(UnitId(0), 150602), 1., 1);
+    single.max_actions = 2;
     let steps = [(0, Ultimate, None), (0, Basic, None), (0, Basic, None)];
-    let control = play(&s, &steps[..2]);
+    let control = play(&single, &steps[..2]);
     let damage: Vec<_> = control
         .events
         .iter()
-        .filter(|e| e.kind == "damage" && e.actor == "wolf")
+        .filter(|e| e.kind == "damage" && e.actor == EventId::Unit(UnitId(0)))
         .map(|e| e.amount.unwrap())
         .collect();
     assert!(damage.len() >= 104);
     let (&last, shots) = damage.split_last().unwrap();
+    s.max_actions = 2;
+    let next = s.waves[0].pop().unwrap();
     s.waves[0][0].initial_hp = shots.iter().sum::<f64>() - 0.001;
     s.waves.push(vec![next]);
     let r = play(&s, &steps[..2]);
-    let values = &state(&r, "wolf").dynamic_values;
+    let values = &state(&r, UnitId(0)).dynamic_values;
     close(values[&"silver_wolf_999/hits".into()], 0.);
     close(values[&"silver_wolf_999/boxes".into()], 0.);
     close(values[&"silver_wolf_999/remain".into()], 3.);
@@ -670,11 +684,11 @@ fn killing_with_the_last_bullet_leaves_only_the_final_hit() {
     let r = play(&s, &steps);
     close(super::enemy_loss(&r, 1), last);
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+        state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
         2.,
     );
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/resume".into()],
+        state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/resume".into()],
         0.,
     );
 }
@@ -683,18 +697,21 @@ fn killing_with_the_last_bullet_leaves_only_the_final_hit() {
 fn sixth_eidolon_adjusts_positive_zero_and_negative_enemy_resistance() {
     use battle_core::elements::Element;
     for (rank, ratios) in [(5, [0.6, 1., 1.3]), (6, [1., 1.2, 1.3])] {
-        let mut b = elation_build("wolf", 1506);
+        let mut b = elation_build(UnitId(0), 1506);
         b.eidolons = rank;
         let mut s = scene(b, 1.);
         let mut hits = Vec::new();
         for resistance in [0.4, 0., -0.3] {
             s.mechanics
                 .element_profiles
-                .get_mut("f0")
+                .get_mut(&UnitId(1))
                 .unwrap()
                 .resistance
                 .insert(Element::Imaginary, resistance);
-            hits.push(super::enemy_loss(&play(&s, &[(0, Basic, Some("f0"))]), 0));
+            hits.push(super::enemy_loss(
+                &play(&s, &[(0, Basic, Some(UnitId(1)))]),
+                0,
+            ));
         }
         assert!(hits[0] > 0.);
         for (hit, ratio) in hits.iter().zip(ratios) {
@@ -706,11 +723,14 @@ fn sixth_eidolon_adjusts_positive_zero_and_negative_enemy_resistance() {
 #[test]
 fn only_the_transformed_owner_grants_first_eidolon_vulnerability_to_teammates() {
     let mut s = elation_scene(
-        vec![(unit("other", 200.), Front), (unit("wolf", 100.), Front)],
+        vec![
+            (unit(UnitId(0), 200.), Front),
+            (unit(UnitId(1), 100.), Front),
+        ],
         1,
         true,
     );
-    let mut b = elation_build("wolf", 1506);
+    let mut b = elation_build(UnitId(1), 1506);
     b.eidolons = 1;
     s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
         .unwrap();
@@ -718,29 +738,29 @@ fn only_the_transformed_owner_grants_first_eidolon_vulnerability_to_teammates() 
     let kind = s.allies[0].actions[0].kind;
     s.mechanics
         .dynamic_values
-        .entry("other".into())
+        .entry(UnitId(0))
         .or_default()
         .insert("silver_wolf_999/remain".into(), 2.);
     let hit = |s: &Scenario| super::enemy_loss(&play(s, &[(0, kind, None)]), 0);
     let normal = hit(&s);
     assert!(normal > 0.);
-    set_counter(&mut s, "remain", 1.);
+    set_counter(&mut s, UnitId(1), "remain", 1.);
     close(hit(&s), normal * 1.2);
 }
 
 #[test]
 fn only_a_successful_control_activates_the_firewall() {
     for transformed in [false, true] {
-        let mut s = scene(elation_build("wolf", 1506), 1.);
+        let mut s = scene(elation_build(UnitId(0), 1506), 1.);
         if transformed {
-            set_counter(&mut s, "remain", 1.);
+            set_counter(&mut s, UnitId(0), "remain", 1.);
         }
         let locks = ["first", "second"]
             .map(|id| restrict_turn(&mut s, id, Permission::Action, Target::AllEnemies, None));
         s.waves[0][0].stats.speed = 200.;
         s.waves[0][0].actions = vec![action("lock", locks.to_vec())];
         let r = simulate(&s, 42).unwrap();
-        let wolf = state(&r, "wolf");
+        let wolf = state(&r, UnitId(0));
         let has = |id: &str| wolf.modifiers.iter().any(|m| m.id == id);
         assert_eq!(has("cw/status/first"), !transformed);
         assert!(!has("cw/status/second"));
@@ -755,16 +775,19 @@ fn only_a_successful_control_activates_the_firewall() {
 #[test]
 fn punchlines_from_a_teammate_cross_score_thresholds_through_the_normal_write_path() {
     let mut s = elation_scene(
-        vec![(unit("other", 200.), Front), (unit("wolf", 100.), Front)],
+        vec![
+            (unit(UnitId(0), 200.), Front),
+            (unit(UnitId(1), 100.), Front),
+        ],
         1,
         true,
     );
-    let mut b = elation_build("wolf", 1506);
+    let mut b = elation_build(UnitId(1), 1506);
     b.eidolons = 2;
     s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
         .unwrap();
-    set_counter(&mut s, "score", 118.);
-    set_counter(&mut s, "remain", 1.);
+    set_counter(&mut s, UnitId(1), "score", 118.);
+    set_counter(&mut s, UnitId(1), "remain", 1.);
     s.allies[0].actions = vec![action(
         "cheer",
         vec![
@@ -773,9 +796,9 @@ fn punchlines_from_a_teammate_cross_score_thresholds_through_the_normal_write_pa
         ],
     )];
     let r = play(&s, &[(0, s.allies[0].actions[0].kind, None)]);
-    close(score(&r), 300.);
+    close(score(UnitId(1), &r), 300.);
     close(
-        state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+        state(&r, UnitId(1)).dynamic_values[&"silver_wolf_999/remain".into()],
         3.,
     );
 }
@@ -785,38 +808,38 @@ fn a_mixed_moment_reads_each_performers_own_state_in_either_registration_order()
     let run = |reverse: bool| {
         let mut s = elation_scene(
             vec![
-                (unit("wave", 140.), Front),
-                (unit("wolf", 165.), Front),
-                (unit("yao", 155.), Front),
+                (unit(UnitId(0), 140.), Front),
+                (unit(UnitId(1), 165.), Front),
+                (unit(UnitId(2), 155.), Front),
             ],
             2,
             false,
         );
-        let mut b = elation_build("wolf", 150602);
+        let mut b = elation_build(UnitId(1), 150602);
         b.eidolons = 4;
         b.traces.b2 = true;
         let mut builds = [
-            elation_build("yao", 150202),
+            elation_build(UnitId(2), 150202),
             b,
-            elation_build("wave", 151302),
+            elation_build(UnitId(0), 151302),
         ];
         if reverse {
             builds.reverse();
         }
         s.install_lineup(&builds, elation_team(220.)).unwrap();
-        set_counter(&mut s, "remain", 2.);
+        set_counter(&mut s, UnitId(1), "remain", 2.);
         s.max_actions = 4;
         simulate(&s, 42).unwrap()
     };
     let a = run(false);
     let b = run(true);
-    assert!(score(&a) > 61.);
-    for id in ["wolf", "wave", "yao", "f0", "f1"] {
+    assert!(score(UnitId(1), &a) > 61.);
+    for id in [UnitId(1), UnitId(0), UnitId(2), UnitId(3), UnitId(4)] {
         let (left, right) = (state(&a, id), state(&b, id));
         assert_eq!(left.dynamic_values, right.dynamic_values);
         close(left.hp, right.hp);
         close(left.energy, right.energy);
-        if id != "wolf" {
+        if id != UnitId(1) {
             assert!(!left
                 .dynamic_values
                 .contains_key(&"silver_wolf_999/score".into()));
@@ -830,15 +853,18 @@ fn a_mixed_moment_reads_each_performers_own_state_in_either_registration_order()
 fn spending_before_or_after_the_first_moment_can_open_a_box_only_in_form() {
     for (transformed, moment) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut s = elation_scene(
-            vec![(unit("other", 160.), Front), (unit("wolf", 100.), Front)],
+            vec![
+                (unit(UnitId(0), 160.), Front),
+                (unit(UnitId(1), 100.), Front),
+            ],
             1,
             true,
         );
-        let b = elation_build("wolf", 1506);
+        let b = elation_build(UnitId(1), 1506);
         s.install_lineup_with_fixed_allies(&[b], elation_team(if moment { 200. } else { 1. }))
             .unwrap();
         if transformed {
-            set_counter(&mut s, "remain", 1.);
+            set_counter(&mut s, UnitId(1), "remain", 1.);
         }
         let mut skill = action("paid", vec![damage(1., Target::AllEnemies)]);
         skill.kind = Skill;
@@ -848,7 +874,7 @@ fn spending_before_or_after_the_first_moment_can_open_a_box_only_in_form() {
         // 开场已有好活当赏，首次阿哈时刻之前就可触发。
         let r = play(&s, &[(0, Skill, None)]);
         close(
-            state(&r, "wolf").dynamic_values[&"silver_wolf_999/chance".into()],
+            state(&r, UnitId(1)).dynamic_values[&"silver_wolf_999/chance".into()],
             if transformed { 0.2 } else { 1. },
         );
     }
@@ -857,15 +883,18 @@ fn spending_before_or_after_the_first_moment_can_open_a_box_only_in_form() {
 #[test]
 fn losing_the_source_removes_vulnerability_before_a_teammates_next_attack() {
     let mut s = elation_scene(
-        vec![(unit("wolf", 100.), Front), (unit("other", 150.), Front)],
+        vec![
+            (unit(UnitId(0), 100.), Front),
+            (unit(UnitId(1), 150.), Front),
+        ],
         1,
         true,
     );
-    let mut b = elation_build("wolf", 1506);
+    let mut b = elation_build(UnitId(0), 1506);
     b.eidolons = 6;
     s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
         .unwrap();
-    set_counter(&mut s, "remain", 1.);
+    set_counter(&mut s, UnitId(0), "remain", 1.);
     s.allies[1].actions = vec![action("shot", vec![damage(100., Target::AllEnemies)])];
     s.waves[0][0].stats.speed = 200.;
     s.waves[0][0].actions = vec![action("hit", vec![damage(10., Target::AllEnemies)])];
@@ -874,7 +903,7 @@ fn losing_the_source_removes_vulnerability_before_a_teammates_next_attack() {
     let alive = shoot(&s);
     s.allies[0].initial_hp = 1.;
     let dead = shoot(&s);
-    assert!(!state(&dead, "wolf").alive);
+    assert!(!state(&dead, UnitId(0)).alive);
     close(
         super::enemy_loss(&alive, 0),
         super::enemy_loss(&dead, 0) * 1.2,
@@ -884,7 +913,7 @@ fn losing_the_source_removes_vulnerability_before_a_teammates_next_attack() {
 #[test]
 fn incomplete_owner_counters_are_rejected_before_the_first_action() {
     use battle_core::engine::BattleSession;
-    let s = scene(elation_build("wolf", 150602), 1.);
+    let s = scene(elation_build(UnitId(0), 150602), 1.);
     for name in [
         "score",
         "remain",
@@ -899,7 +928,7 @@ fn incomplete_owner_counters_are_rejected_before_the_first_action() {
         assert!(incomplete
             .mechanics
             .dynamic_values
-            .get_mut("wolf")
+            .get_mut(&UnitId(0))
             .unwrap()
             .remove(&key.as_str().into())
             .is_some());
@@ -917,7 +946,7 @@ fn incomplete_owner_counters_are_rejected_before_the_first_action() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn saved_attack_tags_still_load_and_execute_the_same_barrage() {
-    let mut b = elation_build("wolf", 150602);
+    let mut b = elation_build(UnitId(0), 150602);
     b.technique = true;
     let mut s = scene(b, 1.);
     s.max_actions = 3;
@@ -934,7 +963,7 @@ fn saved_attack_tags_still_load_and_execute_the_same_barrage() {
         serde_json::to_value(&actual).unwrap()
     );
     close(
-        state(&actual, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+        state(&actual, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
         2.,
     );
 }
@@ -942,7 +971,7 @@ fn saved_attack_tags_still_load_and_execute_the_same_barrage() {
 #[test]
 fn fork_at_the_resumed_barrage_keeps_original_cost_and_random_position() {
     use battle_core::{decision::DecisionPoint, engine::BattleSession};
-    let mut s = scene(elation_build("wolf", 150602), 1.);
+    let mut s = scene(elation_build(UnitId(0), 150602), 1.);
     let next = s.waves[0].pop().unwrap();
     s.waves[0][0].initial_hp = 0.01;
     s.waves.push(vec![next]);
@@ -964,7 +993,7 @@ fn fork_at_the_resumed_barrage_keeps_original_cost_and_random_position() {
     }
     let resumed = super::next_decision(&mut root);
     assert_eq!(resumed.point, DecisionPoint::ExtraTurn);
-    let wolf = super::observed(&resumed, "wolf");
+    let wolf = super::observed(&resumed, UnitId(0));
     close(wolf.dynamic_values[&"silver_wolf_999/hits".into()], 99.);
     close(wolf.dynamic_values[&"silver_wolf_999/remain".into()], 3.);
     let child = root.fork().unwrap();
@@ -973,13 +1002,13 @@ fn fork_at_the_resumed_barrage_keeps_original_cost_and_random_position() {
         close(r.elapsed_av, 0.);
         assert_eq!(r.waves_cleared, 1);
         close(
-            state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
+            state(&r, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
             2.,
         );
-        close(state(&r, "f1").hp, state(&expected, "f1").hp);
+        close(state(&r, UnitId(2)).hp, state(&expected, UnitId(2)).hp);
         assert_eq!(
-            state(&r, "wolf").dynamic_values,
-            state(&expected, "wolf").dynamic_values
+            state(&r, UnitId(0)).dynamic_values,
+            state(&expected, UnitId(0)).dynamic_values
         );
         #[cfg(feature = "diagnostics")]
         assert_eq!(
@@ -992,7 +1021,7 @@ fn fork_at_the_resumed_barrage_keeps_original_cost_and_random_position() {
 #[test]
 fn mixed_score_writes_share_one_balance_and_only_reward_new_crossings() {
     use battle_core::expression::Expression as E;
-    let mut b = elation_build("wolf", 150602);
+    let mut b = elation_build(UnitId(0), 150602);
     b.eidolons = 2;
     let mut s = scene(b, 1.);
     let key = "silver_wolf_999/score";
@@ -1021,18 +1050,18 @@ fn mixed_score_writes_share_one_balance_and_only_reward_new_crossings() {
         Effect::ActivateUltimate { target },
     ];
     let r = play(&s, &[(0, Skill, None)]);
-    let wolf = state(&r, "wolf");
+    let wolf = state(&r, UnitId(0));
     close(wolf.dynamic_values[&"snapshot".into()], 120.);
-    close(score(&r), 300.);
-    close(wolf.ultimate_resource.unwrap(), score(&r));
+    close(score(UnitId(0), &r), 300.);
+    close(wolf.ultimate_resource.unwrap(), score(UnitId(0), &r));
     close(wolf.dynamic_values[&remain.into()], 5.);
 }
 
 #[test]
 fn score_binding_rejects_missing_keys_duplicate_initial_values_and_invalid_caps() {
     for case in 0..6 {
-        let mut s = scene(elation_build("wolf", 1506), 1.);
-        let rule = s.mechanics.resources.get_mut("wolf").unwrap();
+        let mut s = scene(elation_build(UnitId(0), 1506), 1.);
+        let rule = s.mechanics.resources.get_mut(&UnitId(0)).unwrap();
         match case {
             0 => rule.dynamic_key = Some("absent".into()),
             1 => rule.initial = 1.,
@@ -1060,14 +1089,14 @@ fn barrage_resume_requires_a_valid_phase_and_whole_counts() {
         (74., 3., 1.),
         (101., 3., 2.),
     ] {
-        let mut s = scene(elation_build("wolf", 1506), 1.);
+        let mut s = scene(elation_build(UnitId(0), 1506), 1.);
         for (name, value) in [
             ("remain", 2.),
             ("hits", hits),
             ("boxes", boxes),
             ("resume", phase),
         ] {
-            set_counter(&mut s, name, value);
+            set_counter(&mut s, UnitId(0), name, value);
         }
         let error = simulate(&s, 42).unwrap_err();
         assert!(
