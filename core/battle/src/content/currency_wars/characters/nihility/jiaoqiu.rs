@@ -1,6 +1,10 @@
-//! 4.7 S2 121802。GridFightRoleStar、GridFightFrontSkill 12180204xx / 12180299xx。
+//! S2 前台椒丘根据烬煨层数判定额外引爆。每次触发只进行一次整组概率判定。
 use crate::{
-    content::characters::nihility::jiaoqiu::{self as base, Talent},
+    content::characters::{
+        n,
+        nihility::jiaoqiu::{self as base, Talent},
+        support::when,
+    },
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
@@ -23,15 +27,15 @@ pub(crate) fn install(
     // Debuff_Ultra.OnPhase1 先检查持续伤害，再进行一次整组概率判定。
     let target = Target::EventSource;
     let chance = Expr::Add {
-        left: Expr::Constant { value: probability }.into(),
+        left: n(probability).into(),
         right: Expr::Multiply {
             left: base::stacks(target).into(),
-            right: Expr::Constant { value: 0.1 }.into(),
+            right: n(0.1).into(),
         }
         .into(),
     };
-    let extra = Effect::Conditional {
-        condition: Condition::Any {
+    let extra = when(
+        Condition::Any {
             conditions: [
                 Element::Physical,
                 Element::Fire,
@@ -42,12 +46,11 @@ pub(crate) fn install(
             .map(|element| Condition::HasDot { element, target })
             .collect(),
         },
-        then_effects: vec![Effect::DynamicChance {
+        vec![Effect::DynamicChance {
             probability: chance,
             effects: vec![Effect::DetonateRandom { count, target }],
         }],
-        else_effects: vec![],
-    };
+    );
     base::install_talent(
         scene,
         input,

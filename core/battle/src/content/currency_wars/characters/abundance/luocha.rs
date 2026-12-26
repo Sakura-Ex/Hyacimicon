@@ -1,13 +1,14 @@
-//! 4.7 S2。GridFightFrontSkill 12030202/03/04、GridFightBackBESkillConfig
-//! 120302021–023、041–043 及 BattleEvent_GridFight_S2_Luocha_00_Ability。
+//! S2 罗刹按站位和星级替换治疗、急救次数与结界倍率。
 use crate::{
     content::characters::abundance::luocha::{base, Cleanse, Kit, Rescue, Skills},
     content::prelude::*,
 };
 
+const BACK_SKILL: ActionKey = ActionKey::new("luocha.back.skill");
+
 fn automatic_heal(kit: &Kit, b: &CharacterBuild) -> Action {
     Action {
-        id: "luocha.back.skill".into(),
+        id: BACK_SKILL.into(),
         kind: ActionKind::Skill,
         sp_cost: 0,
         sp_gain: 0,
@@ -62,14 +63,12 @@ pub(crate) fn install(
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
     scene.add_trigger(Trigger {
-        owner: scene.owner().into(),
-        event: BattleEvent::HpLost,
         subject: Some(scene.owner().into()),
-        action: None,
-        uses: 0,
-        duration: 0,
-        expires_on: None,
-        effects: vec![Effect::RestoreEventHp { fraction: 0.001 }],
+        ..Trigger::new(
+            scene.owner(),
+            BattleEvent::HpLost,
+            vec![Effect::RestoreEventHp { fraction: 0.001 }],
+        )
     });
     let flat = [400., 600., 800.][i];
     let kit = Kit {

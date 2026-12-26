@@ -366,3 +366,32 @@ fn technique_leaves_toughness_intact_before_a_basic_attack() {
     assert!(super::enemy_loss(&r, 1) > 0.);
     close(state(&r, JIAOQIU).energy, 20.);
 }
+
+#[test]
+fn successive_blast_centers_preserve_the_source_and_equalize_only_on_ultimate() {
+    for id in [1218, 121802] {
+        let mut b = build(id);
+        b.initial_energy = Some(if id == 1218 { 40. } else { 0. });
+        let mut s = scene(b, 5);
+        s.max_av = 400.;
+        let steps = [
+            (0, Skill, Some(UnitId(2))),
+            (0, Skill, Some(UnitId(4))),
+            (0, Ultimate, None),
+        ];
+        s.max_actions = 2;
+        let r = play(&s, &steps[..2]);
+        let foes = [UnitId(1), UnitId(2), UnitId(3), UnitId(4), UnitId(5)];
+        assert_eq!(foes.map(|f| layers(&r, f)), [1, 2, 2, 2, 1]);
+        s.max_actions = 3;
+        let r = play(&s, &steps);
+        for f in foes {
+            assert_eq!(layers(&r, f), 3);
+            assert!(state(&r, f)
+                .modifiers
+                .iter()
+                .filter(|m| m.id == "jiaoqiu/ashen_roast")
+                .all(|m| m.source == EventId::Unit(JIAOQIU)));
+        }
+    }
+}

@@ -955,3 +955,29 @@ fn phase_rescue_locks_the_first_loss_after_full_recovery() {
     close(state(&r, PATIENT_B).hp, 4906.);
     assert_eq!(r.actions, 1);
 }
+
+#[test]
+fn changing_manual_patient_does_not_reuse_the_previous_eidolon_branch() {
+    let mut s = raw(Front, 1);
+    s.allies[0].initial_hp = 4999.;
+    s.allies[1].initial_hp = 5000.;
+    let mut b = build(1203);
+    b.eidolons = 2;
+    let s = install(s, b);
+    for patient in [PATIENT_B, PATIENT_A, PATIENT_B] {
+        let r = play(&s, &[(2, Skill, Some(patient))]);
+        close(
+            state(&r, PATIENT_A).hp,
+            4999. + if patient == PATIENT_A { 806. * 1.3 } else { 0. },
+        );
+        close(state(&r, PATIENT_A).shield, 0.);
+        close(
+            state(&r, PATIENT_B).hp,
+            5000. + if patient == PATIENT_B { 806. } else { 0. },
+        );
+        close(
+            state(&r, PATIENT_B).shield,
+            if patient == PATIENT_B { 241.8 } else { 0. },
+        );
+    }
+}

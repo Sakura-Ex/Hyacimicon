@@ -1,12 +1,14 @@
-//! 罗刹。4.7 AvatarSkillConfig 120301–04、AvatarRankConfig、AvatarSkillTreeConfig
-//! 及 Avatar_Luocha_00_Ability。玩法替换在 currency_wars 中组装。
+//! 罗刹的白花之刻、急救与结界。治疗目标和冷却按当前持有者独立结算。
 use crate::{
-    content::characters::{attack_hit, n},
+    content::characters::{
+        attack_hit, n,
+        support::{change, grant, revoke},
+    },
     content::prelude::*,
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Read},
-    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    modifiers::{Lifetime, ModifierDefinition, Property, StackMode, TickUnit},
 };
 use Target::{
     AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, EventTarget, SelfUnit,
@@ -16,16 +18,18 @@ const STACKS: VariableKey = VariableKey::new(0, "luocha.stacks");
 const FIELD: VariableKey = VariableKey::new(1, "luocha.field_turns");
 /// 急救未触发时保留冷却字段缺省，读取时按零回合处理。
 const CD: VariableKey = VariableKey::new(3, "luocha.cooldown");
-const AURA: &str = "luocha.field";
-const FATIGUE: &str = "luocha.fatigue";
-const RES: &str = "luocha.resistance";
-const CONTROL: &str = "luocha.control_res";
-const HEAL: &str = "luocha.healing";
-const HOLD: &str = "luocha.hold_skill";
-const SKILL: &str = "luocha.skill";
+const AURA: ModifierKey = ModifierKey::new("luocha.field");
+const FATIGUE: ModifierKey = ModifierKey::new("luocha.fatigue");
+const RES: ModifierKey = ModifierKey::new("luocha.resistance");
+const CONTROL: ModifierKey = ModifierKey::new("luocha.control_res");
+const HEAL: ModifierKey = ModifierKey::new("luocha.healing");
+const HOLD: ModifierKey = ModifierKey::new("luocha.hold_skill");
+const BASIC: ActionKey = ActionKey::new("luocha.basic");
+const ULTIMATE: ActionKey = ActionKey::new("luocha.ultimate");
+const SKILL: ActionKey = ActionKey::new("luocha.skill");
 const RESCAN: VariableKey = VariableKey::new(2, "luocha.rescan");
-const EMERGENCY: &str = "luocha.emergency";
-const OPEN_FIELD: &str = "luocha.open_field";
+const EMERGENCY: ActionKey = ActionKey::new("luocha.emergency");
+const OPEN_FIELD: ActionKey = ActionKey::new("luocha.open_field");
 
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -69,14 +73,7 @@ fn half(target: Target, comparison: Comparison) -> Condition {
         right: mul(hp(TargetHealthField::MaxHp), 0.5),
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -85,19 +82,16 @@ fn remove(id: &str, target: Target) -> Effect {
 }
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<(Property, f64)>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties: properties
                     .into_iter()
-                    .map(|(property, v)| PropertyChange {
-                        property,
-                        value: n(v),
-                    })
+                    .map(|(property, v)| change(property, v))
                     .collect(),
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
@@ -117,14 +111,8 @@ fn define(
 }
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
     scene.add_trigger(Trigger {
-        owner: scene.owner().into(),
-        event,
         subject: own.then(|| scene.owner().into()),
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
+        ..Trigger::new(scene.owner(), event, effects)
     });
 }
 
@@ -185,14 +173,9 @@ pub(crate) fn base(b: &CharacterBuild, healing: f64) -> Kit {
     let e3 = u8::from(b.eidolons >= 3);
     let e5 = u8::from(b.eidolons >= 5);
     let scale = |level: u8, base: f64| {
-        let i = usize::from(level - 1);
-        let ratio = [
-            1., 1.0625, 1.125, 1.1875, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5, 1.55, 1.6,
-        ][i];
-        let flat = [
-            1., 1.6, 2.05, 2.5, 2.8, 3.1, 3.325, 3.55, 3.775, 4., 4.225, 4.45,
-        ][i];
-        (base * healing * ratio / 500., base * healing * flat)
+        // 罗刹按攻击力治疗，一级倍率是丰饶共用表同一固定值对应倍率的两倍。
+        let (ratio, flat) = super::healing(level, base * healing);
+        (2. * ratio, flat)
     };
     Kit {
         permanent: false,
@@ -249,7 +232,7 @@ fn basic(b: &CharacterBuild) -> Action {
         })
         .collect();
     Action {
-        id: "luocha.basic".into(),
+        id: BASIC.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
         sp_gain: 1,
@@ -263,11 +246,11 @@ impl Kit {
         b.eidolons >= 1 || self.damage.is_some() || self.aura_penetration.is_some()
     }
     fn field(&self, b: &CharacterBuild, on: bool) -> Vec<Effect> {
-        let change = |id: &str, target| {
+        let change = |id: ModifierKey, target| {
             if on {
-                apply(id, target)
+                grant(id, target)
             } else {
-                Effect::RevokeModifier { id: id.into() }
+                revoke(id)
             }
         };
         let mut effects = vec![];
@@ -328,7 +311,7 @@ impl Kit {
             let amount = add(mul(attr(Attribute::Attack), 0.18), n(240.));
             effects.push(Effect::Conditional {
                 condition: half(target, Comparison::Less),
-                then_effects: vec![apply(HEAL, SelfUnit)],
+                then_effects: vec![grant(HEAL, SelfUnit)],
                 else_effects: vec![Effect::LayeredShield {
                     key: 120302,
                     mode: ShieldMode::Replace,
@@ -421,7 +404,7 @@ impl Kit {
         };
         let mut effects = vec![];
         if b.eidolons >= 6 {
-            effects.push(apply(RES, AllEnemies));
+            effects.push(grant(RES, AllEnemies));
         }
         effects.push(Effect::DispelLatest {
             kind: StatusKind::Buff,
@@ -436,7 +419,7 @@ impl Kit {
             effects.push(self.gain());
         }
         let ult = Action {
-            id: "luocha.ultimate".into(),
+            id: ULTIMATE.into(),
             kind: ActionKind::Ultimate,
             sp_cost: 0,
             sp_gain: 0,
@@ -471,6 +454,7 @@ impl Kit {
         }
         when(conditions, effects)
     }
+    /// 为当前站位登记急救、治疗与结界响应，按持有者区分同名状态。
     pub(crate) fn attach(
         &self,
         scene: &mut CharacterSetup<'_>,
@@ -516,11 +500,11 @@ impl Kit {
                 }
                 if b.traces.b3 {
                     define(scene, CONTROL, vec![(Property::ControlRes, 0.7)])?;
-                    opening.push(apply(CONTROL, SelfUnit));
+                    opening.push(grant(CONTROL, SelfUnit));
                 }
-                scene.set_ally_target(SKILL, None);
+                scene.set_ally_target(SKILL.name(), None);
                 define(scene, HOLD, vec![])?;
-                scene.auto_skip_with_modifier(SKILL, HOLD);
+                scene.auto_skip_with_modifier(SKILL.name(), HOLD.name());
                 listen(
                     scene,
                     BattleEvent::NormalTurnStartEnd,
@@ -530,7 +514,7 @@ impl Kit {
                         // 自动选招以高分区为界，手动战技保留全部合法目标。
                         condition: Condition::FrontHpAtMost { fraction: 0.6 },
                         then_effects: vec![remove(HOLD, SelfUnit)],
-                        else_effects: vec![apply(HOLD, SelfUnit)],
+                        else_effects: vec![grant(HOLD, SelfUnit)],
                     }],
                 );
                 (self.standard_actions(b, ultimate_scale), b.traces.b3)
@@ -540,7 +524,7 @@ impl Kit {
         let mut ticks = vec![];
         if !self.permanent {
             // 本体叠满后等待可施放的窗口。结界真正展开时清空层数，解控后无需再获得一层。
-            scene.set_insert_ability_priority(OPEN_FIELD, InsertAbilityPriority::BuffSelf);
+            scene.set_insert_ability_priority(OPEN_FIELD.name(), InsertAbilityPriority::BuffSelf);
             scene.add_persistent_listener(
                 Condition::All {
                     conditions: vec![
@@ -580,7 +564,7 @@ impl Kit {
             opening.push(STACKS.set(n(self.rescue.initial())));
             let mut effects = self.activate_field(b);
             effects.push(self.request(false));
-            scene.set_insert_ability_priority(OPEN_FIELD, InsertAbilityPriority::BuffSelf);
+            scene.set_insert_ability_priority(OPEN_FIELD.name(), InsertAbilityPriority::BuffSelf);
             actions.push(Action::insert_effects(OPEN_FIELD, effects));
             scene.add_opening(
                 priority::EnterBattle::CharacterInsert,
@@ -664,7 +648,7 @@ impl Kit {
                     false,
                     vec![when(
                         vec![active(FIELD.read_or(0.))],
-                        vec![apply(FATIGUE, Target::EnemyAuraRecipients)],
+                        vec![grant(FATIGUE, Target::EnemyAuraRecipients)],
                     )],
                 );
             }
@@ -677,7 +661,7 @@ impl Kit {
                     false,
                     vec![when(
                         vec![active(FIELD.read_or(0.))],
-                        vec![apply(AURA, AllAllies)],
+                        vec![grant(AURA, AllAllies)],
                     )],
                 );
             }
@@ -685,12 +669,10 @@ impl Kit {
         let mut clear = self.field(b, false);
         // 阵亡后仍要清空罗刹的状态，按死亡事件目标写入已离场的实例。
         clear.extend(
-            [FIELD.name(), STACKS.name(), CD.name(), RESCAN.name()].map(|key| {
-                Effect::SetDynamicValue {
-                    key: key.into(),
-                    value: n(0.),
-                    target: EventTarget,
-                }
+            [FIELD, STACKS, CD, RESCAN].map(|key| Effect::SetDynamicValue {
+                key: key.into(),
+                value: n(0.),
+                target: EventTarget,
             }),
         );
         listen(scene, BattleEvent::Death, true, clear);
@@ -699,12 +681,12 @@ impl Kit {
             revive.extend(self.open(b));
         }
         if control {
-            revive.push(apply(CONTROL, SelfUnit));
+            revive.push(grant(CONTROL, SelfUnit));
         }
         if !revive.is_empty() {
             listen(scene, BattleEvent::Revive, true, revive);
         }
-        scene.set_insert_ability_priority(EMERGENCY, InsertAbilityPriority::HealAlly);
+        scene.set_insert_ability_priority(EMERGENCY.name(), InsertAbilityPriority::HealAlly);
         scene.set_actions(actions);
         Ok(())
     }

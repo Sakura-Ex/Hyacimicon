@@ -1,7 +1,9 @@
-//! 椒丘 1218。4.7 dfdfe3337，AvatarSkillConfig、AvatarRankConfig、
-//! AvatarSkillTreeConfig 1218101–03 与 Avatar_Jiaoqiu_00_Ability。
+//! 椒丘的烬煨与结界。层数、有效期和移交按施加者区分。
 use crate::{
-    content::characters::{attack_hit, skill_growth_steps as growth},
+    content::characters::{
+        attack_hit, n, skill_growth_steps as growth,
+        support::{change, grant, revoke, when},
+    },
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
@@ -10,15 +12,18 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, EventSource, EventTarget, SelfUnit};
 
-const ROAST: &str = "jiaoqiu/ashen_roast";
-const ZONE: &str = "jiaoqiu/zone";
-const AURA: &str = "jiaoqiu/zone_enemy";
+const ULTIMATE: ActionKey = ActionKey::new("jiaoqiu.ultimate");
+const SKILL: ActionKey = ActionKey::new("jiaoqiu.skill");
+const BASIC: ActionKey = ActionKey::new("jiaoqiu.basic");
+const ROAST: ModifierKey = ModifierKey::new("jiaoqiu/ashen_roast");
+const ZONE: ModifierKey = ModifierKey::new("jiaoqiu/zone");
+const AURA: ModifierKey = ModifierKey::new("jiaoqiu/zone_enemy");
 const USES: VariableKey = VariableKey::new(0, "jiaoqiu/zone_uses");
 const PENDING: VariableKey = VariableKey::new(1, "jiaoqiu/zone_pending");
-const COOLDOWN: &str = "jiaoqiu/zone_cooldown";
+const COOLDOWN: ModifierKey = ModifierKey::new("jiaoqiu/zone_cooldown");
 const HIGH: VariableKey = VariableKey::new(2, "jiaoqiu/highest");
 const LOW: VariableKey = VariableKey::new(3, "jiaoqiu/lowest");
-const TRACE: &str = "jiaoqiu/hearth";
+const TRACE: ModifierKey = ModifierKey::new("jiaoqiu/hearth");
 
 pub(crate) struct Talent {
     pub step: f64,
@@ -28,10 +33,7 @@ pub(crate) struct Talent {
     pub turn_start: Option<Effect>,
 }
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-
+/// 读取当前椒丘施加的烬煨层数，无对应状态时返回零。
 pub(crate) fn stacks(target: Target) -> Expr {
     Expr::ModifierStacks {
         id: ROAST.into(),
@@ -39,8 +41,8 @@ pub(crate) fn stacks(target: Target) -> Expr {
     }
 }
 
-fn has(id: &str, target: Target) -> Condition {
-    Condition::HasModifier {
+fn has_own(id: ModifierKey, target: Target) -> Condition {
+    Condition::OwnerHasModifier {
         id: id.into(),
         target,
     }
@@ -60,15 +62,7 @@ fn positive(left: Expr) -> Condition {
     }
 }
 
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
-
-fn apply(id: &str, target: Target, stacks: Expr) -> Effect {
+fn apply(id: ModifierKey, target: Target, stacks: Expr) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
@@ -76,7 +70,7 @@ fn apply(id: &str, target: Target, stacks: Expr) -> Effect {
     }
 }
 
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -100,6 +94,7 @@ fn roll(target: Target, amount: f64) -> Effect {
 }
 
 // 先遍历全场，再补差值。新敌入场时仅为未持有结界标记的目标补层。
+/// 先查找最高层数，再补足差值。入场同步至少保留一层。
 fn equalize(entry: bool) -> Vec<Effect> {
     let difference = Expr::Subtract {
         left: HIGH.read_or(0.).into(),
@@ -123,7 +118,7 @@ fn equalize(entry: bool) -> Vec<Effect> {
             right: stacks(ContextTarget).into(),
         })]),
         each(vec![if entry {
-            when(not(has(AURA, ContextTarget)), vec![fill])
+            when(not(has_own(AURA, ContextTarget)), vec![fill])
         } else {
             fill
         }]),
@@ -131,6 +126,7 @@ fn equalize(entry: bool) -> Vec<Effect> {
 }
 
 // Rank06_Sub 随机遍历，在最低层数并列时等概率取第一个。移交后关闭本次选择。
+/// 六魂在目标被我方击倒后，将其烬煨移交给当前层数最低的可选敌人。
 fn transfer() -> Effect {
     when(
         Condition::All {
@@ -212,8 +208,8 @@ fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {
 
     let mut zone = equalize(false);
     zone.extend([
-        apply(ZONE, SelfUnit, n(1.)),
-        apply(AURA, Target::EnemyAuraRecipients, n(1.)),
+        grant(ZONE, SelfUnit),
+        grant(AURA, Target::EnemyAuraRecipients),
         USES.set(n(6.)),
         roll(AllEnemies, layers),
     ]);
@@ -226,7 +222,7 @@ fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {
     ));
     vec![
         Action {
-            id: "jiaoqiu.skill".into(),
+            id: SKILL.into(),
             kind: ActionKind::Skill,
             sp_cost: 1,
             sp_gain: 0,
@@ -235,7 +231,7 @@ fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {
             effects: blast,
         },
         Action {
-            id: "jiaoqiu.basic".into(),
+            id: BASIC.into(),
             kind: ActionKind::Basic,
             sp_cost: 0,
             sp_gain: 1,
@@ -244,7 +240,7 @@ fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {
             effects: normal,
         },
         Action {
-            id: "jiaoqiu.ultimate".into(),
+            id: ULTIMATE.into(),
             kind: ActionKind::Ultimate,
             sp_cost: 0,
             sp_gain: 0,
@@ -253,13 +249,6 @@ fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {
             effects: zone,
         },
     ]
-}
-
-fn change(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
-    }
 }
 
 fn definition(properties: Vec<PropertyChange>) -> ModifierDefinition {
@@ -275,7 +264,7 @@ fn definitions(
     b: &CharacterBuild,
     talent: &Talent,
     ultimate: f64,
-) -> Vec<(&'static str, ModifierDefinition)> {
+) -> Vec<(ModifierKey, ModifierDefinition)> {
     let rate = 1. + 0.1 * growth(b.levels.talent + 2 * u8::from(b.eidolons >= 5));
     let step = talent.step * rate;
     let burn = talent.burn * rate + if b.eidolons >= 2 { 3. } else { 0. };
@@ -347,20 +336,14 @@ fn install_triggers(
     let mut listen = |event, own: bool, effects: Vec<Effect>| {
         if !effects.is_empty() {
             result.push(Trigger {
-                owner: b.owner.into(),
                 subject: own.then(|| b.owner.into()),
-                event,
-                action: None,
-                uses: 0,
-                expires_on: None,
-                duration: 0,
-                effects,
+                ..Trigger::new(b.owner, event, effects)
             });
         }
     };
     let mut opening = vec![];
     if b.traces.b2 {
-        opening.push(apply(TRACE, SelfUnit, n(1.)));
+        opening.push(grant(TRACE, SelfUnit));
     }
     let energy = talent.opening_energy + if b.traces.b1 { 15. } else { 0. };
     if energy > 0. {
@@ -375,21 +358,15 @@ fn install_triggers(
         listen(
             BattleEvent::TurnStart,
             false,
-            vec![when(has(AURA, EventSource), vec![extra])],
+            vec![when(has_own(AURA, EventSource), vec![extra])],
         );
     }
     // 结界按椒丘回合开始阶段结束计时。仅成功施加才扣次数并锁定该敌人的本回合。
-    let cleanup = |reset| {
-        vec![
-            remove(AURA, Target::EnemyAuraRecipients),
-            remove(COOLDOWN, Target::EnemyAuraRecipients),
-            reset,
-        ]
-    };
+    let cleanup = |reset| vec![revoke(AURA), revoke(COOLDOWN), reset];
     listen(
         BattleEvent::NormalTurnStartEnd,
         true,
-        vec![when(not(has(ZONE, SelfUnit)), cleanup(USES.set(n(0.))))],
+        vec![when(not(has_own(ZONE, SelfUnit)), cleanup(USES.set(n(0.))))],
     );
     // 退场时本人已退出存活名单，通过死亡事件的目标清空结界次数。
     let mut death = cleanup(Effect::SetDynamicValue {
@@ -403,7 +380,7 @@ fn install_triggers(
         BattleEvent::TurnEnd,
         false,
         vec![when(
-            has(COOLDOWN, EventSource),
+            has_own(COOLDOWN, EventSource),
             vec![remove(COOLDOWN, EventSource)],
         )],
     );
@@ -413,8 +390,8 @@ fn install_triggers(
         vec![when(
             Condition::All {
                 conditions: vec![
-                    has(AURA, EventSource),
-                    not(has(COOLDOWN, EventSource)),
+                    has_own(AURA, EventSource),
+                    not(has_own(COOLDOWN, EventSource)),
                     positive(USES.read_or(0.)),
                 ],
             },
@@ -423,7 +400,7 @@ fn install_triggers(
                 target: EventSource,
                 effects: vec![
                     PENDING.set(n(1.)),
-                    apply(ROAST, ContextTarget, n(1.)),
+                    grant(ROAST, ContextTarget),
                     PENDING.set(n(0.)),
                 ],
             }],
@@ -443,7 +420,7 @@ fn install_triggers(
             },
             vec![
                 PENDING.set(n(0.)),
-                apply(COOLDOWN, EventTarget, n(1.)),
+                grant(COOLDOWN, EventTarget),
                 USES.set(Expr::Subtract {
                     left: USES.read_or(0.).into(),
                     right: n(1.).into(),
@@ -463,7 +440,7 @@ fn install_triggers(
                         Condition::EventFlag {
                             flag: EventFlag::SourceIsSelf,
                         },
-                        has(ZONE, SelfUnit),
+                        has_own(ZONE, SelfUnit),
                     ],
                 },
                 vec![HIGH.set(Expr::Maximum {
@@ -484,8 +461,8 @@ fn install_triggers(
         } else {
             vec![]
         };
-        entry.push(apply(AURA, Target::EnemyAuraRecipients, n(1.)));
-        listen(event, false, vec![when(has(ZONE, SelfUnit), entry)]);
+        entry.push(grant(AURA, Target::EnemyAuraRecipients));
+        listen(event, false, vec![when(has_own(ZONE, SelfUnit), entry)]);
     }
     if b.eidolons >= 6 {
         listen(BattleEvent::EnemyDefeated, false, vec![transfer()]);
@@ -511,7 +488,7 @@ pub(crate) fn install_talent(
             chance: None,
         });
         scene
-            .register_modifier(id, definition, status)
+            .register_modifier(id.name(), definition, status)
             .map_err(|id| format!("conflicting Jiaoqiu modifier {id}"))?;
     }
     // 最高层数和六魂移交时的最低层数由椒丘汇总，逐个敌人读取烬煨状态。
