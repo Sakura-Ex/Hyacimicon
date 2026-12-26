@@ -133,7 +133,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 ## 调度与场景输入
 
 - 状态默认由原施加者执行。需要另指定治疗者时，使用 `Effect::HealBy` 选择提供治疗加成和触发治疗事件的单位。效果仍在原执行者的上下文计算基础量和选择受疗者。
-- 我方、敌人和独立轴提供的笑点共用余额。正增量触发全局事件 `PunchlinesGained`，通过 `ResourceAmount` 和 `PunchlineTotal` 读取本次增量和增加后的总量。单位提供时 `EventSource` 指向提供者。开场发放和时刻返还没有单位来源。无阿哈时刻轴也能获得笑点。
+- 我方、敌人和独立轴提供的笑点共用余额。正增量触发全局事件 `PunchlinesGained`，通过 `ResourceAmount` 和 `PunchlineTotal` 读取本次增量和增加后的总量。单位提供时 `EventSource` 指向提供者。开场发放和时刻返还没有单位来源。无阿哈时刻轴也能获得笑点。`SpendPunchlines` 按当前余额扣除整点，将实际扣除量写入执行者指定变量，保留不足一点的余额。扣除不触发获得事件。`GainDynamicPunchlines` 读取表达式并复用笑点获得流程。
 - [优先级表](../../../core/battle/src/model/priority.rs)区分事件、插入行动和插入能力。持续条件在结算边界复查，纯效果用 `Action::insert_effects` 登记。追击通过独立动作执行。敌人战吼在救援队友之后、阶段切换之前执行。纯效果可用 `InsertAbilityRule.condition` 在出队和开始通知后复查资格，失败时分派 `InsertEffectsAbort`。持续监听还会在申请前检查该条件。
 - `SuspendEnemyActions` 暂停敌方行动，`SuspendCycleCountdown` 暂停轮次。通过 `mechanics.currency_wars_revival` 安装复活倒计时，个人正罚时要求场景已安装倒计时。
 - 传统召唤物直接配置 `speed`。状态随 `turn_ticks_on_actor` 指定的执行者计时，灼烧采用火属性持续伤害。弹射和盾量上限都接受表达式，固定值使用常量。

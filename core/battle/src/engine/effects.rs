@@ -371,6 +371,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::Speed { .. }
                 | Effect::SetLocalVariable { .. }
                 | Effect::SetDynamicValue { .. }
+                | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
                 | Effect::WithDynamicScope { .. }
@@ -628,6 +629,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
             Effect::GainPunchlines { amount } => {
                 self.gain_punchlines(Some(actor), action, amount)?
+            }
+            Effect::GainDynamicPunchlines { ref amount } => {
+                let gain = self.evaluate(actor, amount)?;
+                self.gain_punchlines(Some(actor), action, gain)?;
+            }
+            Effect::SpendPunchlines { amount, ref result } => {
+                let paid = self.independents.punchlines.floor().min(f64::from(amount));
+                self.independents.punchlines -= paid;
+                self.write_dynamic_value(actor, actor, result, paid)?;
             }
             Effect::ExtraMoment { punchlines } => {
                 if !punchlines.is_finite()

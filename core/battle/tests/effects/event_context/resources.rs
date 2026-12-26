@@ -584,3 +584,47 @@ fn nested_punchlines_keep_the_outer_total() {
     close(state(&r, UnitId(2)).dynamic_values[&"outer".into()], 3.);
     close(state(&r, UnitId(1)).energy, 8.);
 }
+
+#[test]
+fn spending_punchlines_records_whole_points_and_refunds_through_the_shared_event() {
+    for (initial, taken, total) in [(0., 0., 1.), (2.5, 2., 5.5), (5., 3., 9.)] {
+        let mut s = scene(vec![
+            Effect::GainPunchlines { amount: initial },
+            Effect::SpendPunchlines {
+                amount: 3,
+                result: "paid".into(),
+            },
+            Effect::GainDynamicPunchlines {
+                amount: E::Multiply {
+                    left: num(2.).into(),
+                    right: E::Variable { key: "paid".into() }.into(),
+                },
+            },
+            Effect::GainPunchlines { amount: 1. },
+        ]);
+        s.mechanics.register_trigger(hook(
+            UnitId(2),
+            BattleEvent::PunchlinesGained,
+            vec![reward(1.), record("total", EventValue::PunchlineTotal)],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).dynamic_values[&"paid".into()], taken);
+        let listener = state(&r, UnitId(2));
+        close(listener.energy, if taken > 0. { 3. } else { 1. });
+        close(listener.dynamic_values[&"total".into()], total);
+    }
+}
+#[test]
+fn spending_from_an_empty_pool_overwrites_a_previous_result() {
+    let spend = Effect::SpendPunchlines {
+        amount: 1,
+        result: "paid".into(),
+    };
+    let s = scene(vec![
+        Effect::GainPunchlines { amount: 1. },
+        spend.clone(),
+        spend,
+    ]);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).dynamic_values[&"paid".into()], 0.);
+}
