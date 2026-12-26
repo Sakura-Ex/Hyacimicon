@@ -105,21 +105,24 @@ fn personal_buff(
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<Effect, String> {
-    wearer_buff(
+    add_buff(
         scene,
         id,
         vec![PropertyChange { property, value }],
         max_stacks,
         lifetime,
+        Target::SelfUnit,
     )
 }
 
-fn wearer_buff(
+/// 同一来源独立计层。接收者可以是穿戴者本人，也可以是效果选中的队友。
+fn add_buff(
     scene: &mut Scenario,
     id: String,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     lifetime: Option<Lifetime>,
+    target: Target,
 ) -> Result<Effect, String> {
     let definition = ModifierDefinition {
         stack_mode: if max_stacks == 1 {
@@ -138,7 +141,7 @@ fn wearer_buff(
     Ok(Effect::AddModifier {
         id,
         stacks: number(1.0),
-        target: Target::SelfUnit,
+        target,
     })
 }
 
@@ -159,7 +162,7 @@ fn share_with_memosprite(
             value: number(1.0),
         },
     ];
-    let buff = wearer_buff(scene, id.clone(), properties, 1, None)?;
+    let buff = add_buff(scene, id.clone(), properties, 1, None, Target::SelfUnit)?;
     let rules = &mut scene.mechanics;
     for sprite in rules.memosprites.iter().filter(|m| m.owner == owner) {
         rules.memosprite_status_links.push(MemospriteStatusLink {
@@ -307,7 +310,7 @@ assert_eq!(scene.mechanics.modifier_definitions.len(), before);
         let planar = self.planar_buffs(scene, wearer, team)?;
         self.install_cavern_buff(scene, wearer)?;
         if let Some(id) = passive {
-            let buff = wearer_buff(scene, id, properties, 1, None)?;
+            let buff = add_buff(scene, id, properties, 1, None, Target::SelfUnit)?;
             opening(scene, owner, EnterBattle::GlobalBuff, vec![buff]);
         }
         self.planar_triggers(scene, owner, planar)?;

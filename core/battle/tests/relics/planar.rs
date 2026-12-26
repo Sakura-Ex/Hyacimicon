@@ -619,3 +619,78 @@ fn star_launch_requires_the_wearer_and_another_express_participant() {
         close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
     }
 }
+
+#[test]
+fn lushaka_follows_the_first_slot_and_revokes_only_the_dead_wearers_share() {
+    // 阵容下标 1 在第一个编队格时，以该队员白值 50 计算。面板另有固定攻击 60。
+    for (wearer_first, second_set, dies, expected) in [
+        (true, false, false, 110.),
+        (false, false, false, 116.),
+        (false, true, false, 122.),
+        (false, true, true, 116.),
+    ] {
+        let account = trial("synthetic-outer", "317", 150., &[]);
+        let mut s = with_panel(&account, None);
+        let mut first = unit(UnitId(1), 200.);
+        first.stats.attack = 110.;
+        first.actions[0].effects = vec![personal_shield(Scale::Attack)];
+        s.allies.push(first);
+        s.allies.push(unit(UnitId(2), 80.));
+        crate::common::number_enemies(&mut s);
+        s.mechanics.base_attack.insert(UnitId(1), 50.);
+        let slots = if wearer_first { [0, 1, 2] } else { [1, 0, 2] };
+        s.mechanics.ally_positions = slots
+            .map(|slot| BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            })
+            .into();
+        let wearer = &account.characters[0];
+        let counts = wearer.relics.set_counts(&account.owned_relics).unwrap();
+        let loadout = RelicLoadout {
+            counts: &counts,
+            energy_regeneration_rate: wearer.panel.energy_regeneration_rate,
+            effect_hit_rate: wearer.panel.effect_hit_rate,
+        };
+        loadout.install(&mut s, 0).unwrap();
+        if second_set {
+            loadout.install(&mut s, 2).unwrap();
+        }
+        s.allies[0].actions[0].energy_gain = 20.;
+        if dies {
+            s.allies[0].initial_hp = 1.;
+            s.waves[0][0].stats.speed = 250.;
+            s.waves[0][0].actions[0].effects = vec![damage(100., Target::EnemyLowestHp)];
+        }
+        s.max_actions = 2;
+        let result = settle(&s);
+        close(state(&result, UnitId(1)).shield, expected);
+        if dies {
+            close(state(&result, UnitId(0)).hp, 0.);
+        } else {
+            close(state(&result, UnitId(0)).energy, 21.);
+        }
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn lushaka_checks_the_recipients_base_attack_before_installing() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 120.), unit(UnitId(1), 100.)],
+        vec![vec![unit(UnitId(2), 20.)]],
+    );
+    let before = serde_json::to_value(&s).unwrap();
+    let gear = RelicLoadout {
+        counts: &BTreeMap::from([("104", 4), ("317", 2)]),
+        energy_regeneration_rate: 1.05,
+        effect_hit_rate: 0.,
+    };
+    assert_eq!(
+        gear.install(&mut s, 1).unwrap_err(),
+        "missing or invalid base attack for first character 0"
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    s.mechanics.base_attack.insert(UnitId(0), 10.);
+    gear.install(&mut s, 1).unwrap();
+}

@@ -1,8 +1,8 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
 use super::{
-    number, on_owner, opening, opening_if, personal_buff, require_base, share_with_memosprite,
-    when, RelicLoadout, RelicTeammate,
+    add_buff, number, on_owner, opening, opening_if, personal_buff, require_base,
+    share_with_memosprite, when, RelicLoadout, RelicTeammate,
 };
 use crate::{
     expression::Expression,
@@ -72,6 +72,7 @@ pub(super) struct PlanarBuffs {
     differentiator: Option<String>,
     sigonia: Option<String>,
     izumo: Option<String>,
+    lushaka: Option<(String, UnitId)>,
     bone: Option<String>,
     tree: Option<String>,
     livestream: Option<String>,
@@ -100,6 +101,16 @@ impl RelicLoadout<'_> {
         let pan_cosmic = personal("303")?;
         if pan_cosmic.is_some() {
             require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
+        }
+        let lushaka = personal("317")?.and_then(|id| {
+            first_character(scene)
+                .filter(|&first| first != owner)
+                .map(|first| (id, first))
+        });
+        if let Some((_, first)) = &lushaka {
+            require_base(scene.mechanics.base_attack.get(first), "attack", *first).map_err(
+                |_| format!("missing or invalid base attack for first character {first}"),
+            )?;
         }
         let mut izumo = personal("314")?;
         let mut star = personal("327")?;
@@ -131,6 +142,7 @@ impl RelicLoadout<'_> {
             differentiator: personal("305")?,
             sigonia: personal("313")?,
             izumo,
+            lushaka,
             bone: personal("319")?,
             tree: personal("320")?,
             livestream: personal("324")?,
@@ -204,6 +216,37 @@ impl RelicLoadout<'_> {
                     personal_buff(scene, id, Property::Bonus(stat), number(amount), 1, None)?;
                 opening(scene, owner, EnterBattle::CharacterBuff, vec![buff]);
             }
+        }
+        if let Some((id, first)) = buffs.lushaka {
+            use crate::model::{TargetArea, TargetSelection, TargetSide};
+
+            let buff = add_buff(
+                scene,
+                id.clone(),
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: number(0.12),
+                }],
+                1,
+                None,
+                Target::ContextTarget,
+            )?;
+            let mut selection = TargetSelection::new(TargetSide::Friendly);
+            selection.area = TargetArea::AllyIncludingUnselectable(first);
+            opening(
+                scene,
+                owner,
+                EnterBattle::CharacterBuff,
+                vec![Effect::WithTargets {
+                    selection,
+                    effects: vec![buff],
+                }],
+            );
+            scene.mechanics.register_trigger(on_owner(
+                owner,
+                BattleEvent::Death,
+                Effect::RevokeModifier { id },
+            ));
         }
         // 谧宁拾骨地按穿戴者当前生命上限判定，忆灵的生命上限不参与。
         if let Some(id) = buffs.bone {
@@ -367,4 +410,22 @@ fn livestream(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), Str
         },
     ));
     Ok(())
+}
+
+/// 露莎卡只选阵列中的参战角色。前排优先，同排从左到右，未填格号时沿用阵容顺序。
+fn first_character(scene: &Scenario) -> Option<UnitId> {
+    use crate::model::{BattlePosition, BattleRow};
+
+    scene
+        .participants()
+        .filter_map(|(i, unit)| {
+            let row = scene.mechanics.line_row(i)?;
+            let slot = match scene.mechanics.ally_positions.get(i) {
+                Some(BattlePosition::Line { slot, .. }) => *slot,
+                _ => i,
+            };
+            Some(((row == BattleRow::Back, slot), unit.id))
+        })
+        .min_by_key(|&(order, _)| order)
+        .map(|(_, id)| id)
 }
