@@ -1259,3 +1259,33 @@ fn matrix_pays_each_direct_holder_once_but_not_the_caster_or_split_portion() {
         );
     }
 }
+
+#[test]
+fn back_matrix_counts_a_front_sprite_once_per_attack_and_skips_back_sprites() {
+    for (row, count) in [(Front, 2.), (Back, 1.)] {
+        for (rank, energy) in [(0, 6.), (4, 11.)] {
+            let mut s = raw(Back, 1);
+            enemy(&mut s, 10., Target::AllEnemies);
+            let id = UnitId(3);
+            s.mechanics.memosprites.push(Memosprite {
+                owner: ALLY_A,
+                unit: unit(id, 1.),
+                position: BattlePosition::Line { row, slot: 1 },
+                dismiss_on_owner_death: true,
+                currency_wars: Some(CurrencyWarsPanel {
+                    row,
+                    ..Default::default()
+                }),
+            });
+            s.mechanics.register_trigger(Trigger::new(
+                ALLY_A,
+                BattleEvent::BattleStart,
+                vec![Effect::SummonMemosprite { id }],
+            ));
+            let mut b = build(120802);
+            b.eidolons = rank;
+            let r = simulate(&setup(s, b), 42).unwrap();
+            close(state(&r, FU_XUAN).energy, count * energy * 1.14);
+        }
+    }
+}

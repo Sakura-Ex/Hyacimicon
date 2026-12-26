@@ -21,10 +21,10 @@ const REGEN: ModifierKey = ModifierKey::new("fu_xuan.guardian");
 const BUFF: ModifierKey = ModifierKey::new("fu_xuan.huitian_bonus");
 const RESCUE: ActionKey = ActionKey::new("fu_xuan.rescue");
 
-fn front(effects: Vec<Effect>) -> Effect {
+fn front(area: TargetArea, effects: Vec<Effect>) -> Effect {
     Effect::WithTargets {
         selection: TargetSelection {
-            area: TargetArea::RosterRow(BattleRow::Front),
+            area,
             ..TargetSelection::new(TargetSide::Friendly)
         },
         effects,
@@ -141,7 +141,7 @@ fn opening(
             HP.set(mul(Expr::MaxHp, [0.03, 0.06, 0.09][i] + 0.03 * layers)),
             apply(TEAM, AllAllies),
             apply(REGEN, SelfUnit),
-            front(line.clone()),
+            front(TargetArea::RosterRow(BattleRow::Front), line.clone()),
         ],
     );
     listen(
@@ -150,7 +150,10 @@ fn opening(
         false,
         vec![when(
             vec![Condition::EventTargetInTeam],
-            vec![apply(TEAM, EventTarget), front(line)],
+            vec![
+                apply(TEAM, EventTarget),
+                front(TargetArea::RosterRow(BattleRow::Front), line),
+            ],
         )],
     );
     listen(
@@ -203,6 +206,27 @@ pub(crate) fn install(
     scene
         .register_team_damage_share(MATRIX.name(), matrix, weighted.then_some(0.6))
         .map_err(conflict)?;
+    let energy = if input.eidolons >= 4 { 11. } else { 6. };
+    listen(
+        scene,
+        BattleEvent::UnitAttacked,
+        false,
+        vec![when(
+            vec![
+                Condition::EventTargetInTeam,
+                Condition::EventTargetOnRow {
+                    row: BattleRow::Front,
+                },
+                Condition::Not {
+                    condition: Condition::EventTargetIsCharacter.into(),
+                },
+            ],
+            vec![Effect::RegenerateEnergy {
+                amount: n(energy),
+                target: SelfUnit,
+            }],
+        )],
+    );
     base::passives(
         scene,
         input,
@@ -221,13 +245,16 @@ pub(crate) fn install(
     opening(scene, input, i, shield)?;
     // 开场先取得回天次数并施加穷观阵，再按入场后的生命比例锁定患者。
     scene.add_wave_opening(priority::EnterBattle::CharacterBuff, vec![rescue_request()]);
-    let heal = front(vec![Effect::DynamicHeal {
-        amount: add(
-            mul(Expr::MaxHp, [0.04, 0.06, 0.08][i]),
-            n([120., 180., 240.][i]),
-        ),
-        target: ContextTarget,
-    }]);
+    let heal = front(
+        TargetArea::RowIncludingUnselectable(BattleRow::Front),
+        vec![Effect::DynamicHeal {
+            amount: add(
+                mul(Expr::MaxHp, [0.04, 0.06, 0.08][i]),
+                n([120., 180., 240.][i]),
+            ),
+            target: ContextTarget,
+        }],
+    );
     scene.set_actions(vec![
         base::ultimate(input, [1.2, 1.5, 2.16][i], [4., 4., 5.][i], 0., vec![heal]),
         insert,
