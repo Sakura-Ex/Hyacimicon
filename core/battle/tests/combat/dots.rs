@@ -304,6 +304,11 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
         .retain(|id, _| *id == UnitId(0));
     s.mechanics.element_profiles.insert(UnitId(1), enemy);
     let r = simulate(&s, 1).unwrap();
+    // 只引爆击破灼烧，前置事件导致复活时取消本跳。
+    let mut break_only = s.clone();
+    break_only.max_av = 75.;
+    break_only.allies[0].actions[0].effects.remove(0);
+    check_before_dot_revive(break_only, UnitId(1));
     // 技能灼烧和击破灼烧各引爆一次、自然跳两次。通用自然跳伤事件只统计技能。
     for (event, amount) in [
         (BattleEvent::BeforeBurnDamage, 1.),
@@ -496,4 +501,34 @@ fn independent_base_dots_keep_each_amount_through_detonation_and_expire() {
     let r = simulate(&s, 1).unwrap();
     close(state(&r, UnitId(3)).hp, 940.);
     assert!(state(&r, UnitId(3)).modifiers.is_empty());
+}
+
+#[test]
+fn before_dot_revive_cancels_the_pending_hit() {
+    let mut s = scene();
+    s.allies[2].actions[0].effects = vec![detonate(1., None)];
+    check_before_dot_revive(s, UnitId(3));
+}
+
+fn check_before_dot_revive(mut s: Scenario, victim: UnitId) {
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(victim.into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDotHit,
+            vec![Effect::TrueDamage {
+                amount: Expression::Constant { value: 1500. },
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, victim).revivals_left, 0);
+    close(state(&r, victim).hp, 500.);
 }

@@ -164,6 +164,10 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut hit = calculate(self, victim)?;
         hit.burn = tick.burn;
+        // 分摊前确认前置事件没有结束当前生命，避免旧伤害流入新生命或分摊者。
+        if !self.before_dot_hit(source.into(), victim, id)? {
+            return Ok(());
+        }
         let previous_type = self.damage_attack_type.replace(AttackType::Dot);
         let previous_element = self.damage_element.replace(dot.element);
         let result = self

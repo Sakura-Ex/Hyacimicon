@@ -837,11 +837,12 @@ impl<F: DamageFormula> State<'_, F> {
         source: Source,
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let event = BattleEvent::BeforeDotHit;
         if !self.listeners.observes(event) {
-            return Ok(());
+            return Ok(true);
         }
+        let lives = self.units[victim.index()].revivals_left;
         self.dispatch_event(
             event,
             Some(victim.into()),
@@ -852,7 +853,9 @@ impl<F: DamageFormula> State<'_, F> {
                 target: Some(victim),
                 change: EventResult::None,
             },
-        )
+        )?;
+        let target = &self.units[victim.index()];
+        Ok(target.alive() && target.revivals_left == lives)
     }
 
     fn apply_hit(
@@ -864,9 +867,6 @@ impl<F: DamageFormula> State<'_, F> {
         origin: DamageOrigin,
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
         let kind = self.source_attack_type(actor);
-        if kind == AttackType::Dot && !matches!(origin, DamageOrigin::Shared) {
-            self.before_dot_hit(actor, victim, action)?;
-        }
         let (mut report, broken) =
             self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
         match origin {
