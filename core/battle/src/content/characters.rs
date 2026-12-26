@@ -7,6 +7,7 @@ use crate::{
 pub(crate) mod abundance {
     pub(crate) mod bailu;
     pub(crate) mod huohuo;
+    pub(crate) mod lingsha;
     pub(crate) mod luocha;
     pub(crate) mod natasha;
 

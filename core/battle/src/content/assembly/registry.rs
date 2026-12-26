@@ -624,6 +624,21 @@ const JIAOQIU: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::content::characters::nihility::jiaoqiu::install,
 };
+const LINGSHA: CharacterRegistration = CharacterRegistration {
+    id: 1222,
+    #[cfg(feature = "diagnostics")]
+    name: "灵砂",
+    growth: STANDARD,
+    base_id: 1222,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: crate::content::characters::abundance::lingsha::install,
+};
 const HUOHUO: CharacterRegistration = CharacterRegistration {
     id: 1217,
     #[cfg(feature = "diagnostics")]
@@ -1069,6 +1084,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 50.,
         install: crate::content::currency_wars::characters::nihility::jiaoqiu::install,
         ..JIAOQIU
+    },
+    LINGSHA,
+    CharacterRegistration {
+        id: 122202,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 55.,
+        install: crate::content::currency_wars::characters::abundance::lingsha::install,
+        ..LINGSHA
     },
     HUOHUO,
     CharacterRegistration {

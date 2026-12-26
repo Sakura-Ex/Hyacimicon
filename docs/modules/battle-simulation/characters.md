@@ -125,10 +125,15 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [049 托帕&账账](../../../core/battle/tests/currency_wars/topaz.rs) | 巡猎 1112、S2 前后台 111202 一至四星，负债证明、被执行、账账独立行动、强化次数及相邻目标伤害 |
 | [050 景元](../../../core/battle/tests/currency_wars/jing_yuan.rs) | 智识 1204、S2 前后台 120402 一至四星，神君逐段弹射、同波补位与跨波续击、召唤羁绊与奇缘星魂 |
 | [051 桂乃芬](../../../core/battle/tests/currency_wars/guinaifen.rs) | 虚无 1210、S2 前后台 121002 一至四星，灼烧引爆、吞火、弹射扩散与燎印 |
+| [052 灵砂](../../../core/battle/tests/currency_wars/lingsha.rs) | 丰饶 1222、S2 前后台 122202 一至四星，浮元行动轴、驱散、急救与醇醉 |
 
 桂乃芬的终结技引爆技能和击破灼烧，保留剩余回合。四魂按本人施加的灼烧回能，分摊给其他目标的份额不重复回能。S2 前台普攻的行迹与攻击结束时的赋能分别判定燎印，同一次战技的多段弹射对每名受击者只判定一次赋能。
 
 以上按 4.8.0（1d1c113d0）的 Guinaifen、HimekoNova 和强化 Jingliu 技能、星魂、前后台配置与 Ability 核对。桂乃芬三星小队攻击力采用前后台配置的 90%。技能说明可对照[桂乃芬本体](https://srl.keqingmains.com/characters/fire/guinaifen)、[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/桂乃芬)、[姬子·启行赛季说明](https://sr.mihoyo.com/news/165186?nav=news)与[强化镜流机制](https://hsr.keqingmains.com/e/jingliu/)。
+
+灵砂本体的浮元自然行动消耗一次次数，战技补充三次，最多五次。终结技让已在场的浮元行动提前 100%。S2 的浮元常驻，终结技直接插入追击。浮元附加攻击优先选择有火弱点且仍有韧性的敌人，其次选择有火弱点的敌人，最后在存活敌人中随机选择。六魂各段重新选敌。
+
+按 4.8.0（1d1c113d0）的 Lingsha、Fuxuan、Rappa 技能、星魂与前后台 Ability 核对。符玄的阵按直接受击的持有者回能，分摊伤害不重复触发。乱破强化普攻前两段独立选敌，第三段自动群攻。灵砂双急救的同次攻击顺序已用模拟用例固定，仍待实战录像核对。可对照[灵砂机制](https://hsr.keqingmains.com/q/lingsha-quickguide/)、[货币战争灵砂](https://wiki.biligame.com/sr/货币战争/灵砂)、[符玄](https://wiki.biligame.com/sr/符玄)和[乱破](https://www.prydwen.gg/star-rail/characters/rappa)。
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 

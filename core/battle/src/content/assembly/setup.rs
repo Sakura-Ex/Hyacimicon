@@ -106,6 +106,15 @@ impl CharacterSetup<'_> {
         &self.allies[self.index]
     }
 
+    /// 读取持有者的基础攻击力。场景未拆分白值时使用初始面板攻击力。
+    pub(crate) fn owner_base_attack(&self) -> f64 {
+        self.mechanics
+            .base_attack
+            .get(&self.owner())
+            .copied()
+            .unwrap_or(self.unit().stats.attack)
+    }
+
     pub(crate) fn allies(&self) -> &[Unit] {
         self.allies
     }
@@ -166,6 +175,18 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn add_action(&mut self, action: Action) {
         self.allies[self.index].actions.push(action);
+    }
+
+    /// 登记可由效果控制出场与退场的召唤物。active 指定其初始在场状态。
+    pub(crate) fn add_controlled_summon(
+        &mut self,
+        summon: TraditionalSummon,
+        active: bool,
+    ) -> Result<(), String> {
+        let id = summon.id.clone();
+        self.add_summon(summon)?;
+        self.mechanics.controlled_summons.insert(id, active);
+        Ok(())
     }
 
     /// 登记到当前角色，保留原事件主体。归属冲突由装队事务统一报告并回滚。

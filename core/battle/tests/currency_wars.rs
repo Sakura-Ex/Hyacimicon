@@ -38,6 +38,7 @@ mod jing_yuan;
 mod jingliu;
 mod kafka;
 mod lineup;
+mod lingsha;
 mod luocha;
 mod mydei;
 mod natasha;
