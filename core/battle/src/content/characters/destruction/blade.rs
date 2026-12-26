@@ -1,7 +1,10 @@
-//! 4.7 Avatar_Advanced_Ren_00_Ability，技能 1120501–08、行迹 11205101–03、星魂 1120501–06。
+//! 4.8.0 Avatar_Advanced_Ren_00_Ability，技能 1120501–08、行迹 11205101–03、星魂 1120501–06。
 pub(crate) use crate::content::characters::skill_growth_steps as growth;
 use crate::{
-    content::characters::n,
+    content::characters::{
+        n,
+        support::{change as property, grant, has, when},
+    },
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -10,14 +13,17 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-const HELL: &str = "blade.hellscape";
+pub(crate) const BASIC: ActionKey = ActionKey::new("blade.basic");
+const SKILL: ActionKey = ActionKey::new("blade.skill");
+pub(crate) const ULT: ActionKey = ActionKey::new("blade.ultimate");
+pub(crate) const FOLLOW: ActionKey = ActionKey::new("blade.follow");
+const HELL: ModifierKey = ModifierKey::new("blade.hellscape");
 const LOSS: VariableKey = VariableKey::new(0, "blade.loss");
 /// 本体和玩法前后台的追击监听共用同一充能槽。
 pub(crate) const CHARGE: VariableKey = VariableKey::new(1, "blade.charge");
 const CHARGED: VariableKey = VariableKey::new(2, "blade.charged_this_attack");
-const FOLLOW: &str = "blade.follow";
-const E4: &str = "blade.e4";
-const TRACES: &str = "blade.traces";
+const E4: ModifierKey = ModifierKey::new("blade.e4");
+const TRACES: ModifierKey = ModifierKey::new("blade.traces");
 
 fn mul(value: Expr, factor: f64) -> Expr {
     Expr::Multiply {
@@ -29,20 +35,6 @@ fn plus(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
         right: right.into(),
-    }
-}
-fn apply(id: &str) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        stacks: n(1.),
-        target: SelfUnit,
-    }
-}
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
     }
 }
 pub(crate) fn consume(ratio: f64) -> Effect {
@@ -120,13 +112,13 @@ pub(crate) fn splash(effects: Vec<Effect>) -> Effect {
 
 fn skill() -> Action {
     Action {
-        id: "blade.skill".into(),
+        id: SKILL.into(),
         kind: ActionKind::Skill,
         sp_cost: 1,
         sp_gain: 0,
         energy_cost: 0.,
         energy_gain: 0.,
-        effects: vec![consume(0.3), apply(HELL), Effect::ContinueTurn],
+        effects: vec![consume(0.3), grant(HELL, SelfUnit), Effect::ContinueTurn],
     }
 }
 
@@ -173,17 +165,14 @@ fn basic(input: &CharacterBuild) -> Action {
         target: SelfUnit,
     });
     Action {
-        id: "blade.basic".into(),
+        id: BASIC.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
         sp_gain: 0,
         energy_cost: 0.,
         energy_gain: 0.,
         effects: vec![Effect::Conditional {
-            condition: Condition::HasModifier {
-                id: HELL.into(),
-                target: SelfUnit,
-            },
+            condition: has(HELL, SelfUnit),
             then_effects: enhanced,
             else_effects: normal,
         }],
@@ -221,7 +210,7 @@ fn ultimate(input: &CharacterBuild) -> Action {
     });
     effects.push(Effect::AttackFinish);
     Action {
-        id: "blade.ultimate".into(),
+        id: ULT.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -281,7 +270,7 @@ fn follow(input: &CharacterBuild) -> Action {
 /// 满充能追击由持续条件维护，免费追击仍逐次响应低血量事件。
 pub(crate) fn charged_watch(
     limit: f64,
-    action: &str,
+    action: ActionKey,
 ) -> (Condition, crate::content::prelude::PersistentResponse) {
     (
         charge_ready(limit),
@@ -299,12 +288,8 @@ fn charge_ready(limit: f64) -> Condition {
     }
 }
 
-fn request_follow(limit: f64) -> Effect {
-    request_charged_follow(limit, FOLLOW)
-}
-
 /// 本体与玩法共用的满充能检查。动作成功执行后才清空充能。
-pub(crate) fn request_charged_follow(limit: f64, action: &str) -> Effect {
+pub(crate) fn request_charged_follow(limit: f64, action: ActionKey) -> Effect {
     when(
         Condition::All {
             conditions: vec![
@@ -329,7 +314,7 @@ fn charge(limit: f64) -> Effect {
         },
         vec![
             CHARGE.set(plus(CHARGE.read(), n(1.))),
-            request_follow(limit),
+            request_charged_follow(limit, FOLLOW),
         ],
     );
     // 一次攻击可含多段，同一动作也可连续发起多次攻击。耗血和持续伤害各自结算。
@@ -381,7 +366,7 @@ fn hp_loss(input: &CharacterBuild, limit: Option<f64>) -> Vec<Effect> {
                     },
                 ],
             },
-            vec![apply(E4)],
+            vec![grant(E4, SelfUnit)],
         ));
     }
     if let Some(limit) = limit {
@@ -390,23 +375,16 @@ fn hp_loss(input: &CharacterBuild, limit: Option<f64>) -> Vec<Effect> {
     effects
 }
 
-fn property(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
-    }
-}
-
 fn register(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 max_stacks,
@@ -454,14 +432,8 @@ pub(crate) fn install(
     }
     let limit = (!replacement).then_some(if input.eidolons >= 6 { 4. } else { 5. });
     let trigger = |event, subject, effects| Trigger {
-        owner: owner.into(),
-        event,
         subject,
-        effects,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
+        ..Trigger::new(owner, event, effects)
     };
     scene.add_trigger(trigger(
         BattleEvent::HpLost,
@@ -499,11 +471,11 @@ pub(crate) fn install(
     }
     if !traces.is_empty() {
         register(scene, TRACES, traces, 1, None)?;
-        opening.push(apply(TRACES));
+        opening.push(grant(TRACES, SelfUnit));
         scene.add_trigger(trigger(
             BattleEvent::Revive,
             Some(owner.into()),
-            vec![apply(TRACES)],
+            vec![grant(TRACES, SelfUnit)],
         ));
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
@@ -516,7 +488,7 @@ pub(crate) fn install(
     let mut actions = vec![skill(), basic(input)];
     if let Some(limit) = limit {
         actions.extend([ultimate(input), follow(input)]);
-        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
         for event in [
             BattleEvent::BeforeBeingAttacked,
             BattleEvent::AfterBeingAttacked,

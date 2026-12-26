@@ -1,8 +1,12 @@
-//! 4.7 S2 后台刃 120502。dfdfe3337 的 GridFightRoleStar、BackBESkillConfig、
+//! 4.8.0 S2 后台刃 120502。1d1c113d0 的 GridFightRoleStar、BackBESkillConfig、
 //! BackRoleRank、RankAttachment 和 BattleEvent_GridFight_S2_Ren_00 的 Ability、Config。
 use crate::{
-    content::characters::destruction::blade::{
-        charged_watch, consume, hit, request_charged_follow, splash, CHARGE,
+    content::characters::{
+        destruction::blade::{
+            charged_watch, consume, hit, request_charged_follow, splash, BASIC, CHARGE, FOLLOW, ULT,
+        },
+        n,
+        support::{change as bonus, grant as apply, when},
     },
     content::prelude::*,
     expression::{Expression as Expr, TargetHealthField},
@@ -11,21 +15,15 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-const BASIC: &str = "blade.basic";
-const ULT: &str = "blade.ultimate";
-const FOLLOW: &str = "blade.follow";
 const SNAPSHOT: VariableKey = VariableKey::new(3, "blade.back.loss_snapshot");
 const TOTAL: VariableKey = VariableKey::new(0, "blade.back.front_loss");
 const PENDING: VariableKey = VariableKey::new(2, "blade.back.pending_ultimate");
 const ABOVE: VariableKey = VariableKey::new(4, "blade.back.above_half");
-const PASSIVE: &str = "blade.back.passive";
-const REVIVE: &str = "blade.back.revive";
-const RECOVER: &str = "blade.back.recover";
-const RANK4: &str = "blade.back.rank4";
+const PASSIVE: ModifierKey = ModifierKey::new("blade.back.passive");
+const REVIVE: ModifierKey = ModifierKey::new("blade.back.revive");
+const RECOVER: ActionKey = ActionKey::new("blade.back.recover");
+const RANK4: ModifierKey = ModifierKey::new("blade.back.rank4");
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
@@ -45,24 +43,10 @@ fn cmp(left: Expr, comparison: Comparison, right: Expr) -> Condition {
         right,
     }
 }
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
 fn hp() -> Expr {
     Expr::TargetHealth {
         target: SelfUnit,
         field: TargetHealthField::Hp,
-    }
-}
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
     }
 }
 fn actions(input: &CharacterBuild, i: usize, cost: f64) -> [Action; 3] {
@@ -136,7 +120,7 @@ fn actions(input: &CharacterBuild, i: usize, cost: f64) -> [Action; 3] {
         ));
     }
     follow.extend([Effect::AttackFinish, CHARGE.set(n(0.))]);
-    let action = |id: &str, kind, energy_cost, effects| Action {
+    let action = |id: ActionKey, kind, energy_cost, effects| Action {
         id: id.into(),
         kind,
         sp_cost: 0,
@@ -174,6 +158,7 @@ fn record(field: EventValue) -> Effect {
 }
 
 // 1670–1872 行动开始清零，结束时将两项合计转为一次耗血，上限按本次行动计算。
+/// 按生命上限换算本次行动累积的代偿消耗，单次最多扣除生命上限的四分之一。
 fn settle() -> Effect {
     let steps = Expr::Floor {
         value: Expr::Divide {
@@ -284,13 +269,6 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
     effects
 }
 
-fn bonus(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
-    }
-}
-
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -310,10 +288,10 @@ pub(crate) fn install(
     if rank4 {
         scene.set_variable(ABOVE, 1.)?;
     }
-    let mut register = |id: &str, properties, max_stacks| -> Result<(), String> {
+    let mut register = |id: ModifierKey, properties, max_stacks| -> Result<(), String> {
         scene
             .register_modifier(
-                id,
+                id.name(),
                 ModifierDefinition {
                     properties,
                     max_stacks,
@@ -370,7 +348,7 @@ pub(crate) fn install(
     };
     let opening = vec![consume(0.5), apply(PASSIVE, SelfUnit)];
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
-    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     scene.add_triggers([
         trigger(BattleEvent::Revive, Some(owner), opening),
         trigger(BattleEvent::HpLost, Some(owner), on_loss(cap, rank4)),
@@ -422,7 +400,11 @@ pub(crate) fn install(
         ));
     }
     // 回满时若全体敌人暂时不可选，恢复后先让终结技截取失血，再结算追击耗血。
-    scene.set_insert_action_priority(RequestKind::FreeUltimate, ULT, InsertActionPriority::Chain);
+    scene.set_insert_action_priority(
+        RequestKind::FreeUltimate,
+        ULT.name(),
+        InsertActionPriority::Chain,
+    );
     scene.add_persistent_listener(
         ultimate_ready(),
         PersistentResponse::FreeUltimate { action: ULT.into() },
@@ -430,7 +412,7 @@ pub(crate) fn install(
     let (condition, response) = charged_watch(cap, FOLLOW);
     scene.add_persistent_listener(condition, response);
     scene
-        .set_insert_ability_priority(RECOVER, InsertAbilityPriority::RecoverSelf)
+        .set_insert_ability_priority(RECOVER.name(), InsertAbilityPriority::RecoverSelf)
         .permission = InsertPermission::Alive;
     scene.set_automatic();
     scene.set_trigger_only_ultimate();

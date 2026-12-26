@@ -1,4 +1,4 @@
-//! 018 刃。固定生命上限 1000，排除暴击、抗性、幸运一击，分别核对三种形态。
+//! 4.8 018 刃。固定生命上限 1000，排除暴击、抗性、幸运一击，分别核对三种形态。
 use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
@@ -355,6 +355,18 @@ fn back_low_hp_recovers_then_uses_a_free_ultimate_and_resets_loss() {
         close(u.accumulated_hp_loss, 0.);
         close(loss(&r, 0), (2000. + 1.6 * 1000.) * 1.75 * 1.5 * 1.5);
         close(u.energy, energy);
+    }
+}
+
+#[test]
+fn front_wave_start_rechecks_low_hp_before_an_ally_moves() {
+    for (hp, expected) in [(10.1, 900.), (10.2, 10.2)] {
+        let mut s = scene(build(120502), Front, 1);
+        s.allies[1].initial_hp = hp;
+        peer(&mut s, vec![damage(1., Target::AllEnemies)]);
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).hp, expected);
     }
 }
 
@@ -839,5 +851,27 @@ fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
                 close(blade.hp, 900.);
             }
         }
+    }
+}
+
+#[test]
+fn hellscape_branch_keeps_loss_and_charge_on_the_original_instance() {
+    use battle_core::engine::BattleSession;
+    let mut s=scene(build(1205),Front,1);
+    let owner=UnitId(1);
+    let values=s.mechanics.dynamic_values.get_mut(&owner).unwrap();
+    values.insert("blade.loss".into(),25.);
+    values.insert("blade.charge".into(),1.);
+    s.mechanics.dynamic_values.entry(UnitId(0)).or_default().insert("blade.loss".into(),71.);
+    let mut parent=BattleSession::new(&s,42).unwrap();
+    let _=super::next_decision(&mut parent);
+    let child=parent.fork().unwrap();
+    let skill=super::play_steps(&s,child,&[(1,Skill,None)]);
+    let basic=super::play_steps(&s,parent,&[(1,Basic,Some(UnitId(2)))]);
+    for (result,loss,charge) in [(&skill,325.,2.),(&basic,25.,1.)] {
+        let values=&state(result,owner).dynamic_values;
+        close(values[&"blade.loss".into()],loss);
+        close(values[&"blade.charge".into()],charge);
+        close(state(result,UnitId(0)).dynamic_values[&"blade.loss".into()],71.);
     }
 }

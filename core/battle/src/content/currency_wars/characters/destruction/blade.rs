@@ -1,14 +1,14 @@
-//! 4.7 S2 刃 120502。TurnBasedGameData dfdfe3337，GridFightRoleStar、
+//! 4.8.0 S2 刃 120502。TurnBasedGameData 1d1c113d0，GridFightRoleStar、
 //! GridFightFrontSkill 03/04/98/99 和 Avatar_GridFight_S2_Ren_00_Ability。
 
 use crate::{
-    content::characters::destruction::blade as base,
+    content::characters::{destruction::blade as base, n as number, support::when},
     content::prelude::{
-        priority, Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild,
-        CharacterSetup, Comparison, Condition, Effect, HpStepBonus, LimitScope, RequestKind,
-        SupportCost, Target, Trigger, VariableKey,
+        priority, Action, ActionKey, ActionKind, AttackType, BattleEvent, BattleRow,
+        CharacterBuild, CharacterSetup, Comparison, Condition, Effect, HpStepBonus, LimitScope,
+        RequestKind, SupportCost, Target, Trigger, VariableKey,
     },
-    expression::Expression as Expr,
+    expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
@@ -17,24 +17,14 @@ use base::CHARGE;
 
 const CHARGE_LIMIT_KEY: u32 = 12050204;
 const LEFT: VariableKey = VariableKey::new(2, "blade.extra_remaining");
-const EXTRA: &str = "blade.extra";
-const NORMAL: &str = "blade.charged";
+const EXTRA: ActionKey = ActionKey::new("blade.extra");
+const NORMAL: ActionKey = ActionKey::new("blade.charged");
 
-fn number(value: f64) -> Expr {
-    Expr::Constant { value }
-}
 fn change(key: VariableKey, delta: f64) -> Effect {
     key.set(Expr::Add {
         left: Box::new(key.read()),
         right: Box::new(number(delta)),
     })
-}
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
 }
 fn compare(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
@@ -43,7 +33,7 @@ fn compare(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
         right: number(value),
     }
 }
-fn request(id: &str) -> Effect {
+fn request(id: ActionKey) -> Effect {
     Effect::Request {
         kind: RequestKind::FollowUp,
         action: Some(id.into()),
@@ -60,25 +50,48 @@ fn charge_once(effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn on_loss(buff: String, limit: f64) -> Vec<Effect> {
+fn recovery(buff: &str, restore: Effect) -> Vec<Effect> {
     vec![
+        restore,
+        Effect::AddModifier {
+            id: buff.into(),
+            target: Target::SelfUnit,
+            stacks: number(1.),
+        },
         when(
-            Condition::EventHpBelow { fraction: 0.01 },
-            vec![
-                Effect::RestoreEventHp { fraction: 1.0 },
-                Effect::AddModifier {
-                    id: buff,
-                    target: Target::SelfUnit,
-                    stacks: number(1.0),
-                },
-                when(
-                    compare(LEFT, Comparison::Greater, 0.0),
-                    vec![change(LEFT, -1.0), request(EXTRA)],
-                ),
-            ],
+            Condition::All {
+                conditions: vec![
+                    compare(LEFT, Comparison::Greater, 0.),
+                    Condition::HasLivingEnemy,
+                ],
+            },
+            vec![change(LEFT, -1.), request(EXTRA)],
         ),
-        charge(limit),
     ]
+}
+
+/// 在波次或回合开始时复查剩余生命，沿用本回合的免费追击次数。
+fn retry_recovery(buff: &str) -> Effect {
+    when(
+        Condition::Compare {
+            left: Expr::TargetHealth {
+                target: Target::SelfUnit,
+                field: TargetHealthField::Hp,
+            },
+            comparison: Comparison::LessEqual,
+            right: Expr::Multiply {
+                left: Expr::MaxHp.into(),
+                right: number(0.0101).into(),
+            },
+        },
+        recovery(
+            buff,
+            Effect::SetHpFraction {
+                fraction: 1.,
+                target: Target::SelfUnit,
+            },
+        ),
+    )
 }
 
 fn charge(limit: f64) -> Effect {
@@ -96,7 +109,7 @@ pub(crate) struct BladeFront {
     pub(crate) damage_id: String,
     pub(crate) damage: ModifierDefinition,
     pub(crate) actions: [Action; 2],
-    pub(crate) triggers: [Trigger; 2],
+    pub(crate) triggers: [Trigger; 4],
     pub(crate) charged: (Condition, crate::content::prelude::PersistentResponse),
 }
 
@@ -114,6 +127,11 @@ fn build_front(input: &CharacterBuild) -> Result<BladeFront, String> {
         subject: Some(owner.into()),
         ..Trigger::new(owner, event, effects)
     };
+    let retry = retry_recovery(&damage_id);
+    let low_hp = when(
+        Condition::EventHpBelow { fraction: 0.01 },
+        recovery(&damage_id, Effect::RestoreEventHp { fraction: 1. }),
+    );
     Ok(BladeFront {
         support: SupportCost {
             ratio: 0.5,
@@ -147,7 +165,9 @@ fn build_front(input: &CharacterBuild) -> Result<BladeFront, String> {
         },
         triggers: [
             trigger(BattleEvent::TurnStart, vec![LEFT.set(number(2.0))]),
-            trigger(BattleEvent::HpLost, on_loss(damage_id.clone(), limit)),
+            trigger(BattleEvent::HpLost, vec![low_hp, charge(limit)]),
+            Trigger::new(owner, BattleEvent::TurnStart, vec![retry.clone()]),
+            Trigger::new(owner, BattleEvent::WaveStart, vec![retry]),
         ],
         charged: base::charged_watch(limit, NORMAL),
         damage_id,
@@ -162,8 +182,8 @@ fn charge_limit(input: &CharacterBuild) -> f64 {
     }
 }
 
-fn pursuit(input: &CharacterBuild, id: &str, ratio: f64) -> Action {
-    // 4.7 Free 在首段前扣血，Normal 在攻击结束、移除充能后扣血。
+fn pursuit(input: &CharacterBuild, id: ActionKey, ratio: f64) -> Action {
+    // 4.8.0 Free 在首段前扣血，Normal 在攻击结束、移除充能后扣血。
     // 两种追击的自耗仍按录像约定占用本行动充能次数。
     let mut effects = vec![charge_once(vec![])];
     if id == EXTRA {
@@ -235,7 +255,7 @@ fn ultimate(input: &CharacterBuild, multiplier: f64) -> Action {
     });
     effects.push(Effect::AttackFinish);
     Action {
-        id: "blade.ultimate".into(),
+        id: base::ULT.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
