@@ -1,5 +1,6 @@
 //! 蓄力和释放都在一次终结技内完成，按剩余段数与蓄力值验证进展。
 use crate::common::*;
+use battle_core::variables::VariableRegistrar;
 use battle_core::{
     batch::{run_batch, BatchRequest},
     decision::DecisionPoint,
@@ -45,18 +46,24 @@ fn sequence(remaining: f64) -> Scenario {
     ]);
     let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
     s.max_actions = 1;
-    s.mechanics.dynamic_values.insert(
-        "hero".into(),
-        [("remaining".into(), remaining), ("stored".into(), 0.)].into(),
-    );
+    let remaining = s
+        .mechanics
+        .variables_for("hero")
+        .variable("remaining", remaining)
+        .unwrap();
+    let resource = s
+        .mechanics
+        .variables_for("hero")
+        .variable("stored", 0.)
+        .unwrap();
     s.mechanics.charge_sequences.insert(
         "hero".into(),
         ChargeSequence {
             ultimate: "ultimate".into(),
             charge: "charge".into(),
             release: "release".into(),
-            remaining: "remaining".into(),
-            resource: "stored".into(),
+            remaining,
+            resource,
             release_at: 1,
             finish: vec![damage(1., Target::AllEnemies)],
         },
