@@ -387,20 +387,28 @@ fn livestream(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), Str
         comparison: Comparison::GreaterEqual,
         right: number(3.0),
     };
-    // 角色的回合开始监听也可能扣点，新回合的计数必须先于这些监听归零。
-    scene.mechanics.register_trigger_at(
-        crate::model::priority::PhaseOne::StartMark as i32,
-        Trigger::new(owner, BattleEvent::TurnStart, vec![record(number(0.0))]),
-    );
-    scene.mechanics.register_trigger(on_owner(
+    // 状态回调可以先于普通的回合开始监听扣点。两处按能力编号共享一次清零，
+    // 无论谁先到，都保留本回合已经计入的实付。
+    let reset = Effect::Limited {
+        scope: crate::model::LimitScope::NaturalTurn,
+        key: 53241,
+        max_uses: 1,
+        effects: vec![record(number(0.0))],
+    };
+    scene.mechanics.register_trigger(Trigger::new(
         owner,
-        BattleEvent::SkillPointsSpent,
-        Effect::Conditional {
-            condition: below_limit,
-            then_effects: vec![add_cost, when(reached, buff)],
-            else_effects: vec![],
-        },
+        BattleEvent::TurnStart,
+        vec![reset.clone()],
     ));
+    let count = Effect::Conditional {
+        condition: below_limit,
+        then_effects: vec![add_cost, when(reached, buff)],
+        else_effects: vec![],
+    };
+    scene.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        ..Trigger::new(owner, BattleEvent::SkillPointsSpent, vec![reset, count])
+    });
     Ok(())
 }
 

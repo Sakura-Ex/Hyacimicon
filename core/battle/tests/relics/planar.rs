@@ -507,24 +507,43 @@ fn livestream_counts_actual_costs_from_the_wearer_only() {
     }
 }
 
-#[test]
-fn livestream_resets_before_turn_start_costs_in_either_turn() {
+fn check_livestream_turn_start(register: impl Fn(&mut Scenario, UnitId)) {
     use battle_core::mechanics::attributes::Attribute::CritDamage;
-    use priority::PhaseOne;
 
     // 本人行动消耗 2 点。另 1 点也由本人支付，只改变它属于哪个自然回合。
     let account = trial("synthetic-outer", "324", 200., &[]);
+    for (subject, expected) in [(UnitId(0), 98.), (UnitId(1), 66.)] {
+        let mut s = with_panel(&account, None);
+        s.allies.push(unit(UnitId(1), 150.));
+        crate::common::number_enemies(&mut s);
+        s.max_actions = 2;
+        s.allies[0].actions[0].effects = vec![spend(2.)];
+        register(&mut s, subject);
+        equip_trial(&mut s, 0, &account, &[]);
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(1).into()),
+            ..Trigger::new(
+                UnitId(0),
+                BattleEvent::ActionStart,
+                vec![stat_hit(CritDamage)],
+            )
+        });
+        let result = settle(&s);
+        assert_eq!(result.ally_skill_points, 0);
+        close(1000. - state(&result, UnitId(2)).hp, expected);
+    }
+}
+
+#[test]
+fn livestream_resets_before_turn_start_costs_in_either_turn() {
+    use priority::PhaseOne;
+
     for phase in [
         PhaseOne::BeforeDamage,
         PhaseOne::Default,
         PhaseOne::AfterDamage,
     ] {
-        for (subject, expected) in [(UnitId(0), 98.), (UnitId(1), 66.)] {
-            let mut s = with_panel(&account, None);
-            s.allies.push(unit(UnitId(1), 150.));
-            crate::common::number_enemies(&mut s);
-            s.max_actions = 2;
-            s.allies[0].actions[0].effects = vec![spend(2.)];
+        check_livestream_turn_start(|s, subject| {
             s.mechanics.register_trigger_at(
                 phase as i32,
                 Trigger {
@@ -532,20 +551,42 @@ fn livestream_resets_before_turn_start_costs_in_either_turn() {
                     ..Trigger::new(UnitId(0), BattleEvent::TurnStart, vec![spend(1.)])
                 },
             );
-            equip_trial(&mut s, 0, &account, &[]);
-            s.mechanics.register_trigger(Trigger {
-                subject: Some(UnitId(1).into()),
-                ..Trigger::new(
-                    UnitId(0),
-                    BattleEvent::ActionStart,
-                    vec![stat_hit(CritDamage)],
-                )
-            });
-            let result = settle(&s);
-            assert_eq!(result.ally_skill_points, 0);
-            close(1000. - state(&result, UnitId(2)).hp, expected);
-        }
+        });
     }
+}
+
+#[test]
+fn livestream_counts_modifier_costs_in_the_holders_turn() {
+    // 状态在普通监听前响应。持有者决定时点，施加者始终是付款的穿戴者。
+    check_livestream_turn_start(|s, holder| {
+        let mark = crate::common::timed_status(
+            s,
+            "turn_cost",
+            StatusKind::Buff,
+            2,
+            &[],
+            None,
+            Target::ContextTarget,
+        )
+        .unwrap();
+        s.mechanics.modifier_triggers.insert(
+            "cw/status/turn_cost".into(),
+            vec![ModifierTrigger {
+                event: BattleEvent::TurnStart,
+                effects: vec![spend(1.)],
+            }],
+        );
+        let mut selection = TargetSelection::new(TargetSide::Friendly);
+        selection.area = TargetArea::AllyIncludingUnselectable(holder);
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![Effect::WithTargets {
+                selection,
+                effects: vec![mark],
+            }],
+        ));
+    });
 }
 
 #[test]
