@@ -14,7 +14,15 @@ fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect
 /// 同一攻击可以分组收尾。整次攻击结束时，按累计命中名单给受击者加一次。
 fn on_attacked(owner: UnitId, effect: Effect) -> Trigger {
     let hit = Condition::All {
-        conditions: vec![Condition::EventSourceIsEnemy, Condition::AttackHitSelf],
+        conditions: vec![
+            Condition::AttackHitSelf,
+            Condition::Any {
+                conditions: vec![
+                    Condition::EventSourceIsEnemy,
+                    Condition::EventSourceIsTeammate,
+                ],
+            },
+        ],
     };
     Trigger::new(owner, BattleEvent::AttackCompleted, vec![when(hit, effect)])
 }

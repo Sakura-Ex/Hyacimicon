@@ -254,6 +254,18 @@ fn boxer_gains_one_stack_per_attack_and_caps_at_five() {
     }
 }
 
+/// 让非暴击伤害等于攻击力，读出拳王已生效的层数。
+fn attack_stat_hit() -> Effect {
+    Effect::Damage {
+        scale: Scale::Attack,
+        ratio: 1.,
+        flat: 0.,
+        hits: 1,
+        can_crit: false,
+        target: Target::AllEnemies,
+    }
+}
+
 #[test]
 fn boxer_counts_a_received_multi_hit_attack_once_and_ignores_idle_actions() {
     for (attacked, expected) in [(false, 22.), (true, 23.1)] {
@@ -269,14 +281,7 @@ fn boxer_counts_a_received_multi_hit_attack_once_and_ignores_idle_actions() {
                 target: Target::AllEnemies,
             }];
         }
-        s.allies[0].actions[0].effects = vec![Effect::Damage {
-            scale: Scale::Attack,
-            ratio: 1.,
-            flat: 0.,
-            hits: 1,
-            can_crit: false,
-            target: Target::AllEnemies,
-        }];
+        s.allies[0].actions[0].effects = vec![attack_stat_hit()];
         s.max_actions = 2;
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
@@ -387,60 +392,62 @@ fn longevous_distinguishes_ally_costs_from_enemy_costs_and_attacks() {
 }
 
 #[test]
-fn received_stacks_count_distinct_hostile_attacks_that_hit_the_wearer() {
-    let hit = damage(1., Target::AllEnemies);
-    for (effects, stacks) in [
-        (two_hits(hit.clone(), false), 1.),
-        (two_hits(hit, true), 2.),
-        (
-            vec![Effect::Toughness {
-                amount: 1.,
-                target: Target::AllEnemies,
-            }],
-            0.,
-        ),
-        (vec![damage(0., Target::AllEnemies)], 1.),
-    ] {
-        for (outer, expected) in [("105", 22. + 1.1 * stacks), ("113", 5. + 8. * stacks)] {
-            let mut s = dressed(outer, "synthetic-inner", 150.);
-            s.waves[0][0].stats.speed = 200.;
-            s.waves[0][0].actions[0].effects = effects.clone();
-            s.allies[0].stats.toughness_broken = false;
-            s.mechanics.toughness.insert(UnitId(0), 10.);
-            s.allies[0].actions[0].effects = vec![if outer == "105" {
-                Effect::Damage {
-                    scale: Scale::Attack,
-                    ratio: 1.,
-                    flat: 0.,
-                    hits: 1,
-                    can_crit: false,
-                    target: Target::AllEnemies,
-                }
-            } else {
-                crit_rate_hit()
-            }];
-            s.max_actions = 2;
-            close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+fn received_stacks_count_distinct_attacks_that_hit_the_wearer() {
+    for (ally, target) in [(false, Target::AllEnemies), (true, Target::AllAllies)] {
+        let hit = damage(1., target);
+        for (effects, stacks) in [
+            (two_hits(hit.clone(), false), 1.),
+            (two_hits(hit, true), 2.),
+            (vec![Effect::Toughness { amount: 1., target }], 0.),
+            (vec![damage(0., target)], 1.),
+        ] {
+            for (outer, probe, expected) in [
+                ("105", attack_stat_hit(), 22. + 1.1 * stacks),
+                ("113", crit_rate_hit(), 5. + 8. * stacks),
+            ] {
+                let mut s = dressed(outer, "synthetic-inner", 150.);
+                s.allies.push(unit(UnitId(1), 60.));
+                crate::common::number_enemies(&mut s);
+                let attacker = if ally {
+                    &mut s.allies[1]
+                } else {
+                    &mut s.waves[0][0]
+                };
+                attacker.stats.speed = 200.;
+                attacker.actions[0].effects = effects.clone();
+                s.allies[0].stats.toughness_broken = false;
+                s.mechanics.toughness.insert(UnitId(0), 10.);
+                s.allies[0].actions[0].effects = vec![probe];
+                s.max_actions = 2;
+                close(1000. - state(&settle(&s), UnitId(2)).hp, expected);
+            }
         }
     }
 }
 
 #[test]
-fn received_stack_needs_both_an_enemy_source_and_a_hit_on_the_wearer() {
-    let mut s = dressed("113", "synthetic-inner", 150.);
-    s.allies[0].stats.defense = 0.;
-    let mut ally = unit(UnitId(1), 220.);
-    ally.initial_hp = 50.;
-    // 队友先打到穿戴者。随后敌人只打到队友。两次均不能给莳者加层。
-    ally.actions[0].effects = vec![damage(1., Target::AllAllies)];
-    s.allies.push(ally);
-    crate::common::number_enemies(&mut s);
-    s.waves[0][0].stats.speed = 200.;
-    s.waves[0][0].actions[0].effects = vec![damage(1., Target::EnemyLowestHp)];
-    s.allies[0].actions[0].effects = vec![crit_rate_hit()];
-    s.max_actions = 3;
-    let result = settle(&s);
-    close(state(&result, UnitId(0)).hp, 999.);
-    close(state(&result, UnitId(1)).hp, 48.);
-    close(1000. - state(&result, UnitId(2)).hp, 5.);
+fn received_stacks_exclude_self_hits_and_attacks_on_other_units() {
+    // 穿戴者先打自己，随后敌人只命中队友。拳王只计一次出手，莳者没有受击层数。
+    for (outer, probe, expected) in [
+        ("105", attack_stat_hit(), 23.1),
+        ("113", crit_rate_hit(), 5.),
+    ] {
+        let mut s = dressed(outer, "synthetic-inner", 150.);
+        let wearer = &mut s.allies[0];
+        wearer.stats.defense = 0.;
+        ready_ultimate(wearer);
+        wearer.actions[1].effects = vec![damage(1., Target::SelfUnit)];
+        wearer.actions[0].effects = vec![probe];
+        let mut ally = unit(UnitId(1), 60.);
+        ally.initial_hp = 50.;
+        s.allies.push(ally);
+        crate::common::number_enemies(&mut s);
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][0].actions[0].effects = vec![damage(1., Target::EnemyLowestHp)];
+        s.max_actions = 3;
+        let result = settle(&s);
+        close(state(&result, UnitId(0)).hp, 999.);
+        close(state(&result, UnitId(1)).hp, 49.);
+        close(1000. - state(&result, UnitId(2)).hp, expected);
+    }
 }
