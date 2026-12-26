@@ -1272,7 +1272,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if let Some(rule) =
                 self.assist_rule(actor, &self.units[actor].spec.actions.get(index).id)
             {
-                self.mark_assist(actor, actor, rule);
+                self.mark_assist(actor, actor, rule)?;
             }
         }
         self.begin_elation_borrow(actor, mode, self.units[actor].spec.actions.get(index).kind)?;

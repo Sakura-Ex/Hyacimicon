@@ -217,9 +217,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             let owner = self.participant(&star.owner)?;
             if let Some(reward) = &star.reward {
-                self.units[owner]
+                if self.units[owner]
                     .dynamic_values
-                    .update(&reward.used_key, |_| 0.);
+                    .get(&reward.used_key)
+                    .is_some()
+                {
+                    self.write_dynamic_value(owner, owner, &reward.used_key, 0.)?;
+                }
             }
             if let Some(refund) = star
                 .promotion
@@ -289,7 +293,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .get(&rule.used_key)
                         .is_some_and(|&v| v != 0.)
             }) {
-                unit.dynamic_values.insert(reward.used_key.clone(), 1.);
+                self.write_dynamic_value(owner, owner, &reward.used_key, 1.)?;
                 self.apply_effects(owner, action, &reward.effects)?;
             }
             return Ok(());

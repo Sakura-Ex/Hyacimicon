@@ -68,18 +68,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
-    pub(super) fn mark_assist(&mut self, owner: usize, user: usize, rule: &AssistSkill) -> bool {
+    pub(super) fn mark_assist(
+        &mut self,
+        owner: usize,
+        user: usize,
+        rule: &AssistSkill,
+    ) -> Result<bool, String> {
         let index = rule
             .partners
             .iter()
             .position(|id| id == self.units[user].spec.id);
-        let values = &mut self.units[owner].dynamic_values;
-        values.insert(rule.self_use.clone(), if user == owner { 1. } else { 0. });
-        values.insert(
-            rule.partner_index.clone(),
+        self.write_dynamic_value(
+            user,
+            owner,
+            &rule.self_use,
+            if user == owner { 1. } else { 0. },
+        )?;
+        self.write_dynamic_value(
+            user,
+            owner,
+            &rule.partner_index,
             index.map_or(0., |i| (i + 1) as f64),
-        );
-        index.is_some()
+        )?;
+        Ok(index.is_some())
     }
 
     pub(super) fn cast_assist(
@@ -99,12 +110,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             primary
         };
-        let partner = self.mark_assist(owner, user, rule);
+        let partner = self.mark_assist(owner, user, rule)?;
         if user != owner || !rule.self_free {
-            self.units[owner]
+            let charges = *self.units[owner]
                 .dynamic_values
-                .update(&rule.charges, |charges| charges - 1.)
+                .get(&rule.charges)
                 .ok_or("missing assist charges")?;
+            self.write_dynamic_value(user, owner, &rule.charges, charges - 1.)?;
         }
         trace!(
             self,

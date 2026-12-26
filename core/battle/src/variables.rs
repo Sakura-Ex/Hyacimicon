@@ -35,20 +35,84 @@ use std::{collections::BTreeMap, sync::Arc};
 
 /// 持有者布局内从零开始的编号。不同持有者独立分配和解析编号。
 ///
-/// 编号只记录槽号。两个单位的编号相等时，对应的字段仍可能不同。
+/// 开启 `diagnostics` 时，绑定的持久变量还携带登记名的摘要。读写时按当前
+/// 求值单位核对槽号和字段，因此同名同槽的不同形态可以复用动作。
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-pub struct VariableId(u16);
+pub struct VariableId(SlotId);
+
+// 保留显式编号的数字回放格式。诊断句柄取 ValueKey 摘要的前 96 位，
+// 连同槽号和枚举标记共 16 字节，求值时无需重新计算摘要。
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(untagged))]
+enum SlotId {
+    Explicit(u16),
+    #[cfg(feature = "diagnostics")]
+    Bound {
+        slot: u16,
+        field: [u8; 12],
+    },
+}
 
 impl VariableId {
-    /// 从显式槽号构造编号。运行时读写会检查该槽是否已登记。
+    /// 从显式槽号构造编号。持久变量读写时检查登记状态，显式编号没有预期字段名。
     pub const fn new(slot: u16) -> Self {
-        Self(slot)
+        Self(SlotId::Explicit(slot))
     }
 
     /// 返回本地槽数组的下标。
     pub const fn index(self) -> usize {
-        self.0 as usize
+        match self.0 {
+            SlotId::Explicit(slot) => slot as usize,
+            #[cfg(feature = "diagnostics")]
+            SlotId::Bound { slot, .. } => slot as usize,
+        }
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn bind_key(self, key: &ValueKey) -> Self {
+        Self(SlotId::Bound {
+            slot: self.index() as u16,
+            field: key.field_identity(),
+        })
+    }
+
+    pub(crate) fn bind_name(self, name: &'static str) -> Self {
+        // 登记器可能已加上装备等来源的前缀，优先保留最终登记名。
+        #[cfg(feature = "diagnostics")]
+        if matches!(self.0, SlotId::Explicit(_)) {
+            return self.bind_key(&ValueKey::from(name));
+        }
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = name;
+        self
+    }
+
+    /// 持久变量按实际持有者的布局解析。建场和战斗求值共用同一检查。
+    pub(crate) fn registered_key(
+        self,
+        layout: Option<&VariableLayout>,
+    ) -> Result<&ValueKey, String> {
+        let key = layout
+            .and_then(|l| l.key(self.index()))
+            .ok_or_else(|| format!("unregistered local variable {}", self.index()))?;
+        #[cfg(feature = "diagnostics")]
+        self.check_field(key)?;
+        Ok(key)
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn check_field(self, key: &ValueKey) -> Result<(), String> {
+        let SlotId::Bound { slot, field } = self.0 else {
+            return Ok(());
+        };
+        if field != key.field_identity() {
+            return Err(format!(
+                "local variable {slot} field mismatch: found {key:?}, expected {field:02x?}"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -156,6 +220,8 @@ impl VariableRegistrar for OwnerVariables<'_> {
             .or_default();
         let index = layout.0.next;
         let id = layout.register(index, key.clone())?;
+        #[cfg(feature = "diagnostics")]
+        let id = id.bind_key(&key);
         values
             .entry(owner.to_owned())
             .or_default()
@@ -209,6 +275,8 @@ impl Mechanics {
 ///
 /// [`variables!`](crate::variables!) 生成的 `bind` 按声明顺序为每个字段调用一次
 /// [`Self::variable`]，遇到首个错误就停止。实现方应检查名称冲突并保存名称、编号和初值的对应关系。
+/// 给变量名添加来源前缀时，请原样返回 [`Mechanics::variables_for`] 登记器分配的编号，
+/// 使诊断校验使用完整登记名。
 /// 多字段绑定失败时，由调用方回滚已登记的字段或丢弃本次装配副本后重试。
 ///
 /// ```
@@ -276,7 +344,8 @@ impl VariableDefinition {
         if self.name.trim().is_empty() || !self.initial.is_finite() {
             return Err(format!("invalid variable {:?}", self.name));
         }
-        setup.variable(self.name, self.initial).map(BoundVariable)
+        let id = setup.variable(self.name, self.initial)?;
+        Ok(BoundVariable(id.bind_name(self.name)))
     }
 }
 
@@ -383,6 +452,21 @@ macro_rules! variables {
     (@values [] $($arg:ident),*) => { Self::definitions($($arg),*) };
     (@name $field:ident) => { stringify!($field) };
     (@name $field:ident $stable:literal) => { $stable };
+}
+
+#[test]
+fn temporary_frames_address_bound_and_explicit_ids_by_slot() {
+    use crate::dynamic_scope::{DynamicScope, ScopeFrames};
+
+    let mut frames = ScopeFrames::default();
+    let scope = DynamicScope::Ability;
+    let bound = VariableKey::new(2, "count").id();
+    let explicit = VariableId::new(2);
+    frames.push(0, scope);
+    frames.set(0, scope, bound, 3.).unwrap();
+    assert_eq!(frames.get(0, scope, explicit), Some(3.));
+    frames.set(0, scope, explicit, 4.).unwrap();
+    assert_eq!(frames.get(0, scope, bound), Some(4.));
 }
 
 /// 固定规则共用的键在建场时一次性解析。后续执行及会话分支共用同一份键。

@@ -885,6 +885,91 @@ fn form_at_deadline(turns: u8) -> Scenario {
     s
 }
 
+fn single_turn_form() -> Scenario {
+    let mut s = form_at_deadline(1);
+    s.mechanics.triggers.clear();
+    s.waves[0][0].revival = None;
+    s
+}
+
+#[test]
+fn returning_form_clamps_only_the_owners_balance_and_keeps_the_entity_snapshot() {
+    for (earned, expected) in [(12., 8.), (3., 3.), (-1., 0.)] {
+        let mut s = single_turn_form();
+        s.allies[0].actions[1].energy_cost = 0.;
+        let mut resource = ResourceDefinition::paid(0., 8., 6.);
+        resource.cost = None;
+        resource.dynamic_key = Some("charge".into());
+        s.mechanics.resources.insert("hero".into(), resource);
+        s.mechanics
+            .dynamic_values
+            .entry("hero".into())
+            .or_default()
+            .insert("charge".into(), 6.);
+        let rule = s.mechanics.transformations.get_mut("hero").unwrap();
+        rule.returned_values = vec!["charge".into(), "score".into(), "remaining".into()];
+        for (key, value) in [("charge", earned), ("score", 12.), ("temporary", 4.)] {
+            rule.enter_effects.push(Effect::SetDynamicValue {
+                key: key.into(),
+                value: Expression::Constant { value },
+                target: Target::SelfUnit,
+            });
+        }
+        for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            let owner = state(&result, "hero");
+            assert_eq!(owner.ultimate_resource, Some(expected));
+            assert_eq!(owner.dynamic_values[&"charge".into()], expected);
+            assert_eq!(owner.dynamic_values[&"score".into()], 12.);
+            assert_eq!(owner.dynamic_values[&"remaining".into()], 0.);
+            assert!(!owner.dynamic_values.contains_key(&"temporary".into()));
+            let form = state(&result, "form");
+            assert_eq!(form.dynamic_values[&"charge".into()], earned);
+            assert_eq!(form.dynamic_values[&"temporary".into()], 4.);
+        }
+    }
+}
+
+fn form_timer(key: &str) -> Effect {
+    Effect::SetTimer {
+        key: key.into(),
+        speed: 100.,
+        remaining_av: Expression::Constant { value: 30. },
+    }
+}
+
+#[test]
+fn returning_form_cannot_overwrite_the_owners_active_timer() {
+    let mut s = single_turn_form();
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::BattleStart, form_timer("clock")));
+    let rule = s.mechanics.transformations.get_mut("hero").unwrap();
+    rule.returned_values = vec!["clock".into()];
+    rule.enter_effects.push(Effect::SetDynamicValue {
+        key: "clock".into(),
+        value: Expression::Constant { value: 9. },
+        target: Target::SelfUnit,
+    });
+    assert!(simulate(&s, 42).unwrap_err().contains("use SetTimer"));
+}
+
+#[test]
+fn form_turn_cannot_decrement_an_active_timer() {
+    let mut s = single_turn_form();
+    let rule = s.mechanics.transformations.get_mut("hero").unwrap();
+    rule.enter_effects.push(form_timer("remaining"));
+    assert!(simulate(&s, 42).unwrap_err().contains("use SetTimer"));
+}
+
+#[test]
+fn form_renewal_cannot_reset_a_timer_started_by_the_finisher() {
+    let mut s = single_turn_form();
+    let rule = s.mechanics.transformations.get_mut("hero").unwrap();
+    rule.entity_actions[1].effects = vec![form_timer("remaining")];
+    rule.renew_after_finisher = Some(Condition::NoReadyEnemy);
+    assert!(simulate(&s, 42).unwrap_err().contains("use SetTimer"));
+}
+
 #[test]
 fn a_form_turn_expiring_during_its_opening_still_dispatches_its_end() {
     for turns in [1, 2] {

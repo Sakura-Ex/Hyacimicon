@@ -72,7 +72,7 @@ impl<F: DamageFormula> State<'_, F> {
         let slot = timer
             .remaining_slot
             .ok_or_else(|| format!("missing timer value {key:?}"))?;
-        self.units[owner].dynamic_values.write(slot, remaining);
+        self.units[owner].dynamic_values.sync_timer(slot, remaining);
         timer.speed = speed;
         timer.deadline = deadline;
         axis.remaining = remaining;
@@ -127,7 +127,7 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             if remaining_av == 0. {
                 if let Some(slot) = remaining_slot {
-                    self.store_slot(owner, owner, slot, remaining_av);
+                    self.store_timer(owner, slot, remaining_av);
                 }
                 return Ok(());
             }
@@ -159,7 +159,7 @@ impl<F: DamageFormula> State<'_, F> {
         axis.remaining = remaining_av;
         axis.dormant = remaining_av == 0.;
         if let Some(slot) = remaining_slot {
-            self.store_slot(owner, owner, slot, remaining_av);
+            self.store_timer(owner, slot, remaining_av);
         }
         Ok(())
     }
@@ -190,7 +190,7 @@ impl<F: DamageFormula> State<'_, F> {
             if let Some(slot) = timer.remaining_slot {
                 self.units[owner.0]
                     .dynamic_values
-                    .write(slot, axis.remaining);
+                    .sync_timer(slot, axis.remaining);
             }
             due |= axis.remaining == 0.;
         }

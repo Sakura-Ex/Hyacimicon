@@ -101,8 +101,8 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
     fn value(&self, i: usize, key: &ValueKey) -> Option<f64> {
         self.units[i].dynamic_values.get(key).copied()
     }
-    fn clear(&mut self, i: usize, key: &ValueKey) {
-        self.units[i].dynamic_values.remove(key);
+    fn clear(&mut self, i: usize, key: &ValueKey) -> Result<(), String> {
+        self.clear_dynamic_value(i, key)
     }
     fn applied(&self, actor: usize, to: usize, name: &str) -> bool {
         self.modifier_index.resolve(name).is_some_and(|key| {
