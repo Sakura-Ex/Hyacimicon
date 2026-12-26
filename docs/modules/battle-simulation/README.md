@@ -79,6 +79,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 仅按合法操作选招 | [`BattleSession::run_with_choices`](../../../core/battle/src/engine/session.rs) | 回调读取当前窗口和候选操作，返回选中的操作。插入窗口可放弃。使用默认选敌，结束时取得完整战果 |
 | 比较两种操作 | [`BattleSession::fork`](../../../core/battle/src/engine/session.rs) | 在决策等待提交时复制会话。两边共享场景和当前只读决策，各自推进队列、状态和随机流 |
 | 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
+| 并行批量评估 | [`batch::run_batch_parallel`](../../../core/battle/src/batch/parallel.rs) | 指定线程上限，按串行编号派生种子。取消回调可并发调用，诊断摘要按场次排序。参见[性能基准](performance.md) |
 | 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
 
 当前工作区可以直接用手写场景验证战斗。角色注册、整队装配和整局接入分别在后续改动中提供。技能来自场景给出的动作和效果。

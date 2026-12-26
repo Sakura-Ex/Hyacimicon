@@ -1,7 +1,7 @@
 //! 默认构建的简短主流程检查，保持正式入口独立于诊断功能。
 use crate::common;
 use battle_core::{
-    batch::{run_batch, BatchRequest},
+    batch::{run_batch, run_batch_parallel, BatchRequest},
     engine::{simulate, simulate_cancellable, BattleSession, BattleStep, PreparedBattle},
     expression::Expression,
     model::*,
@@ -85,6 +85,73 @@ fn cancellation_before_the_first_trial_skips_even_scenario_binding() {
         run_batch(&input, &request, &mut || false).unwrap_err(),
         "trial 0, seed 929680476152720637: scenario requires at least one wave"
     );
+}
+
+#[test]
+fn parallel_batches_preserve_statistics_and_check_arguments_before_polling() {
+    let input = prepared();
+    let request = BatchRequest {
+        trials: 7,
+        seed: 42,
+    };
+    let no_poll = || panic!("invalid request polled cancellation");
+    assert_eq!(
+        run_batch_parallel(&input, &request, 0, &no_poll).unwrap_err(),
+        "workers must be positive"
+    );
+    for trials in [0, 1_000_001] {
+        let invalid = BatchRequest { trials, seed: 42 };
+        assert_eq!(
+            run_batch_parallel(&input, &invalid, 3, &no_poll).unwrap_err(),
+            "trials must be 1..1000000"
+        );
+    }
+    for workers in [1, 2, 4, usize::MAX] {
+        let batch = run_batch_parallel(&input, &request, workers, &|| false).unwrap();
+        assert_eq!((batch.started, batch.completed, batch.wins), (7, 7, 7));
+        assert_eq!(batch.probability_denominator, 7);
+        assert_eq!(batch.win_rate, Some(1.));
+        assert_eq!(
+            (batch.incomplete, batch.unstarted, batch.cancelled),
+            (0, 0, 0)
+        );
+        assert!(!batch.cancellation_requested);
+    }
+}
+
+#[test]
+fn parallel_errors_report_the_lowest_failed_index_and_its_seed() {
+    let mut input = prepared();
+    let request = BatchRequest {
+        trials: 16,
+        seed: 42,
+    };
+    input.allies[0].actions[0].effects = vec![Effect::DynamicEnergy {
+        amount: Expression::Variable {
+            key: "missing".into(),
+        },
+        target: Target::SelfUnit,
+    }];
+    let error = run_batch_parallel(&input, &request, 4, &|| false).unwrap_err();
+    assert_eq!(
+        error,
+        format!(
+            "trial 0, seed 929680476152720637: unresolved dynamic key {}",
+            battle_core::variables::ValueKey::from("missing")
+        )
+    );
+    input.waves.clear();
+    assert_eq!(
+        run_batch_parallel(&input, &request, 3, &|| false).unwrap_err(),
+        "trial 0, seed 929680476152720637: scenario requires at least one wave"
+    );
+    let batch = run_batch_parallel(&input, &request, 3, &|| true).unwrap();
+    assert_eq!(
+        (batch.started, batch.unstarted, batch.cancelled),
+        (0, 16, 0)
+    );
+    assert!(batch.cancellation_requested);
+    assert!(batch.win_rate.is_none() && batch.win_rate_ci95.is_none());
 }
 
 #[test]

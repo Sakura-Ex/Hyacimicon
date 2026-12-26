@@ -1,5 +1,5 @@
 use battle_core::batch::{
-    derive_trial_seed, run_batch, wilson_interval, BatchRequest, TrialSummary,
+    derive_trial_seed, run_batch, run_batch_parallel, wilson_interval, BatchRequest, TrialSummary,
 };
 use battle_core::diagnostics::simulate;
 use battle_core::model::*;
@@ -341,6 +341,66 @@ fn batch_summaries_match_full_results_through_revival_and_refills() {
                     assert_eq!(full.waves_cleared, input.waves.len());
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn parallel_ledgers_match_serial_with_mixed_action_limits_in_trial_order() {
+    let mut input = scenario(60., 0.);
+    input.allies[0].stats.crit_rate = 0.5;
+    input.max_actions = 1;
+    for seed in [1234, u64::MAX] {
+        let request = BatchRequest { trials: 67, seed };
+        let reference = run_batch(&input, &request, &mut || false).unwrap();
+        assert!(reference.wins > 0 && reference.incomplete > 0);
+        for workers in [1, 2, 4] {
+            let result = run_batch_parallel(&input, &request, workers, &|| false).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&result).unwrap(),
+                serde_json::to_vec(&reference).unwrap()
+            );
+            for (i, trial) in result.ledger.iter().enumerate() {
+                assert_eq!(trial.index as usize, i);
+                assert_eq!(trial.seed, derive_trial_seed(seed, i as u64));
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_cancellation_is_sticky_and_accounts_for_every_claimed_trial() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let input = scenario(0., 0.);
+    let request = BatchRequest {
+        trials: 128,
+        seed: 1234,
+    };
+    let checks = AtomicUsize::new(0);
+    // 仅一次返回 true，其他工作线程和后续轮询仍应看到取消。
+    let result = run_batch_parallel(&input, &request, 4, &|| {
+        checks.fetch_add(1, Ordering::Relaxed) == 16
+    })
+    .unwrap();
+    assert!(result.cancellation_requested);
+    assert!(result.started > 0 && result.unstarted > 0);
+    assert_eq!(result.started + result.unstarted, request.trials);
+    assert_eq!(result.completed + result.incomplete, result.started);
+    assert_eq!(result.completed, result.probability_denominator);
+    assert_eq!(
+        result.cancelled as usize,
+        result
+            .ledger
+            .iter()
+            .filter(|t| t.termination == Termination::Cancelled)
+            .count()
+    );
+    assert_eq!(result.started as usize, result.ledger.len());
+    for (i, trial) in result.ledger.iter().enumerate() {
+        assert_eq!(trial.index as usize, i);
+        assert_eq!(trial.seed, derive_trial_seed(request.seed, i as u64));
+        if trial.termination == Termination::Cancelled {
+            assert_eq!(trial.outcome, Outcome::Incomplete);
         }
     }
 }
