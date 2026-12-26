@@ -71,7 +71,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         if count != 0 {
-            self.gain_punchlines(MOMENT_AXIS.into(), f64::from(count))?;
+            self.gain_punchlines(None, MOMENT_AXIS.into(), f64::from(count))?;
         }
         Ok(())
     }
@@ -221,7 +221,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(refund),
                     None
                 );
-                self.gain_punchlines(MOMENT_AXIS.into(), refund)?;
+                self.gain_punchlines(None, MOMENT_AXIS.into(), refund)?;
             }
         }
         self.seed_punchlines(config)?;
@@ -239,18 +239,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn gain_punchlines(
         &mut self,
+        provider: Option<UnitId>,
         action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
         if !amount.is_finite() || amount < 0. {
             return Err("invalid punchline gain".into());
         }
-        if self.input.mechanics.aha_moment.is_none() {
-            return Err("missing moment configuration".into());
+        if amount == 0. {
+            return Ok(());
         }
         let total = finite(self.independents.punchlines + amount, "punchlines")?;
         self.independents.punchlines = total;
         self.unit_event(Some(action), super::performers::Punchlines(amount), None)?;
+        if self.listeners.observes(BattleEvent::PunchlinesGained) {
+            self.dispatch_event(
+                BattleEvent::PunchlinesGained,
+                None,
+                Some(action),
+                None,
+                EventContext {
+                    source: provider.map(Source::Unit),
+                    target: None,
+                    change: EventResult::Punchlines { amount, total },
+                },
+            )?;
+        }
         if let Some(config) = self.input.mechanics.finale.as_ref() {
             let owner = config.owner;
             trace!(

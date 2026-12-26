@@ -226,6 +226,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | SetMemospriteHp { amount: value, .. }
                 | SupplyMemospriteHp { amount: value, .. }
                 | DynamicHeal { amount: value, .. }
+                | HealBy { amount: value, .. }
                 | DynamicInstantDot { ratio: value, .. }
                 | DynamicToughness { amount: value, .. }
                 | AdditionalBreakDamage { ratio: value, .. }

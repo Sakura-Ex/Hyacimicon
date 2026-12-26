@@ -18,6 +18,7 @@ mod extra_skill;
 #[cfg(feature = "diagnostics")]
 mod feedback_regressions;
 mod final_formula;
+mod healer;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
 mod modifier_triggers;

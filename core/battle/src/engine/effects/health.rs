@@ -373,13 +373,14 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn heal_targets(
         &mut self,
         actor: UnitId,
+        healer: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
         base: f64,
     ) -> Result<(), String> {
         nonnegative(base, "base healing")?;
         self.for_each_effect_target(actor, action, target, |state, recipient| {
-            state.heal_one(actor, action, recipient, base)
+            state.heal_one(healer, action, recipient, base)
         })
     }
 

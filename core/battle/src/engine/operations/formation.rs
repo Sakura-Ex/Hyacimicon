@@ -145,6 +145,7 @@ impl<F: DamageFormula> State<'_, F> {
         let support_target = |effect: &Effect| match effect {
             Effect::Heal { target, .. }
             | Effect::DynamicHeal { target, .. }
+            | Effect::HealBy { target, .. }
             | Effect::Shield { target, .. }
             | Effect::LayeredShield { target, .. }
             | Effect::AddModifier { target, .. }

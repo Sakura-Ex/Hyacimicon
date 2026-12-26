@@ -661,7 +661,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.unit_attack(actor, action, SkillAttack::Area { technique })?
             }
             Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
-            Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::GainPunchlines { amount } => {
+                self.gain_punchlines(Some(actor), action, amount)?
+            }
             Effect::ExtraMoment { punchlines } => {
                 if !punchlines.is_finite()
                     || punchlines < 0.
@@ -1455,7 +1457,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
-                self.heal_targets(actor, action, target, base)?;
+                self.heal_targets(actor, actor, action, target, base)?;
             }
             Effect::SetMemospriteHp { ref amount, target } => {
                 let points = self.evaluate(actor, amount)?;
@@ -1467,7 +1469,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::DynamicHeal { ref amount, target } => {
                 let base = self.evaluate(actor, amount)?;
-                self.heal_targets(actor, action, target, base)?;
+                self.heal_targets(actor, actor, action, target, base)?;
+            }
+            Effect::HealBy {
+                healer,
+                ref amount,
+                target,
+            } => {
+                let healer = self.expression_target(actor, healer)?;
+                let base = self.evaluate(actor, amount)?;
+                self.heal_targets(actor, healer, action, target, base)?;
             }
             Effect::ForceDefeatSelf => self.force_defeat_self(actor, action)?,
             Effect::SetHpFraction { fraction, target } => {
