@@ -857,3 +857,30 @@ fn summon_with_the_designation_action_uses_the_owners_teammate_rule() {
         .dynamic_values
         .contains_key(&"selected".into()));
 }
+
+#[test]
+fn only_pending_resumptions_coalesce_and_immediate_commands_still_stack() {
+    let command = Effect::ControlSummon {
+        id: "summon".into(),
+        active: true,
+        immediate: true,
+    };
+    for first in [true, false] {
+        let mut s = opening_summon();
+        s.max_av = 110.;
+        s.mechanics.controlled_summons.insert("summon".into(), true);
+        let mut effects = vec![
+            command.clone(),
+            Effect::ResumeSummon,
+            command.clone(),
+            Effect::ResumeSummon,
+        ];
+        if first {
+            effects.reverse();
+        }
+        s.allies[0].actions = vec![action("command", effects)];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 4);
+        close(state(&r, UnitId(1)).hp, 880.);
+    }
+}

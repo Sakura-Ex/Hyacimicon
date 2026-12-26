@@ -56,7 +56,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     fn begin_extra_turn(
         &mut self,
         actor: UnitId,
-        selected: Option<(ActionId, &Action)>,
+        selected: Option<(ActionId, &Action, Option<UnitId>)>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
         self.phase = Phase::Boundary(InsertWindow::Open);
@@ -78,12 +78,18 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         if active
             && self.state.can_execute_request(actor)
-            && selected.is_none_or(|(slot, action)| {
+            && selected.is_none_or(|(slot, action, target)| {
                 self.state.units[actor.index()]
                     .spec
                     .actions
                     .still_binds(slot, action)
                     && self.state.affordable(actor, slot, CastMode::Normal)
+                    && (self
+                        .state
+                        .selection(actor, slot)
+                        .required_enemy_mark
+                        .is_none()
+                        || target.is_none_or(|i| self.state.accepts_primary(actor, slot, i)))
             })
         {
             self.state.extra_tier = 0;
@@ -206,7 +212,17 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     ..
                 }
         );
-        if !reselect && primary.is_some_and(|i| !self.state.selectable(actor, i)) {
+        let marked = self
+            .state
+            .selection(actor, action)
+            .required_enemy_mark
+            .is_some();
+        if !reselect
+            && primary.is_some_and(|i| {
+                !self.state.selectable(actor, i)
+                    || (marked && !self.state.accepts_primary(actor, action, i))
+            })
+        {
             trace!(
                 self.state,
                 "request_target_invalid",
@@ -220,7 +236,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if request.kind == RequestKind::ExtraTurn {
-            if !self.begin_extra_turn(actor, Some((action, skill)), cancel)? {
+            if !self.begin_extra_turn(actor, Some((action, skill, primary)), cancel)? {
                 return Ok(());
             }
         } else if !self.state.affordable(actor, action, mode) {
@@ -231,11 +247,20 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(());
         }
         // 先核对执行资格，作废的请求不推进随机流。
-        if reselect && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i)) {
-            primary = self
-                .state
-                .targets(actor, (&skill.id).into(), Target::EnemyRandomUniform)?
-                .next();
+        if reselect
+            && !primary.is_some_and(|i| {
+                self.state.is_primary_enemy(actor, i)
+                    && (!marked || self.state.accepts_primary(actor, action, i))
+            })
+        {
+            // 额外战技需要在施放前补齐绑定，否则空目标会按无主目标群攻处理。
+            primary = if marked {
+                self.state.marked_enemy(actor, action)
+            } else {
+                self.state
+                    .targets(actor, (&skill.id).into(), Target::EnemyRandomUniform)?
+                    .next()
+            };
             if primary.is_none() {
                 trace!(
                     self.state,

@@ -3,6 +3,21 @@ use super::DamageBatch;
 use crate::engine::*;
 use crate::modifiers::DotSnapshot;
 
+/// 单次结算的倍率和灼烧标记。伤害属性保留在持续伤害快照中。
+struct DotTick {
+    multiplier: f64,
+    burn: bool,
+}
+
+impl DotTick {
+    fn instant(dot: &DotSnapshot) -> Self {
+        Self {
+            multiplier: 1.,
+            burn: dot.element == Element::Fire,
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
     pub(super) fn team_dot_bonus(&self, actor: UnitId) -> Result<f64, String> {
@@ -16,13 +31,12 @@ impl<F: DamageFormula> State<'_, F> {
             })
     }
 
-    pub(in crate::engine) fn capture_dot(
-        &self,
-        actor: UnitId,
+    /// 用施加时的攻击力和本次状态倍率计算每层基础伤害。
+    pub(in crate::engine) fn dot_base_per_stack(
         element: Element,
+        attack: f64,
         ratio: f64,
-    ) -> Result<DotSnapshot, String> {
-        element.validate_dot()?;
+    ) -> Result<f64, String> {
         if !ratio.is_finite() || ratio < 0. {
             return Err(if element == Element::Fire {
                 "Burn ratio must be non-negative"
@@ -31,14 +45,24 @@ impl<F: DamageFormula> State<'_, F> {
             }
             .into());
         }
-        let base_per_stack = finite(
-            self.scale(actor, Scale::Attack)? * ratio,
-            "base DOT damage per stack",
-        )?;
+        let base_per_stack = finite(attack * ratio, "base DOT damage per stack")?;
         if base_per_stack < 0. {
             return Err("base DOT damage per stack must be non-negative".into());
         }
+        Ok(base_per_stack)
+    }
+
+    pub(in crate::engine) fn capture_dot(
+        &self,
+        actor: UnitId,
+        element: Element,
+        ratio: f64,
+    ) -> Result<DotSnapshot, String> {
+        element.validate_dot()?;
+        let attack = self.scale(actor, Scale::Attack)?;
+        let base_per_stack = Self::dot_base_per_stack(element, attack, ratio)?;
         let mut attacker = self.attack_stats(actor, Some(element))?;
+        attacker.attack = attack;
         attacker.damage_bonus += self.units[actor.index()]
             .modifiers
             .delta(Property::DotDamageBonus)?;
@@ -77,7 +101,14 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.stage_dot(batch, dot.source, victim, action, dot, 1.)
+        self.stage_dot(
+            batch,
+            dot.source,
+            victim,
+            action,
+            dot,
+            DotTick::instant(dot),
+        )
     }
 
     /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
@@ -88,7 +119,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.deal_dot(source, victim, action, dot, 1.)
+        self.deal_dot(source, victim, action, dot, DotTick::instant(dot))
     }
 
     fn deal_dot(
@@ -97,10 +128,10 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
-        multiplier: f64,
+        tick: DotTick,
     ) -> Result<(), String> {
         let mut batch = self.damage_batch(&[victim]);
-        self.stage_dot(&mut batch, source, victim, id, dot, multiplier)?;
+        self.stage_dot(&mut batch, source, victim, id, dot, tick)?;
         self.finish_damage_batch(id, batch)
     }
 
@@ -111,9 +142,9 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
-        multiplier: f64,
+        tick: DotTick,
     ) -> Result<(), String> {
-        let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
+        let base = finite(dot.base_per_stack * tick.multiplier, "stacked DOT damage")?;
         let calculate = |state: &mut Self, victim| {
             let Some(attacker) = &dot.attacker else {
                 return Ok(DamageResult::plain(base));
@@ -124,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),
-                basic: false,
+                direct_action: None,
                 input,
                 retention,
                 factor: 1.,
@@ -132,6 +163,7 @@ impl<F: DamageFormula> State<'_, F> {
             })
         };
         let mut hit = calculate(self, victim)?;
+        hit.burn = tick.burn;
         let previous_type = self.damage_attack_type.replace(AttackType::Dot);
         let previous_element = self.damage_element.replace(dot.element);
         let result = self
@@ -163,6 +195,32 @@ impl<F: DamageFormula> State<'_, F> {
         self.resolve_dot_selection(victim, detonation, None)
     }
 
+    /// 将状态持有者设为事件目标，分派结束后恢复外层攻击的目标上下文。
+    pub(in crate::engine) fn before_periodic_damage(
+        &mut self,
+        event: BattleEvent,
+        source: UnitId,
+        victim: UnitId,
+        key: ModifierId,
+    ) -> Result<(), String> {
+        let previous_target = self.context_target.replace(victim);
+        let previous_frame = self.target_frame.take();
+        let result = self.dispatch_event(
+            event,
+            Some(victim.into()),
+            Some(self.modifier_index[key].name.into()),
+            None,
+            EventContext {
+                source: Some(source.into()),
+                target: Some(victim),
+                change: EventResult::None,
+            },
+        );
+        self.context_target = previous_target;
+        self.target_frame = previous_frame;
+        result
+    }
+
     fn resolve_dot_selection(
         &mut self,
         victim: UnitId,
@@ -174,10 +232,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
         for m in &self.units[victim.index()].modifiers.instances {
-            let Some(element) = m.dot_element() else {
-                continue;
-            };
-            if filter.is_some_and(|e| e != element) {
+            if !filter.map_or_else(|| m.dot_element().is_some(), |e| m.matches_dot(e)) {
                 continue;
             }
             if let Some(dot) = &m.dot {
@@ -212,37 +267,25 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 return Ok(());
             }
-            if detonation.is_none() {
-                for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
-                    let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial)
-                    else {
-                        break;
-                    };
-                    if event == BattleEvent::BeforeBurnDamage && dot.element != Element::Fire {
-                        break;
-                    }
-                    let source = dot.source;
-                    let previous_target = self.context_target.replace(victim);
-                    let previous_frame = self.target_frame.take();
-                    let before = self.dispatch_event(
-                        event,
-                        Some(victim.into()),
-                        Some(id.into()),
-                        None,
-                        EventContext {
-                            source: Some(source.into()),
-                            target: Some(victim),
-                            change: EventResult::None,
-                        },
-                    );
-                    self.context_target = previous_target;
-                    self.target_frame = previous_frame;
-                    before?;
-                    if !self.units[victim.index()].alive()
-                        || self.units[victim.index()].revivals_left != lives
-                    {
-                        return Ok(());
-                    }
+            for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
+                if event == BattleEvent::BeforeDotDamage && detonation.is_some() {
+                    continue;
+                }
+                let modifiers = &self.units[victim.index()].modifiers;
+                let Some((position, _, dot)) = modifiers.active_dot(serial) else {
+                    break;
+                };
+                if event == BattleEvent::BeforeBurnDamage
+                    && !modifiers.instances[position].matches_dot(Element::Fire)
+                {
+                    break;
+                }
+                let source = dot.source;
+                self.before_periodic_damage(event, source, victim, key)?;
+                if !self.units[victim.index()].alive()
+                    || self.units[victim.index()].revivals_left != lives
+                {
+                    return Ok(());
                 }
             }
             let Some((position, stacks, dot)) =
@@ -274,7 +317,11 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 id.into(),
                 &dot,
-                ratio * f64::from(stacks),
+                DotTick {
+                    multiplier: ratio * f64::from(stacks),
+                    burn: self.units[victim.index()].modifiers.instances[position]
+                        .matches_dot(Element::Fire),
+                },
             )?;
         }
         if !breaks.is_empty()

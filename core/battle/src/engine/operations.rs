@@ -97,6 +97,21 @@ impl DecisionBuffers {
     }
 }
 
+impl Action {
+    /// 强制标记只约束施放时绑定的敌方主目标。分段重选由各自的窗口处理。
+    pub(crate) fn binds_enemy_at_cast(&self) -> bool {
+        matches!(
+            self.kind,
+            ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+        ) && !reselects_enemy(self)
+            && !self
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::WithScoredEnemy { manual: true, .. }))
+            && targets::has_bound_enemy_hit(&self.effects, 0)
+    }
+}
+
 /// 回合动作顶层的选敌点要暂停施放，等待手动提交或自动选敌。
 fn reselects_enemy(action: &Action) -> bool {
     action
@@ -1303,14 +1318,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
         let s = &self.summons[i.0];
-        self.execute_action(
-            self.axes[s.axis].unit(),
-            s.action,
-            None,
-            Some(i),
-            CastMode::Normal,
-            None,
-        )
+        let owner = self.axes[s.axis].unit();
+        if self.units[owner.index()]
+            .modifiers
+            .delta(Property::SummonRequiresUncontrolledOwner)?
+            > 0.
+            && !self.can_rescue(owner)
+        {
+            return Ok(());
+        }
+        self.execute_action(owner, s.action, None, Some(i), CastMode::Normal, None)
     }
     fn execute_action(
         &mut self,

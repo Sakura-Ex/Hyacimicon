@@ -46,6 +46,8 @@ pub(super) struct Selection<'a> {
     pub scoring: Option<BlastScoring>,
     pub strong: bool,
     pub mark: Option<ModifierId>,
+    /// 主目标必须持有当前施放者施加的这个状态。
+    pub required_enemy_mark: Option<ModifierId>,
     pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
     pub event_name: Option<EventNameId>,
@@ -56,6 +58,7 @@ pub(super) struct Selection<'a> {
     pub ability: Option<&'a super::InsertAbilityRule>,
     pub priorities: Vec<&'a super::InsertActionRule>,
     pub ally_status: Option<(ModifierId, u8)>,
+    pub auto_target_lock: Option<ModifierId>,
     pub blast: Option<(&'a AutoBlastAttack, BlastScoring, BlastScoring)>,
     pub marked: Option<(&'a AutoMarkedAttack, BlastScoring, ModifierId)>,
     pub heal: Option<&'a AutoHeal>,
@@ -247,6 +250,10 @@ impl<'a> ActionTable<'a> {
                 .and_then(|r| r.required_status.as_ref())
                 .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
                 .transpose()?;
+            let auto_target_lock = ally
+                .and_then(|r| r.auto_target_lock.as_ref())
+                .map(modifier)
+                .transpose()?;
             let bonuses = ally
                 .into_iter()
                 .flat_map(|r| &r.score_modifiers)
@@ -264,6 +271,12 @@ impl<'a> ActionTable<'a> {
                 ally,
                 bonuses,
                 mark,
+                required_enemy_mark: m
+                    .required_enemy_marks
+                    .get(&owner)
+                    .and_then(|r| r.get(&a.id))
+                    .map(modifier)
+                    .transpose()?,
                 strong: strong.is_some(),
                 friendly: m
                     .ally_target_actions
@@ -289,6 +302,7 @@ impl<'a> ActionTable<'a> {
                 requirement,
                 skip,
                 ally_status,
+                auto_target_lock,
                 form_checks: form.and_then(|r| r.required.get(&a.id)).map(Vec::as_slice),
                 enhanced_form_basic: m
                     .resource_forms

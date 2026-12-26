@@ -184,3 +184,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
 
 规则依据为 4.8 dde48a738 的 AttackData、固定数值伤害奇物和货币战争基础伤害规则。ByPureDamage 的乘区组合暂按击破类配置推断，需实测核对。参见[三种公式的对照测试](../../../core/battle/tests/effects/final_formula.rs)。
+
+## 按状态选敌和植入弱点
+
+手写场景在 `Mechanics::required_enemy_marks` 中按施放者和动作登记修饰器。手动提交、自动选敌和额外请求都检查主目标是否带有该施放者的标记。用 `VulnerabilityFromSource` 把易伤限定到施加者的攻击。
+
+`ImplantRandomWeakness` 以单属性修饰器作为候选。建场时校验候选并绑定编号，执行时排除天然弱点，再按当前附加弱点和缺失属性分配权重。用 `WeaknessCount` 读取去重后的种类数。手写用例见[目标状态测试](../../../core/battle/tests/effects/targeted_status.rs)。

@@ -8,14 +8,40 @@ use std::collections::BTreeMap;
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
 pub struct AllyActionRule {
+    /// 只允许选择其他参战角色，排除本人、忆灵和独立事件。手动与自动共用。
+    pub other_character: bool,
+    /// 将友方主目标范围限制在前台，独立于自动评分与能量偏好。
+    pub front_only: bool,
     /// 主人可选时将忆灵合并到主人，手动与自动共用。
     pub merge_memosprite: bool,
     /// 自动施放要求的自身状态与最低战技点。
     pub required_status: Option<(String, u8)>,
     /// 自动回能只选择其他尚未满能的队友。
     pub needs_energy: bool,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    /// 拉条回能动作的自动评分方式。满能量队友仍可被选中。
+    pub charge_advance: Option<ChargeAdvance>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    /// 目标持有施放者给予的该状态时，自动施放等待或改选其他队友。
+    pub auto_target_lock: Option<String>,
     /// 依次检查本人施加的目标状态，按登记顺序先加分再乘倍率。
     pub score_modifiers: Vec<(String, f64, f64)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+/// 同时拉条与充能时，将行动延迟和能量缺口与队友的输出权重合计。
+pub enum ChargeAdvance {
+    /// 使用角色的输出定位标签，优先选择使用普通能量的队友。
+    DamageCarry,
+    /// 使用队内战力占比，大幅降低行动条已经就绪的目标的分数。
+    TeamPower,
 }
 
 /// 自动选敌评分。强度依次为普通、精英、首领，邻位依次为零至两人。
@@ -754,6 +780,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub enemy_scores: BTreeMap<UnitId, BTreeMap<String, EnemyScore>>,
+    /// 按施放者和动作限制敌方主目标，要求目标持有施放者本人给予的状态。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub required_enemy_marks: BTreeMap<UnitId, BTreeMap<String, String>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1265,6 +1297,7 @@ impl Default for Mechanics {
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
             enemy_scores: Default::default(),
+            required_enemy_marks: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),

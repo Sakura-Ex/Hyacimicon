@@ -1,6 +1,6 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::*;
-use crate::{expression::Expression, modifiers::ModifierDefinition};
+use crate::{dynamic_scope::DynamicScope, expression::Expression, modifiers::ModifierDefinition};
 
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
@@ -187,8 +187,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut values = self.modifier_values(actor, id, definition)?;
         use crate::modifiers::{HealingTrigger, StackMode};
         let mut healing = None;
+        let mut delay = None;
         for &(property, base) in &values {
             let trigger = match property {
+                Property::DelayOnApplication => {
+                    if !base.is_finite() || base < 0. || delay.replace(base).is_some() {
+                        return Err(format!("invalid action delay for {id}"));
+                    }
+                    continue;
+                }
                 Property::PeriodicHealing => {
                     if !definition.lifetime.as_ref().is_some_and(|life| {
                         life.event == BattleEvent::NormalTurnStartEnd
@@ -283,7 +290,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .dot_snapshot(key, actor)
                         .cloned()
                 };
-                Some(if let Some(snapshot) = prior {
+                Some(if let Some(mut snapshot) = prior {
+                    if let (
+                        Some(attacker),
+                        Expression::ScopedVariable {
+                            scope: DynamicScope::TaskTemplate,
+                            ..
+                        },
+                    ) = (&snapshot.attacker, &change.value)
+                    {
+                        snapshot.base_per_stack = Self::dot_base_per_stack(
+                            element,
+                            attacker.attack,
+                            self.evaluate(actor, &change.value)?,
+                        )?;
+                    }
                     snapshot
                 } else {
                     let value = self.evaluate(actor, &change.value)?;
@@ -333,6 +354,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
             });
             let _count = instance.state.stacks;
+            if let Some(fraction) = delay {
+                if let Some(axis) = self.effect_axis(recipient, target) {
+                    self.shift_axis(actor, action, axis, -fraction, false, summon)?;
+                }
+            }
             if self.has_status_links() && summon.is_none() {
                 self.update_status_links(recipient, key, Some(actor))?;
             }

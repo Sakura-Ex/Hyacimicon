@@ -71,7 +71,7 @@ impl Axis {
         !self.dormant
             && self.owner_present(units)
             && !matches!(self.kind, AxisKind::Normal(id)
-                if units[id.index()].modifiers.restricted(Permission::Timeline))
+                if units[id.index()].modifiers.restricted(Permission::NaturalTurn))
     }
 
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {

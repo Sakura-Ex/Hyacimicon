@@ -73,10 +73,12 @@ pub enum BattleEvent {
     AfterFrontCharacterAttacked,
     /// 敌方一次攻击命中存活前台目标后通知一次，包含前台忆灵。主体为攻击者。
     AfterFrontTargetAttacked,
-    /// 灼烧自然跳伤前分派，此时还未读取目标防御。
+    /// 技能或击破灼烧自然跳伤及引爆前分派。主体为受伤目标，来源为灼烧施加者。
     BeforeBurnDamage,
     /// 技能持续伤害自然跳伤前，含灼烧。
     BeforeDotDamage,
+    /// 持续伤害扣盾扣血前通知原目标，含引爆、即时和击破持续伤害，排除分摊。
+    BeforeDotHit,
     /// 动作的所有直接攻击结束后、结算动作收益前，按首次预告顺序逐个通知敌方目标。
     /// 同一施放跨段、跨攻击实例去重，包含弹射候选和等待转阶段的目标。
     /// 已退场目标、召唤物代行和监听器派生的攻击不计。来源是施放者，目标是原敌人实例。
@@ -97,6 +99,8 @@ pub enum BattleEvent {
     Hit,
     /// 韧性从正值扣至零时分派。
     Break,
+    /// 每条额外韧性归零后、计算本次击破伤害前派发。主体是被击破者。
+    ExoBreak,
     /// 本次削韧已足以击破，在计算击破伤害和写入破韧状态前触发。
     BeforeBreak,
     /// 敌人实际恢复韧性后、开放插入窗口前派发。主体和目标均为恢复者。
@@ -167,6 +171,8 @@ pub enum BattleEvent {
     /// 旁观者在一次攻击首次实际命中敌对目标前响应，主体为攻击者，目标为当次落点。
     /// 弹射与齐射只通知已选中的受击者。受击者自身的响应由 BeforeBeingAttacked 处理。
     BeforeFirstHit,
+    /// 每组攻击首次命中各敌对目标前分派。AttackFinish 后再次命中同一目标会重新分派。
+    BeforeGroupHit,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
@@ -244,6 +250,10 @@ pub enum EventFlag {
     Lethal,
     /// 当前伤害处于联合攻击范围内。
     JointAttack,
+    /// 当前目标承接的分摊份额。原受击者保留的伤害不带此标记。
+    SharedDamage,
+    /// 当前伤害带有灼烧标记，包含被视为灼烧的风属性奥迹。
+    BurnDamage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

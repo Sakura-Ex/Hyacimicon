@@ -52,6 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
         })?;
         unit.toughness = maximum;
         unit.toughness_broken = false;
+        unit.exo = Default::default();
         trace!(
             self,
             "toughness_recovered",

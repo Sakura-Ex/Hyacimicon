@@ -78,20 +78,23 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn team_damage_to_enemy(&self, actor: UnitId) -> bool {
-        let (Some(source), Some(target), EventResult::Damage(_) | EventResult::Received(_, _)) =
-            (self.event.source, self.event.target, self.event.change)
-        else {
-            return false;
-        };
-        let owner = match source {
-            Source::Unit(i) => i,
+    fn source_character_or_sprite(&self) -> Option<UnitId> {
+        match self.event.source? {
+            Source::Unit(i) => Some(i),
             Source::Axis(i) => match self.axes[i].kind {
-                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit,
-                AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
-                    return false
-                }
+                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => Some(unit),
+                _ => None,
             },
+        }
+    }
+
+    fn team_damage_to_enemy(&self, actor: UnitId) -> bool {
+        let (Some(owner), Some(target), EventResult::Damage(_) | EventResult::Received(_, _)) = (
+            self.source_character_or_sprite(),
+            self.event.target,
+            self.event.change,
+        ) else {
+            return false;
         };
         let team = self.units[actor.index()].ally;
         !self.is_opening_event(owner)
@@ -240,6 +243,9 @@ impl<F: DamageFormula> State<'_, F> {
                     !unit.ally && !self.elite_or_boss(unit.spec.rule_id)
                 })?
             }
+            Condition::Slowed { target } => {
+                self.any_status_target(actor, target, |unit| unit.modifiers.slowed())?
+            }
             Condition::HasDispellableDebuff { target } => {
                 self.any_status_target(actor, target, |unit| {
                     unit.modifiers.instances.iter().any(|m| {
@@ -322,6 +328,32 @@ impl<F: DamageFormula> State<'_, F> {
                 .map(|turn| turn.roster_spent)
                 .or_else(|| self.turn.map(|_| self.natural_roster_spent))
                 .is_some_and(|spent| spent >= *amount),
+            Condition::AlliedSource { row } => self.source_character_or_sprite().is_some_and(|i| {
+                let unit = &self.units[i.index()];
+                !self.is_opening_event(i)
+                    && unit.ally == self.units[actor.index()].ally
+                    && row.is_none_or(|r| unit.on_row(r))
+            }),
+            Condition::OwnerHasModifier { id, target }
+                if matches!(target, Target::AllEnemies | Target::EnemyAuraRecipients) =>
+            {
+                let key = self.modifier_index.resolve(id);
+                self.any_status_target(actor, target, |unit| {
+                    key.is_some_and(|key| unit.modifiers.has_source(key, actor))
+                })?
+            }
+            Condition::OwnerHasModifier { id, target } => {
+                let unit = match target {
+                    Target::EventSource => self.source_character_or_sprite(),
+                    _ => Some(self.expression_target(actor, *target)?),
+                };
+                unit.is_some_and(|i| {
+                    let owner = self.memosprite_owner(i).unwrap_or(i);
+                    self.modifier_index.resolve(id).is_some_and(|key| {
+                        self.units[owner.index()].modifiers.has_source(key, actor)
+                    })
+                })
+            }
             Condition::EventSourceInTeam => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     !self.is_opening_event(i)
@@ -400,6 +432,28 @@ impl<F: DamageFormula> State<'_, F> {
                 index.is_some_and(|i| {
                     self.units[i.index()].alive() && self.units[i.index()].toughness_broken
                 })
+            }
+            Condition::IncomingFollowUp => self.event.source.is_some_and(|source| {
+                let original = self.source_attack_type(source);
+                original == AttackType::Insert
+                    || self.source_character_or_sprite().is_some_and(|i| {
+                        self.implicit_follow_up(i)
+                            || self.regarded_hit_attack_type(i, original) == Some(AttackType::Insert)
+                    })
+            }),
+            Condition::OtherAlliedSummonAction => self.action_caster().is_some_and(|caster| {
+                self.units[caster.index()].ally == self.units[actor.index()].ally
+                    && (self.memosprite_owner(caster).is_some()
+                        || (caster != actor && self.acting_unit().is_none()))
+            }),
+            Condition::OwnSummonTurn => self.turn.is_some_and(|turn| {
+                matches!(self.axes[turn.axis()].kind, AxisKind::Summon { owner, .. } if owner == actor)
+            }),
+            Condition::GroupHitOwnedModifier { id, follow_up } => {
+                self.finished_hit_list().is_some()
+                    && self.modifier_index.resolve(id).is_some_and(|key| {
+                        self.attack.group_marks.contains(&(actor, key, *follow_up))
+                    })
             }
             Condition::TeammateAttackHitModifier { id } => {
                 self.finished_hit_list().is_some()

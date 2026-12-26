@@ -16,7 +16,7 @@ pub(in crate::engine) struct HitContext<'a> {
     pub victim: UnitId,
     pub action: crate::engine::EffectOrigin<'a>,
     pub kind: HitKind,
-    pub basic: bool,
+    pub direct_action: Option<ActionKind>,
     pub input: math::DamageInput,
     pub retention: f64,
     pub factor: f64,
@@ -28,6 +28,8 @@ pub(in crate::engine) struct DamageResult {
     pub amount: f64,
     pub critical: bool,
     pub lucky_multiplier: Option<f64>,
+    /// 本次命中是否携带灼烧标记，分摊时传给每个接收者。
+    pub burn: bool,
 }
 
 impl DamageResult {
@@ -36,11 +38,21 @@ impl DamageResult {
             amount,
             critical: false,
             lucky_multiplier: None,
+            burn: false,
         }
     }
 }
 
 pub(in crate::engine) trait DamageFormula {
+    /// 读取结算时的有效强度，避免把队友转入的部分再次用于跨场成长。
+    fn unconverted_strength(
+        &self,
+        _actor: UnitId,
+        _units: &[CombatUnit<'_>],
+    ) -> Result<Option<f64>, String> {
+        Ok(None)
+    }
+
     fn register_form(&mut self, _entity: UnitId, _owner: UnitId) -> Result<(), String> {
         Ok(())
     }
@@ -98,6 +110,7 @@ impl DamageFormula for StandardDamage {
             amount,
             critical,
             lucky_multiplier: None,
+            burn: false,
         })
     }
 }

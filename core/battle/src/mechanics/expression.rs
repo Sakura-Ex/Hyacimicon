@@ -95,6 +95,11 @@ pub enum Expression {
     },
     /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
     LuckyHitRate,
+    /// 读取求值方当前的在场单位数，跳过独立战斗事件。
+    TeamCount {
+        /// 为真时只计在场忆灵和活动中的传统召唤轴。
+        summons_only: bool,
+    },
     /// 同阵营存活且有护盾的目标数，每个目标只计一次。
     ShieldedAllyCount {
         /// 为真时跳过求值单位自身。
@@ -109,6 +114,8 @@ pub enum Expression {
         /// 为假时取绝对值。为真时零韧性直接返回零，非零时须有有效上限。
         ratio: bool,
     },
+    /// 读取目标当前的弱点种类数，天然和临时弱点按属性去重。
+    WeaknessCount { target: Target },
     /// 读取目标的韧性上限，已击破时仍可读取。未配置上限时返回错误。
     TargetMaxToughness {
         /// 提供韧性上限的绑定单位。
@@ -283,12 +290,14 @@ pub(crate) enum TargetValue<'a> {
     Energy(Target),
     MaxEnergy(Target),
     LuckyHitRate,
+    TeamCount(bool),
     ShieldedAllyCount {
         exclude_self: bool,
         front_only: bool,
     },
     ModifierStacks(Target, &'a str),
     Toughness(Target, bool),
+    WeaknessCount(Target),
     MaxToughness(Target),
     Context(TargetContextField),
 }
@@ -400,6 +409,9 @@ impl Expression {
                 target_value(TargetValue::Health(*target, *field))?
             }
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
+            Self::TeamCount { summons_only } => {
+                target_value(TargetValue::TeamCount(*summons_only))?
+            }
             Self::ShieldedAllyCount {
                 exclude_self,
                 front_only,
@@ -415,6 +427,7 @@ impl Expression {
             Self::ModifierStacks { id, target } => {
                 target_value(TargetValue::ModifierStacks(*target, id))?
             }
+            Self::WeaknessCount { target } => target_value(TargetValue::WeaknessCount(*target))?,
             Self::TargetMaxToughness { target } => {
                 target_value(TargetValue::MaxToughness(*target))?
             }

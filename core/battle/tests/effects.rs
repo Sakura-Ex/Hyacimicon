@@ -28,4 +28,5 @@ mod property_modifiers;
 mod pursued_hits;
 mod shared_phase;
 mod target_parameters;
+mod targeted_status;
 mod untargeted_death_rattle;
