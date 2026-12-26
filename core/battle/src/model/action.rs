@@ -343,6 +343,18 @@ pub enum Effect {
     PerformerSequence,
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines { amount: f64 },
+    /// 在执行者的变量环境计算增加量，沿用共享余额与笑点获得事件。
+    GainDynamicPunchlines {
+        /// 有限非负的笑点增加量。
+        amount: crate::expression::Expression,
+    },
+    /// 从共享余额扣除至多指定数量的整点笑点，小数余额保留。
+    SpendPunchlines {
+        /// 希望扣除的点数。
+        amount: u32,
+        /// 将实际扣除量写入执行者的持久变量，未扣到时写入零。
+        result: crate::variables::ValueKey,
+    },
     /// 当前动作结束后以指定笑点发动额外时刻，保留共享余额和常规轴进度。
     ExtraMoment { punchlines: f64 },
     /// 将一批独立计时的好活当赏交给指定目标。
@@ -532,6 +544,9 @@ pub enum Effect {
     AttackSegment { effects: Vec<Effect> },
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
     AttackInstance { effects: Vec<Effect> },
+    /// 联合攻击范围。各攻击保留自己的出手者和事件，伤害事件按目标累计整个范围的伤害。
+    /// 同一列表内紧邻的 AttackInstance 和 LinkedAttackInstance 自动形成一组。
+    JointAttack { effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: UnitId,

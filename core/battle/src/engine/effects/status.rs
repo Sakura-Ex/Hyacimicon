@@ -83,6 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Property::Conversion { .. }
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
+                        | Property::BaseDamageDot(_)
                         | Property::CappedBleed { .. }
                 )
             })
@@ -281,31 +282,48 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.prepare_speed(recipient, definition.uses_base_speed())?;
             }
-            let snapshot = match dot {
-                Some((element, ratio)) => Some(
-                    match self
-                        .effect_modifiers(recipient, summon)
+            let snapshot = if let Some((element, change)) = dot {
+                let prior = if definition.stack_mode == StackMode::Independent {
+                    None
+                } else {
+                    self.effect_modifiers(recipient, summon)
                         .dot_snapshot(key, actor)
+                        .cloned()
+                };
+                Some(if let Some(mut snapshot) = prior {
+                    if let (
+                        Some(attacker),
+                        Expression::ScopedVariable {
+                            scope: DynamicScope::TaskTemplate,
+                            ..
+                        },
+                    ) = (&snapshot.attacker, &change.value)
                     {
-                        Some(snapshot) => {
-                            let mut snapshot = snapshot.clone();
-                            if let Expression::ScopedVariable {
-                                scope: DynamicScope::TaskTemplate,
-                                ..
-                            } = ratio
-                            {
-                                snapshot.base_per_stack = Self::dot_base_per_stack(
-                                    element,
-                                    snapshot.attacker.attack,
-                                    self.evaluate(actor, ratio)?,
-                                )?;
-                            }
-                            snapshot
+                        snapshot.base_per_stack = Self::dot_base_per_stack(
+                            element,
+                            attacker.attack,
+                            self.evaluate(actor, &change.value)?,
+                        )?;
+                    }
+                    snapshot
+                } else {
+                    let value = self.evaluate(actor, &change.value)?;
+                    if matches!(change.property, Property::BaseDamageDot(_)) {
+                        if !value.is_finite() || value < 0. {
+                            return Err("invalid base DOT damage".into());
                         }
-                        None => self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?,
-                    },
-                ),
-                None => None,
+                        crate::modifiers::DotSnapshot {
+                            source: actor,
+                            element,
+                            base_per_stack: value,
+                            attacker: None,
+                        }
+                    } else {
+                        self.capture_dot(actor, element, value)?
+                    }
+                })
+            } else {
+                None
             };
             if summon.is_none()
                 && contributions

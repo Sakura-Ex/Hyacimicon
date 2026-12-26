@@ -196,7 +196,8 @@ pub enum EventValue {
     TargetCount,
     /// 本次攻击及其附伤的累计结算量，含溢出，排除派生真实伤害。
     AttackDamage,
-    /// UnitAttacked 收尾时该目标本组累计扣盾前伤害，排除真实伤害。
+    /// 伤害事件读取本次结算后该目标的累计扣盾前伤害，联合攻击跨出手者累计。
+    /// UnitAttacked 沿用单次攻击分组的总量。普通攻击累计排除派生真伤，独立伤害取本击。
     TargetAttackDamage,
     /// 本次攻击已实际扣除的敌方韧性，逐目标截去溢出。
     ToughnessLoss,
@@ -247,6 +248,8 @@ pub enum EventFlag {
     HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。
     Lethal,
+    /// 当前伤害处于联合攻击范围内。
+    JointAttack,
     /// 当前目标承接的分摊份额。原受击者保留的伤害不带此标记。
     SharedDamage,
     /// 当前伤害带有灼烧标记，包含被视为灼烧的风属性奥迹。
@@ -465,6 +468,8 @@ pub enum InsertAbilityPriority {
     BuffAlly = super::priority::InsertAbility::BuffAlly as u32,
     /// 使队友发动攻击。
     AllyAttack = super::priority::InsertAbility::AllyAttack as u32,
+    /// 敌方自身状态变化。
+    EnemyBuffSelf = super::priority::InsertAbility::EnemyBuffSelf as u32,
     /// 敌方本人插入攻击。
     EnemyAttack = super::priority::InsertAbility::EnemyAttack as u32,
     /// 未分类的插入能力。

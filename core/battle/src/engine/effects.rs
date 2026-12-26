@@ -209,9 +209,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: crate::engine::EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.for_each_active(actor, effects, |state, effect| {
+        let mut paired = false;
+        self.for_each_active(actor, effects.iter().enumerate(), |state, (i, effect)| {
+            if std::mem::take(&mut paired) {
+                return Ok(());
+            }
+            if matches!(effect, Effect::AttackInstance { .. })
+                && matches!(
+                    effects.get(i + 1),
+                    Some(Effect::LinkedAttackInstance { .. })
+                )
+            {
+                paired = true;
+                return state.joint_attack(actor, action, &effects[i..i + 2]);
+            }
             state.apply_effect(actor, action, effect)
         })
+    }
+
+    fn joint_attack(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        let saved = self.joint_damage.replace((self.event_depth, Vec::new()));
+        let result = self.for_each_active(actor, effects, |state, effect| {
+            state.apply_effect(actor, action, effect)
+        });
+        self.joint_damage = saved;
+        result
     }
 
     pub(in crate::engine) fn target_scope(
@@ -393,6 +420,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::Speed { .. }
                 | Effect::SetLocalVariable { .. }
                 | Effect::SetDynamicValue { .. }
+                | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
                 | Effect::WithDynamicScope { .. }
@@ -664,6 +692,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
             Effect::GainPunchlines { amount } => {
                 self.gain_punchlines(Some(actor), action, amount)?
+            }
+            Effect::GainDynamicPunchlines { ref amount } => {
+                let gain = self.evaluate(actor, amount)?;
+                self.gain_punchlines(Some(actor), action, gain)?;
+            }
+            Effect::SpendPunchlines { amount, ref result } => {
+                let paid = self.independents.punchlines.floor().min(f64::from(amount));
+                self.independents.punchlines -= paid;
+                self.write_dynamic_value(actor, actor, result, paid)?;
             }
             Effect::ExtraMoment { punchlines } => {
                 if !punchlines.is_finite()
@@ -1157,6 +1194,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.end_segment(actor, action, opened)?;
                 }
             }
+            Effect::JointAttack { ref effects } => self.joint_attack(actor, action, effects)?,
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
@@ -1776,7 +1814,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 turns,
                 target,
             } => {
-                element.validate_dot()?;
                 self.for_each_effect_target(actor, action, target, |state, victim| {
                     for m in &mut state.units[victim.index()].modifiers.instances {
                         if m.dot_element() == Some(element) {
@@ -1800,9 +1837,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid detonation ratio".into());
-                }
-                if let Some(element) = element {
-                    element.validate_dot()?;
                 }
                 if ratio > 0. {
                     self.for_each_effect_target(actor, action, target, |state, victim| {

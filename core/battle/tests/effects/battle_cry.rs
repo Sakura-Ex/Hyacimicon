@@ -111,3 +111,11 @@ fn break_aborts_battle_cry_before_and_after_start() {
         assert_eq!(state(&r, id).energy, 1.);
     }
 }
+
+#[test]
+fn enemy_self_buff_follows_phase_changes() {
+    for reverse in [false, true] {
+        assert_eq!(order(InsertAbilityPriority::EnemyBuffSelf, reverse), 132);
+    }
+    assert_eq!(InsertAbilityPriority::EnemyBuffSelf as u32, 185);
+}

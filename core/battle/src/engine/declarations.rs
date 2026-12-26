@@ -24,6 +24,7 @@ pub(super) type Requests<'a> = std::collections::HashMap<&'a str, Vec<Declaratio
 
 pub(super) struct References<'a, 'i> {
     index: &'i modifier_index::ModifierIndex<'a>,
+    pub target_attack_damage: bool,
     pub group_marks: Vec<ModifierId>,
     pub requests: Requests<'a>,
     local: Vec<&'a str>,
@@ -37,6 +38,7 @@ impl<'a, 'i> References<'a, 'i> {
     ) -> Result<Self, String> {
         let mut refs = Self {
             index,
+            target_attack_damage: false,
             modifiers: vec![],
             implants: vec![],
             group_marks: vec![],
@@ -150,6 +152,9 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            Event {
+                field: EventValue::TargetAttackDamage,
+            } => self.target_attack_damage = true,
             ModifierStacks { id, .. } => self.modifiers.push((id, false)),
             Add { left, right }
             | Subtract { left, right }
@@ -225,6 +230,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | UltimateResource { amount: value, .. }
                 | SkillPoints { amount: value, .. }
                 | DynamicEnergy { amount: value, .. }
+                | GainDynamicPunchlines { amount: value }
                 | SetMemospriteHp { amount: value, .. }
                 | SupplyMemospriteHp { amount: value, .. }
                 | DynamicHeal { amount: value, .. }
@@ -312,6 +318,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | Limited { effects, .. }
                 | WithDynamicScope { effects, .. }
                 | AttackSegment { effects }
+                | JointAttack { effects }
                 | AttackInstance { effects }
                 | WithAttackTypeAlias { effects, .. }
                 | ForEachAttackTarget { effects }

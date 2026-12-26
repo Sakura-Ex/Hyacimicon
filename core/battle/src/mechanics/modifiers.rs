@@ -122,6 +122,8 @@ pub enum Property {
     },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
+    /// 施加时将表达式值保存为每层基础伤害。按 ByBaseDamage 结算，允许任意元素。
+    BaseDamageDot(crate::elements::Element),
     /// 同一个持续伤害状态同时满足风化、裂伤、灼烧和触电筛选，伤害属性保持原值。
     AllDotStatuses,
     /// 目标持有指定属性的持续伤害状态时，该属性的抗性改变量。
@@ -384,6 +386,8 @@ pub enum StackMode {
     ExtendBySource,
     /// 同一持有者上跨来源替换同 ID 的普通实例，来源变为本次施加者。
     ReplaceGlobal,
+    /// 每次施加新建实例，各自保存层数、快照和寿命。
+    Independent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -475,16 +479,20 @@ impl ModifierDefinition {
     pub(crate) fn dot_spec(
         &self,
         id: &str,
-    ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
+    ) -> Result<Option<(crate::elements::Element, &PropertyChange)>, String> {
         let mut dot = None;
         for change in &self.properties {
             let element = match change.property {
-                Property::Dot(element) | Property::UnscaledDot(element) => element,
+                Property::Dot(element)
+                | Property::UnscaledDot(element)
+                | Property::BaseDamageDot(element) => element,
                 Property::CappedBleed { .. } => crate::elements::Element::Physical,
                 _ => continue,
             };
-            element.validate_dot()?;
-            if dot.replace((element, &change.value)).is_some() {
+            if !matches!(change.property, Property::BaseDamageDot(_)) {
+                element.validate_dot()?;
+            }
+            if dot.replace((element, change)).is_some() {
                 return Err(format!("multiple periodic damage definitions in {id}"));
             }
         }
@@ -709,8 +717,8 @@ pub(crate) struct DotSnapshot {
     /// 每层基础伤害。以任务临时变量传入的倍率在同源刷新时重算，攻击力沿用首次快照。
     pub base_per_stack: f64,
     pub element: crate::elements::Element,
-    /// 施加时来源的有效伤害面板。
-    pub attacker: Stats,
+    /// 常规公式保存来源面板，ByBaseDamage 直接使用每层基础伤害。
+    pub attacker: Option<Stats>,
 }
 
 /// 继承跟随入场实例，独立于可移除的属性状态。
@@ -840,7 +848,8 @@ impl<'a> ModifierBook<'a> {
         dot: Option<DotSnapshot>,
     ) -> &mut ModifierInstance<'a> {
         let position = self.instances.iter().position(|m| {
-            m.state.id == id
+            definition.stack_mode != StackMode::Independent
+                && m.state.id == id
                 && m.link.is_none()
                 && (definition.stack_mode == StackMode::ReplaceGlobal || m.state.source == source)
         });
@@ -941,7 +950,8 @@ impl<'a> ModifierBook<'a> {
         source: &ModifierInstance<'a>,
     ) {
         let position = self.instances.iter().position(|m| {
-            m.link.is_some_and(|link| std::ptr::eq(link, rule))
+            source.definition.stack_mode != StackMode::Independent
+                && m.link.is_some_and(|link| std::ptr::eq(link, rule))
                 && (source.definition.stack_mode == StackMode::ReplaceGlobal
                     || m.state.source == source.state.source)
         });
