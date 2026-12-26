@@ -2,22 +2,33 @@
 use super::*;
 
 #[test]
-fn knight_boosts_the_shield_created_by_the_wearer() {
-    for (outer, defense_scale, shield) in [("synthetic-outer", 1., 100.), ("103", 1.15, 120.)] {
+fn knight_boosts_shields_from_the_wearer_not_shields_received() {
+    for (outer, provider, defense_scale, shield) in [
+        ("synthetic-outer", 0, 1.0, 100.),
+        ("103", 0, 1.15, 120.),
+        ("103", 1, 1.15, 100.),
+    ] {
         let mut s = dressed(outer, "synthetic-inner", 120.);
         close(
             s.allies[0].stats.defense,
             s.mechanics.base_defense[&UnitId(0)] * defense_scale,
         );
-        s.allies[0].actions[0].effects = vec![Effect::Shield {
+        s.allies.push(unit(UnitId(1), 100.));
+        crate::common::number_enemies(&mut s);
+        let recipient = 1 - provider;
+        s.allies[recipient].initial_hp = 300.;
+        s.allies[provider].stats.speed = 150.;
+        s.allies[provider].actions[0].effects = vec![Effect::Shield {
             scale: Scale::Attack,
             ratio: 0.,
             flat: 100.,
             max_total: 500.,
             duration_turns: 2,
-            target: Target::SelfUnit,
+            target: Target::AllyLowestHp,
         }];
-        close(state(&settle(&s), UnitId(0)).shield, shield);
+        let result = settle(&s);
+        close(state(&result, s.allies[recipient].id).shield, shield);
+        close(state(&result, s.allies[provider].id).shield, 0.);
     }
 }
 
