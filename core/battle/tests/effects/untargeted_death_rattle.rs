@@ -102,6 +102,7 @@ fn friendly_attacks_notify_the_recipient_without_an_enemy_team_signal() {
         (BattleEvent::BeforeBeingAttacked, "before"),
         (BattleEvent::AfterBeingAttacked, "after"),
         (BattleEvent::UnitAttacked, "observer"),
+        (BattleEvent::BeforeGroupHit, "hostile_group"),
     ] {
         s.mechanics.register_trigger(Trigger {
             subject: Some(id.into()),
@@ -121,4 +122,5 @@ fn friendly_attacks_notify_the_recipient_without_an_enemy_team_signal() {
     assert_eq!(flags[&"before".into()], 1.);
     assert_eq!(flags[&"after".into()], 1.);
     assert!(!flags.contains_key(&battle_core::variables::ValueKey::from("observer")));
+    assert!(!flags.contains_key(&battle_core::variables::ValueKey::from("hostile_group")));
 }
