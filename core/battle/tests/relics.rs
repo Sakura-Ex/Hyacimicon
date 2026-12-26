@@ -405,6 +405,6 @@ fn elemental_hit(element: Element, ratio: f64, flat: f64) -> Effect {
         element: battle_core::elements::DamageElement::Fixed { element },
         attack_type: AttackType::Direct,
         can_crit: false,
-        target: Target::EnemyLowestHp,
+        target: Target::AbilityTarget,
     }
 }

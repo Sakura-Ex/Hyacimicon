@@ -187,3 +187,28 @@ fn thief_does_not_regenerate_for_breaking_an_ally() {
         .iter()
         .any(|event| event.kind == "break" && event.target == Some(EventId::Unit(UnitId(1)))));
 }
+
+#[test]
+fn band_refreshes_during_a_second_skill_in_the_same_turn() {
+    let mut s = band_scene(1);
+    s.max_actions = 2;
+    let owner = UnitId(0);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        uses: 1,
+        ..Trigger::new(
+            owner,
+            BattleEvent::BeforeSkillUse,
+            vec![Effect::Request {
+                kind: RequestKind::ExtraSkill,
+                action: Some("skill".into()),
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    let result = settle(&s);
+    assert_eq!(result.actions, 2);
+    assert_eq!(result.ally_skill_points, 0);
+    close(result.elapsed_av, 50.);
+    close(1000. - state(&result, UnitId(1)).hp, 41.14 * 2.);
+}
