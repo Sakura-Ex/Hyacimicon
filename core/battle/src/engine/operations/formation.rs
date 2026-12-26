@@ -99,12 +99,9 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(action) = action.action() else {
             return false;
         };
-        caster.actions.get(id).id == action
-            && self
-                .input
-                .mechanics
-                .insert_ability(caster.rule_id, action)
-                .is_some_and(|rule| rule.keep_unselectable_target)
+        self.selection(actor, id).ability.is_some_and(|rule| {
+            rule.keep_unselectable_target && caster.actions.get(id).id == action
+        })
     }
 
     /// 持续条件和逐目标效果共用同一个阵容与阵位判断。

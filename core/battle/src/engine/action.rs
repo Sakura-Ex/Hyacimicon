@@ -52,7 +52,9 @@ pub(super) struct Selection<'a> {
     pub requirement: Option<(ModifierId, bool)>,
     pub skip: Option<(ModifierId, Option<u8>)>,
     pub form_checks: Option<&'a [Condition]>,
-    pub alive_insert: bool,
+    pub enhanced_form_basic: bool,
+    pub ability: Option<&'a super::InsertAbilityRule>,
+    pub priorities: Vec<&'a super::InsertActionRule>,
     pub ally_status: Option<(ModifierId, u8)>,
     pub blast: Option<(&'a AutoBlastAttack, BlastScoring, BlastScoring)>,
     pub marked: Option<(&'a AutoMarkedAttack, BlastScoring, ModifierId)>,
@@ -288,9 +290,18 @@ impl<'a> ActionTable<'a> {
                 skip,
                 ally_status,
                 form_checks: form.and_then(|r| r.required.get(&a.id)).map(Vec::as_slice),
-                alive_insert: m
-                    .insert_ability(owner, &a.id)
-                    .is_some_and(|r| r.permission == super::InsertPermission::Alive),
+                enhanced_form_basic: m
+                    .resource_forms
+                    .get(&owner)
+                    .is_some_and(|f| f.enhanced_basic == a.id),
+                ability: m.insert_ability(owner, &a.id),
+                priorities: m
+                    .insert_action_priorities
+                    .get(&owner)
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r.action == a.id)
+                    .collect(),
                 request_only: m
                     .request_only_actions
                     .get(&owner)

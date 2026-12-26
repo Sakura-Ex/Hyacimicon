@@ -544,6 +544,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<(), String> {
         let summon = self.modifier_summon(target);
+        let key = self.modifier_index.resolve(id);
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients = if target == Target::EnemyAuraRecipients {
@@ -561,7 +562,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 i == actor && self.units[i.index()].hp == 0. && !self.units[i.index()].pending_zero
             }))
         } else if target == Target::ParticipantRoster
-            || target == Target::AllAllies && self.clears_roster(actor, id)
+            || target == Target::AllAllies && key.is_some_and(|k| self.clears_roster(actor, k))
         {
             self.input
                 .participants()
@@ -570,7 +571,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.targets(actor, action, target)?
         };
-        let Some(key) = self.modifier_index.resolve(id) else {
+        let Some(key) = key else {
             return Ok(());
         };
         self.remove_modifier_from_targets(actor, key, source, summon, recipients)

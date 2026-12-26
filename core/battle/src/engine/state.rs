@@ -302,13 +302,14 @@ impl<'a> UltimateBalance<'a> {
         }
     }
 
-    fn allows(&self, unit: &CombatUnit<'_>, action: &Action) -> bool {
-        let Some(form) = self.form else {
+    fn allows(&self, unit: &CombatUnit<'_>, id: ActionId) -> bool {
+        let Some(_) = self.form else {
             return true;
         };
-        match action.kind {
+        match unit.spec.actions.get(id).kind {
             ActionKind::Basic => {
-                (action.id == form.enhanced_basic) == self.active_form(unit).is_some()
+                unit.spec.actions.choices.selections[id.0].enhanced_form_basic
+                    == self.active_form(unit).is_some()
             }
             ActionKind::Skill => self.active_form(unit).is_none(),
             _ => true,
@@ -1807,7 +1808,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         can_pay
             && unit
                 .ultimate_resource
-                .is_none_or(|balance| balance.allows(unit, action))
+                .is_none_or(|balance| balance.allows(unit, id))
             && self.character_allows(actor, id)
             && !self.mutual_controlled(actor)
             && match action.kind {

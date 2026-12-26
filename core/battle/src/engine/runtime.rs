@@ -32,14 +32,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 指定状态重新分配时清理原队员身上的标记，包括暂时不可选的队员。
-    pub(super) fn clears_roster(&self, actor: UnitId, id: &str) -> bool {
-        self.input
-            .mechanics
-            .finale
-            .as_ref()
-            .filter(|f| f.owner == self.units[actor.index()].spec.rule_id)
-            .and_then(|f| f.designation.as_ref())
-            .is_some_and(|rule| rule.status == id)
+    pub(super) fn clears_roster(&self, actor: UnitId, key: ModifierId) -> bool {
+        self.modifier_index.designation == Some(key)
+            && self
+                .input
+                .mechanics
+                .finale
+                .as_ref()
+                .is_some_and(|f| f.owner == self.units[actor.index()].spec.rule_id)
     }
 
     /// 动作槽只在本次施放者的当前表中有效。

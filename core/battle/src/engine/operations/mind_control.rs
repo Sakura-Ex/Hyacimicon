@@ -1,6 +1,5 @@
 //! 心控沿用状态寿命、选敌随机流和完整动作入口。补控只在调度边界尝试一次。
 use super::*;
-use crate::expression::Expression;
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct ControlActions<'a> {
@@ -163,7 +162,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 pool = candidates(true);
             }
         }
-        let id = self.modifier_index[if mutual { c.mutual } else { c.self_harm }].name;
+        let key = if mutual { c.mutual } else { c.self_harm };
+        let id = self.modifier_index[key].name;
         let target = match pool.as_mut_slice() {
             [] => return Ok(()),
             [i] => *i,
@@ -172,15 +172,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         };
         let previous = self.bound_target.replace(target);
-        let result = self.apply_effect(
-            owner,
-            id.into(),
-            &Effect::AddModifier {
-                id: id.to_owned(),
-                target: Target::AbilityTarget,
-                stacks: Expression::Constant { value: 1. },
-            },
-        );
+        let result = self.apply_control_status(owner, key);
         self.bound_target = previous;
         result?;
         if mutual && self.controlled_by(target, owner, mutual_id) {

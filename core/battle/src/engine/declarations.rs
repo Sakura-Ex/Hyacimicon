@@ -1,5 +1,6 @@
 //! 绑定场景中不可变的名称引用。名称仅在装配时按内容解析。
 use super::*;
+use crate::expression::Expression;
 use std::hash::{Hash, Hasher};
 
 /// 同一场景声明按借用的切片定位（地址和长度）。场景在所有战斗分支结束前保持只读，
@@ -39,6 +40,11 @@ impl<'a, 'i> References<'a, 'i> {
             local: vec![],
         };
         let m = &s.mechanics;
+        for definition in m.modifier_definitions.values() {
+            for change in &definition.properties {
+                refs.expression(&change.value);
+            }
+        }
         for u in s.allies.iter().chain(s.waves.iter().flatten()) {
             refs.actions(&u.actions)?;
         }
@@ -129,10 +135,37 @@ impl<'a, 'i> References<'a, 'i> {
             .or_default()
             .push(Declaration(name));
     }
+    fn expression(&mut self, e: &'a Expression) {
+        use Expression::*;
+        match e {
+            ModifierStacks { id, .. } => self.modifiers.push((id, false)),
+            Add { left, right }
+            | Subtract { left, right }
+            | Multiply { left, right }
+            | Divide { left, right }
+            | Minimum { left, right }
+            | Maximum { left, right } => {
+                self.expression(left);
+                self.expression(right);
+            }
+            Floor { value } | Negate { value } => self.expression(value),
+            _ => {}
+        }
+    }
+
     fn condition(&mut self, c: &'a Condition) {
         use Condition::*;
         match c {
-            CanFundFollowUp { action, .. } => self.request(action),
+            CanFundFollowUp {
+                action, available, ..
+            } => {
+                self.request(action);
+                self.expression(available);
+            }
+            Compare { left, right, .. } => {
+                self.expression(left);
+                self.expression(right);
+            }
             FrontAttackHitModifier { id }
             | TeammateAttackHitModifier { id }
             | PhasingEnemyHasModifier { id }
@@ -149,6 +182,54 @@ impl<'a, 'i> References<'a, 'i> {
     fn effects(&mut self, list: &'a [Effect]) {
         use Effect::*;
         for e in list {
+            match e {
+                EventSourceTrueDamage { amount: value, .. }
+                | TrueDamage { amount: value, .. }
+                | DynamicChance {
+                    probability: value, ..
+                }
+                | SetScopedDynamicValue { value, .. }
+                | PreselectedVolley { count: value, .. }
+                | DynamicBounce { hits: value, .. }
+                | AddModifier { stacks: value, .. }
+                | Repeat { count: value, .. }
+                | SetTimer {
+                    remaining_av: value,
+                    ..
+                }
+                | SetTimerSpeed { speed: value, .. }
+                | SetLocalVariable { value, .. }
+                | SetDynamicValue { value, .. }
+                | RegenerateEnergy { amount: value, .. }
+                | UltimateResource { amount: value, .. }
+                | SkillPoints { amount: value, .. }
+                | DynamicEnergy { amount: value, .. }
+                | SetMemospriteHp { amount: value, .. }
+                | SupplyMemospriteHp { amount: value, .. }
+                | DynamicHeal { amount: value, .. }
+                | DynamicInstantDot { ratio: value, .. }
+                | DynamicToughness { amount: value, .. }
+                | AdditionalBreakDamage { ratio: value, .. }
+                | DynamicElementalToughness { amount: value, .. }
+                | FixedElementalToughness { amount: value, .. }
+                | ConsumeHp {
+                    cost: HpCost::Amount { value },
+                    ..
+                } => self.expression(value),
+                ElementalDamage { ratio, flat, .. }
+                | AdditionalDamage { ratio, flat, .. }
+                | DynamicDamage { ratio, flat, .. }
+                | DynamicElementalDamage { ratio, flat, .. }
+                | LayeredShield {
+                    amount: ratio,
+                    max_total: flat,
+                    ..
+                } => {
+                    self.expression(ratio);
+                    self.expression(flat);
+                }
+                _ => {}
+            }
             match e {
                 Request {
                     action: Some(action),
