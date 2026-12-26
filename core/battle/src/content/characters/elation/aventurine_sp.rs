@@ -1,7 +1,7 @@
 //! 4.7 AvatarSkillConfig 151301..04, 151307, 151320..21 and Avatar_AventurineW_00_Ability.
 pub(crate) mod assembly;
 use crate::{
-    content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps, var},
+    content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps},
     content::prelude::*,
     elements::Element,
     mechanics::attributes::Attribute,
@@ -214,7 +214,14 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
     let mut effects = group.clone();
     effects.push(bounce(n(10.), 0.3, if enhanced { 5. } else { 10. / 3. }));
     if enhanced {
-        effects.push(bounce(var(rules::SPENT_KEY), 0.35, 0.));
+        // 强化弹射读取参演者已绑定的消耗计数，与行动回调共用同一份余额。
+        effects.push(bounce(
+            crate::expression::Expression::Variable {
+                key: rules::SPENT_KEY.into(),
+            },
+            0.35,
+            0.,
+        ));
     }
     for _ in 1..parts {
         effects.extend(group.clone());

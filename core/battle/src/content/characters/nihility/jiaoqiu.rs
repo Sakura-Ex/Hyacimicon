@@ -13,11 +13,11 @@ use Target::{AbilityTarget, AllEnemies, ContextTarget, EventSource, EventTarget,
 const ROAST: &str = "jiaoqiu/ashen_roast";
 const ZONE: &str = "jiaoqiu/zone";
 const AURA: &str = "jiaoqiu/zone_enemy";
-const USES: &str = "jiaoqiu/zone_uses";
-const PENDING: &str = "jiaoqiu/zone_pending";
+const USES: VariableKey = VariableKey::new(0, "jiaoqiu/zone_uses");
+const PENDING: VariableKey = VariableKey::new(1, "jiaoqiu/zone_pending");
 const COOLDOWN: &str = "jiaoqiu/zone_cooldown";
-const HIGH: &str = "jiaoqiu/highest";
-const LOW: &str = "jiaoqiu/lowest";
+const HIGH: VariableKey = VariableKey::new(2, "jiaoqiu/highest");
+const LOW: VariableKey = VariableKey::new(3, "jiaoqiu/lowest");
 const TRACE: &str = "jiaoqiu/hearth";
 
 pub(crate) struct Talent {
@@ -36,22 +36,6 @@ pub(crate) fn stacks(target: Target) -> Expr {
     Expr::ModifierStacks {
         id: ROAST.into(),
         target,
-    }
-}
-
-fn read(key: &str) -> Expr {
-    Expr::TargetVariable {
-        target: SelfUnit,
-        key: key.into(),
-        default: 0.,
-    }
-}
-
-fn set(target: Target, key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        target,
-        key: key.into(),
-        value,
     }
 }
 
@@ -118,7 +102,7 @@ fn roll(target: Target, amount: f64) -> Effect {
 // 先遍历全场，再补差值。新敌入场时仅为未持有结界标记的目标补层。
 fn equalize(entry: bool) -> Vec<Effect> {
     let difference = Expr::Subtract {
-        left: read(HIGH).into(),
+        left: HIGH.read_or(0.).into(),
         right: stacks(ContextTarget).into(),
     };
     let fill = when(
@@ -126,26 +110,18 @@ fn equalize(entry: bool) -> Vec<Effect> {
         vec![apply(ROAST, ContextTarget, difference)],
     );
     vec![
-        set(
-            SelfUnit,
-            HIGH,
-            if entry {
-                Expr::Maximum {
-                    left: read(HIGH).into(),
-                    right: n(1.).into(),
-                }
-            } else {
-                n(0.)
-            },
-        ),
-        each(vec![set(
-            SelfUnit,
-            HIGH,
+        HIGH.set(if entry {
             Expr::Maximum {
-                left: read(HIGH).into(),
-                right: stacks(ContextTarget).into(),
-            },
-        )]),
+                left: HIGH.read_or(0.).into(),
+                right: n(1.).into(),
+            }
+        } else {
+            n(0.)
+        }),
+        each(vec![HIGH.set(Expr::Maximum {
+            left: HIGH.read_or(0.).into(),
+            right: stacks(ContextTarget).into(),
+        })]),
         each(vec![if entry {
             when(not(has(AURA, ContextTarget)), vec![fill])
         } else {
@@ -165,15 +141,11 @@ fn transfer() -> Effect {
             ],
         },
         vec![
-            set(SelfUnit, LOW, n(9.)),
-            each(vec![set(
-                SelfUnit,
-                LOW,
-                Expr::Minimum {
-                    left: read(LOW).into(),
-                    right: stacks(ContextTarget).into(),
-                },
-            )]),
+            LOW.set(n(9.)),
+            each(vec![LOW.set(Expr::Minimum {
+                left: LOW.read_or(0.).into(),
+                right: stacks(ContextTarget).into(),
+            })]),
             Effect::WithTargets {
                 selection: TargetSelection {
                     order: TargetOrder::Random,
@@ -183,10 +155,10 @@ fn transfer() -> Effect {
                     Condition::Compare {
                         left: stacks(ContextTarget),
                         comparison: Comparison::Equal,
-                        right: read(LOW),
+                        right: LOW.read_or(0.),
                     },
                     vec![
-                        set(SelfUnit, LOW, n(-1.)),
+                        LOW.set(n(-1.)),
                         apply(ROAST, ContextTarget, stacks(EventTarget)),
                     ],
                 )],
@@ -242,7 +214,7 @@ fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {
     zone.extend([
         apply(ZONE, SelfUnit, n(1.)),
         apply(AURA, Target::EnemyAuraRecipients, n(1.)),
-        set(SelfUnit, USES, n(6.)),
+        USES.set(n(6.)),
         roll(AllEnemies, layers),
     ]);
     zone.extend(hit(
@@ -407,19 +379,24 @@ fn install_triggers(
         );
     }
     // 结界按椒丘回合开始阶段结束计时。仅成功施加才扣次数并锁定该敌人的本回合。
-    let cleanup = |owner| {
+    let cleanup = |reset| {
         vec![
             remove(AURA, Target::EnemyAuraRecipients),
             remove(COOLDOWN, Target::EnemyAuraRecipients),
-            set(owner, USES, n(0.)),
+            reset,
         ]
     };
     listen(
         BattleEvent::NormalTurnStartEnd,
         true,
-        vec![when(not(has(ZONE, SelfUnit)), cleanup(SelfUnit))],
+        vec![when(not(has(ZONE, SelfUnit)), cleanup(USES.set(n(0.))))],
     );
-    let mut death = cleanup(EventTarget);
+    // 退场时本人已退出存活名单，通过死亡事件的目标清空结界次数。
+    let mut death = cleanup(Effect::SetDynamicValue {
+        target: EventTarget,
+        key: USES.into(),
+        value: n(0.),
+    });
     death.push(remove(ZONE, Target::DefeatedSelf));
     listen(BattleEvent::Death, true, death);
     listen(
@@ -438,16 +415,16 @@ fn install_triggers(
                 conditions: vec![
                     has(AURA, EventSource),
                     not(has(COOLDOWN, EventSource)),
-                    positive(read(USES)),
+                    positive(USES.read_or(0.)),
                 ],
             },
             vec![Effect::Chance {
                 chance: Chance::Base(0.5 + 0.01 * ultimate),
                 target: EventSource,
                 effects: vec![
-                    set(SelfUnit, PENDING, n(1.)),
+                    PENDING.set(n(1.)),
                     apply(ROAST, ContextTarget, n(1.)),
-                    set(SelfUnit, PENDING, n(0.)),
+                    PENDING.set(n(0.)),
                 ],
             }],
         )],
@@ -461,20 +438,16 @@ fn install_triggers(
                     Condition::EventFlag {
                         flag: EventFlag::SourceIsSelf,
                     },
-                    positive(read(PENDING)),
+                    positive(PENDING.read_or(0.)),
                 ],
             },
             vec![
-                set(SelfUnit, PENDING, n(0.)),
+                PENDING.set(n(0.)),
                 apply(COOLDOWN, EventTarget, n(1.)),
-                set(
-                    SelfUnit,
-                    USES,
-                    Expr::Subtract {
-                        left: read(USES).into(),
-                        right: n(1.).into(),
-                    },
-                ),
+                USES.set(Expr::Subtract {
+                    left: USES.read_or(0.).into(),
+                    right: n(1.).into(),
+                }),
             ],
         )],
     );
@@ -493,14 +466,10 @@ fn install_triggers(
                         has(ZONE, SelfUnit),
                     ],
                 },
-                vec![set(
-                    SelfUnit,
-                    HIGH,
-                    Expr::Maximum {
-                        left: read(HIGH).into(),
-                        right: stacks(EventTarget).into(),
-                    },
-                )],
+                vec![HIGH.set(Expr::Maximum {
+                    left: HIGH.read_or(0.).into(),
+                    right: stacks(EventTarget).into(),
+                })],
             )],
         );
     }
@@ -544,6 +513,13 @@ pub(crate) fn install_talent(
         scene
             .register_modifier(id, definition, status)
             .map_err(|id| format!("conflicting Jiaoqiu modifier {id}"))?;
+    }
+    // 最高层数和六魂移交时的最低层数由椒丘汇总，逐个敌人读取烬煨状态。
+    for key in [USES, PENDING, HIGH] {
+        scene.declare_variable(key)?;
+    }
+    if b.eidolons >= 6 {
+        scene.declare_variable(LOW)?;
     }
     install_triggers(scene, b, talent, ultimate);
     scene.set_actions(actions(b, ultimate));

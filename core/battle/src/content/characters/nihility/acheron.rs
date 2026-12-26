@@ -9,13 +9,12 @@ use crate::{
     elements::Element,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
-use resources::{read, set};
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
 pub(crate) const ACHERON_ULTIMATE: &str = "acheron.ultimate";
 const FOLLOW: &str = "acheron.follow";
-const USED: &str = "acheron.follow_used";
-const TECH: &str = "acheron.technique";
+const USED: VariableKey = VariableKey::new(7, "acheron.follow_used");
+const TECH: VariableKey = VariableKey::new(6, "acheron.technique");
 const PASSIVE: &str = "acheron.passive";
 const E4: &str = "acheron.e4";
 
@@ -117,11 +116,7 @@ fn trigger(b: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trig
 }
 
 fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Action {
-    scene.add_trigger(trigger(
-        b,
-        BattleEvent::TurnStart,
-        vec![set(SelfUnit, USED, n(0.))],
-    ));
+    scene.add_trigger(trigger(b, BattleEvent::TurnStart, vec![USED.set(n(0.))]));
     scene.add_trigger(trigger(
         b,
         BattleEvent::AttackCompleted,
@@ -132,7 +127,7 @@ fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Ac
                         id: resources::KNOT.into(),
                     },
                     Condition::Compare {
-                        left: read(SelfUnit, USED),
+                        left: USED.read_or(0.),
                         comparison: Comparison::Equal,
                         right: n(0.),
                     },
@@ -155,7 +150,7 @@ fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Ac
         }],
     });
     let mut effects = vec![
-        set(SelfUnit, USED, n(1.)),
+        USED.set(n(1.)),
         as_ultimate(AttackType::Insert, hits),
         Effect::AttackFinish,
     ];
@@ -268,7 +263,7 @@ fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Resu
 }
 
 fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Effect {
-    let mut opening = vec![set(SelfUnit, TECH, n(1.))];
+    let mut opening = vec![TECH.set(n(1.))];
     opening.extend(hit(b, AllEnemies, AttackType::Maze, 2., 20.));
     opening.push(Effect::AttackFinish);
     scene.add_wave_opening(
@@ -276,9 +271,9 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Effect {
         resources::technique(b, opening),
     );
     resources::when_positive(
-        read(SelfUnit, TECH),
+        TECH.read_or(0.),
         vec![
-            set(SelfUnit, TECH, n(0.)),
+            TECH.set(n(0.)),
             Effect::Conditional {
                 condition: Condition::HasSelectableEnemy,
                 then_effects: vec![Effect::WithEnemyTargets {
@@ -320,14 +315,17 @@ pub(crate) fn install_with_rules(
     })?;
     scene.disable_energy();
     install_modifiers(scene, b)?;
-    resources::install(scene, b);
+    resources::install(scene, b)?;
+    scene.declare_variable(ultimate::REMOVED)?;
     resources::listen_for_pending(scene);
     let mut ult = ultimate::action(b, on_damage, multiplier);
     if b.technique {
+        scene.declare_variable(TECH)?;
         ult.effects.push(technique(scene, b));
     }
     scene.set_actions(vec![skill(b, multiplier), basic(b, multiplier), ult]);
     if b.ex_rank {
+        scene.declare_variable(USED)?;
         let follow = pursuit(scene, b, multiplier);
         scene.add_action(follow);
         scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);

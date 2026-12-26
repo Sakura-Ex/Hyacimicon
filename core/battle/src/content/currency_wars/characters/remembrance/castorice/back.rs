@@ -6,7 +6,7 @@ mod talent;
 
 use super::storm;
 use crate::{
-    content::characters::{n, remembrance::castorice::NEWBUD, set, var},
+    content::characters::{n, remembrance::castorice::NEWBUD},
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -111,11 +111,8 @@ fn skill(b: &CharacterBuild, i: usize, dragon: &str) -> Action {
     let mut effects = vec![];
     if b.eidolons >= 2 {
         effects.push(when(
-            compare(var(REFILL.name()), Comparison::Equal, 1.),
-            vec![
-                set(REFILL.name(), n(0.)),
-                talent::gain(n(MAX * 0.3), dragon),
-            ],
+            compare(REFILL.read(), Comparison::Equal, 1.),
+            vec![REFILL.set(n(0.)), talent::gain(n(MAX * 0.3), dragon)],
         ));
     }
     effects.push(front(Effect::ConsumeHp {

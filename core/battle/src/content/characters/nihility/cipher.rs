@@ -208,16 +208,13 @@ fn compare(left: Expr, comparison: Comparison, right: f64) -> Condition {
     }
 }
 
+// 大客户监听沿用这两个入口，读写的都是赛飞儿本人的追击标记。
 fn read(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
+    key.read()
 }
 
 fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
+    key.set(value)
 }
 
 fn add(left: Expr, right: Expr) -> Expr {

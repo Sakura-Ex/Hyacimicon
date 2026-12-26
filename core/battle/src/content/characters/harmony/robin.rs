@@ -3,7 +3,7 @@
 //! 战技随本人自然回合计时。协奏用独立倒计时，期间冻结本人行动条。
 
 use crate::{
-    content::characters::{attack_hit, n, set, skill_growth_steps as growth, var},
+    content::characters::{attack_hit, n, skill_growth_steps as growth},
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
@@ -191,18 +191,15 @@ fn pursued(ratio: f64, enhanced: bool) -> Effect {
     let damage = if enhanced {
         Effect::Conditional {
             condition: Condition::Compare {
-                left: var(ENHANCED.name()),
+                left: ENHANCED.read(),
                 comparison: Comparison::Greater,
                 right: n(0.),
             },
             then_effects: vec![
-                set(
-                    ENHANCED.name(),
-                    Expr::Subtract {
-                        left: var(ENHANCED.name()).into(),
-                        right: n(1.).into(),
-                    },
-                ),
+                ENHANCED.set(Expr::Subtract {
+                    left: ENHANCED.read().into(),
+                    right: n(1.).into(),
+                }),
                 hit(6.),
             ],
             else_effects: vec![hit(1.5)],
@@ -257,7 +254,7 @@ fn listeners(
     let mut close = vec![revoke(AURA), revoke(CONCERTO)];
     let mut death = close.clone();
     for &key in counters {
-        close.push(set(key.name(), n(0.)));
+        close.push(key.set(n(0.)));
         // 死亡事件仍绑定原目标，此时存活目标列表已经排除了本人。
         death.push(Effect::SetDynamicValue {
             key: key.into(),
@@ -301,7 +298,7 @@ fn timer(av: f64) -> Effect {
 fn ultimate(b: &CharacterBuild) -> Action {
     let mut opening = vec![];
     if b.eidolons >= 6 {
-        opening.push(set(ENHANCED.name(), n(8.)));
+        opening.push(ENHANCED.set(n(8.)));
     }
     opening.extend([grant(CONCERTO, SelfUnit), grant(AURA, TeamAuraRecipients)]);
     opening.push(Effect::WithTargets {

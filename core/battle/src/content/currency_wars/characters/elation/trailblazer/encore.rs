@@ -12,18 +12,6 @@ const CHARGE: VariableKey = VariableKey::new(10, "trailblazer_elation/charge");
 /// 最新受益者身上的人气主播标记。最后一次充能用尽时移除。
 const STREAMER: ModifierKey = ModifierKey::new("trailblazer_elation/streamer");
 
-fn balance() -> Expr {
-    Expr::Variable { key: CHARGE.into() }
-}
-
-fn set_balance(value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        value,
-        target: Target::SelfUnit,
-    }
-}
-
 fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
         condition,
@@ -41,11 +29,11 @@ fn clear() -> Effect {
 /// 施放终结技后先充能，再按绑定的主目标换标。选中自己时保留原主播。
 fn charge(stars: u8) -> Vec<Effect> {
     let next = Expr::Add {
-        left: balance().into(),
+        left: CHARGE.read().into(),
         right: n(1.).into(),
     };
     vec![
-        set_balance(Expr::Minimum {
+        CHARGE.set(Expr::Minimum {
             left: next.into(),
             right: n(f64::from(stars)).into(),
         }),
@@ -78,23 +66,23 @@ fn replay() -> Effect {
                 target: Target::EventSource,
             },
             Condition::Compare {
-                left: balance(),
+                left: CHARGE.read(),
                 comparison: Comparison::GreaterEqual,
                 right: n(1.),
             },
         ],
     };
     let remaining = Expr::Subtract {
-        left: balance().into(),
+        left: CHARGE.read().into(),
         right: n(1.).into(),
     };
     when(
         eligible,
         vec![
-            set_balance(remaining),
+            CHARGE.set(remaining),
             when(
                 Condition::Compare {
-                    left: balance(),
+                    left: CHARGE.read(),
                     comparison: Comparison::Equal,
                     right: n(0.),
                 },
@@ -105,7 +93,7 @@ fn replay() -> Effect {
     )
 }
 
-/// 两个监听均由开拓者持有。队友换位、倒下或暂时不可选时，旧标记仍可按来源撤回。
+/// 两个监听均由开拓者持有，主播触发重放时也扣开拓者的充能。队友换位、倒下或暂时不可选时，旧标记仍可按来源撤回。
 pub(super) fn install(scene: &mut CharacterSetup<'_>, stars: u8) -> Result<(), String> {
     scene.set_variable(CHARGE, 0.)?;
     define(scene, STREAMER, vec![])?;

@@ -264,7 +264,7 @@ pub(super) fn ultimate(b: &CharacterBuild, rules: Option<&Rules>) -> Action {
         effects.extend([
             remove(GUARD),
             grant(COMBUSTION, SelfUnit),
-            set(DELAYS.name(), n(0.)),
+            DELAYS.set(n(0.)),
             timer(n(10000. / 70.)),
             Effect::Advance {
                 fraction: 1.,

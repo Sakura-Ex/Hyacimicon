@@ -2,7 +2,7 @@
 //! BackRoleRank、RankAttachment 和 BattleEvent_GridFight_S2_Ren_00 的 Ability、Config。
 use crate::{
     content::characters::destruction::blade::{
-        charged_watch, consume, hit, request_charged_follow, splash,
+        charged_watch, consume, hit, request_charged_follow, splash, CHARGE,
     },
     content::prelude::*,
     expression::{Expression as Expr, TargetHealthField},
@@ -14,11 +14,10 @@ use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 const BASIC: &str = "blade.basic";
 const ULT: &str = "blade.ultimate";
 const FOLLOW: &str = "blade.follow";
-const CHARGE: &str = "blade.charge";
-const SNAPSHOT: &str = "blade.back.loss_snapshot";
-const TOTAL: &str = "blade.back.front_loss";
-const PENDING: &str = "blade.back.pending_ultimate";
-const ABOVE: &str = "blade.back.above_half";
+const SNAPSHOT: VariableKey = VariableKey::new(3, "blade.back.loss_snapshot");
+const TOTAL: VariableKey = VariableKey::new(0, "blade.back.front_loss");
+const PENDING: VariableKey = VariableKey::new(2, "blade.back.pending_ultimate");
+const ABOVE: VariableKey = VariableKey::new(4, "blade.back.above_half");
 const PASSIVE: &str = "blade.back.passive";
 const REVIVE: &str = "blade.back.revive";
 const RECOVER: &str = "blade.back.recover";
@@ -26,16 +25,6 @@ const RANK4: &str = "blade.back.rank4";
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
 }
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -105,21 +94,18 @@ fn actions(input: &CharacterBuild, i: usize, cost: f64) -> [Action; 3] {
         right: mul(Expr::MaxHp, n([1.2, 1.5, 2.16][i])).into(),
     };
     let mut ult = vec![
-        set(SNAPSHOT, loss),
-        set(
-            PENDING,
-            Expr::Maximum {
-                left: n(0.).into(),
-                right: add(var(PENDING), n(-1.)).into(),
-            },
-        ),
+        SNAPSHOT.set(loss),
+        PENDING.set(Expr::Maximum {
+            left: n(0.).into(),
+            right: add(PENDING.read(), n(-1.)).into(),
+        }),
     ];
     ult.extend(hit(
         input,
         AbilityTarget,
         AttackType::Ultimate,
         [2., 2.5, 3.6][i],
-        mul(var(SNAPSHOT), n([1.6, 2., 2.88][i])),
+        mul(SNAPSHOT.read(), n([1.6, 2., 2.88][i])),
         20.,
     ));
     ult.push(splash(hit(
@@ -127,12 +113,12 @@ fn actions(input: &CharacterBuild, i: usize, cost: f64) -> [Action; 3] {
         ContextTarget,
         AttackType::Ultimate,
         [0.8, 1., 1.44][i],
-        mul(var(SNAPSHOT), n([0.8, 1., 1.44][i])),
+        mul(SNAPSHOT.read(), n([0.8, 1., 1.44][i])),
         20.,
     )));
     ult.extend([
         Effect::ResetHpLoss { target: SelfUnit },
-        set(SNAPSHOT, n(0.)),
+        SNAPSHOT.set(n(0.)),
         Effect::AttackFinish,
     ]);
 
@@ -149,7 +135,7 @@ fn actions(input: &CharacterBuild, i: usize, cost: f64) -> [Action; 3] {
             10. * share,
         ));
     }
-    follow.extend([Effect::AttackFinish, set(CHARGE, n(0.))]);
+    follow.extend([Effect::AttackFinish, CHARGE.set(n(0.))]);
     let action = |id: &str, kind, energy_cost, effects| Action {
         id: id.into(),
         kind,
@@ -183,7 +169,7 @@ fn record(field: EventValue) -> Effect {
     }
     when(
         Condition::All { conditions },
-        vec![set(TOTAL, add(var(TOTAL), Expr::Event { field }))],
+        vec![TOTAL.set(add(TOTAL.read(), Expr::Event { field }))],
     )
 }
 
@@ -201,24 +187,24 @@ fn settle() -> Effect {
         .into(),
     };
     let value = Expr::Minimum {
-        left: mul(var(TOTAL), add(n(1.), mul(steps, n(0.01)))).into(),
+        left: mul(TOTAL.read(), add(n(1.), mul(steps, n(0.01)))).into(),
         right: mul(Expr::MaxHp, n(0.25)).into(),
     };
     when(
-        cmp(var(TOTAL), Comparison::Greater, n(0.)),
+        cmp(TOTAL.read(), Comparison::Greater, n(0.)),
         vec![
             Effect::ConsumeHp {
                 cost: HpCost::Amount { value },
                 minimum_hp: 0.,
                 target: SelfUnit,
             },
-            set(TOTAL, n(0.)),
+            TOTAL.set(n(0.)),
         ],
     )
 }
 
 fn ultimate_ready() -> Condition {
-    cmp(var(PENDING), Comparison::Greater, n(0.))
+    cmp(PENDING.read(), Comparison::Greater, n(0.))
 }
 
 fn release_ultimate() -> Effect {
@@ -257,10 +243,10 @@ fn recover(rank4: bool) -> Action {
             },
             effects: vec![apply(REVIVE, ContextTarget)],
         },
-        set(PENDING, add(var(PENDING), n(1.))),
+        PENDING.set(add(PENDING.read(), n(1.))),
     ];
     if rank4 {
-        effects.push(set(ABOVE, n(1.)));
+        effects.push(ABOVE.set(n(1.)));
     }
     effects.push(release_ultimate());
     Action::insert_effects(RECOVER, effects)
@@ -273,11 +259,11 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
         effects.push(when(
             Condition::All {
                 conditions: vec![
-                    cmp(var(ABOVE), Comparison::Greater, n(0.)),
+                    cmp(ABOVE.read(), Comparison::Greater, n(0.)),
                     cmp(hp(), Comparison::LessEqual, mul(Expr::MaxHp, n(0.5))),
                 ],
             },
-            vec![set(ABOVE, n(0.)), apply(RANK4, SelfUnit)],
+            vec![ABOVE.set(n(0.)), apply(RANK4, SelfUnit)],
         ));
     }
     effects.push(request_recovery());
@@ -287,11 +273,11 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
                 Condition::EventFlag {
                     flag: EventFlag::HpConsumption,
                 },
-                cmp(var(CHARGE), Comparison::Less, n(cap)),
+                cmp(CHARGE.read(), Comparison::Less, n(cap)),
             ],
         },
         vec![
-            set(CHARGE, add(var(CHARGE), n(1.))),
+            CHARGE.set(add(CHARGE.read(), n(1.))),
             request_charged_follow(cap, FOLLOW),
         ],
     ));
@@ -319,12 +305,10 @@ pub(crate) fn install(
     let rank4 = input.eidolons >= 4;
     let cap = if input.eidolons >= 6 { 4. } else { 5. };
     for key in [CHARGE, TOTAL, PENDING, SNAPSHOT] {
-        if scene.set_value(key.into(), 0.).is_some() {
-            return Err(format!("conflicting Blade variable {key}"));
-        }
+        scene.set_variable(key, 0.)?;
     }
-    if rank4 && scene.set_value(ABOVE.into(), 1.).is_some() {
-        return Err("conflicting Blade half HP state".into());
+    if rank4 {
+        scene.set_variable(ABOVE, 1.)?;
     }
     let mut register = |id: &str, properties, max_stacks| -> Result<(), String> {
         scene
@@ -396,7 +380,7 @@ pub(crate) fn install(
     scene.add_triggers([
         trigger(BattleEvent::Revive, Some(&owner), opening),
         trigger(BattleEvent::HpLost, Some(&owner), on_loss(cap, rank4)),
-        trigger(BattleEvent::ActionStart, None, vec![set(TOTAL, n(0.))]),
+        trigger(BattleEvent::ActionStart, None, vec![TOTAL.set(n(0.))]),
         trigger(
             BattleEvent::DamageResolved,
             None,
@@ -422,7 +406,7 @@ pub(crate) fn install(
                         cmp(hp(), Comparison::Greater, mul(Expr::MaxHp, n(0.5))),
                     ],
                 },
-                vec![set(ABOVE, n(1.))],
+                vec![ABOVE.set(n(1.))],
             )],
         ));
     }

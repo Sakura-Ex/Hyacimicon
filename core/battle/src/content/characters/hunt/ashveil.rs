@@ -1,13 +1,14 @@
 //! 本体 1504。4.8.0 TurnBasedGameData@1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
 //! AvatarSkillTreeConfig 和 Avatar_Ashveil_00_Ability。技能等级由组装入口校验。
 use crate::{
-    content::characters::{attack_hit, n, set, skill_growth_steps, var},
+    content::characters::{attack_hit, n, skill_growth_steps},
     content::prelude::*,
     dynamic_scope::DynamicScope,
     elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    variables::VariableId,
 };
 use std::collections::BTreeMap;
 
@@ -21,8 +22,10 @@ pub(crate) const ENHANCED_FOLLOW_UP: ActionKey = ActionKey::new("ashveil.enhance
 pub(crate) const BAIT: ModifierKey = ModifierKey::new("ashveil.bait");
 pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "ashveil.charge");
 pub(crate) const GLUTTONY: VariableKey = VariableKey::new(1, "ashveil.gluttony");
-const WAS_BAIT: VariableKey = VariableKey::new(4, "was_bait");
-const SPENT: VariableKey = VariableKey::new(2, "ashveil.spent");
+// 战技帧记录换标前的目标是否已有饲饵。
+const WAS_BAIT: VariableId = VariableId::new(0);
+// 强化追击单独建帧，累计消耗和本轮消耗标记分别占用两个槽。
+const SPENT: VariableId = VariableId::new(0);
 pub(crate) const FOLLOW_BONUS: ModifierKey = ModifierKey::new("ashveil.follow_bonus");
 const DEFENSE: ModifierKey = ModifierKey::new("ashveil.defense");
 const TEAM: ModifierKey = ModifierKey::new("ashveil.team");
@@ -31,7 +34,7 @@ const ATTACK: ModifierKey = ModifierKey::new("ashveil.e4");
 const EARNED: ModifierKey = ModifierKey::new("ashveil.e6");
 const BASIC: ActionKey = ActionKey::new("ashveil.basic");
 const INSERT: ModifierKey = ModifierKey::new("ashveil.in_follow");
-const USED: VariableKey = VariableKey::new(3, "ashveil.round_used");
+const USED: VariableId = VariableId::new(1);
 const PENDING: ModifierKey = ModifierKey::new("ashveil.pending");
 pub(crate) const ENHANCED_PENDING: ModifierKey = ModifierKey::new("ashveil.enhanced_pending");
 
@@ -50,17 +53,17 @@ fn growth(level: u8) -> f64 {
     1. + 0.1 * skill_growth_steps(level)
 }
 
-fn scoped(key: VariableKey) -> Expr {
+fn scoped(id: VariableId) -> Expr {
     Expr::ScopedVariable {
         scope: DynamicScope::Ability,
-        key: key.into(),
+        id,
     }
 }
 
-fn record(key: VariableKey, value: Expr) -> Effect {
+fn record(id: VariableId, value: Expr) -> Effect {
     Effect::SetScopedDynamicValue {
         scope: DynamicScope::Ability,
-        key: key.into(),
+        id,
         value,
     }
 }
@@ -236,12 +239,12 @@ pub(crate) fn record_spent() -> Effect {
 
 /// 每轮重新检查可用婪酣，计入前一轮击杀时获得的层数。
 pub(crate) fn can_spend() -> Condition {
-    enough(var(GLUTTONY.name()), 4.)
+    enough(GLUTTONY.read(), 4.)
 }
 
 /// 在追加命中前扣除四层婪酣，调用方随后刷新追击增伤。
 pub(crate) fn spend_four() -> Effect {
-    set(GLUTTONY.name(), add(var(GLUTTONY.name()), n(-4.)))
+    GLUTTONY.set(add(GLUTTONY.read(), n(-4.)))
 }
 
 impl Rules<'_> {
@@ -269,13 +272,10 @@ impl Rules<'_> {
     }
 
     fn gain_layers(&self, amount: Expr) -> Vec<Effect> {
-        let mut effects = vec![set(
-            GLUTTONY.name(),
-            Expr::Minimum {
-                left: Box::new(add(var(GLUTTONY.name()), amount.clone())),
-                right: Box::new(n(f64::from(self.cap))),
-            },
-        )];
+        let mut effects = vec![GLUTTONY.set(Expr::Minimum {
+            left: Box::new(add(GLUTTONY.read(), amount.clone())),
+            right: Box::new(n(f64::from(self.cap))),
+        })];
         if self.follow_bonus.is_some() {
             effects.push(apply(FOLLOW_BONUS, SelfUnit));
         }
@@ -351,7 +351,7 @@ impl Rules<'_> {
             bait_present(),
             follow(ENHANCED_FOLLOW_UP, ENHANCED_PENDING),
         ));
-        effects.push(set(CHARGE.name(), n(3.)));
+        effects.push(CHARGE.set(n(3.)));
         Action {
             energy_cost: cost,
             ..action(ULTIMATE, ActionKind::Ultimate, effects)
@@ -372,7 +372,7 @@ impl Rules<'_> {
         };
         let mut effects = vec![remove(pending, SelfUnit)];
         if spend_charge {
-            effects.push(set(CHARGE.name(), add(var(CHARGE.name()), n(-1.))));
+            effects.push(CHARGE.set(add(CHARGE.read(), n(-1.))));
         }
         let hit = self.hit(ratio / 10., 0.5, AttackType::Insert, AbilityTarget);
         effects.extend(hit.clone());
@@ -424,7 +424,7 @@ impl Rules<'_> {
                 FOLLOW_BONUS,
                 status(vec![PropertyChange {
                     property: Property::InsertDamageBonus,
-                    value: add(n(base), times(var(GLUTTONY.name()), per_layer)),
+                    value: add(n(base), times(GLUTTONY.read(), per_layer)),
                 }]),
             );
         }
@@ -534,7 +534,7 @@ impl Rules<'_> {
                         target: SelfUnit,
                     },
                     when(
-                        all(vec![enough(var(CHARGE.name()), 1.), bait_present()]),
+                        all(vec![enough(CHARGE.read(), 1.), bait_present()]),
                         follow(FOLLOW_UP, PENDING),
                     ),
                 ],

@@ -13,7 +13,7 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
-/// 后台连击率沿用玩法共享字段，槽号接续寒鸦本体。
+/// 连击率由玩法按共享键结算。终结技在前台接收者身上累加，基础值由寒鸦提供。
 const COMBO: VariableKey = VariableKey::new(3, CURRENCY_WARS_COMBO_RATE);
 const BASE_COMBO: VariableKey = VariableKey::new(4, CURRENCY_WARS_BASE_COMBO_RATE);
 const SKILL: ActionKey = ActionKey::new("hanya.back.skill");

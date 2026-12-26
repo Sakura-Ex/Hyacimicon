@@ -34,6 +34,7 @@ fn owner(key: VariableKey) -> Expr {
     }
 }
 
+/// 死龙指定主人接收写入，右侧表达式由主人求值，读取遐蝶登记的计数槽。
 fn write(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         target: MemospriteOwner,
@@ -62,7 +63,7 @@ fn breath(b: &CharacterBuild, skill: f64) -> Vec<Effect> {
             comparison: Comparison::Greater,
             right: n(0.),
         },
-        then_effects: vec![write(ARDOR, sub(var(ARDOR.name()), n(1.)))],
+        then_effects: vec![write(ARDOR, sub(ARDOR.read(), n(1.)))],
         else_effects: vec![Effect::ConsumeHp {
             cost: HpCost::Max { ratio: COST },
             minimum_hp: 1.,
@@ -78,7 +79,7 @@ fn breath(b: &CharacterBuild, skill: f64) -> Vec<Effect> {
         sub(mul(n(0.03), count.clone()), mul(n(0.01), min(count, n(1.)))),
     );
     effects.push(damage::area(b, mul(n(skill), rate)));
-    effects.push(write(BREATHS, min(n(2.), add(var(BREATHS.name()), n(1.)))));
+    effects.push(write(BREATHS, min(n(2.), add(BREATHS.read(), n(1.)))));
     if b.traces.b2 {
         effects.push(when(
             not(Condition::HasSelectableEnemy),
@@ -131,7 +132,7 @@ fn triggers(id: &str, b: &CharacterBuild, exit: Vec<Effect>) -> Vec<Trigger> {
         enter.push(apply(PENETRATION, SelfUnit));
     }
     let mut end = vec![
-        write(TURNS, add(var(TURNS.name()), n(1.))),
+        write(TURNS, add(TURNS.read(), n(1.))),
         when(
             Condition::Compare {
                 left: owner(TURNS),
@@ -227,9 +228,9 @@ fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, id: &str) -> Re
         BattleEvent::MemospriteEnter,
         Some(id),
         vec![
-            set(ARDOR.name(), n(if b.eidolons >= 2 { 2. } else { 0. })),
-            set(BREATHS.name(), n(0.)),
-            set(TURNS.name(), n(0.)),
+            ARDOR.set(n(if b.eidolons >= 2 { 2. } else { 0. })),
+            BREATHS.set(n(0.)),
+            TURNS.set(n(0.)),
         ],
     );
     Ok(())

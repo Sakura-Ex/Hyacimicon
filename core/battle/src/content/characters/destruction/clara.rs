@@ -57,17 +57,9 @@ fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-
 fn positive(key: VariableKey) -> Condition {
     Condition::Compare {
-        left: Expr::Variable { key: key.into() },
+        left: key.read(),
         comparison: Comparison::Greater,
         right: n(0.),
     }
@@ -254,13 +246,10 @@ fn reactions(input: &CharacterBuild, on_invalid: CounterFallback) -> Vec<Effect>
     let enhanced = Effect::RequestFrontCounterOnAllyAttacked {
         action: ENHANCED.into(),
         on_invalid,
-        on_queued: vec![set(
-            CHARGE,
-            Expr::Add {
-                left: Box::new(Expr::Variable { key: CHARGE.into() }),
-                right: Box::new(n(-1.)),
-            },
-        )],
+        on_queued: vec![CHARGE.set(Expr::Add {
+            left: Box::new(CHARGE.read()),
+            right: Box::new(n(-1.)),
+        })],
     };
     let mut ally = Vec::new();
     let mut effects = Vec::new();
@@ -386,10 +375,7 @@ pub(crate) fn install_with(
     }
     let mut ultimate = vec![
         apply(GUARD, SelfUnit),
-        set(
-            CHARGE,
-            n(p.charges + if input.eidolons >= 6 { 1. } else { 0. }),
-        ),
+        CHARGE.set(n(p.charges + if input.eidolons >= 6 { 1. } else { 0. })),
     ];
     if input.eidolons >= 2 {
         register(
@@ -444,7 +430,7 @@ pub(crate) fn install_with(
         trigger(
             BattleEvent::Revive,
             Some(owner.clone()),
-            vec![set(CHARGE, n(0.)), apply(TALENT, SelfUnit)],
+            vec![CHARGE.set(n(0.)), apply(TALENT, SelfUnit)],
         ),
         trigger(
             BattleEvent::BeforeBeingAttacked,
@@ -466,14 +452,14 @@ pub(crate) fn install_with(
                     target: SelfUnit,
                 },
                 then_effects: vec![],
-                else_effects: vec![set(CHARGE, n(0.))],
+                else_effects: vec![CHARGE.set(n(0.))],
             }],
         ),
         trigger(
             BattleEvent::Death,
             Some(owner.clone()),
             vec![
-                set(CHARGE, n(0.)),
+                CHARGE.set(n(0.)),
                 Effect::RemoveModifier {
                     id: MARK.into(),
                     target: AllEnemies,

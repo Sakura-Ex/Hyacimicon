@@ -39,23 +39,6 @@ impl IcaTalent {
     }
 }
 
-/// 读取风堇的累计治疗量，首次治疗前按零计算。
-fn recorded() -> Expr {
-    Expr::VariableOrDefault {
-        key: HEALING.into(),
-        default: 0.,
-    }
-}
-
-/// 将治疗记录写回风堇，表达式在接收者身上求值。
-fn record(target: Target, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        target,
-        key: HEALING.into(),
-        value,
-    }
-}
-
 /// 按出手前的累计治疗量群攻，随后扣除记录并为风堇回能。
 pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64) -> Action {
     let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
@@ -67,7 +50,12 @@ pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64) -> Action {
 
     let mut effects = hit(input, AllEnemies, 0., mul(total, ratio));
 
-    effects.push(record(MemospriteOwner, mul(recorded(), 1. - clear)));
+    // 小伊卡发起扣减，写入表达式由接收者风堇求值，读取主人自己的治疗槽。
+    effects.push(Effect::SetDynamicValue {
+        target: MemospriteOwner,
+        key: HEALING.into(),
+        value: mul(HEALING.read_or(0.), 1. - clear),
+    });
 
     effects.push(Effect::RegenerateEnergy {
         amount: n(5.),
@@ -92,6 +80,10 @@ pub(crate) fn install_ica(
     action: Action,
     talent: IcaTalent,
 ) -> Result<(), String> {
+    // 本体和货币战争前后台共用此入口，治疗记录归风堇，重召小伊卡时保留。
+    scene.declare_variable(HEALING)?;
+    scene.declare_variable(CYRENE_SKY)?;
+    scene.declare_variable(CYRENE_RATIO)?;
     let owner = scene.owner();
     if scene.memosprite_conflict(&format!("{owner}/ica")) {
         return Err(format!("conflicting Ica configuration for {owner}"));
@@ -277,12 +269,9 @@ fn common(
     );
 
     // 两个治疗来源共用主人记录，治疗量包含溢出。秘技可在首次召唤前写入。
-    let sky = |key: VariableKey| Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    };
+    // 昔涟按祝福目标写入次数和倍率，未获祝福时这两个键可以缺省。
     let has_sky = || Condition::Compare {
-        left: sky(CYRENE_SKY),
+        left: CYRENE_SKY.read_or(0.),
         comparison: Comparison::Greater,
         right: n(0.),
     };
@@ -306,48 +295,27 @@ fn common(
                     },
                 ],
             },
-            vec![Effect::SetDynamicValue {
-                key: CYRENE_SKY.into(),
-                target: SelfUnit,
-                value: add(sky(CYRENE_SKY), n(-1.)),
-            }],
+            vec![CYRENE_SKY.set(add(CYRENE_SKY.read(), n(-1.)))],
         )],
     );
+    let healing = Expr::Event {
+        field: EventValue::Healing,
+    };
+    let accumulate = |amount| HEALING.set(add(HEALING.read_or(0.), amount));
     for source in [owner, &id] {
         let mut effects = vec![];
         if source == owner {
             effects.push(when(
                 has_sky(),
-                vec![record(
-                    SelfUnit,
-                    add(
-                        recorded(),
-                        Expr::Multiply {
-                            left: Expr::Event {
-                                field: EventValue::Healing,
-                            }
-                            .into(),
-                            right: sky(CYRENE_RATIO).into(),
-                        },
-                    ),
-                )],
+                vec![accumulate(Expr::Multiply {
+                    left: healing.clone().into(),
+                    right: CYRENE_RATIO.read_or(0.).into(),
+                })],
             ));
         }
-        effects.extend([
-            record(
-                SelfUnit,
-                add(
-                    recorded(),
-                    Expr::Event {
-                        field: EventValue::Healing,
-                    },
-                ),
-            ),
-            apply(DAMAGE, OwnedMemosprite),
-        ]);
+        effects.extend([accumulate(healing.clone()), apply(DAMAGE, OwnedMemosprite)]);
         listen(owner, BattleEvent::Heal, Some(source), effects);
     }
-
     // 小伊卡自身耗血不产生补疗标记。
     listen(
         &id,

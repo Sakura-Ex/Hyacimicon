@@ -183,19 +183,12 @@ fn compare(left: Expr, comparison: Comparison, right: Expr) -> Condition {
     }
 }
 
+// 六魂按伤害来源累计，选人时按共享键读取每名候选人的记录。
 fn read(key: VariableKey, target: Target) -> Expr {
     Expr::TargetVariable {
         key: key.into(),
         target,
         default: 0.,
-    }
-}
-
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
     }
 }
 

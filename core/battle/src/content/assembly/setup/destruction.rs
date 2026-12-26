@@ -85,6 +85,17 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
+    /// 本体与变身使用同一组技能表达式。双方槽号一致，进入变身时复制初值，离场时仅交还指定字段。
+    pub(crate) fn set_form_variable(
+        &mut self,
+        key: VariableKey,
+        initial: f64,
+    ) -> Result<(), String> {
+        self.set_variable(key, initial)?;
+        self.mechanics
+            .register_variable_key(&self.khaslana_id(), key)
+    }
+
     pub(crate) fn add_fire_thief(
         &mut self,
         key: &str,

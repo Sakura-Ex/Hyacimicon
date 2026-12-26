@@ -54,16 +54,6 @@ pub(crate) struct Rules {
     pub before_god: Vec<Effect>,
 }
 
-fn read(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn write(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
 fn plus(l: Expr, r: Expr) -> Expr {
     Expr::Add {
         left: l.into(),
@@ -84,7 +74,7 @@ fn min(l: Expr, r: Expr) -> Expr {
 }
 fn compare(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
-        left: read(key),
+        left: key.read(),
         comparison,
         right: n(value),
     }
@@ -160,13 +150,13 @@ fn percent(field: EventValue) -> Expr {
 }
 /// 充能在每次增加后封顶，达到施放条件时由持续监听申请行动。
 fn gain(amount: Expr) -> Effect {
-    write(CHARGE, min(n(200.), plus(read(CHARGE), amount)))
+    CHARGE.set(min(n(200.), plus(CHARGE.read(), amount)))
 }
 
 /// 二魂按本次行动累计转化，超出四十点的部分直接丢弃。包含过量治疗。
 fn healing_charge(scene: &mut CharacterSetup<'_>) {
     let amount = min(
-        plus(n(40.), mul(read(HEAL), n(-1.))),
+        plus(n(40.), mul(HEAL.read(), n(-1.))),
         mul(percent(EventValue::Healing), n(0.4)),
     );
     listen(
@@ -181,11 +171,11 @@ fn healing_charge(scene: &mut CharacterSetup<'_>) {
                 },
                 compare(LOCK, Comparison::Equal, 0.),
             ]),
-            vec![gain(amount.clone()), write(HEAL, plus(read(HEAL), amount))],
+            vec![gain(amount.clone()), HEAL.set(plus(HEAL.read(), amount))],
         )],
     );
     for event in [BattleEvent::ActionEnd, BattleEvent::InsertEffectsFinish] {
-        listen(scene, event, false, vec![write(HEAL, n(0.))]);
+        listen(scene, event, false, vec![HEAL.set(n(0.))]);
     }
 }
 
@@ -194,7 +184,7 @@ fn rescue(scene: &mut CharacterSetup<'_>) {
     let save = Effect::PreventDeathHeal { fraction: 0.5 };
     let effect = Effect::Conditional {
         condition: compare(SAVES, Comparison::Greater, 0.),
-        then_effects: vec![write(SAVES, plus(read(SAVES), n(-1.))), save.clone()],
+        then_effects: vec![SAVES.set(plus(SAVES.read(), n(-1.))), save.clone()],
         else_effects: vec![
             save,
             Effect::RemoveModifier {
@@ -202,8 +192,8 @@ fn rescue(scene: &mut CharacterSetup<'_>) {
                 target: SelfUnit,
                 from_any_source: false,
             },
-            write(CHARGE, n(0.)),
-            write(HEAL, n(0.)),
+            CHARGE.set(n(0.)),
+            HEAL.set(n(0.)),
         ],
     };
     let mut trigger = Trigger::new(
@@ -251,7 +241,7 @@ fn trace(scene: &mut CharacterSetup<'_>, enabled: bool, extra: Option<Expr>) -> 
         effects.push(apply(TRACE, SelfUnit));
         bonus = plus(bonus, mul(steps, n(0.025)));
     }
-    effects.push(write(HIT, bonus));
+    effects.push(HIT.set(bonus));
     scene.add_opening(priority::EnterBattle::CharacterBuff, effects);
     Ok(())
 }
@@ -407,7 +397,7 @@ fn enhanced(b: &CharacterBuild, back: Option<Back>, skill: f64, cost: f64) -> [A
             Effect::AttackFinish,
         ],
     );
-    let mut effects = vec![write(CHARGE, plus(read(CHARGE), n(-cost)))];
+    let mut effects = vec![CHARGE.set(plus(CHARGE.read(), n(-cost)))];
     for _ in 0..2 {
         effects.push(if b.eidolons >= 1 {
             Effect::AttackSegment {
@@ -441,7 +431,7 @@ fn enhanced(b: &CharacterBuild, back: Option<Back>, skill: f64, cost: f64) -> [A
 fn entry(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, back: bool) -> Action {
     let mut effects = vec![];
     if !back {
-        effects.push(write(CHARGE, plus(read(CHARGE), n(-100.))));
+        effects.push(CHARGE.set(plus(CHARGE.read(), n(-100.))));
     }
     effects.push(apply(FORM, SelfUnit));
     if !back {
@@ -459,13 +449,8 @@ fn entry(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, back: bool) -> Acti
             target: SelfUnit,
         }],
     });
-    listen(
-        scene,
-        BattleEvent::TurnStart,
-        true,
-        vec![write(TURN, n(1.))],
-    );
-    listen(scene, BattleEvent::TurnEnd, true, vec![write(TURN, n(0.))]);
+    listen(scene, BattleEvent::TurnStart, true, vec![TURN.set(n(1.))]);
+    listen(scene, BattleEvent::TurnEnd, true, vec![TURN.set(n(0.))]);
     let mut conditions = vec![not(form()), Condition::HasSelectableEnemy];
     if !back {
         conditions.push(compare(CHARGE, Comparison::GreaterEqual, 100.));
@@ -585,7 +570,7 @@ pub(crate) fn install_with(
         let charge = Effect::Conditional {
             condition: Condition::EventSourceInTeam,
             then_effects: vec![gain(loss.clone())],
-            else_effects: vec![gain(mul(loss, plus(n(1.), read(HIT))))],
+            else_effects: vec![gain(mul(loss, plus(n(1.), HIT.read())))],
         };
         // ComplexSkillAI 的邻位权重为 10 倍，强敌每档加 100 分。
         // 普攻的单攻、弱点和邻位同时减半，固定项不影响同招式内选敌。
@@ -624,11 +609,11 @@ pub(crate) fn install_with(
         );
     }
     // OnBeforeAction 与 OnAfterAction 覆盖整次弑神，包括两段伤害外的治疗和联动扣血。
-    let mut start = vec![write(LOCK, n(1.))];
+    let mut start = vec![LOCK.set(n(1.))];
     start.append(&mut rules.before_god);
     for (event, effects) in [
         (BattleEvent::ActionStart, start),
-        (BattleEvent::ActionEnd, vec![write(LOCK, n(0.))]),
+        (BattleEvent::ActionEnd, vec![LOCK.set(n(0.))]),
     ] {
         let mut trigger = Trigger::new(scene.owner(), event, effects);
         trigger.subject = Some(scene.owner().to_owned());

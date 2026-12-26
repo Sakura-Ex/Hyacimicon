@@ -1,22 +1,19 @@
 //! 4.7 151003、151008、151009、151014。整轮操控沿用一次终结技的费用和事件。
-use super::{add, check, finish, growth, hit, n, read, set, BEAMS, SOURCE};
+use super::{add, check, finish, growth, hit, n, BEAMS, SOURCE};
 use crate::{content::prelude::*, expression::Expression as Expr};
 
 pub(super) const ULTIMATE: &str = "himeko_departure.ultimate";
 const BEAM: &str = "himeko_departure.beam";
 const PULSE: &str = "himeko_departure.pulse";
-const REMAINING: &str = "himeko_departure.remaining";
+pub(super) const REMAINING: VariableKey = VariableKey::new(8, "himeko_departure.remaining");
 
-const SPENT: &str = "himeko_departure.spent";
+pub(super) const SPENT: VariableKey = VariableKey::new(9, "himeko_departure.spent");
 
 fn gain(amount: f64, cap: u8) -> Effect {
-    set(
-        SOURCE,
-        Expr::Minimum {
-            left: add(SOURCE, n(amount)).into(),
-            right: n(f64::from(cap)).into(),
-        },
-    )
+    SOURCE.set(Expr::Minimum {
+        left: add(SOURCE, n(amount)).into(),
+        right: n(f64::from(cap)).into(),
+    })
 }
 
 fn threshold(points: f64, then_effects: Vec<Effect>, else_effects: Vec<Effect>) -> Effect {
@@ -66,39 +63,39 @@ pub(crate) fn install(
         effects: damage(Target::ContextTarget, ratio, stance),
     };
 
-    let mut opening = vec![set(REMAINING, add(BEAMS, n(6.)))];
+    let mut opening = vec![REMAINING.set(add(BEAMS, n(6.)))];
     if build.traces.b3 {
         opening.push(gain(3., cap));
     }
     let mut beam = damage(Target::AllEnemies, 0.16 * scale, 6.);
     beam.push(gain(if e6 { 2. } else { 1. }, cap));
-    beam.push(set(REMAINING, add(REMAINING, n(-1.))));
+    beam.push(REMAINING.set(add(REMAINING, n(-1.))));
 
     // 先保存实际消耗量。弹射与六魂追加群伤读取同一份快照。
     let base = 0.15 * scale;
-    let ordinary = vec![bounce(read(SPENT), base, 6.)];
+    let ordinary = vec![bounce(SPENT.read_or(0.), base, 6.)];
     let bounces = if build.traces.b3 {
         vec![threshold(
             3.,
-            vec![bounce(read(SPENT), base + 0.3, 6.)],
+            vec![bounce(SPENT.read_or(0.), base + 0.3, 6.)],
             ordinary,
         )]
     } else {
         ordinary
     };
     let mut pulse = vec![
-        set(SPENT, read(SOURCE)),
-        set(SOURCE, n(0.)),
+        SPENT.set(SOURCE.read_or(0.)),
+        SOURCE.set(n(0.)),
         threshold(2., bounces, vec![]),
     ];
     if e6 {
         pulse.push(threshold(6., damage(Target::AllEnemies, 1.6, 0.), vec![]));
     }
-    pulse.push(set(SPENT, n(0.)));
+    pulse.push(SPENT.set(n(0.)));
     pulse.extend(damage(Target::AllEnemies, 0.1 * scale, 6.));
 
     let mut last = vec![bounce(n(3.), 0.4 * scale, 12.)];
-    last.push(set(REMAINING, n(0.)));
+    last.push(REMAINING.set(n(0.)));
     last.extend(finish(build));
     scene.add_action(Action {
         kind: ActionKind::Ultimate,

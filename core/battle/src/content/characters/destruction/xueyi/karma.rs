@@ -14,16 +14,6 @@ const OVERFLOW: VariableKey = VariableKey::new(1, "xueyi.karma_overflow");
 const FOLLOW: ActionKey = ActionKey::new("xueyi.follow_up");
 const E1: ModifierKey = ModifierKey::new("xueyi.follow_up_bonus");
 
-fn var(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
 fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
         condition,
@@ -34,7 +24,7 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
 
 fn full(cap: f64) -> Condition {
     Condition::Compare {
-        left: var(KARMA),
+        left: KARMA.read(),
         comparison: Comparison::GreaterEqual,
         right: n(cap),
     }
@@ -55,7 +45,7 @@ fn ready(cap: f64) -> Effect {
 /// 排队期间仍可收到其他攻击。先用原层数求溢出，追击真正执行时才扣层。
 fn gain(amount: Expr, cap: f64, b3: bool) -> Vec<Effect> {
     let sum = Expr::Add {
-        left: var(KARMA).into(),
+        left: KARMA.read().into(),
         right: amount.into(),
     };
     let mut effects = vec![];
@@ -68,25 +58,21 @@ fn gain(amount: Expr, cap: f64, b3: bool) -> Vec<Effect> {
             }
             .into(),
         };
-        effects.push(set(
-            OVERFLOW,
-            Expr::Minimum {
+        effects.push(
+            OVERFLOW.set(Expr::Minimum {
                 left: n(6.).into(),
                 right: Expr::Add {
-                    left: var(OVERFLOW).into(),
+                    left: OVERFLOW.read().into(),
                     right: excess.into(),
                 }
                 .into(),
-            },
-        ));
+            }),
+        );
     }
-    effects.push(set(
-        KARMA,
-        Expr::Minimum {
-            left: sum.into(),
-            right: n(cap).into(),
-        },
-    ));
+    effects.push(KARMA.set(Expr::Minimum {
+        left: sum.into(),
+        right: n(cap).into(),
+    }));
     effects
 }
 
@@ -165,7 +151,7 @@ fn follow_up(input: &CharacterBuild, rules: &Rules) -> Action {
         });
         effects
     };
-    let mut effects = vec![set(KARMA, n(0.))];
+    let mut effects = vec![KARMA.set(n(0.))];
     if input.eidolons >= 2 {
         effects.push(Effect::Heal {
             scale: Scale::MaxHp,
@@ -191,7 +177,7 @@ fn follow_up(input: &CharacterBuild, rules: &Rules) -> Action {
         effects.push(remove(E1));
     }
     if input.traces.b3 {
-        effects.extend([set(KARMA, var(OVERFLOW)), set(OVERFLOW, n(0.))]);
+        effects.extend([KARMA.set(OVERFLOW.read()), OVERFLOW.set(n(0.))]);
     }
     Action {
         id: FOLLOW.into(),

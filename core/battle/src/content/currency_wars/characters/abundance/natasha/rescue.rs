@@ -1,7 +1,7 @@
 //! 后台急救。对应 InstantHeal 的 OnListenHPChange 和 OnListenCharacterDie。
 use super::{heal, when};
 use crate::{
-    content::characters::{n, set, var},
+    content::characters::n,
     content::prelude::*,
     expression::{Expression as Expr, TargetHealthField},
 };
@@ -13,7 +13,7 @@ const LOCK: VariableKey = VariableKey::new(1, "natasha.back.instant_heal_lock");
 /// 读取急救触发时的充能或治疗锁。
 fn check(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
-        left: var(key.name()),
+        left: key.read(),
         comparison,
         right: n(value),
     }
@@ -21,13 +21,10 @@ fn check(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
 
 /// 按已通过上下限检查的增量更新充能。
 fn change_charge(amount: f64) -> Effect {
-    set(
-        CHARGE.name(),
-        Expr::Add {
-            left: var(CHARGE.name()).into(),
-            right: n(amount).into(),
-        },
-    )
+    CHARGE.set(Expr::Add {
+        left: CHARGE.read().into(),
+        right: n(amount).into(),
+    })
 }
 
 /// 生命比例恰好为 30% 也能触发。先扣充能再治疗，期间阻止嵌套损血重复触发。
@@ -49,14 +46,14 @@ fn rescue(target: Target, i: usize) -> Effect {
             ],
         },
         vec![
-            set(LOCK.name(), n(1.)),
+            LOCK.set(n(1.)),
             change_charge(-1.),
             heal(
                 target,
                 [0.32, 0.48, 0.64, 0.8][i],
                 [800., 1200., 1600., 2000.][i],
             ),
-            set(LOCK.name(), n(0.)),
+            LOCK.set(n(0.)),
         ],
     )
 }

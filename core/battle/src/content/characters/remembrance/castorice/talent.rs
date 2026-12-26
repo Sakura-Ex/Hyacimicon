@@ -8,7 +8,7 @@ const RES_DOWN: ModifierKey = ModifierKey::new("castorice/resistance_down");
 const COUNT: VariableKey = VariableKey::new(3, "castorice/members");
 const RATE: VariableKey = VariableKey::new(4, "castorice/rate");
 const AMOUNT: VariableKey = VariableKey::new(5, "castorice/converted");
-/// 每位受疗者本次行动内已转化的点数。
+/// 每位受疗者本次行动内已转化的点数。受疗者各自记账，按目标键读写。
 const HEALED: VariableKey = VariableKey::new(6, "castorice/healed");
 
 /// 交给终结技资源入口统一处理普通上限和昔涟祝福的临时上限。
@@ -59,8 +59,8 @@ fn roster_gain(kit: &Kit, amount: Expr) -> Vec<Effect> {
         return vec![gain(amount)];
     }
     let mut effects = vec![
-        set(COUNT.name(), n(0.)),
-        set(RATE.name(), n(1.)),
+        COUNT.set(n(0.)),
+        RATE.set(n(1.)),
         Effect::WithTargets {
             selection: TargetSelection {
                 area: TargetArea::AllIncludingUnselectable,
@@ -68,14 +68,14 @@ fn roster_gain(kit: &Kit, amount: Expr) -> Vec<Effect> {
             },
             effects: vec![when(
                 Condition::ContextTargetIsCharacter,
-                vec![set(COUNT.name(), add(var(COUNT.name()), n(1.)))],
+                vec![COUNT.set(add(COUNT.read(), n(1.)))],
             )],
         },
     ];
     for (i, bonus) in kit.extra.iter().enumerate() {
         effects.push(when(
             Condition::Compare {
-                left: var(COUNT.name()),
+                left: COUNT.read(),
                 comparison: if i == 0 {
                     Comparison::LessEqual
                 } else {
@@ -83,10 +83,10 @@ fn roster_gain(kit: &Kit, amount: Expr) -> Vec<Effect> {
                 },
                 right: n((4 + i) as f64),
             },
-            vec![set(RATE.name(), n(1. + bonus))],
+            vec![RATE.set(n(1. + bonus))],
         ));
     }
-    effects.push(gain(mul(amount, var(RATE.name()))));
+    effects.push(gain(mul(amount, RATE.read())));
     effects
 }
 
@@ -99,7 +99,7 @@ fn convert(kit: &Kit, amount: Expr, loss: bool) -> Effect {
             left: n(0.).into(),
             right: sub(add(hp(OwnedMemosprite), amount.clone()), n(kit.maximum)).into(),
         };
-        supply.push(set(OVERFLOW.name(), add(var(OVERFLOW.name()), excess)));
+        supply.push(OVERFLOW.set(add(OVERFLOW.read(), excess)));
     }
     supply.push(Effect::SupplyMemospriteHp {
         target: OwnedMemosprite,
@@ -152,7 +152,7 @@ fn healing(scene: &mut CharacterSetup<'_>, kit: &Kit) {
         vec![when(
             eligible(),
             vec![
-                set(AMOUNT.name(), amount),
+                AMOUNT.set(amount),
                 Effect::SetDynamicValue {
                     key: HEALED.into(),
                     target: EventTarget,
@@ -166,7 +166,7 @@ fn healing(scene: &mut CharacterSetup<'_>, kit: &Kit) {
                         ),
                     ),
                 },
-                convert(kit, var(AMOUNT.name()), false),
+                convert(kit, AMOUNT.read(), false),
             ],
         )],
     );
@@ -267,18 +267,18 @@ pub(super) fn install(
         )],
     );
     if kit.front {
-        exit.extend(roster_gain(kit, mul(n(kit.overflow), var(OVERFLOW.name()))));
-        exit.push(set(OVERFLOW.name(), n(0.)));
+        exit.extend(roster_gain(kit, mul(n(kit.overflow), OVERFLOW.read())));
+        exit.push(OVERFLOW.set(n(0.)));
     }
     if b.eidolons >= 2 {
         enter.extend([
-            set(REFUND.name(), n(kit.maximum * 0.3)),
+            REFUND.set(n(kit.maximum * 0.3)),
             Effect::Advance {
                 target: SelfUnit,
                 fraction: 1.,
             },
         ]);
-        exit.push(set(REFUND.name(), n(0.)));
+        exit.push(REFUND.set(n(0.)));
     }
     listen(scene, BattleEvent::MemospriteEnter, Some(id), enter);
     listen(scene, BattleEvent::MemospriteExit, Some(id), exit);

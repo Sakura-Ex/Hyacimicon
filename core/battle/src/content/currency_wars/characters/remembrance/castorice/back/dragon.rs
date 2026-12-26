@@ -1,14 +1,16 @@
 //! 后台死龙无独立回合。晦翼使用主人的生命上限，退场后以同一标识创建新实例。
 use super::*;
 use crate::dynamic_scope::DynamicScope;
+use crate::variables::VariableId;
 
-const SNAPSHOT: VariableKey = VariableKey::new(0, "castorice/wings_max_hp");
+// 每次晦翼任务独立保存主人的生命上限。
+const SNAPSHOT: VariableId = VariableId::new(0);
 
 /// 晦翼第二阶段开始时锁定主人生命上限，弹射和收尾治疗共用该次快照。
 fn snapshot() -> Expr {
     Expr::ScopedVariable {
         scope: DynamicScope::TaskTemplate,
-        key: SNAPSHOT.into(),
+        id: SNAPSHOT,
     }
 }
 
@@ -54,7 +56,7 @@ fn wings(b: &CharacterBuild, i: usize, step: f64) -> Action {
         write_owner(CYCLING, 1.),
         Effect::SetScopedDynamicValue {
             scope: DynamicScope::TaskTemplate,
-            key: SNAPSHOT.into(),
+            id: SNAPSHOT,
             value: health(MemospriteOwner, TargetHealthField::MaxHp),
         },
         Effect::DynamicBounce {
@@ -162,7 +164,7 @@ pub(super) fn install(
 ) -> Result<(), String> {
     register(scene, wings(b, i, step))?;
     let summon = Effect::SummonMemosprite { id: id.into() };
-    let mut enter = vec![set(QUEUED.name(), n(0.)), talent::sync()];
+    let mut enter = vec![QUEUED.set(n(0.)), talent::sync()];
     if b.eidolons >= 6 {
         enter.push(apply(PEN, OwnedMemosprite));
     }
@@ -172,11 +174,11 @@ pub(super) fn install(
         ..Trigger::new("", BattleEvent::MemospriteEnter, enter)
     });
     let refresh = when(
-        compare(var(CYCLING.name()), Comparison::Equal, 1.),
+        compare(CYCLING.read(), Comparison::Equal, 1.),
         vec![
             Effect::DismissMemosprite { id: id.into() },
-            set(NEWBUD.name(), n(1.)),
-            set(CYCLING.name(), n(0.)),
+            NEWBUD.set(n(1.)),
+            CYCLING.set(n(0.)),
             summon.clone(),
         ],
     );

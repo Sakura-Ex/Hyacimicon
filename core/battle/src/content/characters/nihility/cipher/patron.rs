@@ -1,10 +1,11 @@
 //! 老主顾按敌方实例持有。换标时同步更新昔涟的专属减防，追击出队时重新选择当前老主顾。
 use super::*;
 use crate::content::characters::remembrance::cyrene::blessings::refresh_cipher;
+use crate::variables::VariableId;
 use crate::{dynamic_scope::DynamicScope, expression::TargetHealthField};
 
 /// 选人任务的临时变量，随任务帧释放，与角色的持久槽位分开。
-const MAX_HP: VariableKey = VariableKey::new(0, "cipher/max_hp");
+const MAX_HP: VariableId = VariableId::new(0);
 
 /// 技能主动换标，清理范围包含暂时不可选的敌人。
 pub(super) fn designate(target: Target) -> Vec<Effect> {
@@ -28,10 +29,7 @@ pub(super) fn highest() -> Effect {
         Condition::Compare {
             left: hp.clone(),
             comparison: Comparison::Equal,
-            right: Expr::ScopedVariable {
-                scope,
-                key: MAX_HP.into(),
-            },
+            right: Expr::ScopedVariable { scope, id: MAX_HP },
         },
     ]);
     Effect::WithTargets {
@@ -45,7 +43,7 @@ pub(super) fn highest() -> Effect {
             effects: vec![
                 Effect::SetScopedDynamicValue {
                     scope,
-                    key: MAX_HP.into(),
+                    id: MAX_HP,
                     value: hp,
                 },
                 remove(PATRON, EnemyAuraRecipients),

@@ -2,7 +2,7 @@
 //! AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Natasha_00_Ability 和 ComplexSkillAI。
 use super::healing;
 use crate::{
-    content::characters::{attack_damage, attack_hit, n, set, skill_growth_steps, var},
+    content::characters::{attack_damage, attack_hit, n, skill_growth_steps},
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -216,7 +216,7 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
 fn on_hit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, String> {
     scene.set_variable(USED, 0.)?;
     let available = Condition::Compare {
-        left: var(USED.name()),
+        left: USED.read(),
         comparison: Comparison::Equal,
         right: n(0.),
     };
@@ -251,7 +251,7 @@ fn on_hit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, 
         RESCUE,
         vec![Effect::Conditional {
             condition: available,
-            then_effects: vec![set(USED.name(), n(1.)), heal(SelfUnit, (0.15, 400.))],
+            then_effects: vec![USED.set(n(1.)), heal(SelfUnit, (0.15, 400.))],
             else_effects: vec![],
         }],
     ))

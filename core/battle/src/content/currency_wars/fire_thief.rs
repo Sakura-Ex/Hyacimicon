@@ -34,18 +34,14 @@ fn attack(flame: f64, cap: f64) -> Action {
                 target: Target::AllEnemies,
             },
             // 每次行动只盗取一次，跨波次及再次变身保留。
-            Effect::SetDynamicValue {
-                key: STOLEN.into(),
-                target: Target::SelfUnit,
-                value: Expr::Minimum {
-                    left: number(cap).into(),
-                    right: Expr::Add {
-                        left: Expr::Variable { key: STOLEN.into() }.into(),
-                        right: number(3.).into(),
-                    }
-                    .into(),
-                },
-            },
+            STOLEN.set(Expr::Minimum {
+                left: number(cap).into(),
+                right: Expr::Add {
+                    left: STOLEN.read().into(),
+                    right: number(3.).into(),
+                }
+                .into(),
+            }),
         ],
     }
 }
@@ -68,8 +64,13 @@ pub(crate) fn install(
     {
         return Ok(());
     }
-    scene.set_variable(STOLEN, 0.)?;
+
     let back = scene.row() == BattleRow::Back;
+    if back {
+        scene.set_variable(STOLEN, 0.)?;
+    } else {
+        scene.set_form_variable(STOLEN, 0.)?;
+    }
     let enhanced = back && build.eidolons >= 2;
     if back {
         scene.add_team_damage_bonus(0.03 * flame);

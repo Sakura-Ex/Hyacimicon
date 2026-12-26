@@ -120,17 +120,3 @@ pub(crate) fn attack_hit(
     }
     effects
 }
-
-/// 读取当前施放者的动态变量。
-pub(crate) fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-
-/// 计算表达式并将结果写入本人变量。
-pub(crate) fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
-    }
-}

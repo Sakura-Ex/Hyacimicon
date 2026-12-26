@@ -92,20 +92,10 @@ impl Rates {
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
-fn var(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: Box::new(left),
         right: Box::new(right),
-    }
-}
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
     }
 }
 fn compare(left: Expr, comparison: Comparison, right: f64) -> Condition {
@@ -199,7 +189,7 @@ fn basic(r: &Rates) -> Action {
 
 fn ultimate(r: &Rates, energy: f64, ignore: Option<ScopedModifier<'_>>) -> Action {
     // 暂按重置为两次处理，终结技自己的收尾充能可以触发强化追击。
-    let mut effects = vec![set(ENHANCED, n(2.))];
+    let mut effects = vec![ENHANCED.set(n(2.))];
     if let Some(id) = ignore {
         effects.push(apply(id, Target::SelfUnit));
     }
@@ -224,19 +214,16 @@ fn follow_up(
     // “立即获得”按本次伤害已享受新层处理。计数同步封顶，用于二魂阈值。
     let mut effects = vec![
         jade::spend_charge(),
-        set(IN_FOLLOW, n(1.)),
+        IN_FOLLOW.set(n(1.)),
         apply(pawn, Target::SelfUnit),
-        set(
-            PAWN,
-            Expr::Minimum {
-                left: Box::new(add(var(PAWN), n(1.))),
-                right: Box::new(n(99.)),
-            },
-        ),
+        PAWN.set(Expr::Minimum {
+            left: Box::new(add(PAWN.read(), n(1.))),
+            right: Box::new(n(99.)),
+        }),
     ];
     if let Some(id) = crit {
         effects.push(when(
-            compare(var(PAWN), Comparison::Equal, 15.),
+            compare(PAWN.read(), Comparison::Equal, 15.),
             vec![apply(id, Target::SelfUnit)],
         ));
     }
@@ -253,10 +240,10 @@ fn follow_up(
             damage(ratio * 0.6, AttackType::Insert, Target::AllEnemies),
         ]
     };
-    let mut enhanced = vec![set(ENHANCED, add(var(ENHANCED), n(-1.)))];
+    let mut enhanced = vec![ENHANCED.set(add(ENHANCED.read(), n(-1.)))];
     enhanced.extend(hits(r.follow * 2.));
     effects.push(Effect::Conditional {
-        condition: compare(var(ENHANCED), Comparison::Greater, 0.),
+        condition: compare(ENHANCED.read(), Comparison::Greater, 0.),
         then_effects: enhanced,
         else_effects: hits(r.follow),
     });
@@ -264,7 +251,7 @@ fn follow_up(
         effects.push(remove(id, Target::SelfUnit));
     }
     // 2203、3017、3134：攻击收尾时 InPursuedAttack 仍在，六魂附伤不吃一魂追击增伤。
-    effects.extend([Effect::AttackFinish, set(IN_FOLLOW, n(0.))]);
+    effects.extend([Effect::AttackFinish, IN_FOLLOW.set(n(0.))]);
     Action {
         id: jade::FOLLOW_UP.into(),
         kind: ActionKind::FollowUp,
@@ -309,13 +296,10 @@ fn charge(compensate: bool) -> Effect {
     when(
         compare(count, Comparison::Greater, 0.),
         vec![
-            set(
-                jade::CHARGE,
-                Expr::Minimum {
-                    left: Box::new(add(var(jade::CHARGE), gain)),
-                    right: Box::new(n(99.)),
-                },
-            ),
+            jade::CHARGE.set(Expr::Minimum {
+                left: Box::new(add(jade::CHARGE.read(), gain)),
+                right: Box::new(n(99.)),
+            }),
             jade::request_follow_up(),
         ],
     )
@@ -454,7 +438,7 @@ fn back<'a>(
         ],
     );
     // 177–205：自身天赋追击既不充能也不触发一魂补偿。六魂的附伤独立判定。
-    let outside_follow = compare(var(IN_FOLLOW), Comparison::Equal, 0.);
+    let outside_follow = compare(IN_FOLLOW.read(), Comparison::Equal, 0.);
     let mut on_loss = vec![];
     let self_attack = if eid >= 6 {
         // 1543–1612：六魂同样读取固定速度、暴伤和附伤参数。单独标识本人的副本，

@@ -1,7 +1,7 @@
 //! 飞霄本体。依据 4.7 dfdfe3337 的 1220 技能、行迹、星魂和 Avatar_Feixiao_00。
 //! 飞黄只在攻击收尾结算。战技自带追击与队友触发的限次追击各自入队。
 use crate::{
-    content::characters::{attack_hit, n, set, skill_growth_steps as growth, var},
+    content::characters::{attack_hit, n, skill_growth_steps as growth},
     content::prelude::*,
     elements::Element::Wind,
     expression::Expression as E,
@@ -15,9 +15,9 @@ pub(crate) use ultimate::{scaled, LEFT};
 const SKILL: &str = "feixiao/skill";
 const FOLLOW: &str = "feixiao/follow_up";
 const ULT: &str = "feixiao/ultimate";
-const READY: &str = "feixiao/follow_ready";
-const COUNT: &str = "feixiao/e2_count";
-const OVERFLOW: &str = "feixiao/overflow";
+const READY: VariableKey = VariableKey::new(0, "feixiao/follow_ready");
+const COUNT: VariableKey = VariableKey::new(1, "feixiao/e2_count");
+const OVERFLOW: VariableKey = VariableKey::new(2, "feixiao/overflow");
 const BOOST: &str = "feixiao/damage";
 const SPEED: &str = "feixiao/speed";
 const POWER: &str = "feixiao/attack";
@@ -172,7 +172,7 @@ fn half() -> Effect {
             Comparison::GreaterEqual,
             12.,
         ),
-        vec![set(OVERFLOW, n(0.5))],
+        vec![OVERFLOW.set(n(0.5))],
         vec![gain(n(0.5))],
     )
 }
@@ -186,7 +186,7 @@ pub(crate) fn full() -> Vec<Effect> {
                 Comparison::Equal,
                 11.5,
             ),
-            vec![set(OVERFLOW, n(0.5))],
+            vec![OVERFLOW.set(n(0.5))],
         ),
         gain(n(1.)),
     ]
@@ -196,12 +196,12 @@ pub(crate) fn full() -> Vec<Effect> {
 fn charge(b: &CharacterBuild) -> Effect {
     let mut count = half();
     if b.eidolons >= 2 {
-        let mut enhanced = vec![set(COUNT, add(var(COUNT), n(1.)))];
+        let mut enhanced = vec![COUNT.set(add(COUNT.read(), n(1.)))];
         enhanced.extend(full());
         count = branch(
             all(vec![
                 Condition::AttackIncludesFollowUp,
-                compare(var(COUNT), Comparison::Less, 6.),
+                compare(COUNT.read(), Comparison::Less, 6.),
             ]),
             enhanced,
             vec![count],
@@ -227,10 +227,10 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
         all(vec![
             Condition::AllyAttackHitEnemy,
             Condition::CanFollowUp,
-            compare(var(READY), Comparison::Greater, 0.),
+            compare(READY.read(), Comparison::Greater, 0.),
         ]),
         vec![
-            set(READY, n(0.)),
+            READY.set(n(0.)),
             Effect::RequestFollowUpOnAllyAttack {
                 action: FOLLOW.into(),
             },
@@ -239,11 +239,11 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
     let mut reset = vec![];
     if b.traces.b1 {
         reset.push(when(
-            compare(var(READY), Comparison::Greater, 0.),
+            compare(READY.read(), Comparison::Greater, 0.),
             vec![half()],
         ));
     }
-    reset.extend([set(READY, n(1.)), set(COUNT, n(0.))]);
+    reset.extend([READY.set(n(1.)), COUNT.set(n(0.))]);
     vec![
         hook(
             AttackCompleted,
@@ -269,14 +269,14 @@ fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
             Some(ULT),
             vec![when(
                 all(vec![
-                    compare(var(OVERFLOW), Comparison::Greater, 0.),
+                    compare(OVERFLOW.read(), Comparison::Greater, 0.),
                     compare(
                         E::TargetUltimateResource { target: SelfUnit },
                         Comparison::Less,
                         12.,
                     ),
                 ]),
-                vec![gain(var(OVERFLOW)), set(OVERFLOW, n(0.))],
+                vec![gain(OVERFLOW.read()), OVERFLOW.set(n(0.))],
             )],
         ),
     ]
@@ -394,8 +394,15 @@ impl Skills<'_> {
         scene.disable_energy();
         // 四魂按基础速度计算加速。保留调用方指定的白值，普通模板使用角色基础速度。
         scene.ensure_base_speed(112.);
-        for (key, value) in [(READY, 1.), (COUNT, 0.), (OVERFLOW, 0.)] {
-            scene.set_value(key.into(), value);
+        // 队友攻击也会触发追击判定，次数与溢出始终归飞霄本人。
+        for (key, value) in [
+            (READY, 1.),
+            (COUNT, 0.),
+            (OVERFLOW, 0.),
+            (LEFT, 0.),
+            (ultimate::STACKS, 0.),
+        ] {
+            scene.set_variable(key, value)?;
         }
         scene.add_triggers(counters(b, self.charge));
         let mut opening = vec![];

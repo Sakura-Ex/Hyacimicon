@@ -1,7 +1,7 @@
 //! 罗刹。4.7 AvatarSkillConfig 120301–04、AvatarRankConfig、AvatarSkillTreeConfig
 //! 及 Avatar_Luocha_00_Ability。玩法替换在 currency_wars 中组装。
 use crate::{
-    content::characters::{attack_hit, n, set},
+    content::characters::{attack_hit, n},
     content::prelude::*,
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
@@ -12,9 +12,10 @@ use Target::{
     AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, EventTarget, SelfUnit,
 };
 
-const STACKS: &str = "luocha.stacks";
-const FIELD: &str = "luocha.field_turns";
-const CD: &str = "luocha.cooldown";
+const STACKS: VariableKey = VariableKey::new(0, "luocha.stacks");
+const FIELD: VariableKey = VariableKey::new(1, "luocha.field_turns");
+/// 急救未触发时保留冷却字段缺省，读取时按零回合处理。
+const CD: VariableKey = VariableKey::new(3, "luocha.cooldown");
 const AURA: &str = "luocha.field";
 const FATIGUE: &str = "luocha.fatigue";
 const RES: &str = "luocha.resistance";
@@ -22,16 +23,10 @@ const CONTROL: &str = "luocha.control_res";
 const HEAL: &str = "luocha.healing";
 const HOLD: &str = "luocha.hold_skill";
 const SKILL: &str = "luocha.skill";
-const RESCAN: &str = "luocha.rescan";
+const RESCAN: VariableKey = VariableKey::new(2, "luocha.rescan");
 const EMERGENCY: &str = "luocha.emergency";
 const OPEN_FIELD: &str = "luocha.open_field";
 
-fn read(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
-}
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
@@ -44,9 +39,12 @@ fn mul(left: Expr, right: f64) -> Expr {
         right: n(right).into(),
     }
 }
-fn active(key: &str) -> Condition {
+fn cooldown() -> Expr {
+    CD.read_or(0.)
+}
+fn active(left: Expr) -> Condition {
     Condition::Compare {
-        left: read(key),
+        left,
         comparison: Comparison::Greater,
         right: n(0.),
     }
@@ -146,8 +144,8 @@ pub(crate) enum Rescue {
 impl Rescue {
     fn ready(self) -> Condition {
         match self {
-            Self::Cooldown => not(active(CD)),
-            Self::Charges { .. } => active(STACKS),
+            Self::Cooldown => not(active(cooldown())),
+            Self::Charges { .. } => active(STACKS.read_or(0.)),
         }
     }
     fn initial(self) -> f64 {
@@ -282,39 +280,33 @@ impl Kit {
         effects
     }
     fn open(&self, b: &CharacterBuild) -> Vec<Effect> {
-        let mut effects = vec![set(STACKS, n(self.rescue.initial()))];
+        let mut effects = vec![STACKS.set(n(self.rescue.initial()))];
         effects.extend(self.activate_field(b));
         effects
     }
     fn activate_field(&self, b: &CharacterBuild) -> Vec<Effect> {
-        let mut effects = vec![set(FIELD, n(if self.permanent { 1. } else { 2. }))];
+        let mut effects = vec![FIELD.set(n(if self.permanent { 1. } else { 2. }))];
         effects.extend(self.field(b, true));
         effects
     }
     pub(crate) fn gain(&self) -> Effect {
-        let next = add(read(STACKS), n(1.));
+        let next = add(STACKS.read_or(0.), n(1.));
         if let Rescue::Charges { limit, .. } = self.rescue {
-            return set(
-                STACKS,
-                match limit {
-                    Some(cap) => Expr::Minimum {
-                        left: next.into(),
-                        right: n(cap).into(),
-                    },
-                    None => next,
+            return STACKS.set(match limit {
+                Some(cap) => Expr::Minimum {
+                    left: next.into(),
+                    right: n(cap).into(),
                 },
-            );
+                None => next,
+            });
         }
         when(
-            vec![not(active(FIELD))],
+            vec![not(active(FIELD.read_or(0.)))],
             vec![
-                set(
-                    STACKS,
-                    Expr::Minimum {
-                        left: next.into(),
-                        right: n(2.).into(),
-                    },
-                ),
+                STACKS.set(Expr::Minimum {
+                    left: next.into(),
+                    right: n(2.).into(),
+                }),
                 Effect::request_insert_effects(OPEN_FIELD),
             ],
         )
@@ -378,7 +370,7 @@ impl Kit {
         when(
             vec![self.rescue.ready(), low],
             vec![
-                set(RESCAN, n(1.)),
+                RESCAN.set(n(1.)),
                 Effect::RequestOrdered {
                     action: EMERGENCY.into(),
                     target: on_loss.then_some(EventTarget),
@@ -388,8 +380,8 @@ impl Kit {
     }
     fn emergency(&self, b: &CharacterBuild) -> Action {
         let mut effects = vec![match self.rescue {
-            Rescue::Cooldown => set(CD, n(2.)),
-            Rescue::Charges { .. } => set(STACKS, add(read(STACKS), n(-1.))),
+            Rescue::Cooldown => CD.set(n(2.)),
+            Rescue::Charges { .. } => STACKS.set(add(STACKS.read_or(0.), n(-1.))),
         }];
         effects.extend(self.treatment(b, AbilityTarget));
         if matches!(self.rescue, Rescue::Cooldown) {
@@ -470,7 +462,7 @@ impl Kit {
             });
         }
         // 结界只授予己方。双方都有前排，后台形态还要在己方内限定阵位。
-        let mut conditions = vec![active(FIELD), Condition::EventSourceInTeam];
+        let mut conditions = vec![active(FIELD.read_or(0.)), Condition::EventSourceInTeam];
         if let Some(row) = self.recovery_row {
             conditions.push(Condition::EventSourceOnRow {
                 row,
@@ -485,6 +477,9 @@ impl Kit {
         b: &CharacterBuild,
         skills: Skills,
     ) -> Result<(), String> {
+        for key in [FIELD, STACKS, RESCAN, CD] {
+            scene.declare_variable(key)?;
+        }
         let mut opening = vec![];
         if self.has_aura(b) {
             let mut props = vec![];
@@ -549,9 +544,9 @@ impl Kit {
             scene.add_persistent_listener(
                 Condition::All {
                     conditions: vec![
-                        not(active(FIELD)),
+                        not(active(FIELD.read_or(0.))),
                         Condition::Compare {
-                            left: read(STACKS),
+                            left: STACKS.read_or(0.),
                             comparison: Comparison::GreaterEqual,
                             right: n(2.),
                         },
@@ -562,16 +557,19 @@ impl Kit {
                 },
             );
             actions.push(Action::insert_effects(OPEN_FIELD, self.open(b)));
-            let mut expire = vec![set(FIELD, add(read(FIELD), n(-1.)))];
+            let mut expire = vec![FIELD.set(add(FIELD.read_or(0.), n(-1.)))];
             if self.has_aura(b) {
-                expire.push(when(vec![not(active(FIELD))], self.field(b, false)));
+                expire.push(when(
+                    vec![not(active(FIELD.read_or(0.)))],
+                    self.field(b, false),
+                ));
             }
-            ticks.push(when(vec![active(FIELD)], expire));
+            ticks.push(when(vec![active(FIELD.read_or(0.))], expire));
         }
         if matches!(self.rescue, Rescue::Cooldown) {
             ticks.push(when(
-                vec![active(CD)],
-                vec![set(CD, add(read(CD), n(-1.))), self.request(false)],
+                vec![active(cooldown())],
+                vec![CD.set(add(cooldown(), n(-1.))), self.request(false)],
             ));
         }
         if !ticks.is_empty() {
@@ -579,7 +577,7 @@ impl Kit {
         }
         if insert_field {
             // 后台结界出队前可能已获得白花，开场先初始化层数，展开时保留当前值。
-            opening.push(set(STACKS, n(self.rescue.initial())));
+            opening.push(STACKS.set(n(self.rescue.initial())));
             let mut effects = self.activate_field(b);
             effects.push(self.request(false));
             scene.set_insert_ability_priority(OPEN_FIELD, InsertAbilityPriority::BuffSelf);
@@ -600,9 +598,9 @@ impl Kit {
                 Condition::LivingFrontHpAtMost { fraction: 0.5 },
             ],
         };
-        let finished = vec![active(RESCAN), not(keep_scanning)];
+        let finished = vec![active(RESCAN.read_or(0.)), not(keep_scanning)];
         let cancel = vec![
-            set(RESCAN, n(0.)),
+            RESCAN.set(n(0.)),
             Effect::CancelOrdered {
                 action: EMERGENCY.into(),
             },
@@ -626,7 +624,7 @@ impl Kit {
         scene.add_persistent_listener(
             Condition::All {
                 conditions: vec![
-                    active(RESCAN),
+                    active(RESCAN.read_or(0.)),
                     self.rescue.ready(),
                     Condition::FrontHpAtMost { fraction: 0.5 },
                 ],
@@ -665,7 +663,7 @@ impl Kit {
                     event,
                     false,
                     vec![when(
-                        vec![active(FIELD)],
+                        vec![active(FIELD.read_or(0.))],
                         vec![apply(FATIGUE, Target::EnemyAuraRecipients)],
                     )],
                 );
@@ -677,16 +675,22 @@ impl Kit {
                     scene,
                     event,
                     false,
-                    vec![when(vec![active(FIELD)], vec![apply(AURA, AllAllies)])],
+                    vec![when(
+                        vec![active(FIELD.read_or(0.))],
+                        vec![apply(AURA, AllAllies)],
+                    )],
                 );
             }
         }
         let mut clear = self.field(b, false);
+        // 阵亡后仍要清空罗刹的状态，按死亡事件目标写入已离场的实例。
         clear.extend(
-            [FIELD, STACKS, CD, RESCAN].map(|key| Effect::SetDynamicValue {
-                key: key.into(),
-                value: n(0.),
-                target: EventTarget,
+            [FIELD.name(), STACKS.name(), CD.name(), RESCAN.name()].map(|key| {
+                Effect::SetDynamicValue {
+                    key: key.into(),
+                    value: n(0.),
+                    target: EventTarget,
+                }
             }),
         );
         listen(scene, BattleEvent::Death, true, clear);

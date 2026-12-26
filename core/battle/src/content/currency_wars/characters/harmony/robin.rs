@@ -5,7 +5,7 @@
 use crate::{
     content::characters::{
         harmony::robin::{install_with, Tuning, TIME},
-        n, set, var,
+        n,
     },
     content::prelude::*,
     expression::Expression as Expr,
@@ -27,24 +27,21 @@ fn charge(speed: f64, energy: f64) -> Effect {
             },
         },
         then_effects: vec![
-            set(
-                HASTE.name(),
-                Expr::Minimum {
-                    left: n(99.).into(),
-                    right: Expr::Add {
-                        left: var(HASTE.name()).into(),
-                        right: n(1.).into(),
-                    }
-                    .into(),
-                },
-            ),
+            HASTE.set(Expr::Minimum {
+                left: n(99.).into(),
+                right: Expr::Add {
+                    left: HASTE.read().into(),
+                    right: n(1.).into(),
+                }
+                .into(),
+            }),
             Effect::SetTimerSpeed {
                 key: TIME.into(),
                 speed: Expr::Add {
                     left: n(90.).into(),
                     right: Expr::Multiply {
                         left: n(90. * speed).into(),
-                        right: var(HASTE.name()).into(),
+                        right: HASTE.read().into(),
                     }
                     .into(),
                 },

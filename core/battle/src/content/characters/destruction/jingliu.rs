@@ -1,7 +1,7 @@
 //! 4.7 强化镜流，技能 1121201–09、行迹 11212101–03、星魂 1121201–06。
 pub(crate) use super::blade::splash;
 use crate::{
-    content::characters::{n, set, skill_growth_steps as growth, var},
+    content::characters::{n, skill_growth_steps as growth},
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -12,10 +12,12 @@ use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
 const FORM: &str = "jingliu.transmigration";
 const ENTER: &str = "jingliu.enter_transmigration";
+/// 前台沿用本体的月光监听，后台独立登记同一槽。
+pub(crate) const MOON_STACKS: VariableKey = VariableKey::new(3, MOON);
 const MOON: &str = "jingliu.moonlight";
-const SYZYGY: &str = "jingliu.syzygy";
-const COUNT: &str = "jingliu.loss_count";
-const TURN: &str = "jingliu.natural_turn";
+const SYZYGY: VariableKey = VariableKey::new(0, "jingliu.syzygy");
+const COUNT: VariableKey = VariableKey::new(1, "jingliu.loss_count");
+const TURN: VariableKey = VariableKey::new(2, "jingliu.natural_turn");
 const FROZEN: &str = "jingliu.frozen";
 const E1: &str = "jingliu.e1";
 const E2: &str = "jingliu.e2";
@@ -26,18 +28,15 @@ const ICE: DamageElement = DamageElement::Fixed {
     element: Element::Ice,
 };
 
-fn change(key: &str, delta: f64) -> Effect {
-    set(
-        key,
-        Expr::Add {
-            left: var(key).into(),
-            right: n(delta).into(),
-        },
-    )
+fn change(key: VariableKey, delta: f64) -> Effect {
+    key.set(Expr::Add {
+        left: key.read().into(),
+        right: n(delta).into(),
+    })
 }
-fn check(key: &str, comparison: Comparison, value: f64) -> Condition {
+fn check(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
-        left: var(key),
+        left: key.read(),
         comparison,
         right: n(value),
     }
@@ -137,17 +136,14 @@ fn entry_condition() -> Condition {
 fn entry_effects(b: &CharacterBuild) -> Vec<Effect> {
     vec![
         add(FORM),
-        set(
-            SYZYGY,
-            Expr::Minimum {
-                left: Expr::Add {
-                    left: var(SYZYGY).into(),
-                    right: n(if b.eidolons >= 6 { 3. } else { 1. }).into(),
-                }
-                .into(),
-                right: n(syzygy_limit(b)).into(),
-            },
-        ),
+        SYZYGY.set(Expr::Minimum {
+            left: Expr::Add {
+                left: SYZYGY.read().into(),
+                right: n(if b.eidolons >= 6 { 3. } else { 1. }).into(),
+            }
+            .into(),
+            right: n(syzygy_limit(b)).into(),
+        }),
         Effect::Conditional {
             condition: check(TURN, Comparison::Equal, 1.),
             then_effects: vec![Effect::AdvanceNext {
@@ -176,9 +172,12 @@ fn gain(b: &CharacterBuild) -> Vec<Effect> {
 fn loss(extra: Vec<Effect>) -> Vec<Effect> {
     let mut effects = vec![when(
         Condition::All {
-            conditions: vec![has(FORM, SelfUnit), check(MOON, Comparison::Less, 5.)],
+            conditions: vec![
+                has(FORM, SelfUnit),
+                check(MOON_STACKS, Comparison::Less, 5.),
+            ],
         },
-        vec![change(MOON, 1.), add(MOON)],
+        vec![change(MOON_STACKS, 1.), add(MOON)],
     )];
     effects.extend(extra);
     vec![when(Condition::EventTargetInTeam, effects)]
@@ -372,14 +371,11 @@ fn ultimate(b: &CharacterBuild, mut effects: Vec<Effect>, award: Vec<Effect>) ->
 
 fn common(
     scene: &mut CharacterSetup<'_>,
-    keys: &[&str],
+    keys: &[VariableKey],
     on_loss: Vec<Effect>,
 ) -> Result<(), String> {
     for &key in keys {
-        if scene.value(key).is_some() {
-            return Err(format!("conflicting Jingliu variable {key:?}"));
-        }
-        scene.set_value(key.into(), 0.);
+        scene.set_variable(key, 0.)?;
     }
     define(scene, E1, vec![prop(Property::CritDamage, 0.36)], true)?;
     define(scene, E2, vec![], false)?;
@@ -406,7 +402,7 @@ pub(crate) fn install_ultimate(
     consumption: Vec<Effect>,
     award: Vec<Effect>,
 ) -> Result<(), String> {
-    common(scene, &[MOON], vec![])?;
+    common(scene, &[MOON_STACKS], vec![])?;
     scene.set_actions(vec![ultimate(b, consumption, award)]);
     Ok(())
 }
@@ -463,13 +459,13 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
 }
 
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
-    let mut award = vec![set(COUNT, n(0.))];
+    let mut award = vec![COUNT.set(n(0.))];
     award.extend(gain(b));
     let on_loss = vec![
         change(COUNT, 1.),
         when(check(COUNT, Comparison::GreaterEqual, 20.), award),
     ];
-    common(scene, &[MOON, COUNT, SYZYGY, TURN], on_loss)?;
+    common(scene, &[MOON_STACKS, COUNT, SYZYGY, TURN], on_loss)?;
     let level = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
     let mut form = vec![prop(
         Property::Bonus(Attribute::CritRate),
@@ -499,7 +495,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             return Err(format!("conflicting Jingliu action {action:?}"));
         }
     }
-    listen(scene, BattleEvent::TurnStart, true, vec![set(TURN, n(1.))]);
+    listen(scene, BattleEvent::TurnStart, true, vec![TURN.set(n(1.))]);
     // 达标时登记，实际入态在插入窗口。转阶段暂时失去目标或受控时，保留朔望等待复查。
     scene.set_insert_ability_priority(ENTER, InsertAbilityPriority::BuffSelf);
     listen(
@@ -520,10 +516,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             Condition::All {
                 conditions: vec![has(FORM, SelfUnit), check(SYZYGY, Comparison::Equal, 0.)],
             },
-            vec![remove(FORM), remove(MOON), set(MOON, n(0.))],
+            vec![remove(FORM), remove(MOON), MOON_STACKS.set(n(0.))],
         )];
         if event == BattleEvent::TurnEnd {
-            effects.push(set(TURN, n(0.)));
+            effects.push(TURN.set(n(0.)));
         }
         listen(scene, event, true, effects);
     }
@@ -532,10 +528,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         BattleEvent::Death,
         true,
         vec![
-            set(SYZYGY, n(0.)),
-            set(COUNT, n(0.)),
-            set(MOON, n(0.)),
-            set(TURN, n(0.)),
+            SYZYGY.set(n(0.)),
+            COUNT.set(n(0.)),
+            MOON_STACKS.set(n(0.)),
+            TURN.set(n(0.)),
         ],
     );
     if b.technique {

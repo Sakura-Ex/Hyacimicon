@@ -14,15 +14,16 @@ use crate::{
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Read},
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    variables::VariableId,
 };
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
 /// 超新星过载独立于本体行迹的转化来源，随此次攻击结束撤销。
 const OVERLOAD: ModifierKey = ModifierKey::new("firefly.supernova_overload");
 /// 本次施放的总攻击力倍率，两段和所有目标共用。
-const RATIO: VariableKey = VariableKey::new(10, "firefly.overload_ratio");
+const RATIO: VariableId = VariableId::new(0);
 /// 本次施放对每名敌人的基础削韧量，含速度加成，尚未计入击破效率。
-const STANCE: VariableKey = VariableKey::new(11, "firefly.overload_stance");
+const STANCE: VariableId = VariableId::new(1);
 
 /// 按完全燃烧生效后的实时速度计算，每满一档增加一点显示削韧。
 fn extra_stance(step: f64) -> Expr {
@@ -41,10 +42,10 @@ fn extra_stance(step: f64) -> Expr {
 
 /// 按本段占比分配施放时记录的倍率和削韧，每个目标各吃完整一份。
 fn segment(weight: f64, profile: Option<BreakDamage>) -> Effect {
-    let portion = |key: VariableKey| Expr::Multiply {
+    let portion = |id: VariableId| Expr::Multiply {
         left: Expr::ScopedVariable {
             scope: DynamicScope::Ability,
-            key: key.into(),
+            id,
         }
         .into(),
         right: n(weight).into(),
@@ -78,9 +79,9 @@ fn segment(weight: f64, profile: Option<BreakDamage>) -> Effect {
 /// Skill32 先给全体植入两回合火弱点，再自疗并记录击破特攻与速度。
 /// 两段共用一次攻击，收尾时按各目标可转化的削韧量分别结算一次超击破。
 fn ultimate(input: &CharacterBuild, stance: Expr) -> Vec<Effect> {
-    let record = |key: VariableKey, value| Effect::SetScopedDynamicValue {
+    let record = |id: VariableId, value| Effect::SetScopedDynamicValue {
         scope: DynamicScope::Ability,
-        key: key.into(),
+        id,
         value,
     };
     let ratio = Expr::Add {

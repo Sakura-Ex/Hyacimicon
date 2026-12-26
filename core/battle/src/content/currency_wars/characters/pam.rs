@@ -36,12 +36,12 @@ fn scoped(key: ModifierKey, owner: &str) -> String {
 
 /// 读取帕姆王本人的记录或结算快照。
 fn var(key: VariableKey) -> Expr {
-    crate::content::characters::var(key.name())
+    key.read()
 }
 
 /// 将计算结果写回本人的变量槽。
 fn set(key: VariableKey, value: Expr) -> Effect {
-    crate::content::characters::set(key.name(), value)
+    key.set(value)
 }
 
 /// 按星级拆分每段量子伤害和削韧。战技在攻击结束后挂易伤，终结技在结束前结算真伤。

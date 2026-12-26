@@ -11,23 +11,20 @@ use crate::{
         TickUnit,
     },
 };
+use base::MOON_STACKS;
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
-const SYZYGY: &str = "jingliu.syzygy";
+const SYZYGY: VariableKey = VariableKey::new(0, "jingliu.syzygy");
 const MOON: &str = "jingliu.moonlight";
 const STATE: &str = "jingliu.transmigration";
 const TEAM: &str = "jingliu.team_damage";
 const PAID: &str = "jingliu.hp_paid";
-const SPENT: &str = "jingliu.spent";
-const EMPTY: &str = "jingliu.depleted";
+const SPENT: VariableKey = VariableKey::new(1, "jingliu.spent");
+const EMPTY: VariableKey = VariableKey::new(2, "jingliu.depleted");
 const E1: &str = "jingliu.back.rank1";
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
 }
 
 fn add(left: Expr, right: Expr) -> Expr {
@@ -44,16 +41,13 @@ fn mul(left: Expr, factor: f64) -> Expr {
     }
 }
 
-fn write(target: Target, key: &str, value: Expr) -> Effect {
+/// 扣血和返还按每位队友各自支付的生命值结算。
+fn write_paid(target: Target, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         target,
-        key: key.into(),
+        key: PAID.into(),
         value,
     }
-}
-
-fn set(key: &str, value: Expr) -> Effect {
-    write(SelfUnit, key, value)
 }
 
 fn apply(id: &str, target: Target) -> Effect {
@@ -120,7 +114,7 @@ fn refund() -> Effect {
                 amount: mul(paid, 0.8),
                 target: ContextTarget,
             },
-            write(ContextTarget, PAID, n(0.)),
+            write_paid(ContextTarget, n(0.)),
         ],
     )])
 }
@@ -128,8 +122,8 @@ fn refund() -> Effect {
 fn gain(input: &CharacterBuild) -> Vec<Effect> {
     let cap = if input.eidolons >= 6 { 6. } else { 5. };
     vec![Effect::Conditional {
-        condition: cmp(var(SYZYGY), Comparison::Less, cap),
-        then_effects: vec![set(SYZYGY, add(var(SYZYGY), n(1.)))],
+        condition: cmp(SYZYGY.read(), Comparison::Less, cap),
+        then_effects: vec![SYZYGY.set(add(SYZYGY.read(), n(1.)))],
         else_effects: if input.traces.b3 {
             vec![apply(base::OVERFLOW, SelfUnit)]
         } else {
@@ -171,20 +165,20 @@ fn enhanced(input: &CharacterBuild, i: usize, back: bool) -> Action {
 
     // 在队友扣血之前确定本次耗层，在伤害结算之后才扣除朔望。
     effects.extend([
-        set(SPENT, n(cost)),
+        SPENT.set(n(cost)),
         Effect::Chance {
             chance: Chance::Fixed(0.3),
             target: SelfUnit,
-            effects: vec![set(SPENT, var(SYZYGY))],
+            effects: vec![SPENT.set(SYZYGY.read())],
         },
-        set(EMPTY, n(0.)),
+        EMPTY.set(n(0.)),
         when(
             Condition::Compare {
-                left: var(SYZYGY),
+                left: SYZYGY.read(),
                 comparison: Comparison::LessEqual,
-                right: var(SPENT),
+                right: SPENT.read(),
             },
-            vec![set(SPENT, var(SYZYGY)), set(EMPTY, n(1.))],
+            vec![SPENT.set(SYZYGY.read()), EMPTY.set(n(1.))],
         ),
     ]);
 
@@ -198,8 +192,8 @@ fn enhanced(input: &CharacterBuild, i: usize, back: bool) -> Action {
         };
 
     let extra = add(
-        mul(var(SPENT), scale),
-        mul(var(EMPTY), if back { scale } else { 2. * scale }),
+        mul(SPENT.read(), scale),
+        mul(EMPTY.read(), if back { scale } else { 2. * scale }),
     );
 
     for weight in [0.1, 0.1, 0.1, 0.2, 0.5] {
@@ -232,13 +226,10 @@ fn enhanced(input: &CharacterBuild, i: usize, back: bool) -> Action {
 
     effects.extend([
         Effect::AttackFinish,
-        set(
-            SYZYGY,
-            Expr::Subtract {
-                left: var(SYZYGY).into(),
-                right: var(SPENT).into(),
-            },
-        ),
+        SYZYGY.set(Expr::Subtract {
+            left: SYZYGY.read().into(),
+            right: SPENT.read().into(),
+        }),
     ]);
 
     if !back {
@@ -367,19 +358,20 @@ pub(crate) fn install(
     let base_strength = [150., 210., 270.][i];
     scene.set_panel_base(Some(base_strength), Some(base_strength), 1., 0.05)?;
 
-    for (key, initial) in [
-        (SYZYGY, 0.),
-        (SPENT, 0.),
-        (EMPTY, 0.),
-        (CURRENCY_WARS_BASE_COMBO_RATE, [0.2, 0.25, 0.35][i]),
-    ] {
-        if scene.set_value(key.into(), initial).is_some() {
-            return Err(format!("conflicting Jingliu variable {key}"));
-        }
+    for key in [SYZYGY, SPENT, EMPTY] {
+        scene.set_variable(key, 0.)?;
     }
-
-    if back && scene.set_value(MOON.into(), 0.).is_some() {
-        return Err("conflicting Jingliu moonlight".into());
+    if back {
+        scene.set_variable(MOON_STACKS, 0.)?;
+    }
+    // 连击基础概率由玩法的公共结算读取。
+    if scene
+        .set_value(CURRENCY_WARS_BASE_COMBO_RATE.into(), [0.2, 0.25, 0.35][i])
+        .is_some()
+    {
+        return Err(format!(
+            "conflicting Jingliu variable {CURRENCY_WARS_BASE_COMBO_RATE}"
+        ));
     }
 
     let (state, moon) = state(input, i, back);
@@ -416,10 +408,7 @@ pub(crate) fn install(
     };
 
     let enter = vec![
-        set(
-            SYZYGY,
-            n(if !back && input.eidolons >= 6 { 5. } else { 3. }),
-        ),
+        SYZYGY.set(n(if !back && input.eidolons >= 6 { 5. } else { 3. })),
         apply(STATE, SelfUnit),
         apply(TEAM, Target::AllAllies),
     ];
@@ -433,7 +422,7 @@ pub(crate) fn install(
 
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
 
-    let mut reset = vec![remove(STATE), remove(MOON), set(MOON, n(0.))];
+    let mut reset = vec![remove(STATE), remove(MOON), MOON_STACKS.set(n(0.))];
 
     reset.extend(enter);
 
@@ -442,7 +431,10 @@ pub(crate) fn install(
         scene.add_trigger(trigger(
             event,
             Some(&owner),
-            vec![when(cmp(var(SYZYGY), Comparison::Equal, 0.), reset.clone())],
+            vec![when(
+                cmp(SYZYGY.read(), Comparison::Equal, 0.),
+                reset.clone(),
+            )],
         ));
     }
 
@@ -453,9 +445,8 @@ pub(crate) fn install(
             Condition::EventFlag {
                 flag: EventFlag::SourceIsSelf,
             },
-            vec![write(
+            vec![write_paid(
                 Target::EventTarget,
-                PAID,
                 Expr::Event {
                     field: EventValue::HpConsumed,
                 },
@@ -481,10 +472,13 @@ pub(crate) fn install(
                         Condition::EventTargetOnRow {
                             row: BattleRow::Front,
                         },
-                        cmp(var(MOON), Comparison::Less, 5.),
+                        cmp(MOON_STACKS.read(), Comparison::Less, 5.),
                     ],
                 },
-                vec![set(MOON, add(var(MOON), n(1.))), apply(MOON, SelfUnit)],
+                vec![
+                    MOON_STACKS.set(add(MOON_STACKS.read(), n(1.))),
+                    apply(MOON, SelfUnit),
+                ],
             )],
         ));
         scene.set_actions(vec![enhanced(input, i, back)]);

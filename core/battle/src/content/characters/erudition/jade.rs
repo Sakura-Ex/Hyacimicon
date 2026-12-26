@@ -45,16 +45,6 @@ const QUANTUM: DamageElement = DamageElement::Fixed {
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
-fn var(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        target: SelfUnit,
-        value,
-    }
-}
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
@@ -74,7 +64,7 @@ fn not(condition: Condition) -> Condition {
 }
 fn at_least(key: VariableKey, amount: f64) -> Condition {
     Condition::Compare {
-        left: var(key),
+        left: key.read(),
         comparison: Comparison::GreaterEqual,
         right: n(amount),
     }
@@ -139,13 +129,10 @@ fn pawn(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
             target: SelfUnit,
             stacks: n(amount),
         },
-        set(
-            PAWN,
-            Expr::Minimum {
-                left: add(var(PAWN), n(amount)).into(),
-                right: n(50.).into(),
-            },
-        ),
+        PAWN.set(Expr::Minimum {
+            left: add(PAWN.read(), n(amount)).into(),
+            right: n(50.).into(),
+        }),
     ];
     if input.eidolons >= 2 {
         effects.push(when(
@@ -187,7 +174,7 @@ pub(crate) fn request_follow_up() -> Effect {
 
 /// 实际出手时扣除八点充能，保留排队期间累积的余额。
 pub(crate) fn spend_charge() -> Effect {
-    set(CHARGE, add(var(CHARGE), n(-FOLLOW_UP_COST)))
+    CHARGE.set(add(CHARGE.read(), n(-FOLLOW_UP_COST)))
 }
 
 fn charge(collector: bool, own: bool, eid: u8) -> Effect {
@@ -211,7 +198,7 @@ fn charge(collector: bool, own: bool, eid: u8) -> Effect {
             comparison: Comparison::Greater,
             right: n(0.),
         },
-        vec![set(CHARGE, add(var(CHARGE), gain)), request_follow_up()],
+        vec![CHARGE.set(add(CHARGE.read(), gain)), request_follow_up()],
     )
 }
 
@@ -274,7 +261,7 @@ fn follow(input: &CharacterBuild, base: f64, extra: f64) -> Action {
         ));
         hits
     };
-    let mut enhanced = vec![set(ENHANCED, add(var(ENHANCED), n(-1.)))];
+    let mut enhanced = vec![ENHANCED.set(add(ENHANCED.read(), n(-1.)))];
     enhanced.extend(split(base + extra, 0.1, 0.6));
     effects.push(Effect::Conditional {
         condition: at_least(ENHANCED, 1.),
@@ -314,7 +301,7 @@ fn actions(input: &CharacterBuild, talent: f64) -> Vec<Action> {
         effects: hit(input, ContextTarget, AttackType::Direct, splash, 5.),
     });
     basic.push(Effect::AttackFinish);
-    let mut ultimate = vec![set(ENHANCED, n(2.))];
+    let mut ultimate = vec![ENHANCED.set(n(2.))];
     if input.eidolons >= 4 {
         ultimate.push(apply(E4, SelfUnit));
     }

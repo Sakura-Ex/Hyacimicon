@@ -12,35 +12,22 @@ use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, S
 const BASIC: &str = "blade_sp.basic";
 const FOLLOW: &str = "blade_sp.follow";
 const ZONE: &str = "blade_sp.zone";
-const TIME: &str = "blade_sp.remaining_av";
+const TIME: VariableKey = VariableKey::new(3, "blade_sp.remaining_av");
 const LOCK: &str = "blade_sp.lock";
 const FIRE: &str = "blade_sp.fire";
 const TAUNT: &str = "blade_sp.taunt";
 const TEAM: &str = "blade_sp.team";
-const CHARGE: &str = "blade_sp.charge";
-const BANK: &str = "blade_sp.overflow";
+const CHARGE: VariableKey = VariableKey::new(0, "blade_sp.charge");
+const BANK: VariableKey = VariableKey::new(1, "blade_sp.overflow");
 
 const E1: &str = "blade_sp.e1";
 const E2: &str = "blade_sp.e2";
-const E6: &str = "blade_sp.e6";
+const E6: VariableKey = VariableKey::new(2, "blade_sp.e6");
 const TECH: &str = "blade_sp.technique";
 const DURATION: f64 = 10000. / 70.;
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-fn var(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
 }
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -54,14 +41,11 @@ fn sub(left: Expr, right: Expr) -> Expr {
         right: right.into(),
     }
 }
-fn accumulate(key: &str, amount: Expr, cap: f64) -> Effect {
-    set(
-        key,
-        Expr::Minimum {
-            left: add(var(key), amount).into(),
-            right: n(cap).into(),
-        },
-    )
+fn accumulate(key: VariableKey, amount: Expr, cap: f64) -> Effect {
+    key.set(Expr::Minimum {
+        left: add(key.read_or(0.), amount).into(),
+        right: n(cap).into(),
+    })
 }
 fn compare(left: Expr, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
@@ -77,8 +61,11 @@ fn set_remaining(remaining_av: Expr) -> Effect {
         remaining_av,
     }
 }
+fn remaining() -> Expr {
+    TIME.read_or(0.)
+}
 fn active() -> Condition {
-    compare(var(TIME), Comparison::Greater, 0.)
+    compare(remaining(), Comparison::Greater, 0.)
 }
 fn enough_hp() -> Condition {
     compare(
@@ -263,7 +250,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
         let cost = follow_up_cost(b.eidolons);
         let talent = 15. + growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
         effects.extend([
-            set(CHARGE, sub(var(CHARGE), n(cost))),
+            CHARGE.set(sub(CHARGE.read_or(0.), n(cost))),
             Effect::RegenerateEnergy {
                 amount: n(talent),
                 target: SelfUnit,
@@ -283,7 +270,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
         if b.eidolons >= 1 {
             effects.push(when(
                 active(),
-                vec![set_remaining(add(var(TIME), n(0.15 * DURATION)))],
+                vec![set_remaining(add(remaining(), n(0.15 * DURATION)))],
             ));
         }
         action(FOLLOW, ActionKind::FollowUp, 30., effects)
@@ -319,10 +306,10 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
     if b.traces.b1 {
         effects.extend([
             Effect::DynamicEnergy {
-                amount: var(BANK),
+                amount: BANK.read_or(0.),
                 target: SelfUnit,
             },
-            set(BANK, n(0.)),
+            BANK.set(n(0.)),
         ]);
     }
     action("blade_sp.ultimate", ActionKind::Ultimate, 5., effects)
@@ -334,7 +321,7 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     let condition = all(vec![
         active(),
         enough_hp(),
-        compare(var(CHARGE), Comparison::GreaterEqual, threshold),
+        compare(CHARGE.read_or(0.), Comparison::GreaterEqual, threshold),
     ]);
     scene.add_persistent_listener(
         condition.clone(),
@@ -349,7 +336,7 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
             inherit_primary: false,
         }],
     );
-    let charge = set(CHARGE, add(var(CHARGE), n(1.)));
+    let charge = CHARGE.set(add(CHARGE.read_or(0.), n(1.)));
     listen(
         scene,
         BattleEvent::AttackCompleted,
@@ -388,8 +375,11 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     }
     if b.eidolons >= 6 {
         let extra = when(
-            all(vec![active(), compare(var(E6), Comparison::Equal, 0.)]),
-            vec![set(E6, n(1.)), charge, ready.clone()],
+            all(vec![
+                active(),
+                compare(E6.read_or(0.), Comparison::Equal, 0.),
+            ]),
+            vec![E6.set(n(1.)), charge, ready.clone()],
         );
         listen(scene, BattleEvent::HpConsumed, true, vec![extra.clone()]);
         listen(
@@ -403,7 +393,7 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
                 vec![extra],
             )],
         );
-        listen(scene, BattleEvent::TurnEnd, false, vec![set(E6, n(0.))]);
+        listen(scene, BattleEvent::TurnEnd, false, vec![E6.set(n(0.))]);
     }
     listen(
         scene,
@@ -482,7 +472,7 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     if b.traces.b1 {
         close.push(floor_energy());
     }
-    scene.add_trigger(Trigger::on_timer(scene.owner(), TIME, close.clone()));
+    scene.add_trigger(Trigger::on_timer(scene.owner(), TIME.name(), close.clone()));
     // 保命会提前结束结界。先恢复生命并取消计时，再移除本人状态。
     close.insert(0, set_remaining(n(0.)));
     close.insert(0, Effect::RestoreEventHp { fraction: 0.5 });
@@ -511,6 +501,11 @@ pub(crate) fn install(
     team: &Team,
 ) -> Result<(), String> {
     let level = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
+    scene.declare_variable(CHARGE)?;
+    scene.declare_variable(TIME)?;
+    if b.eidolons >= 6 {
+        scene.declare_variable(E6)?;
+    }
     let mut start = vec![apply(LOCK, SelfUnit)];
     status(
         scene,
@@ -538,6 +533,7 @@ pub(crate) fn install(
         bonus(Property::CritDamage, 0.3 + 0.03 * level),
     ];
     if b.traces.b1 {
+        scene.declare_variable(BANK)?;
         energy(scene);
         start.push(floor_energy());
     }

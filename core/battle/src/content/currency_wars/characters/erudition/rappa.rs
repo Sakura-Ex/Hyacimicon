@@ -1,8 +1,8 @@
 //! 4.7 GridFightRoleStar 131702，BattleEvent_GridFight_S2_Rappa_00_Ability。
 use crate::{
     content::characters::erudition::rappa::{
-        self as base, add, apply, define, enhanced, initialize, listen, mul, n, seal, set, var,
-        when, Petalblade, CHARGE,
+        self as base, add, apply, define, enhanced, initialize, listen, mul, n, seal, when,
+        Petalblade, CHARGE,
     },
     content::prelude::*,
     expression::Expression as Expr,
@@ -15,7 +15,7 @@ const SPEED: &str = "rappa.charge_speed";
 const PASSIVE: &str = "rappa.back.passive";
 
 fn gain(amount: f64) -> Effect {
-    set(CHARGE, add(var(CHARGE), n(amount)))
+    CHARGE.set(add(CHARGE.read(), n(amount)))
 }
 
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
@@ -73,7 +73,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
                 target: Attribute::Speed,
                 layer: Layer::Extra,
             },
-            mul(var(CHARGE), 2.),
+            mul(CHARGE.read(), 2.),
         )],
         None,
     )?;

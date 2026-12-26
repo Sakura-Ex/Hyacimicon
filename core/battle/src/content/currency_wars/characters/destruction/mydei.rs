@@ -57,15 +57,9 @@ fn recipient(scene: &CharacterSetup<'_>, team: &Team) -> Option<usize> {
 /// 前台治疗量跨行动累计。按整档回复本人，保留未满两千的余数。
 fn shared_heal(scene: &mut CharacterSetup<'_>, ratio: f64) -> Result<(), String> {
     scene.set_variable(TOTAL, 0.)?;
-    let total = || Expr::Variable { key: TOTAL.into() };
-    let write = |value| Effect::SetDynamicValue {
-        key: TOTAL.into(),
-        target: SelfUnit,
-        value,
-    };
     let steps = || Expr::Floor {
         value: Expr::Divide {
-            left: total().into(),
+            left: TOTAL.read().into(),
             right: n(2000.).into(),
         }
         .into(),
@@ -81,8 +75,8 @@ fn shared_heal(scene: &mut CharacterSetup<'_>, ratio: f64) -> Result<(), String>
             .into(),
         },
     };
-    let consume = write(Expr::Subtract {
-        left: total().into(),
+    let consume = TOTAL.set(Expr::Subtract {
+        left: TOTAL.read().into(),
         right: Expr::Multiply {
             left: steps().into(),
             right: n(2000.).into(),
@@ -90,8 +84,8 @@ fn shared_heal(scene: &mut CharacterSetup<'_>, ratio: f64) -> Result<(), String>
         .into(),
     });
     let effects = vec![
-        write(Expr::Add {
-            left: total().into(),
+        TOTAL.set(Expr::Add {
+            left: TOTAL.read().into(),
             right: Expr::Event {
                 field: EventValue::Healing,
             }
@@ -99,7 +93,7 @@ fn shared_heal(scene: &mut CharacterSetup<'_>, ratio: f64) -> Result<(), String>
         }),
         when(
             Condition::Compare {
-                left: total(),
+                left: TOTAL.read(),
                 comparison: Comparison::GreaterEqual,
                 right: n(2000.),
             },

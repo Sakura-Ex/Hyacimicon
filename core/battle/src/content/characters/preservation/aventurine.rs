@@ -12,11 +12,11 @@ pub(crate) const SKILL: &str = "aventurine.skill";
 pub(crate) const ULT: &str = "aventurine.ultimate";
 pub(crate) const FOLLOW: &str = "aventurine.follow_up";
 const FOLLOW_COST: f64 = 7.;
-pub(crate) const POINTS: &str = "aventurine.points";
+pub(crate) const POINTS: VariableKey = VariableKey::new(0, "aventurine.points");
 pub(crate) const SHIELD: u32 = 130402;
-const ALLY_COUNT: &str = "aventurine.ally_count";
-const INSERT: &str = "aventurine.insert";
-const COIN: &str = "aventurine.coin";
+const ALLY_COUNT: VariableKey = VariableKey::new(1, "aventurine.ally_count");
+const INSERT: VariableKey = VariableKey::new(2, "aventurine.insert");
+const COIN: VariableKey = VariableKey::new(3, "aventurine.coin");
 const CRIT: &str = "aventurine.unnerved";
 const RES: &str = "aventurine.res_down";
 const DEF: &str = "aventurine.defense";
@@ -151,22 +151,9 @@ fn cap(left: Expr, max: f64) -> Expr {
         right: n(max).into(),
     }
 }
-fn var(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-fn cond(key: &str, comparison: Comparison, value: f64) -> Condition {
+fn cond(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
-        left: var(key),
+        left: key.read_or(0.),
         comparison,
         right: n(value),
     }
@@ -222,7 +209,10 @@ fn ready() -> Effect {
     )
 }
 pub(crate) fn gain(amount: Expr) -> Vec<Effect> {
-    vec![set(POINTS, cap(add(var(POINTS), amount), 10.)), ready()]
+    vec![
+        POINTS.set(cap(add(POINTS.read_or(0.), amount), 10.)),
+        ready(),
+    ]
 }
 fn hit(
     b: &CharacterBuild,
@@ -284,7 +274,7 @@ fn ultimate(b: &CharacterBuild, r: Rules) -> Action {
         min: 1,
         max: 7,
     }];
-    effects.extend(gain(var(COIN)));
+    effects.extend(gain(COIN.read_or(0.)));
     effects.push(apply(CRIT, AbilityTarget));
     effects.extend(hit(b, AbilityTarget, r.ultimate, AttackType::Ultimate, 30.));
     if b.eidolons >= 1 {
@@ -302,7 +292,7 @@ fn ultimate(b: &CharacterBuild, r: Rules) -> Action {
     }
 }
 fn follow(b: &CharacterBuild, r: Rules) -> Action {
-    let mut effects = vec![set(POINTS, add(var(POINTS), n(-FOLLOW_COST)))];
+    let mut effects = vec![POINTS.set(add(POINTS.read_or(0.), n(-FOLLOW_COST)))];
     let e4 = b.eidolons >= 4;
     if e4 {
         effects.push(apply(DEF, SelfUnit));
@@ -394,7 +384,7 @@ fn passives(
     r: Rules,
     skills: &Skills,
 ) -> Result<Vec<Effect>, String> {
-    let mut opening = vec![set(POINTS, n(0.))];
+    let mut opening = vec![POINTS.set(n(0.))];
     debuff(scene, CRIT, prop(Property::CritDamageTaken, r.crit_taken))?;
     if b.eidolons >= 2 && skills.basic.is_some() {
         debuff(
@@ -529,23 +519,23 @@ fn talent(scene: &mut CharacterSetup<'_>, r: Rules) {
             scene,
             BattleEvent::TurnStart,
             true,
-            vec![set(ALLY_COUNT, n(0.))],
+            vec![ALLY_COUNT.set(n(0.))],
         );
         listen(
             scene,
             BattleEvent::AttackStart,
             false,
-            vec![set(INSERT, n(0.))],
+            vec![INSERT.set(n(0.))],
         );
         listen(
             scene,
             BattleEvent::Hit,
             false,
-            vec![when(checks, vec![set(INSERT, n(1.))])],
+            vec![when(checks, vec![INSERT.set(n(1.))])],
         );
         let mut add_point = vec![
-            set(INSERT, n(0.)),
-            set(ALLY_COUNT, add(var(ALLY_COUNT), n(1.))),
+            INSERT.set(n(0.)),
+            ALLY_COUNT.set(add(ALLY_COUNT.read_or(0.), n(1.))),
         ];
         add_point.extend(gain(n(r.ally_points)));
         listen(
@@ -638,6 +628,13 @@ pub(crate) fn install_with_rules(
     skills: Skills,
     wrap_attack: impl Fn(Action) -> Action,
 ) -> Result<(), String> {
+    // 盲注和终结技点数由本体与玩法形态共用，队友追击只触发砂金本人的计数。
+    scene.declare_variable(POINTS)?;
+    scene.declare_variable(COIN)?;
+    if r.follow_shield {
+        scene.declare_variable(ALLY_COUNT)?;
+        scene.declare_variable(INSERT)?;
+    }
     if b.eidolons >= 4 || skills.technique_uses.is_some() {
         scene.prepare_ally_defenses();
     }
@@ -675,7 +672,7 @@ pub(crate) fn install_with_rules(
 }
 
 fn technique(scene: &mut CharacterSetup<'_>, uses: u8) -> Result<[Effect; 3], String> {
-    const ROLL: &str = "aventurine.technique_roll";
+    const ROLL: VariableKey = VariableKey::new(4, "aventurine.technique_roll");
     const R: &str = "aventurine.technique_r";
     const SR: &str = "aventurine.technique_sr";
     const SSR: &str = "aventurine.technique_ssr";
@@ -690,7 +687,9 @@ fn technique(scene: &mut CharacterSetup<'_>, uses: u8) -> Result<[Effect; 3], St
     }
     // LocalPlayer_Aventurine_00_Ability 的权重和 _no_ssr_times 阈值均来自
     // 未赋值的动态参数。三档暂按 2:3:1 抽取，保底阈值待核对。
-    const DRAW: &str = "aventurine.technique_draw";
+    const DRAW: VariableKey = VariableKey::new(5, "aventurine.technique_draw");
+    scene.declare_variable(ROLL)?;
+    scene.declare_variable(DRAW)?;
     let rolls = Effect::Repeat {
         count: n(f64::from(uses)),
         effects: vec![
@@ -699,13 +698,10 @@ fn technique(scene: &mut CharacterSetup<'_>, uses: u8) -> Result<[Effect; 3], St
                 min: 1,
                 max: 6,
             },
-            set(
-                ROLL,
-                Expr::Maximum {
-                    left: var(ROLL).into(),
-                    right: var(DRAW).into(),
-                },
-            ),
+            ROLL.set(Expr::Maximum {
+                left: ROLL.read_or(0.).into(),
+                right: DRAW.read_or(0.).into(),
+            }),
         ],
     };
     // 全队共享最高结果，重复使用只刷新候选档位，最终统一施加一次。
@@ -718,5 +714,5 @@ fn technique(scene: &mut CharacterSetup<'_>, uses: u8) -> Result<[Effect; 3], St
             else_effects: vec![apply(SSR, AllAllies)],
         }],
     };
-    Ok([set(ROLL, n(0.)), rolls, buff])
+    Ok([ROLL.set(n(0.)), rolls, buff])
 }

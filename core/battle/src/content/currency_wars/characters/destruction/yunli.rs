@@ -162,25 +162,16 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
     Ok(())
 }
 
-/// 读取尚可消耗的锋还层数。
-fn charge() -> Expr {
-    Expr::Variable { key: CHARGE.into() }
-}
-
 /// 反击出手时扣一层，终结技收尾时补层，上限为三层。
 fn adjust_charge(delta: f64) -> Effect {
-    Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        target: SelfUnit,
-        value: Expr::Minimum {
-            left: n(3.).into(),
-            right: Expr::Add {
-                left: charge().into(),
-                right: n(delta).into(),
-            }
-            .into(),
-        },
-    }
+    CHARGE.set(Expr::Minimum {
+        left: n(3.).into(),
+        right: Expr::Add {
+            left: CHARGE.read().into(),
+            right: n(delta).into(),
+        }
+        .into(),
+    })
 }
 
 /// 完整攻击只结算一次回能。六魂的额外回能与原回能分别结算。
@@ -207,7 +198,7 @@ fn listen(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
             conditions: vec![
                 Condition::EnemyAttackHitFrontCharacter,
                 Condition::Compare {
-                    left: charge(),
+                    left: CHARGE.read(),
                     comparison: Comparison::Greater,
                     right: n(0.),
                 },

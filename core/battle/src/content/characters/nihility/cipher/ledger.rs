@@ -30,8 +30,8 @@ fn rate(kit: &Kit) -> Effect {
     };
     Effect::Conditional {
         condition: compare(stacks, Comparison::Greater, 0.),
-        then_effects: vec![set(RATE, n(kit.main_ratio))],
-        else_effects: vec![set(RATE, n(kit.other_ratio))],
+        then_effects: vec![RATE.set(n(kit.main_ratio))],
+        else_effects: vec![RATE.set(n(kit.other_ratio))],
     }
 }
 
@@ -39,7 +39,7 @@ fn rate(kit: &Kit) -> Effect {
 pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, kit: &Kit) {
     let mut record = vec![rate(kit)];
     if let Some(bonus) = &kit.extra_record {
-        record.push(set(RATE, add(read(RATE), bonus.clone())));
+        record.push(RATE.set(add(RATE.read(), bonus.clone())));
     }
     if b.eidolons >= 6 {
         record.push(when(
@@ -49,23 +49,23 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, kit: &
                     kind: ActionKind::FollowUp,
                 },
             ]),
-            vec![set(RATE, add(read(RATE), n(0.16)))],
+            vec![RATE.set(add(RATE.read(), n(0.16)))],
         ));
     }
     if !kit.back && b.traces.b1 {
         record.push(Effect::Conditional {
             condition: speed_at_least(170.),
-            then_effects: vec![set(RATE, mul(read(RATE), n(2.)))],
+            then_effects: vec![RATE.set(mul(RATE.read(), n(2.)))],
             else_effects: vec![when(
                 speed_at_least(140.),
-                vec![set(RATE, mul(read(RATE), n(1.5)))],
+                vec![RATE.set(mul(RATE.read(), n(1.5)))],
             )],
         });
     }
     if !kit.back && b.technique {
         record.push(when(
             self_hit(AttackType::Maze),
-            vec![set(RATE, mul(read(RATE), n(3.)))],
+            vec![RATE.set(mul(RATE.read(), n(3.)))],
         ));
     }
     let mut damage = Expr::Event {
@@ -74,7 +74,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, kit: &
     if b.eidolons >= 1 {
         damage = mul(n(1.5), damage);
     }
-    record.push(set(RECORD, add(read(RECORD), mul(damage, read(RATE)))));
+    record.push(RECORD.set(add(RECORD.read(), mul(damage, RATE.read()))));
     listen(
         scene,
         BattleEvent::DamageResolved,
@@ -96,7 +96,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, kit: &
 pub(super) fn single() -> Vec<Effect> {
     vec![
         Effect::TrueDamage {
-            amount: mul(read(RECORD), n(0.05)),
+            amount: mul(RECORD.read(), n(0.05)),
             target: AbilityTarget
         };
         5
@@ -106,22 +106,19 @@ pub(super) fn single() -> Vec<Effect> {
 /// 群攻可能使敌方减员。先固定存活人数与人均真伤，再逐个施加。
 pub(super) fn split(area: TargetArea) -> Vec<Effect> {
     vec![
-        set(COUNT, n(0.)),
-        enemies(area, vec![set(COUNT, add(read(COUNT), n(1.)))]),
+        COUNT.set(n(0.)),
+        enemies(area, vec![COUNT.set(add(COUNT.read(), n(1.)))]),
         when(
-            compare(read(COUNT), Comparison::Greater, 0.),
+            compare(COUNT.read(), Comparison::Greater, 0.),
             vec![
-                set(
-                    SHARE,
-                    Expr::Divide {
-                        left: mul(read(RECORD), n(0.75)).into(),
-                        right: read(COUNT).into(),
-                    },
-                ),
+                SHARE.set(Expr::Divide {
+                    left: mul(RECORD.read(), n(0.75)).into(),
+                    right: COUNT.read().into(),
+                }),
                 enemies(
                     area,
                     vec![Effect::TrueDamage {
-                        amount: read(SHARE),
+                        amount: SHARE.read(),
                         target: ContextTarget,
                     }],
                 ),

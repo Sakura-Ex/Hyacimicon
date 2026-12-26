@@ -15,18 +15,18 @@ use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
 const BASIC: &str = "himeko_departure.basic";
 const SKILL: &str = "himeko_departure.skill";
 const ASSIST: &str = "himeko_departure.assist";
-const CHARGES: &str = "himeko_departure.charges";
-const SELF_USE: &str = "himeko_departure.self_use";
-const PARTNER: &str = "himeko_departure.partner_index";
-const TURNS: &str = "himeko_departure.flag_turns";
+const CHARGES: VariableKey = VariableKey::new(0, "himeko_departure.charges");
+const SELF_USE: VariableKey = VariableKey::new(1, "himeko_departure.self_use");
+const PARTNER: VariableKey = VariableKey::new(2, "himeko_departure.partner_index");
+const TURNS: VariableKey = VariableKey::new(3, "himeko_departure.flag_turns");
 const FIELD: &str = "himeko_departure.field";
 const FLAG: &str = "himeko_departure.flag";
 const JUDGMENT: &str = "himeko_departure.judgment";
 const ANNIHILATION: &str = "himeko_departure.annihilation";
-const PROGRESS: &str = "himeko_departure.progress";
-const USED: &str = "himeko_departure.extra_used";
-const BEAMS: &str = "himeko_departure.beams";
-const SOURCE: &str = "himeko_departure.source";
+const PROGRESS: VariableKey = VariableKey::new(4, "himeko_departure.progress");
+const USED: VariableKey = VariableKey::new(5, "himeko_departure.extra_used");
+const BEAMS: VariableKey = VariableKey::new(6, "himeko_departure.beams");
+const SOURCE: VariableKey = VariableKey::new(7, "himeko_departure.source");
 const DRIVE: &str = "himeko_departure.co_drive";
 const PEN: &str = "himeko_departure.penetration";
 const E6: &str = "himeko_departure.e6";
@@ -35,37 +35,18 @@ fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn read(key: &str) -> Expr {
-    Expr::TargetVariable {
-        target: SelfUnit,
-        key: key.into(),
-        default: 0.,
-    }
-}
-
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        target: SelfUnit,
-        key: key.into(),
-        value,
-    }
-}
-
-fn add(key: &str, amount: Expr) -> Expr {
+fn add(key: VariableKey, amount: Expr) -> Expr {
     Expr::Add {
-        left: read(key).into(),
+        left: key.read_or(0.).into(),
         right: amount.into(),
     }
 }
 
-fn increment(key: &str, cap: f64) -> Effect {
-    set(
-        key,
-        Expr::Minimum {
-            left: add(key, n(1.)).into(),
-            right: n(cap).into(),
-        },
-    )
+fn increment(key: VariableKey, cap: f64) -> Effect {
+    key.set(Expr::Minimum {
+        left: add(key, n(1.)).into(),
+        right: n(cap).into(),
+    })
 }
 
 pub(crate) fn extra_beam(cap: f64) -> Effect {
@@ -73,12 +54,12 @@ pub(crate) fn extra_beam(cap: f64) -> Effect {
 }
 
 pub(crate) fn reset_beams() -> Effect {
-    set(BEAMS, n(0.))
+    BEAMS.set(n(0.))
 }
 
-fn check(key: &str, comparison: Comparison, threshold: f64) -> Condition {
+fn check(key: VariableKey, comparison: Comparison, threshold: f64) -> Condition {
     Condition::Compare {
-        left: read(key),
+        left: key.read_or(0.),
         comparison,
         right: n(threshold),
     }
@@ -214,7 +195,7 @@ fn assist(b: &CharacterBuild, growth: f64, alias: Option<AttackType>) -> Action 
 }
 
 fn finish(_build: &CharacterBuild) -> Vec<Effect> {
-    vec![set(USED, n(0.))]
+    vec![USED.set(n(0.))]
 }
 
 pub(crate) fn switch(judgment: bool) -> Vec<Effect> {
@@ -229,7 +210,7 @@ pub(crate) fn switch(judgment: bool) -> Vec<Effect> {
         },
         vec![
             remove(old, AllAllies),
-            set(PROGRESS, n(0.)),
+            PROGRESS.set(n(0.)),
             apply(active, target),
         ],
     )]
@@ -243,11 +224,11 @@ fn protocol(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, annihilation: bo
                 conditions: vec![has(state), check(USED, Comparison::Less, cap)],
             },
             vec![
-                set(PROGRESS, add(PROGRESS, amount)),
+                PROGRESS.set(add(PROGRESS, amount)),
                 when(
                     check(PROGRESS, Comparison::GreaterEqual, threshold),
                     vec![
-                        set(PROGRESS, n(0.)),
+                        PROGRESS.set(n(0.)),
                         increment(USED, cap),
                         Effect::Request {
                             kind: RequestKind::ExtraSkill,
@@ -435,25 +416,25 @@ fn passives(
     )?;
     let enter = vec![
         apply(FIELD, SelfUnit),
-        set(CHARGES, n(if b.eidolons >= 2 { 2. } else { 1. })),
-        set(SOURCE, n(0.)),
+        CHARGES.set(n(if b.eidolons >= 2 { 2. } else { 1. })),
+        SOURCE.set(n(0.)),
         reset_beams(),
-        set(SELF_USE, n(0.)),
-        set(PARTNER, n(0.)),
-        set(TURNS, n(0.)),
-        set(PROGRESS, n(0.)),
-        set("himeko_departure.remaining", n(0.)),
-        set("himeko_departure.spent", n(0.)),
+        SELF_USE.set(n(0.)),
+        PARTNER.set(n(0.)),
+        TURNS.set(n(0.)),
+        PROGRESS.set(n(0.)),
+        ultimate::REMAINING.set(n(0.)),
+        ultimate::SPENT.set(n(0.)),
     ];
     let mut opening = enter.clone();
-    opening.push(set(USED, n(0.)));
+    opening.push(USED.set(n(0.)));
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     listen(scene, BattleEvent::Revive, true, enter);
     listen(
         scene,
         BattleEvent::Death,
         true,
-        vec![set(TURNS, n(0.)), set(PROGRESS, n(0.)), set(CHARGES, n(0.))],
+        vec![TURNS.set(n(0.)), PROGRESS.set(n(0.)), CHARGES.set(n(0.))],
     );
     let mut refresh = vec![
         when(has(FLAG), vec![apply(FLAG, AllAllies)]),
@@ -476,7 +457,7 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
         vec![when(
             check(TURNS, Comparison::Greater, 0.),
             vec![
-                set(TURNS, add(TURNS, n(-1.))),
+                TURNS.set(add(TURNS, n(-1.))),
                 when(
                     check(TURNS, Comparison::Equal, 0.),
                     vec![remove(FLAG, AllAllies)],
@@ -488,7 +469,7 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
         scene,
         BattleEvent::TurnStart,
         false,
-        vec![when(has(FLAG), vec![set(CHARGES, n(cap))])],
+        vec![when(has(FLAG), vec![CHARGES.set(n(cap))])],
     );
     if b.traces.b1 {
         listen(
@@ -540,6 +521,21 @@ pub(crate) fn install_actions(
     let talent = growth(b.levels.talent + bonus);
     let skill = growth(b.levels.skill + bonus);
     let basic = b.levels.basic + u8::from(b.eidolons >= 3);
+    // 助战效果由姬子执行。助战和分段操作通过共享键访问姬子本人的槽位。
+    for key in [
+        CHARGES,
+        SELF_USE,
+        PARTNER,
+        TURNS,
+        PROGRESS,
+        USED,
+        BEAMS,
+        SOURCE,
+        ultimate::REMAINING,
+        ultimate::SPENT,
+    ] {
+        scene.declare_variable(key)?;
+    }
     passives(scene, b, 1. + 0.1 * talent, 1. + 0.1 * skill)?;
     turns(scene, b, cap);
     if !rules.turn_start.is_empty() {
@@ -561,8 +557,8 @@ pub(crate) fn install_actions(
             energy_gain: 30.,
             energy_cost: 0.,
             effects: vec![
-                set(CHARGES, n(cap)),
-                set(TURNS, n(3.)),
+                CHARGES.set(n(cap)),
+                TURNS.set(n(3.)),
                 apply(FLAG, AllAllies),
             ],
         },

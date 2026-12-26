@@ -43,9 +43,9 @@ fn candidates(scene: &CharacterSetup<'_>, team: &Team, opening: bool, share: boo
     let mut select = vec![
         remove(PARTNER, ParticipantRoster),
         apply(PARTNER, SelfUnit),
-        set(BEST, n(-1.)),
-        set(CHOSEN, n(-1.)),
-        set(ELEMENT, n(Element::Fire as u8 as f64)),
+        BEST.set(n(-1.)),
+        CHOSEN.set(n(-1.)),
+        ELEMENT.set(n(Element::Fire as u8 as f64)),
     ];
     let mut grant = vec![];
     for (i, unit) in scene.participants().filter(|(i, _)| *i != scene.index()) {
@@ -73,16 +73,16 @@ fn candidates(scene: &CharacterSetup<'_>, team: &Team, opening: bool, share: boo
         select.push(allies(
             TargetArea::Ally(i),
             vec![when(
-                compare(score.clone(), Comparison::Greater, read(BEST, SelfUnit)),
+                compare(score.clone(), Comparison::Greater, BEST.read_or(0.)),
                 vec![
-                    set(BEST, score),
-                    set(CHOSEN, n(i as f64)),
-                    set(ELEMENT, n(element as u8 as f64)),
+                    BEST.set(score),
+                    CHOSEN.set(n(i as f64)),
+                    ELEMENT.set(n(element as u8 as f64)),
                 ],
             )],
         ));
         grant.push(when(
-            compare(read(CHOSEN, SelfUnit), Comparison::Equal, n(i as f64)),
+            compare(CHOSEN.read_or(0.), Comparison::Equal, n(i as f64)),
             vec![allies(
                 TargetArea::Ally(i),
                 vec![apply(PARTNER, ContextTarget)],
@@ -118,13 +118,13 @@ fn share_others() -> Vec<Effect> {
 /// 死亡事件中的目标已经不能通过存活状态查询。按原阵位复核，
 /// 临时离场、复活与开战者无效时均从剩余候选重选。
 fn recheck(scene: &CharacterSetup<'_>, team: &Team, share: bool) -> Vec<Effect> {
-    let mut effects = vec![set(BEST, n(0.))];
+    let mut effects = vec![BEST.set(n(0.))];
     for (i, _) in scene.participants().filter(|(i, _)| *i != scene.index()) {
         effects.push(when(
-            compare(read(CHOSEN, SelfUnit), Comparison::Equal, n(i as f64)),
+            compare(CHOSEN.read_or(0.), Comparison::Equal, n(i as f64)),
             vec![allies(
                 TargetArea::Ally(i),
-                vec![when(has(PARTNER, ContextTarget), vec![set(BEST, n(1.))])],
+                vec![when(has(PARTNER, ContextTarget), vec![BEST.set(n(1.))])],
             )],
         ));
     }
@@ -132,7 +132,7 @@ fn recheck(scene: &CharacterSetup<'_>, team: &Team, share: bool) -> Vec<Effect> 
         Condition::Any {
             conditions: vec![
                 not(has(PARTNER, SelfUnit)),
-                compare(read(BEST, SelfUnit), Comparison::Equal, n(0.)),
+                compare(BEST.read_or(0.), Comparison::Equal, n(0.)),
             ],
         },
         candidates(scene, team, false, share),
@@ -158,7 +158,7 @@ pub(super) fn wilt(kit: &Kit, target: Target, entry: bool, e2: bool) -> Vec<Effe
             }
             effects.push(when(
                 compare(
-                    read(ELEMENT, SelfUnit),
+                    ELEMENT.read_or(0.),
                     Comparison::NotEqual,
                     n(element as u8 as f64),
                 ),
@@ -167,7 +167,7 @@ pub(super) fn wilt(kit: &Kit, target: Target, entry: bool, e2: bool) -> Vec<Effe
         }
         effects.push(when(
             compare(
-                read(ELEMENT, SelfUnit),
+                ELEMENT.read_or(0.),
                 Comparison::Equal,
                 n(element as u8 as f64),
             ),
@@ -264,18 +264,15 @@ pub(super) fn advance(back: bool) -> Vec<Effect> {
     }
     let area = TargetArea::RosterRow(BattleRow::Front);
     vec![
-        set(BEST, n(-1.)),
+        BEST.set(n(-1.)),
         allies(
             area,
             vec![when(
                 has(PARTNER, ContextTarget),
-                vec![set(
-                    BEST,
-                    Expr::Maximum {
-                        left: read(BEST, SelfUnit).into(),
-                        right: read(TOTAL, ContextTarget).into(),
-                    },
-                )],
+                vec![BEST.set(Expr::Maximum {
+                    left: BEST.read_or(0.).into(),
+                    right: read(TOTAL, ContextTarget).into(),
+                })],
             )],
         ),
         allies(
@@ -287,11 +284,11 @@ pub(super) fn advance(back: bool) -> Vec<Effect> {
                         compare(
                             read(TOTAL, ContextTarget),
                             Comparison::Equal,
-                            read(BEST, SelfUnit),
+                            BEST.read_or(0.),
                         ),
                     ],
                 },
-                vec![set(BEST, n(-1.)), advance],
+                vec![BEST.set(n(-1.)), advance],
             )],
         ),
     ]

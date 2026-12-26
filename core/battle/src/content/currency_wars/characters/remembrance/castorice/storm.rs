@@ -1,7 +1,7 @@
 //! 死龙风暴潮。4.8.0 1d1c113d0，GridFightTraitLayer 200602、
 //! GridFightFrontSkill 与 GridFightBackBESkillConfig 的 1407029901 至 1407029903。
 use crate::{
-    content::characters::{n, set, var},
+    content::characters::n,
     content::prelude::*,
     expression::Expression as Expr,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
@@ -59,16 +59,12 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     });
     scene.set_variable(STORM, 0.)?;
     let next = Expr::Add {
-        left: var(STORM.name()).into(),
+        left: STORM.read().into(),
         right: n(1.).into(),
     };
     scene.add_trigger(Trigger {
         subject: Some(format!("{}/dragon", b.owner)),
-        ..Trigger::new(
-            "",
-            BattleEvent::MemospriteEnter,
-            vec![set(STORM.name(), next)],
-        )
+        ..Trigger::new("", BattleEvent::MemospriteEnter, vec![STORM.set(next)])
     });
     Ok(rate[usize::from(b.stars - 1)] * power)
 }

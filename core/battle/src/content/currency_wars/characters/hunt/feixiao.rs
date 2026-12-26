@@ -4,7 +4,7 @@ use crate::{
     content::characters::{
         attack_damage,
         hunt::feixiao::{self as base, add, branch, compare, times},
-        n, set, var,
+        n,
     },
     content::prelude::*,
     elements::Element::Wind,
@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// 运营层跨战保存的实际战勋，星级赠送仅参与本场计算。
-const MERIT: &str = "feixiao/merit";
+const MERIT: VariableKey = VariableKey::new(5, "feixiao/merit");
 
 /// 执旗和飞骑仅攻击相邻敌人，云麾和天将覆盖所有其他敌人。
 fn spread(b: &CharacterBuild, rank: E, ratio: E, stance: f64) -> Effect {
@@ -80,10 +80,10 @@ pub(crate) fn install(
     };
     // GridFightRoleStar 的全伤修正为 25%，GridFightRankAttachment 无额外星魂修正。
     scene.set_panel_base(Some(front), None, 0.25, 0.)?;
-    scene.set_value(MERIT.into(), f64::from(team.input.feixiao_merit));
-    let rank = add(var(MERIT), n(gift));
+    scene.set_variable(MERIT, f64::from(team.input.feixiao_merit))?;
+    let rank = add(MERIT.read(), n(gift));
     let at = |v| compare(rank.clone(), Comparison::GreaterEqual, v);
-    let segments = |n_segments| set(base::LEFT, n(n_segments));
+    let segments = |n_segments| base::LEFT.set(n(n_segments));
     let opening = vec![branch(
         at(120.),
         vec![segments(15.)],
@@ -122,12 +122,9 @@ pub(crate) fn install(
         .after_choice
         .push(spread(b, rank.clone(), ratio.clone(), 5. / 3.));
     ultimate.after_finisher.push(spread(b, rank, ratio, 10.));
-    ultimate.cleanup.push(set(
-        MERIT,
-        E::Minimum {
-            left: add(var(MERIT), n(1.)).into(),
-            right: n(f64::from(u32::MAX)).into(),
-        },
-    ));
+    ultimate.cleanup.push(MERIT.set(E::Minimum {
+        left: add(MERIT.read(), n(1.)).into(),
+        right: n(f64::from(u32::MAX)).into(),
+    }));
     skills.install(scene)
 }

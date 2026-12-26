@@ -111,11 +111,7 @@ fn wish() -> Effect {
 }
 /// 记录本次终结技前的援助奖励是否已领取。
 fn support_used(n: f64) -> Effect {
-    Effect::SetDynamicValue {
-        key: aha_keys::SUPPORT_USED.into(),
-        value: value(n),
-        target: Target::SelfUnit,
-    }
+    aha_keys::SUPPORT_USED.set(value(n))
 }
 /// 以阿哈为持有者监听事件，由调用方限定事件主体和动作。
 fn trigger(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
@@ -379,9 +375,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
                             },
                             Condition::EventSourceIsTeammate,
                             Condition::Compare {
-                                left: Expr::Variable {
-                                    key: aha_keys::SUPPORT_USED.into(),
-                                },
+                                left: aha_keys::SUPPORT_USED.read(),
                                 comparison: Comparison::Equal,
                                 right: value(0.),
                             },

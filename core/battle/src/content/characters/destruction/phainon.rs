@@ -47,8 +47,9 @@ const GUARD_ACTION: ActionKey = ActionKey::new("phainon.guard");
 /// 队友一次施技内首次回能才额外提供火种。
 const ENERGY_READY: VariableKey = VariableKey::new(10, "phainon.energy_ready");
 
+/// 临时形态按实体 ID 建场，继承本体的变量值。形态动作和共用祝福按名称访问这些值。
 fn var(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
+    key.read()
 }
 fn add(a: Expr, b: Expr) -> Expr {
     Expr::Add {
@@ -63,20 +64,16 @@ fn mul(a: Expr, b: Expr) -> Expr {
     }
 }
 fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
+    key.set(value)
+}
+fn scourge_after_gain(current: Expr, amount: Expr) -> Expr {
+    Expr::Minimum {
+        left: n(7.).into(),
+        right: add(current, amount).into(),
     }
 }
 fn gain(amount: Expr) -> Effect {
-    set(
-        SCOURGE,
-        Expr::Minimum {
-            left: n(7.).into(),
-            right: add(var(SCOURGE), amount).into(),
-        },
-    )
+    set(SCOURGE, scourge_after_gain(var(SCOURGE), amount))
 }
 fn flame(points: f64) -> Effect {
     Effect::UltimateResource {
@@ -109,9 +106,9 @@ fn not(condition: Condition) -> Condition {
         condition: condition.into(),
     }
 }
-fn at_least(key: VariableKey, value: f64) -> Condition {
+fn at_least(left: Expr, value: f64) -> Condition {
     Condition::Compare {
-        left: var(key),
+        left,
         comparison: Comparison::GreaterEqual,
         right: n(value),
     }
@@ -183,7 +180,7 @@ pub(crate) fn install(
         ENERGY_READY,
         LIMBO,
     ] {
-        scene.set_variable(key, 0.)?;
+        scene.set_form_variable(key, 0.)?;
     }
     scene.register_resource(ResourceDefinition::paid(
         scene.unit().initial_energy,
@@ -202,7 +199,7 @@ pub(crate) fn link_blessing(links: &mut TeamLinkSetup<'_>) {
         return;
     }
     links.on_transformation_with_value(CYRENE_RENEWAL.name(), || {
-        when(at_least(CYRENE_RENEWAL, 1.), vec![apply(BURNING_KEY)])
+        when(at_least(var(CYRENE_RENEWAL), 1.), vec![apply(BURNING_KEY)])
     });
 }
 
@@ -235,23 +232,27 @@ pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4])
             },
         ],
     };
-    let listen = |transformed, event, action: Option<ActionKey>, effects| BlessingTrigger {
-        transformed,
-        event,
-        action: action.map(ActionKey::name),
-        effects: vec![when(at_least(CYRENE_RENEWAL, 1.), effects)],
+    let listen = |transformed, event, action: Option<ActionKey>, effects| {
+        let renewal = if transformed {
+            var(CYRENE_RENEWAL)
+        } else {
+            CYRENE_RENEWAL.read()
+        };
+        BlessingTrigger {
+            transformed,
+            event,
+            action: action.map(ActionKey::name),
+            effects: vec![when(at_least(renewal, 1.), effects)],
+        }
     };
     let overflow = listen(
         false,
         BattleEvent::ActionStart,
         Some(ULTIMATE),
-        vec![set(
-            OVERFLOW,
-            Expr::Minimum {
-                left: n(6.).into(),
-                right: Expr::TargetUltimateResource { target: SelfUnit }.into(),
-            },
-        )],
+        vec![OVERFLOW.set(Expr::Minimum {
+            left: n(6.).into(),
+            right: Expr::TargetUltimateResource { target: SelfUnit }.into(),
+        })],
     );
     // 自然耗尽时，最终一击的 ActionEnd 早于引擎续期判定。
     let finisher = listen(
@@ -259,7 +260,10 @@ pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4])
         BattleEvent::ActionEnd,
         Some(FINISHER),
         vec![when(
-            talent::all(vec![not(at_least(REMAINING, 1.)), not(at_least(LIMBO, 1.))]),
+            talent::all(vec![
+                not(at_least(var(REMAINING), 1.)),
+                not(at_least(var(LIMBO), 1.)),
+            ]),
             vec![gain(n(4.))],
         )],
     );

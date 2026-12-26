@@ -5,7 +5,7 @@
 //! Avatar_Harscyline_00_Ability。每个受击者独立抽取状态、累计结界次数。
 
 use crate::{
-    content::characters::{attack_hit, n, set, skill_growth_steps as growth, support::*, var},
+    content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
@@ -115,7 +115,7 @@ fn absent(key: ModifierKey, target: Target) -> Condition {
 /// 抽取结果与结界结算标记均保存为精确的非负整数。
 fn equals(key: VariableKey, value: f64) -> Condition {
     Condition::Compare {
-        left: var(key.name()),
+        left: key.read(),
         comparison: Comparison::Equal,
         right: n(value),
     }
@@ -144,8 +144,9 @@ fn draw(target: Target, duplicate: bool) -> Vec<Effect> {
             .filter(|i| mask == 0 || mask & (1 << i) != 0)
             .collect();
         if choices.len() == 1 {
-            return vec![set(DRAW.name(), n(choices[0] as f64))];
+            return vec![DRAW.set(n(choices[0] as f64))];
         }
+        // 随机效果按键写入海瑟音的抽取结果，后续映射直接读写同一槽。
         let mut effects = vec![Effect::RandomInteger {
             key: DRAW.into(),
             min: 0,
@@ -155,10 +156,7 @@ fn draw(target: Target, duplicate: bool) -> Vec<Effect> {
         while let Some(i) = choices.pop() {
             let rank = choices.len();
             if rank != i {
-                effects.push(when(
-                    equals(DRAW, rank as f64),
-                    vec![set(DRAW.name(), n(i as f64))],
-                ));
+                effects.push(when(equals(DRAW, rank as f64), vec![DRAW.set(n(i as f64))]));
             }
         }
         effects
@@ -560,7 +558,7 @@ pub(crate) fn install_kit(
         effects: vec![when(
             has(PENDING, ContextTarget),
             vec![
-                set(RESOLVING.name(), n(1.)),
+                RESOLVING.set(n(1.)),
                 Effect::Repeat {
                     count: Expr::ModifierStacks {
                         id: PENDING.into(),
@@ -573,7 +571,7 @@ pub(crate) fn install_kit(
                     from_any_source: false,
                     target: ContextTarget,
                 },
-                set(RESOLVING.name(), n(0.)),
+                RESOLVING.set(n(0.)),
             ],
         )],
     };

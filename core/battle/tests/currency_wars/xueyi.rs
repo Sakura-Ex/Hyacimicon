@@ -534,6 +534,10 @@ fn shackle_coffin_does_not_refresh_or_spend_a_use_while_active() {
 fn installed_lock(stars: u8, s: &mut Scenario) -> Effect {
     let built = repeated_ultimates(stars);
     let key = "xueyi.shackle_coffin_uses";
+    // 把锁轴效果移植给测试单位时，一并登记它使用的次数槽。
+    s.mechanics
+        .register_variable_key("hero", VariableKey::new(2, key))
+        .unwrap();
     s.mechanics
         .dynamic_values
         .entry("hero".into())

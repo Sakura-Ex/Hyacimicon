@@ -13,9 +13,9 @@ use Target::{
 
 const HOLD_SKILL: &str = "huohuo.hold_skill";
 const SKILL: &str = "huohuo.skill";
-const TURNS: &str = "huohuo.divine_turns";
-const CLEANSES: &str = "huohuo.cleanses";
-const SAVES: &str = "huohuo.saves";
+const TURNS: VariableKey = VariableKey::new(0, "huohuo.divine_turns");
+const CLEANSES: VariableKey = VariableKey::new(1, "huohuo.cleanses");
+const SAVES: VariableKey = VariableKey::new(2, "huohuo.saves");
 const SPEED: &str = "huohuo.speed";
 const ATTACK: &str = "huohuo.attack";
 const DAMAGE: &str = "huohuo.damage";
@@ -31,31 +31,15 @@ fn mul(left: Expr, ratio: f64) -> Expr {
         right: n(ratio).into(),
     }
 }
-fn read(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
+fn spend(key: VariableKey) -> Effect {
+    key.set(Expr::Subtract {
+        left: key.read_or(0.).into(),
+        right: n(1.).into(),
+    })
 }
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-fn spend(key: &str) -> Effect {
-    set(
-        key,
-        Expr::Subtract {
-            left: read(key).into(),
-            right: n(1.).into(),
-        },
-    )
-}
-fn available(key: &str) -> Condition {
+fn available(key: VariableKey) -> Condition {
     Condition::Compare {
-        left: read(key),
+        left: key.read_or(0.),
         comparison: Comparison::Greater,
         right: n(0.),
     }
@@ -153,7 +137,7 @@ fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects
 }
 
 fn grant(b: &CharacterBuild, turns: f64) -> Vec<Effect> {
-    let mut effects = vec![set(TURNS, n(turns)), set(CLEANSES, n(6.))];
+    let mut effects = vec![TURNS.set(n(turns)), CLEANSES.set(n(6.))];
     if b.eidolons >= 1 {
         effects.extend([apply(SPEED, AllAllies), apply(HEALING, SelfUnit)]);
     }
@@ -444,7 +428,8 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
         opening.extend(grant(b, 2.));
     }
     if b.eidolons >= 2 {
-        opening.push(set(SAVES, n(2.)));
+        scene.declare_variable(SAVES)?;
+        opening.push(SAVES.set(n(2.)));
         let mut save = consume(b);
         save.extend([spend(SAVES), Effect::PreventDeathHeal { fraction: 0.5 }]);
         // 濒死目标尚未进入全队选人范围，保命完成后补清最后一回合的加速。
@@ -505,7 +490,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
             vec![remove(SPEED, AllAllies)],
         );
     }
-    let mut reset = vec![set(TURNS, n(0.)), remove(HOLD_SKILL, SelfUnit)];
+    let mut reset = vec![TURNS.set(n(0.)), remove(HOLD_SKILL, SelfUnit)];
     if b.eidolons >= 1 {
         reset.extend([remove(SPEED, SelfUnit), remove(HEALING, SelfUnit)]);
     }
@@ -520,6 +505,10 @@ pub(crate) fn install_front(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
 ) -> Result<(), String> {
+    // 开场挂符前，监听器也能读取本人的回合数和净化次数。
+    for key in [TURNS, CLEANSES] {
+        scene.declare_variable(key)?;
+    }
     if b.eidolons >= 1 {
         scene.prepare_ally_speeds();
     }

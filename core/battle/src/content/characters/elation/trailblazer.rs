@@ -5,7 +5,7 @@
 //! 两种性别共用技能与星魂，货币战争通过技能参数替换倍率和站位规则。
 
 use crate::{
-    content::characters::{attack_hit, attack_toughness, n, skill_growth_steps as growth, var},
+    content::characters::{attack_hit, attack_toughness, n, skill_growth_steps as growth},
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,

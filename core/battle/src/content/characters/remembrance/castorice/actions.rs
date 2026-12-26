@@ -78,8 +78,8 @@ pub(super) fn install(
     });
     let mut linked = vec![consume(kit.cost[1])];
     if b.eidolons >= 2 {
-        linked.push(talent::gain(var(REFUND.name())));
-        linked.push(set(REFUND.name(), n(0.)));
+        linked.push(talent::gain(REFUND.read()));
+        linked.push(REFUND.set(n(0.)));
     }
     linked.extend([
         Effect::AttackInstance {
@@ -93,9 +93,9 @@ pub(super) fn install(
             effects: dragon::linked(b, kit.linked[1]),
         },
     ]);
-    let mut ultimate = blessing::snapshot(var(NEWBUD.name()), n(kit.maximum));
+    let mut ultimate = blessing::snapshot(NEWBUD.read(), n(kit.maximum));
     ultimate.extend([
-        set(NEWBUD.name(), n(0.)),
+        NEWBUD.set(n(0.)),
         Effect::SummonMemosprite { id: id.into() },
     ]);
     scene.set_actions(vec![

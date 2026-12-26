@@ -5,7 +5,7 @@ mod actions;
 mod talent;
 
 use crate::{
-    content::characters::{attack_damage, attack_hit, n, set, skill_growth_steps as growth, var},
+    content::characters::{attack_damage, attack_hit, n, skill_growth_steps as growth},
     content::prelude::*,
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
@@ -27,6 +27,7 @@ const VULNERABLE: ModifierKey = ModifierKey::new("firefly.break_vulnerability");
 const PIERCE: ModifierKey = ModifierKey::new("firefly.pierce");
 const SUPER: ModifierKey = ModifierKey::new("firefly.super_break");
 const TIMER: TimerKey = TimerKey::new("firefly.remaining_av");
+const REMAINING_AV: VariableKey = VariableKey::new(2, TIMER.name());
 const DELAYS: VariableKey = VariableKey::new(0, "firefly.delays");
 const EXTRA: VariableKey = VariableKey::new(1, "firefly.extra_turn_used");
 

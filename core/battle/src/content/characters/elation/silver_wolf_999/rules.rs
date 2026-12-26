@@ -8,7 +8,7 @@ static CHANCE_KEY: LazyLock<ValueKey> = LazyLock::new(|| CHANCE.into());
 static ARMED_KEY: LazyLock<ValueKey> = LazyLock::new(|| ARMED.into());
 
 /// 变身续时、积分奖励和控制抵抗会在事件回调中创建新效果。
-/// 建场时解析这些键，后续回调直接复制键，避免重新读名称。
+/// 建场时预解析参演者资源键，回调复用同一组键。隐藏分和剩余回合经资源写入触发奖励与增益续时。
 pub(super) fn prepare_keys() {
     for key in [&SCORE_KEY, &REMAIN_KEY, &CHANCE_KEY, &ARMED_KEY] {
         LazyLock::force(key);

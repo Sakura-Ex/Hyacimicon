@@ -89,7 +89,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     }
     if b.technique {
         opening.extend([
-            gain(n(2.)),
+            SCOURGE.set(scourge_after_gain(SCOURGE.read(), n(2.))),
             Effect::SkillPoints { amount: n(1.) },
             Effect::WithTargets {
                 selection: TargetSelection {
@@ -128,15 +128,15 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         BeforeSkillUse,
         None,
         None,
-        vec![when(enemy(), vec![set(ATTACKED, n(0.))])],
+        vec![when(enemy(), vec![ATTACKED.set(n(0.))])],
     );
     listen(
         BeforeBeingAttacked,
         me.clone(),
         None,
         vec![when(
-            not(at_least(ATTACKED, 1.)),
-            vec![flame(1.), set(ATTACKED, n(1.))],
+            not(at_least(ATTACKED.read(), 1.)),
+            vec![flame(1.), ATTACKED.set(n(1.))],
         )],
     );
     listen(
@@ -153,7 +153,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     );
     if b.traces.b2 {
         // 战斗开始提供的护盾也能触发；每个自然回合重新开放一次。
-        listen(TurnEnd, None, None, vec![set(B2_USED, n(0.))]);
+        listen(TurnEnd, None, None, vec![B2_USED.set(n(0.))]);
         for event in [Heal, ShieldGained] {
             listen(
                 event,
@@ -163,9 +163,9 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
                     all(vec![
                         Condition::EventSourceIsTeammate,
                         recipient(),
-                        not(at_least(B2_USED, 1.)),
+                        not(at_least(B2_USED.read(), 1.)),
                     ]),
-                    vec![set(B2_USED, n(1.)), apply(B2)],
+                    vec![B2_USED.set(n(1.)), apply(B2)],
                 )],
             );
         }
@@ -176,10 +176,10 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             None,
             vec![when(
                 Condition::EventSourceIsTeammate,
-                vec![set(ENERGY_READY, n(1.))],
+                vec![ENERGY_READY.set(n(1.))],
             )],
         );
-        listen(ActionEnd, None, None, vec![set(ENERGY_READY, n(0.))]);
+        listen(ActionEnd, None, None, vec![ENERGY_READY.set(n(0.))]);
         listen(
             EnergyGained,
             me.clone(),
@@ -187,9 +187,9 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             vec![when(
                 all(vec![
                     Condition::EventSourceIsTeammate,
-                    at_least(ENERGY_READY, 1.),
+                    at_least(ENERGY_READY.read(), 1.),
                 ]),
-                vec![set(ENERGY_READY, n(0.)), flame(1.)],
+                vec![ENERGY_READY.set(n(0.)), flame(1.)],
             )],
         );
     }

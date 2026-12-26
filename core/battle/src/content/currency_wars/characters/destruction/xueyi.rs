@@ -18,7 +18,7 @@ fn shackle_coffin(stars: u8) -> Result<Effect, String> {
         3 => (999., 1.),
         _ => return Err("Xueyi requires 1 to 3 stars".into()),
     };
-    let uses = Expr::Variable { key: USES.into() };
+    let uses = USES.read();
     Ok(Effect::Conditional {
         condition: Condition::All {
             conditions: vec![
@@ -35,14 +35,10 @@ fn shackle_coffin(stars: u8) -> Result<Effect, String> {
         then_effects: vec![
             Effect::SuspendEnemyActions { duration_av },
             Effect::SuspendCycleCountdown { duration_av },
-            Effect::SetDynamicValue {
-                key: USES.into(),
-                target: Target::SelfUnit,
-                value: Expr::Add {
-                    left: uses.into(),
-                    right: Expr::Constant { value: 1. }.into(),
-                },
-            },
+            USES.set(Expr::Add {
+                left: uses.into(),
+                right: Expr::Constant { value: 1. }.into(),
+            }),
         ],
         else_effects: vec![],
     })

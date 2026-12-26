@@ -10,42 +10,23 @@ use Target::{AllEnemies, ContextTarget, SelfUnit};
 
 const WAVE: &str = "cw.cyrene.wave";
 const RELEASE: &str = "cw.cyrene.release";
-const RECORD: &str = "cw.cyrene.record";
+const RECORD: VariableKey = VariableKey::new(0, "cw.cyrene.record");
 const RELEASE_COST: f64 = 2.;
-const PROGRESS: &str = "cw.cyrene.progress";
-const COUNT: &str = "cw.cyrene.targets";
-const RELEASING: &str = "cw.cyrene.releasing";
+const PROGRESS: VariableKey = VariableKey::new(1, "cw.cyrene.progress");
+const COUNT: VariableKey = VariableKey::new(2, "cw.cyrene.targets");
+const RELEASING: VariableKey = VariableKey::new(3, "cw.cyrene.releasing");
 const SUMMON_HP: &str = "cw.cyrene.summon_hp";
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn read(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
+fn add(key: VariableKey, amount: Expr) -> Effect {
+    key.set(Expr::Add {
+        left: key.read_or(0.).into(),
+        right: amount.into(),
+    })
 }
-
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        target: SelfUnit,
-        value,
-    }
-}
-
-fn add(key: &str, amount: Expr) -> Effect {
-    set(
-        key,
-        Expr::Add {
-            left: read(key).into(),
-            right: amount.into(),
-        },
-    )
-}
-
 fn when(conditions: Vec<Condition>, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
         condition: Condition::All { conditions },
@@ -116,7 +97,7 @@ fn record(rate: f64) -> Effect {
                 }),
             },
             Condition::Compare {
-                left: read(RELEASING),
+                left: RELEASING.read_or(0.),
                 comparison: Comparison::Equal,
                 right: n(0.),
             },
@@ -141,26 +122,23 @@ fn release(ice_ratio: f64) -> Action {
         RELEASE,
         vec![
             add(PROGRESS, n(-RELEASE_COST)),
-            set(RELEASING, n(1.)),
+            RELEASING.set(n(1.)),
             Effect::Repeat {
                 count: n(3.),
                 effects: vec![
                     ice(ice_ratio / 3.),
-                    set(COUNT, n(1.)),
+                    COUNT.set(n(1.)),
                     Effect::WithEnemyTargets {
                         selection: EnemyTargetSelection::All,
-                        effects: vec![set(
-                            COUNT,
-                            Expr::TargetContext {
-                                field: TargetContextField::TargetIndex,
-                            },
-                        )],
+                        effects: vec![COUNT.set(Expr::TargetContext {
+                            field: TargetContextField::TargetIndex,
+                        })],
                     },
                     Effect::TrueDamage {
                         amount: Expr::Divide {
-                            left: read(RECORD).into(),
+                            left: RECORD.read_or(0.).into(),
                             right: Expr::Multiply {
-                                left: read(COUNT).into(),
+                                left: COUNT.read_or(0.).into(),
                                 right: n(3.).into(),
                             }
                             .into(),
@@ -169,8 +147,8 @@ fn release(ice_ratio: f64) -> Action {
                     },
                 ],
             },
-            set(RECORD, n(0.)),
-            set(RELEASING, n(0.)),
+            RECORD.set(n(0.)),
+            RELEASING.set(n(0.)),
             Effect::AttackFinish,
         ],
     )
@@ -309,12 +287,16 @@ pub(crate) fn install(
     scene.add_wave_opening(priority::EnterBattle::CharacterInsert, entry.clone());
     scene.add_trigger(trigger(BattleEvent::EnemyPhaseChanged, entry));
     if power > 0. {
+        // 魔灵行动由昔涟监听。召唤羁绊生效时，记录、进度和释放计数都存入昔涟的槽。
+        for key in [RECORD, PROGRESS, COUNT, RELEASING] {
+            scene.declare_variable(key)?;
+        }
         scene.add_action(release(ice_ratio));
         scene.set_insert_ability_priority(RELEASE, InsertAbilityPriority::Attack);
         // 魔灵的本次行动可能打空唯一目标。进度和伤害记录保留至释放实际开始，
         // 其中包括转阶段时先入队的开波攻击造成的有效伤害。
         let ready = Condition::Compare {
-            left: read(PROGRESS),
+            left: PROGRESS.read_or(0.),
             comparison: Comparison::GreaterEqual,
             right: n(RELEASE_COST),
         };

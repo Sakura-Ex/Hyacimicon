@@ -2,9 +2,9 @@
 use super::*;
 const BLADE: &str = "feixiao/blade";
 const AXE: &str = "feixiao/axe";
-/// 当前终结技尚可选择的连击段数。
-pub(crate) const LEFT: &str = "feixiao/remaining";
-const STACKS: &str = "feixiao/ultimate_stacks";
+/// 连击调度按键查询剩余段数，飞霄的每段攻击直接扣减同一槽。
+pub(crate) const LEFT: VariableKey = VariableKey::new(3, "feixiao/remaining");
+pub(super) const STACKS: VariableKey = VariableKey::new(4, "feixiao/ultimate_stacks");
 
 fn broken() -> Condition {
     Condition::ToughnessBroken {
@@ -14,7 +14,7 @@ fn broken() -> Condition {
 
 /// 一魂在每段结束后叠层，最多五层，尾击仍读取本次终结技的层数。
 pub(crate) fn scaled(ratio: E) -> E {
-    times(ratio, add(n(1.), times(n(0.1), var(STACKS))))
+    times(ratio, add(n(1.), times(n(0.1), STACKS.read())))
 }
 
 /// 每次命中都按当前目标状态结算削韧，终结技无视属性弱点。
@@ -73,10 +73,10 @@ impl Ultimate {
             matched: n(ratio + (0.15 + 0.015 * steps)),
             unmatched: n(ratio),
             finisher: n(0.96 + 0.064 * steps),
-            opening: vec![set(LEFT, n(6.)), set(STACKS, n(0.))],
+            opening: vec![LEFT.set(n(6.)), STACKS.set(n(0.))],
             after_choice: vec![],
             after_finisher: vec![],
-            cleanup: vec![set(LEFT, n(0.)), set(STACKS, n(0.))],
+            cleanup: vec![LEFT.set(n(0.)), STACKS.set(n(0.))],
         }
     }
     fn choice(&self, b: &CharacterBuild, blade: bool) -> Action {
@@ -97,15 +97,12 @@ impl Ultimate {
         let mut effects = vec![branch(broken(), damage(blade), damage(!blade))];
         effects.extend(self.after_choice.clone());
         if b.eidolons >= 1 {
-            effects.push(set(
-                STACKS,
-                E::Minimum {
-                    left: add(var(STACKS), n(1.)).into(),
-                    right: n(5.).into(),
-                },
-            ));
+            effects.push(STACKS.set(E::Minimum {
+                left: add(STACKS.read(), n(1.)).into(),
+                right: n(5.).into(),
+            }));
         }
-        effects.push(set(LEFT, add(var(LEFT), n(-1.))));
+        effects.push(LEFT.set(add(LEFT.read(), n(-1.))));
         action(
             if blade { BLADE } else { AXE },
             ActionKind::FollowUp,

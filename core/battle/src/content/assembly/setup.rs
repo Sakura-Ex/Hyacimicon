@@ -316,6 +316,12 @@ impl CharacterSetup<'_> {
             .copied()
     }
 
+    /// 只预留本地槽，不提前向初值或快照写零。首次赋值前用 read_or 读取。
+    pub(crate) fn declare_variable(&mut self, key: VariableKey) -> Result<(), String> {
+        let owner = self.owner().to_owned();
+        self.mechanics.register_variable_key(&owner, key)
+    }
+
     /// 登记当前持有者的私有变量和场景初值。同名变量或重复槽号会在写入前报错。
     pub(crate) fn set_variable(&mut self, key: VariableKey, value: f64) -> Result<(), String> {
         let owner = self.owner().to_owned();

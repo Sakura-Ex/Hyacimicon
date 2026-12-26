@@ -7,7 +7,7 @@ pub(super) fn sync() -> Effect {
         target: OwnedMemosprite,
         amount: Expr::Maximum {
             left: n(1.).into(),
-            right: var(NEWBUD.name()).into(),
+            right: NEWBUD.read().into(),
         },
     }
 }
@@ -17,13 +17,13 @@ pub(super) fn request(id: &str) -> Effect {
     when(
         Condition::All {
             conditions: vec![
-                compare(var(NEWBUD.name()), Comparison::GreaterEqual, MAX),
-                compare(var(QUEUED.name()), Comparison::Equal, 0.),
-                compare(var(CYCLING.name()), Comparison::Equal, 0.),
+                compare(NEWBUD.read(), Comparison::GreaterEqual, MAX),
+                compare(QUEUED.read(), Comparison::Equal, 0.),
+                compare(CYCLING.read(), Comparison::Equal, 0.),
             ],
         },
         vec![
-            set(QUEUED.name(), n(1.)),
+            QUEUED.set(n(1.)),
             Effect::RequestLinkedFollowUp {
                 memosprite: id.into(),
                 action: WINGS.into(),
@@ -35,18 +35,18 @@ pub(super) fn request(id: &str) -> Effect {
 pub(super) fn gain(amount: Expr, id: &str) -> Effect {
     let balance = Expr::Minimum {
         left: n(MAX).into(),
-        right: add(var(NEWBUD.name()), amount).into(),
+        right: add(NEWBUD.read(), amount).into(),
     };
     when(
-        compare(var(CYCLING.name()), Comparison::Equal, 0.),
-        vec![set(NEWBUD.name(), balance), sync(), request(id)],
+        compare(CYCLING.read(), Comparison::Equal, 0.),
+        vec![NEWBUD.set(balance), sync(), request(id)],
     )
 }
 
 /// CountMemberRatio 每次统计在场的前后台角色，忆灵可贡献生命变化但不计人数。
 fn record(id: &str, field: EventValue, loss: bool) -> Effect {
     let mut effects = vec![
-        set(MEMBERS.name(), n(0.)),
+        MEMBERS.set(n(0.)),
         Effect::WithTargets {
             selection: TargetSelection {
                 area: TargetArea::AllIncludingUnselectable,
@@ -54,18 +54,18 @@ fn record(id: &str, field: EventValue, loss: bool) -> Effect {
             },
             effects: vec![when(
                 Condition::ContextTargetIsCharacter,
-                vec![set(MEMBERS.name(), add(var(MEMBERS.name()), n(1.)))],
+                vec![MEMBERS.set(add(MEMBERS.read(), n(1.)))],
             )],
         },
-        set(RATIO.name(), n(1.)),
+        RATIO.set(n(1.)),
     ];
     for (limit, ratio) in [(7., 1.2), (6., 1.4), (5., 1.7), (4., 2.2)] {
         effects.push(when(
-            compare(var(MEMBERS.name()), Comparison::LessEqual, limit),
-            vec![set(RATIO.name(), n(ratio))],
+            compare(MEMBERS.read(), Comparison::LessEqual, limit),
+            vec![RATIO.set(n(ratio))],
         ));
     }
-    effects.push(gain(mul(Expr::Event { field }, var(RATIO.name())), id));
+    effects.push(gain(mul(Expr::Event { field }, RATIO.read()), id));
     if loss {
         effects.extend([apply(BONUS, SelfUnit), apply(BONUS, OwnedMemosprite)]);
     }
@@ -76,7 +76,7 @@ fn record(id: &str, field: EventValue, loss: bool) -> Effect {
                 Condition::EventTargetOnRow {
                     row: BattleRow::Front,
                 },
-                compare(var(CYCLING.name()), Comparison::Equal, 0.),
+                compare(CYCLING.read(), Comparison::Equal, 0.),
                 compare(Expr::Event { field }, Comparison::Greater, 0.),
             ],
         },

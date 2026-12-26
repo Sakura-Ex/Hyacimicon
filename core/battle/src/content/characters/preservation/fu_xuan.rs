@@ -11,23 +11,17 @@ use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 
 pub(crate) const MATRIX: &str = "fu_xuan_matrix";
 pub(crate) const GUARD: &str = "fu_xuan_death_guard";
-pub(crate) const POINTS: &str = "fu_xuan.huitian";
+pub(crate) const POINTS: VariableKey = VariableKey::new(0, "fu_xuan.huitian");
 const CONTROL: &str = "fu_xuan_control_resist";
-const LOSS: &str = "fu_xuan.hp_loss";
+const LOSS: VariableKey = VariableKey::new(1, "fu_xuan.hp_loss");
 const AURA: &str = "fu_xuan.avoidance";
-const TURNS: &str = "fu_xuan.turns";
+const TURNS: VariableKey = VariableKey::new(3, "fu_xuan.turns");
 const KNOWLEDGE: &str = "fu_xuan.knowledge";
-const HP: &str = "fu_xuan.hp_bonus";
+pub(crate) const HP: VariableKey = VariableKey::new(2, "fu_xuan.hp_bonus");
 const SKILL: &str = "fu_xuan.skill";
 
 pub(crate) fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-pub(crate) fn var(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
 }
 pub(crate) fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -39,13 +33,6 @@ pub(crate) fn mul(left: Expr, ratio: f64) -> Expr {
     Expr::Multiply {
         left: left.into(),
         right: n(ratio).into(),
-    }
-}
-pub(crate) fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
     }
 }
 pub(crate) fn apply(id: &str, target: Target) -> Effect {
@@ -146,6 +133,9 @@ pub(crate) fn passives(
     b: &CharacterBuild,
     rules: Protection,
 ) -> Result<(), String> {
+    // 前后台的鉴知都读取施加者符玄的生命加成，回天次数也由本人持有。
+    scene.declare_variable(POINTS)?;
+    scene.declare_variable(HP)?;
     if b.eidolons >= 2 {
         scene
             .register_death_guard(
@@ -181,6 +171,7 @@ pub(crate) fn passives(
         );
     }
     if b.eidolons >= 6 {
+        scene.declare_variable(LOSS)?;
         let conditions = vec![Condition::EventTargetInTeam, rules.loss_condition];
         let loss = Expr::Event {
             field: EventValue::HpLoss,
@@ -191,13 +182,10 @@ pub(crate) fn passives(
             false,
             vec![when(
                 conditions,
-                vec![set(
-                    LOSS,
-                    Expr::Minimum {
-                        left: add(var(LOSS), loss).into(),
-                        right: mul(Expr::MaxHp, 1.2).into(),
-                    },
-                )],
+                vec![LOSS.set(Expr::Minimum {
+                    left: add(LOSS.read_or(0.), loss).into(),
+                    right: mul(Expr::MaxHp, 1.2).into(),
+                })],
             )],
         );
     }
@@ -215,7 +203,7 @@ fn hit(
         scale: Scale::MaxHp,
         ratio: n(ratio),
         flat: if ultimate && b.eidolons >= 6 {
-            mul(var(LOSS), 2.)
+            mul(LOSS.read_or(0.), 2.)
         } else {
             n(0.)
         },
@@ -254,15 +242,12 @@ pub(crate) fn ultimate(
     let mut effects = hit(b, AllEnemies, ratio, toughness, true);
     effects.push(Effect::AttackFinish);
     if b.eidolons >= 6 {
-        effects.push(set(LOSS, n(0.)));
+        effects.push(LOSS.set(n(0.)));
     }
-    effects.push(set(
-        POINTS,
-        Expr::Minimum {
-            left: add(var(POINTS), n(1.)).into(),
-            right: n(cap).into(),
-        },
-    ));
+    effects.push(POINTS.set(Expr::Minimum {
+        left: add(POINTS.read_or(0.), n(1.)).into(),
+        right: n(cap).into(),
+    }));
     effects.extend(after);
     Action {
         id: "fu_xuan.ultimate".into(),
@@ -289,17 +274,14 @@ fn field_allies(effects: Vec<Effect>) -> Effect {
 fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
     // 刷新时扣除上一轮鉴知，避免反复施放把生命加成叠回自身。
     let mut effects = vec![
-        set(
-            HP,
-            mul(
-                Expr::Subtract {
-                    left: Expr::MaxHp.into(),
-                    right: var(HP).into(),
-                },
-                ratio,
-            ),
-        ),
-        set(TURNS, n(turns)),
+        HP.set(mul(
+            Expr::Subtract {
+                left: Expr::MaxHp.into(),
+                right: HP.read_or(0.).into(),
+            },
+            ratio,
+        )),
+        TURNS.set(n(turns)),
     ];
     let mut grants = vec![
         apply(MATRIX, ContextTarget),
@@ -316,13 +298,14 @@ fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
 }
 
 fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Result<(), String> {
+    scene.declare_variable(TURNS)?;
     scene
         .register_damage_share(MATRIX, definition(vec![], 0), 0.65)
         .map_err(conflict)?;
     let mut knowledge = vec![
         PropertyChange {
             property: Property::MaxHpFlat,
-            value: var(HP),
+            value: HP.read_or(0.),
         },
         prop(Property::Bonus(Attribute::CritRate), 2. * ratio),
     ];
@@ -342,15 +325,14 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         clear.push(revoke(GUARD));
     }
     // 阵主阵亡时只能通过死亡事件目标写回自身变量，防止复活后再扣一次旧鉴知。
-    let close = |target| {
-        let mut effects = clear.clone();
-        effects.extend([HP, TURNS].map(|key| Effect::SetDynamicValue {
-            key: key.into(),
-            target,
-            value: n(0.),
-        }));
-        effects
-    };
+    let mut close = clear.clone();
+    close.extend([HP.set(n(0.)), TURNS.set(n(0.))]);
+    let mut death = clear;
+    death.extend([HP, TURNS].map(|key| Effect::SetDynamicValue {
+        key: key.into(),
+        target: EventTarget,
+        value: n(0.),
+    }));
     // 最后一回合选招时旧阵仍有效。自动战斗只在此前的回合跳过续阵。
     const HOLD: &str = "fu_xuan.hold_skill";
     define(scene, HOLD, vec![], 1)?;
@@ -361,9 +343,9 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         vec![when(
             vec![has(MATRIX, SelfUnit)],
             vec![
-                set(TURNS, add(var(TURNS), n(-1.))),
+                TURNS.set(add(TURNS.read_or(0.), n(-1.))),
                 when(
-                    vec![compare(var(TURNS), Comparison::Greater, n(0.))],
+                    vec![compare(TURNS.read_or(0.), Comparison::Greater, n(0.))],
                     vec![apply(HOLD, SelfUnit)],
                 ),
             ],
@@ -376,12 +358,11 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         vec![when(
             vec![
                 has(MATRIX, SelfUnit),
-                compare(var(TURNS), Comparison::LessEqual, n(0.)),
+                compare(TURNS.read_or(0.), Comparison::LessEqual, n(0.)),
             ],
-            close(SelfUnit),
+            close,
         )],
     );
-    let mut death = close(EventTarget);
     death.extend([revoke(HOLD), revoke(AURA)]);
     listen(scene, BattleEvent::Death, true, death);
     scene.auto_skip_with_modifier(SKILL, HOLD);
@@ -422,7 +403,7 @@ fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
     scene.add_persistent_listener(
         Condition::All {
             conditions: vec![
-                compare(var(POINTS), Comparison::Greater, n(0.)),
+                compare(POINTS.read_or(0.), Comparison::Greater, n(0.)),
                 compare(hp.clone(), Comparison::Greater, n(0.)),
                 compare(hp.clone(), Comparison::LessEqual, mul(Expr::MaxHp, 0.5)),
             ],
@@ -440,7 +421,7 @@ fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
     Action::insert_effects(
         RESTORE,
         vec![
-            set(POINTS, add(var(POINTS), n(-1.))),
+            POINTS.set(add(POINTS.read_or(0.), n(-1.))),
             Effect::DynamicHeal {
                 amount: mul(
                     Expr::Subtract {
@@ -492,7 +473,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     )?;
     field(scene, b, ratio)?;
     let mut opening = vec![
-        set(POINTS, n(1.)),
+        POINTS.set(n(1.)),
         field_allies(vec![apply(AURA, ContextTarget)]),
     ];
     if b.technique || b.technique_uses > 0 {

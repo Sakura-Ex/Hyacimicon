@@ -17,16 +17,6 @@ const COUNTER_COST: u32 = 5;
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
-fn value(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
-    }
-}
 fn when(condition: Condition, effect: Effect) -> Effect {
     Effect::Conditional {
         condition,
@@ -140,19 +130,16 @@ fn combo(owner: &str, per_point: f64) -> Trigger {
         right: Box::new(n(per_point)),
     };
     let total = Expr::Add {
-        left: Box::new(value(COMBO)),
+        left: Box::new(COMBO.read()),
         right: Box::new(increase),
     };
     listen(
         owner,
         BattleEvent::SkillPointsSpent,
-        vec![set(
-            COMBO,
-            Expr::Minimum {
-                left: Box::new(total),
-                right: Box::new(n(1.)),
-            },
-        )],
+        vec![COMBO.set(Expr::Minimum {
+            left: Box::new(total),
+            right: Box::new(n(1.)),
+        })],
     )
 }
 
@@ -167,20 +154,17 @@ fn counter_trigger(owner: &str) -> Trigger {
             },
             else_effects: vec![],
             then_effects: vec![
-                set(
-                    RECEIVED,
-                    Expr::Add {
-                        left: Box::new(value(RECEIVED)),
-                        right: Box::new(n(1.)),
-                    },
-                ),
+                RECEIVED.set(Expr::Add {
+                    left: Box::new(RECEIVED.read()),
+                    right: Box::new(n(1.)),
+                }),
                 when(
                     Condition::All {
                         conditions: vec![
                             Condition::CanFollowUp,
                             Condition::CanFundFollowUp {
                                 action: COUNTER.into(),
-                                available: value(RECEIVED),
+                                available: RECEIVED.read(),
                                 cost: COUNTER_COST,
                             },
                         ],
@@ -199,13 +183,10 @@ fn counter_trigger(owner: &str) -> Trigger {
 /// Counter_Phase01 在实际出手时扣次数。Phase02 沿用七段分配和虚数弱点行迹，
 /// 反击没有写入 Flag_AttackCount，因而不叠加亢心。
 fn counter(input: &CharacterBuild, main: f64, other: f64) -> Action {
-    let mut effects = vec![set(
-        RECEIVED,
-        Expr::Subtract {
-            left: Box::new(value(RECEIVED)),
-            right: Box::new(n(f64::from(COUNTER_COST))),
-        },
-    )];
+    let mut effects = vec![RECEIVED.set(Expr::Subtract {
+        left: Box::new(RECEIVED.read()),
+        right: Box::new(n(f64::from(COUNTER_COST))),
+    })];
     for segment in 1..=7 {
         let primary = main * if segment == 7 { 0.148 } else { 0.142 };
         let secondary = if segment >= 4 { other * 0.25 } else { 0. };

@@ -5,7 +5,7 @@ use crate::{
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
 };
-use Target::{AllEnemies, ContextTarget, SelfUnit};
+use Target::{AllEnemies, ContextTarget};
 
 /// 充能由后台腾荒持有，槽 0 留给龙灵部署标记。
 pub(crate) const CHARGE: VariableKey = VariableKey::new(1, "twin_dragons.charge");
@@ -59,12 +59,8 @@ fn front(effects: Vec<Effect>) -> Effect {
 }
 /// 先计入本次行动，再扣除一次合击的消耗。饮月从 11 点充到 13 点时保留 1 点。
 fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
-    let current = || Expr::Variable { key: CHARGE.into() };
-    let set = |value| Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        value,
-        target: SelfUnit,
-    };
+    let current = || CHARGE.read();
+    let set = |value| CHARGE.set(value);
     let hit = |element, share| Effect::TraitDamage {
         amount: damage * share,
         element,

@@ -25,19 +25,11 @@ fn number(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn read(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-
 fn change(key: VariableKey, amount: f64) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value: Expr::Add {
-            left: Box::new(read(key)),
-            right: Box::new(number(amount)),
-        },
-        target: Target::SelfUnit,
-    }
+    key.set(Expr::Add {
+        left: Box::new(key.read()),
+        right: Box::new(number(amount)),
+    })
 }
 
 fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
@@ -50,7 +42,7 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
 
 fn charged(key: VariableKey) -> Condition {
     Condition::Compare {
-        left: read(key),
+        left: key.read(),
         comparison: Comparison::Greater,
         right: number(0.),
     }
@@ -112,6 +104,7 @@ fn install_hound(scene: &mut CharacterSetup<'_>, ultra: bool) -> Result<(), Stri
         comparison,
         right: fraction(Target::EventTarget, ratio),
     };
+    // 猎犬持有监听，效果按召唤者求值，扣除主人登记的猎犬充能。
     scene.add_summon_with_listener(
         hound,
         BattleEvent::FrontCharacterHpLost,
@@ -203,7 +196,7 @@ pub(crate) fn on_snap(svarog: &SvarogBuild) -> Vec<Effect> {
             condition: charged(count),
             then_effects: vec![when(
                 Condition::Compare {
-                    left: read(count),
+                    left: count.read(),
                     comparison: Comparison::Less,
                     right: number(limit + 1.),
                 },

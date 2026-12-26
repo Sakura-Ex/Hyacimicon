@@ -103,7 +103,7 @@ fn conversion() -> PropertyChange {
 ///
 /// 按 LocalPlayer_PlayerBoy_40_Ability 的冒险抽取分支为本场取得一种结果。
 /// 全队共用一次抽取，每位受益者分别计算三回合持续时间。
-/// 随机数来自战斗场景的显式随机源。
+/// 随机事件按键写入开拓者的掷点结果，随后由本人按槽读取。
 fn technique(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
     scene.set_variable(ROLL, 0.)?;
 
@@ -126,7 +126,7 @@ fn technique(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
             },
             Effect::Conditional {
                 condition: Condition::Compare {
-                    left: var(ROLL.name()),
+                    left: ROLL.read(),
                     comparison: Comparison::GreaterEqual,
                     right: n(60.),
                 },

@@ -149,15 +149,11 @@ fn on_hit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, permanent: bool) {
     let owner = scene.owner().to_owned();
     let mut rewards = vec![];
     if b.eidolons >= 2 {
-        scene.add_trigger(own(
-            &owner,
-            BattleEvent::TurnStart,
-            vec![set(EXTRA.name(), n(0.))],
-        ));
+        scene.add_trigger(own(&owner, BattleEvent::TurnStart, vec![EXTRA.set(n(0.))]));
         rewards.push(when(
-            compare(var(EXTRA.name()), Comparison::Equal, 0.),
+            compare(EXTRA.read(), Comparison::Equal, 0.),
             vec![
-                set(EXTRA.name(), n(1.)),
+                EXTRA.set(n(1.)),
                 Effect::RequestExtraTurn {
                     priority: InsertActionPriority::Chain,
                 },
@@ -167,10 +163,11 @@ fn on_hit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, permanent: bool) {
     for event in [BattleEvent::EnemyDefeated, BattleEvent::Break] {
         if event == BattleEvent::Break && b.traces.b1 && !permanent {
             rewards.push(when(
-                compare(var(DELAYS.name()), Comparison::Less, 3.),
+                compare(DELAYS.read(), Comparison::Less, 3.),
                 vec![
-                    timer(add(var(TIMER.name()), n(1000. / 70.))),
-                    set(DELAYS.name(), add(var(DELAYS.name()), n(1.))),
+                    // 剩余行动值由计时条维护，延长次数记在流萤本人槽中。
+                    timer(add(REMAINING_AV.read(), n(1000. / 70.))),
+                    DELAYS.set(add(DELAYS.read(), n(1.))),
                 ],
             ));
         }
@@ -202,6 +199,7 @@ pub(super) fn install(
     permanent: bool,
 ) -> Result<(), String> {
     statuses(scene, b, permanent)?;
+    scene.declare_variable(REMAINING_AV)?;
     scene.set_variable(DELAYS, 0.)?;
     scene.set_variable(EXTRA, 0.)?;
     let owner = scene.owner().to_owned();

@@ -237,26 +237,18 @@ impl Rates {
     }
 }
 
-fn charge() -> Expr {
-    Expr::Variable { key: CHARGE.into() }
-}
-
 fn change_charge(delta: f64) -> Effect {
     let next = Expr::Add {
-        left: Box::new(charge()),
+        left: Box::new(CHARGE.read()),
         right: Box::new(n(delta)),
     };
-    Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        value: Expr::Minimum {
-            left: Box::new(n(2.)),
-            right: Box::new(Expr::Maximum {
-                left: Box::new(n(0.)),
-                right: Box::new(next),
-            }),
-        },
-        target: SelfUnit,
-    }
+    CHARGE.set(Expr::Minimum {
+        left: Box::new(n(2.)),
+        right: Box::new(Expr::Maximum {
+            left: Box::new(n(0.)),
+            right: Box::new(next),
+        }),
+    })
 }
 
 fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
@@ -444,7 +436,7 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
                 conditions: vec![
                     Condition::AllyAttackHitEnemy,
                     Condition::Compare {
-                        left: charge(),
+                        left: CHARGE.read(),
                         comparison: Comparison::GreaterEqual,
                         right: n(1.),
                     },

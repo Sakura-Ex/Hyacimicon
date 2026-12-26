@@ -13,6 +13,7 @@ use crate::{
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    variables::VariableId,
 };
 use Target::{AbilityTarget, ContextTarget, EventSource, EventTarget, SelfUnit};
 
@@ -31,9 +32,10 @@ const CRIT: ModifierKey = ModifierKey::new("the_herta.crit_damage");
 const SPEED: ModifierKey = ModifierKey::new("the_herta.speed");
 const PEN: ModifierKey = ModifierKey::new("the_herta.penetration");
 const SPREAD: ModifierKey = ModifierKey::new("the_herta.spread");
-const COUNT: VariableKey = VariableKey::new(0, "the_herta.count");
-const MAX: VariableKey = VariableKey::new(1, "the_herta.highest");
-const LEFT: VariableKey = VariableKey::new(2, "the_herta.remaining");
+// 强化战技帧依次保存计入倍率的解读层数、邻域最高层数和剩余灵感。
+const COUNT: VariableId = VariableId::new(0);
+const MAX: VariableId = VariableId::new(1);
+const LEFT: VariableId = VariableId::new(2);
 
 /// 玩法覆盖天赋一级的主目标倍率、每档易伤和额外计入智识的羁绊。
 #[derive(Clone, Copy)]
@@ -82,18 +84,18 @@ fn compare(left: Expr, comparison: Comparison, right: Expr) -> Condition {
 }
 
 /// 读取当前技能或攻击收尾监听单独保存的值。
-fn read(key: VariableKey) -> Expr {
+fn read(id: VariableId) -> Expr {
     Expr::ScopedVariable {
         scope: DynamicScope::Ability,
-        key: key.into(),
+        id,
     }
 }
 
 /// 保存本次施放的快照，嵌套监听使用自己的变量范围。
-fn write(key: VariableKey, value: Expr) -> Effect {
+fn write(id: VariableId, value: Expr) -> Effect {
     Effect::SetScopedDynamicValue {
         scope: DynamicScope::Ability,
-        key: key.into(),
+        id,
         value,
     }
 }
@@ -180,17 +182,18 @@ impl Rules<'_> {
     /// 双智识行迹每次投放一层，已满层时改选其余命中目标。
     /// 逐层重选可以在本次攻击内先补满第一名，再把余量给第二名。
     fn extra_layer(&self) -> Effect {
+        const HIGHEST: VariableId = VariableId::new(0);
         let current = || layers(MARK, ContextTarget);
         let mut effects = vec![
-            write(MAX, n(0.)),
+            write(HIGHEST, n(0.)),
             area(
                 TargetArea::AttackTargets,
                 vec![when(
                     compare(current(), Comparison::Less, n(f64::from(self.cap()))),
                     vec![write(
-                        MAX,
+                        HIGHEST,
                         Expr::Maximum {
-                            left: read(MAX).into(),
+                            left: read(HIGHEST).into(),
                             right: current().into(),
                         },
                     )],
@@ -201,11 +204,11 @@ impl Rules<'_> {
                 vec![when(
                     Condition::All {
                         conditions: vec![
-                            compare(read(MAX), Comparison::Greater, n(0.)),
-                            compare(current(), Comparison::Equal, read(MAX)),
+                            compare(read(HIGHEST), Comparison::Greater, n(0.)),
+                            compare(current(), Comparison::Equal, read(HIGHEST)),
                         ],
                     },
-                    vec![grant(MARK, ContextTarget), write(MAX, n(0.))],
+                    vec![grant(MARK, ContextTarget), write(HIGHEST, n(0.))],
                 )],
             ),
         ];
@@ -450,6 +453,8 @@ impl Rules<'_> {
 
     /// 施放时固定谜底倍率与六魂敌人数分档。重排后先获得攻击力，再结算冰伤。
     fn ultimate(&self) -> Action {
+        const MULTIPLIER: VariableId = VariableId::new(0);
+        const ENEMY_COUNT: VariableId = VariableId::new(1);
         let b = self.build;
         let rank = b.eidolons;
         let scale = 1. + skill_growth_steps(b.levels.ultimate + 2 * u8::from(rank >= 5)) * 0.1;
@@ -459,19 +464,25 @@ impl Rules<'_> {
                 from_exit: false,
             },
             grant(ATTACK, SelfUnit),
-            write(COUNT, plus(n(scale), times(layers(ANSWER, SelfUnit), 0.01))),
+            write(
+                MULTIPLIER,
+                plus(n(scale), times(layers(ANSWER, SelfUnit), 0.01)),
+            ),
         ];
         if rank >= 6 {
             effects.extend([
-                write(MAX, n(0.)),
-                area(TargetArea::All, vec![write(MAX, plus(read(MAX), n(1.)))]),
+                write(ENEMY_COUNT, n(0.)),
+                area(
+                    TargetArea::All,
+                    vec![write(ENEMY_COUNT, plus(read(ENEMY_COUNT), n(1.)))],
+                ),
                 Effect::Conditional {
-                    condition: compare(read(MAX), Comparison::GreaterEqual, n(3.)),
-                    then_effects: vec![write(COUNT, plus(read(COUNT), n(1.4)))],
+                    condition: compare(read(ENEMY_COUNT), Comparison::GreaterEqual, n(3.)),
+                    then_effects: vec![write(MULTIPLIER, plus(read(MULTIPLIER), n(1.4)))],
                     else_effects: vec![Effect::Conditional {
-                        condition: compare(read(MAX), Comparison::Equal, n(2.)),
-                        then_effects: vec![write(COUNT, plus(read(COUNT), n(2.5)))],
-                        else_effects: vec![write(COUNT, plus(read(COUNT), n(4.)))],
+                        condition: compare(read(ENEMY_COUNT), Comparison::Equal, n(2.)),
+                        then_effects: vec![write(MULTIPLIER, plus(read(MULTIPLIER), n(2.5)))],
+                        else_effects: vec![write(MULTIPLIER, plus(read(MULTIPLIER), n(4.)))],
                     }],
                 },
             ]);
@@ -480,7 +491,7 @@ impl Rules<'_> {
             Ice,
             Target::AllEnemies,
             AttackType::Ultimate,
-            read(COUNT),
+            read(MULTIPLIER),
             20.,
             b.break_damage,
         ));

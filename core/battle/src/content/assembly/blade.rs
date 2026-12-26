@@ -11,7 +11,6 @@ impl super::CharacterSetup<'_> {
         if self.line_row(self.index()) != Some(BattleRow::Front)
             || self.mechanics.support_costs.contains_key(owner)
             || self.modifier_id_in_use(&kit.damage_id)
-            || kit.variables.keys().any(|key| self.value(key).is_some())
             || self
                 .unit()
                 .actions
@@ -23,18 +22,7 @@ impl super::CharacterSetup<'_> {
             ));
         }
         let owner = owner.to_owned();
-        self.mechanics
-            .support_costs
-            .insert(owner.clone(), kit.support);
-        self.mechanics
-            .dynamic_values
-            .entry(owner)
-            .or_default()
-            .extend(
-                kit.variables
-                    .into_iter()
-                    .map(|(key, value)| (key.into(), value)),
-            );
+        self.mechanics.support_costs.insert(owner, kit.support);
         self.mechanics
             .modifier_definitions
             .insert(kit.damage_id, kit.damage);

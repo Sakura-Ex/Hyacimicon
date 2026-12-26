@@ -72,10 +72,10 @@ fn blast(b: &CharacterBuild, kit: &Kit) -> Vec<Effect> {
 /// 每名敌人各吃完整削韧，仅攻击力倍率按施放时目标数均分。
 fn ultimate(b: &CharacterBuild, kit: &Kit) -> Action {
     let mut effects = vec![
-        set(COUNT, n(0.)),
+        COUNT.set(n(0.)),
         Effect::WithEnemyTargets {
             selection: EnemyTargetSelection::All,
-            effects: vec![set(COUNT, add(read(COUNT, SelfUnit), n(1.)))],
+            effects: vec![COUNT.set(add(COUNT.read_or(0.), n(1.)))],
         },
     ];
     effects.extend(partners::wilt(kit, AllEnemies, false, b.eidolons >= 2));
@@ -87,7 +87,7 @@ fn ultimate(b: &CharacterBuild, kit: &Kit) -> Action {
             left: n(kit.ultimate).into(),
             right: Expr::Maximum {
                 left: n(1.).into(),
-                right: read(COUNT, SelfUnit).into(),
+                right: COUNT.read_or(0.).into(),
             }
             .into(),
         },
@@ -227,7 +227,7 @@ pub(super) fn install(
     if b.traces.b2 && !kit.back {
         register(scene, POINT_CD, vec![], None, false)?;
     }
-    let mut reset = vec![set(USES, n(0.))];
+    let mut reset = vec![USES.set(n(0.))];
     let mut actions = vec![];
     if kit.back {
         scene.set_automatic();
@@ -300,10 +300,10 @@ pub(super) fn install(
                     has(PARTNER, EventSource),
                     Condition::CanFollowUp,
                     Condition::HasSelectableEnemy,
-                    compare(read(USES, SelfUnit), Comparison::Less, n(kit.limit)),
+                    compare(USES.read_or(0.), Comparison::Less, n(kit.limit)),
                 ],
             },
-            vec![set(USES, add(read(USES, SelfUnit), n(1.))), request()],
+            vec![USES.set(add(USES.read_or(0.), n(1.))), request()],
         )],
     );
     actions.extend([ultimate(b, kit), follow(b, kit)]);

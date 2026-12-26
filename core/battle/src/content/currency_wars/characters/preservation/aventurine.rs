@@ -7,26 +7,19 @@ use crate::{
     mechanics::attributes::Attribute,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
-use Target::{ContextTarget, SelfUnit};
+use Target::ContextTarget;
 
 const STAKE_COST: f64 = 10.;
-const STAKE: &str = "aventurine.stake";
-const LAST: &str = "aventurine.last_roll";
-const ROLL: &str = "aventurine.roll";
-const JACKPOTS: &str = "aventurine.jackpots";
+const STAKE: VariableKey = VariableKey::new(6, "aventurine.stake");
+const LAST: VariableKey = VariableKey::new(7, "aventurine.last_roll");
+const ROLL: VariableKey = VariableKey::new(8, "aventurine.roll");
+const JACKPOTS: VariableKey = VariableKey::new(9, "aventurine.jackpots");
 const WIN: &str = "aventurine.winner_takes_all";
 const GROUP: &str = "aventurine.final_group";
 const RES_DOWN: &str = "aventurine.back.resistance";
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-
-fn var(key: &str) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
 }
 
 fn add(left: Expr, right: Expr) -> Expr {
@@ -36,17 +29,9 @@ fn add(left: Expr, right: Expr) -> Expr {
     }
 }
 
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        target: SelfUnit,
-        key: key.into(),
-        value,
-    }
-}
-
-fn at_least(key: &str, right: Expr) -> Condition {
+fn at_least(key: VariableKey, right: Expr) -> Condition {
     Condition::Compare {
-        left: var(key),
+        left: key.read_or(0.),
         comparison: Comparison::GreaterEqual,
         right,
     }
@@ -86,7 +71,7 @@ fn wager(back: bool) -> Vec<Effect> {
             conditions: vec![
                 at_least(LAST, n(1.)),
                 Condition::Compare {
-                    left: var(LAST),
+                    left: LAST.read_or(0.),
                     comparison: Comparison::Less,
                     right: n(10.),
                 },
@@ -95,40 +80,40 @@ fn wager(back: bool) -> Vec<Effect> {
         vec![
             draw(8),
             branch(
-                at_least(ROLL, var(LAST)),
-                vec![set(ROLL, add(var(ROLL), n(1.)))],
+                at_least(ROLL, LAST.read_or(0.)),
+                vec![ROLL.set(add(ROLL.read_or(0.), n(1.)))],
                 vec![],
             ),
         ],
         vec![draw(9)],
     );
-    let accumulate = set(STAKE, add(var(STAKE), var(ROLL)));
+    let accumulate = STAKE.set(add(STAKE.read_or(0.), ROLL.read_or(0.)));
     // 前台将直接中奖写作十点注金，后台单独记待触发次数。两者都保留此前的余数。
     let credit = if back {
         branch(
             at_least(ROLL, n(10.)),
-            vec![set(JACKPOTS, add(var(JACKPOTS), n(1.)))],
+            vec![JACKPOTS.set(add(JACKPOTS.read_or(0.), n(1.)))],
             vec![accumulate],
         )
     } else {
         accumulate
     };
     vec![
-        set(ROLL, n(0.)),
+        ROLL.set(n(0.)),
         Effect::DynamicChance {
             probability,
-            effects: vec![set(ROLL, n(10.))],
+            effects: vec![ROLL.set(n(10.))],
         },
         branch(
             Condition::Compare {
-                left: var(ROLL),
+                left: ROLL.read_or(0.),
                 comparison: Comparison::Equal,
                 right: n(0.),
             },
             vec![ordinary],
             vec![],
         ),
-        set(LAST, var(ROLL)),
+        LAST.set(ROLL.read_or(0.)),
         credit,
     ]
 }
@@ -159,8 +144,8 @@ fn request_win() -> Effect {
 fn winner(ratio: f64) -> Action {
     let spend = branch(
         at_least(STAKE, n(STAKE_COST)),
-        vec![set(STAKE, add(var(STAKE), n(-STAKE_COST)))],
-        vec![set(JACKPOTS, add(var(JACKPOTS), n(-1.)))],
+        vec![STAKE.set(add(STAKE.read_or(0.), n(-STAKE_COST)))],
+        vec![JACKPOTS.set(add(JACKPOTS.read_or(0.), n(-1.)))],
     );
     // Insert_Enhance_Phase02 前三名逐人结算三段，其余至多四名按段共同受击。
     let hit = |fraction| Effect::ElementalDamage {
@@ -339,6 +324,10 @@ pub(crate) fn install(
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
     let back = scene.row() == BattleRow::Back;
+    // 0 至 5 号槽留给共用天赋、终结技和秘技，前后台各自累计下注和中奖次数。
+    for key in [STAKE, LAST, ROLL, JACKPOTS] {
+        scene.declare_variable(key)?;
+    }
     define(scene, GROUP, vec![])?;
     let base_strength = [175., 280., 500.][i];
     scene

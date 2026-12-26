@@ -11,7 +11,7 @@ fn split(b: &CharacterBuild, kind: AttackType, ratio: Expr) -> Vec<Effect> {
         right: var(ENEMIES).into(),
     };
     out.push(when(
-        at_least(ENEMIES, 1.),
+        at_least(var(ENEMIES), 1.),
         hit(b, Target::AllEnemies, kind, ratio, 20.),
     ));
     out
@@ -50,7 +50,7 @@ fn rain(b: &CharacterBuild, skill: f64) -> Action {
             ),
         },
         when(
-            at_least(SPENT, 4.),
+            at_least(var(SPENT), 4.),
             split(b, AttackType::Direct, n(2.25 * skill)),
         ),
         Effect::AttackFinish,
@@ -71,7 +71,7 @@ fn rain(b: &CharacterBuild, skill: f64) -> Action {
     }
     if b.eidolons >= 2 {
         out.push(when(
-            at_least(SPENT, 4.),
+            at_least(var(SPENT), 4.),
             vec![Effect::Request {
                 kind: RequestKind::ExtraTurn,
                 action: None,
@@ -239,7 +239,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
         None,
         None,
         vec![when(
-            all(vec![has(GUARD), at_least(LIMBO, 1.)]),
+            all(vec![has(GUARD), at_least(var(LIMBO), 1.)]),
             vec![remove(GUARD), set(STACKS, n(0.))],
         )],
     );
@@ -250,7 +250,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
         vec![when(
             all(vec![has(GUARD), enemy()]),
             vec![
-                when(not(at_least(ATTACKED, 1.)), vec![fury()]),
+                when(not(at_least(var(ATTACKED), 1.)), vec![fury()]),
                 when(Condition::NoReadyEnemy, vec![request(COUNTER)]),
             ],
         )],
@@ -292,7 +292,7 @@ pub(super) fn install(
         enter_effects: enter,
         returned_values: vec![SCOURGE.into()],
         // Avatar_Phainon_00_Ability 6410–6648，昔涟增益在自然耗尽的最终一击后判定。
-        renew_after_finisher: Some(at_least(CYRENE_RENEWAL, 1.)),
+        renew_after_finisher: Some(at_least(var(CYRENE_RENEWAL), 1.)),
         turns: 8,
         speed: base * ratio,
         speed_increment: if e1 { base * 0.015 } else { 0. },
@@ -300,12 +300,12 @@ pub(super) fn install(
         speed_bonus_ratio,
         weakness: Element::Physical,
         actions: vec![
-            (RAIN.into(), vec![at_least(SCOURGE, 4.)]),
+            (RAIN.into(), vec![at_least(var(SCOURGE), 4.)]),
             // Skill21 的人数和低血量预判只影响自动选择。手动仍可主动使用守势。
             (
                 GUARD_ACTION.into(),
                 vec![
-                    at_least(ENEMIES, 3.),
+                    at_least(var(ENEMIES), 3.),
                     Condition::Compare {
                         left: Expr::TargetHealth {
                             target: SelfUnit,
@@ -318,7 +318,7 @@ pub(super) fn install(
             ),
             (BASIC.into(), vec![]),
         ],
-        required: [(RAIN.into(), vec![at_least(SCOURGE, 1.)])].into(),
+        required: [(RAIN.into(), vec![at_least(var(SCOURGE), 1.)])].into(),
         finisher: FINISHER.into(),
         end_effects,
         remaining_resource: REMAINING.into(),

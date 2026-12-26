@@ -1,7 +1,7 @@
 //! 4.7 Avatar_Advanced_Ren_00_Ability，技能 1120501–08、行迹 11205101–03、星魂 1120501–06。
 pub(crate) use crate::content::characters::skill_growth_steps as growth;
 use crate::{
-    content::characters::{n, set, var},
+    content::characters::n,
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -11,9 +11,10 @@ use crate::{
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
 const HELL: &str = "blade.hellscape";
-const LOSS: &str = "blade.loss";
-const CHARGE: &str = "blade.charge";
-const CHARGED: &str = "blade.charged_this_attack";
+const LOSS: VariableKey = VariableKey::new(0, "blade.loss");
+/// 本体和玩法前后台的追击监听共用同一充能槽。
+pub(crate) const CHARGE: VariableKey = VariableKey::new(1, "blade.charge");
+const CHARGED: VariableKey = VariableKey::new(2, "blade.charged_this_attack");
 const FOLLOW: &str = "blade.follow";
 const E4: &str = "blade.e4";
 const TRACES: &str = "blade.traces";
@@ -53,10 +54,10 @@ pub(crate) fn consume(ratio: f64) -> Effect {
 }
 
 pub(crate) fn loss() -> Expr {
-    var(LOSS)
+    LOSS.read()
 }
 pub(crate) fn reset_loss() -> Effect {
-    set(LOSS, n(0.))
+    LOSS.set(n(0.))
 }
 
 // 保留原始累计值，施放时按当时的上限截取。生命上限变化会改变可计入的部分。
@@ -214,7 +215,7 @@ fn ultimate(input: &CharacterBuild) -> Action {
     )));
     effects.push(Effect::ResetHpLoss { target: SelfUnit });
     effects.push(if input.traces.b1 {
-        set(LOSS, mul(capped_loss(), 0.5))
+        LOSS.set(mul(capped_loss(), 0.5))
     } else {
         reset_loss()
     });
@@ -265,7 +266,7 @@ fn follow(input: &CharacterBuild) -> Action {
         },
     ]);
     effects.extend(follow_bonus(input));
-    effects.push(set(CHARGE, n(0.)));
+    effects.push(CHARGE.set(n(0.)));
     Action {
         id: FOLLOW.into(),
         kind: ActionKind::FollowUp,
@@ -292,7 +293,7 @@ pub(crate) fn charged_watch(
 
 fn charge_ready(limit: f64) -> Condition {
     Condition::Compare {
-        left: var(CHARGE),
+        left: CHARGE.read(),
         comparison: Comparison::GreaterEqual,
         right: n(limit),
     }
@@ -322,11 +323,14 @@ pub(crate) fn request_charged_follow(limit: f64, action: &str) -> Effect {
 fn charge(limit: f64) -> Effect {
     let gain = when(
         Condition::Compare {
-            left: var(CHARGE),
+            left: CHARGE.read(),
             comparison: Comparison::Less,
             right: n(limit),
         },
-        vec![set(CHARGE, plus(var(CHARGE), n(1.))), request_follow(limit)],
+        vec![
+            CHARGE.set(plus(CHARGE.read(), n(1.))),
+            request_follow(limit),
+        ],
     );
     // 一次攻击可含多段，同一动作也可连续发起多次攻击。耗血和持续伤害各自结算。
     Effect::Conditional {
@@ -343,11 +347,11 @@ fn charge(limit: f64) -> Effect {
         then_effects: vec![gain.clone()],
         else_effects: vec![when(
             Condition::Compare {
-                left: var(CHARGED),
+                left: CHARGED.read(),
                 comparison: Comparison::Equal,
                 right: n(0.),
             },
-            vec![set(CHARGED, n(1.)), gain],
+            vec![CHARGED.set(n(1.)), gain],
         )],
     }
 }
@@ -355,7 +359,7 @@ fn hp_loss(input: &CharacterBuild, limit: Option<f64>) -> Vec<Effect> {
     let lost = Expr::Event {
         field: EventValue::HpLoss,
     };
-    let mut effects = vec![set(LOSS, plus(loss(), lost.clone()))];
+    let mut effects = vec![LOSS.set(plus(loss(), lost.clone()))];
     if input.eidolons >= 4 {
         let hp = Expr::TargetHealth {
             target: SelfUnit,
@@ -424,15 +428,10 @@ pub(crate) fn install(
     replacement: bool,
 ) -> Result<(), String> {
     let owner = scene.owner().to_owned();
-    if scene.value(LOSS).is_some()
-        || (!replacement && (scene.value(CHARGE).is_some() || scene.value(CHARGED).is_some()))
-    {
-        return Err(format!("conflicting Blade counters for {owner:?}"));
-    }
-    scene.set_value(LOSS.into(), 0.);
+    scene.set_variable(LOSS, 0.)?;
+    scene.set_variable(CHARGE, 0.)?;
     if !replacement {
-        scene.set_value(CHARGE.into(), 0.);
-        scene.set_value(CHARGED.into(), 0.);
+        scene.set_variable(CHARGED, 0.)?;
     }
     let level = input.levels.skill + 2 * u8::from(input.eidolons >= 5);
     let mut hell = vec![
@@ -483,18 +482,15 @@ pub(crate) fn install(
                 Condition::EventFlag {
                     flag: EventFlag::TargetIsSelf,
                 },
-                vec![set(
-                    LOSS,
-                    plus(
-                        loss(),
-                        mul(
-                            Expr::Event {
-                                field: EventValue::Healing,
-                            },
-                            0.25,
-                        ),
+                vec![LOSS.set(plus(
+                    loss(),
+                    mul(
+                        Expr::Event {
+                            field: EventValue::Healing,
+                        },
+                        0.25,
                     ),
-                )],
+                ))],
             )],
         ));
     }
@@ -528,7 +524,7 @@ pub(crate) fn install(
             scene.add_trigger(trigger(
                 event,
                 Some(owner.clone()),
-                vec![set(CHARGED, n(0.))],
+                vec![CHARGED.set(n(0.))],
             ));
         }
         let (condition, response) = charged_watch(limit, FOLLOW);
@@ -536,7 +532,7 @@ pub(crate) fn install(
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
-            vec![set(CHARGE, n(0.)), reset_loss()],
+            vec![CHARGE.set(n(0.)), reset_loss()],
         ));
     }
     scene.set_actions(actions);

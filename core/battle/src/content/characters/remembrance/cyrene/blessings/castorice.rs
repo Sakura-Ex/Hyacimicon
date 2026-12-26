@@ -4,10 +4,8 @@
 use super::super::{add, listen, mul, not, BASE_ID};
 use super::{apply, has, n, set, status, when};
 use crate::{
-    content::characters::{remembrance::castorice::NEWBUD, var},
-    content::prelude::*,
-    dynamic_scope::DynamicScope,
-    expression::Expression as Expr,
+    content::characters::remembrance::castorice::NEWBUD, content::prelude::*,
+    dynamic_scope::DynamicScope, expression::Expression as Expr, variables::VariableId,
 };
 use Target::SelfUnit;
 
@@ -18,7 +16,7 @@ const RATE: VariableKey = VariableKey::new(14, "cyrene.castorice_rate");
 /// 本次死龙每次晦翼弹射的附加倍率。
 const BONUS: VariableKey = VariableKey::new(15, "cyrene.castorice_bonus");
 /// 仅在入场选人期间使用，随任务帧释放。
-const COUNT: VariableKey = VariableKey::new(0, "cyrene.castorice_targets");
+const COUNT: VariableId = VariableId::new(0);
 
 /// 由昔涟撤回祝福。覆盖已阵亡或暂离的遐蝶，避免归队后沿用失效的额外容量。
 pub(super) fn install(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
@@ -48,11 +46,7 @@ pub(super) fn grant(target: Target, scale: f64) -> Vec<Effect> {
 }
 
 fn write_bonus(value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: BONUS.into(),
-        value,
-        target: SelfUnit,
-    }
+    BONUS.set(value)
 }
 
 /// 遐蝶支付终结技费用前，传入含溢出的新蕊总量和通常上限，单位均为点。
@@ -79,7 +73,7 @@ pub(crate) fn snapshot(newbud: Expr, maximum: Expr) -> Vec<Effect> {
     };
     vec![when(
         has(BLESSING.name(), SelfUnit),
-        vec![write_bonus(mul(overflow, var(RATE.name())))],
+        vec![write_bonus(mul(overflow, RATE.read()))],
     )]
 }
 
@@ -96,13 +90,10 @@ pub(crate) fn bonus(target: Target) -> Expr {
 /// 召唤时至多统计三名存活且可选的敌人。目标数不超过两名时，每个百分点的总加成为基础值的三倍。
 fn enter() -> Effect {
     let scope = DynamicScope::TaskTemplate;
-    let count = Expr::ScopedVariable {
-        scope,
-        key: COUNT.into(),
-    };
+    let count = Expr::ScopedVariable { scope, id: COUNT };
     let record = |value| Effect::SetScopedDynamicValue {
         scope,
-        key: COUNT.into(),
+        id: COUNT,
         value,
     };
     when(
@@ -124,7 +115,7 @@ fn enter() -> Effect {
                         comparison: Comparison::LessEqual,
                         right: n(2.),
                     },
-                    vec![write_bonus(mul(bonus(SelfUnit), n(3.)))],
+                    vec![write_bonus(mul(BONUS.read(), n(3.)))],
                 ),
             ],
         }],
@@ -159,21 +150,17 @@ pub(crate) fn bind(
     // 两人的组装顺序不固定。用已授予的倍率判定是否需要清账，避免依赖祝福移除的先后。
     let expire = when(
         Condition::Compare {
-            left: var(RATE.name()),
+            left: RATE.read(),
             comparison: Comparison::Greater,
             right: n(0.),
         },
         vec![
-            set(RATE.name(), 0., SelfUnit),
+            RATE.set(n(0.)),
             write_bonus(n(0.)),
-            Effect::SetDynamicValue {
-                key: NEWBUD.into(),
-                target: SelfUnit,
-                value: Expr::Minimum {
-                    left: var(NEWBUD.name()).into(),
-                    right: n(maximum).into(),
-                },
-            },
+            NEWBUD.set(Expr::Minimum {
+                left: NEWBUD.read().into(),
+                right: n(maximum).into(),
+            }),
         ],
     );
     let owner = scene.owner().to_owned();

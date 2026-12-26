@@ -8,9 +8,9 @@ use crate::{
     expression::Expression as Expr,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
-use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
+use Target::{AbilityTarget, AllEnemies, ContextTarget};
 
-const SCALE: &str = "serval.scale";
+const SCALE: VariableKey = VariableKey::new(0, "serval.scale");
 const ROCK: &str = "serval.rock";
 
 fn n(value: f64) -> Expr {
@@ -66,25 +66,23 @@ fn skill(input: &CharacterBuild, direct: f64, bounce: f64, chance: f64, cap: f64
         stacks: n(1.),
         target: ContextTarget,
     });
-    let layers = Expr::Variable { key: SCALE.into() };
+    let layers = SCALE.read();
     effects.push(Effect::DynamicBounce {
         hits: layers.clone(),
         selection: BounceSelection::RandomCycle,
         repeat_factor: 1.,
         effects: chain,
     });
-    effects.push(Effect::SetDynamicValue {
-        key: SCALE.into(),
-        target: SelfUnit,
-        value: Expr::Minimum {
+    effects.push(
+        SCALE.set(Expr::Minimum {
             left: n(cap).into(),
             right: Expr::Add {
                 left: layers.into(),
                 right: n(1.).into(),
             }
             .into(),
-        },
-    });
+        }),
+    );
     effects.push(Effect::AttackFinish);
     Action {
         id: SKILL.into(),
@@ -170,7 +168,7 @@ pub(crate) fn install(
             _ => 5.2 + 0.26 * f64::from(level - 10),
         };
     let conflict = || format!("conflicting Serval rules for {:?}", input.owner);
-    if scene.value(SCALE).is_some() {
+    if scene.value(SCALE.name()).is_some() {
         return Err(conflict());
     }
     for (id, ratio, ticks, stack_mode, max_stacks) in [
@@ -204,7 +202,7 @@ pub(crate) fn install(
     scene
         .set_panel_base(Some(strength), None, 4., 0.)
         .map_err(|_| "missing Serval panel")?;
-    scene.set_value(SCALE.into(), initial);
+    scene.set_variable(SCALE, initial)?;
     // ConfigCharacter 将 SkillPC01 参数 0、1 分别绑定为可增加层数和初始层数。
     // Ability 18–37、566–581 的初始与叠层 MaxLayer 均用 AQABAQIR 将两项相加。
     let cap = initial + additional;

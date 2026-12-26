@@ -35,23 +35,6 @@ fn add(left: Expr, right: Expr) -> Expr {
     }
 }
 
-/// 读取风堇的本场变量，首次写入前取零。
-fn value(key: VariableKey) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
-}
-
-/// 在指定单位上更新记录。
-fn set(key: VariableKey, target: Target, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        target,
-        value,
-    }
-}
-
 /// 构造由风堇持有的常驻监听。
 fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger::new(input.owner.clone(), event, effects)
@@ -130,18 +113,13 @@ fn other_than_ica(target: Target) -> Condition {
 /// 开场持有一点虹，终结技补充，前台角色生命不高于三成时申请插入群疗。
 fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Action {
     const HEAL: ActionKey = ActionKey::new("hyacine.rainbow_heal");
-    scene.set_value(RAINBOW.into(), 1.);
     let mut gain = trigger(
         input,
         BattleEvent::ActionEnd,
-        vec![set(
-            RAINBOW,
-            Target::SelfUnit,
-            Expr::Minimum {
-                left: n(4.).into(),
-                right: add(value(RAINBOW), n([1., 1., 2.][i])).into(),
-            },
-        )],
+        vec![RAINBOW.set(Expr::Minimum {
+            left: n(4.).into(),
+            right: add(RAINBOW.read_or(0.), n([1., 1., 2.][i])).into(),
+        })],
     );
     gain.subject = Some(input.owner.clone());
     gain.action = Some(HYACINE_ULTIMATE.into());
@@ -159,7 +137,7 @@ fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> 
     );
     // 生命变化引发全队扫描，申请后保留机会。执行时检查持有层数和施放权限。
     let charged = Condition::Compare {
-        left: value(RAINBOW),
+        left: RAINBOW.read_or(0.),
         comparison: Comparison::Greater,
         right: n(0.),
     };
@@ -183,10 +161,7 @@ fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> 
         HEAL,
         vec![when(
             vec![charged],
-            vec![
-                set(RAINBOW, Target::SelfUnit, add(value(RAINBOW), n(-1.))),
-                heal,
-            ],
+            vec![RAINBOW.set(add(RAINBOW.read_or(0.), n(-1.))), heal],
         )],
     )
 }
@@ -222,19 +197,15 @@ fn sky(
             Property::CurrencyWars(CurrencyWarsProperty::DamageBonus),
             extra,
         ));
-        let record = set(
-            HEALING,
-            Target::SelfUnit,
-            add(
-                value(HEALING),
-                product(
-                    Expr::Event {
-                        field: EventValue::Healing,
-                    },
-                    extra,
-                ),
+        let record = HEALING.set(add(
+            HEALING.read_or(0.),
+            product(
+                Expr::Event {
+                    field: EventValue::Healing,
+                },
+                extra,
             ),
-        );
+        ));
         scene.add_trigger(trigger(
             input,
             BattleEvent::Heal,
@@ -251,7 +222,11 @@ fn sky(
     let mut mark = trigger(
         input,
         BattleEvent::MemospriteEnter,
-        vec![set(ICA_MARK, Target::EventTarget, n(1.))],
+        vec![Effect::SetDynamicValue {
+            key: ICA_MARK.into(),
+            target: Target::EventTarget,
+            value: n(1.),
+        }],
     );
     mark.subject = Some(format!("{}/ica", input.owner));
     scene.add_trigger(mark);
@@ -302,6 +277,7 @@ pub(crate) fn install(
         }
     }
     scene.prepare_ally_speeds();
+    scene.set_variable(RAINBOW, 1.)?;
     let rainbow = rainbow(scene, input, i);
     sky(scene, input, i, back, power)?;
     if power > 0. || healing > 0. {

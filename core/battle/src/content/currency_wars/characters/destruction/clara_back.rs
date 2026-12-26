@@ -48,17 +48,9 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 
-fn set_charge(value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-
 /// 敌方整次攻击结束后再检查剩余次数，群攻和多段命中共用一次入队。
 fn counter_request() -> Effect {
-    let charge = Expr::Variable { key: CHARGE.into() };
+    let charge = CHARGE.read();
     Effect::Conditional {
         condition: Condition::All {
             conditions: vec![
@@ -74,7 +66,7 @@ fn counter_request() -> Effect {
             action: ENHANCED.into(),
             // 原攻击者失效时，从存活敌人中随机补选。
             on_invalid: CounterFallback::RandomEnemy,
-            on_queued: vec![set_charge(Expr::Subtract {
+            on_queued: vec![CHARGE.set(Expr::Subtract {
                 left: charge.into(),
                 right: n(1.).into(),
             })],
@@ -165,7 +157,7 @@ fn skill(input: &CharacterBuild, ratio: f64, upgrades: &Upgrades) -> Action {
 
 /// 后台终结技刷新四次强化反击，六魂另加两次。改造 2004 随后追加免费战技。
 fn ultimate(input: &CharacterBuild, upgrades: &Upgrades, cost: f64) -> Action {
-    let mut effects = vec![set_charge(n(if input.eidolons >= 6 { 6. } else { 4. }))];
+    let mut effects = vec![CHARGE.set(n(if input.eidolons >= 6 { 6. } else { 4. }))];
     if upgrades.auto_skill {
         effects.push(Effect::RequestAreaSkill {
             action: SKILL.into(),

@@ -2,7 +2,7 @@
 //! AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Bailu_00_Ability 和 ComplexSkillAI。
 use super::healing;
 use crate::{
-    content::characters::{attack_hit, n, set, var},
+    content::characters::{attack_hit, n},
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
@@ -144,19 +144,16 @@ pub(crate) fn rescue(
                 .into(),
             },
             Condition::Compare {
-                left: var(SAVES.name()),
+                left: SAVES.read(),
                 comparison: Comparison::Greater,
                 right: n(0.),
             },
         ],
     };
-    let spend = set(
-        SAVES.name(),
-        Expr::Subtract {
-            left: var(SAVES.name()).into(),
-            right: n(1.).into(),
-        },
-    );
+    let spend = SAVES.set(Expr::Subtract {
+        left: SAVES.read().into(),
+        right: n(1.).into(),
+    });
     scene.add_trigger_at(
         priority::FatalRescue::AllyRescue as i32,
         Trigger::new(

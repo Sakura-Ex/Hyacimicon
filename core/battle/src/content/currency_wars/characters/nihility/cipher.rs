@@ -3,7 +3,7 @@
 //! 提供技能及星魂数值。翻飞之币按 PassiveSkillPC01 的层数计算记录加成，
 //! GridFightChimeraInfo 的 511 号奇美拉按星级提供 10、20 或 40 点基础充能。
 use crate::{
-    content::characters::{n, nihility::cipher::Kit, set, var},
+    content::characters::{n, nihility::cipher::Kit},
     content::prelude::*,
     expression::Expression as Expr,
 };
@@ -15,7 +15,7 @@ const COINS: VariableKey = VariableKey::new(6, "cipher/coins");
 /// 将本场基础充能与当前实际累计相加后，每满十点增加一档。跨档前的记录保留原值。
 fn extra_record(step: f64, bonus_coins: u32) -> Expr {
     let total = Expr::Add {
-        left: Box::new(var(COINS.name())),
+        left: Box::new(COINS.read()),
         right: Box::new(n(f64::from(bonus_coins))),
     };
     let tiers = Expr::Floor {
@@ -36,13 +36,13 @@ fn extra_record(step: f64, bonus_coins: u32) -> Expr {
 fn install_coins(scene: &mut CharacterSetup<'_>, initial: u32) -> Result<(), String> {
     scene.set_variable(COINS, f64::from(initial))?;
     let next = Expr::Add {
-        left: Box::new(var(COINS.name())),
+        left: Box::new(COINS.read()),
         right: Box::new(n(1.)),
     };
     scene.add_trigger(Trigger::new(
         "",
         BattleEvent::EnemyDefeated,
-        vec![set(COINS.name(), next)],
+        vec![COINS.set(next)],
     ));
     Ok(())
 }

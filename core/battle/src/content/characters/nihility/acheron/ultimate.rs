@@ -17,7 +17,7 @@ use Target::{AllEnemies, ContextTarget, SelfUnit};
 
 const RES: &str = "acheron.all_res_down";
 const HEART: &str = "acheron.thunder_core";
-const REMOVED: &str = "acheron.removed_knots";
+pub(super) const REMOVED: VariableKey = VariableKey::new(5, "acheron.removed_knots");
 
 pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<String, ModifierDefinition> {
     let talent = growth(input.levels.talent + 2 * u8::from(input.eidolons >= 5));
@@ -86,7 +86,7 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
         effects
     };
     let mut effects = vec![
-        set(SelfUnit, ACTIVE, n(1.)),
+        ACTIVE.set(n(1.)),
         Effect::AddModifier {
             id: RES.into(),
             stacks: n(1.),
@@ -95,17 +95,13 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
     ];
     for fractions in [&[0.5, 0.5][..], &[0.3, 0.3, 0.4], &[1.]] {
         // 先保留本斩引爆量，致死时余下的集真赤才能转移给下一目标。
-        let mut slash = vec![set(
-            SelfUnit,
-            REMOVED,
-            Expr::Minimum {
-                left: read(ContextTarget, KNOT).into(),
-                right: n(3.).into(),
-            },
-        )];
+        let mut slash = vec![REMOVED.set(Expr::Minimum {
+            left: read(ContextTarget, KNOT).into(),
+            right: n(3.).into(),
+        })];
         if input.traces.b3 {
             slash.push(when_positive(
-                read(SelfUnit, REMOVED),
+                REMOVED.read_or(0.),
                 vec![Effect::AddModifier {
                     id: HEART.into(),
                     stacks: n(1.),
@@ -133,12 +129,12 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
             left: n(rate / 8.).into(),
             right: Expr::Add {
                 left: n(1.).into(),
-                right: read(SelfUnit, REMOVED).into(),
+                right: REMOVED.read_or(0.).into(),
             }
             .into(),
         };
         slash.push(when_positive(
-            read(SelfUnit, REMOVED),
+            REMOVED.read_or(0.),
             vec![area(hit(ratio, 5.))],
         ));
         effects.push(select(true, slash));

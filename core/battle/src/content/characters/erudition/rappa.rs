@@ -9,10 +9,10 @@ use crate::{
 };
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
 
-pub(crate) const CHARGE: &str = "rappa_charge";
+pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "rappa_charge");
 pub(crate) const SEAL: &str = "rappa.sealform";
-const INK: &str = "rappa_ink";
-const SPENT: &str = "rappa.spent";
+const INK: VariableKey = VariableKey::new(1, "rappa_ink");
+const SPENT: VariableKey = VariableKey::new(2, "rappa.spent");
 const TEAM: &str = "rappa.speed";
 const VULN: &str = "rappa.break_vulnerability";
 const BASIC: &str = "rappa.basic";
@@ -22,10 +22,6 @@ const ENHANCED: &str = "rappa_enhanced_basic";
 
 pub(crate) fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-
-pub(crate) fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
 }
 
 pub(crate) fn add(left: Expr, right: Expr) -> Expr {
@@ -39,14 +35,6 @@ pub(crate) fn mul(left: Expr, factor: f64) -> Expr {
     Expr::Multiply {
         left: left.into(),
         right: n(factor).into(),
-    }
-}
-
-pub(crate) fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        target: SelfUnit,
-        key: key.into(),
-        value,
     }
 }
 
@@ -130,10 +118,9 @@ pub(crate) fn initialize(
     vulnerability: Option<Expr>,
     event: BattleEvent,
 ) -> Result<(), String> {
+    // 前后台共用这三个槽。强化普攻在清空充能前记录消耗量，供后续各段读取。
     for (key, value) in [(CHARGE, initial), (INK, 0.), (SPENT, 0.)] {
-        if scene.set_value(key.into(), value).is_some() {
-            return Err(format!("conflicting Rappa variable {key}"));
-        }
+        scene.set_variable(key, value)?;
     }
     if b.eidolons >= 4 {
         scene.prepare_ally_speeds();
@@ -234,7 +221,7 @@ pub(crate) struct Petalblade {
 }
 
 pub(crate) fn spent() -> Expr {
-    var(SPENT)
+    SPENT.read()
 }
 
 pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade) -> Action {
@@ -271,8 +258,8 @@ pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade) -> Action {
         }
     }
     // Skill12 收尾锁定本次倍率。Skill13 自身造成的击破留给下一次。
-    effects.push(set(SPENT, var(CHARGE)));
-    effects.push(set(CHARGE, n(0.)));
+    effects.push(SPENT.set(CHARGE.read()));
+    effects.push(CHARGE.set(n(0.)));
     effects.push(damage(AllEnemies, spec.ratio));
     if let Some(profile) = b.break_damage {
         effects.push(toughness(
@@ -374,13 +361,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     let e6 = b.eidolons >= 6;
     let cap = if e6 { 15. } else { 10. };
     let gain = |amount| {
-        set(
-            CHARGE,
-            Expr::Minimum {
-                left: n(cap).into(),
-                right: add(var(CHARGE), n(amount)).into(),
-            },
-        )
+        CHARGE.set(Expr::Minimum {
+            left: n(cap).into(),
+            right: add(CHARGE.read(), n(amount)).into(),
+        })
     };
     initialize(
         scene,
@@ -415,7 +399,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     let talent = growth(b.levels.talent + e3);
     let ult = growth(b.levels.ultimate + 2 * e5);
     let mut enter = seal(scene, b, 0.1 + 0.02 * ult)?;
-    enter.push(set(INK, n(3.)));
+    enter.push(INK.set(n(3.)));
     enter.push(Effect::RequestExtraTurn {
         priority: InsertActionPriority::Chain,
     });
@@ -440,10 +424,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     if e6 {
         reset.push(gain(5.));
     }
-    reset.push(set(INK, add(var(INK), n(-1.))));
+    reset.push(INK.set(add(INK.read(), n(-1.))));
     reset.push(when(
         Condition::Compare {
-            left: var(INK),
+            left: INK.read(),
             comparison: Comparison::Equal,
             right: n(0.),
         },

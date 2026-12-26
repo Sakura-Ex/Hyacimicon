@@ -140,16 +140,9 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 
-fn blessing_value(key: VariableKey) -> Expr {
-    Expr::VariableOrDefault {
-        key: key.into(),
-        default: 0.,
-    }
-}
-
 fn blessed(key: VariableKey) -> Condition {
     Condition::Compare {
-        left: blessing_value(key),
+        left: key.read_or(0.),
         comparison: Comparison::Greater,
         right: n(0.),
     }
@@ -165,7 +158,39 @@ fn clear_earth() -> Effect {
 
 /// 按停云的输出评分组抽取一名前台角色，选中后撤销旧同袍状态并绑定新同袍。
 /// 旧同袍即使暂离或倒下，回场后也不能与新同袍同时触发龙灵提前。
-fn skill(shield: Effect, scored: bool) -> Action {
+fn skill(shield: Effect, scored: bool, has_cyrene: bool) -> Action {
+    // 仅在选到新同袍后更换绑定。昔涟在队时，先撤销旧祝福再同步给新同袍。
+    let mut effects = vec![];
+    if has_cyrene {
+        effects.push(when(blessed(EARTH_ACTIVE), vec![clear_earth()]));
+    }
+    effects.extend([
+        Effect::RevokeModifier { id: BOND.into() },
+        Effect::AddModifier {
+            id: BOND.into(),
+            stacks: n(1.),
+            target: ContextTarget,
+        },
+    ]);
+    if has_cyrene {
+        effects.push(when(
+            blessed(EARTH_ACTIVE),
+            vec![Effect::AddModifier {
+                id: EARTH.into(),
+                stacks: n(1.),
+                target: ContextTarget,
+            }],
+        ));
+    }
+    // 已在轴上的龙灵再次部署会追加一次行动。换同袍时保留原进度。
+    effects.push(when(
+        Condition::Compare {
+            left: DEPLOYED.read(),
+            comparison: Comparison::Equal,
+            right: n(0.),
+        },
+        vec![deploy(), DEPLOYED.set(n(1.))],
+    ));
     action(
         SKILL,
         ActionKind::Skill,
@@ -181,42 +206,7 @@ fn skill(shield: Effect, scored: bool) -> Action {
                     count: Some(1),
                     ..TargetSelection::new(TargetSide::Friendly)
                 },
-                effects: vec![
-                    // 本次没有可选前台时，保留上次施放的同袍。
-                    when(blessed(EARTH_ACTIVE), vec![clear_earth()]),
-                    Effect::RevokeModifier { id: BOND.into() },
-                    Effect::AddModifier {
-                        id: BOND.into(),
-                        stacks: n(1.),
-                        target: ContextTarget,
-                    },
-                    when(
-                        blessed(EARTH_ACTIVE),
-                        vec![Effect::AddModifier {
-                            id: EARTH.into(),
-                            stacks: n(1.),
-                            target: ContextTarget,
-                        }],
-                    ),
-                    // 已在轴上的龙灵再次部署会追加一次行动。换同袍时保留原进度。
-                    when(
-                        Condition::Compare {
-                            left: Expr::Variable {
-                                key: DEPLOYED.into(),
-                            },
-                            comparison: Comparison::Equal,
-                            right: n(0.),
-                        },
-                        vec![
-                            deploy(),
-                            Effect::SetDynamicValue {
-                                key: DEPLOYED.into(),
-                                value: n(1.),
-                                target: SelfUnit,
-                            },
-                        ],
-                    ),
-                ],
+                effects,
             },
             front(vec![shield]),
         ],
@@ -229,6 +219,7 @@ fn spirit(
     shield: Effect,
     ratio: f64,
     input: &CharacterBuild,
+    has_cyrene: bool,
 ) -> Action {
     let rank = input.eidolons;
     // SkillP01 的 StanceDamageDisplay 为 20，四段各占 25%。
@@ -270,6 +261,9 @@ fn spirit(
                 }],
             )],
         ));
+        if !has_cyrene {
+            continue;
+        }
         // 1141525。由同袍出伤，四段攻击结束后读取当下剩余的所有护盾。
         attack.push(when(
             blessed(DRAGON),
@@ -304,38 +298,29 @@ fn spirit(
             )],
         ));
     }
-    action(
-        SPIRIT,
-        ActionKind::FollowUp,
-        vec![
-            allies(
-                TargetArea::RowIncludingUnselectable(BattleRow::Front),
-                vec![Effect::DispelLatest {
-                    kind: StatusKind::Debuff,
-                    target: ContextTarget,
-                }],
-            ),
-            front(vec![shield]),
-            Effect::AttackInstance { effects: attack },
+    let mut effects = vec![
+        allies(
+            TargetArea::RowIncludingUnselectable(BattleRow::Front),
+            vec![Effect::DispelLatest {
+                kind: StatusKind::Debuff,
+                target: ContextTarget,
+            }],
+        ),
+        front(vec![shield]),
+        Effect::AttackInstance { effects: attack },
+    ];
+    if has_cyrene {
+        // 龙灵由丹恒执行，攻击结束后再扣除本人持有的祝福。
+        effects.extend([
             when(
                 blessed(DRAGON),
-                vec![Effect::SetDynamicValue {
-                    key: DRAGON.into(),
-                    target: SelfUnit,
-                    value: plus(blessing_value(DRAGON), -1.),
-                }],
+                vec![DRAGON.set(plus(DRAGON.read_or(0.), -1.))],
             ),
-            when(
-                blessed(DRAGON_SHIELD),
-                vec![Effect::SetDynamicValue {
-                    key: DRAGON_SHIELD.into(),
-                    target: SelfUnit,
-                    value: n(0.),
-                }],
-            ),
-            Effect::DismissSummon,
-        ],
-    )
+            when(blessed(DRAGON_SHIELD), vec![DRAGON_SHIELD.set(n(0.))]),
+        ]);
+    }
+    effects.push(Effect::DismissSummon);
+    action(SPIRIT, ActionKind::FollowUp, effects)
 }
 
 /// 安装后台战技与龙灵。双龙吟由运营提供绑定，饮月终结技监听独立按参战实例登记。
@@ -405,15 +390,33 @@ pub(crate) fn install(
         [0.21, 0.315, 0.42][star] * factor,
         [300., 450., 600.][star] * factor + bonus,
     );
-    // S2 龙灵每次出手已有攻击和护盾，指定祝福仅强化下一次出手。
-    let spirit_shield = shield(Expr::Multiply {
-        left: spirit_amount.into(),
-        right: plus(mul(blessing_value(DRAGON_SHIELD), 0.5), 1.).into(),
-    });
-    let spirit_action = spirit(&front_elements, spirit_shield, [1., 2., 4.][star], input);
+    // 昔涟在队时登记祝福槽，并为战技和龙灵装入对应效果。祝福强化龙灵的下一次出手。
+    let has_cyrene = team
+        .base_ids()
+        .values()
+        .any(|&id| id == crate::content::characters::remembrance::cyrene::BASE_ID);
+    let spirit_shield = if has_cyrene {
+        for key in [EARTH_ACTIVE, DRAGON, DRAGON_SHIELD] {
+            scene.set_variable(key, 0.)?;
+        }
+        shield(Expr::Multiply {
+            left: spirit_amount.into(),
+            right: plus(mul(DRAGON_SHIELD.read_or(0.), 0.5), 1.).into(),
+        })
+    } else {
+        shield(spirit_amount)
+    };
+    let spirit_action = spirit(
+        &front_elements,
+        spirit_shield,
+        [1., 2., 4.][star],
+        input,
+        has_cyrene,
+    );
     scene.add_action(skill(
         shield(amount(skill_ratio, skill_flat + bonus)),
         !team.input.scores.is_empty(),
+        has_cyrene,
     ));
     scene.set_automatic();
     scene
@@ -443,15 +446,6 @@ pub(crate) fn install(
         scene
             .set_variable(twin_dragons::CHARGE, twin_dragons::INITIAL_CHARGE)
             .map_err(|_| "conflicting twin dragons charge")?;
-    }
-    if team
-        .base_ids()
-        .values()
-        .any(|&id| id == crate::content::characters::remembrance::cyrene::BASE_ID)
-    {
-        for key in [EARTH_ACTIVE, DRAGON, DRAGON_SHIELD] {
-            scene.set_variable(key, 0.)?;
-        }
     }
     scene.add_trigger(listener(
         BattleEvent::ActionEnd,

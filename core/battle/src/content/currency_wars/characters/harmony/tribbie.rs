@@ -3,7 +3,7 @@
 use crate::{
     content::characters::{
         harmony::tribbie::{add, base_rules, common, count, hit, RankFour, FOLLOW, ULT},
-        n, set, var,
+        n,
     },
     content::currency_wars::height,
     content::prelude::*,
@@ -16,13 +16,10 @@ const DAMAGE: ModifierKey = ModifierKey::new("tribbie.back.damage");
 
 /// 每次获得零件都按当前星级截断。
 fn gain(amount: f64, cap: f64) -> Effect {
-    set(
-        PARTS.name(),
-        Expr::Minimum {
-            left: n(cap).into(),
-            right: add(var(PARTS.name()), amount).into(),
-        },
-    )
+    PARTS.set(Expr::Minimum {
+        left: n(cap).into(),
+        right: add(PARTS.read(), amount).into(),
+    })
 }
 
 /// 安装时由 CharacterSetup 绑定当前缇宝为监听者。
@@ -136,7 +133,7 @@ pub(crate) fn install(
         Effect::PreselectedVolley {
             count: Expr::Floor {
                 value: Expr::Multiply {
-                    left: var(PARTS.name()).into(),
+                    left: PARTS.read().into(),
                     right: n(0.5).into(),
                 }
                 .into(),
@@ -156,7 +153,7 @@ pub(crate) fn install(
                 AttackType::Insert,
             ),
         },
-        set(PARTS.name(), n(0.)),
+        PARTS.set(n(0.)),
     ]);
     common(scene, input, team, rules)
 }

@@ -1,46 +1,33 @@
 //! 4.7 S2 刃 120502。TurnBasedGameData dfdfe3337，GridFightRoleStar、
 //! GridFightFrontSkill 03/04/98/99 和 Avatar_GridFight_S2_Ren_00_Ability。
-use std::collections::BTreeMap;
 
 use crate::{
     content::characters::destruction::blade as base,
     content::prelude::{
         priority, Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild,
         CharacterSetup, Comparison, Condition, Effect, HpStepBonus, LimitScope, RequestKind,
-        SupportCost, Target, Trigger,
+        SupportCost, Target, Trigger, VariableKey,
     },
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
+use base::CHARGE;
+
 const CHARGE_LIMIT_KEY: u32 = 12050204;
-const CHARGE: &str = "blade.charge";
-const LEFT: &str = "blade.extra_remaining";
+const LEFT: VariableKey = VariableKey::new(2, "blade.extra_remaining");
 const EXTRA: &str = "blade.extra";
 const NORMAL: &str = "blade.charged";
 
 fn number(value: f64) -> Expr {
     Expr::Constant { value }
 }
-fn read(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
-    }
-}
-fn change(key: &str, delta: f64) -> Effect {
-    set(
-        key,
-        Expr::Add {
-            left: Box::new(read(key)),
-            right: Box::new(number(delta)),
-        },
-    )
+fn change(key: VariableKey, delta: f64) -> Effect {
+    key.set(Expr::Add {
+        left: Box::new(key.read()),
+        right: Box::new(number(delta)),
+    })
 }
 fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
@@ -49,9 +36,9 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn compare(key: &str, comparison: Comparison, value: f64) -> Condition {
+fn compare(key: VariableKey, comparison: Comparison, value: f64) -> Condition {
     Condition::Compare {
-        left: read(key),
+        left: key.read(),
         comparison,
         right: number(value),
     }
@@ -106,7 +93,6 @@ fn charge(limit: f64) -> Effect {
 
 pub(crate) struct BladeFront {
     pub(crate) support: SupportCost,
-    pub(crate) variables: BTreeMap<String, f64>,
     pub(crate) damage_id: String,
     pub(crate) damage: ModifierDefinition,
     pub(crate) actions: [Action; 2],
@@ -143,7 +129,7 @@ fn build_front(owner: &str, input: &CharacterBuild) -> Result<BladeFront, String
             }),
             max_hp_fraction: 0.25,
         },
-        variables: BTreeMap::from([(CHARGE.into(), 0.0), (LEFT.into(), 2.0)]),
+        // 两项计数都由角色装配时登记，天赋包沿用装配接口的空表。
         damage: ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
@@ -165,7 +151,7 @@ fn build_front(owner: &str, input: &CharacterBuild) -> Result<BladeFront, String
             ]
         },
         triggers: [
-            trigger(BattleEvent::TurnStart, vec![set(LEFT, number(2.0))]),
+            trigger(BattleEvent::TurnStart, vec![LEFT.set(number(2.0))]),
             trigger(BattleEvent::HpLost, on_loss(damage_id.clone(), limit)),
         ],
         charged: base::charged_watch(limit, NORMAL),
@@ -200,7 +186,7 @@ fn pursuit(input: &CharacterBuild, id: &str, ratio: f64) -> Action {
     }
     effects.push(Effect::AttackFinish);
     if id == NORMAL {
-        effects.extend([set(CHARGE, number(0.)), base::consume(0.1)]);
+        effects.extend([CHARGE.set(number(0.)), base::consume(0.1)]);
     }
     // S2 两个追击分支仅挂载 B3 增伤，均无常规强化版的 ModifySPNew 额外回能。
     Action {
@@ -282,6 +268,7 @@ pub(crate) fn install(
     // 减伤转化在开场增益档生效，秘技在后续伤害档读取。
     install_reduction(scene)?;
     base::install(scene, input, true)?;
+    scene.set_variable(LEFT, 2.)?;
     let kit = build_front(&owner, input)?;
     scene.install_blade_front_talents(kit)?;
     scene.add_action(ultimate(input, multiplier));

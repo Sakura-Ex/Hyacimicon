@@ -3,12 +3,12 @@ use crate::{content::characters::n, content::prelude::*, expression::Expression 
 use Target::{ContextTarget, EventTarget, SelfUnit};
 
 pub(crate) const KNOT: &str = "acheron.knot";
-pub(crate) const OVERFLOW: &str = "acheron.overflow";
-pub(super) const ACTIVE: &str = "acheron.in_ultimate";
-const TECHNIQUE: &str = "acheron.technique_attack";
+pub(crate) const OVERFLOW: VariableKey = VariableKey::new(0, "acheron.overflow");
+pub(super) const ACTIVE: VariableKey = VariableKey::new(1, "acheron.in_ultimate");
+const TECHNIQUE: VariableKey = VariableKey::new(2, "acheron.technique_attack");
 const DEBUFF_SCORE: &str = "acheron.debuff_score";
-const DEBUFF_PENDING: &str = "acheron.debuff_pending";
-const PENDING: &str = "acheron.pending_knots";
+const DEBUFF_PENDING: VariableKey = VariableKey::new(3, "acheron.debuff_pending");
+const PENDING: VariableKey = VariableKey::new(4, "acheron.pending_knots");
 
 pub(super) fn read(target: Target, key: &str) -> Expr {
     Expr::TargetVariable {
@@ -101,14 +101,10 @@ fn receive(input: &CharacterBuild, amount: f64, mut accepted: Vec<Effect>) -> Ve
     accepted.push(charge(n(1.)));
     let mut overflow = vec![];
     if input.traces.b1 {
-        overflow.push(set(
-            SelfUnit,
-            OVERFLOW,
-            Expr::Minimum {
-                left: n(3.).into(),
-                right: add(read(SelfUnit, OVERFLOW), n(1.)).into(),
-            },
-        ));
+        overflow.push(OVERFLOW.set(Expr::Minimum {
+            left: n(3.).into(),
+            right: add(OVERFLOW.read_or(0.), n(1.)).into(),
+        }));
     }
     vec![Effect::Repeat {
         count: n(amount),
@@ -139,7 +135,7 @@ fn gain_scored(input: &CharacterBuild, amount: f64, key: &str) -> Effect {
         else_effects: receive(
             input,
             amount,
-            vec![set(SelfUnit, PENDING, add(read(SelfUnit, PENDING), n(1.)))],
+            vec![PENDING.set(add(PENDING.read_or(0.), n(1.)))],
         ),
     }
 }
@@ -150,12 +146,12 @@ pub(super) fn listen_for_pending(scene: &mut CharacterSetup<'_>) {
         Condition::All {
             conditions: vec![
                 Condition::Compare {
-                    left: read(SelfUnit, PENDING),
+                    left: PENDING.read_or(0.),
                     comparison: Comparison::Greater,
                     right: n(0.),
                 },
                 Condition::Compare {
-                    left: read(SelfUnit, ACTIVE),
+                    left: ACTIVE.read_or(0.),
                     comparison: Comparison::Equal,
                     right: n(0.),
                 },
@@ -171,19 +167,19 @@ pub(super) fn listen_for_pending(scene: &mut CharacterSetup<'_>) {
 
 fn distribute() -> Effect {
     let mut assign = vec![Effect::Repeat {
-        count: read(SelfUnit, PENDING),
+        count: PENDING.read_or(0.),
         effects: mark(ContextTarget, n(1.)),
     }];
-    assign.push(set(SelfUnit, PENDING, n(0.)));
-    when_positive(read(SelfUnit, PENDING), vec![select(false, assign)])
+    assign.push(PENDING.set(n(0.)));
+    when_positive(PENDING.read_or(0.), vec![select(false, assign)])
 }
 
 pub(super) fn finish() -> Vec<Effect> {
     vec![
-        set(SelfUnit, ACTIVE, n(0.)),
-        set(SelfUnit, PENDING, read(SelfUnit, OVERFLOW)),
-        charge(read(SelfUnit, OVERFLOW)),
-        set(SelfUnit, OVERFLOW, n(0.)),
+        ACTIVE.set(n(0.)),
+        PENDING.set(OVERFLOW.read_or(0.)),
+        charge(OVERFLOW.read_or(0.)),
+        OVERFLOW.set(n(0.)),
         distribute(),
     ]
 }
@@ -192,7 +188,7 @@ pub(super) fn finish() -> Vec<Effect> {
 // 候选加 10，超过集真赤上限 9。若候选全部退场，回退到全场层数最高者。
 fn settle_debuff(input: &CharacterBuild) -> Effect {
     when_positive(
-        read(SelfUnit, DEBUFF_PENDING),
+        DEBUFF_PENDING.read_or(0.),
         vec![
             Effect::WithTargets {
                 selection: TargetSelection::new(TargetSide::Opposing),
@@ -203,7 +199,7 @@ fn settle_debuff(input: &CharacterBuild) -> Effect {
                 )],
             },
             gain_scored(input, 1., DEBUFF_SCORE),
-            set(SelfUnit, DEBUFF_PENDING, n(0.)),
+            DEBUFF_PENDING.set(n(0.)),
             // 评分只对本次行动有效，切阶段中的目标也要清零。
             set(Target::EnemyField, DEBUFF_SCORE, n(0.)),
         ],
@@ -213,14 +209,21 @@ fn settle_debuff(input: &CharacterBuild) -> Effect {
 // 秘技的开波攻击没有普通 ActionStart / ActionEnd。仅包住实际攻击，
 // 让同一波次入场时四魂施加的易伤留在计数窗口之外。
 pub(super) fn technique(input: &CharacterBuild, attack: Vec<Effect>) -> Vec<Effect> {
-    let mut effects = vec![set(SelfUnit, TECHNIQUE, n(1.))];
+    let mut effects = vec![TECHNIQUE.set(n(1.))];
     effects.extend(attack);
-    effects.push(set(SelfUnit, TECHNIQUE, n(0.)));
+    effects.push(TECHNIQUE.set(n(0.)));
     effects.push(settle_debuff(input));
     effects
 }
 
-pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
+pub(super) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+) -> Result<(), String> {
+    // 集真赤和选敌评分写在各敌人身上，黄泉本人保存待分配层数与施放进度。
+    for key in [OVERFLOW, ACTIVE, TECHNIQUE, DEBUFF_PENDING, PENDING] {
+        scene.declare_variable(key)?;
+    }
     let trigger = |event, subject, effects| Trigger {
         event,
         subject,
@@ -233,7 +236,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     };
     let mut opening = vec![
         // 初始残梦由专属资源配置提供，战斗开始时分配对应的集真赤。
-        set(SelfUnit, PENDING, balance()),
+        PENDING.set(balance()),
         distribute(),
     ];
     if input.traces.b1 {
@@ -255,11 +258,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
             vec![when_positive(
                 read(EventTarget, KNOT),
                 vec![
-                    set(
-                        SelfUnit,
-                        PENDING,
-                        add(read(SelfUnit, PENDING), read(EventTarget, KNOT)),
-                    ),
+                    PENDING.set(add(PENDING.read_or(0.), read(EventTarget, KNOT))),
                     set(EventTarget, KNOT, n(0.)),
                     distribute(),
                 ],
@@ -277,7 +276,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
                             conditions: vec![
                                 Condition::InAction,
                                 Condition::Compare {
-                                    left: read(SelfUnit, TECHNIQUE),
+                                    left: TECHNIQUE.read_or(0.),
                                     comparison: Comparison::Equal,
                                     right: n(1.),
                                 },
@@ -287,7 +286,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
                             condition: Condition::EventTargetInTeam.into(),
                         },
                         Condition::Compare {
-                            left: read(SelfUnit, ACTIVE),
+                            left: ACTIVE.read_or(0.),
                             comparison: Comparison::Equal,
                             right: n(0.),
                         },
@@ -295,7 +294,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
                 },
                 then_effects: vec![
                     set(EventTarget, DEBUFF_SCORE, n(10.)),
-                    set(SelfUnit, DEBUFF_PENDING, n(1.)),
+                    DEBUFF_PENDING.set(n(1.)),
                 ],
                 else_effects: vec![],
             }],
@@ -309,4 +308,5 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
         ));
     }
     scene.add_triggers(rules);
+    Ok(())
 }

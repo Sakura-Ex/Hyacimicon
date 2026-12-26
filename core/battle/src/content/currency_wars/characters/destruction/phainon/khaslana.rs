@@ -18,18 +18,6 @@ fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn var(key: VariableKey) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-
-fn set(key: VariableKey, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
-    }
-}
-
 fn hit(input: &CharacterBuild, ratio: Expr, stance: f64, target: Target) -> Vec<Effect> {
     attack_hit(
         Element::Physical,
@@ -56,19 +44,16 @@ fn skill(input: &CharacterBuild, i: usize) -> Action {
         effects: hit(input, n(bounce), 10. / 3., Target::ContextTarget),
     }];
     // Phase02 弹射后才统计存活目标。最后一个目标的序号就是均分人数。
-    effects.push(set(COUNT, n(1.)));
+    effects.push(COUNT.set(n(1.)));
     effects.push(Effect::WithEnemyTargets {
         selection: EnemyTargetSelection::All,
-        effects: vec![set(
-            COUNT,
-            Expr::TargetContext {
-                field: TargetContextField::TargetIndex,
-            },
-        )],
+        effects: vec![COUNT.set(Expr::TargetContext {
+            field: TargetContextField::TargetIndex,
+        })],
     });
     let ratio = Expr::Divide {
         left: n(finish).into(),
-        right: var(COUNT).into(),
+        right: COUNT.read().into(),
     };
     effects.extend(hit(input, ratio, 20., Target::AllEnemies));
     effects.push(Effect::AttackFinish);
@@ -89,6 +74,7 @@ pub(super) fn install(
     input: &CharacterBuild,
     i: usize,
 ) -> Result<(), String> {
+    // 后台形态沿用阵容实例。更换攻击目标时，计数和伤害仍由本人读写。
     scene.set_variable(COUNT, 0.)?;
     if input.eidolons >= 6 {
         scene.set_variable(DAMAGE, 0.)?;
@@ -200,19 +186,16 @@ pub(super) fn install(
         let listen =
             |event, effect| trigger(event, Some(owner.clone()), Some(SKILL.into()), vec![effect]);
         scene.add_triggers([
-            listen(BattleEvent::AttackStart, set(DAMAGE, n(0.))),
+            listen(BattleEvent::AttackStart, DAMAGE.set(n(0.))),
             listen(
                 BattleEvent::Hit,
-                set(
-                    DAMAGE,
-                    Expr::Add {
-                        left: var(DAMAGE).into(),
-                        right: Expr::Event {
-                            field: EventValue::Damage,
-                        }
-                        .into(),
-                    },
-                ),
+                DAMAGE.set(Expr::Add {
+                    left: DAMAGE.read().into(),
+                    right: Expr::Event {
+                        field: EventValue::Damage,
+                    }
+                    .into(),
+                }),
             ),
             listen(
                 BattleEvent::AfterAttack,
@@ -225,7 +208,7 @@ pub(super) fn install(
                     },
                     effects: vec![Effect::TrueDamage {
                         amount: Expr::Multiply {
-                            left: var(DAMAGE).into(),
+                            left: DAMAGE.read().into(),
                             right: n(0.36).into(),
                         },
                         target: Target::ContextTarget,

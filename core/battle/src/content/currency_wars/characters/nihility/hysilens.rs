@@ -12,9 +12,7 @@ use crate::{
     content::characters::{
         n,
         nihility::hysilens::{self as base, Rates},
-        set,
         support::*,
-        var,
     },
     content::prelude::*,
     expression::Expression as Expr,
@@ -45,12 +43,12 @@ fn install_growth(
         _ => return Err("Hysilens chimera 503 requires 0 to 3 stars".into()),
     };
     scene.set_variable(ULTIMATES, f64::from(team.hysilens_ultimates))?;
-    let count = var(ULTIMATES.name());
+    let count = ULTIMATES.read();
     let next = Expr::Add {
         left: count.clone().into(),
         right: n(1.).into(),
     };
-    let mut effects = vec![set(ULTIMATES.name(), next)];
+    let mut effects = vec![ULTIMATES.set(next)];
     if refund > 0. {
         effects.push(Effect::Energy {
             target: Target::SelfUnit,

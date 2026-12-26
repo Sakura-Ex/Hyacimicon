@@ -29,7 +29,7 @@ pub(in super::super) struct Weaver {
 impl Weaver {
     /// 反序列化的场景可以绕过组装入口，建场时核对角色、衣匠和动作绑定。
     pub(super) fn prepare(scene: &Scenario, rules: &CharacterRules) -> Result<Vec<Self>, String> {
-        // 只在建场时解析一次。联动回调和投影快照共用同一组键。
+        // 织线投影到敌人，速度层数投影到主人和衣匠。建场时解析快照与联动回调共用的键。
         for key in [&COUNTDOWN, &WEAVE, &THREAD, &SPEED_STACKS, &EDGE, &LAYERS] {
             LazyLock::force(key);
         }

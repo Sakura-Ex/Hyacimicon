@@ -100,18 +100,6 @@ fn remove(id: ModifierKey) -> Effect {
     }
 }
 
-fn charge(value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-
-fn charges() -> Expr {
-    Expr::Variable { key: CHARGE.into() }
-}
-
 fn conditional(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
         condition,
@@ -261,7 +249,7 @@ fn basic(input: &CharacterBuild, rules: &Rules, key @ BasicKey(cost): BasicKey) 
     }
     if pierce {
         effects.push(remove(PIERCE));
-        effects.push(charge(n(0.)));
+        effects.push(CHARGE.set(n(0.)));
     }
     effects.push(Effect::AttackFinish);
     Action {
@@ -312,21 +300,9 @@ fn ultimate(input: &CharacterBuild, rules: &Rules) -> Action {
     }
 }
 
-fn spent() -> Expr {
-    Expr::Variable { key: SPENT.into() }
-}
-
-fn set_spent(value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: SPENT.into(),
-        target: SelfUnit,
-        value,
-    }
-}
-
 fn ex_attack_ready() -> Condition {
     Condition::Compare {
-        left: spent(),
+        left: SPENT.read(),
         comparison: Comparison::GreaterEqual,
         right: n(EX_ATTACK_COST),
     }
@@ -368,8 +344,8 @@ fn ex_attack(input: &CharacterBuild) -> Action {
         energy_cost: 0.,
         energy_gain: 0.,
         effects: vec![
-            set_spent(Expr::Subtract {
-                left: Box::new(spent()),
+            SPENT.set(Expr::Subtract {
+                left: Box::new(SPENT.read()),
                 right: Box::new(n(EX_ATTACK_COST)),
             }),
             add(EX_BONUS, 1.),
@@ -487,8 +463,8 @@ pub(crate) fn install_with(
             Some(3),
         )?;
         scene.set_variable(SPENT, 0.)?;
-        let payment = set_spent(Expr::Add {
-            left: Box::new(spent()),
+        let payment = SPENT.set(Expr::Add {
+            left: Box::new(SPENT.read()),
             right: Box::new(Expr::Event {
                 field: EventValue::ResourceAmount,
             }),
@@ -523,7 +499,7 @@ pub(crate) fn install_with(
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
-            vec![set_spent(n(0.))],
+            vec![SPENT.set(n(0.))],
         ));
     }
     if input.traces.b1 {
@@ -559,7 +535,7 @@ pub(crate) fn install_with(
                 Property::ElementResistancePenetration(IMG),
                 Expr::Multiply {
                     left: Box::new(n(0.2)),
-                    right: Box::new(charges()),
+                    right: Box::new(CHARGE.read()),
                 },
             )),
             1,
@@ -568,7 +544,7 @@ pub(crate) fn install_with(
         let next = Expr::Minimum {
             left: Box::new(n(3.)),
             right: Box::new(Expr::Add {
-                left: Box::new(charges()),
+                left: Box::new(CHARGE.read()),
                 right: Box::new(n(1.)),
             }),
         };
@@ -584,13 +560,13 @@ pub(crate) fn install_with(
                         },
                     ],
                 },
-                vec![charge(next)],
+                vec![CHARGE.set(next)],
             )],
         ));
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
-            vec![charge(n(0.))],
+            vec![CHARGE.set(n(0.))],
         ));
     }
     let max_cost = 3u8

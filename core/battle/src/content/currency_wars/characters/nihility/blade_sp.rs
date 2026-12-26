@@ -141,20 +141,13 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
     Ok(())
 }
 
-const CHARGE: &str = "blade_sp.back.charge";
+const CHARGE: VariableKey = VariableKey::new(0, "blade_sp.back.charge");
 const FOLLOW: &str = "blade_sp.back.follow";
-fn charge() -> Expr {
-    Expr::Variable { key: CHARGE.into() }
-}
 fn change(delta: f64) -> Effect {
-    Effect::SetDynamicValue {
-        key: CHARGE.into(),
-        target: SelfUnit,
-        value: Expr::Add {
-            left: charge().into(),
-            right: n(delta).into(),
-        },
-    }
+    CHARGE.set(Expr::Add {
+        left: CHARGE.read().into(),
+        right: n(delta).into(),
+    })
 }
 fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
@@ -356,10 +349,11 @@ fn install_back(
     );
 
     scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
-    scene.set_value(CHARGE.into(), 0.);
+    // 后台单独装配追击，与前台充能分属不同形态，可复用 0 号槽。
+    scene.set_variable(CHARGE, 0.)?;
     // 后台常驻结界，追击不耗血，按后台独立充能判断。
     let charged = Condition::Compare {
-        left: charge(),
+        left: CHARGE.read(),
         comparison: Comparison::GreaterEqual,
         right: n(base::follow_up_cost(rank)),
     };

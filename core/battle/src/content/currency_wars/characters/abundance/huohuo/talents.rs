@@ -7,37 +7,22 @@ use crate::{
 };
 use Target::{ContextTarget, SelfUnit};
 
-const CHARMS: &str = "huohuo.back.charms";
-const GRANTED: &str = "huohuo.back.granted";
-const CLEANSES: &str = "huohuo.back.cleanses";
-const REVIVES: &str = "huohuo.back.revives";
+const CHARMS: VariableKey = VariableKey::new(0, "huohuo.back.charms");
+const GRANTED: VariableKey = VariableKey::new(1, "huohuo.back.granted");
+const CLEANSES: VariableKey = VariableKey::new(2, "huohuo.back.cleanses");
+const REVIVES: VariableKey = VariableKey::new(3, "huohuo.back.revives");
 const RANK4: &str = "huohuo.back.rank4";
 
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
+fn change(key: VariableKey, delta: f64) -> Effect {
+    key.set(Expr::Add {
+        left: key.read().into(),
+        right: n(delta).into(),
+    })
 }
 
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-
-fn change(key: &str, delta: f64) -> Effect {
-    set(
-        key,
-        Expr::Add {
-            left: var(key).into(),
-            right: n(delta).into(),
-        },
-    )
-}
-
-fn available(key: &str) -> Condition {
+fn available(key: VariableKey) -> Condition {
     Condition::Compare {
-        left: var(key),
+        left: key.read(),
         comparison: Comparison::Greater,
         right: n(0.),
     }
@@ -47,7 +32,7 @@ fn available(key: &str) -> Condition {
 pub(super) fn ultimate(input: &CharacterBuild) -> Vec<Effect> {
     vec![when(
         Condition::Compare {
-            left: var(GRANTED),
+            left: GRANTED.read(),
             comparison: Comparison::Less,
             right: n(f64::from(input.stars) + 1.),
         },
@@ -128,7 +113,7 @@ fn front_character() -> Condition {
     }
 }
 
-fn protect(key: &str, effects: Vec<Effect>) -> Effect {
+fn protect(key: VariableKey, effects: Vec<Effect>) -> Effect {
     when(
         Condition::All {
             conditions: vec![
@@ -163,9 +148,7 @@ pub(super) fn install(
         (CLEANSES, 6.),
         (REVIVES, if rank2 { 2. } else { 0. }),
     ] {
-        if scene.set_value(key.into(), value).is_some() {
-            return Err(format!("conflicting Huohuo variable {key}"));
-        }
+        scene.set_variable(key, value)?;
     }
     let mut opening = vec![];
     if input.eidolons >= 4 {
@@ -178,7 +161,7 @@ pub(super) fn install(
         )?;
         opening.push(apply(RANK4, SelfUnit));
     }
-    let mut reset = trigger(BattleEvent::ActionEnd, vec![set(CLEANSES, n(6.))]);
+    let mut reset = trigger(BattleEvent::ActionEnd, vec![CLEANSES.set(n(6.))]);
     reset.subject = Some(scene.owner().into());
     reset.action = Some(ULT.into());
     scene.add_trigger(reset);

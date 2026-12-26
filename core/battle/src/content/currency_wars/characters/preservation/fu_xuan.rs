@@ -3,7 +3,7 @@
 use crate::{
     content::characters::preservation::fu_xuan::{
         self as base, add, apply, compare, conflict, define, definition, health, listen, mul, n,
-        prop, set, var, when, GUARD, MATRIX, POINTS,
+        prop, when, GUARD, HP, MATRIX, POINTS,
     },
     content::currency_wars::height,
     content::prelude::*,
@@ -41,7 +41,7 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
         .set_insert_ability_priority(RESCUE, InsertAbilityPriority::HealAlly)
         .keep_unselectable_target = true;
     scene.add_persistent_listener(
-        compare(var(POINTS), Comparison::Greater, n(0.)),
+        compare(POINTS.read_or(0.), Comparison::Greater, n(0.)),
         PersistentResponse::Ordered {
             action: RESCUE.into(),
             kind: RequestKind::InsertEffects,
@@ -75,7 +75,7 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
     Ok(Action::insert_effects(
         RESCUE,
         vec![
-            set(POINTS, add(var(POINTS), n(-1.))),
+            POINTS.set(add(POINTS.read_or(0.), n(-1.))),
             heal(Target::AbilityTarget),
             Effect::WithTargets {
                 selection: TargetSelection {
@@ -120,7 +120,7 @@ fn opening(
     let mut team = vec![
         PropertyChange {
             property: Property::MaxHpFlat,
-            value: var("fu_xuan.hp_bonus"),
+            value: HP.read_or(0.),
         },
         prop(Property::DamageBonus, [0.1, 0.2, 0.3][i] + 0.1 * layers),
         prop(Property::Bonus(Attribute::CritRate), 0.12),
@@ -145,11 +145,8 @@ fn opening(
     scene.add_opening(
         priority::EnterBattle::CharacterBuff,
         vec![
-            set(POINTS, n(f64::from(b.stars))),
-            set(
-                "fu_xuan.hp_bonus",
-                mul(Expr::MaxHp, [0.03, 0.06, 0.09][i] + 0.03 * layers),
-            ),
+            POINTS.set(n(f64::from(b.stars))),
+            HP.set(mul(Expr::MaxHp, [0.03, 0.06, 0.09][i] + 0.03 * layers)),
             apply(TEAM, AllAllies),
             apply(REGEN, SelfUnit),
             front(line.clone()),

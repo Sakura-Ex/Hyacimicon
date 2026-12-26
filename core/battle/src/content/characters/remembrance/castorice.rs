@@ -2,8 +2,7 @@
 //! AvatarRankConfig 装配主人与死龙。新蕊、死龙生命与溢出记录均以生命点数计量。
 use crate::{
     content::characters::{
-        n, remembrance::cyrene::blessings::castorice as blessing, set,
-        skill_growth_steps as growth, var,
+        n, remembrance::cyrene::blessings::castorice as blessing, skill_growth_steps as growth,
     },
     content::prelude::*,
     elements::Element,

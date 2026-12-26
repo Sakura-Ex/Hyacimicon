@@ -20,7 +20,7 @@ const ULT_BUFF: ModifierKey = ModifierKey::new(ULT.name());
 /// 两种形态共用的承负，供自动战技识别带印目标。
 pub(crate) const BURDEN: ModifierKey = ModifierKey::new("hanya.burden");
 const CURRENT_TURN: ModifierKey = ModifierKey::new("hanya.current_turn");
-/// 敌人分别记录承负的奇偶进度与回点额度，寒鸦自己记录一魂是否已触发。
+/// 承负的奇偶进度与回点额度按敌人分别记录。跨目标读写使用字段键，槽号仅在寒鸦本人登记后有效。
 const HITS: VariableKey = VariableKey::new(0, "hanya.burden_hits");
 const REMAINING: VariableKey = VariableKey::new(1, "hanya.burden_remaining");
 const TALENT: ModifierKey = ModifierKey::new("hanya.talent");
@@ -354,11 +354,13 @@ pub(crate) fn common(
         ],
     ));
     if input.eidolons >= 1 {
+        // 击杀者可以是队友，一魂每回合的触发次数由寒鸦本人记录。
+        scene.declare_variable(ADVANCED)?;
         scene.add_trigger(trigger(
             scene,
             BattleEvent::TurnStart,
             true,
-            vec![set(ADVANCED, SelfUnit, n(0.))],
+            vec![ADVANCED.set(n(0.))],
         ));
         scene.add_trigger(trigger(
             scene,
@@ -368,11 +370,15 @@ pub(crate) fn common(
                 Condition::All {
                     conditions: vec![
                         has(r.kill_buff, EventSource),
-                        compare(ADVANCED, SelfUnit, Comparison::Equal, 0.),
+                        Condition::Compare {
+                            left: ADVANCED.read_or(0.),
+                            comparison: Comparison::Equal,
+                            right: n(0.),
+                        },
                     ],
                 },
                 vec![
-                    set(ADVANCED, SelfUnit, n(1.)),
+                    ADVANCED.set(n(1.)),
                     Effect::Advance {
                         fraction: 0.15,
                         target: SelfUnit,

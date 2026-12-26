@@ -111,11 +111,11 @@ fn ultimate(b: &CharacterBuild, kit: &Kit) -> Action {
     effects.extend(ledger::split(area));
     effects.push(Effect::AttackFinish);
     let retained = if b.eidolons >= 6 {
-        mul(n(0.2), read(RECORD))
+        mul(n(0.2), RECORD.read())
     } else {
         n(0.)
     };
-    effects.push(set(RECORD, retained));
+    effects.push(RECORD.set(retained));
     Action {
         energy_cost: 130.,
         ..action(ULTIMATE, ActionKind::Ultimate, 5., effects)
@@ -124,7 +124,7 @@ fn ultimate(b: &CharacterBuild, kit: &Kit) -> Action {
 
 /// 一魂攻击加成从本次追击首段生效。四段共用一次回能。
 fn follow(b: &CharacterBuild, kit: &Kit) -> Action {
-    let mut effects = vec![set(USED, n(1.)), set(PENDING, n(0.))];
+    let mut effects = vec![USED.set(n(1.)), PENDING.set(n(0.))];
     if b.eidolons >= 1 {
         effects.push(apply(E1, SelfUnit));
     }
