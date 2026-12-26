@@ -25,14 +25,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn deploy_single_use_summon(
         &mut self,
         owner: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         immediate: bool,
     ) -> Result<(), String> {
         let mut template = None;
         for (index, summon) in self.summons.iter().enumerate() {
             let axis = summon.axis;
             if self.axes[axis].unit() != owner
-                || summon.action.id != action
+                || Some(summon.action.id.as_str()) != action.action()
                 || !matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
             {
                 continue;
@@ -57,7 +57,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
         }
-        let summon = template.ok_or_else(|| format!("missing single-use summon {action}"))?;
+        let summon = template.ok_or_else(|| format!("missing single-use summon {action:?}"))?;
         self.enqueue_summon(owner, summon)
     }
 
@@ -118,7 +118,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn shift_axis(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         axis: usize,
         fraction: f64,
         next: bool,
@@ -166,7 +166,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             "advance",
             self.trace_actor(_actor, _summon),
             Some(TraceAxis(axis)),
-            Some(_action),
+            Some(_action.label()),
             Some(self.axes[axis].remaining),
             None,
         );
@@ -185,7 +185,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn apply_effects(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
         self.for_each_active(actor, effects, |state, effect| {
@@ -297,7 +297,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn for_each_effect_target(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         mut run: impl FnMut(&mut Self, usize) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -313,7 +313,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn apply_selected_targets(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         mut targets: Targets,
         mut frame: state::TargetFrame,
         effects: &[Effect],
@@ -338,7 +338,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn apply_to_context_target(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: usize,
         target_index: usize,
         effects: &[Effect],
@@ -354,7 +354,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn apply_effect(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
         if self.effect_depth == 0 {
@@ -397,7 +397,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn state_targets(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
         if target == Target::SelfUnit
@@ -430,7 +430,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn apply_effect_inner(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
         if !self.attack.is_current(actor, self.event_depth) && attack::starts_attack(effect) {
@@ -527,7 +527,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::DeploySingleUseSummon {
                 action: ref id,
                 immediate,
-            } => self.deploy_single_use_summon(actor, id, immediate)?,
+            } => self.deploy_single_use_summon(actor, id.into(), immediate)?,
             Effect::ControlSummon {
                 ref id,
                 active,
@@ -684,7 +684,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     "advance",
                     actor,
                     Some(Source::Axis(index)),
-                    Some(action),
+                    Some(action.label()),
                     Some(self.axes[index].remaining),
                     None,
                 );
@@ -850,7 +850,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         "enemy_timeline_suspension_start",
                         actor,
                         None,
-                        Some(action),
+                        Some(action.label()),
                         Some(duration_av),
                         None
                     );
@@ -863,7 +863,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     &format!("{}_scope_enter", scope.name()),
                     actor,
                     Some(actor),
-                    Some(action),
+                    Some(action.label()),
                     None,
                     None,
                 );
@@ -874,7 +874,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     &format!("{}_scope_exit", scope.name()),
                     actor,
                     Some(actor),
-                    Some(action),
+                    Some(action.label()),
                     None,
                     None,
                 );
@@ -1572,7 +1572,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         "speed",
                         self.trace_actor(actor, self.self_summon(target)),
                         Some(TraceAxis(axis)),
-                        Some(action),
+                        Some(action.label()),
                         Some(value),
                         None,
                     );

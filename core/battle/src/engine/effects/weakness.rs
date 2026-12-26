@@ -82,7 +82,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         owner: usize,
         before: u8,
-        action: Option<&str>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
     ) {
         let after = self.attached_mask(owner);
         if after != before {
@@ -94,7 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn record_expired_weaknesses(
         &mut self,
         expired: &[(Source, ModifierId)],
-        action: Option<&str>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
     ) {
         let sources = &self.input.mechanics.modifier_weaknesses;
         if sources.is_empty() {
@@ -119,7 +119,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    fn emit_weakness_count(&mut self, owner: usize, attached: u8, action: Option<&str>) {
+    fn emit_weakness_count(
+        &mut self,
+        owner: usize,
+        attached: u8,
+        action: Option<crate::engine::EffectOrigin<'_>>,
+    ) {
         if let Some(natural) = self
             .input
             .mechanics
@@ -132,7 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "weakness_count",
                 owner,
                 Some(owner),
-                action,
+                action.map(EffectOrigin::label),
                 Some(f64::from(all.count_ones())),
                 None
             );

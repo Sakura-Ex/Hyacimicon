@@ -13,7 +13,7 @@ pub(in crate::engine) enum HitKind {
 pub(in crate::engine) struct HitContext<'a> {
     pub actor: usize,
     pub victim: usize,
-    pub action: &'a str,
+    pub action: crate::engine::EffectOrigin<'a>,
     pub kind: HitKind,
     pub basic: bool,
     pub input: math::DamageInput,
@@ -114,9 +114,10 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 self.memosprite_owner(hit.actor).unwrap_or(hit.actor)
             };
-            static COUNT: std::sync::LazyLock<crate::variables::ValueKey> =
-                std::sync::LazyLock::new(|| CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT.into());
-            if let Some(&count) = self.units[owner].dynamic_values.get(&COUNT) {
+            if let Some(&count) = self.units[owner]
+                .dynamic_values
+                .get(&self.builtin_keys.equipment_count)
+            {
                 let pieces = count.min(3.) as u8;
                 if pieces > 0 {
                     hit.factor *=
@@ -140,7 +141,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "lucky_hit",
                 hit.actor,
                 Some(hit.victim),
-                Some(hit.action),
+                Some(hit.action.label()),
                 Some(multiplier),
                 None
             );

@@ -22,7 +22,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn trait_hit(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: Element,
         amount: f64,
         target: Target,
@@ -81,7 +81,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn elation_hit(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: Element,
         ratio: f64,
         sequence: DamageSequence,
@@ -101,7 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn elation_hit_at(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: Element,
         (ratio, points): (f64, f64),
         sequence: DamageSequence,
@@ -150,7 +150,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn with_damage_element(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: DamageElement,
         attack_type: AttackType,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -164,7 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
             &format!("damage_element_{}", element.name()),
             actor,
             self.context_target,
-            Some(action),
+            Some(action.label()),
             None,
             None,
         );
@@ -181,7 +181,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn prefer_unhit_target(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         seen: impl Fn(usize) -> bool,
     ) -> Result<Option<(usize, bool)>, String> {
         // 随机抽取沿用入场顺序，群体效果的阵位排序不改变同一随机种子的落点。
@@ -208,7 +208,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn bounce(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hits: u8,
         selection: BounceSelection,
         repeat_factor: f64,
@@ -313,7 +313,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn hit_targets<const DAMAGE: bool>(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         hit_index: usize,
         run: impl Fn(&mut Self, &mut combat::DamageBatch) -> Result<(), String>,

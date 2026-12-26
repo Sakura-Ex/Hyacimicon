@@ -94,7 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         id: IndependentId,
         target: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         let Some(rule) = self.units[target].spec.revival else {
             return Ok(false);
@@ -116,7 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
             "revival_av_penalty",
             target,
             Some(target),
-            Some(action),
+            Some(action.label()),
             Some(applied),
             None
         );

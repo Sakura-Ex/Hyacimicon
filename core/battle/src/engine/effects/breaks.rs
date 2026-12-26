@@ -145,7 +145,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn reduce_toughness(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         amount: f64,
         target: Target,
         mode: Reduction,
@@ -260,7 +260,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "break",
                 actor,
                 Some(recipient),
-                Some(action),
+                Some(action.label()),
                 None,
                 None
             );
@@ -312,7 +312,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: Element,
         ratio: f64,
         profile: BreakDamage,
@@ -483,7 +483,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         s: Snapshot,
     ) -> Result<(), String> {
         let element = s.element;
@@ -616,13 +616,19 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let id = self.modifier_index[key].name;
-            let amount =
-                self.break_amount(actor, victim, id, element, base, BreakPhase::Periodic)?;
+            let amount = self.break_amount(
+                actor,
+                victim,
+                id.into(),
+                element,
+                base,
+                BreakPhase::Periodic,
+            )?;
             let (mut report, broken) = self.apply_damage(
                 HitKind::Break,
                 actor.into(),
                 victim,
-                id,
+                id.into(),
                 DamageResult::plain(amount),
             )?;
             report.dot_element = element.supports_dot().then_some(element);
@@ -631,13 +637,13 @@ impl<F: DamageFormula> State<'_, F> {
                 target: Some(victim),
                 change: EventResult::Damage(report),
             };
-            self.settle_hp_loss(victim, context, id, &broken)?;
+            self.settle_hp_loss(victim, context, id.into(), &broken)?;
             if element == Element::Ice
                 && self.units[victim].alive()
                 && self.units[victim].revivals_left == lives
             {
                 frozen = true;
-                self.shift_axis(actor, id, self.primary(victim), 0.5, true, None)?;
+                self.shift_axis(actor, id.into(), self.primary(victim), 0.5, true, None)?;
             }
         }
         Ok(frozen)

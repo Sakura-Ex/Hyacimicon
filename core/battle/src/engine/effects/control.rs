@@ -148,7 +148,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn shared_death_guard(
         &mut self,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if self.input.mechanics.death_guards.is_empty() {
             return Ok(());
@@ -179,7 +179,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn check_chance(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipient: usize,
         chance: Chance,
         control: bool,
@@ -213,7 +213,7 @@ impl<F: DamageFormula> State<'_, F> {
             },
             actor,
             Some(recipient),
-            Some(action),
+            Some(action.label()),
             Some(rate),
             None
         );

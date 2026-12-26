@@ -6,7 +6,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn performer_attack_completed(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if !self.units[actor].ally || !self.units[actor].alive() || self.is_opening_event(actor) {
             return Ok(());
@@ -23,7 +23,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_attack_bonus(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         owner: usize,
         bonus: &dyn AttackBonus,
     ) -> Result<(), String> {
@@ -84,7 +84,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.with_target_scope(victim, frame, |state| {
                     state.with_damage_element(
                         actor,
-                        hit.action,
+                        hit.action.into(),
                         DamageElement::Fixed {
                             element: hit.element,
                         },
@@ -92,7 +92,7 @@ impl<F: DamageFormula> State<'_, F> {
                         |state| {
                             state.damage_hits(
                                 actor,
-                                hit.action,
+                                hit.action.into(),
                                 base,
                                 DamageSequence::Additional {
                                     counts_as_hit: false,

@@ -121,7 +121,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.change_energy(
                 owner,
                 user,
-                &rule.action,
+                (&rule.action).into(),
                 rule.user_energy,
                 resources::ResourceOrigin::RegularEffect,
             )?;
@@ -155,9 +155,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 &rule.other_effects
             };
-            self.apply_effects(owner, &rule.action, effects)?;
+            self.apply_effects(owner, (&rule.action).into(), effects)?;
             if partner {
-                self.apply_effects(owner, &rule.action, &rule.partner_effects)?;
+                self.apply_effects(owner, (&rule.action).into(), &rule.partner_effects)?;
             }
         }
         if user != owner

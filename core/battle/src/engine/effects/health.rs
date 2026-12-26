@@ -15,7 +15,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         recipient: usize,
         source: Option<Source>,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         if !self.listeners.observes(BattleEvent::HpChanged) {
             return Ok(());
@@ -44,7 +44,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn set_hp_fraction(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         fraction: f64,
     ) -> Result<(), String> {
@@ -67,7 +67,7 @@ impl<F: DamageFormula> State<'_, F> {
                     "restore_hp",
                     actor,
                     Some(recipient),
-                    Some(action),
+                    Some(action.label()),
                     Some(_restored),
                     None
                 );
@@ -80,7 +80,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn consume_hp(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         cost: &HpCost,
         minimum_hp: f64,
@@ -106,7 +106,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn convert_support(
         &mut self,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<bool, String> {
         let spec = &self.units[recipient].spec;
@@ -124,7 +124,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn pay_front_guard(
         &mut self,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         let rules = &self.input.mechanics.front_lethal_guards;
         if rules.is_empty()
@@ -190,7 +190,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn pay_guard_cost(
         &mut self,
         guard: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
         finite(amount, "lethal guard HP cost")?;
@@ -200,7 +200,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn pay_hp(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipient: usize,
         requested: f64,
         minimum_hp: f64,
@@ -222,7 +222,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_hp_cost(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipient: usize,
         requested: f64,
         minimum_hp: f64,
@@ -245,7 +245,7 @@ impl<F: DamageFormula> State<'_, F> {
             "hp_consumed",
             actor,
             Some(recipient),
-            Some(action),
+            Some(action.label()),
             Some(actual),
             None
         );
@@ -261,7 +261,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn restore_event_hp(
         &mut self,
         _actor: usize,
-        _action: &str,
+        _action: crate::engine::EffectOrigin<'_>,
         floor: impl FnOnce(f64) -> Result<f64, String>,
     ) -> Result<(), String> {
         let Some(Reaction::HpLoss { recipient } | Reaction::Prevention { recipient, .. }) =
@@ -284,7 +284,7 @@ impl<F: DamageFormula> State<'_, F> {
             "restore_hp",
             _actor,
             Some(recipient),
-            Some(_action),
+            Some(_action.label()),
             Some(_restored),
             None
         );
@@ -298,7 +298,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn set_memosprite_hp(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         points: f64,
     ) -> Result<(), String> {
@@ -330,7 +330,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn supply_memosprite_hp(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         points: f64,
     ) -> Result<(), String> {
@@ -354,7 +354,7 @@ impl<F: DamageFormula> State<'_, F> {
                     "restore_hp",
                     actor,
                     Some(i),
-                    Some(action),
+                    Some(action.label()),
                     Some(actual),
                     None
                 );
@@ -367,7 +367,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn heal_targets(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         base: f64,
     ) -> Result<(), String> {
@@ -381,7 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn prevent_death_by_healer(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         ratio: f64,
         flat: f64,
     ) -> Result<(), String> {
@@ -398,7 +398,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn prevent_death_heal(
         &mut self,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         fraction: f64,
         heal_first: bool,
     ) -> Result<(), String> {
@@ -417,7 +417,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn revive_with_heal(
         &mut self,
         recipient: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         fraction: f64,
         heal_first: bool,
     ) -> Result<(), String> {
@@ -447,7 +447,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn heal_one(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipient: usize,
         base: f64,
     ) -> Result<(), String> {
@@ -509,7 +509,12 @@ impl<F: DamageFormula> State<'_, F> {
             else {
                 continue;
             };
-            self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+            self.apply_healing(
+                actor,
+                self.modifier_index[id].name.into(),
+                recipient,
+                snapshot,
+            )?;
         }
         Ok(())
     }
@@ -552,7 +557,12 @@ impl<F: DamageFormula> State<'_, F> {
                 *left -= 1;
             }
             let snapshot = heal.snapshot;
-            self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+            self.apply_healing(
+                actor,
+                self.modifier_index[id].name.into(),
+                recipient,
+                snapshot,
+            )?;
             if self.units[recipient].modifiers.instances.iter().any(|m| {
                 find(m)
                     && matches!(
@@ -587,7 +597,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.change_energy(
                 recipient,
                 recipient,
-                self.modifier_index[id].name,
+                self.modifier_index[id].name.into(),
                 f64::from(amount),
                 resources::ResourceOrigin::FixedEffect,
             )?;
@@ -599,7 +609,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_healing(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         recipient: usize,
         snapshot: HealingSnapshot,
     ) -> Result<(), String> {
@@ -637,7 +647,7 @@ impl<F: DamageFormula> State<'_, F> {
             "heal",
             actor,
             Some(recipient),
-            Some(action),
+            Some(action.label()),
             Some(actual),
             None
         );

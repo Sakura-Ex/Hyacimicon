@@ -121,7 +121,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let mut q = TargetSelection::new(rule.side);
                 q.area = TargetArea::AllIncludingUnselectable;
                 let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
-                let (targets, _) = self.select_group(rule.actor, id, q)?;
+                let (targets, _) = self.select_group(rule.actor, id.into(), q)?;
                 for i in targets {
                     self.observe_target(index, i)?;
                 }
@@ -166,7 +166,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         q.order = order;
         let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
-        let (targets, _) = self.select_group(rule.actor, id, q)?;
+        let (targets, _) = self.select_group(rule.actor, id.into(), q)?;
         for i in targets {
             if self.qualifies(rule, i)? {
                 return Ok(Some(i));
@@ -183,7 +183,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let rule = self.listeners.ordered[index].rule;
         if let (OrderedSource::Ranked { .. }, Some(i)) = (rule.source, bound) {
             let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
-            return Ok((self.can_use_bound_target(rule.actor, id, i)
+            return Ok((self.can_use_bound_target(rule.actor, id.into(), i)
                 && self.qualifies(rule, i)?)
             .then_some(i));
         }
@@ -219,7 +219,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if matches!(rule.source, OrderedSource::Ranked { .. }) {
                 return Err("ranked listeners select their own targets".into());
             }
-            for i in self.targets(actor, id, target)? {
+            for i in self.targets(actor, id.into(), target)? {
                 self.observe_target(index, i)?;
             }
         }

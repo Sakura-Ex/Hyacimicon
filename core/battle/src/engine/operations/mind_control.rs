@@ -145,12 +145,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let target = match pool.as_mut_slice() {
             [] => return Ok(()),
             [i] => *i,
-            candidates => self.draw_target(owner, id, candidates, rng::TargetDraw::UniformEnemy)?,
+            candidates => {
+                self.draw_target(owner, id.into(), candidates, rng::TargetDraw::UniformEnemy)?
+            }
         };
         let previous = self.bound_target.replace(target);
         let result = self.apply_effect(
             owner,
-            id,
+            id.into(),
             &Effect::AddModifier {
                 id: id.clone(),
                 target: Target::AbilityTarget,
@@ -182,7 +184,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         let previous = self.bound_target.replace(actor);
-        let result = self.apply_effects(owner, id, &c.action.effects);
+        let result = self.apply_effects(owner, id.into(), &c.action.effects);
         self.bound_target = previous;
         result
     }
@@ -222,7 +224,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         {
                             return Ok(());
                         }
-                        self.instant_dot_from(actor, victim, &action.id, &dot)?;
+                        self.instant_dot_from(actor, victim, (&action.id).into(), &dot)?;
                     }
                 }
                 _ => {
@@ -231,7 +233,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     {
                         return Ok(());
                     }
-                    self.apply_effect(owner, &action.id, effect)?;
+                    self.apply_effect(owner, (&action.id).into(), effect)?;
                 }
             }
         }

@@ -67,7 +67,7 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut DamageBatch,
         actor: Source,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<(), String> {
         self.stage_hit(batch, actor, victim, action, hit, DamageOrigin::Direct)
@@ -78,7 +78,7 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut DamageBatch,
         actor: Source,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(), String> {
@@ -104,7 +104,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn finish_damage_batch(
         &mut self,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         batch: DamageBatch,
     ) -> Result<(), String> {
         if batch.hits.is_empty() {
@@ -122,7 +122,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 同段份额在扣血前确定。己方对敌方的分摊在扣血前复查生命，跳过归零者的份额和事件。
     /// 直接命中与己方承伤沿用整段名单，下一段按新的存活名单重新计算比例。
-    fn apply_planned_hits(&mut self, action: &str, hits: Vec<PlannedHit>) -> Result<(), String> {
+    fn apply_planned_hits(
+        &mut self,
+        action: crate::engine::EffectOrigin<'_>,
+        hits: Vec<PlannedHit>,
+    ) -> Result<(), String> {
         let mut applied = Vec::with_capacity(hits.len());
         for plan in hits {
             // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。

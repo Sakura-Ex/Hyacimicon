@@ -238,7 +238,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
-        self.apply_effects(entity, action, &rule.enter_effects)
+        self.apply_effects(entity, action.into(), &rule.enter_effects)
     }
 
     fn transfer_controlled_summons(&mut self, from: usize, to: usize) {
@@ -356,6 +356,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
-        self.apply_effects(owner, &rule.finisher, &rule.end_effects)
+        self.apply_effects(owner, (&rule.finisher).into(), &rule.end_effects)
     }
 }

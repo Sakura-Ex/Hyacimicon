@@ -230,7 +230,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if reselect && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i)) {
             primary = self
                 .state
-                .targets(actor, &skill.id, Target::EnemyRandomUniform)?
+                .targets(actor, (&skill.id).into(), Target::EnemyRandomUniform)?
                 .next();
             if primary.is_none() {
                 trace!(

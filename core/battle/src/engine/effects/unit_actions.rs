@@ -51,7 +51,7 @@ impl UnitSignal for Control {
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: usize,
-    action: &'s str,
+    action: crate::engine::EffectOrigin<'s>,
     own: bool,
 }
 
@@ -223,7 +223,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 控制与施放允许退场来源。未指定动作时使用登记的基础欢愉技。
     pub(in crate::engine) fn unit_event<E: UnitSignal + 'a>(
         &mut self,
-        action: Option<&str>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
         event: E,
         actor: Option<usize>,
     ) -> Result<(), String> {
@@ -239,7 +239,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !allowed {
                 continue;
             }
-            let action = action.unwrap_or(base);
+            let action = action.unwrap_or(base.into());
             handler.handle(
                 &mut ActionContext {
                     state: self,
@@ -257,7 +257,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         source: usize,
         target: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         self.unit_event(
             Some(action),
@@ -272,7 +272,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn unit_attack(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         attack: SkillAttack,
     ) -> Result<(), String> {
         let skills = self
@@ -292,7 +292,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action,
                 own: true,
             },
-            action,
+            action
+                .action()
+                .ok_or("performer attack requires an action")?,
             attack,
         )
     }

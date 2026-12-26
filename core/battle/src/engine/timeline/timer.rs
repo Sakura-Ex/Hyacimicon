@@ -6,6 +6,7 @@ use crate::variables::ValueKey;
 #[derive(Clone)]
 pub(in crate::engine) struct Timer {
     axis: usize,
+    pub(in crate::engine) axis_id: String,
     /// 固定截止时刻用于反算剩余 AV，避免逐步扣减的舍入误差拆散同刻事件。
     /// 主人暂离或所属时间轴暂停时保持原剩余量，按新时钟平移截止时刻。
     deadline: f64,
@@ -123,6 +124,7 @@ impl<F: DamageFormula> State<'_, F> {
                 },
             ));
             self.timers.push(Timer {
+                axis_id: key.timer_axis_id(self.units[owner].spec.id),
                 axis,
                 deadline,
                 speed,
@@ -189,14 +191,13 @@ impl<F: DamageFormula> State<'_, F> {
             };
             axis.dormant = true;
             // 先固定本次到期的来源。附带动作可能重设计时条或向表尾追加新条。
-            let sources = self.listeners.value_sources.clone();
             let key = timer.key.clone();
-            let (action, source_name) = sources.resolve(&key);
+            let action = EffectOrigin::Variable(&key);
             if let Some(effect) = timer.action.clone() {
                 self.apply_effect(owner.0, action, &effect)?;
                 next = Next::Boundary;
             }
-            self.dispatch_timer(owner.0, action, source_name)?;
+            self.dispatch(BattleEvent::TimerExpired, Some(owner.0), Some(action))?;
         }
         Ok(Some(next))
     }

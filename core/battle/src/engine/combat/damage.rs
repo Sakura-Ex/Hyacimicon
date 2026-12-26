@@ -45,7 +45,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn damage_hits(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         base: f64,
         sequence: DamageSequence,
         can_crit: bool,
@@ -75,7 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn critical_additional_damage(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         base: f64,
         crit_damage: f64,
     ) -> Result<(), String> {
@@ -93,7 +93,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn dynamic_hit_in_batch(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         base: f64,
         can_crit: bool,
         batch: &mut DamageBatch,
@@ -112,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn damage_sequence<const ADDITIONAL: bool>(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         base: f64,
         hits: (u8, bool, Option<&mut DamageBatch>),
         critical: (bool, Option<f64>),
@@ -128,7 +128,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn damage_targets<const ADDITIONAL: bool, const LINKED: bool>(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         base: f64,
         (hits, counts_as_hit, mut outer): (u8, bool, Option<&mut DamageBatch>),
         (can_crit, fixed_crit_damage): (bool, Option<f64>),
@@ -191,7 +191,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let direct = !ADDITIONAL && self.event_depth == 0;
                 let record = if direct {
-                    self.character_before_hit(actor, action, &mut attacker.damage_bonus)
+                    action.action().and_then(|id| {
+                        self.character_before_hit(actor, id, &mut attacker.damage_bonus)
+                    })
                 } else {
                     None
                 };
@@ -390,7 +392,7 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut DamageBatch,
         source: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: &mut DamageResult,
         mut recalculate: impl FnMut(&mut Self, usize, &DamageResult) -> Result<f64, String>,
     ) -> Result<(), String> {
@@ -459,7 +461,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn offer_attack_guard(
         &mut self,
         actor: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         victim: usize,
     ) -> Result<(), String> {
         let Some(attack) = self.attack_snapshot() else {
@@ -677,7 +679,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: Source,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<(), String> {
         self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
@@ -687,7 +689,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: Source,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(), String> {
@@ -704,7 +706,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: Source,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
@@ -738,7 +740,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         element: Element,
         base: f64,
         phase: super::BreakPhase,
@@ -816,7 +818,7 @@ impl<F: DamageFormula> State<'_, F> {
         kind: HitKind,
         actor: Source,
         victim: usize,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<(DamageReport, Vec<shield::Layer>), String> {
         let mut amount = hit.amount;
@@ -886,7 +888,7 @@ impl<F: DamageFormula> State<'_, F> {
             },
             actor,
             Some(victim),
-            Some(action),
+            Some(action.label()),
             Some(amount),
             Some(hit.critical)
         );
@@ -895,7 +897,7 @@ impl<F: DamageFormula> State<'_, F> {
             "shield_absorbed",
             actor,
             Some(victim),
-            Some(action),
+            Some(action.label()),
             Some(absorbed),
             None
         );
@@ -904,7 +906,7 @@ impl<F: DamageFormula> State<'_, F> {
             "hp_loss",
             actor,
             Some(victim),
-            Some(action),
+            Some(action.label()),
             Some(hp_loss),
             None
         );

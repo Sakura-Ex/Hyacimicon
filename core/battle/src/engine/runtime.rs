@@ -172,9 +172,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
-            self.performer_event(actor, &action.id, super::performers::Cast(action.kind))?;
+            self.performer_event(
+                actor,
+                (&action.id).into(),
+                super::performers::Cast(action.kind),
+            )?;
             self.unit_event(
-                Some(&action.id),
+                Some((&action.id).into()),
                 super::performers::Cast(action.kind),
                 Some(actor),
             )?;
@@ -195,7 +199,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.companion_end(actor, action, unit)?;
             if unit {
-                self.performer_event(actor, &action.id, super::performers::ActionEnd(action.kind))?;
+                self.performer_event(
+                    actor,
+                    (&action.id).into(),
+                    super::performers::ActionEnd(action.kind),
+                )?;
             }
             if unit && !self.input.mechanics.currency_wars.is_empty() {
                 self.try_currency_wars_combo(actor, action)?;

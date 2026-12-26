@@ -384,3 +384,21 @@ macro_rules! variables {
     (@name $field:ident) => { stringify!($field) };
     (@name $field:ident $stable:literal) => { $stable };
 }
+
+/// 固定规则共用的键在建场时一次性解析。后续执行及会话分支共用同一份键。
+pub(crate) struct BuiltinKeys {
+    pub equipment_count: ValueKey,
+    pub base_combo: ValueKey,
+    pub combo: ValueKey,
+}
+
+impl BuiltinKeys {
+    pub(crate) fn shared() -> &'static Self {
+        static KEYS: std::sync::LazyLock<BuiltinKeys> = std::sync::LazyLock::new(|| BuiltinKeys {
+            equipment_count: crate::model::CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT.into(),
+            base_combo: crate::model::CURRENCY_WARS_BASE_COMBO_RATE.into(),
+            combo: crate::model::CURRENCY_WARS_COMBO_RATE.into(),
+        });
+        &KEYS
+    }
+}

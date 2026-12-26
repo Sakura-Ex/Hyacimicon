@@ -180,7 +180,7 @@ impl<F: DamageFormula> State<'_, F> {
         event: BattleEvent,
         target: usize,
         layer: Layer,
-        action: Option<&str>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
     ) -> Result<(), String> {
         let context = EventContext {
             source: layer.source.map(Source::Unit),
@@ -195,7 +195,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn grant_shield(
         &mut self,
-        action: &str,
+        action: crate::engine::EffectOrigin<'_>,
         target: Target,
         mut layer: Layer,
         cap: f64,
@@ -219,7 +219,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "shield",
                 actor,
                 Some(recipient),
-                Some(action),
+                Some(action.label()),
                 Some(actual),
                 None
             );
