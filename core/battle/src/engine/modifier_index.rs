@@ -1,8 +1,9 @@
 //! 战斗初始化时统一编号配置状态和击破状态。效果及表达式按输入名称解析一次，
 //! 后续逐实例匹配、关联规则查询和清理均使用本场编号。
+use super::declarations::Declaration;
 use super::*;
 use crate::modifiers::{ActiveModifier, ModifierDefinition, ModifierState};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// 同名状态共用一份规则。击破状态的定义由元素结算提供。
 #[derive(Clone, Copy)]
@@ -25,6 +26,7 @@ pub(super) struct ModifierIndex<'a> {
     pub(super) designation: Option<ModifierId>,
     pub(super) emanator: Option<ModifierId>,
     breaks: [ModifierId; 7],
+    bound: Arc<HashMap<Declaration<'a>, Option<ModifierId>>>,
     entries: Arc<[Entry<'a>]>,
 }
 
@@ -53,6 +55,7 @@ impl<'a> ModifierIndex<'a> {
         let lookup = |name: &str| Self::lookup(&entries, name);
         let star = rules.finale.as_ref();
         Self {
+            bound: Arc::default(),
             promotion: star
                 .and_then(|s| s.promotion.as_ref())
                 .and_then(|r| lookup(&r.status)),
@@ -70,9 +73,25 @@ impl<'a> ModifierIndex<'a> {
         }
     }
 
+    pub fn bind(&mut self, modifiers: &[(&'a str, bool)]) -> Result<(), String> {
+        let mut bound = HashMap::with_capacity(modifiers.len());
+        for &(name, required) in modifiers {
+            let key = Self::lookup(&self.entries, name);
+            if required && key.is_none() {
+                return Err(format!("unknown modifier definition {name}"));
+            }
+            bound.insert(Declaration(name), key);
+        }
+        self.bound = Arc::new(bound);
+        Ok(())
+    }
+
     /// 未注册的查询名称保持未命中，施加效果由调用方报告缺失定义。
     pub fn resolve(&self, name: &str) -> Option<ModifierId> {
-        Self::lookup(&self.entries, name)
+        self.bound
+            .get(&Declaration(name))
+            .copied()
+            .unwrap_or_else(|| Self::lookup(&self.entries, name))
     }
     fn lookup(entries: &[Entry<'_>], name: &str) -> Option<ModifierId> {
         entries

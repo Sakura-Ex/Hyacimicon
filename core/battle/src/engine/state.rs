@@ -980,7 +980,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         s.validate_basic_enhancements()?;
-        let modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
+        let mut modifier_index = super::modifier_index::ModifierIndex::new(&s.mechanics);
         let form_actions = Self::bind_transformations(s)?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
@@ -1174,6 +1174,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
+        let references = super::declarations::References::collect(s, &modifier_index);
+        modifier_index.bind(&references.modifiers)?;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {

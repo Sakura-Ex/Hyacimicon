@@ -596,3 +596,20 @@ fn later_phase_modifier_gates_are_checked_before_the_first_turn() {
     assert!(matches!(BattleSession::new(&s,42), Err(e)
         if e.contains("missing_modifier") && e.contains("UnitId(1)")));
 }
+
+#[test]
+fn nested_unknown_status_is_rejected_before_execution() {
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.allies[0].actions.push(follow("unused", 1.));
+    s.allies[0]
+        .actions
+        .last_mut()
+        .unwrap()
+        .effects
+        .push(Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![apply("missing_nested", 1., Target::SelfUnit)],
+            else_effects: vec![],
+        });
+    assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains("missing_nested")));
+}
