@@ -798,6 +798,15 @@ pub enum Effect {
         amount: crate::expression::Expression,
         target: Target,
     },
+    /// 指定治疗者的动态治疗。基础量与受疗目标仍由执行者解析。
+    HealBy {
+        /// 用于治疗加成和治疗事件的单一绑定单位。
+        healer: Target,
+        /// 加成前的治疗量。
+        amount: crate::expression::Expression,
+        /// 接受治疗的单位。
+        target: Target,
+    },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
         /// 计算基础量时读取的来源属性。
