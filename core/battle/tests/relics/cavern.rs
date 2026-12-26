@@ -488,3 +488,35 @@ fn received_stacks_follow_the_summon_owner_even_on_a_controlled_axis() {
         }
     }
 }
+
+#[test]
+fn poet_shares_the_prebattle_speed_tier_even_after_speed_changes() {
+    // 账号扣除 8 点速度，穿戴者初始暴击率 5%，忆灵为 0。
+    for (speed, changed, total) in [
+        (94., 120., 69.),
+        (95., 90., 45.),
+        (109., 110., 45.),
+        (110., 94., 5.),
+    ] {
+        let account = trial(
+            "124",
+            "synthetic-inner",
+            100.,
+            &[(Attribute::Speed, speed - 92.)],
+        );
+        let mut s = with_sprite(&account, crit_rate_hit());
+        close(s.allies[0].stats.speed, speed);
+        s.allies[0].actions[0].effects.insert(
+            0,
+            Effect::Speed {
+                value: changed,
+                target: Target::SelfUnit,
+            },
+        );
+        close(1000. - state(&settle(&s), UnitId(1)).hp, total);
+    }
+    let mut s = dressed("124", "synthetic-inner", 100.);
+    neutral_target(&mut s);
+    s.allies[0].actions[0].effects = vec![elemental_hit(Element::Quantum, 0., 100., false)];
+    close(state(&settle(&s), UnitId(1)).hp, 890.);
+}

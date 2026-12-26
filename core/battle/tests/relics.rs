@@ -74,6 +74,8 @@ fn trial(outer: &str, planar: &str, speed: f64, stats: &[(Attribute, f64)]) -> P
         ("305", 2, Attribute::CritDamage, 0.16),
         ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
+        ("124", 2, Attribute::QuantumDamageBoost, 0.10),
+        ("124", 4, Attribute::SpeedPercent, -0.08),
         ("320", 2, Attribute::SpeedPercent, 0.06),
         ("319", 2, Attribute::HpPercent, 0.12),
     ] {
@@ -313,6 +315,7 @@ fn assemble(account: &PlayableAccount, sprite: Option<Unit>) -> Scenario {
         (AccountElement::Ice, Element::Ice),
         (AccountElement::Wind, Element::Wind),
         (AccountElement::Lightning, Element::Thunder),
+        (AccountElement::Quantum, Element::Quantum),
     ] {
         if let Some(&value) = panel.elemental_damage_boost.get(&account_element) {
             s.mechanics
@@ -377,6 +380,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("106", 2..=4),
         ("105", 4..=4),
         ("104", 4..=4),
+        ("124", 4..=4),
         ("320", 2..=2),
         ("319", 2..=2),
     ] {
@@ -464,6 +468,7 @@ fn neutral_target(s: &mut Scenario) {
                 (Element::Ice, 0.),
                 (Element::Wind, 0.),
                 (Element::Thunder, 0.),
+                (Element::Quantum, 0.),
             ]),
         },
     );

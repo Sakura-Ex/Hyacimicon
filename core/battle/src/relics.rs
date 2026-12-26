@@ -226,7 +226,7 @@ impl RelicLoadout<'_> {
             }
         }
         let planar = self.planar_buffs(scene, owner)?;
-        self.install_cavern_buff(scene, owner)?;
+        self.install_cavern_buff(scene, wearer)?;
         if let Some(id) = passive {
             scene
                 .mechanics

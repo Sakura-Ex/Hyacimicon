@@ -1,11 +1,13 @@
 //! 遗器四件套对穿戴者动作和事件来源的判定。
 
-use super::{number, on_owner, personal_buff, require_base, when, RelicLoadout};
+use super::{
+    number, on_owner, personal_buff, require_base, share_with_memosprite, when, RelicLoadout,
+};
 use crate::mechanics::attributes::Attribute;
 use crate::model::{
     ActionKind, BattleEvent, Condition, Effect, EventFlag, Scenario, Target, Trigger, UnitId,
 };
-use crate::modifiers::{Lifetime, Property, TickUnit};
+use crate::modifiers::{Lifetime, Property, PropertyChange, TickUnit};
 
 fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect) -> Trigger {
     on_owner(owner, event, when(Condition::ActionKind { kind }, effect))
@@ -23,8 +25,29 @@ impl RelicLoadout<'_> {
     pub(super) fn install_cavern_buff(
         &self,
         scene: &mut Scenario,
-        owner: UnitId,
+        wearer: usize,
     ) -> Result<(), String> {
+        let owner = scene.allies[wearer].id;
+        // 诗人只看入战前的速度，账号已经扣除了四件套的减速。
+        if self.counts.get("124") == Some(&4) {
+            let speed = scene.allies[wearer].stats.speed;
+            let rate = if speed < 95.0 {
+                0.32
+            } else if speed < 110.0 {
+                0.20
+            } else {
+                return Ok(());
+            };
+            return share_with_memosprite(
+                scene,
+                owner,
+                format!("relics/{owner}/124"),
+                PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: number(rate),
+                },
+            );
+        }
         // 莳者分别监听整次受击和我方主动耗血。耗血事件只在实际支付生命时发出。
         if self.counts.get("113") == Some(&4) {
             let stack = personal_buff(
