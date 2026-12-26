@@ -1,4 +1,8 @@
-//! 4.7 AvatarSkillConfig 151301..04, 151307, 151320..21 and Avatar_AventurineW_00_Ability.
+//! 砂金·戏浪（1513）的动作与热意规则。整队安装按实际参战的欢愉队员选择行迹效果。
+//!
+//! 普通欢愉技由热意跨档申请，强化欢愉技在施放时锁定弹射依据。
+//! 4.8.0（1d1c113d0）对应 AvatarSkillConfig 151301–151304、151307、151320–151321
+//! 和 Avatar_AventurineW_00_Ability。
 pub(crate) mod assembly;
 use crate::{
     content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps},
@@ -9,14 +13,15 @@ use crate::{
 };
 
 mod rules;
-pub(crate) const SKILL: &str = "aventurine_sp/skill";
-pub(crate) const ULT: &str = "aventurine_sp/ultimate";
-pub(crate) const ELATION: &str = "aventurine_sp/elation";
-pub(crate) const ALL_IN: &str = "aventurine_sp/all_in";
-pub(crate) const TECH: &str = "aventurine_sp/technique";
-const SPEED: &str = "aventurine_sp/speed";
-const CRIT: &str = "aventurine_sp/crit";
-const IGNORE: &str = "aventurine_sp/ignore";
+const BASIC: ActionKey = ActionKey::new("aventurine_sp/basic");
+const SKILL: ActionKey = ActionKey::new("aventurine_sp/skill");
+const ULT: ActionKey = ActionKey::new("aventurine_sp/ultimate");
+const ELATION: ActionKey = ActionKey::new("aventurine_sp/elation");
+const ALL_IN: ActionKey = ActionKey::new("aventurine_sp/all_in");
+const TECH: ActionKey = ActionKey::new("aventurine_sp/technique");
+const SPEED: ModifierKey = ModifierKey::new("aventurine_sp/speed");
+const CRIT: ModifierKey = ModifierKey::new("aventurine_sp/crit");
+const IGNORE: ModifierKey = ModifierKey::new("aventurine_sp/ignore");
 
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(
@@ -79,6 +84,7 @@ impl Reactions {
     derive(serde::Deserialize, serde::Serialize),
     serde(deny_unknown_fields)
 )]
+/// 一名砂金·戏浪的固定行迹、星魂与玩法参数。当前热意、排队次数和强化资格由该参演者的计数器保存。
 pub struct AventurineSp {
     pub(crate) rank: u8,
     pub(crate) speed_trace: bool,
@@ -92,15 +98,11 @@ pub struct AventurineSp {
 }
 
 impl AventurineSp {
-    pub(crate) fn base(b: &CharacterBuild, count: usize) -> Self {
-        let multi = b.traces.b2 && count > 1;
+    pub(crate) fn common(b: &CharacterBuild) -> Self {
         Self {
             rank: b.eidolons,
             speed_trace: b.traces.b1,
-            reactions: Reactions::base(b.traces.b2 && count == 1, b.traces.b2 && count == 2),
             dream: b.traces.b3,
-            team_elation: if multi { 0.2 } else { 0. },
-            own_elation: if multi { 0.8 } else { 0. },
             ..Default::default()
         }
     }
@@ -114,6 +116,7 @@ impl AventurineSp {
             0.
         }
     }
+    /// 从零累计到指定热意时经过的有效档位数。新旧档位之差决定本次追加几次施放。
     pub(crate) fn thresholds(self, heat: f64) -> f64 {
         (heat / 10.).floor().min(match self.rank {
             0 => 1.,
@@ -122,11 +125,7 @@ impl AventurineSp {
         })
     }
     pub(crate) fn cap(self) -> f64 {
-        if self.rank >= 2 {
-            50.
-        } else {
-            30.
-        }
+        if self.rank >= 2 { 50. } else { 30. }
     }
 }
 fn buff(property: Property, value: f64, ticks: u32) -> ModifierDefinition {
@@ -144,14 +143,14 @@ fn buff(property: Property, value: f64, ticks: u32) -> ModifierDefinition {
         }],
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         stacks: n(1.),
         target,
     }
 }
-fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -217,7 +216,7 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
         // 强化弹射读取参演者已绑定的消耗计数，与行动回调共用同一份余额。
         effects.push(bounce(
             crate::expression::Expression::Variable {
-                key: rules::SPENT_KEY.into(),
+                key: rules::SPENT_KEY.name().into(),
             },
             0.35,
             0.,
@@ -226,16 +225,16 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
     for _ in 1..parts {
         effects.extend(group.clone());
     }
-    let alias = Effect::WithAttackTypeAlias {
+    let alias = |effects| Effect::WithAttackTypeAlias {
         original: AttackType::Elation,
         regarded_as: AttackType::Insert,
-        effects: effects.clone(),
+        effects,
     };
     effects = match kit.reactions.as_follow_up {
-        Activation::Always => vec![alias],
+        Activation::Always => vec![alias(effects)],
         Activation::Promoted => vec![Effect::Conditional {
             condition: Condition::ElationPromoted,
-            then_effects: vec![alias],
+            then_effects: vec![alias(effects.clone())],
             else_effects: effects,
         }],
         Activation::Never => effects,
@@ -274,7 +273,7 @@ pub(crate) fn install(
         ),
     ] {
         scene
-            .register_modifier(id, def, None)
+            .register_modifier(id.name(), def, None)
             .map_err(|id| format!("duplicate modifier {id}"))?;
     }
     let extras = |ratio| Effect::Conditional {
@@ -300,7 +299,7 @@ pub(crate) fn install(
     let mut actions = vec![
         action(SKILL, ActionKind::Skill, 30., cast),
         action(
-            "aventurine_sp/basic",
+            BASIC,
             ActionKind::Basic,
             20.,
             (0..4)
@@ -336,5 +335,7 @@ pub(crate) fn install(
         );
     }
     scene.set_actions(actions);
+    scene.prefer_common_attack(BASIC, Element::Quantum, [60, 0], false);
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
     Ok(())
 }

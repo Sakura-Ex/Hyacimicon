@@ -1,10 +1,10 @@
-//! 4.7 砂金·戏浪。无防御量子靶，面板攻击 10，技能等级在星魂加级前指定。
+//! 4.8 砂金·戏浪。无防御量子靶，面板攻击 10，技能等级在星魂加级前指定。
 use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
-use battle_core::{content::*, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
+use battle_core::{content::*, engine::simulate, model::*};
 
 fn build(id: u32) -> CharacterBuild {
     super::elation_build(UnitId(0), id)
@@ -481,7 +481,12 @@ fn a_fixed_ally_cannot_inherit_the_performers_runtime_by_copying_its_counters() 
     let peer = UnitId(1);
     let unknown = UnitId(3);
     for (owner, expected) in [
-        (peer, format!("invalid dynamic value rule owner {peer}: {peer:?} does not own and perform \"aventurine_sp/elation\"")),
+        (
+            peer,
+            format!(
+                "invalid dynamic value rule owner {peer}: {peer:?} does not own and perform \"aventurine_sp/elation\""
+            ),
+        ),
         (unknown, format!("invalid performer owner {unknown}")),
     ] {
         s.mechanics.characters.aventurine_sp.as_mut().unwrap().0 = owner;
@@ -685,4 +690,45 @@ fn timer_attack_notifies_the_performer_without_an_action_id() {
     let result = simulate(&scene, 42).unwrap();
     close(loss(&result, 0), 2.);
     close(heat(&result), 1.);
+}
+
+#[test]
+fn fork_keeps_waveflair_heat_and_diagnostic_names_local_to_each_choice() {
+    use battle_core::engine::BattleSession;
+    for id in [1513, 151302] {
+        let mut s = solo(build(id), 1.);
+        s.allies[0].stats.speed = 200.;
+        let mut parent = BattleSession::new(&s, 42).unwrap();
+        let _ = super::next_decision(&mut parent);
+        let fork = parent.fork().unwrap();
+        let skill = super::play_steps(&s, fork, &[(0, Skill, None)]);
+        let basic = super::play_steps(&s, parent, &[(0, Basic, Some(UnitId(1)))]);
+        for (r, expected) in [(&skill, 4.), (&basic, 0.)] {
+            let vars = &state(r, UnitId(0)).dynamic_values;
+            close(vars[&"aventurine_sp/heat".into()], expected);
+            for key in [
+                "aventurine_sp/spent",
+                "aventurine_sp/casts",
+                "aventurine_sp/old_dream",
+                "aventurine_sp/pending",
+                "aventurine_sp/ready",
+            ] {
+                close(vars[&key.into()], 0.);
+            }
+        }
+        #[cfg(feature = "diagnostics")]
+        {
+            let restored: Scenario =
+                serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            let replay = super::play_steps(
+                &restored,
+                BattleSession::new(&restored, 42).unwrap(),
+                &[(0, Skill, None)],
+            );
+            assert_eq!(
+                serde_json::to_value(skill).unwrap(),
+                serde_json::to_value(replay).unwrap()
+            );
+        }
+    }
 }

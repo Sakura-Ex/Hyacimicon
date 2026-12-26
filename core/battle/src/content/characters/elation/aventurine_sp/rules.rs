@@ -1,6 +1,7 @@
-//! 151304, PointB1..3, Rank01..06. Counters belong to one combatant.
+//! 砂金·戏浪按施放、攻击结束和行动结束分别结算消耗、队友奖励与自身热意。
+//! 计数器按持有者隔离，热意在阿哈时刻外跨档时可以排队多次。
 use super::*;
-use crate::model::performers::{registration::*, Context, Panel, Values};
+use crate::model::performers::{Context, Panel, Values, registration::*};
 use crate::model::performers::{Counters, ResourceId};
 
 #[derive(Default)]
@@ -55,17 +56,25 @@ const USED: ResourceId = ResourceId::new(3);
 const PENDING: ResourceId = ResourceId::new(4);
 const READY: ResourceId = ResourceId::new(5);
 
-pub(super) const KEYS: [&str; 6] = {
-    let mut keys = [""; 6];
-    keys[HEAT.index()] = "aventurine_sp/heat";
-    keys[PENDING.index()] = "aventurine_sp/pending";
-    keys[CASTS.index()] = "aventurine_sp/casts";
-    keys[READY.index()] = "aventurine_sp/ready";
-    keys[SPENT.index()] = "aventurine_sp/spent";
-    keys[USED.index()] = "aventurine_sp/old_dream";
-    keys
+/// 资源槽与观测名的对应关系。回调按槽读写，场景与战果沿用相同的名称。
+pub(super) const KEYS: [VariableKey; 6] = [
+    VariableKey::new(HEAT.index() as u16, "aventurine_sp/heat"),
+    VariableKey::new(SPENT.index() as u16, "aventurine_sp/spent"),
+    VariableKey::new(CASTS.index() as u16, "aventurine_sp/casts"),
+    VariableKey::new(USED.index() as u16, "aventurine_sp/old_dream"),
+    VariableKey::new(PENDING.index() as u16, "aventurine_sp/pending"),
+    VariableKey::new(READY.index() as u16, "aventurine_sp/ready"),
+];
+pub(super) const SPENT_KEY: VariableKey = KEYS[SPENT.index()];
+const COUNTER_NAMES: [&str; KEYS.len()] = {
+    let mut names = [""; KEYS.len()];
+    let mut i = 0;
+    while i < KEYS.len() {
+        names[KEYS[i].index()] = KEYS[i].name();
+        i += 1;
+    }
+    names
 };
-pub(super) const SPENT_KEY: &str = KEYS[SPENT.index()];
 
 impl AventurineSp {
     fn gain_heat(self, state: &mut Counters, amount: f64) {
@@ -129,8 +138,8 @@ impl AventurineSp {
             ));
         }
         Registration {
-            base: ELATION,
-            counters: Some(Counters::new(&KEYS)),
+            base: ELATION.name(),
+            counters: Some(Counters::new(&COUNTER_NAMES)),
             rules,
         }
     }
@@ -167,8 +176,11 @@ impl OnAction<Cast> for AventurineSp {
         Cast(kind): Cast,
     ) -> Result<(), String> {
         let Some(action) = action else { return Ok(()) };
-        let moment = ctx.in_moment();
-        self.cast(ctx, action, kind, moment);
+        match kind {
+            ActionKind::Skill if action == SKILL.name() => ctx.counters_mut()[USED] = 0.,
+            ActionKind::Elation => self.cast(ctx, action == ALL_IN.name()),
+            _ => {}
+        }
         Ok(())
     }
 }
@@ -193,16 +205,42 @@ impl OnAction<ActionEnd> for AventurineSp {
         ActionEnd(kind): ActionEnd,
     ) -> Result<(), String> {
         let Some(action) = action else { return Ok(()) };
-        let (own, front, moment) = (ctx.own(), ctx.front(), ctx.in_moment());
-        self.finish(ctx, action, kind, own, front, moment)
-            .apply(ctx)
+        let mut reward = Reward::default();
+        if ctx.own() {
+            match kind {
+                ActionKind::Skill if action == SKILL.name() => {
+                    self.gain_heat(ctx.counters_mut(), 4.);
+                    reward.points = 4.;
+                }
+                ActionKind::Ultimate if action == ULT.name() => {
+                    self.gain_heat(ctx.counters_mut(), 8.);
+                    reward.points = 6.;
+                }
+                ActionKind::FollowUp if action == TECH.name() => {
+                    self.gain_heat(ctx.counters_mut(), 2.);
+                    reward.banger = 20.;
+                }
+                ActionKind::Elation if action == ELATION.name() || action == ALL_IN.name() => {
+                    self.finish(ctx);
+                }
+                _ => {}
+            }
+        } else if ctx.front()
+            && matches!(
+                kind,
+                ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+            )
+        {
+            self.dream(ctx, &mut reward);
+        }
+        reward.apply(ctx)
     }
 }
 impl Replacement for AventurineSp {
     fn replacement(&self, action: &str, c: &dyn Values, in_moment: bool) -> Option<&'static str> {
-        (action == ELATION
+        (action == ELATION.name()
             && ((self.rank >= 6 && c.value(CASTS) >= 2.) || (in_moment && c.value(READY) > 0.)))
-            .then_some(ALL_IN)
+            .then_some(ALL_IN.name())
     }
 }
 
@@ -236,64 +274,27 @@ impl AventurineSp {
         }
         r
     }
-    fn cast(self, c: &mut dyn Context, action: &str, kind: ActionKind, in_moment: bool) {
+    fn cast(self, c: &mut dyn Context, enhanced: bool) {
+        let in_moment = c.in_moment();
         let state = c.counters_mut();
-        if action == SKILL {
-            state[USED] = 0.;
-        }
-        if kind == ActionKind::Elation && !in_moment {
+        if !in_moment {
             // 场景效果可写入小数，扣次后最低为零。
             state[PENDING] = (state[PENDING] - 1.).max(0.);
         }
-        if action == ALL_IN {
+        if enhanced {
             Self::all_in(state, in_moment || self.rank < 6);
         }
     }
-    fn finish(
-        self,
-        c: &mut dyn Context,
-        action: &str,
-        kind: ActionKind,
-        own: bool,
-        front: bool,
-        in_moment: bool,
-    ) -> Reward {
-        let mut r = Reward::default();
-        if own {
-            match action {
-                SKILL => {
-                    self.gain_heat(c.counters_mut(), 4.);
-                    r.points = 4.;
-                }
-                ULT => {
-                    self.gain_heat(c.counters_mut(), 8.);
-                    r.points = 6.;
-                }
-                TECH => {
-                    self.gain_heat(c.counters_mut(), 2.);
-                    r.banger = 20.;
-                }
-                ELATION | ALL_IN => {
-                    let state = c.counters_mut();
-                    state[CASTS] += 1.;
-                    state[SPENT] = 0.;
-                    if !in_moment {
-                        state[READY] = 1.;
-                    }
-                    if self.rank >= 2 {
-                        self.gain_heat(c.counters_mut(), 4.);
-                    }
-                }
-                _ => {}
-            }
-        } else if front
-            && matches!(
-                kind,
-                ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-            )
-        {
-            self.dream(c, &mut r);
+    fn finish(self, c: &mut dyn Context) {
+        let in_moment = c.in_moment();
+        let state = c.counters_mut();
+        state[CASTS] += 1.;
+        state[SPENT] = 0.;
+        if !in_moment {
+            state[READY] = 1.;
         }
-        r
+        if self.rank >= 2 {
+            self.gain_heat(state, 4.);
+        }
     }
 }

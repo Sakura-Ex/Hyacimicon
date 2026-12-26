@@ -1,6 +1,7 @@
-//! GridFightFrontSkill 15130298xx and 15130229xx, GridFightRoleStar 151302.
+//! 货币战争 S2 前台砂金·戏浪（151302）。按星级配置欢愉度、笑点和好活当赏，
+//! 按整队的欢愉角色数设置阿哈时刻的速度加成。对应 GridFightRoleStar 与 GridFightFrontSkill。
 use crate::{
-    content::characters::elation::aventurine_sp::{assembly, Activation, Reactions},
+    content::characters::elation::aventurine_sp::{Activation, Reactions, assembly},
     content::prelude::*,
 };
 
@@ -17,7 +18,12 @@ pub(crate) fn install(
     _: &CharacterRegistration,
     team: &Team,
 ) -> Result<(), String> {
-    let (mut kit, count) = assembly::prepare(scene, input, team)?;
+    scene.check_aventurine_sp()?;
+    let count = team
+        .paths
+        .values()
+        .filter(|&&path| path == CharacterPath::Elation)
+        .count();
     let (strength, team_elation, own, banger, punchlines) = match input.stars {
         1 => (175., 0.2, 0.8, 2., 1.),
         2 => (280., 0.3, 1.6, 3., 1.),
@@ -27,16 +33,19 @@ pub(crate) fn install(
     scene
         .set_panel_base(Some(strength), None, 0.25, 0.)
         .map_err(|_| "missing Aventurine SP front panel")?;
-    kit.reactions = REACTIONS;
-    kit.team_elation = team_elation;
-    kit.own_elation = own;
-    kit.banger = banger;
-    kit.punchlines = punchlines;
-    kit.axis_speed = match count {
-        1 => 100.,
-        2 => 50.,
-        3 => 25.,
-        _ => 0.,
+    let kit = AventurineSp {
+        reactions: REACTIONS,
+        team_elation,
+        own_elation: own,
+        banger,
+        punchlines,
+        axis_speed: match count {
+            1 => 100.,
+            2 => 50.,
+            3 => 25.,
+            _ => 0.,
+        },
+        ..AventurineSp::common(input)
     };
     assembly::install_with(scene, input, kit, 1.)
 }
