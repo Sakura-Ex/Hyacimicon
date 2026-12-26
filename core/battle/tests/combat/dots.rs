@@ -578,3 +578,78 @@ fn later_dot_callback_cancels_the_prior_lifes_hit_and_share() {
     // 第三人承受自身的 10 点和第二人的 5 点，第一人旧生命的分摊已取消。
     close(state(&r, UnitId(2)).hp, 985.);
 }
+
+fn install_hit_bonus(s: &mut Scenario, condition: battle_core::modifiers::HitCondition) {
+    use battle_core::modifiers::{HitFilter, HitStat};
+    s.mechanics.modifier_definitions.insert(
+        "threshold".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::HitBonus {
+                    filter: HitFilter::Any,
+                    condition,
+                    stat: HitStat::Damage,
+                },
+                value: Expression::Constant { value: 0.5 },
+            }],
+        },
+    );
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "threshold".into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::SelfUnit,
+        }],
+    ));
+}
+
+#[test]
+fn matching_two_dots_counts_once_and_detonation_reads_live_target() {
+    use battle_core::modifiers::HitCondition;
+    let mut s = scene();
+    s.max_actions = 1;
+    install_hit_bonus(&mut s, HitCondition::EitherDot(Thunder, Wind));
+    s.allies[0].actions = vec![action(
+        "test",
+        vec![
+            apply("shock"),
+            apply("wind"),
+            damage(20., Target::AllEnemies),
+            detonate(1., None),
+        ],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, UnitId(3)).hp, 1000. - 30. - 2. * 15.);
+}
+
+#[test]
+fn threshold_is_rechecked_for_each_hit_and_target() {
+    use battle_core::modifiers::HitCondition;
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    install_hit_bonus(&mut s, HitCondition::HpAbove(50));
+    s.waves[0][0].initial_hp = 650.;
+    s.waves[0][1].initial_hp = 500.;
+    s.allies[0].actions = vec![action(
+        "hit",
+        vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            hits: 2,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, UnitId(1)).hp, 400.);
+    close(state(&result, UnitId(2)).hp, 300.);
+}

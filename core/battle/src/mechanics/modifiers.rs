@@ -75,6 +75,70 @@ use crate::{
     model::{BattleEvent, MemospriteStatusLink, Stats, StatusLinkMode},
 };
 
+/// 限定属性生效的命中。普攻、战技只选取该动作的普通直接命中。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum HitFilter {
+    /// 包括持续伤害。
+    Any,
+    /// 普攻或战技。
+    BasicOrSkill,
+    /// 终结技或视为终结技的命中。
+    Ultimate,
+    /// 追加攻击或视为追加攻击的命中。
+    Insert,
+}
+
+/// 每次命中重新读取的条件。计数条件返回档数，其他条件返回零或一。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum HitCondition {
+    /// 无额外条件。
+    Always,
+    /// 目标生命比例严格大于指定百分比。
+    HpAbove(u8),
+    /// 目标生命比例小于或等于指定百分比。
+    HpAtMost(u8),
+    /// 目标生命比例大于或等于攻击者。
+    HpAtLeastAttacker,
+    /// 攻击者有正的能量上限且已满。
+    FullEnergy,
+    /// 目标有减速状态。
+    Slowed,
+    /// 目标有减速或减防状态，两者同时存在按一次计。
+    SlowedOrDefenseDown,
+    /// 目标拥有任一指定属性的持续伤害。
+    EitherDot(crate::elements::Element, crate::elements::Element),
+    /// 目标负面状态数量，参数为计数上限。
+    Debuffs(u8),
+    /// 目标不同属性的弱点数量，参数为计数上限。
+    Weaknesses(u8),
+    /// 攻击者实时速度超出起点的完整档数。
+    SpeedSteps {
+        /// 起算速度。
+        base: u16,
+        /// 每档所需速度。
+        step: std::num::NonZeroU16,
+        /// 档数上限。
+        cap: u8,
+    },
+}
+
+/// 命中前修改的攻击者属性。各项先加算再判定暴击。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum HitStat {
+    /// 伤害提高比例。
+    Damage,
+    /// 暴击率。
+    CritRate,
+    /// 暴击伤害。
+    CritDamage,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -94,6 +158,15 @@ use crate::{
 /// assert_eq!(Property::snapshot(target), Property::Snapshot { target, layer: Layer::Extra });
 /// ```
 pub enum Property {
+    /// 每档加成由状态提供，每次命中按攻击类别和实时条件计算。
+    HitBonus {
+        /// 命中类别筛选。
+        filter: HitFilter,
+        /// 激活条件或计数方式。
+        condition: HitCondition,
+        /// 接受加成的属性。
+        stat: HitStat,
+    },
     /// 限制持有者的指定权限，标记值填 1。限制行动轴也会限制行动。
     Restrict(crate::model::Permission),
     /// 免疫指定类别覆盖的状态，标记值填 1。
@@ -774,6 +847,7 @@ pub(crate) struct ModifierBook<'a> {
     touched: u32,
     /// 曾安装按装备件数增伤的状态。和属性标记一样，移除后按当前实例求值。
     pub(crate) tracks_equipment_damage: bool,
+    pub(crate) tracks_hit_bonus: bool,
     inherited_mask: u32,
     inherited: Box<[InheritedValue]>,
     pub(crate) base_speed: f64,
@@ -951,6 +1025,7 @@ impl<'a> ModifierBook<'a> {
                 change.property,
                 Property::Restrict(Permission::Timeline | Permission::NaturalTurn)
             );
+            self.tracks_hit_bonus |= matches!(change.property, Property::HitBonus { .. });
             self.tracks_equipment_damage |=
                 matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {

@@ -82,6 +82,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(math::DamageInput, f64), String> {
         let (mut input, retention) =
             self.hit_input(Some(dot.source), victim, base, attacker, Some(dot.element))?;
+        input.damage_bonus += self
+            .hit_bonuses(dot.source, victim, AttackType::Dot, None, None)?
+            .damage;
         input.independent_multiplier += self.team_dot_bonus(dot.source)?;
         input.damage_bonus += self.units[dot.source.index()]
             .modifiers

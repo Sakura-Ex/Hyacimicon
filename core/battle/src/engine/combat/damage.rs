@@ -3,6 +3,7 @@ use super::DamageSequence;
 use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
+mod hit;
 mod segment;
 pub(in crate::engine) use segment::DamageBatch;
 
@@ -346,6 +347,13 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
+                }
+                let bonus =
+                    self.hit_bonuses(actor, victim, attack_type, direct_action, regarded)?;
+                attacker.damage_bonus += bonus.damage;
+                if can_crit {
+                    attacker.crit_rate += bonus.crit_rate;
+                    attacker.crit_damage += bonus.crit_damage;
                 }
                 if attack_type == AttackType::Elation {
                     self.elation_hit_stats(&mut attacker);
