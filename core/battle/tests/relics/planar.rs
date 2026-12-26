@@ -70,3 +70,43 @@ fn station_rechecks_speed_and_uses_base_attack() {
         );
     }
 }
+
+#[test]
+fn belobog_rechecks_effect_hit_rate_and_uses_base_defense() {
+    use battle_core::modifiers::Property;
+
+    for (hit, buff, remove, rate) in [
+        (0.49, false, false, 0.15),
+        (0.50, false, false, 0.30),
+        (0.49, true, false, 0.30),
+        (0.49, true, true, 0.15),
+    ] {
+        let mut s = dressed_with_hit("synthetic-outer", "304", 120., hit);
+        s.allies[0].stats.defense += 9.;
+        let mut effects = Vec::new();
+        if buff {
+            effects.push(
+                crate::common::timed_status(
+                    &mut s,
+                    "hit_boost",
+                    StatusKind::Buff,
+                    1,
+                    &[Property::EffectHit],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap(),
+            );
+        }
+        if remove {
+            effects.push(Effect::RemoveModifier {
+                id: "cw/status/hit_boost".into(),
+                from_any_source: false,
+                target: Target::SelfUnit,
+            });
+        }
+        effects.push(personal_shield(Scale::Defense));
+        s.allies[0].actions[0].effects = effects;
+        close(state(&settle(&s), UnitId(0)).shield, 33. * (1. + rate) + 9.);
+    }
+}

@@ -41,6 +41,7 @@ assert_eq!(scene.ally_skill_points.initial, 3);
 RelicLoadout {
     counts: &BTreeMap::from([("101", 4), ("308", 2)]),
     energy_regeneration_rate: 1.05,
+    effect_hit_rate: 0.0,
 }.install(&mut scene, 0)?;
 let mut session = BattleSession::new(&scene, 42)?;
 let BattleStep::Decision(first) = session.advance()? else { panic!("expected decision") };
@@ -54,6 +55,8 @@ pub struct RelicLoadout<'a> {
     pub counts: &'a BTreeMap<&'a str, u8>,
     /// 账号面板的完整回能倍率。无加成为 1.0，包含翁瓦克的 5% 时为 1.05。
     pub energy_regeneration_rate: f64,
+    /// 账号面板的效果命中加成，0.5 表示 50%。战斗中的临时增减另由状态提供。
+    pub effect_hit_rate: f64,
 }
 
 fn number(value: f64) -> Expression {
@@ -86,7 +89,16 @@ impl RelicLoadout<'_> {
             return Err(format!("invalid energy regeneration rate for {owner}"));
         }
 
+        if !self.effect_hit_rate.is_finite() {
+            return Err(format!("invalid effect hit rate for {owner}"));
+        }
         let mut properties = Vec::new();
+        if self.effect_hit_rate != 0.0 {
+            properties.push(PropertyChange {
+                property: Property::EffectHit,
+                value: number(self.effect_hit_rate),
+            });
+        }
         self.planar_properties(scene, owner, &mut properties)?;
         // 引擎的常规回能自带 1.0。固定回能不读这项属性。
         if self.energy_regeneration_rate != 1.0 {

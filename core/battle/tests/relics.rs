@@ -59,6 +59,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("103", 2, Attribute::DefensePercent, 0.15),
         ("308", 2, Attribute::EnergyRegenerationRate, 0.05),
         ("301", 2, Attribute::AttackPercent, 0.12),
+        ("304", 2, Attribute::DefensePercent, 0.15),
     ] {
         data.set_properties
             .entry(id.into())
@@ -274,6 +275,7 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     RelicLoadout {
         counts: &counts,
         energy_regeneration_rate: panel.energy_regeneration_rate,
+        effect_hit_rate: panel.effect_hit_rate,
     }
     .install(&mut s, 0)
     .unwrap();
@@ -284,7 +286,7 @@ fn from_account(account: &PlayableAccount) -> Scenario {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn only_a_complete_set_on_a_participant_registers_effects() {
-    for (id, required) in [("101", 4), ("308", 2), ("103", 4), ("301", 2)] {
+    for (id, required) in [("101", 4), ("308", 2), ("103", 4), ("301", 2), ("304", 2)] {
         for pieces in 0..=required {
             for active in [true, false] {
                 let mut s = scenario(
@@ -303,6 +305,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
                 RelicLoadout {
                     counts: &BTreeMap::from([(id, pieces)]),
                     energy_regeneration_rate: 1.,
+                    effect_hit_rate: 0.,
                 }
                 .install(&mut s, 1)
                 .unwrap();

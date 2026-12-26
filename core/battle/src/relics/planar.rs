@@ -65,6 +65,14 @@ impl RelicLoadout<'_> {
                 threshold(Attribute::Speed, 120.0, 0.12 * attack),
             ));
         }
+        // 筑城者的贝洛伯格
+        if self.counts.get("304") == Some(&2) {
+            let defense = base(scene.mechanics.base_defense.get(&owner), "defense")?;
+            properties.push(live(
+                Attribute::Defense,
+                threshold(Attribute::EffectHit, 0.50, 0.15 * defense),
+            ));
+        }
         Ok(())
     }
 }

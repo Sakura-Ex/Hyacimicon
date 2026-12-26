@@ -5,8 +5,8 @@
 ## 装配
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
-2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。
-3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
+2. 把账号的攻击力、防御力、速度、治疗量等最终数值交给战斗面板。`outgoing_healing_boost` 对应 `Stats.healing_bonus`。 另将角色和光锥的攻击力白值写入 `Mechanics.base_attack`。 防御力白值写入 `Mechanics.base_defense`。固定加值不参与这两项百分比计算。
+3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
 ## 已接入的效果
@@ -20,6 +20,7 @@
 | [308 生命的翁瓦克](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L583-L606) | 二件能量恢复效率 +5% | 首波开战时速度 ≥120，穿戴者行动提前 40%。之后变速不会重新触发。普通回能读取效率，固定回能保持原量。 | [Ability53081](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4737) |
 | [103 净庭教宗的圣骑士](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L71-L100) | 二件防御力 +15% | 四件使穿戴者提供的护盾量提高 20%，按护盾提供者结算。 | [Ability51031](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L125) |
 | [301 太空封印站](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L408-L431) | 二件攻击力 +12% | 实时速度 ≥120 时，另加攻击力白值的 12%。 | [Ability53011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L3434) |
+| [304 筑城者的贝洛伯格](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L483-L506) | 二件防御力 +15% | 实时效果命中 ≥50% 时，另加防御力白值的 15%。 | [Ability53041](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4154) |
 
 ## 验证
 
