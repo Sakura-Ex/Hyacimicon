@@ -441,3 +441,8 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         triggers,
     })
 }
+
+/// 阿哈二魂提高队友的升格被动档位。万相是否生效由施放时的战场状态决定。
+pub(crate) fn enhanced_passive(team: &crate::content::prelude::Team) -> bool {
+    team.has_eidolon(1511, 2)
+}

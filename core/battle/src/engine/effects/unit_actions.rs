@@ -1,6 +1,8 @@
 //! 按建场时检查过的队员下标绑定动作。角色只接收本人的变量和当前命中操作。
 use super::*;
-use crate::engine::performers::{Banger, Cast, Control, Index, Punchlines, Reactions, Spent};
+use crate::engine::performers::{
+    Banger, BangerExpired, Cast, Control, Energy, Index, Punchlines, Reactions, Spent,
+};
 pub(in crate::engine) use crate::model::performers::SkillAttack;
 use crate::model::performers::{AttackContext, UnitContext, Values};
 use crate::model::performers::{Counters, ResourceId};
@@ -27,6 +29,18 @@ impl UnitSignal for Banger {
     const AUDIENCE: Audience = Audience::LivingOwner;
     fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
         &index.banger
+    }
+}
+impl UnitSignal for Energy {
+    const AUDIENCE: Audience = Audience::LivingOwner;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.energy
+    }
+}
+impl UnitSignal for BangerExpired {
+    const AUDIENCE: Audience = Audience::Living;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.banger_expired
     }
 }
 impl UnitSignal for Punchlines {

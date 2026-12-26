@@ -333,7 +333,7 @@ impl<F: DamageFormula> State<'_, F> {
             });
         if event == BattleEvent::TurnEnd || tick_turn {
             if let Some(actor) = unit {
-                self.notify_turn_clock(actor);
+                self.notify_turn_clock(actor)?;
             }
         }
         if !self.listeners.observes(event) {

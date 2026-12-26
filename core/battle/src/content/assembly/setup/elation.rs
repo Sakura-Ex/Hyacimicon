@@ -2,19 +2,10 @@
 //!
 //! 所有欢愉角色均可通过 [`CharacterSetup::register_elation_skill`] 登记技能参数，
 //! 通过 [`CharacterSetup::register_performer`] 向队伍已配置的阿哈时刻登记参演动作。
-//! 砂金·戏浪、爻光和银狼 LV.999 各有一个专属登记入口，每种角色在一场战斗中限一名持有者。
+//! 砂金·戏浪、爻光、银狼 LV.999 和绯英 各有一个专属登记入口，每种角色在一场战斗中限一名持有者。
 use super::*;
 
 impl CharacterSetup<'_> {
-    /// 读取指定队员的货币战争星魂，供后台欢愉角色选择升格被动的参数。
-    /// 整队组装在登记技能前已写入所有留场队员的星魂，因此结果与安装顺序无关。
-    pub(crate) fn elation_ally_eidolons(&self, index: usize) -> Option<u8> {
-        self.mechanics
-            .currency_wars
-            .get(index)
-            .map(|panel| panel.eidolons)
-    }
-
     /// 按当前实例 ID 写入欢愉技参数。
     ///
     /// 首次登记返回 `true`。重复登记会替换原参数并返回 `false`，调用方据此报告装配冲突。
@@ -37,6 +28,24 @@ impl CharacterSetup<'_> {
     pub(crate) fn register_aventurine_sp(&mut self, kit: AventurineSp) -> Result<(), String> {
         self.check_aventurine_sp()?;
         self.mechanics.characters.aventurine_sp = Some((self.allies[self.index].id.clone(), kit));
+        Ok(())
+    }
+
+    /// 检查本场是否已有绯英持有者。
+    pub(crate) fn check_evanescia(&self) -> Result<(), String> {
+        if self.mechanics.characters.evanescia.is_some() {
+            return Err("duplicate Evanescia in lineup".into());
+        }
+        Ok(())
+    }
+
+    /// 将绯英的规则绑定到本次组装的实例。重复登记时保留原配置并返回错误。
+    pub(crate) fn register_evanescia(
+        &mut self,
+        kit: crate::content::characters::elation::evanescia::Evanescia,
+    ) -> Result<(), String> {
+        self.check_evanescia()?;
+        self.mechanics.characters.evanescia = Some((self.allies[self.index].id.clone(), kit));
         Ok(())
     }
 

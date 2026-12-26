@@ -133,7 +133,15 @@ impl<F: DamageFormula> State<'_, F> {
             recipient,
             action,
             overflow,
-        )
+        )?;
+        if amount > 0. {
+            self.unit_event(
+                None,
+                super::performers::Energy { amount, overflow },
+                Some(recipient),
+            )?;
+        }
+        Ok(())
     }
 
     /// 补到当前形态的施放门槛。已达门槛时保留余额和已有奖励。

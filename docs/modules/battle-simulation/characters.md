@@ -109,6 +109,11 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [043 大黑塔](../../../core/battle/tests/currency_wars/the_herta.rs) | 本体 1401、S2 前台 140102 一至四星、零至六魂、解读、灵感、谜底、智识与群攻 |
 | [044 万敌](../../../core/battle/tests/currency_wars/mydei.rs) | 毁灭 1404、S2 前后台 140402 一至四星、零至六魂、血仇、两种强化战技与反击王 |
 | [045 海瑟音](../../../core/battle/tests/currency_wars/hysilens.rs) | 虚无 1410、S2 前后台 141002 一至四星、零至六魂、持续伤害补种与引爆、结界追加和众声归海 |
+| [046 绯英](../../../core/battle/tests/currency_wars/evanescia.rs) | 欢愉 1505、S2 前后台 150502 一至四星、零至六魂、双向回能、狐狸老师、弹射、幻月游戏与升格 |
+
+绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
+
+默认参演顺序取自 4.8 的 `ElationSkill.PriorityValue`。爻光、欢愉开拓者、绯英、砂金·戏浪、银狼 LV.999 的编号依次为 116、120、146、156、999。手写场景可以预先给同一实例的欢愉技指定编号。绯英的转移按实际参演编号比较，队友到期时按留存量计算回收。
 
 海瑟音按每次攻击实际命中的目标施加天赋。结界按敌人分别计数，在攻击结束或回合初持续伤害结算后追加伤害。S2 组装时，通过 `TeamBuild.hysilens_ultimates` 传入此前的终结技次数，通过 `hysilens_chimera_stars` 传入生效的 503 奇美拉星级。战后从本人 `hysilens.ultimates` 读取累计次数。当前星级决定每次成长的幅度。
 

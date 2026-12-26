@@ -136,7 +136,7 @@ impl Kit {
             ));
         }
 
-        scene.register_performer(ELATION.name())
+        scene.register_performer(ELATION.name(), 120)
     }
 }
 

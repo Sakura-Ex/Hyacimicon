@@ -113,7 +113,7 @@ pub(super) struct CalculatedDamage<'e> {
 type DamageFn<F> = fn(&mut State<'_, F>, IndependentId, CalculatedDamage<'_>) -> Result<(), String>;
 type DeathFn<F> =
     fn(&mut State<'_, F>, IndependentId, usize, EffectOrigin<'_>) -> Result<bool, String>;
-type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize);
+type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize) -> Result<(), String>;
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
@@ -432,11 +432,12 @@ impl<F> State<'_, F> {
     }
 
     /// 在单位自然回合结束或配置的本人动作结束时，按登记顺序传递本次计时单位的下标。
-    pub(super) fn notify_turn_clock(&mut self, actor: usize) {
+    pub(super) fn notify_turn_clock(&mut self, actor: usize) -> Result<(), String> {
         for i in 0..self.listeners.turn_clock.len() {
             let (owner, callback) = self.listeners.turn_clock[i];
-            callback(self, owner, actor);
+            callback(self, owner, actor)?;
         }
+        Ok(())
     }
 }
 

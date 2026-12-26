@@ -236,5 +236,5 @@ pub(crate) fn install(
     }
     scene.set_actions(actions);
     scene.set_insert_ability_priority(BOX, InsertAbilityPriority::Attack);
-    scene.register_performer(ELATION)
+    scene.register_performer(ELATION, 999)
 }

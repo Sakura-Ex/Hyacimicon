@@ -229,6 +229,20 @@ pub struct AllyScore {
     pub damage_need_attack: Option<f64>,
 }
 
+/// 运营层为绯英选定的幻月游戏进度。每场按一种规则计算终结技倍率。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MoonGame {
+    /// 缺省值，或唱名游戏中绯英未持有主角光环。
+    #[default]
+    Inactive,
+    /// 愿力游戏中已完成的愿力升级次数。
+    Wishes(u32),
+    /// 经验游戏中当前的商店等级。
+    Shop(u8),
+    /// 唱名游戏中绯英持有主角光环。
+    Protagonist,
+}
+
 #[derive(Clone, Debug, Default)]
 /// 运营层为本次整队装配提供的共享参数。
 ///
@@ -258,6 +272,10 @@ pub struct TeamBuild {
     pub hysilens_ultimates: u32,
     /// 运营层确认本场生效的海瑟音专属奇美拉 503 星级。未生效时为 0，生效时为 1 至 3。
     pub hysilens_chimera_stars: u8,
+    /// 绯英本场的幻月游戏规则与进度。
+    pub moon_game: MoonGame,
+    /// 绯英此前累计的增伤层数。战后从本人 `evanescia/amplification` 读取含初值的总层数。
+    pub evanescia_layers: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     /// 空列表表示本场没有羁绊记录，组装时清空场景模板中的旧记录。
     pub trait_status: Vec<LineupTrait>,
@@ -280,6 +298,7 @@ pub struct TeamBuild {
 
 pub(crate) struct Team {
     base_ids: BTreeMap<String, u32>,
+    ranks: Vec<(u32, u8)>,
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
@@ -293,6 +312,10 @@ pub(crate) struct Team {
 }
 
 impl Team {
+    /// 按本体编号检查留场角色是否达到指定星魂，适用于本体和玩法形态。
+    pub(crate) fn has_eidolon(&self, base: u32, rank: u8) -> bool {
+        self.ranks.iter().any(|&(id, n)| id == base && n >= rank)
+    }
     pub(crate) fn base_ids(&self) -> &BTreeMap<String, u32> {
         &self.base_ids
     }
@@ -574,6 +597,7 @@ impl Scenario {
         let mut slots = vec![None; scene.allies.len()];
         let mut team = Team {
             base_ids: BTreeMap::new(),
+            ranks: Vec::new(),
             input,
             elements: BTreeMap::new(),
             stars: BTreeMap::new(),
@@ -730,6 +754,7 @@ impl Scenario {
         }
         for &(i, build, reg) in &registered {
             team.base_ids.insert(build.owner.clone(), reg.base_id);
+            team.ranks.push((reg.base_id, build.eidolons));
             scene.prepare_character(i, build, reg)?;
             // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
             let points = &mut scene.ally_skill_points;

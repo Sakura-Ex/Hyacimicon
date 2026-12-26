@@ -73,6 +73,7 @@ pub(crate) mod destruction {
 pub(crate) mod elation {
     pub(crate) mod aha;
     pub(crate) mod aventurine_sp;
+    pub(crate) mod evanescia;
     pub(crate) mod silver_wolf_999;
     pub(crate) mod trailblazer;
     pub(crate) mod yao_guang;

@@ -9,20 +9,6 @@ use crate::content::prelude::{
     ActionKey, CharacterBuild, CharacterRegistration, CharacterSetup, Team,
 };
 
-/// 选择 S2 后台升格被动的参数档。4.8.0 的 GridFightSpecialModify 将
-/// 151112、151122、151132 归为同一组，AvatarRank 151102 对应阿哈二魂。
-///
-/// 三种费阶在整队登记后都以本体 1511 标识。实际生效还须通过战斗中的
-/// ElationPromoted 判定，只有玩法阿哈的万相能覆盖后台。普通欢愉技沿用星级倍率。
-pub(super) fn enhanced_back_passive(scene: &CharacterSetup<'_>, team: &Team) -> bool {
-    scene.participants().any(|(index, unit)| {
-        team.base_ids().get(&unit.id) == Some(&1511)
-            && scene
-                .elation_ally_eidolons(index)
-                .is_some_and(|rank| rank >= 2)
-    })
-}
-
 /// 使用整队养成配置，按玩法编号和星级替换前台压轴及令使加成。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,

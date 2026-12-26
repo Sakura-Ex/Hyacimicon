@@ -40,5 +40,5 @@ pub(crate) fn install_with(
         return Err("duplicate Aventurine SP rules".into());
     }
     scene.register_aventurine_sp(kit)?;
-    scene.register_performer(super::ELATION)
+    scene.register_performer(super::ELATION, 156)
 }

@@ -116,6 +116,21 @@ const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::content::characters::elation::yao_guang::assembly::install,
 };
+const EVANESCIA: CharacterRegistration = CharacterRegistration {
+    id: 1505,
+    #[cfg(feature = "diagnostics")]
+    name: "绯英",
+    growth: PERFORMER,
+    base_id: 1505,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 480.,
+    initial_energy: 0.,
+    install: crate::content::characters::elation::evanescia::install,
+};
 const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
     id: 1506,
     #[cfg(feature = "diagnostics")]
@@ -1054,6 +1069,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         install: crate::content::currency_wars::characters::elation::yao_guang::install,
         ..YAO_GUANG
     },
+    EVANESCIA,
+    CharacterRegistration {
+        id: 150502,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 240.,
+        install: crate::content::currency_wars::characters::elation::evanescia::install,
+        ..EVANESCIA
+    },
     SILVER_WOLF_999,
     CharacterRegistration {
         id: 150602,
@@ -1327,6 +1350,15 @@ pub fn character_registration(id: u32) -> Option<&'static CharacterRegistration>
 }
 
 /// 由账号角色编号列出可用形态，包含仅实现玩法形态的角色。
+///
+/// ```
+/// use battle_core::content::character_forms;
+///
+/// let mut ids: Vec<_> = character_forms(1505).map(|form| form.id).collect();
+/// ids.sort_unstable();
+/// assert_eq!(ids, [1505, 150502]);
+/// assert_eq!(character_forms(0).count(), 0);
+/// ```
 pub fn character_forms(base_id: u32) -> impl Iterator<Item = &'static CharacterRegistration> {
     CHARACTER_REGISTRY
         .iter()

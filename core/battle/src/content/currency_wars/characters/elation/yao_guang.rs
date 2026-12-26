@@ -36,7 +36,7 @@ pub(crate) fn install(
     scene.add_team_multiplier(bonus, bonus);
     scene.set_automatic();
     kit.reactions = REACTIONS;
-    kit.enhanced_manifold = super::aha::enhanced_back_passive(scene, team);
+    kit.enhanced_manifold = crate::content::characters::elation::aha::enhanced_passive(team);
     kit.basic = [1., 1.25, 1.8][i];
     kit.splash = [0.4, 0.5, 0.72][i];
     kit.field_share = [0.20, 0.24, 0.28][i];

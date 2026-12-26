@@ -17,6 +17,7 @@ mod cyrene;
 mod dahlia;
 mod damage;
 mod elation_state;
+mod evanescia;
 mod feixiao;
 mod firefly;
 mod first_six;
