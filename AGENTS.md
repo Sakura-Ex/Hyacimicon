@@ -15,7 +15,7 @@
 - **规则依据**：记录游戏版本、证据来源和验证状态；实测差异先复现并确认规则，再补回归用例和修正实现。详见 [游戏规则](docs/project/game-rules.md)。
 - **状态与策略输入**：规则和状态由对应模块统一维护；策略使用当前可见信息和已确认的账号资源，随机源显式传入。详见 [系统设计与技术方案](docs/project/architecture.md)。
 - **代码与验证**：修复问题根因，按 [开发与测试约定](docs/development/development-guide.md) 落实禁用用途、例外要求和相关检查。
-- **文档与交付**：同步文档，区分规划与已实现行为；交付说明改动结果、验证结果和待确认项。遵循 [文档写作规范](docs/development/documentation-guidelines.md)。
+- **文档与交付**：同步文档，区分规划与已实现行为；交付说明改动结果、验证结果和待确认项。遵循 [文档写作规范](docs/development/documentation-guidelines.md)。Rust 接口按 [Rustdoc 规范](docs/development/rustdoc.md) 维护说明和可执行示例。
 
 ## 仓库职责
 
