@@ -475,6 +475,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 下一组只看新命中的状态，完整攻击还要看到各组曾命中过的状态。
     fn finish_group_modifiers(&mut self) {
+        self.attack.group_marks.clear();
         if !self.has_attack_listener(BattleEvent::AttackCompleted) {
             self.attack.hit_modifiers.clear();
             return;

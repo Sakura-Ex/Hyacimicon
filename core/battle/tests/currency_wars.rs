@@ -54,6 +54,7 @@ mod speed;
 mod starskiff;
 mod sunday;
 mod the_herta;
+mod topaz;
 mod trailblazer;
 mod tribbie;
 mod welt;

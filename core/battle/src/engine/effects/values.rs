@@ -334,6 +334,12 @@ impl<F: DamageFormula> State<'_, F> {
                     && unit.ally == self.units[actor.index()].ally
                     && row.is_none_or(|r| unit.on_row(r))
             }),
+            Condition::OwnerHasModifier { id, target: Target::AllEnemies } => {
+                let key = self.modifier_index.resolve(id);
+                self.any_status_target(actor, &Target::AllEnemies, |unit| {
+                    key.is_some_and(|key| unit.modifiers.has_source(key, actor))
+                })?
+            }
             Condition::OwnerHasModifier { id, target } => {
                 let unit = match target {
                     Target::EventSource => self.source_character_or_sprite(),
@@ -424,6 +430,23 @@ impl<F: DamageFormula> State<'_, F> {
                 index.is_some_and(|i| {
                     self.units[i.index()].alive() && self.units[i.index()].toughness_broken
                 })
+            }
+            Condition::IncomingFollowUp => self.event.source.is_some_and(|source| {
+                let original = self.source_attack_type(source);
+                original == AttackType::Insert
+                    || self.source_character_or_sprite().is_some_and(|i| {
+                        self.implicit_follow_up(i)
+                            || self.regarded_hit_attack_type(i, original) == Some(AttackType::Insert)
+                    })
+            }),
+            Condition::OwnSummonTurn => self.turn.is_some_and(|turn| {
+                matches!(self.axes[turn.axis()].kind, AxisKind::Summon { owner, .. } if owner == actor)
+            }),
+            Condition::GroupHitOwnedModifier { id, follow_up } => {
+                self.finished_hit_list().is_some()
+                    && self.modifier_index.resolve(id).is_some_and(|key| {
+                        self.attack.group_marks.contains(&(actor, key, *follow_up))
+                    })
             }
             Condition::TeammateAttackHitModifier { id } => {
                 self.finished_hit_list().is_some()

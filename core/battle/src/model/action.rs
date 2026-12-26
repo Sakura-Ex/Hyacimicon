@@ -1208,6 +1208,12 @@ pub enum Condition {
     TeamAttackHitEnemy,
     /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
     AttackIncludesFollowUp,
+    /// 当前命中属于追加攻击，包含同时视作追加攻击的其他动作。
+    IncomingFollowUp,
+    /// 当前自然回合由本单位名下的召唤物发起。
+    OwnSummonTurn,
+    /// 本组攻击命中过持有指定来源标记的目标。按命中时的状态判断，目标随后阵亡仍计入。
+    GroupHitOwnedModifier { id: String, follow_up: bool },
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
     EnemyAttackHitFront,
     /// 敌方整次攻击命中过前台阵容角色，忆灵单独受击时不成立。

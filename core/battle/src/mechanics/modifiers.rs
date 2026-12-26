@@ -222,6 +222,12 @@ pub enum Property {
     CritDamageTaken,
     /// 追加攻击命中时额外计入暴击伤害。
     InsertCritDamage,
+    /// 持有者受到追加攻击暴击时额外承受的暴击伤害。
+    InsertCritDamageTaken,
+    /// 持有者受到追加攻击时的额外易伤比例。
+    InsertVulnerability,
+    /// 目标具有指定属性弱点时，持有者获得的伤害加成。
+    DamageBonusAgainstWeakness(crate::elements::Element),
     /// 战技直接命中的暴击伤害加成。
     SkillCritDamage,
     /// 追加攻击命中时额外计入增伤。
@@ -1106,7 +1112,10 @@ impl<'a> ModifierBook<'a> {
         })
     }
 
-    fn sum_matching(&self, active: impl Fn(Property) -> bool + Copy) -> Result<f64, String> {
+    pub(crate) fn sum_matching(
+        &self,
+        active: impl Fn(Property) -> bool + Copy,
+    ) -> Result<f64, String> {
         let value: f64 = self
             .instances
             .iter()

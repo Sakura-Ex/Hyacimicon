@@ -282,6 +282,23 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 托帕持有技能和能量，账账作为该实例的独立召唤物行动。
+const TOPAZ: CharacterRegistration = CharacterRegistration {
+    id: 1112,
+    #[cfg(feature = "diagnostics")]
+    name: "托帕&账账",
+    growth: STANDARD,
+    base_id: 1112,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::content::characters::hunt::topaz::install,
+};
+
 /// 强化瓦尔特本体与 S2 形态共用虚数属性、虚无命途和能量上限。
 const WELT: CharacterRegistration = CharacterRegistration {
     id: 1004,
@@ -1239,6 +1256,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 75.,
         install: crate::content::currency_wars::characters::hunt::ashveil_back::assembly::install,
         ..ASHVEIL
+    },
+    TOPAZ,
+    CharacterRegistration {
+        id: 111202,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::content::currency_wars::characters::hunt::topaz::install,
+        ..TOPAZ
     },
     WELT,
     CharacterRegistration {

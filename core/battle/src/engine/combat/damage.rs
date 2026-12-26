@@ -226,8 +226,22 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
                 }
-                attacker.damage_bonus +=
-                    modifiers.bonus_against_dot(&self.units[victim.index()].modifiers)?;
+                attacker.damage_bonus += modifiers.sum_matching(|property| match property {
+                    Property::DamageBonusAgainstDot(element) => {
+                        self.units[victim.index()].modifiers.has_dot(element)
+                    }
+                    Property::DamageBonusAgainstWeakness(element) => {
+                        let natural = self
+                            .input
+                            .mechanics
+                            .natural_weaknesses
+                            .get(&victim_id)
+                            .map_or(&[][..], Vec::as_slice);
+                        self.weakness_override(victim).is_some()
+                            || self.matches_weakness(victim, element, natural)
+                    }
+                    _ => false,
+                })?;
                 let ultimate =
                     attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
                 if can_crit {
@@ -241,7 +255,9 @@ impl<F: DamageFormula> State<'_, F> {
                         modifiers.delta(Property::UltimateResistancePenetration)?;
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
-                if attack_type == AttackType::Insert || regarded == Some(AttackType::Insert) {
+                let insert =
+                    attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
+                if insert {
                     // 直接伤害本身算命中，附加伤害按 counts_as_hit 判定。
                     if (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor) {
                         self.attack.insert_hit = true;
@@ -258,6 +274,12 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let (mut input, retention) =
                     self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
+                let received_follow_up = insert || self.implicit_follow_up(actor);
+                if received_follow_up {
+                    let target = &self.units[victim.index()].modifiers;
+                    input.vulnerability += target.delta(Property::InsertVulnerability)?;
+                    input.crit_damage += target.delta(Property::InsertCritDamageTaken)?;
+                }
                 if ultimate {
                     input.vulnerability += self.units[victim.index()]
                         .modifiers
@@ -293,6 +315,13 @@ impl<F: DamageFormula> State<'_, F> {
                             &attacker,
                             state.damage_element,
                         )?;
+                        if received_follow_up {
+                            let recipient = &state.units[target.index()].modifiers;
+                            input.vulnerability +=
+                                recipient.delta(Property::InsertVulnerability)?;
+                            input.crit_damage +=
+                                recipient.delta(Property::InsertCritDamageTaken)?;
+                        }
                         if ultimate {
                             input.vulnerability += state.units[target.index()]
                                 .modifiers
@@ -524,6 +553,28 @@ impl<F: DamageFormula> State<'_, F> {
         {
             for m in &self.units[victim.index()].modifiers.instances {
                 let id = m.state.id;
+                if self.tracked_group_marks.contains(&id) {
+                    let kind = self.hit_attack_type(actor);
+                    let alias = self.regarded_hit_attack_type(actor, kind);
+                    let follow_up = kind == AttackType::Insert
+                        || alias == Some(AttackType::Insert)
+                        || self.implicit_follow_up(actor);
+                    let regular = kind == AttackType::Ultimate
+                        || alias == Some(AttackType::Ultimate)
+                        || (self.acting_unit() == Some(actor)
+                            && self.current_action.is_some_and(|a| {
+                                matches!(
+                                    a.kind,
+                                    ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+                                )
+                            }));
+                    for (matches, is_follow_up) in [(regular, false), (follow_up, true)] {
+                        let mark = (m.state.source, id, is_follow_up);
+                        if matches && !self.attack.group_marks.contains(&mark) {
+                            self.attack.group_marks.push(mark);
+                        }
+                    }
+                }
                 if self.modifier_index[id].definition.is_some()
                     && !self.attack.hit_modifiers.contains(&id)
                 {

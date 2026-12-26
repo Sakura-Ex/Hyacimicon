@@ -24,6 +24,7 @@ pub(super) type Requests<'a> = std::collections::HashMap<&'a str, Vec<Declaratio
 
 pub(super) struct References<'a, 'i> {
     index: &'i modifier_index::ModifierIndex<'a>,
+    pub group_marks: Vec<ModifierId>,
     pub requests: Requests<'a>,
     local: Vec<&'a str>,
     pub modifiers: Vec<(&'a str, bool)>,
@@ -36,6 +37,7 @@ impl<'a, 'i> References<'a, 'i> {
         let mut refs = Self {
             index,
             modifiers: vec![],
+            group_marks: vec![],
             requests: Requests::new(),
             local: vec![],
         };
@@ -165,6 +167,14 @@ impl<'a, 'i> References<'a, 'i> {
             Compare { left, right, .. } => {
                 self.expression(left);
                 self.expression(right);
+            }
+            GroupHitOwnedModifier { id, .. } => {
+                self.modifiers.push((id, true));
+                if let Some(key) = self.index.resolve(id) {
+                    if !self.group_marks.contains(&key) {
+                        self.group_marks.push(key);
+                    }
+                }
             }
             FrontAttackHitModifier { id }
             | TeammateAttackHitModifier { id }
