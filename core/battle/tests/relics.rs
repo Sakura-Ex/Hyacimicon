@@ -68,6 +68,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("304", 2, Attribute::DefensePercent, 0.15),
         ("307", 2, Attribute::BreakEffect, 0.16),
         ("311", 2, Attribute::AttackPercent, 0.12),
+        ("305", 2, Attribute::CritDamage, 0.16),
         ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
     ] {
@@ -277,6 +278,7 @@ fn from_account(account: &PlayableAccount) -> Scenario {
     let mut hero = unit(UnitId(0), panel.speed.total());
     hero.stats.attack = panel.attack.total();
     hero.stats.defense = panel.defense.total();
+    hero.stats.crit_rate = panel.crit_rate;
     hero.stats.crit_damage = panel.crit_damage;
     hero.stats.healing_bonus = panel.outgoing_healing_boost;
     let mut s = scenario(vec![hero], vec![vec![unit(UnitId(1), 60.)]]);
@@ -329,6 +331,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("109", 4..=4),
         ("110", 4..=4),
         ("111", 4..=4),
+        ("305", 2..=2),
         ("106", 2..=4),
         ("105", 4..=4),
         ("104", 4..=4),
@@ -399,6 +402,14 @@ fn fire_hit(break_effect: f64) -> Effect {
     }
 }
 
+fn ready_ultimate(actor: &mut Unit) {
+    let mut ult = action("ultimate", crate::common::idle().effects);
+    ult.kind = ActionKind::Ultimate;
+    ult.energy_cost = actor.max_energy;
+    actor.initial_energy = actor.max_energy;
+    actor.actions.push(ult);
+}
+
 fn neutral_target(s: &mut Scenario) {
     s.mechanics.element_profiles.insert(
         s.waves[0][0].id,
@@ -423,5 +434,24 @@ fn elemental_hit(element: Element, ratio: f64, flat: f64, can_crit: bool) -> Eff
         attack_type: AttackType::Direct,
         can_crit,
         target: Target::AbilityTarget,
+    }
+}
+
+/// 将当前暴击率的百分点变为不随机暴击的固定伤害，观察每次攻击读到的实际属性。
+fn crit_rate_hit() -> Effect {
+    use battle_core::mechanics::attributes::{Attribute, Read};
+    Effect::DynamicDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Multiply {
+            left: Box::new(Expression::Attribute {
+                stat: Attribute::CritRate,
+                read: Read::Total,
+            }),
+            right: Box::new(Expression::Constant { value: 100. }),
+        },
+        hits: 1,
+        can_crit: false,
+        target: Target::AllEnemies,
     }
 }

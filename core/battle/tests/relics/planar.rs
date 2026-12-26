@@ -149,3 +149,34 @@ fn glamoth_applies_only_the_highest_active_damage_bonus() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
 }
+
+#[test]
+fn differentiator_waits_for_the_first_attack_and_covers_all_its_hits() {
+    for (crit_damage, attacks, expected) in [(1.19, 1, 10.), (1.20, 1, 130.), (1.21, 2, 140.)] {
+        let mut s = dressed("synthetic-outer", "305", 200.);
+        let wearer = &mut s.allies[0];
+        close(wearer.stats.crit_damage, 0.66);
+        wearer.stats.crit_damage = crit_damage;
+        // 开场插入的终结技不攻击，随后每次普攻连续读两次暴击率。
+        ready_ultimate(wearer);
+        wearer.actions[0].effects = vec![crit_rate_hit(), crit_rate_hit()];
+        s.max_actions = 1 + attacks;
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn conflicting_planar_buff_leaves_cavern_buff_uninstalled() {
+    let mut s = dressed("synthetic-outer", "305", 120.);
+    let before = serde_json::to_value(&s).unwrap();
+    let error = RelicLoadout {
+        counts: &BTreeMap::from([("104", 4), ("305", 2)]),
+        energy_regeneration_rate: 1.,
+        effect_hit_rate: 0.,
+    }
+    .install(&mut s, 0)
+    .unwrap_err();
+    assert_eq!(error, "duplicate relic modifier relics/0/305");
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+}

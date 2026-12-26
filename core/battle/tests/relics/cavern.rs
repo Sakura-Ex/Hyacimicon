@@ -32,14 +32,6 @@ fn knight_boosts_shields_from_the_wearer_not_shields_received() {
     }
 }
 
-fn ready_ultimate(actor: &mut Unit) {
-    let mut ult = action("ultimate", crate::common::idle().effects);
-    ult.kind = ActionKind::Ultimate;
-    ult.energy_cost = actor.max_energy;
-    actor.initial_energy = actor.max_energy;
-    actor.actions.push(ult);
-}
-
 #[test]
 fn eagle_advances_only_the_wearer_after_their_ultimate() {
     for (wearer_casts, av) in [(true, 75.), (false, 100.)] {

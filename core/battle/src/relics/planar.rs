@@ -1,11 +1,11 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
-use super::{number, require_base, RelicLoadout};
+use super::{number, opening_if, personal_buff, require_base, RelicLoadout};
 use crate::{
     expression::Expression,
     mechanics::attributes::{Attribute, Layer, Read},
-    model::{Scenario, UnitId},
-    modifiers::{Property, PropertyChange},
+    model::{BattleEvent, Effect, Scenario, Target, UnitId},
+    modifiers::{Lifetime, Property, PropertyChange, TickUnit},
 };
 
 /// 先把属性限制在零到正门槛之间，再除以门槛并向下取整，得到 0 或 1。
@@ -45,6 +45,43 @@ fn live(target: Attribute, value: Expression) -> PropertyChange {
 }
 
 impl RelicLoadout<'_> {
+    pub(super) fn planar_opening(
+        &self,
+        scene: &mut Scenario,
+        owner: UnitId,
+        first_attack: Option<String>,
+    ) -> Result<(), String> {
+        // 星体差分机。首次攻击收尾才扣完这一次，非攻击动作不会消耗。
+        if let Some(id) = first_attack {
+            let buff = personal_buff(
+                scene,
+                id,
+                Property::Bonus(Attribute::CritRate),
+                0.60,
+                1,
+                Some(Lifetime {
+                    event: BattleEvent::AfterAttack,
+                    unit: TickUnit::Owner,
+                    ticks: 1,
+                }),
+            )?;
+            opening_if(scene, owner, Attribute::CritDamage, 1.20, buff);
+        }
+        if self.counts.get("308") == Some(&2) {
+            opening_if(
+                scene,
+                owner,
+                Attribute::Speed,
+                120.0,
+                Effect::Advance {
+                    fraction: 0.40,
+                    target: Target::SelfUnit,
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// 触发门槛读实时面板，攻击和防御的百分比只乘角色加光锥的白值。
     pub(super) fn planar_properties(
         &self,

@@ -1,12 +1,10 @@
 //! 遗器四件套对穿戴者动作和事件来源的判定。
 
-use super::{number, require_base, RelicLoadout};
+use super::{number, personal_buff, require_base, RelicLoadout};
 use crate::model::{
     ActionKind, BattleEvent, Condition, Effect, EventFlag, Scenario, Target, Trigger, UnitId,
 };
-use crate::modifiers::{
-    Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit,
-};
+use crate::modifiers::{Lifetime, Property, TickUnit};
 
 fn when(condition: Condition, effect: Effect) -> Effect {
     Effect::Conditional {
@@ -27,41 +25,6 @@ fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect
     on_owner(owner, event, when(Condition::ActionKind { kind }, effect))
 }
 
-/// 登记穿戴者自身的属性增益。单层效果刷新，多层效果按同一施加者累计。
-fn personal_buff(
-    scene: &mut Scenario,
-    owner: UnitId,
-    set: &str,
-    property: Property,
-    amount: f64,
-    max_stacks: u32,
-    lifetime: Option<Lifetime>,
-) -> Result<Effect, String> {
-    let id = format!("relics/{owner}/{set}");
-    let definition = ModifierDefinition {
-        stack_mode: if max_stacks == 1 {
-            StackMode::ReplaceBySource
-        } else {
-            StackMode::AddBySource
-        },
-        max_stacks,
-        lifetime,
-        properties: vec![PropertyChange {
-            property,
-            value: number(amount),
-        }],
-    };
-    scene
-        .mechanics
-        .register_modifier(&id, definition, None)
-        .map_err(|name| format!("duplicate relic modifier {name}"))?;
-    Ok(Effect::AddModifier {
-        id,
-        stacks: number(1.0),
-        target: Target::SelfUnit,
-    })
-}
-
 impl RelicLoadout<'_> {
     pub(super) fn install_cavern_buff(
         &self,
@@ -73,8 +36,7 @@ impl RelicLoadout<'_> {
             require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
             let stack = personal_buff(
                 scene,
-                owner,
-                "105",
+                format!("relics/{owner}/105"),
                 Property::AttackAddedRatio,
                 0.05,
                 5,
@@ -107,7 +69,14 @@ impl RelicLoadout<'_> {
             unit: TickUnit::Owner,
             ticks,
         };
-        let buff = personal_buff(scene, owner, set, property, amount, 1, Some(lifetime))?;
+        let buff = personal_buff(
+            scene,
+            format!("relics/{owner}/{set}"),
+            property,
+            amount,
+            1,
+            Some(lifetime),
+        )?;
         scene
             .mechanics
             .register_trigger(on_action(owner, BattleEvent::BeforeSkillUse, kind, buff));

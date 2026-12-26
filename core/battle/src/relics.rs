@@ -13,7 +13,7 @@ use crate::{
         priority::EnterBattle, BattleEvent, Comparison, Condition, Effect, Scenario, Target,
         Trigger, UnitId,
     },
-    modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
 /// 穿戴者生效的套装和普通战斗面板没有直接字段的账号属性。
@@ -69,6 +69,60 @@ fn require_base(value: Option<&f64>, stat: &str, owner: UnitId) -> Result<f64, S
         .copied()
         .filter(|v| v.is_finite() && *v >= 0.0)
         .ok_or_else(|| format!("missing or invalid base {stat} for relic wearer {owner}"))
+}
+
+/// 登记穿戴者自身的属性增益。单层效果刷新，多层效果按同一施加者累计。
+fn personal_buff(
+    scene: &mut Scenario,
+    id: String,
+    property: Property,
+    amount: f64,
+    max_stacks: u32,
+    lifetime: Option<Lifetime>,
+) -> Result<Effect, String> {
+    let definition = ModifierDefinition {
+        stack_mode: if max_stacks == 1 {
+            StackMode::ReplaceBySource
+        } else {
+            StackMode::AddBySource
+        },
+        max_stacks,
+        lifetime,
+        properties: vec![PropertyChange {
+            property,
+            value: number(amount),
+        }],
+    };
+    scene
+        .mechanics
+        .register_modifier(&id, definition, None)
+        .map_err(|name| format!("duplicate relic modifier {name}"))?;
+    Ok(Effect::AddModifier {
+        id,
+        stacks: number(1.0),
+        target: Target::SelfUnit,
+    })
+}
+
+/// 仅在首波角色增益阶段检查一次当前总属性。
+fn opening_if(scene: &mut Scenario, owner: UnitId, stat: Attribute, minimum: f64, effect: Effect) {
+    opening(
+        scene,
+        owner,
+        EnterBattle::CharacterBuff,
+        vec![Effect::Conditional {
+            condition: Condition::Compare {
+                left: Expression::Attribute {
+                    stat,
+                    read: Read::Total,
+                },
+                comparison: Comparison::GreaterEqual,
+                right: number(minimum),
+            },
+            then_effects: vec![effect],
+            else_effects: vec![],
+        }],
+    );
 }
 
 fn opening(scene: &mut Scenario, owner: UnitId, priority: EnterBattle, effects: Vec<Effect>) {
@@ -129,9 +183,11 @@ impl RelicLoadout<'_> {
                 value: number(0.20),
             });
         }
-        // 动作增益和常驻属性可能同时登记。先检查后者的名称，避免失败后留下部分装备。
+        // 先核对常驻和内圈状态名称，保证外圈状态一旦登记就不会再被名称冲突打断。
         let passive = (!properties.is_empty()).then(|| format!("relics/{owner}"));
-        if let Some(id) = &passive {
+        let first_attack =
+            (self.counts.get("305") == Some(&2)).then(|| format!("relics/{owner}/305"));
+        for id in passive.iter().chain(&first_attack) {
             if scene.mechanics.modifier_id_in_use(id) {
                 return Err(format!("duplicate relic modifier {id}"));
             }
@@ -162,29 +218,7 @@ impl RelicLoadout<'_> {
                 }],
             );
         }
-        if self.counts.get("308") == Some(&2) {
-            // 生命的翁瓦克只在首波开战读取一次当时的总速度。
-            opening(
-                scene,
-                owner,
-                EnterBattle::CharacterBuff,
-                vec![Effect::Conditional {
-                    condition: Condition::Compare {
-                        left: Expression::Attribute {
-                            stat: Attribute::Speed,
-                            read: Read::Total,
-                        },
-                        comparison: Comparison::GreaterEqual,
-                        right: number(120.0),
-                    },
-                    then_effects: vec![Effect::Advance {
-                        fraction: 0.40,
-                        target: Target::SelfUnit,
-                    }],
-                    else_effects: vec![],
-                }],
-            );
-        }
+        self.planar_opening(scene, owner, first_attack)?;
         self.cavern_triggers(scene, owner);
         install_passerby(scene, wearer, self.counts)
     }
