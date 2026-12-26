@@ -248,6 +248,22 @@ const CYRENE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const ROBIN_SP: CharacterRegistration = CharacterRegistration {
+    id: 1512,
+    #[cfg(feature = "diagnostics")]
+    name: "知更鸟•晴歌",
+    growth: STANDARD,
+    base_id: 1512,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: crate::content::characters::remembrance::robin_sp::install,
+};
+
 const HYACINE: CharacterRegistration = CharacterRegistration {
     id: 1409,
     #[cfg(feature = "diagnostics")]
@@ -1157,6 +1173,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             crate::content::currency_wars::characters::remembrance::cyrene::install(scene, input, team)
         },
         ..CYRENE
+    },
+    ROBIN_SP,
+    CharacterRegistration {
+        id: 151202,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 70.,
+        install: crate::content::currency_wars::characters::remembrance::robin_sp::install,
+        ..ROBIN_SP
     },
     HYACINE,
     CharacterRegistration {

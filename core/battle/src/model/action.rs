@@ -1143,6 +1143,17 @@ pub enum Condition {
     },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。
+    AlliedSource {
+        // 传统召唤轴沿用主人阵位，忆灵按自身阵位检查。
+        row: Option<BattleRow>,
+    },
+    /// 指定单位或其召唤主人持有当前监听者施加的状态时成立。
+    OwnerHasModifier {
+        // 召唤轴和忆灵按主人查询，来源限定为当前监听者。
+        target: Target,
+        id: String,
+    },
     /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。
     EventSourceIsEnemy,
     /// 当前逐目标作用域的接收者是事件来源。

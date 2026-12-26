@@ -819,7 +819,10 @@ impl<'a> ModifierBook<'a> {
             ) && value > 0.
         });
         for change in &instance.definition.properties {
-            self.tracks_timeline |= change.property == Property::Restrict(Permission::Timeline);
+            self.tracks_timeline |= matches!(
+                change.property,
+                Property::Restrict(Permission::Timeline | Permission::NaturalTurn)
+            );
             self.tracks_equipment_damage |=
                 matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
@@ -1040,14 +1043,16 @@ impl<'a> ModifierBook<'a> {
 
     pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
         use crate::model::Permission;
-        if permission == Permission::Timeline && !self.tracks_timeline {
+        if matches!(permission, Permission::Timeline | Permission::NaturalTurn)
+            && !self.tracks_timeline
+        {
             return false;
         }
         self.instances.iter().any(|m| {
             m.values.iter().any(|&(p, v)| {
                 v > 0.
                     && (p == Property::Restrict(permission)
-                        || (permission == Permission::Action
+                        || (matches!(permission, Permission::Action | Permission::NaturalTurn)
                             && p == Property::Restrict(Permission::Timeline)))
             })
         })

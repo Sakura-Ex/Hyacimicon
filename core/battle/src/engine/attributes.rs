@@ -244,6 +244,32 @@ impl<F: DamageFormula> State<'_, F> {
                     )?
                     .lucky_hit_rate)
                 }
+                TargetValue::TeamCount(summons_only) => {
+                    let team = self.units[owner.index()].ally;
+                    let units = self
+                        .field
+                        .side(team)
+                        .iter()
+                        .filter(|&&i| {
+                            self.units[i.index()].alive()
+                                && !self.is_opening_event(i)
+                                && (!summons_only || self.memosprite_owner(i).is_some())
+                        })
+                        .count();
+                    let axes = if summons_only {
+                        self.summons
+                            .iter()
+                            .filter(|s| {
+                                let axis = &self.axes[s.axis];
+                                self.units[axis.unit().index()].ally == team
+                                    && axis.active(&self.units)
+                            })
+                            .count()
+                    } else {
+                        0
+                    };
+                    Ok((units + axes) as f64)
+                }
                 TargetValue::ShieldedAllyCount {
                     exclude_self,
                     front_only,

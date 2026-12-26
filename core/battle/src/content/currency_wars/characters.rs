@@ -117,4 +117,5 @@ pub(crate) mod remembrance {
     pub(crate) mod castorice;
     pub(crate) mod cyrene;
     pub(crate) mod hyacine;
+    pub(crate) mod robin_sp;
 }

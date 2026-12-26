@@ -5,3 +5,4 @@ pub(crate) mod cyrene;
 pub(crate) mod hyacine;
 pub(crate) mod links;
 pub(crate) mod registry;
+pub(crate) mod robin_sp;

@@ -95,6 +95,11 @@ pub enum Expression {
     },
     /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
     LuckyHitRate,
+    /// 读取求值方当前的在场单位数，跳过独立战斗事件。
+    TeamCount {
+        /// 为真时只计在场忆灵和活动中的传统召唤轴。
+        summons_only: bool,
+    },
     /// 同阵营存活且有护盾的目标数，每个目标只计一次。
     ShieldedAllyCount {
         /// 为真时跳过求值单位自身。
@@ -283,6 +288,7 @@ pub(crate) enum TargetValue<'a> {
     Energy(Target),
     MaxEnergy(Target),
     LuckyHitRate,
+    TeamCount(bool),
     ShieldedAllyCount {
         exclude_self: bool,
         front_only: bool,
@@ -400,6 +406,9 @@ impl Expression {
                 target_value(TargetValue::Health(*target, *field))?
             }
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
+            Self::TeamCount { summons_only } => {
+                target_value(TargetValue::TeamCount(*summons_only))?
+            }
             Self::ShieldedAllyCount {
                 exclude_self,
                 front_only,

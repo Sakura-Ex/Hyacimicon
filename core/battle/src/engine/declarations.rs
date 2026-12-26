@@ -168,6 +168,7 @@ impl<'a, 'i> References<'a, 'i> {
             }
             FrontAttackHitModifier { id }
             | TeammateAttackHitModifier { id }
+            | OwnerHasModifier { id, .. }
             | PhasingEnemyHasModifier { id }
             | HasModifier { id, .. } => self.modifiers.push((id, false)),
             Not { condition } => self.condition(condition),

@@ -40,7 +40,7 @@
 
 ## 开场与插入能力
 
-[优先级接入清单](priority-checklist.md)按图鉴列出 44 位角色的登记位置和待核对项。每波开场沿用已登记的档位。实际执行者决定回合计时，敌方行动和轮次分别暂停。罗刹按事件记录急救候选，符玄按排名绑定患者。角色技能通过专用插入效果完成结界和救援。
+[优先级接入清单](priority-checklist.md)按图鉴列出角色的登记位置和待核对项。每波开场沿用已登记的档位。实际执行者决定回合计时，敌方行动和轮次分别暂停。罗刹按事件记录急救候选，符玄按排名绑定患者。角色技能通过专用插入效果完成结界和救援。
 
 ## 光锥输入
 
@@ -120,6 +120,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [044 万敌](../../../core/battle/tests/currency_wars/mydei.rs) | 毁灭 1404、S2 前后台 140402 一至四星、零至六魂、血仇、两种强化战技与反击王 |
 | [045 海瑟音](../../../core/battle/tests/currency_wars/hysilens.rs) | 虚无 1410、S2 前后台 141002 一至四星、零至六魂、持续伤害补种与引爆、结界追加和众声归海 |
 | [046 绯英](../../../core/battle/tests/currency_wars/evanescia.rs) | 欢愉 1505、S2 前后台 150502 一至四星、零至六魂、双向回能、狐狸老师、弹射、幻月游戏与升格 |
+| [047 知更鸟·晴歌](../../../core/battle/tests/currency_wars/robin_sp.rs) | 记忆 1512、S2 前后台 151202 一至四星、零至六魂、气氛、乐手、Fever、特邀嘉宾和倒计时 |
 
 绯英的能量上限为 480，每次终结技消耗 240。初始能量与开场好活当赏分开结算。组装时用 `TeamBuild.moon_game` 选择幻月游戏进度，用 `evanescia_layers` 传入历史增伤层数。战后从绯英的 `evanescia/amplification` 读取累计层数。愿力增长、商店升级和跨场保存由运营调用方处理。
 
@@ -128,3 +129,13 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 海瑟音按每次攻击实际命中的目标施加天赋。结界按敌人分别计数，在攻击结束或回合初持续伤害结算后追加伤害。S2 组装时，通过 `TeamBuild.hysilens_ultimates` 传入此前的终结技次数，通过 `hysilens_chimera_stars` 传入生效的 503 奇美拉星级。战后从本人 `hysilens.ultimates` 读取累计次数。当前星级决定每次成长的幅度。
 
 整队组装的 `TeamBuild.trait_status` 表示本场全部羁绊。空列表会清空模板中的旧羁绊。风堇据此按当前激活档位累计其他治疗者的治疗量。
+
+### 知更鸟·晴歌的目标和行动
+
+[本体](../../../core/battle/src/content/characters/remembrance/robin_sp.rs)和[货币战争](../../../core/battle/src/content/currency_wars/characters/remembrance/robin_sp.rs)共用一个忆灵实例。战技首次召唤时额外回能 20，已有乐手时治疗并增加 6 点气氛。气氛达到 6、12 时分别加入第二、第三名乐手。全员登台后本人的自然行动条暂停，仍可插入终结技。速度 140 的倒计时每次扣除当前气氛的一半，最低扣 12。归零后乐手退场，晴歌行动提前 50%。
+
+前台自动优先使用可用的战技，战技点不足时使用普攻。后台战技自动施放，免战技点。终结技只选其他参战角色，S2 限前台。六魂自动选人等待状态在受益者回合结束时解除，嘉宾增益按受益者回合开始另计两次。手动施放沿用技能合法目标。
+
+`TeamBuild.scores` 按战斗实例提供自动选人输入。本体使用 `damage_carry`，S2 使用 `carry_weight` 近似队内战力占比。[自动评分](../../../core/battle/src/engine/automatic.rs)叠加充能偏好和按实时速度估计的剩余行动值。满能目标仍可获选。S2 对立即可行动的目标大幅降权。缺少真实战力和角色 AI 标签时，选人结果需对照实战。
+
+规则核对使用 4.8.0（1d1c113d0）的 RobinS、RobinSServant 能力，GridFightRoleStar、前后台技能、星魂及 ComplexSkillAI。可对照[本体说明](https://wiki.hoyolab.com/pc/hsr/entry/6565?lang=en-us)、[乐手回能解析](https://www.prydwen.gg/star-rail/characters/robin-summeretto)和[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/知更鸟•晴歌)。

@@ -41,6 +41,14 @@ impl CharacterSetup<'_> {
         self.ally_action_rule(action).required_status = Some((required.into(), minimum_sp));
     }
 
+    /// 声明由其他参战角色接受该动作。前台限制同时作用于手动选人和自动候选。
+    pub(crate) fn target_other_character(&mut self, action: ActionKey, front_only: bool) {
+        self.set_ally_target(action.name(), None);
+        let rule = self.ally_action_rule(action);
+        rule.other_character = true;
+        rule.front_only = front_only;
+    }
+
     /// 主人可选时隐藏所属忆灵，主人不可选时允许单独选择忆灵。
     pub(crate) fn merge_memosprite_target(&mut self, action: ActionKey) {
         self.ally_action_rule(action).merge_memosprite = true;
@@ -49,6 +57,24 @@ impl CharacterSetup<'_> {
     /// 自动回能只考虑仍可充能的其他队友。手动选人沿用动作本身的限制。
     pub(crate) fn auto_energy_target(&mut self, action: ActionKey) {
         self.ally_action_rule(action).needs_energy = true;
+    }
+
+    /// 登记拉条回能的自动评分。S2 传入队员战力权重，本体传入输出定位分。
+    /// 可选等待状态仅对本人施加的实例生效，手动仍可选中该队友。
+    pub(crate) fn auto_charge_advance(
+        &mut self,
+        action: ActionKey,
+        is_s2: bool,
+        target_lock: Option<ModifierKey>,
+    ) {
+        use crate::model::ChargeAdvance;
+        let rule = self.ally_action_rule(action);
+        rule.auto_target_lock = target_lock.map(Into::into);
+        rule.charge_advance = Some(if is_s2 {
+            ChargeAdvance::TeamPower
+        } else {
+            ChargeAdvance::DamageCarry
+        });
     }
 
     /// 目标带有本人施加的状态时，按登记顺序对当前分数先加后乘。
@@ -262,6 +288,13 @@ impl CharacterSetup<'_> {
             .or_default()
             .insert(action.into());
         if let Some(weights) = weights {
+            self.mechanics
+                .ally_action_rules
+                .entry(owner)
+                .or_default()
+                .entry(action.into())
+                .or_default()
+                .front_only = true;
             self.mechanics
                 .ally_target_weights
                 .entry(owner)

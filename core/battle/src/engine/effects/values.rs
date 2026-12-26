@@ -78,20 +78,23 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn team_damage_to_enemy(&self, actor: UnitId) -> bool {
-        let (Some(source), Some(target), EventResult::Damage(_) | EventResult::Received(_, _)) =
-            (self.event.source, self.event.target, self.event.change)
-        else {
-            return false;
-        };
-        let owner = match source {
-            Source::Unit(i) => i,
+    fn source_character_or_sprite(&self) -> Option<UnitId> {
+        match self.event.source? {
+            Source::Unit(i) => Some(i),
             Source::Axis(i) => match self.axes[i].kind {
-                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit,
-                AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
-                    return false
-                }
+                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => Some(unit),
+                _ => None,
             },
+        }
+    }
+
+    fn team_damage_to_enemy(&self, actor: UnitId) -> bool {
+        let (Some(owner), Some(target), EventResult::Damage(_) | EventResult::Received(_, _)) = (
+            self.source_character_or_sprite(),
+            self.event.target,
+            self.event.change,
+        ) else {
+            return false;
         };
         let team = self.units[actor.index()].ally;
         !self.is_opening_event(owner)
@@ -322,6 +325,24 @@ impl<F: DamageFormula> State<'_, F> {
                 .map(|turn| turn.roster_spent)
                 .or_else(|| self.turn.map(|_| self.natural_roster_spent))
                 .is_some_and(|spent| spent >= *amount),
+            Condition::AlliedSource { row } => self.source_character_or_sprite().is_some_and(|i| {
+                let unit = &self.units[i.index()];
+                !self.is_opening_event(i)
+                    && unit.ally == self.units[actor.index()].ally
+                    && row.is_none_or(|r| unit.on_row(r))
+            }),
+            Condition::OwnerHasModifier { id, target } => {
+                let unit = match target {
+                    Target::EventSource => self.source_character_or_sprite(),
+                    _ => Some(self.expression_target(actor, *target)?),
+                };
+                unit.is_some_and(|i| {
+                    let owner = self.memosprite_owner(i).unwrap_or(i);
+                    self.modifier_index.resolve(id).is_some_and(|key| {
+                        self.units[owner.index()].modifiers.has_source(key, actor)
+                    })
+                })
+            }
             Condition::EventSourceInTeam => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     !self.is_opening_event(i)
