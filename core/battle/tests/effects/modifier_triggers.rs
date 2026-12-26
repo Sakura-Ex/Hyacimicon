@@ -163,3 +163,31 @@ fn reapplying_the_same_mark_does_not_inherit_a_pending_response() {
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].id, "unstable");
 }
+
+#[test]
+fn stacking_or_refreshing_keeps_the_remaining_responses() {
+    for cap in [2, 1] {
+        let mut s = encounter(false, false);
+        let m = &mut s.mechanics;
+        let mark = m.modifier_definitions.get_mut("unstable").unwrap();
+        mark.stack_mode = StackMode::AddBySource;
+        mark.max_stacks = cap;
+        let rules = m.modifier_triggers.get_mut("unstable").unwrap();
+        rules[0].effects = vec![add("shake", Target::EventTarget)];
+        rules.insert(
+            0,
+            ModifierTrigger {
+                event: BattleEvent::AfterBeingAttacked,
+                effects: vec![add("unstable", Target::EventTarget)],
+            },
+        );
+
+        let r = simulate(&s, 11).unwrap();
+        let marks = &state(&r, VICTIM).modifiers;
+        assert_eq!(
+            marks.iter().find(|m| m.id == "unstable").unwrap().stacks,
+            cap
+        );
+        assert!(marks.iter().any(|m| m.id == "shake"), "cap={cap}");
+    }
+}

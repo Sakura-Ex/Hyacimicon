@@ -812,8 +812,17 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn install(&mut self, position: Option<usize>, mut instance: ModifierInstance<'a>) {
-        self.next_serial += 1;
-        instance.serial = self.next_serial;
+        // 同源叠层和满层刷新沿用原实例，当前事件尚未执行的响应仍然有效。
+        // 移除重加、转入和替换都要取得新序号。
+        instance.serial = match position {
+            Some(i) if instance.definition.stack_mode == StackMode::AddBySource => {
+                self.instances[i].serial
+            }
+            _ => {
+                self.next_serial += 1;
+                self.next_serial
+            }
+        };
         use crate::model::Permission;
         self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
             matches!(
