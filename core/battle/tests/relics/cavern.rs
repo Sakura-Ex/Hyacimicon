@@ -289,3 +289,47 @@ fn boxer_counts_a_received_multi_hit_attack_once_and_ignores_idle_actions() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
 }
+
+#[test]
+fn guard_reduces_damage_from_two_pieces_and_recovers_only_with_four() {
+    // 100 点伤害先受面板的 20% 减伤，再按铁卫的独立减伤保留 92%。
+    for (pieces, taken, healed, energy) in [
+        (1, 80., 0., 0.),
+        (2, 73.6, 0., 0.),
+        (3, 73.6, 0., 0.),
+        (4, 73.6, 80., 5.),
+    ] {
+        let mut s = scenario(
+            vec![unit(UnitId(0), 100.)],
+            vec![vec![unit(UnitId(1), 150.)]],
+        );
+        s.allies[0].initial_hp = 500.;
+        s.allies[0].stats.damage_reduction = 0.20;
+        s.waves[0][0].actions[0].effects = vec![damage(100., Target::AllEnemies)];
+        s.max_actions = 2;
+        RelicLoadout {
+            counts: &BTreeMap::from([("106", pieces)]),
+            energy_regeneration_rate: 1.,
+            effect_hit_rate: 0.,
+        }
+        .install(&mut s, 0)
+        .unwrap();
+        let result = settle(&s);
+        let wearer = state(&result, UnitId(0));
+        close(wearer.hp, 500. - taken + healed);
+        close(wearer.energy, energy);
+    }
+}
+
+#[test]
+fn guard_checks_half_hp_on_each_owner_turn_before_recovery() {
+    for (hp, healed, energy) in [(501., 0., 0.), (500., 80., 5.25), (420., 160., 10.5)] {
+        let mut s = dressed("106", "308", 200.);
+        s.allies[0].initial_hp = hp;
+        s.max_actions = 2;
+        let result = settle(&s);
+        let wearer = state(&result, UnitId(0));
+        close(wearer.hp, hp + healed);
+        close(wearer.energy, energy);
+    }
+}

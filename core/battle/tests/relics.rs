@@ -55,6 +55,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         .stats
         .insert(Attribute::EffectHitRate, hit);
     data.trials[0].relics.planar_set_id = planar.into();
+    data.set_properties.entry("106".into()).or_default();
     for (id, pieces, attr, value) in [
         ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
         ("103", 2, Attribute::DefensePercent, 0.15),
@@ -316,22 +317,23 @@ fn from_account(account: &PlayableAccount) -> Scenario {
 /// 只比较装配写入。账号提供的常驻属性在各套装的实际结算中另测。
 #[cfg(feature = "diagnostics")]
 #[test]
-fn only_a_complete_set_on_a_participant_registers_effects() {
-    for (id, required) in [
-        ("101", 4),
-        ("308", 2),
-        ("103", 4),
-        ("301", 2),
-        ("304", 2),
-        ("307", 2),
-        ("311", 2),
-        ("109", 4),
-        ("110", 4),
-        ("111", 4),
-        ("105", 4),
-        ("104", 4),
+fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
+    for (id, active_counts) in [
+        ("101", 4..=4),
+        ("308", 2..=2),
+        ("103", 4..=4),
+        ("301", 2..=2),
+        ("304", 2..=2),
+        ("307", 2..=2),
+        ("311", 2..=2),
+        ("109", 4..=4),
+        ("110", 4..=4),
+        ("111", 4..=4),
+        ("106", 2..=4),
+        ("105", 4..=4),
+        ("104", 4..=4),
     ] {
-        for pieces in 0..=required {
+        for pieces in 0..=*active_counts.end() {
             for active in [true, false] {
                 let mut s = scenario(
                     vec![unit(UnitId(0), 120.), unit(UnitId(1), 100.)],
@@ -355,7 +357,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
                 .unwrap();
                 assert_eq!(
                     before != serde_json::to_value(&s).unwrap(),
-                    active && pieces == required,
+                    active && active_counts.contains(&pieces),
                     "set {id}, pieces {pieces}, participant {active}"
                 );
             }

@@ -115,6 +115,40 @@ impl RelicLoadout<'_> {
     }
 
     pub(super) fn cavern_triggers(&self, scene: &mut Scenario, owner: UnitId) {
+        // 戍卫风雪的铁卫。治疗和回能共用同一次半血判定。
+        if self.counts.get("106") == Some(&4) {
+            use crate::expression::{Expression, TargetHealthField};
+            scene.mechanics.register_trigger(on_owner(
+                owner,
+                BattleEvent::TurnStart,
+                Effect::Conditional {
+                    condition: Condition::Compare {
+                        left: Expression::TargetHealth {
+                            target: Target::SelfUnit,
+                            field: TargetHealthField::Hp,
+                        },
+                        comparison: crate::model::Comparison::LessEqual,
+                        right: Expression::Multiply {
+                            left: Box::new(Expression::MaxHp),
+                            right: Box::new(number(0.5)),
+                        },
+                    },
+                    then_effects: vec![
+                        Effect::Heal {
+                            scale: crate::model::Scale::MaxHp,
+                            ratio: 0.08,
+                            flat: 0.,
+                            target: Target::SelfUnit,
+                        },
+                        Effect::RegenerateEnergy {
+                            amount: number(5.),
+                            target: Target::SelfUnit,
+                        },
+                    ],
+                    else_effects: vec![],
+                },
+            ));
+        }
         // 晨昏交界的翔鹰
         if self.counts.get("110") == Some(&4) {
             scene.mechanics.register_trigger(on_action(

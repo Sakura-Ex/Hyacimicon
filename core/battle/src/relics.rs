@@ -115,6 +115,13 @@ impl RelicLoadout<'_> {
                 value: number(self.energy_regeneration_rate - 1.0),
             });
         }
+        // 铁卫二件的减伤由战斗能力提供，和其他减伤按各自承伤比例相乘。
+        if matches!(self.counts.get("106"), Some(2..=4)) {
+            properties.push(PropertyChange {
+                property: Property::DamageReduction,
+                value: number(0.08),
+            });
+        }
         // 净庭教宗的圣骑士四件套只加成持有者提供的护盾。
         if self.counts.get("103") == Some(&4) {
             properties.push(PropertyChange {
