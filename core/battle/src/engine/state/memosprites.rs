@@ -165,16 +165,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !(rule.cost_fraction > 0. && rule.cost_fraction <= 1.)
                 || rule.breath == rule.finish
                 || rule.limit == 0
-                || !m.dynamic_values.get(&sprite.owner).is_some_and(|values| {
-                    [rule.ardor, rule.turns].iter().all(|id| {
-                        m.variable_keys
-                            .get(&sprite.owner)
-                            .and_then(|layout| layout.key(id.index()))
-                            .is_some_and(|key| values.contains_key(key))
-                    })
-                })
             {
                 return Err(format!("invalid breath sequence for {id:?}"));
+            }
+            // 选招只读已校验的资源，布局错误应在建场时报告。
+            for field in [rule.ardor, rule.turns] {
+                let key = field.registered_key(m.variable_keys.get(&sprite.owner))?;
+                if !m
+                    .dynamic_values
+                    .get(&sprite.owner)
+                    .is_some_and(|values| values.contains_key(key))
+                {
+                    return Err(format!("invalid breath sequence for {id:?}"));
+                }
             }
             for (key, kind) in [
                 (&rule.breath, ActionKind::Skill),

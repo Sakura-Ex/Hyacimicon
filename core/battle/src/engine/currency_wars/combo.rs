@@ -24,14 +24,13 @@ impl<F: DamageFormula> State<'_, F> {
             .copied()
             .unwrap_or_default();
         let key = &self.builtin_keys.combo;
-        let bonus = self.units[actor]
-            .dynamic_values
-            .get(key)
-            .copied()
-            .unwrap_or_default();
-        let rate = (companion_rate + base_rate + bonus).min(1.);
+        let bonus = self.units[actor].dynamic_values.get(key).copied();
+        let rate = (companion_rate + base_rate + bonus.unwrap_or_default()).min(1.);
         if rate > 0. && self.roll_effect(actor, (&action.id).into(), actor, rate)? {
-            self.units[actor].dynamic_values.update(key, |_| 0.);
+            if bonus.is_some() {
+                let key = key.clone();
+                self.write_dynamic_value(actor, actor, &key, 0.)?;
+            }
             // 插入时重新选招，按实际选择支付战技点。
             self.request_extra_turn(actor, InsertActionPriority::Normal)?;
         }

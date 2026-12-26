@@ -19,13 +19,6 @@ pub(in crate::engine) struct Form<'a> {
     finisher: ActionId,
 }
 
-impl state::CombatUnit<'_> {
-    fn set_form_remaining(&mut self, rule: &Transformation, remaining: u8) {
-        self.dynamic_values
-            .insert(rule.remaining_resource.clone(), f64::from(remaining));
-    }
-}
-
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn bind_transformations(
         s: &'a Scenario,
@@ -117,9 +110,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .dynamic_values
                 .get(key)
                 .ok_or_else(|| format!("missing returned variable {key:?}"))?;
-            self.units[form.owner]
-                .dynamic_values
-                .insert(key.clone(), value);
+            self.restore_dynamic_value(form.entity, form.owner, key, value)?;
         }
         Ok(())
     }
@@ -193,10 +184,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &self.input.mechanics,
         );
         unit.form_owner = Some(actor);
-        for (key, value) in owner.dynamic_values.clone().into_map() {
-            unit.dynamic_values.insert(key, value);
-        }
-        unit.set_form_remaining(rule, rule.turns);
+        unit.dynamic_values
+            .inherit_form(&owner.dynamic_values, rule);
         unit.modifiers = owner.modifiers.clone();
         unit.modifiers.instances.retain(|m| {
             m.dot.is_none()
@@ -298,14 +287,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(in crate::engine) fn begin_form_turn(&mut self) -> Result<usize, String> {
+    /// 扣减与续期先检查字段占用，写入成功后再更新回合调度用的计数。
+    fn set_form_remaining(&mut self, remaining: u8) -> Result<&mut Form<'a>, String> {
+        let form = self.form.as_ref().ok_or("missing form countdown")?;
+        let entity = form.entity;
+        let rule = form.rule;
+        self.write_dynamic_value(
+            entity,
+            entity,
+            &rule.remaining_resource,
+            f64::from(remaining),
+        )?;
         let form = self.form.as_mut().ok_or("missing form countdown")?;
-        form.remaining = form
+        form.remaining = remaining;
+        Ok(form)
+    }
+
+    pub(in crate::engine) fn begin_form_turn(&mut self) -> Result<usize, String> {
+        let form = self.form.as_ref().ok_or("missing form countdown")?;
+        let remaining = form
             .remaining
             .checked_sub(1)
             .ok_or("exhausted form countdown")?;
+        let form = self.set_form_remaining(remaining)?;
         form.distance = DISTANCE;
-        self.units[form.entity].set_form_remaining(form.rule, form.remaining);
         form.selecting = true;
         Ok(form.entity)
     }
@@ -324,11 +329,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(check) if !form.lethal && form.remaining == 0 => self.condition(entity, check)?,
             _ => false,
         };
-        let mut form = self.form.take().ok_or("missing transformation")?;
         if renew {
-            form.remaining = rule.turns;
-            self.units[entity].set_form_remaining(rule, form.remaining);
-            self.form = Some(form);
+            self.set_form_remaining(rule.turns)?;
             trace!(
                 self,
                 "form_renew",
@@ -340,6 +342,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             return Ok(());
         }
+        let form = self.form.take().ok_or("missing transformation")?;
         self.transfer_controlled_summons(entity, owner);
         self.remove_ally(entity);
         self.units[entity].absent = true;

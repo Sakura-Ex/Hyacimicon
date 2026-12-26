@@ -14,6 +14,13 @@ pub struct ValueKey {
     name: std::sync::Arc<str>,
 }
 impl ValueKey {
+    #[cfg(feature = "diagnostics")]
+    pub(super) fn field_identity(&self) -> [u8; 12] {
+        let mut field = [0; 12];
+        field.copy_from_slice(&self.id[..12]);
+        field
+    }
+
     /// 空白名称保留给场景校验。
     pub fn is_empty(&self) -> bool {
         self.blank

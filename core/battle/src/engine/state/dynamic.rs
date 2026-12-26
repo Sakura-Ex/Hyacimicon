@@ -1,6 +1,7 @@
 //! 每个持有者有独立的数值槽。显式变量占据布局声明的位置，其他字段从末尾追加。
 //! 键只负责从外部字段定位槽和输出结果。已绑定的效果、余额、计时条直接使用槽。
 
+mod mutation;
 use super::ResourceId;
 use crate::model::performers::Counters;
 use crate::model::Mechanics;
@@ -27,7 +28,7 @@ impl From<ValueMap> for DynamicValues {
     fn from(map: ValueMap) -> Self {
         let mut values = Self::default();
         for (key, value) in map {
-            values.insert(key, value);
+            values.initialize(key, value);
         }
         values
     }
@@ -80,11 +81,8 @@ impl DynamicValues {
     }
 
     pub(in crate::engine) fn local_slot(&self, id: VariableId) -> Result<ValueSlot, String> {
-        self.layout
-            .as_ref()
-            .and_then(|l| l.key(id.index()))
-            .map(|_| ValueSlot(id.index()))
-            .ok_or_else(|| format!("unregistered local variable {}", id.index()))
+        id.registered_key(self.layout.as_ref())?;
+        Ok(ValueSlot(id.index()))
     }
 
     #[cfg(feature = "diagnostics")]
@@ -108,7 +106,7 @@ impl DynamicValues {
     pub(in crate::engine) fn read(&self, slot: ValueSlot) -> Option<f64> {
         self.slots[slot.0]
     }
-    pub(in crate::engine) fn write(&mut self, slot: ValueSlot, value: f64) {
+    fn write(&mut self, slot: ValueSlot, value: f64) {
         self.slots[slot.0] = Some(value);
     }
 
@@ -164,7 +162,7 @@ impl DynamicValues {
         self.bound.as_ref().expect("bound resource").key(id)
     }
 
-    pub(in crate::engine) fn replace(&mut self, id: ResourceId, value: f64) -> f64 {
+    fn replace(&mut self, id: ResourceId, value: f64) -> f64 {
         let state = self.bound.as_mut().expect("bound resource");
         std::mem::replace(&mut state[id], value)
     }
@@ -175,31 +173,28 @@ impl DynamicValues {
             None => self.slots[self.slot(key)?.0].as_ref(),
         }
     }
-    pub(in crate::engine) fn update(
+    /// 新实体首次装载继承值时尚未绑定任何资源或计时条。
+    pub(in crate::engine) fn inherit_form(
         &mut self,
-        key: &ValueKey,
-        change: impl FnOnce(f64) -> f64,
-    ) -> Option<()> {
-        if let Some(id) = self.resolve(key) {
-            self.replace(id, change(self[id]));
-        } else {
-            let slot = self.slot(key)?;
-            self.write(slot, change(self.read(slot)?));
+        owner: &Self,
+        rule: &crate::model::Transformation,
+    ) {
+        for (key, value) in owner.clone().into_map() {
+            self.initialize(key, value);
         }
-        Some(())
+        self.initialize(rule.remaining_resource.clone(), f64::from(rule.turns));
     }
-    pub(in crate::engine) fn insert(&mut self, key: ValueKey, value: f64) {
-        if let Some(id) = self.resolve(&key) {
-            self.replace(id, value);
-        } else {
-            let slot = self.reserve(&key);
-            self.write(slot, value);
-        }
+
+    fn initialize(&mut self, key: ValueKey, value: f64) {
+        let slot = self.reserve(&key);
+        self.write(slot, value);
     }
-    pub(in crate::engine) fn remove(&mut self, key: &ValueKey) {
-        if let Some(slot) = self.slot(key) {
-            self.slots[slot.0] = None;
-        }
+    fn clear_slot(&mut self, slot: ValueSlot) {
+        self.slots[slot.0] = None;
+    }
+    /// 计时条推进与变速只同步已绑定槽的剩余行动值。
+    pub(in crate::engine) fn sync_timer(&mut self, slot: ValueSlot, remaining: f64) {
+        self.write(slot, remaining);
     }
 
     /// 快照复用已有条目，字段被清除后同步移除旧值。分支间只共享字段索引。
@@ -300,7 +295,10 @@ mod tests {
         assert!(hero.local_slot(VariableId::new(1)).is_err());
         assert_eq!(ally.get(&hero_key), None);
         assert_eq!(hero.get(&ally_key), None);
-        hero.update(&hero_key, |v| v + 1.).unwrap();
+        hero.write(
+            hero.slot(&hero_key).unwrap(),
+            hero.get(&hero_key).unwrap() + 1.,
+        );
         assert_eq!(hero.get_local(id).unwrap(), Some(1.));
         let mut branch = hero.clone();
         branch.write(branch.local_slot(id).unwrap(), 3.);
@@ -308,15 +306,15 @@ mod tests {
         let mut snapshot = ValueMap::new();
         hero.snapshot(&mut snapshot);
         assert_eq!(snapshot[&hero_key], 1.);
-        branch.remove(&hero_key);
+        branch.clear_slot(branch.slot(&hero_key).unwrap());
         assert_eq!(
             branch.local_slot(id).unwrap(),
             branch.slot(&hero_key).unwrap()
         );
         branch.snapshot(&mut snapshot);
         assert_eq!(snapshot, ValueMap::from([("legacy".into(), 4.)]));
-        assert!(branch.update(&hero_key, |_| unreachable!()).is_none());
-        branch.insert(hero_key.clone(), 0.);
+        assert!(branch.get(&hero_key).is_none());
+        branch.initialize(hero_key.clone(), 0.);
         assert_eq!(branch.get_local(id).unwrap(), Some(0.));
         branch.snapshot(&mut snapshot);
         assert_eq!(snapshot, branch.into_map());
@@ -331,8 +329,8 @@ mod tests {
         let slot = original.reserve(&timer);
         original.write(slot, 4.);
         let mut branch = original.clone();
-        branch.insert("other".into(), 10.);
-        branch.remove(&timer);
+        branch.initialize("other".into(), 10.);
+        branch.clear_slot(slot);
         assert_eq!(branch.reserve(&timer), slot);
         assert!(branch.get_local(VariableId::new(0)).is_err());
         branch.write(slot, 1.);

@@ -49,24 +49,24 @@ impl VariableKey {
         }
     }
 
-    /// 返回本地数值槽下标，须与持有者登记的键一起核对。
-    pub const fn id(self) -> crate::variables::VariableId {
-        self.slot
+    /// 返回局部编号。开启 diagnostics 后持久变量读写会核对登记名，临时帧沿用槽号。
+    pub fn id(self) -> crate::variables::VariableId {
+        self.slot.bind_name(self.name)
     }
 
     pub(crate) const fn index(self) -> usize {
         self.slot.index()
     }
 
-    /// 当前求值单位须已登记此字段。跨单位读取应先确认目标的布局。
+    /// 当前求值单位须已登记此字段。开启 diagnostics 后同时核对该槽的登记名。
     pub fn read(self) -> crate::expression::Expression {
-        crate::expression::Expression::LocalVariable { id: self.slot }
+        crate::expression::Expression::LocalVariable { id: self.id() }
     }
 
     /// 字段已登记且尚未赋值时返回默认值。未登记的槽仍报错。
     pub fn read_or(self, default: f64) -> crate::expression::Expression {
         crate::expression::Expression::LocalVariableOrDefault {
-            id: self.slot,
+            id: self.id(),
             default,
         }
     }
@@ -74,7 +74,7 @@ impl VariableKey {
     /// 写入施放者自己的槽位，执行时检查计时条占用和资源上限。
     pub fn set(self, value: crate::expression::Expression) -> super::Effect {
         super::Effect::SetLocalVariable {
-            id: self.slot,
+            id: self.id(),
             value,
         }
     }

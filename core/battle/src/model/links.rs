@@ -58,7 +58,8 @@ pub trait Battle {
     /// 用联动装配时保存的键读取指定实例的当前值，空槽返回 None。
     fn value(&self, i: usize, key: &ValueKey) -> Option<f64>;
     /// 清除指定实例的变量值，保留装配时登记的槽位。
-    fn clear(&mut self, i: usize, key: &ValueKey);
+    /// 清除普通标记。余额、绑定资源和活动计时条由各自的结算规则维护，误清时返回错误。
+    fn clear(&mut self, i: usize, key: &ValueKey) -> Result<(), String>;
     fn applied(&self, actor: usize, to: usize, key: &str) -> bool;
     fn true_hit(
         &mut self,

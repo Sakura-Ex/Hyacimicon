@@ -45,8 +45,12 @@ fn variables_bind_scoped_names_and_reuse_them_for_reads_and_writes() {
             ("scope.remaining".into(), 1.)
         ]
     );
-    assert_eq!(std::mem::size_of::<VariableId>(), 2);
-    assert_eq!(std::mem::size_of_val(&vars.count), 2);
+    let size = std::mem::size_of::<VariableId>();
+    #[cfg(not(feature = "diagnostics"))]
+    assert_eq!(size, 2);
+    #[cfg(feature = "diagnostics")]
+    assert!(size <= 16);
+    assert_eq!(std::mem::size_of_val(&vars.count), size);
     assert_eq!(vars.count.id().index(), 0);
     assert_eq!(vars.turns.id().index(), 1);
     assert!(matches!(vars.count.read(), Expression::LocalVariable { id } if id == vars.count.id()));
@@ -55,6 +59,27 @@ fn variables_bind_scoped_names_and_reuse_them_for_reads_and_writes() {
         id, value: Expression::LocalVariableOrDefault { id: source, default: 7. }
     } if id == vars.count.id() && source == vars.turns.id())
     );
+}
+
+#[test]
+fn scoped_binding_keeps_the_final_registered_name() {
+    struct Scoped<'a>(&'a mut battle_core::model::Mechanics);
+
+    impl VariableRegistrar for Scoped<'_> {
+        fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
+            self.0
+                .variables_for("a")
+                .variable(&format!("scope.{name}"), initial)
+        }
+    }
+
+    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    s.max_actions = 1;
+    let fields = Fields::bind(&mut Scoped(&mut s.mechanics), true).unwrap();
+    s.allies[0].actions = vec![action("copy", vec![fields.turns.set(fields.count.read())])];
+    let result = simulate(&s, 42).unwrap();
+    let values = &state(&result, "a").dynamic_values;
+    assert_eq!(values[&"scope.remaining".into()], 3.);
 }
 
 #[test]
@@ -125,6 +150,143 @@ fn local_ids_are_per_owner_and_keyed_access_uses_the_same_values() {
         assert_eq!(values[&"remaining".into()], remaining);
         assert_eq!(values.len(), 2);
     }
+}
+
+#[test]
+fn matching_fields_use_each_recipient_and_preserve_empty_slots() {
+    use battle_core::model::VariableKey;
+
+    let mut s = sample();
+    s.max_actions = 1;
+    let count = VariableKey::new(0, "unit.count");
+    s.mechanics
+        .dynamic_values
+        .get_mut("a")
+        .unwrap()
+        .remove(&count.into());
+    s.allies[0].actions[0].effects = vec![
+        count.set(count.read_or(7.)),
+        Effect::SetDynamicValue {
+            key: "copy".into(),
+            target: Target::AllAllies,
+            value: count.read(),
+        },
+    ];
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(state(&result, "a").dynamic_values[&"copy".into()], 7.);
+    assert_eq!(state(&result, "b").dynamic_values[&"copy".into()], 0.);
+}
+
+#[test]
+fn transformation_reuses_the_owners_handle_for_the_same_slot_and_name() {
+    use battle_core::model::{Action, ActionKind, Transformation, VariableKey};
+
+    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    s.max_actions = 3;
+    let fields = Fields::bind(&mut s.mechanics.variables_for("a"), true).unwrap();
+    s.mechanics
+        .register_variable_key("form", VariableKey::new(0, "unit.count"))
+        .unwrap();
+    s.allies[0].initial_energy = 100.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("enter", vec![])
+    });
+    s.mechanics.transformations.insert(
+        "a".into(),
+        Transformation {
+            entity_id: "form".into(),
+            entity_actions: vec![
+                crate::common::idle(),
+                Action {
+                    kind: ActionKind::FollowUp,
+                    ..action("exit", vec![])
+                },
+            ],
+            enter_effects: vec![fields.count.set(Expression::Add {
+                left: fields.count.read().into(),
+                right: num(1.).into(),
+            })],
+            returned_values: vec![],
+            turns: 1,
+            speed: 100.,
+            speed_increment: 0.,
+            speed_cap: 100.,
+            speed_bonus_ratio: 0.,
+            weakness: battle_core::elements::Element::Physical,
+            actions: vec![("wait".into(), vec![])],
+            required: Default::default(),
+            finisher: "exit".into(),
+            end_effects: vec![],
+            renew_after_finisher: None,
+            remaining_resource: "remaining".into(),
+        },
+    );
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(
+        state(&result, "form").dynamic_values[&"unit.count".into()],
+        4.
+    );
+    assert_eq!(state(&result, "a").dynamic_values[&"unit.count".into()], 3.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn foreign_fields_reject_reads_defaults_and_writes_even_after_replay() {
+    use battle_core::model::VariableKey;
+
+    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    s.max_actions = 1;
+    let key = VariableKey::new(0, "other.count");
+    s.mechanics.register_variable_key("foe", key).unwrap();
+    let fields = Fields::bind(&mut s.mechanics.variables_for("a"), true).unwrap();
+    let copy = |target, value| Effect::SetDynamicValue {
+        key: "copy".into(),
+        target,
+        value,
+    };
+    // 施放者的槽有值，敌人的同号槽为空。两边都必须先核对字段。
+    for (effect, actual) in [
+        (copy(Target::SelfUnit, key.read()), "unit.count"),
+        (copy(Target::SelfUnit, key.read_or(7.)), "unit.count"),
+        (key.set(num(5.)), "unit.count"),
+        (
+            copy(Target::SelfUnit, Expression::LocalVariable { id: key.id() }),
+            "unit.count",
+        ),
+        (copy(Target::AllEnemies, fields.count.read()), "other.count"),
+        (
+            copy(Target::AllEnemies, fields.count.read_or(7.)),
+            "other.count",
+        ),
+    ] {
+        s.allies[0].actions[0].effects = vec![effect];
+        let raw = serde_json::to_vec(&s).unwrap();
+        let restored: Scenario = serde_json::from_slice(&raw).unwrap();
+        let error = simulate(&restored, 42).unwrap_err();
+        assert!(error.contains("local variable 0 field mismatch"), "{error}");
+        assert!(error.contains(actual), "{error}");
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn bound_write_checks_the_actor_even_when_the_slot_is_empty() {
+    use battle_core::model::VariableKey;
+
+    let mut s = scenario(
+        vec![unit("a", 100.), unit("b", 90.)],
+        vec![vec![unit("foe", 1.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics
+        .register_variable_key("a", VariableKey::new(0, "other.count"))
+        .unwrap();
+    let fields = Fields::bind(&mut s.mechanics.variables_for("b"), true).unwrap();
+    s.allies[0].actions = vec![action("write", vec![fields.count.set(num(5.))])];
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("local variable 0 field mismatch"), "{error}");
 }
 
 #[test]
