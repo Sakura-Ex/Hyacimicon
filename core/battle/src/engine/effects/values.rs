@@ -102,6 +102,33 @@ impl<F: DamageFormula> State<'_, F> {
             && self.units[target.index()].ally != team
     }
 
+    /// 在条件求值时读取已绑定的存活单位，不重新选人。
+    fn condition_unit(
+        &self,
+        actor: UnitId,
+        target: &Target,
+        check: &str,
+    ) -> Result<Option<UnitId>, String> {
+        let index = match target {
+            Target::SelfUnit => Some(actor),
+            Target::OwnedMemosprite => self.owned_memosprite(actor),
+            Target::AbilityTargetMemosprite => {
+                self.bound_target.and_then(|t| self.owned_memosprite(t))
+            }
+            Target::MemospriteOwner => self.memosprite_owner(actor),
+            Target::ActionCaster => self.action_caster(),
+            Target::AbilityTarget => self.bound_target,
+            Target::ContextTarget => Some(
+                self.context_target
+                    .ok_or("context target check used outside a target scope")?,
+            ),
+            Target::EventSource => self.event.source.and_then(Source::unit),
+            Target::EventTarget => self.event.target,
+            _ => return Err(format!("unsupported {check} target {target:?}")),
+        };
+        Ok(index.filter(|i| self.units[i.index()].alive()))
+    }
+
     fn any_status_target(
         &self,
         actor: UnitId,
@@ -418,28 +445,19 @@ impl<F: DamageFormula> State<'_, F> {
                     .ok_or("context target weakness used outside a target scope")?;
                 self.target_has_weakness(Some(target), *element, "context")?
             }
-            Condition::ToughnessBroken { target } => {
-                let index = match target {
-                    Target::SelfUnit => Some(actor),
-                    Target::OwnedMemosprite => self.owned_memosprite(actor),
-                    Target::AbilityTargetMemosprite => {
-                        self.bound_target.and_then(|t| self.owned_memosprite(t))
-                    }
-                    Target::MemospriteOwner => self.memosprite_owner(actor),
-                    Target::ActionCaster => self.action_caster(),
-                    Target::AbilityTarget => self.bound_target,
-                    Target::ContextTarget => Some(
-                        self.context_target
-                            .ok_or("context target toughness check used outside a target scope")?,
-                    ),
-                    Target::EventSource => self.event.source.and_then(Source::unit),
-                    Target::EventTarget => self.event.target,
-                    _ => return Err(format!("unsupported toughness_broken target {target:?}")),
-                };
-                index.is_some_and(|i| {
-                    self.units[i.index()].alive() && self.units[i.index()].toughness_broken
-                })
-            }
+            Condition::ToughnessBroken { target } => self
+                .condition_unit(actor, target, "toughness_broken")?
+                .is_some_and(|i| self.units[i.index()].toughness_broken),
+            Condition::IsTurnOwner { target } => self
+                .condition_unit(actor, target, "is_turn_owner")?
+                .and_then(|id| self.effect_axis(id, *target))
+                .is_some_and(|axis| self.is_turn_axis(axis)),
+            Condition::CanAct { target } => self
+                .condition_unit(actor, target, "can_act")?
+                .is_some_and(|i| self.can_act(i)),
+            Condition::HasStatusKind { target, kind } => self
+                .condition_unit(actor, target, "has_status_kind")?
+                .is_some_and(|i| self.has_status_kind(i, *kind)),
             Condition::IncomingFollowUp => self.event.source.is_some_and(|source| {
                 let original = self.source_attack_type(source);
                 original == AttackType::Insert
@@ -511,6 +529,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let r = self.evaluate(actor, right)?;
                 compare(l, *comparison, r)
             }
+            Condition::CanSummonEnemy { capacity } => self.enemy_reserve(actor, *capacity).is_some(),
             Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
             Condition::CopiedAction => self
                 .current_action

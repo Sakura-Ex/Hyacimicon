@@ -154,6 +154,8 @@ pub enum Property {
     SuperBreakBeforeBreak,
     /// 正值锁定持有者的韧性。实际扣韧为零，结界仍可按匹配弱点或无视弱点的削韧量转化。
     ToughnessLock,
+    /// 队伍锁韧在各受影响单位上生效，同时禁止普通削韧和韧性重置。
+    TeamToughnessLock,
     /// 原韧性耗尽后按韧性上限生成一条额外韧性，耗尽后等待原韧性恢复。
     ExoToughnessRatio,
     /// 多重韧性生成时，从初始比例和上限比例中扣除的数值。
@@ -605,9 +607,17 @@ pub(crate) struct ModifierInstance<'a> {
     pub(crate) healing: Option<Box<ActiveHealing>>,
     /// 击破附带状态的元素和每层基础伤害快照。
     pub(crate) break_tick: Option<Box<BreakTick>>,
+    pub(crate) damage_snapshot: Option<std::sync::Arc<(crate::elements::Element, Stats)>>,
 }
 
 impl ModifierInstance<'_> {
+    pub(crate) fn add_stacks(&mut self, amount: u32) {
+        self.state.stacks = self
+            .state
+            .stacks
+            .saturating_add(amount)
+            .min(self.definition.max_stacks);
+    }
     /// 击破状态中仅持续伤害参与属性查询、延期和引爆。
     pub(crate) fn dot_element(&self) -> Option<crate::elements::Element> {
         self.dot
@@ -902,6 +912,7 @@ impl<'a> ModifierBook<'a> {
             values,
             dot,
             healing: None,
+            damage_snapshot: None,
             break_tick: None,
         };
         let index = position.unwrap_or(self.instances.len());
@@ -985,9 +996,38 @@ impl<'a> ModifierBook<'a> {
                 values: source.values.clone(),
                 dot: None,
                 healing: source.healing.clone(),
+                damage_snapshot: None,
                 break_tick: None,
             },
         );
+    }
+
+    /// 仅改变已有实例的层数，保留快照和时钟，并让依赖层数的属性重新计算。
+    pub(crate) fn add_existing_stacks(
+        &mut self,
+        key: ModifierId,
+        source: Option<UnitId>,
+        amount: u32,
+    ) -> bool {
+        let mut changed = false;
+        for mark in &mut self.instances {
+            if mark.shared()
+                || mark.state.id != key
+                || source.is_some_and(|id| mark.state.source != id)
+            {
+                continue;
+            }
+            let old = mark.state.stacks;
+            mark.add_stacks(amount);
+            if old != mark.state.stacks {
+                changed = true;
+                self.speed_dirty |= mark.definition.tracks_speed();
+                if mark.has_currency_wars() {
+                    self.currency_wars_revision += 1;
+                }
+            }
+        }
+        changed
     }
 
     /// 共享状态只在原持有者处扣减寿命。断开链接时清理全部对应实例。
@@ -997,6 +1037,7 @@ impl<'a> ModifierBook<'a> {
         source: Option<&Self>,
     ) -> bool {
         let before = self.instances.len();
+        let mut stacks_changed = false;
         self.instances.retain_mut(|m| {
             if !m.link.is_some_and(|link| std::ptr::eq(link, rule)) {
                 return true;
@@ -1010,6 +1051,14 @@ impl<'a> ModifierBook<'a> {
                         && other.state.source == m.state.source
                 })
             }) {
+                if m.state.stacks != original.state.stacks {
+                    m.state.stacks = original.state.stacks;
+                    stacks_changed = true;
+                    self.speed_dirty |= m.definition.tracks_speed();
+                    if m.has_currency_wars() {
+                        self.currency_wars_revision += 1;
+                    }
+                }
                 m.state.remaining_ticks = original.state.remaining_ticks;
                 return true;
             }
@@ -1019,7 +1068,7 @@ impl<'a> ModifierBook<'a> {
             }
             false
         });
-        self.instances.len() != before
+        stacks_changed || self.instances.len() != before
     }
 
     pub(crate) fn attach_break_tick(

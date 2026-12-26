@@ -59,10 +59,8 @@ impl<F: DamageFormula> State<'_, F> {
         ratio: f64,
     ) -> Result<DotSnapshot, String> {
         element.validate_dot()?;
-        let attack = self.scale(actor, Scale::Attack)?;
-        let base_per_stack = Self::dot_base_per_stack(element, attack, ratio)?;
-        let mut attacker = self.attack_stats(actor, Some(element))?;
-        attacker.attack = attack;
+        let mut attacker = self.snapshot_attack(actor, element)?;
+        let base_per_stack = Self::dot_base_per_stack(element, attacker.attack, ratio)?;
         attacker.damage_bonus += self.units[actor.index()]
             .modifiers
             .delta(Property::DotDamageBonus)?;

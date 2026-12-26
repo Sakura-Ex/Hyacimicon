@@ -13,11 +13,14 @@ pub(super) struct Entry<'a> {
     pub status: Option<&'a StatusRule>,
     pub weaknesses: &'a [Element],
     pub share: Option<f64>,
+    pub attack_share: Option<crate::model::AttackShareRecipient>,
     pub team_share: Option<Option<f64>>,
     pub death_guard: Option<f64>,
     pub heal_first: bool,
     pub control_resist: bool,
     pub triggers: &'a [ModifierTrigger],
+    pub target_triggers: &'a [ModifierTrigger],
+    pub snapshot_element: Option<Element>,
 }
 
 type ImplantBindings<'a> = HashMap<Declaration<'a>, Box<[(u8, ModifierId)]>>;
@@ -49,10 +52,16 @@ impl<'a> ModifierIndex<'a> {
                     .get(name)
                     .map_or(&[], Vec::as_slice),
                 share: rules.damage_shares.get(name).copied(),
+                attack_share: rules.attack_damage_shares.get(name).copied(),
                 team_share: rules.team_damage_shares.get(name).copied(),
                 death_guard: rules.death_guards.get(name).copied(),
                 heal_first: rules.heal_first_death_guards.contains(name),
                 control_resist: rules.control_resists.contains(name),
+                target_triggers: rules
+                    .modifier_target_triggers
+                    .get(name)
+                    .map_or(&[], Vec::as_slice),
+                snapshot_element: rules.modifier_damage_snapshots.get(name).copied(),
                 triggers: rules.modifier_triggers.get(name).map_or(&[], Vec::as_slice),
             });
         }

@@ -720,3 +720,78 @@ fn immediate_ultimate_chains_obey_both_limit_and_mid_chain_cancellation() {
     assert_eq!(cancelled.actions, 2);
     close(cancelled.elapsed_av, 0.0);
 }
+
+#[test]
+fn by_turn_shifts_the_active_axis_on_reschedule_and_other_axes_immediately() {
+    for fraction in [0.25, -0.25] {
+        let mut s = scenario(
+            vec![unit(UnitId(0), 100.), unit(UnitId(1), 50.)],
+            vec![vec![unit(UnitId(2), 1.)]],
+        );
+        s.max_av = 101.;
+        // 由队友监听当前回合，施放者与回合持有者不同。
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(0).into()),
+            ..Trigger::new(
+                UnitId(1),
+                BattleEvent::TurnStart,
+                vec![
+                    Effect::AdvanceByTurn {
+                        target: Target::AllAllies,
+                        fraction,
+                    },
+                    Effect::WithTargets {
+                        selection: TargetSelection::new(TargetSide::Friendly),
+                        effects: vec![Effect::Conditional {
+                            condition: Condition::IsTurnOwner {
+                                target: Target::ContextTarget,
+                            },
+                            then_effects: vec![Effect::Energy {
+                                target: Target::ContextTarget,
+                                amount: 5.,
+                            }],
+                            else_effects: vec![],
+                        }],
+                    },
+                ],
+            )
+        });
+        let r = run(s);
+        let owner = state(&r, UnitId(0));
+        let other = state(&r, UnitId(1));
+        close(
+            owner.remaining_distance,
+            (1. - fraction) * 10000. - (r.elapsed_av - 100.) * 100.,
+        );
+        close(
+            other.remaining_distance,
+            (1. - fraction) * 10000. - r.elapsed_av * 50.,
+        );
+        close(owner.energy, 5.);
+        close(other.energy, 0.);
+    }
+}
+
+#[test]
+fn by_turn_delays_the_current_owner_when_a_status_is_applied() {
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_av = 250.;
+    let delay = timed_status(
+        &mut s,
+        "delay",
+        StatusKind::Debuff,
+        1,
+        &[battle_core::modifiers::Property::DelayOnApplication],
+        None,
+        Target::EventSource,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        uses: 1,
+        ..Trigger::new(UnitId(1), BattleEvent::TurnStart, vec![delay])
+    });
+    let result = run(s);
+    assert_eq!(result.actions, 1);
+    close(state(&result, UnitId(0)).remaining_distance, 5000.);
+}

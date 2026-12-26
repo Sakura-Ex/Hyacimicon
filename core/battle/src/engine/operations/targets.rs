@@ -407,6 +407,24 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::ExitBreakState {
+                target: Target::AbilityTarget,
+            }
+            | Effect::ResetToughness {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::ResetToughnessBars {
+                target: Target::AbilityTarget,
+            }
+            | Effect::ReduceToughnessRatio {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::TriggerBreak {
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::DynamicToughness {
                 target: Target::AbilityTarget,
                 ..

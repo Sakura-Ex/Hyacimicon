@@ -85,7 +85,7 @@ impl<F: DamageFormula> State<'_, F> {
         origin: DamageOrigin,
     ) -> Result<(), String> {
         // 受击前回调也可能刚刚安装分摊。
-        if matches!(origin, DamageOrigin::Shared(_)) {
+        if matches!(origin, DamageOrigin::Shared { .. }) {
             batch.shared = true;
         }
         if !batch.shared {
@@ -95,7 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let dot_lives = (self.damage_attack_type == Some(AttackType::Dot)).then(|| {
             let original = match origin {
-                DamageOrigin::Shared(target) => target,
+                DamageOrigin::Shared { original, .. } => original,
                 _ => victim,
             };
             (
@@ -136,7 +136,7 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 同段份额在扣血前确定。己方对敌方的分摊在扣血前复查生命，跳过归零者的份额和事件。
+    /// 同段份额在扣血前确定。攻击分摊按规则复查承接者，普通对敌分摊跳过归零者。
     /// 直接命中与己方承伤沿用整段名单，下一段按新的存活名单重新计算比例。
     fn apply_planned_hits(
         &mut self,
@@ -158,15 +158,18 @@ impl<F: DamageFormula> State<'_, F> {
         let mut applied = Vec::with_capacity(hits.len());
         for plan in hits {
             // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。
-            if matches!(plan.origin, DamageOrigin::Shared(_))
-                && !self.units[plan.victim.index()].ally
-                && !self.units[plan.victim.index()].alive()
-                && plan
-                    .actor
-                    .unit()
-                    .is_some_and(|i| self.units[i.index()].ally)
-            {
-                continue;
+            if let DamageOrigin::Shared { recipient, .. } = plan.origin {
+                let guard = &self.units[plan.victim.index()];
+                // 普通分摊沿用原有的己方整段名单；显式攻击分摊在双方都按登记资格复查。
+                let recheck = recipient.is_some()
+                    || (!guard.ally
+                        && plan
+                            .actor
+                            .unit()
+                            .is_some_and(|i| self.units[i.index()].ally));
+                if recheck && !guard.can_receive_share(recipient) {
+                    continue;
+                }
             }
             self.restore_hit_scope(plan.scope);
             self.damage_element = plan.element;

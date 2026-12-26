@@ -150,7 +150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;
-        } else if self.turn.map(state::NaturalTurn::axis) != Some(axis) {
+        } else if !self.is_turn_axis(axis) {
             let bar = &self.axes[axis];
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
@@ -196,6 +196,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn self_summon(&self, target: Target) -> Option<SummonId> {
         self.current_summon.filter(|_| target == Target::SelfUnit)
+    }
+    fn is_turn_axis(&self, axis: usize) -> bool {
+        self.turn.map(state::NaturalTurn::axis) == Some(axis)
     }
     fn effect_axis(&self, recipient: UnitId, target: Target) -> Option<usize> {
         self.self_summon(target)
@@ -413,6 +416,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
+                | Effect::AddModifierStacks { .. }
                 | Effect::RemoveModifier { .. }
                 | Effect::RevokeModifier { .. }
                 | Effect::SetHpFraction { .. }
@@ -880,6 +884,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::Linked { event } => self.linked_event(actor, event)?,
+            Effect::SummonEnemy {
+                nearest_end,
+                inherit_hp,
+                delay_ratio,
+            } => self.summon_enemy(actor, nearest_end, inherit_hp, delay_ratio)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, *id)?,
             Effect::SummonMemospriteAtHp { ref id, fraction } => {
                 self.summon_memosprite_at_hp(actor, *id, Some(fraction))?;
@@ -1060,14 +1069,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 hits::validate_elemental_attack(attack_type)?;
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                let snapshot = if from_context {
+                    self.modifier_snapshot.take()
+                } else {
+                    None
+                };
                 let summon = self.current_summon;
                 if from_context {
                     self.current_summon = None;
                 }
                 let result =
                     self.with_damage_element(actor, action, element, attack_type, |state| {
-                        let base =
-                            finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
+                        let base = {
+                            let value = match state.modifier_snapshot.as_deref() {
+                                Some((e, stats))
+                                    if !from_context
+                                        && matches!(scale, Scale::Attack)
+                                        && Some(*e) == state.damage_element =>
+                                {
+                                    stats.attack
+                                }
+                                _ => state.scale(actor, scale)?,
+                            };
+                            finite(value * ratio + flat, "base damage")?
+                        };
                         state.damage_hits(
                             actor,
                             action,
@@ -1077,6 +1102,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             target,
                         )
                     });
+                if from_context {
+                    self.modifier_snapshot = snapshot;
+                }
                 self.current_summon = summon;
                 result?;
             }
@@ -1357,6 +1385,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 stacks,
                 target,
             )?,
+            Effect::AddModifierStacks {
+                ref id,
+                amount,
+                target,
+                from_any_source,
+            } => {
+                if let Some(key) = self.modifier_index.resolve(id) {
+                    let summon = self.modifier_summon(target);
+                    for recipient in self.targets(actor, action, target)? {
+                        let changed = self
+                            .effect_modifiers(recipient, summon)
+                            .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
+                        if changed && summon.is_none() {
+                            self.update_status_links(recipient, key, None)?;
+                            self.refresh_modified_hp(recipient)?;
+                        }
+                    }
+                }
+            }
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
             Effect::RemoveModifier {
                 ref id,
@@ -1642,7 +1689,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     resources::ResourceOrigin::FixedEffect,
                 )?;
             }
-            Effect::Advance { fraction, target } | Effect::AdvanceNext { fraction, target } => {
+            Effect::Advance { fraction, target }
+            | Effect::AdvanceNext { fraction, target }
+            | Effect::AdvanceByTurn { fraction, target } => {
                 for recipient in self.targets(actor, action, target)? {
                     let Some(axis) = self.effect_axis(recipient, target) else {
                         continue;
@@ -1652,7 +1701,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action,
                         axis,
                         fraction,
-                        matches!(effect, Effect::AdvanceNext { .. }),
+                        matches!(effect, Effect::AdvanceNext { .. })
+                            || (matches!(effect, Effect::AdvanceByTurn { .. })
+                                && self.is_turn_axis(axis)),
                         self.self_summon(target),
                     )?;
                 }
@@ -1844,6 +1895,57 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         state.resolve_dots(victim, Some((ratio, element)))
                     })?;
                 }
+            }
+            Effect::ExitBreakState { target }
+            | Effect::ResetToughness { target, .. }
+            | Effect::ResetToughnessBars { target }
+            | Effect::ReduceToughnessRatio { target, .. } => {
+                // 亡语发生在零血拦截结束后，允许退场者解除自己的击破。
+                let targets = if matches!(
+                    effect,
+                    Effect::ExitBreakState {
+                        target: Target::SelfUnit
+                    }
+                ) && matches!(self.reaction, Some(Reaction::DeathRattle { recipient, .. }) if recipient == actor)
+                {
+                    Targets::One(Some(actor))
+                } else {
+                    self.state_targets(actor, action, target)?
+                };
+                for (index, id) in targets.into_iter().enumerate() {
+                    let frame = self
+                        .target_frame
+                        .filter(|_| target == Target::ContextTarget)
+                        .unwrap_or_else(|| self.target_scope(self.bound_target, index));
+                    self.with_target_scope(id, frame, |s| match effect {
+                        Effect::ExitBreakState { .. } => s.exit_break_state(id),
+                        Effect::ResetToughnessBars { .. } => s.reset_toughness_bars(id),
+                        Effect::ResetToughness {
+                            value,
+                            forbid_when_empty,
+                            skip_team_lock,
+                            ..
+                        } => {
+                            s.reset_toughness(actor, id, value, *forbid_when_empty, *skip_team_lock)
+                        }
+                        Effect::ReduceToughnessRatio { ratio, .. } => {
+                            s.reduce_toughness_ratio(id, s.evaluate(actor, ratio)?)
+                        }
+                        _ => unreachable!(),
+                    })?;
+                }
+            }
+            Effect::TriggerBreak {
+                target,
+                ignore_lock,
+            } => {
+                self.reduce_toughness(
+                    actor,
+                    action,
+                    0.,
+                    target,
+                    Reduction::Forced { ignore_lock },
+                )?;
             }
             Effect::DynamicToughness { ref amount, target } => {
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {

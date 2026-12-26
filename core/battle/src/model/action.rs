@@ -401,6 +401,13 @@ pub enum Effect {
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。
     Linked { event: LinkSignal },
+    /// 激活施放者空闲的敌人声明，距离为标准距离乘 delay_ratio。继承生命时同时复制当前值与上限。
+    SummonEnemy {
+        /// 选取离召唤者较近的一端，居中时靠后。关闭时总在末尾入场。
+        nearest_end: bool,
+        inherit_hp: bool,
+        delay_ratio: f64,
+    },
     /// 主人召唤指定忆灵。该忆灵仍在场时保留当前实例的状态。
     SummonMemosprite { id: UnitId },
     /// 按继承后的生命上限比例召唤忆灵。比例在零到一之间且大于零，入场监听可读到该生命值。
@@ -638,6 +645,13 @@ pub enum Effect {
         /// 本次施加或当前持有的状态层数。
         stacks: crate::expression::Expression,
         /// 执行时用于选取接收者的规则。
+        target: Target,
+    },
+    /// 给已有的本地状态逐实例加层，保留原来源、快照和寿命。找不到时跳过。
+    AddModifierStacks {
+        id: String,
+        amount: u32,
+        from_any_source: bool,
         target: Target,
     },
     /// 撤销当前施加者在各实体上留下的指定状态。按来源下标匹配，包含
@@ -890,6 +904,12 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 逐目标调整行动距离。正在执行的轴在本回合重排时生效，其他轴立即生效。
+    AdvanceByTurn {
+        /// 标准行动距离的比例，负数表示延后。
+        fraction: f64,
+        target: Target,
+    },
     /// 将距离提前量累计到下次普通回合重排。
     AdvanceNext {
         /// 以标准行动距离为基数的提前比例，负值表示延后。
@@ -929,6 +949,26 @@ pub enum Effect {
     },
     /// 从目标的技能与击破持续伤害中等概率、不放回抽取至多 count 个状态，各结算一次。
     DetonateRandom { count: u32, target: Target },
+    /// 退出击破并清空附属韧性。主韧性数值保持原值，仅状态切换时通知 BreakEnded。
+    ExitBreakState { target: Target },
+    /// 只重置主韧性数值。每次接受重置后通知 ToughnessRecovered。
+    ResetToughness {
+        target: Target,
+        value: ToughnessReset,
+        /// 当前韧性为零时跳过重置。
+        forbid_when_empty: bool,
+        /// 忽略作用在目标上的队伍锁韧。
+        skip_team_lock: bool,
+    },
+    /// 按单条韧性上限的比例扣减当前值，供重置监听使用，不触发攻击或击破。
+    ReduceToughnessRatio {
+        target: Target,
+        ratio: crate::expression::Expression,
+    },
+    /// 将剩余主韧性条数恢复到装配值，保留当前韧性数值。
+    ResetToughnessBars { target: Target },
+    /// 直接进入击破，跳过剩余主韧性条，不附加属性伤害。可显式忽略锁韧。
+    TriggerBreak { target: Target, ignore_lock: bool },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。
@@ -1349,6 +1389,14 @@ pub enum Condition {
     },
     /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
     ToughnessBroken { target: Target },
+    /// 当前敌方人数低于指定容量且施放者有空闲预留位。
+    CanSummonEnemy { capacity: usize },
+    /// 查询单个目标的行动权限，包含存活与行动轴暂停检查。控制状态可另用 HasStatusKind 判断。
+    CanAct { target: Target },
+    /// 绑定目标的行动轴是否正持有自然回合。插入动作沿用被打断的轴。
+    IsTurnOwner { target: Target },
+    /// 查询单个存活目标的状态类别，包含不可驱散、击破和共享状态。负面类别包含控制。
+    HasStatusKind { target: Target, kind: StatusKind },
     /// 本次前台攻击命中过持有指定状态的敌人，含此次攻击击倒的目标。
     FrontAttackHitModifier { id: String },
     /// 队友本次攻击曾命中持有指定状态的敌人，含后台、忆灵及队友召唤物。
@@ -1625,4 +1673,26 @@ impl Effect {
             target: Target::SelfUnit,
         }
     }
+}
+
+/// 主韧性写入方式。数值使用引擎韧性单位，逐目标计算，结果不超过单条上限。
+///
+/// ```
+/// use battle_core::model::{Effect, Target, ToughnessReset};
+/// let effects = [
+///     Effect::ExitBreakState { target: Target::SelfUnit },
+///     Effect::ResetToughness { target: Target::SelfUnit, value: ToughnessReset::Full,
+///         forbid_when_empty: false, skip_team_lock: false },
+/// ];
+/// ```
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ToughnessReset {
+    /// 恢复到单条上限。
+    Full,
+    /// 直接写入指定值。
+    Set(crate::expression::Expression),
+    /// 在当前值上增加指定量。
+    Add(crate::expression::Expression),
 }

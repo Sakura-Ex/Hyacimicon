@@ -221,3 +221,317 @@ fn lethal_opening_damage_leaves_nothing_to_recover() {
         .iter()
         .all(|event| event.kind != "toughness_recovered"));
 }
+
+use battle_core::{engine::simulate, expression::Expression as E};
+use common::{close, state};
+
+const ENEMY: UnitId = UnitId(1);
+
+fn reset(value: ToughnessReset) -> Effect {
+    Effect::ResetToughness {
+        value,
+        forbid_when_empty: false,
+        skip_team_lock: false,
+        target: Target::SelfUnit,
+    }
+}
+fn opening(broken: bool, effects: Vec<Effect>) -> Scenario {
+    let mut s = recovery_case(broken);
+    s.max_av = 1.;
+    s.mechanics
+        .register_trigger(Trigger::new(ENEMY, BattleEvent::BattleStart, effects));
+    for (event, amount) in [
+        (BattleEvent::BreakEnded, 1.),
+        (BattleEvent::ToughnessRecovered, 10.),
+        (BattleEvent::ToughnessBarDepleted, 2.),
+        (BattleEvent::Break, 30.),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(ENEMY.into()),
+            ..Trigger::new(
+                UnitId(0),
+                event,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::EventTarget,
+                }],
+            )
+        });
+    }
+    s
+}
+
+#[test]
+fn exiting_and_resetting_are_independent_and_orderable() {
+    let exit = Effect::ExitBreakState {
+        target: Target::SelfUnit,
+    };
+    let full = reset(ToughnessReset::Full);
+    for (effects, gauge, broken, energy) in [
+        (vec![exit.clone(), exit.clone()], 0., false, 1.),
+        (vec![full.clone()], 90., true, 10.),
+        (vec![exit.clone(), full.clone()], 90., false, 11.),
+        (vec![full, exit], 90., false, 11.),
+    ] {
+        let r = simulate(&opening(true, effects), 7).unwrap();
+        let u = state(&r, ENEMY);
+        close(u.toughness, gauge);
+        assert_eq!(u.toughness_broken, broken);
+        close(u.energy, energy);
+    }
+}
+
+#[test]
+fn a_recovery_listener_can_reduce_the_restored_gauge_without_triggering_an_attack() {
+    let mut s = opening(true, vec![]);
+    s.max_av = 130.;
+    s.mechanics.register_trigger(Trigger::new(
+        ENEMY,
+        BattleEvent::ToughnessRecovered,
+        vec![Effect::ReduceToughnessRatio {
+            ratio: E::Constant { value: 0.25 },
+            target: Target::SelfUnit,
+        }],
+    ));
+    let r = simulate(&s, 7).unwrap();
+    let u = state(&r, ENEMY);
+    close(u.toughness, 67.5);
+    close(u.energy, 11.);
+    assert!(!u.toughness_broken);
+}
+
+#[test]
+fn depletion_of_an_intermediate_bar_is_not_a_weakness_break() {
+    for (hits, bars, gauge, energy) in [(1, 2, 90., 2.), (2, 1, 90., 4.), (3, 0, 0., 34.)] {
+        let mut s = opening(
+            false,
+            vec![
+                Effect::Toughness {
+                    amount: 120.,
+                    target: Target::SelfUnit
+                };
+                hits
+            ],
+        );
+        s.mechanics.toughness_bars.insert(ENEMY, 3);
+        let r = simulate(&s, 7).unwrap();
+        let u = state(&r, ENEMY);
+        assert_eq!(u.toughness_bars, bars);
+        assert_eq!(u.toughness_broken, bars == 0);
+        close(u.toughness, gauge);
+        close(u.energy, energy);
+    }
+}
+
+#[test]
+fn empty_guard_fixed_additive_and_capped_resets() {
+    let guard = Effect::ResetToughness {
+        target: Target::SelfUnit,
+        value: ToughnessReset::Full,
+        forbid_when_empty: true,
+        skip_team_lock: false,
+    };
+    for (add, expected) in [(5., 35.), (100., 90.)] {
+        let s = opening(
+            true,
+            vec![
+                guard.clone(),
+                reset(ToughnessReset::Set(E::Constant { value: 30. })),
+                reset(ToughnessReset::Add(E::Constant { value: add })),
+            ],
+        );
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, ENEMY).toughness, expected);
+        close(state(&r, ENEMY).energy, 20.);
+    }
+}
+
+#[test]
+fn forced_break_respects_lock_and_skips_intermediate_bars() {
+    use battle_core::modifiers::Property;
+    for ignore_lock in [false, true] {
+        let mut s = opening(false, vec![]);
+        s.mechanics.toughness_bars.insert(ENEMY, 3);
+        let lock = common::timed_status(
+            &mut s,
+            "lock",
+            StatusKind::Buff,
+            1,
+            &[Property::TeamToughnessLock],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let trigger = Effect::TriggerBreak {
+            target: Target::SelfUnit,
+            ignore_lock,
+        };
+        s.mechanics.register_trigger(Trigger::new(
+            ENEMY,
+            BattleEvent::BattleStart,
+            vec![lock, trigger.clone(), trigger, reset(ToughnessReset::Full)],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        let u = state(&r, ENEMY);
+        assert_eq!(u.toughness_broken, ignore_lock);
+        close(u.toughness, if ignore_lock { 0. } else { 90. });
+        close(u.energy, if ignore_lock { 30. } else { 0. });
+    }
+}
+
+#[test]
+fn death_rattle_can_exit_without_refilling_or_reviving() {
+    let mut s = recovery_case(true);
+    s.max_actions = 1;
+    s.allies[0].actions = vec![common::action(
+        "finish",
+        vec![damage(5000., Target::AllEnemies)],
+    )];
+    s.mechanics.register_trigger(Trigger::new(
+        ENEMY,
+        BattleEvent::DeathRattle,
+        vec![Effect::ExitBreakState {
+            target: Target::SelfUnit,
+        }],
+    ));
+    for (event, amount) in [
+        (BattleEvent::BreakEnded, 1.),
+        (BattleEvent::ToughnessRecovered, 10.),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        ));
+    }
+    let r = simulate(&s, 7).unwrap();
+    close(state(&r, UnitId(0)).energy, 1.);
+    let u = state(&r, ENEMY);
+    assert!(!u.toughness_broken);
+    close(u.toughness, 0.);
+    close(u.hp, 0.);
+}
+
+#[test]
+fn phase_change_restores_bars_and_notifies_both_transitions() {
+    let mut s = opening(true, vec![]);
+    s.max_av = 60.;
+    s.max_actions = 1;
+    s.allies[0].actions = vec![common::action(
+        "finish",
+        vec![damage(5000., Target::AllEnemies)],
+    )];
+    s.mechanics.toughness_bars.insert(ENEMY, 3);
+    s.mechanics.enemy_phases.insert(
+        ENEMY,
+        vec![EnemyPhase {
+            max_hp: 500.,
+            toughness: Some(50.),
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    let r = simulate(&s, 7).unwrap();
+    let u = state(&r, ENEMY);
+    close(u.energy, 11.);
+    close(u.toughness, 50.);
+    assert_eq!(u.toughness_bars, 3);
+}
+
+#[test]
+fn break_ended_can_immediately_reapply_break_before_natural_refill() {
+    let mut s = opening(true, vec![]);
+    s.max_av = 130.;
+    s.mechanics.register_trigger(Trigger::new(
+        ENEMY,
+        BattleEvent::BreakEnded,
+        vec![Effect::TriggerBreak {
+            target: Target::SelfUnit,
+            ignore_lock: false,
+        }],
+    ));
+    let r = simulate(&s, 7).unwrap();
+    let u = state(&r, ENEMY);
+    close(u.energy, 31.);
+    close(u.toughness, 0.);
+    assert!(u.toughness_broken);
+}
+
+#[test]
+fn count_and_value_are_independent_and_context_target_is_bound() {
+    let mut s = opening(
+        false,
+        vec![
+            Effect::Toughness {
+                amount: 95.,
+                target: Target::SelfUnit,
+            },
+            reset(ToughnessReset::Set(E::TargetToughnessBars {
+                target: Target::ContextTarget,
+            })),
+            Effect::ResetToughnessBars {
+                target: Target::SelfUnit,
+            },
+        ],
+    );
+    s.mechanics.toughness_bars.insert(ENEMY, 4);
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, ENEMY);
+    close(u.toughness, 3.);
+    assert_eq!(u.toughness_bars, 4);
+    close(u.energy, 12.);
+}
+
+#[test]
+fn reset_can_bypass_team_lock_without_removing_it() {
+    let mut s = opening(false, vec![]);
+    let lock = common::timed_status(
+        &mut s,
+        "lock",
+        StatusKind::Buff,
+        1,
+        &[battle_core::modifiers::Property::TeamToughnessLock],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        ENEMY,
+        BattleEvent::BattleStart,
+        vec![
+            lock,
+            Effect::ResetToughness {
+                target: Target::SelfUnit,
+                value: ToughnessReset::Set(E::Constant { value: 40. }),
+                forbid_when_empty: false,
+                skip_team_lock: true,
+            },
+            Effect::Toughness {
+                amount: 30.,
+                target: Target::SelfUnit,
+            },
+        ],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, ENEMY).toughness, 40.);
+    close(state(&r, ENEMY).energy, 10.);
+}
+
+#[test]
+fn invalid_bar_counts_and_reset_inputs_are_rejected() {
+    let mut s = recovery_case(false);
+    s.mechanics.toughness_bars.insert(ENEMY, 0);
+    assert!(simulate(&s, 1).unwrap_err().contains("toughness bars"));
+    for effect in [
+        reset(ToughnessReset::Add(E::Constant { value: -1. })),
+        Effect::ReduceToughnessRatio {
+            target: Target::SelfUnit,
+            ratio: E::Constant { value: 1.1 },
+        },
+    ] {
+        assert!(simulate(&opening(false, vec![effect]), 1).is_err());
+    }
+}

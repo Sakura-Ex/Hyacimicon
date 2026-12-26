@@ -13,6 +13,8 @@ use std::sync::LazyLock;
 pub(super) enum Reduction {
     /// 仅扣韧并通知击破，不结算属性伤害。
     Raw,
+    /// 强制击破跳过中间条，沿用击破事件链。
+    Forced { ignore_lock: bool },
     /// 使用虚数击破伤害，附带状态由调用方处理。
     Imaginary(BreakDamage),
     /// 依次处理弱点、削韧效率、击破伤害与异常状态、超击破。
@@ -215,7 +217,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("toughness reduction must be finite and non-negative".into());
         }
         let profile = match mode {
-            Reduction::Raw => None,
+            Reduction::Raw | Reduction::Forced { .. } => None,
             Reduction::Imaginary(p) => Some((Element::Imaginary, p)),
             Reduction::Elemental {
                 element, profile, ..
@@ -239,17 +241,23 @@ impl<F: DamageFormula> State<'_, F> {
                 None
             };
             let broken = before == 0. && self.units[recipient.index()].toughness_broken;
-            let reduction = self.effective_reduction(actor, recipient, amount, mode, broken)?;
+            let forced = matches!(mode, Reduction::Forced { .. });
+            if forced && self.units[recipient.index()].toughness_broken {
+                continue;
+            }
+            let reduction = if forced {
+                before
+            } else {
+                self.effective_reduction(actor, recipient, amount, mode, broken)?
+            };
             // 转化取本段可削韧量。锁韧与剩余韧性只限制实际扣除量，击破当段也仅转化一次。
             let conversion = if broken || before > 0. {
                 self.super_break_snapshot(actor, recipient, reduction, mode, broken)?
             } else {
                 None
             };
-            let locked = self.units[recipient.index()]
-                .modifiers
-                .delta(Property::ToughnessLock)?
-                > 0.;
+            let locked = !matches!(mode, Reduction::Forced { ignore_lock: true })
+                && self.units[recipient.index()].toughness_locked()?;
             let unit = &self.units[recipient.index()];
             let lives = unit.revivals_left;
             let phase = unit.phase;
@@ -258,7 +266,10 @@ impl<F: DamageFormula> State<'_, F> {
                 unit.alive() && unit.revivals_left == lives && unit.phase == phase
             };
             let mut left = if locked { 0. } else { reduction };
-            while left > 0. && same_target(self) {
+            // 强制击破也能处理退出击破后尚未回填的空条。
+            let mut force_empty = forced && before == 0. && !locked;
+            while (left > 0. || force_empty) && same_target(self) {
+                force_empty = false;
                 let unit = &self.units[recipient.index()];
                 let extra = unit.toughness_broken && unit.toughness == 0.;
                 let gauge = if extra {
@@ -266,13 +277,16 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     unit.toughness
                 };
-                if gauge <= 0. {
+                if gauge <= 0. && !forced {
                     break;
                 }
                 let prior = unit.exo;
+                let prior_gauge = unit.toughness;
+                let prior_broken = unit.toughness_broken;
                 let multi = extra && prior.multiplier > 0.;
                 let loss = left.min(gauge);
-                if self.units[actor.index()].ally != unit.ally
+                if !forced
+                    && self.units[actor.index()].ally != unit.ally
                     && self.attack.is_current(actor, self.event_depth)
                 {
                     let total = if let Some(snapshot) = &mut self.attack.snapshot {
@@ -297,6 +311,22 @@ impl<F: DamageFormula> State<'_, F> {
                     target: Some(recipient),
                     change: EventResult::None,
                 };
+                if !extra && !forced && unit.toughness_bars > 1 {
+                    let next = unit
+                        .max_toughness
+                        .ok_or("missing max_toughness for multiple bars")?;
+                    let unit = &mut self.units[recipient.index()];
+                    unit.toughness_bars -= 1;
+                    unit.toughness = next;
+                    self.dispatch_event(
+                        BattleEvent::ToughnessBarDepleted,
+                        Some(recipient.into()),
+                        Some(action),
+                        None,
+                        context,
+                    )?;
+                    break;
+                }
                 if self.listeners.observes(BattleEvent::BeforeBreak) {
                     self.dispatch_event(
                         BattleEvent::BeforeBreak,
@@ -306,7 +336,12 @@ impl<F: DamageFormula> State<'_, F> {
                         context,
                     )?;
                     let unit = &self.units[recipient.index()];
-                    if !same_target(self) || unit.toughness_broken != extra || unit.exo != prior {
+                    if !same_target(self)
+                        || unit.toughness_broken != prior_broken
+                        || unit.exo != prior
+                        || unit.toughness != prior_gauge
+                        || (!extra && !forced && unit.toughness_bars > 1)
+                    {
                         break;
                     }
                 }
@@ -320,7 +355,7 @@ impl<F: DamageFormula> State<'_, F> {
                             None,
                             context,
                         )?;
-                        if !same_target(self) {
+                        if !same_target(self) || !self.units[recipient.index()].toughness_broken {
                             break;
                         }
                     }
@@ -350,6 +385,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let unit = &mut self.units[recipient.index()];
                     unit.exo = ExoToughness::start(&unit.modifiers, unit.max_toughness)?;
                     unit.toughness = 0.;
+                    unit.toughness_bars = 0;
                     unit.toughness_broken = true;
                 }
                 trace!(
@@ -379,7 +415,11 @@ impl<F: DamageFormula> State<'_, F> {
                     )?;
                     context.change = EventResult::Damage(report);
                     self.settle_hp_loss(recipient, context, action, &broken)?;
-                    if !multi && matches!(mode, Reduction::Elemental { .. }) && same_target(self) {
+                    if !multi
+                        && matches!(mode, Reduction::Elemental { .. })
+                        && same_target(self)
+                        && self.units[recipient.index()].toughness_broken
+                    {
                         self.apply_break_status(actor, recipient, action, snapshot)?;
                     }
                 }
@@ -388,7 +428,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if unit.exo.multiplier == 0.
                     || !unit.toughness_broken
                     || (linked && !self.can_act(actor))
-                    || (left > 0. && unit.modifiers.delta(Property::ToughnessLock)? > 0.)
+                    || (left > 0. && unit.toughness_locked()?)
                 {
                     break;
                 }

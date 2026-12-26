@@ -348,6 +348,7 @@ pub(super) struct CombatUnit<'a> {
     /// 入场时确定格号，敌人补位或换波退场后清空。
     pub(super) position: Option<BattlePosition>,
     pub(super) toughness_broken: bool,
+    pub(super) toughness_bars: u8,
     pub(super) exo: ExoToughness,
     /// 是否属于我方。
     pub(super) ally: bool,
@@ -513,6 +514,11 @@ impl<'a> CombatUnit<'a> {
         energy: f64,
         mechanics: &Mechanics,
     ) -> Self {
+        let toughness = mechanics
+            .toughness
+            .get(&spec.rule_id)
+            .copied()
+            .unwrap_or(0.);
         Self {
             form_owner: None,
             hp_basis: spec.stats.max_hp,
@@ -530,17 +536,22 @@ impl<'a> CombatUnit<'a> {
             axis: None,
             position: Some(position),
             toughness_broken: spec.stats.toughness_broken,
+            toughness_bars: if toughness > 0. {
+                mechanics
+                    .toughness_bars
+                    .get(&spec.rule_id)
+                    .copied()
+                    .unwrap_or(1)
+            } else {
+                0
+            },
             exo: ExoToughness::default(),
             ally,
             hp,
             shields: Default::default(),
             energy,
             ultimate_resource: None,
-            toughness: mechanics
-                .toughness
-                .get(&spec.rule_id)
-                .copied()
-                .unwrap_or(0.0),
+            toughness,
             dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.rule_id),
             value_rules: &[],
             amplification: None,
@@ -915,6 +926,7 @@ pub(super) struct State<'a, F> {
     pub(super) enemy_spawn_delays: Option<ChaCha8Rng>,
     /// 当前伤害的显式元素上下文。
     pub(super) damage_element: Option<Element>,
+    pub(super) modifier_snapshot: Option<std::sync::Arc<(Element, crate::model::Stats)>>,
     /// 正在计算的伤害类别。
     pub(super) damage_attack_type: Option<AttackType>,
 
@@ -990,10 +1002,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
-        let first_wave = s
-            .waves
-            .first()
-            .ok_or("scenario requires at least one wave")?;
+        if s.waves.is_empty() {
+            return Err("scenario requires at least one wave".into());
+        }
         if s.waves.iter().any(Vec::is_empty) {
             return Err("each wave requires at least one enemy".into());
         }
@@ -1064,6 +1075,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             if !rules.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown protection modifier {id}"));
+            }
+        }
+        for id in rules.attack_damage_shares.keys() {
+            if !rules.damage_shares.contains_key(id) {
+                return Err(format!("missing damage share for attack protection {id}"));
             }
         }
         for id in &rules.heal_first_death_guards {
@@ -1143,6 +1159,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
 
+        let first_wave = s.regular_wave(0);
         let initial_count = s
             .mechanics
             .queue_capacity
@@ -1219,7 +1236,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     validate_action_energy(id, actions)?;
                     let mut table = ActionTable::new(actions);
                     table.bind(id, rules, &modifier_index, &listeners.names, &requests)?;
-                    phase_actions.insert((id, offset), table);
+                    phase_actions.insert((id, offset + 2), table);
                 }
             }
         }
@@ -1243,6 +1260,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &requests,
             )?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
+        }
+        // 以实际阶段号为键，保留已绑定的首阶段技能供重召使用。
+        for &id in rules.enemy_reserves.keys() {
+            phase_actions.insert((id, 1), units[id.index()].spec.actions.clone());
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);
@@ -1364,6 +1385,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             enemy_spawn_delays: (spawn_delays.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
+            modifier_snapshot: None,
             damage_attack_type: None,
 
             attack_type_aliases: Vec::new(),
@@ -1784,6 +1806,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             remaining_distance: axis.map_or(0., |a| a.remaining),
             speed: axis.map_or(0., |a| a.speed),
             toughness: unit.toughness,
+            toughness_broken: unit.toughness_broken,
+            toughness_bars: unit.toughness_bars,
             exo_toughness: unit.exo.current,
         })
     }

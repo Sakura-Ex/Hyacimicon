@@ -142,6 +142,12 @@ pub struct UnitResult {
     pub speed: f64,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: f64,
+    /// 当前是否处于击破状态。强制退出后韧性值可以仍为零。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub toughness_broken: bool,
+    /// 剩余主韧性条数，含当前条。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub toughness_bars: u8,
     /// 当前额外韧条剩余值。原韧性仍按零报告，未生成或已耗尽时此值为零。
     pub exo_toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。

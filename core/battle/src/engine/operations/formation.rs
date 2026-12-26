@@ -161,6 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Effect::Advance { target, .. }
             | Effect::AdvanceAxes { target, .. }
             | Effect::AdvanceWithSummons { target, .. }
+            | Effect::AdvanceByTurn { target, .. }
             | Effect::AdvanceNext { target, .. } => Some(*target),
             _ => None,
         };
@@ -609,7 +610,7 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             (20., 0.1)
         };
-        let (weakness, lock) = if unit.modifiers.delta(Property::ToughnessLock)? > 0. {
+        let (weakness, lock) = if unit.toughness_locked()? {
             (1., 1.)
         } else if matches {
             (4., 10.)
@@ -694,10 +695,7 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     (800., 399.)
                 };
-                let locked = unit
-                    .modifiers
-                    .delta(crate::modifiers::Property::ToughnessLock)?
-                    > 0.;
+                let locked = unit.toughness_locked()?;
                 let weakness = if locked {
                     0.
                 } else if matches {

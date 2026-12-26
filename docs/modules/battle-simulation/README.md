@@ -195,6 +195,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - 状态默认由原施加者执行。需要另指定治疗者时，使用 `Effect::HealBy` 选择提供治疗加成和触发治疗事件的单位。效果仍在原执行者的上下文计算基础量和选择受疗者。
 - 我方、敌人和独立轴提供的笑点共用余额。正增量触发全局事件 `PunchlinesGained`，通过 `ResourceAmount` 和 `PunchlineTotal` 读取本次增量和增加后的总量。单位提供时 `EventSource` 指向提供者。开场发放和时刻返还没有单位来源。无阿哈时刻轴也能获得笑点。`SpendPunchlines` 按当前余额扣除整点，将实际扣除量写入执行者指定变量，保留不足一点的余额。扣除不触发获得事件。`GainDynamicPunchlines` 读取表达式并复用笑点获得流程。
 - [优先级表](../../../core/battle/src/model/priority.rs)区分事件、插入行动和插入能力。持续条件在结算边界复查，纯效果用 `Action::insert_effects` 登记。追击通过独立动作执行。敌人战吼在救援队友之后、阶段切换之前执行。纯效果可用 `InsertAbilityRule.condition` 在出队和开始通知后复查资格，失败时分派 `InsertEffectsAbort`。持续监听还会在申请前检查该条件。
+
+在逐目标作用域内，使用 `Condition::CanAct` 查询指定单位的行动权限，用 `HasStatusKind` 查询控制等状态，用 `ToughnessBroken` 查询击破。三者读取同一已绑定的存活目标。仅禁止追击时仍可行动，控制状态包含共享状态、不可驱散控制和击破控制。
 - `SuspendEnemyActions` 暂停敌方行动，`SuspendCycleCountdown` 暂停轮次。通过 `mechanics.currency_wars_revival` 安装复活倒计时，个人正罚时要求场景已安装倒计时。
 - 传统召唤物直接配置 `speed`。状态随 `turn_ticks_on_actor` 指定的执行者计时，灼烧采用火属性持续伤害。弹射和盾量上限都接受表达式，固定值使用常量。
 
@@ -235,13 +237,53 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 治疗羁绊 201002 的队伍减伤和增伤由整队组装写入一次。成员治疗量按 `TeamBuild.member_traits` 登记，调用方需要同步传入羁绊档位和成员归属。
 
+## 攻击期间的伤害分摊
+
+在 `Mechanics.damage_shares` 登记状态名与分摊比例。需要限制在攻击内时，在 `attack_damage_shares` 用同一个状态名登记承接资格。Alive 要求实际承接时仍存活，AliveOrPendingZero 也接受零血待结算的施加者。普通分摊和队伍均摊沿用各自原有规则。
+
+攻击帧记录已经受击的目标。限定分摊只对本帧受击者生效，持续伤害跳过，分摊份额直接结算并携带 SharedDamage 标记。每段先分配份额，再按规则复查承接资格。目标归零只结算一次濒死，退场后的新命中重新选取承接者。需要整次攻击后消耗保护时，在状态的 AfterBeingAttacked 监听里移除状态并发放奖励。
+
+依据 4.8 Monster_W2_Beast01_05_Ability 的 OnBeforeBeingAttacked、HitDamageSplit 和 OnAfterBeingAttacked。Mask_AliveOrLimbo 暂按引擎的 pending_zero 窗口处理。跨命中持续时间待实测。[分摊测试](../../../core/battle/tests/combat/attack_share.rs)覆盖双向群攻、攻击收尾移除、独立持续伤害与退场。
+
+## 当前回合的行动距离
+
+`Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。
+
+4.8 的 Monster_W3_TV_03_Ability 在 ByIsTurnOwnerEntity 成立时同时调用 ModifyCurrentSkillDelayCost 和 ModifyActionDelay。引擎在回合结束时重建距离，因此本回合只计入一次重排量。[行动轴测试](../../../core/battle/tests/session/engine.rs)覆盖队友施放、群体提前与延后、状态附加。插入和召唤物边界按现有行动轴语义处理，待实测。
+
 ## 韧性恢复
+
+敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
 
 原韧性耗尽后，战报用 `exo_toughness` 单独记录剩余额外韧性。敌人保持弱点击破状态，恢复原韧性或切换阶段时清空额外韧性。单条虚韧性从下一段开始扣除。多重韧性允许同一段连续击破，优先于单条虚韧性。每次额外击破先触发 `ExoBreak`，再触发 `Break`。队友提供的超击破按攻击组、目标、生命阶段和来源累计。
 
 S2 击破羁绊 200502 按 4.8.0 的 GridFightTraitLayer、GridFightTraitMazebuff 和 GridFight_Origin_200502_StageAbility 登记。档位决定多重韧性，成员的速度和击破伤害加成由 `TeamBuild.member_traits` 指定。原条和额外条击破时的独立随机弱点伤害尚缺关卡施法者的击破参数。单条虚韧性的溢出处理、多重韧性的附带状态与推条、当次击破易伤时点待实战校准。
 
-敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
+主韧性数值、剩余主韧性条数和击破状态分别由 `UnitResult.toughness`、`toughness_bars` 和 `toughness_broken` 表示。内容模块用 `Condition::ToughnessBroken` 判断状态，用 `Expression::TargetToughness`、`TargetMaxToughness`、`TargetToughnessBars` 读取已绑定目标。仅凭零韧性无法区分击破和强制退出。
+
+| 4.8 配置 | 引擎接口 | 执行结果 |
+| --- | --- | --- |
+| ExitBreakState | Effect::ExitBreakState | 从击破切换到未击破，清空附属的额外韧性，保留主韧性。只在切换时派发 BreakEnded。亡语可以对自身使用。 |
+| ResetStance | Effect::ResetToughness | ToughnessReset::Full 回满单条，Set 写入指定值，Add 在当前值上增加。按目标计算非负值，上限为单条最大韧性。每次接受重置均派发 ToughnessRecovered，保留击破状态。 |
+| ReduceStanceRatio | Effect::ReduceToughnessRatio | 按单条上限的 0 到 1 倍扣减当前值，最低为零。用于重置回调，跳过攻击、击破和重置通知。 |
+| SetStanceCount | Effect::ResetToughnessBars | 将剩余条数恢复到 Mechanics.toughness_bars 的装配值，默认一条。 |
+| TriggerBreak | Effect::TriggerBreak | 跳过中间条，复用 BeforeBreak、Break 和额外韧性生成，省略属性伤害及攻击削韧统计。ignore_lock 可绕过锁韧。 |
+
+普通削韧沿用弱点、效率和削韧量判定。中间主韧性条耗尽时减一条，切换到下一条满韧性，派发 ToughnessBarDepleted，来源为削韧者，主体和目标为被削韧者。当前段的溢出量丢弃，后续段继续。最后一条耗尽才触发击破及已有的额外韧性机制。额外韧性使用独立的 exo_toughness 和 ExoBreak。
+
+`Property::ToughnessLock` 阻止普通削韧。队伍锁韧通过给受影响的单位施加 `Property::TeamToughnessLock` 表示，同时限制普通削韧和回填。显式重置可用 skip_team_lock 绕过队伍限制，用 forbid_when_empty 跳过零韧性。跳过时不发重置通知。
+
+### 通知顺序
+
+- 在 Mechanics.toughness_recovery 登记的敌人完成自然回合开始结算后，若处于击破且可行动、未被队伍锁韧，先退出击破并派发 BreakEnded，再恢复主韧性条数和数值并派发 ToughnessRecovered，最后开放插入窗口。冻结跳过的回合、召唤物回合和额外回合均跳过自然恢复。
+- 两种通知的主体、来源和目标都是该单位。状态可用 ModifierTrigger 监听持有者，其他单位可通过 Trigger 监听。退出通知中重新击破、死亡、复活或切换阶段时，旧回合停止回填。
+- 转阶段先更新同批单位的面板和主韧性，随后对原先被击破且恢复的单位通知 BreakEnded，对重置主韧性的单位通知 ToughnessRecovered，再派发 EnemyPhaseChanged。显式技能可独立调用退出和重置，按效果列表顺序结算。
+
+### 配置依据和验证范围
+
+核对 [TurnBasedGameData 4.8](https://github.com/DimbreathBot/TurnBasedGameData/tree/1d1c113d09a6087123687227eb37ebff699fff5f/Config)。GlobalTaskListTemplate 的 Monster_ChangePhase 先退出再回填，Monster_W4_DawnsEye_00_Ability 也有先回填再退出的用例。Monster_W5_Magical_00_Ability 亡语单独退出。Avatar_RuanMei_00_Ability 和 Monster_W3_Clock_01_Ability 监听 OnEndBreak，GridFight_Origin_2002_StageAbility 在 OnStanceReset 后执行 ReduceStanceRatio。Monster_W4_FireProwler_10_Ability_Main03 监听 OnBeingStanceCountDown。
+
+[韧性测试](../../../core/battle/tests/combat/toughness_recovery.rs)和[元素击破测试](../../../core/battle/tests/combat/elemental_break.rs)验证上述模拟行为。强制退出是否派发 OnEndBreak、自然恢复通知顺序、同值重置、队伍锁韧范围、强制击破和跨条溢出规则属于配置推断，待客户端实测。CancelRecoverAnim 仅按表现参数处理。
 
 ## 最终伤害公式
 
@@ -256,3 +298,22 @@ S2 击破羁绊 200502 按 4.8.0 的 GridFightTraitLayer、GridFightTraitMazebuf
 对敌普攻和战技在主目标确定后分派 `BeforeActionCopy`。在该窗口请求 `CopyAction` 可先执行一次免费副本，用 `Condition::CopiedAction` 区分副本和原动作。副本结束后，重新检查施放资格、剩余额度、费用和目标。以自己为目标但带有对敌效果的动作需登记在 `self_target_actions`，见[复制动作测试](../../../core/battle/tests/effects/action_copy.rs)。
 
 `ImplantRandomWeakness` 以单属性修饰器作为候选。建场时校验候选并绑定编号，执行时排除天然弱点，再按当前附加弱点和缺失属性分配权重。用 `WeaknessCount` 读取去重后的种类数。手写用例见[目标状态测试](../../../core/battle/tests/effects/targeted_status.rs)。
+
+
+### 已有状态加层
+
+`Effect::AddModifierStacks` 对选中的本地实例逐个加层，沿用各自的上限、来源、快照和剩余时间。缺少状态时跳过。加层后重新计算速度和货币战争属性，忆灵共享状态同步层数，复制状态独立计层。纠缠的自然加层仍按攻击实例去重，技能主动追加与自然加层独立。
+
+
+### 按命中目标监听状态
+
+`modifier_triggers` 依据事件主体查找持有者，`modifier_target_triggers` 依据事件目标查找，先结算主体。两者均以状态原施加者执行效果。使用 `Hit` 处理每段有效命中，使用 `AfterBeingAttacked` 处理整次攻击。
+
+`modifier_damage_snapshots` 按状态登记元素。施加或替换时复用持续伤害的攻击方面板采集，状态监听中的同属性攻击力附伤沿用该面板，目标防御与易伤实时读取。条件增益和暴击沿用原有结算。切换事件或改由上下文单位出手时隔离快照。
+
+
+### 战斗中召唤敌方单位
+
+每波先排列正常敌人，再排列召唤预留单位。`enemy_reserves` 将预留编号关联到同波召唤者，预留单位不参与开波、队列补位和全灭判定。`CanSummonEnemy` 同时检查在场人数、队列容量与空闲声明。
+
+`SummonEnemy` 首次入场使用预留编号，重召沿用忆灵的独立实例分配与监听重新绑定。继承生命和设置阵位、行动距离后派发 EnemyEntered。显式距离比例直接乘标准距离，不额外抽取随机入场延迟。待判定死亡、待转阶段或待复活的敌人仍占用阵位。死亡回调中，复活次数耗尽且没有后续阶段的敌人才会释放阵位。重召从首阶段技能表开始。挑战总权重按声明计算，同一预留编号仅首次击败计分。

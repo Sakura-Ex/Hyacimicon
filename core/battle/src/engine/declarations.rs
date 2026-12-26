@@ -81,7 +81,12 @@ impl<'a, 'i> References<'a, 'i> {
         {
             refs.effects(&t.effects);
         }
-        for listener in m.modifier_triggers.values().flatten() {
+        for listener in m
+            .modifier_triggers
+            .values()
+            .chain(m.modifier_target_triggers.values())
+            .flatten()
+        {
             refs.effects(&listener.effects);
         }
         for rule in m.insert_abilities.values().flat_map(|rules| rules.values()) {
@@ -236,6 +241,13 @@ impl<'a, 'i> References<'a, 'i> {
                 | DynamicHeal { amount: value, .. }
                 | HealBy { amount: value, .. }
                 | DynamicInstantDot { ratio: value, .. }
+                | ReduceToughnessRatio { ratio: value, .. }
+                | ResetToughness {
+                    value:
+                        crate::model::ToughnessReset::Set(value)
+                        | crate::model::ToughnessReset::Add(value),
+                    ..
+                }
                 | DynamicToughness { amount: value, .. }
                 | AdditionalBreakDamage { ratio: value, .. }
                 | DynamicElementalToughness { amount: value, .. }
@@ -304,9 +316,10 @@ impl<'a, 'i> References<'a, 'i> {
                 | AdvanceWithSummons {
                     after: Some(id), ..
                 } => self.modifiers.push((id, true)),
-                RevokeModifier { id } | RemoveModifier { id, .. } | TransferModifier { id, .. } => {
-                    self.modifiers.push((id, false))
-                }
+                AddModifierStacks { id, .. }
+                | RevokeModifier { id }
+                | RemoveModifier { id, .. }
+                | TransferModifier { id, .. } => self.modifiers.push((id, false)),
                 LinkedAttackInstance { effects, .. } => {
                     let before = self.local.len();
                     self.effects(effects);

@@ -429,6 +429,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// 每波末尾待召唤的声明编号映射到同波召唤者。首次入场使用声明编号，重召追加独立实例。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub enemy_reserves: std::collections::BTreeMap<UnitId, UnitId>,
     /// 按敌方实例 ID 列出第二阶段起的配置。第一阶段由 waves 提供。
     #[cfg_attr(
         feature = "diagnostics",
@@ -629,12 +635,30 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub modifier_triggers: std::collections::BTreeMap<String, Vec<ModifierTrigger>>,
+    /// 按事件实际目标查找状态，适用于命中等以攻击者为主体的事件。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub modifier_target_triggers: std::collections::BTreeMap<String, Vec<ModifierTrigger>>,
+    /// 在施加时保存指定元素的来源面板，供该实例触发的攻击力附伤使用。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub modifier_damage_snapshots: std::collections::BTreeMap<String, crate::elements::Element>,
     /// 由状态施加者承担的伤害比例。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub damage_shares: std::collections::BTreeMap<String, f64>,
+    /// 将同名 damage_shares 限定到持有者实际受击的攻击内，并指定承接资格。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub attack_damage_shares: BTreeMap<String, AttackShareRecipient>,
     /// 同源状态持有者均摊伤害，可指定前排首位承担的比例。
     #[cfg_attr(
         feature = "diagnostics",
@@ -907,6 +931,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub max_toughness: std::collections::BTreeMap<UnitId, f64>,
+    /// 同一阶段内连续的主韧性条数，默认一条。每条共用 max_toughness。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub toughness_bars: std::collections::BTreeMap<UnitId, u8>,
     /// 精英及首领使用对应的裂伤比例和风化层数。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1232,6 +1262,7 @@ impl Default for Mechanics {
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            enemy_reserves: Default::default(),
             enemy_phases: Default::default(),
             mind_control: None,
             mind_control_resistant: Default::default(),
@@ -1278,7 +1309,10 @@ impl Default for Mechanics {
             shared_phases: Default::default(),
             phase_members: Default::default(),
             modifier_triggers: Default::default(),
+            modifier_target_triggers: Default::default(),
+            modifier_damage_snapshots: Default::default(),
             damage_shares: Default::default(),
+            attack_damage_shares: Default::default(),
             team_damage_shares: Default::default(),
             control_resists: Default::default(),
             death_guards: Default::default(),
@@ -1326,6 +1360,7 @@ impl Default for Mechanics {
             persistent_listeners: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
+            toughness_bars: Default::default(),
             elite_enemies: Default::default(),
             boss_enemies: Default::default(),
             toughness_recovery: Default::default(),
@@ -1394,4 +1429,22 @@ pub struct SharedPhase {
     pub progress: String,
     /// 成员进入阶段时获得的状态。
     pub active: String,
+}
+
+/// 攻击期间可承接伤害的状态施加者。分摊比例登记在 [Mechanics::damage_shares]。
+///
+/// ```
+/// use battle_core::model::{AttackShareRecipient, Mechanics};
+/// let mut m = Mechanics::default();
+/// m.damage_shares.insert("guard".into(), 1.);
+/// m.attack_damage_shares.insert("guard".into(), AttackShareRecipient::AliveOrPendingZero);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AttackShareRecipient {
+    /// 仅存活时承接。
+    Alive,
+    /// 已归零、仍在处理本次濒死的单位也可承接。完成退场后失效。
+    AliveOrPendingZero,
 }
