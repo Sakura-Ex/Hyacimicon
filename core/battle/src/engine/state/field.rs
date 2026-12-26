@@ -231,7 +231,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn occupies_enemy_slot(&self, id: UnitId) -> bool {
         let u = &self.units[id.index()];
-        u.alive() || u.pending_zero || self.pending_phases.contains(&id)
+        // Death 回调先于复活扣次，仍有次数的实例继续占位。
+        u.alive() || u.pending_zero || u.revivals_left > 0 || self.pending_phases.contains(&id)
     }
 
     pub(in crate::engine) fn enemy_reserve(

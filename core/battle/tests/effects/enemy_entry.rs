@@ -126,3 +126,25 @@ fn repeated_reserve_defeat_counts_once_for_challenge() {
     assert!(!state(&r, UnitId(3)).alive);
     assert_eq!(r.termination, Termination::AvBudgetExhausted);
 }
+
+#[test]
+fn death_listener_can_reuse_only_a_finally_defeated_reserve() {
+    for charges in [0, 1] {
+        let mut s = reserve_scene();
+        s.max_actions = 2;
+        s.mechanics.enemy_phases.clear();
+        s.waves[0][1].revival = (charges > 0).then_some(Revival {
+            charges,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        s.mechanics.triggers.push(Trigger {
+            subject: Some(UnitId(2).into()),
+            ..Trigger::new(UnitId(1), BattleEvent::Death, vec![call()])
+        });
+        let r = simulate(&s, 7).unwrap();
+        assert_eq!(state(&r, UnitId(2)).alive, charges > 0);
+        assert_eq!(r.units.len(), if charges > 0 { 3 } else { 4 });
+        assert_eq!(r.units.iter().filter(|u| u.alive).count(), 3);
+    }
+}
