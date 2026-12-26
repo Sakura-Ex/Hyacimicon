@@ -1,6 +1,10 @@
-//! 4.7 dfdfe3337 AvatarSkillConfig 130401–04/07、AvatarSkillTreeConfig、
+//! 4.8.0 1d1c113d0 AvatarSkillConfig 130401–04/07、AvatarSkillTreeConfig、
 //! AvatarRankConfig、Avatar_Aventurine_00_Ability。玩法倍率由对应形态提供。
 use crate::{
+    content::characters::{
+        n,
+        support::{change as prop, grant as apply},
+    },
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -8,20 +12,21 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use Target::{AbilityTarget, AllAllies, ContextTarget, EventSource, SelfUnit};
-pub(crate) const SKILL: &str = "aventurine.skill";
-pub(crate) const ULT: &str = "aventurine.ultimate";
-pub(crate) const FOLLOW: &str = "aventurine.follow_up";
+const BASIC: ActionKey = ActionKey::new("aventurine.basic");
+pub(crate) const SKILL: ActionKey = ActionKey::new("aventurine.skill");
+pub(crate) const ULT: ActionKey = ActionKey::new("aventurine.ultimate");
+pub(crate) const FOLLOW: ActionKey = ActionKey::new("aventurine.follow_up");
 const FOLLOW_COST: f64 = 7.;
 pub(crate) const POINTS: VariableKey = VariableKey::new(0, "aventurine.points");
 pub(crate) const SHIELD: u32 = 130402;
 const ALLY_COUNT: VariableKey = VariableKey::new(1, "aventurine.ally_count");
 const INSERT: VariableKey = VariableKey::new(2, "aventurine.insert");
 const COIN: VariableKey = VariableKey::new(3, "aventurine.coin");
-const CRIT: &str = "aventurine.unnerved";
-const RES: &str = "aventurine.res_down";
-const DEF: &str = "aventurine.defense";
-const PASSIVE: &str = "aventurine.passive";
-const HOLD: &str = "aventurine.hold_skill";
+const CRIT: ModifierKey = ModifierKey::new("aventurine.unnerved");
+const RES: ModifierKey = ModifierKey::new("aventurine.res_down");
+const DEF: ModifierKey = ModifierKey::new("aventurine.defense");
+const PASSIVE: ModifierKey = ModifierKey::new("aventurine.passive");
+const HOLD: ModifierKey = ModifierKey::new("aventurine.hold_skill");
 
 #[derive(Clone, Copy)]
 pub(crate) struct Rules {
@@ -124,9 +129,6 @@ impl Rules {
         }
     }
 }
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
 fn attr(stat: Attribute) -> Expr {
     Expr::Attribute {
         stat,
@@ -165,14 +167,7 @@ fn when(conditions: Vec<Condition>, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        stacks: n(1.),
-        target,
-    }
-}
-fn remove(id: &str) -> Effect {
+fn remove(id: ModifierKey) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target: SelfUnit,
@@ -180,15 +175,10 @@ fn remove(id: &str) -> Effect {
     }
 }
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    let owner = scene.owner();
     scene.add_trigger(Trigger {
-        owner: scene.owner().into(),
-        event,
-        subject: own.then(|| scene.owner().into()),
-        action: None,
-        uses: 0,
-        duration: 0,
-        expires_on: None,
-        effects,
+        subject: own.then(|| owner.into()),
+        ..Trigger::new(owner, event, effects)
     });
 }
 fn blind_ready() -> Condition {
@@ -208,6 +198,7 @@ fn ready() -> Effect {
         }],
     )
 }
+/// 增加盲注并检查追击申请，实际发动追击时才消耗七点。
 pub(crate) fn gain(amount: Expr) -> Vec<Effect> {
     vec![
         POINTS.set(cap(add(POINTS.read_or(0.), amount), 10.)),
@@ -259,7 +250,7 @@ fn basic(b: &CharacterBuild) -> Action {
         10.,
     ));
     Action {
-        id: "aventurine.basic".into(),
+        id: BASIC.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
         sp_gain: 1,
@@ -336,14 +327,14 @@ fn follow(b: &CharacterBuild, r: Rules) -> Action {
 
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     ticks: u32,
     status: Option<StatusRule>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 max_stacks: 1,
@@ -358,13 +349,11 @@ fn define(
         )
         .map_err(|id| format!("conflicting Aventurine modifier {id}"))
 }
-fn prop(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
-    }
-}
-fn debuff(scene: &mut CharacterSetup<'_>, id: &str, change: PropertyChange) -> Result<(), String> {
+fn debuff(
+    scene: &mut CharacterSetup<'_>,
+    id: ModifierKey,
+    change: PropertyChange,
+) -> Result<(), String> {
     define(
         scene,
         id,
@@ -569,7 +558,7 @@ fn talent(scene: &mut CharacterSetup<'_>, r: Rules) {
 
 fn automatic(scene: &mut CharacterSetup<'_>, r: Rules) -> Result<(), String> {
     define(scene, HOLD, vec![], 0, None)?;
-    scene.auto_skip_with_modifier(SKILL, HOLD);
+    scene.auto_skip_with_modifier(SKILL.name(), HOLD.name());
     listen(
         scene,
         BattleEvent::TurnStart,
@@ -650,12 +639,12 @@ pub(crate) fn install_with_rules(
             vec![r.team_shield(false, r.opening_factor)],
         );
     }
-    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     talent(scene, r);
     if skills.basic.is_some() {
         automatic(scene, r)?;
     }
-    scene.prefer_strong_enemy(ULT, CRIT);
+    scene.prefer_strong_enemy(ULT.name(), CRIT.name());
     let mut actions = vec![Action {
         id: SKILL.into(),
         kind: ActionKind::Skill,
@@ -673,9 +662,9 @@ pub(crate) fn install_with_rules(
 
 fn technique(scene: &mut CharacterSetup<'_>, uses: u8) -> Result<[Effect; 3], String> {
     const ROLL: VariableKey = VariableKey::new(4, "aventurine.technique_roll");
-    const R: &str = "aventurine.technique_r";
-    const SR: &str = "aventurine.technique_sr";
-    const SSR: &str = "aventurine.technique_ssr";
+    const R: ModifierKey = ModifierKey::new("aventurine.technique_r");
+    const SR: ModifierKey = ModifierKey::new("aventurine.technique_sr");
+    const SSR: ModifierKey = ModifierKey::new("aventurine.technique_ssr");
     for (id, ratio) in [(R, 0.24), (SR, 0.36), (SSR, 0.6)] {
         define(
             scene,

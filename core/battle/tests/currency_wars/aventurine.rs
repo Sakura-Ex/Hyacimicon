@@ -903,3 +903,36 @@ fn resumed_winner_spends_stakes_before_jackpots_and_rechecks_the_remainder() {
         }
     }
 }
+
+#[test]
+fn reinforcing_in_a_fork_keeps_blind_bet_and_the_original_team_shields() {
+    use battle_core::engine::BattleSession;
+    let mut b = build(1304);
+    b.traces.b2 = true;
+    let mut s = raw(Front, 1);
+    slam(&mut s, 10., 1);
+    s.waves[0][0].stats.speed = 150.;
+    s.max_actions = 2;
+    let s = install(s, b);
+    let mut original = BattleSession::new(&s, 42).unwrap();
+    let enemy = super::next_decision(&mut original);
+    assert_eq!(enemy.legal.len(), 1);
+    original
+        .submit(enemy.id, Some(enemy.legal[0].clone()))
+        .unwrap();
+    let before = super::next_decision(&mut original);
+    let branch = original.fork().unwrap();
+    let reinforced = super::play_steps(&s, branch, &[(3, Skill, None)]);
+    let unchanged = super::play_steps(&s, original, &[(3, Basic, Some(UnitId(4)))]);
+    close(super::observed(&before, UnitId(0)).shield, 550.);
+    for (result, added) in [(&reinforced, 560.), (&unchanged, 0.)] {
+        close(blind(result), 5.);
+        for i in 0..4 {
+            let id = UnitId(i);
+            close(
+                state(result, id).shield,
+                super::observed(&before, id).shield + added,
+            );
+        }
+    }
+}

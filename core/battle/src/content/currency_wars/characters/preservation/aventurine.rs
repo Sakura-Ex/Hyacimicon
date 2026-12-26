@@ -1,6 +1,10 @@
-//! 4.7 S2 普通砂金。面板和幸运一击率取 GridFightRoleStar、RankAttachment 与 RoleGlobalModifier。
+//! 4.8.0 1d1c113d0 S2 普通砂金。面板和幸运一击率取 GridFightRoleStar、RankAttachment 与 RoleGlobalModifier。
 use crate::{
     content::characters::preservation::aventurine::{self as base, Rules},
+    content::characters::{
+        n,
+        support::{change, grant, has, revoke},
+    },
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetContextField},
@@ -14,13 +18,9 @@ const STAKE: VariableKey = VariableKey::new(6, "aventurine.stake");
 const LAST: VariableKey = VariableKey::new(7, "aventurine.last_roll");
 const ROLL: VariableKey = VariableKey::new(8, "aventurine.roll");
 const JACKPOTS: VariableKey = VariableKey::new(9, "aventurine.jackpots");
-const WIN: &str = "aventurine.winner_takes_all";
-const GROUP: &str = "aventurine.final_group";
-const RES_DOWN: &str = "aventurine.back.resistance";
-
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
+const WIN: ActionKey = ActionKey::new("aventurine.winner_takes_all");
+const GROUP: ModifierKey = ModifierKey::new("aventurine.final_group");
+const RES_DOWN: ModifierKey = ModifierKey::new("aventurine.back.resistance");
 
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
@@ -54,6 +54,7 @@ fn draw(max: u32) -> Effect {
 }
 
 // PreRoll 在盲注抽取和攻击前执行。未中奖时排除上次点数，直接从剩余八个值等概率抽取。
+/// 结算本次追加投注。未中奖时保留投注，下一次抽取排除本次点数。
 fn wager(back: bool) -> Vec<Effect> {
     let tiers = Expr::Floor {
         value: Expr::Divide {
@@ -167,10 +168,6 @@ fn winner(ratio: f64) -> Action {
         },
         effects,
     };
-    let grouped = |target| Condition::HasModifier {
-        id: GROUP.into(),
-        target,
-    };
     let first = random(
         Some(7),
         vec![
@@ -184,17 +181,13 @@ fn winner(ratio: f64) -> Action {
                     right: n(3.),
                 },
                 vec![hit(0.33), hit(0.33)],
-                vec![Effect::AddModifier {
-                    id: GROUP.into(),
-                    target: ContextTarget,
-                    stacks: n(1.),
-                }],
+                vec![grant(GROUP, ContextTarget)],
             ),
         ],
     );
     let remaining = random(
         None,
-        vec![branch(grouped(ContextTarget), vec![hit(0.33)], vec![])],
+        vec![branch(has(GROUP, ContextTarget), vec![hit(0.33)], vec![])],
     );
     Action {
         id: WIN.into(),
@@ -207,25 +200,25 @@ fn winner(ratio: f64) -> Action {
             spend,
             first,
             branch(
-                grouped(Target::AllEnemies),
+                has(GROUP, Target::AllEnemies),
                 vec![remaining.clone(), remaining],
                 vec![],
             ),
             Effect::AttackFinish,
             // 本轮分组到攻击结束为止，转阶段中的目标也要退出分组。
-            Effect::RevokeModifier { id: GROUP.into() },
+            revoke(GROUP),
         ],
     }
 }
 
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
@@ -238,21 +231,20 @@ fn define(
 }
 
 fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
-    let mut lock = Trigger::new(
-        scene.owner(),
-        BattleEvent::HpLost,
-        vec![Effect::RestoreEventHp { fraction: 0.001 }],
-    );
-    lock.subject = Some(scene.owner().into());
-    scene.add_trigger(lock);
+    let owner = scene.owner();
+    scene.add_trigger(Trigger {
+        subject: Some(owner.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::HpLost,
+            vec![Effect::RestoreEventHp { fraction: 0.001 }],
+        )
+    });
     if input.eidolons >= 2 {
         define(
             scene,
             RES_DOWN,
-            vec![PropertyChange {
-                property: Property::Bonus(Attribute::Resistance),
-                value: n(-0.12),
-            }],
+            vec![change(Property::Bonus(Attribute::Resistance), -0.12)],
         )?;
         for event in [
             BattleEvent::WaveStart,
@@ -260,13 +252,9 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
             BattleEvent::EnemyPhaseChanged,
         ] {
             scene.add_trigger(Trigger::new(
-                scene.owner(),
+                owner,
                 event,
-                vec![Effect::AddModifier {
-                    id: RES_DOWN.into(),
-                    target: Target::AllEnemies,
-                    stacks: n(1.),
-                }],
+                vec![grant(RES_DOWN, Target::AllEnemies)],
             ));
         }
     }
@@ -357,7 +345,7 @@ pub(crate) fn install(
         [12., 15., 21.6][i]
     };
     scene.add_action(winner(ratio));
-    scene.set_insert_ability_priority(WIN, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(WIN.name(), InsertAbilityPriority::Attack);
     // 赢家通吃与盲注追击彼此独立，兑奖时优先扣筹码，下一次结算再检查剩余奖次。
     scene.add_persistent_listener(
         win_ready(),
