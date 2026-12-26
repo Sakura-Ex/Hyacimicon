@@ -160,12 +160,23 @@ fn offensive(path: CharacterPath) -> bool {
 pub(crate) struct Kit<'a> {
     pub(crate) build: &'a CharacterBuild,
     pub(crate) team: &'a Team,
+    pub(crate) fixed_masters: Vec<UnitId>,
     pub(crate) back: bool,
     pub(crate) additional: f64,
     pub(crate) enhanced: f64,
 }
 
 impl Kit<'_> {
+    pub(crate) fn fixed_masters(scene: &CharacterSetup<'_>, team: &Team) -> Vec<UnitId> {
+        scene
+            .participants()
+            .filter(|(i, unit)| {
+                scene.ally_row(*i) == BattleRow::Front && !team.elements.contains_key(&unit.id)
+            })
+            .map(|(_, unit)| unit.id)
+            .collect()
+    }
+
     /// 按师父属性判定额外弱点，击破属性始终为虚数。普通攻击的附加伤害只在末段结算。
     fn segment(&self, ty: AttackType, ratio: f64, stance: f64, last: bool) -> Effect {
         let mut effects = vec![attack_damage(Imaginary, AbilityTarget, ty, n(ratio))];
@@ -178,11 +189,21 @@ impl Kit<'_> {
             break_damage: profile,
             target: AbilityTarget,
         };
+        let for_master = |id, extra| Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::AllyIncludingUnselectable(id),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![when(master(ContextTarget), extra)],
+        };
         if let Some(profile) = self.build.break_damage {
             effects.push(when(
                 not(has(STUDENT, SelfUnit)),
                 vec![toughness(profile, stance, 0.)],
             ));
+            for &id in &self.fixed_masters {
+                effects.push(for_master(id, vec![toughness(profile, stance, 0.)]));
+            }
         }
         for (&id, &element) in &self.team.elements {
             if id == self.build.owner {
@@ -210,13 +231,7 @@ impl Kit<'_> {
                 extra.push(additional(element, self.additional));
             }
             if !extra.is_empty() {
-                effects.push(Effect::WithTargets {
-                    selection: TargetSelection {
-                        area: TargetArea::AllyIncludingUnselectable(id),
-                        ..TargetSelection::new(TargetSide::Friendly)
-                    },
-                    effects: vec![when(master(ContextTarget), extra)],
-                });
+                effects.push(for_master(id, extra));
             }
         }
         Effect::AttackSegment { effects }
@@ -458,6 +473,7 @@ pub(crate) fn install(
     let kit = Kit {
         build: b,
         team,
+        fixed_masters: Kit::fixed_masters(scene, team),
         back: false,
         additional: 0.1 + 0.01 * skill,
         enhanced: basic * 0.8,

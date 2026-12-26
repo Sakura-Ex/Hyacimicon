@@ -130,6 +130,7 @@ pub(crate) fn install(
     let kit = Kit {
         build: b,
         team,
+        fixed_masters: Kit::fixed_masters(scene, team),
         back: true,
         additional: [2., 2.5, 3.6, 5.6][i],
         enhanced: [1.2, 1.5, 2.16, 3.36][i],

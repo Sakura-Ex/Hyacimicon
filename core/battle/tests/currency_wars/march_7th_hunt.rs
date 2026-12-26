@@ -418,3 +418,26 @@ fn an_inactive_slot_cannot_become_master_or_redirect_a_valid_choice() {
     let r = simulate(&s, 53).unwrap();
     close(state(&r, F).speed, 55.);
 }
+
+#[test]
+fn fixed_master_without_a_profile_preserves_imaginary_toughness_damage() {
+    let mut s = raw(Front, 1.);
+    s.mechanics.currency_wars.clear();
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(F, 100.);
+    s.mechanics.max_toughness.insert(F, 100.);
+    s.mechanics
+        .natural_weaknesses
+        .insert(F, vec![Element::Imaginary]);
+    let mut b = build(BASE);
+    b.break_damage = Some(BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    });
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s.max_actions = 2;
+    let r = play(&s, &[(0, Skill, Some(A)), (0, Basic, Some(F))]);
+    close(state(&r, F).toughness, 90.);
+}
