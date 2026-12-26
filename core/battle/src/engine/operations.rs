@@ -8,6 +8,7 @@ mod targets;
 pub(super) use targets::Targets;
 
 use super::*;
+use std::sync::Arc;
 
 /// 动作的执行方式决定实际费用；普通和额外施放共用同一份战技定义。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,21 +80,25 @@ pub(super) enum ManualWindow {
     Pass,
 }
 
-/// 提交成功后保留容器，下一次暂停时按当前状态完整重写。
+/// 独占上一次的决策时回收容器。另一个分支仍在观察时从空缓冲开始。
 #[derive(Default)]
 pub(super) struct DecisionBuffers {
-    legal: Vec<Operation>,
-    axis: Vec<AxisPosition>,
-    pub(super) units: Vec<UnitResult>,
+    pub(super) legal: Vec<Operation>,
+    previous: Option<Arc<Decision>>,
 }
 
 impl DecisionBuffers {
-    pub(super) fn take(decision: &mut Decision) -> Self {
-        Self {
-            legal: std::mem::take(&mut decision.legal),
-            axis: std::mem::take(&mut decision.observation.axis),
-            units: std::mem::take(&mut decision.observation.units),
+    pub(super) fn reclaim(&mut self, decision: &mut Arc<Decision>) {
+        if let Some(d) = Arc::get_mut(decision) {
+            self.legal = std::mem::take(&mut d.legal);
+            self.previous = Some(decision.clone());
         }
+    }
+
+    pub(super) fn into_units(self) -> Vec<UnitResult> {
+        self.previous
+            .and_then(Arc::into_inner)
+            .map_or_else(Vec::new, |d| d.observation.units)
     }
 }
 
@@ -1174,17 +1179,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 普通窗口沿用刚筛出的手动列表。分段操作独占窗口，按当前段生成选项。
-    pub(super) fn decision(
+    pub(super) fn prepare_options(
         &self,
         point: DecisionPoint,
-        id: u64,
-        buffers: DecisionBuffers,
-    ) -> Result<Decision, String> {
-        let DecisionBuffers {
-            mut legal,
-            mut axis,
-            units,
-        } = buffers;
+        legal: &mut Vec<Operation>,
+    ) -> Result<DecisionPoint, String> {
         if let Some(segment) = self.segment {
             debug_assert_eq!(point, DecisionPoint::SegmentTarget);
             legal.clear();
@@ -1206,52 +1205,116 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     });
                 }
             } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
-                self.sequence_choices(segment, rule, &mut legal)?;
+                self.sequence_choices(segment, rule, legal)?;
             } else {
                 legal.push(self.public_operation(segment.operation(segment.actor)));
             }
         }
-        // 先按本次入场顺序写入，再稳定排序。
-        let mut count = 0;
-        // 轮次轴有独立实体时也向策略展示，调度仍按轮次边界处理。
+        // 回合操作排在终结技之前。只剩终结技时允许手动放弃插入。
+        if point == DecisionPoint::NormalTurn
+            && legal.first().is_some_and(|op| {
+                let actor = self.runtime_actor_index(op.actor);
+                self.units[actor.index()]
+                    .spec
+                    .actions
+                    .get(ActionId(op.action))
+                    .kind
+                    == ActionKind::Ultimate
+            })
+        {
+            Ok(DecisionPoint::Insert)
+        } else {
+            Ok(point)
+        }
+    }
+
+    /// 在调用方需要完整面板时生成观测。复用前一个决策的存储和各列表容量。
+    pub(super) fn decision(
+        &self,
+        point: DecisionPoint,
+        id: u64,
+        buffers: DecisionBuffers,
+    ) -> Result<Arc<Decision>, String> {
+        let DecisionBuffers { legal, previous } = buffers;
+        if let Some(mut previous) = previous {
+            if let Some(d) = Arc::get_mut(&mut previous) {
+                d.id = id;
+                d.point = point;
+                d.legal = legal;
+                d.observation = self.observation(
+                    std::mem::take(&mut d.observation.axis),
+                    std::mem::take(&mut d.observation.units),
+                )?;
+                return Ok(previous);
+            }
+        }
+        Ok(Arc::new(Decision {
+            id,
+            point,
+            observation: self.observation(Vec::new(), Vec::new())?,
+            legal,
+        }))
+    }
+
+    pub(super) fn observation(
+        &self,
+        mut axis: Vec<AxisPosition>,
+        units: Vec<UnitResult>,
+    ) -> Result<Observation, String> {
+        // 按入场顺序收集等待值，只排序下标，避免反复搬移名称和完整轴信息。
         let clock = &self.axes[COUNTDOWN];
         let visible_clock =
             matches!(clock.kind, AxisKind::Independent(_)).then_some((COUNTDOWN, clock));
+        let mut order = smallvec::SmallVec::<[(usize, f64); 16]>::new();
         for (index, u) in visible_clock.into_iter().chain(self.active_axes()) {
-            let slot = axis.get_mut(count);
+            let waiting_av = u.remaining / u.speed
+                + if index == COUNTDOWN && u.remaining > 0. {
+                    self.cycle_suspension.remaining_av
+                } else if u.is_enemy(&self.units) {
+                    self.enemy_timeline_suspension.remaining_av
+                } else {
+                    0.0
+                };
+            order.push((index, waiting_av));
+        }
+        order.sort_by(|a, b| a.1.total_cmp(&b.1));
+
+        // 轴的相对位置会变化。按需回收名称容量，身份仍从本次轴读取。
+        let mut names = smallvec::SmallVec::<[String; 2]>::new();
+        for old in axis.drain(..) {
+            if let EventId::Axis(name) = old.id {
+                names.push(name);
+            }
+        }
+        axis.reserve(order.len());
+        for &(index, waiting_av) in &order {
+            let u = &self.axes[index];
             let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
                 let timer = &self.timers[slot];
                 (timer.speed, timer.speed * u.remaining)
             } else {
                 (u.speed, u.remaining)
             };
-            let position = AxisPosition {
-                id: self.public_ids.axis(&u.id),
+            let id = if let EventId::Axis(name) = &u.id {
+                let mut storage = names.pop().unwrap_or_default();
+                storage.clone_from(name);
+                EventId::Axis(storage)
+            } else {
+                self.public_ids.axis(&u.id)
+            };
+            axis.push(AxisPosition {
+                id,
                 summon_owner: match u.kind {
                     AxisKind::Summon { owner, .. } => Some(self.public_ids.unit(owner)),
                     _ => None,
                 },
                 remaining_distance,
                 speed,
-                waiting_av: u.remaining / u.speed
-                    + if index == COUNTDOWN && u.remaining > 0. {
-                        self.cycle_suspension.remaining_av
-                    } else if u.is_enemy(&self.units) {
-                        self.enemy_timeline_suspension.remaining_av
-                    } else {
-                        0.0
-                    },
-            };
-            match slot {
-                Some(row) => *row = position,
-                None => axis.push(position),
-            }
-            count += 1;
+                waiting_av,
+            });
         }
-        axis.truncate(count);
         self.project_countdowns(&mut axis);
-        axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
-        let observation = Observation {
+        Ok(Observation {
             segment_index: self.segment.map(|s| s.index),
             now: self.timeline.now,
             cycle: self.timeline.cycle + 1,
@@ -1263,27 +1326,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             enemy_skill_points: self.sp[1],
             axis,
             units: self.unit_snapshots(units)?,
-        };
-        // 回合操作总排在终结技之前。只剩终结技时允许手动放弃插入。
-        let point = if point == DecisionPoint::NormalTurn
-            && legal.first().is_some_and(|op| {
-                let actor = self.runtime_actor_index(op.actor);
-                self.units[actor.index()]
-                    .spec
-                    .actions
-                    .get(ActionId(op.action))
-                    .kind
-                    == ActionKind::Ultimate
-            }) {
-            DecisionPoint::Insert
-        } else {
-            point
-        };
-        Ok(Decision {
-            id,
-            point,
-            observation,
-            legal,
         })
     }
 

@@ -2,6 +2,7 @@
 mod benchmark;
 use battle_core::{
     batch::{run_batch, BatchRequest},
+    decision::{Decision, DecisionPoint, Observation, Operation, Policy},
     diagnostics,
     engine::{BattleSession, BattleStep},
 };
@@ -39,6 +40,25 @@ fn main() {
     });
 }
 
+struct CheckPolicy<'a>(std::slice::Iter<'a, Decision>);
+
+impl Policy for CheckPolicy<'_> {
+    fn decide(
+        &mut self,
+        point: DecisionPoint,
+        view: &Observation,
+        legal: &[Operation],
+    ) -> Option<Operation> {
+        let expected = self.0.next().unwrap();
+        assert_eq!((point, legal), (expected.point, expected.legal.as_slice()));
+        assert_eq!(
+            serde_json::to_vec(view).unwrap(),
+            serde_json::to_vec(&expected.observation).unwrap()
+        );
+        legal.first().cloned()
+    }
+}
+
 /// 把事件顺序、随机抽取、逐步观测、合法操作、终局和批次摘要一并纳入版本间比对。
 fn verify() {
     for (name, input, _) in benchmark::scenes::scenes() {
@@ -53,12 +73,33 @@ fn verify() {
             assert!(!result.trace_truncated);
             digest.update(serde_json::to_vec(&result).unwrap());
             let mut session = BattleSession::new(&input, seed).unwrap();
+            let mut windows = Vec::new();
             while let BattleStep::Decision(d) = session.advance().unwrap() {
                 digest.update(serde_json::to_vec(d).unwrap());
+                windows.push(d.clone());
                 let (id, op) = (d.id, d.legal.first().cloned());
                 session.submit(id, op).unwrap();
             }
-            digest.update(serde_json::to_vec(&session.into_result().unwrap()).unwrap());
+            let expected = serde_json::to_vec(&session.into_result().unwrap()).unwrap();
+            let mut check = CheckPolicy(windows.iter());
+            let full =
+                battle_core::engine::simulate_with_policy(&input, seed, &mut || false, &mut check)
+                    .unwrap();
+            assert!(check.0.next().is_none());
+            assert_eq!(expected, serde_json::to_vec(&full).unwrap());
+            let mut windows = windows.into_iter();
+            let chosen = prepared
+                .start(seed)
+                .unwrap()
+                .run_with_choices(&mut || false, &mut |point, legal| {
+                    let expected = windows.next().unwrap();
+                    assert_eq!((point, legal), (expected.point, expected.legal.as_slice()));
+                    legal.first().cloned()
+                })
+                .unwrap();
+            assert!(windows.next().is_none());
+            assert_eq!(expected, serde_json::to_vec(&chosen).unwrap());
+            digest.update(expected);
         }
         let batch = run_batch(
             &input,

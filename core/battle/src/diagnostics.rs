@@ -197,11 +197,7 @@ pub fn simulate_with_policy(
     cancel: &mut impl FnMut() -> bool,
     policy: &mut impl crate::decision::Policy,
 ) -> Result<BattleResult, String> {
-    crate::engine::drive(
-        crate::engine::BattleSession::with_trace(input, seed, trace)?,
-        cancel,
-        policy,
-    )
+    crate::engine::BattleSession::with_trace(input, seed, trace)?.run_with_policy(cancel, policy)
 }
 /// JSON transports full-width seeds as strings so TypeScript cannot round them.
 pub mod seed_decimal {

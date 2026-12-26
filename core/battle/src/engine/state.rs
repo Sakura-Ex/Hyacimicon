@@ -650,8 +650,15 @@ impl<'a> CombatUnit<'a> {
         states.truncate(active.len());
         for (old, current) in states.iter_mut().zip(active) {
             let state = current.state;
-            index[state.id].name.clone_into(&mut old.id);
-            old.source = ids.source(state.source);
+            let name = index[state.id].name;
+            if old.id != name {
+                name.clone_into(&mut old.id);
+            }
+            if let (None, EventId::Unit(source)) = (&ids.opening, &mut old.source) {
+                *source = state.source;
+            } else {
+                old.source = ids.source(state.source);
+            }
             old.stacks = state.stacks;
             old.remaining_ticks = state.remaining_ticks;
         }
@@ -1850,14 +1857,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.pending.remove_summons(owner);
     }
 
-    /// 观测复用上次的变长列表，标量字段从当前实例读取。
-    fn unit_snapshot(
+    /// 公开顺序只在尾部追加，复用位置始终对应同一实例。
+    fn write_unit_snapshot(
         &self,
         index: UnitId,
-        previous: Option<&mut UnitResult>,
-    ) -> Result<UnitResult, String> {
+        slot: usize,
+        out: &mut Vec<UnitResult>,
+    ) -> Result<(), String> {
         let unit = &self.units[index.index()];
-        let (weaknesses, dynamic_values, modifiers) = if let Some(old) = previous {
+        let axis = unit.axis.map(|i| &self.axes[i]);
+        let retention = self.damage_retention(index)? * self.formula.retention(index);
+        let strength = self.formula.unconverted_strength(index, &self.units)?;
+        let mut previous = out.get_mut(slot);
+        let (weaknesses, dynamic_values, modifiers) = if let Some(old) = previous.as_deref_mut() {
             debug_assert_eq!(old.id, self.public_ids.unit(index));
             self.refresh_weaknesses(index, &mut old.weaknesses);
             (
@@ -1868,11 +1880,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             (self.weakness_state(index), Default::default(), Vec::new())
         };
-        let axis = unit.axis.map(|i| &self.axes[i]);
-        let retention = self.damage_retention(index)? * self.formula.retention(index);
-        Ok(UnitResult {
+        let snapshot = UnitResult {
             id: self.public_ids.unit(index),
-            unconverted_strength: self.formula.unconverted_strength(index, &self.units)?,
+            unconverted_strength: strength,
             weaknesses,
             dynamic_values,
             modifiers,
@@ -1896,33 +1906,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
             toughness_broken: unit.toughness_broken,
             toughness_bars: unit.toughness_bars,
             exo_toughness: unit.exo.current,
-        })
+        };
+        if let Some(old) = previous {
+            *old = snapshot;
+        } else {
+            debug_assert_eq!(slot, out.len());
+            out.push(snapshot);
+        }
+        Ok(())
     }
 
-    /// 公开单位按入场顺序追加。会话只对外借出决策，回收的每个槽仍对应原实例。
     pub(super) fn unit_snapshots(
         &self,
         mut units: Vec<UnitResult>,
     ) -> Result<Vec<UnitResult>, String> {
         let count = self.public_unit_count();
         debug_assert!(units.len() <= count);
-        for (old, &id) in units.iter_mut().zip(&self.public_order) {
-            *old = self.unit_snapshot(id, Some(old))?;
+        units.reserve(count - units.len());
+        for (slot, &id) in self.public_order.iter().enumerate() {
+            self.write_unit_snapshot(id, slot, &mut units)?;
             self.units[id.index()].refresh_snapshot_lists(
-                old,
+                &mut units[slot],
                 &self.public_ids,
                 &self.modifier_index,
             );
-        }
-        units.reserve(count - units.len());
-        for &id in &self.public_order[units.len()..] {
-            let mut out = self.unit_snapshot(id, None)?;
-            let unit = &self.units[id.index()];
-            unit.dynamic_values.snapshot(&mut out.dynamic_values);
-            out.modifiers = self
-                .modifier_index
-                .states(&unit.modifiers, &self.public_ids);
-            units.push(out);
         }
         self.project_characters(&mut units);
         Ok(units)
@@ -1939,8 +1946,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let count = self.public_unit_count();
         // 动态继承和跨单位转化依赖其他单位的状态，全部读完后再移走。
         let mut snapshots = Vec::with_capacity(count);
-        for &id in &self.public_order {
-            snapshots.push(self.unit_snapshot(id, None)?);
+        for (slot, &id) in self.public_order.iter().enumerate() {
+            self.write_unit_snapshot(id, slot, &mut snapshots)?;
         }
         for (snapshot, &id) in snapshots.iter_mut().zip(&self.public_order) {
             let unit = &mut self.units[id.index()];
