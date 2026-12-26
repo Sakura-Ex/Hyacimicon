@@ -2,6 +2,7 @@ mod ally_follow_up;
 mod attack_reactions;
 mod attributes;
 mod barrier;
+mod battle_cry;
 mod bounce;
 mod damage_resolved;
 mod death_rattle;

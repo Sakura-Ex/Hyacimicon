@@ -80,6 +80,11 @@ impl<'a, 'i> References<'a, 'i> {
         for listener in m.modifier_triggers.values().flatten() {
             refs.effects(&listener.effects);
         }
+        for rule in m.insert_abilities.values().flat_map(|rules| rules.values()) {
+            if let Some(c) = &rule.condition {
+                refs.condition(c);
+            }
+        }
         for l in &m.persistent_listeners {
             refs.condition(&l.condition);
             match &l.response {

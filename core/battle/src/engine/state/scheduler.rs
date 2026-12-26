@@ -5,50 +5,52 @@ use std::collections::VecDeque;
 /// 核对声明使用的实际动作表。敌人可以到后续阶段才解锁动作，忆灵和变身有自己的表。
 pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
     let m = &s.mechanics;
-    let has_action = |owner: &UnitId, id: &str, request: Option<RequestKind>| {
-        let accepts = |action: &Action| {
-            action.id == id
-                && match request {
-                    Some(RequestKind::Ultimate | RequestKind::FreeUltimate) => {
-                        action.kind == ActionKind::Ultimate
+    let has_action =
+        |owner: &UnitId, id: &str, request: Option<RequestKind>, effects_only: bool| {
+            let accepts = |action: &Action| {
+                action.id == id
+                    && (!effects_only || action.kind == ActionKind::InsertEffects)
+                    && match request {
+                        Some(RequestKind::Ultimate | RequestKind::FreeUltimate) => {
+                            action.kind == ActionKind::Ultimate
+                        }
+                        Some(RequestKind::ExtraSkill) => action.kind == ActionKind::Skill,
+                        Some(RequestKind::ExtraTurn) => {
+                            matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
+                        }
+                        Some(RequestKind::FollowUp | RequestKind::InsertEffects) => false,
+                        None => matches!(
+                            action.kind,
+                            ActionKind::InsertEffects | ActionKind::FollowUp | ActionKind::Skill
+                        ),
                     }
-                    Some(RequestKind::ExtraSkill) => action.kind == ActionKind::Skill,
-                    Some(RequestKind::ExtraTurn) => {
-                        matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
-                    }
-                    Some(RequestKind::FollowUp | RequestKind::InsertEffects) => false,
-                    None => matches!(
-                        action.kind,
-                        ActionKind::InsertEffects | ActionKind::FollowUp | ActionKind::Skill
-                    ),
-                }
+            };
+            !id.trim().is_empty()
+                && s.allies
+                    .iter()
+                    .chain(s.waves.iter().flatten())
+                    .chain(m.memosprites.iter().map(|sprite| &sprite.unit))
+                    .filter(|u| u.id == *owner)
+                    .map(|u| u.actions.as_slice())
+                    .chain(
+                        m.transformations
+                            .values()
+                            .filter(|f| f.entity_id == *owner)
+                            .map(|f| f.entity_actions.as_slice()),
+                    )
+                    .chain(
+                        m.enemy_phases
+                            .get(owner)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|phase| phase.actions.as_deref()),
+                    )
+                    .flatten()
+                    .any(accepts)
         };
-        !id.trim().is_empty()
-            && s.allies
-                .iter()
-                .chain(s.waves.iter().flatten())
-                .chain(m.memosprites.iter().map(|sprite| &sprite.unit))
-                .filter(|u| u.id == *owner)
-                .map(|u| u.actions.as_slice())
-                .chain(
-                    m.transformations
-                        .values()
-                        .filter(|f| f.entity_id == *owner)
-                        .map(|f| f.entity_actions.as_slice()),
-                )
-                .chain(
-                    m.enemy_phases
-                        .get(owner)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|phase| phase.actions.as_deref()),
-                )
-                .flatten()
-                .any(accepts)
-    };
     for (&owner, rules) in &m.insert_action_priorities {
         for (index, rule) in rules.iter().enumerate() {
-            if !has_action(&owner, &rule.action, Some(rule.kind))
+            if !has_action(&owner, &rule.action, Some(rule.kind), false)
                 || rules[..index]
                     .iter()
                     .any(|r| r.kind == rule.kind && r.action == rule.action)
@@ -58,8 +60,8 @@ pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
         }
     }
     for (&owner, rules) in &m.insert_abilities {
-        for id in rules.keys() {
-            if !has_action(&owner, id, None) {
+        for (id, rule) in rules {
+            if !has_action(&owner, id, None, rule.condition.is_some()) {
                 return Err(format!("invalid insert_abilities[{owner:?}][{id:?}]"));
             }
         }

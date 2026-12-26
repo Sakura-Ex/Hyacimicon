@@ -28,6 +28,24 @@ pub(super) fn dispellable(
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 同时复查行动权限和能力自身的条件。
+    pub(in crate::engine) fn insert_effect_ready(
+        &mut self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> Result<bool, String> {
+        if !self.can_insert_effects(actor, id) {
+            return Ok(false);
+        }
+        match self.units[actor.index()].spec.actions.choices.selections[id.0]
+            .ability
+            .and_then(|rule| rule.condition.as_ref())
+        {
+            Some(condition) => self.condition(actor, condition),
+            None => Ok(true),
+        }
+    }
+
     /// 纯插入效果受行动禁用和控制约束。单独封锁追击时仍可救援。
     /// 直接读生效中的状态，连同不可驱散的控制、共享状态和击破控制一起检查。
     pub(in crate::engine) fn can_insert_effects(&self, actor: UnitId, id: ActionId) -> bool {
