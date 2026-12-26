@@ -927,6 +927,26 @@ pub enum Effect {
     },
     /// 从目标的技能与击破持续伤害中等概率、不放回抽取至多 count 个状态，各结算一次。
     DetonateRandom { count: u32, target: Target },
+    /// 退出击破并清空附属韧性。主韧性数值保持原值，仅状态切换时通知 BreakEnded。
+    ExitBreakState { target: Target },
+    /// 只重置主韧性数值。每次接受重置后通知 ToughnessRecovered。
+    ResetToughness {
+        target: Target,
+        value: ToughnessReset,
+        /// 当前韧性为零时跳过重置。
+        forbid_when_empty: bool,
+        /// 忽略作用在目标上的队伍锁韧。
+        skip_team_lock: bool,
+    },
+    /// 按单条韧性上限的比例扣减当前值，供重置监听使用，不触发攻击或击破。
+    ReduceToughnessRatio {
+        target: Target,
+        ratio: crate::expression::Expression,
+    },
+    /// 将剩余主韧性条数恢复到装配值，保留当前韧性数值。
+    ResetToughnessBars { target: Target },
+    /// 直接进入击破，跳过剩余主韧性条，不附加属性伤害。可显式忽略锁韧。
+    TriggerBreak { target: Target, ignore_lock: bool },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。
@@ -1623,4 +1643,26 @@ impl Effect {
             target: Target::SelfUnit,
         }
     }
+}
+
+/// 主韧性写入方式。数值使用引擎韧性单位，逐目标计算，结果不超过单条上限。
+///
+/// ```
+/// use battle_core::model::{Effect, Target, ToughnessReset};
+/// let effects = [
+///     Effect::ExitBreakState { target: Target::SelfUnit },
+///     Effect::ResetToughness { target: Target::SelfUnit, value: ToughnessReset::Full,
+///         forbid_when_empty: false, skip_team_lock: false },
+/// ];
+/// ```
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ToughnessReset {
+    /// 恢复到单条上限。
+    Full,
+    /// 直接写入指定值。
+    Set(crate::expression::Expression),
+    /// 在当前值上增加指定量。
+    Add(crate::expression::Expression),
 }

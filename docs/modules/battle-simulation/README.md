@@ -179,7 +179,31 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ## 韧性恢复
 
-敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
+主韧性数值、剩余主韧性条数和击破状态分别由 `UnitResult.toughness`、`toughness_bars` 和 `toughness_broken` 表示。内容模块用 `Condition::ToughnessBroken` 判断状态，用 `Expression::TargetToughness`、`TargetMaxToughness`、`TargetToughnessBars` 读取已绑定目标。仅凭零韧性无法区分击破和强制退出。
+
+| 4.8 配置 | 引擎接口 | 执行结果 |
+| --- | --- | --- |
+| ExitBreakState | Effect::ExitBreakState | 从击破切换到未击破，清空附属的额外韧性，保留主韧性。只在切换时派发 BreakEnded。亡语可以对自身使用。 |
+| ResetStance | Effect::ResetToughness | ToughnessReset::Full 回满单条，Set 写入指定值，Add 在当前值上增加。按目标计算非负值，上限为单条最大韧性。每次接受重置均派发 ToughnessRecovered，保留击破状态。 |
+| ReduceStanceRatio | Effect::ReduceToughnessRatio | 按单条上限的 0 到 1 倍扣减当前值，最低为零。用于重置回调，跳过攻击、击破和重置通知。 |
+| SetStanceCount | Effect::ResetToughnessBars | 将剩余条数恢复到 Mechanics.toughness_bars 的装配值，默认一条。 |
+| TriggerBreak | Effect::TriggerBreak | 跳过中间条，复用 BeforeBreak、Break 和额外韧性生成，省略属性伤害及攻击削韧统计。ignore_lock 可绕过锁韧。 |
+
+普通削韧沿用弱点、效率和削韧量判定。中间主韧性条耗尽时减一条，切换到下一条满韧性，派发 ToughnessBarDepleted，来源为削韧者，主体和目标为被削韧者。当前段的溢出量丢弃，后续段继续。最后一条耗尽才触发击破及已有的额外韧性机制。额外韧性使用独立的 exo_toughness 和 ExoBreak。
+
+`Property::ToughnessLock` 阻止普通削韧。队伍锁韧通过给受影响的单位施加 `Property::TeamToughnessLock` 表示，同时限制普通削韧和回填。显式重置可用 skip_team_lock 绕过队伍限制，用 forbid_when_empty 跳过零韧性。跳过时不发重置通知。
+
+### 通知顺序
+
+- 在 Mechanics.toughness_recovery 登记的敌人完成自然回合开始结算后，若处于击破且可行动、未被队伍锁韧，先退出击破并派发 BreakEnded，再恢复主韧性条数和数值并派发 ToughnessRecovered，最后开放插入窗口。冻结跳过的回合、召唤物回合和额外回合均跳过自然恢复。
+- 两种通知的主体、来源和目标都是该单位。状态可用 ModifierTrigger 监听持有者，其他单位可通过 Trigger 监听。退出通知中重新击破、死亡、复活或切换阶段时，旧回合停止回填。
+- 转阶段先更新同批单位的面板和主韧性，随后对原先被击破且恢复的单位通知 BreakEnded，对重置主韧性的单位通知 ToughnessRecovered，再派发 EnemyPhaseChanged。显式技能可独立调用退出和重置，按效果列表顺序结算。
+
+### 配置依据和验证范围
+
+核对 [TurnBasedGameData 4.8](https://github.com/DimbreathBot/TurnBasedGameData/tree/1d1c113d09a6087123687227eb37ebff699fff5f/Config)。GlobalTaskListTemplate 的 Monster_ChangePhase 先退出再回填，Monster_W4_DawnsEye_00_Ability 也有先回填再退出的用例。Monster_W5_Magical_00_Ability 亡语单独退出。Avatar_RuanMei_00_Ability 和 Monster_W3_Clock_01_Ability 监听 OnEndBreak，GridFight_Origin_2002_StageAbility 在 OnStanceReset 后执行 ReduceStanceRatio。Monster_W4_FireProwler_10_Ability_Main03 监听 OnBeingStanceCountDown。
+
+[韧性测试](../../../core/battle/tests/combat/toughness_recovery.rs)和[元素击破测试](../../../core/battle/tests/combat/elemental_break.rs)验证上述模拟行为。强制退出是否派发 OnEndBreak、自然恢复通知顺序、同值重置、队伍锁韧范围、强制击破和跨条溢出规则属于配置推断，待客户端实测。CancelRecoverAnim 仅按表现参数处理。
 
 ## 最终伤害公式
 

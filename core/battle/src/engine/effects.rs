@@ -1844,6 +1844,57 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
+            Effect::ExitBreakState { target }
+            | Effect::ResetToughness { target, .. }
+            | Effect::ResetToughnessBars { target }
+            | Effect::ReduceToughnessRatio { target, .. } => {
+                // 亡语发生在零血拦截结束后，允许退场者解除自己的击破。
+                let targets = if matches!(
+                    effect,
+                    Effect::ExitBreakState {
+                        target: Target::SelfUnit
+                    }
+                ) && matches!(self.reaction, Some(Reaction::DeathRattle { recipient, .. }) if recipient == actor)
+                {
+                    Targets::One(Some(actor))
+                } else {
+                    self.state_targets(actor, action, target)?
+                };
+                for (index, id) in targets.into_iter().enumerate() {
+                    let frame = self
+                        .target_frame
+                        .filter(|_| target == Target::ContextTarget)
+                        .unwrap_or_else(|| self.target_scope(self.bound_target, index));
+                    self.with_target_scope(id, frame, |s| match effect {
+                        Effect::ExitBreakState { .. } => s.exit_break_state(id),
+                        Effect::ResetToughnessBars { .. } => s.reset_toughness_bars(id),
+                        Effect::ResetToughness {
+                            value,
+                            forbid_when_empty,
+                            skip_team_lock,
+                            ..
+                        } => {
+                            s.reset_toughness(actor, id, value, *forbid_when_empty, *skip_team_lock)
+                        }
+                        Effect::ReduceToughnessRatio { ratio, .. } => {
+                            s.reduce_toughness_ratio(id, s.evaluate(actor, ratio)?)
+                        }
+                        _ => unreachable!(),
+                    })?;
+                }
+            }
+            Effect::TriggerBreak {
+                target,
+                ignore_lock,
+            } => {
+                self.reduce_toughness(
+                    actor,
+                    action,
+                    0.,
+                    target,
+                    Reduction::Forced { ignore_lock },
+                )?;
+            }
             Effect::DynamicToughness { ref amount, target } => {
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
                     let amount = state.evaluate(actor, amount)?;

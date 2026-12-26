@@ -334,6 +334,9 @@ impl<F: DamageFormula> State<'_, F> {
                     let i = self.expression_target(owner, target)?;
                     Ok(f64::from(self.weakness_count(i)))
                 }
+                TargetValue::ToughnessBars(target) => Ok(f64::from(
+                    self.units[self.expression_target(owner, target)?.index()].toughness_bars,
+                )),
                 TargetValue::MaxToughness(target) => {
                     let i = self.expression_target(owner, target)?;
                     let unit = &self.units[i.index()];

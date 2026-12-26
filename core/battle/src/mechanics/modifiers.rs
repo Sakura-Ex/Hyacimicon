@@ -154,6 +154,8 @@ pub enum Property {
     SuperBreakBeforeBreak,
     /// 正值锁定持有者的韧性。实际扣韧为零，结界仍可按匹配弱点或无视弱点的削韧量转化。
     ToughnessLock,
+    /// 队伍锁韧在各受影响单位上生效，同时禁止普通削韧和韧性重置。
+    TeamToughnessLock,
     /// 原韧性耗尽后按韧性上限生成一条额外韧性，耗尽后等待原韧性恢复。
     ExoToughnessRatio,
     /// 多重韧性生成时，从初始比例和上限比例中扣除的数值。

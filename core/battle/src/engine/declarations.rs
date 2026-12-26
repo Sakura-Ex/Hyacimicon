@@ -236,6 +236,13 @@ impl<'a, 'i> References<'a, 'i> {
                 | DynamicHeal { amount: value, .. }
                 | HealBy { amount: value, .. }
                 | DynamicInstantDot { ratio: value, .. }
+                | ReduceToughnessRatio { ratio: value, .. }
+                | ResetToughness {
+                    value:
+                        crate::model::ToughnessReset::Set(value)
+                        | crate::model::ToughnessReset::Add(value),
+                    ..
+                }
                 | DynamicToughness { amount: value, .. }
                 | AdditionalBreakDamage { ratio: value, .. }
                 | DynamicElementalToughness { amount: value, .. }

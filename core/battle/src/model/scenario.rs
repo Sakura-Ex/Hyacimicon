@@ -901,6 +901,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub max_toughness: std::collections::BTreeMap<UnitId, f64>,
+    /// 同一阶段内连续的主韧性条数，默认一条。每条共用 max_toughness。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub toughness_bars: std::collections::BTreeMap<UnitId, u8>,
     /// 精英及首领使用对应的裂伤比例和风化层数。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1319,6 +1325,7 @@ impl Default for Mechanics {
             persistent_listeners: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
+            toughness_bars: Default::default(),
             elite_enemies: Default::default(),
             boss_enemies: Default::default(),
             toughness_recovery: Default::default(),

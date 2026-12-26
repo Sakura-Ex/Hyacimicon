@@ -107,6 +107,8 @@ pub enum Expression {
         /// 为真时仅统计前排。
         front_only: bool,
     },
+    /// 读取目标剩余的主韧性条数，含当前条。
+    TargetToughnessBars { target: Target },
     /// 读取已绑定目标的当前韧性，ratio 为真时返回其占韧性上限的比例。
     TargetToughness {
         /// 韧性所属的绑定单位。
@@ -299,6 +301,7 @@ pub(crate) enum TargetValue<'a> {
     Toughness(Target, bool),
     WeaknessCount(Target),
     MaxToughness(Target),
+    ToughnessBars(Target),
     Context(TargetContextField),
 }
 
@@ -428,6 +431,9 @@ impl Expression {
                 target_value(TargetValue::ModifierStacks(*target, id))?
             }
             Self::WeaknessCount { target } => target_value(TargetValue::WeaknessCount(*target))?,
+            Self::TargetToughnessBars { target } => {
+                target_value(TargetValue::ToughnessBars(*target))?
+            }
             Self::TargetMaxToughness { target } => {
                 target_value(TargetValue::MaxToughness(*target))?
             }

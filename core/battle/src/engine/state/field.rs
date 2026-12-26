@@ -275,6 +275,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         while !self.pending_phases.is_empty() {
             let batch = std::mem::take(&mut self.pending_phases);
             let rules = &self.input.mechanics;
+            let mut resets = Vec::new();
 
             for &index in &batch {
                 let unit = &mut self.units[index.index()];
@@ -317,6 +318,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .max_toughness
                     .or_else(|| rules.toughness.get(&unit.spec.rule_id).copied())
                 {
+                    if maximum > 0. {
+                        resets.push((index, unit.toughness_broken, unit.phase, unit.revivals_left));
+                        unit.toughness_bars = rules
+                            .toughness_bars
+                            .get(&unit.spec.rule_id)
+                            .copied()
+                            .unwrap_or(1);
+                    } else {
+                        unit.toughness_bars = 0;
+                    }
                     unit.toughness = maximum;
                     unit.toughness_broken = maximum == 0.;
                 }
@@ -331,6 +342,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
 
             self.sync_speeds()?;
+            // 同批面板全部就绪后再通知，避免监听器观察到部分换阶段的队伍。
+            for (id, ended, phase, lives) in resets {
+                let current = |s: &Self| {
+                    let u = &s.units[id.index()];
+                    u.alive() && u.phase == phase && u.revivals_left == lives && !u.toughness_broken
+                };
+                if ended && current(self) {
+                    self.dispatch(BattleEvent::BreakEnded, Some(id), None)?;
+                }
+                if current(self) {
+                    self.notify_toughness_reset(id)?;
+                }
+            }
 
             for index in batch {
                 trace!(
