@@ -484,6 +484,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
+        if amount == 0. {
+            return Ok(());
+        }
         let _total = finite(self.banger(actor) + amount, "banger")?;
         let turns = self.elation_rules(actor).banger_turns();
         // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
