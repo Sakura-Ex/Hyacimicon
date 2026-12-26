@@ -449,6 +449,25 @@ pub enum Effect {
         /// 先求值，再写入指定槽。重复写入会覆盖原值。
         value: crate::expression::Expression,
     },
+    /// 依指定公式结算单段元素攻击。基础量为来源属性乘倍率加固定值。
+    FormulaDamage {
+        /// 计算基础量时读取的来源属性。
+        scale: Scale,
+        /// 基础属性的倍率，动态版本按执行者变量求值。
+        ratio: crate::expression::Expression,
+        /// 基础量的固定加值。
+        flat: crate::expression::Expression,
+        /// 本次伤害的固定或随机元素规则。
+        element: crate::elements::DamageElement,
+        /// 本次命中类别。
+        attack_type: AttackType,
+        /// 基础量求值后的结算方式。
+        final_formula: FinalFormulaType,
+        /// 仅默认公式允许暴击。
+        can_crit: bool,
+        /// 执行时用于选取接收者的规则。
+        target: Target,
+    },
     /// 按关卡基础伤害结算的羁绊攻击。amount 已包含段权重和羁绊倍率。
     TraitDamage {
         element: crate::elements::Element,
@@ -1337,6 +1356,20 @@ pub enum ActionKind {
     InsertEffects,
     /// 独立时刻调度的欢愉技。
     Elation,
+}
+
+/// 元素命中的最终伤害公式。攻击类型独立决定事件分类。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum FinalFormulaType {
+    /// 常规攻击，可应用输出加成、暴击及目标承伤修正。
+    #[default]
+    Default,
+    /// 基础量直接进入阻挡、分摊和护盾结算。
+    ByBaseDamage,
+    /// 仅应用防御、抗性、易伤、减伤和韧性修正。
+    ByPureDamage,
 }
 
 /// 单次命中的分类。一个完整动作可以包含多种命中，动作类别见 [`ActionKind`]。

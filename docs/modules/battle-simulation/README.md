@@ -168,3 +168,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ## 韧性恢复
 
 敌人实际恢复韧性后，开放插入窗口前，派发一次 `BattleEvent::ToughnessRecovered`。主体、来源和目标都是恢复韧性的敌人。冻结跳过行动或韧性原本完好时不派发。依赖击破结束的状态可在此时切换。参见[冰击破测试](../../../core/battle/tests/combat/elemental_break.rs)。
+
+## 最终伤害公式
+
+`Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
+
+规则依据为 4.8 dde48a738 的 AttackData、固定数值伤害奇物和货币战争基础伤害规则。ByPureDamage 的乘区组合暂按击破类配置推断，需实测核对。参见[三种公式的对照测试](../../../core/battle/tests/effects/final_formula.rs)。

@@ -219,7 +219,8 @@ impl<'a, 'i> References<'a, 'i> {
                     cost: HpCost::Amount { value },
                     ..
                 } => self.expression(value),
-                ElementalDamage { ratio, flat, .. }
+                FormulaDamage { ratio, flat, .. }
+                | ElementalDamage { ratio, flat, .. }
                 | AdditionalDamage { ratio, flat, .. }
                 | DynamicDamage { ratio, flat, .. }
                 | DynamicElementalDamage { ratio, flat, .. }

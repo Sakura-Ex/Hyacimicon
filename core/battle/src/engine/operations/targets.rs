@@ -361,6 +361,7 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
         | Effect::DynamicElementalDamage {
             hits: 1.., target, ..
         }
+        | Effect::FormulaDamage { target, .. }
         | Effect::ElementalDamage { target, .. }
         | Effect::ElationDamage { target, .. }
         | Effect::TraitDamage { target, .. }

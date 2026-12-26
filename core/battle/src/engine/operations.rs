@@ -113,6 +113,9 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             Effect::Damage {
                 target: AllEnemies, ..
             }
+            | Effect::FormulaDamage {
+                target: AllEnemies, ..
+            }
             | Effect::TraitDamage {
                 target: AllEnemies, ..
             }

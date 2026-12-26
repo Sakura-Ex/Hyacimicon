@@ -1007,7 +1007,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 if self.ensure_attack(actor, action)? {
-                    self.trait_hit(actor, action, element, amount, target)?;
+                    self.with_damage_element(
+                        actor,
+                        action,
+                        DamageElement::Fixed { element },
+                        AttackType::Pursued,
+                        |state| {
+                            state.formula_hit(
+                                actor,
+                                action,
+                                amount,
+                                FinalFormulaType::ByBaseDamage,
+                                false,
+                                target,
+                            )
+                        },
+                    )?;
                 }
             }
             Effect::ElementalDamage {
@@ -1018,25 +1033,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 attack_type,
                 can_crit,
                 target,
+                ..
+            }
+            | Effect::FormulaDamage {
+                scale,
+                ref ratio,
+                ref flat,
+                element,
+                attack_type,
+                can_crit,
+                target,
+                ..
             } => {
+                let formula = match effect {
+                    Effect::FormulaDamage { final_formula, .. } => *final_formula,
+                    _ => FinalFormulaType::Default,
+                };
                 hits::validate_elemental_attack(attack_type)?;
                 if !self.ensure_attack(actor, action)? {
                     return Ok(());
                 }
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
-                    state.apply_effect(
-                        actor,
-                        action,
-                        &Effect::Damage {
-                            scale,
-                            ratio,
-                            flat,
-                            hits: 1,
-                            can_crit,
-                            target,
-                        },
-                    )
+                    state.formula_hit(actor, action, base, formula, can_crit, target)
                 })?;
             }
             Effect::DynamicDamage {
