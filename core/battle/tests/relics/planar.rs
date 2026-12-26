@@ -581,6 +581,16 @@ fn missing_team_data_rejects_the_loadout_before_any_writes() {
         "relic team length 0 does not match roster length 1"
     );
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    let invalid = RelicTeammate {
+        path: Some(1),
+        astral_express: false,
+        effect_resistance: f64::NAN,
+    };
+    assert_eq!(
+        gear.install_with_team(&mut s, 0, &[invalid]).unwrap_err(),
+        "invalid effect resistance for 0"
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
     gear.install_with_team(
         &mut s,
         0,
@@ -906,4 +916,43 @@ fn fleet_checks_all_recipients_before_installing_the_first() {
     assert_eq!(serde_json::to_value(&s).unwrap(), duplicate);
     s.allies[1].id = UnitId(1);
     gear.install(&mut s, 0).unwrap();
+}
+
+#[test]
+fn team_bonuses_stop_even_when_the_wearer_falls_without_a_death_event() {
+    use battle_core::mechanics::attributes::Attribute::CritDamage;
+
+    for set in ["317", "310"] {
+        let account = trial(
+            "synthetic-outer",
+            set,
+            150.,
+            &[(Attribute::EffectResistance, 0.20)],
+        );
+        let mut s = with_panel(&account, None);
+        let mut first = unit(UnitId(1), 100.);
+        first.stats.attack = 20.;
+        first.actions[0].effects = vec![personal_shield(Scale::Attack), stat_hit(CritDamage)];
+        s.allies.push(first);
+        crate::common::number_enemies(&mut s);
+        s.mechanics.base_attack.insert(UnitId(1), 10.);
+        s.mechanics.ally_positions = [1, 0]
+            .map(|slot| BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            })
+            .into();
+        let team = [0, 1].map(|_| RelicTeammate {
+            path: None,
+            astral_express: false,
+            effect_resistance: account.characters[0].panel.effect_resistance,
+        });
+        s.allies[0].actions[0].effects = vec![Effect::ForceDefeatSelf];
+        equip_trial(&mut s, 0, &account, &team);
+        s.max_actions = 2;
+        let result = settle(&s);
+        close(state(&result, UnitId(0)).hp, 0.);
+        close(state(&result, UnitId(1)).shield, 20.);
+        close(1000. - state(&result, UnitId(2)).hp, 100.);
+    }
 }

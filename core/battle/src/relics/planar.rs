@@ -74,7 +74,7 @@ pub(super) struct PlanarBuffs {
     keel: Option<String>,
     sigonia: Option<String>,
     izumo: Option<String>,
-    lushaka: Option<(String, UnitId)>,
+    lushaka: Option<(String, UnitId, f64)>,
     bone: Option<String>,
     tree: Option<String>,
     livestream: Option<String>,
@@ -104,15 +104,15 @@ impl RelicLoadout<'_> {
         if pan_cosmic.is_some() {
             require_base(scene.mechanics.base_attack.get(&owner), "attack", owner)?;
         }
-        let lushaka = personal("317")?.and_then(|id| {
-            first_character(scene)
-                .filter(|&first| first != owner)
-                .map(|first| (id, first))
-        });
-        if let Some((_, first)) = &lushaka {
-            require_base(scene.mechanics.base_attack.get(first), "attack", *first).map_err(
-                |_| format!("missing or invalid base attack for first character {first}"),
-            )?;
+        let mut lushaka = None;
+        if let Some(id) = personal("317")? {
+            if let Some(first) = first_character(scene).filter(|&first| first != owner) {
+                let attack = require_base(scene.mechanics.base_attack.get(&first), "attack", first)
+                    .map_err(|_| {
+                        format!("missing or invalid base attack for first character {first}")
+                    })?;
+                lushaka = Some((id, first, attack));
+            }
         }
         let mut izumo = personal("314")?;
         let mut star = personal("327")?;
@@ -224,14 +224,11 @@ impl RelicLoadout<'_> {
                 opening(scene, owner, EnterBattle::CharacterBuff, vec![buff]);
             }
         }
-        if let Some((id, first)) = buffs.lushaka {
+        if let Some((id, first, attack)) = buffs.lushaka {
             let buff = add_buff(
                 scene,
                 id.clone(),
-                vec![PropertyChange {
-                    property: Property::AttackAddedRatio,
-                    value: number(0.12),
-                }],
+                vec![live(Attribute::Attack, while_alive(number(0.12 * attack)))],
                 1,
                 None,
                 Target::ContextTarget,
@@ -429,7 +426,7 @@ fn first_character(scene: &Scenario) -> Option<UnitId> {
 fn keel(scene: &mut Scenario, owner: UnitId, id: String) -> Result<(), String> {
     let change = live(
         Attribute::CritDamage,
-        threshold(Attribute::EffectRes, 0.30, 0.10),
+        while_alive(threshold(Attribute::EffectRes, 0.30, 0.10)),
     );
     let buff = add_buff(
         scene,
