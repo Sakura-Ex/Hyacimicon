@@ -63,7 +63,8 @@ impl Axis {
             AxisKind::Normal(id)
             | AxisKind::Summon { owner: id, .. }
             | AxisKind::Timer { owner: id, .. } => !units[id.index()].ally,
-            AxisKind::Independent(_) | AxisKind::Countdown => false,
+            AxisKind::Independent(id) => id.is_enemy(),
+            AxisKind::Countdown => false,
         }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {

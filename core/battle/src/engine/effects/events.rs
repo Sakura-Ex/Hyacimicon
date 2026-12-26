@@ -571,6 +571,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
+        if entry.reacts_phases {
+            self.phase_event(event, subject)?;
+        }
         if entry.reacts_modifiers {
             if let Some(holder) = subject {
                 self.run_modifier_triggers(holder, event, action)?;

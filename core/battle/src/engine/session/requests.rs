@@ -109,10 +109,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
     pub(super) fn execute_request(
         &mut self,
-        request: Pending,
+        request: state::Ability,
         automatic: bool,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
+        let request = match request {
+            state::Ability::Phase(i) => return self.state.switch_phase(i),
+            state::Ability::Unit(p) => p,
+        };
         let actor = request.actor;
         if request.kind == RequestKind::InsertEffects {
             return self.state.execute_insert_effects(request);

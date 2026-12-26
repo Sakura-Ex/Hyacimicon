@@ -6,7 +6,7 @@ use crate::model::performers::ResourceId;
 
 mod memosprites;
 mod scheduler;
-pub(super) use scheduler::PendingQueue;
+pub(super) use scheduler::{Ability, PendingQueue};
 mod status_links;
 use super::*;
 use field::FieldIndex;

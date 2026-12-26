@@ -23,5 +23,6 @@ mod modifier_triggers;
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
+mod shared_phase;
 mod target_parameters;
 mod untargeted_death_rattle;

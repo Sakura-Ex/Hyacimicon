@@ -80,10 +80,57 @@ pub(in crate::engine) struct PendingQueue {
     /// 开始通知期间单独保留原目标。嵌套监听可以临时切换选人上下文。
     pub(in crate::engine) starting_target: Option<UnitId>,
     turns: VecDeque<(InsertActionPriority, Pending)>,
-    abilities: VecDeque<(InsertAbilityPriority, Pending)>,
+    abilities: VecDeque<(InsertAbilityPriority, Ability)>,
 }
 
+#[derive(Clone)]
+pub(in crate::engine) enum Ability {
+    Unit(Pending),
+    Phase(usize),
+}
+impl Ability {
+    fn unit(&self) -> Option<&Pending> {
+        match self {
+            Self::Unit(p) => Some(p),
+            Self::Phase(_) => None,
+        }
+    }
+    fn effect(&self) -> bool {
+        self.unit()
+            .is_none_or(|p| p.kind == RequestKind::InsertEffects)
+    }
+}
 impl PendingQueue {
+    fn retain_units(&mut self, keep: impl Fn(&Pending) -> bool) {
+        self.abilities.retain(|(_, p)| p.unit().is_none_or(&keep))
+    }
+    fn push_ability(&mut self, priority: InsertAbilityPriority, request: Ability) {
+        let at = self.abilities.partition_point(|(key, _)| *key <= priority);
+        self.abilities.insert(at, (priority, request));
+    }
+    pub(in crate::engine) fn cancel_phase(&mut self, index: usize) {
+        self.abilities
+            .retain(|(_, p)| !matches!(p,Ability::Phase(i) if *i==index));
+    }
+    pub(in crate::engine) fn queue_phase(
+        &mut self,
+        index: usize,
+        priority: InsertAbilityPriority,
+    ) -> Result<(), String> {
+        if self
+            .abilities
+            .iter()
+            .any(|(_, p)| matches!(p,Ability::Phase(i) if *i==index))
+        {
+            return Ok(());
+        }
+        if self.len() >= Self::LIMIT {
+            return Err("pending queue full".into());
+        }
+        self.push_ability(priority, Ability::Phase(index));
+        Ok(())
+    }
+
     pub(in crate::engine) const LIMIT: usize = 10_000;
 
     pub(in crate::engine) fn len(&self) -> usize {
@@ -94,19 +141,17 @@ impl PendingQueue {
     pub(in crate::engine) fn replace_actions(&mut self, actor: UnitId) {
         self.turns
             .retain(|(_, p)| p.actor != actor || p.action.is_none());
-        self.abilities
-            .retain(|(_, p)| p.actor != actor || p.summon.is_some() || p.action.is_none());
+        self.retain_units(|p| p.actor != actor || p.summon.is_some() || p.action.is_none());
     }
 
     pub(in crate::engine) fn remove_actor(&mut self, actor: UnitId) {
         self.clear_inserts(actor);
         self.turns.retain(|(_, p)| p.actor != actor);
-        self.abilities.retain(|(_, p)| p.actor != actor);
+        self.retain_units(|p| p.actor != actor);
     }
 
     pub(in crate::engine) fn remove_summons(&mut self, owner: UnitId) {
-        self.abilities
-            .retain(|(_, p)| p.actor != owner || p.summon.is_none());
+        self.retain_units(|p| p.actor != owner || p.summon.is_none());
     }
 
     /// 只撤销指定监听的插入位置，保持其他请求的相对顺序。
@@ -116,7 +161,7 @@ impl PendingQueue {
         action: ActionId,
         kind: RequestKind,
     ) {
-        self.abilities.retain(|(_, p)| {
+        self.retain_units(|p| {
             p.actor != actor || p.summon.is_some() || p.action != Some(action) || p.kind != kind
         });
     }
@@ -128,7 +173,7 @@ impl PendingQueue {
         {
             self.active_effect = None;
         }
-        self.abilities.retain(|(_, p)| {
+        self.retain_units(|p| {
             p.kind != RequestKind::InsertEffects
                 || (p.actor != actor && p.primary_target != Some(actor))
         });
@@ -152,12 +197,15 @@ impl PendingQueue {
         actor: UnitId,
         action: ActionId,
     ) -> impl Iterator<Item = &Pending> {
-        self.abilities.iter().map(|(_, p)| p).filter(move |p| {
-            p.kind == RequestKind::FollowUp
-                && p.actor == actor
-                && p.summon.is_none()
-                && p.action == Some(action)
-        })
+        self.abilities
+            .iter()
+            .filter_map(|(_, p)| p.unit())
+            .filter(move |p| {
+                p.kind == RequestKind::FollowUp
+                    && p.actor == actor
+                    && p.summon.is_none()
+                    && p.action == Some(action)
+            })
     }
 
     pub(in crate::engine) fn has_follow_up(&self, actor: UnitId, action: ActionId) -> bool {
@@ -177,20 +225,28 @@ impl PendingQueue {
             TargetPolicy::ResumeTurn => self.turns.iter().any(|(_, p)| {
                 p.actor == request.actor && p.target_policy == TargetPolicy::ResumeTurn
             }),
-            _ if request.kind == RequestKind::InsertEffects => {
-                self.abilities.iter().any(|(_, p)| {
+            _ if request.kind == RequestKind::InsertEffects => self
+                .abilities
+                .iter()
+                .filter_map(|(_, p)| p.unit())
+                .any(|p| {
                     p.kind == request.kind && p.actor == request.actor && p.action == request.action
-                })
-            }
-            Counter | AllyCounter { .. } => self.abilities.iter().any(|(_, p)| {
-                p.actor == request.actor
-                    && p.action == request.action
-                    && match (p.target_policy, request.target_policy) {
-                        (Counter, Counter) => true,
-                        (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => a == b,
-                        _ => false,
-                    }
-            }),
+                }),
+            Counter | AllyCounter { .. } => self
+                .abilities
+                .iter()
+                .filter_map(|(_, p)| p.unit())
+                .any(|p| {
+                    p.actor == request.actor
+                        && p.action == request.action
+                        && match (p.target_policy, request.target_policy) {
+                            (Counter, Counter) => true,
+                            (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => {
+                                a == b
+                            }
+                            _ => false,
+                        }
+                }),
             _ if request.kind == RequestKind::FreeUltimate => self.turns.iter().any(|(_, p)| {
                 p.kind == RequestKind::FreeUltimate
                     && p.actor == request.actor
@@ -251,9 +307,7 @@ impl<F: DamageFormula> State<'_, F> {
             turns.insert(at, (priority, request));
         } else {
             let priority = self.ability_priority(&request);
-            let abilities = &mut self.pending.abilities;
-            let at = abilities.partition_point(|(key, _)| *key <= priority);
-            abilities.insert(at, (priority, request));
+            self.pending.push_ability(priority, Ability::Unit(request));
         }
     }
 
@@ -305,7 +359,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .pending
                 .abilities
                 .iter()
-                .position(|(_, p)| p.kind == RequestKind::InsertEffects)
+                .position(|(_, p)| p.effect())
                 .map(ReadyRequest::Ability);
         }
         (!self.pending.abilities.is_empty()).then_some(ReadyRequest::Ability(0))
@@ -328,21 +382,19 @@ impl<F: DamageFormula> State<'_, F> {
         Some(actor)
     }
 
-    pub(in crate::engine) fn pop_ready_request(&mut self) -> Option<Pending> {
+    pub(in crate::engine) fn pop_ready_request(&mut self) -> Option<Ability> {
         match self.ready_request()? {
-            ReadyRequest::Turn(i) => self.pending.turns.remove(i).map(|(_, p)| p),
+            ReadyRequest::Turn(i) => self.pending.turns.remove(i).map(|(_, p)| Ability::Unit(p)),
             ReadyRequest::Ability(i) => self.pending.abilities.remove(i).map(|(_, p)| p),
         }
     }
 
     /// 动作额度耗尽时也遵守正常队首。纯效果可以收尾，不能越过一次待执行的行动。
-    pub(in crate::engine) fn pop_finishing_effect(&mut self) -> Option<Pending> {
+    pub(in crate::engine) fn pop_finishing_effect(&mut self) -> Option<Ability> {
         let ReadyRequest::Ability(i) = self.ready_request()? else {
             return None;
         };
-        if self.closing_extra_turn.is_some()
-            || self.pending.abilities[i].1.kind != RequestKind::InsertEffects
-        {
+        if self.closing_extra_turn.is_some() || !self.pending.abilities[i].1.effect() {
             return None;
         }
         self.pending.abilities.remove(i).map(|(_, p)| p)

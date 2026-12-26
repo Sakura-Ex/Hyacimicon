@@ -436,6 +436,8 @@ pub enum InsertAbilityPriority {
     HealSelf = super::priority::InsertAbility::HealSelf as u32,
     /// 救援队友，包括群体治疗。
     HealAlly = super::priority::InsertAbility::HealAlly as u32,
+    /// 敌人阶段切换。
+    EnemyChangeState = super::priority::InsertAbility::EnemyChangeState as u32,
     /// 自身增益。
     BuffSelf = super::priority::InsertAbility::BuffSelf as u32,
     /// 角色本人插入攻击。

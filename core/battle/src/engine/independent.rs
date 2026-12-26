@@ -1,10 +1,15 @@
 //! 独立行动实体由本场战斗登记。轴位负责排期，实体持有机制状态。
 use super::*;
+mod phase;
 use starskiff::StarskiffState;
 
 #[derive(Clone, Copy)]
-#[repr(transparent)]
-pub(super) struct IndependentId(usize);
+pub(super) struct IndependentId(usize, bool);
+impl IndependentId {
+    pub(super) fn is_enemy(self) -> bool {
+        self.1
+    }
+}
 
 /// 独立实体拥有自己的机制状态，由轴位或战斗事件驱动。
 ///
@@ -14,12 +19,14 @@ pub(super) struct IndependentId(usize);
 pub(super) enum IndependentAction {
     Starskiff(StarskiffState),
     Moment,
+    SharedPhase(usize, bool),
     RevivalCountdown(currency_wars::revival::RevivalCountdown),
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Independents {
     entries: Vec<IndependentAction>,
+    phases: Vec<phase::Phase>,
     pub(super) punchlines: f64,
     pub(super) moment_speed: f64,
     pub(super) performers: Vec<UnitId>,
@@ -34,12 +41,16 @@ pub(super) struct Independents {
 
 impl Independents {
     pub(super) fn capacity_for(input: &Scenario) -> usize {
-        usize::from(input.mechanics.starskiff.is_some())
+        input.mechanics.shared_phases.len()
+            + usize::from(input.mechanics.starskiff.is_some())
             + usize::from(input.mechanics.aha_moment.is_some())
     }
 
     pub(super) fn register(&mut self, action: IndependentAction) -> IndependentId {
-        let id = IndependentId(self.entries.len());
+        let id = IndependentId(
+            self.entries.len(),
+            matches!(action, IndependentAction::SharedPhase(_, true)),
+        );
         self.entries.push(action);
         id
     }
@@ -56,7 +67,8 @@ impl Independents {
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn spawn_independents(&mut self) -> Result<(), String> {
         self.spawn_starskiff()?;
-        self.spawn_moment()
+        self.spawn_moment()?;
+        self.spawn_phases()
     }
 
     pub(super) fn register_independent(
@@ -79,6 +91,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {
         match &self.independents.entries[id.0] {
             IndependentAction::Starskiff(_) => self.act_starskiff(id, axis),
+            IndependentAction::SharedPhase(i, _) => self.expire_phase(*i, axis),
             IndependentAction::Moment => self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
         }
