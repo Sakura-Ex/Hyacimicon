@@ -746,7 +746,7 @@ fn a_duplicate_sprite_link_rolls_back_and_a_retry_binds_the_correct_owner() {
 }
 
 #[test]
-fn each_release_installment_recounts_after_ice_kills_an_enemy() {
+fn release_locks_the_divisor_but_skips_enemies_killed_by_ice() {
     let run = |record| {
         let mut s = summoned(3, 2);
         // 单独施放真实的三段释放，排除开场伤害和忆灵排队对记录值的影响。
@@ -780,8 +780,10 @@ fn each_release_installment_recounts_after_ice_kills_an_enemy() {
     let ice = run(0.);
     let full = run(300.);
     assert!(!state(&ice, UnitId(2)).alive);
+    close(state(&full, UnitId(2)).hp, 0.);
+    // PC03 在三次命中前锁定分母，第一段冰伤击杀后不再向存活目标转分。
     for i in [1, 2] {
-        close(lost(&full, i) - lost(&ice, i), 150.);
+        close(lost(&full, i) - lost(&ice, i), 300. / 3.);
     }
 }
 
@@ -973,4 +975,21 @@ fn beyond_sprite_receives_and_loses_castorice_party_healing() {
             .iter()
             .any(|m| m.id == "castorice/healing"));
     }
+}
+
+#[test]
+fn forked_field_keeps_charge_and_true_damage_local_to_the_selected_branch() {
+    let mut s = install(raw(1), build(1415));
+    s.max_actions = 2;
+    let mut parent = BattleSession::new(&s, 42).unwrap();
+    let _ = next(&mut parent);
+    let child = parent.fork().unwrap();
+    let field = super::play_steps(&s, child, &[(0, Skill, None), (0, Basic, None)]);
+    let plain = super::play_steps(&s, parent, &[(0, Basic, None), (0, Basic, None)]);
+    close(charge(&field), 4.);
+    close(charge(&plain), 2.);
+    close(lost(&plain, 0), 1200.);
+    close(lost(&field, 0), 600. * 1.24);
+    assert_eq!(field.ally_skill_points, 3);
+    assert_eq!(plain.ally_skill_points, 5);
 }

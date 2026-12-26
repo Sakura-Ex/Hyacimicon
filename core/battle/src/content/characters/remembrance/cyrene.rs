@@ -1,4 +1,4 @@
-//! 4.7 AvatarSkillConfig 1415、AvatarServantSkillConfig 11415。
+//! 4.8.0 TurnBasedGameData@1d1c113d0，AvatarSkillConfig 1415、AvatarServantSkillConfig 11415。
 //! Avatar_Cyrene_00_Ability 与 Servant_CyreneServant_00_Ability。
 pub(crate) mod blessings;
 mod demiurge;
@@ -9,7 +9,7 @@ use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
-    modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use std::collections::BTreeMap;
 use Target::{
@@ -18,20 +18,20 @@ use Target::{
 };
 
 pub(crate) const BASE_ID: u32 = 1415;
-pub(crate) const BASIC: &str = "cyrene.basic";
-pub(crate) const ENHANCED_BASIC: &str = "cyrene.enhanced_basic";
-pub(crate) const SKILL: &str = "cyrene.skill";
-pub(crate) const ULTIMATE: &str = "cyrene.ultimate";
-pub(crate) const MEMO_SKILL: &str = "cyrene.memo_skill";
-pub(crate) const MEMO_ULTIMATE: &str = "cyrene.memo_ultimate";
-pub(crate) const STORY_ATTACK: &str = "cyrene.story_attack";
-pub(crate) const FIELD: &str = "cyrene.field";
-pub(crate) const RIPPLE: &str = "cyrene.ripple";
-const STORIES: &str = "cyrene.stories";
+pub(crate) const BASIC: ActionKey = ActionKey::new("cyrene.basic");
+pub(crate) const ENHANCED_BASIC: ActionKey = ActionKey::new("cyrene.enhanced_basic");
+pub(crate) const SKILL: ActionKey = ActionKey::new("cyrene.skill");
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("cyrene.ultimate");
+pub(crate) const MEMO_SKILL: ActionKey = ActionKey::new("cyrene.memo_skill");
+pub(crate) const MEMO_ULTIMATE: ActionKey = ActionKey::new("cyrene.memo_ultimate");
+pub(crate) const STORY_ATTACK: ActionKey = ActionKey::new("cyrene.story_attack");
+pub(crate) const FIELD: ModifierKey = ModifierKey::new("cyrene.field");
+pub(crate) const RIPPLE: ModifierKey = ModifierKey::new("cyrene.ripple");
+const STORIES: ModifierKey = ModifierKey::new("cyrene.stories");
 const CONTRIBUTORS: VariableKey = VariableKey::new(4, "cyrene.contributors");
 const BLESSED: VariableKey = VariableKey::new(5, "cyrene.blessed_count");
-const DANCES: &str = "cyrene.dances";
-const DEF_DOWN: &str = "cyrene.def_down";
+const DANCES: ModifierKey = ModifierKey::new("cyrene.dances");
+const DEF_DOWN: ModifierKey = ModifierKey::new("cyrene.def_down");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -49,7 +49,7 @@ fn mul(left: Expr, right: Expr) -> Expr {
     }
 }
 // 修饰符层数按施加来源筛选。主人和忆灵共同读写的计数统一放在主人身上。
-fn stacks(id: &str, target: Target) -> Expr {
+fn stacks(id: ModifierKey, target: Target) -> Expr {
     Expr::ModifierStacks {
         id: id.into(),
         target,
@@ -62,7 +62,7 @@ fn at_least(left: Expr, value: f64) -> Condition {
         right: n(value),
     }
 }
-fn has(id: &str, target: Target) -> Condition {
+fn has(id: ModifierKey, target: Target) -> Condition {
     Condition::HasModifier {
         id: id.into(),
         target,
@@ -80,14 +80,14 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
         stacks: n(1.),
     }
 }
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -112,17 +112,21 @@ fn change(property: Property, value: f64) -> PropertyChange {
 }
 fn define(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     max_stacks: u32,
     properties: Vec<PropertyChange>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 max_stacks,
                 properties,
-                lifetime: None,
+                lifetime: (id == DEF_DOWN).then_some(Lifetime {
+                    event: BattleEvent::MemospriteExit,
+                    unit: TickUnit::Source,
+                    ticks: 1,
+                }),
                 stack_mode: if max_stacks > 1 {
                     StackMode::AddBySource
                 } else {
@@ -151,7 +155,7 @@ fn listen(
     });
 }
 
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -307,6 +311,9 @@ pub(crate) fn install_with_field(
     }
     let mut skill = gain(3.);
     skill.extend(talent::open_field());
+    scene.prefer_common_attack(BASIC, Element::Ice, [70, 0], false);
+    scene.prefer_common_attack(ENHANCED_BASIC, Element::Ice, [20, 40], false);
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::ChargeOthers);
     scene.set_actions(vec![
         action(SKILL, ActionKind::Skill, skill),
         action(BASIC, ActionKind::Basic, basic),

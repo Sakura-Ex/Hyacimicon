@@ -20,7 +20,7 @@ const COUNT: VariableId = VariableId::new(0);
 
 /// 由昔涟撤回祝福。覆盖已阵亡或暂离的遐蝶，避免归队后沿用失效的额外容量。
 pub(super) fn install(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
-    status(scene, BLESSING.name(), vec![], None)?;
+    status(scene, BLESSING, vec![], None)?;
     let owner = scene.owner();
     let demiurge = scene.next_memosprite_id();
     let clear = vec![Effect::RemoveModifier {
@@ -35,10 +35,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
 
 /// 祝福在指定遐蝶身上生效，已经入场的死龙保留召唤时的倍率。
 pub(super) fn grant(target: Target, scale: f64) -> Vec<Effect> {
-    vec![
-        apply(BLESSING.name(), target),
-        set(RATE.name(), 0.0012 * scale, target),
-    ]
+    vec![apply(BLESSING, target), set(RATE, 0.0012 * scale, target)]
 }
 
 fn write_bonus(value: Expr) -> Effect {
@@ -68,7 +65,7 @@ pub(crate) fn snapshot(newbud: Expr, maximum: Expr) -> Vec<Effect> {
         .into(),
     };
     vec![when(
-        has(BLESSING.name(), SelfUnit),
+        has(BLESSING, SelfUnit),
         vec![write_bonus(mul(overflow, RATE.read()))],
     )]
 }
@@ -93,7 +90,7 @@ fn enter() -> Effect {
         value,
     };
     when(
-        has(BLESSING.name(), SelfUnit),
+        has(BLESSING, SelfUnit),
         vec![Effect::WithDynamicScope {
             scope,
             effects: vec![
@@ -165,10 +162,7 @@ pub(crate) fn bind(
         scene,
         BattleEvent::Revive,
         Some(owner),
-        vec![when(
-            not(has(BLESSING.name(), SelfUnit)),
-            vec![expire.clone()],
-        )],
+        vec![when(not(has(BLESSING, SelfUnit)), vec![expire.clone()])],
     );
     listen(
         scene,

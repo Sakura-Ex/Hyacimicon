@@ -1,4 +1,4 @@
-//! 4.7 S2 昔涟 141502。星级取 GridFightRoleStar 和 GridFightFrontSkill。
+//! 4.8.0 TurnBasedGameData@1d1c113d0，S2 昔涟 141502。星级取 GridFightRoleStar 和 GridFightFrontSkill。
 use crate::{
     content::characters::remembrance::cyrene as base,
     content::prelude::*,
@@ -8,14 +8,14 @@ use crate::{
 };
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-const WAVE: &str = "cw.cyrene.wave";
-const RELEASE: &str = "cw.cyrene.release";
+const WAVE: ActionKey = ActionKey::new("cw.cyrene.wave");
+const RELEASE: ActionKey = ActionKey::new("cw.cyrene.release");
 const RECORD: VariableKey = VariableKey::new(0, "cw.cyrene.record");
 const RELEASE_COST: f64 = 2.;
 const PROGRESS: VariableKey = VariableKey::new(1, "cw.cyrene.progress");
 const COUNT: VariableKey = VariableKey::new(2, "cw.cyrene.targets");
 const RELEASING: VariableKey = VariableKey::new(3, "cw.cyrene.releasing");
-const SUMMON_HP: &str = "cw.cyrene.summon_hp";
+const SUMMON_HP: ModifierKey = ModifierKey::new("cw.cyrene.summon_hp");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -35,14 +35,14 @@ fn when(conditions: Vec<Condition>, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn request(action: &str) -> Effect {
+fn request(action: ActionKey) -> Effect {
     Effect::RequestUniqueFollowUp {
         action: action.into(),
         inherit_primary: false,
     }
 }
 
-fn insert(id: &str, effects: Vec<Effect>) -> Action {
+fn insert(id: ActionKey, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind: ActionKind::FollowUp,
@@ -115,25 +115,26 @@ fn record(rate: f64) -> Effect {
     )
 }
 
-/// 每段冰伤后按当前存活敌人数均分本段真伤。生命归零、等待转阶段的敌人也从分母中移除。
+/// SkillPC03_Insert 在首段冰伤前记录存活敌人数，三段 PC03_Hit 共用该分母。
+/// 释放前锁定存活敌人数，三段冰伤和真实伤害各自重新选择仍存活的目标。
 fn release(ice_ratio: f64) -> Action {
-    // 释放期间暂停记录，防止冰伤回填。没有目标时分母保底为一，真伤名单为空。
+    // OnStart 只统计一次 AllEnemy。各段真伤重新选取存活目标，归零者的份额不转给其他敌人。
     insert(
         RELEASE,
         vec![
             add(PROGRESS, n(-RELEASE_COST)),
             RELEASING.set(n(1.)),
+            COUNT.set(n(1.)),
+            Effect::WithEnemyTargets {
+                selection: EnemyTargetSelection::All,
+                effects: vec![COUNT.set(Expr::TargetContext {
+                    field: TargetContextField::TargetIndex,
+                })],
+            },
             Effect::Repeat {
                 count: n(3.),
                 effects: vec![
                     ice(ice_ratio / 3.),
-                    COUNT.set(n(1.)),
-                    Effect::WithEnemyTargets {
-                        selection: EnemyTargetSelection::All,
-                        effects: vec![COUNT.set(Expr::TargetContext {
-                            field: TargetContextField::TargetIndex,
-                        })],
-                    },
                     Effect::TrueDamage {
                         amount: Expr::Divide {
                             left: RECORD.read_or(0.).into(),
@@ -159,6 +160,7 @@ pub(crate) fn install(
     input: &CharacterBuild,
     team: &Team,
 ) -> Result<(), String> {
+    let owner = scene.owner();
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Cyrene requires 1 to 3 stars".into()),
@@ -184,7 +186,7 @@ pub(crate) fn install(
     if power > 0. {
         scene
             .register_modifier(
-                SUMMON_HP,
+                SUMMON_HP.name(),
                 ModifierDefinition {
                     properties: vec![PropertyChange {
                         property: Property::MaxHpRatio,
@@ -204,8 +206,8 @@ pub(crate) fn install(
         }];
         scene.add_opening(priority::EnterBattle::CharacterBuff, hp.clone());
         scene.add_trigger(Trigger {
-            subject: Some(input.owner.into()),
-            ..Trigger::new(input.owner, BattleEvent::Revive, hp)
+            subject: Some(owner.into()),
+            ..Trigger::new(owner, BattleEvent::Revive, hp)
         });
     }
     let sprite = scene.next_memosprite_id();
@@ -219,9 +221,9 @@ pub(crate) fn install(
         },
     )?;
 
-    let trigger = |event, effects| Trigger::new(input.owner, event, effects);
+    let trigger = |event, effects| Trigger::new(owner, event, effects);
     scene.add_trigger(Trigger {
-        subject: Some(input.owner.into()),
+        subject: Some(owner.into()),
         action: Some(base::ULTIMATE.into()),
         ..trigger(
             BattleEvent::BeforeSkillUse,
@@ -264,7 +266,7 @@ pub(crate) fn install(
 
     let ice_ratio = [0.3, 0.4, 0.5][i];
     scene.add_action(wave(i, ice_ratio));
-    scene.set_insert_ability_priority(WAVE, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(WAVE.name(), InsertAbilityPriority::Attack);
     let entry = vec![when(
         vec![Condition::HasSelectableEnemy],
         vec![
@@ -284,7 +286,7 @@ pub(crate) fn install(
             scene.declare_variable(key)?;
         }
         scene.add_action(release(ice_ratio));
-        scene.set_insert_ability_priority(RELEASE, InsertAbilityPriority::Attack);
+        scene.set_insert_ability_priority(RELEASE.name(), InsertAbilityPriority::Attack);
         // 魔灵的本次行动可能打空唯一目标。进度和伤害记录保留至释放实际开始，
         // 其中包括转阶段时先入队的开波攻击造成的有效伤害。
         let ready = Condition::Compare {

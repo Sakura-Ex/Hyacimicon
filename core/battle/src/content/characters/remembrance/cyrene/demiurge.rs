@@ -1,8 +1,8 @@
 use super::*;
 
-const RECEIVED: &str = "cyrene.received";
-const FIRST_STORY: &str = "cyrene.first_story";
-const AUTO_ATTACK: &str = "cyrene.auto_attack";
+const RECEIVED: ModifierKey = ModifierKey::new("cyrene.received");
+const FIRST_STORY: ModifierKey = ModifierKey::new("cyrene.first_story");
+const AUTO_ATTACK: ModifierKey = ModifierKey::new("cyrene.auto_attack");
 
 fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Action {
     let ratio = 0.06 * f64::from(4 + input.levels.memosprite_skill + u8::from(input.eidolons >= 3));
@@ -25,7 +25,10 @@ fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Actio
                 target: Target::AllAllies,
                 fraction: 0.24,
             }],
-            else_effects: vec![apply(FIRST_STORY, SelfUnit), apply(DEF_DOWN, AllEnemies)],
+            else_effects: vec![
+                apply(FIRST_STORY, SelfUnit),
+                apply(DEF_DOWN, Target::EnemyAuraRecipients),
+            ],
         });
     }
     effects.extend(hit(input, AllEnemies, n(ratio), 10.));
@@ -58,7 +61,7 @@ pub(super) fn install(
     input: &CharacterBuild,
     ids: &BTreeMap<UnitId, u32>,
 ) -> Result<(), String> {
-    let owner = input.owner;
+    let owner = scene.owner();
     let id = scene.next_memosprite_id();
     let cast = blessings::on_cast(scene, input, ids);
     let mut grant = cast.clone();
@@ -147,9 +150,9 @@ pub(super) fn install(
     };
     if let Some(unit) = preferred {
         let refresh = match ids.get(&unit).copied() {
-            Some(1402) => Some("cyrene.romance"),
+            Some(1402) => Some(blessings::ROMANCE),
             Some(1403 | 1406..=1409 | 1414) => None,
-            _ => Some("cyrene.normal"),
+            _ => Some(blessings::NORMAL),
         };
         if let Some(key) = refresh {
             listen(
@@ -171,7 +174,8 @@ pub(super) fn install(
     if input.eidolons >= 6 {
         for event in [
             BattleEvent::WaveStart,
-            BattleEvent::EnemyReinforced,
+            BattleEvent::EnemyEntered,
+            BattleEvent::Revive,
             BattleEvent::EnemyPhaseChanged,
         ] {
             listen(
@@ -179,7 +183,7 @@ pub(super) fn install(
                 None,
                 vec![when(
                     has(FIRST_STORY, SelfUnit),
-                    vec![apply(DEF_DOWN, AllEnemies)],
+                    vec![apply(DEF_DOWN, Target::EnemyAuraRecipients)],
                 )],
             );
         }
@@ -193,6 +197,11 @@ pub(super) fn install(
         triggers,
     )?;
     sprite.extra_turns_only();
-    sprite.set_blessing_actions(MEMO_SKILL, weights, AUTO_ATTACK, STORY_ATTACK);
+    sprite.set_blessing_actions(
+        MEMO_SKILL.name(),
+        weights,
+        AUTO_ATTACK.name(),
+        STORY_ATTACK.name(),
+    );
     Ok(())
 }

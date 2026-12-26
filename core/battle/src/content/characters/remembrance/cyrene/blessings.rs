@@ -1,9 +1,10 @@
-//! 4.7 AvatarServantSkillConfig 1141502、1141513–26，AvatarRankConfig 141503。
+//! 4.8.0 TurnBasedGameData@1d1c113d0，AvatarServantSkillConfig 1141502、1141513–26，AvatarRankConfig 141503。
 //! 1141526 的故事与追忆来源由德谬歌本体维护。
 pub(crate) mod castorice;
 mod cipher;
 pub(crate) use cipher::refresh_cipher;
 
+use super::{apply, has, when};
 use crate::{
     content::characters::preservation::permansor_terrae::{
         BOND, DRAGON, DRAGON_SHIELD, EARTH, EARTH_ACTIVE, SHIELD_RATIO,
@@ -15,11 +16,15 @@ use crate::{
 };
 use Target::{ContextTarget, SelfUnit};
 
-const NORMAL: &str = "cyrene.normal";
-const ROMANCE: &str = "cyrene.romance";
-pub(crate) const WEAVING: &str = "cyrene.weaving";
+pub(super) const NORMAL: ModifierKey = ModifierKey::new("cyrene.normal");
+pub(super) const ROMANCE: ModifierKey = ModifierKey::new("cyrene.romance");
+const WEAVING_KEY: ModifierKey = ModifierKey::new("cyrene.weaving");
+pub(crate) const WEAVING: &str = WEAVING_KEY.name();
+const RENEWAL: VariableKey = VariableKey::new(8, "phainon.cyrene_renewal");
+const SKY: VariableKey = VariableKey::new(1, "cyrene.sky");
+const SKY_RATIO: VariableKey = VariableKey::new(2, "cyrene.sky_ratio");
 pub(crate) const WEAVE: &str = "cyrene.weave";
-const TRIBBIE: &str = "cyrene.tribbie";
+const TRIBBIE: ModifierKey = ModifierKey::new("cyrene.tribbie");
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -32,13 +37,13 @@ fn growth(input: &CharacterBuild) -> f64 {
 
 fn status(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: impl AsRef<str>,
     properties: Vec<(Property, f64)>,
     turns: Option<u32>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.as_ref(),
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceGlobal,
                 max_stacks: 1,
@@ -60,34 +65,14 @@ fn status(
         .map_err(|id| format!("duplicate Cyrene blessing {id}"))
 }
 
-fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-fn remove(id: &str) -> Effect {
+fn remove(id: ModifierKey) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target: SelfUnit,
         from_any_source: true,
     }
 }
-fn has(id: &str, target: Target) -> Condition {
-    Condition::HasModifier {
-        id: id.into(),
-        target,
-    }
-}
-fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
-fn set(key: &str, value: f64, target: Target) -> Effect {
+fn set(key: impl Into<crate::variables::ValueKey>, value: f64, target: Target) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value: n(value),
@@ -114,9 +99,10 @@ pub(crate) fn is_front_phainon(id: u32, row: Option<BattleRow>) -> bool {
 
 pub(crate) fn grants_weaving(action: &Action, owner_form: Option<&UltimateForm>) -> bool {
     action.kind == ActionKind::Skill
-        && action.id == super::MEMO_SKILL
+        && action.id == super::MEMO_SKILL.name()
         && owner_form.is_some_and(|form| {
-            form.modifier == super::RIPPLE && form.enhanced_basic == super::ENHANCED_BASIC
+            form.modifier == super::RIPPLE.name()
+                && form.enhanced_basic == super::ENHANCED_BASIC.name()
         })
 }
 
@@ -132,9 +118,9 @@ fn heirs<'a>(
     })
 }
 
-/// 标记名按留场阵容位置区分，施加和检查都沿用同一位置。监听归属由组装层按实例绑定。
-fn marker(index: usize) -> String {
-    format!("cyrene.heir.{index}")
+// 每个黄金裔实例有独立的标记，组装时生成并绑定到祝福动作。
+fn marker(unit: UnitId) -> String {
+    format!("cyrene.heir.{}", unit.index())
 }
 
 pub(super) fn install(
@@ -156,7 +142,10 @@ pub(super) fn install(
         scene.prepare_blessing_fire(heir);
     }
     let ciphers = roster.iter().filter(|heir| heir.base_id() == 1406);
-    cipher::install(scene, scale, ciphers.map(|heir| heir.index()))?;
+    let ciphers: Vec<_> = ciphers
+        .map(|heir| scene.allies()[heir.index()].id)
+        .collect();
+    cipher::install(scene, scale, &ciphers)?;
     if roster.iter().any(|heir| {
         heir.base_id() == 1407 && scene.line_row(heir.index()) == Some(BattleRow::Front)
     }) {
@@ -171,7 +160,7 @@ pub(super) fn install(
     status(scene, ROMANCE, vec![], None)?;
     status(
         scene,
-        WEAVING,
+        WEAVING_KEY,
         vec![
             (Property::DamageBonus, 0.36 * scale),
             (Property::Bonus(Attribute::DefenseIgnore), 0.18 * scale),
@@ -186,22 +175,22 @@ pub(super) fn install(
     )?;
     status(
         scene,
-        EARTH.name(),
+        EARTH,
         vec![(Property::DamageBonus, 0.12 * scale)],
         None,
     )?;
     for heir in roster {
-        let key = marker(heir.index());
+        let key = marker(scene.allies()[heir.index()].id);
         status(scene, &key, vec![], None)?;
         let expire = match heir.base_id() {
-            1402 => vec![remove(ROMANCE), remove(WEAVING)],
+            1402 => vec![remove(ROMANCE), remove(WEAVING_KEY)],
             1403 => vec![remove(TRIBBIE)],
-            1408 => vec![set("phainon.cyrene_renewal", 0., SelfUnit)],
-            1409 => vec![set("cyrene.sky", 0., SelfUnit)],
+            1408 => vec![set(RENEWAL, 0., SelfUnit)],
+            1409 => vec![set(SKY, 0., SelfUnit)],
             1414 => vec![
-                set(EARTH_ACTIVE.name(), 0., SelfUnit),
-                set(DRAGON.name(), 0., SelfUnit),
-                set(DRAGON_SHIELD.name(), 0., SelfUnit),
+                set(EARTH_ACTIVE, 0., SelfUnit),
+                set(DRAGON, 0., SelfUnit),
+                set(DRAGON_SHIELD, 0., SelfUnit),
                 Effect::RemoveModifier {
                     id: EARTH.into(),
                     target: Target::ParticipantRoster,
@@ -210,17 +199,22 @@ pub(super) fn install(
             ],
             _ => vec![],
         };
-        scene.add_heir_blessing(heir, apply(&key, SelfUnit), expire, scale)?;
+        let mark = Effect::AddModifier {
+            id: key,
+            target: SelfUnit,
+            stacks: n(1.),
+        };
+        scene.add_heir_blessing(heir, mark, expire, scale)?;
     }
     Ok(())
 }
 
 pub(crate) fn link_sprites(links: &mut TeamLinkSetup<'_>) -> Result<(), String> {
-    if !links.has_modifier(NORMAL) {
+    if !links.has_modifier(NORMAL.name()) {
         return Ok(());
     }
     crate::content::characters::destruction::phainon::link_blessing(links);
-    links.link_memosprites(&[NORMAL, WEAVING], |mut link| {
+    links.link_memosprites(&[NORMAL.name(), WEAVING], |mut link| {
         if !link.is_weaver() {
             return Ok(());
         }
@@ -236,7 +230,7 @@ pub(crate) fn link_sprites(links: &mut TeamLinkSetup<'_>) -> Result<(), String> 
         )];
         link.on_owner(BattleEvent::AttackCompleted, restore.clone());
         link.on_sprite(BattleEvent::AttackCompleted, restore);
-        link.on_sprite(BattleEvent::MemospriteExit, vec![remove(WEAVING)]);
+        link.on_sprite(BattleEvent::MemospriteExit, vec![remove(WEAVING_KEY)]);
         Ok(())
     })
 }
@@ -253,16 +247,16 @@ pub(super) fn on_cast(
             1409 => effects.push(ally(
                 heir,
                 vec![
-                    set("cyrene.sky", 2., ContextTarget),
-                    set("cyrene.sky_ratio", 0.36 * scale, ContextTarget),
+                    set(SKY, 2., ContextTarget),
+                    set(SKY_RATIO, 0.36 * scale, ContextTarget),
                 ],
             )),
             1414 => {
                 effects.push(ally(
                     heir,
                     vec![
-                        set(EARTH_ACTIVE.name(), 1., ContextTarget),
-                        set(DRAGON.name(), 3., ContextTarget),
+                        set(EARTH_ACTIVE, 1., ContextTarget),
+                        set(DRAGON, 3., ContextTarget),
                     ],
                 ));
                 for (j, unit) in scene.participants() {
@@ -271,10 +265,7 @@ pub(super) fn on_cast(
                             unit.id,
                             vec![
                                 set(SHIELD_RATIO, 0.4 * scale, ContextTarget),
-                                when(
-                                    has(BOND.name(), ContextTarget),
-                                    vec![apply(EARTH.name(), ContextTarget)],
-                                ),
+                                when(has(BOND, ContextTarget), vec![apply(EARTH, ContextTarget)]),
                             ],
                         ));
                     }
@@ -299,7 +290,7 @@ pub(super) fn grant(
         let effects = match id {
             1402 => vec![
                 apply(ROMANCE, target),
-                apply(WEAVING, target),
+                apply(WEAVING_KEY, target),
                 set(WEAVE, 1., target),
             ],
             1403 => vec![apply(TRIBBIE, target)],
@@ -307,7 +298,7 @@ pub(super) fn grant(
             // 后台遐蝶计入黄金裔人数，德谬歌的单体祝福只选择前台。
             1407 if scene.line_row(i) == Some(BattleRow::Front) => castorice::grant(target, scale),
             _ if is_front_phainon(id, scene.line_row(i)) => vec![
-                set("phainon.cyrene_renewal", 1., target),
+                set(RENEWAL, 1., target),
                 Effect::UltimateResource {
                     amount: n(6.),
                     target,
@@ -318,7 +309,7 @@ pub(super) fn grant(
                 target,
             }],
             1414 => vec![
-                set(DRAGON_SHIELD.name(), 1., target),
+                set(DRAGON_SHIELD, 1., target),
                 Effect::AdvanceAxes {
                     scope: AxisScope::Summons,
                     fraction: 1.,
@@ -329,7 +320,10 @@ pub(super) fn grant(
             _ => vec![],
         };
         result = vec![Effect::Conditional {
-            condition: has(&marker(i), target),
+            condition: Condition::HasModifier {
+                id: marker(heir),
+                target,
+            },
             then_effects: effects,
             else_effects: result,
         }];

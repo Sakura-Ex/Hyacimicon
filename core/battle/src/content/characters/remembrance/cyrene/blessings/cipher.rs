@@ -23,12 +23,12 @@ fn clear(key: ModifierKey, target: Target) -> Effect {
 fn defense(target: Target) -> Effect {
     let switch = |old: ModifierKey, new: ModifierKey| {
         vec![when(
-            not(has(new.name(), target)),
-            vec![clear(old, target), apply(new.name(), target)],
+            not(has(new, target)),
+            vec![clear(old, target), apply(new, target)],
         )]
     };
     Effect::Conditional {
-        condition: has(PATRON.name(), target),
+        condition: has(PATRON, target),
         then_effects: switch(REGULAR, PATRON_DOWN),
         else_effects: switch(PATRON_DOWN, REGULAR),
     }
@@ -37,7 +37,7 @@ fn defense(target: Target) -> Effect {
 /// 德谬歌授予祝福、赛飞儿完成换标或复活后，立即刷新全场减防，包括暂时不可选的敌人。
 pub(crate) fn refresh_cipher() -> Effect {
     when(
-        has(BLESSING.name(), Target::AllAllies),
+        has(BLESSING, Target::AllAllies),
         vec![Effect::WithTargets {
             selection: TargetSelection {
                 area: TargetArea::AllIncludingUnselectable,
@@ -50,17 +50,16 @@ pub(crate) fn refresh_cipher() -> Effect {
 
 /// 先给指定赛飞儿永久增伤，再按当前的老主顾分配减防。
 pub(super) fn grant(target: Target) -> Vec<Effect> {
-    vec![apply(BLESSING.name(), target), refresh_cipher()]
+    vec![apply(BLESSING, target), refresh_cipher()]
 }
 
 /// 以忆灵技一级数值乘成长倍率。六级时增伤 36%，老主顾减防 20%，其余敌人减防 12%。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     scale: f64,
-    ciphers: impl Iterator<Item = usize>,
+    ciphers: &[UnitId],
 ) -> Result<(), String> {
-    let mut ciphers = ciphers.peekable();
-    if ciphers.peek().is_none() {
+    if ciphers.is_empty() {
         return Ok(());
     }
     for (key, property, base) in [
@@ -68,7 +67,7 @@ pub(super) fn install(
         (PATRON_DOWN, Property::DefenseReductionTaken, 0.10),
         (REGULAR, Property::DefenseReductionTaken, 0.06),
     ] {
-        status(scene, key.name(), vec![(property, base * scale)], None)?;
+        status(scene, key, vec![(property, base * scale)], None)?;
     }
     for event in [BattleEvent::EnemyEntered, BattleEvent::EnemyPhaseChanged] {
         listen(
@@ -76,7 +75,7 @@ pub(super) fn install(
             event,
             None,
             vec![when(
-                has(BLESSING.name(), Target::AllAllies),
+                has(BLESSING, Target::AllAllies),
                 vec![defense(Target::EventTarget)],
             )],
         );
@@ -87,14 +86,13 @@ pub(super) fn install(
         clear(REGULAR, Target::EnemyAuraRecipients),
         clear(PATRON_DOWN, Target::EnemyAuraRecipients),
     ];
-    for index in ciphers {
-        let unit = scene.allies()[index].id;
+    for &unit in ciphers {
         listen(
             scene,
             BattleEvent::Death,
             Some(unit),
             vec![when(
-                not(has(BLESSING.name(), Target::AllAllies)),
+                not(has(BLESSING, Target::AllAllies)),
                 remove_aura.clone(),
             )],
         );

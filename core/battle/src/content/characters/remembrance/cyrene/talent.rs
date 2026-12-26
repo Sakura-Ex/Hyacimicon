@@ -1,19 +1,20 @@
 use super::*;
 
-pub(super) const CLEANSED: &str = "cyrene.cleansed";
-const AURA: &str = "cyrene.aura";
-const FUTURE: &str = "cyrene.future";
-const CONTRIBUTED: &str = "cyrene.contributed";
-const FRESH: &str = "cyrene.fresh_field";
-const SPEED: &str = "cyrene.speed";
+pub(super) const CLEANSED: ModifierKey = ModifierKey::new("cyrene.cleansed");
+const AURA: ModifierKey = ModifierKey::new("cyrene.aura");
+const FUTURE: ModifierKey = ModifierKey::new("cyrene.future");
+const CONTRIBUTED: ModifierKey = ModifierKey::new("cyrene.contributed");
+const FRESH: ModifierKey = ModifierKey::new("cyrene.fresh_field");
+const SPEED: ModifierKey = ModifierKey::new("cyrene.speed");
 
+/// 开启结界并刷新本次持续时间，结界伤害按实际命中结算。
 pub(super) fn open_field() -> Vec<Effect> {
     vec![apply(FIELD, SelfUnit), apply(FRESH, SelfUnit)]
 }
 
 // 7 至 10 级每级成长 12.5%，其余每级 10%。
 fn growth(level: u8) -> f64 {
-    1. + 0.1 * f64::from(level - 1) + 0.025 * f64::from(level.saturating_sub(6).min(4))
+    1. + 0.1 * crate::content::characters::skill_growth_steps(level)
 }
 
 fn opening(input: &CharacterBuild, ids: &BTreeMap<UnitId, u32>) -> f64 {
@@ -68,7 +69,7 @@ pub(super) fn install(
     ids: &BTreeMap<UnitId, u32>,
     rules: Field,
 ) -> Result<(), String> {
-    let owner = input.owner;
+    let owner = scene.owner();
     let e3 = u8::from(input.eidolons >= 3) * 2;
     let e5 = u8::from(input.eidolons >= 5);
     let field = rules.base_ratio * growth(input.levels.skill + 2 * e5);
