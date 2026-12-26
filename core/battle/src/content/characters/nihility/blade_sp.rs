@@ -1,34 +1,37 @@
-//! 4.7 Avatar_MortenaxBlade_00_Ability。基础角色与货币战争前台共用。
-use crate::content::characters::skill_growth_steps as growth;
+//! 千冶·刃本体与前台的结界、失血充能和追击。
 use crate::{
+    content::characters::{n, skill_growth_steps as growth},
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
-use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, SelfUnit};
+use Target::{
+    AbilityTarget, AllEnemies, ContextTarget, EnemyAuraRecipients, EventSource, ParticipantRoster,
+    SelfUnit, TeamAuraRecipients,
+};
 
-const BASIC: &str = "blade_sp.basic";
-const FOLLOW: &str = "blade_sp.follow";
-const ZONE: &str = "blade_sp.zone";
+const BASIC: ActionKey = ActionKey::new("blade_sp.basic");
+const SKILL: ActionKey = ActionKey::new("blade_sp.skill");
+const ULTIMATE: ActionKey = ActionKey::new("blade_sp.ultimate");
+const FOLLOW: ActionKey = ActionKey::new("blade_sp.follow");
+const ZONE: ModifierKey = ModifierKey::new("blade_sp.zone");
 const TIME: VariableKey = VariableKey::new(3, "blade_sp.remaining_av");
-const LOCK: &str = "blade_sp.lock";
-const FIRE: &str = "blade_sp.fire";
-const TAUNT: &str = "blade_sp.taunt";
-const TEAM: &str = "blade_sp.team";
+const LOCK: ModifierKey = ModifierKey::new("blade_sp.lock");
+const FIRE: ModifierKey = ModifierKey::new("blade_sp.fire");
+const TAUNT: ModifierKey = ModifierKey::new("blade_sp.taunt");
+const TEAM: ModifierKey = ModifierKey::new("blade_sp.team");
 const CHARGE: VariableKey = VariableKey::new(0, "blade_sp.charge");
 const BANK: VariableKey = VariableKey::new(1, "blade_sp.overflow");
 
-const E1: &str = "blade_sp.e1";
-const E2: &str = "blade_sp.e2";
+const E1: ModifierKey = ModifierKey::new("blade_sp.e1");
+const E2: ModifierKey = ModifierKey::new("blade_sp.e2");
+const E2_ULTIMATE: ModifierKey = ModifierKey::new("blade_sp.e2.ultimate");
 const E6: VariableKey = VariableKey::new(2, "blade_sp.e6");
-const TECH: &str = "blade_sp.technique";
+const TECH: ModifierKey = ModifierKey::new("blade_sp.technique");
 const DURATION: f64 = 10000. / 70.;
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
@@ -90,14 +93,14 @@ fn choose(condition: Condition, then_effects: Vec<Effect>, else_effects: Vec<Eff
 fn when(condition: Condition, effects: Vec<Effect>) -> Effect {
     choose(condition, effects, vec![])
 }
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
         stacks: n(1.),
     }
 }
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -112,7 +115,7 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 }
 fn status(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     ticks: Option<u32>,
 ) -> Result<(), String> {
@@ -123,7 +126,7 @@ fn status(
     };
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
@@ -174,7 +177,8 @@ fn toughness(b: &CharacterBuild, target: Target, amount: f64) -> Option<Effect> 
             target,
         })
 }
-fn hit(
+/// 按最大生命值倍率构造一次火属性命中。配置击破伤害时，在伤害后按 `stance` 削韧。
+pub(crate) fn hit(
     b: &CharacterBuild,
     target: Target,
     attack_type: AttackType,
@@ -195,7 +199,7 @@ fn hit(
     effects.extend(toughness(b, target, stance));
     effects
 }
-fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -275,7 +279,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
         }
         action(FOLLOW, ActionKind::FollowUp, 30., effects)
     } else {
-        action("blade_sp.skill", ActionKind::Skill, 30., effects)
+        action(SKILL, ActionKind::Skill, 30., effects)
     }
 }
 fn update_lock() -> Effect {
@@ -284,6 +288,12 @@ fn update_lock() -> Effect {
         vec![remove(LOCK, SelfUnit)],
         vec![apply(LOCK, SelfUnit)],
     )
+}
+fn e2_aura() -> [Effect; 2] {
+    [
+        apply(E2, TeamAuraRecipients),
+        apply(E2_ULTIMATE, ParticipantRoster),
+    ]
 }
 fn ultimate(b: &CharacterBuild, level: f64) -> Action {
     let mut open = vec![
@@ -294,10 +304,10 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
         update_lock(),
     ];
     if b.eidolons >= 1 {
-        open.push(apply(E1, AllEnemies));
+        open.push(apply(E1, EnemyAuraRecipients));
     }
     if b.traces.b3 {
-        open.push(apply(TEAM, AllAllies));
+        open.push(apply(TEAM, TeamAuraRecipients));
     }
     let ratio = (2.1 + 0.14 * level) * if b.eidolons >= 6 { 1.5 } else { 1. };
     let mut attack = hit(b, AllEnemies, AttackType::Ultimate, ratio, 20.);
@@ -312,7 +322,7 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
             BANK.set(n(0.)),
         ]);
     }
-    action("blade_sp.ultimate", ActionKind::Ultimate, 5., effects)
+    action(ULTIMATE, ActionKind::Ultimate, 5., effects)
 }
 
 // 排队期间退界或降至 1 点生命时保留充能。实际出手才扣除，追击本身也能充能。
@@ -381,19 +391,13 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
             ]),
             vec![E6.set(n(1.)), charge, ready.clone()],
         );
-        listen(scene, BattleEvent::HpConsumed, true, vec![extra.clone()]);
+        listen(scene, BattleEvent::HpLost, true, vec![extra]);
         listen(
             scene,
-            BattleEvent::DamageResolved,
+            BattleEvent::NormalTurnStartEnd,
             false,
-            vec![when(
-                Condition::EventFlag {
-                    flag: EventFlag::TargetIsSelf,
-                },
-                vec![extra],
-            )],
+            vec![E6.set(n(0.))],
         );
-        listen(scene, BattleEvent::TurnEnd, false, vec![E6.set(n(0.))]);
     }
     listen(
         scene,
@@ -451,18 +455,17 @@ fn energy(scene: &mut CharacterSetup<'_>) {
 fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 结界销毁关闭能量条，G_EnergyCount 仅在入场时初始化。
     let mut close = vec![remove(ZONE, SelfUnit), apply(LOCK, SelfUnit)];
+    if b.eidolons >= 6 {
+        close.push(E6.set(n(0.)));
+    }
     if b.eidolons >= 1 {
         close.push(Effect::RevokeModifier { id: E1.into() });
-        for event in [
-            BattleEvent::WaveStart,
-            BattleEvent::EnemyReinforced,
-            BattleEvent::EnemyPhaseChanged,
-        ] {
+        for event in [BattleEvent::EnemyEntered, BattleEvent::EnemyPhaseChanged] {
             listen(
                 scene,
                 event,
                 false,
-                vec![when(active(), vec![apply(E1, AllEnemies)])],
+                vec![when(active(), vec![apply(E1, Target::EventTarget)])],
             );
         }
     }
@@ -482,7 +485,7 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
         vec![when(active(), close)],
     );
     rescue.subject = Some(scene.owner().into());
-    // 4.7 OnLimboWaitHeal：结界自救（-80）先于藿藿二魂救援（-70）。
+    // OnLimboWaitHeal：结界自救（-80）先于藿藿二魂救援（-70）。
     scene.add_trigger_at(-80, rescue);
     for event in [
         BattleEvent::HpLost,
@@ -494,6 +497,7 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     }
 }
 
+/// 为当前实例登记普通和结界内动作，以及结界倒计时、救援和能量溢出规则。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -571,13 +575,16 @@ pub(crate) fn install(
         status(
             scene,
             E2,
-            vec![
-                bonus(Property::InsertDamageBonus, 0.75),
-                bonus(Property::UltimateAsFollowUp, 1.),
-            ],
+            vec![bonus(Property::InsertDamageBonus, 0.75)],
             None,
         )?;
-        start.push(apply(E2, AllAllies));
+        status(
+            scene,
+            E2_ULTIMATE,
+            vec![bonus(Property::UltimateAsFollowUp, 1.)],
+            None,
+        )?;
+        start.extend(e2_aura());
     }
     if b.technique {
         status(
@@ -589,9 +596,21 @@ pub(crate) fn install(
         start.extend([apply(TECH, SelfUnit), apply(TAUNT, AllEnemies)]);
         start.extend(toughness(b, AllEnemies, 20.));
     }
-    scene.prefer_strong_enemy(BASIC, TAUNT);
+    if b.traces.b3 || b.eidolons >= 2 {
+        let mut refresh = vec![];
+        if b.traces.b3 {
+            refresh.push(when(active(), vec![apply(TEAM, TeamAuraRecipients)]));
+        }
+        if b.eidolons >= 2 {
+            refresh.extend(e2_aura());
+        }
+        listen(scene, BattleEvent::MemospriteEnter, false, refresh.clone());
+        listen(scene, BattleEvent::Revive, false, refresh);
+    }
+    scene.prefer_strong_enemy(BASIC.name(), TAUNT.name());
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
     scene.add_opening(priority::EnterBattle::CharacterBuff, start);
-    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     countdown(scene, b);
     talent(scene, b);
     scene.set_actions(vec![

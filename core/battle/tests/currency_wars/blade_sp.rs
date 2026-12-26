@@ -517,6 +517,46 @@ fn technique_forces_the_first_enemy_attack_and_reduces_incoming_damage() {
     close(state(&r, "m").hp, 990.);
 }
 #[test]
+fn sixth_eidolon_requires_hp_loss_once_per_turn_even_across_multiple_hits() {
+    for (shield, expected) in [(200., 0.), (199., 1.), (0., 1.)] {
+        let mut s = raw(Front, 1);
+        s.waves[0][0].stats.speed = 125.;
+        s.waves[0][0].actions = vec![action("sweep", vec![damage(100., Target::AllEnemies); 2])];
+        if shield > 0. {
+            s.mechanics.triggers.push(Trigger {
+                owner: "m".into(),
+                subject: None,
+                action: None,
+                event: BattleEvent::BattleStart,
+                uses: 1,
+                expires_on: None,
+                duration: 0,
+                effects: vec![Effect::Shield {
+                    scale: Scale::Attack,
+                    ratio: 0.,
+                    flat: shield,
+                    max_total: shield,
+                    duration_turns: 2,
+                    target: Target::SelfUnit,
+                }],
+            });
+        }
+        let mut b = build(1507, 160.);
+        b.eidolons = 6;
+        let r = simulate(&install(s, b, 2), 42).unwrap();
+        let m = state(&r, "m");
+        close(m.hp, 600. + shield);
+        close(
+            m.dynamic_values
+                .get(&"blade_sp.charge".into())
+                .copied()
+                .unwrap_or_default(),
+            expected,
+        );
+    }
+}
+
+#[test]
 fn trace_two_halves_damage_in_the_zone() {
     let mut s = raw(Front, 1);
     s.waves[0][0].stats.speed = 125.;

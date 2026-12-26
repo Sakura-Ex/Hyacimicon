@@ -1,18 +1,27 @@
-//! 4.7 GridFightRoleStar 150702，前后台共用 SkillPC01。
-//! 15070201 等八位技能编号属于 S1 的 1507。
+//! 千冶·刃的货币战争淬刀效果、前台装配与后台自动攻击。
 use crate::{
-    content::characters::nihility::blade_sp as base,
+    content::characters::{n, nihility::blade_sp as base},
     content::prelude::*,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
-use Target::{AllAllies, AllEnemies, ContextTarget, SelfUnit};
+use Target::{
+    AllEnemies, ContextTarget, EnemyAuraRecipients, ParticipantRoster, SelfUnit, TeamAuraRecipients,
+};
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
+const SKILL: ActionKey = ActionKey::new("blade_sp.back.skill");
+const ULTIMATE: ActionKey = ActionKey::new("blade_sp.back.ultimate");
+const FOLLOW: ActionKey = ActionKey::new("blade_sp.back.follow");
+const CHARGE: VariableKey = VariableKey::new(0, "blade_sp.back.charge");
+
+const FORGE: ModifierKey = ModifierKey::new("forge");
+const RESISTANCE: ModifierKey = ModifierKey::new("resistance");
+const MARK: ModifierKey = ModifierKey::new("mark");
+const ZONE: ModifierKey = ModifierKey::new("zone");
+const FURY: ModifierKey = ModifierKey::new("fury");
+const E2_ULTIMATE: ModifierKey = ModifierKey::new("e2.ultimate");
 
 fn bonus(property: Property, value: f64) -> PropertyChange {
     PropertyChange {
@@ -23,10 +32,10 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 
 fn status(
     scene: &mut CharacterSetup<'_>,
-    name: &str,
+    key: ModifierKey,
     properties: Vec<PropertyChange>,
 ) -> Result<String, String> {
-    let id = format!("cw/blade_sp/{}/{name}", scene.owner());
+    let id = format!("cw/blade_sp/{}/{}", scene.owner(), key.name());
     scene
         .register_modifier(
             &id,
@@ -68,6 +77,7 @@ fn listen(
     });
 }
 
+/// 依阵位安装本体或后台动作，并按本场装备配置登记淬刀。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -105,7 +115,7 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
     let factor = 1. + 0.1 * count;
     let sword = status(
         scene,
-        "forge",
+        FORGE,
         vec![bonus(Property::DamageBonus, [0.5, 0.6, 0.8][star] * factor)],
     )?;
     // ForgeReassign 在普通角色增益和开场攻击之前分配淬刀。
@@ -141,8 +151,6 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
     Ok(())
 }
 
-const CHARGE: VariableKey = VariableKey::new(0, "blade_sp.back.charge");
-const FOLLOW: &str = "blade_sp.back.follow";
 fn change(delta: f64) -> Effect {
     CHARGE.set(Expr::Add {
         left: CHARGE.read().into(),
@@ -155,38 +163,6 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         then_effects,
         else_effects: vec![],
     }
-}
-
-fn hit(
-    input: &CharacterBuild,
-    target: Target,
-    ratio: f64,
-    stance: f64,
-    attack_type: AttackType,
-) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::MaxHp,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Fire,
-        },
-        attack_type,
-        can_crit: true,
-        target,
-    }];
-    if let Some(break_damage) = input.break_damage {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element: Element::Fire,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
 }
 
 fn skill(input: &CharacterBuild, star: usize, follow: bool) -> Action {
@@ -208,24 +184,25 @@ fn skill(input: &CharacterBuild, star: usize, follow: bool) -> Action {
         amount: n(30.),
         target: SelfUnit,
     });
-    effects.extend(hit(input, AllEnemies, [1., 1.25, 1.8][star], 10., kind));
+    effects.extend(base::hit(
+        input,
+        AllEnemies,
+        kind,
+        [1., 1.25, 1.8][star],
+        10.,
+    ));
     effects.push(Effect::DynamicBounce {
         hits: n(4.),
         selection: BounceSelection::Random,
         repeat_factor: 1.,
-        effects: hit(input, ContextTarget, [0.4, 0.5, 0.72][star], 5., kind),
+        effects: base::hit(input, ContextTarget, kind, [0.4, 0.5, 0.72][star], 5.),
     });
     if input.eidolons >= 6 {
         effects.push(change(1.));
     }
     effects.push(Effect::AttackFinish);
     Action {
-        id: if follow {
-            FOLLOW
-        } else {
-            "blade_sp.back.skill"
-        }
-        .into(),
+        id: if follow { FOLLOW } else { SKILL }.into(),
         kind: if follow {
             ActionKind::FollowUp
         } else {
@@ -244,10 +221,10 @@ fn skill(input: &CharacterBuild, star: usize, follow: bool) -> Action {
 }
 fn ultimate(input: &CharacterBuild, star: usize) -> Action {
     let ratio = [4., 5., 7.2][star] * if input.eidolons >= 6 { 1.5 } else { 1. };
-    let mut effects = hit(input, AllEnemies, ratio, 20., AttackType::Ultimate);
+    let mut effects = base::hit(input, AllEnemies, AttackType::Ultimate, ratio, 20.);
     effects.push(Effect::AttackFinish);
     Action {
-        id: "blade_sp.back.ultimate".into(),
+        id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -264,6 +241,9 @@ fn install_back(
     star: usize,
 ) -> Result<(), String> {
     scene.set_automatic();
+    scene.prefer_common_attack(SKILL, Element::Fire, [10, 10], true);
+    scene.prefer_common_attack(ULTIMATE, Element::Fire, [0, 0], true);
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageBeforeHeal);
     let rank = input.eidolons;
     let ranks = f64::from(u8::from(rank >= 3) + u8::from(rank >= 5));
     scene.add_team_multiplier(ranks * 0.07, ranks * 0.02);
@@ -277,41 +257,46 @@ fn install_back(
         // 一魂减抗来自结界，后续入场的敌人首次受击前就已生效。
         let resist = status(
             scene,
-            "resistance",
+            RESISTANCE,
             vec![bonus(Property::Bonus(Attribute::Resistance), -0.2)],
         )?;
         scene.add_opening(
             priority::EnterBattle::CharacterBuff,
-            vec![apply(&resist, AllEnemies)],
+            vec![apply(&resist, EnemyAuraRecipients)],
         );
-        for event in [
-            BattleEvent::WaveStart,
-            BattleEvent::EnemyReinforced,
-            BattleEvent::EnemyPhaseChanged,
-        ] {
-            listen(scene, event, None, vec![apply(&resist, AllEnemies)]);
+        for event in [BattleEvent::EnemyEntered, BattleEvent::EnemyPhaseChanged] {
+            listen(
+                scene,
+                event,
+                None,
+                vec![apply(&resist, Target::EventTarget)],
+            );
         }
     }
-    let mark = status(scene, "mark", enemy)?;
+    let mark = status(scene, MARK, enemy)?;
     let mut team = vec![bonus(
         Property::DamageBonus,
         team_bonus + if rank >= 4 { 0.5 } else { 0. },
     )];
     team.push(bonus(Property::UltimateDamageBonus, extra));
+    let mut shared = Vec::new();
     if rank >= 2 {
-        team.push(bonus(Property::UltimateAsFollowUp, 1.));
+        let ultimate = status(
+            scene,
+            E2_ULTIMATE,
+            vec![bonus(Property::UltimateAsFollowUp, 1.)],
+        )?;
+        shared.push(apply(&ultimate, ParticipantRoster));
         team.push(bonus(Property::InsertDamageBonus, 0.75));
     }
-    let aura = status(scene, "zone", team)?;
-    listen(
-        scene,
-        BattleEvent::MemospriteEnter,
-        None,
-        vec![apply(&aura, AllAllies)],
-    );
+    let aura = status(scene, ZONE, team)?;
+    shared.push(apply(&aura, TeamAuraRecipients));
+    for event in [BattleEvent::MemospriteEnter, BattleEvent::Revive] {
+        listen(scene, event, None, shared.clone());
+    }
     let fury = status(
         scene,
-        "fury",
+        FURY,
         vec![
             bonus(Property::Bonus(Attribute::CritRate), 0.2),
             bonus(Property::CritDamage, [0.6, 0.9, 1.2][star]),
@@ -332,14 +317,8 @@ fn install_back(
             },
         ],
     )?;
-    scene.add_opening(
-        priority::EnterBattle::CharacterBuff,
-        vec![
-            apply(&aura, AllAllies),
-            apply(&fury, SelfUnit),
-            apply(&mark, AllEnemies),
-        ],
-    );
+    shared.extend([apply(&fury, SelfUnit), apply(&mark, AllEnemies)]);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, shared);
     let owner = scene.owner().to_owned();
     listen(
         scene,
@@ -348,7 +327,7 @@ fn install_back(
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
 
-    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     // 后台单独装配追击，与前台充能分属不同形态，可复用 0 号槽。
     scene.set_variable(CHARGE, 0.)?;
     // 后台常驻结界，追击不耗血，按后台独立充能判断。
