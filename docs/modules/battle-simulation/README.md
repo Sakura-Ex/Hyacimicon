@@ -88,6 +88,16 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 动作和修饰器
 
+新增运行时逻辑时，先看调用方是否已有编号。下表列出从名称进入引擎的位置和绑定后的用法。
+
+| 对象 | 名称入口 | 已绑定时 |
+| --- | --- | --- |
+| 动作 | `ActionTable::named`、`find` | 用当前表的 `ActionId` 调用 `get`，遍历用 `entries`。换表后重新绑定 |
+| 状态 | `ModifierIndex::resolve`、`required`、`known` | 用 `ModifierId` 索引条目或查询状态簿。按元素取击破编号用 `break_id` |
+| 监听事件 | `EventNames::bind`、`lookup` | 比较本场 `EventNameId`，同名事件可来自不同单位 |
+| 变量 | `VariableRegistrar::variable` | 用持有者自己的 `VariableId` 或 `BoundVariable` 读写 |
+| 传统召唤轴 | `bind_summon` | 通过监听持有者取得本场 `SummonId` |
+
 建场时按每个单位的动作表绑定连击、蓄力、吐息、助战、选人评分和插入优先级。传统召唤物按动作名预绑定指定队友的规则，行动时核对当前主人，匹配后优先选择队友。变身实体和首领后续阶段各自绑定。转阶段时撤销旧表的待执行请求。执行者由目标决定时，从接收者当前动作表取对应的动作槽。同名候选有多项时，沿用请求原有的选择顺序或唯一性检查。
 
 [效果和条件绑定](../../../core/battle/src/engine/declarations.rs)覆盖嵌套效果、监听器、状态层数表达式和属性修正。角色继续用名称声明。施加和重新分配修饰器都需要配置定义，缺失时建场报告名称。内置击破状态的编号可用于查询，单凭编号无法施加普通修饰器。查询未注册状态时视为未命中，直接以该状态存在为前提的分支无需安装对应角色。各来源的层数和持续时间仍由状态实例维护。重召后旧状态保留原施加者。

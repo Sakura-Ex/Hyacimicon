@@ -281,6 +281,7 @@ impl Mechanics {
 /// ```
 pub trait VariableRegistrar {
     /// 装配时接收声明名，将其转换为 [`ValueKey`] 并登记初值，返回持有者内唯一的编号。
+    /// 同一持有者的运行时读写复用返回的 [`VariableId`] 或 [`BoundVariable`]，无需按名称重复登记。
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String>;
 }
 

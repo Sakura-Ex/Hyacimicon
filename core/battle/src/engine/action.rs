@@ -334,6 +334,8 @@ impl<'a> ActionTable<'a> {
         self.iter().enumerate().map(|(i, a)| (ActionId(i), a))
     }
 
+    /// 按声明名枚举候选，供请求绑定和同名动作消歧。已绑定的声明优先取缓存槽位。
+    /// 已有当前表的 `ActionId` 时直接用 `get`，遍历动作并保留编号用 `entries`。
     pub(super) fn named(&self, name: &str) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
         let slot = self.choices.requests.get(&Declaration(name)).copied();
         let other = match slot {
@@ -345,6 +347,8 @@ impl<'a> ActionTable<'a> {
             .map(|id| (id, self.get(id)))
     }
 
+    /// 从同名候选中选出首个满足条件的槽位。需要唯一动作时还要检查是否存在第二项。
+    /// 已有当前表的 `ActionId` 时用 `get`。转阶段换表后应从新表重新绑定。
     pub(super) fn find(
         &self,
         name: &str,
@@ -370,12 +374,15 @@ pub(super) struct EventNameId(usize);
 pub(super) struct EventNames<'a>(Option<Arc<HashMap<&'a str, EventNameId>>>);
 
 impl<'a> EventNames<'a> {
+    /// 建场时把监听声明的名称登记为 `EventNameId`。匹配事件时直接比较已绑定的编号。
     pub(super) fn bind(&mut self, name: &'a str) -> EventNameId {
         let names = Arc::make_mut(self.0.get_or_insert_with(Arc::default));
         let next = EventNameId(names.len());
         *names.entry(name).or_insert(next)
     }
 
+    /// 按事件名查询监听编号。动作已绑定时沿用其 `event_name`。
+    /// `EventNameId` 在本场按名称共享，不能用单个动作表的 `ActionId` 代替。
     pub(super) fn lookup(&self, name: &str) -> Option<EventNameId> {
         self.0.as_ref()?.get(name).copied()
     }

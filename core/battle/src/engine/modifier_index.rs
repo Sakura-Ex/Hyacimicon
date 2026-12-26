@@ -87,12 +87,15 @@ impl<'a> ModifierIndex<'a> {
     }
 
     /// 未注册的查询名称保持未命中，施加效果由调用方报告缺失定义。
+    /// 声明优先取建场绑定结果，动态名称回退到按名称查找。已有本场 `ModifierId` 时，
+    /// 直接用 `index[id]` 读取条目，或把编号交给状态簿。按元素查询击破状态用 `break_id`。
     pub fn resolve(&self, name: &str) -> Option<ModifierId> {
         self.bound
             .get(&Declaration(name))
             .copied()
             .unwrap_or_else(|| Self::lookup(&self.entries, name))
     }
+    /// 建场和未绑定名称共用的二分查找。声明走 `resolve`，已有 `ModifierId` 时直接索引。
     fn lookup(entries: &[Entry<'_>], name: &str) -> Option<ModifierId> {
         entries
             .binary_search_by(|entry| entry.name.cmp(name))
@@ -100,11 +103,15 @@ impl<'a> ModifierIndex<'a> {
             .map(ModifierId)
     }
 
+    /// 把缺失名称转为错误。返回的 `ModifierId` 可能指向内置击破状态，普通写入还需要定义。
+    /// 已有编号时直接传给 `add_modifier`，无需先取名称再查编号。
     pub fn required(&self, name: &str) -> Result<ModifierId, String> {
         self.resolve(name)
             .ok_or_else(|| format!("unknown modifier definition {name}"))
     }
     /// 仅用于场景校验通过的引用或内置击破状态。
+    /// 已有 `ModifierId` 时直接复用。按元素取内置编号用 `break_id`。
+    /// 名称未登记时会 panic，可选查询请用 `resolve`。
     pub fn known(&self, name: &str) -> ModifierId {
         self.resolve(name).expect("状态名称已经过场景校验")
     }

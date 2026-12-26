@@ -411,6 +411,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 纯效果借用不可手选的动作槽。执行时跳过动作收支，定义中也必须明确为零。
+    /// 将插入效果声明绑定为唯一、无消耗的动作。后续 `can_insert_effects` 直接接收 `ActionId`。
     pub(super) fn insert_effect_index(
         actions: &ActionTable<'_>,
         id: &str,
@@ -820,6 +821,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_follow_up(executor, index)
     }
 
+    /// 将追击声明绑定到执行者当前动作表。通过请求条件检查后，用 `enqueue_follow_up` 传递 `ActionId`。
     pub(super) fn follow_up_index(
         actions: &ActionTable<'_>,
         owner: UnitId,
@@ -830,6 +832,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 持续监听和即时请求共用同一动作下标，名称重复或类型不符时拒绝绑定。
+    /// 已绑定的请求保留执行者和 `ActionId`。接收者改变时，用接收者的动作表重新解析声明。
     pub(super) fn request_action_index(
         actions: &ActionTable<'_>,
         owner: UnitId,
@@ -863,6 +866,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// Resolve a unique resource-free follow-up.
+    /// 将退场追击声明解析为本动作表内的 `ActionId`，待执行请求保留该编号。
     pub(super) fn death_rattle_action_index(
         actions: &ActionTable<'_>,
         requested_action: &str,
