@@ -857,21 +857,28 @@ fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
 #[test]
 fn hellscape_branch_keeps_loss_and_charge_on_the_original_instance() {
     use battle_core::engine::BattleSession;
-    let mut s=scene(build(1205),Front,1);
-    let owner=UnitId(1);
-    let values=s.mechanics.dynamic_values.get_mut(&owner).unwrap();
-    values.insert("blade.loss".into(),25.);
-    values.insert("blade.charge".into(),1.);
-    s.mechanics.dynamic_values.entry(UnitId(0)).or_default().insert("blade.loss".into(),71.);
-    let mut parent=BattleSession::new(&s,42).unwrap();
-    let _=super::next_decision(&mut parent);
-    let child=parent.fork().unwrap();
-    let skill=super::play_steps(&s,child,&[(1,Skill,None)]);
-    let basic=super::play_steps(&s,parent,&[(1,Basic,Some(UnitId(2)))]);
-    for (result,loss,charge) in [(&skill,325.,2.),(&basic,25.,1.)] {
-        let values=&state(result,owner).dynamic_values;
-        close(values[&"blade.loss".into()],loss);
-        close(values[&"blade.charge".into()],charge);
-        close(state(result,UnitId(0)).dynamic_values[&"blade.loss".into()],71.);
+    let mut s = scene(build(1205), Front, 1);
+    let owner = UnitId(1);
+    let values = s.mechanics.dynamic_values.get_mut(&owner).unwrap();
+    values.insert("blade.loss".into(), 25.);
+    values.insert("blade.charge".into(), 1.);
+    s.mechanics
+        .dynamic_values
+        .entry(UnitId(0))
+        .or_default()
+        .insert("blade.loss".into(), 71.);
+    let mut parent = BattleSession::new(&s, 42).unwrap();
+    let _ = super::next_decision(&mut parent);
+    let child = parent.fork().unwrap();
+    let skill = super::play_steps(&s, child, &[(1, Skill, None)]);
+    let basic = super::play_steps(&s, parent, &[(1, Basic, Some(UnitId(2)))]);
+    for (result, loss, charge) in [(&skill, 325., 2.), (&basic, 25., 1.)] {
+        let values = &state(result, owner).dynamic_values;
+        close(values[&"blade.loss".into()], loss);
+        close(values[&"blade.charge".into()], charge);
+        close(
+            state(result, UnitId(0)).dynamic_values[&"blade.loss".into()],
+            71.,
+        );
     }
 }
