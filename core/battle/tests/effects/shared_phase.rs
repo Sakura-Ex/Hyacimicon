@@ -174,3 +174,18 @@ fn sole_member_rejoins_with_only_the_current_progress() {
         }
     }
 }
+
+#[test]
+fn progress_must_represent_the_full_threshold() {
+    let mut s = scene();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("count")
+        .unwrap()
+        .max_stacks = 1;
+    let error = simulate(&s, 0).err().unwrap();
+    assert!(
+        error.contains("progress count cannot represent threshold 2"),
+        "{error}"
+    );
+}

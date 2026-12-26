@@ -39,10 +39,15 @@ impl<F: DamageFormula> State<'_, F> {
             let progress = self.modifier_index.required(&r.progress)?;
             let active_mark = self.modifier_index.required(&r.active)?;
             for key in [progress, active_mark] {
-                if self.modifier_index[key].definition.is_none() {
+                let entry = self.modifier_index[key];
+                let definition = entry
+                    .definition
+                    .ok_or_else(|| format!("missing phase modifier definition {}", entry.name))?;
+                if key == progress && (definition.max_stacks < r.threshold || r.threshold > 10_000)
+                {
                     return Err(format!(
-                        "missing phase modifier definition {}",
-                        self.modifier_index[key].name
+                        "shared phase {name} progress {} cannot represent threshold {}",
+                        entry.name, r.threshold
                     ));
                 }
             }

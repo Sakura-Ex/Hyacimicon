@@ -1342,7 +1342,7 @@ pub struct SharedPhase {
     pub enemy: bool,
     /// 同阵营单位每次触发该事件累计一点。
     pub gain: BattleEvent,
-    /// 达到该值时插入阶段切换。
+    /// 达到该值时插入阶段切换。阈值为 1 到 10000，且不能超过进度状态的层数上限。
     pub threshold: u32,
     /// 成员发生此事件时提前退出。
     pub exit: Option<BattleEvent>,
