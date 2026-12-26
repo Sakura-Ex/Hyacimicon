@@ -15,9 +15,9 @@ const THRESHOLD: f64 = 12.;
 /// 运营已激活的双龙吟。战斗按实例绑定，沿用备战确定的装备和站位。
 #[derive(Clone, Debug)]
 pub struct TwinDragonsBuild {
-    /// 饮月的转化前阵容身份，装配后绑定留场实例。
+    /// 饮月的阵容实例号。
     pub imbibitor: UnitId,
-    /// 后台腾荒的转化前阵容身份，装配后绑定留场实例。
+    /// 后台腾荒的阵容实例号。
     pub companion: UnitId,
     /// 本关基础攻击力，用于计算合击的虚数和物理伤害。
     pub level_base_attack: f64,

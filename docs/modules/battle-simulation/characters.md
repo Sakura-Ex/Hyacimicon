@@ -1,15 +1,15 @@
 # 角色开发与进度
 
-[单场战斗](README.md)支持直接编写动作和效果，也支持按角色定义组装阵容。从空阵容开始时，用 [`UnitDefinition`](../../../core/battle/src/content/assembly/units.rs) 提供每位队员的面板、角色配置、光锥和遗器套装，调用 `scene.install_units(&units, team, catalog)?`。下文的 `CharacterBuild` 流程适用于已有手写队员的场景。用 `CharacterBuild::new(UnitId(i), character_id)` 绑定转化前第 i 位队员。角色回调从 `setup.owner()` 获取转化后的实例号，动作与修饰器仍按名称声明。
+[单场战斗](README.md)支持直接编写动作和效果，也支持按角色定义组装阵容。从空阵容开始时，用 [`UnitDefinition`](../../../core/battle/src/content/assembly/units.rs) 提供每位队员的面板、角色配置、光锥和遗器套装，调用 `scene.install_units(&units, team, catalog)?`。下文的 `CharacterBuild` 流程适用于已有手写队员的场景。用 `CharacterBuild::new(UnitId(i), character_id)` 绑定第 i 位队员。角色回调从 `setup.owner()` 获取实例号，动作与修饰器仍按名称声明。
 
 ## 选择角色和站位
 
 1. 用 `character_registration(id)` 查询实际形态。用 `character_forms(base_id)` 列出同一角色的可用形态。飞霄的本体编号是 `1220`，货币战争形态是 `122002`。丹恒·腾荒和帕姆王当前只有玩法入口。
 2. 给每位队员提供唯一的实例 ID 和一份角色配置。传入星魂加级前的技能等级。省略初始能量时沿用已有面板或试用值，`Some(0.)` 表示明确从零开始。飞霄和黄泉把选定的初值分别用于飞黄和残梦，随后关闭普通能量回复。
-3. 调用 `scene.install_lineup(&builds, team)?`。需要按留场下标安装装备时用 `install_lineup_with_equipment`。合成场景中保留陪练现有动作时用 `install_lineup_with_fixed_allies`。组装失败会保留原场景，比较不同阵容时从未组装的模板分别开始。
+3. 调用 `scene.install_lineup(&builds, team)?`。按阵容下标安装装备时用 `install_lineup_with_equipment`，回调接收场景副本和队员下标。合成场景中保留陪练现有动作时用 `install_lineup_with_fixed_allies`。组装失败会保留原场景，比较不同阵容时从未组装的模板分别开始。
 4. 将组装出的场景和种子交给 `battle_core::engine::simulate` 或 `BattleSession`。胜负、资源和触发顺序可参考[混编测试](../../../core/battle/tests/currency_wars/lineup.rs)和[安装冲突测试](../../../core/battle/tests/currency_wars/installation.rs)。
 
-苏乐达升星与整队安装都优先采用显式场格，其次采用已有玩法面板，缺省时取角色注册表的默认排。只有前台技能的玩法角色在后台保留身份和面板，用于羁绊计数，战果中标记为 `absent`。翡翠、不死途和寒鸦的后台形态放到前台时使用本体技能。运营上阵时，同一角色定义在前后台合计最多一人。前台白厄转化其他前台队员。手写场景出现两名前台白厄，或多名角色争用盗火行者的挑战进度时，组装失败。组装器按留场队员的原下标取装备。双龙吟的腾荒由调用方安排上阵，龙灵在战斗中召唤。
+苏乐达升星与整队安装都优先采用显式场格，其次采用已有玩法面板，缺省时取角色注册表的默认排。只有前台技能的玩法角色在后台保留身份和面板，用于羁绊计数，战果中标记为 `absent`。翡翠、不死途和寒鸦的后台形态放到前台时使用本体技能。运营上阵时，同一角色定义在前后台合计最多一人。前台白厄按其他前台队员的角色编号与星级获得临时薪火。队友保留原位、行动、装备与联动，白厄施放终结技时才按变身规则暂离。手写场景出现两名前台白厄，或多名角色争用盗火行者的挑战进度时，组装失败。组装器按参战队员的阵容下标取装备。双龙吟的腾荒由调用方安排上阵，龙灵在战斗中召唤。
 
 逐个安装阿格莱雅时，首次启用玩法面板也会为先前安装的本体衣匠补齐面板。已有独立面板的忆灵保留原配置。
 
@@ -44,7 +44,7 @@
 
 ## 光锥输入
 
-通过 `UnitDefinition.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/content/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。调用方提供静态面板，并在 [`UnitCatalog.light_cones`](../../../core/battle/src/content/assembly/units.rs) 中为每个使用的光锥编号提供一条 `LightConeRule`。前台按转化后的实际命途匹配，后台匹配 `LightConeTarget::Back`。匹配成功后，安装函数通过 [`UnitSetup`](../../../core/battle/src/content/assembly/unit_setup.rs) 登记被动效果。参见[装配回归用例](../../../core/battle/tests/units.rs)。
+通过 `UnitDefinition.light_cone` 传入可选的 [LightConeBuild](../../../core/battle/src/content/assembly/light_cone.rs)。编号使用非零的 `LightConeId`，叠影等级范围为 1 至 5。调用方提供静态面板，并在 [`UnitCatalog.light_cones`](../../../core/battle/src/content/assembly/units.rs) 中为每个使用的光锥编号提供一条 `LightConeRule`。前台按实际命途匹配，后台匹配 `LightConeTarget::Back`。匹配成功后，安装函数通过 [`UnitSetup`](../../../core/battle/src/content/assembly/unit_setup.rs) 登记被动效果。参见[装配回归用例](../../../core/battle/tests/units.rs)。
 
 ## 新增角色
 

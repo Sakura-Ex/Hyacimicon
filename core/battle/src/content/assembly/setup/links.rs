@@ -1,7 +1,5 @@
 use crate::content::characters::remembrance::cyrene::blessings;
-use crate::content::currency_wars::{
-    characters::destruction::phainon::entry as phainon, soulglad, twin_dragons,
-};
+use crate::content::currency_wars::{soulglad, twin_dragons};
 use crate::content::prelude::*;
 
 impl Scenario {
@@ -53,68 +51,6 @@ impl Scenario {
         lineup[i].stars += 1;
         m.characters.soulglad_applied = true;
         Ok(())
-    }
-
-    /// 在整队事务内清理转化者的配置。调用方用返回的原下标同步队员、配置和装备。
-    pub(in crate::content::assembly) fn convert_front_allies(
-        &mut self,
-        slots: &[Option<&CharacterBuild>],
-        team: &mut TeamBuild,
-    ) -> Result<Vec<usize>, String> {
-        let m = &mut self.mechanics;
-        let lengths_match = [
-            m.currency_wars.len(),
-            m.ally_positions.len(),
-            m.opening_ally_shield_percent.len(),
-            m.ally_damage_percent.len(),
-        ]
-        .into_iter()
-        .all(|len| len == 0 || len == slots.len());
-        let (converted, flame) = phainon::enter(
-            slots,
-            team.phainon_flame,
-            lengths_match,
-            |i| m.line_row(i),
-            |i| {
-                let unit = &self.allies[i];
-                (!unit.actions.is_empty() && !waiting(&unit.actions))
-                    || m.transformations.contains_key(&unit.id)
-                    || m.memosprites.iter().any(|s| s.owner == unit.id)
-                    || m.traditional_summons.iter().any(|s| s.owner == unit.id)
-                    || m.finale.as_ref().is_some_and(|star| star.owner == unit.id)
-            },
-        )?;
-        if converted.is_empty() {
-            return Ok(converted);
-        }
-        // 先固定原格号，再逆序删除。留场者的扩散距离仍按原格计算。
-        if m.ally_positions.is_empty() {
-            let mut next = [0; 2];
-            m.ally_positions = (0..slots.len())
-                .map(|i| {
-                    let row = m.ally_row(i);
-                    let slot = &mut next[usize::from(row == BattleRow::Back)];
-                    let position = BattlePosition::Line { row, slot: *slot };
-                    *slot += 1;
-                    position
-                })
-                .collect();
-        }
-        m.validate_positions(slots.len())?;
-        team.phainon_flame = flame;
-        for &i in converted.iter().rev() {
-            m.ally_positions.remove(i);
-            if !m.currency_wars.is_empty() {
-                m.currency_wars.remove(i);
-            }
-            if !m.ally_damage_percent.is_empty() {
-                m.ally_damage_percent.remove(i);
-            }
-            if !m.opening_ally_shield_percent.is_empty() {
-                m.opening_ally_shield_percent.remove(i);
-            }
-        }
-        Ok(converted)
     }
 
     pub(in crate::content::assembly) fn team_link_setup(
@@ -240,7 +176,7 @@ impl TeamLinkSetup<'_> {
         Ok(())
     }
 
-    /// 装配端从转化后保留的队员中取执行者和主体。饮月移到羁绊位后，腾荒仍持有充能。
+    /// 装配端从参战队员中取执行者和主体。饮月移到羁绊位后，腾荒仍持有充能。
     pub(in crate::content::assembly) fn bind_twin_dragons(
         &mut self,
         lineup: &[CharacterBuild],

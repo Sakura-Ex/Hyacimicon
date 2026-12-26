@@ -1,7 +1,7 @@
 //! 将账号面板、角色养成和装备规则组装成参战单位。
 //!
 //! 按原阵容顺序创建 [`UnitDefinition`]，连同 [`UnitCatalog`] 交给
-//! [`crate::model::Scenario::install_units`]。转化后用最终友方下标调用
+//! [`crate::model::Scenario::install_units`]。按友方下标调用
 //! [`crate::model::Scenario::unit_definition`] 读取装配记录。
 use super::*;
 use std::num::NonZeroU16;
@@ -85,7 +85,7 @@ pub struct UnitDefinition {
     /// 入场能量点数。缺省时通常使用实际形态的入场值，显式零值会保留。
     /// 指定值须有限且非负，准备参战角色时再检查实际形态的能量上限。
     pub initial_energy: Option<f64>,
-    /// 角色编号和本场养成。装配记录中的编号对应转化后实际安装的形态。
+    /// 角色编号和本场养成。装配记录中的编号对应实际安装的形态。
     pub character: CharacterConfig,
     /// 已装备的光锥。`None` 表示未装备，命途不符时保留装备记录。
     pub light_cone: Option<LightConeBuild>,
@@ -106,7 +106,7 @@ impl UnitDefinition {
         }
     }
 
-    /// 用转化前的阵容位置创建单位。留场队员在转化完成后统一重新编号。
+    /// 用阵容位置创建单位。组装全程沿用这个编号。
     pub(super) fn create_unit(&self, id: UnitId) -> Unit {
         Unit {
             id,
@@ -153,7 +153,7 @@ pub struct LightConeRule {
     pub name: &'static str,
     /// 与队员光锥编号匹配的目录键。
     pub id: LightConeId,
-    /// 按转化后的站位和形态判断被动是否生效。
+    /// 按站位和形态判断被动是否生效。
     pub target: LightConeTarget,
     /// 为每位匹配的持有者调用一次。按叠影等级登记被动，返回错误会撤销本次整队装配。
     pub install: fn(&mut UnitSetup<'_>, LightConeBuild) -> Result<(), String>,
@@ -184,7 +184,7 @@ pub struct RelicSetRule {
 
 /// 装配期间借用的光锥和套装规则表。全队都未装备时可用空的默认目录。
 ///
-/// 转化前逐人校验，每个穿戴的编号在对应表中须恰好匹配一条规则，包括命途不符的光锥。
+/// 安装前逐人校验，每个穿戴的编号在对应表中须恰好匹配一条规则，包括命途不符的光锥。
 /// 全队角色安装后，按最终友方下标逐人安装匹配的光锥，再按编号升序安装该人的套装。
 /// 全部成功后才绑定队伍联动。回调返回错误时丢弃场景副本，回调写入的外部状态由调用方处理。
 ///

@@ -1,7 +1,6 @@
 //! 4.7 S2 dfdfe3337，GridFightFrontSkill 1513029901..=1513029903。
 //! 费用和星级档位取自 GridFightRoleBasicInfo、GridFightRoleStar。
 use crate::content::prelude::{BattleRow, CharacterBuild};
-use currency_wars_rules::PHAINON_ROLE;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 
@@ -78,8 +77,7 @@ pub(crate) fn promotion(
             .enumerate()
             .any(|(i, b)| b.id == id && line_row(i) == Some(BattleRow::Front))
     };
-    // 白厄入场会把其他前台转为薪火，砂金此时没有入场天赋。
-    if !front(AVENTURINE_SP) || front(PHAINON_ROLE) {
+    if !front(AVENTURINE_SP) {
         return None;
     }
     let mut candidates: Vec<_> = lineup

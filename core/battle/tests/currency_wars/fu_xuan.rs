@@ -489,7 +489,7 @@ fn catalog_021_to_025_assembly_order_and_partial_install_rollback() {
         let mut s = template.clone();
         let mut callbacks = 0;
         assert!(s
-            .install_lineup_with_equipment(&builds[..4], TeamBuild::default(), |_, _, _| {
+            .install_lineup_with_equipment(&builds[..4], TeamBuild::default(), |_, _| {
                 callbacks += 1;
                 Ok(())
             })

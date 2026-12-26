@@ -72,7 +72,7 @@ impl Default for Traces {
     }
 }
 
-/// 将角色养成绑定到手写场景中转化前的队员。
+/// 将角色养成绑定到手写场景中队员。
 ///
 /// 按实例 ID 匹配，同一角色的多个实例须分别绑定。使用 [`crate::content::UnitDefinition`]
 /// 创建队员时，装配方自动生成绑定。
@@ -93,7 +93,7 @@ impl Default for Traces {
 /// ```
 #[derive(Clone, Debug)]
 pub struct CharacterBuild {
-    /// 转化前场景中的友方实例 ID。安装回调接收转化后的 ID。
+    /// 场景中的友方实例 ID，安装回调沿用该 ID。
     pub owner: UnitId,
     /// 该实例的养成，可通过绑定直接读写其字段。
     pub config: CharacterConfig,
@@ -243,11 +243,11 @@ pub enum MoonGame {
     Protagonist,
 }
 
-/// 所有队员引用均使用转化前的友方 ID。入场转化后，装配方统一重绑留场队员。
+/// 所有队员引用均使用场景中的友方 ID。
 #[derive(Clone, Debug, Default)]
 /// 运营层为本次整队装配提供的共享参数。
 ///
-/// 自动创建队员时，按转化前的阵容位置
+/// 自动创建队员时，按阵容位置
 /// 生成实例 ID。装配会消费这份输入，重试时可重新构造或预先克隆。
 pub struct TeamBuild {
     /// 账号世界等级。遐蝶在五级及以上按八十级计算新蕊上限，缺省时按在场最高等级推算。
@@ -283,7 +283,7 @@ pub struct TeamBuild {
     /// 以队员实例 ID 为键，记录运营确认的本场羁绊编号，含追加和未激活的羁绊。
     /// 直接组装时，未提供编号的队员仅享受无羁绊要求的增伤。
     pub member_traits: BTreeMap<UnitId, Vec<u32>>,
-    /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
+    /// 开场升星后、开拓银轨成员的总星级，含运营追加的羁绊。
     pub trailblaze_stars: Option<u32>,
     /// 本场已选的饮月分支，供角色和双龙吟联动读取。
     pub imbibitor_lunae: Vec<ImbibitorLunaePath>,
@@ -303,11 +303,11 @@ pub(crate) struct Team {
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
     pub elements: BTreeMap<UnitId, Element>,
-    /// 完成转化并确认参战后的角色星级与基础击破面板。
+    /// 参战角色星级与基础击破面板。
     pub stars: BTreeMap<UnitId, u8>,
     pub break_profiles: BTreeMap<UnitId, BreakDamage>,
     pub paths: BTreeMap<UnitId, CharacterPath>,
-    /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
+    /// 按参战队员统计，保留同编号装备的实际件数。
     pub equipment_ids: Vec<u32>,
     pub equipment_counts: BTreeMap<UnitId, usize>,
 }
@@ -344,7 +344,7 @@ impl Scenario {
         }
     }
 
-    /// 按转化前的 `owner` 匹配手写场景中的队员，按场景友方阵容顺序安装。
+    /// 按 `owner` 匹配手写场景中的队员，按场景友方阵容顺序安装。
     /// 队员动作应为空或为占位等待动作。缺失、重复、未知的绑定或已有其他动作都会导致装配失败。
     /// 输入 ID 依次分配给友方、按波次排列的敌人、已有忆灵和按主人排序的已有变身。
     /// 角色新增的忆灵排在已有忆灵之后，所有变身再按主人排序。手写规则随实例重绑。
@@ -364,7 +364,7 @@ impl Scenario {
     }
 
     /// 未列入 lineup 的队友沿用手写配置，随全队一起锁定。
-    /// 白厄转化的前台队友仍需提供编号和星级。绑定按实例 ID 匹配，失败时保留原场景。
+    /// 前台白厄按其他前台队员的编号和星级计算临时薪火，这些队员须提供养成配置。绑定按实例 ID 匹配，失败时保留原场景。
     pub fn install_lineup_with_fixed_allies(
         &mut self,
         lineup: &[CharacterBuild],
@@ -379,20 +379,19 @@ impl Scenario {
         )
     }
 
-    /// 一次组装完整阵容。入场转化后、安装角色前，为每位留场者应用装备。
-    /// 每位参战者调用一次，依次传入场景副本、最终友方下标和转化前的场景下标。
-    /// 原下标对应 `allies` 的顺序，绑定切片可按其他顺序提供。
+    /// 按场景中的友方顺序，在安装角色前为每位参战者调用一次装备回调。
+    /// 回调接收场景副本和队员在 `allies` 中的下标。角色配置切片可按其他顺序提供。
     /// 回调可调整面板和装备效果，须保留阵容身份、站位、参与资格、星魂、羁绊和普通装备件数。
     pub fn install_lineup_with_equipment(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
-        equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
+        mut equip: impl FnMut(&mut Self, usize) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.install_lineup_with_items(lineup, input, std::iter::once, equip)
+        self.install_lineup_with_items(lineup, input, |_| [()], |scene, i, ()| equip(scene, i))
     }
 
-    /// 按留场顺序从原阵容下标取出实际受益的装备，逐件应用到转化后的阵容位置。
+    /// 按参战队员的阵容下标取出装备，逐件应用到同一位置。
     /// 每位参战者调用一次 `items`，按迭代顺序将场景副本、最终下标和单件装备传给 `equip`。
     /// 每件完成后检查 [`Self::install_lineup_with_equipment`] 的阵容约束。
     /// 失败时停止迭代并回滚场景，回调在场景外产生的副作用保留。
@@ -414,7 +413,7 @@ impl Scenario {
 
     /// 在空友方阵容中按输入顺序创建单位，安装全队角色、光锥和遗器套装。
     ///
-    /// 传入非空的 [`crate::content::UnitDefinition`] 切片。先校验养成和装备目录，再处理转化，
+    /// 传入非空的 [`crate::content::UnitDefinition`] 切片。先校验养成和装备目录，再确定参战资格，
     /// 为参战者安装角色、光锥和套装，最后绑定队伍联动。成功后用 [`Self::unit_definition`] 查询。
     ///
     /// # 错误
@@ -436,7 +435,7 @@ impl Scenario {
         )
     }
 
-    /// 按转化前的场景下标为指定队员安装定义。其余队友沿用手写规则。
+    /// 按场景下标为指定队员安装定义。其余队友沿用手写规则。
     ///
     /// 保留原实例 ID，替换面板和初始生命，按定义或形态重新确定入场能量。
     /// 下标越界、重复指定队员或安装失败时保留原场景。成功后固定队友也随阵容一起锁定。
@@ -455,9 +454,9 @@ impl Scenario {
         )
     }
 
-    /// 在 [`Self::install_units`] 的转化和角色安装之间逐件应用运营装备。
+    /// 在 [`Self::install_units`] 的角色安装前逐件应用运营装备。
     ///
-    /// 仅对留场参战者按最终顺序调用 `items`，参数是转化前的输入下标。
+    /// 仅对参战者按阵容顺序调用 `items`，参数是输入下标。
     /// 按返回的迭代顺序调用 `equip`，传入场景副本、最终友方下标和装备。
     /// 每件都须保持 [`Self::install_lineup_with_equipment`] 的阵容约束。
     /// 失败时停止处理并回滚场景，闭包捕获的外部状态由调用方恢复。
@@ -537,7 +536,7 @@ impl Scenario {
         self.apply_soulglad_promotion(lineup, seed)
     }
 
-    /// 在场景副本上按本次整队输入覆盖羁绊，再执行转化、装备和角色安装。
+    /// 在场景副本上按本次整队输入覆盖羁绊，再安装装备和角色。
     /// 完整阵容与保留手写队友的阵容共用这一流程，失败时保留原场景。
     fn assemble_lineup<I: IntoIterator>(
         &mut self,
@@ -617,7 +616,7 @@ impl Scenario {
                 return Err(format!("invalid ally score for {id:?}"));
             }
         }
-        let mut retained: Vec<_> = (0..slots.len()).map(|i| (i, None)).collect();
+        let mut definitions = vec![None; slots.len()];
         for (n, build) in lineup.iter().enumerate() {
             let i = build.owner.index();
             let slot = slots
@@ -629,7 +628,7 @@ impl Scenario {
             build.validate()?;
             if let Some(&unit) = units.get(n) {
                 catalog.validate(unit)?;
-                retained[i].1 = Some(unit);
+                definitions[i] = Some(unit);
             }
         }
         if let LineupMode::Complete = mode {
@@ -675,23 +674,12 @@ impl Scenario {
                 panel.eidolons = build.eidolons;
             }
         }
-        let converted = scene.convert_front_allies(&slots, &mut team.input)?;
-        for &i in converted.iter().rev() {
-            scene.allies.remove(i);
-            retained.remove(i);
-        }
-        let identities = super::identity::Rebinding::new(slots.len(), &scene.allies);
-        if !converted.is_empty() {
-            // 配置可逆序传入，原装备仍按 retained 中的输入位置取出。
-            drop(slots);
-            lineup
-                .to_mut()
-                .retain_mut(|build| identities.rebind_build(build));
-            slots = vec![None; scene.allies.len()];
-            for build in lineup.iter() {
-                slots[build.owner.index()] = Some(build);
-            }
-        }
+        team.input.phainon_flame =
+            crate::content::currency_wars::characters::destruction::phainon::entry::battle_flame(
+                &slots,
+                team.input.phainon_flame,
+                |i| m.line_row(i),
+            )?;
         let mut registered = Vec::new();
         for (i, entry) in slots.iter().enumerate() {
             if let Some(build) = *entry {
@@ -731,7 +719,7 @@ impl Scenario {
                 registered.push((i, build, reg));
             }
         }
-        let entities = identities.bind(
+        let entities = super::identity::Entities::bind(
             scene,
             &mut team.input,
             registered.iter().map(|&(_, build, reg)| (build.owner, reg)),
@@ -740,11 +728,11 @@ impl Scenario {
             build.sync_equipment_count(&mut scene.mechanics);
         }
         let mut locked = None;
-        for (index, &(original, _)) in retained.iter().enumerate() {
+        for index in 0..slots.len() {
             if !scene.is_participant(index) {
                 continue;
             }
-            for item in items(original) {
+            for item in items(index) {
                 let guard = locked.get_or_insert_with(|| EquipmentLineup::capture(scene));
                 equip(scene, index, item)?;
                 guard.validate(scene)?;
@@ -776,7 +764,7 @@ impl Scenario {
         let mut units: Vec<_> = scene.allies.iter().map(|u| (u.id, None)).collect();
         for (i, build, reg) in registered {
             units[i].1 =
-                Some(catalog.install(scene, i, build, reg, retained[i].1, &mut after_install)?);
+                Some(catalog.install(scene, i, build, reg, definitions[i], &mut after_install)?);
         }
         scene.mechanics.characters.units = units;
         let mut links = scene.team_link_setup(&team);
@@ -796,7 +784,7 @@ impl Scenario {
     }
 }
 
-/// 首件装备生效前记录转化后的阵容。面板数值和其他变量仍可由装备调整。
+/// 首件装备生效前记录阵容。面板数值和其他变量仍可由装备调整。
 struct EquipmentLineup {
     members: Vec<(UnitId, Option<u64>)>,
     positions: Vec<BattlePosition>,
@@ -957,7 +945,6 @@ pub(crate) fn waiting(actions: &[Action]) -> bool {
 impl CharacterBuild {
     fn validate(&self) -> Result<(), String> {
         let l = self.levels;
-        // 前台转化可能消耗尚未实现技能的队员，仍须校验其养成。
         let growth = character_registration(self.id).map_or(registry::STANDARD, |r| r.growth);
         let max_stars = growth
             .max_stars

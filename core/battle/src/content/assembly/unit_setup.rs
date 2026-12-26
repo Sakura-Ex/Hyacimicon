@@ -1,5 +1,5 @@
 //! 角色、光锥和遗器套装共用的单位装配接口。
-//! 阵容转化后，装配方为每次安装提供 [`UnitSetup`]。回调通过 [`UnitSource`]
+//! 装配方为每次安装提供 [`UnitSetup`]。回调通过 [`UnitSource`]
 //! 识别来源，登记本场变量和监听器。完整装备示例见 [`crate::content::UnitCatalog`]。
 
 use super::*;
@@ -106,7 +106,7 @@ pub struct UnitSetup<'a> {
 }
 
 impl<'a> UnitSetup<'a> {
-    /// 使用转化后已确认参战的友方实例。
+    /// 使用已确认参战的友方实例。
     pub(super) fn new(
         source: UnitSource,
         unit: &'a Unit,
@@ -121,7 +121,7 @@ impl<'a> UnitSetup<'a> {
         }
     }
 
-    /// 持有者在转化后友方阵容中的位置。转化可能使它小于原阵容下标。
+    /// 持有者在友方阵容中的位置，与输入下标一致。
     pub fn index(&self) -> usize {
         self.owner().index()
     }

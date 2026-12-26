@@ -1328,7 +1328,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
 ];
 
 impl Team {
-    /// 按账号持有或试用参战资格安装一次月茧。转化后的队员与养成输入按同一下标对应，
+    /// 按账号持有或试用参战资格安装一次月茧。队员与养成输入按同一下标对应，
     /// 保留原始形态编号以区分基础遐蝶和共享基础编号的货币战争棋子。
     pub(super) fn install_global_skills(
         &self,

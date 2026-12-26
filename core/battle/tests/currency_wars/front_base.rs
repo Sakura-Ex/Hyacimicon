@@ -137,7 +137,7 @@ fn inactive_slots_do_not_act_receive_damage_or_trigger_defeat() {
 }
 
 #[test]
-fn only_two_backline_exceptions_are_rejected_before_phainon_conversion() {
+fn only_two_backline_exceptions_are_rejected_alongside_front_phainon() {
     for role in [604202, 141402] {
         let mut s = quantum_scene(
             vec![

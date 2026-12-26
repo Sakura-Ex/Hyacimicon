@@ -1,4 +1,4 @@
-//! 将手写场景的规则与实体一起移位。先按旧身份读取，再写入新键，防止覆盖尚未处理的队员。
+//! 过滤仅贡献羁绊的成员，并将手写规则中的附加实体引用绑定到最终编号。
 use super::*;
 
 impl Rebinding {
@@ -113,7 +113,7 @@ impl Rebinding {
         Ok(())
     }
 
-    /// 主人或主体被移除时整条监听失效，独立轴的筛选保持原样。
+    /// 主人或主体不参战时整条监听失效，独立轴的筛选保持原样。
     fn event(&self, event: &mut EventId) -> Result<bool, String> {
         match event {
             EventId::Unit(id) | EventId::Timer { owner: id, .. } => {

@@ -246,7 +246,7 @@ fn replay_preserves_loadouts_and_rejects_swapped_owners() {
 }
 
 #[test]
-fn transformation_reindexes_survivors_and_skips_removed_passives() {
+fn temporary_flame_keeps_each_owners_passives_and_slot() {
     use BattleRow::*;
     let mut s = raw(vec![], UnitId(3));
     s.mechanics.ally_positions = [(Front, 0), (Front, 1), (Back, 0)]
@@ -269,45 +269,23 @@ fn transformation_reindexes_survivors_and_skips_removed_passives() {
         },
     )
     .unwrap();
-    assert_eq!(seen, [(0, 1), (1, 2)]);
-    assert_eq!(
-        s.unit_definition(0)
-            .unwrap()
-            .light_cone
-            .unwrap()
-            .superimposition,
-        2
-    );
-    assert_eq!(
-        s.unit_definition(1)
-            .unwrap()
-            .light_cone
-            .unwrap()
-            .superimposition,
-        1
-    );
-    assert!(s.unit_definition(2).is_none());
-    // 原首位已移除，留场的两人使用新编号，均不应带有被移除者独有的套装 A。
-    assert!(s
-        .mechanics
-        .dynamic_values
-        .keys()
-        .copied()
-        .eq([UnitId(0), UnitId(1)]));
-    assert!(s
-        .mechanics
-        .dynamic_values
-        .values()
-        .all(|values| !values.contains_key(&"relic.1.stacks".into())));
-    assert_eq!(
-        s.mechanics.dynamic_values[&UnitId(0)][&"cone.stacks".into()],
-        2.
-    );
-    assert!(!s.mechanics.dynamic_values[&UnitId(1)].contains_key(&"cone.stacks".into()));
-    assert_eq!(
-        s.mechanics.dynamic_values[&UnitId(1)][&"relic.3.stacks".into()],
-        2.
-    );
+    assert_eq!(seen, [(0, 0), (1, 1), (2, 2)]);
+    for (i, rank) in [3, 2, 1].into_iter().enumerate() {
+        assert_eq!(
+            s.unit_definition(i)
+                .unwrap()
+                .light_cone
+                .unwrap()
+                .superimposition,
+            rank
+        );
+    }
+    let values = &s.mechanics.dynamic_values;
+    assert!(values[&UnitId(0)].contains_key(&"relic.1.stacks".into()));
+    assert!(!values[&UnitId(1)].contains_key(&"relic.1.stacks".into()));
+    close(values[&UnitId(1)][&"cone.stacks".into()], 2.);
+    assert!(!values[&UnitId(2)].contains_key(&"cone.stacks".into()));
+    close(values[&UnitId(2)][&"relic.3.stacks".into()], 2.);
     simulate(&s, 42).unwrap();
 }
 

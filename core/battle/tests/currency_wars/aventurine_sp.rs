@@ -295,7 +295,7 @@ fn soulglad_keeps_default_rows_when_creating_panels() {
 }
 
 #[test]
-fn soulglad_skips_capped_units_and_transformed_sources() {
+fn soulglad_skips_capped_units_and_still_triggers_beside_phainon() {
     for (role, stars) in [(100402, 4), (110502, 4), (121202, 3)] {
         let mut s = quantum_scene(
             vec![
@@ -326,7 +326,7 @@ fn soulglad_skips_capped_units_and_transformed_sources() {
         CharacterBuild::new(UnitId(2), 100402),
     ];
     s.apply_soulglad(&mut lineup, 42).unwrap();
-    assert_eq!(lineup[2].stars, 1);
+    assert_eq!(lineup[2].stars, 2);
 }
 
 #[test]

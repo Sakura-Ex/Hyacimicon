@@ -297,7 +297,7 @@ fn thief_lowers_weighted_victory_threshold_without_a_kill() {
     }
 }
 #[test]
-fn front_phainon_converts_allies_regardless_of_the_back_owners_index() {
+fn front_phainon_keeps_allies_regardless_of_the_back_owners_index() {
     use BattleRow::{Back, Front};
     for reverse in [false, true] {
         let (back, front) = if reverse {
@@ -327,8 +327,8 @@ fn front_phainon_converts_allies_regardless_of_the_back_owners_index() {
         let error = super::rejected_install(&mut s, |s| s.install_lineup(&lineup, thief(0)));
         assert!(error.contains("conflicting challenge reduction"), "{error}");
         s.install_lineup(&lineup, TeamBuild::default()).unwrap();
-        assert_eq!(s.allies.len(), 2);
-        assert!(s.allies.iter().all(|u| u.id != fox));
+        assert_eq!(s.allies.len(), 3);
+        assert_eq!(s.allies[2].id, fox);
         assert_eq!(
             s.unit_definition(back.index()).unwrap().character.id,
             140802
@@ -361,15 +361,43 @@ fn a_back_owner_cannot_hide_two_front_phainon_owners() {
 }
 
 #[test]
-fn temporary_flame_added_to_permanent_without_installing_absent_ally() {
+fn temporary_flame_preserves_front_ally_actions_and_only_counts_front_stars() {
+    use BattleRow::{Back, Front};
+    for (row, bonus) in [(Front, 8.), (Back, 0.)] {
+        let mut s = raw(Front, 1);
+        s.mechanics.ally_positions[1] = BattlePosition::Line { row, slot: 1 };
+        s.allies[1].stats.speed = 300.;
+        let mut healer = super::build_at(OTHER, 110502, Some(0.));
+        healer.stars = 2;
+        let positions = s.mechanics.ally_positions.clone();
+        s.install_lineup(&[healer, build(140802)], thief(10))
+            .unwrap();
+        assert_eq!(s.mechanics.ally_positions, positions);
+        close(
+            s.mechanics.currency_wars[0].damage_bonus,
+            0.02 * (10. + bonus),
+        );
+        if row == Front {
+            s.max_actions = 1;
+            let enemy = s.waves[0][0].id;
+            let r = super::play(&s, &[(1, ActionKind::Basic, Some(enemy))]);
+            close(state(&r, OTHER).energy, 20.);
+            assert!(state(&r, enemy).hp < 1e6);
+            assert!(!state(&r, PHAINON).absent && !state(&r, OTHER).absent);
+        }
+    }
+}
+
+#[test]
+fn temporary_flame_adds_to_permanent_and_preserves_the_ally_and_sprite() {
     let mut s = raw(BattleRow::Front, 1);
     s.install_lineup(
         &[CharacterBuild::new(OTHER, 140202), build(140802)],
         thief(10),
     )
     .unwrap();
-    assert_eq!(s.allies.len(), 1);
-    assert!(s.mechanics.memosprites.is_empty());
+    assert_eq!(s.allies.len(), 2);
+    assert_eq!(s.mechanics.memosprites[0].owner, OTHER);
     close(s.mechanics.currency_wars[0].damage_bonus, 0.36);
     close(s.mechanics.traditional_summons[0].speed, 236.);
     assert!(simulate(&s, 42).is_ok());
@@ -704,7 +732,7 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
         }
         let r = simulate(&s, 42).unwrap();
         if !back {
-            let khaslana = UnitId(2);
+            let khaslana = s.mechanics.transformations[&PHAINON].entity_id;
             close(
                 state(&r, khaslana).dynamic_values[&"fire_thief.stolen".into()],
                 3.,
@@ -732,9 +760,8 @@ fn front_e6_prefers_current_hp_instead_of_backline_max_hp() {
     close(loss(&after, 0) - loss(&before, 0), damage * 0.36);
 }
 #[test]
-fn conversion_keeps_terra_and_trait_counts_without_recreating_moon() {
+fn temporary_flame_preserves_twin_dragons_and_equipment_slots() {
     let (moon, owner, companion) = (UnitId(0), UnitId(1), UnitId(2));
-    let retained_companion = UnitId(1);
     use BattleRow::{Back, Front};
     let mut s = super::quantum_scene(
         vec![
@@ -764,20 +791,18 @@ fn conversion_keeps_terra_and_trait_counts_without_recreating_moon() {
             CharacterBuild::new(companion, 141402),
         ],
         t,
-        |scene, current, original| {
-            equipped.push((scene.allies[current].id, current, original));
+        |scene, current| {
+            equipped.push((scene.allies[current].id, current));
             Ok(())
         },
     )
     .unwrap();
-    assert_eq!(equipped, [(PHAINON, 0, 1), (retained_companion, 1, 2)]);
-    assert_eq!(s.allies[0].id, PHAINON);
+    assert_eq!(equipped, [(moon, 0), (owner, 1), (companion, 2)]);
     assert_eq!(s.mechanics.trait_status[1].members, 2);
-    assert_eq!(s.allies.len(), 2);
-    assert_eq!(s.allies[1].id, retained_companion);
-    close(s.mechanics.currency_wars[0].damage_bonus, 0.12);
+    assert_eq!(s.allies.len(), 3);
+    close(s.mechanics.currency_wars[1].damage_bonus, 0.12);
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, retained_companion)
+    assert!(state(&r, companion)
         .dynamic_values
         .contains_key(&"twin_dragons.charge".into()));
 }
@@ -818,12 +843,12 @@ fn transformation_speed_and_e2_extra_turn_use_separate_clocks() {
 }
 #[test]
 fn front_transformation_ends_thief_and_preserves_unspent_challenge_reduction() {
-    let khaslana = UnitId(2);
     let mut s = raw(BattleRow::Front, 1);
     let mut b = build(140802);
     b.initial_energy = Some(12.);
-    s.install_lineup(&[b, CharacterBuild::new(OTHER, 100502)], thief(0))
+    s.install_lineup(&[b, super::build_at(OTHER, 110502, Some(0.))], thief(0))
         .unwrap();
+    let khaslana = s.mechanics.transformations[&PHAINON].entity_id;
     s.max_av = 2000.;
     s.max_actions = 60;
     s.waves[0][0].stats.max_hp = 1e10;
@@ -1155,12 +1180,16 @@ fn active_thief_uses_replacements_live_progress_for_victory() {
         .unwrap();
     s.max_actions = 4;
     s.waves[0][0].initial_hp = 1.;
-    s.mechanics.challenge_weights = [(UnitId(1), 97), (UnitId(2), 3)].into();
+    s.mechanics.challenge_weights = [(s.waves[0][0].id, 97), (s.waves[0][1].id, 3)].into();
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.termination, Termination::ChallengeProgressReached);
-    assert!(state(&r, UnitId(2)).alive && !state(&r, KHASLANA).absent);
+    assert!(
+        state(&r, s.waves[0][1].id).alive
+            && !state(&r, s.mechanics.transformations[&PHAINON].entity_id).absent
+    );
     close(
-        state(&r, KHASLANA).dynamic_values[&"fire_thief.stolen".into()],
+        state(&r, s.mechanics.transformations[&PHAINON].entity_id).dynamic_values
+            [&"fire_thief.stolen".into()],
         3.,
     );
 }
@@ -1517,7 +1546,7 @@ fn automatic_return_restores_only_the_controlled_summon_to_phainon() {
     let mut s = raw(BattleRow::Front, 1);
     let mut b = build(140802);
     b.initial_energy = Some(12.);
-    s.install_lineup(&[b, CharacterBuild::new(OTHER, 100502)], thief(0))
+    s.install_lineup(&[b, super::build_at(OTHER, 110502, Some(0.))], thief(0))
         .unwrap();
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "companion".into(),
@@ -1533,7 +1562,10 @@ fn automatic_return_restores_only_the_controlled_summon_to_phainon() {
     s.waves[0][0].initial_hp = 1e10;
     s.max_actions = 4;
     let entering = simulate(&s, 42).unwrap();
-    assert_eq!(entering.summon_axes[0].owner, UnitId(2));
+    assert_eq!(
+        entering.summon_axes[0].owner,
+        s.mechanics.transformations[&PHAINON].entity_id
+    );
     assert!(entering.summon_axes[0].present);
     assert_eq!(entering.summon_axes[1].owner, PHAINON);
     assert!(!entering.summon_axes[1].present);
@@ -1550,17 +1582,18 @@ fn active_thief_cannot_claim_a_reserve_as_a_defeated_enemy() {
     let mut s = raw(BattleRow::Front, 2);
     let mut b = build(140802);
     b.initial_energy = Some(12.);
-    s.install_lineup(&[b, CharacterBuild::new(OTHER, 100502)], thief(0))
+    s.install_lineup(&[b, super::build_at(OTHER, 110502, Some(0.))], thief(0))
         .unwrap();
     s.max_actions = 4;
     s.mechanics.queue_capacity = Some(1);
-    s.mechanics.challenge_weights = [(UnitId(1), 3), (UnitId(2), 97)].into();
+    s.mechanics.challenge_weights = [(s.waves[0][0].id, 3), (s.waves[0][1].id, 97)].into();
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.termination, Termination::ActionLimit);
-    assert!(state(&r, UnitId(1)).alive);
-    assert!(!r.units.iter().any(|u| u.id == UnitId(2)));
+    assert!(state(&r, s.waves[0][0].id).alive);
+    assert!(!r.units.iter().any(|u| u.id == s.waves[0][1].id));
     close(
-        state(&r, KHASLANA).dynamic_values[&"fire_thief.stolen".into()],
+        state(&r, s.mechanics.transformations[&PHAINON].entity_id).dynamic_values
+            [&"fire_thief.stolen".into()],
         6.,
     );
 }

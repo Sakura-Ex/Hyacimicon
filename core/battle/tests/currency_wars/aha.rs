@@ -88,13 +88,13 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
             moment: Some(m),
             ..Default::default()
         },
-        |_, i, original| {
-            equipped.push((i, original));
+        |_, i| {
+            equipped.push(i);
             Ok(())
         },
     )
     .unwrap();
-    assert_eq!(equipped, [(0, 0)]);
+    assert_eq!(equipped, [0]);
     assert!(s
         .mechanics
         .aha_moment
@@ -136,7 +136,7 @@ fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_instal
     let before = format!("{s:?}");
     for (partial, missing) in [(&lineup[..1], UnitId(1)), (&lineup[1..], UnitId(0))] {
         assert_eq!(
-            s.install_lineup_with_equipment(partial, team(UnitId(1)), |_, _, _| panic!(
+            s.install_lineup_with_equipment(partial, team(UnitId(1)), |_, _| panic!(
                 "partial equipment"
             ))
             .unwrap_err(),
@@ -187,7 +187,7 @@ fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_instal
     assert_eq!(format!("{s:?}"), format!("{reversed:?}"));
     let installed = format!("{s:?}");
     assert_eq!(
-        s.install_lineup_with_equipment(&lineup, team(UnitId(1)), |_, _, _| panic!(
+        s.install_lineup_with_equipment(&lineup, team(UnitId(1)), |_, _| panic!(
             "repeated equipment"
         ))
         .unwrap_err(),
@@ -209,7 +209,7 @@ fn fixed_allies_reject_reinstallation_in_all_modes() {
         .install_lineup_with_fixed_allies(&builds, TeamBuild::default())
         .is_err());
     assert!(s
-        .install_lineup_with_equipment(&builds, TeamBuild::default(), |_, _, _| panic!(
+        .install_lineup_with_equipment(&builds, TeamBuild::default(), |_, _| panic!(
             "locked lineup"
         ))
         .is_err());

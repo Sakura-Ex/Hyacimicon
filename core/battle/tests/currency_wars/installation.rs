@@ -605,25 +605,21 @@ fn equipment_can_adjust_stats_but_cannot_replace_a_retained_member() {
     let replacement = UnitId(s.allies.len() + s.waves[0].len());
     for corrupt in 0..4 {
         super::rejected_install(&mut s, |s| {
-            s.install_lineup_with_equipment(
-                &lineup,
-                super::elation_team(100.),
-                |scene, i, original| {
-                    assert_eq!((i, original), (0, 0));
-                    match corrupt {
-                        0 => scene.allies.swap(0, 1),
-                        1 => scene.allies[1].id = AHA,
-                        2 => scene.allies[1].id = replacement,
-                        _ => {
-                            scene.allies.pop();
-                        }
+            s.install_lineup_with_equipment(&lineup, super::elation_team(100.), |scene, i| {
+                assert_eq!(i, 0);
+                match corrupt {
+                    0 => scene.allies.swap(0, 1),
+                    1 => scene.allies[1].id = AHA,
+                    2 => scene.allies[1].id = replacement,
+                    _ => {
+                        scene.allies.pop();
                     }
-                    Ok(())
-                },
-            )
+                }
+                Ok(())
+            })
         });
     }
-    s.install_lineup_with_equipment(&lineup, super::elation_team(100.), |scene, i, _| {
+    s.install_lineup_with_equipment(&lineup, super::elation_team(100.), |scene, i| {
         scene.allies[i].stats.attack += 12.;
         Ok(())
     })

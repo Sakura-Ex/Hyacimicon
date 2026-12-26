@@ -1,5 +1,4 @@
-//! 入场时一次确定队员、各波敌人、忆灵和变身实体的身份。
-//! 转化前的编号只用于读取输入。安装回调看到的都是留场后的编号。
+//! 友方和敌方沿用场景编号。角色新增忆灵时，按最终实体顺序调整变身引用。
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,30 +10,13 @@ pub(super) struct Entities {
     pub(super) transformations: BTreeMap<UnitId, UnitId>,
 }
 
-/// 按转化前的单位表顺序记录去向。移除的队员没有后继，未参战者只保留阵容位置。
-pub(super) struct Rebinding {
+/// 仅羁绊成员保留位置但不参与战斗。新增实体可能改变手写变身在表中的下标。
+struct Rebinding {
     input_allies: usize,
     ids: Vec<Option<UnitId>>,
 }
 
 impl Rebinding {
-    pub(super) fn new(input_allies: usize, retained: &[Unit]) -> Self {
-        let mut ids = vec![None; input_allies];
-        for (index, unit) in retained.iter().enumerate() {
-            ids[unit.id.index()] = Some(UnitId(index));
-        }
-        Self { input_allies, ids }
-    }
-
-    /// 调用前已按原始阵容检查配置下标和重复绑定。
-    pub(super) fn rebind_build(&self, build: &mut CharacterBuild) -> bool {
-        let Some(owner) = self.ids[build.owner.index()] else {
-            return false;
-        };
-        build.owner = owner;
-        true
-    }
-
     fn lookup(&self, old: UnitId) -> Result<Option<UnitId>, String> {
         self.ids
             .get(old.index())
@@ -99,13 +81,6 @@ impl Rebinding {
             }
         }
         let m = &mut scene.mechanics;
-        for (index, unit) in scene.allies.iter_mut().enumerate() {
-            let old = unit.id;
-            unit.id = UnitId(index);
-            if m.roster_only.contains(&index) {
-                self.ids[old.index()] = None;
-            }
-        }
         if let Some(owner) = team.initiator {
             team.initiator = self.lookup(owner)?;
         }
@@ -144,51 +119,36 @@ impl Rebinding {
                 self.map(&mut designation.elements)?;
             }
         }
-        let characters = &mut m.characters;
-        self.map(&mut characters.links)?;
-        #[cfg(feature = "diagnostics")]
-        self.map(&mut characters.names)?;
-        if let Some((owner, _)) = &mut characters.aventurine_sp {
-            *owner = self.required(*owner)?;
-        }
-        if let Some((owner, _)) = &mut characters.silver_wolf_999 {
-            *owner = self.required(*owner)?;
-        }
-        if let Some((owner, _)) = &mut characters.evanescia {
-            *owner = self.required(*owner)?;
-        }
-        if let Some(kit) = &mut characters.yao_guang {
-            kit.owner = self.required(kit.owner)?;
-            self.map(&mut kit.ally_elements)?;
-        }
         Ok(())
     }
+}
 
+impl Entities {
     /// 在首个角色回调前分配全队实体。保留手写忆灵的顺序，新增忆灵按安装顺序追加。
     /// 已有变身与新增变身一起按主人排序，因此插入忆灵也会移动手写变身及其关联规则。
     pub(super) fn bind(
-        mut self,
         scene: &mut Scenario,
         team: &mut TeamBuild,
         registered: impl Iterator<Item = (UnitId, &'static CharacterRegistration)>,
     ) -> Result<Entities, String> {
-        self.bind_allies(scene, team)?;
+        let input_allies = scene.allies.len();
+        let mut next = input_allies
+            + scene.waves.iter().map(Vec::len).sum::<usize>()
+            + scene.mechanics.memosprites.len();
+        let mut refs = Rebinding {
+            input_allies,
+            ids: (0..input_allies)
+                .map(|i| scene.is_participant(i).then_some(UnitId(i)))
+                .collect(),
+        };
+        refs.bind_allies(scene, team)?;
         let m = &mut scene.mechanics;
-        for (old, form) in std::mem::take(&mut m.transformations) {
-            m.transformations.insert(self.required(old)?, form);
+        let mut forms = BTreeSet::new();
+        for &owner in m.transformations.keys() {
+            forms.insert(refs.required(owner)?);
         }
-        let mut forms: BTreeSet<_> = m.transformations.keys().copied().collect();
-        let mut next = scene.allies.len();
-        for unit in scene
-            .waves
-            .iter_mut()
-            .flatten()
-            .chain(m.memosprites.iter_mut().map(|s| &mut s.unit))
-        {
-            unit.id = UnitId(next);
-            self.ids.push(Some(unit.id));
-            next += 1;
-        }
+        refs.ids
+            .extend((input_allies..next).map(|i| Some(UnitId(i))));
         let mut memosprites = BTreeMap::new();
         for (owner, reg) in registered {
             if reg.path == Some(CharacterPath::Remembrance) {
@@ -208,15 +168,15 @@ impl Rebinding {
         // 输入表中已有的变身占据原有编号。角色新增实体的预引用接在手写实体之后。
         for (&owner, form) in &mut m.transformations {
             form.entity_id = transformations[&owner];
-            self.ids.push(Some(form.entity_id));
+            refs.ids.push(Some(form.entity_id));
         }
-        self.ids.extend(memosprites.values().copied().map(Some));
+        refs.ids.extend(memosprites.values().copied().map(Some));
         for (&owner, &id) in &transformations {
             if !m.transformations.contains_key(&owner) {
-                self.ids.push(Some(id));
+                refs.ids.push(Some(id));
             }
         }
-        self.bind_rules(scene)?;
+        refs.bind_rules(scene)?;
         Ok(Entities {
             memosprites,
             transformations,
