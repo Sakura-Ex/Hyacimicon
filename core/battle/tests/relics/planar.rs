@@ -438,3 +438,37 @@ fn bone_collection_shares_the_wearers_live_max_hp_threshold() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
 }
+
+#[test]
+fn giant_tree_heals_at_the_highest_live_wearer_speed_tier() {
+    // 穿戴者先治疗自己，再变速。忆灵随后治疗同一目标，自身 300 速度不决定档位。
+    for (start, changed, total) in [
+        (134., 135., 212.),
+        (135., 179., 224.),
+        (179., 180., 232.),
+        (180., 134., 220.),
+        (181., 181., 240.),
+    ] {
+        let account = trial(
+            "synthetic-outer",
+            "320",
+            100.,
+            &[(Attribute::Speed, start - 106.)],
+        );
+        let heal = Effect::Heal {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            target: Target::AllyLowestHp,
+        };
+        let mut s = with_sprite(&account, heal);
+        let owner = &mut s.allies[0];
+        close(owner.stats.speed, start);
+        owner.initial_hp = 500.;
+        owner.actions[0].effects.push(Effect::Speed {
+            value: changed,
+            target: Target::SelfUnit,
+        });
+        close(state(&settle(&s), UnitId(0)).hp, 500. + total);
+    }
+}

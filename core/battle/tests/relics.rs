@@ -74,6 +74,7 @@ fn trial(outer: &str, planar: &str, speed: f64, stats: &[(Attribute, f64)]) -> P
         ("305", 2, Attribute::CritDamage, 0.16),
         ("105", 2, Attribute::PhysicalDamageBoost, 0.10),
         ("104", 2, Attribute::IceDamageBoost, 0.10),
+        ("320", 2, Attribute::SpeedPercent, 0.06),
         ("319", 2, Attribute::HpPercent, 0.12),
     ] {
         data.set_properties
@@ -376,6 +377,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("106", 2..=4),
         ("105", 4..=4),
         ("104", 4..=4),
+        ("320", 2..=2),
         ("319", 2..=2),
     ] {
         for pieces in 0..=*active_counts.end() {

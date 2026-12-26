@@ -168,6 +168,7 @@ fn opening(scene: &mut Scenario, owner: UnitId, priority: EnterBattle, effects: 
 
 impl RelicLoadout<'_> {
     /// 在阵容确定后，按完整友方阵容下标登记套装，未参战的队员跳过。
+    /// 带忆灵的角色先登记忆灵模板，使套装状态只传给自己的忆灵。
     ///
     /// # 错误
     ///

@@ -6,7 +6,7 @@
 
 1. 调用 `character.relics.set_counts(&account.owned_relics)?`，保留当前角色实际生效的套装编号和件数。四件套同时享有二件属性，散件不会补齐档位。
 2. 将生命上限、攻击力、防御力和速度的面板总值写入单位的 `Stats`。暴击率和暴击伤害沿用账号比率。按下表传递其余属性，并为单位设置实际能量上限 `Unit.max_energy`。
-3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。阵容确定后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
+3. 用件数和账号的完整能量恢复倍率（无加成为 1.0）、效果命中加成（50% 填 0.5）构造 [`RelicLoadout`](../../../core/battle/src/relics.rs)。确定阵容并填好忆灵模板后，对每名穿戴者调用一次 `loadout.install(&mut scene, index)?`。下标遵循[完整阵容顺序](../../../core/battle/src/model/identity.rs)，只上阵未参战者跳过。
 4. 将装配好的场景交给 `BattleSession`。回读已装配的场景直接运行。单独登记过客的 `install_passerby` 已包含在整套装配中，重复登记会多发战技点。
 
 | 账号面板 | 战斗入口 | 计算口径 |
@@ -16,6 +16,8 @@
 | `elemental_damage_boost` | `ElementProfile.damage_bonus` | 按穿戴者和元素写入。 |
 | `break_effect` | `BreakDamage.break_effect` | 削韧动作读取穿戴者的击破特攻。 |
 | `elation` | `AhaMoment.elation` | 启用阿哈时刻时按穿戴者编号写入。 |
+
+穿戴者与忆灵共享的套装效果由装配登记到 `Mechanics.memosprite_status_links`，按模板的 `owner` 关联。忆灵入场时接收对应效果，不要再把同一份加成计入忆灵面板或属性继承。
 
 ## 已接入的效果
 
@@ -44,6 +46,7 @@
 | [329 神的瞬息欢愉](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1924-L1947) | 二件速度 +6% | 首波开战时，欢愉度 ≥40% 则穿戴者行动提前 40%。 | [Ability53291](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip47.json#L415) |
 | [303 泛银河商业公司](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L458-L481) | 二件效果命中 +10% | 将基本区效果命中的 25% 转为攻击力百分比，最高 25%，按攻击力白值加算。 | [Ability53031](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/RelicAbility.json#L3759) |
 | [319 谧宁拾骨地](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1305-L1328) | 二件生命上限 +12% | 穿戴者当前生命上限 ≥5000 时，自己和自己的忆灵暴击伤害 +28%。生命上限降回门槛以下时同时失效。 | [Ability53191](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip31.json#L808) |
+| [320 渊思寂虑的巨树](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/ExcelOutput/RelicSetSkillConfig.json#L1330-L1359) | 二件速度 +6% | 穿戴者当前速度 ≥135、≥180 时，自己和自己的忆灵分别获得 12%、20% 的治疗量加成，只取最高档。 | [Ability53201](https://github.com/DimbreathBot/TurnBasedGameData/blob/dde48a7383175f4f12782d145f57c3054d3a5c93/Config/ConfigAbility/Equip/Equip31.json#L1053) |
 
 猎人和乐队都在技能效果开始前获得增益，重复施放时刷新。当前在穿戴者的每个自然回合结束时扣 1 回合。配置未指明到期阶段，插入动作及后续普攻能享受几次增益仍需实战确认。
 

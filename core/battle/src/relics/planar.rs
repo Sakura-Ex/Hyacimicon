@@ -48,6 +48,14 @@ fn threshold_value(value: Expression, minimum: f64, bonus: f64) -> Expression {
     }
 }
 
+/// 两档速度加成只取当前生效的较高一档。每个元组依次为速度门槛和加成。
+fn speed_tiers(low: (f64, f64), high: (f64, f64)) -> Expression {
+    Expression::Maximum {
+        left: Box::new(threshold(Attribute::Speed, low.0, low.1)),
+        right: Box::new(threshold(Attribute::Speed, high.0, high.1)),
+    }
+}
+
 fn live(target: Attribute, value: Expression) -> PropertyChange {
     PropertyChange {
         property: Property::Conversion {
@@ -64,6 +72,7 @@ pub(super) struct PlanarBuffs {
     differentiator: Option<String>,
     sigonia: Option<String>,
     bone: Option<String>,
+    tree: Option<String>,
     institute: Option<String>,
 }
 
@@ -92,6 +101,7 @@ impl RelicLoadout<'_> {
             differentiator: personal("305")?,
             sigonia: personal("313")?,
             bone: personal("319")?,
+            tree: personal("320")?,
             institute: personal("328")?,
         })
     }
@@ -156,6 +166,11 @@ impl RelicLoadout<'_> {
         if let Some(id) = buffs.bone {
             let bonus = threshold_value(Expression::MaxHp, 5000.0, 0.28);
             share_with_memosprite(scene, owner, id, live(Attribute::CritDamage, bonus))?;
+        }
+        // 渊思寂虑的巨树
+        if let Some(id) = buffs.tree {
+            let bonus = speed_tiers((135.0, 0.12), (180.0, 0.20));
+            share_with_memosprite(scene, owner, id, live(Attribute::HealingBonus, bonus))?;
         }
         // 寰宇生研院只在角色开战增益阶段读取能量上限。系数保留套装表原值。
         if let Some(id) = buffs.institute {
@@ -241,10 +256,7 @@ impl RelicLoadout<'_> {
         if self.counts.get("311") == Some(&2) {
             properties.push(live(
                 Attribute::DamageBonus,
-                Expression::Maximum {
-                    left: Box::new(threshold(Attribute::Speed, 135.0, 0.12)),
-                    right: Box::new(threshold(Attribute::Speed, 160.0, 0.18)),
-                },
+                speed_tiers((135.0, 0.12), (160.0, 0.18)),
             ));
         }
         Ok(())
