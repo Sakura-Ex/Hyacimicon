@@ -1077,6 +1077,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err(format!("unknown protection modifier {id}"));
             }
         }
+        for id in rules.attack_damage_shares.keys() {
+            if !rules.damage_shares.contains_key(id) {
+                return Err(format!("missing damage share for attack protection {id}"));
+            }
+        }
         for id in &rules.heal_first_death_guards {
             if !rules.death_guards.contains_key(id) {
                 return Err(format!("heal-first order for unknown death guard {id}"));

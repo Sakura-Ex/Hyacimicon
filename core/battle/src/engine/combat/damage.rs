@@ -1,6 +1,7 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use super::DamageSequence;
 use crate::engine::*;
+use crate::model::AttackShareRecipient;
 mod dots;
 mod segment;
 pub(in crate::engine) use segment::DamageBatch;
@@ -11,7 +12,17 @@ enum DamageOrigin {
         counts_as_hit: bool,
     },
     /// 保留原目标，后续回调使其退场时一并取消旧生命的分摊。
-    Shared(UnitId),
+    Shared {
+        original: UnitId,
+        recipient: Option<AttackShareRecipient>,
+    },
+}
+
+impl state::CombatUnit<'_> {
+    fn can_receive_share(&self, recipient: Option<AttackShareRecipient>) -> bool {
+        self.alive()
+            || (recipient == Some(AttackShareRecipient::AliveOrPendingZero) && self.pending_zero)
+    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -416,7 +427,11 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn damage_distribution(&self, victim: UnitId) -> Vec<(UnitId, f64)> {
+    fn damage_distribution(
+        &self,
+        attacker: UnitId,
+        victim: UnitId,
+    ) -> Vec<(UnitId, f64, Option<AttackShareRecipient>)> {
         let rules = &self.input.mechanics;
         if rules.damage_shares.is_empty() && rules.team_damage_shares.is_empty() {
             return Vec::new();
@@ -424,13 +439,23 @@ impl<F: DamageFormula> State<'_, F> {
         for m in &self.units[victim.index()].modifiers.instances {
             let source = m.state.source;
             let id = m.state.id;
-            if !self.units[source.index()].alive() {
-                continue;
-            }
-            if let Some(ratio) = self.modifier_index[id].share {
-                if victim != source {
-                    return vec![(source, ratio)];
+            let rule = &self.modifier_index[id];
+            let guard = &self.units[source.index()];
+            if let Some(ratio) = rule.share {
+                // 受击名单由攻击帧维护。嵌套攻击使用自己的名单，持续伤害不继承外层资格。
+                let eligible = rule.attack_share.is_none()
+                    || (self.damage_attack_type != Some(AttackType::Dot)
+                        && self.attack.is_current(attacker, self.event_depth)
+                        && self.attack.snapshot.is_some()
+                        && !self.attack.completed
+                        && attacker != victim
+                        && self.attack.targets.contains(&victim));
+                if victim != source && eligible && guard.can_receive_share(rule.attack_share) {
+                    return vec![(source, ratio, rule.attack_share)];
                 }
+            }
+            if !guard.alive() {
+                continue;
             }
             let Some(priority) = self.modifier_index[id].team_share else {
                 continue;
@@ -450,7 +475,7 @@ impl<F: DamageFormula> State<'_, F> {
                             .iter()
                             .any(|other| other.state.source == source && other.state.id == id)
                 })
-                .map(|(i, _)| (i, 0.))
+                .map(|(i, _)| (i, 0., None))
                 .collect();
             let first = |i: UnitId| {
                 matches!(
@@ -460,8 +485,8 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let count = team.len() as f64;
             let priority =
-                priority.filter(|_| first(victim) || team.iter().any(|&(i, _)| first(i)));
-            for (i, ratio) in &mut team {
+                priority.filter(|_| first(victim) || team.iter().any(|&(i, _, _)| first(i)));
+            for (i, ratio, _) in &mut team {
                 *ratio = match priority {
                     Some(weight) if first(*i) => weight,
                     Some(weight) => (1. - weight) / count,
@@ -505,22 +530,26 @@ impl<F: DamageFormula> State<'_, F> {
         )? {
             return Ok(());
         }
-        let mut shares = self.damage_distribution(victim);
+        let mut shares = self.damage_distribution(source, victim);
         let mut remaining = 1.0_f64;
-        for (target, ratio) in &mut shares {
+        for (target, ratio, _) in &mut shares {
             remaining -= *ratio;
             *ratio *= recalculate(self, *target, hit)?;
         }
         hit.amount *= remaining.max(0.);
-        for (target, amount) in shares {
-            if amount > 0. && self.units[target.index()].alive() {
+        for (target, amount, recipient) in shares {
+            let guard = &self.units[target.index()];
+            if amount > 0. && guard.can_receive_share(recipient) {
                 self.stage_hit(
                     batch,
                     source.into(),
                     target,
                     action,
                     DamageResult { amount, ..*hit },
-                    DamageOrigin::Shared(victim),
+                    DamageOrigin::Shared {
+                        original: victim,
+                        recipient,
+                    },
                 )?;
             }
         }
@@ -874,7 +903,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
         match origin {
             DamageOrigin::Direct => {}
-            DamageOrigin::Shared(_) => {
+            DamageOrigin::Shared { .. } => {
                 report.shared = true;
                 report.counts_as_hit = false;
             }

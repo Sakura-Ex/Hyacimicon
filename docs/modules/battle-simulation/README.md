@@ -177,6 +177,14 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 [运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
 
+## 攻击期间的伤害分摊
+
+在 `Mechanics.damage_shares` 登记状态名与分摊比例。需要限制在攻击内时，在 `attack_damage_shares` 用同一个状态名登记承接资格。Alive 要求实际承接时仍存活，AliveOrPendingZero 也接受零血待结算的施加者。普通分摊和队伍均摊沿用各自原有规则。
+
+攻击帧记录已经受击的目标。限定分摊只对本帧受击者生效，持续伤害跳过，分摊份额直接结算并携带 SharedDamage 标记。每段先分配份额，再按规则复查承接资格。目标归零只结算一次濒死，退场后的新命中重新选取承接者。需要整次攻击后消耗保护时，在状态的 AfterBeingAttacked 监听里移除状态并发放奖励。
+
+依据 4.8 Monster_W2_Beast01_05_Ability 的 OnBeforeBeingAttacked、HitDamageSplit 和 OnAfterBeingAttacked。Mask_AliveOrLimbo 暂按引擎的 pending_zero 窗口处理。跨命中持续时间待实测。[分摊测试](../../../core/battle/tests/combat/attack_share.rs)覆盖双向群攻、攻击收尾移除、独立持续伤害与退场。
+
 ## 当前回合的行动距离
 
 `Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。

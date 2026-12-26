@@ -13,6 +13,7 @@ pub(super) struct Entry<'a> {
     pub status: Option<&'a StatusRule>,
     pub weaknesses: &'a [Element],
     pub share: Option<f64>,
+    pub attack_share: Option<crate::model::AttackShareRecipient>,
     pub team_share: Option<Option<f64>>,
     pub death_guard: Option<f64>,
     pub heal_first: bool,
@@ -49,6 +50,7 @@ impl<'a> ModifierIndex<'a> {
                     .get(name)
                     .map_or(&[], Vec::as_slice),
                 share: rules.damage_shares.get(name).copied(),
+                attack_share: rules.attack_damage_shares.get(name).copied(),
                 team_share: rules.team_damage_shares.get(name).copied(),
                 death_guard: rules.death_guards.get(name).copied(),
                 heal_first: rules.heal_first_death_guards.contains(name),

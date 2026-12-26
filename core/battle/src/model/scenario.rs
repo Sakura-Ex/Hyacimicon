@@ -629,6 +629,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub damage_shares: std::collections::BTreeMap<String, f64>,
+    /// 将同名 damage_shares 限定到持有者实际受击的攻击内，并指定承接资格。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub attack_damage_shares: BTreeMap<String, AttackShareRecipient>,
     /// 同源状态持有者均摊伤害，可指定前排首位承担的比例。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1278,6 +1284,7 @@ impl Default for Mechanics {
             phase_members: Default::default(),
             modifier_triggers: Default::default(),
             damage_shares: Default::default(),
+            attack_damage_shares: Default::default(),
             team_damage_shares: Default::default(),
             control_resists: Default::default(),
             death_guards: Default::default(),
@@ -1394,4 +1401,22 @@ pub struct SharedPhase {
     pub progress: String,
     /// 成员进入阶段时获得的状态。
     pub active: String,
+}
+
+/// 攻击期间可承接伤害的状态施加者。分摊比例登记在 [Mechanics::damage_shares]。
+///
+/// ```
+/// use battle_core::model::{AttackShareRecipient, Mechanics};
+/// let mut m = Mechanics::default();
+/// m.damage_shares.insert("guard".into(), 1.);
+/// m.attack_damage_shares.insert("guard".into(), AttackShareRecipient::AliveOrPendingZero);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AttackShareRecipient {
+    /// 仅存活时承接。
+    Alive,
+    /// 已归零、仍在处理本次濒死的单位也可承接。完成退场后失效。
+    AliveOrPendingZero,
 }
