@@ -161,7 +161,9 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 
 S2 用 `TeamBuild::anaxa_magic_layers` 接收已积攒的层数。普通战技和额外战技共用计数，每两次施放增加一层，每五层在战技攻击后追加一次随机属性伤害。下一场传入 `anaxa.magic_layers` 总数，余下的单次战技计数留在本场。整局自动回写仍需接入。510 号奇美拉按 GridFightChimeraInfo 和技能说明实现，未找到该表引用的独立脚本，个人与全队战技增幅按同一乘区相加，待实战复核。
 
-刻律德菈的[本体与赛季参数](../../../core/battle/src/content/characters/harmony/cerydra/generated_parameters.rs)由私有生成器的 `generate avatar` 命令生成。当前核对版本为 4.8.0（`dde48a738`）。改动技能倍率、星魂加级或星级数值时运行 `check avatar` 核对文件。角色安装时读取参数，负责军功归属、星魂触发、身高换算和奇袭时序。日常构建直接编译该文件。
+刻律德菈的[本体与赛季参数](../../../core/battle/src/content/characters/harmony/cerydra/generated_parameters.rs)和[第三行迹回能监听器](../../../core/battle/src/content/characters/harmony/cerydra/generated_listeners.rs)由私有生成器的 `generate avatar` 命令生成。当前核对版本为 4.8.0（`dde48a738`）。改动技能倍率、星魂加级或星级数值时运行 `check avatar` 核对文件。角色安装时读取参数，负责军功归属、星魂触发、身高换算和奇袭时序。日常构建直接编译这两个文件。
+
+回能监听器依据刻律德菈本体能力脚本的军功子修饰器与 `AvatarSkillTreeConfig` 的 `PointB3` 生成。前台解锁行迹时，军功持有者在普攻或战技施放前为刻律德菈恢复能量。复制战技单独回能，仅原战技增加充能。此行为已通过模拟对照，尚未实机复核。
 
 刻律德菈按 4.8.0 TurnBasedGameData（1d1c113d0）的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightBackBESkillConfig、GridFightBackRoleRank 及 Cerydra 与 Windfury 脚本核对。秘技通过 `TeamBuild::cerydra_target` 指定前台接收者。充能达到六点时晋升并解除控制，最多保留八点。奇袭先执行副本，再复查原动作和目标。波提欧进入对峙后原战技失效，卡厄斯兰那只复制对敌陨石。参见[奇袭机制解析](https://www.gamersky.com/handbook/202509/2006910_3.shtml)与[那刻夏联动说明](https://www.prydwen.gg/star-rail/characters/cerydra)。
 

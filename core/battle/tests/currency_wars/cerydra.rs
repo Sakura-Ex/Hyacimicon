@@ -239,6 +239,53 @@ fn third_trace_accelerates_only_the_pair_and_restores_energy_on_ally_cast() {
     close(state(&r, C).energy, 35.);
 }
 #[test]
+fn only_the_current_merit_holder_restores_the_casters_energy() {
+    for id in [BASE, S2] {
+        for (enabled, holder, kind, expected) in [
+            (false, A, Skill, 30.),
+            (true, B, Basic, 30.),
+            (true, A, Skill, 35.),
+            (true, A, Basic, 35.),
+        ] {
+            let mut b = build(id);
+            b.traces.b3 = enabled;
+            let r = play(
+                &base(raw(id, Front), b),
+                &[(0, Skill, Some(holder)), (1, kind, Some(E))],
+            );
+            close(state(&r, C).energy, expected);
+            close(state(&r, A).energy, 20.);
+        }
+    }
+}
+
+#[test]
+fn a_copied_skill_and_its_original_each_restore_energy_but_charge_only_once() {
+    let mut b = build(BASE);
+    b.traces.b3 = true;
+    b.initial_energy = Some(10.);
+    let mut s = prepare(4);
+    set_speed(&mut s, 1, 10.);
+    s.max_actions = 7;
+    let mut steps = vec![(0, Skill, Some(A)); 4];
+    steps.extend([(0, Ultimate, None), (1, Skill, Some(E))]);
+    let r = play(&base(s, b), &steps);
+    close(state(&r, C).energy, 15.);
+    close(charge(&r), 1.);
+}
+
+#[test]
+fn backline_merit_never_installs_the_frontline_energy_listener() {
+    let mut b = build(S2);
+    b.traces.b3 = true;
+    let mut s = raw(S2, Back);
+    s.max_actions = 2;
+    set_speed(&mut s, 1, 100.);
+    let r = play(&base(s, b), &[(1, Basic, Some(E))]);
+    assert!(marked(&r, A, "cerydra.merit"));
+    close(state(&r, C).energy, 0.);
+}
+#[test]
 fn critical_conversion_has_a_threshold_and_a_cap() {
     for (attack, extra) in [(2000., 0.), (2100., 0.18), (4000., 3.6), (4100., 3.6)] {
         let mut s = raw(BASE, Front);

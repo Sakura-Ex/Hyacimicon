@@ -1,4 +1,5 @@
 //! 刻律德菈的军功归属、充能、爵位晋升与奇袭结算。
+mod generated_listeners;
 pub(crate) mod generated_parameters;
 
 use crate::{
@@ -337,33 +338,35 @@ fn listeners(
             vec![Effect::CopyAction],
         )],
     )?;
-    let mut ordinary = vec![when(
-        not(Condition::CopiedAction),
-        vec![charge(1.), promote(EventSource)],
-    )];
-    if !back && b.traces.b3 {
-        ordinary.push(Effect::RegenerateEnergy {
-            target: SelfUnit,
-            amount: n(5.),
-        });
-    }
-    let mut cast = vec![when(
-        Condition::Any {
-            conditions: vec![kind(ActionKind::Basic), kind(ActionKind::Skill)],
-        },
-        ordinary,
-    )];
-    if !back && b.traces.b2 {
-        cast.push(when(
+    listen(
+        BattleEvent::BeforeSkillUse,
+        vec![when(
             all(vec![
-                kind(ActionKind::Ultimate),
-                compare(ULTIMATE_USED, Comparison::Equal, 0.),
-                compare(CHARGE, Comparison::Less, 8.),
+                Condition::Any {
+                    conditions: vec![kind(ActionKind::Basic), kind(ActionKind::Skill)],
+                },
+                not(Condition::CopiedAction),
             ]),
-            vec![ULTIMATE_USED.set(n(1.)), charge(1.), promote(EventSource)],
-        ));
+            vec![charge(1.), promote(EventSource)],
+        )],
+    )?;
+    if !back && b.traces.b3 {
+        let trigger = generated_listeners::recover_energy();
+        listen(trigger.event, trigger.effects)?;
     }
-    listen(BattleEvent::BeforeSkillUse, cast)?;
+    if !back && b.traces.b2 {
+        listen(
+            BattleEvent::BeforeSkillUse,
+            vec![when(
+                all(vec![
+                    kind(ActionKind::Ultimate),
+                    compare(ULTIMATE_USED, Comparison::Equal, 0.),
+                    compare(CHARGE, Comparison::Less, 8.),
+                ]),
+                vec![ULTIMATE_USED.set(n(1.)), charge(1.), promote(EventSource)],
+            )],
+        )?;
+    }
     listen(BattleEvent::AttackCompleted, vec![pursued(ratio, back)])?;
     listen(
         BattleEvent::ActionEnd,
