@@ -55,7 +55,9 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         .stats
         .insert(Attribute::EffectHitRate, hit);
     data.trials[0].relics.planar_set_id = planar.into();
-    data.set_properties.entry("106".into()).or_default();
+    for id in ["106", "328"] {
+        data.set_properties.entry(id.into()).or_default();
+    }
     for (id, pieces, attr, value) in [
         ("101", 2, Attribute::OutgoingHealingBoost, 0.10),
         ("103", 2, Attribute::DefensePercent, 0.15),
@@ -333,6 +335,7 @@ fn only_participants_reaching_the_first_dynamic_tier_register_effects() {
         ("109", 4..=4),
         ("110", 4..=4),
         ("111", 4..=4),
+        ("328", 2..=2),
         ("113", 4..=4),
         ("313", 2..=2),
         ("305", 2..=2),

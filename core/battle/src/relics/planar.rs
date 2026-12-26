@@ -92,7 +92,7 @@ impl RelicLoadout<'_> {
         Ok(())
     }
 
-    /// 触发门槛读实时面板，攻击和防御的百分比只乘角色加光锥的白值。
+    /// 开战时登记属性。实时转化随面板变化，普通加成在施加时取值。
     pub(super) fn planar_properties(
         &self,
         scene: &Scenario,
@@ -131,6 +131,29 @@ impl RelicLoadout<'_> {
                     right: Box::new(threshold(Attribute::Speed, 160.0, 0.18)),
                 },
             ));
+        }
+        // 寰宇生研院在开战时按能量上限结算一次。每点系数保留套装表原值。
+        if self.counts.get("328") == Some(&2) {
+            let excess = Expression::Subtract {
+                left: Box::new(Expression::TargetMaxEnergy {
+                    target: Target::SelfUnit,
+                }),
+                right: Box::new(number(200.0)),
+            };
+            let bonus = Expression::Multiply {
+                left: Box::new(Expression::Maximum {
+                    left: Box::new(number(0.0)),
+                    right: Box::new(excess),
+                }),
+                right: Box::new(number(0.001_999_999_9)),
+            };
+            properties.push(PropertyChange {
+                property: Property::DamageBonus,
+                value: Expression::Minimum {
+                    left: Box::new(number(0.32)),
+                    right: Box::new(bonus),
+                },
+            });
         }
         Ok(())
     }

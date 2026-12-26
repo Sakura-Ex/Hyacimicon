@@ -214,3 +214,25 @@ fn sigonia_counts_each_enemy_defeated_by_an_ally_up_to_ten() {
         close(999. - state(&result, UnitId(2)).hp, expected);
     }
 }
+
+#[test]
+fn institute_uses_max_energy_above_two_hundred_and_caps_the_bonus() {
+    // 自带 50% 增伤。能量上限取开战值，与当前能量无关。系数沿用套装表精度。
+    for (limit, initial, expected) in [
+        (199., 0., 150.),
+        (200., 200., 150.),
+        (201., 0., 150.199_999_99),
+        (250., 0., 159.999_999_5),
+        (250., 250., 159.999_999_5),
+        (360., 0., 181.999_998_4),
+        (500., 0., 182.),
+    ] {
+        let mut s = dressed("synthetic-outer", "328", 160.);
+        let wearer = &mut s.allies[0];
+        wearer.max_energy = limit;
+        wearer.initial_energy = initial;
+        wearer.stats.damage_bonus = 0.5;
+        wearer.actions[0].effects = vec![damage(100., Target::EnemyLowestHp)];
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}
