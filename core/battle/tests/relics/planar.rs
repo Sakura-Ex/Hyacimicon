@@ -180,3 +180,37 @@ fn conflicting_planar_buff_leaves_cavern_buff_uninstalled() {
     assert_eq!(error, "duplicate relic modifier relics/0/305");
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
 }
+
+#[test]
+fn sigonia_counts_each_enemy_defeated_by_an_ally_up_to_ten() {
+    for (defeated, expected) in [(0, 150.), (1, 154.), (9, 186.), (10, 190.), (11, 190.)] {
+        let mut s = dressed("synthetic-outer", "313", 150.);
+        let wearer = &mut s.allies[0];
+        close(wearer.stats.crit_rate, 0.09);
+        wearer.stats.crit_rate = 1.;
+        wearer.actions[0].effects = vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            hits: 1,
+            can_crit: true,
+            target: Target::AllEnemies,
+        }];
+        // 队友先打全体，只有第一个敌人活下来承受穿戴者的暴击。
+        let mut ally = unit(UnitId(1), 200.);
+        ally.actions[0].effects = vec![damage(1., Target::AllEnemies)];
+        s.allies.push(ally);
+        for _ in 0..defeated {
+            let mut enemy = unit(UnitId(0), 60.);
+            enemy.initial_hp = 1.;
+            s.waves[0].push(enemy);
+        }
+        crate::common::number_enemies(&mut s);
+        s.max_actions = 2;
+        let result = settle(&s);
+        for i in 0..defeated {
+            close(state(&result, UnitId(3 + i)).hp, 0.);
+        }
+        close(999. - state(&result, UnitId(2)).hp, expected);
+    }
+}

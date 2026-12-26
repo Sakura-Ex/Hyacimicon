@@ -4,7 +4,7 @@ use super::{number, opening_if, personal_buff, require_base, RelicLoadout};
 use crate::{
     expression::Expression,
     mechanics::attributes::{Attribute, Layer, Read},
-    model::{BattleEvent, Effect, Scenario, Target, UnitId},
+    model::{BattleEvent, Effect, Scenario, Target, Trigger, UnitId},
     modifiers::{Lifetime, Property, PropertyChange, TickUnit},
 };
 
@@ -45,11 +45,12 @@ fn live(target: Attribute, value: Expression) -> PropertyChange {
 }
 
 impl RelicLoadout<'_> {
-    pub(super) fn planar_opening(
+    pub(super) fn planar_triggers(
         &self,
         scene: &mut Scenario,
         owner: UnitId,
         first_attack: Option<String>,
+        sigonia: Option<String>,
     ) -> Result<(), String> {
         // 星体差分机。首次攻击收尾才扣完这一次，非攻击动作不会消耗。
         if let Some(id) = first_attack {
@@ -66,6 +67,15 @@ impl RelicLoadout<'_> {
                 }),
             )?;
             opening_if(scene, owner, Attribute::CritDamage, 1.20, buff);
+        }
+        // 茨冈尼亚按敌人计数，队友击败的敌人也给穿戴者加层。
+        if let Some(id) = sigonia {
+            let stack = personal_buff(scene, id, Property::CritDamage, 0.04, 10, None)?;
+            scene.mechanics.register_trigger(Trigger::new(
+                owner,
+                BattleEvent::EnemyDefeated,
+                vec![stack],
+            ));
         }
         if self.counts.get("308") == Some(&2) {
             opening_if(

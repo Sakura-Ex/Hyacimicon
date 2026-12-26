@@ -185,9 +185,11 @@ impl RelicLoadout<'_> {
         }
         // 先核对常驻和内圈状态名称，保证外圈状态一旦登记就不会再被名称冲突打断。
         let passive = (!properties.is_empty()).then(|| format!("relics/{owner}"));
-        let first_attack =
-            (self.counts.get("305") == Some(&2)).then(|| format!("relics/{owner}/305"));
-        for id in passive.iter().chain(&first_attack) {
+        let planar_id =
+            |set| (self.counts.get(set) == Some(&2)).then(|| format!("relics/{owner}/{set}"));
+        let first_attack = planar_id("305");
+        let sigonia = planar_id("313");
+        for id in passive.iter().chain(&first_attack).chain(&sigonia) {
             if scene.mechanics.modifier_id_in_use(id) {
                 return Err(format!("duplicate relic modifier {id}"));
             }
@@ -218,7 +220,7 @@ impl RelicLoadout<'_> {
                 }],
             );
         }
-        self.planar_opening(scene, owner, first_attack)?;
+        self.planar_triggers(scene, owner, first_attack, sigonia)?;
         self.cavern_triggers(scene, owner);
         install_passerby(scene, wearer, self.counts)
     }
