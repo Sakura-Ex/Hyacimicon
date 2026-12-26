@@ -638,6 +638,13 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 给已有的本地状态逐实例加层，保留原来源、快照和寿命。找不到时跳过。
+    AddModifierStacks {
+        id: String,
+        amount: u32,
+        from_any_source: bool,
+        target: Target,
+    },
     /// 撤销当前施加者在各实体上留下的指定状态。按来源下标匹配，包含
     /// 不可选、已阵亡和暂时离场的持有者。其他来源、共享状态和独立召唤轴不受影响。
     /// 同一来源需要分别关闭多个效果时，应给它们分配不同的状态 ID。

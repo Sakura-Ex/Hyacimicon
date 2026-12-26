@@ -512,3 +512,21 @@ fn one_hit_can_cross_the_original_and_two_extra_gauges() {
     close(enemy.hp, 400.);
     close(enemy.exo_toughness, 5.);
 }
+
+#[test]
+fn explicit_stacks_keep_entanglement_damage_and_cap() {
+    for (amount, hp) in [(1, 830.), (u32::MAX, 650.)] {
+        let mut s = scene(Quantum);
+        let extra = Effect::AddModifierStacks {
+            id: "break/entanglement".into(),
+            amount,
+            target: Target::AllEnemies,
+            from_any_source: true,
+        };
+        let effects = &mut s.allies[0].actions[0].effects;
+        effects.insert(0, extra.clone());
+        effects.push(extra);
+        s.max_av = 146.;
+        close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, hp);
+    }
+}

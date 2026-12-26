@@ -600,6 +600,13 @@ pub(crate) struct ModifierInstance<'a> {
 }
 
 impl ModifierInstance<'_> {
+    pub(crate) fn add_stacks(&mut self, amount: u32) {
+        self.state.stacks = self
+            .state
+            .stacks
+            .saturating_add(amount)
+            .min(self.definition.max_stacks);
+    }
     /// 击破状态中仅持续伤害参与属性查询、延期和引爆。
     pub(crate) fn dot_element(&self) -> Option<crate::elements::Element> {
         self.dot

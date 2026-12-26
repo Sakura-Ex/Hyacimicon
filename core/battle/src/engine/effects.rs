@@ -416,6 +416,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
+                | Effect::AddModifierStacks { .. }
                 | Effect::RemoveModifier { .. }
                 | Effect::RevokeModifier { .. }
                 | Effect::SetHpFraction { .. }
@@ -1359,6 +1360,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 stacks,
                 target,
             )?,
+            Effect::AddModifierStacks {
+                ref id,
+                amount,
+                target,
+                from_any_source,
+            } => {
+                if let Some(key) = self.modifier_index.resolve(id) {
+                    let summon = self.modifier_summon(target);
+                    for recipient in self.targets(actor, action, target)? {
+                        let mut changed = false;
+                        for mark in &mut self.effect_modifiers(recipient, summon).instances {
+                            if !mark.shared()
+                                && mark.state.id == key
+                                && (from_any_source || mark.state.source == actor)
+                            {
+                                let old = mark.state.stacks;
+                                mark.add_stacks(amount);
+                                changed |= old != mark.state.stacks;
+                            }
+                        }
+                        if changed && summon.is_none() {
+                            self.update_status_links(recipient, key, None)?;
+                            self.refresh_modified_hp(recipient)?;
+                        }
+                    }
+                }
+            }
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
             Effect::RemoveModifier {
                 ref id,

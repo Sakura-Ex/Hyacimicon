@@ -232,3 +232,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 手写场景在 `Mechanics::required_enemy_marks` 中按施放者和动作登记修饰器。手动提交、自动选敌和额外请求都检查主目标是否带有该施放者的标记。用 `VulnerabilityFromSource` 把易伤限定到施加者的攻击。
 
 `ImplantRandomWeakness` 以单属性修饰器作为候选。建场时校验候选并绑定编号，执行时排除天然弱点，再按当前附加弱点和缺失属性分配权重。用 `WeaknessCount` 读取去重后的种类数。手写用例见[目标状态测试](../../../core/battle/tests/effects/targeted_status.rs)。
+
+
+### 已有状态加层
+
+`Effect::AddModifierStacks` 对选中的本地实例逐个加层，沿用各自的上限、来源、快照和剩余时间。缺少状态时跳过。纠缠的自然加层仍按攻击实例去重，技能主动追加与自然加层独立。

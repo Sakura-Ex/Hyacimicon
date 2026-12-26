@@ -311,9 +311,10 @@ impl<'a, 'i> References<'a, 'i> {
                 | AdvanceWithSummons {
                     after: Some(id), ..
                 } => self.modifiers.push((id, true)),
-                RevokeModifier { id } | RemoveModifier { id, .. } | TransferModifier { id, .. } => {
-                    self.modifiers.push((id, false))
-                }
+                AddModifierStacks { id, .. }
+                | RevokeModifier { id }
+                | RemoveModifier { id, .. }
+                | TransferModifier { id, .. } => self.modifiers.push((id, false)),
                 LinkedAttackInstance { effects, .. } => {
                     let before = self.local.len();
                     self.effects(effects);

@@ -674,8 +674,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if status.break_tick.as_ref().is_some_and(|tick| {
                     tick.element == Element::Quantum && tick.action != self.actions
                 }) {
-                    status.state.stacks =
-                        (status.state.stacks + 1).min(status.definition.max_stacks);
+                    status.add_stacks(1);
                 }
             }
         }
