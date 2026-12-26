@@ -126,3 +126,25 @@ fn talia_uses_current_speed_when_the_wearer_breaks() {
         close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
     }
 }
+
+#[test]
+fn glamoth_applies_only_the_highest_active_damage_bonus() {
+    for (speed, expected) in [
+        (134., 100.),
+        (135., 112.),
+        (159., 112.),
+        (160., 118.),
+        (330., 118.),
+    ] {
+        let mut s = dressed("synthetic-outer", "311", 160.);
+        close(s.allies[0].stats.attack, 22. * 1.12);
+        s.allies[0].actions[0].effects = vec![
+            Effect::Speed {
+                value: speed,
+                target: Target::SelfUnit,
+            },
+            damage(100., Target::EnemyLowestHp),
+        ];
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}

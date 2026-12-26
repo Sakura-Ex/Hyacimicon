@@ -80,6 +80,16 @@ impl RelicLoadout<'_> {
                 threshold(Attribute::Speed, 145.0, 0.20),
             ));
         }
+        // 苍穹战线格拉默的两档共用一个增伤效果，达到高档时取较高值。
+        if self.counts.get("311") == Some(&2) {
+            properties.push(live(
+                Attribute::DamageBonus,
+                Expression::Maximum {
+                    left: Box::new(threshold(Attribute::Speed, 135.0, 0.12)),
+                    right: Box::new(threshold(Attribute::Speed, 160.0, 0.18)),
+                },
+            ));
+        }
         Ok(())
     }
 }

@@ -62,6 +62,7 @@ fn trial(outer: &str, planar: &str, speed: f64, hit: f64) -> PlayableAccount {
         ("301", 2, Attribute::AttackPercent, 0.12),
         ("304", 2, Attribute::DefensePercent, 0.15),
         ("307", 2, Attribute::BreakEffect, 0.16),
+        ("311", 2, Attribute::AttackPercent, 0.12),
     ] {
         data.set_properties
             .entry(id.into())
@@ -295,6 +296,7 @@ fn only_a_complete_set_on_a_participant_registers_effects() {
         ("301", 2),
         ("304", 2),
         ("307", 2),
+        ("311", 2),
     ] {
         for pieces in 0..=required {
             for active in [true, false] {

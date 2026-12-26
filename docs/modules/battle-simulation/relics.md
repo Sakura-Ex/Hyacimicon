@@ -22,6 +22,7 @@
 | [301 太空封印站](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L408-L431) | 二件攻击力 +12% | 实时速度 ≥120 时，另加攻击力白值的 12%。 | [Ability53011](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L3434) |
 | [304 筑城者的贝洛伯格](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L483-L506) | 二件防御力 +15% | 实时效果命中 ≥50% 时，另加防御力白值的 15%。 | [Ability53041](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4154) |
 | [307 盗贼公国塔利亚](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L558-L581) | 二件击破特攻 +16% | 实时速度 ≥145 时，击破特攻另加 20%。 | [Ability53071](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L4589) |
+| [311 苍穹战线格拉默](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/ExcelOutput/RelicSetSkillConfig.json#L793-L822) | 二件攻击力 +12% | 实时速度 ≥135 时增伤 12%，达到 160 后改为 18%。 | [Ability53111](https://github.com/DimbreathBot/TurnBasedGameData/blob/dfdfe3337bcfa14f000074d2dae7058118193ea6/Config/ConfigAbility/RelicAbility.json#L5598) |
 
 ## 验证
 
