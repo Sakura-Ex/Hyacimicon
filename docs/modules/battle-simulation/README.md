@@ -261,3 +261,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `Property::HitBonus` 组合命中类别、计数条件和属性。普通攻击按每段实际目标重读生命比例、负面状态、弱点和攻击者资源，能量上限为零时不满足满能量。普攻和战技筛选只接受普通直接命中，追加攻击和终结技也检查攻击别名。两种状态同时满足同一个或条件时计一次。
 
 技能持续伤害和引爆使用原施加者的攻击快照，结算时再读取目标和来源的条件增伤。击破伤害及没有来源快照的固定伤害沿用各自的结算路径。合成用例见 `core/battle/tests/combat/dots.rs`，光锥实例依据 TurnBasedGameData 4.8.0 dde48a738，实机时序待验证。
+
+### 攻击收尾与触发次数
+
+`AttackCompleted` 监听可通过 `AttackHitBrokenEnemy` 和 `AttackHitDefenseDownEnemy` 查询整次攻击实际命中的敌人。收尾时检查当前击破状态和正值减防，同一次攻击命中多个符合条件的敌人时条件成立一次。
+
+`Effect::Limited` 按来源和键共享额度。`UntilTurnEnd` 在任意自然回合结束后清零，`OwnerTurn` 在来源自己的自然回合开始时清零。两者均覆盖开场和回合外动作。依据 TurnBasedGameData 4.8.0 dde48a738，合成测试见 `core/battle/tests/effects/event_context.rs`，实机时序待验证。

@@ -860,6 +860,14 @@ pub(crate) struct ModifierBook<'a> {
 }
 
 impl<'a> ModifierBook<'a> {
+    pub(crate) fn defense_down(&self) -> bool {
+        self.instances.iter().any(|m| {
+            m.values
+                .iter()
+                .any(|&(p, v)| p == Property::DefenseReductionTaken && v > 0.)
+        })
+    }
+
     pub(crate) fn slowed(&self) -> bool {
         self.instances.iter().any(|m| {
             m.values.iter().any(|&(property, value)| {

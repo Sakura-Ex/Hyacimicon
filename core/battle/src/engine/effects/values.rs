@@ -211,6 +211,16 @@ impl<F: DamageFormula> State<'_, F> {
                             .any(|&i| self.units[i.index()].ally != self.units[actor.index()].ally)
                     })
             }
+            Condition::AttackHitBrokenEnemy | Condition::AttackHitDefenseDownEnemy => {
+                let broken = matches!(condition, Condition::AttackHitBrokenEnemy);
+                self.finished_attack_recipients(actor).is_some_and(|targets| {
+                    targets.iter().any(|&id| {
+                        let target = &self.units[id.index()];
+                        target.ally != self.units[actor.index()].ally
+                            && if broken { target.toughness_broken } else { target.modifiers.defense_down() }
+                    })
+                })
+            }
             Condition::AttackIncludesFollowUp => {
                 self.finished_hit_list().is_some() && self.attack.any_insert_hit
             }

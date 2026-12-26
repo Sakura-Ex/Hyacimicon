@@ -81,14 +81,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             FullEnergy => source.spec.max_energy > 0. && source.energy >= source.spec.max_energy,
             Slowed => statuses.slowed(),
-            SlowedOrDefenseDown => {
-                statuses.slowed()
-                    || statuses.instances.iter().any(|m| {
-                        m.values
-                            .iter()
-                            .any(|&(p, v)| p == Property::DefenseReductionTaken && v > 0.)
-                    })
-            }
+            SlowedOrDefenseDown => statuses.slowed() || statuses.defense_down(),
             EitherDot(a, b) => statuses.has_dot(a) || statuses.has_dot(b),
             Debuffs(cap) => return Ok(self.debuff_count(victim).min(usize::from(cap)) as f64),
             Weaknesses(cap) => {

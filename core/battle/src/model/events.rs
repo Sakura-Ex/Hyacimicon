@@ -270,6 +270,10 @@ pub enum LimitScope {
     Action,
     /// 同一自然回合内共享次数，回合中的多个动作可共同消耗。
     NaturalTurn,
+    /// 开场即可计次，任意自然回合结束后重置。回合外的插入动作也占次数。
+    UntilTurnEnd,
+    /// 开场即可计次，仅在该来源自己的自然回合开始时重置。
+    OwnerTurn,
 }
 
 impl BattleEvent {

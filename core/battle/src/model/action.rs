@@ -1310,6 +1310,10 @@ pub enum Condition {
     TeamAttackHitEnemy,
     /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
     AttackIncludesFollowUp,
+    /// 本次攻击的命中名单中至少有一个处于弱点击破状态的敌人。
+    AttackHitBrokenEnemy,
+    /// 本次攻击的命中名单中至少有一个受到减防的敌人。
+    AttackHitDefenseDownEnemy,
     /// 当前命中属于追加攻击，包含同时视作追加攻击的其他动作。
     IncomingFollowUp,
     /// 当前自然回合由本单位名下的召唤物发起。

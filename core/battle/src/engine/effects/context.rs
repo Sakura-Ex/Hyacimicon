@@ -157,12 +157,14 @@ impl EventContext {
 pub(in crate::engine) struct EventLimits {
     action: Vec<(Source, u32, u32)>,
     turn: Vec<(Source, u32, u32)>,
+    until_end: Vec<(Source, u32, u32)>,
+    owner_turn: Vec<(Source, u32, u32)>,
     in_action: bool,
     in_turn: bool,
 }
 
 impl EventLimits {
-    pub(super) fn boundary(&mut self, event: BattleEvent) {
+    pub(super) fn boundary(&mut self, event: BattleEvent, subject: Option<Source>) {
         match event {
             BattleEvent::ActionStart => {
                 self.action.clear();
@@ -170,10 +172,15 @@ impl EventLimits {
             }
             BattleEvent::ActionEnd => self.in_action = false,
             BattleEvent::TurnStart => {
+                self.owner_turn
+                    .retain(|(owner, _, _)| Some(*owner) != subject);
                 self.turn.clear();
                 self.in_turn = true;
             }
-            BattleEvent::TurnEnd => self.in_turn = false,
+            BattleEvent::TurnEnd => {
+                self.in_turn = false;
+                self.until_end.clear();
+            }
             _ => {}
         }
     }
@@ -189,6 +196,8 @@ impl EventLimits {
             return Err("limited effect requires positive max_uses".into());
         }
         let counts = match scope {
+            LimitScope::UntilTurnEnd => &mut self.until_end,
+            LimitScope::OwnerTurn => &mut self.owner_turn,
             LimitScope::Action if self.in_action => &mut self.action,
             LimitScope::NaturalTurn if self.in_turn => &mut self.turn,
             _ => return Ok(false),
