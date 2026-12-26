@@ -285,25 +285,26 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
                 }
-                attacker.damage_bonus += modifiers.sum_matching(|property| match property {
-                    Property::DamageBonusAgainstDot(element) => {
-                        self.units[victim.index()].modifiers.has_dot(element)
-                    }
-                    Property::DamageBonusAtWeaknessCount { minimum } => {
-                        self.weakness_count(victim) >= u32::from(minimum)
-                    }
-                    Property::DamageBonusAgainstWeakness(element) => {
-                        let natural = self
-                            .input
-                            .mechanics
-                            .natural_weaknesses
-                            .get(&victim_id)
-                            .map_or(&[][..], Vec::as_slice);
-                        self.weakness_override(victim).is_some()
-                            || self.matches_weakness(victim, element, natural)
-                    }
-                    _ => false,
-                })?;
+                attacker.damage_bonus +=
+                    modifiers.conditional_damage_bonus(|property| match property {
+                        Property::DamageBonusAgainstDot(element) => {
+                            self.units[victim.index()].modifiers.has_dot(element)
+                        }
+                        Property::DamageBonusAtWeaknessCount { minimum } => {
+                            self.weakness_count(victim) >= u32::from(minimum)
+                        }
+                        Property::DamageBonusAgainstWeakness(element) => {
+                            let natural = self
+                                .input
+                                .mechanics
+                                .natural_weaknesses
+                                .get(&victim_id)
+                                .map_or(&[][..], Vec::as_slice);
+                            self.weakness_override(victim).is_some()
+                                || self.matches_weakness(victim, element, natural)
+                        }
+                        _ => false,
+                    })?;
                 let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
                 if ignore != 0. {
                     attacker.defense_ignore += ignore * f64::from(self.weakness_count(victim));

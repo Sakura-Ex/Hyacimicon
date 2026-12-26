@@ -48,6 +48,15 @@ pub(super) struct Index<'a> {
     pub(super) special: BTreeMap<UnitId, &'a dyn SpecialAttack>,
 }
 
+impl Index<'_> {
+    pub(super) fn bonus_mask(&self) -> u32 {
+        self.attributes
+            .keys()
+            .chain(self.fields.keys())
+            .fold(0, |mask, &stat| mask | (1 << stat as u8))
+    }
+}
+
 /// 事件类型固定对应的处理器和来源范围，派发点只传入事件数据。
 pub(super) trait ActionSignal: Copy {
     const OWNER_ONLY: bool;

@@ -491,9 +491,14 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::IncomingHealingBonus => stats.incoming_healing_bonus,
             Attribute::ShieldBonus => stats.shield_bonus,
         };
-        let base =
-            base + self.character_attribute(actor, stat) + self.shield_attribute(actor, stat);
-        let base = base + self.field_attribute(actor, stat, parent)?;
+        let base = if self.bonus_mask & (1 << stat as u8) != 0 {
+            base + self.character_attribute(actor, stat)
+                + self.shield_attribute(actor, stat)
+                + self.field_attribute(actor, stat, parent)?
+        } else {
+            // 保留与零加成相加后的浮点零符号。
+            base + 0.
+        };
         let value = self.modified_attribute::<INHERITING>(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
             if let Some(rule) = self.listeners.performers.critical.get(&actor) {
@@ -562,6 +567,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
+    #[inline]
     fn modified_attribute<const INHERITING: bool>(
         &self,
         actor: UnitId,
@@ -570,10 +576,21 @@ impl<F: DamageFormula> State<'_, F> {
         parent: Option<&Path<'_>>,
         base: f64,
     ) -> Result<f64, String> {
-        let unit = &self.units[actor.index()];
-        if !unit.modifiers.touches(stat) {
+        if !self.units[actor.index()].modifiers.touches(stat) {
             return Ok(base);
         }
+        self.apply_attribute_changes::<INHERITING>(actor, stat, read, parent, base)
+    }
+
+    fn apply_attribute_changes<const INHERITING: bool>(
+        &self,
+        actor: UnitId,
+        stat: Attribute,
+        read: Read,
+        parent: Option<&Path<'_>>,
+        base: f64,
+    ) -> Result<f64, String> {
+        let unit = &self.units[actor.index()];
         let key = (actor, stat, read);
         let mut ancestor = parent;
         let mut depth = 0;

@@ -856,6 +856,8 @@ pub(super) struct State<'a, F> {
     /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
     pub(super) has_hit_healing: bool,
     pub(super) has_slow_crit: bool,
+    /// 可能从角色、护盾或场地取得加成的属性。实际值随战况读取。
+    pub(super) bonus_mask: u32,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
@@ -1368,7 +1370,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             has_slow_crit,
         } = opening;
         let observes = |event| listeners.observes(event);
+        // 联动可查询任意属性。护盾层在战斗中动态授予。
+        let mut bonus_mask = if companions.is_empty() {
+            listeners.performers.bonus_mask()
+                | (1 << Attribute::CritDamage as u8)
+                | (1 << Attribute::EffectRes as u8)
+        } else {
+            u32::MAX
+        };
+        if s.mechanics.aha_moment.is_some() {
+            bonus_mask |= 1 << Attribute::Elation as u8;
+        }
         Self {
+            bonus_mask,
             builtin_keys: crate::variables::BuiltinKeys::shared(),
             has_hit_healing,
             has_slow_crit,
