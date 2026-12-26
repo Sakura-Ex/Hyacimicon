@@ -99,7 +99,7 @@ impl<F: DamageFormula> State<'_, F> {
         // Marks belong to this reporter instance and do not survive its permanent death.
         self.units[reporter.index()].reporter_killer = None;
         if let Some(target) = target {
-            self.enqueue_death_rattle(reporter, target, action)?;
+            self.enqueue_death_rattle(reporter, Some(target), action)?;
         }
         Ok(())
     }

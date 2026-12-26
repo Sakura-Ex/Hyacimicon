@@ -548,9 +548,7 @@ impl<F: DamageFormula> State<'_, F> {
             attack.target_count = self.attack.targets.len();
         }
         if let Some(segment) = &mut self.attack.segment_targets {
-            if self.units[actor.index()].ally != self.units[victim.index()].ally
-                && !segment.iter().any(|&(i, _)| i == victim)
-            {
+            if actor != victim && !segment.iter().any(|&(i, _)| i == victim) {
                 segment.push((victim, 0.));
             }
         }

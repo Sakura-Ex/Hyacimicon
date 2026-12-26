@@ -110,6 +110,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 
+### 亡语与同阵营受击
+
+在本人 `DeathRattle` 中用 `RequestDeathRattle` 对仍可选中的击杀者反击。自爆等自行选择作用范围的动作使用 `RequestUntargetedDeathRattle`，引擎跳过主目标绑定，同阵营击杀也能触发。两种请求共用免费追击校验、亡语队列、行动额度和补位时序。
+
+单位直接攻击同阵营的其他单位时，受击者可以响应 `BeforeBeingAttacked` 和 `AfterBeingAttacked`。旁观者的 `UnitAttacked` 和前台受击通知仍限定敌对攻击。参见[连锁亡语与屏障用例](../../../core/battle/tests/effects/untargeted_death_rattle.rs)。
+
 ### 屏障
 
 `Property::BlockDamageExcludeDot` 使持有者在分摊和扣盾前抵挡普通伤害、真实伤害和直接击破伤害。技能及击破持续伤害的自然结算和引爆均可穿透。锁定韧性时同时配置 `Property::ToughnessLock`。

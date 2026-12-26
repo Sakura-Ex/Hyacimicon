@@ -120,9 +120,7 @@ impl<F: DamageFormula> State<'_, F> {
             .segment_targets
             .as_ref()
             .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
-            && self.attack.owner.is_some_and(|owner| {
-                self.units[owner.index()].ally != self.units[recipient.index()].ally
-            })
+            && self.attack.owner.is_some_and(|owner| owner != recipient)
         {
             self.attack.hit_shields.extend(
                 self.units[recipient.index()]
@@ -138,7 +136,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if let Source::Unit(actor) = attacker {
             if self.attack.owner != Some(actor)
-                || self.units[actor.index()].ally == self.units[recipient.index()].ally
+                || actor == recipient
                 || self.attack.targets.contains(&recipient)
             {
                 return Ok(true);
@@ -151,7 +149,13 @@ impl<F: DamageFormula> State<'_, F> {
                 .attack_snapshot()
                 .map_or(EventResult::None, EventResult::Attack),
         };
-        if self.listeners.observes(first) {
+        let friendly = attacker
+            .unit()
+            .is_some_and(|i| self.units[i.index()].ally == self.units[recipient.index()].ally);
+        if friendly && !self.listeners.observes(event) {
+            return Ok(true);
+        }
+        if !friendly && self.listeners.observes(first) {
             self.dispatch_event(first, Some(attacker), Some(action), None, context)?;
             if !self.units[recipient.index()].alive() || !self.listeners.observes(event) {
                 return Ok(self.units[recipient.index()].alive());
@@ -215,7 +219,12 @@ impl<F: DamageFormula> State<'_, F> {
         if self.has_hit_healing && self.units[recipient.index()].alive() {
             self.resolve_hit_healing(recipient)?;
         }
-        if self.units[recipient.index()].alive() {
+        // 同阵营的直接命中触发持有者响应，旁观者的敌对攻击通知保持原范围。
+        if self.units[recipient.index()].alive()
+            && attacker
+                .unit()
+                .is_none_or(|i| self.units[i.index()].ally != self.units[recipient.index()].ally)
+        {
             self.dispatch_event(
                 BattleEvent::UnitAttacked,
                 Some(recipient.into()),
@@ -253,7 +262,7 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|&(i, _)| i)
             .filter(|&i| {
                 let u = &self.units[i.index()];
-                u.alive() && u.on_row(BattleRow::Front)
+                u.ally && u.alive() && u.on_row(BattleRow::Front)
             })
             .peekable();
         let target = if targets { front.peek().copied() } else { None };

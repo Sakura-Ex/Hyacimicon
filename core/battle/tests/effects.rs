@@ -24,3 +24,4 @@ mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
 mod target_parameters;
+mod untargeted_death_rattle;

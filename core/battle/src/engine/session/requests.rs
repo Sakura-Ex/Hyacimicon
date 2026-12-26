@@ -339,12 +339,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             } = request;
             #[cfg(feature = "diagnostics")]
             let action_id = &self.state.units[owner.index()].spec.actions.get(action).id;
-            if !self.state.is_primary_enemy(owner, source) {
+            if source.is_some_and(|i| !self.state.is_primary_enemy(owner, i)) {
                 trace!(
                     self.state,
                     "death_rattle_target_invalid",
                     owner,
-                    Some(source),
+                    source,
                     Some(action_id),
                     None,
                     None
@@ -358,14 +358,18 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 self.state,
                 "death_rattle_start",
                 owner,
-                Some(source),
+                source,
                 Some(action_id),
                 None,
                 None
             );
             // 登记时已确认该动作没有资源消耗或收益。
-            self.state
-                .act(owner, action, CastMode::Prepaid(0), Some(source))?;
+            let mode = if source.is_some() {
+                CastMode::Prepaid(0)
+            } else {
+                CastMode::UntargetedDeathRattle
+            };
+            self.state.act(owner, action, mode, source)?;
         }
         Ok(false)
     }

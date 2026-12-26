@@ -17,6 +17,7 @@ pub(super) enum CastMode {
     Controlled(UnitId),
     Moment,
     Prepaid(u8),
+    UntargetedDeathRattle,
     ExtraTurn(Option<u8>),
     FreeUltimate,
     ExtraSkill,
@@ -25,7 +26,10 @@ pub(super) enum CastMode {
 impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
-            Self::FreeUltimate | Self::ExtraSkill | Self::Controlled(_) => 0,
+            Self::UntargetedDeathRattle
+            | Self::FreeUltimate
+            | Self::ExtraSkill
+            | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
     }
@@ -897,19 +901,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn enqueue_death_rattle(
         &mut self,
         owner: UnitId,
-        source: UnitId,
+        source: Option<UnitId>,
         requested_action: &str,
     ) -> Result<(), String> {
         let action = Self::death_rattle_action_index(
             &self.units[owner.index()].spec.actions,
             requested_action,
         )?;
-        if !self.is_primary_enemy(owner, source) {
+        if source.is_some_and(|i| !self.is_primary_enemy(owner, i)) {
             trace!(
                 self,
                 "death_rattle_target_invalid",
                 owner,
-                Some(source),
+                source,
                 Some(requested_action),
                 None,
                 None
@@ -930,7 +934,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self,
             "death_rattle_queued",
             owner,
-            Some(source),
+            source,
             Some(requested_action),
             None,
             None
@@ -1519,7 +1523,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 群体额外战技没有主目标，跳过默认选敌。
         let segmented = action.next_target_segment(0).is_some()
             || slot.is_some_and(|id| self.charge_sequence(actor, id).is_some());
-        let primary_target = if segmented {
+        let primary_target = if segmented || mode == CastMode::UntargetedDeathRattle {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
             slot.and_then(|id| self.forced_primary(actor, id))
@@ -1533,6 +1537,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None => self.listeners.names.lookup(&action.id),
         };
         self.bound_target = if segmented
+            || mode == CastMode::UntargetedDeathRattle
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (assist
                 && !slot.is_some_and(|id| self.targets_allies(actor, id))

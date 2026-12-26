@@ -1994,12 +1994,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
+            Effect::RequestUntargetedDeathRattle {
+                action: ref requested_action,
+            } => {
+                if !matches!(self.reaction,Some(Reaction::DeathRattle{recipient,..}) if recipient==actor)
+                {
+                    return Err(
+                        "untargeted death rattle requires the deceased unit's death_rattle event"
+                            .into(),
+                    );
+                }
+                self.enqueue_death_rattle(actor, None, requested_action)?;
+            }
             Effect::RequestDeathRattle {
                 action: ref requested_action,
             } => match self.reaction {
                 Some(Reaction::DeathRattle { recipient, source }) if recipient == actor => {
                     if let Source::Unit(unit) = source {
-                        self.enqueue_death_rattle(actor, unit, requested_action)?;
+                        self.enqueue_death_rattle(actor, Some(unit), requested_action)?;
                     } else {
                         #[cfg(feature = "diagnostics")]
                         self.emit(
