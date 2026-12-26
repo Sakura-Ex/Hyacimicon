@@ -6,7 +6,11 @@ const AUTO_ATTACK: &str = "cyrene.auto_attack";
 
 fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Action {
     let ratio = 0.06 * f64::from(4 + input.levels.memosprite_skill + u8::from(input.eidolons >= 3));
-    let mut hits = counter(CONTRIBUTORS, MemospriteOwner);
+    let mut hits = Expr::TargetVariable {
+        key: CONTRIBUTORS.into(),
+        target: MemospriteOwner,
+        default: 0.,
+    };
     if story && input.eidolons >= 1 {
         hits = add(hits, n(12.));
         effects.push(Effect::UltimateResource {
@@ -64,7 +68,11 @@ pub(super) fn install(
             not(has(RECEIVED, AbilityTarget)),
             vec![
                 apply(RECEIVED, AbilityTarget),
-                increment(BLESSED, MemospriteOwner),
+                Effect::SetDynamicValue {
+                    target: MemospriteOwner,
+                    key: BLESSED.into(),
+                    value: add(BLESSED.read_or(0.), n(1.)),
+                },
             ],
         ));
     }

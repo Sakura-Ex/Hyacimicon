@@ -178,7 +178,7 @@ pub(super) fn install(
         not(has(CONTRIBUTED, EventSource)),
         vec![
             apply(CONTRIBUTED, EventSource),
-            increment(CONTRIBUTORS, SelfUnit),
+            CONTRIBUTORS.set(add(CONTRIBUTORS.read_or(0.), n(1.))),
         ],
     ));
     let take = remove(FUTURE, EventSource);
@@ -206,10 +206,7 @@ pub(super) fn install(
     );
 
     let rate = if input.eidolons >= 2 {
-        add(
-            n(field),
-            mul(n(0.06), capped(counter(BLESSED, SelfUnit), 4.)),
-        )
+        add(n(field), mul(n(0.06), capped(BLESSED.read_or(0.), 4.)))
     } else {
         n(field)
     };

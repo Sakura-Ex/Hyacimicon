@@ -28,8 +28,8 @@ pub(crate) const STORY_ATTACK: &str = "cyrene.story_attack";
 pub(crate) const FIELD: &str = "cyrene.field";
 pub(crate) const RIPPLE: &str = "cyrene.ripple";
 const STORIES: &str = "cyrene.stories";
-const CONTRIBUTORS: &str = "cyrene.contributors";
-const BLESSED: &str = "cyrene.blessed_count";
+const CONTRIBUTORS: VariableKey = VariableKey::new(4, "cyrene.contributors");
+const BLESSED: VariableKey = VariableKey::new(5, "cyrene.blessed_count");
 const DANCES: &str = "cyrene.dances";
 const DEF_DOWN: &str = "cyrene.def_down";
 
@@ -49,26 +49,6 @@ fn mul(left: Expr, right: Expr) -> Expr {
     }
 }
 // 修饰符层数按施加来源筛选。主人和忆灵共同读写的计数统一放在主人身上。
-fn counter(key: &str, target: Target) -> Expr {
-    Expr::TargetVariable {
-        key: key.into(),
-        target,
-        default: 0.,
-    }
-}
-fn increment(key: &str, target: Target) -> Effect {
-    Effect::SetDynamicValue {
-        target,
-        key: key.into(),
-        value: add(
-            Expr::VariableOrDefault {
-                key: key.into(),
-                default: 0.,
-            },
-            n(1.),
-        ),
-    }
-}
 fn stacks(id: &str, target: Target) -> Expr {
     Expr::ModifierStacks {
         id: id.into(),
@@ -311,6 +291,8 @@ pub(crate) fn install_with_field(
     team: &Team,
     field: Field,
 ) -> Result<(), String> {
+    scene.declare_variable(CONTRIBUTORS)?;
+    scene.declare_variable(BLESSED)?;
     scene.after_install(blessings::link_sprites);
     let level = f64::from(4 + input.levels.basic + u8::from(input.eidolons >= 5));
     let mut basic = gain(1.);
