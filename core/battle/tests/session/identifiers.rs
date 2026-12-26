@@ -623,3 +623,28 @@ fn self_request_cannot_borrow_another_units_skill() {
     let s = scenario(vec![left, right], vec![vec![unit(UnitId(2), 1.)]]);
     assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains(NAME)));
 }
+
+#[test]
+fn nested_writes_require_configured_modifiers_even_for_builtin_break_ids() {
+    for (name, effect) in [
+        (
+            "missing_mark",
+            Effect::RedistributeModifier {
+                id: "missing_mark".into(),
+                from_exit: false,
+            },
+        ),
+        ("break/burn", apply("break/burn", 1., Target::SelfUnit)),
+    ] {
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+        s.allies[0].actions[0].effects.push(Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![effect],
+            else_effects: vec![],
+        });
+        assert!(
+            matches!(BattleSession::new(&s,42),Err(e) if e.contains(name)),
+            "{name}"
+        );
+    }
+}

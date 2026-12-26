@@ -77,7 +77,7 @@ impl<'a> ModifierIndex<'a> {
         let mut bound = HashMap::with_capacity(modifiers.len());
         for &(name, required) in modifiers {
             let key = Self::lookup(&self.entries, name);
-            if required && key.is_none() {
+            if required && key.and_then(|id| self[id].definition).is_none() {
                 return Err(format!("unknown modifier definition {name}"));
             }
             bound.insert(Declaration(name), key);

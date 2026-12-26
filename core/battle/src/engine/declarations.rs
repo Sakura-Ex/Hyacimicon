@@ -261,13 +261,13 @@ impl<'a, 'i> References<'a, 'i> {
                     self.effects(on_queued);
                 }
                 AddModifier { id, .. }
+                | RedistributeModifier { id, .. }
                 | AdvanceWithSummons {
                     after: Some(id), ..
                 } => self.modifiers.push((id, true)),
-                RevokeModifier { id }
-                | RemoveModifier { id, .. }
-                | TransferModifier { id, .. }
-                | RedistributeModifier { id, .. } => self.modifiers.push((id, false)),
+                RevokeModifier { id } | RemoveModifier { id, .. } | TransferModifier { id, .. } => {
+                    self.modifiers.push((id, false))
+                }
                 LinkedAttackInstance { effects, .. } => {
                     let before = self.local.len();
                     self.effects(effects);
