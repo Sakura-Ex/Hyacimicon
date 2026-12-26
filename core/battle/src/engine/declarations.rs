@@ -18,22 +18,35 @@ impl Hash for Declaration<'_> {
     }
 }
 
+/// 相同请求名可在不同动作表中对应不同槽位。
+pub(super) type Requests<'a> = std::collections::HashMap<&'a str, Vec<Declaration<'a>>>;
+
 pub(super) struct References<'a, 'i> {
     index: &'i modifier_index::ModifierIndex<'a>,
+    pub requests: Requests<'a>,
+    local: Vec<&'a str>,
     pub modifiers: Vec<(&'a str, bool)>,
 }
 impl<'a, 'i> References<'a, 'i> {
-    pub fn collect(s: &'a Scenario, index: &'i modifier_index::ModifierIndex<'a>) -> Self {
+    pub fn collect(
+        s: &'a Scenario,
+        index: &'i modifier_index::ModifierIndex<'a>,
+    ) -> Result<Self, String> {
         let mut refs = Self {
             index,
             modifiers: vec![],
+            requests: Requests::new(),
+            local: vec![],
         };
         let m = &s.mechanics;
         for u in s.allies.iter().chain(s.waves.iter().flatten()) {
-            refs.actions(&u.actions);
+            refs.actions(&u.actions)?;
         }
         for sprite in &m.memosprites {
-            refs.actions(&sprite.unit.actions);
+            refs.actions(&sprite.unit.actions)?;
+        }
+        if let Some(c) = &m.mind_control {
+            refs.effects(&c.action.effects);
         }
         if let Some(o) = &m.opening_battle_event {
             refs.effects(&o.action.effects);
@@ -47,7 +60,7 @@ impl<'a, 'i> References<'a, 'i> {
             .flatten()
             .filter_map(|p| p.actions.as_deref())
         {
-            refs.actions(actions);
+            refs.actions(actions)?;
         }
         for t in m
             .triggers
@@ -65,7 +78,7 @@ impl<'a, 'i> References<'a, 'i> {
             }
         }
         for f in m.transformations.values() {
-            refs.actions(&f.entity_actions);
+            refs.actions(&f.entity_actions)?;
             refs.effects(&f.enter_effects);
             refs.effects(&f.end_effects);
             for c in f
@@ -95,17 +108,31 @@ impl<'a, 'i> References<'a, 'i> {
         if let Some(r) = m.finale.as_ref().and_then(|f| f.reward.as_ref()) {
             refs.effects(&r.effects);
         }
-        refs
+        Ok(refs)
     }
 
-    fn actions(&mut self, actions: &'a [Action]) {
+    fn actions(&mut self, actions: &'a [Action]) -> Result<(), String> {
+        self.local.clear();
         for a in actions {
             self.effects(&a.effects);
         }
+        for name in self.local.drain(..) {
+            if !actions.iter().any(|a| a.id == name) {
+                return Err(format!("unknown requested action {name}"));
+            }
+        }
+        Ok(())
+    }
+    fn request(&mut self, name: &'a str) {
+        self.requests
+            .entry(name)
+            .or_default()
+            .push(Declaration(name));
     }
     fn condition(&mut self, c: &'a Condition) {
         use Condition::*;
         match c {
+            CanFundFollowUp { action, .. } => self.request(action),
             FrontAttackHitModifier { id }
             | TeammateAttackHitModifier { id }
             | PhasingEnemyHasModifier { id }
@@ -123,6 +150,35 @@ impl<'a, 'i> References<'a, 'i> {
         use Effect::*;
         for e in list {
             match e {
+                Request {
+                    action: Some(action),
+                    target,
+                    kind,
+                } => {
+                    self.request(action);
+                    if *target == Target::SelfUnit && *kind == RequestKind::FollowUp {
+                        self.local.push(action);
+                    }
+                }
+                RequestOrdered { action, .. }
+                | CancelOrdered { action }
+                | RequestAreaSkill { action }
+                | RequestUniqueFollowUp { action, .. }
+                | RequestLinkedFollowUp { action, .. }
+                | RequestFollowUpOnAllyAttack { action }
+                | RequestFollowUpOnOwnAttack { action }
+                | RequestReactiveFollowUp { action, .. }
+                | RequestCounter { action }
+                | RequestDeathRattle { action } => self.request(action),
+                RequestCounterOnAllyAttacked {
+                    action, on_queued, ..
+                }
+                | RequestFrontCounterOnAllyAttacked {
+                    action, on_queued, ..
+                } => {
+                    self.request(action);
+                    self.effects(on_queued);
+                }
                 AddModifier { id, .. }
                 | AdvanceWithSummons {
                     after: Some(id), ..
@@ -131,8 +187,12 @@ impl<'a, 'i> References<'a, 'i> {
                 | RemoveModifier { id, .. }
                 | TransferModifier { id, .. }
                 | RedistributeModifier { id, .. } => self.modifiers.push((id, false)),
-                LinkedAttackInstance { effects, .. }
-                | WithTargets { effects, .. }
+                LinkedAttackInstance { effects, .. } => {
+                    let before = self.local.len();
+                    self.effects(effects);
+                    self.local.truncate(before);
+                }
+                WithTargets { effects, .. }
                 | DynamicChance { effects, .. }
                 | Chance { effects, .. }
                 | Limited { effects, .. }
@@ -144,13 +204,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | WithScoredEnemy { effects, .. }
                 | WithEnemyTargets { effects, .. }
                 | DynamicBounce { effects, .. }
-                | Repeat { effects, .. }
-                | RequestCounterOnAllyAttacked {
-                    on_queued: effects, ..
-                }
-                | RequestFrontCounterOnAllyAttacked {
-                    on_queued: effects, ..
-                } => self.effects(effects),
+                | Repeat { effects, .. } => self.effects(effects),
                 PreselectedVolley {
                     opening, effects, ..
                 }

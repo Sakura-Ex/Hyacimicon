@@ -5,6 +5,7 @@ use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
 
+use super::declarations::{Declaration, Requests};
 type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
 
 /// 当前执行者动作表中的下标。与单位实例或召唤轴一起使用，换阶段时清理旧请求。
@@ -60,6 +61,7 @@ pub(super) struct Selection<'a> {
 /// 规则跟随动作表一起替换。同名动作仅在当前表内解析。
 #[derive(Default)]
 pub(super) struct Choices<'a> {
+    requests: HashMap<Declaration<'a>, ActionId>,
     pub combo: Option<BoundCombo<'a>>,
     pub charge: Option<BoundCharge<'a>>,
     pub breath: Option<BoundBreath<'a>>,
@@ -101,6 +103,7 @@ impl<'a> ActionTable<'a> {
         m: &'a Mechanics,
         modifiers: &ModifierIndex<'a>,
         events: &EventNames<'a>,
+        requests: &Requests<'a>,
     ) -> Result<(), String> {
         let modifier = |id: &String| {
             modifiers
@@ -120,6 +123,14 @@ impl<'a> ActionTable<'a> {
                 .transpose()?,
             ..Choices::default()
         };
+        // 仅唯一匹配可以直接取槽位。同名候选保留按顺序筛选或报歧义的语义。
+        if let Some(names) = &self.names {
+            for (&name, ids) in names.iter() {
+                if let ([slot], Some(refs)) = (ids.as_slice(), requests.get(name)) {
+                    choices.requests.extend(refs.iter().map(|&r| (r, *slot)));
+                }
+            }
+        }
         let unique = |name: &str, kind: ActionKind| {
             let mut hits = self.named(name);
             match (hits.next(), hits.next()) {
@@ -313,10 +324,14 @@ impl<'a> ActionTable<'a> {
     }
 
     pub(super) fn named(&self, name: &str) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
-        let ids = self.names.as_ref().and_then(|names| names.get(name));
-        ids.map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|&id| (id, self.get(id)))
+        let slot = self.choices.requests.get(&Declaration(name)).copied();
+        let other = match slot {
+            Some(_) => None,
+            None => self.names.as_ref().and_then(|names| names.get(name)),
+        };
+        slot.into_iter()
+            .chain(other.into_iter().flatten().copied())
+            .map(|id| (id, self.get(id)))
     }
 
     pub(super) fn find(

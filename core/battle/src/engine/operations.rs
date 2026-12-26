@@ -464,11 +464,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<(), String> {
         let actions = &self.units[actor.index()].spec.actions;
-        if let Some(index) = actions
-            .choices
-            .assist
-            .filter(|&slot| Some(actions.get(slot).id.as_str()) == requested)
-        {
+        if let Some(index) = actions.choices.assist.filter(|&slot| {
+            requested.is_some_and(|name| actions.named(name).any(|(id, _)| id == slot))
+        }) {
             if target != Target::SelfUnit {
                 return Err("assist requires self_unit".into());
             }

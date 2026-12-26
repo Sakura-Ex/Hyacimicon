@@ -613,3 +613,13 @@ fn nested_unknown_status_is_rejected_before_execution() {
         });
     assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains("missing_nested")));
 }
+
+#[test]
+fn self_request_cannot_borrow_another_units_skill() {
+    let mut left = unit(UnitId(0), 100.);
+    left.actions[0].effects.push(request(NAME));
+    let mut right = unit(UnitId(1), 90.);
+    right.actions.push(follow(NAME, 23.));
+    let s = scenario(vec![left, right], vec![vec![unit(UnitId(2), 1.)]]);
+    assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains(NAME)));
+}

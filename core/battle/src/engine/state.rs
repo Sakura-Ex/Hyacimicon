@@ -1174,15 +1174,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
-        let references = super::declarations::References::collect(s, &modifier_index);
-        modifier_index.bind(&references.modifiers)?;
+        let super::declarations::References {
+            requests,
+            modifiers,
+            ..
+        } = super::declarations::References::collect(s, &modifier_index)?;
+        modifier_index.bind(&modifiers)?;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {
                 if let Some(actions) = phase.actions.as_deref() {
                     validate_action_energy(id, actions)?;
                     let mut table = ActionTable::new(actions);
-                    table.bind(id, rules, &modifier_index, &listeners.names)?;
+                    table.bind(id, rules, &modifier_index, &listeners.names, &requests)?;
                     phase_actions.insert((id, offset), table);
                 }
             }
@@ -1199,9 +1203,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (id, event.id.clone())
         });
         for unit in &mut units {
-            unit.spec
-                .actions
-                .bind(unit.spec.rule_id, rules, &modifier_index, &listeners.names)?;
+            unit.spec.actions.bind(
+                unit.spec.rule_id,
+                rules,
+                &modifier_index,
+                &listeners.names,
+                &requests,
+            )?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
