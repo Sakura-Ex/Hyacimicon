@@ -181,7 +181,7 @@ fn tempered_blade_hits_and_marks_each_recipient_once_but_charges_per_attack() {
     for id in ["a", "b"] {
         let target = state(&r, id);
         // 持刀者两段各 10 × 1.6，附伤取千冶·刃生命上限 100 × 1.44 × 风增伤 1.25。
-        close(target.dynamic_values["from_forge"], 180.);
+        close(target.dynamic_values[&"from_forge".into()], 180.);
         close(target.hp, 788.);
         let [mark] = target.modifiers.as_slice() else {
             panic!("expected a single mark on {id}")
@@ -194,7 +194,7 @@ fn tempered_blade_hits_and_marks_each_recipient_once_but_charges_per_attack() {
     let untouched = state(&r, "c");
     close(untouched.hp, 1000.);
     assert!(untouched.modifiers.is_empty());
-    close(state(&r, "forge").dynamic_values["charge"], 1.);
+    close(state(&r, "forge").dynamic_values[&"charge".into()], 1.);
 }
 
 fn burial(id: &str, kind: ActionKind, attack_type: AttackType) -> Action {
@@ -268,14 +268,14 @@ fn ninth_charge_queues_a_follow_up_distinct_from_an_extra_skill() {
         let forge = state(&r, "forge");
         let flags = &forge.dynamic_values;
         assert_eq!(r.actions, actions);
-        close(flags["charge"], 0.);
+        close(flags[&"charge".into()], 0.);
         close(forge.energy, energy);
-        assert_eq!(flags.contains_key("follow_up"), actions >= 2);
-        assert_eq!(flags.contains_key("pursued"), actions >= 2);
-        assert_eq!(flags.contains_key("skill"), actions == 3);
-        assert!(!flags.contains_key("extra_skill"));
+        assert_eq!(flags.contains_key(&"follow_up".into()), actions >= 2);
+        assert_eq!(flags.contains_key(&"pursued".into()), actions >= 2);
+        assert_eq!(flags.contains_key(&"skill".into()), actions == 3);
+        assert!(!flags.contains_key(&"extra_skill".into()));
         if actions >= 2 {
-            close(flags["hits"], 7.);
+            close(flags[&"hits".into()], 7.);
         }
     }
 }

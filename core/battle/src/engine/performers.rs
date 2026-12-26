@@ -194,6 +194,7 @@ pub(super) fn bind<'a>(
         if let Some(state) = registration.counters {
             unit.dynamic_values.bind(id, state)?;
         }
+        // 计数器绑定成功后，按场景数字键解析一次。后续付款和观测直接使用资源编号。
         if let Some(balance) = &mut unit.ultimate_resource {
             if let Some(resource) = balance
                 .dynamic_key()
@@ -208,7 +209,7 @@ pub(super) fn bind<'a>(
                 {
                     return Err(format!(
                         "invalid dynamic value rule owner {owner}: missing resource {id:?}/{}",
-                        unit.dynamic_values.name(rule.id)
+                        unit.dynamic_values.resource_key(rule.id)
                     ));
                 }
             }

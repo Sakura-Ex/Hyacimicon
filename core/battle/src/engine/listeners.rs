@@ -12,6 +12,7 @@
 //! 直接效果结清后再尝试排队。名单更新、请求入队和执行时选人各有独立时点，
 //! 具体绑定规则见 [OrderedSource]。
 use super::*;
+use crate::variables::ValueKey;
 mod ordered;
 use ordered::OrderedWatch;
 
@@ -116,7 +117,7 @@ type TickFn<F> = fn(&mut State<'_, F>, IndependentId, usize);
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
     /// 将场景声明同时接入响应链和可选的到期链。
-    Trigger(&'a Trigger),
+    Trigger(&'a Trigger, Option<EventNameId>),
     /// 标记需要推进状态寿命的事件，重复登记沿用同一标记。
     ModifierClock(BattleEvent),
     /// 护盾吸收前依次传递同一份伤害读数。
@@ -125,6 +126,29 @@ pub(super) enum Subscription<'a, F> {
     AfterDeath(IndependentId, DeathFn<F>),
     /// 推进独立单位维护的回合计时。
     TurnClock(IndependentId, TickFn<F>),
+}
+
+/// 从计时条或资源键定位事件编号。到期效果可能继续派发回能、伤害等事件，
+/// 因此索引也包含仅在这些后续事件上声明的动作名。
+#[derive(Default)]
+pub(super) struct ValueSources<'a> {
+    by_key: std::collections::BTreeMap<ValueKey, (&'a str, EventNameId)>,
+    /// 普通构建中未被任何监听引用的键没有原名。为效果选一个同样没有监听的来源，
+    /// 即使场景显式筛选空动作名，后续事件也能保持原有的匹配结果。
+    #[cfg(not(feature = "diagnostics"))]
+    unmatched: String,
+}
+
+impl ValueSources<'_> {
+    /// 诊断构建始终保留计时条原名，包括没有专属监听、仅由通用监听响应的键。
+    pub(super) fn resolve<'s>(&'s self, key: &'s ValueKey) -> (&'s str, Option<EventNameId>) {
+        let source = self.by_key.get(key);
+        #[cfg(feature = "diagnostics")]
+        let action = key.as_str();
+        #[cfg(not(feature = "diagnostics"))]
+        let action = source.map_or(self.unmatched.as_str(), |&(name, _)| name);
+        (action, source.map(|&(_, id)| id))
+    }
 }
 
 #[derive(Clone)]
@@ -140,6 +164,8 @@ pub(super) struct Registry<'a, F> {
     ordered: Vec<OrderedWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
+    /// 建场后各分支共享同一份计时条来源索引。
+    pub(super) value_sources: std::sync::Arc<ValueSources<'a>>,
     pub(super) by_event: [EventHooks; BattleEvent::COUNT],
     damage: Vec<(IndependentId, DamageFn<F>)>,
     after_death: Vec<(IndependentId, DeathFn<F>)>,
@@ -191,6 +217,7 @@ impl<'a, F> Registry<'a, F> {
             ordered: vec![],
             hooks: Vec::with_capacity(end),
             names: EventNames::default(),
+            value_sources: Default::default(),
             by_event,
             damage: Vec::new(),
             after_death: Vec::new(),
@@ -333,10 +360,21 @@ impl<'a, F> Registry<'a, F> {
                 running: false,
             });
         }
-        // 倒序插入链首，保持同级登记顺序。
+        // 倒序插入链首，保持同级登记顺序。名称到数字键的转换集中在建场阶段。
+        let mut sources = ValueSources::default();
         for t in mechanics.triggers_by_priority().rev() {
-            registry.register(Subscription::Trigger(t));
+            let source_name = t.action.as_deref().map(|name| {
+                let id = registry.names.bind(name);
+                sources.by_key.insert(ValueKey::from(name), (name, id));
+                id
+            });
+            registry.register(Subscription::Trigger(t, source_name));
         }
+        #[cfg(not(feature = "diagnostics"))]
+        while registry.names.lookup(&sources.unmatched).is_some() {
+            sources.unmatched.push('_');
+        }
+        registry.value_sources = std::sync::Arc::new(sources);
         Ok(registry)
     }
 
@@ -349,7 +387,7 @@ impl<'a, F> Registry<'a, F> {
             Subscription::Damage(id, f) => self.damage.push((id, f)),
             Subscription::AfterDeath(id, f) => self.after_death.push((id, f)),
             Subscription::TurnClock(id, f) => self.turn_clock.push((id, f)),
-            Subscription::Trigger(t) => {
+            Subscription::Trigger(t, source_name) => {
                 let index = self.hooks.len();
                 let next = std::mem::replace(&mut self.by_event[t.event as usize].first, index);
                 let next_expiry = t.expires_on.map_or(usize::MAX, |event| {
@@ -357,7 +395,7 @@ impl<'a, F> Registry<'a, F> {
                 });
                 self.hooks.push(Hook {
                     spec: t,
-                    source_name: t.action.as_deref().map(|name| self.names.bind(name)),
+                    source_name,
                     owner: HookOwner::UnitById,
                     next,
                     next_expiry,

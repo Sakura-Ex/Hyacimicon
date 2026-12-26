@@ -9,6 +9,7 @@ use crate::{
 /// 基础欢愉技用于校验参演身份，也是无动作来源时的默认动作。
 pub struct Registration<'a> {
     pub base: &'static str,
+    /// 建场时按数字键接收持有者的变量初值。回调按声明顺序使用本人的资源编号。
     pub counters: Option<Counters>,
     pub rules: Vec<Rule<'a>>,
 }
@@ -114,6 +115,7 @@ pub enum Rule<'a> {
     TeamMerrymaking(f64),
     BasicBorrow(f64),
     Weakness(fn(f64) -> f64),
+    /// 每条写入规则的资源编号对应本次登记的 [`Registration::counters`] 中的一个槽。
     Values(&'static [DynamicValueRule]),
     Allows(fn(&str, &dyn Values) -> bool),
     Immune(fn(StatusKind, &dyn Values) -> bool),

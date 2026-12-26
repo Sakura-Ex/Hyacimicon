@@ -204,7 +204,9 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
-    /// 按求值单位解析持久变量。动态属性取施加者，逐目标赋值取当前接收者。
+    /// 动态属性以施加者为求值单位，逐目标赋值以当前接收者为求值单位。
+    /// 局部编号直接访问该单位的槽位。持久变量和临时变量借用表达式中的数字键，
+    /// 跨单位读取时先解析目标，再用同一个键查询目标的持久变量表。
     fn formula(
         &self,
         owner: usize,
@@ -214,7 +216,7 @@ impl<F: DamageFormula> State<'_, F> {
         value.evaluate_in(
             &|variable| match variable {
                 VariableRef::Local(id) => self.units[owner].dynamic_values.get_local(id),
-                VariableRef::Named(key) => Ok(self.units[owner].dynamic_values.get(key).copied()),
+                VariableRef::Key(key) => Ok(self.units[owner].dynamic_values.get(key).copied()),
             },
             &|scope, key| self.dynamic_scopes.get(owner, scope, key),
             &|stat, read| self.expression_attribute(owner, stat, read, path),

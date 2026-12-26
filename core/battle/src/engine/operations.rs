@@ -1196,9 +1196,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .unwrap_or_default();
             u.id.clone_into(&mut name);
             let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
-                name.push('/');
                 let timer = &self.timers[slot];
-                name.push_str(&timer.key);
+                // 展示给策略的轴 ID 由持有者和计时条键组成，调度始终使用轴位。
+                use std::fmt::Write;
+                write!(name, "/{}", timer.key).map_err(|e| e.to_string())?;
                 (timer.speed, timer.speed * u.remaining)
             } else {
                 (u.speed, u.remaining)

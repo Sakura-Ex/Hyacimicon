@@ -136,7 +136,7 @@ pub struct UnitResult {
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
-    pub dynamic_values: std::collections::BTreeMap<String, f64>,
+    pub dynamic_values: std::collections::BTreeMap<crate::variables::ValueKey, f64>,
     /// 当前活动属性状态。
     pub modifiers: Vec<crate::modifiers::ModifierState>,
 }

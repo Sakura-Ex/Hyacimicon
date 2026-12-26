@@ -165,9 +165,9 @@ fn each_star_threshold_prevents_once_without_healing_or_system_revival() {
             close(r.penalty_av, if saved { 0. } else { 5. });
             // 死亡 +1，系统复活 +10，治疗 +40。
             close(owner.energy, if saved { 0. } else { 11. });
-            close(owner.dynamic_values["used"], f64::from(saved));
+            close(owner.dynamic_values[&"used".into()], f64::from(saved));
             close(
-                owner.dynamic_values["newbud"],
+                owner.dynamic_values[&"newbud".into()],
                 if saved { extra } else { cost + extra },
             );
         }
@@ -190,7 +190,7 @@ fn insufficient_balance_leaves_the_same_front_ally_eligible_after_revival() {
     close(state(&r, "hero").hp, 1.);
     assert_eq!(state(&r, "hero").revivals_left, 0);
     close(state(&r, "helper").energy, 11.);
-    close(state(&r, "helper").dynamic_values["newbud"], 0.);
+    close(state(&r, "helper").dynamic_values[&"newbud".into()], 0.);
 }
 
 #[test]
@@ -201,7 +201,10 @@ fn next_action_uses_system_revival_after_the_one_save_is_spent() {
     close(state(&r, "hero").hp, 500.);
     assert_eq!(state(&r, "hero").revivals_left, 0);
     close(state(&r, "helper").energy, 11.);
-    close(state(&r, "helper").dynamic_values["newbud"], 10_000.);
+    close(
+        state(&r, "helper").dynamic_values[&"newbud".into()],
+        10_000.,
+    );
 }
 
 #[test]
@@ -216,7 +219,10 @@ fn two_front_allies_in_one_aoe_share_one_save_even_with_twice_the_cost() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "hero").hp, 1.);
     assert!(!state(&r, "second").alive);
-    close(state(&r, "helper").dynamic_values["newbud"], 30_000.);
+    close(
+        state(&r, "helper").dynamic_values[&"newbud".into()],
+        30_000.,
+    );
 }
 
 #[test]
@@ -242,6 +248,9 @@ fn lethal_front_hp_cost_and_lethal_back_row_damage_do_not_consume_the_save() {
     close(state(&r, "hero").hp, 400.);
     assert_eq!(state(&r, "hero").revivals_left, 0);
     assert!(!state(&r, "reserve").alive);
-    close(state(&r, "helper").dynamic_values["newbud"], 50_000.);
-    close(state(&r, "helper").dynamic_values["used"], 0.);
+    close(
+        state(&r, "helper").dynamic_values[&"newbud".into()],
+        50_000.,
+    );
+    close(state(&r, "helper").dynamic_values[&"used".into()], 0.);
 }

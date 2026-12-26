@@ -113,8 +113,11 @@ fn all_segments_and_the_final_release_share_one_action() {
             (1, Termination::ActionLimit)
         );
         close(state(&result, "hero").energy, 0.);
-        close(state(&result, "hero").dynamic_values["remaining"], 0.);
-        close(state(&result, "hero").dynamic_values["stored"], 0.);
+        close(
+            state(&result, "hero").dynamic_values[&"remaining".into()],
+            0.,
+        );
+        close(state(&result, "hero").dynamic_values[&"stored".into()], 0.);
         close(state(&result, "enemy").hp, 979.);
     }
 }
@@ -233,7 +236,10 @@ fn a_fork_can_cancel_at_an_unsubmitted_segment_without_changing_the_parent() {
         (cancelled.actions, cancelled.termination),
         (1, Termination::Cancelled)
     );
-    close(state(cancelled, "hero").dynamic_values["stored"], 1.);
+    close(
+        state(cancelled, "hero").dynamic_values[&"stored".into()],
+        1.,
+    );
     choose(&mut parent, DecisionPoint::SegmentTarget, 3).unwrap();
     choose(&mut parent, DecisionPoint::SegmentTarget, 2).unwrap();
     let BattleStep::Finished(done) = parent.advance().unwrap() else {

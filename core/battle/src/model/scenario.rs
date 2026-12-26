@@ -70,8 +70,8 @@ pub struct ChargeSequence {
     pub ultimate: String,
     pub charge: String,
     pub release: String,
-    pub remaining: String,
-    pub resource: String,
+    pub remaining: crate::variables::ValueKey,
+    pub resource: crate::variables::ValueKey,
     pub release_at: u8,
     pub finish: Vec<Effect>,
 }
@@ -81,10 +81,10 @@ pub struct ChargeSequence {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct FrontLethalGuard {
-    /// 守护者支付费用的变量名。
-    pub resource: String,
+    /// 守护者支付费用的变量键。
+    pub resource: crate::variables::ValueKey,
     /// 守护者的整场使用标记，首次保护后置为一。
-    pub used: String,
+    pub used: crate::variables::ValueKey,
     /// 本次保护需要并扣除的资源点数。
     pub cost: f64,
     /// 支付后由守护者同步关联状态。
@@ -103,11 +103,11 @@ pub struct BreathSequence {
     /// 生命不足且主人无替代资源时取代战技的终演。
     pub finish: String,
     /// 主人持有的替代资源键。
-    pub ardor: String,
+    pub ardor: crate::variables::ValueKey,
     /// 单次战技消耗的生命上限比例。
     pub cost_fraction: f64,
     /// 主人记录的忆灵已完成回合数。
-    pub turns: String,
+    pub turns: crate::variables::ValueKey,
     /// 到达最后一回合时，战技必须连续施放至终演。
     pub limit: u8,
 }
@@ -121,7 +121,7 @@ pub struct ComboSequence {
     /// 自动操作按每段开始时的击破状态选择子动作。
     pub broken: String,
     pub intact: String,
-    pub remaining: String,
+    pub remaining: crate::variables::ValueKey,
     pub finish: Vec<Effect>,
 }
 
@@ -133,11 +133,11 @@ pub struct AssistSkill {
     pub action: String,
     pub refresh_action: String,
     /// 以下键均指向登记者的动态变量。
-    pub charges: String,
-    pub flag_turns: String,
-    pub self_use: String,
+    pub charges: crate::variables::ValueKey,
+    pub flag_turns: crate::variables::ValueKey,
+    pub self_use: crate::variables::ValueKey,
     /// 名单下标从 1 开始，0 表示未匹配。
-    pub partner_index: String,
+    pub partner_index: crate::variables::ValueKey,
     pub partners: Vec<String>,
     pub self_free: bool,
     pub extra_turn: bool,
@@ -157,7 +157,7 @@ pub struct Transformation {
     pub entity_actions: Vec<Action>,
     pub enter_effects: Vec<Effect>,
     /// 归队时写回原主的变量。
-    pub returned_values: Vec<String>,
+    pub returned_values: Vec<crate::variables::ValueKey>,
     pub turns: u8,
     /// 速度、击杀增量和上限使用行动轴的绝对单位。
     pub speed: f64,
@@ -173,7 +173,7 @@ pub struct Transformation {
     pub end_effects: Vec<Effect>,
     /// 自然耗尽时，最终一击结算后由在场实体判断是否续期。
     pub renew_after_finisher: Option<Condition>,
-    pub remaining_resource: String,
+    pub remaining_resource: crate::variables::ValueKey,
 }
 
 /// 按普攻的战技点费用逐档选择。两个操作仅用于选招，不能作为技能执行。
@@ -354,7 +354,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub challenge_reduction: Option<(String, String)>,
+    pub challenge_reduction: Option<(String, crate::variables::ValueKey)>,
     /// 由施放者控制出入场的常驻召唤轴，值为开战时是否在场。
     #[cfg_attr(
         feature = "diagnostics",
@@ -636,8 +636,11 @@ pub struct Mechanics {
     pub base_defense: std::collections::BTreeMap<String, f64>,
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
-    /// 各实例的私有变量布局。初值统一取自 dynamic_values，旧场景按名称访问。
+    pub dynamic_values: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<crate::variables::ValueKey, f64>,
+    >,
+    /// 各实例的私有变量布局。初值统一取自 dynamic_values，同一键的初值和局部槽共享数值。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
@@ -946,7 +949,7 @@ pub struct ResourceDefinition {
     pub cost: Option<f64>,
     /// 绑定持有者已声明的动态变量。变量初值须在零至普通上限之间。
     /// 绑定时 `cost` 须为 `None`，扣减由角色效果结算，所有读写共用该变量。
-    pub dynamic_key: Option<String>,
+    pub dynamic_key: Option<crate::variables::ValueKey>,
 }
 
 impl ResourceDefinition {
@@ -1004,7 +1007,7 @@ impl Scenario {
                 return Err(format!("invalid ultimate resource for {id:?}"));
             }
             if let Some(key) = &rule.dynamic_key {
-                if key.trim().is_empty()
+                if key.is_empty()
                     || rule.initial != 0.
                     || rule.cost.is_some()
                     || !self

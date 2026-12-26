@@ -257,7 +257,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut count = 0;
         let score = |i: usize| {
             scores
-                .get(&crate::model::target_score_key(self.units[i].spec.id))
+                .get(&self.units[i].target_score)
                 .copied()
                 .unwrap_or(0.)
         };

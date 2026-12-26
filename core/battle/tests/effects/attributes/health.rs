@@ -69,12 +69,12 @@ fn removing_one_source_refreshes_health_and_speed_before_the_next_effect() {
     // 先以 100 速度走 50 AV，剩余 5000 距离以 125 速度走完。
     close(result.elapsed_av, 90.0);
     let values = &state(&result, "hero").dynamic_values;
-    close(values["both_hp"], 1200.0);
-    close(values["both_speed"], 150.0);
-    close(values["shared_hp"], 1100.0);
-    close(values["shared_speed"], 125.0);
-    close(values["base_hp"], 1000.0);
-    close(values["base_speed"], 100.0);
+    close(values[&"both_hp".into()], 1200.0);
+    close(values[&"both_speed".into()], 150.0);
+    close(values[&"shared_hp".into()], 1100.0);
+    close(values[&"shared_speed".into()], 125.0);
+    close(values[&"base_hp".into()], 1000.0);
+    close(values[&"base_speed".into()], 100.0);
     close(state(&result, "support").max_hp, 1100.0);
 }
 
@@ -115,10 +115,10 @@ fn stacked_limits_refresh_on_removal_and_expiry_without_fabricating_loss() {
     )];
     let r = simulate(&s, 42).unwrap();
     let b = state(&r, "hero");
-    close(b.dynamic_values["max"], 1700.0);
-    close(b.dynamic_values["cap"], 1400.0);
-    close(b.dynamic_values["paid"], 170.0);
-    close(b.dynamic_values["removed"], 1500.0);
+    close(b.dynamic_values[&"max".into()], 1700.0);
+    close(b.dynamic_values[&"cap".into()], 1400.0);
+    close(b.dynamic_values[&"paid".into()], 170.0);
+    close(b.dynamic_values[&"removed".into()], 1500.0);
     close(b.max_hp, 1000.0);
     close(b.recoverable_hp_cap, 700.0);
     close(b.hp, 700.0);
@@ -200,9 +200,9 @@ fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
     )];
     let r = simulate(&s, 42).unwrap();
     let b = state(&r, "hero");
-    close(b.dynamic_values["during"], 100.0);
-    close(b.dynamic_values["sum"], 1500.0);
-    close(b.dynamic_values["limited"], 900.0);
+    close(b.dynamic_values[&"during".into()], 100.0);
+    close(b.dynamic_values[&"sum".into()], 1500.0);
+    close(b.dynamic_values[&"limited".into()], 900.0);
     close(b.accumulated_hp_loss, 100.0);
     close(b.hp, 300.0);
 }
@@ -269,9 +269,9 @@ fn permanent_wound_counts_actual_loss_independently_of_reset_and_reaches_recorde
     s.allies[0].actions = vec![action("lose", effects)];
     let result = simulate(&s, 42).unwrap();
     let b = state(&result, "hero");
-    close(b.dynamic_values["first"], 25299.0 * 0.9);
-    close(b.dynamic_values["second"], 25299.0 * 0.8);
-    close(b.dynamic_values["capped"], 10119.6);
+    close(b.dynamic_values[&"first".into()], 25299.0 * 0.9);
+    close(b.dynamic_values[&"second".into()], 25299.0 * 0.8);
+    close(b.dynamic_values[&"capped".into()], 10119.6);
     close(b.max_hp, 25299.0);
     close(b.hp, 2529.9);
     close(b.recoverable_hp_cap, 2529.9);

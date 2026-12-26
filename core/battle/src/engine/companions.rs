@@ -2,6 +2,7 @@
 use super::*;
 pub(super) use crate::model::links::Links;
 use crate::model::links::{Battle, Event};
+use crate::variables::ValueKey;
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
 impl<'a, F: DamageFormula> Battle for State<'a, F> {
@@ -75,10 +76,16 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         }
         self.sync_speeds()
     }
-    fn timer(&mut self, owner: usize, key: &str, speed: f64, expiry: Effect) -> Result<(), String> {
+    fn timer(
+        &mut self,
+        owner: usize,
+        key: &ValueKey,
+        speed: f64,
+        expiry: Effect,
+    ) -> Result<(), String> {
         self.set_timer(owner, key, speed, DISTANCE / speed, Some(expiry))
     }
-    fn cancel(&mut self, owner: usize, key: &str) {
+    fn cancel(&mut self, owner: usize, key: &ValueKey) {
         self.cancel_timer_action(owner, key);
     }
     fn current_source(&self, actor: usize) -> Option<usize> {
@@ -91,10 +98,10 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
             .resource_forms
             .get(self.units[owner].spec.id)
     }
-    fn value(&self, i: usize, key: &str) -> Option<f64> {
+    fn value(&self, i: usize, key: &ValueKey) -> Option<f64> {
         self.units[i].dynamic_values.get(key).copied()
     }
-    fn clear(&mut self, i: usize, key: &str) {
+    fn clear(&mut self, i: usize, key: &ValueKey) {
         self.units[i].dynamic_values.remove(key);
     }
     fn applied(&self, actor: usize, to: usize, name: &str) -> bool {

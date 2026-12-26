@@ -1,6 +1,7 @@
 use crate::common;
 use battle_core::{
     diagnostics::simulate, dynamic_scope::DynamicScope, expression::Expression, model::*,
+    variables::ValueKey,
 };
 use common::*;
 
@@ -20,9 +21,9 @@ fn set(scope: DynamicScope, value: Expression) -> Effect {
         value,
     }
 }
-fn copy(key: &str, value: Expression) -> Effect {
+fn copy(key: ValueKey, value: Expression) -> Effect {
     Effect::SetDynamicValue {
-        key: key.into(),
+        key,
         value,
         target: Target::SelfUnit,
     }
@@ -57,18 +58,18 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_named_counters(
                         Ability,
                         vec![
                             set(Ability, num(55.0)),
-                            copy("inner_ability", read(Ability)),
+                            copy("inner_ability".into(), read(Ability)),
                         ],
                     ),
                     frame(
                         TaskTemplate,
                         vec![
                             set(TaskTemplate, num(99.0)),
-                            copy("template", read(TaskTemplate)),
+                            copy("template".into(), read(TaskTemplate)),
                             set(Ability, add(read(Ability), num(1.0))),
                         ],
                     ),
-                    copy("outer_ability", read(Ability)),
+                    copy("outer_ability".into(), read(Ability)),
                     Effect::DynamicEnergy {
                         amount: read(Ability),
                         target: Target::SelfUnit,
@@ -87,10 +88,19 @@ fn repeated_ability_and_nested_template_invocations_isolate_same_named_counters(
         let r = simulate(&input, 0, trace).unwrap();
         let a = state(&r, "a");
         close(a.energy, 10.0);
-        assert_eq!(a.dynamic_values.get("_count"), Some(&90.0));
-        assert_eq!(a.dynamic_values.get("outer_ability"), Some(&5.0));
-        assert_eq!(a.dynamic_values.get("inner_ability"), Some(&55.0));
-        assert_eq!(a.dynamic_values.get("template"), Some(&99.0));
+        assert_eq!(a.dynamic_values.get(&ValueKey::from("_count")), Some(&90.0));
+        assert_eq!(
+            a.dynamic_values.get(&ValueKey::from("outer_ability")),
+            Some(&5.0)
+        );
+        assert_eq!(
+            a.dynamic_values.get(&ValueKey::from("inner_ability")),
+            Some(&55.0)
+        );
+        assert_eq!(
+            a.dynamic_values.get(&ValueKey::from("template")),
+            Some(&99.0)
+        );
     }
 }
 
@@ -104,7 +114,7 @@ fn inner_missing_value_never_falls_through_to_outer_frame_or_persistent_storage(
             Ability,
             vec![
                 set(Ability, num(4.0)),
-                frame(Ability, vec![copy("leaked", read(Ability))]),
+                frame(Ability, vec![copy("leaked".into(), read(Ability))]),
             ],
         )],
     )];
@@ -125,7 +135,7 @@ fn frame_is_unavailable_after_invocation_and_cannot_be_created_by_a_write() {
         (
             vec![
                 frame(Ability, vec![set(Ability, num(4.0))]),
-                copy("leaked", read(Ability)),
+                copy("leaked".into(), read(Ability)),
             ],
             "unresolved Ability dynamic key _count",
         ),
@@ -159,7 +169,7 @@ fn another_owner_cannot_read_the_callers_active_ability_frame() {
         subject: Some("a".into()),
         action: None,
         uses: 1,
-        effects: vec![copy("stolen", read(Ability))],
+        effects: vec![copy("stolen".into(), read(Ability))],
         expires_on: None,
         duration: 0,
     });

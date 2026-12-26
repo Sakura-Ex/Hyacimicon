@@ -16,7 +16,7 @@
 use battle_core::{model::Mechanics, variables};
 
 variables! {
-    Fields prefix "skill." {
+    Fields {
         stacks = 0.;
         limit = 3.;
     }
@@ -27,7 +27,7 @@ let fields = Fields::bind(&mut rules.variables_for("actor")).unwrap();
 let effect = fields.stacks.set(fields.limit.read());
 ```
 
-`read()` 与 `read_or()` 按当前求值单位的编号读取，`set()` 写入施放者自身。不要拿一个持有者的编号指代另一个持有者的同名字段。已登记的空槽可用 `read_or()` 指定默认值，未登记的编号会报错。观测和结果保留变量名，诊断场景同时保存布局，重建时按原编号恢复。需要按名称操作不同单位时，使用具名表达式和效果。
+`read()` 与 `read_or()` 按当前求值单位的编号读取，`set()` 写入施放者自身。不要拿一个持有者的编号指代另一个持有者的同名字段。已登记的空槽可用 `read_or()` 指定默认值，未登记的编号会报错。跨单位访问、计时器及资源绑定使用 `ValueKey`。装配时从完整字段名生成稳定数字键，战斗中直接比较键。结果用同一键索引数值，开启 `diagnostics` 后保留原名，供追踪和回放使用。字段默认使用 Rust 标识符，显式命名可写 `count as "stacks" = 0.;`。
 
 ## 运行示例
 

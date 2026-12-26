@@ -362,8 +362,8 @@ impl<F: DamageFormula> State<'_, F> {
                     let shield = unit.shields.total();
                     (-shield, if shield == 0. { -unit.hp } else { 0. })
                 } else {
-                    let key = crate::model::target_score_key(unit.spec.id);
-                    let Some(&score) = scores.get(&key) else {
+                    let key = &unit.target_score;
+                    let Some(&score) = scores.get(key) else {
                         continue;
                     };
                     (score, 0.)

@@ -1230,7 +1230,10 @@ fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
         s.allies[0] = hero.clone();
         let r = run(s.clone());
         assert_eq!(r.actions, expected);
-        close(state(&r, "hero").dynamic_values["charge"], remaining);
+        close(
+            state(&r, "hero").dynamic_values[&"charge".into()],
+            remaining,
+        );
         assert_eq!(
             r.events
                 .iter()
@@ -1288,7 +1291,7 @@ fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
     s.allies[0].actions[1].effects = vec![set(0.), set(5.), damage(400., Target::AllEnemies)];
     let r = run(s.clone());
     assert_eq!(r.actions, 3);
-    close(state(&r, "hero").dynamic_values["charge"], 5.);
+    close(state(&r, "hero").dynamic_values[&"charge".into()], 5.);
     // 直接效果可以多次响应，直到条件失效。
     s.mechanics.persistent_listeners[0].response = PersistentResponse::Effects {
         id: "drain".into(),
@@ -1309,7 +1312,7 @@ fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
         .unwrap()
         .insert("charge".into(), 7.);
     let r = run(s);
-    close(state(&r, "hero").dynamic_values["charge"], 4.);
+    close(state(&r, "hero").dynamic_values[&"charge".into()], 4.);
     assert_eq!(r.actions, 0);
 }
 

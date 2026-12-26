@@ -47,7 +47,7 @@ fn short_layer_expires_without_refreshing_another_casters_layer() {
     let b = state(&r, "b");
     close(b.shield, 120.0);
     close(b.energy, 1.0);
-    close(b.dynamic_values["expired"], 40.0);
+    close(b.dynamic_values[&"expired".into()], 40.0);
 }
 
 #[test]
@@ -110,6 +110,6 @@ fn hit_breaks_soonest_expiring_first_then_opening_shield_last() {
         close(a.shield, remaining);
         close(a.hp, hp);
         close(a.energy, count);
-        close(a.dynamic_values["broken"], 30.0);
+        close(a.dynamic_values[&"broken".into()], 30.0);
     }
 }

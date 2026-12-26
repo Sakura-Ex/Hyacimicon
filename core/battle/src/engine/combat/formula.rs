@@ -114,10 +114,9 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 self.memosprite_owner(hit.actor).unwrap_or(hit.actor)
             };
-            if let Some(&count) = self.units[owner]
-                .dynamic_values
-                .get(CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT)
-            {
+            static COUNT: std::sync::LazyLock<crate::variables::ValueKey> =
+                std::sync::LazyLock::new(|| CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT.into());
+            if let Some(&count) = self.units[owner].dynamic_values.get(&COUNT) {
                 let pieces = count.min(3.) as u8;
                 if pieces > 0 {
                     hit.factor *=

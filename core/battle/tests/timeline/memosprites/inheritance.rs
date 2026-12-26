@@ -289,7 +289,7 @@ fn support_effects_use_inherited_bonuses_and_only_excess_energy_rate() {
     close(sprite.hp, 75.);
     close(sprite.shield, 25.);
     close(sprite.energy, 24.);
-    close(sprite.dynamic_values["break"], 0.3);
+    close(sprite.dynamic_values[&"break".into()], 0.3);
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn status_and_break_modifiers_contribute_to_inherited_attributes() {
                 value: Expression::attribute(attribute),
             }];
             let r = simulate(&s, 42).unwrap();
-            let actual = state(&r, "sprite").dynamic_values["value"];
+            let actual = state(&r, "sprite").dynamic_values[&"value".into()];
             assert!(
                 (actual - expected).abs() < 1e-9,
                 "{stat:?} {mode:?}: {actual}"

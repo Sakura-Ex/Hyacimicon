@@ -208,7 +208,7 @@ pub struct PunchlineReward {
     /// 增加后的笑点总量下限。
     pub threshold: f64,
     /// 施放者的领取标记。先置位再发奖，常规时刻结算时清零。
-    pub used_key: String,
+    pub used_key: crate::variables::ValueKey,
     /// 由内容侧预先生成的效果，允许奖励本身再次增加笑点。
     pub effects: Vec<super::Effect>,
 }
@@ -256,7 +256,7 @@ impl FinaleRules {
             }
         }
         if let Some(r) = &self.reward {
-            if r.used_key.trim().is_empty() || invalid(r.threshold) || r.effects.is_empty() {
+            if r.used_key.is_empty() || invalid(r.threshold) || r.effects.is_empty() {
                 return Err("invalid punchline reward".into());
             }
         }

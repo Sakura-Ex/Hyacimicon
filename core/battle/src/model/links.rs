@@ -1,5 +1,5 @@
 //! 战斗联动的查询、局部更新与可重入事件。联动配置由建场方校验并登记。
-use crate::{mechanics::attributes::Attribute, model::*};
+use crate::{mechanics::attributes::Attribute, model::*, variables::ValueKey};
 use std::any::Any;
 
 /// 由开场监听向对应的主人发送，使用执行时的面板和能量。
@@ -43,12 +43,22 @@ pub trait Battle {
     fn advance(&mut self, i: usize);
     fn invalidate_speed(&mut self, i: usize);
     fn refresh(&mut self, actors: &[usize]) -> Result<(), String>;
-    fn timer(&mut self, owner: usize, key: &str, speed: f64, expiry: Effect) -> Result<(), String>;
-    fn cancel(&mut self, owner: usize, key: &str);
+    /// 按装配时保存的键启动或重设主人的行动计时条。到期先执行效果，再派发到期事件。
+    fn timer(
+        &mut self,
+        owner: usize,
+        key: &ValueKey,
+        speed: f64,
+        expiry: Effect,
+    ) -> Result<(), String>;
+    /// 静默取消同一主人、同一键的行动计时条。
+    fn cancel(&mut self, owner: usize, key: &ValueKey);
     fn current_source(&self, actor: usize) -> Option<usize>;
     fn form(&self, owner: usize) -> Option<&UltimateForm>;
-    fn value(&self, i: usize, key: &str) -> Option<f64>;
-    fn clear(&mut self, i: usize, key: &str);
+    /// 用联动装配时保存的键读取指定实例的当前值，空槽返回 None。
+    fn value(&self, i: usize, key: &ValueKey) -> Option<f64>;
+    /// 清除指定实例的变量值，保留装配时登记的槽位。
+    fn clear(&mut self, i: usize, key: &ValueKey);
     fn applied(&self, actor: usize, to: usize, key: &str) -> bool;
     fn true_hit(
         &mut self,

@@ -21,7 +21,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         action: &str,
-        key: &str,
+        key: &crate::variables::ValueKey,
         value: &Expression,
         target: Target,
     ) -> Result<(), String> {
@@ -73,13 +73,13 @@ impl<F: DamageFormula> State<'_, F> {
             self.units[owner].dynamic_values.set_local(id, amount)?;
             #[cfg(feature = "diagnostics")]
             if self.trace {
-                let name = self.units[owner].dynamic_values.local_name(id)?.to_owned();
+                let name = self.units[owner].dynamic_values.local_key(id)?.clone();
                 trace!(
                     self,
                     "dynamic_value",
                     actor,
                     Some(owner),
-                    Some(&name),
+                    Some(name.as_str()),
                     Some(amount),
                     None,
                 );
@@ -88,7 +88,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 仅本人有生效的纯计时条或具名终结技余额时，才取槽名核对写入规则。
+    /// 仅本人有生效的纯计时条或具名终结技余额时，才取槽对应的共享键核对写入规则。
     fn local_variable_amount(
         &self,
         owner: usize,
@@ -103,7 +103,7 @@ impl<F: DamageFormula> State<'_, F> {
         if timers.peek().is_none() && balance_key.is_none() {
             return Ok(amount);
         }
-        let key = unit.dynamic_values.local_name(id)?;
+        let key = unit.dynamic_values.local_key(id)?;
         if timers.any(|timer| timer == key) {
             return Err(format!("use SetTimer to change active timer {key:?}"));
         }
@@ -111,7 +111,12 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 具名动态余额按持有者当前上限限幅。绑定到参演者的余额由资源写入路径处理。
-    fn clamp_dynamic_amount(&self, recipient: usize, key: &str, amount: f64) -> f64 {
+    fn clamp_dynamic_amount(
+        &self,
+        recipient: usize,
+        key: &crate::variables::ValueKey,
+        amount: f64,
+    ) -> f64 {
         let unit = &self.units[recipient];
         match unit.ultimate_resource {
             Some(balance) if balance.dynamic_key() == Some(key) => {
@@ -121,12 +126,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    /// 按名称写入接收者的持久变量，绑定的参演者资源沿用资源写入规则。
+    /// 按共享键写入接收者的持久变量，绑定的参演者资源沿用资源写入规则。
     pub(in crate::engine) fn write_dynamic_value(
         &mut self,
         actor: usize,
         recipient: usize,
-        key: &str,
+        key: &crate::variables::ValueKey,
         amount: f64,
     ) -> Result<(), String> {
         if self.active_timer_keys(recipient).any(|timer| timer == key) {
@@ -140,7 +145,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         _actor: usize,
         recipient: usize,
-        key: &str,
+        key: &crate::variables::ValueKey,
         amount: f64,
     ) -> Result<(), String> {
         if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
@@ -156,7 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
             "dynamic_value",
             _actor,
             Some(recipient),
-            Some(key),
+            Some(key.as_str()),
             Some(amount),
             None,
         );
@@ -186,7 +191,13 @@ impl<F: DamageFormula> State<'_, F> {
             "dynamic_value",
             _actor,
             Some(recipient),
-            Some(self.units[recipient].dynamic_values.name(id)),
+            Some(
+                self.units[recipient]
+                    .dynamic_values
+                    .resource_key(id)
+                    .clone()
+                    .as_str()
+            ),
             Some(amount),
             None
         );
@@ -208,7 +219,10 @@ impl<F: DamageFormula> State<'_, F> {
             if amount > old && unit.alive() {
                 let values = self.performer_values(recipient);
                 let effects = on_gain(&values, old, amount);
-                self.apply_effects(recipient, unit.dynamic_values.name(id), &effects)?;
+                let key = unit.dynamic_values.resource_key(id).clone();
+                let sources = self.listeners.value_sources.clone();
+                let (action, _) = sources.resolve(&key);
+                self.apply_effects(recipient, action, &effects)?;
             }
         }
         Ok(())

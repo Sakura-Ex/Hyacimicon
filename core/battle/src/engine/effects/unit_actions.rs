@@ -70,7 +70,7 @@ impl<F: DamageFormula> UnitContext for ActionContext<'_, '_, F> {
         if !value.is_finite() {
             return Err(format!(
                 "nonfinite {}",
-                self.state.units[i].dynamic_values.name(slot)
+                self.state.units[i].dynamic_values.resource_key(slot)
             ));
         }
         self.state.write_resource(i, i, slot, value)

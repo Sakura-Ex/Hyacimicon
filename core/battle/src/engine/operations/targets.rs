@@ -89,7 +89,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         action: &str,
-        key: &str,
+        key: &crate::variables::ValueKey,
         manual: bool,
     ) -> Result<Option<usize>, String> {
         if manual && self.event_depth == 0 && self.action_caster() == Some(actor) {

@@ -182,9 +182,9 @@ fn castorice_joint_skill_pays_once_and_uses_the_casters_max_hp_for_both_sources(
     close(owner.energy, 17.);
     close(sprite.energy, 12.);
     for (source, id, hits) in [(owner, 1., 3.), (sprite, 2., 2.)] {
-        close(source.dynamic_values["attack"], id);
-        close(source.dynamic_values["hits"], hits);
-        close(source.dynamic_values["targets"], hits);
+        close(source.dynamic_values[&"attack".into()], id);
+        close(source.dynamic_values[&"hits".into()], hits);
+        close(source.dynamic_values[&"targets".into()], hits);
     }
 }
 

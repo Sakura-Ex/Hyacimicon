@@ -409,10 +409,12 @@ fn explicit_element_panel_replaces_scalar_resistance_and_does_not_leak_to_nested
     assert_eq!(
         state(&r, "a")
             .dynamic_values
-            .get("restored_pursued_in_skill"),
+            .get(&"restored_pursued_in_skill".into()),
         Some(&1.0)
     );
-    assert!(!state(&r, "a").dynamic_values.contains_key("leaked_event"));
+    assert!(!state(&r, "a")
+        .dynamic_values
+        .contains_key(&"leaked_event".into()));
 }
 
 #[test]
@@ -471,10 +473,14 @@ fn lethal_pursuit_restores_hit_kind_after_nested_death_listener_damage() {
     );
     close(state(&r, "e2").hp, 900.0);
     assert_eq!(
-        state(&r, "a").dynamic_values.get("restored_death_context"),
+        state(&r, "a")
+            .dynamic_values
+            .get(&"restored_death_context".into()),
         Some(&1.0)
     );
-    assert!(!state(&r, "a").dynamic_values.contains_key("leaked_event"));
+    assert!(!state(&r, "a")
+        .dynamic_values
+        .contains_key(&"leaked_event".into()));
 }
 
 #[test]

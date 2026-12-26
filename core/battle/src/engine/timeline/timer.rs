@@ -1,6 +1,7 @@
 //! 关联计时条随主人暂离而暂停，归零时结算，不占用自然回合或动作额度。
 use super::axis::Next;
 use crate::engine::*;
+use crate::variables::ValueKey;
 
 #[derive(Clone)]
 pub(in crate::engine) struct Timer {
@@ -9,16 +10,18 @@ pub(in crate::engine) struct Timer {
     /// 主人暂离或所属时间轴暂停时保持原剩余量，按新时钟平移截止时刻。
     deadline: f64,
     pub(in crate::engine) speed: f64,
-    pub(in crate::engine) key: String,
+    /// 同一持有者按装配时确定的键复用轴位。纯计时条还用此键写回剩余行动值。
+    pub(in crate::engine) key: ValueKey,
     /// 附带动作时执行一次并开放插入。纯计时条由到期监听负责收尾。
     action: Option<Box<Effect>>,
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(in crate::engine) fn cancel_timer_action(&mut self, owner: usize, key: &str) {
+    /// 取消该主人绑定的到期动作，保留轴位供下次重设。
+    pub(in crate::engine) fn cancel_timer_action(&mut self, owner: usize, key: &ValueKey) {
         for timer in &self.timers {
             let axis = &mut self.axes[timer.axis];
-            if timer.key == key
+            if &timer.key == key
                 && timer.action.is_some()
                 && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
             {
@@ -28,13 +31,16 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 仅生效中的纯计时条占用持有者的变量，行动计时器的同名键仍可写入。
-    pub(in crate::engine) fn active_timer_keys(&self, owner: usize) -> impl Iterator<Item = &str> {
+    pub(in crate::engine) fn active_timer_keys(
+        &self,
+        owner: usize,
+    ) -> impl Iterator<Item = &ValueKey> {
         self.timers.iter().filter_map(move |timer| {
             let axis = &self.axes[timer.axis];
             (!axis.dormant
                 && timer.action.is_none()
                 && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner))
-            .then_some(timer.key.as_str())
+            .then_some(&timer.key)
         })
     }
 
@@ -42,14 +48,14 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn set_timer_speed(
         &mut self,
         owner: usize,
-        key: &str,
+        key: &ValueKey,
         speed: f64,
     ) -> Result<(), String> {
         if !speed.is_finite() || speed <= 0. {
             return Err("timer speed must be finite and positive".into());
         }
         let Some(timer) = self.timers.iter_mut().find(|timer| {
-            timer.key == key
+            &timer.key == key
                 && timer.action.is_none()
                 && matches!(self.axes[timer.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
         }) else {
@@ -78,14 +84,14 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn set_timer(
         &mut self,
         owner: usize,
-        key: &str,
+        key: &ValueKey,
         speed: f64,
         remaining_av: f64,
         action: Option<Effect>,
     ) -> Result<(), String> {
         let distance = speed * remaining_av;
         let deadline = self.timeline.now + remaining_av;
-        if key.trim().is_empty()
+        if key.is_empty()
             || !speed.is_finite()
             || speed <= 0.
             || remaining_av < 0.
@@ -96,7 +102,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("timer requires a name, positive speed and finite non-negative AV".into());
         }
         let current = self.timers.iter().position(|t| {
-            t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+            &t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
         });
         let slot = if let Some(slot) = current {
             if self.timers[slot].action.is_some() != action.is_some() {
@@ -120,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
                 axis,
                 deadline,
                 speed,
-                key: key.to_owned(),
+                key: key.clone(),
                 action: None,
             });
             slot
@@ -182,12 +188,15 @@ impl<F: DamageFormula> State<'_, F> {
                 unreachable!()
             };
             axis.dormant = true;
+            // 先固定本次到期的来源。附带动作可能重设计时条或向表尾追加新条。
+            let sources = self.listeners.value_sources.clone();
             let key = timer.key.clone();
+            let (action, source_name) = sources.resolve(&key);
             if let Some(effect) = timer.action.clone() {
-                self.apply_effect(owner.0, &key, &effect)?;
+                self.apply_effect(owner.0, action, &effect)?;
                 next = Next::Boundary;
             }
-            self.dispatch(BattleEvent::TimerExpired, Some(owner.0), Some(&key))?;
+            self.dispatch_timer(owner.0, action, source_name)?;
         }
         Ok(Some(next))
     }

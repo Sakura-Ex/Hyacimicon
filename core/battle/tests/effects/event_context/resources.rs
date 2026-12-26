@@ -69,7 +69,9 @@ fn ultimate_resource_clamps_separately_and_never_emits_energy_events() {
         let hero = state(&r, "hero");
         assert_eq!(hero.ultimate_resource, Some(after));
         close(hero.energy, 0.);
-        assert!(!state(&r, "helper").dynamic_values.contains_key("energy"));
+        assert!(!state(&r, "helper")
+            .dynamic_values
+            .contains_key(&"energy".into()));
         assert_eq!(r.ally_skill_points, if before >= 6. { 1 } else { 2 });
     }
 }
@@ -338,9 +340,9 @@ fn caps_report_only_actual_amounts_and_do_not_spend_opposing_points() {
     let r = simulate(&s, 42).unwrap();
     let helper = state(&r, "helper");
     close(helper.energy, 3.0);
-    close(helper.dynamic_values["paid"], 3.0);
-    close(helper.dynamic_values["gained"], 5.0);
-    close(helper.dynamic_values["energy"], 7.0);
+    close(helper.dynamic_values[&"paid".into()], 3.0);
+    close(helper.dynamic_values[&"gained".into()], 5.0);
+    close(helper.dynamic_values[&"energy".into()], 7.0);
     assert_eq!((r.ally_skill_points, r.enemy_skill_points), (5, 2));
 }
 
@@ -389,9 +391,9 @@ fn ordinary_and_prepaid_actions_each_report_payment_once() {
         let r = simulate(&s, 42).unwrap();
         let u = state(&r, "helper");
         close(u.energy, 3.0);
-        close(u.dynamic_values["sp"], 2.0);
-        close(u.dynamic_values["energy"], 30.0);
-        close(u.dynamic_values["gain"], 1.0);
+        close(u.dynamic_values[&"sp".into()], 2.0);
+        close(u.dynamic_values[&"energy".into()], 30.0);
+        close(u.dynamic_values[&"gain".into()], 1.0);
         assert_eq!(r.ally_skill_points, 2);
         close(r.elapsed_av, if inserted { 0.0 } else { 100.0 });
     }

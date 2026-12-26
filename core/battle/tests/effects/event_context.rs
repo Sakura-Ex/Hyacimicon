@@ -74,9 +74,9 @@ fn group_writes_share_hit_values_and_read_each_recipients_health() {
     let r = simulate(&s, 42).unwrap();
     for (id, hp) in [("hero", 1000.0), ("partner", 1500.0)] {
         let values = &state(&r, id).dynamic_values;
-        close(values["hit"], 100.0);
-        close(values["max"], hp);
-        assert_eq!(values["zero"].to_bits(), (-0.0_f64).to_bits());
+        close(values[&"hit".into()], 100.0);
+        close(values[&"max".into()], hp);
+        assert_eq!(values[&"zero".into()].to_bits(), (-0.0_f64).to_bits());
     }
 }
 
@@ -93,7 +93,7 @@ fn constant_writes_validate_finiteness_only_for_selected_targets() {
     s.max_actions = 1;
     s.allies[0].actions = vec![action("empty", vec![invalid(Target::EventTarget)])];
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "hero").dynamic_values.contains_key("x"));
+    assert!(!state(&r, "hero").dynamic_values.contains_key(&"x".into()));
     s.allies[0].actions = vec![action("bad", vec![invalid(Target::AllAllies)])];
     assert_eq!(
         simulate(&s, 42).unwrap_err(),
@@ -170,7 +170,7 @@ fn overkill_reports_final_damage_shield_and_actual_loss() {
         ("hp", 100.0),
         ("effective", 150.0),
     ] {
-        close(hero.dynamic_values[key], expected);
+        close(hero.dynamic_values[&key.into()], expected);
     }
 }
 
