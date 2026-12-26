@@ -160,7 +160,13 @@ impl Bonus for AventurineSp {
     }
 }
 impl OnAction<Cast> for AventurineSp {
-    fn handle(&self, ctx: &mut dyn Context, action: &str, Cast(kind): Cast) -> Result<(), String> {
+    fn handle(
+        &self,
+        ctx: &mut dyn Context,
+        action: Option<&str>,
+        Cast(kind): Cast,
+    ) -> Result<(), String> {
+        let Some(action) = action else { return Ok(()) };
         let moment = ctx.in_moment();
         self.cast(ctx, action, kind, moment);
         Ok(())
@@ -170,7 +176,7 @@ impl OnAction<AttackEnd> for AventurineSp {
     fn handle(
         &self,
         ctx: &mut dyn Context,
-        _: &str,
+        _: Option<&str>,
         AttackEnd(insert_hit): AttackEnd,
     ) -> Result<(), String> {
         let (own, front) = (ctx.own(), ctx.front());
@@ -183,9 +189,10 @@ impl OnAction<ActionEnd> for AventurineSp {
     fn handle(
         &self,
         ctx: &mut dyn Context,
-        action: &str,
+        action: Option<&str>,
         ActionEnd(kind): ActionEnd,
     ) -> Result<(), String> {
+        let Some(action) = action else { return Ok(()) };
         let (own, front, moment) = (ctx.own(), ctx.front(), ctx.in_moment());
         self.finish(ctx, action, kind, own, front, moment)
             .apply(ctx)

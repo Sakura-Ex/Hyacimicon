@@ -648,3 +648,30 @@ fn only_insert_damage_that_counts_as_a_hit_can_trigger_old_dream() {
         );
     }
 }
+
+/// 计时条触发的独立攻击没有普通动作 ID，仍要向砂金发送一次攻击结束事件。
+#[test]
+fn timer_attack_notifies_the_performer_without_an_action_id() {
+    let mut scene = partner(build(1513), 18., 25.);
+    scene.mechanics.triggers.extend([
+        Trigger::new(
+            "peer",
+            BattleEvent::BattleStart,
+            vec![Effect::SetTimer {
+                key: "pulse".into(),
+                speed: 100.,
+                remaining_av: battle_core::expression::Expression::Constant { value: 10. },
+            }],
+        ),
+        Trigger::on_timer(
+            "peer",
+            "pulse",
+            vec![Effect::AttackInstance {
+                effects: vec![damage(1., Target::AllEnemies); 2],
+            }],
+        ),
+    ]);
+    let result = simulate(&scene, 42).unwrap();
+    close(loss(&result, 0), 2.);
+    close(heat(&result), 1.);
+}

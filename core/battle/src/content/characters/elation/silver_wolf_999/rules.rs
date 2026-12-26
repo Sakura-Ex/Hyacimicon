@@ -1,7 +1,32 @@
 use super::*;
-use crate::content::characters::{set, var};
+use crate::variables::ValueKey;
+use std::sync::LazyLock;
 
-fn add(key: &str, amount: f64) -> Effect {
+static SCORE_KEY: LazyLock<ValueKey> = LazyLock::new(|| SCORE.into());
+static REMAIN_KEY: LazyLock<ValueKey> = LazyLock::new(|| REMAIN.into());
+static CHANCE_KEY: LazyLock<ValueKey> = LazyLock::new(|| CHANCE.into());
+static ARMED_KEY: LazyLock<ValueKey> = LazyLock::new(|| ARMED.into());
+
+/// 变身续时、积分奖励和控制抵抗会在事件回调中创建新效果。
+/// 建场时解析这些键，后续回调直接复制键，避免重新读名称。
+pub(super) fn prepare_keys() {
+    for key in [&SCORE_KEY, &REMAIN_KEY, &CHANCE_KEY, &ARMED_KEY] {
+        LazyLock::force(key);
+    }
+}
+
+fn var(key: &ValueKey) -> Expr {
+    Expr::Variable { key: key.clone() }
+}
+fn set(key: &ValueKey, value: Expr) -> Effect {
+    Effect::SetDynamicValue {
+        key: key.clone(),
+        value,
+        target: Target::SelfUnit,
+    }
+}
+
+fn add(key: &ValueKey, amount: f64) -> Effect {
     set(
         key,
         Expr::Add {
@@ -10,7 +35,7 @@ fn add(key: &str, amount: f64) -> Effect {
         },
     )
 }
-fn scale(key: &str, ratio: f64) -> Effect {
+fn scale(key: &ValueKey, ratio: f64) -> Effect {
     set(
         key,
         Expr::Multiply {
@@ -20,21 +45,21 @@ fn scale(key: &str, ratio: f64) -> Effect {
     )
 }
 pub(super) fn gain(amount: f64) -> Effect {
-    add(SCORE, amount)
+    add(&SCORE_KEY, amount)
 }
 pub(super) fn reset() -> Effect {
-    set(CHANCE, n(1.))
+    set(&CHANCE_KEY, n(1.))
 }
 fn extra() -> Vec<Effect> {
     vec![
-        add(REMAIN, 1.),
+        add(&REMAIN_KEY, 1.),
         // 二魂达分奖励使用普通回合档。跨波续射另走中断动作的连携入口。
         Effect::RequestExtraTurn {
             priority: InsertActionPriority::Normal,
         },
     ]
 }
-fn at_least(key: &str, value: f64, effects: Vec<Effect>) -> Effect {
+fn at_least(key: &ValueKey, value: f64, effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
         condition: Condition::Compare {
             left: var(key),
@@ -47,7 +72,7 @@ fn at_least(key: &str, value: f64, effects: Vec<Effect>) -> Effect {
 }
 pub(super) const ARMED: &str = "silver_wolf_999/firewall_ready";
 pub(super) fn arm_firewall() -> Effect {
-    set(ARMED, n(1.))
+    set(&ARMED_KEY, n(1.))
 }
 impl SilverWolf999 {
     pub(crate) fn score_rewards(&self) -> bool {
@@ -59,10 +84,10 @@ impl SilverWolf999 {
             return None;
         }
         Some(at_least(
-            ARMED,
+            &ARMED_KEY,
             1.,
             vec![
-                set(ARMED, n(0.)),
+                set(&ARMED_KEY, n(0.)),
                 Effect::AddModifier {
                     id: FIREWALL.into(),
                     stacks: n(1.),
@@ -173,10 +198,10 @@ impl Transformation {
     }
     /// 先写入三回合，再结算已有隐藏分和行迹奖励。追加回合沿用同一个剩余回合变量。
     pub(super) fn enter(kit: SilverWolf999) -> Vec<Effect> {
-        let mut effects = vec![set(REMAIN, n(3.)), reset()];
+        let mut effects = vec![set(&REMAIN_KEY, n(3.)), reset()];
         if kit.score_rewards() {
             for threshold in [120., 240., 360.] {
-                effects.push(at_least(SCORE, threshold, extra()));
+                effects.push(at_least(&SCORE_KEY, threshold, extra()));
             }
         }
         if kit.b3 {
@@ -194,14 +219,14 @@ impl Transformation {
             return vec![];
         }
         vec![
-            add(REMAIN, -1.),
+            add(&REMAIN_KEY, -1.),
             Effect::Conditional {
                 condition: Condition::Compare {
-                    left: var(REMAIN),
+                    left: var(&REMAIN_KEY),
                     comparison: Comparison::LessEqual,
                     right: n(0.),
                 },
-                then_effects: vec![scale(SCORE, if kit.rank >= 1 { 0.2 } else { 0. })],
+                then_effects: vec![scale(&SCORE_KEY, if kit.rank >= 1 { 0.2 } else { 0. })],
                 else_effects: vec![],
             },
         ]
@@ -216,9 +241,9 @@ impl Transformation {
             then_effects: vec![Effect::Repeat {
                 count: n(f64::from(sp)),
                 effects: vec![Effect::DynamicChance {
-                    probability: var(CHANCE),
+                    probability: var(&CHANCE_KEY),
                     effects: vec![
-                        scale(CHANCE, 0.2),
+                        scale(&CHANCE_KEY, 0.2),
                         Effect::Request {
                             kind: RequestKind::FollowUp,
                             action: Some(BOX.into()),

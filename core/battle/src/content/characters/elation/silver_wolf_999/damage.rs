@@ -117,7 +117,7 @@ impl SilverWolf999 {
         self,
         count: usize,
         technique: bool,
-        action: &str,
+        action: Option<&str>,
         multiplier: impl Fn(f64) -> f64,
         points: impl FnOnce() -> f64,
         score: impl FnOnce() -> f64,
@@ -125,7 +125,7 @@ impl SilverWolf999 {
         let mut ratio = self.box_ratio / count as f64;
         if technique {
             ratio *= multiplier(99.) / multiplier(points());
-        } else if action == ENHANCED_BASIC {
+        } else if action == Some(ENHANCED_BASIC) {
             ratio *= 1. + self.enhancement(score());
         }
         BarrageHit {

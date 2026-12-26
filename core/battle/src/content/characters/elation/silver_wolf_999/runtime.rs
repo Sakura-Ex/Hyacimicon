@@ -166,6 +166,7 @@ impl SilverWolf999 {
 
     /// 分开登记本人形态、敌方减益和资源事件。控制响应需读取战斗中写入的防火墙状态。
     pub(crate) fn register(&self) -> Registration<'_> {
+        rules::prepare_keys();
         let mut rules = vec![
             Rule::Values(self.value_rules()),
             Rule::Attribute(Attribute::CritDamage, Scope::Personal, self),
@@ -328,7 +329,7 @@ impl SpecialAttack for SilverWolf999 {
     fn attack(
         &self,
         ctx: &mut dyn AttackContext,
-        action: &str,
+        action: Option<&str>,
         attack: SkillAttack,
     ) -> Result<(), String> {
         match attack {
@@ -342,7 +343,7 @@ impl SilverWolf999 {
     fn open_box(
         self,
         ctx: &mut dyn AttackContext,
-        action: &str,
+        action: Option<&str>,
         technique: bool,
     ) -> Result<(), String> {
         let count = ctx.enemy_count()?;
@@ -385,7 +386,7 @@ impl SilverWolf999 {
         Ok(())
     }
 
-    fn barrage(self, ctx: &mut dyn AttackContext, action: &str) -> Result<(), String> {
+    fn barrage(self, ctx: &mut dyn AttackContext, action: Option<&str>) -> Result<(), String> {
         let mut barrage = Resume::decode(ctx.value(CONTINUE)).barrage(ctx, ctx.extra_turn())?;
         while ctx.alive() {
             let count = ctx.enemy_count()?;
