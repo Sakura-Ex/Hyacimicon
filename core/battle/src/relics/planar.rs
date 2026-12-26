@@ -1,10 +1,15 @@
 //! 位面饰品的实时属性变化。账号已经提供各套装无条件的常驻属性。
 
-use super::{number, on_owner, opening, opening_if, personal_buff, require_base, RelicLoadout};
+use super::{
+    number, on_owner, opening, opening_if, personal_buff, require_base, when, RelicLoadout,
+};
 use crate::{
     expression::Expression,
     mechanics::attributes::{Attribute, Layer, Read},
-    model::{priority::EnterBattle, BattleEvent, Effect, Scenario, Target, Trigger, UnitId},
+    model::{
+        priority::EnterBattle, BattleEvent, Comparison, Condition, Effect, Scenario, Target,
+        Trigger, UnitId,
+    },
     modifiers::{Lifetime, Property, PropertyChange, TickUnit},
 };
 
@@ -49,6 +54,7 @@ pub(super) struct PlanarBuffs {
     pan_cosmic: Option<String>,
     differentiator: Option<String>,
     sigonia: Option<String>,
+    institute: Option<String>,
 }
 
 impl RelicLoadout<'_> {
@@ -75,6 +81,7 @@ impl RelicLoadout<'_> {
             pan_cosmic,
             differentiator: personal("305")?,
             sigonia: personal("313")?,
+            institute: personal("328")?,
         })
     }
 
@@ -134,6 +141,35 @@ impl RelicLoadout<'_> {
                 vec![stack],
             ));
         }
+        // 寰宇生研院只在角色开战增益阶段读取能量上限。系数保留套装表原值。
+        if let Some(id) = buffs.institute {
+            let limit = Expression::TargetMaxEnergy {
+                target: Target::SelfUnit,
+            };
+            let eligible = Condition::Compare {
+                left: limit.clone(),
+                comparison: Comparison::Greater,
+                right: number(200.0),
+            };
+            let excess = Expression::Subtract {
+                left: Box::new(limit),
+                right: Box::new(number(200.0)),
+            };
+            let bonus = Expression::Minimum {
+                left: Box::new(number(0.32)),
+                right: Box::new(Expression::Multiply {
+                    left: Box::new(excess),
+                    right: Box::new(number(0.001_999_999_9)),
+                }),
+            };
+            let buff = personal_buff(scene, id, Property::DamageBonus, bonus, 1, None)?;
+            opening(
+                scene,
+                owner,
+                EnterBattle::CharacterBuff,
+                vec![when(eligible, buff)],
+            );
+        }
         // 翁瓦克和神的瞬息欢愉只在首波开战时推进一次行动。
         for (set, stat, minimum) in [
             ("308", Attribute::Speed, 120.0),
@@ -155,7 +191,7 @@ impl RelicLoadout<'_> {
         Ok(())
     }
 
-    /// 开战时登记属性。实时转化随面板变化，普通加成在施加时取值。
+    /// 触发门槛读取实时面板。攻击和防御的百分比只乘角色加光锥的白值。
     pub(super) fn planar_properties(
         &self,
         scene: &Scenario,
@@ -194,29 +230,6 @@ impl RelicLoadout<'_> {
                     right: Box::new(threshold(Attribute::Speed, 160.0, 0.18)),
                 },
             ));
-        }
-        // 寰宇生研院在开战时按能量上限结算一次。每点系数保留套装表原值。
-        if self.counts.get("328") == Some(&2) {
-            let excess = Expression::Subtract {
-                left: Box::new(Expression::TargetMaxEnergy {
-                    target: Target::SelfUnit,
-                }),
-                right: Box::new(number(200.0)),
-            };
-            let bonus = Expression::Multiply {
-                left: Box::new(Expression::Maximum {
-                    left: Box::new(number(0.0)),
-                    right: Box::new(excess),
-                }),
-                right: Box::new(number(0.001_999_999_9)),
-            };
-            properties.push(PropertyChange {
-                property: Property::DamageBonus,
-                value: Expression::Minimum {
-                    left: Box::new(number(0.32)),
-                    right: Box::new(bonus),
-                },
-            });
         }
         Ok(())
     }

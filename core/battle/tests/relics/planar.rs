@@ -238,6 +238,26 @@ fn institute_uses_max_energy_above_two_hundred_and_caps_the_bonus() {
 }
 
 #[test]
+fn institute_starts_at_the_character_buff_phase() {
+    for (phase, expected) in [
+        (priority::EnterBattle::EarlyBuff, 100.),
+        (priority::EnterBattle::LateBuff, 132.),
+    ] {
+        let mut s = dressed("synthetic-outer", "328", 160.);
+        s.allies[0].max_energy = 500.;
+        s.mechanics.register_trigger_at(
+            phase as i32,
+            Trigger::new(
+                UnitId(0),
+                BattleEvent::BattleStart,
+                vec![damage(100., Target::AllEnemies)],
+            ),
+        );
+        close(1000. - state(&settle(&s), UnitId(1)).hp, expected);
+    }
+}
+
+#[test]
 fn fleeting_elation_reads_the_opening_panel_and_only_advances_once() {
     for (elation, distance) in [(0.39, 10000.), (0.40, 6000.), (0.41, 6000.)] {
         let account = trial(

@@ -1,19 +1,11 @@
 //! 遗器四件套对穿戴者动作和事件来源的判定。
 
-use super::{number, on_owner, personal_buff, require_base, RelicLoadout};
+use super::{number, on_owner, personal_buff, require_base, when, RelicLoadout};
 use crate::mechanics::attributes::Attribute;
 use crate::model::{
     ActionKind, BattleEvent, Condition, Effect, EventFlag, Scenario, Target, Trigger, UnitId,
 };
 use crate::modifiers::{Lifetime, Property, TickUnit};
-
-fn when(condition: Condition, effect: Effect) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects: vec![effect],
-        else_effects: vec![],
-    }
-}
 
 fn on_action(owner: UnitId, event: BattleEvent, kind: ActionKind, effect: Effect) -> Trigger {
     on_owner(owner, event, when(Condition::ActionKind { kind }, effect))

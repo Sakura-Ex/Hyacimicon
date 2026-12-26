@@ -71,6 +71,14 @@ fn require_base(value: Option<&f64>, stat: &str, owner: UnitId) -> Result<f64, S
         .ok_or_else(|| format!("missing or invalid base {stat} for relic wearer {owner}"))
 }
 
+fn when(condition: Condition, effect: Effect) -> Effect {
+    Effect::Conditional {
+        condition,
+        then_effects: vec![effect],
+        else_effects: vec![],
+    }
+}
+
 fn on_owner(owner: UnitId, event: BattleEvent, effect: Effect) -> Trigger {
     Trigger {
         subject: Some(owner.into()),
@@ -114,8 +122,8 @@ fn opening_if(scene: &mut Scenario, owner: UnitId, stat: Attribute, minimum: f64
         scene,
         owner,
         EnterBattle::CharacterBuff,
-        vec![Effect::Conditional {
-            condition: Condition::Compare {
+        vec![when(
+            Condition::Compare {
                 left: Expression::Attribute {
                     stat,
                     read: Read::Total,
@@ -123,9 +131,8 @@ fn opening_if(scene: &mut Scenario, owner: UnitId, stat: Attribute, minimum: f64
                 comparison: Comparison::GreaterEqual,
                 right: number(minimum),
             },
-            then_effects: vec![effect],
-            else_effects: vec![],
-        }],
+            effect,
+        )],
     );
 }
 
