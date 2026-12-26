@@ -112,3 +112,65 @@ fn break_ends_only_the_affected_members_phase() {
         assert_eq!(state(&r, UnitId(2)).modifiers.len(), usize::from(!all));
     }
 }
+
+#[test]
+fn progress_tracks_the_total_even_with_additive_stacks() {
+    let mut s = scene();
+    s.max_av = 101.;
+    s.mechanics
+        .shared_phases
+        .get_mut("shared")
+        .unwrap()
+        .threshold = 3;
+    s.mechanics
+        .modifier_definitions
+        .get_mut("count")
+        .unwrap()
+        .stack_mode = StackMode::AddBySource;
+    let r = simulate(&s, 0).unwrap();
+    for id in [UnitId(1), UnitId(2)] {
+        assert_eq!(state(&r, id).modifiers[0].stacks, 2);
+    }
+}
+
+#[test]
+fn members_count_their_own_entry_events() {
+    let mut s = scene();
+    s.max_av = 40.;
+    s.mechanics.shared_phases.get_mut("shared").unwrap().gain = BattleEvent::EnemyEntered;
+    let r = simulate(&s, 0).unwrap();
+    for id in [UnitId(1), UnitId(2)] {
+        let marks = &state(&r, id).modifiers;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].id, "active");
+    }
+}
+
+#[test]
+fn sole_member_rejoins_with_only_the_current_progress() {
+    for gain in [BattleEvent::AfterAttack, BattleEvent::Revive] {
+        let mut s = scene();
+        s.max_av = 140.;
+        s.mechanics.phase_members.remove(&UnitId(2));
+        s.mechanics.shared_phases.get_mut("shared").unwrap().gain = gain;
+        s.waves[0][0].initial_hp = 1.;
+        s.waves[0][0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 0.,
+        });
+        s.allies[0].stats.speed = 80.;
+        s.allies[0].actions = vec![action("kill", vec![damage(5., Target::EnemyLowestHp)])];
+        let r = simulate(&s, 0).unwrap();
+        let unit = state(&r, UnitId(1));
+        assert!(unit.alive);
+        assert_eq!(unit.revivals_left, 0);
+        if gain == BattleEvent::Revive {
+            assert_eq!(unit.modifiers.len(), 1);
+            assert_eq!(unit.modifiers[0].id, "count");
+            assert_eq!(unit.modifiers[0].stacks, 1);
+        } else {
+            assert!(unit.modifiers.is_empty());
+        }
+    }
+}

@@ -1,11 +1,14 @@
 //! 独立阶段持有唯一进度。单位状态用来展示进度和提供阶段属性。
 use super::*;
+use crate::engine::operations::Targets;
 use crate::expression::Expression;
 use crate::model::SharedPhase;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Phase {
     name: String,
+    progress: ModifierId,
+    active_mark: ModifierId,
     axis: Option<usize>,
     count: u32,
     active: bool,
@@ -33,8 +36,16 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 return Err(format!("invalid shared phase {name}"));
             }
-            self.modifier_index.required(&r.progress)?;
-            self.modifier_index.required(&r.active)?;
+            let progress = self.modifier_index.required(&r.progress)?;
+            let active_mark = self.modifier_index.required(&r.active)?;
+            for key in [progress, active_mark] {
+                if self.modifier_index[key].definition.is_none() {
+                    return Err(format!(
+                        "missing phase modifier definition {}",
+                        self.modifier_index[key].name
+                    ));
+                }
+            }
             let axis = r.speed.map(|s| {
                 let (_, a) =
                     self.register_independent(name, s, IndependentAction::SharedPhase(i, r.enemy));
@@ -44,7 +55,10 @@ impl<F: DamageFormula> State<'_, F> {
             self.independents.phases.push(Phase {
                 name: name.clone(),
                 axis,
-                ..Default::default()
+                progress,
+                active_mark,
+                count: 0,
+                active: false,
             });
         }
         Ok(())
@@ -69,25 +83,44 @@ impl<F: DamageFormula> State<'_, F> {
             .collect()
     }
 
-    fn phase_mark(&mut self, u: UnitId, id: &str, n: u32) -> Result<(), String> {
-        let target = Target::SelfUnit;
-        let effect = if n == 0 {
-            Effect::RemoveModifier {
-                id: id.into(),
-                from_any_source: false,
-                target,
-            }
+    /// 阶段保存的是总进度。累加型状态只补足差额，复活后残留的旧进度按当前阶段重置。
+    fn phase_mark(&mut self, u: UnitId, key: ModifierId, n: u32) -> Result<(), String> {
+        use crate::modifiers::StackMode;
+        let old = self.units[u.index()]
+            .modifiers
+            .instances
+            .iter()
+            .find(|m| m.state.id == key && m.state.source == u && m.link.is_none())
+            .map_or(0, |m| m.state.stacks);
+        if old == n {
+            return Ok(());
+        }
+        let entry = self.modifier_index[key];
+        let mode = entry
+            .definition
+            .ok_or("missing phase modifier definition")?
+            .stack_mode;
+        let count = if old > n || (old > 0 && mode == StackMode::ExtendBySource) {
+            self.remove_modifier_from_targets(u, key, Some(u), None, Targets::One(Some(u)))?;
+            n
+        } else if mode == StackMode::AddBySource {
+            n - old
         } else {
-            Effect::AddModifier {
-                id: id.into(),
-                stacks: Expression::Constant {
-                    value: f64::from(n),
-                },
-                target,
-            }
+            n
         };
+        if count == 0 {
+            return Ok(());
+        }
         let summon = self.current_summon.take();
-        let result = self.apply_effect(u, id.into(), &effect);
+        let result = self.add_modifier(
+            u,
+            entry.name.into(),
+            key,
+            &Expression::Constant {
+                value: f64::from(count),
+            },
+            Target::SelfUnit,
+        );
         self.current_summon = summon;
         result
     }
@@ -110,32 +143,32 @@ impl<F: DamageFormula> State<'_, F> {
                 self.set_phase(i, false);
                 continue;
             }
+            let (active, count, progress, mark) =
+                (phase.active, phase.count, phase.progress, phase.active_mark);
             if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive)
                 && members.contains(&u)
             {
-                if phase.active {
-                    self.phase_mark(u, &rule.active, 1)?
-                } else if phase.count > 0 {
-                    self.phase_mark(u, &rule.progress, phase.count)?
+                // 入场与复活本身也可以是计数或退出事件。
+                self.phase_mark(u, mark, u32::from(active))?;
+                if active || event != rule.gain || count >= rule.threshold {
+                    self.phase_mark(u, progress, count)?;
                 }
-                continue;
             }
-            if phase.active {
+            if active {
                 if Some(event) == rule.exit && members.contains(&u) {
-                    self.phase_mark(u, &rule.active, 0)?
+                    self.phase_mark(u, mark, 0)?
                 }
-                let mark = self.modifier_index.required(&rule.active)?;
                 if !members
                     .iter()
                     .any(|m| self.units[m.index()].modifiers.contains(mark))
                 {
                     self.pending.queue_phase(i, rule.priority)?;
                 }
-            } else if event == rule.gain && phase.count < rule.threshold {
-                let count = phase.count + 1;
+            } else if event == rule.gain && count < rule.threshold {
+                let count = count + 1;
                 self.independents.phases[i].count = count;
                 for m in members {
-                    self.phase_mark(m, &rule.progress, count)?
+                    self.phase_mark(m, progress, count)?
                 }
                 if count == rule.threshold {
                     self.pending.queue_phase(i, rule.priority)?
@@ -158,13 +191,14 @@ impl<F: DamageFormula> State<'_, F> {
         let phase = &self.independents.phases[i];
         let r = &self.input.mechanics.shared_phases[&phase.name];
         let members = self.members(i, r);
+        let (progress, mark) = (phase.progress, phase.active_mark);
         let entering = !phase.active && !members.is_empty();
         self.set_phase(i, entering);
         for u in members {
             if entering {
-                self.phase_mark(u, &r.progress, 0)?
+                self.phase_mark(u, progress, 0)?
             }
-            self.phase_mark(u, &r.active, u32::from(entering))?;
+            self.phase_mark(u, mark, u32::from(entering))?;
         }
         Ok(())
     }
