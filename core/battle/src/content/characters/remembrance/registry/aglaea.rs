@@ -7,7 +7,14 @@ use super::super::cyrene::blessings;
 use super::super::links::Weaving;
 use crate::content::currency_wars::characters::remembrance::aglaea::{PairHits, SwordDance};
 use crate::model::links::{Battle, Event, Notice, OnEnter, Query};
-use std::sync::Arc;
+use crate::variables::ValueKey;
+use std::sync::{Arc, LazyLock};
+static THREAD: LazyLock<ValueKey> = LazyLock::new(|| key::THREAD.into());
+static SPEED_STACKS: LazyLock<ValueKey> = LazyLock::new(|| key::SPEED_STACKS.into());
+static EDGE: LazyLock<ValueKey> = LazyLock::new(|| key::EDGE.into());
+static LAYERS: LazyLock<ValueKey> = LazyLock::new(|| key::LAYERS.into());
+static COUNTDOWN: LazyLock<ValueKey> = LazyLock::new(|| key::COUNTDOWN.name().into());
+static WEAVE: LazyLock<ValueKey> = LazyLock::new(|| blessings::WEAVE.into());
 
 /// 把一位主人的本体、衣匠和可选剑舞绑定在一起。连携伤害按目标累计至主人收招。
 #[derive(Clone)]
@@ -22,6 +29,10 @@ pub(in super::super) struct Weaver {
 impl Weaver {
     /// 反序列化的场景可以绕过组装入口，建场时核对角色、衣匠和动作绑定。
     pub(super) fn prepare(scene: &Scenario, rules: &CharacterRules) -> Result<Vec<Self>, String> {
+        // 只在建场时解析一次。联动回调和投影快照共用同一组键。
+        for key in [&COUNTDOWN, &WEAVE, &THREAD, &SPEED_STACKS, &EDGE, &LAYERS] {
+            LazyLock::force(key);
+        }
         let m = &scene.mechanics;
         for unit in &scene.allies {
             if !rules.links.contains_key(&unit.id) && unit.actions.iter().any(Aglaea::owner_action)
@@ -131,13 +142,13 @@ impl Weaver {
         &self,
         action: &Action,
         form: Option<&UltimateForm>,
-        has_marker: impl FnOnce(&str) -> bool,
+        has_marker: impl FnOnce(&ValueKey) -> bool,
         has_modifier: impl FnOnce(&str) -> bool,
-    ) -> Option<&'static str> {
-        (has_marker(blessings::WEAVE)
+    ) -> Option<&'static ValueKey> {
+        (has_marker(&WEAVE)
             && blessings::grants_weaving(action, form)
             && has_modifier(blessings::WEAVING))
-        .then_some(blessings::WEAVE)
+        .then_some(&WEAVE)
     }
     fn apply_blessing(&mut self) {
         self.base.maximize_stacks();
@@ -170,13 +181,13 @@ impl Weaver {
                 && all
                     .iter()
                     .any(|w| w.base.marked(actor) && alive(w.base.owner()));
-            values.insert(key::THREAD.into(), f64::from(u8::from(marked)));
+            values.insert(THREAD.clone(), f64::from(u8::from(marked)));
         } else if let Some(w) = all.iter().find(|w| w.base.member(actor)) {
-            values.insert(key::SPEED_STACKS.into(), f64::from(w.base.speed_stacks()));
+            values.insert(SPEED_STACKS.clone(), f64::from(w.base.speed_stacks()));
             if actor == w.base.owner() {
                 if let Some(d) = &w.dance {
-                    values.insert(key::EDGE.into(), f64::from(d.edge()));
-                    values.insert(key::LAYERS.into(), f64::from(d.layers()));
+                    values.insert(EDGE.clone(), f64::from(d.edge()));
+                    values.insert(LAYERS.clone(), f64::from(d.layers()));
                 }
             }
         }
@@ -231,7 +242,7 @@ impl Weaver {
         };
         let owner = w.base.owner();
         let energy = w.base.exit();
-        b.cancel(owner, key::COUNTDOWN.name());
+        b.cancel(owner, &COUNTDOWN);
         b.refresh(&[owner])?;
         if b.alive(owner) {
             b.recharge(actor, owner, key::EXIT.name(), energy, false)?;
@@ -264,7 +275,7 @@ impl Weaver {
         if let Some(speed) = reset {
             b.timer(
                 actor,
-                key::COUNTDOWN.name(),
+                &COUNTDOWN,
                 speed,
                 Effect::DismissMemosprite { id: id.to_string() },
             )?;
@@ -299,7 +310,7 @@ impl Weaver {
         }
         Ok(())
     }
-    fn blessing(&self, b: &dyn Battle, actor: usize, a: &Action) -> Option<&'static str> {
+    fn blessing(&self, b: &dyn Battle, actor: usize, a: &Action) -> Option<&'static ValueKey> {
         let owner = self.base.owner();
         if b.target() != Some(owner) {
             return None;

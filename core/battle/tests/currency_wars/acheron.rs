@@ -335,7 +335,7 @@ fn seeded_runs_cover_all_eidolons_ex_rank_and_stars() {
 fn knots(r: &BattleResult, id: &str) -> f64 {
     state(r, id)
         .dynamic_values
-        .get("acheron.knot")
+        .get(&"acheron.knot".into())
         .copied()
         .unwrap_or(0.)
 }
@@ -414,7 +414,7 @@ fn one_effect_changes_both_resources_with_independent_limits() {
         let r = play(&s, &[(0, Skill, None)]);
         close(dream(&r), expected_dream);
         close(
-            state(&r, "wolf").dynamic_values["silver_wolf_999/score"],
+            state(&r, "wolf").dynamic_values[&"silver_wolf_999/score".into()],
             expected_score,
         );
     }
@@ -464,7 +464,7 @@ fn one_activation_two_legal_ultimates_and_independent_branch_payments() {
     close(dream(&ach), 0.);
     for result in [&wolf, &ach] {
         close(
-            state(result, "wolf").dynamic_values["silver_wolf_999/score"],
+            state(result, "wolf").dynamic_values[&"silver_wolf_999/score".into()],
             60.,
         );
     }
@@ -502,7 +502,10 @@ fn overcap_is_limited_to_three_and_replenished_only_after_the_ultimate() {
     );
     close(dream(&r), 3.);
     close(knots(&r, "f0"), 3.);
-    close(state(&r, "ach").dynamic_values["acheron.overflow"], 0.);
+    close(
+        state(&r, "ach").dynamic_values[&"acheron.overflow".into()],
+        0.,
+    );
 }
 #[test]
 fn technique_leaves_one_charge_after_the_ultimate() {
@@ -721,7 +724,7 @@ mod slashes {
             .observation
             .units
             .iter()
-            .find(|u| u.dynamic_values.get("acheron.knot") == Some(&9.))
+            .find(|u| u.dynamic_values.get(&"acheron.knot".into()) == Some(&9.))
             .unwrap();
         assert_eq!(target.id, "f0");
         battle.submit_targeted(d.id, op, &target.id).unwrap();
@@ -743,7 +746,7 @@ mod slashes {
             .observation
             .units
             .iter()
-            .find(|u| u.alive && u.dynamic_values.get("acheron.knot") == Some(&6.))
+            .find(|u| u.alive && u.dynamic_values.get(&"acheron.knot".into()) == Some(&6.))
             .unwrap();
         battle.submit_targeted(d.id, op, &survivor.id).unwrap();
         let (d, op) = slash(&mut battle, 3);
@@ -753,7 +756,7 @@ mod slashes {
             .iter()
             .find(|u| u.id == survivor.id)
             .unwrap();
-        close(struck.dynamic_values["acheron.knot"], 3.);
+        close(struck.dynamic_values[&"acheron.knot".into()], 3.);
         assert!(struck.hp < survivor.hp);
         battle.submit(d.id, Some(op)).unwrap();
         let r = finish(battle);
@@ -829,7 +832,7 @@ mod slashes {
                 .find(|u| u.id == id)
                 .unwrap()
                 .dynamic_values
-                .get("acheron.knot")
+                .get(&"acheron.knot".into())
                 .copied()
                 .unwrap_or(0.)
         };
@@ -1067,13 +1070,13 @@ fn free_ultimate_waives_payment_but_keeps_the_transformation_gate() {
             close(r.elapsed_av, 0.);
             close(state(&r, "wolf").ultimate_resource.unwrap(), 60.);
             close(
-                state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+                state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
                 3.,
             );
         } else {
             assert!(r.elapsed_av > 0.);
             close(
-                state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+                state(&r, "wolf").dynamic_values[&"silver_wolf_999/remain".into()],
                 0.,
             );
         }
@@ -1099,7 +1102,10 @@ fn finisher_clears_phasing_knots_before_restoring_only_the_overflow() {
             close(state(&r, "f0").hp, 12345.);
             close(dream(&r), expected);
             close(knots(&r, "f0"), expected);
-            close(state(&r, "ach").dynamic_values["acheron.pending_knots"], 0.);
+            close(
+                state(&r, "ach").dynamic_values[&"acheron.pending_knots".into()],
+                0.,
+            );
             let marks = state(&r, "f0")
                 .modifiers
                 .iter()
@@ -1126,7 +1132,10 @@ fn finisher_clears_phasing_knots_before_restoring_only_the_overflow() {
         close(dream(&r), 3.);
         close(knots(&r, "f0"), 0.);
         close(knots(&r, "f1"), 3.);
-        close(state(&r, "ach").dynamic_values["acheron.pending_knots"], 0.);
+        close(
+            state(&r, "ach").dynamic_values[&"acheron.pending_knots".into()],
+            0.,
+        );
     }
 }
 
@@ -1161,5 +1170,8 @@ fn phasing_enemy_loses_debuff_priority_but_keeps_existing_knots() {
     close(dream(&r), 3.);
     close(knots(&r, "f0"), 1.);
     close(knots(&r, "f1"), 2.);
-    close(state(&r, "f0").dynamic_values["acheron.debuff_score"], 0.);
+    close(
+        state(&r, "f0").dynamic_values[&"acheron.debuff_score".into()],
+        0.,
+    );
 }

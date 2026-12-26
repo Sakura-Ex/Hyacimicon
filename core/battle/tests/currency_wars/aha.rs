@@ -417,7 +417,7 @@ fn jade_collects_once_for_the_whole_finale_including_its_true_damage() {
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 100.);
     close(state(&r, "aha").hp, 980.);
-    close(state(&r, "jade").dynamic_values["jade.charge"], 2.);
+    close(state(&r, "jade").dynamic_values[&"jade.charge".into()], 2.);
     for target in ["f0", "f1"] {
         close(
             state(&r, target).hp,

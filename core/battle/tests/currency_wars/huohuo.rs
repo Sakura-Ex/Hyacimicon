@@ -521,7 +521,10 @@ fn back_second_rank_heals_under_the_old_debuff_before_cleansing_it() {
         .modifiers
         .iter()
         .any(|m| m.id.ends_with("reduced")));
-    close(state(&r, "huo").dynamic_values["huohuo.back.revives"], 1.);
+    close(
+        state(&r, "huo").dynamic_values[&"huohuo.back.revives".into()],
+        1.,
+    );
 }
 
 #[test]
@@ -594,7 +597,10 @@ fn active_provision_saves_a_skill_point_on_auto_but_allows_manual_refresh() {
     assert_eq!(r.ally_skill_points, 4);
     let r = play(&s, &[(3, Skill, Some("b"))]);
     assert_eq!(r.ally_skill_points, 2);
-    close(state(&r, "huo").dynamic_values["huohuo.divine_turns"], 3.);
+    close(
+        state(&r, "huo").dynamic_values[&"huohuo.divine_turns".into()],
+        3.,
+    );
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.ally_skill_points, 3);
@@ -624,7 +630,10 @@ fn a_charm_is_still_available_when_an_action_end_heal_removes_the_need() {
     });
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "a").hp, 350.);
-    close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 1.);
+    close(
+        state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+        1.,
+    );
 }
 
 #[test]
@@ -651,7 +660,7 @@ fn a_charm_protects_one_complete_action_and_is_spent_before_the_next() {
         s.max_actions = actions;
         let r = simulate(&install(s, b), 42).unwrap();
         close(
-            state(&r, "huo").dynamic_values["huohuo.back.charms"],
+            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
             remaining,
         );
         for id in ["a", "b", "c"] {
@@ -675,7 +684,10 @@ fn back_charm_rechecks_after_a_self_cost_and_phase_change() {
         super::phase_first_enemy(&mut s, hp, false);
         let r = simulate(&install(s, build(121702)), 42).unwrap();
         close(state(&r, "a").hp, 775.);
-        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 0.);
+        close(
+            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+            0.,
+        );
         assert_eq!(r.actions, 1);
     }
 }
@@ -721,7 +733,10 @@ fn charm_accepts_unselectable_characters_and_living_unselectable_enemies() {
         s.max_actions = 5;
         let r = simulate(&install(s, build(121702)), 42).unwrap();
         close(state(&r, "a").hp, 790.);
-        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 0.);
+        close(
+            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+            0.,
+        );
         assert_eq!(r.actions, 1);
     }
 }

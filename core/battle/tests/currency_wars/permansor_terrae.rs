@@ -73,7 +73,7 @@ fn spirit_repeats_at_its_own_speed_without_a_joint_attack() {
         close(state(&r, "f0").hp, state(&r, "f1").hp);
         assert!(!state(&r, "terra")
             .dynamic_values
-            .contains_key("twin_dragons.charge"));
+            .contains_key(&"twin_dragons.charge".into()));
     }
 }
 

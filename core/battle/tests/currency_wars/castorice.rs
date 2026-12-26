@@ -37,7 +37,7 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
 fn buds(r: &BattleResult) -> f64 {
     let c = state(r, "c");
     c.ultimate_resource
-        .unwrap_or_else(|| c.dynamic_values["castorice/newbud"])
+        .unwrap_or_else(|| c.dynamic_values[&"castorice/newbud".into()])
 }
 fn heal(points: f64) -> Effect {
     Effect::Heal {
@@ -233,7 +233,7 @@ fn back_healing_and_costs_apply_only_to_the_front_and_wings_reinstall_the_dragon
         let stacks = |r: &BattleResult| {
             state(r, "c")
                 .dynamic_values
-                .get("castorice/storm")
+                .get(&"castorice/storm".into())
                 .copied()
                 .unwrap_or_default()
         };
@@ -261,7 +261,7 @@ fn back_rescue_is_once_per_battle_and_spends_the_star_specific_price() {
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "a").hp, 1.);
         close(
-            state(&r, "c").dynamic_values["castorice/protection_used"],
+            state(&r, "c").dynamic_values[&"castorice/protection_used".into()],
             1.,
         );
         close(buds(&r), 110000. + 999. * 2.2 - cost);
@@ -305,8 +305,10 @@ fn both_s2_positions_mix_with_aglaea_and_replay_in_either_install_order() {
         }
         assert!(!state(&r, "a")
             .dynamic_values
-            .contains_key("castorice/newbud"));
-        assert!(!state(&r, "c").dynamic_values.contains_key("aglaea.edge"));
+            .contains_key(&"castorice/newbud".into()));
+        assert!(!state(&r, "c")
+            .dynamic_values
+            .contains_key(&"aglaea.edge".into()));
         #[cfg(feature = "diagnostics")]
         {
             let saved: Scenario = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
@@ -472,7 +474,7 @@ fn enhanced_skill_links_two_attackers_and_pays_the_party_cost_only_once() {
         close(enemy_loss(&r, 0), enemy_loss(&r, 1));
         if id == S2 {
             close(
-                state(&r, "c").dynamic_values["castorice/overflow"],
+                state(&r, "c").dynamic_values[&"castorice/overflow".into()],
                 2. * cost,
             );
         }

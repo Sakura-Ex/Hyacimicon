@@ -299,7 +299,7 @@ fn rainbow_includes_the_thirty_percent_boundary() {
 }
 
 fn tally(r: &BattleResult) -> f64 {
-    state(r, "h").dynamic_values["hyacine.healing"]
+    state(r, "h").dynamic_values[&"hyacine.healing".into()]
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn summon_trait_uses_active_tier_and_replaces_stale_inputs() {
         close(
             state(&result, "h")
                 .dynamic_values
-                .get("hyacine.healing")
+                .get(&"hyacine.healing".into())
                 .copied()
                 .unwrap_or(0.),
             retained,
@@ -429,7 +429,7 @@ fn summon_trait_records_only_the_specified_fraction_of_other_healers_overheal() 
         close(
             state(&r, "h")
                 .dynamic_values
-                .get("hyacine.healing")
+                .get(&"hyacine.healing".into())
                 .copied()
                 .unwrap_or(0.),
             100. * fraction,
@@ -447,7 +447,7 @@ fn two_low_allies_in_one_area_attack_spend_one_rainbow_even_when_two_are_availab
     s.waves[0][0].stats.speed = 500.;
     s.waves[0][0].actions = vec![action("wave", vec![damage(750., Target::AllEnemies)])];
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "h").dynamic_values["hyacine.rainbow"], 1.);
+    close(state(&r, "h").dynamic_values[&"hyacine.rainbow".into()], 1.);
     for id in ["a", "b"] {
         close(state(&r, id).hp, 550.);
     }
@@ -477,7 +477,7 @@ fn rainbow_scans_the_team_once_and_keeps_its_request_through_an_action_end_heal(
         for id in ["a", "b", "h"] {
             close(state(&r, id).hp, 800.);
         }
-        close(state(&r, "h").dynamic_values["hyacine.rainbow"], 0.);
+        close(state(&r, "h").dynamic_values[&"hyacine.rainbow".into()], 0.);
         assert_eq!(r.actions, 1);
     }
 }
@@ -493,7 +493,7 @@ fn rainbow_is_spent_once_and_does_not_require_a_summoned_sprite() {
     let r = play(&s, &[A, A]);
     close(state(&r, "a").hp, 1.);
     close(state(&r, "b").hp, 700.);
-    close(state(&r, "h").dynamic_values["hyacine.rainbow"], 0.);
+    close(state(&r, "h").dynamic_values[&"hyacine.rainbow".into()], 0.);
 }
 
 #[test]
@@ -686,7 +686,7 @@ fn backline_ultimate_restores_rainbows_up_to_four() {
         let mut s = install(raw(Back), b);
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, "h").dynamic_values["hyacine.rainbow"],
+            state(&r, "h").dynamic_values[&"hyacine.rainbow".into()],
             if stars == 3 { 3. } else { 2. },
         );
         s.mechanics
@@ -695,7 +695,7 @@ fn backline_ultimate_restores_rainbows_up_to_four() {
             .unwrap()
             .insert("hyacine.rainbow".into(), 3.);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "h").dynamic_values["hyacine.rainbow"], 4.);
+        close(state(&r, "h").dynamic_values[&"hyacine.rainbow".into()], 4.);
     }
 }
 

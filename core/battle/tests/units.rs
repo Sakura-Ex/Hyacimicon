@@ -104,11 +104,11 @@ fn owners_and_sources_are_independent_in_battle() {
     let result = simulate(&s, 42).unwrap();
     for (name, cone, outer) in [("clara", 11., 12.), ("blade", 15., 14.)] {
         let values = &state(&result, name).dynamic_values;
-        assert_eq!(values["cone.stacks"], cone);
-        assert_eq!(values["relic.1.stacks"], outer);
-        assert_eq!(values["relic.3.stacks"], 12.);
+        assert_eq!(values[&"cone.stacks".into()], cone);
+        assert_eq!(values[&"relic.1.stacks".into()], outer);
+        assert_eq!(values[&"relic.3.stacks".into()], 12.);
         assert_eq!(
-            values.get("relic.2.stacks").copied(),
+            values.get(&"relic.2.stacks".into()).copied(),
             (name == "clara").then_some(12.)
         );
     }
@@ -128,7 +128,10 @@ fn inactive_sources_keep_metadata() {
     assert_eq!(instance.relic_sets, b.relic_sets);
     let result = simulate(&s, 1).unwrap();
     let values = &state(&result, &s.allies[0].id).dynamic_values;
-    assert!(!values.contains_key("cone.stacks") && !values.contains_key("relic.1.stacks"));
+    assert!(
+        !values.contains_key(&"cone.stacks".into())
+            && !values.contains_key(&"relic.1.stacks".into())
+    );
 }
 
 #[test]
@@ -274,10 +277,11 @@ fn transformation_reindexes_survivors_and_skips_removed_passives() {
         .dynamic_values
         .contains_key(&UnitDefinition::ally_key(0)));
     assert_eq!(
-        s.mechanics.dynamic_values[&UnitDefinition::ally_key(1)]["cone.stacks"],
+        s.mechanics.dynamic_values[&UnitDefinition::ally_key(1)][&"cone.stacks".into()],
         2.
     );
-    assert!(!s.mechanics.dynamic_values[&UnitDefinition::ally_key(2)].contains_key("cone.stacks"));
+    assert!(!s.mechanics.dynamic_values[&UnitDefinition::ally_key(2)]
+        .contains_key(&"cone.stacks".into()));
     simulate(&s, 42).unwrap();
 }
 

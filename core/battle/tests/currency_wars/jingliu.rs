@@ -43,7 +43,7 @@ fn base(n: usize) -> Scenario {
     setup(raw(Front, n), build(1212))
 }
 fn val(u: &UnitResult, k: &str) -> f64 {
-    u.dynamic_values[&format!("jingliu.{k}")]
+    u.dynamic_values[&format!("jingliu.{k}").into()]
 }
 fn active(u: &UnitResult) -> bool {
     u.modifiers.iter().any(|m| m.id == "jingliu.transmigration")
@@ -252,7 +252,7 @@ fn s2_both_rows_have_their_own_three_star_tables_and_first_turn_advance() {
             let r = simulate(&s, 42).unwrap();
             close(r.elapsed_av, 0.);
             close(
-                state(&r, J).dynamic_values[CURRENCY_WARS_BASE_COMBO_RATE],
+                state(&r, J).dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
                 combo,
             );
             assert_eq!(r.ally_skill_points, 3);
@@ -632,7 +632,7 @@ fn blade_gains_charge_and_converts_jingliu_healing_to_hp_loss() {
         )
         .unwrap();
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, A).dynamic_values["blade.charge"], 1.);
+        close(state(&r, A).dynamic_values[&"blade.charge".into()], 1.);
         close(state(&r, A).hp, 1000. - 50. - 40. * 0.6);
     }
 }

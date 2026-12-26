@@ -239,7 +239,7 @@ impl TeamLinkSetup<'_> {
         let m = &mut self.mechanics;
         if m.dynamic_values
             .get(owner)
-            .is_some_and(|values| values.contains_key(key))
+            .is_some_and(|values| values.contains_key(&key.into()))
         {
             if let Some(rule) = m.transformations.get_mut(owner) {
                 rule.enter_effects.push(effect());

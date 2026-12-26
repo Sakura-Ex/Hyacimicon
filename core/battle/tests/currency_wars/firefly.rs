@@ -251,7 +251,7 @@ fn reversed_installation_preserves_sam_and_phainon_replacement() {
             close(sam.energy, 120.);
             let k = state(r, "p/khaslana");
             assert!(k.absent);
-            assert_eq!(k.dynamic_values["phainon.remaining"] > 0., fatal);
+            assert_eq!(k.dynamic_values[&"phainon.remaining".into()] > 0., fatal);
         }
         close(a.elapsed_av, b.elapsed_av);
         close(enemy_loss(&a, 0), enemy_loss(&b, 0));
@@ -378,7 +378,10 @@ fn first_trace_counts_broken_targets_and_delays_the_timer_up_to_three_times() {
             (0, Basic, Some("f1")),
         ],
     );
-    close(state(&r, "sam").dynamic_values["firefly.delays"], 3.);
+    close(
+        state(&r, "sam").dynamic_values[&"firefly.delays".into()],
+        3.,
+    );
     let expiry = 13000. / 70.;
     close(r.elapsed_av, expiry + 100. - (expiry - 125.) * 1.6);
 }

@@ -171,7 +171,7 @@ fn front_turns_heal_and_shield_into_costs_with_a_per_effect_cap() {
     let u = state(&r, "blade");
     close(u.shield, 0.);
     close(u.hp, 650.);
-    close(u.dynamic_values["blade.charge"], 1.);
+    close(u.dynamic_values[&"blade.charge".into()], 1.);
     close(state(&r, "peer").shield, 800.);
 }
 
@@ -330,7 +330,10 @@ fn back_recovery_waits_for_the_action_end_and_is_not_a_heal() {
         // 开场先扣 500，第一次耗血停在 1。第二次耗血尚未回满，无生命可再扣。
         close(blade.accumulated_hp_loss, 999.);
         close(blade.hp, 1000.);
-        close(blade.dynamic_values["blade.back.pending_ultimate"], 1.);
+        close(
+            blade.dynamic_values[&"blade.back.pending_ultimate".into()],
+            1.,
+        );
         close(blade.energy, 0.);
         assert_eq!(r.actions, 1);
     }
@@ -365,8 +368,8 @@ fn front_takes_the_full_hit_before_it_spends_a_free_recovery_attack() {
     let r = simulate(&s, 42).unwrap();
     let u = state(&r, "blade");
     close(u.hp, 900.);
-    close(u.dynamic_values["blade.extra_remaining"], 1.);
-    close(u.dynamic_values["blade.charge"], 1.);
+    close(u.dynamic_values[&"blade.extra_remaining".into()], 1.);
+    close(u.dynamic_values[&"blade.charge".into()], 1.);
     close(loss(&r, 0), 1300. * 1.3 * 1.75 * 1.5 * 1.6);
 }
 
@@ -517,7 +520,10 @@ fn first_trace_keeps_half_the_capped_loss_after_ultimate() {
     b.initial_energy = Some(130.);
     let s = scene(b, Front, 1);
     let r = play(&s, &[(1, Ultimate, Some("f0"))]);
-    close(state(&r, "blade").dynamic_values["blade.loss"], 250.);
+    close(
+        state(&r, "blade").dynamic_values[&"blade.loss".into()],
+        250.,
+    );
     close(state(&r, "blade").accumulated_hp_loss, 0.);
 }
 
@@ -572,7 +578,7 @@ fn front_charged_attack_after_five_actions_costs_hp_and_cannot_charge_itself() {
     let r = simulate(&s, 42).unwrap();
     let u = state(&r, "blade");
     close(u.hp, 825.);
-    close(u.dynamic_values["blade.charge"], 0.);
+    close(u.dynamic_values[&"blade.charge".into()], 0.);
     close(loss(&r, 0), 1300. * 1.75 * 1.5 * 1.2);
 }
 
@@ -586,8 +592,8 @@ fn back_charge_counts_entry_and_four_enhanced_basics_then_follows_before_another
     close(u.hp, 1000.);
     close(loss(&r, 0), (4. * 1700. + 1800.) * 1.4 * 1.75 * 1.5);
     assert!(u.modifiers.iter().any(|m| m.id == "blade.back.revive"));
-    close(u.dynamic_values["blade.back.pending_ultimate"], 1.);
-    close(u.dynamic_values["blade.charge"], 0.);
+    close(u.dynamic_values[&"blade.back.pending_ultimate".into()], 1.);
+    close(u.dynamic_values[&"blade.charge".into()], 0.);
     close(r.elapsed_av, 250.);
 }
 
@@ -634,7 +640,7 @@ fn front_rechecks_full_charge_without_interrupting_an_open_turn() {
         // 第二次敌方回合开始时解控。已开始的自然回合先执行，追击随后消费满层。
         assert_eq!(r.actions, 5);
         close(
-            state(&r, "blade").dynamic_values["blade.charge"],
+            state(&r, "blade").dynamic_values[&"blade.charge".into()],
             if control { 2. } else { 3. },
         );
         close(loss(&r, 0), 4095.);
@@ -694,7 +700,10 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     let blocked = simulate(&s, 42).unwrap();
     assert_eq!(blocked.actions, 2);
     close(loss(&blocked, 0), 0.);
-    close(state(&blocked, "blade").dynamic_values["blade.charge"], 4.);
+    close(
+        state(&blocked, "blade").dynamic_values[&"blade.charge".into()],
+        4.,
+    );
     // 第二份限制在敌方回合结束后仍生效，到队友行动结束时才解除。
     s.mechanics
         .modifier_definitions
@@ -708,7 +717,7 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     let recovered = simulate(&s, 42).unwrap();
     assert_eq!(recovered.actions, 3);
     close(
-        state(&recovered, "blade").dynamic_values["blade.charge"],
+        state(&recovered, "blade").dynamic_values[&"blade.charge".into()],
         0.,
     );
     assert!(loss(&recovered, 0) > 0.);
@@ -739,11 +748,17 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     });
     let waiting = simulate(&s, 42).unwrap();
     assert_eq!(waiting.actions, 2);
-    close(state(&waiting, "blade").dynamic_values["blade.charge"], 4.);
+    close(
+        state(&waiting, "blade").dynamic_values[&"blade.charge".into()],
+        4.,
+    );
     s.max_av = 65.;
     let visible = simulate(&s, 42).unwrap();
     assert_eq!(visible.actions, 4);
-    close(state(&visible, "blade").dynamic_values["blade.charge"], 0.);
+    close(
+        state(&visible, "blade").dynamic_values[&"blade.charge".into()],
+        0.,
+    );
     assert!(loss(&visible, 0) > 0.);
 }
 
@@ -762,7 +777,10 @@ fn back_charge_resumes_after_unlock_before_the_next_turn() {
     super::block_follow_until(&mut s, "blade", BattleEvent::BattleStart, None, "peer");
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 2);
-    close(state(&r, "blade").dynamic_values["blade.charge"], 0.);
+    close(
+        state(&r, "blade").dynamic_values[&"blade.charge".into()],
+        0.,
+    );
     assert!(loss(&r, 0) > 0.);
 }
 
@@ -805,14 +823,17 @@ fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
             s.max_actions = limit;
             let r = simulate(&s, 42).unwrap();
             let blade = state(&r, "blade");
-            close(blade.dynamic_values["blade.back.pending_ultimate"], 0.);
+            close(
+                blade.dynamic_values[&"blade.back.pending_ultimate".into()],
+                0.,
+            );
             if limit == 2 {
                 close(loss(&r, 0), (2000. + 1.6 * 750.) * 1.75 * 1.5 * 1.5);
-                close(blade.dynamic_values["blade.charge"], 5.);
+                close(blade.dynamic_values[&"blade.charge".into()], 5.);
                 close(blade.accumulated_hp_loss, 0.);
             } else {
                 assert_eq!(r.actions, 3);
-                close(blade.dynamic_values["blade.charge"], 0.);
+                close(blade.dynamic_values[&"blade.charge".into()], 0.);
                 close(blade.accumulated_hp_loss, 100.);
                 close(blade.hp, 900.);
             }

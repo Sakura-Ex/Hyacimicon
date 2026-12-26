@@ -30,7 +30,11 @@ impl super::CharacterSetup<'_> {
             .dynamic_values
             .entry(owner)
             .or_default()
-            .extend(kit.variables);
+            .extend(
+                kit.variables
+                    .into_iter()
+                    .map(|(key, value)| (key.into(), value)),
+            );
         self.mechanics
             .modifier_definitions
             .insert(kit.damage_id, kit.damage);

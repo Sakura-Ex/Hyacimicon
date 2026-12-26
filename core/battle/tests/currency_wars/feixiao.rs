@@ -37,7 +37,7 @@ fn inactive_back_row_neither_acts_nor_collects_merit() {
     let s = install(s, build(S2, 0.), 30);
     assert!(!s.is_participant(0));
     let r = simulate(&s, 42).unwrap();
-    assert!(!state(&r, "fei").dynamic_values.contains_key(MERIT));
+    assert!(!state(&r, "fei").dynamic_values.contains_key(&MERIT.into()));
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn mixed_automatic_battles_replay_in_either_build_order() {
             for seed in [1, 42] {
                 let a = simulate(&s, seed).unwrap();
                 let b = simulate(&other, seed).unwrap();
-                assert!(state(&a, "fei").dynamic_values[MERIT] >= 1.);
+                assert!(state(&a, "fei").dynamic_values[&MERIT.into()] >= 1.);
                 close(a.elapsed_av, b.elapsed_av);
                 assert_eq!(a.ally_skill_points, b.ally_skill_points);
                 for id in ["fei", "k", "luo", "f0", "f1", "f2"] {
@@ -243,7 +243,10 @@ fn merit_thresholds_change_only_the_next_ultimate() {
     ] {
         let s = install(raw(Front, 3), build(S2, 6.), merit);
         let r = combo(&s, launch(&s), count, true);
-        close(state(&r, "fei").dynamic_values[MERIT], f64::from(merit + 1));
+        close(
+            state(&r, "fei").dynamic_values[&MERIT.into()],
+            f64::from(merit + 1),
+        );
         close(charge(&r), 0.);
         assert!(enemy_loss(&r, 1) > 0.);
         assert_eq!(enemy_loss(&r, 2) > 0., all);
@@ -263,7 +266,7 @@ fn consecutive_ultimates_read_updated_merit_in_the_same_battle() {
                 let d = next_decision(&mut session);
                 assert_eq!(d.point, Insert);
                 close(
-                    observed(&d, "fei").dynamic_values[MERIT],
+                    observed(&d, "fei").dynamic_values[&MERIT.into()],
                     f64::from(merit + 1),
                 );
                 first_loss = s.waves[0][0].stats.max_hp - observed(&d, "f0").hp;
@@ -283,7 +286,10 @@ fn consecutive_ultimates_read_updated_merit_in_the_same_battle() {
         }
         let r = play_steps(&s, session, &[]);
         close(charge(&r), 0.);
-        close(state(&r, "fei").dynamic_values[MERIT], f64::from(merit + 2));
+        close(
+            state(&r, "fei").dynamic_values[&MERIT.into()],
+            f64::from(merit + 2),
+        );
         if merit == 59 {
             assert!(enemy_loss(&r, 2) > 0.);
         }
@@ -301,7 +307,7 @@ fn star_gifts_select_segments_without_becoming_permanent_merit() {
         let s = install(raw(Front, 3), b, initial);
         let r = combo(&s, launch(&s), segments, true);
         close(
-            state(&r, "fei").dynamic_values[MERIT],
+            state(&r, "fei").dynamic_values[&MERIT.into()],
             f64::from(initial + 1),
         );
     }

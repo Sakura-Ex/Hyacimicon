@@ -160,11 +160,9 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
         if d.observation.now > 0. {
             assert_eq!(d.point, battle_core::decision::DecisionPoint::NormalTurn);
             close(d.observation.now, 10_000. / 60.);
-            assert!(d
-                .observation
-                .axis
-                .iter()
-                .all(|a| a.id != "m/blade_sp.remaining_av"));
+            assert!(d.observation.axis.iter().all(|a| a.id
+                != battle_core::variables::ValueKey::from("blade_sp.remaining_av")
+                    .timer_axis_id("m")));
             return;
         }
         let id = d.id;
@@ -172,7 +170,10 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
             .observation
             .axis
             .iter()
-            .find(|a| a.id == "m/blade_sp.remaining_av")
+            .find(|a| {
+                a.id == battle_core::variables::ValueKey::from("blade_sp.remaining_av")
+                    .timer_axis_id("m")
+            })
             .unwrap();
         assert!(timer.summon_owner.is_none());
         close(timer.waiting_av, 10_000. / 70.);
@@ -212,8 +213,8 @@ fn zone_saves_blade_before_huohuo_e2() {
         close(blade.hp, 500.);
         assert!(!blade.modifiers.iter().any(|m| m.id == "blade_sp.zone"));
         let values = &state(&r, "huo").dynamic_values;
-        close(values["huohuo.saves"], remaining);
-        close(values["huohuo.divine_turns"], remaining);
+        close(values[&"huohuo.saves".into()], remaining);
+        close(values[&"huohuo.divine_turns".into()], remaining);
     }
 }
 #[test]
@@ -741,7 +742,7 @@ fn sixth_eidolon_skill_adds_one_extra_charge_in_the_back_row() {
         let mut b = build(150702, 0.);
         b.eidolons = rank;
         let r = simulate(&install(raw(Back, 1), b, 1), 42).unwrap();
-        let charge = &state(&r, "m").dynamic_values["blade_sp.back.charge"];
+        let charge = &state(&r, "m").dynamic_values[&"blade_sp.back.charge".into()];
         close(*charge, if rank == 5 { 1. } else { 2. });
     }
 }
@@ -765,7 +766,7 @@ fn back_follow_up_resumes_at_its_own_threshold_after_unlock() {
         let r = simulate(&s, 42).unwrap();
         // 队友攻击后立即解控。自身追击贡献下一轮的一层。
         assert_eq!(r.actions, 2);
-        close(state(&r, "m").dynamic_values[key], 1.);
+        close(state(&r, "m").dynamic_values[&key.into()], 1.);
     }
 }
 
@@ -784,7 +785,7 @@ fn phasing_the_only_enemy_does_not_drop_a_ready_zone_follow_up() {
             .insert("blade_sp.charge".into(), 8.);
         let r = play(&s, &[U, A]);
         assert_eq!(r.actions, 3);
-        close(state(&r, "m").dynamic_values["blade_sp.charge"], 1.);
+        close(state(&r, "m").dynamic_values[&"blade_sp.charge".into()], 1.);
         assert!(state(&r, "f0").hp < 100000.);
     }
 }

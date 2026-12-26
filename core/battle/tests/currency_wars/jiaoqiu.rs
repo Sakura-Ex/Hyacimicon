@@ -284,7 +284,7 @@ fn revival_does_not_reopen_the_old_zone() {
     assert!(j.alive);
     assert_eq!(j.revivals_left, 0);
     assert!(!j.modifiers.iter().any(|m| m.id == "jiaoqiu/zone"));
-    close(j.dynamic_values["jiaoqiu/zone_uses"], 0.);
+    close(j.dynamic_values[&"jiaoqiu/zone_uses".into()], 0.);
     assert!(!state(&r, "f0")
         .modifiers
         .iter()

@@ -47,7 +47,7 @@ fn wound_and_life_drain_chain_two_extras_at_unchanged_panel_hp() {
         close(b.max_hp, 25299.0);
         close(b.recoverable_hp_cap, 2529.9);
         close(b.hp, 2529.9);
-        close(b.dynamic_values["blade.extra_remaining"], remaining);
+        close(b.dynamic_values[&"blade.extra_remaining".into()], remaining);
         close(r.elapsed_av, av);
         assert_eq!(
             b.modifiers
@@ -91,7 +91,7 @@ fn wound_and_life_drain_keep_chaining_with_a_relaxed_limit() {
     close(r.elapsed_av, 200.0);
     assert_eq!(r.actions, 37);
     close(b.hp, 2529.9);
-    close(b.dynamic_values["blade.extra_remaining"], 67.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 67.0);
     assert_eq!(
         b.modifiers
             .iter()
@@ -156,7 +156,7 @@ fn lethal_loss_counts_with_either_wound_and_recovery_listener_order() {
         close(blade.recoverable_hp_cap, 800.0);
         close(blade.hp, 800.0);
         close(blade.accumulated_hp_loss, 1000.0);
-        close(blade.dynamic_values["blade.charge"], 1.0);
+        close(blade.dynamic_values[&"blade.charge".into()], 1.0);
     }
 }
 
@@ -170,8 +170,8 @@ fn threshold_is_strict_and_zero_recovers_before_incapacitation() {
     let b = state(&r, "blade");
     assert!(b.alive);
     close(b.hp, 1000.0);
-    close(b.dynamic_values["blade.extra_remaining"], 1.0);
-    close(b.dynamic_values["blade.charge"], 1.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 1.0);
+    close(b.dynamic_values[&"blade.charge".into()], 1.0);
 }
 
 #[test]
@@ -189,8 +189,8 @@ fn third_loss_still_restores_and_buffs_but_only_two_attacks_run() {
             .stacks,
         3
     );
-    close(b.dynamic_values["blade.extra_remaining"], 0.0);
-    close(b.dynamic_values["blade.charge"], 1.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 0.0);
+    close(b.dynamic_values[&"blade.charge".into()], 1.0);
     close(
         state(&r, "foe").hp,
         100000.0 - 2.0 * pursuit(2, true) * 1.45,
@@ -216,7 +216,7 @@ fn only_blades_own_turn_replenishes_the_two_requests() {
         state(&r, "foe").hp,
         100000.0 - 2.0 * pursuit(2, true) * (1.3 + 1.6),
     );
-    close(b.dynamic_values["blade.extra_remaining"], 0.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 0.0);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn extra_precedes_charged_attack_and_both_pay_ten_percent() {
         let r = simulate(&s, 42).unwrap();
         let b = state(&r, "blade");
         close(b.hp, hp);
-        close(b.dynamic_values["blade.charge"], charge);
+        close(b.dynamic_values[&"blade.charge".into()], charge);
         close(
             state(&r, "foe").hp,
             100000.0 - (pursuit(3, true) + f64::from(limit - 2) * pursuit(3, false)) * 1.2,
@@ -256,8 +256,8 @@ fn extra_attack_cost_can_trigger_another_recovery_without_building_charge() {
             .stacks,
         2
     );
-    close(b.dynamic_values["blade.extra_remaining"], 0.0);
-    close(b.dynamic_values["blade.charge"], 1.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 0.0);
+    close(b.dynamic_values[&"blade.charge".into()], 1.0);
     close(
         state(&r, "foe").hp,
         100000.0 - pursuit(1, true) * (1.2 + 1.2),
@@ -272,7 +272,7 @@ fn recorded_hp_totals_preserve_fractional_costs_and_charge() {
         let r = simulate(&s, 42).unwrap();
         let b = state(&r, "blade");
         close(b.hp, hp * 0.9);
-        close(b.dynamic_values["blade.charge"], 1.0);
+        close(b.dynamic_values[&"blade.charge".into()], 1.0);
     }
 }
 
@@ -324,7 +324,7 @@ fn enemy_turn_does_not_refresh_extra_attacks() {
             .stacks,
         3
     );
-    close(b.dynamic_values["blade.extra_remaining"], 0.0);
+    close(b.dynamic_values[&"blade.extra_remaining".into()], 0.0);
     close(state(&r, "foe").hp, 100000.0 - 2.0 * pursuit(1, true) * 1.2);
 }
 
@@ -340,6 +340,6 @@ fn front_stars_scale_both_the_hit_and_the_low_hp_bonus() {
         );
         let blade = state(&result, "blade");
         close(blade.hp, 900.);
-        close(blade.dynamic_values["blade.charge"], 1.);
+        close(blade.dynamic_values[&"blade.charge".into()], 1.);
     }
 }

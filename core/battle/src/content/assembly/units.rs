@@ -282,13 +282,13 @@ pub struct RelicSetRule {
 /// scene.install_units(&[clara], TeamBuild::default(), catalog).unwrap();
 ///
 /// let values = &scene.mechanics.dynamic_values["ally.0"];
-/// assert_eq!(values["cone.stacks"], 3.);
+/// assert_eq!(values[&"cone.stacks".into()], 3.);
 /// assert!(scene.mechanics.triggers.iter().any(|t|
 ///     t.subject.as_deref() == Some("ally.0") && t.event == BattleEvent::ActionEnd
 ///     && matches!(&t.effects[..], [Effect::AddModifier { id, .. }] if id == "unit.0.cone.boost")
 /// ));
-/// assert_eq!(values["relic.1.stacks"], 2.);
-/// assert_eq!(values["relic.1.bonus"], 1.);
+/// assert_eq!(values[&"relic.1.stacks".into()], 2.);
+/// assert_eq!(values[&"relic.1.bonus".into()], 1.);
 /// assert_eq!(scene.unit_definition(0).unwrap().relic_sets[0].unwrap().id, set);
 /// ```
 #[derive(Default, Clone, Copy)]

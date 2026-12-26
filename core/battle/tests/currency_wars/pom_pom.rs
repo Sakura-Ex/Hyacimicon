@@ -27,7 +27,7 @@ fn party(n: usize, stars: u8, energy: Option<f64>) -> Scenario {
     s
 }
 fn record(r: &BattleResult) -> f64 {
-    state(r, "king").dynamic_values["pam.record_damage"]
+    state(r, "king").dynamic_values[&"pam.record_damage".into()]
 }
 fn count_hits(s: &mut Scenario) {
     s.mechanics.triggers.push(Trigger {
@@ -209,9 +209,9 @@ fn lethal_quantum_damage_never_spills_into_the_next_wave() {
     let r = simulate(&s, 42).unwrap();
     close(record(&r), 0.);
     close(lost(&r, "f1"), 0.);
-    close(state(&r, "king").dynamic_values["pam.targets"], 0.);
+    close(state(&r, "king").dynamic_values[&"pam.targets".into()], 0.);
     close(
-        state(&r, "king").dynamic_values["pam.record_damage_snapshot"],
+        state(&r, "king").dynamic_values[&"pam.record_damage_snapshot".into()],
         0.,
     );
 }

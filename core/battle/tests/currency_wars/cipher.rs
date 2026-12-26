@@ -34,7 +34,7 @@ fn build(id: u32) -> CharacterBuild {
     build_at("c", id, Some(0.))
 }
 fn tally(r: &BattleResult) -> f64 {
-    state(r, "c").dynamic_values["cipher/record"]
+    state(r, "c").dynamic_values[&"cipher/record".into()]
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn ten_coin_threshold_changes_new_records_and_kills_do_not_reprice_old_damage() 
     s.waves[0][0].initial_hp = 10.;
     let r = simulate(&install(s, build(S2), 9), 42).unwrap();
     close(tally(&r), 2.);
-    close(state(&r, "c").dynamic_values["cipher/coins"], 10.);
+    close(state(&r, "c").dynamic_values[&"cipher/coins".into()], 10.);
 }
 
 #[test]
@@ -219,8 +219,12 @@ fn jade_and_cipher_share_attacks_but_keep_separate_state_in_either_build_order()
         let r = simulate(&s, 42).unwrap();
         let other = simulate(&reverse, 42).unwrap();
         assert_eq!(r.actions, 12);
-        assert!(!state(&r, "j").dynamic_values.contains_key("cipher/record"));
-        assert!(!state(&r, "c").dynamic_values.contains_key("jade.charge"));
+        assert!(!state(&r, "j")
+            .dynamic_values
+            .contains_key(&"cipher/record".into()));
+        assert!(!state(&r, "c")
+            .dynamic_values
+            .contains_key(&"jade.charge".into()));
         for id in ["j", "c", "f0", "f1", "f2"] {
             close(state(&r, id).hp, state(&other, id).hp);
             assert_eq!(
@@ -322,7 +326,7 @@ fn chimera_bonus_counts_toward_the_rate_but_never_the_saved_balance() {
             tally(&r),
             enemy_loss(&r, 0) * (0.2 + 0.005 * f64::from(temporary / 10)),
         );
-        close(state(&r, "c").dynamic_values["cipher/coins"], 9.);
+        close(state(&r, "c").dynamic_values[&"cipher/coins".into()], 9.);
     }
 }
 
@@ -335,7 +339,9 @@ fn equal_max_hp_uses_seeded_ties_without_leaking_selection_state() {
     let s = install(s, build(BASE), 0);
     let marked = |seed| {
         let r = simulate(&s, seed).unwrap();
-        assert!(!state(&r, "c").dynamic_values.contains_key("cipher/max_hp"));
+        assert!(!state(&r, "c")
+            .dynamic_values
+            .contains_key(&"cipher/max_hp".into()));
         let ids = ["f0", "f1", "f2"]
             .into_iter()
             .filter(|id| {

@@ -231,10 +231,10 @@ fn migrated_aha_and_legacy_rappa_share_a_team_with_dahlia() {
             assert!(result.actions >= 4);
             assert!(state(&result, "a")
                 .dynamic_values
-                .contains_key("aha.threshold"));
+                .contains_key(&"aha.threshold".into()));
             assert!(!state(&result, "d")
                 .dynamic_values
-                .contains_key("aha.threshold"));
+                .contains_key(&"aha.threshold".into()));
             for id in ["a", "d", "r", "f0", "f1"] {
                 let (l, r) = (state(&result, id), state(&again, id));
                 close(l.hp, r.hp);

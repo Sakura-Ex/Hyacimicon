@@ -43,7 +43,7 @@ fn cast(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
     )
 }
 fn karma(r: &BattleResult) -> f64 {
-    state(r, "x").dynamic_values["xueyi.karma"]
+    state(r, "x").dynamic_values[&"xueyi.karma".into()]
 }
 #[test]
 fn basic_and_blast_use_real_targets_sp_energy_and_actual_toughness() {
@@ -98,7 +98,7 @@ fn ultimate_ignores_weakness_and_only_s2_applies_coffin() {
         close(r.enemy_timeline_suspension.remaining_av, av);
         let uses = state(&r, "x")
             .dynamic_values
-            .get("xueyi.shackle_coffin_uses")
+            .get(&"xueyi.shackle_coffin_uses".into())
             .copied();
         assert_eq!(uses, (id == 121402).then_some(1.));
     }
@@ -523,7 +523,7 @@ fn shackle_coffin_does_not_refresh_or_spend_a_use_while_active() {
         s.mechanics.cycles = vec![20., 40.];
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+            state(&r, "x").dynamic_values[&"xueyi.shackle_coffin_uses".into()],
             f64::from(uses),
         );
         close(r.elapsed_av, elapsed);
@@ -538,7 +538,7 @@ fn installed_lock(stars: u8, s: &mut Scenario) -> Effect {
         .dynamic_values
         .entry("hero".into())
         .or_default()
-        .insert(key.into(), built.mechanics.dynamic_values["x"][key]);
+        .insert(key.into(), built.mechanics.dynamic_values["x"][&key.into()]);
     let ultimate = built.allies[0]
         .actions
         .iter()
@@ -593,7 +593,7 @@ fn nested_lock_replays_without_spending_a_second_use() {
         let r = replayed.battle_result();
         close(r.elapsed_av, elapsed);
         close(
-            state(r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
+            state(r, "hero").dynamic_values[&"xueyi.shackle_coffin_uses".into()],
             1.,
         );
     }
@@ -611,7 +611,7 @@ fn installed_lock_action_keeps_its_per_battle_limit() {
         let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
         let r = simulate(&file.battle, 42).unwrap();
         close(
-            state(&r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
+            state(&r, "hero").dynamic_values[&"xueyi.shackle_coffin_uses".into()],
             uses,
         );
         close(r.elapsed_av, elapsed);
@@ -641,7 +641,7 @@ fn another_suspension_cannot_spend_xueyis_uses() {
     close(
         state(&r, "x")
             .dynamic_values
-            .get("xueyi.shackle_coffin_uses")
+            .get(&"xueyi.shackle_coffin_uses".into())
             .copied()
             .unwrap_or_default(),
         0.,
@@ -649,12 +649,12 @@ fn another_suspension_cannot_spend_xueyis_uses() {
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 125.);
     close(
-        state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+        state(&r, "x").dynamic_values[&"xueyi.shackle_coffin_uses".into()],
         2.,
     );
     assert!(!state(&r, "friend")
         .dynamic_values
-        .contains_key("xueyi.shackle_coffin_uses"));
+        .contains_key(&"xueyi.shackle_coffin_uses".into()));
 }
 
 #[cfg(feature = "diagnostics")]
@@ -668,7 +668,7 @@ fn installed_ultimate_serializes_both_independent_suspensions() {
     let r = simulate(&decoded, 42).unwrap();
     close(r.elapsed_av, 135.);
     close(
-        state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+        state(&r, "x").dynamic_values[&"xueyi.shackle_coffin_uses".into()],
         3.,
     );
 }
@@ -723,7 +723,10 @@ fn full_karma_follows_on_the_new_phase_and_spends_reserve_once() {
         assert_eq!(r.actions, 1 + follow_ups);
         assert!(state(&r, "f0").hp < 12345.);
         close(karma(&r), 0.);
-        close(state(&r, "x").dynamic_values["xueyi.karma_overflow"], 0.);
+        close(
+            state(&r, "x").dynamic_values[&"xueyi.karma_overflow".into()],
+            0.,
+        );
     }
 }
 
@@ -791,9 +794,13 @@ fn typed_karma_overflow_and_coffin_reject_stale_initialization_atomically() {
         super::rejected_install(&mut s, |s| {
             s.install_lineup(std::slice::from_ref(&b), TeamBuild::default())
         });
-        s.mechanics.dynamic_values.get_mut("x").unwrap().remove(key);
+        s.mechanics
+            .dynamic_values
+            .get_mut("x")
+            .unwrap()
+            .remove(&key.into());
         s.install_lineup(&[b], TeamBuild::default()).unwrap();
-        close(s.mechanics.dynamic_values["x"][key], 0.);
+        close(s.mechanics.dynamic_values["x"][&key.into()], 0.);
     }
 }
 
@@ -807,7 +814,7 @@ fn choosing_the_ultimate_in_one_fork_does_not_spend_the_other_coffin() {
     let fork = session.fork().unwrap();
     let ult = super::play_steps(&s, session, &[(0, ActionKind::Ultimate, Some("f0"))]);
     let basic = super::play_steps(&s, fork, &[(0, ActionKind::Basic, Some("f0"))]);
-    let count = |r| state(r, "x").dynamic_values["xueyi.shackle_coffin_uses"];
+    let count = |r| state(r, "x").dynamic_values[&"xueyi.shackle_coffin_uses".into()];
     close(count(&ult), 1.);
     close(count(&basic), 0.);
     close(karma(&basic), 1.);

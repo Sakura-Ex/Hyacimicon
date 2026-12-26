@@ -347,14 +347,17 @@ fn the_triggering_ultimate_completes_the_fifth_rocket_before_follow_up() {
         (1, ActionKind::Ultimate, None),
     ];
     let first = play(&s, &steps[..1]);
-    close(state(&first, "t").dynamic_values["tribbie.parts"], 9.);
+    close(
+        state(&first, "t").dynamic_values[&"tribbie.parts".into()],
+        9.,
+    );
     s.max_actions = 3;
     let r = play(&s, &steps);
     close(
         loss(&r, "f0") - loss(&first, "f0"),
         10. + 1000. * 1.75 * 1.5 * (0.18 + 5. * 0.09),
     );
-    close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
+    close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
 }
 
 #[test]
@@ -377,7 +380,7 @@ fn a_lethal_rocket_does_not_redirect_later_missiles() {
     let r = fire(Some(fragile));
     assert!(!state(&r, &format!("f{fragile}")).alive);
     close(loss(&r, &format!("f{survivor}")), hits[survivor]);
-    close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
+    close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
 }
 
 #[test]
@@ -536,7 +539,7 @@ fn backline_rockets_spend_all_parts_then_credit_the_follow_up_once() {
     let r = simulate(&s, 42).unwrap();
     close(loss(&r, "f0"), 10. + 5. * 180. * 1.75 * 1.5 * 1.24);
     close(state(&r, "t").energy, 38.);
-    close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
+    close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
 }
 #[test]
 fn sixth_eidolon_spends_the_ultimate_replenishment_before_earning_one_part() {
@@ -547,10 +550,13 @@ fn sixth_eidolon_spends_the_ultimate_replenishment_before_earning_one_part() {
         b.initial_energy = Some(120.);
         let mut s = scene(b, Front, 1);
         let first = play(&s, &[U]);
-        close(state(&first, "t").dynamic_values["tribbie.parts"], cap);
+        close(
+            state(&first, "t").dynamic_values[&"tribbie.parts".into()],
+            cap,
+        );
         s.max_actions = 2;
         let r = play(&s, &[U]);
-        close(state(&r, "t").dynamic_values["tribbie.parts"], 1.);
+        close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], 1.);
         assert!(loss(&r, "f0") > loss(&first, "f0"));
     }
 }
@@ -563,7 +569,7 @@ fn ultimate_caps_parts_before_a_teammate_triggers_rockets() {
         b.initial_energy = Some(120.);
         let s = scene(b, Front, 1);
         let r = play(&s, &[U]);
-        close(state(&r, "t").dynamic_values["tribbie.parts"], cap);
+        close(state(&r, "t").dynamic_values[&"tribbie.parts".into()], cap);
     }
 }
 

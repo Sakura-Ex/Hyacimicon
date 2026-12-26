@@ -186,7 +186,10 @@ fn only_real_enemy_losses_feed_gluttony_and_the_back_row_has_its_own_rank_cap() 
             enemy.initial_hp = 1.;
         }
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], cap);
+        close(
+            state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+            cap,
+        );
     }
     let mut s = party(1, 1, 0, 0.);
     s.waves[0][0].initial_hp = 1.;
@@ -197,7 +200,10 @@ fn only_real_enemy_losses_feed_gluttony_and_the_back_row_has_its_own_rank_cap() 
     });
     attack(&mut s);
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 0.);
+    close(
+        state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+        0.,
+    );
     assert_eq!(state(&r, "f0").revivals_left, 0);
 }
 
@@ -215,7 +221,10 @@ fn the_next_target_gets_bait_on_both_reinforcement_and_wave_change() {
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "f1").hp, 100000. - 150.);
-        close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 4.);
+        close(
+            state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+            4.,
+        );
     }
 }
 
@@ -230,7 +239,7 @@ fn replacing_front_with_another_back_row_attacker_prevents_the_trigger() {
     ];
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "wolf").energy, 0.);
-    close(state(&r, "wolf").dynamic_values[ASHVEIL_CHARGE], 2.);
+    close(state(&r, "wolf").dynamic_values[&ASHVEIL_CHARGE.into()], 2.);
 }
 
 #[test]
@@ -330,8 +339,8 @@ fn enhanced_follow_up_refunds_consumed_stacks_once_and_keeps_three_charges() {
         s.max_actions = 6;
         let r = simulate(&s, 42).unwrap();
         let wolf = state(&r, "wolf");
-        close(wolf.dynamic_values[ASHVEIL_GLUTTONY], remaining);
-        close(wolf.dynamic_values[ASHVEIL_CHARGE], 3.);
+        close(wolf.dynamic_values[&ASHVEIL_GLUTTONY.into()], remaining);
+        close(wolf.dynamic_values[&ASHVEIL_CHARGE.into()], 3.);
     }
 }
 
@@ -416,7 +425,10 @@ fn front_kill_remembers_the_original_bait_and_transfers_the_follow_up() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "wolf").energy, 18.);
     close(state(&r, "f1").hp, 100000. - 3. - 180.);
-    close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 4.);
+    close(
+        state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+        4.,
+    );
 }
 
 #[test]
@@ -429,7 +441,7 @@ fn distinct_attacks_share_one_pending_follow_up_but_each_restores_energy() {
     let r = simulate(&s, 42).unwrap();
     // 前台两次攻击，追击一次，再轮到前台两次攻击。
     close(state(&r, "wolf").energy, 4. * 8. + 10.);
-    close(state(&r, "wolf").dynamic_values[ASHVEIL_CHARGE], 1.);
+    close(state(&r, "wolf").dynamic_values[&ASHVEIL_CHARGE.into()], 1.);
     close(state(&r, "f0").hp, 100000. - 12. - 162.);
 }
 
@@ -443,7 +455,10 @@ fn sixth_eidolon_keeps_spent_layers_in_its_lifetime_total() {
     s.max_actions = 7;
     let after = simulate(&s, 42).unwrap();
     // 两次追击、终结技、强化追击、返还和战技累计十层，其中四层已消耗。
-    close(state(&after, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 6.);
+    close(
+        state(&after, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+        6.,
+    );
     close(
         state(&before, "f0").hp - state(&after, "f0").hp,
         150. * 1.4 * 1.24 * 1.2 * 1.16 * (1. + 0.04 * 10.),
@@ -494,7 +509,10 @@ fn a_boss_gives_two_layers_per_transition_and_two_more_on_final_defeat() {
             let r = simulate(&s, 42).unwrap();
             let boss = state(&r, "f0");
             assert_eq!(boss.phase, 2);
-            close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], layers);
+            close(
+                state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+                layers,
+            );
             if count == 1 {
                 close(boss.hp, 145.);
                 assert!(boss.modifiers.iter().any(|m| m.id == ASHVEIL_BAIT));
@@ -521,7 +539,10 @@ fn empowered_hits_do_not_cross_into_the_next_health_bar() {
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "f0").hp, 1000.);
-    close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 6.);
+    close(
+        state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+        6.,
+    );
 }
 
 #[test]
@@ -588,7 +609,10 @@ fn simultaneous_phase_change_and_minion_defeat_do_not_duplicate_bait() {
                 .map(|u| u.id.as_str())
                 .collect();
             assert_eq!(marked, [id.as_str()]);
-            close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 4.);
+            close(
+                state(&r, "wolf").dynamic_values[&ASHVEIL_GLUTTONY.into()],
+                4.,
+            );
         }
     }
 }
@@ -614,7 +638,10 @@ fn an_independent_follow_up_can_run_after_the_front_attacker_finishes() {
     let after = simulate(&s, 42).unwrap();
     close(state(&after, "wolf").energy, 18.);
     close(state(&after, "f0").hp, 820.);
-    close(state(&after, "wolf").dynamic_values[ASHVEIL_CHARGE], 1.);
+    close(
+        state(&after, "wolf").dynamic_values[&ASHVEIL_CHARGE.into()],
+        1.,
+    );
 }
 
 #[test]
@@ -705,8 +732,8 @@ fn back_charge_and_gluttony_are_independent_after_fork_for_every_rank() {
             let wolf = state(r, "wolf");
             for key in ["ashveil.charge", "ashveil.gluttony"] {
                 close(
-                    wolf.dynamic_values[key],
-                    state(&auto, "wolf").dynamic_values[key],
+                    wolf.dynamic_values[&key.into()],
+                    state(&auto, "wolf").dynamic_values[&key.into()],
                 );
             }
             close(wolf.energy, 18.);

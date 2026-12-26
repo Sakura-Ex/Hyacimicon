@@ -52,7 +52,7 @@ fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 fn value(r: &BattleResult, key: &str) -> f64 {
-    state(r, "r").dynamic_values[key]
+    state(r, "r").dynamic_values[&key.into()]
 }
 #[test]
 fn basic_is_single_target_and_skill_is_aoe() {
@@ -132,7 +132,7 @@ fn ultimate_grants_an_immediate_free_enhanced_basic() {
         "rappa_enhanced_basic"
     );
     let j = d.observation.units.iter().find(|u| u.id == "r").unwrap();
-    close(j.dynamic_values["rappa_ink"], 3.);
+    close(j.dynamic_values[&"rappa_ink".into()], 3.);
 }
 #[test]
 fn a_currency_wars_combo_keeps_its_place_before_a_later_ultimate() {
@@ -172,7 +172,7 @@ fn a_currency_wars_combo_keeps_its_place_before_a_later_ultimate() {
         .iter()
         .find(|u| u.id == "r")
         .unwrap();
-    close(r.dynamic_values["rappa_ink"], 0.);
+    close(r.dynamic_values[&"rappa_ink".into()], 0.);
     close(r.energy, 140.);
 }
 

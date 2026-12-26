@@ -487,13 +487,13 @@ fn natural_turn_and_trace_ultimate_each_restore_one_charge() {
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "k").energy, 5.);
         close(
-            state(&r, "k").dynamic_values[KAFKA_CHARGE],
+            state(&r, "k").dynamic_values[&KAFKA_CHARGE.into()],
             if trace { 1. } else { 0. },
         );
         s.max_actions = 7;
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, "k").dynamic_values[KAFKA_CHARGE],
+            state(&r, "k").dynamic_values[&KAFKA_CHARGE.into()],
             if trace { 2. } else { 1. },
         );
     }
@@ -680,7 +680,10 @@ fn every_rank_forks_before_choosing_the_follow_up_target_and_spends_one_charge()
             s.max_actions = 2;
             let mut original = BattleSession::new(&s, 42).unwrap();
             let d = super::next_decision(&mut original);
-            close(super::observed(&d, "k").dynamic_values["kafka.charge"], 2.);
+            close(
+                super::observed(&d, "k").dynamic_values[&"kafka.charge".into()],
+                2.,
+            );
             let fork = original.fork().unwrap();
             let run =
                 |session, t| super::play_steps(&s, session, &[(1, ActionKind::Basic, Some(t))]);
@@ -688,7 +691,7 @@ fn every_rank_forks_before_choosing_the_follow_up_target_and_spends_one_charge()
             let right = run(original, "f2");
             for r in [&left, &right] {
                 assert_eq!(
-                    state(r, "k").dynamic_values["kafka.charge"],
+                    state(r, "k").dynamic_values[&"kafka.charge".into()],
                     1.,
                     "id={id} rank={rank} k={:?}",
                     state(r, "k")

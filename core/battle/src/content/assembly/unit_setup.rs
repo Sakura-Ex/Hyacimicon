@@ -96,7 +96,7 @@ impl UnitSource {
 /// };
 /// let fixed = UnitCatalog { light_cones: &[rule], relic_sets: &[] };
 /// scene.install_units(&units, TeamBuild::default(), fixed).unwrap();
-/// assert_eq!(scene.mechanics.dynamic_values["ally.0"]["cone.charge"], 1.);
+/// assert_eq!(scene.mechanics.dynamic_values["ally.0"][&"cone.charge".into()], 1.);
 /// ```
 pub struct UnitSetup<'a> {
     index: usize,

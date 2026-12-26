@@ -199,8 +199,14 @@ fn transformed_party(actions: u32, full: bool) -> Scenario {
 fn eight_turns_spend_scourge_keep_overflow_and_restore_party() {
     let r = simulate(&transformed(2), 42).unwrap();
     assert_eq!(state(&r, "p").ultimate_resource, Some(3.));
-    close(state(&r, KHASLANA).dynamic_values["phainon.scourge"], 0.);
-    close(state(&r, KHASLANA).dynamic_values["phainon.remaining"], 7.);
+    close(
+        state(&r, KHASLANA).dynamic_values[&"phainon.scourge".into()],
+        0.,
+    );
+    close(
+        state(&r, KHASLANA).dynamic_values[&"phainon.remaining".into()],
+        7.,
+    );
     close(state(&r, "other").hp, 1000.);
     let r = simulate(&transformed(9), 42).unwrap();
     assert_eq!(r.actions, 9);
@@ -209,7 +215,10 @@ fn eight_turns_spend_scourge_keep_overflow_and_restore_party() {
         .modifiers
         .iter()
         .any(|m| m.id == "phainon.form"));
-    close(state(&r, KHASLANA).dynamic_values["phainon.remaining"], 0.);
+    close(
+        state(&r, KHASLANA).dynamic_values[&"phainon.remaining".into()],
+        0.,
+    );
     assert_eq!(r.ally_skill_points, 3);
 }
 #[test]
@@ -221,7 +230,7 @@ fn lethal_hit_exits_early_and_restores_allies_without_borrowing_a_revive() {
     let r = simulate(&s, 42).unwrap();
     let p = state(&r, "p");
     assert!(p.alive && state(&r, "other").alive);
-    assert!(state(&r, KHASLANA).dynamic_values["phainon.remaining"] > 0.);
+    assert!(state(&r, KHASLANA).dynamic_values[&"phainon.remaining".into()] > 0.);
     assert!(!p.modifiers.iter().any(|m| m.id == "phainon.form"));
     close(state(&r, "other").hp, 1000.);
 }
@@ -232,7 +241,7 @@ fn technique_and_e6_do_not_turn_scourge_into_coreflame() {
     b.eidolons = 6;
     let r = simulate(&base(b, 2), 42).unwrap();
     close(state(&r, "other").energy, 25.);
-    close(state(&r, "p").dynamic_values["phainon.scourge"], 2.);
+    close(state(&r, "p").dynamic_values[&"phainon.scourge".into()], 2.);
     assert_eq!(state(&r, "p").ultimate_resource, Some(6.));
     assert_eq!(r.ally_skill_points, 4);
     close(loss(&r, 1), 20.);
@@ -268,7 +277,7 @@ fn thief_lowers_weighted_victory_threshold_without_a_kill() {
             );
             assert!(state(&r, "f1").alive);
             close(
-                state(&r, "p").dynamic_values["fire_thief.stolen"],
+                state(&r, "p").dynamic_values[&"fire_thief.stolen".into()],
                 f64::from(cap),
             );
         }
@@ -633,8 +642,14 @@ fn manual_transformation_filters_actions_and_guard_counters_after_enemy() {
     }
     assert_eq!(turns, 3);
     let r = session.into_result().unwrap();
-    close(state(&r, KHASLANA).dynamic_values["phainon.fury"], 0.);
-    close(state(&r, KHASLANA).dynamic_values["phainon.scourge"], 1.);
+    close(
+        state(&r, KHASLANA).dynamic_values[&"phainon.fury".into()],
+        0.,
+    );
+    close(
+        state(&r, KHASLANA).dynamic_values[&"phainon.scourge".into()],
+        1.,
+    );
 }
 #[test]
 fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
@@ -660,7 +675,10 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
         }
         let r = simulate(&s, 42).unwrap();
         if !back {
-            close(state(&r, KHASLANA).dynamic_values["fire_thief.stolen"], 3.);
+            close(
+                state(&r, KHASLANA).dynamic_values[&"fire_thief.stolen".into()],
+                3.,
+            );
             assert_eq!(r.summon_axes[0].owner, KHASLANA);
         }
     }
@@ -732,7 +750,7 @@ fn conversion_keeps_terra_and_trait_counts_without_recreating_moon() {
     let r = simulate(&s, 42).unwrap();
     assert!(!state(&r, "terra")
         .dynamic_values
-        .contains_key("twin_dragons.charge"));
+        .contains_key(&"twin_dragons.charge".into()));
 }
 #[test]
 fn thief_with_partial_weights_is_rejected_and_inactive_trait_cannot_win() {
@@ -764,7 +782,7 @@ fn transformation_speed_and_e2_extra_turn_use_separate_clocks() {
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, expected);
         close(
-            state(&r, KHASLANA).dynamic_values["phainon.remaining"],
+            state(&r, KHASLANA).dynamic_values[&"phainon.remaining".into()],
             if rank == 2 { 7. } else { 6. },
         );
     }
@@ -815,7 +833,10 @@ fn front_transformation_ends_thief_and_preserves_unspent_challenge_reduction() {
     }
     let r = session.into_result().unwrap();
     assert!(!r.summon_axes[0].present);
-    close(state(&r, "p").dynamic_values["fire_thief.stolen"], 18.);
+    close(
+        state(&r, "p").dynamic_values[&"fire_thief.stolen".into()],
+        18.,
+    );
     assert!(!state(&r, "p")
         .modifiers
         .iter()
@@ -894,7 +915,10 @@ fn lethal_exit_dispatches_prevention_once_but_timeout_skips_it() {
         let witness = state(&r, "f0");
         close(witness.energy, if fatal { 1. } else { 0. });
         assert_eq!(
-            witness.dynamic_values.get("after_prevention").copied(),
+            witness
+                .dynamic_values
+                .get(&"after_prevention".into())
+                .copied(),
             fatal.then_some(1.)
         );
         assert!(state(&r, "p").alive && state(&r, "other").alive);
@@ -968,7 +992,7 @@ fn renewal(mut s: Scenario) -> Scenario {
         .dynamic_values
         .get_mut("p")
         .unwrap()
-        .get_mut("phainon.cyrene_renewal")
+        .get_mut(&"phainon.cyrene_renewal".into())
         .unwrap() = 1.;
     monitor_exit(&mut s);
     // 用敌方能量核对最终一击的实际执行次数和执行者。
@@ -996,7 +1020,7 @@ fn renewal_finishes_the_first_cycle_then_keeps_the_same_entity() {
     assert_eq!(r.units.iter().filter(|u| u.id == KHASLANA).count(), 1);
     let k = state(&r, KHASLANA);
     assert!(!k.absent);
-    close(k.dynamic_values["phainon.remaining"], 7.);
+    close(k.dynamic_values[&"phainon.remaining".into()], 7.);
     assert_eq!(state(&r, "p").ultimate_resource, Some(3.));
 }
 
@@ -1079,7 +1103,10 @@ fn active_thief_uses_replacements_live_progress_for_victory() {
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.termination, Termination::ChallengeProgressReached);
     assert!(state(&r, "f1").alive && !state(&r, KHASLANA).absent);
-    close(state(&r, KHASLANA).dynamic_values["fire_thief.stolen"], 3.);
+    close(
+        state(&r, KHASLANA).dynamic_values[&"fire_thief.stolen".into()],
+        3.,
+    );
 }
 #[test]
 fn four_party_members_return_after_a_lethal_hit_in_the_renewed_cycle() {
@@ -1397,7 +1424,7 @@ fn low_hp_changes_automatic_guard_but_preserves_manual_access() {
         });
         let r = simulate(&s, 42).unwrap();
         close(
-            state(&r, KHASLANA).dynamic_values["phainon.scourge"],
+            state(&r, KHASLANA).dynamic_values[&"phainon.scourge".into()],
             expected,
         );
         let mut session = BattleSession::new(&s, 42).unwrap();

@@ -97,7 +97,7 @@ fn every_rank_and_star_runs_automatically_and_replays() {
 fn heat(r: &BattleResult) -> f64 {
     state(r, "wave")
         .dynamic_values
-        .get("aventurine_sp/heat")
+        .get(&"aventurine_sp/heat".into())
         .copied()
         .unwrap_or(0.)
 }
@@ -376,7 +376,7 @@ fn second_rank_refills_four_heat_and_caps_at_fifty_even_with_sixth_rank() {
             let r = simulate(&s, 42).unwrap();
             close(heat(&r), h);
             close(
-                state(&r, "wave").dynamic_values["aventurine_sp/casts"],
+                state(&r, "wave").dynamic_values[&"aventurine_sp/casts".into()],
                 casts,
             );
         }
@@ -412,7 +412,7 @@ fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
     assert_eq!(r.termination, Termination::AvBudgetExhausted);
     close(loss(&r, 0), 40.);
     close(
-        state(&r, "wave").dynamic_values["aventurine_sp/pending"],
+        state(&r, "wave").dynamic_values[&"aventurine_sp/pending".into()],
         2.,
     );
 
@@ -425,7 +425,7 @@ fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
     foe.actions = vec![action("grant", vec![permission])];
     let resumed = simulate(&s, 42).unwrap();
     close(
-        state(&resumed, "wave").dynamic_values["aventurine_sp/pending"],
+        state(&resumed, "wave").dynamic_values[&"aventurine_sp/pending".into()],
         0.,
     );
     assert!(loss(&resumed, 0) > 40.);
@@ -446,11 +446,11 @@ fn team_attacks_only_change_the_registered_owners_heat() {
         let result = simulate(&s, 42).unwrap();
         close(heat(&result), expected);
         close(
-            state(&result, "peer").dynamic_values["aventurine_sp/heat"],
+            state(&result, "peer").dynamic_values[&"aventurine_sp/heat".into()],
             16.,
         );
         for id in ["wave", "peer"] {
-            close(state(&result, id).dynamic_values["untouched"], 37.);
+            close(state(&result, id).dynamic_values[&"untouched".into()], 37.);
         }
     }
 }
@@ -498,8 +498,8 @@ fn a_blocked_enhanced_performance_keeps_its_pending_cast() {
         );
         let r = simulate(&s, 42).unwrap();
         let values = &state(&r, "wave").dynamic_values;
-        close(values["aventurine_sp/casts"], casts);
-        close(values["aventurine_sp/pending"], pending);
+        close(values[&"aventurine_sp/casts".into()], casts);
+        close(values[&"aventurine_sp/pending".into()], pending);
         close(heat(&r), 22. + 4. * casts);
     }
 }
@@ -549,7 +549,7 @@ fn two_attack_groups_give_heat_twice_and_old_dream_once() {
     close(loss(&r, 0), 4.);
     close(heat(&r), 4.);
     close(
-        state(&r, "wave").dynamic_values["aventurine_sp/old_dream"],
+        state(&r, "wave").dynamic_values[&"aventurine_sp/old_dream".into()],
         1.,
     );
 }
@@ -565,17 +565,17 @@ fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action
             .dynamic_values
             .get_mut("wave")
             .unwrap()
-            .remove(&key)
+            .remove(&key.as_str().into())
             .unwrap();
         assert!(
-            matches!(BattleSession::new(&s, 42), Err(e) if e.contains("missing performer counter") && e.contains(&key)),
+            matches!(BattleSession::new(&s, 42), Err(e) if e.contains("missing performer counter") && e.contains(&battle_core::variables::ValueKey::from(key.as_str()).to_string())),
             "unexpected binding without {key}"
         );
         s.mechanics
             .dynamic_values
             .get_mut("wave")
             .unwrap()
-            .insert(key, v);
+            .insert(key.into(), v);
     }
     s.mechanics
         .modifier_definitions
@@ -606,7 +606,7 @@ fn claras_counter_triggers_old_dream_once_per_attack() {
         assert!(loss(&r, 0) > 0.);
         close(heat(&r), if dream { 3. } else { 1. });
         close(
-            state(&r, "wave").dynamic_values["aventurine_sp/old_dream"],
+            state(&r, "wave").dynamic_values[&"aventurine_sp/old_dream".into()],
             f64::from(dream),
         );
     }
@@ -643,7 +643,7 @@ fn only_insert_damage_that_counts_as_a_hit_can_trigger_old_dream() {
         // 普攻结束一次。组内两段追击附伤均算命中时，只额外触发一次。
         close(heat(&r), if counts_as_hit { 5. } else { 3. });
         close(
-            state(&r, "wave").dynamic_values["aventurine_sp/old_dream"],
+            state(&r, "wave").dynamic_values[&"aventurine_sp/old_dream".into()],
             if counts_as_hit { 2. } else { 1. },
         );
     }

@@ -228,7 +228,7 @@ fn three_star_tables_distinguish_primary_and_all_other_targets() {
         close(state(&r, "h").speed, spd);
         close(state(&r, "h").energy, 30.);
         close(
-            state(&r, "h").dynamic_values[CURRENCY_WARS_BASE_COMBO_RATE],
+            state(&r, "h").dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
             combo,
         );
         assert_eq!(r.ally_skill_points, 3);
@@ -261,7 +261,11 @@ fn auto_ultimate_splits_speed_between_front_target_and_others() {
         close(state(&r, "h").speed, spd + spd * pct / 2.);
         let total: f64 = ["a", "b"]
             .iter()
-            .filter_map(|id| state(&r, id).dynamic_values.get(CURRENCY_WARS_COMBO_RATE))
+            .filter_map(|id| {
+                state(&r, id)
+                    .dynamic_values
+                    .get(&CURRENCY_WARS_COMBO_RATE.into())
+            })
             .sum();
         close(total, combo);
     }
@@ -428,10 +432,13 @@ fn successful_combo_spends_only_the_temporary_chance() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "h").energy, 60.);
     close(
-        state(&r, "h").dynamic_values[CURRENCY_WARS_BASE_COMBO_RATE],
+        state(&r, "h").dynamic_values[&CURRENCY_WARS_BASE_COMBO_RATE.into()],
         0.15,
     );
-    close(state(&r, "h").dynamic_values[CURRENCY_WARS_COMBO_RATE], 0.);
+    close(
+        state(&r, "h").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
+        0.,
+    );
 }
 
 #[test]
@@ -838,10 +845,10 @@ fn burden_settles_on_the_attack_that_phases_its_target() {
                 .iter()
                 .any(|m| matches!(m.id.as_str(), "hanya.announced" | "hanya.counted")));
             close(
-                foe.dynamic_values["hanya.burden_remaining"],
+                foe.dynamic_values[&"hanya.burden_remaining".into()],
                 if clear { 0. } else { 1. },
             );
-            close(foe.dynamic_values["hanya.burden_hits"], 0.);
+            close(foe.dynamic_values[&"hanya.burden_hits".into()], 0.);
         }
         // 下一阶段真正被击杀时，只有保留承负的敌人能再触发击杀行迹。
         s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].max_hp = 1.;
@@ -874,7 +881,7 @@ fn burden_counts_separate_attack_instances_once_and_consumes_the_last_use_before
     );
     let foe = state(&r, "f0");
     close(foe.hp, 100000.);
-    close(foe.dynamic_values["hanya.burden_remaining"], 0.);
+    close(foe.dynamic_values[&"hanya.burden_remaining".into()], 0.);
     assert!(!foe.modifiers.iter().any(|m| m.id == "hanya.burden"));
     assert_eq!(r.ally_skill_points, 5);
 }
@@ -893,8 +900,8 @@ fn back_burden_bonus_damage_phasing_the_target_does_not_block_the_next_use() {
     });
     let r = simulate(&s, 42).unwrap();
     let foe = state(&r, "f0");
-    close(foe.dynamic_values["hanya.burden_remaining"], 2.);
-    close(foe.dynamic_values["hanya.burden_hits"], 1.);
+    close(foe.dynamic_values[&"hanya.burden_remaining".into()], 2.);
+    close(foe.dynamic_values[&"hanya.burden_hits".into()], 1.);
     assert_eq!(r.ally_skill_points, 4);
 }
 
@@ -938,7 +945,7 @@ fn burden_checks_the_actual_mark_when_a_phase_listener_empties_another_hp_bar() 
             if !last {
                 assert_eq!(foe.modifiers.iter().any(|m| m.id == "hanya.burden"), !clear);
                 close(
-                    foe.dynamic_values["hanya.burden_remaining"],
+                    foe.dynamic_values[&"hanya.burden_remaining".into()],
                     if clear { 0. } else { 1. },
                 );
             }

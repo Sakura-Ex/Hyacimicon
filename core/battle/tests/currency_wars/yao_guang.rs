@@ -261,7 +261,10 @@ fn two_groups_reward_waveflair_twice_but_fortune_only_once() {
             .unwrap()
             .effects = [group.clone(), group].concat();
         let r = play(&s, &[(2, Basic, None)]);
-        close(state(&r, "wave").dynamic_values["aventurine_sp/heat"], 2.);
+        close(
+            state(&r, "wave").dynamic_values[&"aventurine_sp/heat".into()],
+            2.,
+        );
         close(super::enemy_loss(&r, 0), 4. + 20. * (1. + 100. / 260.));
     }
 }

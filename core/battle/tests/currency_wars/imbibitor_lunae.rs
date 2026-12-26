@@ -22,7 +22,7 @@ fn standard_battle_ignores_currency_wars_combo_even_with_a_matching_variable() {
     assert_eq!(r.actions, 1);
     assert_eq!(r.ally_skill_points, 0);
     close(
-        state(&r, "moon").dynamic_values[CURRENCY_WARS_COMBO_RATE],
+        state(&r, "moon").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
         1.,
     );
 }
@@ -184,7 +184,7 @@ fn combo_waits_for_the_confirmed_basic_even_when_already_guaranteed() {
     let d = next_turn(&mut session);
     assert_eq!(d.point, DecisionPoint::ExtraTurn);
     let moon = d.observation.units.iter().find(|u| u.id == "moon").unwrap();
-    close(moon.dynamic_values[CURRENCY_WARS_COMBO_RATE], 0.);
+    close(moon.dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()], 0.);
     assert_eq!(d.observation.ally_skill_points, 0);
     close(moon.energy, 40.);
     assert_eq!(s.allies[0].actions[current_basic(&s, &d).action].sp_cost, 0);
@@ -383,12 +383,12 @@ fn enhance(
             close(a.hp, b.hp);
             close(a.energy, b.energy);
             assert_eq!(
-                a.dynamic_values.get(CURRENCY_WARS_COMBO_RATE),
-                b.dynamic_values.get(CURRENCY_WARS_COMBO_RATE)
+                a.dynamic_values.get(&CURRENCY_WARS_COMBO_RATE.into()),
+                b.dynamic_values.get(&CURRENCY_WARS_COMBO_RATE.into())
             );
             assert_eq!(
-                a.dynamic_values.get("twin_dragons.charge"),
-                b.dynamic_values.get("twin_dragons.charge")
+                a.dynamic_values.get(&"twin_dragons.charge".into()),
+                b.dynamic_values.get(&"twin_dragons.charge".into())
             );
         }
         if tier == layers {
@@ -441,7 +441,7 @@ fn ten_paid_points_guarantee_a_combo_and_six_fresh_scales_before_selection() {
     ));
     let r = session.into_result().unwrap();
     close(
-        state(&r, "moon").dynamic_values[CURRENCY_WARS_COMBO_RATE],
+        state(&r, "moon").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
         0.,
     );
     assert_eq!(r.ally_skill_points, 0);
@@ -464,7 +464,10 @@ fn two_actions_charge_the_joint_attack_once_and_shield_only_the_front() {
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "friend").shield, shield);
         close(state(&r, back).shield, 0.);
-        close(state(&r, back).dynamic_values["twin_dragons.charge"], 0.);
+        close(
+            state(&r, back).dynamic_values[&"twin_dragons.charge".into()],
+            0.,
+        );
         assert!((0..5).all(|i| loss(&r, i) > 0.));
     }
 }
@@ -480,7 +483,7 @@ fn imbibitor_alone_does_not_add_units_or_infer_paths_from_stars() {
         .mechanics
         .dynamic_values
         .get("moon")
-        .is_some_and(|v| v.contains_key(CURRENCY_WARS_COMBO_RATE)));
+        .is_some_and(|v| v.contains_key(&CURRENCY_WARS_COMBO_RATE.into())));
     assert!(s.allies[0]
         .actions
         .iter()
@@ -553,7 +556,7 @@ fn two_roster_members_without_an_active_bond_do_not_gain_joint_charge() {
     let r = simulate(&s, 42).unwrap();
     assert!(!state(&r, "terra")
         .dynamic_values
-        .contains_key("twin_dragons.charge"));
+        .contains_key(&"twin_dragons.charge".into()));
 }
 
 fn paired(stars: u8, sp: u8, paths: Vec<ImbibitorLunaePath>, speed: f64) -> Scenario {
@@ -621,7 +624,7 @@ fn all_four_explicit_paths_apply_together() {
         vec![Counter, Healing, Combo, Summon],
     ] {
         let mut s = paired(3, 0, paths, 9.6);
-        assert!(s.mechanics.dynamic_values["moon"].contains_key(CURRENCY_WARS_COMBO_RATE));
+        assert!(s.mechanics.dynamic_values["moon"].contains_key(&CURRENCY_WARS_COMBO_RATE.into()));
         assert!(s.allies[0]
             .actions
             .iter()
@@ -865,9 +868,9 @@ fn duplicate_charge_rejects_the_whole_pair_and_allows_retry() {
         .dynamic_values
         .get_mut("terra")
         .unwrap()
-        .remove(key);
+        .remove(&key.into());
     s.install_lineup(&roster, team).unwrap();
-    close(s.mechanics.dynamic_values["moon"][key], 42.);
+    close(s.mechanics.dynamic_values["moon"][&key.into()], 42.);
     let listeners: Vec<_> = s
         .mechanics
         .triggers
@@ -877,7 +880,7 @@ fn duplicate_charge_rejects_the_whole_pair_and_allows_retry() {
         .collect();
     assert!(listeners.ends_with(&["moon", "terra"]), "{listeners:?}");
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "moon").dynamic_values[key], 42.);
+    close(state(&r, "moon").dynamic_values[&key.into()], 42.);
 }
 
 #[test]
@@ -901,7 +904,7 @@ fn ex_rank_resumes_every_paid_group_after_follow_up_unlock() {
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 3);
     close(
-        state(&r, "moon").dynamic_values["imbibitor_lunae.spent"],
+        state(&r, "moon").dynamic_values[&"imbibitor_lunae.spent".into()],
         0.,
     );
     close(state(&r, "moon").energy, 10.);
@@ -1008,14 +1011,14 @@ fn blocked_fifth_attack_keeps_progress_until_a_counter_can_execute() {
     let before = simulate(&s, 42).unwrap();
     close(loss(&before, 3), 0.);
     close(
-        state(&before, "moon").dynamic_values["imbibitor_lunae.attacks_received"],
+        state(&before, "moon").dynamic_values[&"imbibitor_lunae.attacks_received".into()],
         5.,
     );
     s.max_av = 70.;
     let r = simulate(&s, 42).unwrap();
     assert!(loss(&r, 2) > loss(&r, 3));
     close(
-        state(&r, "moon").dynamic_values["imbibitor_lunae.attacks_received"],
+        state(&r, "moon").dynamic_values[&"imbibitor_lunae.attacks_received".into()],
         1.,
     );
 }
@@ -1040,12 +1043,15 @@ fn over_three_preserves_e6_for_the_next_three_layer_strike() {
     strike(&s, &mut session, 4, DecisionPoint::NormalTurn);
     let d = next_turn(&mut session);
     close(
-        super::observed(&d, "moon").dynamic_values["imbibitor_lunae.e6"],
+        super::observed(&d, "moon").dynamic_values[&"imbibitor_lunae.e6".into()],
         1.,
     );
     strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
     let r = super::play_steps(&s, session, &[]);
-    close(state(&r, "moon").dynamic_values["imbibitor_lunae.e6"], 0.);
+    close(
+        state(&r, "moon").dynamic_values[&"imbibitor_lunae.e6".into()],
+        0.,
+    );
 }
 #[test]
 fn auto_uses_distinct_health_curves_for_basic_and_enhanced_tiers() {
@@ -1070,7 +1076,10 @@ fn joint_attack_preserves_the_thirteenth_point() {
     let mut s = paired(1, 0, vec![], 55.);
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "terra").dynamic_values["twin_dragons.charge"], 1.);
+    close(
+        state(&r, "terra").dynamic_values[&"twin_dragons.charge".into()],
+        1.,
+    );
     close(state(&r, "friend").shield, 300. + 604.4 * 0.8);
 }
 
@@ -1138,7 +1147,7 @@ fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order(
         let result = session.into_result().unwrap();
         assert_eq!(result.ally_skill_points, 0);
         close(
-            state(&result, "terra").dynamic_values["twin_dragons.charge"],
+            state(&result, "terra").dynamic_values[&"twin_dragons.charge".into()],
             10.,
         );
     }

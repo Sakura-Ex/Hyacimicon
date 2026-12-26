@@ -34,7 +34,7 @@ fn loss(r: &BattleResult, id: &str) -> f64 {
     state(r, id).accumulated_hp_loss
 }
 fn points(r: &BattleResult) -> f64 {
-    state(r, "fx").dynamic_values["fu_xuan.huitian"]
+    state(r, "fx").dynamic_values[&"fu_xuan.huitian".into()]
 }
 #[test]
 fn base_hp_scaling_sp_and_energy() {
@@ -977,7 +977,7 @@ fn revival_does_not_reopen_the_expired_matrix() {
         assert_eq!(fx.revivals_left, 0);
         close(fx.hp, 1000.);
         for key in ["fu_xuan.hp_bonus", "fu_xuan.turns"] {
-            close(fx.dynamic_values[key], 0.);
+            close(fx.dynamic_values[&key.into()], 0.);
         }
         for ally in [fx, state(&r, "a")] {
             assert!(ally.modifiers.iter().any(|m| m.id == "fu_xuan.avoidance"));
@@ -1201,7 +1201,7 @@ fn matrix_clock_ticks_even_if_owner_cannot_be_targeted_on_cast() {
         let u = state(&r, "a");
         let fx = state(&r, "fx");
         close(u.max_hp, 1000.);
-        close(fx.dynamic_values["fu_xuan.turns"], 0.);
+        close(fx.dynamic_values[&"fu_xuan.turns".into()], 0.);
         assert!(!u
             .modifiers
             .iter()

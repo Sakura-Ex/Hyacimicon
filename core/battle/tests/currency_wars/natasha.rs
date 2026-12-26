@@ -523,7 +523,7 @@ fn only_final_defeats_recharge_rescue_up_to_three() {
         super::phase_first_enemy(&mut s, 1., false);
         let r = play(&install(s, build(S2)), &[(1, Basic, None)]);
         close(
-            state(&r, "n").dynamic_values["natasha.back.charge"],
+            state(&r, "n").dynamic_values[&"natasha.back.charge".into()],
             expected,
         );
     }
@@ -545,5 +545,8 @@ fn first_recovered_charge_immediately_rescues_another_patient() {
     for id in ["a", "b"] {
         close(state(&r, id).hp, 4120.);
     }
-    close(state(&r, "n").dynamic_values["natasha.back.charge"], 0.);
+    close(
+        state(&r, "n").dynamic_values[&"natasha.back.charge".into()],
+        0.,
+    );
 }

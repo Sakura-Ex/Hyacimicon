@@ -245,7 +245,10 @@ fn two_ultimates_share_one_ten_point_reserve() {
         }],
     });
     let r = play(&s, &[(0, Ultimate, None), (0, Ultimate, None)]);
-    close(state(&r, "s").dynamic_values["sparkle.reserve"], 10.);
+    close(
+        state(&r, "s").dynamic_values[&"sparkle.reserve".into()],
+        10.,
+    );
     assert_eq!(r.ally_skill_points, 7);
 }
 

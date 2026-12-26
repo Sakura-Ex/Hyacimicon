@@ -312,7 +312,7 @@ impl CharacterSetup<'_> {
         self.mechanics
             .dynamic_values
             .get(self.owner())?
-            .get(key)
+            .get(&key.into())
             .copied()
     }
 
@@ -332,7 +332,7 @@ impl CharacterSetup<'_> {
             .dynamic_values
             .entry(self.allies[self.index].id.clone())
             .or_default()
-            .insert(key, value)
+            .insert(key.into(), value)
     }
 
     /// 将指定招式留给插入请求，普通和额外回合的选招列表都排除该招式。

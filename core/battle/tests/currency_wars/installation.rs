@@ -51,10 +51,12 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
             .find(|m| m.id == "cw/blade/first/damage")
             .unwrap();
         assert_eq!(buff.source, "first");
-        close(b.dynamic_values["blade.extra_remaining"], 1.);
+        close(b.dynamic_values[&"blade.extra_remaining".into()], 1.);
         let other = state(&r, "ally");
         close(other.hp, 1.);
-        assert!(!other.dynamic_values.contains_key("blade.extra_remaining"));
+        assert!(!other
+            .dynamic_values
+            .contains_key(&"blade.extra_remaining".into()));
         assert!(!other.modifiers.iter().any(|m| m.id == buff.id));
     }
 }
@@ -116,7 +118,7 @@ fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
     assert!(conflict.mechanics.triggers.is_empty());
     assert!(conflict.mechanics.modifier_definitions.is_empty());
     close(
-        conflict.mechanics.dynamic_values["b"]["permanent_wound.reduction"],
+        conflict.mechanics.dynamic_values["b"][&"permanent_wound.reduction".into()],
         123.0,
     );
     assert!(!conflict.mechanics.dynamic_values.contains_key("a"));
@@ -128,12 +130,12 @@ fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
         close(state(&result, "a").recoverable_hp_cap, 900.0);
         close(state(&result, "b").max_hp, 1000.0);
         close(
-            state(&result, "b").dynamic_values["permanent_wound.reduction"],
+            state(&result, "b").dynamic_values[&"permanent_wound.reduction".into()],
             0.0,
         );
         assert!(!state(&result, "enemy")
             .dynamic_values
-            .contains_key("permanent_wound.reduction"));
+            .contains_key(&"permanent_wound.reduction".into()));
     }
 }
 
@@ -555,7 +557,7 @@ fn back_row_bonuses_stack_but_speed_and_initial_resources_stay_with_their_owner(
                 .unwrap();
             assert_eq!(format!("{:?}", s.allies[0]), fixed);
             assert_eq!(s.mechanics.dynamic_values["fixed"].len(), 1);
-            close(s.mechanics.dynamic_values["fixed"]["marker"], 37.);
+            close(s.mechanics.dynamic_values["fixed"][&"marker".into()], 37.);
             close(s.mechanics.base_speed["fixed"], 55.);
             close(s.mechanics.base_speed["luo"], 130.);
             for (u, panel) in s.allies.iter().zip(&s.mechanics.currency_wars) {

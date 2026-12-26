@@ -259,7 +259,11 @@ fn manual_ultimate_locks_normal_skills_and_preserves_the_chosen_blast_center() {
                 .observation
                 .axis
                 .iter()
-                .find(|axis| axis.id == "weaver/countdown")
+                .find(|axis| {
+                    axis.id
+                        == battle_core::variables::ValueKey::from("countdown")
+                            .timer_axis_id("weaver")
+                })
                 .unwrap();
             close(timer.speed, 100.);
             close(timer.waiting_av, 100.);
@@ -386,11 +390,9 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
                 .find(|op| s.allies[0].actions[op.action].id == AGLAEA_ULTIMATE);
             if d.observation.now == 100. {
                 assert!(!asked && ult.is_some());
-                assert!(d
-                    .observation
-                    .axis
-                    .iter()
-                    .all(|a| a.id != "weaver/countdown"));
+                assert!(d.observation.axis.iter().all(|a| a.id
+                    != battle_core::variables::ValueKey::from("countdown")
+                        .timer_axis_id("weaver")));
                 asked = true;
             }
             let choice = ult.filter(|_| d.observation.now == 0.).cloned();
@@ -419,17 +421,17 @@ fn true_damage_on_splash_uses_both_attackers_once_and_pre_conversion_edge() {
         let r = simulate(&s, 42).unwrap();
         let v = &state(&r, OWNER).dynamic_values;
         close(
-            v[AGLAEA_EDGE],
+            v[&AGLAEA_EDGE.into()],
             match stars {
                 1 => 30.,
                 2 => 40.,
                 _ => 50.,
             },
         );
-        close(v[AGLAEA_LAYERS], if stars == 3 { 2. } else { 1. });
-        close(v[AGLAEA_SPEED_STACKS], 1.);
-        close(state(&r, "f0").dynamic_values[AGLAEA_THREAD], 1.);
-        close(state(&r, "f1").dynamic_values[AGLAEA_THREAD], 0.);
+        close(v[&AGLAEA_LAYERS.into()], if stars == 3 { 2. } else { 1. });
+        close(v[&AGLAEA_SPEED_STACKS.into()], 1.);
+        close(state(&r, "f0").dynamic_values[&AGLAEA_THREAD.into()], 1.);
+        close(state(&r, "f1").dynamic_values[&AGLAEA_THREAD.into()], 0.);
         let atk = 100. + 100. * 7.2 + 35. * 3.6;
         let splash = atk * 0.81 * 2. * scale * (1. + extra);
         let secondary = state(&r, "f0").hp.max(state(&r, "f1").hp);
@@ -846,7 +848,7 @@ fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
             .insert("cyrene.weave".into(), value);
         let r = simulate(&s, 42).unwrap();
         let values = &state(&r, OWNER).dynamic_values;
-        close(values[AGLAEA_SPEED_STACKS], 0.);
+        close(values[&AGLAEA_SPEED_STACKS.into()], 0.);
     }
 }
 
@@ -1015,10 +1017,10 @@ fn mixed_pair_openings_and_projections_stay_with_their_owner() {
     close(state(&result, "war").energy, 20.);
     assert!(!state(&result, "base")
         .dynamic_values
-        .contains_key(AGLAEA_EDGE));
+        .contains_key(&AGLAEA_EDGE.into()));
     assert!(state(&result, "war")
         .dynamic_values
-        .contains_key(AGLAEA_EDGE));
+        .contains_key(&AGLAEA_EDGE.into()));
     assert!(state(&result, "base/garmentmaker").hp > 0.);
 }
 
@@ -1055,12 +1057,12 @@ fn unrelated_sprite_and_its_owner_do_not_inherit_weaving_rules() {
         let r = simulate(&s, 42).unwrap();
         assert!(state(&r, SPRITE)
             .dynamic_values
-            .contains_key(AGLAEA_SPEED_STACKS));
+            .contains_key(&AGLAEA_SPEED_STACKS.into()));
         for id in ["healer", other.as_str()] {
             let u = state(&r, id);
             assert!(u.hp > 0.);
             for k in [AGLAEA_SPEED_STACKS, AGLAEA_EDGE, AGLAEA_LAYERS] {
-                assert!(!u.dynamic_values.contains_key(k));
+                assert!(!u.dynamic_values.contains_key(&k.into()));
             }
         }
     }
@@ -1109,15 +1111,23 @@ fn v48_joint_target_is_local_to_each_fork_and_old_names_remain_readable() {
         let left = attack(session, "f0");
         let right = attack(other, "f2");
         for (r, marked, untouched) in [(&left, "f0", "f2"), (&right, "f2", "f0")] {
-            close(state(r, marked).dynamic_values["aglaea.thread"], 1.);
-            close(state(r, untouched).dynamic_values["aglaea.thread"], 0.);
+            close(state(r, marked).dynamic_values[&"aglaea.thread".into()], 1.);
+            close(
+                state(r, untouched).dynamic_values[&"aglaea.thread".into()],
+                0.,
+            );
             close(state(r, untouched).hp, 100000.);
-            close(state(r, OWNER).dynamic_values["aglaea.speed_stacks"], 1.);
+            close(
+                state(r, OWNER).dynamic_values[&"aglaea.speed_stacks".into()],
+                1.,
+            );
             if id == 140202 {
-                close(state(r, OWNER).dynamic_values["aglaea.edge"], 30.);
-                close(state(r, OWNER).dynamic_values["aglaea.layers"], 1.);
+                close(state(r, OWNER).dynamic_values[&"aglaea.edge".into()], 30.);
+                close(state(r, OWNER).dynamic_values[&"aglaea.layers".into()], 1.);
             } else {
-                assert!(!state(r, OWNER).dynamic_values.contains_key("aglaea.edge"));
+                assert!(!state(r, OWNER)
+                    .dynamic_values
+                    .contains_key(&"aglaea.edge".into()));
             }
         }
     }

@@ -320,7 +320,7 @@ fn poem_of_worldbearing_reaches_the_real_form_and_renews_after_eight_turns() {
     assert!(state(&r, "cy").absent && state(&r, "ally").absent);
     let k = state(&r, "ally/khaslana");
     assert!(!k.absent);
-    assert!(k.dynamic_values["phainon.remaining"] > 0.);
+    assert!(k.dynamic_values[&"phainon.remaining".into()] > 0.);
 }
 
 fn summoned(n: usize, tier: usize) -> Scenario {
@@ -346,14 +346,14 @@ fn summon_record_uses_only_effective_non_true_damage() {
         close(state(&r, "cy").max_hp, 1200.);
         assert!(ice > 0.);
         close(
-            state(&r, "cy").dynamic_values["cw.cyrene.record"],
+            state(&r, "cy").dynamic_values[&"cw.cyrene.record".into()],
             2. * ice * (0.08 + 0.08 * (tier / 2) as f64),
         );
     }
     let r = simulate(&summoned(1, 0), 42).unwrap();
     assert!(!state(&r, "cy")
         .dynamic_values
-        .contains_key("cw.cyrene.record"));
+        .contains_key(&"cw.cyrene.record".into()));
 }
 #[test]
 fn second_sprite_turn_releases_record_and_clears_the_counter() {
@@ -379,9 +379,9 @@ fn second_sprite_turn_releases_record_and_clears_the_counter() {
             turns += 1;
         } else if turns == 2 {
             assert_eq!(casts, 2);
-            close(cy.dynamic_values["cw.cyrene.record"], 0.);
+            close(cy.dynamic_values[&"cw.cyrene.record".into()], 0.);
             // 第二次主动回合后，三点故事额外施放一次花箭。
-            close(cy.dynamic_values["cw.cyrene.progress"], 1.);
+            close(cy.dynamic_values[&"cw.cyrene.progress".into()], 1.);
             return;
         } else {
             let op = d.legal.iter().find(|o| o.actor == 0).unwrap();
@@ -436,8 +436,8 @@ fn tribbie_and_aglaea_get_their_own_poems_instead_of_generic_damage() {
         let a = observed(&d, "ally");
         assert!(a.modifiers.iter().any(|m| m.id == modifier));
         if id == 1402 {
-            close(a.dynamic_values[AGLAEA_SPEED_STACKS], 6.);
-            assert!(!a.dynamic_values.contains_key("cyrene.weave"));
+            close(a.dynamic_values[&AGLAEA_SPEED_STACKS.into()], 6.);
+            assert!(!a.dynamic_values.contains_key(&"cyrene.weave".into()));
         }
         assert!(!a.modifiers.iter().any(|m| m.id == "cyrene.normal"));
     }
@@ -458,7 +458,10 @@ fn hyacine_gets_two_charges_even_when_demiurge_blesses_someone_else() {
         .unwrap();
     session.submit(d.id, Some(op.clone())).unwrap();
     let d = next(&mut session);
-    close(observed(&d, "ally").dynamic_values["cyrene.sky"], 2.);
+    close(
+        observed(&d, "ally").dynamic_values[&"cyrene.sky".into()],
+        2.,
+    );
 }
 
 #[test]
@@ -629,7 +632,7 @@ fn cyrene_unlocks_silver_wolf_by_filling_only_missing_hidden_score() {
         let mut session = start(&s);
         let d = bless(&mut session, "ally");
         close(
-            observed(&d, "ally").dynamic_values["silver_wolf_999/score"],
+            observed(&d, "ally").dynamic_values[&"silver_wolf_999/score".into()],
             expected,
         );
         let d = next(&mut session);
@@ -652,8 +655,8 @@ fn activation_during_transformation_preserves_charges_and_blocks_reentry() {
     let mut session = start(&s);
     let d = bless(&mut session, "ally");
     let values = &observed(&d, "ally").dynamic_values;
-    close(values["silver_wolf_999/score"], 119.);
-    close(values["silver_wolf_999/remain"], 2.);
+    close(values[&"silver_wolf_999/score".into()], 119.);
+    close(values[&"silver_wolf_999/remain".into()], 2.);
     let d = next(&mut session);
     assert!(!d
         .legal
@@ -792,8 +795,8 @@ fn second_sprite_attack_phases_the_only_enemy_then_releases_once_before_normal_t
         };
         assert_eq!(normal.point, DecisionPoint::NormalTurn);
         let cy = observed(&normal, "cy");
-        close(cy.dynamic_values["cw.cyrene.progress"], 0.);
-        close(cy.dynamic_values["cw.cyrene.record"], 0.);
+        close(cy.dynamic_values[&"cw.cyrene.progress".into()], 0.);
+        close(cy.dynamic_values[&"cw.cyrene.record".into()], 0.);
         let foe = observed(&normal, "f0");
         // 第二阶段开波后余 89840.13824，随后释放冰伤 1349.9136 和记录的真伤 758.69184。
         close(foe.hp, 89840.13824 - 1349.9136 - 758.69184);
@@ -900,7 +903,10 @@ fn castorice_overflow_is_spent_at_summon_and_locks_the_enemy_count() {
         let d = next(&mut session);
         let after = observed(&d, "ally");
         close(after.ultimate_resource.unwrap(), 0.);
-        close(after.dynamic_values["cyrene.castorice_bonus"], expected);
+        close(
+            after.dynamic_values[&"cyrene.castorice_bonus".into()],
+            expected,
+        );
     }
 }
 

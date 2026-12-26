@@ -84,3 +84,9 @@ character_key!(
     /// 关联计时条。持有者用同一名称读取剩余行动值并匹配到期事件。
     TimerKey
 );
+
+impl From<TimerKey> for crate::variables::ValueKey {
+    fn from(key: TimerKey) -> Self {
+        key.name().into()
+    }
+}

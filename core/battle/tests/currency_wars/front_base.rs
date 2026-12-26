@@ -210,7 +210,7 @@ fn burden_counts_application_then_refunds_on_the_next_attack() {
         let two = play(&s, &[skill, (1, Basic, None)]);
         assert_eq!(two.ally_skill_points, 3);
         close(
-            state(&two, "f1").dynamic_values["hanya.burden_remaining"],
+            state(&two, "f1").dynamic_values[&"hanya.burden_remaining".into()],
             1.,
         );
     }
@@ -227,7 +227,7 @@ fn jade_counts_only_new_arrivals_after_a_boss_phase_and_refill() {
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "f0").hp, 100000.);
         assert!(!state(&r, "f1").alive);
-        close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+        close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
     }
 }
 
@@ -245,7 +245,7 @@ fn jade_counts_an_enemy_that_is_unselectable_at_entry() {
         }],
     ));
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+    close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn jade_counts_an_arrival_even_if_an_earlier_listener_breaks_the_first_hp_bar() 
         );
         let r = simulate(&s, 42).unwrap();
         assert!(state(&r, "f0").hp > 1.);
-        close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+        close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
     }
 }
 
@@ -303,7 +303,7 @@ fn entry_pawn_survives_immediate_kill_in_phase_listener() {
             }
             let r = simulate(&s, 42).unwrap();
             assert!(!state(&r, "f0").alive);
-            close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+            close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 3.);
         }
     }
 }
@@ -380,7 +380,7 @@ fn entry_pawn_counts_each_instance_in_consecutive_waves() {
     );
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.waves_cleared, 1);
-    close(state(&r, "main").dynamic_values["jade.pawn"], 6.);
+    close(state(&r, "main").dynamic_values[&"jade.pawn".into()], 6.);
 }
 
 #[test]

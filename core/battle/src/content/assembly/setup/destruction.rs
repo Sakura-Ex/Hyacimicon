@@ -98,7 +98,7 @@ impl CharacterSetup<'_> {
             .mechanics
             .challenge_reduction
             .as_ref()
-            .is_some_and(|(source, value)| source != &owner || value != key)
+            .is_some_and(|(source, value)| source != &owner || value != &key.into())
         {
             return Err(format!("conflicting challenge reduction for {owner:?}"));
         }

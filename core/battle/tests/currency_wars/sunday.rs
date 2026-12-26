@@ -319,7 +319,7 @@ fn mixed_backline_pam_and_front_sunday_are_registration_order_independent() {
     let b = run(true);
     for r in [&a, &b] {
         close(
-            state(r, "b").dynamic_values["pam.record_damage"],
+            state(r, "b").dynamic_values[&"pam.record_damage".into()],
             enemy_loss(r, 0) * 0.3,
         );
         close(state(r, "a").energy, 20.);
@@ -394,7 +394,7 @@ fn s2_records_permanent_combo_separately_from_lucky_hits() {
             b.stars = star;
             let s = installed(raw(S2, row), b);
             close(
-                s.mechanics.dynamic_values["sun"][CURRENCY_WARS_BASE_COMBO_RATE],
+                s.mechanics.dynamic_values["sun"][&CURRENCY_WARS_BASE_COMBO_RATE.into()],
                 rate,
             );
             close(s.mechanics.currency_wars[0].lucky_hit_rate, 0.);

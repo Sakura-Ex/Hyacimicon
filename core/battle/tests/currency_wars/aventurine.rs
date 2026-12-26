@@ -38,7 +38,7 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
 fn blind(r: &BattleResult) -> f64 {
     state(r, "av")
         .dynamic_values
-        .get("aventurine.points")
+        .get(&"aventurine.points".into())
         .copied()
         .unwrap_or(0.)
 }
@@ -473,7 +473,7 @@ fn winner_is_a_separate_attack_and_does_not_bet_again() {
             }
             let vars = &state(&after, "av").dynamic_values;
             for key in ["aventurine.stake", "aventurine.jackpots"] {
-                close(vars.get(key).copied().unwrap_or(0.), 0.);
+                close(vars.get(&key.into()).copied().unwrap_or(0.), 0.);
             }
         }
     }
@@ -490,9 +490,9 @@ fn misses_exclude_the_previous_roll_and_keep_unspent_stakes() {
     for seed in 1..=200 {
         let r = simulate(&s, seed).unwrap();
         let vars = &state(&r, "av").dynamic_values;
-        let roll = vars["aventurine.last_roll"];
+        let roll = vars[&"aventurine.last_roll".into()];
         assert!((1. ..=10.).contains(&roll) && roll != 4.);
-        close(vars["aventurine.stake"], 9. + roll);
+        close(vars[&"aventurine.stake".into()], 9. + roll);
         rolls.insert(roll as u32);
     }
     assert_eq!(rolls, [1, 2, 3, 5, 6, 7, 8, 9, 10].into());
@@ -615,11 +615,11 @@ fn winning_and_crossing_seven_points_queue_both_followups_once() {
     for seed in 1..=120 {
         let r = simulate(&s, seed).unwrap();
         let av = state(&r, "av");
-        if av.dynamic_values["aventurine.coin"] == 7. {
+        if av.dynamic_values[&"aventurine.coin".into()] == 7. {
             crossed = true;
             close(blind(&r), 0.);
             close(av.energy, 12.);
-            close(av.dynamic_values["aventurine.stake"], 0.);
+            close(av.dynamic_values[&"aventurine.stake".into()], 0.);
             close(
                 loss(&r, 0) + loss(&r, 1),
                 10. * 5.25 * (4. + 7. * 0.25 + 2. * 2. * 12.),
@@ -732,7 +732,7 @@ fn repeated_techniques_keep_the_best_roll_and_never_stack_bonuses() {
         for s in &inputs {
             let r = simulate(s, seed).unwrap();
             let u = state(&r, "av");
-            let roll = u.dynamic_values["aventurine.technique_draw"];
+            let roll = u.dynamic_values[&"aventurine.technique_draw".into()];
             let ratio = if roll <= 2. {
                 0.24
             } else if roll <= 5. {
@@ -877,8 +877,8 @@ fn resumed_winner_spends_stakes_before_jackpots_and_rechecks_the_remainder() {
             s.max_actions = limit;
             let r = simulate(&s, 42).unwrap();
             let vars = &state(&r, "av").dynamic_values;
-            close(vars["aventurine.stake"], 1.);
-            close(vars["aventurine.jackpots"], left);
+            close(vars[&"aventurine.stake".into()], 1.);
+            close(vars[&"aventurine.jackpots".into()], left);
             assert_eq!(r.actions, limit.min(3));
         }
     }

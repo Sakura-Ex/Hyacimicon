@@ -183,9 +183,12 @@ fn ultimate_buffs_exactly_two_attacks_and_they_do_not_charge_themselves() {
             (if i == 1 { 1. } else { 2. }) * (3. + 16. * power(1, 0) * (1. + 0.05 * (stacks - 1.)));
         expected -= if i <= 2 { 120. } else { 60. } * power(1, 0) * (1. + 0.05 * stacks);
         close(jade.energy, 30. * stacks);
-        close(jade.dynamic_values["jade.charge"], 0.);
-        close(jade.dynamic_values["jade.pawn"], stacks);
-        close(jade.dynamic_values["jade.enhanced"], (2. - stacks).max(0.));
+        close(jade.dynamic_values[&"jade.charge".into()], 0.);
+        close(jade.dynamic_values[&"jade.pawn".into()], stacks);
+        close(
+            jade.dynamic_values[&"jade.enhanced".into()],
+            (2. - stacks).max(0.),
+        );
         close(state(&r, "f0").hp, expected);
     }
 }
@@ -198,7 +201,7 @@ fn sixth_eidolon_gives_jade_the_contract_but_does_not_double_count_her_attack() 
     let r = simulate(&s, 5).unwrap();
     let jade = state(&r, "jade");
     close(jade.hp, 1000.);
-    close(jade.dynamic_values["jade.charge"], 3.);
+    close(jade.dynamic_values[&"jade.charge".into()], 3.);
     close(state(&r, "front").hp, 1000.);
     // 三、五魂各提供独立增幅，六魂提供量子穿透。
     close(
@@ -298,7 +301,10 @@ fn pawn_threshold_and_cap_follow_the_number_of_resolved_follow_ups() {
         s.max_actions = count * 3;
         let r = simulate(&s, 42).unwrap();
         let jade = state(&r, "jade");
-        close(jade.dynamic_values["jade.pawn"], f64::from(count.min(99)));
+        close(
+            jade.dynamic_values[&"jade.pawn".into()],
+            f64::from(count.min(99)),
+        );
         assert_eq!(
             jade.modifiers.iter().any(|m| m.id.ends_with("/e2")),
             count >= 15
@@ -440,7 +446,10 @@ fn collector_charge_is_spent_only_by_a_follow_up_that_executes() {
         s.max_av = av;
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, actions);
-        close(state(&r, "jade").dynamic_values["jade.charge"], charge);
+        close(
+            state(&r, "jade").dynamic_values[&"jade.charge".into()],
+            charge,
+        );
         close(state(&r, "f0").hp, 100000. - damage);
     }
     // 满两组时，每次实际出手分别消费八点，保留溢出。
@@ -455,7 +464,7 @@ fn collector_charge_is_spent_only_by_a_follow_up_that_executes() {
     s.max_av = 1.;
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 2);
-    close(state(&r, "jade").dynamic_values["jade.charge"], 1.);
+    close(state(&r, "jade").dynamic_values[&"jade.charge".into()], 1.);
 }
 
 #[test]
@@ -474,8 +483,11 @@ fn named_charge_survives_key_conversion_without_leaking_to_the_collector() {
             .or_default()
             .insert("jade.charge".into(), 19.);
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "jade").dynamic_values["jade.charge"], 7.);
-        close(state(&r, "front").dynamic_values["jade.charge"], 19.);
+        close(state(&r, "jade").dynamic_values[&"jade.charge".into()], 7.);
+        close(
+            state(&r, "front").dynamic_values[&"jade.charge".into()],
+            19.,
+        );
         close(state(&r, "front").hp, 980.);
         #[cfg(feature = "diagnostics")]
         {
@@ -517,8 +529,14 @@ fn front_contract_and_unassigned_branch_keep_separate_charge_and_speed() {
         close(state(&signed, "peer").hp, 980.);
         close(state(&unsigned, "peer").speed, 100.);
         close(state(&unsigned, "peer").hp, 1000.);
-        close(state(&signed, "jade").dynamic_values["jade.charge"], 3.);
-        close(state(&unsigned, "jade").dynamic_values["jade.charge"], 2.);
+        close(
+            state(&signed, "jade").dynamic_values[&"jade.charge".into()],
+            3.,
+        );
+        close(
+            state(&unsigned, "jade").dynamic_values[&"jade.charge".into()],
+            2.,
+        );
     }
 }
 

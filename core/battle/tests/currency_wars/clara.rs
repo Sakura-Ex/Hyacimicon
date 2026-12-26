@@ -523,7 +523,10 @@ fn beetle_spends_one_charge_for_a_whole_attack_and_protects_one_front_character(
     );
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "a").hp, 940.);
-    close(state(&r, "c").dynamic_values["svarog.beetle.charge"], 0.);
+    close(
+        state(&r, "c").dynamic_values[&"svarog.beetle.charge".into()],
+        0.,
+    );
     assert!(r.summon_axes.iter().any(|a| a.speed == 160.));
     close(s.mechanics.currency_wars[0].damage_bonus, 0.12);
 }
@@ -537,7 +540,10 @@ fn hound_acts_before_its_natural_turn_at_half_health() {
     close(state(&r, "a").hp, 700.);
     // 合成的全体攻击同时命中后台，战犬仅治疗前台。
     close(state(&r, "c").hp, 500.);
-    close(state(&r, "c").dynamic_values["svarog.hound.charge"], 0.);
+    close(
+        state(&r, "c").dynamic_values[&"svarog.hound.charge".into()],
+        0.,
+    );
 
     let hound = s
         .mechanics
@@ -560,7 +566,7 @@ fn hound_acts_before_its_natural_turn_at_half_health() {
     listener.duration = 1;
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "a").hp, 500.);
-    assert!(state(&r, "c").dynamic_values["svarog.hound.charge"] > 0.);
+    assert!(state(&r, "c").dynamic_values[&"svarog.hound.charge".into()] > 0.);
 }
 #[test]
 fn hands_detonate_once_each_using_enemy_max_hp_without_clara_bonuses() {
@@ -685,7 +691,10 @@ fn repeated_snap_recharges_beetle_only_twice() {
     s.max_actions = 20;
     s.max_av = 255.;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "c").dynamic_values["svarog.beetle.charge"], 3.);
+    close(
+        state(&r, "c").dynamic_values[&"svarog.beetle.charge".into()],
+        3.,
+    );
 }
 
 #[test]
@@ -972,7 +981,7 @@ fn manual_forks_keep_counter_charges_and_missile_targets_independent_at_every_ra
             let right = super::play_steps(&s, fork, &[(0, Ultimate, None), (0, Basic, Some("f2"))]);
             for r in [&left, &right] {
                 close(
-                    state(r, "c").dynamic_values["clara.charge"],
+                    state(r, "c").dynamic_values[&"clara.charge".into()],
                     if id == 1107 { 2. } else { 3. } + if rank == 6 { 1. } else { 0. },
                 );
                 assert_eq!(r.ally_skill_points, 1);
@@ -1026,6 +1035,6 @@ fn unused_enhanced_charges_expire_after_the_owners_two_turns() {
         s.max_actions = 10;
         s.max_av = 201.;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "c").dynamic_values["clara.charge"], 0.);
+        close(state(&r, "c").dynamic_values[&"clara.charge".into()], 0.);
     }
 }

@@ -325,7 +325,7 @@ fn mixed_aoe_grants_one_heal_per_recipient_and_one_enhanced_counter_per_attack()
         let heal = if rank >= 2 { 276. } else { 240. };
         close(state(&r, "a").hp, 1000. - 352. + heal);
         close(
-            state(&r, "c").dynamic_values["clara.charge"],
+            state(&r, "c").dynamic_values[&"clara.charge".into()],
             if rank == 6 { 3. } else { 2. },
         );
         assert!(enemy_loss(&r, 1) > enemy_loss(&r, 0));

@@ -309,7 +309,7 @@ fn e6_only_enhances_the_first_eight_attacks_in_one_concerto() {
             (count as f64) * 3. * 1.24 + extra * (7. * enhanced + 2.5 * (count as f64 - enhanced)),
         );
         close(
-            state(&r, "r").dynamic_values["robin.enhanced"],
+            state(&r, "r").dynamic_values[&"robin.enhanced".into()],
             8. - enhanced,
         );
     }
@@ -435,7 +435,7 @@ fn robin_and_xueyi_preserve_karma_and_concerto_across_reversed_registration() {
     let a = make(false);
     let b = make(true);
     for r in [&a, &b] {
-        close(state(r, "x").dynamic_values["xueyi.karma"], 1.);
+        close(state(r, "x").dynamic_values[&"xueyi.karma".into()], 1.);
         close(state(r, "r").energy, 9.);
         close(state(r, "f0").toughness, 490.);
     }

@@ -43,7 +43,7 @@ fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 fn value(u: &UnitResult, key: &str) -> f64 {
-    u.dynamic_values[&format!("{PREFIX}{key}")]
+    u.dynamic_values[&format!("{PREFIX}{key}").into()]
 }
 fn find(s: &Scenario, d: &Decision, name: &str) -> Option<Operation> {
     d.legal

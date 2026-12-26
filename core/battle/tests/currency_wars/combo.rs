@@ -19,7 +19,7 @@ fn combo_rate_is_inert_outside_currency_wars() {
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, if wars { 2 } else { 1 });
         close(
-            state(&r, "hero").dynamic_values[CURRENCY_WARS_COMBO_RATE],
+            state(&r, "hero").dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
             if wars { 0. } else { 1. },
         );
     }

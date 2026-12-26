@@ -467,7 +467,10 @@ fn a_late_heal_converted_to_blade_hp_loss_can_spend_a_charm_before_the_next_turn
     assert_eq!(r.actions, 1);
     // 护灵符按已损 700 治疗 70%，在刃身上再转成 245 点耗血。
     close(state(&r, "blade").hp, 55.);
-    close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 0.);
+    close(
+        state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+        0.,
+    );
 }
 
 #[test]
@@ -506,8 +509,14 @@ fn self_recovery_precedes_group_rescue_in_either_registration_order() {
         );
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "fx").hp, 920.);
-        close(state(&r, "fx").dynamic_values["fu_xuan.huitian"], 0.);
-        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 1.);
+        close(
+            state(&r, "fx").dynamic_values[&"fu_xuan.huitian".into()],
+            0.,
+        );
+        close(
+            state(&r, "huo").dynamic_values[&"huohuo.back.charms".into()],
+            1.,
+        );
         assert_eq!(r.actions, 0);
     }
 }
@@ -556,11 +565,11 @@ fn hanya_bonus_after_pam_ultimate_counts_towards_the_next_record() {
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.ally_skill_points, 3);
         close(
-            state(&r, "p").dynamic_values["pam.record_damage_snapshot"],
+            state(&r, "p").dynamic_values[&"pam.record_damage_snapshot".into()],
             0.,
         );
         close(
-            state(&r, "p").dynamic_values["pam.record_damage"],
+            state(&r, "p").dynamic_values[&"pam.record_damage".into()],
             320. * 1.3 * 0.3,
         );
     }

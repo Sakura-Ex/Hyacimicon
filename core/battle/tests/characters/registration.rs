@@ -34,7 +34,7 @@ fn base_feixiao_ignores_currency_wars_merit() {
     close(charge(&r), 0.);
     assert!(!state(&r, "fei")
         .dynamic_values
-        .contains_key("feixiao/merit"));
+        .contains_key(&"feixiao/merit".into()));
     close(state(&r, "f1").hp, s.waves[0][1].initial_hp);
 }
 

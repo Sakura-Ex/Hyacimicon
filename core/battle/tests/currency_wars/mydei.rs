@@ -34,7 +34,7 @@ fn base(energy: f64) -> CharacterBuild {
 }
 
 fn charge(r: &BattleResult) -> f64 {
-    state(r, "m").dynamic_values["mydei.charge"]
+    state(r, "m").dynamic_values[&"mydei.charge".into()]
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn three_saves_preserve_vendetta_then_fourth_ends_it_and_fifth_kills() {
         assert_eq!(m.alive, hits < 5);
         close(m.max_hp, if hits <= 3 { 1500. } else { 1000. });
         close(
-            m.dynamic_values["mydei.saves"],
+            m.dynamic_values[&"mydei.saves".into()],
             f64::from((3 - hits).max(0)),
         );
     }

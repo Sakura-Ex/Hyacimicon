@@ -177,7 +177,7 @@ impl CharacterBuild {
                 .or_default()
                 .insert(key.into(), count as f64);
         } else if let Some(values) = counts.get_mut(&self.owner) {
-            if values.remove(key).is_some() && values.is_empty() {
+            if values.remove(&key.into()).is_some() && values.is_empty() {
                 counts.remove(&self.owner);
             }
         }
@@ -781,7 +781,7 @@ impl EquipmentLineup {
     fn count(m: &Mechanics, owner: &str) -> Option<u64> {
         m.dynamic_values
             .get(owner)?
-            .get(CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT)
+            .get(&CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT.into())
             .map(|value| value.to_bits())
     }
 

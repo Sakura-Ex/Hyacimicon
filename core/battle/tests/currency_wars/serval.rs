@@ -314,7 +314,7 @@ fn notes_reach_their_cap_and_rock_stops_at_one_hundred_layers() {
                 "{stars} stars, {casts} skills: {actual} vs {expected}"
             );
             close(
-                state(&r, "srv").dynamic_values["serval.scale"],
+                state(&r, "srv").dynamic_values[&"serval.scale".into()],
                 f64::from((initial + casts).min(cap)),
             );
         }

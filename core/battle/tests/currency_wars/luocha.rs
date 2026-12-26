@@ -115,9 +115,11 @@ fn a_ready_field_waits_for_control_then_opens_without_another_stack() {
         s.max_actions = 1;
         let r = simulate(&s, 42).unwrap();
         let vars = &state(&r, "luo").dynamic_values;
-        close(vars["luocha.stacks"], if release { 0. } else { 2. });
+        close(vars[&"luocha.stacks".into()], if release { 0. } else { 2. });
         close(
-            vars.get("luocha.field_turns").copied().unwrap_or(0.),
+            vars.get(&"luocha.field_turns".into())
+                .copied()
+                .unwrap_or(0.),
             if release { 2. } else { 0. },
         );
         close(r.elapsed_av, 40.);
@@ -231,7 +233,7 @@ fn front_war_rechecks_after_healing_each_of_two_allies() {
     for id in ["a", "b"] {
         close(state(&r, id).hp, 5706.);
     }
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 0.);
 }
 #[test]
 fn front_war_retargets_after_the_locked_ally_dies() {
@@ -252,7 +254,7 @@ fn front_war_retargets_after_the_locked_ally_dies() {
     let r = simulate(&install(s, build(120302)), 42).unwrap();
     assert!(!state(&r, "a").alive);
     close(state(&r, "b").hp, 5206.);
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 0.);
 }
 
 #[test]
@@ -285,7 +287,7 @@ fn one_victim_can_spend_both_emergency_stacks_until_safe() {
     s.max_av = 145.;
     let r = play(&install(s, build(120302)), &[(2, Skill, Some("a"))]);
     close(state(&r, "a").hp, 5312.);
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 0.);
 }
 
 #[test]
@@ -308,7 +310,7 @@ fn revival_clears_the_expired_field_and_attack_bonus() {
     let luo = state(&r, "luo");
     assert!(luo.alive);
     assert_eq!(luo.revivals_left, 0);
-    close(luo.dynamic_values["luocha.field_turns"], 0.);
+    close(luo.dynamic_values[&"luocha.field_turns".into()], 0.);
     assert!(!luo.modifiers.iter().any(|m| m.id == "luocha.field"));
 }
 
@@ -372,7 +374,7 @@ fn field_revocation_preserves_another_source_on_a_restrained_ally() {
     let luo = state(&r, "luo");
     assert!(luo.alive);
     assert_eq!(luo.revivals_left, 0);
-    close(luo.dynamic_values["luocha.field_turns"], 0.);
+    close(luo.dynamic_values[&"luocha.field_turns".into()], 0.);
     assert!(!luo.modifiers.iter().any(|m| m.id == "luocha.field"));
 }
 
@@ -454,7 +456,7 @@ fn control_delays_the_request_without_reordering_patients_in_both_war_rows() {
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "a").hp, 4900. + heal);
         close(state(&r, "b").hp, 4100.);
-        close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+        close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 0.);
         assert_eq!(r.actions, 1);
         assert_eq!(r.ally_skill_points, 3);
     }
@@ -469,13 +471,13 @@ fn back_opening_field_checks_initial_hp_before_any_turn() {
         s.max_av = 1.;
         let r = simulate(&install(s, build(120302)), 42).unwrap();
         let luo = state(&r, "luo");
-        close(luo.dynamic_values["luocha.field_turns"], 1.);
+        close(luo.dynamic_values[&"luocha.field_turns".into()], 1.);
         if row == Back {
             assert!(state(&r, "a").hp > 4900.);
-            close(luo.dynamic_values["luocha.stacks"], 0.);
+            close(luo.dynamic_values[&"luocha.stacks".into()], 0.);
         } else {
             close(state(&r, "a").hp, 4900.);
-            close(luo.dynamic_values["luocha.stacks"], 1.);
+            close(luo.dynamic_values[&"luocha.stacks".into()], 1.);
         }
     }
 }
@@ -499,7 +501,10 @@ fn front_emergency_keeps_the_first_locked_ally_and_does_not_fire_on_initial_hp()
         let r = simulate(&install(s, build(120302)), 42).unwrap();
         close(state(&r, "a").hp, expected_a);
         close(state(&r, "b").hp, expected_b);
-        close(state(&r, "luo").dynamic_values["luocha.stacks"], left);
+        close(
+            state(&r, "luo").dynamic_values[&"luocha.stacks".into()],
+            left,
+        );
     }
 }
 
@@ -516,7 +521,7 @@ fn enemy_front_attacks_do_not_trigger_the_backline_field() {
     close(state(&r, "a").hp, 8000.);
     close(state(&r, "b").hp, 8000.);
     close(state(&r, "f0").hp, 95000.);
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 1.);
 }
 
 fn heal_after_first_enemy_action(s: &mut Scenario) {
@@ -558,11 +563,11 @@ fn emergency_waits_for_the_last_hit_and_action_end_healing_before_spending() {
         }
         let vars = &state(&r, "luo").dynamic_values;
         if role == 120302 {
-            close(vars["luocha.stacks"], 1.);
+            close(vars[&"luocha.stacks".into()], 1.);
         } else {
-            assert!(!vars.contains_key("luocha.cooldown"));
+            assert!(!vars.contains_key(&"luocha.cooldown".into()));
         }
-        close(vars["luocha.rescan"], 0.);
+        close(vars[&"luocha.rescan".into()], 0.);
         assert_eq!(r.actions, 1);
     }
 }
@@ -642,8 +647,14 @@ fn emergency_waits_for_a_low_patient_to_become_selectable_again() {
         let r = simulate(&install(s, build(120302)), 42).unwrap();
         let left = if turns == 1 { 0. } else { 1. };
         close(state(&r, "a").hp, if turns == 1 { 5706. } else { 4900. });
-        close(state(&r, "luo").dynamic_values["luocha.stacks"], left);
-        close(state(&r, "luo").dynamic_values["luocha.rescan"], left);
+        close(
+            state(&r, "luo").dynamic_values[&"luocha.stacks".into()],
+            left,
+        );
+        close(
+            state(&r, "luo").dynamic_values[&"luocha.rescan".into()],
+            left,
+        );
         assert_eq!(r.actions, 1);
     }
 }
@@ -756,7 +767,7 @@ fn a_new_loss_after_direct_recovery_uses_heal_priority_then_registration_order()
         .set_insert_ability_priority("f0", "pursue", InsertAbilityPriority::HealAlly);
     let r = simulate(&install(s, build(120302)), 42).unwrap();
     assert!(!state(&r, "b").alive);
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 1.);
     assert_eq!(r.actions, 2);
 }
 
@@ -802,7 +813,7 @@ fn a_revival_drops_the_old_emergency_before_locking_a_new_patient() {
     assert_eq!(state(&r, "luo").revivals_left, 0);
     close(state(&r, "a").hp, 4900.);
     close(state(&r, "b").hp, 4906.);
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 0.);
     assert_eq!(r.actions, 2);
     close(state(&r, "luo").energy, 1.);
 }
@@ -836,7 +847,7 @@ fn recovery_closes_the_previous_emergency_before_a_new_loss_locks_another_patien
     assert_eq!(r.actions, 2);
     close(state(&r, "a").hp, 4900.);
     close(state(&r, "b").hp, 4906.);
-    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    close(state(&r, "luo").dynamic_values[&"luocha.stacks".into()], 0.);
 }
 
 #[test]

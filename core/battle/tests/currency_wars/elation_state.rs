@@ -36,22 +36,23 @@ fn slot_zero_is_local_and_forks_keep_their_own_charge_and_heat() {
     let child = parent.fork().unwrap();
     let skill = play_steps(&s, child, &[(0, Skill, None)]);
     let basic = play_steps(&s, parent, &[(0, Basic, Some("f0"))]);
-    close(state(&skill, "wave").dynamic_values[HEAT], 4.);
-    close(state(&basic, "wave").dynamic_values[HEAT], 0.);
-    close(observed(&before, "wave").dynamic_values[HEAT], 0.);
+    close(state(&skill, "wave").dynamic_values[&HEAT.into()], 4.);
+    close(state(&basic, "wave").dynamic_values[&HEAT.into()], 0.);
+    close(observed(&before, "wave").dynamic_values[&HEAT.into()], 0.);
     close(
-        state(&skill, "wolf").dynamic_values[SCORE] - state(&basic, "wolf").dynamic_values[SCORE],
+        state(&skill, "wolf").dynamic_values[&SCORE.into()]
+            - state(&basic, "wolf").dynamic_values[&SCORE.into()],
         4.,
     );
     for r in [&skill, &basic] {
         close(
             state(r, "wolf").ultimate_resource.unwrap(),
-            state(r, "wolf").dynamic_values[SCORE],
+            state(r, "wolf").dynamic_values[&SCORE.into()],
         );
-        close(state(r, "wolf").dynamic_values[HEAT], 77.);
-        close(state(r, "wave").dynamic_values[SCORE], 77.);
+        close(state(r, "wolf").dynamic_values[&HEAT.into()], 77.);
+        close(state(r, "wave").dynamic_values[&SCORE.into()], 77.);
         for id in ["wolf", "wave"] {
-            close(state(r, id).dynamic_values["unrelated"], 0.25);
+            close(state(r, id).dynamic_values[&"unrelated".into()], 0.25);
         }
     }
 }
@@ -78,7 +79,7 @@ fn writes_and_both_expression_forms_see_the_same_local_or_foreign_value() {
             ),
         ] {
             effects.push(Effect::SetDynamicValue {
-                key: format!("{key}{suffix}"),
+                key: format!("{key}{suffix}").into(),
                 target: Target::AllAllies,
                 value,
             });
@@ -94,12 +95,15 @@ fn writes_and_both_expression_forms_see_the_same_local_or_foreign_value() {
     for (id, score) in [("wave", 410.), ("wolf", 300.)] {
         let vars = &state(&r, id).dynamic_values;
         for suffix in ["/direct", "/target"] {
-            close(vars[&format!("{HEAT}{suffix}")], 3.5);
-            close(vars[&format!("{SCORE}{suffix}")], score);
-            close(vars[&format!("silver_wolf_999/chance{suffix}")], 0.625);
+            close(vars[&format!("{HEAT}{suffix}").into()], 3.5);
+            close(vars[&format!("{SCORE}{suffix}").into()], score);
+            close(
+                vars[&format!("silver_wolf_999/chance{suffix}").into()],
+                0.625,
+            );
         }
     }
-    close(state(&r, "wave").dynamic_values[HEAT], 7.5);
+    close(state(&r, "wave").dynamic_values[&HEAT.into()], 7.5);
 }
 
 #[test]
@@ -113,12 +117,15 @@ fn every_registered_heat_counter_must_be_present_at_binding() {
             .dynamic_values
             .get_mut("wave")
             .unwrap()
-            .remove(&key)
+            .remove(&key.as_str().into())
             .is_some());
         let Err(reason) = BattleSession::new(&broken, 42) else {
             panic!("accepted missing {key}")
         };
-        assert!(reason.contains(&key), "{reason}");
+        assert!(
+            reason.contains(&battle_core::variables::ValueKey::from(key.as_str()).to_string()),
+            "{reason}"
+        );
     }
 }
 
@@ -149,18 +156,27 @@ fn reused_observations_track_both_the_bound_and_named_values() {
     for owner in ["wolf", "wave"] {
         assert!(!observed(&before, owner)
             .dynamic_values
-            .contains_key("marker"));
-        close(observed(&after, owner).dynamic_values["marker"], 1.25);
+            .contains_key(&"marker".into()));
+        close(
+            observed(&after, owner).dynamic_values[&"marker".into()],
+            1.25,
+        );
     }
-    close(observed(&after, "wave").dynamic_values[HEAT], 4.);
+    close(observed(&after, "wave").dynamic_values[&HEAT.into()], 4.);
     let wolf = observed(&after, "wolf");
-    close(wolf.dynamic_values[SCORE], wolf.ultimate_resource.unwrap());
+    close(
+        wolf.dynamic_values[&SCORE.into()],
+        wolf.ultimate_resource.unwrap(),
+    );
     let fork = session.fork().unwrap();
     let result = play_steps(&s, fork, &[(1, Basic, Some("f0")), (0, Basic, Some("f0"))]);
-    close(state(&result, "wave").dynamic_values[HEAT], 5.);
-    close(state(&result, "wave").dynamic_values["marker"], 1.25);
+    close(state(&result, "wave").dynamic_values[&HEAT.into()], 5.);
     close(
-        observed(&next_decision(&mut session), "wave").dynamic_values[HEAT],
+        state(&result, "wave").dynamic_values[&"marker".into()],
+        1.25,
+    );
+    close(
+        observed(&next_decision(&mut session), "wave").dynamic_values[&HEAT.into()],
         4.,
     );
 }
@@ -220,11 +236,11 @@ fn a_teammates_identically_named_skill_routes_each_event_at_its_own_scope() {
         let r = play(&s, &[(0, Skill, None)]);
         // 同名战技不能重置砂金的计数。每组各产生一点热度和笑点，银狼随笑点得分。
         let wave = &state(&r, "wave").dynamic_values;
-        close(wave[USED], 3.);
-        close(wave[HEAT], f64::from(groups));
+        close(wave[&USED.into()], 3.);
+        close(wave[&HEAT.into()], f64::from(groups));
         close(
-            state(&r, "wolf").dynamic_values[SCORE]
-                - observed(&before, "wolf").dynamic_values[SCORE],
+            state(&r, "wolf").dynamic_values[&SCORE.into()]
+                - observed(&before, "wolf").dynamic_values[&SCORE.into()],
             f64::from(groups),
         );
         // 爻光按整次攻击附伤，耗点使附伤重复一次。
@@ -346,8 +362,8 @@ fn score_keeps_growing_after_exit_but_only_an_active_form_awards_turns() {
         ];
         let r = play(&s, &[(0, Skill, None)]);
         let vars = &state(&r, "wolf").dynamic_values;
-        close(vars[SCORE], 240.);
-        close(vars[remaining], expected);
+        close(vars[&SCORE.into()], 240.);
+        close(vars[&remaining.into()], expected);
     }
 }
 

@@ -353,11 +353,11 @@ fn ultimate_uses_previous_count_then_credits_growth_and_energy_per_echo() {
             let strength = [1.25, 2., 2.75, 3.5][usize::from(stars - 1)];
             let factor = strength * 2.25 * if row == Back { 1.9 } else { 1. };
             close(
-                state(&fresh, "sea").dynamic_values["hysilens.ultimates"],
+                state(&fresh, "sea").dynamic_values[&"hysilens.ultimates".into()],
                 1.,
             );
             close(
-                state(&carried, "sea").dynamic_values["hysilens.ultimates"],
+                state(&carried, "sea").dynamic_values[&"hysilens.ultimates".into()],
                 4.,
             );
             close(state(&carried, "sea").energy, 5. + 2. + refund);
@@ -438,7 +438,7 @@ fn hyacine_and_hysilens_keep_automatic_targets_across_registration_order() {
         assert!(enemy_loss(&a, 0) > 0.);
         assert!(state(&a, "a")
             .dynamic_values
-            .contains_key("hyacine.healing"));
+            .contains_key(&"hyacine.healing".into()));
         for id in ["sea", "a", "f0", "f1", "f2"] {
             close(state(&a, id).hp, state(&b, id).hp);
             close(state(&a, id).energy, state(&b, id).energy);
