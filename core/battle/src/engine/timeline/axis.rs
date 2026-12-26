@@ -63,14 +63,15 @@ impl Axis {
             AxisKind::Normal(id)
             | AxisKind::Summon { owner: id, .. }
             | AxisKind::Timer { owner: id, .. } => !units[id.index()].ally,
-            AxisKind::Independent(_) | AxisKind::Countdown => false,
+            AxisKind::Independent(id) => id.is_enemy(),
+            AxisKind::Countdown => false,
         }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
         !self.dormant
             && self.owner_present(units)
             && !matches!(self.kind, AxisKind::Normal(id)
-                if units[id.index()].modifiers.restricted(Permission::Timeline))
+                if units[id.index()].modifiers.restricted(Permission::NaturalTurn))
     }
 
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {

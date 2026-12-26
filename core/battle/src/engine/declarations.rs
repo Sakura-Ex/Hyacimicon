@@ -24,9 +24,12 @@ pub(super) type Requests<'a> = std::collections::HashMap<&'a str, Vec<Declaratio
 
 pub(super) struct References<'a, 'i> {
     index: &'i modifier_index::ModifierIndex<'a>,
+    pub target_attack_damage: bool,
+    pub group_marks: Vec<ModifierId>,
     pub requests: Requests<'a>,
     local: Vec<&'a str>,
     pub modifiers: Vec<(&'a str, bool)>,
+    pub implants: Vec<(&'a [String], u32, u32)>,
 }
 impl<'a, 'i> References<'a, 'i> {
     pub fn collect(
@@ -35,7 +38,10 @@ impl<'a, 'i> References<'a, 'i> {
     ) -> Result<Self, String> {
         let mut refs = Self {
             index,
+            target_attack_damage: false,
             modifiers: vec![],
+            implants: vec![],
+            group_marks: vec![],
             requests: Requests::new(),
             local: vec![],
         };
@@ -77,6 +83,11 @@ impl<'a, 'i> References<'a, 'i> {
         }
         for listener in m.modifier_triggers.values().flatten() {
             refs.effects(&listener.effects);
+        }
+        for rule in m.insert_abilities.values().flat_map(|rules| rules.values()) {
+            if let Some(c) = &rule.condition {
+                refs.condition(c);
+            }
         }
         for l in &m.persistent_listeners {
             refs.condition(&l.condition);
@@ -141,6 +152,9 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            Event {
+                field: EventValue::TargetAttackDamage,
+            } => self.target_attack_damage = true,
             ModifierStacks { id, .. } => self.modifiers.push((id, false)),
             Add { left, right }
             | Subtract { left, right }
@@ -169,8 +183,17 @@ impl<'a, 'i> References<'a, 'i> {
                 self.expression(left);
                 self.expression(right);
             }
+            GroupHitOwnedModifier { id, .. } => {
+                self.modifiers.push((id, true));
+                if let Some(key) = self.index.resolve(id) {
+                    if !self.group_marks.contains(&key) {
+                        self.group_marks.push(key);
+                    }
+                }
+            }
             FrontAttackHitModifier { id }
             | TeammateAttackHitModifier { id }
+            | OwnerHasModifier { id, .. }
             | PhasingEnemyHasModifier { id }
             | HasModifier { id, .. } => self.modifiers.push((id, false)),
             Not { condition } => self.condition(condition),
@@ -207,9 +230,11 @@ impl<'a, 'i> References<'a, 'i> {
                 | UltimateResource { amount: value, .. }
                 | SkillPoints { amount: value, .. }
                 | DynamicEnergy { amount: value, .. }
+                | GainDynamicPunchlines { amount: value }
                 | SetMemospriteHp { amount: value, .. }
                 | SupplyMemospriteHp { amount: value, .. }
                 | DynamicHeal { amount: value, .. }
+                | HealBy { amount: value, .. }
                 | DynamicInstantDot { ratio: value, .. }
                 | DynamicToughness { amount: value, .. }
                 | AdditionalBreakDamage { ratio: value, .. }
@@ -219,7 +244,8 @@ impl<'a, 'i> References<'a, 'i> {
                     cost: HpCost::Amount { value },
                     ..
                 } => self.expression(value),
-                ElementalDamage { ratio, flat, .. }
+                FormulaDamage { ratio, flat, .. }
+                | ElementalDamage { ratio, flat, .. }
                 | AdditionalDamage { ratio, flat, .. }
                 | DynamicDamage { ratio, flat, .. }
                 | DynamicElementalDamage { ratio, flat, .. }
@@ -253,7 +279,8 @@ impl<'a, 'i> References<'a, 'i> {
                 | RequestFollowUpOnOwnAttack { action }
                 | RequestReactiveFollowUp { action, .. }
                 | RequestCounter { action }
-                | RequestDeathRattle { action } => self.request(action),
+                | RequestDeathRattle { action }
+                | RequestUntargetedDeathRattle { action } => self.request(action),
                 RequestCounterOnAllyAttacked {
                     action, on_queued, ..
                 }
@@ -262,6 +289,15 @@ impl<'a, 'i> References<'a, 'i> {
                 } => {
                     self.request(action);
                     self.effects(on_queued);
+                }
+                ImplantRandomWeakness {
+                    modifiers,
+                    missing_weight,
+                    attached_weight,
+                    ..
+                } => {
+                    self.implants
+                        .push((modifiers, *missing_weight, *attached_weight));
                 }
                 AddModifier { id, .. }
                 | RedistributeModifier { id, .. }
@@ -282,6 +318,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | Limited { effects, .. }
                 | WithDynamicScope { effects, .. }
                 | AttackSegment { effects }
+                | JointAttack { effects }
                 | AttackInstance { effects }
                 | WithAttackTypeAlias { effects, .. }
                 | ForEachAttackTarget { effects }

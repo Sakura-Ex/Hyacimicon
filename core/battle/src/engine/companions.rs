@@ -129,7 +129,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
             DamageResult::plain(amount),
         );
         self.damage_attack_type = saved;
-        result
+        result.map(|_| ())
     }
     fn attacked(&self) -> &[UnitId] {
         &self.attack.targets

@@ -324,6 +324,9 @@ pub enum Effect {
     MaxHpTrueDamage { ratio: f64, target: Target },
     /// 启用同一主人指定动作的空闲召唤轴。立即行动或轴位已满时直接排队。
     DeploySingleUseSummon { action: String, immediate: bool },
+    /// 令施放者唯一在场的常驻召唤物插入一次行动，保留自然行动距离。
+    /// 同一召唤物已有待执行的续击时保留最早请求。其他即时行动各自排队。
+    ResumeSummon,
     /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
     DismissSummon,
     /// 切换常驻召唤物在场状态，或令已在场的召唤物插入一次行动。
@@ -340,6 +343,18 @@ pub enum Effect {
     PerformerSequence,
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines { amount: f64 },
+    /// 在执行者的变量环境计算增加量，沿用共享余额与笑点获得事件。
+    GainDynamicPunchlines {
+        /// 有限非负的笑点增加量。
+        amount: crate::expression::Expression,
+    },
+    /// 从共享余额扣除至多指定数量的整点笑点，小数余额保留。
+    SpendPunchlines {
+        /// 希望扣除的点数。
+        amount: u32,
+        /// 将实际扣除量写入执行者的持久变量，未扣到时写入零。
+        result: crate::variables::ValueKey,
+    },
     /// 当前动作结束后以指定笑点发动额外时刻，保留共享余额和常规轴进度。
     ExtraMoment { punchlines: f64 },
     /// 将一批独立计时的好活当赏交给指定目标。
@@ -449,6 +464,25 @@ pub enum Effect {
         /// 先求值，再写入指定槽。重复写入会覆盖原值。
         value: crate::expression::Expression,
     },
+    /// 依指定公式结算单段元素攻击。基础量为来源属性乘倍率加固定值。
+    FormulaDamage {
+        /// 计算基础量时读取的来源属性。
+        scale: Scale,
+        /// 基础属性的倍率，动态版本按执行者变量求值。
+        ratio: crate::expression::Expression,
+        /// 基础量的固定加值。
+        flat: crate::expression::Expression,
+        /// 本次伤害的固定或随机元素规则。
+        element: crate::elements::DamageElement,
+        /// 本次命中类别。
+        attack_type: AttackType,
+        /// 基础量求值后的结算方式。
+        final_formula: FinalFormulaType,
+        /// 仅默认公式允许暴击。
+        can_crit: bool,
+        /// 执行时用于选取接收者的规则。
+        target: Target,
+    },
     /// 按关卡基础伤害结算的羁绊攻击。amount 已包含段权重和羁绊倍率。
     TraitDamage {
         element: crate::elements::Element,
@@ -510,6 +544,9 @@ pub enum Effect {
     AttackSegment { effects: Vec<Effect> },
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
     AttackInstance { effects: Vec<Effect> },
+    /// 联合攻击范围。各攻击保留自己的出手者和事件，伤害事件按目标累计整个范围的伤害。
+    /// 同一列表内紧邻的 AttackInstance 和 LinkedAttackInstance 自动形成一组。
+    JointAttack { effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: UnitId,
@@ -580,6 +617,17 @@ pub enum Effect {
         effects: Vec<Effect>,
         /// 没有合适的存活已命中目标时执行的效果。
         empty_effects: Vec<Effect>,
+    },
+    /// 排除天然弱点后按权重选取一种属性并施加对应状态。总权重为零时跳过抽取。
+    ImplantRandomWeakness {
+        /// 接收弱点的单个单位。
+        target: Target,
+        /// 每项登记一个不同属性的单弱点修饰器，按声明顺序抽取。建场时检查重复、缺失和权重上限。
+        modifiers: Vec<String>,
+        /// 每个尚未拥有的属性的权重。
+        missing_weight: u32,
+        /// 每个已由临时状态提供的属性的权重。
+        attached_weight: u32,
     },
     /// 按定义施加或刷新属性状态。
     AddModifier {
@@ -777,6 +825,15 @@ pub enum Effect {
     /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
     DynamicHeal {
         amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 指定治疗者的动态治疗。基础量与受疗目标仍由执行者解析。
+    HealBy {
+        /// 用于治疗加成和治疗事件的单一绑定单位。
+        healer: Target,
+        /// 加成前的治疗量。
+        amount: crate::expression::Expression,
+        /// 接受治疗的单位。
         target: Target,
     },
     /// 计算治疗并限制到接受者生命上限。
@@ -1024,6 +1081,11 @@ pub enum Effect {
         /// 退场者动作表中的免费追击标识。
         action: String,
     },
+    /// 本人永久退场时申请无主目标的免费追击。由动作自行选择范围，允许同阵营击杀。
+    RequestUntargetedDeathRattle {
+        /// 退场者动作表中的免费追击标识。
+        action: String,
+    },
     /// 主人立即行动，当前召唤物按原顺序紧随其后。保留下回合的提前量。
     AdvanceWithSummons {
         /// 选择主人，单独选中忆灵时仅调整该忆灵。
@@ -1143,6 +1205,17 @@ pub enum Condition {
     },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。
+    AlliedSource {
+        // 传统召唤轴沿用主人阵位，忆灵按自身阵位检查。
+        row: Option<BattleRow>,
+    },
+    /// 指定单位或其召唤主人持有当前监听者施加的状态时成立。
+    OwnerHasModifier {
+        // 召唤轴和忆灵按主人查询，来源限定为当前监听者。
+        target: Target,
+        id: String,
+    },
     /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。
     EventSourceIsEnemy,
     /// 当前逐目标作用域的接收者是事件来源。
@@ -1179,6 +1252,8 @@ pub enum Condition {
     IsNormalEnemy { target: Target },
     /// 目标身上存在可解除的负面状态，含控制和击破。
     HasDispellableDebuff { target: Target },
+    /// 目标持有负值的速度百分比或固定速度修饰器。
+    Slowed { target: Target },
     /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
     EventTargetOnRow { row: BattleRow },
     /// 当前持有者具备发起追加攻击的权限。
@@ -1195,12 +1270,22 @@ pub enum Condition {
     TeamAttackHitEnemy,
     /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
     AttackIncludesFollowUp,
+    /// 当前命中属于追加攻击，包含同时视作追加攻击的其他动作。
+    IncomingFollowUp,
+    /// 当前自然回合由本单位名下的召唤物发起。
+    OwnSummonTurn,
+    /// 当前动作由我方忆灵或其他队员的传统召唤物施放。
+    OtherAlliedSummonAction,
+    /// 本组攻击命中过持有指定来源标记的目标。按命中时的状态判断，目标随后阵亡仍计入。
+    GroupHitOwnedModifier { id: String, follow_up: bool },
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
     EnemyAttackHitFront,
     /// 敌方整次攻击命中过前台阵容角色，忆灵单独受击时不成立。
     EnemyAttackHitFrontCharacter,
     /// 当前收尾事件的实际命中名单包含监听者。
     AttackHitSelf,
+    /// 当前收尾的攻击由其他单位发起。传统召唤物按本次攻击记录的主人判断。
+    AttackFromOtherUnit,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
     DotElement { element: crate::elements::Element },
     /// 与 HasModifier 使用相同的目标范围，匹配任意来源的技能或击破持续伤害。
@@ -1275,6 +1360,8 @@ pub enum Condition {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
+    TriggeredBlockDamage,
     /// 检查当前事件所关联的命中类别。
     HitAttackType {
         /// 本次命中类别。
@@ -1330,6 +1417,20 @@ pub enum ActionKind {
     InsertEffects,
     /// 独立时刻调度的欢愉技。
     Elation,
+}
+
+/// 元素命中的最终伤害公式。攻击类型独立决定事件分类。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum FinalFormulaType {
+    /// 常规攻击，可应用输出加成、暴击及目标承伤修正。
+    #[default]
+    Default,
+    /// 基础量直接进入阻挡、分摊和护盾结算。
+    ByBaseDamage,
+    /// 仅应用防御、抗性、易伤、减伤和韧性修正。
+    ByPureDamage,
 }
 
 /// 单次命中的分类。一个完整动作可以包含多种命中，动作类别见 [`ActionKind`]。

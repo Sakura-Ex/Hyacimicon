@@ -86,9 +86,9 @@ pub enum InsertAbility {
     ReviveAlly = 55,
     /// `AvatarHealOthers` 已接入。
     HealAlly = 58,
-    /// `MonsterBattleCry` 待设计。
+    /// `MonsterBattleCry` 敌人入场战吼。
     EnemyBattleCry = 60,
-    /// `MonsterChangeState` 待设计。
+    /// `MonsterChangeState` 敌人阶段切换。
     EnemyChangeState = 62,
     /// `DuringElationTime_MonsterReviveSelf` 待设计。
     MomentEnemyReviveSelf = 71,
@@ -134,7 +134,7 @@ pub enum InsertAbility {
     EnemyReviveAlly = 175,
     /// `MonsterHealOthers` 待设计。
     EnemyHealAlly = 178,
-    /// `MonsterBuffSelf` 待设计。
+    /// `MonsterBuffSelf` 敌方自身状态变化。
     EnemyBuffSelf = 185,
     /// `MonsterBuffSelf_Elation` 待设计。
     EnemyElationBuffSelf = 186,

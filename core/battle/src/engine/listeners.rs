@@ -25,6 +25,7 @@ pub(super) struct EventHooks {
     pub(super) expiry: usize,
     /// 即使没有响应，也要检查状态寿命。
     pub(super) ticks_modifiers: bool,
+    pub(super) reacts_phases: bool,
     pub(super) reacts_modifiers: bool,
 }
 
@@ -34,6 +35,7 @@ impl EventHooks {
         self.first != usize::MAX
             || self.expiry != usize::MAX
             || self.ticks_modifiers
+            || self.reacts_phases
             || self.reacts_modifiers
     }
 }
@@ -127,7 +129,7 @@ pub(super) struct CalculatedDamage<'e> {
 type DamageFn<F> = fn(&mut State<'_, F>, IndependentId, CalculatedDamage<'_>) -> Result<(), String>;
 type DeathFn<F> =
     fn(&mut State<'_, F>, IndependentId, UnitId, EffectOrigin<'_>) -> Result<bool, String>;
-type TickFn<F> = fn(&mut State<'_, F>, IndependentId, UnitId);
+type TickFn<F> = fn(&mut State<'_, F>, IndependentId, UnitId) -> Result<(), String>;
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
@@ -205,6 +207,7 @@ impl<'a, F> Registry<'a, F> {
             first: usize::MAX,
             expiry: usize::MAX,
             ticks_modifiers: false,
+            reacts_phases: false,
             reacts_modifiers: false,
         }; BattleEvent::COUNT];
         let mut registry = Self {
@@ -386,6 +389,21 @@ impl<'a, F> Registry<'a, F> {
             registry.register(Subscription::Trigger(t, source_name));
         }
 
+        for rule in mechanics.shared_phases.values() {
+            for event in [
+                Some(rule.gain),
+                rule.exit,
+                Some(BattleEvent::EnemyEntered),
+                Some(BattleEvent::EnemyDefeated),
+                Some(BattleEvent::Death),
+                Some(BattleEvent::Revive),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                registry.by_event[event as usize].reacts_phases = true;
+            }
+        }
         for (id, rules) in &mechanics.modifier_triggers {
             if !mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown trigger modifier {id}"));
@@ -487,11 +505,12 @@ impl<F> State<'_, F> {
     }
 
     /// 在单位自然回合结束或配置的本人动作结束时，按登记顺序传递本次计时单位的下标。
-    pub(super) fn notify_turn_clock(&mut self, actor: UnitId) {
+    pub(super) fn notify_turn_clock(&mut self, actor: UnitId) -> Result<(), String> {
         for i in 0..self.listeners.turn_clock.len() {
             let (owner, callback) = self.listeners.turn_clock[i];
-            callback(self, owner, actor);
+            callback(self, owner, actor)?;
         }
+        Ok(())
     }
 }
 
@@ -569,7 +588,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
 
         let allowed = if w.kind == RequestKind::InsertEffects {
-            self.can_insert_effects(w.actor, w.action)
+            self.insert_effect_ready(w.actor, w.action)?
         } else {
             let mode = if w.kind == RequestKind::FreeUltimate {
                 CastMode::FreeUltimate

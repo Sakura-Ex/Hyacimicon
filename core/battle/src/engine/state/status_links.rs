@@ -36,7 +36,7 @@ impl<'a> ActiveLink<'a> {
     fn transfer<F: DamageFormula>(
         self,
         state: &mut State<'a, F>,
-        source: Option<UnitId>,
+        serial: Option<u64>,
     ) -> Result<bool, String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
@@ -50,7 +50,7 @@ impl<'a> ActiveLink<'a> {
             .filter(|instance| {
                 instance.link.is_none()
                     && instance.state.id == self.key
-                    && source.is_none_or(|index| instance.state.source == index)
+                    && serial.is_none_or(|id| instance.serial == id)
             })
             .cloned()
             .collect();
@@ -188,7 +188,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         holder: UnitId,
         id: ModifierId,
-        applied_by: Option<UnitId>,
+        applied_serial: Option<u64>,
     ) -> Result<(), String> {
         for i in 0..self.status_links.len() {
             let link = self.status_links[i];
@@ -196,8 +196,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if from != holder || link.key != id {
                 continue;
             }
-            if let Some(source) = applied_by {
-                if !link.transfer(self, Some(source))? {
+            if let Some(serial) = applied_serial {
+                if !link.transfer(self, Some(serial))? {
                     continue;
                 }
                 if link.definition.tracks_speed() {

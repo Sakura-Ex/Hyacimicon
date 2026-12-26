@@ -122,6 +122,12 @@ pub enum Property {
     },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
+    /// 施加时将表达式值保存为每层基础伤害。按 ByBaseDamage 结算，允许任意元素。
+    BaseDamageDot(crate::elements::Element),
+    /// 同一个持续伤害状态同时满足风化、裂伤、灼烧和触电筛选，伤害属性保持原值。
+    AllDotStatuses,
+    /// 目标持有指定属性的持续伤害状态时，该属性的抗性改变量。
+    ResistanceDeltaIfDot(crate::elements::Element),
     /// 技能持续伤害的增伤，与普通增伤加算。
     DotDamageBonus,
     /// 持有者在场时为同阵营的技能与击破持续伤害提供独立增幅，按伤害结算时的层数加算。
@@ -136,12 +142,32 @@ pub enum Property {
     SkillSuperBreak,
     /// 行迹提供的超击破。每组攻击结束时对各目标独立结算，段首转化条件同普通超击破。
     AttackSuperBreak,
+    /// 同组攻击按目标和增益来源分别累计的超击破倍率。
+    TeamSuperBreak,
+    /// 攻击不匹配弱点时保留的削韧比例。多个来源取最大值。
+    IgnoreWeaknessRatio,
+    /// 持有者造成击破伤害时使用的增伤比例。
+    BreakDamageBonus,
     /// 仅在削韧段开始时目标已击破才提供的独立倍率，结界无法提前启用这一项。
     SuperBreakBrokenOnly,
     /// 施加者或目标持有正值时，未破韧的有效削韧段也能转为超击破，倍率由技能和状态提供。
     SuperBreakBeforeBreak,
     /// 正值锁定持有者的韧性。实际扣韧为零，结界仍可按匹配弱点或无视弱点的削韧量转化。
     ToughnessLock,
+    /// 原韧性耗尽后按韧性上限生成一条额外韧性，耗尽后等待原韧性恢复。
+    ExoToughnessRatio,
+    /// 多重韧性生成时，从初始比例和上限比例中扣除的数值。
+    ExoToughnessReduction,
+    /// 多重韧性首条占原韧性上限的比例。多重韧性优先于单条额外韧性。
+    MultiToughnessRatio,
+    /// 本次原韧性耗尽后最多生成的韧条数，含首条。
+    MultiToughnessCount,
+    /// 后一条韧性相对前一条的倍率。
+    MultiToughnessIncrement,
+    /// 多重韧性单条上限相对原韧性上限的比例。
+    MultiToughnessMaxRatio,
+    /// 正值抵挡持续伤害以外的伤害。受击结束时用 TriggeredBlockDamage 判断是否消耗。
+    BlockDamageExcludeDot,
     /// 持有者造成的超击破伤害提高，同类加算。
     SuperBreakBonus,
     /// 对入场生命上限的加算比例，负值表示降低。
@@ -190,6 +216,10 @@ pub enum Property {
     SummonSpeedAddedRatio,
     /// 传统召唤物出手时，在主人无视防御的基础上额外加算。
     SummonDefenseIgnore,
+    /// 传统召唤物或忆灵实际出手时计入增伤。
+    SummonDamageBonus,
+    /// 主人受到控制时跳过其传统召唤物的行动。
+    SummonRequiresUncontrolledOwner,
     /// 正值使整条状态退出忆灵的动态继承与召唤快照，独立施加的状态仍生效。
     ExcludeFromInheritance,
     /// 持有者被推离行动点时移除本状态，正常开始行动的清理由回合计时负责。
@@ -222,6 +252,16 @@ pub enum Property {
     CritDamageTaken,
     /// 追加攻击命中时额外计入暴击伤害。
     InsertCritDamage,
+    /// 持有者受到追加攻击暴击时额外承受的暴击伤害。
+    InsertCritDamageTaken,
+    /// 持有者受到追加攻击时的额外易伤比例。
+    InsertVulnerability,
+    /// 目标具有指定属性弱点时，持有者获得的伤害加成。
+    DamageBonusAgainstWeakness(crate::elements::Element),
+    /// 受击者当前弱点种类数达到下限时，持有者获得伤害加成。
+    DamageBonusAtWeaknessCount { minimum: u8 },
+    /// 受击者每有一种弱点，持有者在本次命中额外无视的防御比例。
+    DefenseIgnorePerWeakness,
     /// 战技直接命中的暴击伤害加成。
     SkillCritDamage,
     /// 追加攻击命中时额外计入增伤。
@@ -234,6 +274,12 @@ pub enum Property {
     UltimateResistancePenetration,
     /// 攻击带有负面状态的目标时额外增加的暴击率。
     CritRateAgainstDebuffed,
+    /// 战技或终结技直接命中减速目标时增加的暴击率。
+    SkillOrUltimateCritRateAgainstSlowed,
+    /// 战技或终结技直接命中减速目标时增加的暴击伤害。
+    SkillOrUltimateCritDamageAgainstSlowed,
+    /// 修饰器成功施加时立即推迟行动的比例，1 表示一个完整行动距离。
+    DelayOnApplication,
     /// 正值使终结技命中同时视为追加攻击。
     UltimateAsFollowUp,
     /// 按普通装备件数选取基础伤害增幅。三件及以上统一读取第三档，忆灵读主人件数。
@@ -245,6 +291,12 @@ pub enum Property {
     DefenseReductionTaken,
     /// 当前生命不超过上限一半时额外计入易伤。
     VulnerabilityBelowHalf,
+    /// 仅状态施加者攻击持有者时计入的易伤比例。
+    VulnerabilityFromSource,
+    /// 仅状态持有者攻击施加者时计入的易伤比例。
+    VulnerabilityToSource,
+    /// 来自对峙目标以外攻击者的伤害减免比例。
+    ReductionOutsideTaunt,
     /// 对伤害提高池作加法贡献。
     DamageBonus,
     /// 逐个受击者结算对精英和首领的增伤。
@@ -289,6 +341,8 @@ pub enum CurrencyWarsProperty {
     FrontStrengthBonus,
     /// 后台强度加成。
     BackStrengthBonus,
+    /// 将施加者未计转化的当前强度按比例加到前台持有者，转化部分不再传递。
+    FrontStrengthFromSource,
     /// 货币战争通用增伤。
     DamageBonus,
     /// 货币战争基础伤害加成。
@@ -332,6 +386,8 @@ pub enum StackMode {
     ExtendBySource,
     /// 同一持有者上跨来源替换同 ID 的普通实例，来源变为本次施加者。
     ReplaceGlobal,
+    /// 每次施加新建实例，各自保存层数、快照和寿命。
+    Independent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,16 +479,20 @@ impl ModifierDefinition {
     pub(crate) fn dot_spec(
         &self,
         id: &str,
-    ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
+    ) -> Result<Option<(crate::elements::Element, &PropertyChange)>, String> {
         let mut dot = None;
         for change in &self.properties {
             let element = match change.property {
-                Property::Dot(element) | Property::UnscaledDot(element) => element,
+                Property::Dot(element)
+                | Property::UnscaledDot(element)
+                | Property::BaseDamageDot(element) => element,
                 Property::CappedBleed { .. } => crate::elements::Element::Physical,
                 _ => continue,
             };
-            element.validate_dot()?;
-            if dot.replace((element, &change.value)).is_some() {
+            if !matches!(change.property, Property::BaseDamageDot(_)) {
+                element.validate_dot()?;
+            }
+            if dot.replace((element, change)).is_some() {
                 return Err(format!("multiple periodic damage definitions in {id}"));
             }
         }
@@ -518,6 +578,8 @@ pub(crate) struct ActiveModifier {
 pub(crate) struct ModifierInstance<'a> {
     /// 持有者内的安装序号，避免嵌套事件移除后重加的同名状态接收旧事件。
     pub(crate) serial: u64,
+    /// 传递状态用原持有者的实例号同步寿命，区分同源独立实例。
+    linked_serial: u64,
     /// 所属对象的当前运行状态。
     pub state: ActiveModifier,
     /// 独立区分本地状态和不同传递规则的同名状态。
@@ -547,6 +609,17 @@ impl ModifierInstance<'_> {
                     .map(|tick| tick.element)
                     .filter(|element| element.supports_dot())
             })
+    }
+
+    /// 判断实例能否被指定类型的状态查询或引爆选中。
+    pub(crate) fn matches_dot(&self, element: crate::elements::Element) -> bool {
+        self.dot_element() == Some(element)
+            || (self.dot.is_some()
+                && element.supports_dot()
+                && self
+                    .values
+                    .iter()
+                    .any(|&(property, value)| property == Property::AllDotStatuses && value > 0.))
     }
 
     pub(crate) fn ticks_on(
@@ -643,11 +716,11 @@ pub(crate) struct ActiveDot {
 pub(crate) struct DotSnapshot {
     /// 施加者在本场战斗的下标，施加者阵亡后仍保留。
     pub source: UnitId,
-    /// 每层基础伤害，当前层数与目标乘区在结算时读取。
+    /// 每层基础伤害。以任务临时变量传入的倍率在同源刷新时重算，攻击力沿用首次快照。
     pub base_per_stack: f64,
     pub element: crate::elements::Element,
-    /// 施加时来源的有效伤害面板。
-    pub attacker: Stats,
+    /// 常规公式保存来源面板，ByBaseDamage 直接使用每层基础伤害。
+    pub attacker: Option<Stats>,
 }
 
 /// 继承跟随入场实例，独立于可移除的属性状态。
@@ -663,6 +736,7 @@ pub(crate) struct SuperBreakGrants {
     pub(crate) segment: Vec<f64>,
     pub(crate) skill: f64,
     pub(crate) trace: f64,
+    pub(crate) team: Vec<(UnitId, f64)>,
 }
 
 #[derive(Clone, Default)]
@@ -691,6 +765,18 @@ pub(crate) struct ModifierBook<'a> {
 }
 
 impl<'a> ModifierBook<'a> {
+    pub(crate) fn slowed(&self) -> bool {
+        self.instances.iter().any(|m| {
+            m.values.iter().any(|&(property, value)| {
+                value < 0.
+                    && matches!(
+                        property,
+                        Property::SpeedAddedRatio | Property::Bonus(Attribute::Speed)
+                    )
+            })
+        })
+    }
+
     pub(crate) fn needs_speed_update(&self) -> bool {
         self.speed_dirty || self.live_speed
     }
@@ -764,7 +850,8 @@ impl<'a> ModifierBook<'a> {
         dot: Option<DotSnapshot>,
     ) -> &mut ModifierInstance<'a> {
         let position = self.instances.iter().position(|m| {
-            m.state.id == id
+            definition.stack_mode != StackMode::Independent
+                && m.state.id == id
                 && m.link.is_none()
                 && (definition.stack_mode == StackMode::ReplaceGlobal || m.state.source == source)
         });
@@ -793,6 +880,7 @@ impl<'a> ModifierBook<'a> {
         });
         let instance = ModifierInstance {
             serial: 0,
+            linked_serial: 0,
             link: None,
             state: ActiveModifier {
                 id,
@@ -811,7 +899,11 @@ impl<'a> ModifierBook<'a> {
         &mut self.instances[index]
     }
 
-    pub(crate) fn install(&mut self, position: Option<usize>, mut instance: ModifierInstance<'a>) {
+    pub(crate) fn install(
+        &mut self,
+        position: Option<usize>,
+        mut instance: ModifierInstance<'a>,
+    ) -> u64 {
         // 同源叠层和满层刷新沿用原实例，当前事件尚未执行的响应仍然有效。
         // 移除重加、转入和替换都要取得新序号。
         instance.serial = match position {
@@ -833,7 +925,10 @@ impl<'a> ModifierBook<'a> {
             ) && value > 0.
         });
         for change in &instance.definition.properties {
-            self.tracks_timeline |= change.property == Property::Restrict(Permission::Timeline);
+            self.tracks_timeline |= matches!(
+                change.property,
+                Property::Restrict(Permission::Timeline | Permission::NaturalTurn)
+            );
             self.tracks_equipment_damage |=
                 matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
@@ -848,11 +943,13 @@ impl<'a> ModifierBook<'a> {
         if instance.has_currency_wars() {
             self.currency_wars_revision += 1;
         }
+        let serial = instance.serial;
         if let Some(i) = position {
             self.instances[i] = instance;
         } else {
             self.instances.push(instance);
         }
+        serial
     }
 
     /// 直接接收源实例的已结算层数和剩余时间，避免重复叠层或重新求值。
@@ -862,7 +959,8 @@ impl<'a> ModifierBook<'a> {
         source: &ModifierInstance<'a>,
     ) {
         let position = self.instances.iter().position(|m| {
-            m.link.is_some_and(|link| std::ptr::eq(link, rule))
+            source.definition.stack_mode != StackMode::Independent
+                && m.link.is_some_and(|link| std::ptr::eq(link, rule))
                 && (source.definition.stack_mode == StackMode::ReplaceGlobal
                     || m.state.source == source.state.source)
         });
@@ -870,6 +968,7 @@ impl<'a> ModifierBook<'a> {
             position,
             ModifierInstance {
                 serial: 0,
+                linked_serial: source.serial,
                 link: Some(rule),
                 state: source.state,
                 definition: source.definition,
@@ -895,6 +994,8 @@ impl<'a> ModifierBook<'a> {
             if let Some(original) = source.and_then(|book| {
                 book.instances.iter().find(|other| {
                     other.link.is_none()
+                        && (m.definition.stack_mode != StackMode::Independent
+                            || other.serial == m.linked_serial)
                         && other.state.id == m.state.id
                         && other.state.source == m.state.source
                 })
@@ -1055,14 +1156,16 @@ impl<'a> ModifierBook<'a> {
 
     pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
         use crate::model::Permission;
-        if permission == Permission::Timeline && !self.tracks_timeline {
+        if matches!(permission, Permission::Timeline | Permission::NaturalTurn)
+            && !self.tracks_timeline
+        {
             return false;
         }
         self.instances.iter().any(|m| {
             m.values.iter().any(|&(p, v)| {
                 v > 0.
                     && (p == Property::Restrict(permission)
-                        || (permission == Permission::Action
+                        || (matches!(permission, Permission::Action | Permission::NaturalTurn)
                             && p == Property::Restrict(Permission::Timeline)))
             })
         })
@@ -1077,9 +1180,7 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn has_dot(&self, element: crate::elements::Element) -> bool {
-        self.instances
-            .iter()
-            .any(|m| m.dot_element() == Some(element))
+        self.instances.iter().any(|m| m.matches_dot(element))
     }
 
     /// 结算时读取目标状态，普通攻击与持续伤害共用。
@@ -1098,7 +1199,10 @@ impl<'a> ModifierBook<'a> {
         })
     }
 
-    fn sum_matching(&self, active: impl Fn(Property) -> bool + Copy) -> Result<f64, String> {
+    pub(crate) fn sum_matching(
+        &self,
+        active: impl Fn(Property) -> bool + Copy,
+    ) -> Result<f64, String> {
         let value: f64 = self
             .instances
             .iter()
@@ -1118,6 +1222,21 @@ impl<'a> ModifierBook<'a> {
         Ok(value)
     }
 
+    /// 无视弱点的削韧比例在技能和状态之间取最高值。
+    pub(crate) fn ignore_weakness_ratio(&self, mut ratio: f64) -> Result<f64, String> {
+        for instance in &self.instances {
+            for &(property, value) in &instance.values {
+                if property == Property::IgnoreWeaknessRatio {
+                    if !(0.0..=1.0).contains(&value) {
+                        return Err("invalid ignore weakness ratio".into());
+                    }
+                    ratio = ratio.max(value);
+                }
+            }
+        }
+        Ok(ratio)
+    }
+
     /// 按实例顺序收集本段适用的转化倍率。broken 表示段首实际破韧状态，独立于结界。
     pub(crate) fn super_break_grants(&self, broken: bool) -> Result<SuperBreakGrants, String> {
         let mut grants = SuperBreakGrants::default();
@@ -1128,6 +1247,7 @@ impl<'a> ModifierBook<'a> {
                     Property::SuperBreakBrokenOnly if broken => None,
                     Property::SkillSuperBreak => Some(&mut grants.skill),
                     Property::AttackSuperBreak => Some(&mut grants.trace),
+                    Property::TeamSuperBreak => None,
                     _ => continue,
                 };
                 let ratio = value * f64::from(instance.state.stacks);
@@ -1137,7 +1257,11 @@ impl<'a> ModifierBook<'a> {
                 if let Some(total) = grouped {
                     *total += ratio;
                 } else if ratio > 0. {
-                    grants.segment.push(ratio);
+                    if property == Property::TeamSuperBreak {
+                        grants.team.push((instance.state.source, ratio));
+                    } else {
+                        grants.segment.push(ratio);
+                    }
                 }
             }
         }

@@ -6,7 +6,7 @@ use crate::model::performers::ResourceId;
 
 mod memosprites;
 mod scheduler;
-pub(super) use scheduler::PendingQueue;
+pub(super) use scheduler::{Ability, PendingQueue};
 mod status_links;
 use super::*;
 use field::FieldIndex;
@@ -82,9 +82,11 @@ pub(super) enum AttackBoundary {
 pub(super) struct GroupSuperBreak {
     pub(super) victim: UnitId,
     pub(super) lives: u8,
+    pub(super) phase: u32,
     pub(super) element: Element,
     pub(super) skill: f64,
     pub(super) trace: f64,
+    pub(super) team: Vec<(UnitId, f64)>,
 }
 
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
@@ -92,6 +94,8 @@ pub(super) struct GroupSuperBreak {
 pub(super) struct AttackFrame {
     /// 前台攻击在命中时见到的敌方状态。击杀转移和收尾回调不能倒改本次命中。
     pub(super) hit_modifiers: Vec<ModifierId>,
+    // 本组命中时的施加者、状态与追击分类。目标被击杀后仍可结算。
+    pub(super) group_marks: Vec<(UnitId, ModifierId, bool)>,
     /// 同时监听分组和完整攻击时，保留先前分组命中过的状态。
     pub(super) prior_hit_modifiers: Vec<ModifierId>,
     pub(super) owner: Option<UnitId>,
@@ -132,6 +136,8 @@ pub(super) struct AttackFrame {
     pub(super) guard_candidate: Option<UnitId>,
     pub(super) guard_offered: bool,
     pub(super) guarded_target: Option<UnitId>,
+    /// 本攻击组实际触发屏障的受击者。独立攻击帧分别记录。
+    pub(super) blocked_targets: Vec<UnitId>,
     /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
     pub(super) finished_len: Option<usize>,
 }
@@ -173,12 +179,14 @@ impl AttackFrame {
         self.guard_candidate = None;
         self.guard_offered = false;
         self.guarded_target = None;
+        self.blocked_targets.clear();
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
         self.hp_loss_targets.clear();
         self.announced_targets.clear();
         self.hit_shields.clear();
         self.hit_modifiers.clear();
+        self.group_marks.clear();
         self.prior_hit_modifiers.clear();
         if let Some(segment) = &mut self.segment_targets {
             segment.clear();
@@ -317,6 +325,16 @@ impl<'a> UltimateBalance<'a> {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+/// 当前生命与阶段内的额外韧性。恢复原韧性或转阶段时清空。
+pub(super) struct ExoToughness {
+    pub(super) current: f64,
+    pub(super) next: f64,
+    pub(super) multiplier: f64,
+    pub(super) cap: f64,
+    pub(super) remaining: u16,
+}
+
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 #[derive(Clone)]
 pub(super) struct CombatUnit<'a> {
@@ -330,6 +348,7 @@ pub(super) struct CombatUnit<'a> {
     /// 入场时确定格号，敌人补位或换波退场后清空。
     pub(super) position: Option<BattlePosition>,
     pub(super) toughness_broken: bool,
+    pub(super) exo: ExoToughness,
     /// 是否属于我方。
     pub(super) ally: bool,
     /// 当前生命值。
@@ -511,6 +530,7 @@ impl<'a> CombatUnit<'a> {
             axis: None,
             position: Some(position),
             toughness_broken: spec.stats.toughness_broken,
+            exo: ExoToughness::default(),
             ally,
             hp,
             shields: Default::default(),
@@ -641,6 +661,8 @@ pub(super) enum TargetPolicy {
     AssistTurn,
     /// 接续已开始的攻击。同一执行者只保留一个续放回合，普通额外回合独立排队。
     ResumeTurn,
+    /// 按召唤物实例合并尚未执行的续击，保留首次请求的队列位置。
+    ResumeSummon,
     /// 同一反击在队列中去重，原攻击者失效时取消。
     Counter,
     /// 同一代反击按攻击实例去重，保留同一动作内的不同攻击。
@@ -688,12 +710,12 @@ pub(super) struct ExtraTurn {
     pub(super) roster_spent: u32,
 }
 
-/// A free action that retains the defeated runtime owner and lethal source.
+/// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
     pub(super) owner: UnitId,
     pub(super) action: ActionId,
-    pub(super) source: UnitId,
+    pub(super) source: Option<UnitId>,
 }
 
 /// Runtime participants of the current instance-owned reaction.
@@ -708,6 +730,7 @@ pub(super) enum Reaction {
         form_heal: Option<f64>,
     },
     Received {
+        blocked: bool,
         recipient: UnitId,
         source: Source,
     },
@@ -795,6 +818,7 @@ pub(super) struct State<'a, F> {
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
     pub(super) has_hit_healing: bool,
+    pub(super) has_slow_crit: bool,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
@@ -828,6 +852,8 @@ pub(super) struct State<'a, F> {
     /// 场上动态继承主人生命上限的忆灵。
     has_team_hp_conversion: bool,
     hp_inheritance: Vec<HpInheritance>,
+    /// 建场时收集需要在命中瞬间记录的修饰器，供攻击结束时查询。
+    pub(super) tracked_group_marks: Vec<ModifierId>,
     /// 同一场战斗及其所有分支共享状态名称和关联规则。
     pub(super) modifier_index: super::modifier_index::ModifierIndex<'a>,
     status_links: Vec<status_links::ActiveLink<'a>>,
@@ -849,6 +875,8 @@ pub(super) struct State<'a, F> {
     pub(super) target_frame: Option<TargetFrame>,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
+    /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
+    pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
     pub(super) action_targets: Vec<UnitId>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
@@ -1177,10 +1205,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
         let super::declarations::References {
             requests,
+            target_attack_damage,
             modifiers,
+            implants,
+            group_marks,
             ..
         } = super::declarations::References::collect(s, &modifier_index)?;
-        modifier_index.bind(&modifiers)?;
+        modifier_index.bind(&modifiers, &implants)?;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {
@@ -1227,6 +1258,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Self {
             builtin_keys: crate::variables::BuiltinKeys::shared(),
             has_hit_healing,
+            has_slow_crit: s.mechanics.modifier_definitions.values().any(|definition| {
+                definition.properties.iter().any(|change| {
+                    matches!(
+                        change.property,
+                        crate::modifiers::Property::SkillOrUltimateCritRateAgainstSlowed
+                            | crate::modifiers::Property::SkillOrUltimateCritDamageAgainstSlowed
+                    )
+                })
+            }),
             input,
             element_profiles,
             #[cfg(feature = "diagnostics")]
@@ -1271,6 +1311,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .any(|p| p.property == Property::TeamMaxHpConversion)
             }),
             hp_inheritance: Vec::new(),
+            tracked_group_marks: group_marks,
             modifier_index,
             status_links: Vec::new(),
             effect_steps: 0,
@@ -1285,8 +1326,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             target_frame: None,
             attack_serial: 0,
             action_targets: Vec::new(),
+            joint_damage: None,
             attack: AttackFrame {
                 segment_targets: (has_hit_healing
+                    || target_attack_damage
+                    || observes(BattleEvent::BeforeGroupHit)
                     || observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)
                     || observes(BattleEvent::AfterFrontCharacterAttacked)
@@ -1619,6 +1663,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .is_some_and(|f| self.units[f.entity.index()].alive())
     }
 
+    // 仅供受击方追击效果及分组标记查询，保留原动作向其他监听器报告的命中类型。
+    pub(super) fn implicit_follow_up(&self, actor: UnitId) -> bool {
+        self.damage_attack_type.is_none()
+            && self.attack.depth == 0
+            && self.attack.owner == Some(actor)
+            && self.action_caster() == Some(actor)
+            && self
+                .current_action
+                .is_some_and(|a| a.kind == ActionKind::FollowUp)
+    }
+
     /// 返回显式命中类别或来源的默认类别。
     pub(super) fn hit_attack_type(&self, actor: UnitId) -> AttackType {
         self.damage_attack_type.unwrap_or_else(|| {
@@ -1708,6 +1763,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let retention = self.damage_retention(index)? * self.formula.retention(index);
         Ok(UnitResult {
             id: self.public_ids.unit(index),
+            unconverted_strength: self.formula.unconverted_strength(index, &self.units)?,
             weaknesses,
             dynamic_values,
             modifiers,
@@ -1728,6 +1784,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             remaining_distance: axis.map_or(0., |a| a.remaining),
             speed: axis.map_or(0., |a| a.speed),
             toughness: unit.toughness,
+            exo_toughness: unit.exo.current,
         })
     }
 

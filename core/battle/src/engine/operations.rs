@@ -17,6 +17,7 @@ pub(super) enum CastMode {
     Controlled(UnitId),
     Moment,
     Prepaid(u8),
+    UntargetedDeathRattle,
     ExtraTurn(Option<u8>),
     FreeUltimate,
     ExtraSkill,
@@ -25,7 +26,10 @@ pub(super) enum CastMode {
 impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
-            Self::FreeUltimate | Self::ExtraSkill | Self::Controlled(_) => 0,
+            Self::UntargetedDeathRattle
+            | Self::FreeUltimate
+            | Self::ExtraSkill
+            | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
     }
@@ -93,6 +97,21 @@ impl DecisionBuffers {
     }
 }
 
+impl Action {
+    /// 强制标记只约束施放时绑定的敌方主目标。分段重选由各自的窗口处理。
+    pub(crate) fn binds_enemy_at_cast(&self) -> bool {
+        matches!(
+            self.kind,
+            ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+        ) && !reselects_enemy(self)
+            && !self
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::WithScoredEnemy { manual: true, .. }))
+            && targets::has_bound_enemy_hit(&self.effects, 0)
+    }
+}
+
 /// 回合动作顶层的选敌点要暂停施放，等待手动提交或自动选敌。
 fn reselects_enemy(action: &Action) -> bool {
     action
@@ -107,6 +126,9 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::Damage {
+                target: AllEnemies, ..
+            }
+            | Effect::FormulaDamage {
                 target: AllEnemies, ..
             }
             | Effect::TraitDamage {
@@ -142,6 +164,7 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             | Effect::Repeat { effects, .. }
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
+            | Effect::JointAttack { effects }
             | Effect::AttackInstance { effects }
             | Effect::AttackSegment { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
@@ -897,19 +920,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn enqueue_death_rattle(
         &mut self,
         owner: UnitId,
-        source: UnitId,
+        source: Option<UnitId>,
         requested_action: &str,
     ) -> Result<(), String> {
         let action = Self::death_rattle_action_index(
             &self.units[owner.index()].spec.actions,
             requested_action,
         )?;
-        if !self.is_primary_enemy(owner, source) {
+        if source.is_some_and(|i| !self.is_primary_enemy(owner, i)) {
             trace!(
                 self,
                 "death_rattle_target_invalid",
                 owner,
-                Some(source),
+                source,
                 Some(requested_action),
                 None,
                 None
@@ -930,7 +953,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self,
             "death_rattle_queued",
             owner,
-            Some(source),
+            source,
             Some(requested_action),
             None,
             None
@@ -1295,14 +1318,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
         let s = &self.summons[i.0];
-        self.execute_action(
-            self.axes[s.axis].unit(),
-            s.action,
-            None,
-            Some(i),
-            CastMode::Normal,
-            None,
-        )
+        let owner = self.axes[s.axis].unit();
+        if self.units[owner.index()]
+            .modifiers
+            .delta(Property::SummonRequiresUncontrolledOwner)?
+            > 0.
+            && !self.can_rescue(owner)
+        {
+            return Ok(());
+        }
+        self.execute_action(owner, s.action, None, Some(i), CastMode::Normal, None)
     }
     fn execute_action(
         &mut self,
@@ -1519,7 +1544,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 群体额外战技没有主目标，跳过默认选敌。
         let segmented = action.next_target_segment(0).is_some()
             || slot.is_some_and(|id| self.charge_sequence(actor, id).is_some());
-        let primary_target = if segmented {
+        let primary_target = if segmented || mode == CastMode::UntargetedDeathRattle {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
             slot.and_then(|id| self.forced_primary(actor, id))
@@ -1533,6 +1558,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None => self.listeners.names.lookup(&action.id),
         };
         self.bound_target = if segmented
+            || mode == CastMode::UntargetedDeathRattle
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (assist
                 && !slot.is_some_and(|id| self.targets_allies(actor, id))

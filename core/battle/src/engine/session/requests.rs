@@ -56,7 +56,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     fn begin_extra_turn(
         &mut self,
         actor: UnitId,
-        selected: Option<(ActionId, &Action)>,
+        selected: Option<(ActionId, &Action, Option<UnitId>)>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
         self.phase = Phase::Boundary(InsertWindow::Open);
@@ -78,12 +78,18 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         if active
             && self.state.can_execute_request(actor)
-            && selected.is_none_or(|(slot, action)| {
+            && selected.is_none_or(|(slot, action, target)| {
                 self.state.units[actor.index()]
                     .spec
                     .actions
                     .still_binds(slot, action)
                     && self.state.affordable(actor, slot, CastMode::Normal)
+                    && (self
+                        .state
+                        .selection(actor, slot)
+                        .required_enemy_mark
+                        .is_none()
+                        || target.is_none_or(|i| self.state.accepts_primary(actor, slot, i)))
             })
         {
             self.state.extra_tier = 0;
@@ -109,10 +115,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
     pub(super) fn execute_request(
         &mut self,
-        request: Pending,
+        request: state::Ability,
         automatic: bool,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
+        let request = match request {
+            state::Ability::Phase(i) => return self.state.switch_phase(i),
+            state::Ability::Unit(p) => p,
+        };
         let actor = request.actor;
         if request.kind == RequestKind::InsertEffects {
             return self.state.execute_insert_effects(request);
@@ -202,7 +212,17 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     ..
                 }
         );
-        if !reselect && primary.is_some_and(|i| !self.state.selectable(actor, i)) {
+        let marked = self
+            .state
+            .selection(actor, action)
+            .required_enemy_mark
+            .is_some();
+        if !reselect
+            && primary.is_some_and(|i| {
+                !self.state.selectable(actor, i)
+                    || (marked && !self.state.accepts_primary(actor, action, i))
+            })
+        {
             trace!(
                 self.state,
                 "request_target_invalid",
@@ -216,7 +236,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if request.kind == RequestKind::ExtraTurn {
-            if !self.begin_extra_turn(actor, Some((action, skill)), cancel)? {
+            if !self.begin_extra_turn(actor, Some((action, skill, primary)), cancel)? {
                 return Ok(());
             }
         } else if !self.state.affordable(actor, action, mode) {
@@ -227,11 +247,20 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(());
         }
         // 先核对执行资格，作废的请求不推进随机流。
-        if reselect && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i)) {
-            primary = self
-                .state
-                .targets(actor, (&skill.id).into(), Target::EnemyRandomUniform)?
-                .next();
+        if reselect
+            && !primary.is_some_and(|i| {
+                self.state.is_primary_enemy(actor, i)
+                    && (!marked || self.state.accepts_primary(actor, action, i))
+            })
+        {
+            // 额外战技需要在施放前补齐绑定，否则空目标会按无主目标群攻处理。
+            primary = if marked {
+                self.state.marked_enemy(actor, action)
+            } else {
+                self.state
+                    .targets(actor, (&skill.id).into(), Target::EnemyRandomUniform)?
+                    .next()
+            };
             if primary.is_none() {
                 trace!(
                     self.state,
@@ -339,12 +368,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             } = request;
             #[cfg(feature = "diagnostics")]
             let action_id = &self.state.units[owner.index()].spec.actions.get(action).id;
-            if !self.state.is_primary_enemy(owner, source) {
+            if source.is_some_and(|i| !self.state.is_primary_enemy(owner, i)) {
                 trace!(
                     self.state,
                     "death_rattle_target_invalid",
                     owner,
-                    Some(source),
+                    source,
                     Some(action_id),
                     None,
                     None
@@ -358,14 +387,18 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 self.state,
                 "death_rattle_start",
                 owner,
-                Some(source),
+                source,
                 Some(action_id),
                 None,
                 None
             );
             // 登记时已确认该动作没有资源消耗或收益。
-            self.state
-                .act(owner, action, CastMode::Prepaid(0), Some(source))?;
+            let mode = if source.is_some() {
+                CastMode::Prepaid(0)
+            } else {
+                CastMode::UntargetedDeathRattle
+            };
+            self.state.act(owner, action, mode, source)?;
         }
         Ok(false)
     }

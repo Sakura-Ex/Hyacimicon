@@ -58,18 +58,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let summon = template.ok_or_else(|| format!("missing single-use summon {action:?}"))?;
-        self.enqueue_summon(owner, summon)
+        self.enqueue_summon(owner, summon, state::TargetPolicy::Normal)
     }
 
-    fn enqueue_summon(&mut self, owner: UnitId, summon: SummonId) -> Result<(), String> {
+    fn enqueue_summon(
+        &mut self,
+        owner: UnitId,
+        summon: SummonId,
+        target_policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         self.enqueue(Pending {
             actor: owner,
             summon: Some(summon),
             kind: RequestKind::FollowUp,
             action: Some(ActionId(0)),
             primary_target: None,
-            target_policy: state::TargetPolicy::Normal,
+            target_policy,
         })
+    }
+
+    fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {
+        if target.is_some_and(|i| {
+            actor == i || self.units[actor.index()].ally != self.units[i.index()].ally
+        }) {
+            return true;
+        }
+        let owner = self.memosprite_owner(actor).unwrap_or(actor);
+        !self.units[owner.index()]
+            .modifiers
+            .restricted(Permission::AdvanceOthers)
+            || target.is_some_and(|i| owner == self.memosprite_owner(i).unwrap_or(i))
     }
 
     /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
@@ -124,6 +142,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<(), String> {
+        if fraction > 0. && !self.allows_advance(_actor, Some(self.axes[axis].unit())) {
+            return Ok(());
+        }
         if self.axes[axis].dormant && self.axes[axis].speed == 0. {
             return Ok(());
         }
@@ -188,9 +209,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: crate::engine::EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.for_each_active(actor, effects, |state, effect| {
+        let mut paired = false;
+        self.for_each_active(actor, effects.iter().enumerate(), |state, (i, effect)| {
+            if std::mem::take(&mut paired) {
+                return Ok(());
+            }
+            if matches!(effect, Effect::AttackInstance { .. })
+                && matches!(
+                    effects.get(i + 1),
+                    Some(Effect::LinkedAttackInstance { .. })
+                )
+            {
+                paired = true;
+                return state.joint_attack(actor, action, &effects[i..i + 2]);
+            }
             state.apply_effect(actor, action, effect)
         })
+    }
+
+    fn joint_attack(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        let saved = self.joint_damage.replace((self.event_depth, Vec::new()));
+        let result = self.for_each_active(actor, effects, |state, effect| {
+            state.apply_effect(actor, action, effect)
+        });
+        self.joint_damage = saved;
+        result
     }
 
     pub(in crate::engine) fn target_scope(
@@ -362,6 +410,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let affects_speed = matches!(
             effect,
             Effect::AddModifier { .. }
+                | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
                 | Effect::RemoveModifier { .. }
@@ -371,6 +420,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::Speed { .. }
                 | Effect::SetLocalVariable { .. }
                 | Effect::SetDynamicValue { .. }
+                | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
                 | Effect::WithDynamicScope { .. }
@@ -397,7 +447,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    fn effect_step(
+    pub(super) fn effect_step(
         &mut self,
         affects_speed: bool,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -561,6 +611,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 immediate,
             } => self.deploy_single_use_summon(actor, id.into(), immediate)?,
+            Effect::ResumeSummon => {
+                let mut active = self.summons.iter().enumerate().filter(|(_, summon)| {
+                    let axis = &self.axes[summon.axis];
+                    axis.unit() == actor
+                        && axis.active(&self.units)
+                        && !matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+                });
+                if let Some((index, _)) = active.next() {
+                    if active.next().is_some() {
+                        return Err("resume requires one active permanent summon".into());
+                    }
+                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::ResumeSummon)?;
+                }
+            }
             Effect::ControlSummon {
                 ref id,
                 active,
@@ -601,7 +665,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
                 if immediate && active {
-                    self.enqueue_summon(actor, SummonId(index))?;
+                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::Normal)?;
                 }
             }
             Effect::DismissSummon => {
@@ -626,7 +690,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.unit_attack(actor, action, SkillAttack::Area { technique })?
             }
             Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
-            Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::GainPunchlines { amount } => {
+                self.gain_punchlines(Some(actor), action, amount)?
+            }
+            Effect::GainDynamicPunchlines { ref amount } => {
+                let gain = self.evaluate(actor, amount)?;
+                self.gain_punchlines(Some(actor), action, gain)?;
+            }
+            Effect::SpendPunchlines { amount, ref result } => {
+                let paid = self.independents.punchlines.floor().min(f64::from(amount));
+                self.independents.punchlines -= paid;
+                self.write_dynamic_value(actor, actor, result, paid)?;
+            }
             Effect::ExtraMoment { punchlines } => {
                 if !punchlines.is_finite()
                     || punchlines < 0.
@@ -703,6 +778,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::AdvanceMoment { fraction } => {
                 if !(0.0..=1.).contains(&fraction) {
                     return Err("invalid moment advance".into());
+                }
+                if !self.allows_advance(actor, None) {
+                    return Ok(());
                 }
                 let (index, axis) = self
                     .axes
@@ -1007,7 +1085,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 if self.ensure_attack(actor, action)? {
-                    self.trait_hit(actor, action, element, amount, target)?;
+                    self.with_damage_element(
+                        actor,
+                        action,
+                        DamageElement::Fixed { element },
+                        AttackType::Pursued,
+                        |state| {
+                            state.formula_hit(
+                                actor,
+                                action,
+                                amount,
+                                FinalFormulaType::ByBaseDamage,
+                                false,
+                                target,
+                            )
+                        },
+                    )?;
                 }
             }
             Effect::ElementalDamage {
@@ -1018,25 +1111,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 attack_type,
                 can_crit,
                 target,
+                ..
+            }
+            | Effect::FormulaDamage {
+                scale,
+                ref ratio,
+                ref flat,
+                element,
+                attack_type,
+                can_crit,
+                target,
+                ..
             } => {
+                let formula = match effect {
+                    Effect::FormulaDamage { final_formula, .. } => *final_formula,
+                    _ => FinalFormulaType::Default,
+                };
                 hits::validate_elemental_attack(attack_type)?;
                 if !self.ensure_attack(actor, action)? {
                     return Ok(());
                 }
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
-                    state.apply_effect(
-                        actor,
-                        action,
-                        &Effect::Damage {
-                            scale,
-                            ratio,
-                            flat,
-                            hits: 1,
-                            can_crit,
-                            target,
-                        },
-                    )
+                    state.formula_hit(actor, action, base, formula, can_crit, target)
                 })?;
             }
             Effect::DynamicDamage {
@@ -1096,6 +1194,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.end_segment(actor, action, opened)?;
                 }
             }
+            Effect::JointAttack { ref effects } => self.joint_attack(actor, action, effects)?,
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
@@ -1233,6 +1332,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.apply_to_context_target(actor, action, selected, 1, effects)?;
                 }
             }
+            Effect::ImplantRandomWeakness {
+                target,
+                ref modifiers,
+                missing_weight,
+                attached_weight,
+            } => self.implant_weakness(
+                actor,
+                action,
+                target,
+                modifiers,
+                missing_weight,
+                attached_weight,
+            )?,
             Effect::AddModifier {
                 ref id,
                 ref stacks,
@@ -1303,7 +1415,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::ActImmediately => self.make_unit_ready(actor)?,
             Effect::MakeTargetReady { target } => {
                 for recipient in self.targets(actor, action, target)? {
-                    self.make_unit_ready(recipient)?;
+                    if self.allows_advance(actor, Some(recipient)) {
+                        self.make_unit_ready(recipient)?;
+                    }
                 }
             }
             Effect::SetLocalVariable { id, ref value } => {
@@ -1395,7 +1509,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
-                self.heal_targets(actor, action, target, base)?;
+                self.heal_targets(actor, actor, action, target, base)?;
             }
             Effect::SetMemospriteHp { ref amount, target } => {
                 let points = self.evaluate(actor, amount)?;
@@ -1407,7 +1521,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::DynamicHeal { ref amount, target } => {
                 let base = self.evaluate(actor, amount)?;
-                self.heal_targets(actor, action, target, base)?;
+                self.heal_targets(actor, actor, action, target, base)?;
+            }
+            Effect::HealBy {
+                healer,
+                ref amount,
+                target,
+            } => {
+                let healer = self.expression_target(actor, healer)?;
+                let base = self.evaluate(actor, amount)?;
+                self.heal_targets(actor, healer, action, target, base)?;
             }
             Effect::ForceDefeatSelf => self.force_defeat_self(actor, action)?,
             Effect::SetHpFraction { fraction, target } => {
@@ -1549,6 +1672,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     {
                         continue;
                     }
+                    if !self.allows_advance(actor, Some(recipient)) {
+                        continue;
+                    }
                     self.advance_with_summons(recipient)?;
                     let Some(id) = after.filter(|_| {
                         self.units[recipient.index()]
@@ -1688,7 +1814,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 turns,
                 target,
             } => {
-                element.validate_dot()?;
                 self.for_each_effect_target(actor, action, target, |state, victim| {
                     for m in &mut state.units[victim.index()].modifiers.instances {
                         if m.dot_element() == Some(element) {
@@ -1712,9 +1837,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid detonation ratio".into());
-                }
-                if let Some(element) = element {
-                    element.validate_dot()?;
                 }
                 if ratio > 0. {
                     self.for_each_effect_target(actor, action, target, |state, victim| {
@@ -1960,15 +2082,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {
-                let attacker = match self.reaction {
-                    Some(Reaction::Received { recipient, source }) if recipient == actor => source,
-                    _ => {
-                        return Err(
+                let attacker =
+                    match self.reaction {
+                        Some(Reaction::Received {
+                            recipient, source, ..
+                        }) if recipient == actor => source,
+                        _ => return Err(
                             "request_counter requires the recipient's after_being_attacked event"
                                 .into(),
-                        )
-                    }
-                };
+                        ),
+                    };
                 let Source::Unit(attacker) = attacker else {
                     return Ok(());
                 };
@@ -1993,12 +2116,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
+            Effect::RequestUntargetedDeathRattle {
+                action: ref requested_action,
+            } => {
+                if !matches!(self.reaction,Some(Reaction::DeathRattle{recipient,..}) if recipient==actor)
+                {
+                    return Err(
+                        "untargeted death rattle requires the deceased unit's death_rattle event"
+                            .into(),
+                    );
+                }
+                self.enqueue_death_rattle(actor, None, requested_action)?;
+            }
             Effect::RequestDeathRattle {
                 action: ref requested_action,
             } => match self.reaction {
                 Some(Reaction::DeathRattle { recipient, source }) if recipient == actor => {
                     if let Source::Unit(unit) = source {
-                        self.enqueue_death_rattle(actor, unit, requested_action)?;
+                        self.enqueue_death_rattle(actor, Some(unit), requested_action)?;
                     } else {
                         #[cfg(feature = "diagnostics")]
                         self.emit(

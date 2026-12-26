@@ -246,6 +246,8 @@ struct UnitExpectation {
     #[serde(default, deserialize_with = "provided")]
     toughness: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
+    exo_toughness: Option<NumberExpectation>,
+    #[serde(default, deserialize_with = "provided")]
     alive: Option<bool>,
     #[serde(default, deserialize_with = "provided")]
     revivals_left: Option<u8>,
@@ -275,6 +277,7 @@ impl UnitExpectation {
             check_number(&self.ultimate_resource, balance, "ultimate_resource")?;
         }
         check_number(&self.toughness, actual.toughness, "toughness")?;
+        check_number(&self.exo_toughness, actual.exo_toughness, "exo_toughness")?;
         check_value(self.alive, actual.alive, "alive")?;
         check_value(self.revivals_left, actual.revivals_left, "revivals_left")
     }

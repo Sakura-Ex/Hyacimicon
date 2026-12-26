@@ -57,7 +57,7 @@ pub enum BattleEvent {
     AttackStart,
     /// 动作直接攻击在段内伤害前逐个通知首次选中的敌对目标。主体和来源为攻击者。
     BeforeAttackHit,
-    /// 一次敌对攻击首次命中该单位，读取本击防御属性之前。主体为受击者，来源为攻击者。
+    /// 其他单位的一次攻击首次命中该单位（含同阵营），读取本击防御属性之前。主体为受击者，来源为攻击者。
     BeforeBeingAttacked,
     /// 一段攻击的所有目标完成结算。
     AttackSegmentEnd,
@@ -67,16 +67,18 @@ pub enum BattleEvent {
     AfterAttack,
     /// 整次攻击收尾一次，携带原主目标和累计命中名单。
     AttackCompleted,
-    /// 敌对攻击收尾时，实际受击且仍存活的单位响应。
+    /// 其他单位的攻击收尾时，实际受击且仍存活的单位响应，包含同阵营直接命中。
     AfterBeingAttacked,
     /// 敌方一次攻击命中存活前台角色后通知一次，排除忆灵。主体为攻击者。
     AfterFrontCharacterAttacked,
     /// 敌方一次攻击命中存活前台目标后通知一次，包含前台忆灵。主体为攻击者。
     AfterFrontTargetAttacked,
-    /// 灼烧自然跳伤前分派，此时还未读取目标防御。
+    /// 技能或击破灼烧自然跳伤及引爆前分派。主体为受伤目标，来源为灼烧施加者。
     BeforeBurnDamage,
     /// 技能持续伤害自然跳伤前，含灼烧。
     BeforeDotDamage,
+    /// 持续伤害扣盾扣血前通知原目标，含引爆、即时和击破持续伤害，排除分摊。
+    BeforeDotHit,
     /// 动作的所有直接攻击结束后、结算动作收益前，按首次预告顺序逐个通知敌方目标。
     /// 同一施放跨段、跨攻击实例去重，包含弹射候选和等待转阶段的目标。
     /// 已退场目标、召唤物代行和监听器派生的攻击不计。来源是施放者，目标是原敌人实例。
@@ -97,8 +99,12 @@ pub enum BattleEvent {
     Hit,
     /// 韧性从正值扣至零时分派。
     Break,
+    /// 每条额外韧性归零后、计算本次击破伤害前派发。主体是被击破者。
+    ExoBreak,
     /// 本次削韧已足以击破，在计算击破伤害和写入破韧状态前触发。
     BeforeBreak,
+    /// 敌人实际恢复韧性后、开放插入窗口前派发。主体和目标均为恢复者。
+    ToughnessRecovered,
     /// 实际扣血后由本人响应，此时生命可以暂时为零。
     HpLost,
     /// 受击者自身响应后通知其他监听者，保留原攻击来源和受击目标。
@@ -132,6 +138,8 @@ pub enum BattleEvent {
     SkillPointsGained,
     /// 消耗战技点，主体是执行者，金额取实付点数的绝对值。
     SkillPointsSpent,
+    /// 我方共享笑点增加。全场监听，单位提供时 EventSource 指向提供者。
+    PunchlinesGained,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
     /// 关联计时条自然到期，主体为持有者。用 [Trigger::on_timer] 指定要监听的键。
@@ -163,6 +171,8 @@ pub enum BattleEvent {
     /// 旁观者在一次攻击首次实际命中敌对目标前响应，主体为攻击者，目标为当次落点。
     /// 弹射与齐射只通知已选中的受击者。受击者自身的响应由 BeforeBeingAttacked 处理。
     BeforeFirstHit,
+    /// 每组攻击首次命中各敌对目标前分派。AttackFinish 后再次命中同一目标会重新分派。
+    BeforeGroupHit,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
@@ -186,7 +196,8 @@ pub enum EventValue {
     TargetCount,
     /// 本次攻击及其附伤的累计结算量，含溢出，排除派生真实伤害。
     AttackDamage,
-    /// UnitAttacked 收尾时该目标本组累计扣盾前伤害，排除真实伤害。
+    /// 伤害事件读取本次结算后该目标的累计扣盾前伤害，联合攻击跨出手者累计。
+    /// UnitAttacked 沿用单次攻击分组的总量。普通攻击累计排除派生真伤，独立伤害取本击。
     TargetAttackDamage,
     /// 本次攻击已实际扣除的敌方韧性，逐目标截去溢出。
     ToughnessLoss,
@@ -196,8 +207,10 @@ pub enum EventValue {
     ShieldAbsorbed,
     /// 本层增加、击破时吸收或到期时移除的盾量。
     ShieldAmount,
-    /// 本次能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
+    /// 本次笑点、能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
     ResourceAmount,
+    /// 本次笑点增加后的总量，嵌套结算保留外层快照。
+    PunchlineTotal,
     /// 本次经过的行动值。
     ElapsedAv,
     /// 实际扣血，含伤害、耗血和开场直接扣血。
@@ -235,6 +248,12 @@ pub enum EventFlag {
     HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。
     Lethal,
+    /// 当前伤害处于联合攻击范围内。
+    JointAttack,
+    /// 当前目标承接的分摊份额。原受击者保留的伤害不带此标记。
+    SharedDamage,
+    /// 当前伤害带有灼烧标记，包含被视为灼烧的风属性奥迹。
+    BurnDamage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,6 +285,7 @@ impl BattleEvent {
         matches!(
             self,
             Self::TimeAdvanced
+                | Self::PunchlinesGained
                 | Self::BattleStart
                 | Self::WaveStart
                 | Self::EnemyReinforced
@@ -436,6 +456,10 @@ pub enum InsertAbilityPriority {
     HealSelf = super::priority::InsertAbility::HealSelf as u32,
     /// 救援队友，包括群体治疗。
     HealAlly = super::priority::InsertAbility::HealAlly as u32,
+    /// 敌人入场战吼。
+    EnemyBattleCry = super::priority::InsertAbility::EnemyBattleCry as u32,
+    /// 敌人阶段切换。
+    EnemyChangeState = super::priority::InsertAbility::EnemyChangeState as u32,
     /// 自身增益。
     BuffSelf = super::priority::InsertAbility::BuffSelf as u32,
     /// 角色本人插入攻击。
@@ -444,6 +468,8 @@ pub enum InsertAbilityPriority {
     BuffAlly = super::priority::InsertAbility::BuffAlly as u32,
     /// 使队友发动攻击。
     AllyAttack = super::priority::InsertAbility::AllyAttack as u32,
+    /// 敌方自身状态变化。
+    EnemyBuffSelf = super::priority::InsertAbility::EnemyBuffSelf as u32,
     /// 敌方本人插入攻击。
     EnemyAttack = super::priority::InsertAbility::EnemyAttack as u32,
     /// 未分类的插入能力。
@@ -463,7 +489,7 @@ pub enum InsertPermission {
 }
 
 /// 插入能力的排序键和纯效果权限，按执行者与能力 ID 分别登记。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct InsertAbilityRule {
@@ -472,6 +498,12 @@ pub struct InsertAbilityRule {
     /// 纯效果检查施放者的方式，默认要求可以行动。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub permission: InsertPermission,
+    /// 纯效果在出队和开始通知后复查的条件。持续监听还在申请时检查，届时可能尚未选人。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub condition: Option<Condition>,
     /// 已绑定的主目标后来被限制指定时仍可执行。初次选人、邻位选择和死亡检查沿用原规则。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub keep_unselectable_target: bool,
@@ -551,6 +583,7 @@ impl Mechanics {
             .or_insert(InsertAbilityRule {
                 priority,
                 permission: InsertPermission::default(),
+                condition: None,
                 keep_unselectable_target: false,
             })
     }

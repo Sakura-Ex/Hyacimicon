@@ -1,6 +1,6 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::*;
-use crate::{expression::Expression, modifiers::ModifierDefinition};
+use crate::{dynamic_scope::DynamicScope, expression::Expression, modifiers::ModifierDefinition};
 
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
@@ -83,6 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Property::Conversion { .. }
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
+                        | Property::BaseDamageDot(_)
                         | Property::CappedBleed { .. }
                 )
             })
@@ -153,7 +154,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(super) fn add_modifier(
+    pub(in crate::engine) fn add_modifier(
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
@@ -186,8 +187,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut values = self.modifier_values(actor, id, definition)?;
         use crate::modifiers::{HealingTrigger, StackMode};
         let mut healing = None;
+        let mut delay = None;
         for &(property, base) in &values {
             let trigger = match property {
+                Property::DelayOnApplication => {
+                    if !base.is_finite() || base < 0. || delay.replace(base).is_some() {
+                        return Err(format!("invalid action delay for {id}"));
+                    }
+                    continue;
+                }
                 Property::PeriodicHealing => {
                     if !definition.lifetime.as_ref().is_some_and(|life| {
                         life.event == BattleEvent::NormalTurnStartEnd
@@ -274,17 +282,48 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.prepare_speed(recipient, definition.uses_base_speed())?;
             }
-            let snapshot = match dot {
-                Some((element, ratio)) => Some(
-                    match self
-                        .effect_modifiers(recipient, summon)
+            let snapshot = if let Some((element, change)) = dot {
+                let prior = if definition.stack_mode == StackMode::Independent {
+                    None
+                } else {
+                    self.effect_modifiers(recipient, summon)
                         .dot_snapshot(key, actor)
+                        .cloned()
+                };
+                Some(if let Some(mut snapshot) = prior {
+                    if let (
+                        Some(attacker),
+                        Expression::ScopedVariable {
+                            scope: DynamicScope::TaskTemplate,
+                            ..
+                        },
+                    ) = (&snapshot.attacker, &change.value)
                     {
-                        Some(snapshot) => snapshot.clone(),
-                        None => self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?,
-                    },
-                ),
-                None => None,
+                        snapshot.base_per_stack = Self::dot_base_per_stack(
+                            element,
+                            attacker.attack,
+                            self.evaluate(actor, &change.value)?,
+                        )?;
+                    }
+                    snapshot
+                } else {
+                    let value = self.evaluate(actor, &change.value)?;
+                    if matches!(change.property, Property::BaseDamageDot(_)) {
+                        if !value.is_finite() || value < 0. {
+                            return Err("invalid base DOT damage".into());
+                        }
+                        crate::modifiers::DotSnapshot {
+                            source: actor,
+                            element,
+                            base_per_stack: value,
+                            attacker: None,
+                        }
+                    } else {
+                        self.capture_dot(actor, element, value)?
+                    }
+                })
+            } else {
+                None
             };
             if summon.is_none()
                 && contributions
@@ -314,9 +353,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             instance.healing = healing.map(|(snapshot, trigger)| {
                 Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
             });
+            let serial = instance.serial;
             let _count = instance.state.stacks;
+            if let Some(fraction) = delay {
+                if let Some(axis) = self.effect_axis(recipient, target) {
+                    self.shift_axis(actor, action, axis, -fraction, false, summon)?;
+                }
+            }
             if self.has_status_links() && summon.is_none() {
-                self.update_status_links(recipient, key, Some(actor))?;
+                self.update_status_links(recipient, key, Some(serial))?;
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
@@ -498,9 +543,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::One(Some(from)))?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
-        self.units[to.index()].modifiers.install(None, instance);
+        let serial = self.units[to.index()].modifiers.install(None, instance);
         if self.has_status_links() {
-            self.update_status_links(to, key, Some(actor))?;
+            self.update_status_links(to, key, Some(serial))?;
         }
         if definition.tracks_hp() {
             self.refresh_modified_hp(to)?;
@@ -582,7 +627,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 以本场编号移除选定来源的状态，按需同步链接、生命上限和诊断记录。
-    pub(super) fn remove_modifier_from_targets(
+    pub(in crate::engine) fn remove_modifier_from_targets(
         &mut self,
         _actor: UnitId,
         key: ModifierId,

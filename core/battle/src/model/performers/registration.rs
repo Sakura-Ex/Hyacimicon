@@ -26,6 +26,15 @@ pub struct ActionEnd(pub ActionKind);
 pub struct Punchlines(pub f64);
 #[derive(Clone, Copy)]
 pub struct Banger(pub f64);
+/// 本次回合计时结束时同一实例到期的好活当赏总量。
+#[derive(Clone, Copy)]
+pub struct BangerExpired(pub f64);
+/// 能量恢复效率生效后的单次正向回能。实际入账量为总量减去溢出。
+#[derive(Clone, Copy)]
+pub struct Energy {
+    pub amount: f64,
+    pub overflow: f64,
+}
 #[derive(Clone, Copy)]
 pub struct Spent(pub u8);
 /// 控制来源和目标的阵营。
@@ -128,6 +137,14 @@ pub enum Rule<'a> {
     UnitCast(&'a dyn OnUnit<Cast>),
     Punchlines(&'a dyn OnUnit<Punchlines>),
     Banger(&'a dyn OnUnit<Banger>),
+    Energy(&'a dyn OnUnit<Energy>),
+    /// 从参演编号更小的队员取得其本次好活当赏的指定比例。
+    /// 额外奖励按转入量计算，独立入账，原队员仅扣除转入量。
+    TransferBanger {
+        fraction: f64,
+        bonus: f64,
+    },
+    BangerExpired(&'a dyn OnUnit<BangerExpired>),
     Spent(&'a dyn OnUnit<Spent>),
     Control(&'a dyn OnUnit<Control>),
     /// 敌方补位或换波后，用连携行动接续尚未打完的攻击。

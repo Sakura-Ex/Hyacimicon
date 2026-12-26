@@ -514,3 +514,117 @@ fn resource_maps_preserve_thresholds_and_reject_duplicate_owners() {
         .unwrap_err()
         .contains(expected));
 }
+
+#[test]
+fn both_sides_observe_shared_punchlines_even_without_a_moment_axis() {
+    let mut s = scene(vec![
+        Effect::GainPunchlines { amount: 7. },
+        Effect::GainPunchlines { amount: 0. },
+    ]);
+    let enemy = UnitId(2);
+    s.mechanics.register_trigger(hook(
+        enemy,
+        BattleEvent::BattleStart,
+        vec![Effect::GainPunchlines { amount: 13. }],
+    ));
+    for owner in [UnitId(0), enemy] {
+        s.mechanics.register_trigger(hook(
+            owner,
+            BattleEvent::PunchlinesGained,
+            vec![
+                reward(1.),
+                record("delta", EventValue::ResourceAmount),
+                record("total", EventValue::PunchlineTotal),
+            ],
+        ));
+    }
+    s.mechanics.register_trigger(hook(
+        UnitId(1),
+        BattleEvent::PunchlinesGained,
+        vec![Effect::DynamicEnergy {
+            target: Target::EventSource,
+            amount: E::Event {
+                field: EventValue::ResourceAmount,
+            },
+        }],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    for (id, energy) in [(UnitId(0), 9.), (enemy, 15.)] {
+        let u = state(&r, id);
+        close(u.energy, energy);
+        close(u.dynamic_values[&"delta".into()], 7.);
+        close(u.dynamic_values[&"total".into()], 20.);
+    }
+}
+#[test]
+fn nested_punchlines_keep_the_outer_total() {
+    let mut s = scene(vec![Effect::GainPunchlines { amount: 3. }]);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..hook(
+            UnitId(2),
+            BattleEvent::PunchlinesGained,
+            vec![
+                Effect::GainPunchlines { amount: 2. },
+                record("outer", EventValue::PunchlineTotal),
+            ],
+        )
+    });
+    s.mechanics.register_trigger(hook(
+        UnitId(1),
+        BattleEvent::PunchlinesGained,
+        vec![Effect::DynamicEnergy {
+            target: Target::SelfUnit,
+            amount: E::Event {
+                field: EventValue::PunchlineTotal,
+            },
+        }],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).dynamic_values[&"outer".into()], 3.);
+    close(state(&r, UnitId(1)).energy, 8.);
+}
+
+#[test]
+fn spending_punchlines_records_whole_points_and_refunds_through_the_shared_event() {
+    for (initial, taken, total) in [(0., 0., 1.), (2.5, 2., 5.5), (5., 3., 9.)] {
+        let mut s = scene(vec![
+            Effect::GainPunchlines { amount: initial },
+            Effect::SpendPunchlines {
+                amount: 3,
+                result: "paid".into(),
+            },
+            Effect::GainDynamicPunchlines {
+                amount: E::Multiply {
+                    left: num(2.).into(),
+                    right: E::Variable { key: "paid".into() }.into(),
+                },
+            },
+            Effect::GainPunchlines { amount: 1. },
+        ]);
+        s.mechanics.register_trigger(hook(
+            UnitId(2),
+            BattleEvent::PunchlinesGained,
+            vec![reward(1.), record("total", EventValue::PunchlineTotal)],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).dynamic_values[&"paid".into()], taken);
+        let listener = state(&r, UnitId(2));
+        close(listener.energy, if taken > 0. { 3. } else { 1. });
+        close(listener.dynamic_values[&"total".into()], total);
+    }
+}
+#[test]
+fn spending_from_an_empty_pool_overwrites_a_previous_result() {
+    let spend = Effect::SpendPunchlines {
+        amount: 1,
+        result: "paid".into(),
+    };
+    let s = scene(vec![
+        Effect::GainPunchlines { amount: 1. },
+        spend.clone(),
+        spend,
+    ]);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).dynamic_values[&"paid".into()], 0.);
+}

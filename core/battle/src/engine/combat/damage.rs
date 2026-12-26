@@ -7,11 +7,51 @@ pub(in crate::engine) use segment::DamageBatch;
 
 enum DamageOrigin {
     Direct,
-    Additional { counts_as_hit: bool },
-    Shared,
+    Additional {
+        counts_as_hit: bool,
+    },
+    /// 保留原目标，后续回调使其退场时一并取消旧生命的分摊。
+    Shared(UnitId),
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 按攻击者与受击者之间的状态来源，计算额外易伤和减伤后保留的比例。
+    fn pair_modifiers(&self, actor: Option<UnitId>, victim: UnitId) -> (f64, f64) {
+        let mut vulnerability = 0.;
+        let mut retention = 1.;
+        let Some(actor) = actor else {
+            return (vulnerability, retention);
+        };
+        let mut challenged = false;
+        for mark in &self.units[actor.index()].modifiers.instances {
+            if mark.state.source == victim {
+                for &(property, value) in &mark.values {
+                    if property == Property::VulnerabilityToSource {
+                        challenged = true;
+                        vulnerability += value * f64::from(mark.state.stacks);
+                    }
+                }
+            }
+        }
+        let book = &self.units[victim.index()].modifiers;
+        for mark in &book.instances {
+            for &(property, value) in &mark.values {
+                match property {
+                    Property::VulnerabilityFromSource if mark.state.source == actor => {
+                        vulnerability += value * f64::from(mark.state.stacks);
+                    }
+                    Property::ReductionOutsideTaunt
+                        if !challenged && !book.reduction_disabled() =>
+                    {
+                        retention *= 1. - value;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (vulnerability, retention)
+    }
+
     /// 将目标面板与当前状态合成同一个易伤乘区。
     fn target_vulnerability(&self, victim: UnitId, is_break: bool) -> Result<f64, String> {
         let defender = &self.units[victim.index()];
@@ -204,6 +244,20 @@ impl<F: DamageFormula> State<'_, F> {
                 attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
                 let regarded = self.regarded_hit_attack_type(actor, attack_type);
                 let modifiers = &self.units[actor.index()].modifiers;
+                if self.has_slow_crit
+                    && can_crit
+                    && direct
+                    && self.attack.owner == Some(actor)
+                    && self
+                        .current_action
+                        .is_some_and(|a| matches!(a.kind, ActionKind::Skill | ActionKind::Ultimate))
+                    && self.units[victim.index()].modifiers.slowed()
+                {
+                    attacker.crit_rate +=
+                        modifiers.delta(Property::SkillOrUltimateCritRateAgainstSlowed)?;
+                    attacker.crit_damage +=
+                        modifiers.delta(Property::SkillOrUltimateCritDamageAgainstSlowed)?;
+                }
                 if direct
                     && self.attack.owner == Some(actor)
                     && self
@@ -212,8 +266,29 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
                 }
-                attacker.damage_bonus +=
-                    modifiers.bonus_against_dot(&self.units[victim.index()].modifiers)?;
+                attacker.damage_bonus += modifiers.sum_matching(|property| match property {
+                    Property::DamageBonusAgainstDot(element) => {
+                        self.units[victim.index()].modifiers.has_dot(element)
+                    }
+                    Property::DamageBonusAtWeaknessCount { minimum } => {
+                        self.weakness_count(victim) >= u32::from(minimum)
+                    }
+                    Property::DamageBonusAgainstWeakness(element) => {
+                        let natural = self
+                            .input
+                            .mechanics
+                            .natural_weaknesses
+                            .get(&victim_id)
+                            .map_or(&[][..], Vec::as_slice);
+                        self.weakness_override(victim).is_some()
+                            || self.matches_weakness(victim, element, natural)
+                    }
+                    _ => false,
+                })?;
+                let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
+                if ignore != 0. {
+                    attacker.defense_ignore += ignore * f64::from(self.weakness_count(victim));
+                }
                 let ultimate =
                     attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
                 if can_crit {
@@ -227,7 +302,9 @@ impl<F: DamageFormula> State<'_, F> {
                         modifiers.delta(Property::UltimateResistancePenetration)?;
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
-                if attack_type == AttackType::Insert || regarded == Some(AttackType::Insert) {
+                let insert =
+                    attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
+                if insert {
                     // 直接伤害本身算命中，附加伤害按 counts_as_hit 判定。
                     if (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor) {
                         self.attack.insert_hit = true;
@@ -244,22 +321,27 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let (mut input, retention) =
                     self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
+                let received_follow_up = insert || self.implicit_follow_up(actor);
+                if received_follow_up {
+                    let target = &self.units[victim.index()].modifiers;
+                    input.vulnerability += target.delta(Property::InsertVulnerability)?;
+                    input.crit_damage += target.delta(Property::InsertCritDamageTaken)?;
+                }
                 if ultimate {
                     input.vulnerability += self.units[victim.index()]
                         .modifiers
                         .delta(Property::UltimateVulnerability)?;
                 }
-                let basic = direct
-                    && self.attack.owner == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| a.kind == ActionKind::Basic);
+                let direct_action = self
+                    .current_action
+                    .filter(|_| direct && self.attack.owner == Some(actor))
+                    .map(|a| a.kind);
                 let mut result = self.calculate_damage(HitContext {
                     actor,
                     victim,
                     action,
                     kind: HitKind::Attack(attack_type),
-                    basic,
+                    direct_action,
                     input,
                     retention,
                     factor,
@@ -279,6 +361,13 @@ impl<F: DamageFormula> State<'_, F> {
                             &attacker,
                             state.damage_element,
                         )?;
+                        if received_follow_up {
+                            let recipient = &state.units[target.index()].modifiers;
+                            input.vulnerability +=
+                                recipient.delta(Property::InsertVulnerability)?;
+                            input.crit_damage +=
+                                recipient.delta(Property::InsertCritDamageTaken)?;
+                        }
                         if ultimate {
                             input.vulnerability += state.units[target.index()]
                                 .modifiers
@@ -295,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
                             victim: target,
                             action,
                             kind: HitKind::Attack(attack_type),
-                            basic,
+                            direct_action,
                             input,
                             retention,
                             factor: factor * crit * hit.lucky_multiplier.unwrap_or(1.),
@@ -384,6 +473,16 @@ impl<F: DamageFormula> State<'_, F> {
         Vec::new()
     }
 
+    fn barrier_blocks(&self, victim: UnitId, kind: HitKind) -> Result<bool, String> {
+        Ok(
+            !matches!(kind, HitKind::Attack(AttackType::Dot) | HitKind::BreakDot)
+                && self.units[victim.index()]
+                    .modifiers
+                    .delta(Property::BlockDamageExcludeDot)?
+                    > 0.,
+        )
+    }
+
     /// 分摊产生独立扣盾与损血事件，保留原攻击来源，不增加命中和选中次数。
     pub(in crate::engine) fn split_hit(
         &mut self,
@@ -400,6 +499,12 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
+        if self.barrier_blocks(
+            victim,
+            HitKind::Attack(self.source_attack_type(source.into())),
+        )? {
+            return Ok(());
+        }
         let mut shares = self.damage_distribution(victim);
         let mut remaining = 1.0_f64;
         for (target, ratio) in &mut shares {
@@ -414,12 +519,8 @@ impl<F: DamageFormula> State<'_, F> {
                     source.into(),
                     target,
                     action,
-                    DamageResult {
-                        amount,
-                        critical: hit.critical,
-                        lucky_multiplier: hit.lucky_multiplier,
-                    },
-                    DamageOrigin::Shared,
+                    DamageResult { amount, ..*hit },
+                    DamageOrigin::Shared(victim),
                 )?;
             }
         }
@@ -510,6 +611,28 @@ impl<F: DamageFormula> State<'_, F> {
         {
             for m in &self.units[victim.index()].modifiers.instances {
                 let id = m.state.id;
+                if self.tracked_group_marks.contains(&id) {
+                    let kind = self.hit_attack_type(actor);
+                    let alias = self.regarded_hit_attack_type(actor, kind);
+                    let follow_up = kind == AttackType::Insert
+                        || alias == Some(AttackType::Insert)
+                        || self.implicit_follow_up(actor);
+                    let regular = kind == AttackType::Ultimate
+                        || alias == Some(AttackType::Ultimate)
+                        || (self.acting_unit() == Some(actor)
+                            && self.current_action.is_some_and(|a| {
+                                matches!(
+                                    a.kind,
+                                    ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+                                )
+                            }));
+                    for (matches, is_follow_up) in [(regular, false), (follow_up, true)] {
+                        let mark = (m.state.source, id, is_follow_up);
+                        if matches && !self.attack.group_marks.contains(&mark) {
+                            self.attack.group_marks.push(mark);
+                        }
+                    }
+                }
                 if self.modifier_index[id].definition.is_some()
                     && !self.attack.hit_modifiers.contains(&id)
                 {
@@ -532,9 +655,7 @@ impl<F: DamageFormula> State<'_, F> {
             attack.target_count = self.attack.targets.len();
         }
         if let Some(segment) = &mut self.attack.segment_targets {
-            if self.units[actor.index()].ally != self.units[victim.index()].ally
-                && !segment.iter().any(|&(i, _)| i == victim)
-            {
+            if actor != victim && !segment.iter().any(|&(i, _)| i == victim) {
                 segment.push((victim, 0.));
             }
         }
@@ -574,6 +695,15 @@ impl<F: DamageFormula> State<'_, F> {
     fn attack_stats(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor.index()].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
+        if self.memosprite_owner(actor).is_some()
+            || self
+                .current_summon
+                .is_some_and(|id| self.axes[self.summons[id.0].axis].unit() == actor)
+        {
+            stats.damage_bonus += self.units[actor.index()]
+                .modifiers
+                .delta(Property::SummonDamageBonus)?;
+        }
         stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
         stats.defense_ignore = self.attack_defense_ignore(actor)?;
         stats.resistance_penetration = self.resistance_penetration(actor, element)?;
@@ -644,7 +774,8 @@ impl<F: DamageFormula> State<'_, F> {
             Some(element) => self.element_resistance(victim, element, false)?,
             None => unit.spec.stats.resistance,
         };
-        let retention = self.incoming_retention(victim)?;
+        let (pair_bonus, pair_retention) = self.pair_modifiers(actor, victim);
+        let retention = self.incoming_retention(victim)? * pair_retention;
         let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.level,
@@ -652,11 +783,12 @@ impl<F: DamageFormula> State<'_, F> {
             defense_reduction: attacker.defense_reduction
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
             defense_ignore: attacker.defense_ignore,
-            resistance: self.resistance(victim, resistance)?,
+            resistance: self.resistance(victim, resistance, element)?,
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus
                 + unit.modifiers.delta(Property::DamageBonusTaken)?,
             vulnerability: self.target_vulnerability(victim, false)?
+                + pair_bonus
                 + match actor {
                     Some(i) => self.total(i, Attribute::OutgoingVulnerability)?,
                     None => 0.,
@@ -670,13 +802,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// Apply damage and route hit and death callbacks using the current hit classification.
+    /// 返回屏障判定后、护盾吸收前的伤害，供独立攻击逐目标报告。
     pub(in crate::engine) fn resolve_hit(
         &mut self,
         actor: Source,
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
-    ) -> Result<(), String> {
+    ) -> Result<f64, String> {
         self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
     }
 
@@ -687,14 +820,45 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
-    ) -> Result<(), String> {
+    ) -> Result<f64, String> {
         let (context, broken) = self.apply_hit(actor, victim, action, hit, origin)?;
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
         let result = self.settle_hp_loss(victim, context, action, &broken);
         self.damage_element = active_element;
         self.damage_attack_type = active_attack_type;
-        result
+        result?;
+        Ok(context
+            .damage()
+            .ok_or("missing resolved damage report")?
+            .amount)
+    }
+
+    /// 在原始持续伤害扣血前通知监听者，分摊份额不重复派发。
+    pub(in crate::engine) fn before_dot_hit(
+        &mut self,
+        source: Source,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+    ) -> Result<bool, String> {
+        let event = BattleEvent::BeforeDotHit;
+        if !self.listeners.observes(event) {
+            return Ok(true);
+        }
+        let lives = self.units[victim.index()].revivals_left;
+        self.dispatch_event(
+            event,
+            Some(victim.into()),
+            Some(action),
+            None,
+            EventContext {
+                source: Some(source),
+                target: Some(victim),
+                change: EventResult::None,
+            },
+        )?;
+        let target = &self.units[victim.index()];
+        Ok(target.alive() && target.revivals_left == lives)
     }
 
     fn apply_hit(
@@ -705,16 +869,15 @@ impl<F: DamageFormula> State<'_, F> {
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
-        let (mut report, broken) = self.apply_damage(
-            HitKind::Attack(self.source_attack_type(actor)),
-            actor,
-            victim,
-            action,
-            hit,
-        )?;
+        let kind = self.source_attack_type(actor);
+        let (mut report, broken) =
+            self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
         match origin {
             DamageOrigin::Direct => {}
-            DamageOrigin::Shared => report.counts_as_hit = false,
+            DamageOrigin::Shared(_) => {
+                report.shared = true;
+                report.counts_as_hit = false;
+            }
             DamageOrigin::Additional { counts_as_hit } => {
                 // 收尾等监听器处于更深的事件层，父攻击由触发事件携带。
                 report.attack = report.attack.or_else(|| self.event.attack_snapshot());
@@ -757,7 +920,10 @@ impl<F: DamageFormula> State<'_, F> {
             ),
         };
         let defense = self.effective_defense(victim)?;
+        let (pair_bonus, pair_retention) = self.pair_modifiers(Some(actor), victim);
+        let retention = retention * pair_retention;
         let mut vulnerability = self.target_vulnerability(victim, true)?
+            + pair_bonus
             + self.total(actor, Attribute::OutgoingVulnerability)?;
         let periodic = matches!(phase, BreakPhase::Periodic) && element.supports_dot();
         if periodic {
@@ -772,9 +938,16 @@ impl<F: DamageFormula> State<'_, F> {
             defense_reduction: self.total(actor, Attribute::DefenseReduction)?
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
             defense_ignore: self.attack_defense_ignore(actor)?,
-            resistance: self.resistance(victim, resistance)?,
+            resistance: self.resistance(victim, resistance, Some(element))?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
-            damage_bonus: 0.0,
+            damage_bonus: if matches!(phase, BreakPhase::Super(_)) {
+                0.
+            } else {
+                self.units[actor.index()]
+                    .modifiers
+                    .delta(Property::BreakDamageBonus)?
+                    .max(-1.)
+            },
             vulnerability,
             toughness_broken: broken,
             damage_reduction: 0.0,
@@ -791,7 +964,7 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 action,
                 kind,
-                basic: false,
+                direct_action: None,
                 input,
                 retention,
                 factor: match phase {
@@ -857,6 +1030,21 @@ impl<F: DamageFormula> State<'_, F> {
         {
             amount = 0.;
         }
+        if amount > 0. && self.barrier_blocks(victim, kind)? {
+            amount = 0.;
+            // 收尾附伤由更深一层的监听器执行，事件携带所属攻击的编号。
+            let in_group = self.attack_snapshot().is_some()
+                || self
+                    .event
+                    .attack_snapshot()
+                    .zip(self.attack.snapshot)
+                    .is_some_and(|(event, frame)| event.id == frame.id);
+            if (matches!(actor, Source::Axis(_)) || in_group && actor.unit() == self.attack.owner)
+                && !self.attack.blocked_targets.contains(&victim)
+            {
+                self.attack.blocked_targets.push(victim);
+            }
+        }
         let target = &mut self.units[victim.index()];
         let (absorbed, broken) = target.shields.absorb(amount);
         let incoming = amount - absorbed;
@@ -886,7 +1074,7 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             match kind {
                 HitKind::Attack(_) => "damage",
-                HitKind::Break => "break_damage",
+                HitKind::Break | HitKind::BreakDot => "break_damage",
                 HitKind::SuperBreak => "super_break_damage",
             },
             actor,
@@ -919,6 +1107,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.occupy_from_damage(actor, victim, hp_loss, rule.loss_ratio);
             }
         }
+        let mut target_total = amount;
         // 逐目标收尾计入同次攻击引爆的持续伤害，整次攻击统计沿用原口径。
         // 两者都排除派生真伤，嵌套攻击使用独立的攻击帧。
         if !matches!(kind, HitKind::Attack(AttackType::TrueDamage))
@@ -936,6 +1125,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .and_then(|targets| targets.iter_mut().find(|(i, _)| *i == victim))
             {
                 *total = finite(*total + amount, "target attack damage")?;
+                target_total = *total;
             }
             if !matches!(kind, HitKind::Attack(AttackType::Dot)) {
                 if let Some(snapshot) = self.attack.snapshot.as_mut() {
@@ -943,6 +1133,22 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
+        let joint = if let Some((_, targets)) = self
+            .joint_damage
+            .as_mut()
+            .filter(|(depth, _)| *depth == self.event_depth)
+        {
+            if let Some((_, sum)) = targets.iter_mut().find(|(id, _)| *id == victim) {
+                *sum = finite(*sum + amount, "joint target damage")?;
+                target_total = *sum;
+            } else {
+                targets.push((victim, amount));
+                target_total = amount;
+            }
+            true
+        } else {
+            false
+        };
         self.mark_reporter_hit(actor, victim, action)?;
         let attack_type = match kind {
             HitKind::Attack(kind) => Some((
@@ -951,12 +1157,16 @@ impl<F: DamageFormula> State<'_, F> {
                     .unit()
                     .and_then(|i| self.regarded_hit_attack_type(i, kind)),
             )),
-            HitKind::Break | HitKind::SuperBreak => None,
+            HitKind::Break | HitKind::BreakDot | HitKind::SuperBreak => None,
         };
         Ok((
             DamageReport {
+                target_total,
+                joint,
                 attack: self.attack_snapshot(),
                 additional: false,
+                shared: false,
+                burn: hit.burn,
                 counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),
                 dot_element: match kind {
                     HitKind::Attack(AttackType::Dot) => self.damage_element,

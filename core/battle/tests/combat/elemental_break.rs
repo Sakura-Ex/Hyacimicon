@@ -44,6 +44,37 @@ fn scene(element: Element) -> Scenario {
     s
 }
 #[test]
+fn recovery_notifies_once_after_freeze_and_before_the_enemy_acts() {
+    let mut s = scene(Ice);
+    let id = UnitId(1);
+    s.mechanics.toughness_recovery.insert(id);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(id.into()),
+        ..Trigger::new(
+            id,
+            BattleEvent::ToughnessRecovered,
+            vec![Effect::Conditional {
+                condition: Condition::ToughnessBroken {
+                    target: Target::EventTarget,
+                },
+                then_effects: vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 50.,
+                }],
+                else_effects: vec![Effect::Energy {
+                    target: Target::EventTarget,
+                    amount: 1.,
+                }],
+            }],
+        )
+    });
+    for (av, energy) in [(126., 0.), (176., 1.), (276., 1.)] {
+        s.max_av = av;
+        close(state(&simulate(&s, 1).unwrap(), id).energy, energy);
+    }
+}
+
+#[test]
 fn reserved_break_ids_cannot_replace_builtin_statuses() {
     for id in [
         "break/freeze",
@@ -376,4 +407,108 @@ fn invalid_ratios_and_missing_weaknesses_fail_explicitly() {
     assert!(simulate(&s, 1)
         .unwrap_err()
         .contains("missing natural weaknesses"));
+}
+
+fn extra_gauge(properties: &[(Property, f64)], hits: usize) -> Scenario {
+    let mut s = scene(Fire);
+    let effect = timed_status(
+        &mut s,
+        "second_gauge",
+        StatusKind::Debuff,
+        9,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/second_gauge")
+        .unwrap()
+        .properties = properties
+        .iter()
+        .map(|&(property, value)| PropertyChange {
+            property,
+            value: Expression::Constant { value },
+        })
+        .collect();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![effect],
+    ));
+    s.allies[0].actions[0].effects = vec![hit(Fire, 0., 0.); hits];
+    s.max_actions = 1;
+    s
+}
+#[test]
+fn extra_gauge_breaks_once_and_the_original_gauge_stays_empty() {
+    for (hits, hp) in [(1, 800.), (2, 600.), (3, 600.)] {
+        let s = extra_gauge(&[(Property::ExoToughnessRatio, 0.4)], hits);
+        let r = simulate(&s, 54).unwrap();
+        let enemy = state(&r, UnitId(1));
+        close(enemy.hp, hp);
+        close(enemy.exo_toughness, if hits == 1 { 8. } else { 0. });
+        close(enemy.toughness, 0.);
+    }
+}
+#[test]
+fn weakness_recovery_discards_unspent_extra_toughness() {
+    let mut s = extra_gauge(&[(Property::ExoToughnessRatio, 0.4)], 1);
+    s.mechanics.toughness_recovery.insert(UnitId(1));
+    s.max_av = 130.;
+    s.max_actions = 3;
+    let r = simulate(&s, 54).unwrap();
+    close(state(&r, UnitId(1)).toughness, 20.);
+    close(state(&r, UnitId(1)).exo_toughness, 0.);
+    close(state(&r, UnitId(0)).hp, 990.);
+}
+#[test]
+fn multi_gauges_consume_a_single_reduction_and_stop_at_the_configured_count() {
+    // 主条 10，额外三条为 5、10、10。第四次命中后无条可扣。
+    for (hits, hp) in [(1, 800.), (2, 600.), (3, 400.), (4, 200.), (5, 200.)] {
+        let s = extra_gauge(
+            &[
+                (Property::MultiToughnessRatio, 0.25),
+                (Property::MultiToughnessCount, 3.),
+                (Property::MultiToughnessIncrement, 2.),
+                (Property::MultiToughnessMaxRatio, 0.5),
+            ],
+            hits,
+        );
+        let r = simulate(&s, 54).unwrap();
+        close(state(&r, UnitId(1)).hp, hp);
+    }
+}
+#[test]
+fn a_locked_enemy_never_spends_its_extra_gauge() {
+    let s = extra_gauge(
+        &[
+            (Property::ExoToughnessRatio, 0.4),
+            (Property::ToughnessLock, 1.),
+        ],
+        3,
+    );
+    let r = simulate(&s, 54).unwrap();
+    let enemy = state(&r, UnitId(1));
+    close(enemy.hp, 1000.);
+    close(enemy.toughness, 10.);
+}
+
+#[test]
+fn one_hit_can_cross_the_original_and_two_extra_gauges() {
+    let mut s = extra_gauge(
+        &[
+            (Property::MultiToughnessRatio, 0.25),
+            (Property::MultiToughnessCount, 3.),
+            (Property::MultiToughnessIncrement, 2.),
+            (Property::MultiToughnessMaxRatio, 0.5),
+        ],
+        1,
+    );
+    s.allies[0].actions[0].effects = vec![hit(Fire, 0., 2.)];
+    let r = simulate(&s, 54).unwrap();
+    let enemy = state(&r, UnitId(1));
+    close(enemy.hp, 400.);
+    close(enemy.exo_toughness, 5.);
 }

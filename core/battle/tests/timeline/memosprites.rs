@@ -567,3 +567,40 @@ fn guard_spends_five_times_only_the_part_below_one_hp() {
         close(state(&r, UnitId(2)).hp, expected_guard);
     }
 }
+
+#[test]
+fn unweighted_beyond_aid_chooses_only_front_allies_and_breaks_ties_by_entry() {
+    for (row, hp, recipient) in [
+        (BattleRow::Back, 100., 0),
+        (BattleRow::Front, 100., 1),
+        (BattleRow::Front, 1000., 0),
+    ] {
+        let mut s = scene_with_sprite(UnitId(3));
+        let mut peer = unit(UnitId(1), 1.);
+        peer.initial_hp = hp;
+        s.allies.push(peer);
+        number_enemies(&mut s);
+        s.mechanics.ally_positions = vec![
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            BattlePosition::Line { row, slot: 1 },
+        ];
+        s.mechanics
+            .ally_target_actions
+            .insert(UnitId(3), ["aid".into()].into());
+        let sprite = &mut s.mechanics.memosprites[0];
+        sprite.position = BattlePosition::Beyond;
+        sprite.unit.actions = vec![action(
+            "aid",
+            vec![Effect::Energy {
+                amount: 10.,
+                target: Target::AbilityTarget,
+            }],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(recipient)).energy, 10.);
+        close(state(&r, UnitId(1 - recipient)).energy, 0.);
+    }
+}

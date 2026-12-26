@@ -171,3 +171,20 @@ fn links_validate_references_and_reject_ambiguous_modes() {
     s.mechanics.memosprites.clear();
     assert!(simulate(&s, 42).unwrap_err().contains("unknown memosprite"));
 }
+
+#[test]
+fn independent_links_forward_only_the_new_instance() {
+    for mode in [Shared, Copy] {
+        let (mut s, power) = linked(mode);
+        s.mechanics
+            .modifier_definitions
+            .get_mut("power")
+            .unwrap()
+            .stack_mode = battle_core::modifiers::StackMode::Independent;
+        s.allies[0].actions[0].effects = vec![summon(), power.clone(), power];
+        let r = simulate(&s, 42).unwrap();
+        for id in [UnitId(0), UnitId(2)] {
+            assert_eq!(state(&r, id).modifiers.len(), 2);
+        }
+    }
+}

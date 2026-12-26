@@ -17,6 +17,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::PerformerArea { .. }
             | Effect::DynamicDamage { .. }
             | Effect::ElementalDamage { .. }
+            | Effect::FormulaDamage { .. }
             | Effect::TraitDamage { .. }
             | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }
@@ -470,11 +471,13 @@ impl<F: DamageFormula> State<'_, F> {
             self.attack.hit_shields.clear();
             self.attack.segment_targets = Some(segment);
         }
+        self.attack.blocked_targets.clear();
         Ok(())
     }
 
     /// 下一组只看新命中的状态，完整攻击还要看到各组曾命中过的状态。
     fn finish_group_modifiers(&mut self) {
+        self.attack.group_marks.clear();
         if !self.has_attack_listener(BattleEvent::AttackCompleted) {
             self.attack.hit_modifiers.clear();
             return;

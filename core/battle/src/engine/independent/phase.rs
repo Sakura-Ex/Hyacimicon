@@ -1,0 +1,221 @@
+//! 独立阶段持有唯一进度。单位状态用来展示进度和提供阶段属性。
+use super::*;
+use crate::engine::operations::Targets;
+use crate::expression::Expression;
+use crate::model::SharedPhase;
+
+#[derive(Clone)]
+pub(super) struct Phase {
+    name: String,
+    progress: ModifierId,
+    active_mark: ModifierId,
+    axis: Option<usize>,
+    count: u32,
+    active: bool,
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn spawn_phases(&mut self) -> Result<(), String> {
+        let m = &self.input.mechanics;
+        for name in m.phase_members.values().flatten() {
+            if !m.shared_phases.contains_key(name) {
+                return Err(format!("unknown shared phase {name}"));
+            }
+        }
+        for (i, (name, r)) in m.shared_phases.iter().enumerate() {
+            if name.is_empty()
+                || r.threshold == 0
+                || r.gain.is_global()
+                || r.exit.is_some_and(BattleEvent::is_global)
+                || r.progress == r.active
+                || r.speed.is_some_and(|s| !s.is_finite() || s <= 0.)
+                || self
+                    .axes
+                    .iter()
+                    .any(|a| a.id == EventId::Axis(name.clone()))
+            {
+                return Err(format!("invalid shared phase {name}"));
+            }
+            let progress = self.modifier_index.required(&r.progress)?;
+            let active_mark = self.modifier_index.required(&r.active)?;
+            for key in [progress, active_mark] {
+                let entry = self.modifier_index[key];
+                let definition = entry
+                    .definition
+                    .ok_or_else(|| format!("missing phase modifier definition {}", entry.name))?;
+                if key == progress && (definition.max_stacks < r.threshold || r.threshold > 10_000)
+                {
+                    return Err(format!(
+                        "shared phase {name} progress {} cannot represent threshold {}",
+                        entry.name, r.threshold
+                    ));
+                }
+            }
+            let axis = r.speed.map(|s| {
+                let (_, a) =
+                    self.register_independent(name, s, IndependentAction::SharedPhase(i, r.enemy));
+                self.axes[a].dormant = true;
+                a
+            });
+            self.independents.phases.push(Phase {
+                name: name.clone(),
+                axis,
+                progress,
+                active_mark,
+                count: 0,
+                active: false,
+            });
+        }
+        Ok(())
+    }
+
+    fn members(&self, i: usize, r: &SharedPhase) -> Vec<UnitId> {
+        let name = &self.independents.phases[i].name;
+        self.field
+            .side(!r.enemy)
+            .iter()
+            .copied()
+            .filter(|u| {
+                let unit = &self.units[u.index()];
+                unit.alive()
+                    && self
+                        .input
+                        .mechanics
+                        .phase_members
+                        .get(&unit.spec.rule_id)
+                        .is_some_and(|v| v.contains(name))
+            })
+            .collect()
+    }
+
+    /// 阶段保存的是总进度。累加型状态只补足差额，复活后残留的旧进度按当前阶段重置。
+    fn phase_mark(&mut self, u: UnitId, key: ModifierId, n: u32) -> Result<(), String> {
+        use crate::modifiers::StackMode;
+        let old = self.units[u.index()]
+            .modifiers
+            .instances
+            .iter()
+            .find(|m| m.state.id == key && m.state.source == u && m.link.is_none())
+            .map_or(0, |m| m.state.stacks);
+        if old == n {
+            return Ok(());
+        }
+        let entry = self.modifier_index[key];
+        let mode = entry
+            .definition
+            .ok_or("missing phase modifier definition")?
+            .stack_mode;
+        let count = if old > n
+            || (old > 0 && matches!(mode, StackMode::ExtendBySource | StackMode::Independent))
+        {
+            self.effect_step(true, |state| {
+                state.remove_modifier_from_targets(u, key, Some(u), None, Targets::One(Some(u)))
+            })?;
+            n
+        } else if mode == StackMode::AddBySource {
+            n - old
+        } else {
+            n
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        let summon = self.current_summon.take();
+        let result = self.effect_step(true, |state| {
+            state.add_modifier(
+                u,
+                entry.name.into(),
+                key,
+                &Expression::Constant {
+                    value: f64::from(count),
+                },
+                Target::SelfUnit,
+            )
+        });
+        self.current_summon = summon;
+        result
+    }
+
+    pub(in crate::engine) fn phase_event(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<UnitId>,
+    ) -> Result<(), String> {
+        let Some(u) = subject else { return Ok(()) };
+        for i in 0..self.independents.phases.len() {
+            let phase = &self.independents.phases[i];
+            let rule = &self.input.mechanics.shared_phases[&phase.name];
+            if self.units[u.index()].ally == rule.enemy {
+                continue;
+            }
+            let members = self.members(i, rule);
+            if members.is_empty() {
+                self.pending.cancel_phase(i);
+                self.set_phase(i, false);
+                continue;
+            }
+            let (active, count, progress, mark) =
+                (phase.active, phase.count, phase.progress, phase.active_mark);
+            if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive)
+                && members.contains(&u)
+            {
+                // 入场与复活本身也可以是计数或退出事件。
+                self.phase_mark(u, mark, u32::from(active))?;
+                if active || event != rule.gain || count >= rule.threshold {
+                    self.phase_mark(u, progress, count)?;
+                }
+            }
+            if active {
+                if Some(event) == rule.exit && members.contains(&u) {
+                    self.phase_mark(u, mark, 0)?
+                }
+                if !members
+                    .iter()
+                    .any(|m| self.units[m.index()].modifiers.contains(mark))
+                {
+                    self.pending.queue_phase(i, rule.priority)?;
+                }
+            } else if event == rule.gain && count < rule.threshold {
+                let count = count + 1;
+                self.independents.phases[i].count = count;
+                for m in members {
+                    self.phase_mark(m, progress, count)?
+                }
+                if count == rule.threshold {
+                    self.pending.queue_phase(i, rule.priority)?
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn set_phase(&mut self, i: usize, active: bool) {
+        let phase = &mut self.independents.phases[i];
+        phase.count = 0;
+        phase.active = active;
+        if let Some(a) = phase.axis {
+            self.axes[a].dormant = !active;
+            self.axes[a].remaining = DISTANCE;
+        }
+    }
+    pub(in crate::engine) fn switch_phase(&mut self, i: usize) -> Result<(), String> {
+        let phase = &self.independents.phases[i];
+        let r = &self.input.mechanics.shared_phases[&phase.name];
+        let members = self.members(i, r);
+        let (progress, mark) = (phase.progress, phase.active_mark);
+        let entering = !phase.active && !members.is_empty();
+        self.set_phase(i, entering);
+        for u in members {
+            if entering {
+                self.phase_mark(u, progress, 0)?
+            }
+            self.phase_mark(u, mark, u32::from(entering))?;
+        }
+        Ok(())
+    }
+    pub(super) fn expire_phase(&mut self, i: usize, axis: usize) -> Result<(), String> {
+        self.axes[axis].dormant = true;
+        let r = &self.input.mechanics.shared_phases[&self.independents.phases[i].name];
+        self.pending.queue_phase(i, r.priority)
+    }
+}

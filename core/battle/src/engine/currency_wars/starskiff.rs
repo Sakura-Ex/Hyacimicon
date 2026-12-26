@@ -166,6 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
         let fire = Some(Element::Fire);
         let attacker =
             Self::element_stats(config.stats.clone(), Some(&config.element_profile), fire)?;
+        let outer_blocks = std::mem::take(&mut self.attack.blocked_targets);
         let mut targets: Vec<_> = self
             .field
             .side(false)
@@ -186,8 +187,8 @@ impl<F: DamageFormula> State<'_, F> {
             let (input, retention) =
                 self.hit_input(None, victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;
-            *original = amount;
-            self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
+            *original =
+                self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
         }
         targets.retain(|&(i, _)| self.units[i.index()].alive());
         if split > 0.0 && !targets.is_empty() {
@@ -208,6 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
+        self.attack.blocked_targets = outer_blocks;
         let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
             return Err("expected starskiff axis".into());
         };

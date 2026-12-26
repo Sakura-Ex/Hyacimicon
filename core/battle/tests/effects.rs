@@ -1,6 +1,8 @@
 mod ally_follow_up;
 mod attack_reactions;
 mod attributes;
+mod barrier;
+mod battle_cry;
 mod bounce;
 mod damage_resolved;
 mod death_rattle;
@@ -15,6 +17,8 @@ mod event_regressions;
 mod extra_skill;
 #[cfg(feature = "diagnostics")]
 mod feedback_regressions;
+mod final_formula;
+mod healer;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
 mod modifier_triggers;
@@ -22,4 +26,7 @@ mod modifier_triggers;
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
+mod shared_phase;
 mod target_parameters;
+mod targeted_status;
+mod untargeted_death_rattle;

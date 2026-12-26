@@ -52,6 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
         })?;
         unit.toughness = maximum;
         unit.toughness_broken = false;
+        unit.exo = Default::default();
         trace!(
             self,
             "toughness_recovered",
@@ -61,6 +62,6 @@ impl<F: DamageFormula> State<'_, F> {
             Some(maximum),
             None
         );
-        Ok(())
+        self.dispatch(BattleEvent::ToughnessRecovered, Some(actor), None)
     }
 }

@@ -88,7 +88,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let source = subject.map(Source::Unit);
         let target = match event {
-            BattleEvent::EnemyEntered => subject,
+            BattleEvent::EnemyEntered | BattleEvent::ToughnessRecovered => subject,
             BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
                 self.bound_target
             }
@@ -115,21 +115,43 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
         // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
-        if self
+        let first_in_group = self
             .attack
             .segment_targets
             .as_ref()
             .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
-            && self.attack.owner.is_some_and(|owner| {
-                self.units[owner.index()].ally != self.units[recipient.index()].ally
-            })
-        {
+            && self.attack.owner.is_some_and(|owner| owner != recipient);
+        if first_in_group {
             self.attack.hit_shields.extend(
                 self.units[recipient.index()]
                     .shields
                     .keyed_layers()
                     .map(|(source, key)| (recipient, source, key)),
             );
+        }
+        if first_in_group
+            && self.listeners.observes(BattleEvent::BeforeGroupHit)
+            && self.attack.owner.is_some_and(|owner| {
+                self.units[owner.index()].ally != self.units[recipient.index()].ally
+            })
+        {
+            let context = EventContext {
+                source: Some(attacker),
+                target: Some(recipient),
+                change: self
+                    .attack_snapshot()
+                    .map_or(EventResult::None, EventResult::Attack),
+            };
+            self.dispatch_event(
+                BattleEvent::BeforeGroupHit,
+                Some(attacker),
+                Some(action),
+                None,
+                context,
+            )?;
+            if !self.units[recipient.index()].alive() {
+                return Ok(false);
+            }
         }
         let event = BattleEvent::BeforeBeingAttacked;
         let first = BattleEvent::BeforeFirstHit;
@@ -138,7 +160,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if let Source::Unit(actor) = attacker {
             if self.attack.owner != Some(actor)
-                || self.units[actor.index()].ally == self.units[recipient.index()].ally
+                || actor == recipient
                 || self.attack.targets.contains(&recipient)
             {
                 return Ok(true);
@@ -151,7 +173,13 @@ impl<F: DamageFormula> State<'_, F> {
                 .attack_snapshot()
                 .map_or(EventResult::None, EventResult::Attack),
         };
-        if self.listeners.observes(first) {
+        let friendly = attacker
+            .unit()
+            .is_some_and(|i| self.units[i.index()].ally == self.units[recipient.index()].ally);
+        if friendly && !self.listeners.observes(event) {
+            return Ok(true);
+        }
+        if !friendly && self.listeners.observes(first) {
             self.dispatch_event(first, Some(attacker), Some(action), None, context)?;
             if !self.units[recipient.index()].alive() || !self.listeners.observes(event) {
                 return Ok(self.units[recipient.index()].alive());
@@ -206,6 +234,7 @@ impl<F: DamageFormula> State<'_, F> {
             recipient,
             action,
             Reaction::Received {
+                blocked: self.attack.blocked_targets.contains(&recipient),
                 recipient,
                 source: attacker,
             },
@@ -214,7 +243,12 @@ impl<F: DamageFormula> State<'_, F> {
         if self.has_hit_healing && self.units[recipient.index()].alive() {
             self.resolve_hit_healing(recipient)?;
         }
-        if self.units[recipient.index()].alive() {
+        // 同阵营的直接命中触发持有者响应，旁观者的敌对攻击通知保持原范围。
+        if self.units[recipient.index()].alive()
+            && attacker
+                .unit()
+                .is_none_or(|i| self.units[i.index()].ally != self.units[recipient.index()].ally)
+        {
             self.dispatch_event(
                 BattleEvent::UnitAttacked,
                 Some(recipient.into()),
@@ -252,7 +286,7 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|&(i, _)| i)
             .filter(|&i| {
                 let u = &self.units[i.index()];
-                u.alive() && u.on_row(BattleRow::Front)
+                u.ally && u.alive() && u.on_row(BattleRow::Front)
             })
             .peekable();
         let target = if targets { front.peek().copied() } else { None };
@@ -333,7 +367,7 @@ impl<F: DamageFormula> State<'_, F> {
             });
         if event == BattleEvent::TurnEnd || tick_turn {
             if let Some(actor) = unit {
-                self.notify_turn_clock(actor);
+                self.notify_turn_clock(actor)?;
             }
         }
         if !self.listeners.observes(event) {
@@ -560,6 +594,9 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                 }
             }
+        }
+        if entry.reacts_phases {
+            self.phase_event(event, subject)?;
         }
         if entry.reacts_modifiers {
             if let Some(holder) = subject {

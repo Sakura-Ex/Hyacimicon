@@ -304,9 +304,51 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
         .retain(|id, _| *id == UnitId(0));
     s.mechanics.element_profiles.insert(UnitId(1), enemy);
     let r = simulate(&s, 1).unwrap();
+    // 只引爆击破灼烧，前置事件导致复活时取消本跳。
+    let mut break_only = s.clone();
+    break_only.max_av = 75.;
+    break_only.allies[0].actions[0].effects.remove(0);
+    check_before_dot_revive(break_only, UnitId(1));
+    // 技能灼烧和击破灼烧各引爆一次、自然跳两次。通用自然跳伤事件只统计技能。
+    for (event, amount) in [
+        (BattleEvent::BeforeBurnDamage, 1.),
+        (BattleEvent::BeforeDotDamage, 10.),
+    ] {
+        s.mechanics.triggers.push(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        ));
+    }
+    let observed = simulate(&s, 1).unwrap();
+    close(
+        state(&observed, UnitId(0)).energy - state(&r, UnitId(0)).energy,
+        26.,
+    );
+    close(state(&observed, UnitId(1)).hp, state(&r, UnitId(1)).hp);
     // 首次击破 200，立即两倍，之后自然跳两次。
     close(state(&r, UnitId(1)).hp, 1000. - 200. - 4. * 110.);
     assert!(state(&r, UnitId(1)).modifiers.is_empty());
+
+    // 屏障抵挡直接击破伤害。技能和击破灼烧的引爆及自然结算均穿透。
+    s.mechanics.modifier_definitions.insert(
+        "barrier".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::BlockDamageExcludeDot,
+                value: Expression::Constant { value: 1. },
+            }],
+        },
+    );
+    s.allies[0].actions[0].effects.insert(0, apply("barrier"));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 1000. - 4. * 110.);
 }
 
 #[test]
@@ -368,7 +410,6 @@ fn invalid_dot_configuration_fails() {
     for invalid in [
         detonate(-1., None),
         detonate(f64::NAN, None),
-        detonate(1., Some(Quantum)),
         Effect::InstantDot {
             element: Ice,
             ratio: 1.,
@@ -416,4 +457,124 @@ fn periodic_damage_stops_on_the_old_health_bar_before_the_boss_acts() {
     close(boss.hp, 500.);
     assert!(boss.modifiers.is_empty());
     close(state(&r, UnitId(0)).hp, 983.);
+}
+
+#[test]
+fn independent_base_dots_keep_each_amount_through_detonation_and_expire() {
+    let mut s = scene();
+    let dot = s.mechanics.modifier_definitions.get_mut("wind").unwrap();
+    dot.stack_mode = StackMode::Independent;
+    dot.max_stacks = 1;
+    dot.lifetime.as_mut().unwrap().ticks = 1;
+    dot.properties[0] = PropertyChange {
+        property: Property::BaseDamageDot(Imaginary),
+        value: Expression::Variable { key: "base".into() },
+    };
+    let set = |value| Effect::SetDynamicValue {
+        key: "base".into(),
+        target: Target::SelfUnit,
+        value: Expression::Constant { value },
+    };
+    s.allies[0].stats.damage_bonus = 3.;
+    s.mechanics
+        .element_profiles
+        .get_mut(&UnitId(3))
+        .unwrap()
+        .resistance
+        .insert(Imaginary, 0.8);
+    s.allies[0].actions = vec![
+        action(
+            "apply",
+            vec![set(10.), apply("wind"), set(30.), apply("wind"), set(90.)],
+        ),
+        idle(),
+    ];
+    s.allies[0].actions[0].kind = ActionKind::Skill;
+    s.allies[0].actions[0].sp_cost = 1;
+    s.ally_skill_points.initial = 1;
+    s.allies[1].actions = vec![action("half", vec![detonate(0.5, Some(Imaginary))])];
+    s.allies[2].actions = vec![idle()];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 980.);
+    assert_eq!(state(&r, UnitId(3)).modifiers.len(), 2);
+    s.max_av = 205.;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 940.);
+    assert!(state(&r, UnitId(3)).modifiers.is_empty());
+}
+
+#[test]
+fn before_dot_revive_cancels_the_pending_hit() {
+    let mut s = scene();
+    s.allies[2].actions[0].effects = vec![detonate(1., None)];
+    check_before_dot_revive(s, UnitId(3));
+}
+
+fn check_before_dot_revive(mut s: Scenario, victim: UnitId) {
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(victim.into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDotHit,
+            vec![Effect::TrueDamage {
+                amount: Expression::Constant { value: 1500. },
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, victim).revivals_left, 0);
+    close(state(&r, victim).hp, 500.);
+}
+
+#[test]
+fn later_dot_callback_cancels_the_prior_lifes_hit_and_share() {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action(
+        "dot",
+        vec![Effect::InstantDot {
+            element: Fire,
+            ratio: 1.,
+            target: Target::AllEnemies,
+        }],
+    )];
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    war_buff(&mut s, "share", &[]);
+    s.mechanics.damage_shares.insert("share".into(), 0.5);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "share".into(),
+            target: Target::AllAllies,
+            stacks: Expression::Constant { value: 1. },
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDotHit,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, UnitId(0)).revivals_left, 0);
+    close(state(&r, UnitId(0)).hp, 500.);
+    close(state(&r, UnitId(1)).hp, 995.);
+    // 第三人承受自身的 10 点和第二人的 5 点，第一人旧生命的分摊已取消。
+    close(state(&r, UnitId(2)).hp, 985.);
 }
