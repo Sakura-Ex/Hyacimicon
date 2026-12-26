@@ -150,7 +150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;
-        } else if self.turn.map(state::NaturalTurn::axis) != Some(axis) {
+        } else if !self.is_turn_axis(axis) {
             let bar = &self.axes[axis];
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
@@ -196,6 +196,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn self_summon(&self, target: Target) -> Option<SummonId> {
         self.current_summon.filter(|_| target == Target::SelfUnit)
+    }
+    fn is_turn_axis(&self, axis: usize) -> bool {
+        self.turn.map(state::NaturalTurn::axis) == Some(axis)
     }
     fn effect_axis(&self, recipient: UnitId, target: Target) -> Option<usize> {
         self.self_summon(target)
@@ -1641,7 +1644,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     resources::ResourceOrigin::FixedEffect,
                 )?;
             }
-            Effect::Advance { fraction, target } | Effect::AdvanceNext { fraction, target } => {
+            Effect::Advance { fraction, target }
+            | Effect::AdvanceNext { fraction, target }
+            | Effect::AdvanceByTurn { fraction, target } => {
                 for recipient in self.targets(actor, action, target)? {
                     let Some(axis) = self.effect_axis(recipient, target) else {
                         continue;
@@ -1651,7 +1656,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action,
                         axis,
                         fraction,
-                        matches!(effect, Effect::AdvanceNext { .. }),
+                        matches!(effect, Effect::AdvanceNext { .. })
+                            || (matches!(effect, Effect::AdvanceByTurn { .. })
+                                && self.is_turn_axis(axis)),
                         self.self_summon(target),
                     )?;
                 }

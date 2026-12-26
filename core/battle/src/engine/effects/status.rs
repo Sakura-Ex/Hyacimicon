@@ -357,7 +357,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let _count = instance.state.stacks;
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
-                    self.shift_axis(actor, action, axis, -fraction, false, summon)?;
+                    self.shift_axis(
+                        actor,
+                        action,
+                        axis,
+                        -fraction,
+                        self.is_turn_axis(axis),
+                        summon,
+                    )?;
                 }
             }
             if self.has_status_links() && summon.is_none() {

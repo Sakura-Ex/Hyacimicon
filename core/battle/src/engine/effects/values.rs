@@ -441,6 +441,10 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::ToughnessBroken { target } => self
                 .condition_unit(actor, target, "toughness_broken")?
                 .is_some_and(|i| self.units[i.index()].toughness_broken),
+            Condition::IsTurnOwner { target } => self
+                .condition_unit(actor, target, "is_turn_owner")?
+                .and_then(|id| self.effect_axis(id, *target))
+                .is_some_and(|axis| self.is_turn_axis(axis)),
             Condition::CanAct { target } => self
                 .condition_unit(actor, target, "can_act")?
                 .is_some_and(|i| self.can_act(i)),

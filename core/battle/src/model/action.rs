@@ -888,6 +888,12 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 逐目标调整行动距离。正在执行的轴在本回合重排时生效，其他轴立即生效。
+    AdvanceByTurn {
+        /// 标准行动距离的比例，负数表示延后。
+        fraction: f64,
+        target: Target,
+    },
     /// 将距离提前量累计到下次普通回合重排。
     AdvanceNext {
         /// 以标准行动距离为基数的提前比例，负值表示延后。
@@ -1367,6 +1373,8 @@ pub enum Condition {
     ToughnessBroken { target: Target },
     /// 查询单个目标的行动权限，包含存活与行动轴暂停检查。控制状态可另用 HasStatusKind 判断。
     CanAct { target: Target },
+    /// 绑定目标的行动轴是否正持有自然回合。插入动作沿用被打断的轴。
+    IsTurnOwner { target: Target },
     /// 查询单个存活目标的状态类别，包含不可驱散、击破和共享状态。负面类别包含控制。
     HasStatusKind { target: Target, kind: StatusKind },
     /// 本次前台攻击命中过持有指定状态的敌人，含此次攻击击倒的目标。

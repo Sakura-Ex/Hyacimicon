@@ -161,6 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Effect::Advance { target, .. }
             | Effect::AdvanceAxes { target, .. }
             | Effect::AdvanceWithSummons { target, .. }
+            | Effect::AdvanceByTurn { target, .. }
             | Effect::AdvanceNext { target, .. } => Some(*target),
             _ => None,
         };

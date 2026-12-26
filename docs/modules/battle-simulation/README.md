@@ -177,6 +177,12 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 [运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
 
+## 当前回合的行动距离
+
+`Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。
+
+4.8 的 Monster_W3_TV_03_Ability 在 ByIsTurnOwnerEntity 成立时同时调用 ModifyCurrentSkillDelayCost 和 ModifyActionDelay。引擎在回合结束时重建距离，因此本回合只计入一次重排量。[行动轴测试](../../../core/battle/tests/session/engine.rs)覆盖队友施放、群体提前与延后、状态附加。插入和召唤物边界按现有行动轴语义处理，待实测。
+
 ## 韧性恢复
 
 主韧性数值、剩余主韧性条数和击破状态分别由 `UnitResult.toughness`、`toughness_bars` 和 `toughness_broken` 表示。内容模块用 `Condition::ToughnessBroken` 判断状态，用 `Expression::TargetToughness`、`TargetMaxToughness`、`TargetToughnessBars` 读取已绑定目标。仅凭零韧性无法区分击破和强制退出。
