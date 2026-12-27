@@ -553,8 +553,101 @@ pub mod thus_burns_the_dawn {
 }
 
 /// 没有回报的加冕（23045）。
-#[path = "a_thankless_coronation/generated_effects.rs"]
-pub mod a_thankless_coronation;
+pub mod a_thankless_coronation {
+    use crate::light_cones::support::*;
+
+    /// 没有回报的加冕。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 没有回报的加冕。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.4_f64, 0.5_f64, 0.6_f64, 0.7_f64, 0.8_f64][rank])
+    }
+
+    /// 没有回报的加冕。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn energy_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(300_f64)
+    }
+
+    /// 没有回报的加冕。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn energy_refund_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0.1_f64)
+    }
+
+    /// 没有回报的加冕。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn extra_attack_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 没有回报的加冕。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn extra_attack_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.4_f64, 0.5_f64, 0.6_f64, 0.7_f64, 0.8_f64][rank])
+    }
+
+    /// 没有回报的加冕。按 `[attack_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_bonus(level: u8, [attack_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(attack_ratio)
+    }
+
+    /// 没有回报的加冕。按 `[attack_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn extra_attack_bonus(level: u8, [attack_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(attack_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let max = Expression::TargetMaxEnergy {
+            target: Target::SelfUnit,
+        };
+        let qualified = Some(all(vec![
+            cast(Act::Ultimate),
+            compare(
+                max.clone(),
+                Comparison::GreaterEqual,
+                num(energy_threshold(rank, [])?),
+            ),
+        ]));
+        Some(vec![
+            listen(
+                E::BeforeSkillUse,
+                kind(Act::Ultimate),
+                status(
+                    "attack",
+                    SelfUnit,
+                    duration(E::TurnEnd, ticks(attack_duration(rank, [])?)?),
+                    constant(P::AttackAddedRatio, attack_ratio(rank, [])?),
+                ),
+            ),
+            listen(
+                E::BeforeSkillUse,
+                qualified.clone(),
+                ConeTask::Immediate(Effect::DynamicEnergy {
+                    amount: scaled(max, energy_refund_ratio(rank, [])?),
+                    target: SelfUnit,
+                }),
+            ),
+            listen(
+                E::BeforeSkillUse,
+                qualified,
+                status(
+                    "extra_attack",
+                    SelfUnit,
+                    duration(E::TurnEnd, ticks(extra_attack_duration(rank, [])?)?),
+                    constant(P::AttackAddedRatio, extra_attack_ratio(rank, [])?),
+                ),
+            ),
+        ])
+    }
+}
 
 /// 所见即我（23062）。
 #[path = "i_am_as_you_behold/generated_effects.rs"]

@@ -1,7 +1,6 @@
 //! 毁灭光锥。
 use crate::light_cones::support::*;
 
-pub mod a_thankless_coronation;
 pub mod dance_at_sunset;
 pub mod flame_of_blood_blaze_my_path;
 pub mod flames_afar;

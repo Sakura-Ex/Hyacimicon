@@ -336,14 +336,13 @@ pub mod unto_tomorrows_morrow {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let hp_threshold = 0.5;
-        let damage_bonus = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
-        crate::light_cones::abundance::empower_healthy_allies([
-            [0.12, 0.15, 0.18, 0.21, 0.24][tier],
-            hp_threshold,
-            damage_bonus,
-        ])
+        Some(aura(vec![held(
+            Attribute::DamageBonus,
+            scaled(
+                at_hp(Comparison::GreaterEqual, opening_hp_threshold(rank, [])?),
+                high_hp_damage(rank, [])?,
+            ),
+        )]))
     }
 }
 

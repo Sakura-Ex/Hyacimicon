@@ -411,10 +411,15 @@ pub mod journey_forever_peaceful {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let shield_bonus = [0.12, 0.15, 0.18, 0.21, 0.24][tier];
-        let damage_bonus = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
-        crate::light_cones::preservation::empower_shielded_allies([shield_bonus, damage_bonus])
+        let mut list = aura(vec![held(
+            Attribute::DamageBonus,
+            scaled(shielded(), shielded_ally_damage(rank, [])?),
+        )]);
+        list.push(passive(vec![constant(
+            P::Bonus(Attribute::ShieldBonus),
+            shield_bonus(rank, [])?,
+        )]));
+        Some(list)
     }
 }
 

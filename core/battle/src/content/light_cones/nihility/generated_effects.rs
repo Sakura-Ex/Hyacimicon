@@ -599,8 +599,101 @@ pub mod long_road_leads_home {
 }
 
 /// 谎言在风中飘扬（23043）。
-#[path = "lies_dance_on_the_breeze/generated_effects.rs"]
-pub mod lies_dance_on_the_breeze;
+pub mod lies_dance_on_the_breeze {
+    use crate::light_cones::support::*;
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn base_chance(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1.2_f64)
+    }
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn base_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(170_f64)
+    }
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn enhanced_chance(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1.2_f64)
+    }
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn enhanced_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn base_defense_penalty(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(-[0.16_f64, 0.18_f64, 0.2_f64, 0.22_f64, 0.24_f64][rank])
+    }
+
+    /// 谎言在风中飘扬。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn extra_defense_penalty(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(-[0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let cone = const { LightConeId::new(23043).unwrap() };
+        let threshold = speed_threshold(rank, [])?;
+        let bewildered = {
+            let chance = base_chance(rank, [])?;
+            let life = ticks(base_duration(rank, [])?)?;
+            let penalty = base_defense_penalty(rank, [])?;
+            move |reg: &mut Register<'_>| {
+                debuff(
+                    reg,
+                    "bewildered",
+                    unique(cone),
+                    life,
+                    Some(chance),
+                    vec![defense_down(-penalty)],
+                )
+            }
+        };
+        let stolen = {
+            let chance = enhanced_chance(rank, [])?;
+            let life = ticks(enhanced_duration(rank, [])?)?;
+            let penalty = extra_defense_penalty(rank, [])?;
+            move |reg: &mut Register<'_>| {
+                debuff(
+                    reg,
+                    "stolen",
+                    StackMode::ReplaceGroup(group(cone) + 100_000),
+                    life,
+                    Some(chance),
+                    vec![defense_down(-penalty)],
+                )
+            }
+        };
+        Some(vec![on(E::AttackCompleted, move |reg| {
+            let a = bewildered(reg)?;
+            let b = stolen(reg)?;
+            Ok(vec![
+                activate(a, AllEnemies),
+                when(
+                    compare(
+                        total(Attribute::Speed),
+                        Comparison::GreaterEqual,
+                        num(threshold),
+                    ),
+                    vec![activate(b, AllEnemies)],
+                ),
+            ])
+        })])
+    }
+}
 
 /// 海洋为何而歌（23047）。
 #[path = "why_does_the_ocean_sing/generated_effects.rs"]

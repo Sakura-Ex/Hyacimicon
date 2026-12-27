@@ -39,19 +39,6 @@ pub(in crate::light_cones) fn reward_shielded_allies(
     )])])
 }
 
-/// 愿旅途永远坦然。
-/// @cone 21053
-pub(in crate::light_cones) fn empower_shielded_allies(
-    [shield_bonus, damage_bonus]: [f64; 2],
-) -> Option<Vec<ConeEffect>> {
-    let mut list = aura(vec![held(
-        Attribute::DamageBonus,
-        scaled(shielded(), damage_bonus),
-    )]);
-    list.push(passive(vec![bonus(Attribute::ShieldBonus, shield_bonus)]));
-    Some(list)
-}
-
 /// 制胜的瞬间。
 /// @cone 23005
 pub(in crate::light_cones) fn raise_defense_when_hit(

@@ -22,14 +22,3 @@ pub(in crate::light_cones) fn restore_energy_on_break(
         ),
     )])
 }
-
-/// 直到明天的明天。
-/// @cone 21055
-pub(in crate::light_cones) fn empower_healthy_allies(
-    [_, hp_threshold, damage_bonus]: [f64; 3],
-) -> Option<Vec<ConeEffect>> {
-    Some(aura(vec![held(
-        Attribute::DamageBonus,
-        scaled(at_hp(Comparison::GreaterEqual, hp_threshold), damage_bonus),
-    )]))
-}
