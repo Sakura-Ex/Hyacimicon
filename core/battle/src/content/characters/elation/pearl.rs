@@ -200,7 +200,7 @@ impl Kit {
             promoted_max_banger: 75.,
             value_per_banger: self.p.block_per_banger,
             damage_ratio: self.p.block_ratio,
-            front_only: self.back,
+            front_only: true,
             scale_with_shield: self.back,
         })?;
         scene.register_performer(ELATION.name(), 104)

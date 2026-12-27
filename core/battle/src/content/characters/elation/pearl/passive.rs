@@ -118,19 +118,17 @@ fn protect(kit: &Kit, target: Target) -> Effect {
     )
 }
 
-fn protection_target(kit: &Kit) -> Condition {
-    if kit.back {
-        all(vec![
-            Condition::EventTargetInTeam,
-            Condition::EventTargetOnRow {
-                row: BattleRow::Front,
-            },
-        ])
-    } else {
-        Condition::EventTargetInTeam
-    }
+/// 低血减伤与一魂救援共用的前台范围。按事件发生时的站位判断，包括暂时不可选的单位。
+fn protection_target() -> Condition {
+    all(vec![
+        Condition::EventTargetInTeam,
+        Condition::EventTargetOnRow {
+            row: BattleRow::Front,
+        },
+    ])
 }
 
+/// 前台真珠在每波开始、自身复活和生命变化时检查减伤。后台真珠在目标损失生命后检查。
 fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
     define(
         scene,
@@ -141,7 +139,7 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
         BattleEvent::UnitHpLost
     } else {
         let initial = vec![each(
-            TargetArea::AllIncludingUnselectable,
+            TargetArea::RowIncludingUnselectable(BattleRow::Front),
             vec![protect(kit, ContextTarget)],
         )];
         scene.add_wave_opening(priority::EnterBattle::BeforeBattle, initial.clone());
@@ -152,10 +150,7 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
         scene,
         event,
         None,
-        vec![when(
-            protection_target(kit),
-            vec![protect(kit, EventTarget)],
-        )],
+        vec![when(protection_target(), vec![protect(kit, EventTarget)])],
     );
     scene.add_modifier_trigger(
         LOW_HP_GUARD.name(),
@@ -178,9 +173,10 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
     Ok(())
 }
 
-fn rescue(scene: &mut CharacterSetup<'_>, kit: &Kit) {
+/// 在前台角色受到致命伤时消耗一次救援。忆灵可获得低血减伤，受到致命伤时不会触发救援。
+fn rescue(scene: &mut CharacterSetup<'_>) {
     let conditions = vec![
-        protection_target(kit),
+        protection_target(),
         Condition::EventTargetIsCharacter,
         Condition::Compare {
             left: Expr::TargetHealth {
@@ -329,7 +325,7 @@ pub(super) fn install(
     }
     if kit.rank >= 1 {
         scene.set_variable(RESCUES_LEFT, bonus::E1_RESCUES)?;
-        rescue(scene, kit);
+        rescue(scene);
     }
     if !kit.back {
         for marker in [OTHER_MODEL, MODEL_BONUS_DAMAGE] {

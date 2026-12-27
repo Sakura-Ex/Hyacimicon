@@ -148,21 +148,26 @@ fn an_unspent_extra_hit_on_a_non_elation_ally_follows_the_source_row() {
     }
 }
 
-#[test]
-fn a_new_memosprite_receives_the_active_front_auras() {
-    let mut s = raw(S2, Front);
+fn with_hyacine(row: BattleRow, b: CharacterBuild) -> Scenario {
+    let mut s = raw(S2, row);
     add_elements(&mut s, &[Element::Ice, Element::Wind]);
     s.allies[1].stats.speed = 160.;
     s.mechanics.base_speed.insert(ALLY, 160.);
-    let mut b = build(S2);
-    b.eidolons = 6;
-    b.initial_energy = Some(180.);
-    b.traces.b2 = true;
-    s.mechanics.currency_wars[0].eidolons = 6;
+    s.mechanics.currency_wars[0].eidolons = b.eidolons;
     let mut h = super::super::build_at(ALLY, 140902, Some(0.));
     h.levels.memosprite_skill = 6;
     h.levels.memosprite_talent = 6;
     s.install_lineup(&[b, h], elation_team(1.)).unwrap();
+    s
+}
+
+#[test]
+fn a_new_memosprite_receives_the_active_front_auras() {
+    let mut b = build(S2);
+    b.eidolons = 6;
+    b.initial_energy = Some(180.);
+    b.traces.b2 = true;
+    let mut s = with_hyacine(Front, b);
     let ica = s.mechanics.memosprites[0].unit.id;
     s.max_actions = 2;
     let result = play(&s, &[(0, Ultimate, Some(ALLY)), (1, Skill, None)]);
@@ -191,5 +196,122 @@ fn invalid_row_heal_thresholds_are_rejected_at_setup() {
         assert!(simulate(&s, 5)
             .unwrap_err()
             .contains("invalid automatic heal threshold"));
+    }
+}
+
+/// 同一批群攻同时命中实际参战的前台和后台角色。
+fn protected_party(row: BattleRow, rank: u8, health: [f64; 2], hits: &[f64]) -> Scenario {
+    let mut s = elation_scene(
+        vec![
+            (unit(OWNER, 20.), row),
+            (unit(ALLY, 10.), Front),
+            (unit(SPARXIE, 5.), Back),
+        ],
+        1,
+        false,
+    );
+    add_elements(&mut s, &[Element::Thunder, Element::Ice, Element::Fire]);
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action(
+        "sweep",
+        hits.iter()
+            .map(|&n| damage(n, Target::AllEnemies))
+            .collect(),
+    )];
+    s.allies[ALLY.index()].initial_hp = health[0];
+    s.allies[SPARXIE.index()].initial_hp = health[1];
+    let mut b = build(S2);
+    b.eidolons = rank;
+    s.mechanics.currency_wars[0].eidolons = rank;
+    let hanya = super::super::build_at(ALLY, 121502, Some(0.));
+    let fox = elation_build(SPARXIE, 150102);
+    s.install_lineup(&[b, hanya, fox], elation_team(1.))
+        .unwrap();
+    measure(
+        &mut s,
+        OWNER,
+        BattleEvent::AfterAttack,
+        "balance",
+        Expression::Banger,
+    );
+    s
+}
+
+#[test]
+fn a_backliner_cannot_consume_banger_needed_by_later_hits() {
+    let s = protected_party(Front, 0, [1000., 1000.], &[1000., 1200., 200.]);
+    let r = simulate(&s, 42).unwrap();
+    for id in [OWNER, ALLY] {
+        close(state(&r, id).hp, 64.);
+    }
+    // 每名前台依次消耗 3、3.6、0.42 点好活，最后一段先按低血减伤结算。
+    close(observed(&r, OWNER, "balance"), 20. - 2. * (3. + 3.6 + 0.42));
+    assert!(!state(&r, SPARXIE).alive);
+}
+
+#[test]
+fn only_a_lethal_hit_on_a_front_character_spends_a_rescue() {
+    for row in [Front, Back] {
+        for (hp, expected, left) in [(1000., 840., 2.), (100., 500., 1.)] {
+            let s = protected_party(row, 1, [hp, 100.], &[400.]);
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, SPARXIE).hp, 0.);
+            close(observed(&r, OWNER, "pearl.rescues_left"), left);
+            close(state(&r, ALLY).hp, expected);
+        }
+    }
+}
+
+#[test]
+fn low_hp_guard_excludes_the_back_row_on_entry_and_after_damage() {
+    for row in [Front, Back] {
+        for hp in [500., 501.] {
+            let s = protected_party(row, 0, [hp, hp], &[100.]);
+            let r = simulate(&s, 42).unwrap();
+            assert!(tagged(&r, ALLY, "pearl.low_hp_guard"));
+            assert!(!tagged(&r, SPARXIE, "pearl.low_hp_guard"));
+            close(state(&r, SPARXIE).hp, hp - 100.);
+            let lost = if row == Front && hp == 500. { 28. } else { 40. };
+            close(state(&r, ALLY).hp, hp - lost);
+        }
+    }
+}
+
+#[test]
+fn reviving_the_front_guard_renews_low_health_protection_only_in_front() {
+    let mut s = protected_party(Front, 0, [400., 400.], &[100.]);
+    s.allies[OWNER.index()].initial_hp = 1.;
+    s.allies[OWNER.index()].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.2,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].actions = vec![action("strike", vec![damage(1000., Target::EnemyLowestHp)])];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, OWNER).hp, 200.);
+    for id in [OWNER, ALLY] {
+        assert!(tagged(&r, id, "pearl.low_hp_guard"));
+    }
+    assert!(!tagged(&r, SPARXIE, "pearl.low_hp_guard"));
+}
+
+#[test]
+fn a_front_memosprite_can_receive_low_hp_reduction_without_spending_a_rescue() {
+    for row in [Front, Back] {
+        for (hit, expected) in [(750., 180.), (1400., 0.)] {
+            let mut b = build(S2);
+            b.eidolons = 1;
+            let mut s = with_hyacine(row, b);
+            let ica = s.mechanics.memosprites[0].unit.id;
+            // 风堇在 62.5 AV 召唤小伊卡，敌人在约 71.4 AV 群攻。
+            s.waves[0][0].stats.speed = 140.;
+            s.waves[0][0].actions = vec![action("sweep", vec![damage(hit, Target::AllEnemies)])];
+            s.max_actions = 8;
+            s.max_av = 75.;
+            let r = play(&s, &[(1, Skill, None)]);
+            close(state(&r, ica).hp, expected);
+            assert_eq!(tagged(&r, ica, "pearl.low_hp_guard"), expected > 0.);
+            close(observed(&r, OWNER, "pearl.rescues_left"), 2.);
+        }
     }
 }
