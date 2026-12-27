@@ -207,7 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
             .then_some(source)
     }
 
-    fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
+    pub(super) fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
         let active = self.current_action?;
         if self.event_depth != 0
             || self.current_summon.is_some()

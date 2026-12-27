@@ -1644,7 +1644,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .choices
                     .auto_profile
                     .is_some_and(|p| p.retain_segment_target);
-                if !retain || !self.bound_target.is_some_and(|i| self.selectable(actor, i)) {
+                // 省略目标时也要遵守当前分段的合法目标范围。
+                if let Some(source) = self.active_taunt_source(actor) {
+                    self.bound_target = Some(source);
+                } else if !retain || !self.bound_target.is_some_and(|i| self.selectable(actor, i)) {
                     self.bound_target = self.default_primary(actor, action)?;
                 }
             } else {

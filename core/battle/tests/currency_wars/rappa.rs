@@ -613,3 +613,71 @@ fn automatic_blast_respects_both_team_and_personal_toughness_locks() {
         assert!(state(&auto, SECOND_FOE).hp < state(&auto, FIRST_FOE).hp);
     }
 }
+
+#[test]
+fn taunt_limits_the_second_segment_even_if_the_target_is_omitted() {
+    use battle_core::modifiers::Property;
+    for first in [FIRST_FOE, SECOND_FOE, THIRD_FOE] {
+        let mut s = transformed(3, true, 0);
+        let taunt = timed_status(
+            &mut s,
+            "taunt_live",
+            StatusKind::Debuff,
+            3,
+            &[Property::ForcedTaunt],
+            None,
+            Target::AllEnemies,
+        )
+        .unwrap();
+        s.mechanics
+            .register_trigger(Trigger::new(first, BattleEvent::BattleStart, vec![taunt]));
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = next(&mut session);
+        let op = d
+            .legal
+            .iter()
+            .find(|o| s.allies[0].actions[o.action].kind == Ultimate)
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(op)).unwrap();
+        let d = next(&mut session);
+        let op = d.legal[0].clone();
+        let first_targets = session.legal_primary_targets(d.id, &op).unwrap();
+        session.submit_targeted(d.id, op, first).unwrap();
+        let d = next(&mut session);
+        let op = d.legal[0].clone();
+        let second_targets = session.legal_primary_targets(d.id, &op).unwrap();
+        let other = if first == SECOND_FOE {
+            FIRST_FOE
+        } else {
+            SECOND_FOE
+        };
+        let rejected = session.submit_targeted(d.id, op.clone(), other).is_err();
+        let mut manual_fork = session.fork().unwrap();
+        manual_fork
+            .submit_targeted(d.id, op.clone(), first)
+            .unwrap();
+        session.submit(d.id, Some(op)).unwrap();
+        assert!(matches!(
+            manual_fork.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+        let manual = manual_fork.into_result().unwrap();
+        let omitted = session.into_result().unwrap();
+        let auto = simulate(&s, 42).unwrap();
+        assert_eq!(first_targets, vec![first]);
+        assert_eq!(second_targets, vec![first]);
+        assert!(rejected);
+        for target in [FIRST_FOE, SECOND_FOE, THIRD_FOE] {
+            let expected = state(&manual, target);
+            for result in [&omitted, &auto] {
+                close(state(result, target).toughness, expected.toughness);
+                close(state(result, target).hp, expected.hp);
+            }
+        }
+    }
+}
