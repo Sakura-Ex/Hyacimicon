@@ -91,6 +91,20 @@ impl Scenario {
     }
     pub(crate) fn validate_reserves(&self) -> Result<(), String> {
         let reserves = &self.mechanics.enemy_reserves;
+        for (owner, group) in &self.mechanics.detached_formations {
+            if group.members.is_empty()
+                || !self
+                    .mechanics
+                    .modifier_definitions
+                    .contains_key(&group.participant_status)
+                || group.members.iter().any(|id| {
+                    reserves.get(id) != Some(owner)
+                        || self.mechanics.shared_hp_reserves.contains(id)
+                })
+            {
+                return Err(format!("invalid detached formation of {owner}"));
+            }
+        }
         if self
             .mechanics
             .shared_hp_reserves

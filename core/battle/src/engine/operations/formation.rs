@@ -62,15 +62,75 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn selectable(&self, actor: UnitId, i: UnitId) -> bool {
-        self.target_in_play(actor, i)
+        let kind = self
+            .current_action
+            .filter(|a| a.actor == actor)
+            .map(|a| a.kind);
+        self.selectable_for(actor, i, kind)
+    }
+
+    pub(super) fn selectable_for(
+        &self,
+        actor: UnitId,
+        i: UnitId,
+        kind: Option<ActionKind>,
+    ) -> bool {
+        self.target_in_play(actor, i, kind)
             && !self.units[i.index()]
                 .modifiers
                 .restricted(Permission::Target)
     }
 
-    fn target_in_play(&self, actor: UnitId, i: UnitId) -> bool {
+    fn formation_of(&self, i: UnitId) -> Option<UnitId> {
+        let u = &self.units[i.index()];
+        if !u.ally {
+            return self.reserve_formation(u.spec.rule_id);
+        }
+        let participant = self.memosprite_owner(i).unwrap_or(i);
+        let unit = &self.units[participant.index()];
+        self.input
+            .mechanics
+            .detached_formations
+            .iter()
+            .find_map(|(&owner, rule)| {
+                let key = self.modifier_index.resolve(&rule.participant_status)?;
+                (unit.modifiers.has_source(key, owner)
+                    || unit
+                        .form_owner
+                        .is_some_and(|id| self.units[id.index()].modifiers.has_source(key, owner)))
+                .then_some(owner)
+            })
+    }
+
+    fn formation_allows(&self, actor: UnitId, i: UnitId, kind: Option<ActionKind>) -> bool {
+        let groups = &self.input.mechanics.detached_formations;
+        if groups.is_empty() || self.units[actor.index()].ally == self.units[i.index()].ally {
+            return true;
+        }
+        let origin = self.formation_of(actor);
+        let target = self.formation_of(i);
+        if self.units[actor.index()].ally {
+            if let Some(kind) = kind {
+                let active = |owner| {
+                    self.field.side(false).iter().any(|&u| {
+                        self.units[u.index()].alive() && self.formation_of(u) == Some(owner)
+                    })
+                };
+                if let Some((&owner, _)) = groups
+                    .iter()
+                    .find(|(owner, g)| g.redirect.contains(&kind) && active(**owner))
+                {
+                    return target == Some(owner);
+                }
+            }
+        }
+        origin == target
+    }
+
+    fn target_in_play(&self, actor: UnitId, i: UnitId, kind: Option<ActionKind>) -> bool {
         let u = &self.units[i.index()];
         u.alive()
+            && self.formation_allows(actor, i, kind)
             && match u.position {
                 Some(BattlePosition::Beyond) => false,
                 Some(BattlePosition::Support) => u.ally == self.units[actor.index()].ally,
@@ -92,7 +152,16 @@ impl<F: DamageFormula> State<'_, F> {
         let Some((owner, id)) = self.pending.active_effect else {
             return false;
         };
-        if actor != owner || self.bound_target != Some(i) || !self.target_in_play(actor, i) {
+        if actor != owner
+            || self.bound_target != Some(i)
+            || !self.target_in_play(
+                actor,
+                i,
+                self.current_action
+                    .filter(|a| a.actor == actor)
+                    .map(|a| a.kind),
+            )
+        {
             return false;
         }
         let caster = &self.units[actor.index()].spec;

@@ -245,7 +245,11 @@ impl<F: DamageFormula> State<'_, F> {
             self.forced_primary(actor, id)
         };
         Ok(self
-            .candidates(actor, party || friendly == self.units[actor.index()].ally)
+            .field
+            .side(party || friendly == self.units[actor.index()].ally)
+            .iter()
+            .copied()
+            .filter(move |&i| self.selectable_for(actor, i, Some(action.kind)))
             .filter(move |&i| !party || self.is_participating_character(i))
             .filter(move |&i| forced.is_none_or(|source| source == i))
             .filter(move |&i| selecting_segment || self.accepts_primary(actor, id, i)))

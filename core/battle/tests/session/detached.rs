@@ -1,0 +1,104 @@
+//! 副阵列共用时间线，但占位和对敌目标按阵列筛选。
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+
+#[test]
+fn manual_choice_and_automatic_primary_use_the_same_group() {
+    use battle_core::{
+        decision::DecisionPoint,
+        engine::{BattleSession, BattleStep},
+    };
+    for redirected in [false, true] {
+        let mut s = scene();
+        s.allies[0].stats.speed = 10.;
+        let mut hit = action("hit", vec![damage(80., Target::AbilityTarget)]);
+        if redirected {
+            hit.kind = ActionKind::Skill;
+        }
+        s.allies[1].actions = vec![hit];
+        s.max_actions = 1;
+        let target = if redirected { UnitId(3) } else { UnitId(2) };
+        let auto = simulate(&s, 1).unwrap();
+        close(state(&auto, target).hp, 920.);
+        let mut battle = BattleSession::new(&s, 1).unwrap();
+        loop {
+            let BattleStep::Decision(d) = battle.advance().unwrap() else {
+                panic!("missing action")
+            };
+            let seq = d.id;
+            if d.point == DecisionPoint::NormalTurn {
+                let op = d.legal[0].clone();
+                assert_eq!(battle.legal_primary_targets(seq, &op).unwrap(), [target]);
+                battle.submit_targeted(seq, op, target).unwrap();
+                break;
+            }
+            battle.submit(seq, None).unwrap();
+        }
+        let BattleStep::Finished(result) = battle.advance().unwrap() else {
+            panic!("action did not finish")
+        };
+        close(state(result, target).hp, 920.);
+    }
+}
+#[test]
+fn falling_back_to_the_primary_line_after_last_detached_enemy_dies() {
+    let mut s = scene();
+    s.waves[0][1].initial_hp = 50.;
+    s.allies[1].actions[0].kind = ActionKind::Skill;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 800.);
+    close(state(&r, UnitId(3)).hp, 0.);
+}
+
+fn scene() -> Scenario {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 200.), unit(UnitId(1), 180.)],
+        vec![vec![unit(UnitId(2), 15.), unit(UnitId(3), 10.)]],
+    );
+    s.max_actions = 2;
+    s.mechanics.queue_capacity = Some(1);
+    s.mechanics.enemy_reserves.insert(UnitId(3), UnitId(2));
+    let mark = damage_mark(&mut s, "duel", 0.);
+    s.mechanics.detached_formations.insert(
+        UnitId(2),
+        DetachedFormation {
+            members: [UnitId(3)].into(),
+            participant_status: "duel".into(),
+            redirect: vec![ActionKind::Skill],
+        },
+    );
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![
+            Effect::ChoosePartyMember {
+                effects: vec![mark],
+            },
+            Effect::SummonEnemyAt {
+                reserve: 0,
+                position: EnemyPlacement::Last,
+                inherit_hp: false,
+                delay_ratio: 1.,
+            },
+        ],
+    ));
+    s.allies[0].actions = vec![action("first", vec![damage(100., Target::AllEnemies)])];
+    s.allies[1].actions = vec![action("next", vec![damage(200., Target::AllEnemies)])];
+    s
+}
+#[test]
+fn full_primary_line_still_admits_an_independent_target_group() {
+    let s = scene();
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 800.);
+    close(state(&r, UnitId(3)).hp, 900.);
+    assert_eq!(r.queue.unwrap().active_slots, [Some(UnitId(2))]);
+}
+#[test]
+fn skill_kind_redirects_to_the_other_formation() {
+    let mut s = scene();
+    s.allies[1].actions[0].kind = ActionKind::Skill;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 1000.);
+    close(state(&r, UnitId(3)).hp, 700.);
+}

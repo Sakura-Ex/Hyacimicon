@@ -1658,6 +1658,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(id) => table.choices.selections[id.0].event_name,
             None => self.listeners.names.lookup(&action.id),
         };
+        // The event uses the follow-up queue without becoming a character follow-up.
+        self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
+            spent_sp: false,
+            actor,
+            by_summon: summon.is_some(),
+            slot,
+            event_name,
+            kind: action.kind,
+            mode,
+            definition: action,
+        });
         self.bound_target = if segmented
             || mode == CastMode::UntargetedDeathRattle
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
@@ -1682,17 +1693,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .or_else(|| self.lowest_hp_target(actor, !self.units[actor.index()].ally))
         };
         self.continue_turn = false;
-        // The event uses the follow-up queue without becoming a character follow-up.
-        self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
-            spent_sp: false,
-            actor,
-            by_summon: summon.is_some(),
-            slot,
-            event_name,
-            kind: action.kind,
-            mode,
-            definition: action,
-        });
         self.attack.owner = Some(actor);
         let spent = match mode {
             CastMode::Prepaid(points) | CastMode::ExtraTurn(Some(points)) => points,

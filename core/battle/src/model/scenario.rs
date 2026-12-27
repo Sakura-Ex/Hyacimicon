@@ -3,6 +3,19 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 在同一行动轴上独立占位的召唤阵列。按召唤者编号登记。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct DetachedFormation {
+    /// 此召唤者划入新阵列的预留单位。
+    pub members: std::collections::BTreeSet<UnitId>,
+    /// 由召唤者施加到参战角色的状态。忆灵跟随主人。
+    pub participant_status: String,
+    /// 阵列内还有敌人时，指定类别的我方行动优先针对该阵列。
+    pub redirect: Vec<ActionKind>,
+}
+
 /// 按施放者和动作单独启用的选友规则。空配置沿用动作原有的候选与评分。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -436,6 +449,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub shared_hp_reserves: std::collections::BTreeSet<UnitId>,
+    /// 召唤者与其独立阵列。默认所有召唤物进入主阵列。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub detached_formations: BTreeMap<UnitId, DetachedFormation>,
     /// 按敌方实例 ID 列出第二阶段起的配置。第一阶段由 waves 提供。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1274,6 +1293,7 @@ impl Default for Mechanics {
             queue_capacity: None,
             enemy_reserves: Default::default(),
             shared_hp_reserves: Default::default(),
+            detached_formations: Default::default(),
             enemy_phases: Default::default(),
             mind_control: None,
             control_actions: Default::default(),
