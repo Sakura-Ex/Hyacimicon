@@ -197,7 +197,9 @@ impl<F: DamageFormula> State<'_, F> {
                 for m in members {
                     self.phase_mark(m, progress, count)?
                 }
-                if count == threshold {
+                // 写入进度触发的 BuffApplied 回调可能改变门槛或切换阶段。
+                let phase = &self.independents.phases[i];
+                if !phase.active && phase.count >= phase.threshold {
                     self.pending.queue_phase(i, rule.priority)?
                 }
             }

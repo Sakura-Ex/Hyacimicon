@@ -414,6 +414,38 @@ fn threshold_change_rechecks_current_count_and_can_cancel_pending_activation() {
     }
 }
 #[test]
+fn buff_applied_can_raise_the_threshold_while_writing_progress() {
+    for (av, expected) in [(51., "count"), (101., "active")] {
+        let mut s = scene();
+        s.max_av = av;
+        s.mechanics
+            .shared_phases
+            .get_mut("shared")
+            .unwrap()
+            .threshold = 1;
+        s.mechanics.status_rules.insert(
+            "count".into(),
+            StatusRule {
+                kind: StatusKind::Buff,
+                dispellable: false,
+                chance: None,
+            },
+        );
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(1).into()),
+            ..Trigger::new(UnitId(1), BattleEvent::BuffApplied, vec![threshold(2)])
+        });
+        let r = simulate(&s, 0).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let marks = &state(&r, id).modifiers;
+            assert_eq!(marks.len(), 1);
+            assert_eq!(marks[0].id, expected, "av={av}");
+            assert_eq!(marks[0].stacks, 1);
+        }
+    }
+}
+
+#[test]
 fn changed_threshold_survives_phase_end_and_respects_progress_capacity() {
     let mut s = scene();
     s.max_av = 151.;
