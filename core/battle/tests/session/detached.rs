@@ -139,3 +139,49 @@ fn redirected_skill_checks_marks_in_the_destination_formation() {
     close(state(&r, UnitId(3)).hp, 920.);
     close(state(&r, UnitId(2)).hp, 1000.);
 }
+
+#[test]
+fn controlled_basic_can_hit_a_marked_enemy_in_the_redirected_formation() {
+    let mut s = scene();
+    s.allies[0].stats.speed = 10.;
+    s.mechanics
+        .detached_formations
+        .get_mut(&UnitId(2))
+        .unwrap()
+        .redirect
+        .push(ActionKind::Basic);
+    let mut mark = war_buff(&mut s, "aim", &[]);
+    if let Effect::AddModifier { target, .. } = &mut mark {
+        *target = Target::AllEnemies;
+    }
+    let mut control = war_buff(&mut s, "confused", &[]);
+    if let Effect::AddModifier { target, .. } = &mut control {
+        *target = Target::EnemyLowestHp;
+    }
+    s.allies[1].initial_hp = 900.;
+    s.mechanics.triggers.push(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(UnitId(2), BattleEvent::TurnEnd, vec![control])
+    });
+    s.mechanics.status_rules.insert(
+        "confused".into(),
+        StatusRule {
+            kind: StatusKind::Control,
+            dispellable: true,
+            chance: None,
+        },
+    );
+    s.mechanics.control_basics.insert("confused".into());
+    let mut prepare = action("prepare", vec![mark]);
+    prepare.kind = ActionKind::Skill;
+    s.allies[1].actions = vec![
+        prepare,
+        action("shot", vec![damage(80., Target::AbilityTarget)]),
+    ];
+    s.mechanics
+        .required_enemy_marks
+        .insert(UnitId(1), [("shot".into(), "aim".into())].into());
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 920.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+}
