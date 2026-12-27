@@ -80,15 +80,32 @@ impl<F: DamageFormula> State<'_, F> {
         natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element)
     }
 
-    /// 自然弱点随入场实例固定，仅附加弱点发生变化时重建观测。
+    /// 自然弱点随入场实例固定。按变化的元素更新附加弱点与并集。
     pub(in crate::engine) fn refresh_weaknesses(
         &self,
         owner: UnitId,
         out: &mut Option<WeaknessState>,
     ) {
         if let Some(previous) = out {
-            if element_mask(previous.attached.iter().copied()) != self.attached_mask(owner) {
-                *out = self.weakness_state(owner);
+            let attached = self.attached_mask(owner);
+            let changes = element_mask(previous.attached.iter().copied()) ^ attached;
+            if changes == 0 {
+                return;
+            }
+            for element in Element::ALL {
+                let bit = 1 << element as u8;
+                if changes & bit == 0 {
+                    continue;
+                }
+                if attached & bit != 0 {
+                    previous.attached.insert(element);
+                    previous.all.insert(element);
+                } else {
+                    previous.attached.remove(&element);
+                    if !previous.natural.contains(&element) {
+                        previous.all.remove(&element);
+                    }
+                }
             }
         }
     }

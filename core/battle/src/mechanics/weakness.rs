@@ -17,13 +17,17 @@ pub struct WeaknessState {
 impl WeaknessState {
     /// 分别去重自然与附加弱点，并计算二者并集。
     pub fn compose(natural: &[Element], attached: impl IntoIterator<Item = Element>) -> Self {
-        let natural: BTreeSet<_> = natural.iter().copied().collect();
-        let attached: BTreeSet<_> = attached.into_iter().collect();
-        let all = natural.union(&attached).copied().collect();
-        Self {
-            natural,
-            attached,
-            all,
-        }
+        // 元素种类少，直接插入有序集合，省去批量收集时用于排序的临时列表。
+        let mut state = Self {
+            natural: BTreeSet::new(),
+            attached: BTreeSet::new(),
+            all: BTreeSet::new(),
+        };
+        state.natural.extend(natural.iter().copied());
+        state.attached.extend(attached);
+        state
+            .all
+            .extend(state.natural.union(&state.attached).copied());
+        state
     }
 }

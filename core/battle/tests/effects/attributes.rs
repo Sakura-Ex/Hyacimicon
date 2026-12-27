@@ -51,6 +51,98 @@ fn heal() -> Effect {
 }
 
 #[test]
+fn group_buffs_keep_every_target_and_property_across_inline_limits() {
+    for size in [8, 9] {
+        let allies = (0..size).map(|i| unit(UnitId(i), 100.)).collect();
+        let mut s = scenario(allies, vec![vec![unit(UnitId(size), 1.)]]);
+        s.max_actions = 1;
+        let mut opening = vec![];
+        for (name, bonus) in [("speed", 1.), ("both", 2.)] {
+            let mut changes = vec![PropertyChange {
+                property: Property::Bonus(Speed),
+                value: num(bonus),
+            }];
+            if name == "both" {
+                changes.push(PropertyChange {
+                    property: Property::DamageReduction,
+                    value: num(0.25),
+                });
+            }
+            s.mechanics.modifier_definitions.insert(
+                name.into(),
+                ModifierDefinition {
+                    stack_mode: StackMode::AddBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    properties: changes,
+                },
+            );
+            opening.push(Effect::AddModifier {
+                id: name.into(),
+                target: Target::AllAllies,
+                stacks: num(1.),
+            });
+        }
+        s.mechanics
+            .register_trigger(Trigger::new(UnitId(0), BattleEvent::BattleStart, opening));
+        let result = simulate(&s, 19).unwrap();
+        assert_eq!(result.units.len(), size + 1);
+        for ally in &result.units[..size] {
+            assert_eq!(ally.modifiers.len(), 2);
+            close(ally.speed, 103.);
+            close(ally.damage_reduction, 0.25);
+        }
+        assert!(result.units[size].modifiers.is_empty());
+    }
+}
+
+#[test]
+fn a_mixed_status_keeps_live_conversions_in_step_with_stacks_and_removal() {
+    let mut s = setup();
+    let base = apply(&mut s, "base", Property::Bonus(BreakEffect), num(0.10));
+    let mixed = apply(&mut s, "mixed", Property::Bonus(BreakEffect), num(0.15));
+    s.mechanics
+        .modifier_definitions
+        .get_mut("mixed")
+        .unwrap()
+        .properties
+        .extend([
+            PropertyChange {
+                property: Property::conversion(HealingBonus),
+                value: E::attribute(BreakEffect),
+            },
+            PropertyChange {
+                property: Property::DamageBonus,
+                value: num(0.2),
+            },
+        ]);
+    let hit = damage(100., Target::AbilityTarget);
+    s.allies[0].actions = vec![action(
+        "test",
+        vec![
+            base,
+            mixed.clone(),
+            hit.clone(),
+            heal(),
+            mixed,
+            hit.clone(),
+            heal(),
+            Effect::RemoveModifier {
+                id: "mixed".into(),
+                target: Target::SelfUnit,
+                from_any_source: true,
+            },
+            hit,
+            heal(),
+        ],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    // 每层治疗加成取当前击破特攻。一层时为 25%，两层时为 2 × 40%，移除后归零。
+    close(state(&result, UnitId(0)).hp, 100. + 125. + 180. + 100.);
+    close(state(&result, UnitId(1)).hp, 1000. - 120. - 140. - 100.);
+}
+
+#[test]
 fn shared_break_effect_counts_for_total_damage_but_not_basic_healing() {
     let mut s = setup();
     let shared = apply(

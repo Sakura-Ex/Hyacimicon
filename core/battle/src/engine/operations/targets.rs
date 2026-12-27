@@ -1,8 +1,24 @@
 //! 按声明的选择器查找当前存活目标。
 use crate::engine::*;
 
-// 常见小队直接存下标，超出后再分配完整名单。
-const INLINE: usize = 6;
+/// 合法操作无需在当前窗口指定主目标。显式指定时保留具体拒绝原因。
+pub(in crate::engine) enum NoPrimary {
+    AfterLaunch,
+    Unbound,
+}
+
+impl From<NoPrimary> for String {
+    fn from(reason: NoPrimary) -> Self {
+        match reason {
+            NoPrimary::AfterLaunch => "segmented ultimate selects targets after launch",
+            NoPrimary::Unbound => "action does not accept a primary enemy target",
+        }
+        .into()
+    }
+}
+
+// 前后台各四人时直接存下标，更多目标沿用完整名单。
+const INLINE: usize = 8;
 
 /// 效果执行前固定目标与次序，回调期间无需持有对战场的借用。
 pub(in crate::engine) enum Targets {
@@ -205,7 +221,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: UnitId,
         action: ActionId,
-    ) -> Result<impl Iterator<Item = UnitId> + '_, String> {
+    ) -> Result<impl Iterator<Item = UnitId> + '_, NoPrimary> {
         let selecting_segment = self
             .segment
             .is_some_and(|s| s.actor == actor && s.action == action);
@@ -213,12 +229,12 @@ impl<F: DamageFormula> State<'_, F> {
         let id = action;
         let action = self.units[actor.index()].spec.actions.get(action);
         if !selecting_segment && action.next_target_segment(0).is_some() {
-            return Err("segmented ultimate selects targets after launch".into());
+            return Err(NoPrimary::AfterLaunch);
         }
         // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
         let friendly = !selecting_segment && self.targets_allies(actor, id);
         if !selecting_segment && !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
-            return Err("action does not accept a primary enemy target".into());
+            return Err(NoPrimary::Unbound);
         }
         let forced = if selecting_segment {
             self.active_taunt_source(actor)

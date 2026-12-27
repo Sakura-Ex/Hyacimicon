@@ -346,6 +346,7 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    #[inline]
     pub(in crate::engine) fn dispatch_event(
         &mut self,
         event: BattleEvent,
@@ -377,6 +378,20 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event, subject);
             return Ok(());
         }
+        self.dispatch_observed(event, subject, action, reaction, context, tick_turn)
+    }
+
+    // 只有存在响应或到期任务时，才保存外层事件现场并进入嵌套调用。
+    fn dispatch_observed(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<Source>,
+        action: Option<crate::engine::EffectOrigin<'_>>,
+        reaction: Option<Reaction>,
+        context: EventContext,
+        tick_turn: bool,
+    ) -> Result<(), String> {
+        let unit = subject.and_then(Source::unit);
         let source_name = action.and_then(|source| match source {
             // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
             EffectOrigin::Action(name) => match self.current_action {
@@ -747,6 +762,19 @@ impl<F: DamageFormula> State<'_, F> {
         amount: Option<f64>,
         critical: Option<bool>,
     ) {
+        self.emit_source(kind, (actor.into(), None), target, action, amount, critical);
+    }
+
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::engine) fn emit_source(
+        &mut self,
+        kind: &str,
+        (actor, cast): (Source, Option<(UnitId, ActionKind)>),
+        target: Option<Source>,
+        action: Option<&str>,
+        amount: Option<f64>,
+        critical: Option<bool>,
+    ) {
         if !self.trace {
             return;
         }
@@ -754,7 +782,21 @@ impl<F: DamageFormula> State<'_, F> {
             self.trace_truncated = true;
             return;
         }
-        let actor = actor.into();
+        let unit = if self.interval_trace {
+            cast.map(|(id, _)| id)
+                .or_else(|| match actor {
+                    Source::Unit(id) => Some(id),
+                    Source::Axis(i) => match self.axes[i].kind {
+                        AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => Some(id),
+                        AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                            None
+                        }
+                    },
+                })
+                .filter(|&id| !self.is_opening_event(id))
+        } else {
+            None
+        };
         let identity = |source| match source {
             Source::Unit(i) => self.public_ids.source(i),
             TraceAxis(i) => self.public_ids.axis(&self.axes[i].id),
@@ -765,6 +807,9 @@ impl<F: DamageFormula> State<'_, F> {
             av: self.timeline.now(),
             kind: kind.into(),
             actor: identity(actor),
+            source_unit: unit.map(|id| self.public_ids.unit(id)),
+            source_ally: unit.map(|id| self.units[id.index()].ally),
+            action_kind: cast.filter(|_| self.interval_trace).map(|(_, kind)| kind),
             target: target.map(identity),
             action: action.map(str::to_owned),
             amount,

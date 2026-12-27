@@ -56,6 +56,71 @@ fn reject_fork(session: &BattleSession<'_>) {
 }
 
 #[test]
+fn choices_replay_the_same_windows_before_and_after_forking() {
+    let s = choices();
+    let mut root = BattleSession::new(&s, 42).unwrap();
+    let initial = decision(&mut root);
+    let child = root.fork().unwrap();
+    let mut expected = Vec::new();
+    while let BattleStep::Decision(d) = root.advance().unwrap() {
+        expected.push((d.point, d.legal.clone()));
+        let (id, choice) = (d.id, d.legal.last().cloned());
+        root.submit(id, choice).unwrap();
+    }
+    let reference = root.into_result().unwrap();
+    assert_eq!(initial.point, DecisionPoint::Insert);
+    assert!(expected
+        .iter()
+        .any(|(point, ops)| *point == DecisionPoint::NormalTurn && ops.len() == 2));
+    for branch in [child, BattleSession::new(&s, 42).unwrap()] {
+        let mut actual = Vec::new();
+        let result = branch
+            .run_with_choices(&mut || false, &mut |point, legal| {
+                actual.push((point, legal.to_vec()));
+                legal.last().cloned()
+            })
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(result.actions, reference.actions);
+        assert_eq!(result.termination, reference.termination);
+        assert_eq!(result.units[1].hp, reference.units[1].hp);
+    }
+}
+
+#[test]
+fn choices_validate_operations_and_honor_cancellation_on_resume() {
+    let s = choices();
+    let session = || BattleSession::new(&s, 7).unwrap();
+    let error = session()
+        .run_with_choices(&mut || false, &mut |_, _| None)
+        .unwrap_err();
+    assert_eq!(error, "turn policy declined all legal actions");
+    let error = session()
+        .run_with_choices(&mut || false, &mut |_, _| {
+            Some(battle_core::decision::Operation {
+                actor: 0,
+                action: 99,
+            })
+        })
+        .unwrap_err();
+    assert_eq!(error, "policy returned an illegal operation");
+
+    let mut root = session();
+    let turn = turn_decision(&mut root);
+    let branch = root.fork().unwrap();
+    let cancelled = branch
+        .run_with_choices(&mut || true, &mut |_, _| {
+            panic!("cancel before submitting the waiting choice")
+        })
+        .unwrap();
+    assert_eq!(cancelled.termination, Termination::Cancelled);
+    assert_eq!(cancelled.actions, 0);
+    assert_eq!(decision(&mut root).id, turn.id);
+    root.submit(turn.id, turn.legal.first().cloned()).unwrap();
+    assert_eq!(finish(root).actions, 2);
+}
+
+#[test]
 fn fork_requires_a_pending_decision_and_leaves_the_original_phase_intact() {
     let s = choices();
     let mut root = BattleSession::new(&s, 42).unwrap();

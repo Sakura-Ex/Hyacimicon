@@ -6,7 +6,9 @@ use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Co
 use std::{collections::HashMap, sync::Arc};
 
 use super::declarations::{Declaration, Requests};
-type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
+use crate::entries::Entries;
+
+type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 
 /// 当前执行者动作表中的下标。与单位实例或召唤轴一起使用，换阶段时清理旧请求。
 /// 沿用切片的索引宽度，外部操作可无损往返。
@@ -91,14 +93,18 @@ pub(super) struct ActionTable<'a> {
 
 impl<'a> ActionTable<'a> {
     pub(super) fn new(definitions: &'a [Action]) -> Self {
-        let mut names = HashMap::<&str, Vec<ActionId>>::new();
-        for (index, action) in definitions.iter().enumerate() {
-            names.entry(&action.id).or_default().push(ActionId(index));
-        }
+        // 只有一个动作时直接比较名称。多个动作共享同一索引，同名槽位保留声明顺序。
+        let names = (definitions.len() > 1).then(|| {
+            let mut names = Names::with_capacity(definitions.len());
+            for (index, action) in definitions.iter().enumerate() {
+                names.entry(&action.id).or_default().push(ActionId(index));
+            }
+            Arc::new(names)
+        });
         Self {
             choices: Arc::default(),
             definitions,
-            names: (!names.is_empty()).then(|| Arc::new(names)),
+            names,
         }
     }
 
@@ -116,6 +122,7 @@ impl<'a> ActionTable<'a> {
                 .ok_or_else(|| format!("unknown modifier {id} for {owner:?}"))
         };
         let mut choices = Choices {
+            selections: Vec::with_capacity(self.definitions.len()),
             free_skill: m
                 .free_skill_modifiers
                 .get(&owner)
@@ -325,7 +332,11 @@ impl<'a> ActionTable<'a> {
                 heal,
             });
         }
-        self.choices = Arc::new(choices);
+        if let Some(slot) = Arc::get_mut(&mut self.choices) {
+            *slot = choices;
+        } else {
+            self.choices = Arc::new(choices);
+        }
         Ok(())
     }
 
@@ -351,7 +362,10 @@ impl<'a> ActionTable<'a> {
     /// 按声明名枚举候选，供请求绑定和同名动作消歧。已绑定的声明优先取缓存槽位。
     /// 已有当前表的 `ActionId` 时直接用 `get`，遍历动作并保留编号用 `entries`。
     pub(super) fn named(&self, name: &str) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
-        let slot = self.choices.requests.get(&Declaration(name)).copied();
+        let slot = match self.definitions {
+            [only] => (only.id == name).then_some(ActionId(0)),
+            _ => self.choices.requests.get(&Declaration(name)).copied(),
+        };
         let other = match slot {
             Some(_) => None,
             None => self.names.as_ref().and_then(|names| names.get(name)),

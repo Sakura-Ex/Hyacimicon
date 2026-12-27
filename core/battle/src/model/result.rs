@@ -180,7 +180,7 @@ pub struct SummonAxisResult {
 pub struct QueueResult {
     /// 有限队列同时在场的槽位数。
     pub capacity: usize,
-    /// 各槽当前的存活单位 ID，空槽为 None。
+    /// 各槽存活单位的公开实例号，与 [UnitResult::id] 一致。重召后指向新实例，空槽为 `None`。
     pub active_slots: Vec<Option<UnitId>>,
     /// 尚未入场的敌人 ID，保持队列顺序。
     pub remaining_ids: Vec<UnitId>,

@@ -1,6 +1,10 @@
-//! Reproducible serial trials, with incomplete trials kept out of probabilities.
-use crate::engine::BattleSession;
+//! 按场次独立派生随机种子的串行与并行评估，胜负频率只统计完成场次。
+mod parallel;
+mod pool;
+use crate::engine::PreparedBattle;
 use crate::model::{Outcome, Scenario, Termination};
+pub use parallel::run_batch_parallel;
+pub use pool::BattlePool;
 #[cfg(feature = "diagnostics")]
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -147,58 +151,92 @@ pub fn wilson_interval(successes: u64, trials: u64) -> Result<Option<WilsonInter
     }))
 }
 
-/// Run independent, fresh engine instances serially. Cancellation is sticky,
-/// checked both between trials and by the engine during a trial. Engine failures
-/// propagate with the trial identity; they never become defeats or valid samples.
-/// [`BatchRequest::trials`] must be in `1..=MAX_TRIALS` (currently 1,000,000);
-/// values outside that range return `Err` before any trial or cancellation check.
+/// 串行评估独立战斗，按场次顺序派生种子。适合短批次或带可变状态的取消回调。
+///
+/// 取消在每场开始前和推进边界检查，一旦观察到就停止后续场次。场数须在
+/// `1..=MAX_TRIALS`，校验先于取消检查。场景或运行错误带场次和派生种子。
+/// 多线程用法见 [`run_batch_parallel`]。
 pub fn run_batch(
     input: &Scenario,
     request: &BatchRequest,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<BatchResult, String> {
-    if request.trials == 0 || request.trials > MAX_TRIALS {
-        return Err(format!("trials must be 1..{MAX_TRIALS}"));
-    }
-    let mut output = BatchResult {
-        master_seed: request.seed,
-        total: request.trials,
-        started: 0,
-        completed: 0,
-        wins: 0,
-        losses: 0,
-        draws: 0,
-        incomplete: 0,
-        cancelled: 0,
-        unstarted: request.trials,
-        cancellation_requested: false,
-        probability_denominator: 0,
-        win_rate: None,
-        loss_rate: None,
-        confidence_level: 0.95,
-        win_rate_ci95: None,
-        loss_rate_ci95: None,
-        #[cfg(feature = "diagnostics")]
-        ledger: Vec::new(),
-    };
+    validate_trials(request)?;
+    let mut output = BatchResult::empty(request);
+    let mut prepared = None;
     for index in 0..request.trials {
         if cancel() {
             output.cancellation_requested = true;
             break;
         }
-        let seed = derive_trial_seed(request.seed, u64::from(index));
-        let mut observed_cancel = false;
-        let mut sticky_cancel = || {
-            if !observed_cancel {
-                observed_cancel = cancel();
-            }
-            observed_cancel
+        let scene = match &prepared {
+            Some(scene) => scene,
+            None => prepared.insert(prepare(input, request.seed)?),
         };
-        let result = BattleSession::new(input, seed)
+        output.run_trial(scene, index, cancel)?;
+        if output.cancellation_requested {
+            break;
+        }
+    }
+    output.finish()
+}
+
+fn validate_trials(request: &BatchRequest) -> Result<(), String> {
+    if request.trials == 0 || request.trials > MAX_TRIALS {
+        return Err(format!("trials must be 1..{MAX_TRIALS}"));
+    }
+    Ok(())
+}
+
+fn prepare(input: &Scenario, master_seed: u64) -> Result<PreparedBattle<'_>, String> {
+    PreparedBattle::new(input).map_err(|error| {
+        let seed = derive_trial_seed(master_seed, 0);
+        format!("trial 0, seed {seed}: {error}")
+    })
+}
+
+impl BatchResult {
+    fn empty(request: &BatchRequest) -> Self {
+        Self {
+            master_seed: request.seed,
+            total: request.trials,
+            started: 0,
+            completed: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+            incomplete: 0,
+            cancelled: 0,
+            unstarted: request.trials,
+            cancellation_requested: false,
+            probability_denominator: 0,
+            win_rate: None,
+            loss_rate: None,
+            confidence_level: 0.95,
+            win_rate_ci95: None,
+            loss_rate_ci95: None,
+            #[cfg(feature = "diagnostics")]
+            ledger: Vec::new(),
+        }
+    }
+
+    fn run_trial(
+        &mut self,
+        scene: &PreparedBattle<'_>,
+        index: u32,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<(), String> {
+        let seed = derive_trial_seed(self.master_seed, u64::from(index));
+        let mut sticky_cancel = || {
+            if !self.cancellation_requested {
+                self.cancellation_requested = cancel();
+            }
+            self.cancellation_requested
+        };
+        let result = scene
+            .start(seed)
             .and_then(|session| session.run_trial(&mut sticky_cancel))
             .map_err(|error| format!("trial {index}, seed {seed}: {error}"))?;
-        // These checks protect the statistical denominator against engine/API
-        // drift, especially an action limit or cancellation reported as a loss.
         if matches!(
             result.termination,
             Termination::ActionLimit | Termination::Cancelled
@@ -209,18 +247,18 @@ pub fn run_batch(
             ));
         }
         match result.outcome {
-            Outcome::Victory => output.wins += 1,
-            Outcome::Defeat => output.losses += 1,
-            Outcome::Draw => output.draws += 1,
-            Outcome::Incomplete => output.incomplete += 1,
+            Outcome::Victory => self.wins += 1,
+            Outcome::Defeat => self.losses += 1,
+            Outcome::Draw => self.draws += 1,
+            Outcome::Incomplete => self.incomplete += 1,
         }
-        let trial_cancelled = result.termination == Termination::Cancelled;
-        if trial_cancelled {
-            output.cancelled += 1;
+        if result.termination == Termination::Cancelled {
+            self.cancelled += 1;
+            self.cancellation_requested = true;
         }
-        output.started += 1;
+        self.started += 1;
         #[cfg(feature = "diagnostics")]
-        output.ledger.push(TrialSummary {
+        self.ledger.push(TrialSummary {
             index,
             seed,
             outcome: result.outcome,
@@ -231,19 +269,19 @@ pub fn run_batch(
             actions: result.actions,
             waves_cleared: result.waves_cleared,
         });
-        if observed_cancel || trial_cancelled {
-            output.cancellation_requested = true;
-            break;
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Self, String> {
+        self.completed = self.wins + self.losses + self.draws;
+        self.unstarted = self.total - self.started;
+        self.probability_denominator = self.completed;
+        if self.completed > 0 {
+            self.win_rate = Some(f64::from(self.wins) / f64::from(self.completed));
+            self.loss_rate = Some(f64::from(self.losses) / f64::from(self.completed));
         }
+        self.win_rate_ci95 = wilson_interval(u64::from(self.wins), u64::from(self.completed))?;
+        self.loss_rate_ci95 = wilson_interval(u64::from(self.losses), u64::from(self.completed))?;
+        Ok(self)
     }
-    output.completed = output.wins + output.losses + output.draws;
-    output.unstarted = output.total - output.started;
-    output.probability_denominator = output.completed;
-    if output.completed > 0 {
-        output.win_rate = Some(f64::from(output.wins) / f64::from(output.completed));
-        output.loss_rate = Some(f64::from(output.losses) / f64::from(output.completed));
-    }
-    output.win_rate_ci95 = wilson_interval(u64::from(output.wins), u64::from(output.completed))?;
-    output.loss_rate_ci95 = wilson_interval(u64::from(output.losses), u64::from(output.completed))?;
-    Ok(output)
 }

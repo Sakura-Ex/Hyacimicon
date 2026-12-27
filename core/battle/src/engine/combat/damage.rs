@@ -294,37 +294,38 @@ impl<F: DamageFormula> State<'_, F> {
                     attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
                 let insert =
                     attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
-                attacker.damage_bonus += modifiers.sum_matching(|property| match property {
-                    Property::DamageBonusForAttacks {
-                        basic,
-                        skill,
-                        ultimate: on_ultimate,
-                        insert: on_insert,
-                    } => {
-                        (on_ultimate && ultimate)
-                            || (on_insert && insert)
-                            || (attack_type == AttackType::Direct
-                                && ((basic && direct_action == Some(ActionKind::Basic))
-                                    || (skill && direct_action == Some(ActionKind::Skill))))
-                    }
-                    Property::DamageBonusAgainstDot(element) => {
-                        self.units[victim.index()].modifiers.has_dot(element)
-                    }
-                    Property::DamageBonusAtWeaknessCount { minimum } => {
-                        self.weakness_count(victim) >= u32::from(minimum)
-                    }
-                    Property::DamageBonusAgainstWeakness(element) => {
-                        let natural = self
-                            .input
-                            .mechanics
-                            .natural_weaknesses
-                            .get(&victim_id)
-                            .map_or(&[][..], Vec::as_slice);
-                        self.weakness_override(victim).is_some()
-                            || self.matches_weakness(victim, element, natural)
-                    }
-                    _ => false,
-                })?;
+                attacker.damage_bonus +=
+                    modifiers.conditional_damage_bonus(|property| match property {
+                        Property::DamageBonusForAttacks {
+                            basic,
+                            skill,
+                            ultimate: on_ultimate,
+                            insert: on_insert,
+                        } => {
+                            (on_ultimate && ultimate)
+                                || (on_insert && insert)
+                                || (attack_type == AttackType::Direct
+                                    && ((basic && direct_action == Some(ActionKind::Basic))
+                                        || (skill && direct_action == Some(ActionKind::Skill))))
+                        }
+                        Property::DamageBonusAgainstDot(element) => {
+                            self.units[victim.index()].modifiers.has_dot(element)
+                        }
+                        Property::DamageBonusAtWeaknessCount { minimum } => {
+                            self.weakness_count(victim) >= u32::from(minimum)
+                        }
+                        Property::DamageBonusAgainstWeakness(element) => {
+                            let natural = self
+                                .input
+                                .mechanics
+                                .natural_weaknesses
+                                .get(&victim_id)
+                                .map_or(&[][..], Vec::as_slice);
+                            self.weakness_override(victim).is_some()
+                                || self.matches_weakness(victim, element, natural)
+                        }
+                        _ => false,
+                    })?;
                 let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
                 if ignore != 0. {
                     attacker.defense_ignore += ignore * f64::from(self.weakness_count(victim));
@@ -698,6 +699,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if self.attack.insert_target(victim) {
+            #[cfg(feature = "diagnostics")]
+            if self.interval_trace {
+                trace!(self, "hit_target", actor, Some(victim), None, None, None);
+            }
             for status in &mut self.units[victim.index()].modifiers.instances {
                 if status.break_tick.as_ref().is_some_and(|tick| {
                     tick.element == Element::Quantum && tick.action != self.actions

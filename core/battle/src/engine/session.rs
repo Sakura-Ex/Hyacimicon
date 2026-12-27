@@ -6,6 +6,7 @@ use super::*;
 use operations::{DecisionBuffers, ManualWindow};
 use result::BattleSummary;
 use state::NaturalTurn;
+use std::sync::Arc;
 
 /// 推进到的外部可见边界。借用结束后可以向同一会话提交选择。
 #[derive(Debug)]
@@ -43,12 +44,107 @@ enum Phase {
     Selecting(DecisionPoint, UnitId),
     /// 插入动作触发了亡语，结算后再结束这个回合。
     EndInsertedTurn(UnitId),
-    /// 等待外部策略提交的决策。
-    Awaiting(Decision),
+    /// 合法操作已写入 buffers.legal，可直接选招或补齐观测。
+    Options(u64, DecisionPoint),
+    /// 等待分步调用方提交，当前只读决策可由分支共享。
+    Awaiting(Arc<Decision>),
     /// 统计只取摘要。分步调用首次取得完整结果后，重复读取共用同一份快照。
     Finished(BattleSummary, Option<Box<BattleResult>>),
     /// 执行失败的原始原因，后续调用继续返回错误。
     Failed(String),
+}
+
+impl Phase {
+    fn checked_options<'a>(
+        &'a self,
+        id: u64,
+        buffers: &'a DecisionBuffers,
+    ) -> Result<(DecisionPoint, &'a [Operation]), String> {
+        let (current, point, legal) = self
+            .options(buffers)
+            .ok_or("battle is not awaiting a decision")?;
+        if id != current {
+            return Err("stale decision id".into());
+        }
+        Ok((point, legal))
+    }
+
+    fn options<'a>(
+        &'a self,
+        buffers: &'a DecisionBuffers,
+    ) -> Option<(u64, DecisionPoint, &'a [Operation])> {
+        match self {
+            Self::Options(id, point) => Some((*id, *point, &buffers.legal)),
+            Self::Awaiting(d) => Some((d.id, d.point, &d.legal)),
+            _ => None,
+        }
+    }
+}
+
+/// 同一场景的可复用初始布阵，适合多次模拟或分步选招。
+///
+/// 预先校验场景并绑定动作、状态和监听器。每次 [`Self::start`] 从开战前的布阵出发，
+/// 各自按种子抽取入场延迟并执行开战事件。保留已经发生的行动时用 [`BattleSession::fork`]。
+/// 用法见 [`BattleSession`] 的示例。
+pub struct PreparedBattle<'input> {
+    inner: PreparedMode<'input>,
+}
+
+#[derive(Clone)]
+enum PreparedMode<'a> {
+    Standard(state::Opening<'a, StandardDamage>),
+    CurrencyWars(state::Opening<'a, CurrencyWarsDamage<'a>>),
+}
+
+impl<'input> PreparedBattle<'input> {
+    /// 校验和绑定失败时返回具体场景错误。修正场景后重新准备。
+    pub fn new(input: &'input Scenario) -> Result<Self, String> {
+        let inner = if input.mechanics.currency_wars.is_empty() {
+            PreparedMode::Standard(State::prepare(input, StandardDamage)?)
+        } else {
+            PreparedMode::CurrencyWars(State::prepare(input, CurrencyWarsDamage::new(input)?)?)
+        };
+        Ok(Self { inner })
+    }
+
+    /// 用指定种子启动独立会话。入场或开战事件失败时，其他会话和初始布阵保持原样。
+    pub fn start(&self, seed: u64) -> Result<BattleSession<'input>, String> {
+        BattleSession::start(
+            self.inner.clone(),
+            seed,
+            #[cfg(feature = "diagnostics")]
+            Capture::Off,
+            #[cfg(feature = "diagnostics")]
+            None,
+        )
+    }
+
+    /// 复用已校验的布阵，启动敌方自动选招的玩家会话。
+    #[cfg(feature = "diagnostics")]
+    pub fn start_player(&self, seed: u64) -> Result<BattleSession<'input>, String> {
+        BattleSession::start(
+            self.inner.clone(),
+            seed,
+            Capture::Interval { player: true },
+            None,
+        )
+    }
+
+    /// 启动双方手动选招的会话，按决策分段记录事件。
+    #[cfg(feature = "diagnostics")]
+    pub fn start_with_interval_events(&self, seed: u64) -> Result<BattleSession<'input>, String> {
+        BattleSession::start(
+            self.inner.clone(),
+            seed,
+            Capture::Interval { player: false },
+            None,
+        )
+    }
+
+    /// 按内置自动策略运行一场，返回完整战果或本场执行错误。
+    pub fn simulate(&self, seed: u64) -> Result<BattleResult, String> {
+        self.start(seed)?.run_automatic(&mut || false)
+    }
 }
 
 /// 保存随机流与运行状态的单场会话，供推理和训练逐步驱动。
@@ -64,7 +160,7 @@ enum Phase {
 /// 用于演示提交协议，实际策略可以分别评估候选。插入窗口允许用 `None` 跳过。
 ///
 /// ```
-/// use battle_core::{engine::{BattleSession, BattleStep}, model::*};
+/// use battle_core::{engine::BattleStep, model::*};
 /// # fn unit(id: battle_core::model::UnitId, speed: f64) -> Unit {
 /// #     let stats = Stats {
 /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
@@ -90,13 +186,18 @@ enum Phase {
 ///     max_av: 300.,
 ///     max_actions: 4,
 /// };
-/// let mut root = BattleSession::new(&scene, 42)?;
+/// let prepared = battle_core::engine::PreparedBattle::new(&scene)?;
+/// let mut root = prepared.start(42)?;
+/// // 100 AV 时我方行动，200 AV 时双方行动，300 AV 时预算耗尽。
+/// assert_eq!(prepared.simulate(42)?.actions, 3);
 /// assert!(root.fork().is_err()); // 还没有待提交的决策
 /// let BattleStep::Decision(d) = root.advance()? else { panic!("expected decision") };
 /// let (id, choice) = (d.id, d.legal.first().cloned());
 /// let mut trial = root.fork()?;
 /// trial.submit(id, choice)?;
 /// assert!(matches!(root.advance()?, BattleStep::Decision(d) if d.id == id));
+/// let result = root.run_with_choices(&mut || false, &mut |_, legal| legal.first().cloned())?;
+/// assert!(result.actions > 0);
 /// # Ok::<(), String>(())
 /// ```
 pub struct BattleSession<'input> {
@@ -125,7 +226,7 @@ impl<'input> BattleSession<'input> {
             input,
             seed,
             #[cfg(feature = "diagnostics")]
-            false,
+            Capture::Off,
             #[cfg(feature = "diagnostics")]
             None,
         )
@@ -134,7 +235,7 @@ impl<'input> BattleSession<'input> {
     /// 从当前等待提交的决策创建一个可独立推进的战斗分支。
     ///
     /// 在 [`advance`](Self::advance) 返回 [`BattleStep::Decision`] 后、成功提交前调用。
-    /// 两个会话借用同一份只读 [`Scenario`]，各自持有当前决策、行动队列、隐藏状态、
+    /// 两个会话共享只读 [`Scenario`] 和当前决策，各自持有行动队列、隐藏状态、
     /// 伤害计算缓存和随机流的副本。启用诊断时还会复制已记录的事件和回放时的随机数读取进度。
     ///
     /// 决策编号只在各自会话内有效。分支保留当前决策编号和下一个编号，
@@ -152,10 +253,46 @@ impl<'input> BattleSession<'input> {
         Ok(Self { inner })
     }
 
+    /// 建立玩家原型会话，敌方沿用引擎自动选招，空插入窗口直接推进。
+    /// 每次推进后用 [Self::interval_events] 读取本段诊断事件。
+    #[cfg(feature = "diagnostics")]
+    pub fn new_player(input: &'input Scenario, seed: u64) -> Result<Self, String> {
+        Self::create(input, seed, Capture::Interval { player: true }, None)
+    }
+
+    /// 创建双方手动选招、按决策分段记录事件的会话。读取方式见 [Self::interval_events]。
+    #[cfg(feature = "diagnostics")]
+    pub fn with_interval_events(input: &'input Scenario, seed: u64) -> Result<Self, String> {
+        Self::create(input, seed, Capture::Interval { player: false }, None)
+    }
+
+    /// 读取开局或上次成功提交以来的事件。仅分段会话在等待决策或终局时可读。
+    /// 每段从零编号，重复读取不消费事件，超过诊断容量返回错误。
+    ///
+    /// ```
+    /// use battle_core::{diagnostics::ScenarioFile, engine::{BattleSession, BattleStep}};
+    /// let file = ScenarioFile::from_slice(include_bytes!(concat!(
+    ///     env!("CARGO_MANIFEST_DIR"), "/examples/team-waves.json"
+    /// )))?;
+    /// let mut session = BattleSession::with_interval_events(&file.battle, 42)?;
+    /// session.advance()?;
+    /// assert!(session.interval_events()?.iter().any(|event| event.kind == "enemy_enter"));
+    /// # Ok::<(), String>(())
+    /// ```
+    #[cfg(feature = "diagnostics")]
+    pub fn interval_events(&self) -> Result<&[crate::diagnostics::Event], String> {
+        dispatch!(&self.inner, interval_events())
+    }
+
     /// 创建开发会话；trace 指定是否收集回放，规则执行与正式入口共用。
     #[cfg(feature = "diagnostics")]
     pub fn with_trace(input: &'input Scenario, seed: u64, trace: bool) -> Result<Self, String> {
-        Self::create(input, seed, trace, None)
+        Self::create(
+            input,
+            seed,
+            if trace { Capture::Trace } else { Capture::Off },
+            None,
+        )
     }
 
     #[cfg(feature = "diagnostics")]
@@ -164,36 +301,49 @@ impl<'input> BattleSession<'input> {
         seed: u64,
         draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
-        Self::create(input, seed, true, draws)
+        Self::create(input, seed, Capture::Trace, draws)
     }
 
     fn create(
         input: &'input Scenario,
         seed: u64,
-        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
-        let inner = if input.mechanics.currency_wars.is_empty() {
-            Mode::Standard(SessionCore::create(
-                input,
+        // 单场直接移交初始布阵，批次和多会话调用才复制。
+        Self::start(
+            PreparedBattle::new(input)?.inner,
+            seed,
+            #[cfg(feature = "diagnostics")]
+            capture,
+            #[cfg(feature = "diagnostics")]
+            draws,
+        )
+    }
+
+    fn start(
+        opening: PreparedMode<'input>,
+        seed: u64,
+        #[cfg(feature = "diagnostics")] capture: Capture,
+        #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
+    ) -> Result<Self, String> {
+        let inner = match opening {
+            PreparedMode::Standard(initial) => Mode::Standard(SessionCore::create(
+                initial,
                 seed,
-                StandardDamage,
                 #[cfg(feature = "diagnostics")]
-                trace,
+                capture,
                 #[cfg(feature = "diagnostics")]
                 draws,
-            )?)
-        } else {
-            let formula = CurrencyWarsDamage::new(input)?;
-            Mode::CurrencyWars(SessionCore::create(
-                input,
+            )?),
+            PreparedMode::CurrencyWars(initial) => Mode::CurrencyWars(SessionCore::create(
+                initial,
                 seed,
-                formula,
                 #[cfg(feature = "diagnostics")]
-                trace,
+                capture,
                 #[cfg(feature = "diagnostics")]
                 draws,
-            )?)
+            )?),
         };
         Ok(Self { inner })
     }
@@ -248,6 +398,22 @@ impl<'input> BattleSession<'input> {
         dispatch!(&mut self.inner, advance_cancellable(cancel))
     }
 
+    /// 从当前位置连续选招，完成后返回完整战果。用法见 [`BattleSession`] 示例。
+    ///
+    /// 回调按 [`DecisionPoint`] 和公开操作顺序选择一项。插入窗口允许返回
+    /// `None` 放弃本次插入。每次提交沿用 [`Self::submit`] 的校验和默认选敌。
+    /// 适用于按操作顺序回放或仅依赖可选动作的策略，跳过中间面板及行动轴快照。
+    /// 需要逐步观测时可用 [`Self::advance`] 或 [`super::simulate_with_policy`]。
+    ///
+    /// 取消在调度边界检查。非法选择或执行错误会结束会话并返回原因。
+    pub fn run_with_choices(
+        self,
+        cancel: &mut impl FnMut() -> bool,
+        choose: &mut impl FnMut(DecisionPoint, &[Operation]) -> Option<Operation>,
+    ) -> Result<BattleResult, String> {
+        dispatch!(self.inner, run_with_choices(cancel, choose))
+    }
+
     /// 默认策略持续推进到结算或取消，沿用分步执行的调度与动作结算。
     pub(crate) fn run_automatic(
         self,
@@ -264,13 +430,13 @@ impl<'input> BattleSession<'input> {
         dispatch!(self.inner, run_trial(cancel))
     }
 
-    /// 同步适配器连续选招后恢复原调度，沿用连续运行的边界取消轮询。
-    /// 公开分步入口在调用本函数前另检查外部暂停期间的取消信号。
-    pub(super) fn advance_continuous(
-        &mut self,
+    /// 连续策略只借用观测，不需要创建可供分支共享的决策对象。
+    pub(crate) fn run_with_policy(
+        self,
         cancel: &mut impl FnMut() -> bool,
-    ) -> Result<BattleStep<'_>, String> {
-        dispatch!(&mut self.inner, advance_continuous(cancel))
+        policy: &mut impl Policy,
+    ) -> Result<BattleResult, String> {
+        dispatch!(self.inner, run_with_policy(cancel, policy))
     }
 
     /// 提交当前决策的选择。非法、过期和重复提交在修改状态前返回错误。
@@ -283,13 +449,46 @@ impl<'input> BattleSession<'input> {
         dispatch!(&mut self.inner, submit(decision_id, choice))
     }
 
+    /// 在等待提交时查询公开施放者实例号和当前技能标识，供外部策略标注候选。
+    ///
+    /// 传入同一决策的编号与合法操作。过期或非法输入保留原决策，调用者可重新查询。
+    /// 转化或换表后请使用新决策查询。
+    #[cfg(feature = "diagnostics")]
+    pub fn legal_operation_names(
+        &self,
+        decision_id: u64,
+        op: &Operation,
+    ) -> Result<(UnitId, &str), String> {
+        let decision = dispatch!(&self.inner, awaiting_decision(decision_id))?;
+        if !decision.legal.contains(op) {
+            return Err("policy returned an illegal operation".into());
+        }
+        Ok(self.operation_names(op))
+    }
+
     /// 按在场顺序返回当前操作可指定的主目标实例。
     pub fn legal_primary_targets(
         &self,
         decision_id: u64,
         choice: &Operation,
     ) -> Result<Vec<UnitId>, String> {
-        dispatch!(&self.inner, legal_primary_targets(decision_id, choice))
+        dispatch!(
+            &self.inner,
+            legal_primary_targets(decision_id, choice, false)
+        )
+    }
+
+    /// 查询候选的可选主目标。无需选敌或启动后才选敌时返回空列表。
+    #[cfg(feature = "diagnostics")]
+    pub fn optional_primary_targets(
+        &self,
+        decision_id: u64,
+        choice: &Operation,
+    ) -> Result<Vec<UnitId>, String> {
+        dispatch!(
+            &self.inner,
+            legal_primary_targets(decision_id, choice, true)
+        )
     }
 
     /// Submit a legal operation with a primary target identified by its unit ID.
@@ -343,6 +542,14 @@ impl BoundaryBudget {
     }
 }
 
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Copy)]
+enum Capture {
+    Off,
+    Trace,
+    Interval { player: bool },
+}
+
 struct SessionCore<'input, F> {
     budget: BoundaryBudget,
     /// 所属对象的当前运行状态。
@@ -363,8 +570,7 @@ struct SessionCore<'input, F> {
 impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 复制等待点的会话状态，保留分段动作和插入窗口的恢复位置。
     ///
-    /// [`Self::new_decision`] 已把合法操作和观测移入决策。工作缓冲在成功提交时
-    /// 从本分支的决策回收，等待期间可直接使用空缓冲。
+    /// 等待时共享同一份只读决策，最后提交的分支可以回收容器。
     ///
     /// # Errors
     ///
@@ -441,21 +647,24 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 初始化本场状态和开战事件，诊断选项在正式构建中被排除。
     fn create(
-        input: &'input Scenario,
+        initial: state::Opening<'input, F>,
         seed: u64,
-        formula: F,
-        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
         let mut state = State::new(
-            input,
+            initial,
             seed,
-            formula,
             #[cfg(feature = "diagnostics")]
-            trace,
-        )?;
+            !matches!(capture, Capture::Off),
+        );
+        let input = state.input;
         #[cfg(feature = "diagnostics")]
         {
+            if let Capture::Interval { player } = capture {
+                state.interval_trace = true;
+                state.player_control = player;
+            }
             if let Some(draws) = draws {
                 state.recorded_random = Some(super::recorded_rng::RecordedRandom::new(
                     draws,
@@ -472,6 +681,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let first_wave = &regular[..initial_enemies];
         for enemy in first_wave {
             state.initialize_enemy_distance(enemy.id)?;
+            #[cfg(feature = "diagnostics")]
+            state.record_enemy_entry(enemy.id);
         }
         state.install_revival_countdown()?;
         state.apply_opening_effects()?;
@@ -508,6 +719,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
+        self.check_resume(cancel);
+        self.advance_continuous(cancel)
+    }
+
+    fn check_resume(&mut self, cancel: &mut impl FnMut() -> bool) {
         // 已放弃插入且仅剩到期回合收尾时，先完成TurnEnd/CycleEnd。
         // 其他恢复点仍在推进时间或执行新Action前观察暂停期间的取消。
         let finishing_turn = matches!(self.phase, Phase::AfterInsert(_))
@@ -522,7 +738,55 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             self.interrupt(Termination::Cancelled);
         }
-        self.advance_continuous(cancel)
+    }
+
+    fn run_with_choices(
+        mut self,
+        cancel: &mut impl FnMut() -> bool,
+        choose: &mut impl FnMut(DecisionPoint, &[Operation]) -> Option<Operation>,
+    ) -> Result<BattleResult, String> {
+        self.check_resume(cancel);
+        self.drive_options(cancel, |_, point, legal| Ok(choose(point, legal)))?;
+        self.into_result()
+    }
+
+    fn run_with_policy(
+        mut self,
+        cancel: &mut impl FnMut() -> bool,
+        policy: &mut impl Policy,
+    ) -> Result<BattleResult, String> {
+        let mut axis = Vec::new();
+        let mut units = Vec::new();
+        self.drive_options(cancel, |state, point, legal| {
+            let view = state.observation(std::mem::take(&mut axis), std::mem::take(&mut units))?;
+            let choice = policy.decide(point, &view, legal);
+            axis = view.axis;
+            units = view.units;
+            Ok(choice)
+        })?;
+        if let Phase::Finished(summary, None) = self.phase {
+            return self.state.finish(summary, units);
+        }
+        self.into_result()
+    }
+
+    fn drive_options(
+        &mut self,
+        cancel: &mut impl FnMut() -> bool,
+        mut choose: impl FnMut(
+            &State<'input, F>,
+            DecisionPoint,
+            &[Operation],
+        ) -> Result<Option<Operation>, String>,
+    ) -> Result<(), String> {
+        loop {
+            self.advance_inner(cancel, false)?;
+            let Some((id, point, legal)) = self.phase.options(&self.buffers) else {
+                return Ok(());
+            };
+            let choice = choose(&self.state, point, legal)?;
+            self.submit(id, choice)?;
+        }
     }
 
     fn run_trial(mut self, cancel: &mut impl FnMut() -> bool) -> Result<BattleSummary, String> {
@@ -543,7 +807,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
-        if let Err(error) = self.advance_inner(cancel, false) {
+        if let Err(error) = self.advance_inner(cancel, false).and_then(|_| {
+            if let Phase::Options(id, point) = self.phase {
+                let decision = self
+                    .state
+                    .decision(point, id, std::mem::take(&mut self.buffers))?;
+                self.phase = Phase::Awaiting(decision);
+            }
+            Ok(())
+        }) {
             self.discard_extra_turns();
             self.phase = Phase::Failed(error.clone());
             return Err(error);
@@ -554,12 +826,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 if let Some(result) = result {
                     return Ok(BattleStep::Finished(result));
                 }
-                let units = std::mem::take(&mut self.buffers).units;
+                let units = std::mem::take(&mut self.buffers).into_units();
                 let finished = self.state.finish(*summary, units)?;
                 Ok(BattleStep::Finished(result.insert(Box::new(finished))))
             }
             Phase::Failed(error) => Err(error.clone()),
-            Phase::Boundary(_)
+            Phase::Options(..)
+            | Phase::Boundary(_)
             | Phase::AfterInsert(_)
             | Phase::Segment
             | Phase::Selecting(..)
@@ -577,20 +850,25 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &self,
         decision_id: u64,
         choice: &Operation,
+        optional: bool,
     ) -> Result<Vec<UnitId>, String> {
-        let decision = self.awaiting_decision(decision_id)?;
-        if !decision.legal.contains(choice) {
+        let (_, legal) = self.phase.checked_options(decision_id, &self.buffers)?;
+        if !legal.contains(choice) {
             return Err("policy returned an illegal operation".into());
         }
         let actor = self.state.runtime_actor_index(choice.actor);
         if self.state.choosing_sequence() {
             return Ok(Vec::new());
         }
-        Ok(self
+        let targets = match self
             .state
-            .primary_candidates(actor, ActionId(choice.action))?
-            .map(|id| self.state.public_ids.unit(id))
-            .collect())
+            .primary_candidates(actor, ActionId(choice.action))
+        {
+            Ok(it) => it,
+            Err(_) if optional => return Ok(Vec::new()),
+            Err(reason) => return Err(reason.into()),
+        };
+        Ok(targets.map(|id| self.state.public_ids.unit(id)).collect())
     }
 
     fn submit_targeted(
@@ -602,6 +880,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.submit_choice(decision_id, Some(choice), Some(target))
     }
 
+    #[cfg(feature = "diagnostics")]
+    fn interval_events(&self) -> Result<&[crate::diagnostics::Event], String> {
+        if !self.state.interval_trace {
+            return Err("requires interval event capture".into());
+        }
+        if !matches!(self.phase, Phase::Awaiting(_) | Phase::Finished(..)) {
+            return Err("advance to a decision or finish before reading events".into());
+        }
+        if self.state.trace_truncated {
+            return Err("battle trace was truncated".into());
+        }
+        Ok(&self.state.events)
+    }
+
+    #[cfg(feature = "diagnostics")]
     fn awaiting_decision(&self, decision_id: u64) -> Result<&Decision, String> {
         let Phase::Awaiting(decision) = &self.phase else {
             return Err("battle is not awaiting a decision".into());
@@ -618,17 +911,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         choice: Option<Operation>,
         target: Option<UnitId>,
     ) -> Result<(), String> {
-        let decision = self.awaiting_decision(decision_id)?;
-        if choice
-            .as_ref()
-            .is_some_and(|op| !decision.legal.contains(op))
-        {
+        let (point, legal) = self.phase.checked_options(decision_id, &self.buffers)?;
+        if choice.as_ref().is_some_and(|op| !legal.contains(op)) {
             return Err("policy returned an illegal operation".into());
         }
-        if choice.is_none() && decision.point != DecisionPoint::Insert {
+        if choice.is_none() && point != DecisionPoint::Insert {
             return Err("turn policy declined all legal actions".into());
         }
-        let point = decision.point;
         if target.is_some() && self.state.choosing_sequence() {
             return Err("sequence choices do not accept a primary target".into());
         }
@@ -656,16 +945,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             None
         };
         // 在选择和主目标都通过校验后回收，失败重试仍能读取原决策。
+        if choice.is_none() {
+            self.declined_inserts
+                .extend(legal.iter().map(|op| self.state.insert_definition(op)));
+        }
         if let Phase::Awaiting(decision) = &mut self.phase {
-            if choice.is_none() {
-                self.declined_inserts.extend(
-                    decision
-                        .legal
-                        .iter()
-                        .map(|op| self.state.insert_definition(op)),
-                );
-            }
-            self.buffers = DecisionBuffers::take(decision);
+            self.buffers.reclaim(decision);
+        }
+        #[cfg(feature = "diagnostics")]
+        if self.state.interval_trace {
+            self.state.events.clear();
+            self.state.trace_truncated = false;
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
         let choice = choice
@@ -683,7 +973,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn into_result(mut self) -> Result<BattleResult, String> {
         match self.phase {
             Phase::Finished(_, Some(result)) => Ok(*result),
-            Phase::Finished(summary, None) => self.state.finish(summary, self.buffers.units),
+            Phase::Finished(summary, None) => self.state.finish(summary, self.buffers.into_units()),
             Phase::Failed(error) => Err(error),
             _ => Err("battle has not finished".into()),
         }
@@ -773,11 +1063,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    fn new_decision(&mut self, point: DecisionPoint) -> Result<Decision, String> {
+    fn new_decision(&mut self, point: DecisionPoint) -> Result<Phase, String> {
         let id = self.next_decision_id;
         self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
-        self.state
-            .decision(point, id, std::mem::take(&mut self.buffers))
+        let point = self.state.prepare_options(point, &mut self.buffers.legal)?;
+        Ok(Phase::Options(id, point))
     }
 
     fn continue_segment(
@@ -918,7 +1208,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             ManualWindow::Forced(op) => return self.execute_choice(point, Some(op), None),
             ManualWindow::Pass => self.skip_window(point, actor),
             ManualWindow::Await => {
-                self.phase = Phase::Awaiting(self.new_decision(point)?);
+                self.phase = self.new_decision(point)?;
             }
         }
         Ok(())
@@ -1489,14 +1779,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     {
                         self.continue_segment(None, None)?;
                     } else {
-                        self.phase =
-                            Phase::Awaiting(self.new_decision(DecisionPoint::SegmentTarget)?);
+                        self.phase = self.new_decision(DecisionPoint::SegmentTarget)?;
                     }
                 }
                 Phase::AfterInsert(window) => {
                     self.advance_after_insert(window, cancel, automatic)?
                 }
-                Phase::Awaiting(_) | Phase::Finished(..) | Phase::Failed(_) => return Ok(()),
+                Phase::Options(..)
+                | Phase::Awaiting(_)
+                | Phase::Finished(..)
+                | Phase::Failed(_) => return Ok(()),
             }
         }
     }

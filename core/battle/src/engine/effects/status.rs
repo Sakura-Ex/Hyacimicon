@@ -73,7 +73,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         id: &str,
         definition: &ModifierDefinition,
-    ) -> Result<Vec<(Property, f64)>, String> {
+    ) -> Result<crate::modifiers::ModifierValues, String> {
         definition
             .properties
             .iter()
@@ -270,7 +270,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
-            // 最后一个目标接手原数组，单目标施加只分配一次。
+            // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
                 std::mem::take(&mut values)
             } else {
