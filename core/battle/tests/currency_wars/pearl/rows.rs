@@ -316,34 +316,61 @@ fn a_front_memosprite_can_receive_low_hp_reduction_without_spending_a_rescue() {
     }
 }
 
+fn matrix(id: UnitId) -> CharacterBuild {
+    let mut b = super::super::build_at(id, 120802, Some(0.));
+    b.technique = true;
+    b.levels.skill = 1;
+    b
+}
+
 /// 符玄开阵后在同一伤害段内分摊群攻，交换真珠与寒鸦的受击次序。
-fn shared_sweep(pearl_first: bool, hanya_hp: f64, hit: f64) -> (BattleResult, UnitId, UnitId) {
+fn matrix_sweep(
+    row: BattleRow,
+    pearl_first: bool,
+    pearl_hp: f64,
+    hanya_hp: f64,
+    hits: &[f64],
+) -> (BattleResult, UnitId, UnitId) {
     let (pearl, hanya) = if pearl_first {
         (ALLY, UnitId(2))
     } else {
         (UnitId(2), ALLY)
     };
     let mut s = elation_scene(
-        (0..3).map(|i| (unit(UnitId(i), 10.), Front)).collect(),
+        (0..3)
+            .map(|i| {
+                (
+                    unit(UnitId(i), 10.),
+                    if UnitId(i) == pearl { row } else { Front },
+                )
+            })
+            .collect(),
         1,
         false,
     );
     add_elements(&mut s, &[Element::Ice, Element::Thunder, Element::Fire]);
-    s.allies[pearl.index()].initial_hp = 10.;
+    s.allies[pearl.index()].initial_hp = pearl_hp;
     s.allies[hanya.index()].initial_hp = hanya_hp;
     s.waves[0][0].stats.speed = 300.;
-    s.waves[0][0].actions = vec![action("sweep", vec![damage(hit, Target::AllEnemies)])];
+    s.waves[0][0].actions = vec![action(
+        "sweep",
+        hits.iter()
+            .map(|&n| damage(n, Target::AllEnemies))
+            .collect(),
+    )];
     s.mechanics.currency_wars[pearl.index()].eidolons = 1;
     let mut p = elation_build(pearl, S2);
     p.eidolons = 1;
     let h = super::super::build_at(hanya, 121502, Some(0.));
-    let mut fu = super::super::build_at(UnitId(0), 120802, Some(0.));
-    fu.technique = true;
-    fu.levels.skill = 1;
+    let fu = matrix(UnitId(0));
     let lineup = if pearl_first { [fu, p, h] } else { [fu, h, p] };
     s.install_lineup(&lineup, elation_team(1.)).unwrap();
     let r = simulate(&s, 42).unwrap();
     (r, pearl, hanya)
+}
+
+fn shared_sweep(pearl_first: bool, hanya_hp: f64, hit: f64) -> (BattleResult, UnitId, UnitId) {
+    matrix_sweep(Front, pearl_first, 10., hanya_hp, &[hit])
 }
 
 #[test]
@@ -519,4 +546,85 @@ fn a_back_guard_ignores_revival_above_half_hp() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, ALLY).hp, 600. - 100. * 0.4);
     assert!(!tagged(&r, ALLY, "pearl.low_hp_guard"));
+}
+
+#[test]
+fn a_back_guard_locked_at_one_hp_keeps_the_same_protection_in_either_order() {
+    for first in [true, false] {
+        for hp in [1000., 10.] {
+            for (start, second) in [(550., 100.), (64., 65.)] {
+                let (r, pearl, hanya) = matrix_sweep(Back, first, hp, start, &[500., second]);
+                let after_first = start - 500. * 0.82 * 0.35 * 0.4;
+                close(
+                    state(&r, hanya).hp,
+                    after_first - second * 0.82 * 0.35 * 0.4 * 0.7,
+                );
+                assert!(tagged(&r, hanya, "pearl.low_hp_guard"));
+                close(observed(&r, pearl, "pearl.rescues_left"), 2.);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unhurt_ally_does_not_get_the_back_guard_when_pearl_recovers() {
+    let mut s = protected_party(Back, 1, [400., 1000.], &[100.]);
+    s.allies[OWNER.index()].initial_hp = 10.;
+    s.waves[0][0].actions = vec![action("single", vec![damage(100., Target::EnemyLowestHp)])];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, ALLY).hp, 400.);
+    assert!(!tagged(&r, ALLY, "pearl.low_hp_guard"));
+    close(observed(&r, OWNER, "pearl.rescues_left"), 2.);
+}
+
+#[test]
+fn spending_the_last_divine_provision_removes_healing_before_huohuo_is_saved() {
+    let (fu, hanya, huohuo, pearl) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
+    for (hit, hp, charges) in [(5000., 10., 0.), (500., 10., 2.), (500., 1000., 2.)] {
+        let mut s = elation_scene(
+            (0..4).map(|i| (unit(UnitId(i), 10.), Front)).collect(),
+            1,
+            false,
+        );
+        add_elements(
+            &mut s,
+            &[Element::Ice, Element::Thunder, Element::Fire, Element::Wind],
+        );
+        s.allies[hanya.index()].initial_hp = 10.;
+        s.allies[huohuo.index()].initial_hp = hp;
+        s.waves[0][0].stats.speed = 300.;
+        s.waves[0][0].actions = vec![action("sweep", vec![damage(hit, Target::AllEnemies)])];
+        let mut healer = super::super::build_at(huohuo, 121702, Some(0.));
+        healer.traces.b1 = true;
+        healer.eidolons = 2;
+        let mut guard = elation_build(pearl, S2);
+        guard.eidolons = 1;
+        s.mechanics.currency_wars[huohuo.index()].eidolons = 2;
+        s.mechanics.currency_wars[pearl.index()].eidolons = 1;
+        let lineup = [
+            matrix(fu),
+            super::super::build_at(hanya, 121502, Some(0.)),
+            healer,
+            guard,
+        ];
+        s.install_lineup(&lineup, elation_team(1.)).unwrap();
+        let r = simulate(&s, 42).unwrap();
+        let active = hp == 1000.;
+        let left = if active { 1. } else { 0. };
+        close(observed(&r, huohuo, "huohuo.divine_turns"), left);
+        close(observed(&r, huohuo, "huohuo.saves"), left);
+        close(observed(&r, pearl, "pearl.rescues_left"), charges);
+        close(
+            state(&r, huohuo).hp,
+            if active {
+                hp - hit * 0.82 * 0.35 * 0.4
+            } else {
+                515.
+            },
+        );
+        assert_eq!(tagged(&r, huohuo, "huohuo.healing"), active);
+        for id in [fu, hanya, huohuo, pearl] {
+            assert_eq!(tagged(&r, id, "huohuo.speed"), active);
+        }
+    }
 }

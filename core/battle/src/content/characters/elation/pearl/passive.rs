@@ -135,7 +135,8 @@ fn protection_target() -> Condition {
     ])
 }
 
-/// 前台真珠在每波开始和自己从零血恢复时复查前排。后台真珠检查损血或刚从零血恢复的前台目标。
+/// 前台真珠在每波开始和自己从零血恢复时复查前排。
+/// 后台真珠按目标的损血与从零恢复事件检查，同段自身触发锁血时仍可保护队友。
 fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
     define(
         scene,
@@ -143,12 +144,8 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
         vec![change(Property::DamageReduction, kit.p.low_hp_reduction)],
     )?;
     let check = when(protection_target(), vec![protect(kit, EventTarget)]);
-    let recovered = Condition::EventFlag {
-        flag: EventFlag::RecoveredFromZero,
-    };
-    let on_change = if kit.back {
-        listen(scene, BattleEvent::UnitHpLost, None, vec![check.clone()]);
-        when(recovered, vec![check])
+    if kit.back {
+        listen(scene, BattleEvent::HpGuardCheck, None, vec![check]);
     } else {
         // 真珠暂时归零时可能错过同段队友的生命变化，恢复后按当前前台重新检查。
         let front = each(
@@ -156,18 +153,20 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
             vec![protect(kit, ContextTarget)],
         );
         scene.add_wave_opening(priority::EnterBattle::BeforeBattle, vec![front.clone()]);
-        Effect::Conditional {
+        let on_change = Effect::Conditional {
             condition: all(vec![
-                recovered,
+                Condition::EventFlag {
+                    flag: EventFlag::RecoveredFromZero,
+                },
                 Condition::EventFlag {
                     flag: EventFlag::TargetIsSelf,
                 },
             ]),
             then_effects: vec![front],
             else_effects: vec![check],
-        }
-    };
-    listen(scene, BattleEvent::HpChanged, None, vec![on_change]);
+        };
+        listen(scene, BattleEvent::HpChanged, None, vec![on_change]);
+    }
     scene.add_modifier_trigger(
         LOW_HP_GUARD.name(),
         ModifierTrigger {
