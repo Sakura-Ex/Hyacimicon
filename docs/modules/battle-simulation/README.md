@@ -24,7 +24,7 @@
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
-按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，跳过休眠或禁止普通回合的单位。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
+按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
 
 ### 声明装配变量
 
@@ -287,7 +287,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 | 原规则 | 当前写法 |
 | --- | --- |
 | 按动作名匹配强化普攻和施放对象 | 在 `BattleProfile` 填写名称，绑定后直接读分类。换表时随新表切换 |
-| 记录上一次施放的技能 | 用 `FieldValue::ActionIdentity` 做场内相等性比较，无动作时为零。同一槽位换表后可对应不同动作，禁止硬编码编号 |
+| 记录上一次施放的技能 | `FieldValue::ActionIdentity` 读取当前动作，无动作时为零。首次施放时将身份存入施放者变量。后续每次施放先与保存值比较，再用当前身份覆盖，确保每个动作只更新一次。同一槽位换表后可对应不同动作，禁止硬编码编号 |
 | `DamageBonusForAttacks` 或固定的二选一攻击组合 | `Property::HitBonus { filter: HitFilter::Attacks { basic, skill, ultimate, insert }, stat: HitStat::Damage }`，所需类别设为真 |
 | `HitCondition` | 每层数值写入 `PropertyChange.value`。无条件直接给值，有条件用 `Expression::When`，同时命中多个或条件仍只贡献一次 |
 | 读取层数、减防、来源标记和负面状态数量 | `Expression::Hit` 读取 `HitValue`。层数用于判断门槛，最终贡献自动乘层数 |
