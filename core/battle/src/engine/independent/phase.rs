@@ -195,7 +195,12 @@ impl<F: DamageFormula> State<'_, F> {
                 let count = count + 1;
                 self.independents.phases[i].count = count;
                 for m in members {
-                    self.phase_mark(m, progress, count)?
+                    self.phase_mark(m, progress, count)?;
+                    // 回调重设阶段或推进进度后，后续成员由新一轮同步负责。
+                    let current = &self.independents.phases[i];
+                    if current.active || current.count != count {
+                        break;
+                    }
                 }
                 // 写入进度触发的 BuffApplied 回调可能改变门槛或切换阶段。
                 let phase = &self.independents.phases[i];
