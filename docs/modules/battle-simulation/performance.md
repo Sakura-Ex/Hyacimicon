@@ -9,6 +9,10 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 .\target\release\examples\benchmark_allocations.exe
 ```
 
+## 逐命中条件
+
+分别运行 `benchmark_auto.exe stress-prepared 15` 与 `benchmark_auto.exe hit-conditions-prepared 15`。后者在相同的多段群攻场景中给每个友方配置一项命中增益，目标当前生命超过上限一半时增伤 1%。比较不同版本时使用相同负载，交替测量并报告中位数。
+
 ## 读数
 
 每项先预热，再测 9 轮，输出每次操作的中位数、最小值和最大值，单位为微秒。场景解析和构造在计时区间外。可传入单项名称和正奇数轮数，例如 `benchmark_auto.exe anaxa-batch 101`，便于用 CPU 采样器定位热点。比较提交时交替运行两个版本，记录各轮结果和波动范围。
