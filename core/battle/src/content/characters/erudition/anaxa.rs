@@ -85,15 +85,19 @@ fn qualified(target: Target) -> Condition {
     }
 }
 
-/// 按施放前主目标的弱点数申请额外战技。引擎负责处理原目标死亡和防止递归。
+/// 主目标在施放前已有五种弱点时，普通攻击或战技可申请一次额外战技。
+/// 额外战技的副本也可再申请一次。引擎在排队时限制次数并在出手前复查目标。
 fn extra_skill() -> Effect {
     when(
         qualified(AbilityTarget),
-        vec![Effect::Request {
-            kind: RequestKind::ExtraSkill,
-            action: Some(SKILL.into()),
-            target: SelfUnit,
-        }],
+        vec![
+            Effect::Request {
+                kind: RequestKind::ExtraSkill,
+                action: Some(SKILL.into()),
+                target: SelfUnit,
+            },
+            Effect::RequestExtraSkillFromCopy,
+        ],
     )
 }
 
