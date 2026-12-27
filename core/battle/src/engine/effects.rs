@@ -493,6 +493,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.targets_with_away_self(actor, action, target)
     }
 
+    /// 判断暂时归零的单位能否在自身损血或濒死救援中结算自己的次数和状态。
+    fn pending_responder(&self, actor: UnitId) -> bool {
+        self.units[actor.index()].pending_zero_on_field()
+            && match self.reaction {
+                Some(Reaction::HpLoss { recipient }) => recipient == actor,
+                Some(Reaction::Prevention { .. }) => true,
+                _ => false,
+            }
+    }
+
     fn targets_with_away_self(
         &mut self,
         actor: UnitId,

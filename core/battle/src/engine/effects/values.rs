@@ -93,10 +93,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
-        if target == Target::SelfUnit
-            && matches!(self.reaction, Some(Reaction::Prevention { .. }))
-            && self.units[actor.index()].pending_zero_on_field()
-        {
+        if target == Target::SelfUnit && self.pending_responder(actor) {
             return Ok(Targets::One(Some(actor)));
         }
         self.state_targets(actor, action, target)
@@ -159,9 +156,10 @@ impl<F: DamageFormula> State<'_, F> {
         target: &Target,
         matches: impl Fn(&state::CombatUnit<'_>) -> bool,
     ) -> Result<bool, String> {
-        // 濒死回调内本人仍持有状态，和 state_targets 对零血实例的写入范围一致。
+        // 同段救援时，施救者仍能查询即将消耗的自身状态。
         if *target == Target::SelfUnit
             && (self.away_during_form(actor)
+                || self.pending_responder(actor)
                 || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
         {
             return Ok(matches(&self.units[actor.index()]));

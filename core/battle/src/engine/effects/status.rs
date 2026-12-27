@@ -657,6 +657,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients = if target == Target::EnemyAuraRecipients {
             self.enemy_field(actor, true)
+        } else if target == Target::SelfUnit && self.pending_responder(actor) {
+            Targets::One(Some(actor))
         } else if target == Target::EventTarget
             && self
                 .event

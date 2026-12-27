@@ -10,6 +10,20 @@ fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 派发损血或从零恢复后的防护检查。前序回调可能再次扣血，按派发时的存活状态筛选目标。
+    pub(super) fn notify_hp_guard(
+        &mut self,
+        recipient: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        context: EventContext,
+    ) -> Result<(), String> {
+        let event = BattleEvent::HpGuardCheck;
+        if self.listeners.observes(event) && self.units[recipient.index()].alive() {
+            self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
+        }
+        Ok(())
+    }
+
     /// 通知本次生命变化。恢复标记取自写入生命的那一刻，嵌套治疗结束后仍指向本次变化。
     pub(super) fn notify_hp_change(
         &mut self,
@@ -18,6 +32,18 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         recovered_from_zero: bool,
     ) -> Result<(), String> {
+        let context = EventContext {
+            source,
+            target: Some(recipient),
+            change: if recovered_from_zero {
+                EventResult::RecoveredFromZero
+            } else {
+                EventResult::None
+            },
+        };
+        if recovered_from_zero {
+            self.notify_hp_guard(recipient, action, context)?;
+        }
         if !self.listeners.observes(BattleEvent::HpChanged) {
             return Ok(());
         }
@@ -26,15 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(recipient.into()),
             Some(action),
             None,
-            EventContext {
-                source,
-                target: Some(recipient),
-                change: if recovered_from_zero {
-                    EventResult::RecoveredFromZero
-                } else {
-                    EventResult::None
-                },
-            },
+            context,
         )
     }
 

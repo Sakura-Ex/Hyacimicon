@@ -122,6 +122,11 @@ pub enum BattleEvent {
     UnitAttacked,
     /// 本人损血响应后通知其他监听者，早于无法战斗判定。
     UnitHpLost,
+    /// 在 [Self::HpChanged] 前检查仍存活的损血者或刚从零血恢复的单位。
+    ///
+    /// 主体和目标均为生命变化者。同段分摊中暂时归零、尚在场的防护者也能响应。
+    /// 普通治疗跳过这项检查。监听每次实际扣血用 [Self::UnitHpLost]。
+    HpGuardCheck,
     /// 实际扣血、有效治疗、直接提高生命或复活后通知。主体和事件目标均为生命变化者。
     /// 用 [EventFlag::RecoveredFromZero] 识别从零血恢复。损失量或治疗量见 [Self::UnitHpLost] 和 [Self::Heal]。
     HpChanged,
@@ -264,7 +269,8 @@ pub enum EventFlag {
     HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。
     Lethal,
-    /// 仅在 [BattleEvent::HpChanged] 中表示生命从零恢复到正值，包括保命和系统复活。
+    /// [BattleEvent::HpGuardCheck] 和 [BattleEvent::HpChanged] 中的本次变化将生命从零恢复为正值。
+    /// 保命和系统复活都能触发该标记。
     RecoveredFromZero,
     /// 当前伤害处于联合攻击范围内。
     JointAttack,

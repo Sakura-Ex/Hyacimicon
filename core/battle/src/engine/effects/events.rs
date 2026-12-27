@@ -704,8 +704,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if !listener.alive() {
                 let can_respond = match event {
-                    // 同段承伤的保命者在死亡结算前仍能救援队友。
-                    BattleEvent::BeforeIncapacitation => listener.pending_zero_on_field(),
+                    // 同段承伤的防护者在死亡结算前仍能保护队友。
+                    BattleEvent::BeforeIncapacitation | BattleEvent::HpGuardCheck => {
+                        listener.pending_zero_on_field()
+                    }
                     BattleEvent::HpLost => listener.pending_zero && subject == Some(owner),
                     BattleEvent::Death | BattleEvent::DeathRattle | BattleEvent::MemospriteExit => {
                         subject == Some(owner)
@@ -935,6 +937,7 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
         }
         if loss > 0. {
+            self.notify_hp_guard(target, action, context)?;
             self.notify_hp_change(target, context.source, action, false)?;
         }
         if matches!(context.change, EventResult::Consumption { .. }) && loss > 0.0 {
