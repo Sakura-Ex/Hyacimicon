@@ -13,6 +13,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         modifiers: &modifier_index::ModifierIndex<'_>,
     ) -> Result<Option<(UnitId, ControlActions<'a>)>, String> {
         let rules = &input.mechanics;
+        if rules
+            .control_by_holder
+            .iter()
+            .any(|k| !rules.control_actions.contains_key(k))
+            || rules.action_replacements.iter().any(|(k, v)| {
+                !rules.modifier_definitions.contains_key(k)
+                    || v.is_empty()
+                    || v.iter().any(String::is_empty)
+            })
+        {
+            return Err("invalid status action binding".into());
+        }
         for (id, &hits) in &rules.mind_control_hits {
             if hits == 0 || input.enemy(*id).is_none() {
                 return Err(format!("invalid mind control hit count for {id:?}"));
@@ -88,7 +100,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let action = self.modifier_index[m.state.id].control_action?;
             let source = &self.units[m.state.source.index()];
-            (source.ally != holder.ally && source.alive()).then_some((m.state.source, action))
+            let caster = if self
+                .input
+                .mechanics
+                .control_by_holder
+                .contains(self.modifier_index[m.state.id].name)
+            {
+                actor
+            } else {
+                m.state.source
+            };
+            (source.ally != holder.ally && source.alive()).then_some((caster, action))
         })
     }
 
@@ -296,11 +318,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn force_control_action(&mut self, actor: UnitId) -> Result<(), String> {
         if let Some((owner, action)) = self.status_control(actor) {
+            let attacking_opponent = owner == actor;
             let selection = TargetSelection {
                 order: TargetOrder::Random,
                 count: Some(1),
-                exclude_self: true,
-                ..TargetSelection::new(TargetSide::Friendly)
+                exclude_self: !attacking_opponent,
+                ..TargetSelection::new(if attacking_opponent {
+                    TargetSide::Opposing
+                } else {
+                    TargetSide::Friendly
+                })
             };
             let target = self
                 .select_group(actor, (&action.id).into(), selection)?

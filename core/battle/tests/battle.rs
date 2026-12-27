@@ -5,6 +5,7 @@ mod common;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod effects;
+mod event_rules;
 mod interactions;
 mod session;
 mod timeline;

@@ -57,6 +57,9 @@ impl<'a, 'i> References<'a, 'i> {
         for sprite in &m.memosprites {
             refs.actions(&sprite.unit.actions)?;
         }
+        for event in &m.scheduled_events {
+            refs.effects(&event.effects);
+        }
         for action in m.control_actions.values() {
             refs.effects(&action.effects);
         }

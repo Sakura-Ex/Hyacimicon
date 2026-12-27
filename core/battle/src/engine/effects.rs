@@ -1484,6 +1484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.apply_effects(actor, action, effects)
                 })?;
             }
+            Effect::ScheduleEvent { ref id, delay } => self.schedule_event(actor, id, delay)?,
             Effect::SetTimer {
                 ref key,
                 speed,

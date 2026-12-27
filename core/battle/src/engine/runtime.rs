@@ -106,6 +106,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn character_allows(&self, actor: UnitId, id: ActionId) -> bool {
         let table = &self.units[actor.index()].spec.actions;
         let action = table.get(id);
+        let rules = &self.input.mechanics.action_replacements;
+        if !rules.is_empty() && matches!(action.kind, ActionKind::Basic | ActionKind::Skill) {
+            let unit = &self.units[actor.index()];
+            let active = unit.modifiers.instances.iter().find_map(|mark| {
+                rules
+                    .get(self.modifier_index[mark.state.id].name)
+                    .filter(|names| {
+                        table
+                            .iter()
+                            .any(|a| a.kind == action.kind && names.contains(&a.id))
+                    })
+            });
+            if let Some(names) = active {
+                return names.contains(&action.id) && self.action_modifier_allows(actor, id);
+            }
+            if rules.values().any(|names| names.contains(&action.id)) {
+                return false;
+            }
+        }
         let allowed = self.action_modifier_allows(actor, id)
             && self.breath_allows(actor, id)
             && table.choices.selections[id.0]

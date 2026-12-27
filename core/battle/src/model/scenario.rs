@@ -3,6 +3,20 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 独立战斗事件。排期和行动计数独立，效果以本次排期的发起者为上下文。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+pub struct ScheduledEvent {
+    /// 全场唯一的轴名。
+    pub id: String,
+    /// 正数。标准一轮等待 10000 / speed 行动值。
+    pub speed: f64,
+    /// 敌方事件跟随敌方行动轴暂停。
+    pub enemy: bool,
+    /// 到达行动点时运行。需要重复时显式安排下一次。
+    pub effects: Vec<Effect>,
+}
+
 /// 在同一行动轴上独立占位的召唤阵列。按召唤者编号登记。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -474,6 +488,15 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub control_actions: BTreeMap<String, Action>,
+    /// 受控者使用自身面板向对面发动指定普攻的控制状态。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub control_by_holder: std::collections::BTreeSet<String>,
+    /// 按状态登记替代普攻或战技的动作名。动作与原招一起装配，状态消失后恢复原招。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub action_replacements: BTreeMap<String, Vec<String>>,
+    /// 初始待命的独立行动事件。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub scheduled_events: Vec<ScheduledEvent>,
     /// 无法使用魅惑攻击或强制可行动的敌人，只允许自妨。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1297,6 +1320,9 @@ impl Default for Mechanics {
             enemy_phases: Default::default(),
             mind_control: None,
             control_actions: Default::default(),
+            control_by_holder: Default::default(),
+            action_replacements: Default::default(),
+            scheduled_events: vec![],
             mind_control_resistant: Default::default(),
             mind_control_fallback: Default::default(),
             mind_control_hits: Default::default(),
