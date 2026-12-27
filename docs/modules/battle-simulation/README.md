@@ -358,7 +358,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 敌人临时离开阵列
 
-`SetEnemyFormation { present: false }` 让施放者暂离所在阵列，左右单位靠拢，释放容量。实例、预留编号、状态和自然行动轴保留。再次设置相同状态没有额外效果。以 `present: true` 回到原下标，越过队尾时追加到末尾。返回前应先腾出空位，满员返回会报错。
+`SetEnemyFormation { present: false }` 让施放者暂离所在阵列，左右单位靠拢，释放容量。实例、预留编号、状态和自然行动轴保留。独立阵列中最后一名敌人暂离时，指向该阵列的技能停止重定向，按施放者原有阵列选人。再次设置相同状态没有额外效果。以 `present: true` 回到原下标，越过队尾时追加到末尾。返回前应先腾出空位，满员返回会报错。
 
 以上能力依据 TurnBasedGameData 4.8.0（`dde48a738`）中的阵列移除与恢复、行动条变更限制、专属资源差额结算设计。[合成测试](../../../core/battle/tests/recipient.rs) 验证运行行为。满员和多次进出时的具体站位规则待实机核对。
 

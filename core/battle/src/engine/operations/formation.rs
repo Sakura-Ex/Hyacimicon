@@ -113,7 +113,10 @@ impl<F: DamageFormula> State<'_, F> {
             if let Some(kind) = kind {
                 let active = |owner| {
                     self.field.side(false).iter().any(|&u| {
-                        self.units[u.index()].alive() && self.formation_of(u) == Some(owner)
+                        let unit = &self.units[u.index()];
+                        unit.alive()
+                            && matches!(unit.position, Some(BattlePosition::Line { .. }))
+                            && self.formation_of(u) == Some(owner)
                     })
                 };
                 if let Some((&owner, _)) = groups

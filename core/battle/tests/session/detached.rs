@@ -102,3 +102,19 @@ fn skill_kind_redirects_to_the_other_formation() {
     close(state(&r, UnitId(2)).hp, 1000.);
     close(state(&r, UnitId(3)).hp, 700.);
 }
+
+#[test]
+fn redirected_skill_falls_back_when_the_last_detached_enemy_leaves() {
+    let mut s = scene();
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(3),
+        BattleEvent::BattleStart,
+        vec![Effect::SetEnemyFormation { present: false }],
+    ));
+    s.allies[0].stats.speed = 10.;
+    s.allies[1].actions[0].kind = ActionKind::Skill;
+    s.max_actions = 1;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 800.);
+    close(state(&r, UnitId(3)).hp, 1000.);
+}
