@@ -321,3 +321,50 @@ fn different_tables_do_not_reuse_the_same_slot_as_action_identity() {
     );
     close(state(&simulate(&s, 42).unwrap(), boss).energy, 3.);
 }
+
+#[test]
+fn skipped_summon_does_not_shift_other_action_profiles() {
+    let owner = UnitId(1);
+    let mut s = scenario(
+        vec![unit(UnitId(0), 50.), unit(owner, 50.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+    ];
+    s.mechanics.roster_only.insert(0);
+    let mut profile = BattleProfile::new(2, None, Element::Ice);
+    profile
+        .audiences
+        .insert("second".into(), SkillAudience::Team);
+    s.mechanics.battle_profiles.insert(owner, profile);
+    for (i, name) in ["first", "second"].into_iter().enumerate() {
+        let mut strike = action(
+            name,
+            vec![check(
+                Condition::Audience {
+                    audience: SkillAudience::Team,
+                },
+                2.,
+            )],
+        );
+        strike.kind = ActionKind::FollowUp;
+        s.mechanics.traditional_summons.push(TraditionalSummon {
+            id: name.into(),
+            owner: UnitId(i),
+            speed: 150.,
+            action: strike,
+        });
+    }
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.summon_axes.len(), 1);
+    close(state(&r, owner).energy, 2.);
+}

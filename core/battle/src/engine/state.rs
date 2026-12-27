@@ -1593,7 +1593,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let mut ids = std::collections::HashSet::new();
-        for summon in summons {
+        for (declaration, summon) in summons.iter().enumerate() {
             let id = &summon.id;
             if id.is_empty() || !ids.insert(id.as_str()) {
                 return Err(format!(
@@ -1641,6 +1641,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || control == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
+                declaration,
                 designation: self.input.mechanics.finale.as_ref().and_then(|f| {
                     f.designation
                         .as_ref()

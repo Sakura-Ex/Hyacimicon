@@ -229,13 +229,13 @@ impl ActionProfiles {
         &self,
         unit: &state::CombatUnit<'_>,
         slot: Option<ActionId>,
-        summon: Option<SummonId>,
+        summon: Option<usize>,
     ) -> (ActionProfile, Option<EventNameId>) {
         if let Some(id) = slot {
             let selected = &unit.spec.actions.choices.selections[id.0];
             (selected.profile, selected.event_name)
         } else if let Some(id) = summon {
-            let binding = &self.summons[id.0];
+            let binding = &self.summons[id];
             let profile = if binding.owner == unit.spec.rule_id {
                 binding.original
             } else {

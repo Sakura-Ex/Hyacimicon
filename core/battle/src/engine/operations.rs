@@ -1641,9 +1641,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary_target
         };
         let assist = slot.is_some_and(|id| table.choices.assist == Some(id));
-        let (profile, event_name) =
-            self.action_profiles
-                .resolve(&self.units[actor.index()], slot, summon);
+        let (profile, event_name) = self.action_profiles.resolve(
+            &self.units[actor.index()],
+            slot,
+            summon.map(|id| self.summons[id.0].declaration),
+        );
         self.bound_target = if segmented
             || mode == CastMode::UntargetedDeathRattle
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
