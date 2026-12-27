@@ -51,7 +51,29 @@ fn recall_before_damage_cancels_the_pending_linked_hit_and_break() {
         target: Target::AbilityTarget,
     };
     use BattleEvent::{BeforeBreak, BeforeDamage};
+    let formula = |final_formula| Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 10. },
+        element: DamageElement::Fixed {
+            element: Element::Wind,
+        },
+        attack_type: AttackType::Direct,
+        final_formula,
+        can_crit: false,
+        target: Target::AbilityTarget,
+    };
     for (event, owner, effect) in [
+        (
+            BeforeDamage,
+            UnitId(2),
+            formula(FinalFormulaType::ByBaseDamage),
+        ),
+        (
+            BeforeDamage,
+            UnitId(2),
+            formula(FinalFormulaType::ByPureDamage),
+        ),
         (BeforeDamage, UnitId(2), damage(10., Target::AbilityTarget)),
         (BeforeBreak, UnitId(1), reduction.clone()),
         (BeforeDamage, UnitId(2), reduction),
@@ -374,4 +396,51 @@ fn a_nested_attack_start_can_recall_the_source_before_element_and_target_rolls()
         close(state(&r, UnitId(1)).hp, 1000.);
         close(state(&r, UnitId(2)).hp, 1000.);
     }
+}
+
+#[test]
+fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
+    let mut s = joint(vec![]);
+    let grant = war_buff(&mut s, "early", &[]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("early")
+        .unwrap()
+        .properties = [Property::SuperBreakBeforeBreak, Property::SkillSuperBreak]
+        .into_iter()
+        .map(|property| PropertyChange {
+            property,
+            value: Expression::Constant { value: 1. },
+        })
+        .collect();
+    s.allies[0].actions[0].effects = vec![linked(vec![
+        grant,
+        Effect::DynamicElementalToughness {
+            amount: Expression::Constant { value: 10. },
+            hits: 2,
+            element: Element::Wind,
+            ignore_weakness: 1.,
+            efficiency: 0.,
+            super_break: None,
+            break_damage: BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target: Target::AbilityTarget,
+        },
+    ])];
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(UnitId(1), 20.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::BeforeBreak,
+        Some(UnitId(1)),
+        vec![Effect::DismissMemosprite { id: UnitId(2) }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    let enemy = state(&r, UnitId(1));
+    close(enemy.toughness, 10.);
+    close(enemy.hp, 910.);
 }

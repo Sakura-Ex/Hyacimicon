@@ -12,8 +12,11 @@ pub(super) struct SuperBreakSnapshot {
     factor: f64,
     /// 技能自身的转化倍率，先于状态提供的倍率结算。
     skill: Option<f64>,
-    /// 按状态实例顺序保留独立倍率，同一实例的层数合并计算。
-    grants: Vec<f64>,
+    /// 保留逐段和按组结算的倍率，同一实例的层数合并计算。
+    grants: crate::modifiers::SuperBreakGrants,
+    /// 资格在段开始时固定，回调通过后才写入攻击组。
+    grouped: bool,
+    personal: bool,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -68,55 +71,14 @@ impl<F: DamageFormula> State<'_, F> {
             self.formula.snapshot_break_factor(actor, &self.units)? * (1. + bonus).max(0.),
             "super break factor",
         )?;
-        if grouped {
-            let lives = self.units[victim.index()].revivals_left;
-            let phase = self.units[victim.index()].phase;
-            let pending = &mut self.attack.group_super_breaks;
-            let entry = if let Some(entry) = pending.iter_mut().find(|item| {
-                item.victim == victim
-                    && item.lives == lives
-                    && item.phase == phase
-                    && item.element == element
-            }) {
-                entry
-            } else {
-                let index = pending.len();
-                pending.push(GroupSuperBreak {
-                    victim,
-                    lives,
-                    phase,
-                    element,
-                    skill: 0.,
-                    trace: 0.,
-                    team: Vec::new(),
-                });
-                &mut pending[index]
-            };
-            if personal {
-                entry.skill = finite(
-                    entry.skill + base * factor * grants.skill,
-                    "skill super break",
-                )?;
-                entry.trace = finite(
-                    entry.trace + base * factor * grants.trace,
-                    "trace super break",
-                )?;
-            }
-            for (source, ratio) in grants.team {
-                let value = finite(base * factor * ratio, "team super break")?;
-                if let Some((_, sum)) = entry.team.iter_mut().find(|(id, _)| *id == source) {
-                    *sum = finite(*sum + value, "team super break")?;
-                } else {
-                    entry.team.push((source, value));
-                }
-            }
-        }
-        Ok(immediate.then_some(SuperBreakSnapshot {
+        Ok(Some(SuperBreakSnapshot {
             element,
             base,
             factor,
             skill: super_break,
-            grants: grants.segment,
+            grants,
+            grouped,
+            personal,
         }))
     }
 
@@ -154,7 +116,51 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let lives = self.units[victim.index()].revivals_left;
         let phase = self.units[victim.index()].phase;
-        for ratio in snapshot.skill.into_iter().chain(snapshot.grants) {
+        if snapshot.grouped {
+            let (base, factor, element) = (snapshot.base, snapshot.factor, snapshot.element);
+            let lives = self.units[victim.index()].revivals_left;
+            let phase = self.units[victim.index()].phase;
+            let pending = &mut self.attack.group_super_breaks;
+            let entry = if let Some(entry) = pending.iter_mut().find(|item| {
+                item.victim == victim
+                    && item.lives == lives
+                    && item.phase == phase
+                    && item.element == element
+            }) {
+                entry
+            } else {
+                let index = pending.len();
+                pending.push(GroupSuperBreak {
+                    victim,
+                    lives,
+                    phase,
+                    element,
+                    skill: 0.,
+                    trace: 0.,
+                    team: Vec::new(),
+                });
+                &mut pending[index]
+            };
+            if snapshot.personal {
+                entry.skill = finite(
+                    entry.skill + base * factor * snapshot.grants.skill,
+                    "skill super break",
+                )?;
+                entry.trace = finite(
+                    entry.trace + base * factor * snapshot.grants.trace,
+                    "trace super break",
+                )?;
+            }
+            for (source, ratio) in snapshot.grants.team {
+                let value = finite(base * factor * ratio, "team super break")?;
+                if let Some((_, sum)) = entry.team.iter_mut().find(|(id, _)| *id == source) {
+                    *sum = finite(*sum + value, "team super break")?;
+                } else {
+                    entry.team.push((source, value));
+                }
+            }
+        }
+        for ratio in snapshot.skill.into_iter().chain(snapshot.grants.segment) {
             let unit = &self.units[victim.index()];
             if !unit.alive() || unit.revivals_left != lives || unit.phase != phase {
                 break;
