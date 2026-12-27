@@ -1,4 +1,5 @@
 //! 真珠的防御换算、好活减伤、模特儿切换和额外回合。
+mod rows;
 use super::{
     add_elements, elation_build, elation_scene, elation_team, play, target_loss, verify_replay,
 };

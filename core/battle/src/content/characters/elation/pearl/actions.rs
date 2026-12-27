@@ -1,6 +1,8 @@
 //! 普通攻击、两种强化普攻和全队治疗。
 use super::*;
-use Target::{AllAllies, AllEnemies, ContextTarget};
+use Target::{AllEnemies, ContextTarget};
+
+const FRONT: TargetArea = TargetArea::Row(BattleRow::Front);
 
 fn action(key: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
@@ -32,35 +34,36 @@ fn strike(effects: &mut Vec<Effect>, b: &CharacterBuild, target: Target, ratio: 
 }
 
 fn heal(effects: &mut Vec<Effect>, kit: &Kit, ratio: f64, flat: f64) {
-    let restore = |target| Effect::Heal {
+    let restore = || Effect::Heal {
         scale: Scale::Defense,
         ratio,
         flat,
-        target,
+        target: ContextTarget,
     };
-    let cleanse = |target| Effect::DispelLatest {
-        target,
-        kind: StatusKind::Debuff,
+    let cleanse = || {
+        each(
+            FRONT,
+            vec![Effect::DispelLatest {
+                target: ContextTarget,
+                kind: StatusKind::Debuff,
+            }],
+        )
     };
+    if !kit.back && kit.cleanse {
+        effects.push(cleanse());
+    }
+    effects.push(each(FRONT, vec![restore()]));
+    effects.push(Effect::WithTargets {
+        selection: TargetSelection {
+            area: FRONT,
+            count: Some(1),
+            order: TargetOrder::LowestHpRatio,
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effects: vec![restore()],
+    });
     if kit.back {
-        let area = TargetArea::Row(BattleRow::Front);
-        effects.push(each(area, vec![restore(ContextTarget)]));
-        effects.push(Effect::WithTargets {
-            selection: TargetSelection {
-                area,
-                count: Some(1),
-                order: TargetOrder::LowestHpRatio,
-                ..TargetSelection::new(TargetSide::Friendly)
-            },
-            effects: vec![restore(ContextTarget)],
-        });
-        effects.push(each(area, vec![cleanse(ContextTarget)]));
-    } else {
-        if kit.cleanse {
-            effects.push(cleanse(AllAllies));
-        }
-        effects.push(restore(AllAllies));
-        effects.push(restore(Target::AllyLowestHp));
+        effects.push(cleanse());
     }
 }
 
@@ -140,20 +143,18 @@ fn enhanced(b: &CharacterBuild, kit: &Kit, elation: bool) -> Action {
 
 /// 登记普攻、战技、终结技、学习期间可用的强化普攻和欢愉技。后台沿用欢愉模特儿的强化普攻。
 pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, team: &Team, kit: &Kit) {
+    let next_attack = if kit.back {
+        grant(NEXT_ATTACK, Target::TeamAuraRecipients)
+    } else {
+        each(FRONT, vec![grant(NEXT_ATTACK, ContextTarget)])
+    };
     let mut actions = vec![
         learning::ultimate(kit, scene.owner(), team),
         action(
             ELATION,
             ActionKind::Elation,
             kit.p.elation_energy,
-            vec![grant(
-                NEXT_ATTACK,
-                if kit.back {
-                    Target::TeamAuraRecipients
-                } else {
-                    AllAllies
-                },
-            )],
+            vec![next_attack],
         ),
     ];
     if !kit.back {

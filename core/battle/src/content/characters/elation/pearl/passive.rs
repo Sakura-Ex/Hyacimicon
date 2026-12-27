@@ -4,7 +4,7 @@ use crate::{
     expression::TargetHealthField,
     mechanics::attributes::{Layer, Read},
 };
-use Target::{ContextTarget, EventTarget, SelfUnit, TeamAuraRecipients};
+use Target::{ContextTarget, EventTarget, SelfUnit};
 
 const TURN_BANGER: VariableKey = VariableKey::new(2, "pearl.turn_banger");
 
@@ -118,6 +118,19 @@ fn protect(kit: &Kit, target: Target) -> Effect {
     )
 }
 
+fn protection_target(kit: &Kit) -> Condition {
+    if kit.back {
+        all(vec![
+            Condition::EventTargetInTeam,
+            Condition::EventTargetOnRow {
+                row: BattleRow::Front,
+            },
+        ])
+    } else {
+        Condition::EventTargetInTeam
+    }
+}
+
 fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
     define(
         scene,
@@ -140,7 +153,7 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
         event,
         None,
         vec![when(
-            Condition::EventTargetInTeam,
+            protection_target(kit),
             vec![protect(kit, EventTarget)],
         )],
     );
@@ -166,8 +179,8 @@ fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
 }
 
 fn rescue(scene: &mut CharacterSetup<'_>, kit: &Kit) {
-    let mut conditions = vec![
-        Condition::EventTargetInTeam,
+    let conditions = vec![
+        protection_target(kit),
         Condition::EventTargetIsCharacter,
         Condition::Compare {
             left: Expr::TargetHealth {
@@ -183,11 +196,6 @@ fn rescue(scene: &mut CharacterSetup<'_>, kit: &Kit) {
             right: n(0.),
         },
     ];
-    if kit.back {
-        conditions.push(Condition::EventTargetOnRow {
-            row: BattleRow::Front,
-        });
-    }
     let spend = RESCUES_LEFT.set(Expr::Subtract {
         left: RESCUES_LEFT.read().into(),
         right: n(1.).into(),
@@ -275,11 +283,18 @@ fn turn_income(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> 
             EFFECT_RESISTANCE,
             vec![banger_resistance(bonus::EFFECT_RESISTANCE)],
         )?;
-        let refresh = vec![grant(EFFECT_RESISTANCE, TeamAuraRecipients)];
+        let refresh = front_aura(EFFECT_RESISTANCE);
         scene.add_opening(priority::EnterBattle::LateBuff, refresh.clone());
-        for event in [BattleEvent::MemospriteEnter, BattleEvent::Revive] {
-            listen(scene, event, None, refresh.clone());
-        }
+        listen(scene, BattleEvent::Revive, None, refresh);
+        listen(
+            scene,
+            BattleEvent::MemospriteEnter,
+            None,
+            vec![when(
+                kit.aura_recipient(),
+                vec![grant(EFFECT_RESISTANCE, EventTarget)],
+            )],
+        );
         listen(
             scene,
             BattleEvent::Death,

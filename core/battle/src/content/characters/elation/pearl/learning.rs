@@ -27,7 +27,11 @@ fn clear(kit: &Kit) -> Vec<Effect> {
 fn begin(kit: &Kit) -> Vec<Effect> {
     let mut effects = vec![grant(DEEP_LEARNING, SelfUnit)];
     if kit.rank >= 6 {
-        effects.push(grant(RES_PEN, TeamAuraRecipients));
+        if kit.back {
+            effects.push(grant(RES_PEN, TeamAuraRecipients));
+        } else {
+            effects.extend(front_aura(RES_PEN));
+        }
     }
     if kit.back {
         effects.push(grant(ELATION_MODEL, SelfUnit));
@@ -224,10 +228,7 @@ pub(super) fn install(
                 event,
                 None,
                 vec![when(
-                    all(vec![
-                        Condition::EventTargetInTeam,
-                        has(DEEP_LEARNING, SelfUnit),
-                    ]),
+                    all(vec![kit.aura_recipient(), has(DEEP_LEARNING, SelfUnit)]),
                     vec![grant(RES_PEN, Target::EventTarget)],
                 )],
             );

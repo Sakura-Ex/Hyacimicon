@@ -663,8 +663,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (s.team_merrymaking, echo)
             });
         let extra = self
-            .living_support(&self.listeners.performers.extra)
-            .fold(0., |sum, x| sum + x);
+            .listeners
+            .performers
+            .extra
+            .iter()
+            .filter(|&&(owner, scope, _)| match scope {
+                Some(scope) => self.performer_applies(actor, owner, scope),
+                None => self.units[owner.index()].alive(),
+            })
+            .fold(0., |sum, &(_, _, value)| sum + value);
         let personal = self
             .listeners
             .performers

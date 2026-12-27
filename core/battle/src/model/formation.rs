@@ -97,6 +97,13 @@ pub enum SingleAttackScoring {
 pub enum AutoHeal {
     /// 最低生命比例达到阈值或更低时施放。
     AtMost(f64),
+    /// 指定排有可选队友的生命比例不高于阈值时施放。该排无人可选时跳过治疗。
+    AtMostOnRow {
+        /// 按当前阵位筛选，包含该排可选的忆灵。
+        row: BattleRow,
+        /// 闭区间 0 到 1 内的生命比例。
+        limit: f64,
+    },
     /// 有人缺指定护盾时优先补盾。全员有盾时按战技点和星魂决定是否加固。
     ReinforceShield {
         key: u32,
@@ -682,6 +689,9 @@ impl Mechanics {
                     turns.registered_key(self.variable_keys.get(owner))?;
                 }
                 let (attack, curve) = match rule {
+                    AutoHeal::AtMostOnRow { limit, .. } if !(0.0..=1.0).contains(limit) => {
+                        return Err(format!("invalid automatic heal threshold {owner:?}/{id:?}"));
+                    }
                     AutoHeal::SummonOrCleanse { attack } => (attack, None),
                     AutoHeal::SummonOrRestore { attack, curve } => (attack, Some(curve)),
                     _ => continue,

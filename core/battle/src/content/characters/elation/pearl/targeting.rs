@@ -84,7 +84,13 @@ pub(super) fn install(
         scene.auto_precheck(&[SKILL], &[BASIC, ELATION_BASIC, ENHANCED], true);
         // 生命比例从半血起覆盖为零分，低于半血时两档好活评分均高于普攻。
         let below_half = f64::from_bits(0.5_f64.to_bits() - 1);
-        scene.auto_heal(SKILL, AutoHeal::AtMost(below_half));
+        scene.auto_heal(
+            SKILL,
+            AutoHeal::AtMostOnRow {
+                row: BattleRow::Front,
+                limit: below_half,
+            },
+        );
         for (key, status, active) in [
             (BASIC, DEEP_LEARNING, false),
             (ELATION_BASIC, ELATION_MODEL, true),

@@ -28,7 +28,7 @@ pub(super) struct Index<'a> {
     pub(super) team_speed: bool,
     pub(super) defense: Vec<(UnitId, f64)>,
     pub(super) multiplier: Vec<(UnitId, f64)>,
-    pub(super) extra: Vec<(UnitId, f64)>,
+    pub(super) extra: Vec<(UnitId, Option<Scope>, f64)>,
     pub(super) borrow: BTreeMap<UnitId, f64>,
     pub(super) weakness: Option<fn(f64) -> f64>,
     pub(super) allows: BTreeMap<UnitId, Permission>,
@@ -163,7 +163,8 @@ pub(super) fn bind<'a>(
                 Rule::TeamSpeed => index.team_speed = true,
                 Rule::DefenseIgnore(n) => index.defense.push((owner, n)),
                 Rule::ExtraMultiplier(n) => index.multiplier.push((owner, n)),
-                Rule::TeamMerrymaking(n) => index.extra.push((owner, n)),
+                Rule::TeamMerrymaking(n) => index.extra.push((owner, None, n)),
+                Rule::ScopedMerrymaking(scope, n) => index.extra.push((owner, Some(scope), n)),
                 Rule::BasicBorrow(n) => {
                     index.borrow.insert(owner, n);
                 }
@@ -334,6 +335,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    /// 个人常驻项跟随本人。团队项要求来源存活，并按本次结算时的阵位筛选受益者。
+    pub(super) fn performer_applies(&self, actor: UnitId, owner: UnitId, scope: Scope) -> bool {
+        let target = &self.units[actor.index()];
+        let matches = match scope {
+            Scope::Personal => return actor == owner,
+            Scope::Enemies => !target.ally,
+            Scope::Allies => target.ally,
+            Scope::AlliesExceptRow(row) => target.ally && !target.on_row(row),
+        };
+        matches && self.units[owner.index()].alive()
+    }
+
     /// 只读取该属性的来源。自身常驻项保留退场后的面板语义。
     pub(super) fn performer_attribute(
         &self,
@@ -343,16 +356,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> f64 {
         if let Some(entries) = self.listeners.performers.attributes.get(&stat) {
             for &(owner, scope, rule) in entries {
-                let applies = match scope {
-                    Scope::Personal => actor == owner,
-                    Scope::Enemies => {
-                        !self.units[actor.index()].ally && self.units[owner.index()].alive()
-                    }
-                    Scope::Allies => {
-                        self.units[actor.index()].ally && self.units[owner.index()].alive()
-                    }
-                };
-                if applies {
+                if self.performer_applies(actor, owner, scope) {
                     bonus += rule.bonus(
                         stat,
                         self.performer_panel(actor, owner),

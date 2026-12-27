@@ -31,7 +31,7 @@ use generated_bonuses as bonus;
 use generated_keys::*;
 use generated_skills::Params;
 
-/// 真珠首两层星魂对全队提供的欢愉度和笑点相关加成。
+/// 真珠的组装形态决定一魂欢愉度和二魂增笑的受益范围。
 #[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -39,6 +39,8 @@ use generated_skills::Params;
     serde(deny_unknown_fields)
 )]
 pub struct Pearl {
+    /// 后台真珠的星魂加成同时覆盖前后台。
+    back: bool,
     team_elation: f64,
     merrymaking: f64,
 }
@@ -47,11 +49,16 @@ impl Pearl {
     /// 登记本场生效的队伍属性和欢愉技。
     pub(crate) fn register(&self) -> Registration<'_> {
         let mut rules = Vec::new();
+        let scope = if self.back {
+            Scope::Allies
+        } else {
+            Scope::AlliesExceptRow(BattleRow::Back)
+        };
         if self.team_elation > 0. {
-            rules.push(Rule::Attribute(Attribute::Elation, Scope::Allies, self));
+            rules.push(Rule::Attribute(Attribute::Elation, scope, self));
         }
         if self.merrymaking > 0. {
-            rules.push(Rule::TeamMerrymaking(self.merrymaking));
+            rules.push(Rule::ScopedMerrymaking(scope, self.merrymaking));
         }
         Registration {
             base: ELATION.name(),
@@ -152,6 +159,20 @@ impl Kit {
         }
     }
 
+    /// 忆灵入场或队友复活时，按本场形态检查是否补发光环。
+    fn aura_recipient(&self) -> Condition {
+        if self.back {
+            Condition::EventTargetInTeam
+        } else {
+            all(vec![
+                Condition::EventTargetInTeam,
+                not(Condition::EventTargetOnRow {
+                    row: BattleRow::Back,
+                }),
+            ])
+        }
+    }
+
     fn register(&self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
         let team_elation = match (self.rank, self.elation_members.len()) {
             (0, _) | (_, 0..=1) => 0.,
@@ -160,6 +181,7 @@ impl Kit {
             _ => bonus::E1_ELATION_FOUR_PLUS,
         };
         scene.register_pearl(Pearl {
+            back: self.back,
             team_elation,
             merrymaking: if self.rank >= 2 {
                 bonus::E2_MERRYMAKING
@@ -223,6 +245,17 @@ fn each(area: TargetArea, effects: Vec<Effect>) -> Effect {
         },
         effects,
     }
+}
+
+/// 给前台、后援和界外忆灵施加同一来源的光环。前台暂时不可选时仍能获得该状态。
+fn front_aura(key: ModifierKey) -> Vec<Effect> {
+    [
+        TargetArea::RowIncludingUnselectable(BattleRow::Front),
+        TargetArea::Support,
+        TargetArea::Beyond,
+    ]
+    .map(|area| each(area, vec![grant(key, Target::ContextTarget)]))
+    .into()
 }
 
 fn remove(id: ModifierKey, target: Target) -> Effect {

@@ -346,7 +346,15 @@ impl<F: DamageFormula> State<'_, F> {
             };
             i
         } else {
-            let Some(i) = self.lowest_hp_target(actor, unit.ally) else {
+            let target = match rule {
+                AutoHeal::AtMostOnRow { row, .. } => self.lowest_hp_among(
+                    self.candidates(actor, unit.ally)
+                        .filter(|&i| self.units[i.index()].on_row(*row)),
+                    false,
+                ),
+                _ => self.lowest_hp_target(actor, unit.ally),
+            };
+            let Some(i) = target else {
                 return false;
             };
             i
@@ -354,7 +362,7 @@ impl<F: DamageFormula> State<'_, F> {
         let patient = &self.units[i.index()];
         let hp = patient.hp / patient.health.max_hp;
         match rule {
-            AutoHeal::AtMost(limit) => hp <= *limit,
+            AutoHeal::AtMost(limit) | AutoHeal::AtMostOnRow { limit, .. } => hp <= *limit,
             AutoHeal::ReinforceShield { key, mute, row } => {
                 let missing = self.candidates(actor, true).any(|i| {
                     let recipient = &self.units[i.index()];
