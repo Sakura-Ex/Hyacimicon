@@ -132,9 +132,10 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn clear_team_shields(&mut self, source: UnitId) {
         let side = usize::from(self.units[source.index()].ally);
-        self.team_shields[side]
-            .layers
-            .retain(|s| s.source != Some(source));
+        self.team_shields[side].layers.retain(|s| {
+            s.source
+                .is_none_or(|id| id != source && self.units[id.index()].hp_owner != Some(source))
+        });
     }
 
     pub(super) fn absorb_shields(&mut self, recipient: UnitId, amount: f64) -> (f64, Vec<Layer>) {

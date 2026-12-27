@@ -84,8 +84,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(link) = self.hp_inheritance.iter().find(|link| link.sprite == actor) {
             return link.refresh(&mut self.units);
         }
-        let unit = &mut self.units[actor.index()];
-        unit.refresh_hp_limits()?;
+        self.refresh_shared_limits(actor)?;
         if self.has_team_hp_conversion {
             return self.sync_inherited_hp();
         }
@@ -119,8 +118,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.hp_inheritance.iter().any(|link| link.sprite == actor) {
             return Ok(());
         }
-        let unit = &mut self.units[actor.index()];
-        unit.refresh_hp_limits()
+        self.refresh_shared_limits(actor)
+    }
+
+    // 主体和部位的状态都可改变韧性上限，生命读数统一取主体。
+    fn refresh_shared_limits(&mut self, actor: UnitId) -> Result<(), String> {
+        self.units[actor.index()].refresh_hp_limits()?;
+        self.sync_shared_hp(self.hp_recipient(actor));
+        Ok(())
     }
 
     pub(in crate::engine) fn sync_inherited_hp(&mut self) -> Result<(), String> {

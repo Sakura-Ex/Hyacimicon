@@ -117,3 +117,57 @@ fn part_hit_reduces_the_owner_pool_once() {
     close(state(&r, UnitId(1)).hp, 900.);
     close(state(&r, UnitId(2)).hp, 900.);
 }
+
+#[test]
+fn owner_health_limit_is_visible_on_parts_before_the_next_hit() {
+    let mut s = scene();
+    let mut wound = damage_mark(&mut s, "wound", -0.5);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("wound")
+        .unwrap()
+        .properties[0]
+        .property = battle_core::modifiers::Property::MaxHpRatio;
+    if let Effect::AddModifier { target, .. } = &mut wound {
+        *target = Target::SelfUnit;
+    }
+    s.mechanics.triggers[0].effects.push(wound);
+    s.allies[0].actions[0].effects.clear();
+    let r = simulate(&s, 1).unwrap();
+    for id in [UnitId(1), UnitId(2)] {
+        close(state(&r, id).max_hp, 500.);
+        close(state(&r, id).hp, 500.);
+    }
+}
+
+#[test]
+fn part_shield_ends_with_its_owner() {
+    for dies in [false, true] {
+        let mut s = scene();
+        s.waves[0].push(unit(UnitId(3), 10.));
+        s.mechanics.enemy_reserves = [(UnitId(3), UnitId(1))].into();
+        s.mechanics.shared_hp_reserves = [UnitId(3)].into();
+        s.mechanics.triggers.push(Trigger::new(
+            UnitId(3),
+            BattleEvent::BattleStart,
+            vec![Effect::TeamShield {
+                key: 71,
+                amount: battle_core::expression::Expression::Constant { value: 300. },
+            }],
+        ));
+        if dies {
+            s.mechanics.triggers.push(Trigger::new(
+                UnitId(1),
+                BattleEvent::BattleStart,
+                vec![Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio: 1. },
+                    minimum_hp: 0.,
+                    target: Target::SelfUnit,
+                }],
+            ));
+        }
+        s.allies[0].actions[0].effects = vec![damage(100., Target::AllEnemies)];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(2)).hp, if dies { 900. } else { 1000. });
+    }
+}
