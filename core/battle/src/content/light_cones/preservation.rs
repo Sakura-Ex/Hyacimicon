@@ -38,23 +38,3 @@ pub(in crate::light_cones) fn reward_shielded_allies(
         ),
     )])])
 }
-
-/// 制胜的瞬间。
-/// @cone 23005
-pub(in crate::light_cones) fn raise_defense_when_hit(
-    [taunt_ratio, _, defense_ratio, _]: [f64; 4],
-) -> Option<Vec<ConeEffect>> {
-    Some(vec![
-        passive(vec![constant(P::TauntRatio, taunt_ratio)]),
-        listen(
-            E::AfterBeingAttacked,
-            None,
-            status(
-                "defense",
-                SelfUnit,
-                turns(1),
-                constant(P::DefenseAddedRatio, defense_ratio),
-            ),
-        ),
-    ])
-}

@@ -452,14 +452,18 @@ pub mod moment_of_victory {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let taunt_ratio = 2.0;
-        let defense_ratio = [0.24, 0.28, 0.32, 0.36, 0.4][tier];
-        crate::light_cones::preservation::raise_defense_when_hit([
-            taunt_ratio,
-            [0.24, 0.28, 0.32, 0.36, 0.4][tier],
-            defense_ratio,
-            [0.24, 0.28, 0.32, 0.36, 0.4][tier],
+        Some(vec![
+            passive(vec![constant(P::TauntRatio, taunt_ratio(rank, [])?)]),
+            listen(
+                E::AfterBeingAttacked,
+                None,
+                status(
+                    "defense",
+                    SelfUnit,
+                    turns(1),
+                    constant(P::DefenseAddedRatio, defense_when_hit(rank, [])?),
+                ),
+            ),
         ])
     }
 }

@@ -448,8 +448,84 @@ pub mod but_the_battle_isnt_over {
 }
 
 /// 镜中故我（23019）。
-#[path = "past_self_in_mirror/generated_effects.rs"]
-pub mod past_self_in_mirror;
+pub mod past_self_in_mirror {
+    use crate::light_cones::support::*;
+
+    /// 镜中故我。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    /// 镜中故我。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_effect_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1.5_f64)
+    }
+
+    /// 镜中故我。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64, 0.4_f64][rank])
+    }
+
+    /// 镜中故我。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn starting_energy(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([10_f64, 12.5_f64, 15_f64, 17.5_f64, 20_f64][rank])
+    }
+
+    /// 镜中故我。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn wave_energy(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([10_f64, 12.5_f64, 15_f64, 17.5_f64, 20_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let wave = starting_energy(rank, [])?;
+        Some(vec![
+            timed(
+                E::ActionEnd,
+                kind(Act::Ultimate),
+                "team",
+                AllAllies,
+                ticks(duration_turns(rank, [])?)?,
+                vec![constant(
+                    P::Bonus(Attribute::DamageBonus),
+                    team_damage(rank, [])?,
+                )],
+            ),
+            effect(
+                E::ActionEnd,
+                Some(all(vec![
+                    cast(Act::Ultimate),
+                    compare(
+                        total(Attribute::BreakEffect),
+                        Comparison::GreaterEqual,
+                        num(break_effect_threshold(rank, [])?),
+                    ),
+                ])),
+                sp(1.),
+            ),
+            on(E::WaveStart, move |r| {
+                let id = mode_status(
+                    r,
+                    "pulse",
+                    unique(const { LightConeId::new(23019).unwrap() }),
+                    duration(E::WaveStart, 1),
+                    vec![],
+                )?;
+                Ok(vec![when(
+                    not(grouped(
+                        const { LightConeId::new(23019).unwrap() },
+                        SelfUnit,
+                    )),
+                    vec![activate(id, TeamAuraRecipients), team_energy(wave, true)],
+                )])
+            }),
+        ])
+    }
+}
 
 /// 游戏尘寰（23021）。
 #[path = "earthly_escapade/generated_effects.rs"]
