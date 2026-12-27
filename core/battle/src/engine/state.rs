@@ -2062,6 +2062,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
     pub(super) fn affordable(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
+        self.action_available(actor, id, mode) && !self.mutual_controlled(actor)
+    }
+
+    /// 强制执行本人招式时仍检查形态、资源和行动权限。
+    pub(super) fn action_available(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
         let unit = &self.units[actor.index()];
         let action = unit.spec.actions.get(id);
         let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
@@ -2073,7 +2078,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ultimate_resource
                 .is_none_or(|balance| balance.allows(unit, id))
             && self.character_allows(actor, id)
-            && !self.mutual_controlled(actor)
             && match action.kind {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),

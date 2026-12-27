@@ -1159,11 +1159,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 if point == DecisionPoint::NormalTurn {
                     self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
                 }
-                self.state.force_control_action(i)?;
-                if point == DecisionPoint::ExtraTurn {
-                    self.close_extra_turn(i);
-                } else {
-                    self.phase = Phase::Boundary(InsertWindow::Open);
+                self.state.force_control_action(i, point)?;
+                self.finish_turn_action(point, i);
+                // 控制在首段解除时，本次动作剩余选敌仍按同一次自动施放处理。
+                while self.state.segment.is_some() {
+                    self.budget.check(&self.state)?;
+                    self.continue_segment(None, None)?;
                 }
                 return Ok(());
             }

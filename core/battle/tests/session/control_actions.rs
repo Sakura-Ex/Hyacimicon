@@ -184,3 +184,89 @@ fn a_control_action_can_read_the_holder_and_the_actual_target() {
     let r = simulate(&s, 7).unwrap();
     close(state(&r, OTHER).hp, 910.);
 }
+
+fn own_basic_scene() -> Scenario {
+    let mut s = scene();
+    s.mechanics.control_actions.clear();
+    s.mechanics.control_basics.insert("confused".into());
+    let mut skill = action("skill", vec![damage(300., Target::AllEnemies)]);
+    skill.kind = ActionKind::Skill;
+    let mut basic = action("real", vec![damage(12., Target::AbilityTarget)]);
+    basic.energy_gain = 11.;
+    let mut enhanced = action("active", vec![damage(39., Target::AbilityTarget)]);
+    enhanced.energy_gain = 22.;
+    s.allies[0].actions = vec![skill, basic, enhanced];
+    s.mechanics
+        .action_replacements
+        .insert("confused".into(), vec!["active".into()]);
+    s.waves[0].push(unit(UnitId(3), 1.));
+    s
+}
+#[test]
+fn control_uses_holders_current_basic_and_a_single_opponent() {
+    let s = own_basic_scene();
+    let mut seen = [false; 2];
+    for seed in 0..24 {
+        let r = simulate(&s, seed).unwrap();
+        let hp = [state(&r, CASTER).hp, state(&r, UnitId(3)).hp];
+        assert!(hp == [961., 1000.] || hp == [1000., 961.]);
+        seen[usize::from(hp[1] < 1000.)] = true;
+        close(state(&r, ACTOR).energy, 22.);
+        close(state(&r, OTHER).hp, 1000.);
+    }
+    assert_eq!(seen, [true, true]);
+    let mut s = s;
+    s.mechanics.action_replacements.clear();
+    s.allies[0].actions.pop();
+    let mut session = BattleSession::new(&s, 2).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        assert_eq!(d.point, battle_core::decision::DecisionPoint::Insert);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+    close(state(&session.into_result().unwrap(), ACTOR).energy, 11.);
+}
+#[test]
+fn control_without_legal_basic_spends_turn_and_conflicts_fail_at_binding() {
+    let mut s = own_basic_scene();
+    s.allies[0].actions.truncate(1);
+    s.max_av = 51.;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, CASTER).hp, 1000.);
+    assert!(!state(&r, ACTOR)
+        .modifiers
+        .iter()
+        .any(|m| m.id == "confused"));
+    let mut s = scene();
+    s.mechanics.control_basics.insert("confused".into());
+    assert!(BattleSession::new(&s, 1).is_err());
+}
+
+#[test]
+fn controlled_segments_stay_automatic_after_dispel() {
+    let mut s = own_basic_scene();
+    let next = Effect::SelectNextEnemy {
+        target: Target::EnemyRandomUniform,
+    };
+    let hit = damage(11., Target::AbilityTarget);
+    s.allies[0].actions[2].effects = vec![
+        next.clone(),
+        hit.clone(),
+        Effect::Dispel {
+            kind: StatusKind::Control,
+            count: None,
+            target: Target::SelfUnit,
+        },
+        next,
+        hit,
+    ];
+    let mut session = BattleSession::new(&s, 14).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        assert_eq!(d.point, battle_core::decision::DecisionPoint::Insert);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+    let r = session.into_result().unwrap();
+    close(state(&r, CASTER).hp + state(&r, UnitId(3)).hp, 1978.);
+    close(state(&r, ACTOR).energy, 22.);
+}

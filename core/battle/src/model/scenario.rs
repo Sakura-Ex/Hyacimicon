@@ -497,6 +497,13 @@ pub struct Mechanics {
     /// 受控者使用自身面板向对面发动指定普攻的控制状态。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub control_by_holder: std::collections::BTreeSet<String>,
+    /// 这些控制状态让持有者按当前形态施放自身普攻，随机选择一名合法对手。
+    /// 同一状态只能选择自身普攻或 control_actions 指定动作中的一种。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub control_basics: std::collections::BTreeSet<String>,
     /// 按状态登记替代普攻或战技的动作名。动作与原招一起装配，状态消失后恢复原招。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub action_replacements: BTreeMap<String, Vec<String>>,
@@ -1327,6 +1334,7 @@ impl Default for Mechanics {
             mind_control: None,
             control_actions: Default::default(),
             control_by_holder: Default::default(),
+            control_basics: Default::default(),
             action_replacements: Default::default(),
             scheduled_events: vec![],
             mind_control_resistant: Default::default(),

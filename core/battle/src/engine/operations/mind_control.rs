@@ -1,6 +1,10 @@
 //! 心控沿用状态寿命、选敌随机流和完整动作入口。补控只在调度边界尝试一次。
 use super::*;
 
+enum ControlledTurn<'a> {
+    Basic,
+    Fixed(UnitId, &'a Action),
+}
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct ControlActions<'a> {
     mutual: ModifierId,
@@ -38,15 +42,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && a.energy_cost == 0.
                 && a.energy_gain == 0.
         };
-        for (name, action) in &rules.control_actions {
-            if !valid(action)
-                || name.is_empty()
+        for name in rules.control_actions.keys().chain(&rules.control_basics) {
+            if name.is_empty()
                 || !rules.modifier_definitions.contains_key(name)
                 || !rules
                     .status_rules
                     .get(name)
                     .is_some_and(|s| s.kind == StatusKind::Control)
-                || action.next_target_segment(0).is_some()
+                || rules.control_actions.get(name).is_some_and(|a| {
+                    !valid(a)
+                        || a.next_target_segment(0).is_some()
+                        || rules.control_basics.contains(name)
+                })
                 || rules
                     .mind_control
                     .as_ref()
@@ -89,8 +96,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .any(|m| m.state.source == owner && m.state.id == id)
     }
 
-    fn status_control(&self, actor: UnitId) -> Option<(UnitId, &'a Action)> {
-        if self.input.mechanics.control_actions.is_empty() {
+    fn status_control(&self, actor: UnitId) -> Option<ControlledTurn<'a>> {
+        let rules = &self.input.mechanics;
+        if rules.control_actions.is_empty() && rules.control_basics.is_empty() {
             return None;
         }
         let holder = &self.units[actor.index()];
@@ -98,19 +106,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if m.shared() {
                 return None;
             }
-            let action = self.modifier_index[m.state.id].control_action?;
+            let entry = self.modifier_index[m.state.id];
+            let basic = rules.control_basics.contains(entry.name);
+            if !basic && entry.control_action.is_none() {
+                return None;
+            }
             let source = &self.units[m.state.source.index()];
-            let caster = if self
-                .input
-                .mechanics
-                .control_by_holder
-                .contains(self.modifier_index[m.state.id].name)
-            {
+            if source.ally == holder.ally || !source.alive() {
+                return None;
+            }
+            if basic {
+                return Some(ControlledTurn::Basic);
+            }
+            let action = entry.control_action?;
+            let caster = if rules.control_by_holder.contains(entry.name) {
                 actor
             } else {
                 m.state.source
             };
-            (source.ally != holder.ally && source.alive()).then_some((caster, action))
+            Some(ControlledTurn::Fixed(caster, action))
         })
     }
 
@@ -319,8 +333,52 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(in crate::engine) fn force_control_action(&mut self, actor: UnitId) -> Result<(), String> {
-        if let Some((owner, action)) = self.status_control(actor) {
+    fn force_basic(&mut self, actor: UnitId, point: DecisionPoint) -> Result<(), String> {
+        let mode = if point == DecisionPoint::ExtraTurn {
+            CastMode::ExtraTurn(None)
+        } else {
+            CastMode::Normal
+        };
+        let basic = self.selectable_actions(actor).find(|(id, a)| {
+            a.kind == ActionKind::Basic
+                && !self.targets_allies(actor, *id)
+                && self.basic_enhancement(actor).is_none_or(|buttons| {
+                    !buttons.contains(id) && a.sp_cost == self.turn_tier(point)
+                })
+                && self.action_available(actor, *id, mode)
+        });
+        let Some((id, action)) = basic else {
+            return Ok(());
+        };
+        let mut candidates: Targets = self
+            .candidates(actor, !self.units[actor.index()].ally)
+            .filter(|&i| self.accepts_primary(actor, id, i))
+            .collect();
+        if candidates.as_mut_slice().is_empty() {
+            return Ok(());
+        }
+        let primary = if reselects_enemy(action) {
+            None
+        } else {
+            Some(self.draw_target(
+                actor,
+                (&action.id).into(),
+                candidates.as_mut_slice(),
+                rng::TargetDraw::UniformEnemy,
+            )?)
+        };
+        self.act_turn(actor, id, mode, primary)
+    }
+
+    pub(in crate::engine) fn force_control_action(
+        &mut self,
+        actor: UnitId,
+        point: DecisionPoint,
+    ) -> Result<(), String> {
+        if let Some(turn) = self.status_control(actor) {
+            let ControlledTurn::Fixed(owner, action) = turn else {
+                return self.force_basic(actor, point);
+            };
             let attacking_opponent = owner == actor;
             let selection = TargetSelection {
                 order: TargetOrder::Random,
