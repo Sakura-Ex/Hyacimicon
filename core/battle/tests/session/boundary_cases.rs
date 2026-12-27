@@ -37,6 +37,73 @@ fn a_finite_queue_requires_slots_and_exactly_one_wave() {
 }
 
 #[test]
+fn zero_speed_enemies_require_inactive_turns_and_keep_their_spawn_slot() {
+    for later in [false, true] {
+        let mut hero = unit(UnitId(0), 100.);
+        hero.actions = vec![action("sweep", vec![damage(1500., Target::AllEnemies)])];
+        let mut s = scenario(
+            vec![hero],
+            vec![vec![unit(UnitId(1), 5.), unit(UnitId(2), 0.)]],
+        );
+        s.mechanics.queue_capacity = Some(if later { 1 } else { 2 });
+        s.mechanics.enemy_spawn_delay_ratios = vec![0.5];
+        assert!(BattleSession::new(&s, 42).is_err());
+        s.mechanics.base_speed.insert(UnitId(2), 0.);
+        assert!(BattleSession::new(&s, 42).is_err());
+        s.mechanics.inactive_turns.insert(UnitId(2));
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.outcome, Outcome::Victory);
+        close(r.elapsed_av, if later { 200. } else { 100. });
+        close(state(&r, UnitId(2)).speed, 0.);
+        s.waves[0][1].stats.speed = 1.;
+        assert!(BattleSession::new(&s, 42).is_err());
+    }
+}
+
+#[test]
+fn a_zero_speed_summon_can_still_answer_an_insert_after_entry() {
+    let hero = unit(UnitId(0), 100.);
+    let mut owner = unit(UnitId(1), 200.);
+    owner.actions = vec![action(
+        "call",
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::NearestEnd,
+            inherit_hp: false,
+            delay_ratio: 0.,
+        }],
+    )];
+    let mut reserve = unit(UnitId(2), 0.);
+    reserve.actions = vec![Action::insert_effects(
+        "assist",
+        vec![damage(125., Target::AllEnemies)],
+    )];
+    let mut s = scenario(vec![hero], vec![vec![owner, reserve]]);
+    s.max_av = 60.;
+    s.mechanics.queue_capacity = Some(2);
+    s.mechanics.enemy_reserves.insert(UnitId(2), UnitId(1));
+    s.mechanics.base_speed.insert(UnitId(2), 0.);
+    s.mechanics.inactive_turns.insert(UnitId(2));
+    s.mechanics.enemy_spawn_delay_ratios = vec![0.];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(2).into()),
+        ..Trigger::new(
+            UnitId(2),
+            BattleEvent::EnemyEntered,
+            vec![Effect::Request {
+                kind: RequestKind::InsertEffects,
+                action: Some("assist".into()),
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, UnitId(0)).hp, 875.);
+    close(state(&r, UnitId(2)).speed, 0.);
+    // 插入效果完成伤害，不消耗自然行动次数。
+    assert_eq!(r.actions, 1);
+}
+#[test]
 fn later_enemies_honor_inactive_turns_in_waves_and_queue() {
     for queue in [false, true] {
         let mut hero = unit(UnitId(0), 100.);

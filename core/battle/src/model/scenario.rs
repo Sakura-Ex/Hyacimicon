@@ -826,6 +826,7 @@ pub struct Mechanics {
     pub enemy_target_modifiers:
         std::collections::BTreeMap<UnitId, std::collections::BTreeMap<String, String>>,
     /// 不参加自然回合，仍可响应插入请求和施放终结技。
+    /// 停用的敌人和忆灵可声明零速度及零基础速度。零速敌人跳过随机入场延迟。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")

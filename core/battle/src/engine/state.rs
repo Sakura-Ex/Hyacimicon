@@ -1145,13 +1145,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         for (id, speed) in &s.mechanics.base_speed {
-            // Match prepare_speed for dormant sprites included in team speed buffs.
+            // 休眠的零速实体没有自然回合，速度加成与行动条变化都沿用停用规则。
             if *speed == 0.
                 && s.mechanics.inactive_turns.contains(id)
-                && s.mechanics
-                    .memosprites
-                    .iter()
-                    .any(|sprite| sprite.unit.id == *id && sprite.unit.stats.speed == 0.)
+                && (s.enemy(*id).is_some_and(|u| u.stats.speed == 0.)
+                    || s.mechanics
+                        .memosprites
+                        .iter()
+                        .any(|sprite| sprite.unit.id == *id && sprite.unit.stats.speed == 0.))
             {
                 continue;
             }
@@ -1184,6 +1185,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         if !spawn_delays.is_empty() {
             for enemy in s.waves.iter().flatten() {
+                if enemy.stats.speed == 0. && s.mechanics.inactive_turns.contains(&enemy.id) {
+                    continue;
+                }
                 if !has_finite_wait(max_spawn_distance, enemy.stats.speed) {
                     return Err(format!(
                         "enemy spawn delay requires positive speed and finite waiting AV for {:?}",

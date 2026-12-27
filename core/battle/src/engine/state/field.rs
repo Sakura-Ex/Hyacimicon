@@ -182,7 +182,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
     ) -> Result<(), String> {
         let ratios = &self.input.mechanics.enemy_spawn_delay_ratios;
-        if ratios.is_empty() {
+        if ratios.is_empty()
+            || (self.units[actor.index()].spec.stats.speed == 0.
+                && self.axes[self.primary(actor)].dormant)
+        {
             return Ok(());
         }
         let choice = if ratios.len() == 1 {
@@ -215,6 +218,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[actor.index()];
         if !unit.ally
             && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
+            && !(speed == 0.
+                && unit.spec.stats.speed == 0.
+                && self
+                    .input
+                    .mechanics
+                    .inactive_turns
+                    .contains(&unit.spec.rule_id))
             && !has_finite_wait(distance, speed)
         {
             return Err(format!(
