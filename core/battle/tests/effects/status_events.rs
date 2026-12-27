@@ -181,3 +181,62 @@ fn restraint_blocks_healing_until_the_captor_breaks() {
     assert!(state(&r, UnitId(1)).toughness_broken);
     close(state(&r, UnitId(0)).hp, 600.);
 }
+
+#[test]
+fn buff_application_refresh_and_actual_stack_gain_keep_source_and_recipient() {
+    let mut s = scene();
+    let target = Target::AllEnemies;
+    let apply = timed_status(&mut s, "boost", StatusKind::Buff, 3, &[], None, target).unwrap();
+    let other = timed_status(&mut s, "other", StatusKind::Buff, 3, &[], None, target).unwrap();
+    let negative = timed_status(&mut s, "slow", StatusKind::Debuff, 2, &[], None, target).unwrap();
+    let id = "cw/status/boost";
+    s.mechanics
+        .modifier_definitions
+        .get_mut(id)
+        .unwrap()
+        .max_stacks = 2;
+    let gain = Effect::AddModifierStacks {
+        id: id.into(),
+        amount: 1,
+        from_any_source: false,
+        target,
+    };
+    s.allies[0].actions = vec![action(
+        "apply",
+        vec![
+            gain.clone(),
+            apply.clone(),
+            apply,
+            gain.clone(),
+            gain,
+            other,
+            negative,
+        ],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BuffApplied,
+            vec![
+                count(1.),
+                Effect::Conditional {
+                    condition: Condition::All {
+                        conditions: vec![
+                            Condition::EventSourceInTeam,
+                            Condition::AppliedModifier { id: id.into() },
+                        ],
+                    },
+                    then_effects: vec![Effect::Energy {
+                        amount: 3.,
+                        target: Target::EventTarget,
+                    }],
+                    else_effects: vec![],
+                },
+            ],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).energy, 4.);
+    close(state(&r, UnitId(1)).energy, 9.);
+}

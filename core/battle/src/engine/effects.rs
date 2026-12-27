@@ -1505,6 +1505,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if changed && summon.is_none() {
                             self.update_status_links(recipient, key, None)?;
                             self.refresh_modified_hp(recipient)?;
+                            if self.modifier_index[key]
+                                .status
+                                .is_some_and(|r| r.kind == StatusKind::Buff)
+                            {
+                                self.dispatch_status(
+                                    BattleEvent::BuffApplied,
+                                    actor,
+                                    action,
+                                    recipient,
+                                    key,
+                                )?;
+                            }
                         }
                     }
                 }

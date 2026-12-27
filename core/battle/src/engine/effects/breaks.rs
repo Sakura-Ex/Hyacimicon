@@ -731,7 +731,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(f64::from(_stacks)),
             None
         );
-        self.dispatch_debuff(actor, action, victim, key)?;
+        self.dispatch_status(BattleEvent::DebuffApplied, actor, action, victim, key)?;
         if kind == StatusKind::Control {
             self.control_applied(actor, victim, action)?;
         }

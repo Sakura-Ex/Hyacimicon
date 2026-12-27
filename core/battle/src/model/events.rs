@@ -39,6 +39,8 @@ pub enum BattleEvent {
     SharedPhaseExited,
     /// 敌方单位死亡且未即时复活。同实例转阶段不触发。
     EnemyDefeated,
+    /// 增益成功施加、刷新或直接增加已有层数后分派。主体为接收者，来源为本次操作者。
+    BuffApplied,
     /// 每次负面或控制状态成功施加或刷新后分派，主体为接收者。
     DebuffApplied,
     /// 弱点状态成功施加或刷新后分派一次。主体和目标为接收者，来源为施加者。
