@@ -390,8 +390,20 @@ pub enum StackMode {
     ExtendBySource,
     /// 同一持有者上跨来源替换同 ID 的普通实例，来源变为本次施加者。
     ReplaceGlobal,
+    /// 同一持有者上跨来源累加同 ID 的普通实例，刷新寿命并使用本次施加者。
+    /// 来源改变时重建持续伤害快照，同源刷新沿用原快照。
+    AddGlobal,
     /// 每次施加新建实例，各自保存层数、快照和寿命。
     Independent,
+}
+
+impl StackMode {
+    pub(crate) fn global(self) -> bool {
+        matches!(self, Self::ReplaceGlobal | Self::AddGlobal)
+    }
+    pub(crate) fn accumulates(self) -> bool {
+        matches!(self, Self::AddBySource | Self::AddGlobal)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -987,10 +999,10 @@ impl<'a> ModifierBook<'a> {
             definition.stack_mode != StackMode::Independent
                 && m.state.id == id
                 && m.link.is_none()
-                && (definition.stack_mode == StackMode::ReplaceGlobal || m.state.source == source)
+                && (definition.stack_mode.global() || m.state.source == source)
         });
         let stacks = position
-            .filter(|_| definition.stack_mode == StackMode::AddBySource)
+            .filter(|_| definition.stack_mode.accumulates())
             .map_or(stacks, |i| {
                 self.instances[i].state.stacks.saturating_add(stacks)
             })
@@ -1044,7 +1056,10 @@ impl<'a> ModifierBook<'a> {
         // 同源叠层和满层刷新沿用原实例，当前事件尚未执行的响应仍然有效。
         // 移除重加、转入和替换都要取得新序号。
         instance.serial = match position {
-            Some(i) if instance.definition.stack_mode == StackMode::AddBySource => {
+            Some(i)
+                if instance.definition.stack_mode.accumulates()
+                    && instance.state.source == self.instances[i].state.source =>
+            {
                 self.instances[i].serial
             }
             _ => {
@@ -1102,8 +1117,7 @@ impl<'a> ModifierBook<'a> {
         let position = self.instances.iter().position(|m| {
             source.definition.stack_mode != StackMode::Independent
                 && m.link.is_some_and(|link| std::ptr::eq(link, rule))
-                && (source.definition.stack_mode == StackMode::ReplaceGlobal
-                    || m.state.source == source.state.source)
+                && (source.definition.stack_mode.global() || m.state.source == source.state.source)
         });
         self.install(
             position,
@@ -1537,6 +1551,58 @@ mod tests {
                 value: Expression::Constant { value: 0.25 },
             }],
         }
+    }
+
+    #[test]
+    fn global_stack_refreshes_source_lifetime_and_contribution() -> Result<(), String> {
+        let property = Property::InsertCritDamage;
+        let mut bonus = definition(property);
+        bonus.stack_mode = StackMode::AddGlobal;
+        bonus.lifetime = Some(Lifetime {
+            event: BattleEvent::NormalTurnStartEnd,
+            unit: TickUnit::Owner,
+            ticks: 3,
+        });
+        let mut book = ModifierBook::default();
+        let id = ModifierId(0);
+        let first = book.apply(
+            id,
+            UnitId(0),
+            2,
+            &bonus,
+            ModifierValues::One((property, 0.25)),
+            None,
+        );
+        first.state.remaining_ticks = Some(1);
+        let first_serial = first.serial;
+        let second = book.apply(
+            id,
+            UnitId(1),
+            2,
+            &bonus,
+            ModifierValues::One((property, 0.5)),
+            None,
+        );
+        assert_eq!(second.state.source, UnitId(1));
+        assert_eq!(second.state.stacks, 4);
+        assert_eq!(second.state.remaining_ticks, Some(3));
+        assert_ne!(second.serial, first_serial);
+        let second_serial = second.serial;
+        assert_eq!(book.instances.len(), 1);
+        assert_eq!(book.delta(property)?, 2.);
+        let third = book.apply(
+            id,
+            UnitId(1),
+            3,
+            &bonus,
+            ModifierValues::One((property, 0.5)),
+            None,
+        );
+        assert_eq!(third.state.stacks, 5);
+        assert_eq!(third.serial, second_serial);
+        assert_eq!(book.remove(id, Some(UnitId(0))).0, 0);
+        assert_eq!(book.remove(id, Some(UnitId(1))).0, 1);
+        Ok(())
     }
 
     #[test]

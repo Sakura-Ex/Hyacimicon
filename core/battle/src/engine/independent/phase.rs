@@ -91,28 +91,33 @@ impl<F: DamageFormula> State<'_, F> {
     /// 阶段保存的是总进度。累加型状态只补足差额，复活后残留的旧进度按当前阶段重置。
     fn phase_mark(&mut self, u: UnitId, key: ModifierId, n: u32) -> Result<(), String> {
         use crate::modifiers::StackMode;
-        let old = self.units[u.index()]
-            .modifiers
-            .instances
-            .iter()
-            .find(|m| m.state.id == key && m.state.source == u && m.link.is_none())
-            .map_or(0, |m| m.state.stacks);
-        if old == n {
-            return Ok(());
-        }
         let entry = self.modifier_index[key];
         let mode = entry
             .definition
             .ok_or("missing phase modifier definition")?
             .stack_mode;
+        let source = (!mode.global()).then_some(u);
+        let old = self.units[u.index()]
+            .modifiers
+            .instances
+            .iter()
+            .find(|m| {
+                m.state.id == key
+                    && source.is_none_or(|id| id == m.state.source)
+                    && m.link.is_none()
+            })
+            .map_or(0, |m| m.state.stacks);
+        if old == n {
+            return Ok(());
+        }
         let count = if old > n
             || (old > 0 && matches!(mode, StackMode::ExtendBySource | StackMode::Independent))
         {
             self.effect_step(true, |state| {
-                state.remove_modifier_from_targets(u, key, Some(u), None, Targets::One(Some(u)))
+                state.remove_modifier_from_targets(u, key, source, None, Targets::One(Some(u)))
             })?;
             n
-        } else if mode == StackMode::AddBySource {
+        } else if mode.accumulates() {
             n - old
         } else {
             n

@@ -83,6 +83,27 @@ fn scene() -> Scenario {
     s
 }
 #[test]
+fn global_dot_uses_last_source_even_when_already_capped() {
+    let mut s = scene();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("wind")
+        .unwrap()
+        .stack_mode = StackMode::AddGlobal;
+    s.allies[0].actions = vec![action("first", vec![apply("wind"); 3])];
+    s.allies[1].actions = vec![action("second", vec![apply("wind")])];
+    s.allies[2].actions = vec![action("detonate", vec![detonate(1., Some(Wind))])];
+    let r = simulate(&s, 3).unwrap();
+    let u = state(&r, UnitId(3));
+    close(u.hp, 1000. - 3. * 20.);
+    let [mark] = u.modifiers.as_slice() else {
+        panic!("expected one global DOT")
+    };
+    assert_eq!(mark.stacks, 3);
+    assert_eq!(mark.source, UnitId(1).into());
+}
+
+#[test]
 fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
     for (owner, expected) in [(UnitId(1), 23.2), (UnitId(3), 20.)] {
         let mut s = scene();
