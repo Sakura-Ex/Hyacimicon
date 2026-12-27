@@ -1,10 +1,11 @@
 //! 那刻夏的弱点植入、质性揭露和升华。
 mod generated_keys;
+mod generated_skills;
 
 use crate::{
     content::{
         characters::{
-            attack_damage, attack_hit, n, skill_growth_steps,
+            attack_damage, attack_hit, n,
             support::{change, grant, revoke, when},
         },
         prelude::*,
@@ -142,7 +143,12 @@ fn turn_energy(scene: &mut CharacterSetup<'_>) {
     });
 }
 
-fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, team: &Team) -> Result<(), String> {
+fn passives(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    team: &Team,
+    talent: f64,
+) -> Result<(), String> {
     let owner = scene.owner();
     for (element, key) in IMPLANTS {
         define(
@@ -155,10 +161,9 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, team: &Team) -> 
         )?;
         scene.register_weaknesses(key, vec![element]);
     }
-    let level = b.levels.talent + 2 * u8::from(b.eidolons >= 5);
     let mut properties = vec![change(
         Property::DamageBonusAtWeaknessCount { minimum: 5 },
-        0.18 + 0.012 * skill_growth_steps(level),
+        talent,
     )];
     if b.traces.b1 {
         turn_energy(scene);
@@ -268,8 +273,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, team: &Team) -> 
     Ok(())
 }
 
-fn basic(b: &CharacterBuild) -> Action {
-    let level = b.levels.basic + u8::from(b.eidolons >= 3);
+fn basic(b: &CharacterBuild, ratio: f64) -> Action {
     let mut effects = vec![extra_skill()];
     if b.traces.b1 {
         effects.push(energy(10.));
@@ -278,7 +282,7 @@ fn basic(b: &CharacterBuild) -> Action {
         Wind,
         AbilityTarget,
         AttackType::Direct,
-        n(0.4 + 0.1 * f64::from(level)),
+        n(ratio),
         10.,
         b.break_damage,
     ));
@@ -296,7 +300,7 @@ fn basic(b: &CharacterBuild) -> Action {
 }
 
 /// 施放时确定敌人数增伤，首段命中指定敌人，余下四段优先弹向本次尚未命中的目标。
-fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, String> {
+fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Result<Action, String> {
     define(
         scene,
         BONUS,
@@ -305,8 +309,6 @@ fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, S
         None,
         vec![change(Property::DamageBonus, 0.2)],
     )?;
-    let level = b.levels.skill + 2 * u8::from(b.eidolons >= 5);
-    let ratio = 0.35 + 0.035 * skill_growth_steps(level);
     let mut effects = vec![
         extra_skill(),
         Effect::WithEnemyTargets {
@@ -373,7 +375,11 @@ fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, S
 }
 
 /// 先为全体敌人附加七种弱点和控制，再造成风属性伤害。升华在目标回合开始时到期。
-fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, String> {
+fn ultimate(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    ratio: f64,
+) -> Result<Action, String> {
     let duration = Some((BattleEvent::TurnStart, 1));
     define(
         scene,
@@ -392,8 +398,6 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
         Some(StatusKind::Control),
         vec![change(Property::Restrict(Permission::Action), 1.)],
     )?;
-    let level = b.levels.ultimate + 2 * u8::from(b.eidolons >= 3);
-    let ratio = 0.8 + 0.08 * skill_growth_steps(level);
     let mut effects = vec![grant(SUBLIMATION, AllEnemies), grant(CONTROL, AllEnemies)];
     effects.extend(attack_hit(
         Wind,
@@ -424,9 +428,10 @@ pub(crate) fn install_with(
     b: &CharacterBuild,
     team: &Team,
 ) -> Result<(), String> {
-    passives(scene, b, team)?;
-    let skill = skill(scene, b)?;
-    let ultimate = ultimate(scene, b)?;
+    let params = generated_skills::resolve(b);
+    passives(scene, b, team, params.talent)?;
+    let skill = skill(scene, b, params.skill)?;
+    let ultimate = ultimate(scene, b, params.ultimate)?;
     for key in [BASIC, SKILL] {
         scene.register_blast(
             key,
@@ -440,6 +445,6 @@ pub(crate) fn install_with(
         );
     }
     scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
-    scene.set_actions(vec![skill, basic(b), ultimate]);
+    scene.set_actions(vec![skill, basic(b, params.basic), ultimate]);
     Ok(())
 }

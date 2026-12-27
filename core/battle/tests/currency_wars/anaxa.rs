@@ -448,3 +448,24 @@ fn rank_six_combines_both_trace_paths_and_the_independent_multiplier() {
     };
     close(loss(&fire(6), 0), loss(&fire(5), 0) * 1.5 * 1.3);
 }
+
+#[test]
+fn basic_and_skill_select_their_own_level_across_the_growth_breakpoint() {
+    for (basic, skill, direct, hit) in [
+        (2, 6, 0.6, 0.525),
+        (3, 7, 0.7, 0.56875),
+        (4, 8, 0.8, 0.6125),
+    ] {
+        let mut b = build(BASE);
+        b.levels.basic = basic;
+        b.levels.skill = skill;
+        b.levels.talent = 1;
+        let s = scene(&[1; 5], b);
+        let normal = cast(&s, Basic);
+        close(loss(&normal, 0), 9. * direct);
+        let bounce = cast(&s, Skill);
+        for i in 0..5 {
+            close(loss(&bounce, i), 9. * 2. * hit);
+        }
+    }
+}

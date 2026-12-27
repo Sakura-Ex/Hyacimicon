@@ -22,11 +22,10 @@ pub(crate) fn install(
         b,
         team.input.boothill_pocket,
         Some(Talent {
-            ratios: [[0.85, 1.0625, 1.53, 2.38][i]; 3],
             cap: [160., 200., 240., 280.][i],
             team: [0.05, 0.07, 0.09, 0.11][i],
             max: 99,
-            fixed_tier: Some(3),
+            fixed_max_scale: Some([1., 1.25, 1.8, 2.8][i]),
         }),
     )
 }

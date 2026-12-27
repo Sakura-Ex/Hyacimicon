@@ -1,6 +1,7 @@
 //! 刻律德菈的军功归属、充能、爵位晋升与奇袭结算。
 mod generated_keys;
 mod generated_listeners;
+mod generated_skills;
 pub(crate) mod parameters;
 
 use crate::{
@@ -145,7 +146,7 @@ fn traces(b: &CharacterBuild) -> Vec<PropertyChange> {
 fn buffs(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
-    base: &params::Base,
+    base: &generated_skills::Params,
     back: Option<&S2>,
 ) -> Result<f64, String> {
     let (crit, pen, ratio, mut extra) = match back {
@@ -535,7 +536,7 @@ pub(crate) fn install_with(
     back: Option<S2>,
 ) -> Result<(), String> {
     scene.set_variable(CHARGE, 0.)?;
-    let base = params::base(b);
+    let base = generated_skills::resolve(b);
     let ratio = buffs(scene, b, &base, back.as_ref())?;
     listeners(scene, b, back.is_some(), ratio)?;
     if let Some(s) = back {
@@ -565,7 +566,7 @@ pub(crate) fn install_with(
         AbilityTarget,
         AttackType::Direct,
         n(base.basic),
-        10.,
+        base.basic_stance,
         b.break_damage,
     );
     basic.push(Effect::AttackFinish);
@@ -575,7 +576,7 @@ pub(crate) fn install_with(
             kind: ActionKind::Skill,
             energy_cost: 0.,
             energy_gain: 30.,
-            sp_cost: 1,
+            sp_cost: base.skill_sp_cost,
             sp_gain: 0,
             effects: skill_effects(b, false),
         },
@@ -585,7 +586,7 @@ pub(crate) fn install_with(
             energy_cost: 0.,
             energy_gain: 20.,
             sp_cost: 0,
-            sp_gain: 1,
+            sp_gain: base.basic_sp_gain,
             effects: basic,
         },
         Action {

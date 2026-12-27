@@ -533,3 +533,22 @@ fn mark_binding_rejects_unknown_actions_and_modifiers_before_the_first_decision(
         assert!(BattleSession::new(&s, 42).is_err());
     }
 }
+
+#[test]
+fn standoff_uses_the_leveled_enhanced_basic_and_each_talent_tier() {
+    for (level, enhanced, talent, bonuses) in [
+        (1, 1.1, 1, [0.35, 0.6, 0.85]),
+        (4, 1.76, 7, [0.56875, 0.975, 1.38125]),
+        (6, 2.2, 10, [0.7, 1.2, 1.7]),
+    ] {
+        let mut b = build(BASE);
+        b.levels.basic = level;
+        b.levels.skill = 1;
+        b.levels.talent = talent;
+        for (count, bonus) in std::iter::once(0.).chain(bonuses).enumerate() {
+            let r = fire(&setup(raw(0., true), b.clone(), carry(count as u8)));
+            close(loss(&r, 0), 1.15 * (10. * enhanced + 900. * bonus));
+            close(pocket(&r), count as f64);
+        }
+    }
+}

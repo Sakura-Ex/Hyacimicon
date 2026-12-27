@@ -1,6 +1,4 @@
-//! 刻律德菈的本体与赛季倍率。按技能等级和星级读取，战斗事件由角色模块登记。
-use crate::content::characters::skill_growth_steps as growth;
-use crate::content::CharacterBuild;
+//! 刻律德菈的星魂效果与赛季星级参数。
 
 pub(crate) const E1_MERIT: f64 = 0.16;
 pub(crate) const E1_PEERAGE: f64 = 0.2;
@@ -13,33 +11,6 @@ pub(crate) const BACK_E4_DAMAGE: f64 = 0.25;
 pub(crate) const BACK_E5_AMP: f64 = 0.03;
 pub(crate) const E6_PEN: f64 = 0.2;
 pub(crate) const E6_ADDITIONAL: f64 = 3.0;
-
-/// 本体技能倍率，星魂提供的等级已计入，额外伤害由对应技能结算。
-pub(crate) struct Base {
-    pub(crate) basic: f64,
-    pub(crate) ultimate: f64,
-    pub(crate) crit: f64,
-    pub(crate) pen: f64,
-    pub(crate) attack: f64,
-    pub(crate) additional: f64,
-}
-
-/// 根据星魂加级前的技能等级计算本场本体参数。
-pub(crate) fn base(b: &CharacterBuild) -> Base {
-    let basic = b.levels.basic + if b.eidolons >= 3 { 1 } else { 0 };
-    let skill = growth(b.levels.skill + if b.eidolons >= 3 { 2 } else { 0 });
-    let ultimate = growth(b.levels.ultimate + if b.eidolons >= 5 { 2 } else { 0 });
-    let talent = growth(b.levels.talent + if b.eidolons >= 5 { 2 } else { 0 });
-
-    Base {
-        basic: 0.4 + 0.1 * f64::from(basic),
-        crit: 0.36 + 0.036 * skill,
-        pen: 0.08 + 0.002 * skill,
-        ultimate: 1.44 + 0.096 * ultimate,
-        attack: 0.18 + 0.006 * talent,
-        additional: 0.3 + 0.03 * talent,
-    }
-}
 
 #[derive(Clone, Copy)]
 /// S2 星级面板及后台技能倍率。军功暴伤在安装时另计身高加成。

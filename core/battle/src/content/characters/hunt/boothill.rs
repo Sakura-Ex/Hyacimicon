@@ -1,10 +1,11 @@
 //! 波提欧的绝命对峙与优势口袋。战技保留当前回合，强化普攻由对峙标记限定主目标。
 
 mod generated_keys;
+mod generated_skills;
 
 use crate::{
     content::characters::{
-        attack_damage, attack_hit, n, skill_growth_steps as growth,
+        attack_damage, attack_hit, n,
         support::{change, grant, has, revoke, when},
     },
     content::prelude::*,
@@ -14,6 +15,7 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use generated_keys::*;
+use generated_skills::Params;
 use Target::{AbilityTarget, ContextTarget, EventTarget, SelfUnit, TeamAuraRecipients};
 
 const START: VariableKey = VariableKey::new(1, "boothill/attack_pocket");
@@ -25,11 +27,11 @@ const PASSIVE: ModifierKey = ModifierKey::new("boothill/passive");
 #[derive(Clone, Copy)]
 /// 角色形态决定额外击破倍率、韧性上限、层数上限和队伍加成。
 pub(crate) struct Talent {
-    pub ratios: [f64; 3],
     pub cap: f64,
     pub team: f64,
     pub max: u8,
-    pub fixed_tier: Option<u8>,
+    /// 玩法固定按满档削韧与击破，星级系数乘本体当前等级的第三档倍率。
+    pub fixed_max_scale: Option<f64>,
 }
 
 fn add(left: E, right: E) -> E {
@@ -122,9 +124,13 @@ fn award(b: &CharacterBuild, t: Talent) -> Vec<Effect> {
 }
 
 /// 把对峙绑定到施放者与敌人。同一动作内击破后再击杀可分别获得一层。
-fn duel(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, t: Talent) -> Result<(), String> {
+fn duel(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    t: Talent,
+    params: &Params,
+) -> Result<(), String> {
     let owner = scene.owner();
-    let steps = growth(b.levels.skill + 2 * u8::from(b.eidolons >= 5));
     let rank = if b.eidolons >= 4 { 0.12 } else { 0. };
     let duration = Some(Lifetime {
         event: BattleEvent::TurnStart,
@@ -133,7 +139,7 @@ fn duel(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, t: Talent) -> Result
     });
     let vulnerability = change(
         Property::VulnerabilityFromSource,
-        0.15 + 0.015 * steps + rank,
+        params.vulnerability + rank,
     );
     define(
         scene,
@@ -151,7 +157,10 @@ fn duel(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, t: Talent) -> Result
         vec![
             change(Property::ForcedTaunt, 1.),
             vulnerability.clone(),
-            change(Property::VulnerabilityToSource, 0.15 - rank),
+            change(
+                Property::VulnerabilityToSource,
+                params.self_vulnerability - rank,
+            ),
         ],
         duration,
     )?;
@@ -222,15 +231,10 @@ fn duel(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, t: Talent) -> Result
     Ok(())
 }
 
-/// 以主目标的韧性上限计算物理击破伤害，六魂相邻伤害沿用主目标的基数。
-fn extra(profile: BreakDamage, t: Talent, e6: bool) -> Effect {
-    let gauge = |target| E::TargetMaxToughness { target };
-    let base = 2. * profile.stance_unit;
-    let scale = E::Divide {
-        left: add(n(base), min(gauge(AbilityTarget), t.cap)).into(),
-        right: add(n(base), gauge(ContextTarget)).into(),
-    };
-    let [first, second, third] = t.ratios;
+fn pocket_ratio(t: Talent, params: &Params) -> E {
+    if let Some(scale) = t.fixed_max_scale {
+        return n(params.talent_3 * scale);
+    }
     let step = |threshold: f64| {
         min(
             E::Maximum {
@@ -240,13 +244,24 @@ fn extra(profile: BreakDamage, t: Talent, e6: bool) -> Effect {
             1.,
         )
     };
-    let ratio = add(
-        n(first),
+    add(
+        n(params.talent_1),
         add(
-            mul(n(second - first), step(1.)),
-            mul(n(third - second), step(2.)),
+            mul(n(params.talent_2 - params.talent_1), step(1.)),
+            mul(n(params.talent_3 - params.talent_2), step(2.)),
         ),
-    );
+    )
+}
+
+/// 以主目标的韧性上限计算物理击破伤害，六魂相邻伤害沿用主目标的基数。
+fn extra(profile: BreakDamage, t: Talent, params: &Params, e6: bool) -> Effect {
+    let gauge = |target| E::TargetMaxToughness { target };
+    let base = 2. * profile.stance_unit;
+    let scale = E::Divide {
+        left: add(n(base), min(gauge(AbilityTarget), t.cap)).into(),
+        right: add(n(base), gauge(ContextTarget)).into(),
+    };
+    let ratio = pocket_ratio(t, params);
     let damage = |target, factor| Effect::AdditionalBreakDamage {
         element: Physical,
         ratio: mul(mul(scale.clone(), ratio.clone()), n(factor)),
@@ -281,10 +296,12 @@ fn extra(profile: BreakDamage, t: Talent, e6: bool) -> Effect {
 }
 
 /// 开枪时记录优势口袋，六段射击共用这一层数。
-fn enhanced(b: &CharacterBuild, t: Talent, ratio: f64) -> Vec<Effect> {
-    let tier = t
-        .fixed_tier
-        .map_or_else(|| POCKET.read(), |v| n(f64::from(v)));
+fn enhanced(b: &CharacterBuild, t: Talent, params: &Params) -> Vec<Effect> {
+    let tier = if t.fixed_max_scale.is_some() {
+        n(3.)
+    } else {
+        POCKET.read()
+    };
     let mut effects = vec![START.set(tier)];
     let stance = add(n(20.), mul(n(10.), START.read()));
     for _ in 0..6 {
@@ -292,7 +309,7 @@ fn enhanced(b: &CharacterBuild, t: Talent, ratio: f64) -> Vec<Effect> {
             Physical,
             AbilityTarget,
             AttackType::Direct,
-            n(ratio / 6.),
+            n(params.enhanced / 6.),
         ));
         if let Some(break_damage) = b.break_damage {
             effects.push(Effect::DynamicElementalToughness {
@@ -308,14 +325,13 @@ fn enhanced(b: &CharacterBuild, t: Talent, ratio: f64) -> Vec<Effect> {
         }
     }
     if let Some(profile) = b.break_damage {
-        effects.push(extra(profile, t, b.eidolons >= 6));
+        effects.push(extra(profile, t, params, b.eidolons >= 6));
     }
     effects
 }
 
 /// 构造战技、强化普攻、普通攻击和终结技。秘技只作用于本场首次对峙。
-fn actions(b: &CharacterBuild, t: Talent, ult_steps: f64) -> Vec<Action> {
-    let basic = 0.5 + 0.1 * f64::from(b.levels.basic + u8::from(b.eidolons >= 3) - 1);
+fn actions(b: &CharacterBuild, t: Talent, params: &Params) -> Vec<Action> {
     let direct = |ratio: f64, stance: f64, parts: [f64; 2]| {
         parts
             .into_iter()
@@ -349,7 +365,7 @@ fn actions(b: &CharacterBuild, t: Talent, ult_steps: f64) -> Vec<Action> {
     }
     skill.push(Effect::ContinueTurn);
     let mut ult = vec![grant(WEAK, AbilityTarget)];
-    ult.extend(direct(2.4 + 0.16 * ult_steps, 30., [0.2, 0.8]));
+    ult.extend(direct(params.ultimate, 30., [0.2, 0.8]));
     ult.push(grant(DELAY, AbilityTarget));
     let action = |key: ActionKey, kind, energy_gain, effects| Action {
         id: key.into(),
@@ -362,17 +378,12 @@ fn actions(b: &CharacterBuild, t: Talent, ult_steps: f64) -> Vec<Action> {
     };
     vec![
         action(SKILL, ActionKind::Skill, 0., skill),
-        action(
-            ENHANCED,
-            ActionKind::Basic,
-            30.,
-            enhanced(b, t, basic * 2.2),
-        ),
+        action(ENHANCED, ActionKind::Basic, 30., enhanced(b, t, params)),
         action(
             BASIC,
             ActionKind::Basic,
             20.,
-            direct(basic, 10., [0.3, 0.7]),
+            direct(params.basic, 10., [0.3, 0.7]),
         ),
         action(ULT, ActionKind::Ultimate, 5., ult),
     ]
@@ -385,15 +396,13 @@ pub(crate) fn install(
     initial: u8,
     override_talent: Option<Talent>,
 ) -> Result<(), String> {
-    let factor = 1. + 0.1 * growth(b.levels.talent + 2 * u8::from(b.eidolons >= 5));
-    let mut t = override_talent.unwrap_or(Talent {
-        ratios: [0.35, 0.6, 0.85],
+    let params = generated_skills::resolve(b);
+    let t = override_talent.unwrap_or(Talent {
         cap: 160.,
         team: 0.,
         max: 3,
-        fixed_tier: None,
+        fixed_max_scale: None,
     });
-    t.ratios = t.ratios.map(|r| r * factor);
     if initial > t.max {
         return Err("Boothill pocket exceeds the form limit".into());
     }
@@ -464,19 +473,18 @@ pub(crate) fn install(
             vec![revoke(CD)],
         ));
     }
-    let ult_steps = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
     define(scene, WEAK, vec![], turns(2))?;
     scene.register_weaknesses(WEAK, vec![Physical]);
     define(
         scene,
         DELAY,
-        vec![change(Property::DelayOnApplication, 0.3 + 0.01 * ult_steps)],
+        vec![change(Property::DelayOnApplication, params.delay)],
         turns(1),
     )?;
-    duel(scene, b, t)?;
+    duel(scene, b, t, &params)?;
     if !opening.is_empty() {
         scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     }
-    scene.set_actions(actions(b, t, ult_steps));
+    scene.set_actions(actions(b, t, &params));
     Ok(())
 }

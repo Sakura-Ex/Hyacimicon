@@ -161,9 +161,11 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 
 S2 用 `TeamBuild::anaxa_magic_layers` 接收已积攒的层数。普通战技和额外战技共用计数，每两次施放增加一层，每五层在战技攻击后追加一次随机属性伤害。下一场传入 `anaxa.magic_layers` 总数，余下的单次战技计数留在本场。整局自动回写仍需接入。510 号奇美拉按 GridFightChimeraInfo 和技能说明实现，未找到该表引用的独立脚本，个人与全队战技增幅按同一乘区相加，待实战复核。
 
-那刻夏、波提欧和刻律德菈从各自的 `generated_keys.rs` 引入技能、修饰器或变量常量。私有生成器依据 4.8.0（`dde48a738`）的角色配置和已确认的名称映射生成文件。新增身份时先用 `audit avatar` 核对声明与引用，确认名称和变量槽号后运行 `generate avatar` 和 `check avatar`。手写变量的槽号要在映射中保留。
+那刻夏、波提欧和刻律德菈在安装时调用各自的 `generated_skills::resolve`，读取当前养成对应的倍率、回能和削韧等字段。生成器逐个技能核对行迹归属和星魂加级。同一行迹下的多个技能可以有不同的加级规则。角色模块保留目标选择、命中次数、消耗时点和赛季覆写。
 
-刻律德菈的[本体与赛季参数](../../../core/battle/src/content/characters/harmony/cerydra/parameters.rs)由角色模块维护。[第三行迹回能监听器](../../../core/battle/src/content/characters/harmony/cerydra/generated_listeners.rs)使用生成的军功修饰器常量。角色安装代码决定解锁条件、军功归属和登记顺序。
+私有生成器按 4.8.0（`dde48a738`）的配置和已确认映射输出 `generated_keys.rs` 和 `generated_skills.rs`。新增身份时先用 `audit avatar` 核对声明与引用，确认名称、变量槽号和参数用途后运行 `generate avatar`。手写变量的槽号在映射中保留。基准更新后用 `check avatar` 核对文件。
+
+刻律德菈的[赛季参数](../../../core/battle/src/content/characters/harmony/cerydra/parameters.rs)在本体参数上调整。[第三行迹回能监听器](../../../core/battle/src/content/characters/harmony/cerydra/generated_listeners.rs)使用生成的军功修饰器常量。角色安装代码决定解锁条件、军功归属和登记顺序。
 
 生成与手写逻辑以完整回调为单位。用 `audit avatar` 查看本体全局修饰器已选和未生成的回调，未生成清单不代表手写实现进度。角色装配依次登记普通充能、生成的回能、首次终结技充能。生成器无法识别已选回调中的任务时会报错，切回手写时须同时撤销该回调的生成绑定。
 
