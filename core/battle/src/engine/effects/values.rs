@@ -540,7 +540,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::ExtraSkill),
             Condition::HasShield { target, key } => {
-                self.any_status_target(actor, target, |unit| unit.shields.has(actor, *key))?
+                self.any_status_target(actor, target, |unit| unit.shields.has(actor, *key) || (unit.alive() && self.team_shields[usize::from(unit.ally)].has(actor,*key)))?
             }
             Condition::AttackedWithShield { key } => {
                 matches!(self.event.change, EventResult::Received(_, _))

@@ -234,6 +234,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | RegenerateEnergy { amount: value, .. }
                 | UltimateResource { amount: value, .. }
                 | SkillPoints { amount: value, .. }
+                | TeamShield { amount: value, .. }
                 | DynamicEnergy { amount: value, .. }
                 | GainDynamicPunchlines { amount: value }
                 | SetMemospriteHp { amount: value, .. }

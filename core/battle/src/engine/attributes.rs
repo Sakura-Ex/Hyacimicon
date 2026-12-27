@@ -282,7 +282,7 @@ impl<F: DamageFormula> State<'_, F> {
                         (!exclude_self || i != owner)
                             && self.units[i.index()].alive()
                             && (!front_only || self.units[i.index()].on_row(BattleRow::Front))
-                            && self.units[i.index()].shields.total() > 0.
+                            && self.shield_total(&self.units[i.index()]) > 0.
                     })
                     .count() as f64),
                 TargetValue::Variable(target, key, default) => {
@@ -298,7 +298,7 @@ impl<F: DamageFormula> State<'_, F> {
                 TargetValue::Health(target, field) => {
                     let unit = &self.units[self.expression_target(owner, target)?.index()];
                     Ok(match field {
-                        TargetHealthField::Shield => unit.shields.total(),
+                        TargetHealthField::Shield => self.shield_total(unit),
                         TargetHealthField::Hp => unit.hp,
                         TargetHealthField::MaxHp => unit.health.max_hp,
                         TargetHealthField::RecoverableHpCap => unit.health.recoverable_hp_cap,

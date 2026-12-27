@@ -840,6 +840,7 @@ pub(super) struct State<'a, F> {
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 按预分配编号索引的单位表。死亡和退场实例保留，编号不复用。
     pub(super) units: Vec<CombatUnit<'a>>,
+    pub(super) team_shields: [shield::ShieldBook; 2],
     /// 已入场且对策略公开的单位，按入场顺序排列。隐藏开场事件不在其中。
     pub(super) public_order: Vec<UnitId>,
     pub(super) public_ids: PublicIds,
@@ -1403,6 +1404,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             recorded_random: None,
             field,
             units,
+            team_shields: Default::default(),
             public_order,
             public_ids,
             occupation: s.mechanics.hp_occupation.as_ref(),
@@ -1900,7 +1902,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             max_hp: unit.health.max_hp,
             recoverable_hp_cap: unit.health.recoverable_hp_cap,
             accumulated_hp_loss: unit.health.accumulated_hp_loss,
-            shield: unit.shields.total(),
+            shield: self.shield_total(unit),
             energy: unit.energy,
             ultimate_resource: unit.ultimate_resource.map(|balance| balance.amount(unit)),
             damage_reduction: 1.0 - retention,

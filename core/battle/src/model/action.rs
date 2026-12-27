@@ -904,6 +904,22 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 按施加者与编号建立队伍共享盾层。全队在场成员优先消耗同一份容量，
+    /// 剩余伤害再扣个人盾。新成员入场时继承现有容量。
+    /// 同源同编号再次施放时覆盖，施加者死亡或永久离场时移除。
+    /// 获盾事件按施加者派发一次，破盾事件按最终耗尽盾层的受击者派发一次。
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression, model::Effect};
+    /// let effect = Effect::TeamShield { key: 7, amount: Expression::Constant { value: 120. } };
+    /// assert!(matches!(effect, Effect::TeamShield { key: 7, .. }));
+    /// ```
+    TeamShield {
+        /// 同一施加者名下的盾层编号。
+        key: u32,
+        /// 护盾量加成前的非负盾量，施加时求值。
+        amount: crate::expression::Expression,
+    },
     /// 按施加者与编号独立计时和封顶，表达式给出加成前的盾量。
     LayeredShield {
         /// 同一施加者名下区分盾层的编号。

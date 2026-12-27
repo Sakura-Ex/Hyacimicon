@@ -121,3 +121,149 @@ fn hit_breaks_soonest_expiring_first_then_opening_shield_last() {
         close(a.dynamic_values[&"broken".into()], 30.0);
     }
 }
+
+#[test]
+fn team_shield_spends_one_pool_across_two_recipients_and_breaks_once() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 200.)],
+        vec![vec![unit(UnitId(1), 10.), unit(UnitId(2), 10.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action("hit", vec![damage(60., Target::AllEnemies)])];
+    s.mechanics.triggers = vec![
+        hook(
+            UnitId(1),
+            BattleEvent::BattleStart,
+            vec![Effect::TeamShield {
+                key: 71,
+                amount: Expression::Constant { value: 100. },
+            }],
+        ),
+        hook(
+            UnitId(1),
+            BattleEvent::ShieldBroken,
+            vec![when(EventFlag::SourceIsSelf, reward(1.))],
+        ),
+    ];
+    let r = simulate(&s, 5).unwrap();
+    close(state(&r, UnitId(1)).hp, 1000.);
+    close(state(&r, UnitId(2)).hp, 980.);
+    close(state(&r, UnitId(1)).energy, 1.);
+    close(state(&r, UnitId(2)).shield, 0.);
+}
+
+fn team(key: u32, value: f64) -> Effect {
+    Effect::TeamShield {
+        key,
+        amount: Expression::Constant { value },
+    }
+}
+
+#[test]
+fn shared_balance_precedes_personal_shields_and_the_other_team_is_independent() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 10.), unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 200.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].stats.shield_bonus = 0.25;
+    s.waves[0][0].actions = vec![action("blast", vec![damage(60., Target::AllEnemies)])];
+    s.mechanics.triggers = vec![
+        hook(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![team(7, 40.), team(7, 80.)],
+        ),
+        hook(
+            UnitId(1),
+            BattleEvent::BattleStart,
+            vec![shield(4, 30., 2, ShieldMode::Stack)],
+        ),
+        hook(UnitId(2), BattleEvent::BattleStart, vec![team(7, 66.)]),
+        hook(
+            UnitId(0),
+            BattleEvent::ShieldBroken,
+            vec![record("last", EventValue::ShieldAmount)],
+        ),
+        hook(
+            UnitId(0),
+            BattleEvent::UnitAttacked,
+            vec![Effect::Conditional {
+                condition: Condition::AttackedWithShield { key: 7 },
+                then_effects: vec![reward(1.)],
+                else_effects: vec![],
+            }],
+        ),
+    ];
+    let r = simulate(&s, 6).unwrap();
+    let a = state(&r, UnitId(0));
+    close(a.shield, 30.);
+    close(state(&r, UnitId(1)).shield, 10.);
+    close(state(&r, UnitId(2)).shield, 66.);
+    close(a.dynamic_values[&"last".into()], 40.);
+    close(a.energy, 2.);
+}
+
+#[test]
+fn remaining_team_balance_is_observable_on_every_living_member() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 10.), unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 200.)]],
+    );
+    s.max_actions = 1;
+    s.waves[0][0].actions = vec![action("blast", vec![damage(20., Target::AllEnemies)])];
+    s.mechanics.triggers = vec![
+        hook(UnitId(0), BattleEvent::BattleStart, vec![team(7, 100.)]),
+        hook(UnitId(0), BattleEvent::ShieldGained, vec![reward(5.)]),
+        hook(
+            UnitId(0),
+            BattleEvent::ActionEnd,
+            vec![Effect::Conditional {
+                condition: Condition::HasShield {
+                    target: Target::AllAllies,
+                    key: 7,
+                },
+                then_effects: vec![reward(3.)],
+                else_effects: vec![],
+            }],
+        ),
+    ];
+    let r = simulate(&s, 6).unwrap();
+    for id in [UnitId(0), UnitId(1)] {
+        close(state(&r, id).shield, 60.)
+    }
+    close(state(&r, UnitId(0)).energy, 8.);
+}
+
+#[test]
+fn source_exits_without_consuming_a_teammates_layer_or_firing_a_break() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 200.), unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 10.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action("leave", vec![Effect::ForceDefeatSelf])];
+    s.mechanics.triggers = vec![
+        hook(UnitId(0), BattleEvent::BattleStart, vec![team(7, 100.)]),
+        hook(UnitId(1), BattleEvent::BattleStart, vec![team(7, 80.)]),
+        hook(UnitId(1), BattleEvent::ShieldBroken, vec![reward(2.)]),
+    ];
+    let r = simulate(&s, 6).unwrap();
+    close(state(&r, UnitId(0)).shield, 0.);
+    close(state(&r, UnitId(1)).shield, 80.);
+    close(state(&r, UnitId(1)).energy, 0.);
+}
+
+#[test]
+fn team_shield_requires_a_finite_non_negative_amount() {
+    for value in [-1., f64::INFINITY, f64::NAN] {
+        let mut s = scenario(vec![unit(UnitId(0), 1.)], vec![vec![unit(UnitId(1), 200.)]]);
+        s.max_actions = 1;
+        s.mechanics.triggers = vec![hook(
+            UnitId(1),
+            BattleEvent::BattleStart,
+            vec![team(1, value)],
+        )];
+        assert!(simulate(&s, 1).is_err());
+    }
+}

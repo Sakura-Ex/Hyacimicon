@@ -578,6 +578,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn remove_ally(&mut self, actor: UnitId) {
+        self.clear_team_shields(actor);
         let unit = &mut self.units[actor.index()];
         unit.position = None;
         self.field.members.retain(|&i| i != actor);

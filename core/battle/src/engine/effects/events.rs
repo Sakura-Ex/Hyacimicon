@@ -128,6 +128,10 @@ impl<F: DamageFormula> State<'_, F> {
                 self.units[recipient.index()]
                     .shields
                     .keyed_layers()
+                    .chain(
+                        self.team_shields[usize::from(self.units[recipient.index()].ally)]
+                            .keyed_layers(),
+                    )
                     .map(|(source, key)| (recipient, source, key)),
             );
         }
@@ -1125,6 +1129,7 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
         }
         self.units[target.index()].shields = Default::default();
+        self.clear_team_shields(target);
         if self.units[target.index()].revivals_left > 0 && !self.units[target.index()].alive() {
             if !self.notify_independent_death(target, action)? {
                 self.restore_reviving_unit(target, action)?;

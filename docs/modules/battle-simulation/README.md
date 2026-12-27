@@ -134,6 +134,10 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 技能持续伤害可用 `Property::BaseDamageDot(element)` 在施加时保存表达式给出的每层基础伤害。自然结算和引爆按 `ByBaseDamage` 处理，保留原施加者、属性、持续伤害事件、分摊及护盾结算。`StackMode::Independent` 让同源每次施加各自计层、计时和取快照。查询、延长、引爆按实际实例的元素筛选，虚数等特殊元素也可匹配。普通攻击力倍率持续伤害和击破持续伤害仍限物理、火、雷、风。
 
+`Effect::TeamShield` 把护盾量加成应用一次，同侧当前及后续入场的单位共用这一份容量。相同来源和编号再次授盾时覆盖余额。不同来源或编号的盾层按授予顺序扣减。伤害先扣队伍盾，再按原顺序扣个人盾，溢出部分扣受击者生命。施加者死亡或永久离场时清除其共享盾。
+
+`ShieldGained` 以施加者为主体派发一次，`ShieldBroken` 的主体为耗尽这一层的受击者，来源保留授盾者。个人面板和 `TargetHealthField::Shield` 显示个人盾与当前共享余额之和，统计全队容量时共享余额计一次。内容模块监听护盾事件并配置韧性锁定或破盾效果。
+
 `Property::BlockDamageExcludeDot` 使持有者在分摊和扣盾前抵挡普通伤害、真实伤害和直接击破伤害。技能及击破持续伤害的自然结算和引爆均可穿透。锁定韧性时同时配置 `Property::ToughnessLock`。
 
 用 `ModifierTrigger` 监听 `AfterBeingAttacked`，以 `Condition::TriggeredBlockDamage` 判断该目标在本攻击组是否实际抵挡过正伤害，再由状态决定扣次或移除。一次多段攻击按受击组判断，群攻逐人记录。前台角色的充能保护仍由 `GuardAttackTarget` 处理。

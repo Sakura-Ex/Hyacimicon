@@ -1545,7 +1545,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     _ => {
                         return Err(
                             "form prevention requires the entity's incapacitation event".into()
-                        )
+                        );
                     }
                 }
             }
@@ -1627,6 +1627,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     max_total,
                     ShieldMode::Stack,
                 )?;
+            }
+            Effect::TeamShield { key, ref amount } => {
+                let base = self.evaluate(actor, amount)?;
+                self.grant_team_shield(actor, action, key, base)?;
             }
             Effect::LayeredShield {
                 key,
@@ -2268,7 +2272,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err(
                         "request_death_rattle requires the deceased unit's death_rattle event"
                             .into(),
-                    )
+                    );
                 }
             },
         }

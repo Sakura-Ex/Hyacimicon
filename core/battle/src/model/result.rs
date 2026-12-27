@@ -122,7 +122,7 @@ pub struct UnitResult {
     pub recoverable_hp_cap: f64,
     /// 自上次清零后实际损失的生命值。
     pub accumulated_hp_loss: f64,
-    /// 当前护盾容量。
+    /// 当前可吸收的护盾容量，含存活单位共享的队伍盾。队伍盾在各成员处显示相同的余额。
     pub shield: f64,
     /// 当前能量。
     pub energy: f64,

@@ -1095,8 +1095,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.attack.blocked_targets.push(victim);
             }
         }
-        let target = &mut self.units[victim.index()];
-        let (absorbed, broken) = target.shields.absorb(amount);
+        let (absorbed, broken) = self.absorb_shields(victim, amount);
         let incoming = amount - absorbed;
         let guard = self.lethal_guard(victim, incoming);
         let protected = guard.is_some()

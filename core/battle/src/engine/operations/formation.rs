@@ -383,7 +383,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let score = if q.order == O::StrongestRandom {
                     (self.enemy_rank(i) as f64, unit.hp)
                 } else if q.order == O::LowestShield {
-                    let shield = unit.shields.total();
+                    let shield = self.shield_total(unit);
                     (-shield, if shield == 0. { -unit.hp } else { 0. })
                 } else {
                     let Some(&score) = scores.and_then(|scores| scores.get(&unit.spec.rule_id))
