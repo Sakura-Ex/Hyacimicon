@@ -452,3 +452,153 @@ fn the_model_panel_determines_the_critical_hit_of_the_assisted_ice_damage() {
         close(amounts[1] - amounts[0], 100. * points * multiplier);
     }
 }
+
+#[test]
+fn model_selection_obeys_the_front_row_in_manual_and_automatic_play() {
+    use battle_core::engine::BattleSession;
+    let sparxie = UnitId(2);
+    for row in [Front, Back] {
+        let mut s = elation_scene(
+            vec![
+                (unit(OWNER, 100.), Front),
+                (unit(ALLY, 5.), Front),
+                (unit(sparxie, 5.), row),
+            ],
+            1,
+            false,
+        );
+        add_elements(&mut s, &[Element::Thunder, Element::Fire, Element::Ice]);
+        let mut b = build(S2);
+        b.initial_energy = Some(180.);
+        let a = super::build_at(ALLY, 121102, Some(0.));
+        let m = elation_build(sparxie, 150102);
+        s.install_lineup(&[b, a, m], elation_team(1.)).unwrap();
+        let r = simulate(&s, 5).unwrap();
+        assert_eq!(tagged(&r, ALLY, "pearl.model"), row == Back);
+        assert_eq!(tagged(&r, sparxie, "pearl.model"), row == Front);
+        let mut battle = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut battle);
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+            .unwrap()
+            .clone();
+        let choice = battle.submit_targeted(d.id, op, sparxie);
+        assert_eq!(choice.is_ok(), row == Front);
+        let other = play(&s, &[(0, Ultimate, Some(ALLY))]);
+        assert!(tagged(&other, ALLY, "pearl.model"));
+    }
+}
+
+#[test]
+fn model_selection_needs_another_front_character() {
+    use battle_core::engine::BattleSession;
+    let mut s = raw(S2, Front);
+    s.mechanics.currency_wars[1].row = Back;
+    let mut b = build(S2);
+    b.initial_energy = Some(180.);
+    s.install_lineup(&[b, elation_build(ALLY, 150102)], elation_team(1.))
+        .unwrap();
+    let r = simulate(&s, 1).unwrap();
+    assert!(!tagged(&r, ALLY, "pearl.model"));
+    close(state(&r, OWNER).energy, 180.);
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let d = super::next_decision(&mut battle);
+    assert!(!d
+        .legal
+        .iter()
+        .any(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate));
+}
+
+#[test]
+fn the_elation_headcount_depends_on_pearls_own_row() {
+    for (owner_row, other_row, extra) in [
+        (Front, Front, true),
+        (Front, Back, false),
+        (Back, Front, true),
+        (Back, Back, true),
+    ] {
+        let mut s = elation_scene(
+            vec![
+                (unit(OWNER, 120.), owner_row),
+                (unit(ALLY, 5.), Front),
+                (unit(UnitId(2), 5.), other_row),
+                (unit(UnitId(3), 5.), Front),
+            ],
+            1,
+            false,
+        );
+        add_elements(&mut s, &[Element::Thunder, Element::Fire, Element::Ice]);
+        let mut b = build(S2);
+        b.initial_energy = Some(180.);
+        let a = elation_build(ALLY, 150202);
+        let m = elation_build(UnitId(2), 150102);
+        let n = elation_build(UnitId(3), 150502);
+        s.install_lineup(&[b, a, m, n], elation_team(1.)).unwrap();
+        s.max_actions = 2;
+        measure(
+            &mut s,
+            ALLY,
+            BattleEvent::ExtraTurnStart,
+            "extra",
+            Expression::Constant { value: 1. },
+        );
+        let r = simulate(&s, 5).unwrap();
+        assert_eq!(
+            state(&r, ALLY).dynamic_values.contains_key(&"extra".into()),
+            extra,
+            "{owner_row:?} {other_row:?}"
+        );
+    }
+}
+
+#[test]
+fn the_elation_follow_up_expires_when_pearl_dies_even_if_she_revives() {
+    for id in [BASE, S2] {
+        for (moment, revive, expected) in [(1., true, 10.), (140., true, 10.), (140., false, 20.)] {
+            let mut s = raw(id, Front);
+            s.allies[0].initial_hp = 1.;
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.2,
+                av_penalty: 0.,
+            });
+            s.allies[0].stats.speed = 10.;
+            s.mechanics.base_speed.insert(OWNER, 10.);
+            s.allies[1].stats.speed = 100.;
+            s.mechanics.base_speed.insert(ALLY, 100.);
+            s.waves[0][0].stats.speed = 120.;
+            s.waves[0][0].actions = vec![if revive {
+                action("strike", vec![damage(1000., Target::EnemyLowestHp)])
+            } else {
+                idle()
+            }];
+            s.max_actions = 100;
+            s.max_av = 101.;
+            let a = super::build_at(ALLY, if id == BASE { 1215 } else { 121502 }, Some(0.));
+            s.install_lineup(&[build(id), a], elation_team(moment))
+                .unwrap();
+            for (event, mark) in [
+                (BattleEvent::Death, "died"),
+                (BattleEvent::Revive, "revived"),
+            ] {
+                measure(
+                    &mut s,
+                    ALLY,
+                    event,
+                    mark,
+                    Expression::Constant { value: 1. },
+                );
+            }
+            let r = play(&s, &[(1, Basic, Some(FOE))]);
+            for mark in ["died", "revived"] {
+                assert_eq!(
+                    state(&r, ALLY).dynamic_values.contains_key(&mark.into()),
+                    revive
+                );
+            }
+            close(target_loss(&r, FOE), expected);
+        }
+    }
+}

@@ -39,19 +39,17 @@ fn back_model(target: Target) -> Vec<Effect> {
     vec![grant(MODEL, target), grant(ENERGY_REFUND, target)]
 }
 
-fn learn(kit: &Kit, team: &Team, target: Target, charges: f64) -> Vec<Effect> {
+fn learn(kit: &Kit, target: Target, charges: f64) -> Vec<Effect> {
     let mut effects = vec![grant(MODEL, target), CHARGES.set(n(charges))];
     effects.extend(begin(kit));
-    for (&id, &path) in &team.paths {
-        if path == CharacterPath::Elation {
-            effects.push(each(
-                TargetArea::AllyIncludingUnselectable(id),
-                vec![when(
-                    has(MODEL, ContextTarget),
-                    vec![grant(ELATION_MODEL, SelfUnit)],
-                )],
-            ));
-        }
+    for &id in &kit.elation_members {
+        effects.push(each(
+            TargetArea::AllyIncludingUnselectable(id),
+            vec![when(
+                has(MODEL, ContextTarget),
+                vec![grant(ELATION_MODEL, SelfUnit)],
+            )],
+        ));
     }
     let mut enhanced = vec![grant(MODEL_BONUS_DAMAGE, SelfUnit)];
     if kit.refund > 0. {
@@ -65,8 +63,8 @@ fn learn(kit: &Kit, team: &Team, target: Target, charges: f64) -> Vec<Effect> {
     effects
 }
 
-fn advance(kit: &Kit, owner: UnitId, team: &Team) -> Vec<Effect> {
-    let fraction = match kit.count {
+fn advance(kit: &Kit, owner: UnitId) -> Vec<Effect> {
+    let fraction = match kit.elation_members.len() {
         0 | 1 => kit.p.advance_one,
         2 => kit.p.advance_two,
         _ => kit.p.advance_three_plus,
@@ -77,8 +75,8 @@ fn advance(kit: &Kit, owner: UnitId, team: &Team) -> Vec<Effect> {
     };
     let mut effects = Vec::new();
     if kit.rank >= 2 {
-        for (&id, &path) in &team.paths {
-            if id != owner && path == CharacterPath::Elation {
+        for &id in &kit.elation_members {
+            if id != owner {
                 effects.push(each(
                     TargetArea::AllyIncludingUnselectable(id),
                     vec![when(
@@ -106,15 +104,15 @@ fn advance(kit: &Kit, owner: UnitId, team: &Team) -> Vec<Effect> {
     effects
 }
 
-/// 推进行动，在四名欢愉角色参战时申请额外回合，随后切换学习目标。
+/// 推进行动。计入的欢愉角色达到四名时，申请额外回合，随后切换学习目标。
 pub(super) fn ultimate(kit: &Kit, owner: UnitId, team: &Team) -> Action {
     let p = &kit.p;
     let mut effects = Vec::new();
     if !kit.back {
         effects.extend(clear_form());
     }
-    effects.extend(advance(kit, owner, team));
-    if kit.count >= 4 {
+    effects.extend(advance(kit, owner));
+    if kit.elation_members.len() >= 4 {
         let multiplier = if kit.rank >= 2 {
             1. + bonus::E2_EXTRA_TURN_BONUS
         } else {
@@ -147,7 +145,7 @@ pub(super) fn ultimate(kit: &Kit, owner: UnitId, team: &Team) -> Action {
         effects.extend(back_model(AbilityTarget));
         effects.extend(begin(kit));
     } else {
-        effects.extend(learn(kit, team, AbilityTarget, p.learning_charges));
+        effects.extend(learn(kit, AbilityTarget, p.learning_charges));
     }
     Action {
         id: ULTIMATE.into(),
@@ -160,11 +158,10 @@ pub(super) fn ultimate(kit: &Kit, owner: UnitId, team: &Team) -> Action {
     }
 }
 
-/// 按入战时的模特儿和学习状态登记开场效果、学习进度和返能条件。
+/// 登记开场学习、进度与返能。真珠阵亡时撤销她授予的下一次攻击附伤。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
-    team: &Team,
     kit: &Kit,
     initial: Option<UnitId>,
 ) -> Result<(), String> {
@@ -188,7 +185,7 @@ pub(super) fn install(
             if let Some(id) = initial {
                 opening.push(each(
                     TargetArea::Ally(id),
-                    learn(kit, team, ContextTarget, kit.p.technique_charges),
+                    learn(kit, ContextTarget, kit.p.technique_charges),
                 ));
             }
             opening.push(Effect::GainBanger {
@@ -240,9 +237,8 @@ pub(super) fn install(
     if kit.refund > 0. {
         death.push(revoke(ENERGY_REFUND));
     }
-    if kit.back {
-        death.push(revoke(NEXT_ATTACK));
-    } else {
+    death.push(revoke(NEXT_ATTACK));
+    if !kit.back {
         death.push(CHARGES.set(n(0.)));
     }
     listen(scene, BattleEvent::Death, Some(owner), death);

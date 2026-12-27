@@ -91,22 +91,32 @@ struct Kit {
     p: Params,
     back: bool,
     basic_banger: f64,
-    count: usize,
+    /// 本体和前台取前台欢愉队员，后台取前后台欢愉队员。顺序沿用整队组装时的实例顺序。
+    elation_members: Vec<UnitId>,
     refund: f64,
     cleanse: bool,
     rank: u8,
 }
 
 impl Kit {
-    fn new(b: &CharacterBuild, team: &Team, back: Option<Back>) -> Self {
+    fn new(
+        scene: &CharacterSetup<'_>,
+        b: &CharacterBuild,
+        team: &Team,
+        back: Option<Back>,
+    ) -> Self {
         let mut p = generated_skills::resolve(b);
-        let count = team
-            .paths
-            .values()
-            .filter(|&&path| path == CharacterPath::Elation)
-            .count();
-        let basic_banger = back.as_ref().map_or(0., |rules| rules.basic_banger);
         let is_back = back.is_some();
+        let elation_members = team
+            .paths
+            .iter()
+            .filter_map(|(&id, &path)| {
+                let row = scene.line_row(id.index())?;
+                (path == CharacterPath::Elation && (is_back || row == BattleRow::Front))
+                    .then_some(id)
+            })
+            .collect();
+        let basic_banger = back.as_ref().map_or(0., |rules| rules.basic_banger);
         let refund = if let Some(rules) = back {
             p.elation_basic = rules.damage;
             p.elation_basic_heal = rules.heal;
@@ -134,7 +144,7 @@ impl Kit {
             p,
             back: is_back,
             basic_banger,
-            count,
+            elation_members,
             refund,
             cleanse: is_back || b.traces.b2,
             rank: b.eidolons,
@@ -142,7 +152,7 @@ impl Kit {
     }
 
     fn register(&self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
-        let team_elation = match (self.rank, self.count) {
+        let team_elation = match (self.rank, self.elation_members.len()) {
             (0, _) | (_, 0..=1) => 0.,
             (_, 2) => bonus::E1_ELATION_TWO,
             (_, 3) => bonus::E1_ELATION_THREE,
@@ -195,11 +205,11 @@ pub(crate) fn install_with(
     if let Some(rules) = &back {
         scene.scale_speed(rules.speed);
     }
-    let kit = Kit::new(b, team, back);
+    let kit = Kit::new(scene, b, team, back);
     kit.register(scene)?;
     passive::install(scene, b, &kit)?;
     let initial = targeting::install(scene, b, team, &kit)?;
-    learning::install(scene, b, team, &kit, initial)?;
+    learning::install(scene, b, &kit, initial)?;
     actions::install(scene, b, team, &kit);
     damage::install(scene, team, &kit)
 }

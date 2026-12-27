@@ -65,7 +65,7 @@ pub(super) fn install(
             )],
         },
     )?;
-    let ratio = match kit.count {
+    let ratio = match kit.elation_members.len() {
         0 | 1 => p.elation_one,
         2 => p.elation_two,
         3 => p.elation_three,

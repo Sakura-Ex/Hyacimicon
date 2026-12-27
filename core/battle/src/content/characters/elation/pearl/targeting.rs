@@ -1,13 +1,13 @@
 //! 学习对象的合法范围和自动选友。
 use super::*;
 
-fn models(scene: &CharacterSetup<'_>, front_only: bool) -> Vec<UnitId> {
+/// 前后台共用终结技目标范围，均可指定除自身以外的前台角色。
+fn models(scene: &CharacterSetup<'_>) -> Vec<UnitId> {
     let owner = scene.owner();
     scene
         .participants()
         .filter_map(|(i, unit)| {
-            (unit.id != owner && (!front_only || scene.line_row(i) == Some(BattleRow::Front)))
-                .then_some(unit.id)
+            (unit.id != owner && scene.line_row(i) == Some(BattleRow::Front)).then_some(unit.id)
         })
         .collect()
 }
@@ -29,7 +29,7 @@ pub(super) fn install(
     let carry = |id| team.damage_carry_for(id).unwrap_or(1.).max(0.);
     let is_elation = |id| team.paths.get(&id) == Some(&CharacterPath::Elation);
     let total: f64 = scene.participants().map(|(_, unit)| power(unit.id)).sum();
-    let mut candidates = models(scene, kit.back);
+    let mut candidates = models(scene);
     let opening = if kit.back {
         candidates.sort_by(|&a, &b| {
             is_elation(a)
@@ -74,7 +74,7 @@ pub(super) fn install(
             (id, path + weight * (60. + 40. * share))
         })
         .collect();
-    scene.target_other_character(ULTIMATE, kit.back);
+    scene.target_other_character(ULTIMATE, true);
     scene.set_ally_preference(ULTIMATE, weights, None);
     scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
     if kit.back {
