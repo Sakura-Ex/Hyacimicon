@@ -5,9 +5,13 @@
 //! 后召出的忆灵不补领。传统召唤物沿主人结算伤害，行动轴独立。
 
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
+
 use crate::content::characters::support::{change, grant, has, revoke, when};
 use crate::{
-    content::characters::{attack_hit, n, skill_growth_steps as growth},
+    content::characters::{n, skill_growth_steps as growth},
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
@@ -15,6 +19,7 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 pub(crate) use generated_ai::ADVANCED_RATE;
+use generated_keys::BASIC;
 use Target::{AbilityTarget, AbilityTargetMemosprite, SelfUnit};
 
 /// S2 战技暂时降低刚被拉条者的再次选中权重。
@@ -23,7 +28,6 @@ pub(crate) const JUST_ADVANCED: ModifierKey = ModifierKey::new("sunday.just_adva
 /// S2 蒙福期间全队共享的暴伤转化。
 pub(crate) const TEAM_CRIT: ModifierKey = ModifierKey::new("sunday.team_crit");
 
-const BASIC: ActionKey = ActionKey::new("sunday.basic");
 pub(crate) const SKILL: ActionKey = ActionKey::new("sunday.skill");
 pub(crate) const ULTIMATE: ActionKey = ActionKey::new("sunday.ultimate");
 
@@ -376,19 +380,6 @@ pub(crate) fn install_with(
         });
     }
 
-    let level = b.levels.basic + u8::from(b.eidolons >= 3);
-
-    let mut basic = attack_hit(
-        Element::Imaginary,
-        AbilityTarget,
-        AttackType::Direct,
-        n(0.4 + 0.1 * f64::from(level)),
-        10.,
-        b.break_damage,
-    );
-
-    basic.push(Effect::AttackFinish);
-
     scene.set_actions(vec![
         Action {
             id: SKILL.into(),
@@ -399,15 +390,7 @@ pub(crate) fn install_with(
             sp_gain: 0,
             effects: skill_effects(b, false, team, s2.is_some()),
         },
-        Action {
-            id: BASIC.into(),
-            kind: ActionKind::Basic,
-            energy_cost: 0.,
-            energy_gain: 20.,
-            sp_cost: 0,
-            sp_gain: 1,
-            effects: basic,
-        },
+        generated_segments::basic(b),
         Action {
             id: ULTIMATE.into(),
             kind: ActionKind::Ultimate,

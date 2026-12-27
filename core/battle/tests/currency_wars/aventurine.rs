@@ -959,3 +959,17 @@ fn reinforcing_in_a_fork_keeps_blind_bet_and_the_original_team_shields() {
         }
     }
 }
+
+#[test]
+fn basic_applies_rank_two_resistance_loss_before_rank_three_damage() {
+    for (rank, expected) in [(1, 500.), (2, 560.), (3, 672.)] {
+        let mut s = raw(Front, 2);
+        s.allies[3].stats.attack = 123.;
+        let mut b = build(1304);
+        b.levels.basic = 1;
+        b.eidolons = rank;
+        let r = play(&install(s, b), &[(3, Basic, Some(UnitId(5)))]);
+        close(loss(&r, 0), 0.);
+        close(loss(&r, 1), expected);
+    }
+}

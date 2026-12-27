@@ -2,6 +2,10 @@
 //! AvatarSkillTreeConfig 和 Avatar_Mydeimos_00_Ability 结算血仇与两种强化战技。
 
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
+
 use crate::{
     content::characters::{
         n, skill_growth_steps as growth,
@@ -13,9 +17,9 @@ use crate::{
     mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_keys::BASIC;
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("mydei.basic");
 const SKILL: ActionKey = ActionKey::new("mydei.skill");
 const ULT: ActionKey = ActionKey::new("mydei.ultimate");
 const ENTER: ActionKey = ActionKey::new("mydei.enter");
@@ -311,8 +315,6 @@ fn action(id: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect
 
 /// 普通战技消耗当前生命。终结技的主目标标记持续到下次弑神登神或重新指定。
 fn front_actions(b: &CharacterBuild, skill: f64) -> Vec<Action> {
-    let rank = u8::from(b.eidolons >= 3);
-    let basic = 0.2 + 0.05 * f64::from(b.levels.basic + rank);
     let ult = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 5));
     vec![
         action(
@@ -330,15 +332,7 @@ fn front_actions(b: &CharacterBuild, skill: f64) -> Vec<Action> {
                 Effect::AttackFinish,
             ],
         ),
-        Action {
-            sp_gain: 1,
-            ..action(
-                BASIC,
-                ActionKind::Basic,
-                20.,
-                hit(b, AbilityTarget, AttackType::Direct, basic, 10.),
-            )
-        },
+        generated_segments::basic(b),
         Action {
             energy_cost: 160.,
             ..action(

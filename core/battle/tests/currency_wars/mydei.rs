@@ -520,3 +520,19 @@ fn free_skill_needs_no_points_and_basic_priority_can_override_it() {
         }
     }
 }
+
+#[test]
+fn basic_scales_with_max_hp_and_only_rank_three_adds_a_level() {
+    for (rank, expected) in [(0, 300.), (2, 300.), (3, 360.), (5, 360.)] {
+        let mut s = raw(BASE, Front, 1);
+        s.allies[0].stats.max_hp = 1200.;
+        s.allies[0].initial_hp = 900.;
+        s.allies[0].stats.attack = 321.;
+        let mut b = base(0.);
+        b.levels.basic = 1;
+        b.eidolons = rank;
+        let r = play(&install(s, b), &[(0, Basic, Some(UnitId(1)))]);
+        close(enemy_loss(&r, 0), expected);
+        close(state(&r, MYDEI).energy, 20.);
+    }
+}

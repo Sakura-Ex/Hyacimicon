@@ -1,5 +1,8 @@
 //! 桂乃芬（1210）。普攻、战技和秘技按命中目标施加状态，终结技结算全体伤害并引爆灼烧。
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
@@ -9,9 +12,9 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
     variables::VariableId,
 };
+use generated_keys::BASIC;
 use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("guinaifen.basic");
 const SKILL: ActionKey = ActionKey::new("guinaifen.skill");
 const ULTIMATE: ActionKey = ActionKey::new("guinaifen.ultimate");
 const BURN: ModifierKey = ModifierKey::new("guinaifen.burn");
@@ -187,19 +190,11 @@ fn technique() -> Vec<Effect> {
 }
 
 fn front_actions(b: &CharacterBuild, burn: &Burn) -> [Action; 2] {
-    let basic = 0.5 + 0.1 * f64::from(b.levels.basic + u8::from(b.eidolons >= 3) - 1);
-    let mut normal = vec![];
+    let params = generated_skills::resolve(b);
+    let (mut normal, energy_gain) = generated_segments::basic(&params, b.break_damage);
     if b.traces.b1 {
-        normal.push(burn.apply(AbilityTarget, 0.8));
+        normal.insert(0, burn.apply(AbilityTarget, 0.8));
     }
-    normal.extend(attack_hit(
-        Fire,
-        AbilityTarget,
-        AttackType::Direct,
-        n(basic),
-        10.,
-        b.break_damage,
-    ));
     normal.push(Effect::AttackFinish);
     let step = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 5));
     let mut ultimate = attack_hit(
@@ -221,9 +216,9 @@ fn front_actions(b: &CharacterBuild, burn: &Burn) -> [Action; 2] {
             id: BASIC.into(),
             kind: ActionKind::Basic,
             sp_cost: 0,
-            sp_gain: 1,
+            sp_gain: params.basic_sp_gain,
             energy_cost: 0.,
-            energy_gain: 20.,
+            energy_gain,
             effects: normal,
         },
         Action {

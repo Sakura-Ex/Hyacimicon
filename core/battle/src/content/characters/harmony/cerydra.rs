@@ -2,6 +2,7 @@
 mod generated_bonuses;
 mod generated_keys;
 mod generated_listeners;
+mod generated_segments;
 mod generated_skills;
 pub(crate) mod parameters;
 
@@ -589,15 +590,6 @@ pub(crate) fn install_with(
     }
     opening(scene, b, team)?;
     targeting(scene, team);
-    let mut basic = attack_hit(
-        Element::Wind,
-        AbilityTarget,
-        AttackType::Direct,
-        n(base.basic),
-        base.basic_stance,
-        b.break_damage,
-    );
-    basic.push(Effect::AttackFinish);
     scene.set_actions(vec![
         Action {
             id: SKILL.into(),
@@ -608,15 +600,7 @@ pub(crate) fn install_with(
             sp_gain: 0,
             effects: skill_effects(b, false),
         },
-        Action {
-            id: BASIC.into(),
-            kind: ActionKind::Basic,
-            energy_cost: 0.,
-            energy_gain: 20.,
-            sp_cost: 0,
-            sp_gain: base.basic_sp_gain,
-            effects: basic,
-        },
+        generated_segments::basic(b),
         Action {
             id: ULTIMATE.into(),
             kind: ActionKind::Ultimate,

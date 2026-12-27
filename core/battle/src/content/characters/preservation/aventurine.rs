@@ -1,9 +1,12 @@
 //! 4.8.0 1d1c113d0 AvatarSkillConfig 130401–04/07、AvatarSkillTreeConfig、
 //! AvatarRankConfig、Avatar_Aventurine_00_Ability。玩法倍率由对应形态提供。
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
 use crate::{
     content::characters::{
-        n,
+        attack_toughness, n,
         support::{change as prop, grant as apply},
     },
     content::prelude::*,
@@ -12,8 +15,9 @@ use crate::{
     mechanics::attributes::{Attribute, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_keys::BASIC;
 use Target::{AbilityTarget, AllAllies, ContextTarget, EventSource, SelfUnit};
-const BASIC: ActionKey = ActionKey::new("aventurine.basic");
+
 pub(crate) const SKILL: ActionKey = ActionKey::new("aventurine.skill");
 pub(crate) const ULT: ActionKey = ActionKey::new("aventurine.ultimate");
 pub(crate) const FOLLOW: ActionKey = ActionKey::new("aventurine.follow_up");
@@ -217,38 +221,28 @@ fn hit(
         target,
     }];
     if let Some(break_damage) = b.break_damage {
-        effects.push(Effect::ElementalToughness {
-            amount: toughness,
-            element: Element::Imaginary,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
+        effects.push(attack_toughness(
+            Element::Imaginary,
             target,
-        });
+            toughness,
+            break_damage,
+        ));
     }
     effects
 }
 fn basic(b: &CharacterBuild) -> Action {
-    let level = b.levels.basic + u8::from(b.eidolons >= 3);
-    let mut effects = vec![];
+    let params = generated_skills::resolve(b);
+    let (mut effects, energy_gain) = generated_segments::basic(&params, b.break_damage);
     if b.eidolons >= 2 {
-        effects.push(apply(RES, AbilityTarget));
+        effects.insert(0, apply(RES, AbilityTarget));
     }
-    effects.extend(hit(
-        b,
-        AbilityTarget,
-        0.1 * f64::from(4 + level),
-        AttackType::Direct,
-        10.,
-    ));
     Action {
         id: BASIC.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
-        sp_gain: 1,
+        sp_gain: params.basic_sp_gain,
         energy_cost: 0.,
-        energy_gain: 20.,
+        energy_gain,
         effects,
     }
 }

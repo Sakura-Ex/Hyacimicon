@@ -4,6 +4,7 @@ mod damage;
 mod generated_bonuses;
 mod generated_keys;
 mod generated_listeners;
+mod generated_segments;
 mod generated_skills;
 mod learning;
 mod passive;

@@ -1,6 +1,6 @@
 //! 普通攻击、两种强化普攻和全队治疗。
 use super::*;
-use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget};
+use Target::{AllAllies, AllEnemies, ContextTarget};
 
 fn action(key: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
@@ -62,15 +62,6 @@ fn heal(effects: &mut Vec<Effect>, kit: &Kit, ratio: f64, flat: f64) {
         effects.push(restore(AllAllies));
         effects.push(restore(Target::AllyLowestHp));
     }
-}
-
-fn basic(b: &CharacterBuild, p: &Params) -> Action {
-    let mut effects = Vec::new();
-    strike(&mut effects, b, AbilityTarget, p.basic, p.basic_stance);
-    effects.push(Effect::AttackFinish);
-    let mut basic = action(BASIC, ActionKind::Basic, p.basic_energy, effects);
-    basic.sp_gain = p.basic_sp_gain;
-    basic
 }
 
 fn skill(kit: &Kit) -> Action {
@@ -167,7 +158,7 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, team: 
     ];
     if !kit.back {
         actions.push(skill(kit));
-        actions.push(basic(b, &kit.p));
+        actions.push(generated_segments::basic(b));
         actions.push(enhanced(b, kit, false));
     }
     actions.push(enhanced(b, kit, true));
