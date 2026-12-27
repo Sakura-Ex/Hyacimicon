@@ -1,5 +1,6 @@
 use super::*;
 use crate::content::characters::{destruction::phainon, remembrance::cyrene};
+use crate::content::prelude::ActionKey;
 use crate::elements::Element;
 use std::collections::BTreeMap;
 
@@ -281,6 +282,7 @@ impl MemospriteSetup<'_> {
             .set_insert_action_priority(id, RequestKind::ExtraTurn, action, priority);
     }
 
+    /// 按主人速度白值的指定比例设置忆灵白值，供百分比加速使用。
     pub(crate) fn inherit_base_speed(&mut self, ratio: f64) {
         let m = &mut self.mechanics;
         let sprite = &m.memosprites[self.index];
@@ -289,9 +291,56 @@ impl MemospriteSetup<'_> {
         }
     }
 
+    /// 登记完全自动行动的忆灵，在手动战斗中也由引擎决定动作。
     pub(crate) fn set_automatic(&mut self) {
         let m = &mut self.mechanics;
         m.automatic_allies.insert(m.memosprites[self.index].unit.id);
+    }
+
+    /// 将该忆灵的指定动作留给请求队列，普通选招时跳过。
+    pub(crate) fn request_only(&mut self, action: ActionKey) {
+        let id = self.mechanics.memosprites[self.index].unit.id;
+        self.mechanics
+            .request_only_actions
+            .entry(id)
+            .or_default()
+            .insert(action.into());
+    }
+
+    /// 按忆灵身上是否持有指定状态限制动作。返回值表示该动作此前是否尚未登记限制。
+    pub(crate) fn require_action_modifier(
+        &mut self,
+        action: &str,
+        modifier: &str,
+        active: bool,
+    ) -> bool {
+        let id = self.mechanics.memosprites[self.index].unit.id;
+        self.mechanics
+            .action_modifier_requirements
+            .entry(id)
+            .or_default()
+            .insert(action.into(), (modifier.into(), active))
+            .is_none()
+    }
+
+    /// 为当前忆灵的指定动作登记优先攻击的敌方标记。
+    pub(crate) fn prefer_enemy(&mut self, action: &str, modifier: &str) {
+        let id = self.mechanics.memosprites[self.index].unit.id;
+        self.mechanics
+            .enemy_target_modifiers
+            .entry(id)
+            .or_default()
+            .insert(action.into(), modifier.into());
+    }
+
+    /// 按主目标和相邻敌人的属性、韧性评分配置当前忆灵的自动选敌。
+    pub(crate) fn prefer_weighted_blast(&mut self, action: ActionKey, scoring: BlastScoring) {
+        let id = self.mechanics.memosprites[self.index].unit.id;
+        self.mechanics
+            .break_blast_targets
+            .entry(id)
+            .or_default()
+            .insert(action.into(), scoring);
     }
 
     pub(crate) fn extra_turns_only(&mut self) {

@@ -17,25 +17,21 @@ const CRIT: ModifierKey = ModifierKey::new("anaxa.s2.crit_damage");
 const AURA: ModifierKey = ModifierKey::new("anaxa.s2.team_damage");
 
 /// 把已启用的奇美拉加成写入队伍面板。仅那刻夏的前台形态获得额外的个人战技增幅。
-pub(crate) fn install_chimera(
-    panels: &mut [CurrencyWarsPanel],
-    slots: &[Option<&CharacterBuild>],
-    stars: u8,
+pub(crate) fn install_chimera<'a>(
+    panels: impl Iterator<Item = (UnitId, &'a mut CurrencyWarsPanel)>,
+    team: &Team,
 ) -> Result<(), String> {
-    let (team, personal) = match stars {
+    let (bonus, personal) = match team.input.anaxa_chimera_stars {
         0 => return Ok(()),
         1 => (0.16, 0.2),
         2 => (0.32, 0.4),
         3 => (0.48, 0.8),
         _ => return Err("Anaxa chimera 510 requires 0 to 3 stars".into()),
     };
-    if panels.is_empty() {
-        return Err("Anaxa chimera 510 requires currency wars panels".into());
-    }
-    for (panel, slot) in panels.iter_mut().zip(slots) {
-        panel.basic_bonus += team;
-        panel.skill_bonus += team;
-        if slot.is_some_and(|b| b.id == 140502) {
+    for (id, panel) in panels {
+        panel.basic_bonus += bonus;
+        panel.skill_bonus += bonus;
+        if team.form_ids.get(&id) == Some(&140502) {
             panel.skill_bonus += personal;
         }
     }

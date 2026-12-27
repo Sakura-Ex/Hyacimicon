@@ -528,13 +528,14 @@ impl CharacterSetup<'_> {
 
     /// 按队员区分本人和其余成员的独立增幅，保留每项来源的加算顺序。
     pub(crate) fn add_team_multiplier(&mut self, own: f64, others: f64) {
-        for (index, panel) in self.mechanics.currency_wars.iter_mut().enumerate() {
-            panel.independent_multiplier += if index == self.index { own } else { others };
+        let owner = self.owner();
+        for (id, panel) in participant_panels_mut(self.allies, self.mechanics) {
+            panel.independent_multiplier += if id == owner { own } else { others };
         }
     }
 
     pub(crate) fn add_team_damage_bonus(&mut self, bonus: f64) {
-        for panel in &mut self.mechanics.currency_wars {
+        for (_, panel) in participant_panels_mut(self.allies, self.mechanics) {
             panel.damage_bonus += bonus;
         }
     }
@@ -545,9 +546,9 @@ impl CharacterSetup<'_> {
         let Some(own) = traits.get(&self.owner()) else {
             return;
         };
-        for (unit, panel) in self.allies.iter().zip(&mut self.mechanics.currency_wars) {
+        for (id, panel) in participant_panels_mut(self.allies, self.mechanics) {
             if traits
-                .get(&unit.id)
+                .get(&id)
                 .is_some_and(|ids| ids.iter().any(|id| own.contains(id)))
             {
                 panel.damage_bonus += bonus;

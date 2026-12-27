@@ -88,7 +88,7 @@ pub(super) fn install(
             let weight = match ids.get(&unit.id).copied() {
                 Some(1402) => 8.,
                 // 4.8 GameCoreConstValue 的 ForeverEffectChrysos 包含赛飞儿和遐蝶。
-                Some(1403 | 1406..=1408) => 2.,
+                Some(1403 | 1406..=1408 | 1413) => 2.,
                 Some(1409 | 1414) => 0.01,
                 _ if unit.id == owner => 0.,
                 _ => 1.,
@@ -151,7 +151,7 @@ pub(super) fn install(
     if let Some(unit) = preferred {
         let refresh = match ids.get(&unit).copied() {
             Some(1402) => Some(blessings::ROMANCE),
-            Some(1403 | 1406..=1409 | 1414) => None,
+            Some(1403 | 1406..=1409 | 1413 | 1414) => None,
             _ => Some(blessings::NORMAL),
         };
         if let Some(key) = refresh {

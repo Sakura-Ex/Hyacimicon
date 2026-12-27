@@ -281,6 +281,8 @@ pub struct TeamBuild {
     pub hysilens_ultimates: u32,
     /// 运营层确认本场生效的海瑟音专属奇美拉 503 星级。未生效时为 0，生效时为 1 至 3。
     pub hysilens_chimera_stars: u8,
+    /// 运营层确认生效的 504 号奇美拉星级。0 表示未启用，生效时填 1 至 3。
+    pub evernight_chimera_stars: u8,
     /// 那刻夏入战前的魔术技巧总层数。下一场使用结算值 `anaxa.magic_layers`，单次未配对的战技留在本场。
     pub anaxa_magic_layers: u32,
     /// 运营层确认生效的 510 号奇美拉星级。0 表示未启用，生效时填 1 至 3。
@@ -311,6 +313,7 @@ pub struct TeamBuild {
 
 pub(crate) struct Team {
     base_ids: BTreeMap<UnitId, u32>,
+    /// 参战队员的本场形态编号。仅供组装时核对个人增益条件。
     pub form_ids: BTreeMap<UnitId, u32>,
     ranks: Vec<(u32, u8)>,
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
@@ -723,6 +726,7 @@ impl Scenario {
                     _ => reg,
                 };
                 team.elements.insert(build.owner, reg.element);
+                team.form_ids.insert(build.owner, build.id);
                 if build.technique {
                     team.technique_counts
                         .insert(build.owner, build.technique_uses.max(1));
@@ -763,14 +767,21 @@ impl Scenario {
         if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
             return Err("currency wars panels must match allies".into());
         }
+        if m.currency_wars.is_empty()
+            && (team.input.anaxa_chimera_stars != 0 || team.input.evernight_chimera_stars != 0)
+        {
+            return Err("chimera bonuses require currency wars panels".into());
+        }
         crate::content::currency_wars::characters::erudition::anaxa::install_chimera(
-            &mut scene.mechanics.currency_wars,
-            &slots,
-            team.input.anaxa_chimera_stars,
+            setup::participant_panels_mut(&scene.allies, &mut scene.mechanics),
+            &team,
+        )?;
+        crate::content::currency_wars::characters::remembrance::evernight::install_chimera(
+            setup::participant_panels_mut(&scene.allies, &mut scene.mechanics),
+            &team,
         )?;
         for &(i, build, reg) in &registered {
             team.base_ids.insert(build.owner, reg.base_id);
-            team.form_ids.insert(build.owner, build.id);
             team.ranks.push((reg.base_id, build.eidolons));
             scene.prepare_character(i, build, reg)?;
             // 先汇总留场角色的容量，再按最终上限生成各档强化动作。

@@ -13,6 +13,20 @@ mod preservation;
 mod remembrance;
 pub(crate) use links::TeamLinkSetup;
 
+/// 按入场顺序返回实际参战的实例与玩法面板，跳过仅计入羁绊的队员。
+pub(super) fn participant_panels_mut<'a>(
+    allies: &'a [Unit],
+    mechanics: &'a mut Mechanics,
+) -> impl Iterator<Item = (UnitId, &'a mut CurrencyWarsPanel)> {
+    let roster_only = &mechanics.roster_only;
+    allies
+        .iter()
+        .zip(&mut mechanics.currency_wars)
+        .enumerate()
+        .filter(move |(index, _)| !roster_only.contains(index))
+        .map(|(_, (unit, panel))| (unit.id, panel))
+}
+
 pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
 /// 装备安装后执行的角色回调，参数依次为持有者的组装接口、养成和本场队伍。
 pub(crate) type CharacterLink =

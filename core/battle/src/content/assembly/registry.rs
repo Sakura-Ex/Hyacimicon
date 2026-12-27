@@ -230,6 +230,22 @@ const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
     install: crate::content::characters::erudition::himeko_departure::install,
 };
 
+const EVERNIGHT: CharacterRegistration = CharacterRegistration {
+    id: 1413,
+    #[cfg(feature = "diagnostics")]
+    name: "长夜月",
+    growth: STANDARD,
+    base_id: 1413,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 240.,
+    initial_energy: 0.,
+    install: crate::content::characters::remembrance::evernight::install,
+};
+
 const CYRENE: CharacterRegistration = CharacterRegistration {
     id: 1415,
     #[cfg(feature = "diagnostics")]
@@ -1407,6 +1423,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 75.,
         install: crate::content::currency_wars::characters::erudition::himeko_departure::install,
         ..HIMEKO_DEPARTURE
+    },
+    EVERNIGHT,
+    CharacterRegistration {
+        id: 141302,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 120.,
+        install: crate::content::currency_wars::characters::remembrance::evernight::install,
+        ..EVERNIGHT
     },
     CYRENE,
     CharacterRegistration {

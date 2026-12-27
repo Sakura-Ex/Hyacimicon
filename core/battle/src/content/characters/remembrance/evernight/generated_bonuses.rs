@@ -1,0 +1,23 @@
+//! 本体行迹和星魂的固定参数。角色按养成条件读取。
+pub(super) const TRACE_CRIT_DAMAGE: f64 = 0.15;
+pub(super) const TRACE_CRIT_RATE: f64 = 0.35;
+pub(super) const TRACE_CRIT_TURNS: f64 = 2.0;
+pub(super) const TRACE_HP_COST: f64 = 0.05;
+pub(super) const OPENING_ENERGY: f64 = 70.0;
+pub(super) const OPENING_MEMORIA: f64 = 1.0;
+pub(super) const SKILL_ENERGY: f64 = 5.0;
+pub(super) const SKILL_MEMORIA: f64 = 1.0;
+pub(super) const DAWN_FOUR_PLUS: f64 = 0.65;
+pub(super) const DAWN_ONE: f64 = 0.05;
+pub(super) const DAWN_THREE: f64 = 0.5;
+pub(super) const DAWN_TWO: f64 = 0.15;
+pub(super) const E1_FOUR_PLUS_ENEMIES: f64 = 1.2;
+pub(super) const E1_ONE_ENEMY: f64 = 1.5;
+pub(super) const E1_THREE_ENEMIES: f64 = 1.25;
+pub(super) const E1_TWO_ENEMIES: f64 = 1.3;
+pub(super) const E2_CHARGES: f64 = 2.0;
+pub(super) const E2_CRIT_DAMAGE: f64 = 0.4;
+pub(super) const E2_MEMORIA: f64 = 2.0;
+pub(super) const E4_EVEY_EFFICIENCY: f64 = 0.25;
+pub(super) const E4_SPRITE_EFFICIENCY: f64 = 0.25;
+pub(super) const E6_MEMORIA_REFUND: f64 = 0.3;

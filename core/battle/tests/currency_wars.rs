@@ -22,6 +22,7 @@ mod dahlia;
 mod damage;
 mod elation_state;
 mod evanescia;
+mod evernight;
 mod feixiao;
 mod firefly;
 mod first_six;
@@ -108,5 +109,23 @@ fn definition(
         initial_energy: b.initial_energy,
         light_cone: None,
         relic_sets: [None; 3],
+    }
+}
+
+/// 在相同阵容、种子和角色养成下对照直接模拟与复用布阵，检查多次启动是否串场。
+#[track_caller]
+fn verify_replay(s: &battle_core::model::Scenario, seed: u64) {
+    use battle_core::engine::{simulate, PreparedBattle};
+    let prepared = PreparedBattle::new(s).unwrap();
+    let expected = simulate(s, seed).unwrap();
+    let first = prepared.simulate(seed).unwrap();
+    let second = prepared.simulate(seed).unwrap();
+    assert!(first.actions > 0, "场景没有执行任何行动");
+    let reference = format!("{expected:?}");
+    assert_eq!(format!("{first:?}"), reference);
+    assert_eq!(format!("{second:?}"), reference);
+    for unit in &first.units {
+        assert!(unit.hp.is_finite() && unit.hp >= 0.);
+        assert!(unit.energy.is_finite() && unit.energy >= 0.);
     }
 }

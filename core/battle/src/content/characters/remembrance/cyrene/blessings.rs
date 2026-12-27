@@ -130,10 +130,10 @@ pub(super) fn install(
 ) -> Result<(), String> {
     let scale = growth(input);
     let roster = scene.cyrene_heirs(team)?;
-    // 1141513、16、18、22–24 需接入对应角色的行动、资源和召唤逻辑。
+    // 1141513、16、18、22、23 需接入对应角色的行动、资源和召唤逻辑。
     for heir in &roster {
         let id = heir.base_id();
-        if !matches!(id, 1402 | 1403 | 1406..=1409 | 1414 | super::BASE_ID) {
+        if !matches!(id, 1402 | 1403 | 1406..=1409 | 1413 | 1414 | super::BASE_ID) {
             return Err(format!(
                 "Cyrene blessing unavailable for {} (base character {id}): missing recipient mechanics",
                 scene.allies()[heir.index()].id
@@ -308,6 +308,9 @@ pub(super) fn grant(
                 amount: 12. * scale,
                 target,
             }],
+            1413 if scene.line_row(i) == Some(BattleRow::Front) => {
+                super::super::evernight::blessing(target, scale)
+            }
             1414 => vec![
                 set(DRAGON_SHIELD, 1., target),
                 Effect::AdvanceAxes {
