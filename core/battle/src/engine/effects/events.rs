@@ -837,9 +837,14 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         broken: &[shield::Layer],
     ) -> Result<(), String> {
+        let target = self.hp_recipient(target);
         let zero = self.prepare_loss(target, context)?;
         self.notify_loss(target, context, action, broken, zero)?;
         if zero {
+            let context = EventContext {
+                target: Some(target),
+                ..context
+            };
             self.intercept_loss(target, context, action)?;
             self.guard_loss(target, action)?;
             self.finish_guard_window();
@@ -854,6 +859,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: UnitId,
         context: EventContext,
     ) -> Result<bool, String> {
+        self.sync_shared_hp(target);
         self.sync_sprite_hp(target);
         let loss = context.value(EventValue::HpLoss, None)?;
         if loss > 0.0 {
@@ -884,6 +890,11 @@ impl<F: DamageFormula> State<'_, F> {
         zero: bool,
     ) -> Result<(), String> {
         let loss = context.value(EventValue::HpLoss, None)?;
+        let hit_context = context;
+        let context = EventContext {
+            target: Some(target),
+            ..context
+        };
         let observes_loss = self.listeners.observes(BattleEvent::HpLost);
         let event = BattleEvent::AllyHpLostOncePerAttack;
         if loss > 0. && self.units[target.index()].ally && self.listeners.observes(event) {
@@ -954,6 +965,7 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
+        let context = hit_context;
         if let Some(report) = context.damage() {
             if report.counts_as_hit {
                 self.dispatch_event(
@@ -971,7 +983,12 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         for &layer in broken {
-            self.shield_event(BattleEvent::ShieldBroken, target, layer, Some(action))?;
+            self.shield_event(
+                BattleEvent::ShieldBroken,
+                context.target.unwrap_or(target),
+                layer,
+                Some(action),
+            )?;
         }
         Ok(())
     }
@@ -1085,6 +1102,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         self.units[actor.index()].hp = 0.;
+        self.sync_shared_hp(actor);
         self.sync_sprite_hp(actor);
         self.refresh_ordered()?;
         self.sync_speeds()?;

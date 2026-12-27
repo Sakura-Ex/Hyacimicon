@@ -91,6 +91,14 @@ impl Scenario {
     }
     pub(crate) fn validate_reserves(&self) -> Result<(), String> {
         let reserves = &self.mechanics.enemy_reserves;
+        if self
+            .mechanics
+            .shared_hp_reserves
+            .iter()
+            .any(|id| !reserves.contains_key(id) || self.mechanics.enemy_phases.contains_key(id))
+        {
+            return Err("shared HP requires an enemy reserve without independent phases".into());
+        }
         if reserves.is_empty() {
             return Ok(());
         }

@@ -36,6 +36,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 恢复生命可能重新激活队伍加速，也会改变按当前生命实时转化的速度。
     /// 与扣血时一样，更新行动速度并保留已经前进的距离。
     pub(super) fn sync_restored_hp(&mut self, recipient: UnitId) -> Result<(), String> {
+        self.sync_shared_hp(recipient);
         self.sync_sprite_hp(recipient);
         self.refresh_ordered()?;
         self.sync_speeds()
@@ -52,6 +53,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("invalid HP fraction".into());
         }
         for recipient in self.state_targets(actor, action, target)? {
+            let recipient = self.hp_recipient(recipient);
             let unit = &mut self.units[recipient.index()];
             let hp = (unit.health.max_hp * fraction).min(unit.health.recoverable_hp_cap);
             if hp < unit.hp {
@@ -205,6 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
         requested: f64,
         minimum_hp: f64,
     ) -> Result<(), String> {
+        let recipient = self.hp_recipient(recipient);
         let guard = self.lethal_guard(recipient, requested);
         let floor = if guard.is_some() {
             minimum_hp.max(1.)
@@ -634,6 +637,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
+        let recipient = self.hp_recipient(recipient);
         let unit = &self.units[recipient.index()];
         let missing = 1. - unit.hp / unit.health.max_hp;
         let mut outgoing = snapshot.outgoing + missing * snapshot.per_missing;

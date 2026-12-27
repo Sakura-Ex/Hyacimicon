@@ -429,6 +429,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub enemy_reserves: std::collections::BTreeMap<UnitId, UnitId>,
+    /// 与召唤者共享生命的预留部位。先扣受击部位的护盾，再向主体结算生命变化。
+    /// 部位保留独立韧性和受击事件，随主体转阶段或退场。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub shared_hp_reserves: std::collections::BTreeSet<UnitId>,
     /// 按敌方实例 ID 列出第二阶段起的配置。第一阶段由 waves 提供。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1266,6 +1273,7 @@ impl Default for Mechanics {
         Self {
             queue_capacity: None,
             enemy_reserves: Default::default(),
+            shared_hp_reserves: Default::default(),
             enemy_phases: Default::default(),
             mind_control: None,
             control_actions: Default::default(),

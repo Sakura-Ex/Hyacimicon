@@ -185,9 +185,10 @@ impl<F: DamageFormula> State<'_, F> {
                     current.target_count = snapshot.target_count;
                 }
             }
-            let zero = self.prepare_loss(plan.victim, context)?;
+            let pool = self.hp_recipient(plan.victim);
+            let zero = self.prepare_loss(pool, context)?;
             applied.push(AppliedHit {
-                victim: plan.victim,
+                victim: pool,
                 context,
                 broken,
                 zero,
@@ -205,7 +206,14 @@ impl<F: DamageFormula> State<'_, F> {
         let lethal = || applied.iter().filter(|hit| hit.zero);
         for hit in lethal() {
             self.restore_hit_scope(hit.scope);
-            self.intercept_loss(hit.victim, hit.context, action)?;
+            self.intercept_loss(
+                hit.victim,
+                EventContext {
+                    target: Some(hit.victim),
+                    ..hit.context
+                },
+                action,
+            )?;
         }
         for hit in lethal() {
             self.restore_hit_scope(hit.scope);
@@ -214,7 +222,14 @@ impl<F: DamageFormula> State<'_, F> {
         self.finish_guard_window();
         for hit in lethal() {
             self.restore_hit_scope(hit.scope);
-            self.finish_loss(hit.victim, hit.context, action)?;
+            self.finish_loss(
+                hit.victim,
+                EventContext {
+                    target: Some(hit.victim),
+                    ..hit.context
+                },
+                action,
+            )?;
         }
         Ok(())
     }

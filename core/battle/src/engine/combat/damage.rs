@@ -1097,13 +1097,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let (absorbed, broken) = self.absorb_shields(victim, amount);
         let incoming = amount - absorbed;
-        let guard = self.lethal_guard(victim, incoming);
+        let pool = self.hp_recipient(victim);
+        let guard = self.lethal_guard(pool, incoming);
         let protected = guard.is_some()
-            || (incoming >= self.units[victim.index()].hp
-                && self.units[victim.index()].alive()
-                && (self.protected_allies.contains(&(victim, None))
-                    || self.pay_front_guard(victim, action)?));
-        let target = &mut self.units[victim.index()];
+            || (incoming >= self.units[pool.index()].hp
+                && self.units[pool.index()].alive()
+                && (self.protected_allies.contains(&(pool, None))
+                    || self.pay_front_guard(pool, action)?));
+        let target = &mut self.units[pool.index()];
         let hp_loss = if protected {
             // 代偿、资源保命或同一行动内已免死时保留一点生命。
             let before = target.hp;
@@ -1145,7 +1146,7 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             "hp_loss",
             actor,
-            Some(victim),
+            Some(pool),
             Some(action.label()),
             Some(hp_loss),
             None

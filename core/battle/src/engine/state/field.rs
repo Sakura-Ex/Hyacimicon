@@ -243,6 +243,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index
     }
 
+    pub(in crate::engine) fn hp_recipient(&self, id: UnitId) -> UnitId {
+        self.units[id.index()].hp_owner.unwrap_or(id)
+    }
+
+    /// 部位保存同一时点的读数，供原有生命表达式、选敌与战斗观测读取。
+    pub(in crate::engine) fn sync_shared_hp(&mut self, id: UnitId) {
+        if self.input.mechanics.shared_hp_reserves.is_empty() || self.units[id.index()].ally {
+            return;
+        }
+        let owner = &self.units[id.index()];
+        let (hp, max, cap) = (
+            owner.hp,
+            owner.health.max_hp,
+            owner.health.recoverable_hp_cap,
+        );
+        for &member in self.field.side(false) {
+            let u = &mut self.units[member.index()];
+            if u.hp_owner == Some(id) {
+                u.hp = hp;
+                u.hp_basis = max;
+                u.health.initial_max_hp = max;
+                u.health.max_hp = max;
+                u.health.recoverable_hp_cap = cap;
+            }
+        }
+    }
     fn occupies_enemy_slot(&self, id: UnitId) -> bool {
         let u = &self.units[id.index()];
         // Death 回调先于复活扣次，仍有次数的实例继续占位。
@@ -359,7 +385,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ok_or("missing initial enemy reserve actions")?
                 .clone(),
         );
-        if inherit {
+        if self.input.mechanics.shared_hp_reserves.contains(&spec.id) {
+            unit.hp_owner = Some(actor);
+        }
+        if inherit || unit.hp_owner.is_some() {
             unit.hp_basis = owner.health.max_hp;
             unit.health.initial_max_hp = owner.health.max_hp;
             unit.hp = owner.hp;
@@ -507,6 +536,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
 
+            for &id in &batch {
+                self.sync_shared_hp(id);
+            }
             self.sync_speeds()?;
             // 同批面板全部就绪后再通知，避免监听器观察到部分换阶段的队伍。
             for (id, ended, phase, lives) in resets {

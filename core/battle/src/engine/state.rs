@@ -356,6 +356,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) hp: f64,
     pub(super) health: crate::expression::HealthValues,
     /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
+    pub(super) hp_owner: Option<UnitId>,
     hp_basis: f64,
     converted_hp: f64,
     /// 当前阶段已占据的生命上限比例，按运行实例保存。
@@ -521,6 +522,7 @@ impl<'a> CombatUnit<'a> {
             .unwrap_or(0.);
         Self {
             form_owner: None,
+            hp_owner: None,
             hp_basis: spec.stats.max_hp,
             converted_hp: 0.,
             phase: 1,
