@@ -60,6 +60,7 @@ mod robin_sp;
 mod serval;
 mod silver_wolf_999;
 mod sparkle;
+mod sparxie;
 mod speed;
 mod starskiff;
 mod sunday;

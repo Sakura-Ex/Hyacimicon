@@ -70,7 +70,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 
 ## 已接入角色
 
-按图鉴列出 001 至 059，点击角色名可查看专项回归。表中记录模拟器已实现的范围。实战仍需校准的例子包括阿哈笑点返还取整、雪衣零碎削韧和飞霄主目标提前阵亡时的扩散。
+按图鉴列出 001 至 060，点击角色名可查看专项回归。表中记录模拟器已实现的范围。实战仍需校准的例子包括阿哈笑点返还取整、雪衣零碎削韧和飞霄主目标提前阵亡时的扩散。
 
 | 角色与回归 | 实现范围 |
 | --- | --- |
@@ -133,6 +133,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [057 那刻夏](../../../core/battle/tests/currency_wars/anaxa.rs) | 本体 1405、S2 前台 140502 一至四星。弱点植入、质性揭露、升华、魔术技巧和 510 号奇美拉 |
 | [058 刻律德菈](../../../core/battle/tests/currency_wars/cerydra.rs) | 本体 1412、S2 141202 一至四星。军功、爵位、奇袭、后台自动授勋与原生连击成员普攻复制 |
 | [059 长夜月](../../../core/battle/tests/currency_wars/evernight.rs) | 本体 1413、S2 141302 一至四星。长夜、忆质、至暗之谜、后台联动治疗、召唤羁绊和 504 奇美拉 |
+| [060 火花](../../../core/battle/tests/currency_wars/sparxie.rs) | 本体 1501、S2 150102 一至四星。直播与逐次互动、礼物、强化普攻、欢愉技、额外回合和后台乐队增益 |
 
 桂乃芬的终结技引爆技能和击破灼烧，保留剩余回合。四魂按本人施加的灼烧回能，分摊给其他目标的份额不重复回能。S2 前台普攻的行迹与攻击结束时的赋能分别判定燎印，同一次战技的多段弹射对每名受击者只判定一次赋能。
 
@@ -162,7 +163,7 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 
 S2 用 `TeamBuild::anaxa_magic_layers` 接收已积攒的层数。普通战技和额外战技共用计数，每两次施放增加一层，每五层在战技攻击后追加一次随机属性伤害。下一场传入 `anaxa.magic_layers` 总数，余下的单次战技计数留在本场。整局自动回写仍需接入。510 号奇美拉按 GridFightChimeraInfo 和技能说明实现，未找到该表引用的独立脚本，个人与全队战技增幅按同一乘区相加，待实战复核。
 
-那刻夏、波提欧、刻律德菈、希露瓦、藿藿和长夜月在安装时调用各自的 `generated_skills::resolve`，读取当前养成对应的倍率、回能和削韧等字段。生成器逐个技能核对行迹归属和星魂加级。同一行迹下的多个技能可以有不同的加级规则。角色模块保留目标选择、命中次数、消耗时点和赛季覆写。
+那刻夏、波提欧、刻律德菈、希露瓦、藿藿、长夜月和火花在安装时调用各自的 `generated_skills::resolve`，读取当前养成对应的倍率、回能和削韧等字段。生成器逐个技能核对行迹归属和星魂加级。同一行迹下的多个技能可以有不同的加级规则。角色模块保留目标选择、命中次数、消耗时点和赛季覆写。
 
 固定的行迹和星魂参数由各自的 `generated_bonuses` 提供。希露瓦的击杀加攻和藿藿的终结技加攻使用 `generated_properties` 返回的属性变化，角色负责叠加、持续时间、目标和施加时机。核对版本为 4.8.0 `dde48a738`。
 
@@ -196,8 +197,10 @@ S2 前台沿用本体技能。后台自动选取前台角色，重复授勋共�
 
 规则核对使用 4.8.0（1d1c113d0）的 RobinS、RobinSServant 能力，GridFightRoleStar、前后台技能、星魂及 ComplexSkillAI。可对照[本体说明](https://wiki.hoyolab.com/pc/hsr/entry/6565?lang=en-us)、[乐手回能解析](https://www.prydwen.gg/star-rail/characters/robin-summeretto)和[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/知更鸟•晴歌)。
 
-### 长夜月的部署与操作
+### 长夜月和火花的部署与操作
 
 登记长夜月时，为长夜单独预留忆灵身份。前台按本体动作和忆质门槛行动，后台由长夜行动并消耗两者的当前生命治疗前台。队伍通过 `TeamBuild.evernight_chimera_stars` 和 `TeamBuild.anaxa_chimera_stars` 传入已生效的 504、510 奇美拉星级。组装器按实际参战阵容分发收益，羁绊计数保留未参战队员。
 
-数值与时序按 4.8.0 `dde48a738` 的本体和货币战争 S2 配置核对，参考[长夜月机制](https://hsr.keqingmains.com/evernight/)。长夜在致死与重召交界处的收益仍待录屏复核。
+手动操作火花时，先选择战技开播，每次点互动都要重新提交一次操作。每次结算战技点或免费次数、礼物和笑点后，仍由火花选招。单次直播最多互动 20 次，强化普攻结束直播。二魂的额外回合在整次阿哈时刻结束后申请。
+
+数值与时序按 4.8.0 `dde48a738` 的本体和货币战争 S2 配置核对，参考[长夜月机制](https://hsr.keqingmains.com/evernight/)、[火花机制](https://www.prydwen.gg/star-rail/characters/sparxie)和[货币战争火花](https://wiki.biligame.com/sr/货币战争/火花)。回归使用合成战斗。长夜在致死与重召交界处的收益、火花的外部保底来源和后台实战连点次序仍待录屏复核。

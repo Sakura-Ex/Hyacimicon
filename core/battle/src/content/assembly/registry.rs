@@ -106,6 +106,21 @@ const TRAILBLAZER_ELATION: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::content::characters::elation::trailblazer::install,
 };
+const SPARXIE: CharacterRegistration = CharacterRegistration {
+    id: 1501,
+    #[cfg(feature = "diagnostics")]
+    name: "火花",
+    growth: PERFORMER,
+    base_id: 1501,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: crate::content::characters::elation::sparxie::install,
+};
 const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     id: 1502,
     #[cfg(feature = "diagnostics")]
@@ -1339,6 +1354,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 80.,
         install: crate::content::currency_wars::characters::elation::trailblazer::install,
         ..TRAILBLAZER_ELATION
+    },
+    SPARXIE,
+    CharacterRegistration {
+        id: 150102,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::content::currency_wars::characters::elation::sparxie::install,
+        ..SPARXIE
     },
     YAO_GUANG,
     CharacterRegistration {

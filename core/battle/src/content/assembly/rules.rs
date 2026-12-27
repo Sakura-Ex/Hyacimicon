@@ -1,5 +1,6 @@
 //! 单场的角色配置。阵容装配时写入，回放时按实例恢复。
 use super::*;
+use crate::content::characters::elation::sparxie::Sparxie;
 
 /// 当前阵容的角色专属配置和安装记录。
 #[derive(Clone, Debug, Default)]
@@ -45,6 +46,11 @@ pub struct CharacterRules {
         UnitId,
         crate::content::characters::elation::evanescia::Evanescia,
     )>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub(crate) sparxie: Option<(UnitId, Sparxie)>,
     /// 面板已按苏乐达畅饮升星。预览可继续安装本次配置，不能再次升星。
     #[cfg_attr(
         feature = "diagnostics",
@@ -66,6 +72,7 @@ impl CharacterRules {
             && self.yao_guang.is_none()
             && self.silver_wolf_999.is_none()
             && self.evanescia.is_none()
+            && self.sparxie.is_none()
             && !self.soulglad_applied
             && !self.lineup_installed
     }

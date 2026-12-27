@@ -4,6 +4,7 @@
 //! 通过 [`CharacterSetup::register_performer`] 向队伍已配置的阿哈时刻登记参演动作。
 //! 砂金·戏浪、爻光、银狼 LV.999 和绯英 各有一个专属登记入口，每种角色在一场战斗中限一名持有者。
 use super::*;
+use crate::content::characters::elation::sparxie::Sparxie;
 
 impl CharacterSetup<'_> {
     /// 按当前实例 ID 写入欢愉技参数。
@@ -46,6 +47,15 @@ impl CharacterSetup<'_> {
     ) -> Result<(), String> {
         self.check_evanescia()?;
         self.mechanics.characters.evanescia = Some((self.owner(), kit));
+        Ok(())
+    }
+
+    /// 把火花的欢愉能力绑定到当前实例。同一阵容重复登记会返回错误，并保留首次绑定。
+    pub(crate) fn register_sparxie(&mut self, kit: Sparxie) -> Result<(), String> {
+        if self.mechanics.characters.sparxie.is_some() {
+            return Err("duplicate Sparxie in lineup".into());
+        }
+        self.mechanics.characters.sparxie = Some((self.owner(), kit));
         Ok(())
     }
 
