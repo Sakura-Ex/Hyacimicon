@@ -1,6 +1,8 @@
 //! 飞霄本体。依据 4.7 dfdfe3337 的 1220 技能、行迹、星魂和 Avatar_Feixiao_00。
 //! 飞黄只在攻击收尾结算。战技自带追击与队友触发的限次追击各自入队。
 mod generated_ai;
+mod generated_keys;
+mod generated_self_buffs;
 use crate::{
     content::characters::{
         attack_hit, n, skill_growth_steps as growth,
@@ -26,7 +28,6 @@ const OVERFLOW: VariableKey = VariableKey::new(2, "feixiao/overflow");
 const INSERT_CRIT: ModifierKey = ModifierKey::new("feixiao/insert_crit");
 const PENETRATION: ModifierKey = ModifierKey::new("feixiao/penetration");
 const BOOST: ModifierKey = ModifierKey::new("feixiao/damage");
-const SPEED: ModifierKey = ModifierKey::new("feixiao/speed");
 const POWER: ModifierKey = ModifierKey::new("feixiao/attack");
 const CRIT: ModifierKey = ModifierKey::new("feixiao/technique_crit");
 
@@ -315,10 +316,8 @@ fn follow(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, 
         Some(2),
     )?;
     let mut effects = vec![grant(BOOST, SelfUnit)];
-    if b.eidolons >= 4 {
-        register(scene, SPEED, Property::SpeedAddedRatio, 0.08, Some(2))?;
-        effects.push(grant(SPEED, SelfUnit));
-    }
+    generated_self_buffs::register_speed(scene, b)?;
+    effects.extend(generated_self_buffs::apply_speed(b));
     let hits = attack_hit(
         Wind,
         AbilityTarget,

@@ -527,3 +527,36 @@ fn basic_finishes_a_target_exactly_at_the_second_level_damage_threshold() {
         }
     }
 }
+
+#[test]
+fn second_eidolon_starts_after_the_ultimate_and_boosts_the_next_heal() {
+    let owner = UnitId(0);
+    for id in [BASE, S2] {
+        for (rank, bonus) in [(1, 1.), (2, 1.15)] {
+            let mut s = quantum_scene(vec![(unit(owner, 100.), Front)], 1);
+            add_elements(&mut s, &[Element::Thunder]);
+            s.ally_skill_points.initial = 3;
+            s.allies[0].stats.max_hp = 5000.;
+            s.allies[0].initial_hp = 100.;
+            let mut b = build(id);
+            b.initial_energy = Some(100.);
+            b.eidolons = rank;
+            let mut scene = install(s, b);
+            let first = play(&scene, &[(0, Ultimate, None)]);
+            let unit = state(&first, owner);
+            close(unit.hp, 100. + 1035.);
+            let healing = unit.modifiers.iter().find(|m| m.id == "bailu.healing");
+            assert_eq!(healing.is_some(), rank == 2);
+            if let Some(m) = healing {
+                assert_eq!(m.remaining_ticks, Some(2));
+            }
+            // 单人队伍让三段治疗落在同一人身上，避免随机弹射和溢出。
+            scene.max_actions = 2;
+            let next = play(&scene, &[(0, Ultimate, None), (0, Skill, Some(owner))]);
+            close(
+                state(&next, owner).hp - unit.hp,
+                897. * (1. + 0.85 + 0.85 * 0.85) * bonus,
+            );
+        }
+    }
+}

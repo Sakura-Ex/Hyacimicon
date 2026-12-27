@@ -126,9 +126,7 @@ fn ultimate(b: &CharacterBuild, kit: &Kit) -> Action {
 /// 一魂攻击加成从本次追击首段生效。四段共用一次回能。
 fn follow(b: &CharacterBuild, kit: &Kit) -> Action {
     let mut effects = vec![USED.set(n(1.)), PENDING.set(n(0.))];
-    if b.eidolons >= 1 {
-        effects.push(apply(E1, SelfUnit));
-    }
+    effects.extend(generated_self_buffs::apply_follow_attack(b));
     let target = if kit.back { AllEnemies } else { AbilityTarget };
     for weight in [0.2, 0.1, 0.1, 0.6] {
         effects.extend(hit(
@@ -203,15 +201,7 @@ pub(super) fn install(
         Some(2),
         None,
     )?;
-    if b.eidolons >= 1 {
-        register(
-            scene,
-            E1,
-            &[(Property::AttackAddedRatio, 0.8)],
-            Some(2),
-            None,
-        )?;
-    }
+    generated_self_buffs::register_follow_attack(scene, b)?;
     if b.eidolons >= 2 {
         register(
             scene,

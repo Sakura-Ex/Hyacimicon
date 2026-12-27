@@ -3,6 +3,7 @@
 mod generated_ai;
 mod generated_keys;
 mod generated_segments;
+mod generated_self_buffs;
 mod generated_skills;
 
 use super::healing;
@@ -11,18 +12,16 @@ use crate::{
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
-    mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use generated_keys::BASIC;
-use Target::{AbilityTarget, AllAllies, ContextTarget, EventTarget, SelfUnit};
+use Target::{AbilityTarget, AllAllies, ContextTarget, EventTarget};
 
 const SKILL: ActionKey = ActionKey::new("bailu.skill");
 const ULTIMATE: ActionKey = ActionKey::new("bailu.ultimate");
 const SAVES: VariableKey = VariableKey::new(0, "bailu.rescues");
 const MARK: ModifierKey = ModifierKey::new("bailu.invigoration");
 const HP: ModifierKey = ModifierKey::new("bailu.max_hp");
-const HEALING: ModifierKey = ModifierKey::new("bailu.healing");
 const DAMAGE: ModifierKey = ModifierKey::new("bailu.damage");
 
 /// 以施放者最大生命乘倍率，再加固定值。生息在施加时求值。
@@ -271,19 +270,8 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
         },
         apply(MARK, AllAllies),
     ];
-    if b.eidolons >= 2 {
-        define(
-            scene,
-            HEALING,
-            vec![PropertyChange {
-                property: Property::Bonus(Attribute::HealingBonus),
-                value: n(0.15),
-            }],
-            StackMode::ReplaceBySource,
-            1,
-        )?;
-        effects.push(apply(HEALING, SelfUnit));
-    }
+    generated_self_buffs::register_healing(scene, b)?;
+    effects.extend(generated_self_buffs::apply_healing(b));
     scene.auto_heal(ULTIMATE, AutoHeal::AtMost(generated_ai::CUTOFF));
     Ok(Action {
         id: ULTIMATE.into(),

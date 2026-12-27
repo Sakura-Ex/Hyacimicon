@@ -183,20 +183,28 @@ fn technique_counts_one_attack_per_wave_and_caps_dragged_bonus() {
 
 #[test]
 fn skill_attack_trace_and_fourth_eidolon_apply_at_different_times() {
-    let mut b = build(BASE, 0.);
-    b.traces.b3 = true;
-    b.eidolons = 4;
-    let mut s = raw(Front, 1);
-    s.mechanics.base_attack.insert(FEIXIAO, 10.);
-    s.mechanics.base_speed.insert(FEIXIAO, 100.);
-    let mut s = install(s, b, 0);
-    let first = play(&s, &[(0, Skill, Some(FIRST_ENEMY))]);
-    close(enemy_loss(&first, 0), 20. * 1.48);
-    close(state(&first, FEIXIAO).speed, 100.);
-    s.max_actions = 2;
-    let both = play(&s, &[(0, Skill, Some(FIRST_ENEMY))]);
-    close(enemy_loss(&both, 0), (20. + 11. * 1.6) * 1.48);
-    close(state(&both, FEIXIAO).speed, 108.);
+    for (rank, speed) in [(3, 100.), (4, 108.)] {
+        let mut b = build(BASE, 0.);
+        b.traces.b3 = true;
+        b.eidolons = rank;
+        let mut s = raw(Front, 1);
+        s.mechanics.base_attack.insert(FEIXIAO, 10.);
+        s.mechanics.base_speed.insert(FEIXIAO, 100.);
+        let mut s = install(s, b, 0);
+        let first = play(&s, &[(0, Skill, Some(FIRST_ENEMY))]);
+        close(enemy_loss(&first, 0), 20. * 1.48);
+        close(state(&first, FEIXIAO).speed, 100.);
+        s.max_actions = 2;
+        let both = play(&s, &[(0, Skill, Some(FIRST_ENEMY))]);
+        close(enemy_loss(&both, 0), (20. + 11. * 1.6) * 1.48);
+        let unit = state(&both, FEIXIAO);
+        close(unit.speed, speed);
+        let buff = unit.modifiers.iter().find(|m| m.id == "feixiao/speed");
+        assert_eq!(buff.is_some(), rank == 4);
+        if let Some(m) = buff {
+            assert_eq!(m.remaining_ticks, Some(2));
+        }
+    }
 }
 
 #[test]

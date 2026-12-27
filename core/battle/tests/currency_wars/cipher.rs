@@ -492,3 +492,31 @@ fn second_eidolon_applies_vulnerability_before_the_basic_hit_only_to_the_selecte
         }
     }
 }
+
+#[test]
+fn first_eidolon_boosts_all_four_hits_of_the_triggering_follow_up() {
+    for id in [BASE, S2] {
+        for (rank, follow_up) in [(0, 15.), (1, 27.)] {
+            let mut s = raw(Front, 3);
+            s.max_actions = 2;
+            s.waves[0][0].stats.max_hp = 150000.;
+            s.allies[1].stats.speed = 120.;
+            s.allies[1].actions = vec![action("hit", vec![damage(100., Target::AllEnemies)])];
+            let mut b = build(id);
+            b.eidolons = rank;
+            let r = simulate(&install(s, b, 0), 42).unwrap();
+            close(enemy_loss(&r, 0) - 100., follow_up);
+            close(enemy_loss(&r, 1), 100.);
+            let owner = state(&r, UnitId(0));
+            let buff = owner
+                .modifiers
+                .iter()
+                .find(|m| m.id == "cipher/follow_attack");
+            assert_eq!(buff.is_some(), rank == 1);
+            if let Some(m) = buff {
+                assert_eq!(m.remaining_ticks, Some(2));
+                assert_eq!(m.stacks, 1);
+            }
+        }
+    }
+}

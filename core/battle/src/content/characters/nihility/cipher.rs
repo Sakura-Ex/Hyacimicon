@@ -17,6 +17,7 @@ use Target::{
 mod actions;
 mod generated_keys;
 mod generated_segments;
+mod generated_self_buffs;
 mod generated_skills;
 mod ledger;
 mod patron;
@@ -29,7 +30,6 @@ pub(crate) const PATRON: ModifierKey = ModifierKey::new("cipher/patron");
 const AURA: ModifierKey = ModifierKey::new("cipher/aura");
 const WEAK: ModifierKey = ModifierKey::new("cipher/weak");
 const ATK: ModifierKey = ModifierKey::new("cipher/attack");
-const E1: ModifierKey = ModifierKey::new("cipher/follow_attack");
 const E2: ModifierKey = ModifierKey::new("cipher/vulnerability");
 const PASSIVE: ModifierKey = ModifierKey::new("cipher/passive");
 
