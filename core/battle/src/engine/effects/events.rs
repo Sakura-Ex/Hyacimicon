@@ -784,7 +784,15 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let unit = if self.interval_trace {
             cast.map(|(id, _)| id)
-                .or_else(|| actor.unit())
+                .or_else(|| match actor {
+                    Source::Unit(id) => Some(id),
+                    Source::Axis(i) => match self.axes[i].kind {
+                        AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => Some(id),
+                        AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                            None
+                        }
+                    },
+                })
                 .filter(|&id| !self.is_opening_event(id))
         } else {
             None

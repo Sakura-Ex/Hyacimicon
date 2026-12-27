@@ -93,3 +93,38 @@ fn prepared_players_keep_independent_events_on_fork_and_retry() {
         .iter()
         .any(|e| e.kind == "enemy_enter"));
 }
+
+#[test]
+fn interval_axes_report_their_unit_or_summon_owner() {
+    use battle_core::model::{EventId, UnitId};
+    let scene = ScenarioFile::from_slice(include_bytes!("../../examples/opening-summon.json"))
+        .unwrap()
+        .battle;
+    let mut player = BattleSession::new_player(&scene, 42).unwrap();
+    let mut seen = [false; 2];
+    loop {
+        let step = match player.advance().unwrap() {
+            BattleStep::Decision(d) => Some((d.id, d.legal[0].clone())),
+            BattleStep::Finished(_) => None,
+        };
+        for e in player.interval_events().unwrap() {
+            let axis = match &e.actor {
+                EventId::Unit(UnitId(0)) => 0,
+                EventId::Axis(name) if name == "summon" => 1,
+                _ => continue,
+            };
+            if e.kind != "action" {
+                seen[axis] = true;
+            }
+            assert_eq!(
+                (e.source_unit, e.source_ally),
+                (Some(UnitId(0)), Some(true)),
+                "{:?}",
+                e
+            );
+        }
+        let Some((id, action)) = step else { break };
+        player.submit(id, Some(action)).unwrap();
+    }
+    assert_eq!(seen, [true, true]);
+}
