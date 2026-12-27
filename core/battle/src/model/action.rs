@@ -397,6 +397,19 @@ pub enum Effect {
         ratio: f64,
         target: Target,
     },
+    /// 在当前攻击内，使用指定单位的面板结算欢愉伤害。
+    ElationDamageBy {
+        /// 提供欢愉度、好活和暴击属性的单位。
+        source: Target,
+        /// 本段伤害的属性。
+        element: crate::elements::Element,
+        /// 相对于欢愉基础伤害的倍率。
+        ratio: f64,
+        /// 承受伤害的单位。
+        target: Target,
+        /// 启用时作为附加伤害结算。
+        additional: bool,
+    },
     /// 快照本时刻我方非真实伤害，向存活敌人均分。
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。
@@ -1080,6 +1093,15 @@ pub enum Effect {
         priority: InsertActionPriority,
         /// 已登记的待补回合状态，叠层上限由其定义控制。
         modifier: String,
+    },
+    /// 为指定队员申请额外回合。临时资源在该回合开始时发放，结束时回收。
+    RequestElationTurn {
+        /// 执行额外回合的队员。
+        target: Target,
+        /// 本次申请的插队优先级。
+        priority: InsertActionPriority,
+        /// 临时资源额度和升格后的保留比例。
+        bonus: ElationTurnBonus,
     },
     /// 将目标按实际结算顺序登记到本人指定的有序监听。省略目标时直接申请复查。
     RequestOrdered {

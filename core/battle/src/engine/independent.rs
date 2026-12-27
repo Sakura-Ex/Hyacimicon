@@ -30,7 +30,7 @@ pub(super) struct Independents {
     pub(super) punchlines: f64,
     pub(super) moment_speed: f64,
     pub(super) performers: Vec<UnitId>,
-    pub(super) bangers: Vec<(UnitId, f64, u8)>,
+    pub(super) bangers: Vec<(UnitId, f64, Option<u8>)>,
     pub(super) requested_elation: std::collections::VecDeque<elation::RequestedElation>,
     pub(super) active_elation: Option<elation::RequestedElation>,
     pub(super) moment_damage: Option<f64>,

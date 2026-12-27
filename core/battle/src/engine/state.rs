@@ -670,10 +670,14 @@ impl<'a> CombatUnit<'a> {
     }
 }
 /// 选敌规则与动作的支付方式相互独立。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum TargetPolicy {
     Normal,
     SaveTurn(ModifierId),
+    ElationTurn {
+        source: UnitId,
+        bonus: ElationTurnBonus,
+    },
     /// 复用终结技原主目标，目标失效时重新选取。
     ReplayUltimate,
     /// 交权者获得的可插入额外回合，恢复选招时保留来源。
@@ -729,6 +733,7 @@ pub(super) struct ExtraTurn<'a> {
     pub(super) owner: UnitId,
     pub(super) roster_spent: u32,
     pub(super) preparations: Vec<(&'a Action, u8)>,
+    pub(super) elation: Option<elation::TurnCredit>,
 }
 
 /// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。

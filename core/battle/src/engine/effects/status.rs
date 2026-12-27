@@ -664,6 +664,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .filter(|&amount| amount > 0)
                 .collect();
             let (removed, tracks_hp) = book.remove(key, source);
+            if removed != 0 && Some(key) == self.modifier_index.promotion {
+                self.sync_banger_caps();
+            }
             for amount in energy {
                 self.grant_full_hp_energy(recipient, key, amount)?;
             }

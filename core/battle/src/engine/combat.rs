@@ -6,6 +6,21 @@ mod toughness;
 pub(super) use damage::DamageBatch;
 
 #[derive(Clone, Copy)]
+pub(super) struct DamageSource {
+    pub actor: super::UnitId,
+    pub panel: super::UnitId,
+}
+
+impl From<super::UnitId> for DamageSource {
+    fn from(actor: super::UnitId) -> Self {
+        Self {
+            actor,
+            panel: actor,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum DamageSequence {
     Attack(u8),
     Additional { counts_as_hit: bool },

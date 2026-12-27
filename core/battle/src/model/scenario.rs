@@ -609,6 +609,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub elation_skills: BTreeMap<UnitId, ElationSkillRules>,
+    /// 各提供者消耗好活抵挡队友伤害的规则。键是本场实例身份。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub banger_guards: BTreeMap<UnitId, BangerGuard>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -1343,6 +1349,7 @@ impl Default for Mechanics {
             starskiff: None,
             aha_moment: None,
             elation_skills: BTreeMap::new(),
+            banger_guards: BTreeMap::new(),
             finale: None,
             characters: crate::InstalledRules::default(),
             hp_occupation: None,

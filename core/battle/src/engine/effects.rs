@@ -714,8 +714,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_punchlines(Some(actor), action, gain)?;
             }
             Effect::SpendPunchlines { amount, ref result } => {
-                let paid = self.independents.punchlines.floor().min(f64::from(amount));
-                self.independents.punchlines -= paid;
+                let paid = self.punchlines().floor().min(f64::from(amount));
+                self.spend_punchlines(paid);
                 self.write_dynamic_value(actor, actor, result, paid)?;
             }
             Effect::ExtraMoment { punchlines } => {
@@ -760,7 +760,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.banger(actor)
                 };
                 self.elation_hit_at(
-                    actor,
+                    actor.into(),
                     action,
                     element,
                     (ratio, points),
@@ -860,6 +860,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         target,
                     )?;
                 }
+            }
+            Effect::ElationDamageBy {
+                source,
+                element,
+                ratio,
+                target,
+                additional,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation ratio".into());
+                }
+                let panel = self.expression_target(actor, source)?;
+                if !self.units[panel.index()].alive() {
+                    return Ok(());
+                }
+                let sequence = if additional {
+                    DamageSequence::Additional {
+                        counts_as_hit: false,
+                    }
+                } else if self.ensure_attack(actor, action)? {
+                    DamageSequence::Attack(1)
+                } else {
+                    return Ok(());
+                };
+                let attacker = if additional && source == Target::EventSource {
+                    panel
+                } else {
+                    actor
+                };
+                self.elation_hit_by(
+                    combat::DamageSource {
+                        actor: attacker,
+                        panel,
+                    },
+                    action,
+                    element,
+                    ratio,
+                    sequence,
+                    target,
+                )?;
             }
             Effect::SplitMomentDamage { ratio } => {
                 let (total, ratio) = if let Some(cast) = self.independents.active_elation {
@@ -2078,6 +2118,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err("continue_turn requires the acting unit".into());
                 }
                 self.continue_turn = true;
+            }
+            Effect::RequestElationTurn {
+                target,
+                priority,
+                bonus,
+            } => {
+                bonus.validate()?;
+                if self.input.mechanics.aha_moment.is_none()
+                    || !self.units[actor.index()].ally
+                    || self.self_summon(Target::SelfUnit).is_some()
+                {
+                    return Err("elation turn requires an ally and a moment".into());
+                }
+                self.for_each_effect_target(actor, action, target, |state, recipient| {
+                    if !state.units[recipient.index()].ally {
+                        return Err("elation turn requires an ally target".into());
+                    }
+                    state.revoke_elation_bonus(recipient, Some(actor));
+                    let policy = state::TargetPolicy::ElationTurn {
+                        source: actor,
+                        bonus,
+                    };
+                    state.request_turn_with_policy(recipient, priority, policy)
+                })?;
             }
             Effect::RequestExtraTurn { priority }
             | Effect::RequestExtraTurnOrSave { priority, .. } => {

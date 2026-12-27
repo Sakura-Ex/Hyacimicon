@@ -12,6 +12,10 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
             | Effect::ElationDamage { .. }
+            | Effect::ElationDamageBy {
+                additional: false,
+                ..
+            }
             | Effect::SplitElationDamage { .. }
             | Effect::PerformerSequence
             | Effect::PerformerArea { .. }
@@ -42,6 +46,7 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::AdditionalDamage { .. }
         | Effect::CriticalAdditionalDamage { .. }
         | Effect::ElationAdditionalDamage { .. }
+        | Effect::ElationDamageBy { .. }
         | Effect::AdditionalBreakDamage { .. }
         | Effect::Toughness { .. }
         | Effect::DynamicToughness { .. }

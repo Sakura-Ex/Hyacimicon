@@ -1688,8 +1688,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Some(actor) = ending {
             self.state
                 .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
-            let owner = self.state.extra_turns.pop().map(|turn| turn.owner);
-            debug_assert_eq!(owner, Some(actor));
+            let turn = self.state.extra_turns.pop().ok_or("missing extra turn")?;
+            debug_assert_eq!(turn.owner, actor);
+            if let Some(credit) = turn.elation {
+                self.state.finish_elation_turn(turn.owner, credit);
+            }
             // 监听可能致死、触发亡语、扣除行动值或改变行动权限。
             self.phase = Phase::Boundary(window);
             return Ok(());

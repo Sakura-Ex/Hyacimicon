@@ -1,5 +1,5 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
-use super::DamageSequence;
+use super::{DamageSequence, DamageSource};
 use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
@@ -95,7 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 逐命中actor: UnitId属性并结算伤害、护盾、生命和监听事件。
     pub(in crate::engine) fn damage_hits(
         &mut self,
-        actor: UnitId,
+        source: impl Into<DamageSource>,
         action: crate::engine::EffectOrigin<'_>,
         base: f64,
         sequence: DamageSequence,
@@ -104,7 +104,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         match sequence {
             DamageSequence::Attack(hits) => self.damage_sequence::<false>(
-                actor,
+                source.into(),
                 action,
                 base,
                 (hits, false, None),
@@ -112,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
                 target,
             ),
             DamageSequence::Additional { counts_as_hit } => self.damage_sequence::<true>(
-                actor,
+                source.into(),
                 action,
                 base,
                 (1, counts_as_hit, None),
@@ -131,7 +131,7 @@ impl<F: DamageFormula> State<'_, F> {
         crit_damage: f64,
     ) -> Result<(), String> {
         self.damage_sequence::<true>(
-            actor,
+            actor.into(),
             action,
             base,
             (1, false, None),
@@ -150,7 +150,7 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut DamageBatch,
     ) -> Result<(), String> {
         self.damage_sequence::<false>(
-            actor,
+            actor.into(),
             action,
             base,
             (1, false, Some(batch)),
@@ -162,29 +162,30 @@ impl<F: DamageFormula> State<'_, F> {
     // 在循环前选定结算路径，普通伤害沿用原有的段和目标记录。
     fn damage_sequence<const ADDITIONAL: bool>(
         &mut self,
-        actor: UnitId,
+        source: DamageSource,
         action: crate::engine::EffectOrigin<'_>,
         base: f64,
         hits: (u8, bool, Option<&mut DamageBatch>),
         critical: (bool, Option<f64>),
         target: Target,
     ) -> Result<(), String> {
-        if self.is_linked_actor(actor) {
-            self.damage_targets::<ADDITIONAL, true>(actor, action, base, hits, critical, target)
+        if self.is_linked_actor(source.actor) {
+            self.damage_targets::<ADDITIONAL, true>(source, action, base, hits, critical, target)
         } else {
-            self.damage_targets::<ADDITIONAL, false>(actor, action, base, hits, critical, target)
+            self.damage_targets::<ADDITIONAL, false>(source, action, base, hits, critical, target)
         }
     }
 
     fn damage_targets<const ADDITIONAL: bool, const LINKED: bool>(
         &mut self,
-        actor: UnitId,
+        source: DamageSource,
         action: crate::engine::EffectOrigin<'_>,
         base: f64,
         (hits, counts_as_hit, mut outer): (u8, bool, Option<&mut DamageBatch>),
         (can_crit, fixed_crit_damage): (bool, Option<f64>),
         target: Target,
     ) -> Result<(), String> {
+        let DamageSource { actor, panel } = source;
         let factor = if self.units[actor.index()].ally && !self.is_opening_event(actor) {
             self.input.mechanics.ally_damage_factor
         } else {
@@ -237,14 +238,17 @@ impl<F: DamageFormula> State<'_, F> {
                     .modifier_snapshot
                     .as_deref()
                     .filter(|(e, _)| ADDITIONAL && Some(*e) == self.damage_element);
-                let mut attacker = if let Some((_, stats)) = snapshot {
+                let mut attacker = if panel != actor {
+                    // 借用欢愉面板时按伤害元素取穿透，底本可以没有该元素的普通增伤。
+                    self.attack_panel(panel, self.damage_element)?
+                } else if let Some((_, stats)) = snapshot {
                     stats.clone()
                 } else {
                     self.attack_stats(actor, self.damage_element)?
                 };
                 let victim_id = self.units[victim.index()].spec.rule_id;
                 if !self.units[victim.index()].ally && self.elite_or_boss(victim_id) {
-                    attacker.damage_bonus += self.units[actor.index()]
+                    attacker.damage_bonus += self.units[panel.index()]
                         .modifiers
                         .delta(Property::DamageBonusAgainstElite)?;
                 }
@@ -258,11 +262,11 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 let attack_type = self.hit_attack_type(actor);
                 if can_crit {
-                    attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
+                    attacker.crit_rate = self.total(panel, Attribute::CritRate)?;
                 }
-                attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
+                attacker.crit_damage = self.total(panel, Attribute::CritDamage)?;
                 let regarded = self.regarded_hit_attack_type(actor, attack_type);
-                let modifiers = &self.units[actor.index()].modifiers;
+                let modifiers = &self.units[panel.index()].modifiers;
                 if self.has_slow_crit
                     && can_crit
                     && direct
@@ -351,7 +355,7 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_damage = damage;
                 }
                 let (mut input, retention) =
-                    self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
+                    self.hit_input(Some(source), victim, base, &attacker, self.damage_element)?;
                 let received_follow_up = insert || self.implicit_follow_up(actor);
                 if received_follow_up {
                     let target = &self.units[victim.index()].modifiers;
@@ -368,7 +372,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .filter(|_| direct && self.attack.owner == Some(actor))
                     .map(|a| a.kind);
                 let mut result = self.calculate_damage(HitContext {
-                    actor,
+                    source,
                     victim,
                     action,
                     kind: HitKind::Attack(attack_type),
@@ -386,7 +390,7 @@ impl<F: DamageFormula> State<'_, F> {
                     &mut result,
                     |state, target, hit| {
                         let (mut input, retention) = state.hit_input(
-                            Some(actor),
+                            Some(source),
                             target,
                             base,
                             &attacker,
@@ -411,7 +415,7 @@ impl<F: DamageFormula> State<'_, F> {
                             1.
                         };
                         let shared = state.calculate_damage(HitContext {
-                            actor,
+                            source,
                             victim: target,
                             action,
                             kind: HitKind::Attack(attack_type),
@@ -753,8 +757,17 @@ impl<F: DamageFormula> State<'_, F> {
         stats.attack = self.scale(actor, crate::model::Scale::Attack)?;
         Ok(stats)
     }
-    fn attack_stats(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
+    fn attack_panel(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor.index()].spec.stats.clone();
+        stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
+        stats.defense_ignore = self.attack_defense_ignore(actor)?;
+        stats.resistance_penetration = self.resistance_penetration(actor, element)?;
+        stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
+        Ok(stats)
+    }
+
+    fn attack_stats(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
+        let mut stats = self.attack_panel(actor, element)?;
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
         if self.memosprite_owner(actor).is_some()
             || self
@@ -765,10 +778,6 @@ impl<F: DamageFormula> State<'_, F> {
                 .modifiers
                 .delta(Property::SummonDamageBonus)?;
         }
-        stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
-        stats.defense_ignore = self.attack_defense_ignore(actor)?;
-        stats.resistance_penetration = self.resistance_penetration(actor, element)?;
-        stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
         Self::element_stats(
             stats,
             self.element_profiles.get(&self.owner_id(actor)),
@@ -824,7 +833,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// Combine source inputs with the target's state and retained damage factor.
     pub(in crate::engine) fn hit_input(
         &self,
-        actor: Option<UnitId>,
+        source: Option<DamageSource>,
         victim: UnitId,
         base: f64,
         attacker: &Stats,
@@ -835,7 +844,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(element) => self.element_resistance(victim, element, false)?,
             None => unit.spec.stats.resistance,
         };
-        let (pair_bonus, pair_retention) = self.pair_modifiers(actor, victim);
+        let (pair_bonus, pair_retention) = self.pair_modifiers(source.map(|s| s.actor), victim);
         let retention = self.incoming_retention(victim)? * pair_retention;
         let input = math::DamageInput {
             base_damage: base,
@@ -850,8 +859,8 @@ impl<F: DamageFormula> State<'_, F> {
                 + unit.modifiers.delta(Property::DamageBonusTaken)?,
             vulnerability: self.target_vulnerability(victim, false)?
                 + pair_bonus
-                + match actor {
-                    Some(i) => self.total(i, Attribute::OutgoingVulnerability)?,
+                + match source {
+                    Some(s) => self.total(s.panel, Attribute::OutgoingVulnerability)?,
                     None => 0.,
                 },
             toughness_broken: unit.toughness_broken,
@@ -1021,7 +1030,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let amount = self
             .calculate_damage(HitContext {
-                actor,
+                source: actor.into(),
                 victim,
                 action,
                 kind,
@@ -1105,6 +1114,9 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 self.attack.blocked_targets.push(victim);
             }
+        }
+        if amount > 0. && !self.input.mechanics.banger_guards.is_empty() {
+            amount = self.apply_banger_guards(victim, action, amount)?;
         }
         let target = &mut self.units[victim.index()];
         let (absorbed, broken) = target.shields.absorb(amount);

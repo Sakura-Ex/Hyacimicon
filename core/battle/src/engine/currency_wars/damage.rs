@@ -434,11 +434,11 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
         // 超击破的来源倍率已在本段开始时写入 hit.factor，目标减伤仍逐次计算。
         let source = match hit.kind {
             HitKind::SuperBreak => None,
-            _ => self.source_factors(hit.actor, units)?,
+            _ => self.source_factors(hit.source.panel, units)?,
         };
         if let Some(panel) = source {
             if hit.crit_rate.is_some()
-                && rng.roll_lucky_hit(hit.actor, hit.action, hit.victim, panel.lucky_rate)?
+                && rng.roll_lucky_hit(hit.source.actor, hit.action, hit.victim, panel.lucky_rate)?
             {
                 result.amount = finite(result.amount * panel.lucky_multiplier, "mode damage")?;
                 result.lucky_multiplier = Some(panel.lucky_multiplier);

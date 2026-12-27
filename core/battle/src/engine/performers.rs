@@ -323,7 +323,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .copied()
                 .unwrap_or(u.spec.stats.speed),
             promoted: self.elation_promoted(owner),
-            punchlines: self.independents.punchlines,
+            punchlines: self.punchlines(),
             enhanced: self.input.mechanics.extended_manifold(),
         }
     }

@@ -562,6 +562,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             if any_expired {
+                self.sync_banger_caps();
                 self.sync_inherited_hp()?;
             }
             self.sync_speeds()?;
@@ -1116,6 +1117,10 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.cancel_inserts_on_death(target);
+        if self.units[target.index()].ally && self.input.mechanics.aha_moment.is_some() {
+            self.revoke_elation_bonus(target, None);
+            self.sync_banger_caps();
+        }
         if notify_death {
             self.dispatch_event(
                 BattleEvent::Death,

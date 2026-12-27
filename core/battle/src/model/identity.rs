@@ -24,6 +24,7 @@ macro_rules! unit_rule_fields {
             breath_sequences,
             memosprite_inheritance,
             elation_skills,
+            banger_guards,
             reporter_photos,
             natural_weaknesses,
             element_profiles,
