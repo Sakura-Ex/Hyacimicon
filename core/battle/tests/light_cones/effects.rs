@@ -694,6 +694,8 @@ fn a_live_crit_damage_conversion_uses_whole_steps_and_stops_at_the_cap() {
     for (crit, expected) in [
         (1.2, 100.),
         (1.399, 100.),
+        (1.4 - 3e-11, 100.),
+        (1.4 - 5e-12, 112.),
         (1.4, 112.),
         (1.8, 136.),
         (3.2, 148.),
