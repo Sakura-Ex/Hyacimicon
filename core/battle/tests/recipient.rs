@@ -1,0 +1,82 @@
+use crate::common::*;
+use battle_core::{
+    engine::simulate,
+    expression::Expression::Constant,
+    model::*,
+    modifiers::{Property, PropertyChange},
+};
+fn setup(properties: &[(Property, f64)], mut effects: Vec<Effect>) -> Scenario {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 50.)]],
+    );
+    let mark = war_buff(&mut s, "rule", &[]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("rule")
+        .unwrap()
+        .properties = properties
+        .iter()
+        .map(|&(property, value)| PropertyChange {
+            property,
+            value: Constant { value },
+        })
+        .collect();
+    effects.insert(0, mark);
+    s.mechanics
+        .register_trigger(Trigger::new(UnitId(1), BattleEvent::BattleStart, effects));
+    s
+}
+#[test]
+fn floor_keeps_only_actual_loss_and_can_be_released() {
+    let mut s = setup(
+        &[
+            (Property::DamageHpFloor, 0.3),
+            (Property::DamageHpFloor, 0.2),
+        ],
+        vec![],
+    );
+    let hit = Effect::TrueDamage {
+        amount: Constant { value: 800. },
+        target: Target::AllEnemies,
+    };
+    s.allies[0].actions = vec![action("hit", vec![hit.clone(), hit.clone()])];
+    s.max_actions = 1;
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 300.);
+    s.allies[0].actions[0].effects.extend([
+        Effect::RemoveModifier {
+            id: "rule".into(),
+            target: Target::AllEnemies,
+            from_any_source: true,
+        },
+        hit,
+    ]);
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, 0.);
+}
+#[test]
+fn recipient_can_reject_advances_and_keep_natural_time_and_delay() {
+    for effect in [
+        Effect::Advance {
+            target: Target::SelfUnit,
+            fraction: 1.,
+        },
+        Effect::MakeTargetReady {
+            target: Target::SelfUnit,
+        },
+        Effect::ActImmediately,
+    ] {
+        let mut s = setup(
+            &[(Property::Restrict(Permission::ReceiveAdvance), 1.)],
+            vec![
+                effect,
+                Effect::Advance {
+                    target: Target::SelfUnit,
+                    fraction: -0.2,
+                },
+            ],
+        );
+        s.allies[0].stats.speed = 10.;
+        s.max_actions = 1;
+        close(simulate(&s, 1).unwrap().elapsed_av, 240.);
+    }
+}

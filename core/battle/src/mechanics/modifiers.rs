@@ -208,6 +208,8 @@ pub enum Property {
     Fatigue,
     /// 生命上限的固定增减量。
     MaxHpFlat,
+    /// 伤害结算保留的生命上限比例，多项取最高值。
+    DamageHpFloor,
     /// 将己方阵容角色未转化的生命上限总和按比例加给持有者。
     TeamMaxHpConversion,
     /// 按入场生命上限计算的可回复上限扣减比例。
@@ -811,6 +813,7 @@ enum PropertyGroup {
     IgnoreWeakness,
     SuperBreak,
     BreakDamage,
+    HpFloor,
     Health,
     Healing,
     Other,
@@ -823,6 +826,7 @@ impl PropertyGroup {
     fn of(property: Property) -> Self {
         use Property::*;
         match property {
+            DamageHpFloor => Self::HpFloor,
             Restrict(_) => Self::Restrictions,
             Immunity(_) => Self::Immunity,
             AutomaticTurn => Self::Turn,
@@ -1352,6 +1356,19 @@ impl<'a> ModifierBook<'a> {
                     .iter()
                     .any(|&(p, v)| p == Property::AutomaticTurn && v > 0.)
             })
+    }
+
+    pub(crate) fn damage_hp_floor(&self, max_hp: f64) -> f64 {
+        if !self.tracks(PropertyGroup::HpFloor) {
+            return 0.;
+        }
+        self.instances
+            .iter()
+            .flat_map(|m| m.values.iter())
+            .filter_map(|&(p, v)| (p == Property::DamageHpFloor).then_some(v))
+            .fold(0., f64::max)
+            .min(1.)
+            * max_hp
     }
 
     pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {

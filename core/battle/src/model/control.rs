@@ -10,6 +10,8 @@ pub enum Permission {
     NaturalTurn,
     /// 禁止持有者与其召唤物拉动其他友方的行动条，仍可拉动自身。
     AdvanceOthers,
+    /// 接受行动提前和立即就绪。自然计时和行动延后独立结算。
+    ReceiveAdvance,
     Skill,
     Ultimate,
     FollowUp,

@@ -1098,6 +1098,16 @@ impl<F: DamageFormula> State<'_, F> {
         let (absorbed, broken) = self.absorb_shields(victim, amount);
         let incoming = amount - absorbed;
         let pool = self.hp_recipient(victim);
+        let unit = &self.units[pool.index()];
+        let floor = unit
+            .modifiers
+            .damage_hp_floor(unit.health.max_hp)
+            .min(unit.hp);
+        let incoming = if floor > 0. {
+            incoming.min(unit.hp - floor)
+        } else {
+            incoming
+        };
         let guard = self.lethal_guard(pool, incoming);
         let protected = guard.is_some()
             || (incoming >= self.units[pool.index()].hp
@@ -1112,7 +1122,7 @@ impl<F: DamageFormula> State<'_, F> {
             before - target.hp
         } else {
             let loss = incoming.min(target.hp);
-            target.hp -= loss;
+            target.hp = (target.hp - loss).max(floor);
             loss
         };
         // 同段余下的分摊份额不会再次触发致命伤害。

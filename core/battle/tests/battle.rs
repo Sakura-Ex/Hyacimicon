@@ -7,6 +7,7 @@ mod diagnostics;
 mod effects;
 mod event_rules;
 mod interactions;
+mod recipient;
 mod session;
 mod timeline;
 mod variables;

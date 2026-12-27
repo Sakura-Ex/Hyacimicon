@@ -60,6 +60,9 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         self.summon_memosprite(owner, id)
     }
     fn advance(&mut self, i: UnitId) {
+        if !self.accepts_advance(i) {
+            return;
+        }
         let axis = self.primary(i);
         if self.turn.map(state::NaturalTurn::axis) == Some(axis) {
             self.axes[axis].next_shift = DISTANCE;

@@ -77,7 +77,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    pub(super) fn accepts_advance(&self, unit: UnitId) -> bool {
+        !self.units[unit.index()]
+            .modifiers
+            .restricted(Permission::ReceiveAdvance)
+    }
+
     fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {
+        if target.is_some_and(|i| !self.accepts_advance(i)) {
+            return false;
+        }
         if target.is_some_and(|i| {
             actor == i || self.units[actor.index()].ally != self.units[i.index()].ally
         }) {
@@ -92,6 +101,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
     fn make_unit_ready(&mut self, unit: UnitId) -> Result<(), String> {
+        if !self.accepts_advance(unit) {
+            return Ok(());
+        }
         if let Some(axis) = self.units[unit.index()].axis {
             self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
             self.axes[axis].remaining = 0.;
@@ -114,7 +126,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .filter_map(|s| (self.axes[s.axis].unit() == owner).then_some(s.axis)),
             )
             .chain(sprite)
-            .filter(|&i| Some(i) != current && self.axes[i].active(&self.units))
+            .filter(|&i| {
+                Some(i) != current
+                    && self.accepts_advance(self.axes[i].unit())
+                    && self.axes[i].active(&self.units)
+            })
             .collect::<Vec<_>>();
         for &i in &group {
             self.check_enemy_spawn_axis(self.axes[i].unit(), 0., self.axes[i].speed)?;

@@ -232,7 +232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let result = self.apply_control_status(owner, key);
         self.bound_target = previous;
         result?;
-        if mutual && self.controlled_by(target, owner, mutual_id) {
+        if mutual && self.controlled_by(target, owner, mutual_id) && self.accepts_advance(target) {
             let axis = self.primary(target);
             self.axes[axis].remaining = 0.;
         }

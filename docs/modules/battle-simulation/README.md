@@ -279,3 +279,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `Mechanics::scheduled_events` 声明事件速度、阵营和效果。`ScheduleEvent` 按标准行动距离排期，同名事件复用一个轴位。到点消耗一次行动，发出独立来源的施放事件，在排期者上下文中执行效果。一次动作后回到待命状态，失去排期者时跳过。用 `delay: None` 取消。独立事件不占参战位置。
 
 `action_replacements` 通过状态名关联已经装配的动作 ID，按动作类别替换普攻和战技。手动与自动共用资格判断。移除状态后恢复原动作，替换动作退出候选。强制行动继续使用 `control_actions`，`control_by_holder` 中的状态让持有者以自己的面板攻击对面，其余沿用施加者面板攻击持有者的队友。
+
+### 伤害生命下限与行动提前限制
+
+`Property::DamageHpFloor` 按承伤生命池的当前生命上限取比例，多项取最高值。护盾吸收后先限制扣血量，再判断致命保护。已有生命低于下限时保持原值。消耗生命独立结算。
+
+`Permission::ReceiveAdvance` 由接收者限制行动提前和立即就绪。自然计时与延后照常生效。施加者能否提前其他单位仍由 `AdvanceOthers` 判断。
