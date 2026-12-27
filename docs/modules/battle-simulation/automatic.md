@@ -204,7 +204,7 @@ S2 前台常驻转魄，后台只装配事件 `Skill21`。强化战技按弱点�
 
 本体与 S2 前台按 `Avatar_Rappa_00_ComplexSkillAI` 检查战技留点和优先标签，普攻正式选敌优先虚数弱点。`Add01_Asta_ChargeNum` 只在艾丝妲组定义，乱破没有对应的 `MDF_Count`，常规选招由优先标签决定。实际终结技 `Skill03` 按 `DamageAfterHeal` 等待开场增益。
 
-结印后前两段按当前阵位重新评分。邻位数从零到二分别加 100、500、2000。虚数弱点加 1000、无弱点加 500、锁韧加 150，再计强度。锁韧编号由 `Common_IgnoreMuteBreakEnemy` 和 `BasePp_Sam_SingleAttack` 交叉核对。后台 `Skill14` 的两个 `TriggerAbility` 共用技能目标列表，优先保留可选的首段中心，最低当前生命另加一分。回归覆盖零耗选敌、留点和首段击杀后重选。
+结印后前两段按当前阵位重新评分。邻位数从零到二分别加 100、500、2000。虚数弱点加 1000、无弱点加 500、锁韧加 150，再计强度。个人锁韧和队伍锁韧都计入锁韧分。锁韧编号由 `Common_IgnoreMuteBreakEnemy` 和 `BasePp_Sam_SingleAttack` 交叉核对。后台 `Skill14` 的两个 `TriggerAbility` 共用技能目标列表，优先保留可选的首段中心，最低当前生命另加一分。回归覆盖零耗选敌、留点和首段击杀后重选。
 
 ## 027 爻光
 

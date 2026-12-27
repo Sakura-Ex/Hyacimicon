@@ -586,3 +586,30 @@ fn seal_exit_revokes_haste_before_restricted_ally_returns() {
     close(ally.speed, 1.);
     close(value(&r, "rappa_ink"), 0.);
 }
+
+#[test]
+fn automatic_blast_respects_both_team_and_personal_toughness_locks() {
+    use battle_core::modifiers::Property;
+    for lock in [Property::ToughnessLock, Property::TeamToughnessLock] {
+        let mut s = transformed(2, true, 0);
+        let status = timed_status(
+            &mut s,
+            "untouchable",
+            StatusKind::Buff,
+            3,
+            &[lock],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            FIRST_FOE,
+            BattleEvent::BattleStart,
+            vec![status],
+        ));
+        let auto = simulate(&s, 42).unwrap();
+        close(state(&auto, FIRST_FOE).toughness, 500.);
+        close(state(&auto, SECOND_FOE).toughness, 459.5);
+        assert!(state(&auto, SECOND_FOE).hp < state(&auto, FIRST_FOE).hp);
+    }
+}

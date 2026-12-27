@@ -975,10 +975,7 @@ impl<F: DamageFormula> State<'_, F> {
                         * (f64::from(u8::from(matches))
                             + f64::from(u8::from(unit.toughness_broken)));
             } else if source == SingleAttackScoring::NeighborWeaknessStrength {
-                let locked = unit
-                    .modifiers
-                    .delta(crate::modifiers::Property::ToughnessLock)?
-                    > 0.;
+                let locked = unit.toughness_locked()?;
                 let weakness = if locked {
                     150.
                 } else if matches {
