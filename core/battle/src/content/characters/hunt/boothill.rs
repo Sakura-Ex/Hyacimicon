@@ -414,7 +414,10 @@ pub(crate) fn install(
         define(
             scene,
             TEAM,
-            vec![change(Property::Bonus(Attribute::BreakEffect), t.team)],
+            vec![
+                change(Property::Bonus(Attribute::BreakEffect), t.team),
+                change(Property::ExcludeFromInheritance, 1.),
+            ],
             None,
         )?;
         opening.push(refresh_team());

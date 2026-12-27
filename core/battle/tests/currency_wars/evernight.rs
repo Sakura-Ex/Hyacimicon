@@ -402,3 +402,37 @@ fn rerolling_a_party_with_cyrene_keeps_each_summon_owned_by_its_caster() {
         verify_replay(&first, 59);
     }
 }
+
+#[test]
+fn boothill_supplies_break_effect_to_evey_exactly_once() {
+    let run = |count, gauge| {
+        let mut s = raw(S2, Front);
+        add_elements(&mut s, &[Element::Physical, Element::Ice]);
+        for foe in &mut s.waves[0] {
+            foe.stats.toughness_broken = false;
+            s.mechanics.toughness.insert(foe.id, gauge);
+            s.mechanics.max_toughness.insert(foe.id, 20.);
+            s.mechanics
+                .natural_weaknesses
+                .insert(foe.id, vec![Element::Ice]);
+        }
+        let mut owner = build(S2);
+        owner.break_damage = Some(BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        });
+        let team = TeamBuild {
+            boothill_pocket: count,
+            ..Default::default()
+        };
+        s.install_lineup(&[owner, build_at(FRIEND, 131502, Some(0.))], team)
+            .unwrap();
+        s.max_actions = 1;
+        damage(&simulate(&s, 42).unwrap())
+    };
+    // 两场只有韧性不同。单独取出击破伤害，排除长夜本身的技能倍率。
+    for (pockets, expected) in [(0, 125.), (1, 131.25), (10, 187.5), (20, 250.)] {
+        close(run(pockets, 10.) - run(pockets, 20.), expected);
+    }
+}
