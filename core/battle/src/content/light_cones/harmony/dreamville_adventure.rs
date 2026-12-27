@@ -6,7 +6,7 @@ pub(in crate::light_cones) fn share_last_attack_type(
     [attack_type_damage]: [f64; 1],
 ) -> Option<Vec<ConeEffect>> {
     let aura = ChoiceAura {
-        id: 21036,
+        id: LightConeId::DREAMVILLE_ADVENTURE,
         options: vec![
             (
                 "basic",

@@ -1,15 +1,41 @@
 //! 用独立期望值核对五档叠影、命中筛选和需要战斗输入的公式。
 use battle_core::light_cones::{formulas::*, *};
+use battle_core::model::LightConeId;
 use battle_core::{expression::Expression, modifiers::Property};
 
 #[test]
 fn attack_filters_and_rank_params() {
     for (id, tags, first, step) in [
-        (20002, [true, true, false, false], 0.20, 0.05),
-        (20006, [false, false, true, false], 0.28, 0.07),
-        (21058, [false, true, true, false], 0.24, 0.04),
-        (21060, [false, false, true, true], 0.24, 0.04),
-        (21062, [false, true, false, true], 0.24, 0.04),
+        (
+            LightConeId::COLLAPSING_SKY,
+            [true, true, false, false],
+            0.20,
+            0.05,
+        ),
+        (
+            LightConeId::DATA_BANK,
+            [false, false, true, false],
+            0.28,
+            0.07,
+        ),
+        (
+            LightConeId::A_TRAIL_OF_BYGONE_BLOOD,
+            [false, true, true, false],
+            0.24,
+            0.04,
+        ),
+        (
+            LightConeId::A_DREAM_SCENTED_IN_WHEAT,
+            [false, false, true, true],
+            0.24,
+            0.04,
+        ),
+        (
+            LightConeId::SEE_YOU_AT_THE_END,
+            [false, true, false, true],
+            0.24,
+            0.04,
+        ),
     ] {
         for rank in 1..=5 {
             let bonus = attack_type_bonus(id, rank).unwrap();
@@ -31,7 +57,7 @@ fn attack_filters_and_rank_params() {
         assert!(attack_type_bonus(id, 0).is_none());
         assert!(attack_type_bonus(id, 6).is_none());
     }
-    assert!(attack_type_bonus(23001, 1).is_none());
+    assert!(attack_type_bonus(LightConeId::IN_THE_NIGHT, 1).is_none());
 }
 
 #[test]
@@ -133,7 +159,7 @@ fn wave_hunt_and_tide_keep_the_defense_sign() {
         ] {
             assert_eq!(hit(level, [ignore]), Some(-ignore));
         }
-        assert!(attack_type_bonus(23066, level).is_none());
+        assert!(attack_type_bonus(LightConeId::NO_SHIFTS_ON_RAINY_DAYS, level).is_none());
     }
 }
 
@@ -164,7 +190,7 @@ fn action_preview_and_execution_use_opposite_signs() {
         ] {
             assert_eq!(value(level, [bonus]), Some(bonus));
         }
-        assert!(attack_type_bonus(23067, level).is_none());
+        assert!(attack_type_bonus(LightConeId::SHINE_BRIGHT_LIKE_HER, level).is_none());
     }
     assert_eq!(harmony::shine_bright_like_her::action_advance(0, []), None);
     assert_eq!(harmony::shine_bright_like_her::duration_turns(6, []), None);
@@ -179,18 +205,32 @@ fn timed_rules_bind_rank_and_owner() {
     };
     for (id, property, first, step, turns, kill) in [
         (
-            20000,
+            LightConeId::ARROWS,
             Property::Bonus(Attribute::CritRate),
             0.12,
             0.03,
             3,
             false,
         ),
-        (20004, Property::EffectHit, 0.20, 0.05, 3, false),
-        (20007, Property::AttackAddedRatio, 0.24, 0.06, 3, true),
-        (20014, Property::SpeedAddedRatio, 0.10, 0.02, 2, true),
+        (LightConeId::VOID, Property::EffectHit, 0.20, 0.05, 3, false),
         (
-            21019,
+            LightConeId::DARTING_ARROW,
+            Property::AttackAddedRatio,
+            0.24,
+            0.06,
+            3,
+            true,
+        ),
+        (
+            LightConeId::ADVERSARIAL,
+            Property::SpeedAddedRatio,
+            0.10,
+            0.02,
+            2,
+            true,
+        ),
+        (
+            LightConeId::UNDER_THE_BLUE_SKY,
             Property::Bonus(Attribute::CritRate),
             0.12,
             0.03,
@@ -198,7 +238,7 @@ fn timed_rules_bind_rank_and_owner() {
             true,
         ),
         (
-            21020,
+            LightConeId::GENIUSES_REPOSE,
             Property::Bonus(Attribute::CritDamage),
             0.24,
             0.06,
@@ -243,7 +283,7 @@ fn timed_rules_bind_rank_and_owner() {
         assert!(cone_effect(id, 0).is_none());
         assert!(cone_effect(id, 6).is_none());
     }
-    assert!(cone_effect(23007, 1).is_none());
+    assert!(cone_effect(LightConeId::INCESSANT_RAIN, 1).is_none());
 }
 
 use crate::common;
@@ -253,9 +293,13 @@ mod combat {
     use battle_core::light_cones::cone_effect;
     use battle_core::{engine::simulate, model::*};
 
-    fn run(id: u32, kind: ActionKind, owner: UnitId, actions: u32) -> BattleResult {
+    fn run(id: LightConeId, kind: ActionKind, owner: UnitId, actions: u32) -> BattleResult {
         let mut hero = unit(UnitId(0), 100.);
-        hero.initial_hp = if id == 21035 { 50. } else { 100. };
+        hero.initial_hp = if id == LightConeId::WHAT_IS_REAL {
+            50.
+        } else {
+            100.
+        };
         hero.initial_energy = 100.;
         let hit = Effect::Damage {
             scale: Scale::Attack,
@@ -271,7 +315,7 @@ mod combat {
             flat: 100.,
             target: Target::SelfUnit,
         };
-        let effects = if id == 21033 {
+        let effects = if id == LightConeId::NOWHERE_TO_RUN {
             vec![damage(2000., Target::AbilityTarget)]
         } else {
             vec![hit, heal]
@@ -330,37 +374,41 @@ mod combat {
             let result = run(id, ActionKind::Ultimate, UnitId(owner), actions);
             2000. - state(&result, UnitId(2)).hp - state(&result, UnitId(3)).hp
         };
-        close(dealt(20020, 0, 1), 12.4);
-        close(dealt(20020, 1, 1), 10.);
-        close(dealt(22002, 0, 1), 10.);
-        close(dealt(22002, 0, 2), 21.8);
-        close(dealt(22002, 1, 2), 20.);
+        close(dealt(LightConeId::SAGACITY, 0, 1), 12.4);
+        close(dealt(LightConeId::SAGACITY, 1, 1), 10.);
+        close(dealt(LightConeId::FOR_TOMORROWS_JOURNEY, 0, 1), 10.);
+        close(dealt(LightConeId::FOR_TOMORROWS_JOURNEY, 0, 2), 21.8);
+        close(dealt(LightConeId::FOR_TOMORROWS_JOURNEY, 1, 2), 20.);
     }
 
     #[test]
     fn skill_healing_is_scoped_and_basic_heal_has_flat_part() {
         use ActionKind::*;
         for (id, kind, hp) in [
-            (20001, Basic, 200.),
-            (20001, Skill, 212.),
-            (20001, Ultimate, 212.),
-            (20010, Ultimate, 380.),
-            (20010, Basic, 200.),
-            (21035, Basic, 970.),
-            (21035, Skill, 150.),
-            (22001, Skill, 216.),
-            (22001, Basic, 200.),
-            (21033, Basic, 101.2),
+            (LightConeId::CORNUCOPIA, Basic, 200.),
+            (LightConeId::CORNUCOPIA, Skill, 212.),
+            (LightConeId::CORNUCOPIA, Ultimate, 212.),
+            (LightConeId::DEFENSE, Ultimate, 380.),
+            (LightConeId::DEFENSE, Basic, 200.),
+            (LightConeId::WHAT_IS_REAL, Basic, 970.),
+            (LightConeId::WHAT_IS_REAL, Skill, 150.),
+            (LightConeId::HEY_OVER_HERE, Skill, 216.),
+            (LightConeId::HEY_OVER_HERE, Basic, 200.),
+            (LightConeId::NOWHERE_TO_RUN, Basic, 101.2),
         ] {
             let result = run(id, kind, UnitId(0), 1);
             let hero = state(&result, UnitId(0));
             assert!((hero.hp - hp).abs() < 1e-6, "{id} {kind:?}: {}", hero.hp);
-            if id == 20001 {
+            if id == LightConeId::CORNUCOPIA {
                 assert!(hero.modifiers.is_empty())
             }
         }
         close(
-            state(&run(20001, Ultimate, UnitId(0), 2), UnitId(0)).hp,
+            state(
+                &run(LightConeId::CORNUCOPIA, Ultimate, UnitId(0), 2),
+                UnitId(0),
+            )
+            .hp,
             312.,
         );
     }
@@ -369,26 +417,29 @@ mod combat {
     fn advance_and_speed_change_next_turn_only_on_matching_skill() {
         use ActionKind::*;
         for (id, kind, expected) in [
-            (21018, Ultimate, 84.),
-            (21018, Basic, 200.),
-            (21045, Ultimate, 100. / 1.08),
+            (LightConeId::DANCE_DANCE_DANCE, Ultimate, 84.),
+            (LightConeId::DANCE_DANCE_DANCE, Basic, 200.),
+            (LightConeId::AFTER_THE_CHARMONY_FALL, Ultimate, 100. / 1.08),
         ] {
             close(run(id, kind, UnitId(0), 2).elapsed_av, expected);
         }
-        let opening = cone_effect(20019, 1)
+        let opening = cone_effect(LightConeId::MEDIATION, 1)
             .unwrap()
             .into_trigger(UnitId(0), |_, _| Ok("speed".into()))
             .unwrap();
         assert_eq!(opening.subject, None);
         assert_eq!(opening.uses, 1);
-        let wave = run(20019, Basic, UnitId(0), 1);
+        let wave = run(LightConeId::MEDIATION, Basic, UnitId(0), 1);
         close(wave.elapsed_av, 10000. / 112.);
         assert_eq!(state(&wave, UnitId(1)).modifiers.len(), 1);
     }
 
     #[test]
     fn team_effects_require_wearer_and_correct_skill() {
-        for (id, kind) in [(22007, ActionKind::Ultimate), (24005, ActionKind::Skill)] {
+        for (id, kind) in [
+            (LightConeId::TOMORROW_TOGETHER, ActionKind::Ultimate),
+            (LightConeId::MEMORYS_CURTAIN_NEVER_FALLS, ActionKind::Skill),
+        ] {
             for (owner, action, expected) in [(0, kind, 1), (1, kind, 0), (0, ActionKind::Basic, 0)]
             {
                 let result = run(id, action, UnitId(owner), 1);
@@ -415,7 +466,7 @@ fn callback_ranks_and_effect_parameters() {
     use BattleEvent::*;
     for (id, event, property, first, step, team, life) in [
         (
-            20001,
+            LightConeId::CORNUCOPIA,
             BeforeSkillUse,
             Property::Bonus(Attribute::HealingBonus),
             0.12,
@@ -424,7 +475,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((ActionEnd, 1)),
         ),
         (
-            20019,
+            LightConeId::MEDIATION,
             WaveStart,
             Property::Bonus(Attribute::Speed),
             12.,
@@ -433,7 +484,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 1)),
         ),
         (
-            20020,
+            LightConeId::SAGACITY,
             BeforeSkillUse,
             Property::AttackAddedRatio,
             0.24,
@@ -442,7 +493,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 2)),
         ),
         (
-            21008,
+            LightConeId::EYES_OF_THE_PREY,
             BattleStart,
             Property::DotDamageBonus,
             0.24,
@@ -451,7 +502,7 @@ fn callback_ranks_and_effect_parameters() {
             None,
         ),
         (
-            21042,
+            LightConeId::INDELIBLE_PROMISE,
             BeforeSkillUse,
             Property::Bonus(Attribute::CritRate),
             0.15,
@@ -460,7 +511,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 2)),
         ),
         (
-            21045,
+            LightConeId::AFTER_THE_CHARMONY_FALL,
             ActionEnd,
             Property::SpeedAddedRatio,
             0.08,
@@ -469,7 +520,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 2)),
         ),
         (
-            22001,
+            LightConeId::HEY_OVER_HERE,
             BeforeSkillUse,
             Property::Bonus(Attribute::HealingBonus),
             0.16,
@@ -478,7 +529,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 2)),
         ),
         (
-            22002,
+            LightConeId::FOR_TOMORROWS_JOURNEY,
             ActionEnd,
             Property::Bonus(Attribute::DamageBonus),
             0.18,
@@ -487,7 +538,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 1)),
         ),
         (
-            22007,
+            LightConeId::TOMORROW_TOGETHER,
             ActionEnd,
             Property::Bonus(Attribute::Elation),
             0.08,
@@ -496,7 +547,7 @@ fn callback_ranks_and_effect_parameters() {
             Some((TurnEnd, 1)),
         ),
         (
-            24005,
+            LightConeId::MEMORYS_CURTAIN_NEVER_FALLS,
             ActionEnd,
             Property::Bonus(Attribute::DamageBonus),
             0.08,
@@ -508,7 +559,10 @@ fn callback_ranks_and_effect_parameters() {
         for rank in 1..=5 {
             let rule = cone_effect(id, rank).unwrap();
             assert_eq!(rule.event, event);
-            assert_eq!(rule.priority, if id == 20019 { -80 } else { 0 });
+            assert_eq!(
+                rule.priority,
+                if id == LightConeId::MEDIATION { -80 } else { 0 }
+            );
             let ConeTask::Status {
                 definition, target, ..
             } = rule.task
@@ -544,10 +598,10 @@ fn callback_ranks_and_effect_parameters() {
         assert!(cone_effect(id, 0).is_none() && cone_effect(id, 6).is_none());
     }
     for (id, event, first, step) in [
-        (20010, BeforeSkillUse, 0.18, 0.03),
-        (21018, ActionEnd, 0.16, 0.02),
-        (21033, Kill, 0.12, 0.03),
-        (21035, ActionEnd, 0.02, 0.005),
+        (LightConeId::DEFENSE, BeforeSkillUse, 0.18, 0.03),
+        (LightConeId::DANCE_DANCE_DANCE, ActionEnd, 0.16, 0.02),
+        (LightConeId::NOWHERE_TO_RUN, Kill, 0.12, 0.03),
+        (LightConeId::WHAT_IS_REAL, ActionEnd, 0.02, 0.005),
     ] {
         for rank in 1..=5 {
             let rule = cone_effect(id, rank).unwrap();
@@ -556,22 +610,29 @@ fn callback_ranks_and_effect_parameters() {
                 ConeTask::Immediate(Effect::Advance {
                     fraction,
                     target: Target::AllAllies,
-                }) if id == 21018 => fraction,
+                }) if id == LightConeId::DANCE_DANCE_DANCE => fraction,
                 ConeTask::Immediate(Effect::Heal {
                     scale,
                     ratio,
                     flat,
                     target: Target::SelfUnit,
-                }) if id != 21018 => {
+                }) if id != LightConeId::DANCE_DANCE_DANCE => {
                     assert_eq!(
                         scale,
-                        if id == 21033 {
+                        if id == LightConeId::NOWHERE_TO_RUN {
                             Scale::Attack
                         } else {
                             Scale::MaxHp
                         }
                     );
-                    assert_eq!(flat, if id == 21035 { 800. } else { 0. });
+                    assert_eq!(
+                        flat,
+                        if id == LightConeId::WHAT_IS_REAL {
+                            800.
+                        } else {
+                            0.
+                        }
+                    );
                     ratio
                 }
                 _ => panic!("错误的即时效果 {id}"),
@@ -580,10 +641,13 @@ fn callback_ranks_and_effect_parameters() {
         }
         assert!(cone_effect(id, 0).is_none() && cone_effect(id, 6).is_none());
     }
-    for id in [21028, 21007] {
+    for id in [
+        LightConeId::WARMTH_SHORTENS_COLD_NIGHTS,
+        LightConeId::SHARED_FEELING,
+    ] {
         assert!(cone_effect(id, 1).is_some())
     }
-    assert!(cone_effects(u32::MAX, 1).is_none());
+    assert!(cone_effects(LightConeId::new(u16::MAX).unwrap(), 1).is_none());
 }
 
 mod hit_tests;

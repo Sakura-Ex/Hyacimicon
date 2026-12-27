@@ -254,11 +254,16 @@ pub(super) fn fixed_energy(amount: f64) -> Effect {
     }
 }
 
-pub(super) fn limited_energy(id: u32, scope: LimitScope, max_uses: u32, amount: f64) -> ConeTask {
+pub(super) fn limited_energy(
+    id: LightConeId,
+    scope: LimitScope,
+    max_uses: u32,
+    amount: f64,
+) -> ConeTask {
     // 同一装备者的多条事件共享一份回能额度。
     ConeTask::Immediate(Effect::Limited {
         scope,
-        key: 0x4c43_0000 + id,
+        key: group(id),
         max_uses,
         effects: vec![energy(amount)],
     })

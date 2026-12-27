@@ -22,7 +22,7 @@ pub mod chorus {
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         Some(unique_aura(
-            20005,
+            const { LightConeId::new(20005).unwrap() },
             constant(
                 Property::AttackAddedRatio,
                 team_attack(rank, [opening_attack_bonus(rank, [])?])?,
@@ -53,7 +53,7 @@ pub mod meshing_cogs {
                 BattleEvent::AttackCompleted,
                 None,
                 limited_energy(
-                    20012,
+                    const { LightConeId::new(20012).unwrap() },
                     LimitScope::UntilTurnEnd,
                     1,
                     energy_after_attack(rank, [])?,
@@ -63,7 +63,7 @@ pub mod meshing_cogs {
                 BattleEvent::AfterBeingAttacked,
                 None,
                 limited_energy(
-                    20012,
+                    const { LightConeId::new(20012).unwrap() },
                     LimitScope::UntilTurnEnd,
                     1,
                     energy_when_hit(rank, [])?,
@@ -126,7 +126,7 @@ pub mod memories_of_the_past {
             BattleEvent::AttackCompleted,
             None,
             limited_energy(
-                21004,
+                const { LightConeId::new(21004).unwrap() },
                 LimitScope::UntilTurnEnd,
                 1,
                 energy_after_attack(rank, [])?,
@@ -246,7 +246,7 @@ pub mod in_pursuit_of_the_wind {
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         Some(unique_aura(
-            21056,
+            const { LightConeId::new(21056).unwrap() },
             constant(
                 Property::BreakDamageBonus,
                 team_break_damage(rank, [opening_break_damage(rank, [])?])?,

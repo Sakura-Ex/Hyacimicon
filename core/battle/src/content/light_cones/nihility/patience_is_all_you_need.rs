@@ -20,14 +20,17 @@ pub(in crate::light_cones) fn stack_speed_and_erode(
             let id = negative(
                 register,
                 "erode",
-                unique(23006),
+                unique(LightConeId::PATIENCE_IS_ALL_YOU_NEED),
                 1,
                 life,
                 Some(1.),
                 vec![constant(P::Dot(Element::Thunder), erode_ratio)],
             )?;
             Ok(vec![when(
-                all(vec![hostile(), not(grouped(23006, EventTarget))]),
+                all(vec![
+                    hostile(),
+                    not(grouped(LightConeId::PATIENCE_IS_ALL_YOU_NEED, EventTarget)),
+                ]),
                 vec![activate(id, EventTarget)],
             )])
         }),

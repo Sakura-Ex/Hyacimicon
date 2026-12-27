@@ -8,7 +8,7 @@ pub(in crate::light_cones) fn count_follow_ups(
     const FIRST: &str = "cone.23056.first";
     let mut aura = Window::team("cone.23056.left", vec![vuln(vulnerability)])
         .personal(vec![constant(P::AttackAddedRatio, attack_ratio)])
-        .exclusive(23056);
+        .exclusive(LightConeId::THE_FINALE_OF_A_LIE);
     aura.recipients = Recipients::Opponents;
     let duration_turns = ticks(duration_turns)?;
     let start = aura.begin(duration_turns);

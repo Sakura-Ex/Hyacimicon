@@ -13,7 +13,7 @@ pub(in crate::light_cones) fn count_own_debuffs(
         debuff(
             register,
             "trance",
-            unique(23047),
+            unique(LightConeId::WHY_DOES_THE_OCEAN_SING),
             duration_turns,
             Some(base_chance),
             vec![constant(

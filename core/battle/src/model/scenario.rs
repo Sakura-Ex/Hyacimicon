@@ -362,7 +362,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub equipped_light_cones: BTreeMap<UnitId, (u32, u8)>,
+    pub equipped_light_cones: BTreeMap<UnitId, (LightConeId, u8)>,
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(
         feature = "diagnostics",

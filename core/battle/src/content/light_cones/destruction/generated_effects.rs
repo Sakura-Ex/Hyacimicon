@@ -371,13 +371,19 @@ pub mod ninja_record_sound_hunt {
         );
         Some(vec![
             turn_limited(
-                22003,
+                const { LightConeId::new(22003).unwrap() },
                 E::Heal,
                 Some(flag(EventFlag::TargetIsSelf)),
                 length,
                 bonus.clone(),
             ),
-            turn_limited(22003, E::HpLost, None, length, bonus.clone()),
+            turn_limited(
+                const { LightConeId::new(22003).unwrap() },
+                E::HpLost,
+                None,
+                length,
+                bonus.clone(),
+            ),
         ])
     }
 }

@@ -32,7 +32,7 @@ pub(in crate::light_cones) fn convert_max_energy(
             let exposed = debuff(
                 register,
                 "expose",
-                unique(23058),
+                unique(LightConeId::UNTIL_THE_FLOWERS_BLOOM_AGAIN),
                 duration_turns,
                 None,
                 vec![vuln(vulnerability)],

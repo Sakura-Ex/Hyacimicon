@@ -34,7 +34,7 @@ pub(in crate::light_cones) fn empower_team_sprites(
         mode_status(
             register,
             "moon",
-            unique(23049),
+            unique(LightConeId::TO_EVERNIGHTS_STARS),
             None,
             separate(vec![bonus(Attribute::DefenseIgnore, defense_ignore)]),
         )

@@ -3,10 +3,10 @@ use super::common::*;
 use battle_core::light_cones::{bind_effects, cone_effects, ConeTask};
 use battle_core::{engine::simulate, expression::Expression, model::*, modifiers::*};
 
-fn scene(id: u32, n: u8, effects: Vec<Effect>) -> Scenario {
+fn scene(id: LightConeId, n: u8, effects: Vec<Effect>) -> Scenario {
     ranked_scene(id, 1, n, effects)
 }
-fn ranked_scene(id: u32, rank: u8, n: u8, effects: Vec<Effect>) -> Scenario {
+fn ranked_scene(id: LightConeId, rank: u8, n: u8, effects: Vec<Effect>) -> Scenario {
     let owner = UnitId(0);
     let mut s = scenario(
         vec![unit(owner, 100.)],
@@ -56,20 +56,20 @@ fn energy(s: &Scenario) -> f64 {
 #[test]
 fn attack_energy_distinguishes_targets_hits_and_charges() {
     for (id, n, attacks, expected) in [
-        (20012, 2, 3, 4.),
-        (21004, 2, 3, 4.),
-        (21048, 2, 3, 6.),
-        (23008, 1, 2, 6.),
-        (23008, 4, 1, 9.),
-        (22000, 1, 1, 0.),
-        (20013, 1, 1, 0.),
+        (LightConeId::MESHING_COGS, 2, 3, 4.),
+        (LightConeId::MEMORIES_OF_THE_PAST, 2, 3, 4.),
+        (LightConeId::DREAMS_MONTAGE, 2, 3, 6.),
+        (LightConeId::ECHOES_OF_THE_COFFIN, 1, 2, 6.),
+        (LightConeId::ECHOES_OF_THE_COFFIN, 4, 1, 9.),
+        (LightConeId::BEFORE_THE_TUTORIAL_MISSION_STARTS, 1, 1, 0.),
+        (LightConeId::PASSKEY, 1, 1, 0.),
     ] {
         close(energy(&scene(id, n, vec![attack(); attacks])), expected);
     }
-    let mut s = scene(21048, 1, vec![attack()]);
+    let mut s = scene(LightConeId::DREAMS_MONTAGE, 1, vec![attack()]);
     s.waves[0][0].stats.toughness_broken = false;
     close(energy(&s), 0.);
-    let mut s = scene(20013, 1, vec![attack(); 2]);
+    let mut s = scene(LightConeId::PASSKEY, 1, vec![attack(); 2]);
     s.allies[0].actions[0].kind = ActionKind::Skill;
     close(energy(&s), 8.);
 }
@@ -81,7 +81,11 @@ fn next_attack_consumes_one_shared_buff_after_its_last_hit() {
         minimum_hp: 1.,
         target: Target::SelfUnit,
     };
-    let s = scene(23009, 1, vec![cost.clone(), cost, attack(), attack()]);
+    let s = scene(
+        LightConeId::THE_UNREACHABLE_SIDE,
+        1,
+        vec![cost.clone(), cost, attack(), attack()],
+    );
     let result = simulate(&s, 42).unwrap();
     close(state(&result, UnitId(1)).hp, 1000. - 20. * 1.24 - 20.);
     assert!(state(&result, UnitId(0)).modifiers.is_empty());
@@ -90,9 +94,9 @@ fn next_attack_consumes_one_shared_buff_after_its_last_hit() {
 #[test]
 fn layers_use_application_cap_and_refresh() {
     for (id, kind, limit) in [
-        (23015, ActionKind::Basic, 2),
-        (22005, ActionKind::Skill, 3),
-        (21005, ActionKind::Basic, 1),
+        (LightConeId::BRIGHTER_THAN_THE_SUN, ActionKind::Basic, 2),
+        (LightConeId::THE_FOREVER_VICTUAL, ActionKind::Skill, 3),
+        (LightConeId::THE_MOLES_WELCOME_YOU, ActionKind::Basic, 1),
     ] {
         let mut s = scene(id, 1, vec![attack()]);
         s.allies[0].actions[0].kind = kind;
@@ -106,7 +110,7 @@ fn layers_use_application_cap_and_refresh() {
 
 #[test]
 fn target_count_replaces_the_previous_attack() {
-    let mut s = scene(24004, 3, vec![attack()]);
+    let mut s = scene(LightConeId::ETERNAL_CALCULUS, 3, vec![attack()]);
     let r = simulate(&s, 42).unwrap();
     let mods = &state(&r, UnitId(0)).modifiers;
     assert!(mods.iter().any(|m| m.stacks == 3));
@@ -121,13 +125,13 @@ fn target_count_replaces_the_previous_attack() {
 #[test]
 fn layer_values_bind_one_stack_at_all_ranks() {
     for (id, index, cap, first, step) in [
-        (21027, 0, 3, 0.04, 0.01),
-        (21037, 0, 4, 0.08, 0.01),
-        (21065, 0, 2, 0.12, 0.02),
-        (22005, 0, 3, 0.08, 0.02),
-        (22008, 0, 10, 0.03, 0.005),
-        (23015, 0, 2, 0.18, 0.03),
-        (23030, 1, 2, 0.36, 0.06),
+        (LightConeId::THE_SERIOUSNESS_OF_BREAKFAST, 0, 3, 0.04, 0.01),
+        (LightConeId::FINAL_VICTOR, 0, 4, 0.08, 0.01),
+        (LightConeId::TODAYS_GOOD_LUCK, 0, 2, 0.12, 0.02),
+        (LightConeId::THE_FOREVER_VICTUAL, 0, 3, 0.08, 0.02),
+        (LightConeId::RACE_TO_THE_HORIZON, 0, 10, 0.03, 0.005),
+        (LightConeId::BRIGHTER_THAN_THE_SUN, 0, 2, 0.18, 0.03),
+        (LightConeId::DANCE_AT_SUNSET, 1, 2, 0.36, 0.06),
     ] {
         for rank in 1..=5 {
             let rules = cone_effects(id, rank).unwrap();
@@ -146,8 +150,22 @@ fn layer_values_bind_one_stack_at_all_ranks() {
         }
     }
     for id in [
-        20012, 20013, 21004, 21005, 21027, 21037, 21048, 21065, 22000, 22005, 22008, 23008, 23009,
-        23015, 23030, 24004,
+        LightConeId::MESHING_COGS,
+        LightConeId::PASSKEY,
+        LightConeId::MEMORIES_OF_THE_PAST,
+        LightConeId::THE_MOLES_WELCOME_YOU,
+        LightConeId::THE_SERIOUSNESS_OF_BREAKFAST,
+        LightConeId::FINAL_VICTOR,
+        LightConeId::DREAMS_MONTAGE,
+        LightConeId::TODAYS_GOOD_LUCK,
+        LightConeId::BEFORE_THE_TUTORIAL_MISSION_STARTS,
+        LightConeId::THE_FOREVER_VICTUAL,
+        LightConeId::RACE_TO_THE_HORIZON,
+        LightConeId::ECHOES_OF_THE_COFFIN,
+        LightConeId::THE_UNREACHABLE_SIDE,
+        LightConeId::BRIGHTER_THAN_THE_SUN,
+        LightConeId::DANCE_AT_SUNSET,
+        LightConeId::ETERNAL_CALCULUS,
     ] {
         assert!(cone_effects(id, 0).is_none() && cone_effects(id, 6).is_none());
     }
@@ -160,7 +178,7 @@ fn critical_hits_stack_only_until_owner_turn_end() {
         *can_crit = true
     }
     let mut s = scene(
-        21037,
+        LightConeId::FINAL_VICTOR,
         1,
         vec![Effect::AttackInstance {
             effects: vec![hit; 5],
@@ -182,7 +200,7 @@ fn critical_hits_stack_only_until_owner_turn_end() {
 
 #[test]
 fn distinct_targets_are_not_truncated_at_five() {
-    let s = scene(24004, 6, vec![attack()]);
+    let s = scene(LightConeId::ETERNAL_CALCULUS, 6, vec![attack()]);
     let r = simulate(&s, 42).unwrap();
     assert!(state(&r, UnitId(0)).modifiers.iter().any(|m| m.stacks == 6));
 }
@@ -190,8 +208,22 @@ fn distinct_targets_are_not_truncated_at_five() {
 #[test]
 fn single_listener_query_and_shared_definition_conflicts() {
     for id in [
-        20012, 20013, 21004, 21005, 21027, 21037, 21048, 21065, 22000, 22005, 22008, 23008, 23009,
-        23015, 23030, 24004,
+        LightConeId::MESHING_COGS,
+        LightConeId::PASSKEY,
+        LightConeId::MEMORIES_OF_THE_PAST,
+        LightConeId::THE_MOLES_WELCOME_YOU,
+        LightConeId::THE_SERIOUSNESS_OF_BREAKFAST,
+        LightConeId::FINAL_VICTOR,
+        LightConeId::DREAMS_MONTAGE,
+        LightConeId::TODAYS_GOOD_LUCK,
+        LightConeId::BEFORE_THE_TUTORIAL_MISSION_STARTS,
+        LightConeId::THE_FOREVER_VICTUAL,
+        LightConeId::RACE_TO_THE_HORIZON,
+        LightConeId::ECHOES_OF_THE_COFFIN,
+        LightConeId::THE_UNREACHABLE_SIDE,
+        LightConeId::BRIGHTER_THAN_THE_SUN,
+        LightConeId::DANCE_AT_SUNSET,
+        LightConeId::ETERNAL_CALCULUS,
     ] {
         for rank in 1..=5 {
             let effects = cone_effects(id, rank).unwrap();
@@ -201,7 +233,7 @@ fn single_listener_query_and_shared_definition_conflicts() {
             );
         }
     }
-    let mut rules = cone_effects(23009, 1).unwrap();
+    let mut rules = cone_effects(LightConeId::THE_UNREACHABLE_SIDE, 1).unwrap();
     let ConeTask::Status { definition, .. } = &mut rules[1].task else {
         panic!()
     };
@@ -212,7 +244,7 @@ fn single_listener_query_and_shared_definition_conflicts() {
 #[test]
 fn follow_up_counts_once_for_all_hits() {
     use battle_core::elements::{DamageElement, Element};
-    let basic = scene(22008, 1, vec![attack()]);
+    let basic = scene(LightConeId::RACE_TO_THE_HORIZON, 1, vec![attack()]);
     assert!(state(&simulate(&basic, 42).unwrap(), UnitId(0))
         .modifiers
         .is_empty());
@@ -228,7 +260,7 @@ fn follow_up_counts_once_for_all_hits() {
         target: Target::AllEnemies,
     };
     let s = scene(
-        22008,
+        LightConeId::RACE_TO_THE_HORIZON,
         2,
         vec![Effect::AttackInstance {
             effects: vec![hit; 3],
@@ -244,11 +276,11 @@ fn energy_and_damage_scaling_across_ranks() {
     for rank in 1..=5 {
         let offset = f64::from(rank - 1);
         for (id, first, step) in [
-            (20012, 4., 1.),
-            (20013, 8., 1.),
-            (21004, 4., 1.),
-            (21048, 3., 0.5),
-            (22000, 4., 1.),
+            (LightConeId::MESHING_COGS, 4., 1.),
+            (LightConeId::PASSKEY, 8., 1.),
+            (LightConeId::MEMORIES_OF_THE_PAST, 4., 1.),
+            (LightConeId::DREAMS_MONTAGE, 3., 0.5),
+            (LightConeId::BEFORE_THE_TUTORIAL_MISSION_STARTS, 4., 1.),
         ] {
             let rules = cone_effects(id, rank).unwrap();
             for rule in rules {
@@ -270,12 +302,12 @@ fn energy_and_damage_scaling_across_ranks() {
             }
         }
         for (id, index, property, first, step) in [
-            (21005, 0, 0, 0.12, 0.03),
-            (23008, 1, 0, 12., 2.),
-            (23009, 0, 0, 0.24, 0.04),
-            (23015, 0, 1, 0.06, 0.01),
-            (24004, 0, 0, 0.04, 0.01),
-            (24004, 1, 0, 0.08, 0.02),
+            (LightConeId::THE_MOLES_WELCOME_YOU, 0, 0, 0.12, 0.03),
+            (LightConeId::ECHOES_OF_THE_COFFIN, 1, 0, 12., 2.),
+            (LightConeId::THE_UNREACHABLE_SIDE, 0, 0, 0.24, 0.04),
+            (LightConeId::BRIGHTER_THAN_THE_SUN, 0, 1, 0.06, 0.01),
+            (LightConeId::ETERNAL_CALCULUS, 0, 0, 0.04, 0.01),
+            (LightConeId::ETERNAL_CALCULUS, 1, 0, 0.08, 0.02),
         ] {
             let rules = cone_effects(id, rank).unwrap();
             let ConeTask::Status { definition, .. } = &rules[index].task else {
@@ -293,7 +325,12 @@ fn energy_and_damage_scaling_across_ranks() {
 fn capped_energy_uses_wearer_maximum_at_all_ranks() {
     for rank in 1..=5 {
         for max in [0_f64, 100., 160., 300.] {
-            let mut s = ranked_scene(21034, rank, 1, vec![attack()]);
+            let mut s = ranked_scene(
+                LightConeId::TODAY_IS_ANOTHER_PEACEFUL_DAY,
+                rank,
+                1,
+                vec![attack()],
+            );
             s.allies[0].max_energy = max;
             let r = simulate(&s, 42).unwrap();
             let amount = 1000. - state(&r, UnitId(1)).hp;
@@ -307,7 +344,7 @@ fn capped_energy_uses_wearer_maximum_at_all_ranks() {
 fn ultimate_refunds_after_payment_and_applies_two_distinct_bonuses() {
     for rank in 1..=5 {
         for max in [299., 300., 360.] {
-            let mut s = ranked_scene(23045, rank, 1, vec![attack()]);
+            let mut s = ranked_scene(LightConeId::A_THANKLESS_CORONATION, rank, 1, vec![attack()]);
             let owner = UnitId(0);
             let hero = &mut s.allies[0];
             hero.max_energy = max;

@@ -11,7 +11,7 @@ pub(in crate::light_cones) fn share_break_bonus(
             let id = mode_status(
                 register,
                 "embers",
-                unique(23050),
+                unique(LightConeId::NEVER_FORGET_HER_FLAME),
                 None,
                 vec![
                     constant(P::BreakDamageBonus, break_damage),

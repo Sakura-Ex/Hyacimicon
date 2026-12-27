@@ -63,7 +63,10 @@ fn dot(s: &mut Scenario, id: &str, element: Element) -> Effect {
 
 #[test]
 fn defense_gains_after_incoming_attack_and_taunt_are_independent() {
-    for (id, hp, def) in [(21009, 916., 0.), (23005, 900., 24.)] {
+    for (id, hp, def) in [
+        (LightConeId::LANDAUS_CHOICE, 916., 0.),
+        (LightConeId::MOMENT_OF_VICTORY, 900., 24.),
+    ] {
         let mut s = scene(id);
         s.mechanics.base_defense.insert(OWNER, 100.);
         s.waves[0][0].stats.speed = 120.;
@@ -86,7 +89,7 @@ fn defense_gains_after_incoming_attack_and_taunt_are_independent() {
 #[test]
 fn healing_conversion_is_live_and_caps_resistance_contributions() {
     for (effect_res, expected) in [(0., 0.), (0.4, 0.132), (0.5, 0.15), (1., 0.15)] {
-        let mut s = scene(21014);
+        let mut s = scene(LightConeId::PERFECT_TIMING);
         grant(&mut s, A::EffectRes, effect_res, OWNER);
         s.allies[0].actions = vec![action("check", vec![sample("heal", A::HealingBonus)])];
         near(get(&run(&s), OWNER, "heal"), expected);
@@ -95,7 +98,7 @@ fn healing_conversion_is_live_and_caps_resistance_contributions() {
 
 #[test]
 fn spring_ignores_payment_and_recovers_after_the_wearers_turn() {
-    let mut s = scene(21024);
+    let mut s = scene(LightConeId::RIVER_FLOWS_IN_SPRING);
     s.allies[0].actions = vec![action("pay", vec![pay(0.01), strike()])];
     near(state(&run(&s), FOE).hp, 888.);
     s.waves[0][0].stats.speed = 120.;
@@ -111,7 +114,7 @@ fn spring_ignores_payment_and_recovers_after_the_wearers_turn() {
 
 #[test]
 fn critical_dispel_removes_at_most_one_buff_in_each_attack() {
-    let mut s = scene(21031);
+    let mut s = scene(LightConeId::RETURN_TO_DARKNESS);
     let first = mark(&mut s, "first", StatusKind::Buff, None);
     let last = mark(&mut s, "last", StatusKind::Buff, None);
     open(&mut s, OWNER, vec![first, last]);
@@ -131,7 +134,7 @@ fn critical_dispel_removes_at_most_one_buff_in_each_attack() {
 #[test]
 fn debuff_stacks_require_the_wearer_and_attack_uses_the_exact_hit_rate_threshold() {
     for (hit, attack) in [(0.799, 10.), (0.8, 12.)] {
-        let mut s = scene(21041);
+        let mut s = scene(LightConeId::ITS_SHOWTIME);
         grant(&mut s, A::EffectHit, hit, OWNER);
         let other = mark(&mut s, "other", StatusKind::Debuff, None);
         open(&mut s, ALLY, vec![other]);
@@ -150,7 +153,7 @@ fn debuff_stacks_require_the_wearer_and_attack_uses_the_exact_hit_rate_threshold
 
 #[test]
 fn haste_refreshes_after_break_and_expires_without_another_break() {
-    let mut s = scene(21047);
+    let mut s = scene(LightConeId::SHADOWED_BY_NIGHT);
     s.mechanics
         .natural_weaknesses
         .insert(FOE, vec![Element::Fire]);
@@ -178,7 +181,7 @@ fn haste_refreshes_after_break_and_expires_without_another_break() {
 
 #[test]
 fn successive_attacks_cap_speed_and_leave_only_one_shock() {
-    let mut s = scene(23006);
+    let mut s = scene(LightConeId::PATIENCE_IS_ALL_YOU_NEED);
     let mut effects = vec![attack(vec![strike()]); 4];
     effects.push(sample("speed", A::Speed));
     s.allies[0].actions = vec![action("series", effects)];
@@ -195,7 +198,7 @@ fn successive_attacks_cap_speed_and_leave_only_one_shock() {
 #[test]
 fn ultimate_uses_capped_target_debuffs_then_pierces_only_follow_ups() {
     for n in [0, 1, 3, 4] {
-        let mut s = scene(23020);
+        let mut s = scene(LightConeId::BAPTISM_OF_PURE_THOUGHT);
         s.allies[0].stats.crit_rate = 1.;
         s.waves[0][0].stats.defense = 210.;
         let marks = (0..n)
@@ -230,7 +233,7 @@ fn prophecy_counts_each_distinct_dot_once_and_reads_it_before_damage() {
             4,
         ),
     ] {
-        let mut s = scene(23022);
+        let mut s = scene(LightConeId::REFORGED_REMEMBRANCE);
         let marks = tags
             .into_iter()
             .enumerate()
@@ -254,14 +257,14 @@ fn prophecy_counts_each_distinct_dot_once_and_reads_it_before_damage() {
 
 #[test]
 fn song_counts_attacks_and_is_spent_before_ultimate_effects() {
-    let mut s = scene(23026);
+    let mut s = scene(LightConeId::FLOWING_NIGHTGLOW);
     let mut series = vec![attack(vec![strike()]); 6];
     series.push(sample("rate", A::EnergyRegenRate));
     s.allies[0].actions = vec![action("series", series)];
     let r = run(&s);
     assert_eq!(stack_count(&r, OWNER, "song"), 5);
     near(get(&r, OWNER, "rate"), 1.15);
-    let mut s = scene(23026);
+    let mut s = scene(LightConeId::FLOWING_NIGHTGLOW);
     s.allies[1].stats.speed = 120.;
     s.allies[1].actions = vec![action("ally", vec![strike()])];
     let r = run(&s);
@@ -296,7 +299,7 @@ fn song_counts_attacks_and_is_spent_before_ultimate_effects() {
 #[test]
 fn unarmored_upgrades_only_for_a_dot_from_the_wearer() {
     for (source, loss, upgraded) in [(ALLY, 210., false), (OWNER, 224., true)] {
-        let mut s = scene(23029);
+        let mut s = scene(LightConeId::THOSE_MANY_SPRINGS);
         grant(&mut s, A::EffectHit, 1., OWNER);
         let burn = dot(&mut s, "burn", Element::Fire);
         open(&mut s, source, vec![burn]);
@@ -311,7 +314,7 @@ fn unarmored_upgrades_only_for_a_dot_from_the_wearer() {
 #[test]
 fn ultimate_vulnerability_uses_the_wearers_break_effect_not_the_victims() {
     for (value, loss) in [(1.49, 210.), (1.5, 218.)] {
-        let mut s = scene(23032);
+        let mut s = scene(LightConeId::SCENT_ALONE_STAYS_TRUE);
         grant(&mut s, A::BreakEffect, value, OWNER);
         ultimate(&mut s, vec![strike()]);
         s.allies[0].actions[0] = action("after", vec![strike()]);
@@ -323,7 +326,7 @@ fn ultimate_vulnerability_uses_the_wearers_break_effect_not_the_victims() {
 #[test]
 fn weakness_and_defense_reduction_have_different_source_requirements() {
     for (source, amount) in [(ALLY, 100.), (OWNER, 160.)] {
-        let mut s = scene(23041);
+        let mut s = scene(LightConeId::LIFE_SHOULD_BE_CAST_TO_FLAMES);
         s.waves[0][0].stats.defense = 210.;
         let weak = mark(&mut s, "weakness", StatusKind::Debuff, None);
         s.mechanics
@@ -340,7 +343,7 @@ fn weakness_and_defense_reduction_have_different_source_requirements() {
 #[test]
 fn speed_gate_marks_every_enemy_including_those_outside_the_attack() {
     for speed in [169., 170.] {
-        let mut s = scene(23043);
+        let mut s = scene(LightConeId::LIES_DANCE_ON_THE_BREEZE);
         s.allies[0].stats.speed = speed;
         let other = second_enemy(&mut s);
         s.allies[0].actions = vec![action("hit", vec![damage(100., Target::EnemyLowestHp)])];
@@ -354,7 +357,7 @@ fn speed_gate_marks_every_enemy_including_those_outside_the_attack() {
 
 #[test]
 fn ultimate_damage_window_ends_at_turn_start_and_defense_ignore_persists() {
-    let mut s = scene(23044);
+    let mut s = scene(LightConeId::THUS_BURNS_THE_DAWN);
     ultimate(&mut s, vec![shield(Target::SelfUnit)]);
     let r = run(&s);
     assert!(has(&r, OWNER, "sun"));
@@ -369,7 +372,7 @@ fn ultimate_damage_window_ends_at_turn_start_and_defense_ignore_persists() {
 #[test]
 fn opening_cap_and_skill_stacks_are_independent() {
     for (maximum, initial) in [(5, 10.), (6, 14.)] {
-        let mut s = scene(23046);
+        let mut s = scene(LightConeId::THE_HELL_WHERE_IDEALS_BURN);
         s.ally_skill_points.maximum = maximum;
         s.allies[0].actions = vec![Action {
             kind: ActionKind::Skill,
@@ -386,7 +389,7 @@ fn opening_cap_and_skill_stacks_are_independent() {
 #[test]
 fn trance_counts_debuffs_from_one_source_and_buffs_the_current_attacker() {
     for source in [ALLY, OWNER] {
-        let mut s = scene(23047);
+        let mut s = scene(LightConeId::WHY_DOES_THE_OCEAN_SING);
         grant(&mut s, A::EffectHit, 1., OWNER);
         let own = mark(&mut s, "debuff", StatusKind::Debuff, None);
         open(&mut s, source, vec![own]);
@@ -415,7 +418,7 @@ fn trance_counts_debuffs_from_one_source_and_buffs_the_current_attacker() {
 #[test]
 fn self_ultimate_punchlines_rearm_after_three_basic_attacks() {
     for target in [Target::AllAllies, Target::SelfUnit] {
-        let mut s = scene(23057);
+        let mut s = scene(LightConeId::WELCOME_TO_THE_COSMIC_CITY);
         ultimate(&mut s, vec![shield(target)]);
         s.allies[0].actions[0] = action(
             "read",
@@ -443,7 +446,7 @@ fn self_ultimate_punchlines_rearm_after_three_basic_attacks() {
 
 #[test]
 fn fixed_refill_is_once_per_wave_and_critical_amplification_checks_the_source() {
-    let mut s = scene(23059);
+    let mut s = scene(LightConeId::REFORGED_IN_HELLFIRE);
     grant(&mut s, A::EnergyRegenRate, 1., OWNER);
     s.allies[0].actions = vec![Action {
         kind: ActionKind::Skill,
@@ -464,7 +467,7 @@ fn fixed_refill_is_once_per_wave_and_critical_amplification_checks_the_source() 
 
 #[test]
 fn assists_are_cast_by_the_registered_owner_and_grant_one_layer_each() {
-    let mut s = scene(23060);
+    let mut s = scene(LightConeId::A_STAR_THAT_LIGHTS_THE_NIGHT);
     s.allies[1].stats.speed = 500.;
     s.allies[0].actions.push(Action {
         kind: ActionKind::Skill,
@@ -495,7 +498,7 @@ fn assists_are_cast_by_the_registered_owner_and_grant_one_layer_each() {
 
 #[test]
 fn elation_actions_restore_points_on_opening_and_every_third_cast() {
-    let mut s = scene(23064);
+    let mut s = scene(LightConeId::SUMMER_RIDES_THE_SURF);
     s.allies[0].stats.speed = 1.;
     moment(
         &mut s,
@@ -516,7 +519,7 @@ fn elation_actions_restore_points_on_opening_and_every_third_cast() {
 #[test]
 fn any_killer_can_trigger_a_refund_but_only_for_the_wearers_dot() {
     for source in [OWNER, ALLY] {
-        let mut s = scene(24003);
+        let mut s = scene(LightConeId::SOLITARY_HEALING);
         s.waves[0][0].initial_hp = 10.;
         grant(&mut s, A::EnergyRegenRate, 0.5, OWNER);
         let burn = dot(&mut s, "burn", Element::Fire);

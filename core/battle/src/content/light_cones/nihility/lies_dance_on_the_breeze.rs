@@ -10,7 +10,7 @@ pub(in crate::light_cones) fn reduce_defense_by_speed(
         let bewildered = debuff(
             register,
             "bewildered",
-            unique(23043),
+            unique(LightConeId::LIES_DANCE_ON_THE_BREEZE),
             duration_turns,
             Some(base_chance),
             vec![defense_down(defense_reduction)],
@@ -18,7 +18,7 @@ pub(in crate::light_cones) fn reduce_defense_by_speed(
         let stolen = debuff(
             register,
             "stolen",
-            unique(23043 + 100000),
+            StackMode::ReplaceGroup(group(LightConeId::LIES_DANCE_ON_THE_BREEZE) + 100_000),
             duration_turns,
             Some(extra_chance),
             vec![defense_down(extra_reduction)],

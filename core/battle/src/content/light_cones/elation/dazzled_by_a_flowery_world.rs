@@ -8,7 +8,7 @@ pub(in crate::light_cones) fn expand_skill_point_limit(
     const SPENT: &str = "cone.23053.spent";
     let stack_limit = ticks(stack_limit)?;
     let capacity = move |amount| Effect::SkillPointCapacity {
-        group: group(23053),
+        group: group(LightConeId::DAZZLED_BY_A_FLOWERY_WORLD),
         amount,
     };
     let expand = move |_: &mut Register<'_>| {
@@ -21,7 +21,7 @@ pub(in crate::light_cones) fn expand_skill_point_limit(
         mode_status(
             register,
             "stream",
-            unique(23053),
+            unique(LightConeId::DAZZLED_BY_A_FLOWERY_WORLD),
             None,
             vec![
                 bonus(Attribute::Elation, elation_bonus),

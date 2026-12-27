@@ -21,7 +21,7 @@ pub(in crate::light_cones) fn heal_each_wave(
                 vec![constant(P::DamageBonus, team_damage)],
             )?;
             Ok(vec![once(
-                23011,
+                LightConeId::SHE_ALREADY_SHUT_HER_EYES,
                 LimitScope::UntilTurnEnd,
                 vec![activate(id, AllAllies)],
             )])

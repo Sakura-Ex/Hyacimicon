@@ -33,7 +33,11 @@ pub(in crate::light_cones) fn advance_after_sprite_exit(
                         },
                     ]),
                 ]),
-                vec![once(23040, LimitScope::NaturalTurn, effects)],
+                vec![once(
+                    LightConeId::MAKE_FAREWELLS_MORE_BEAUTIFUL,
+                    LimitScope::NaturalTurn,
+                    effects,
+                )],
             )])
         }),
         on(E::TurnEnd, move |register| {

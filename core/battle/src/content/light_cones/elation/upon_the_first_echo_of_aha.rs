@@ -10,7 +10,7 @@ pub(in crate::light_cones) fn reward_single_ally_skill(
         mode_status(
             register,
             "pierce",
-            unique(23065),
+            unique(LightConeId::UPON_THE_FIRST_ECHO_OF_AHA),
             None,
             vec![
                 bonus(Attribute::DefenseIgnore, defense_ignore),

@@ -15,7 +15,7 @@ pub(in crate::light_cones) fn restore_energy_on_break(
         E::AttackCompleted,
         Some(Condition::AttackHitBrokenEnemy),
         limited_energy(
-            21048,
+            LightConeId::DREAMS_MONTAGE,
             LimitScope::OwnerTurn,
             ticks(turn_limit)?,
             restored_energy,

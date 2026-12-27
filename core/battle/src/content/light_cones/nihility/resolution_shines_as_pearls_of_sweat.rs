@@ -10,7 +10,7 @@ pub(in crate::light_cones) fn ensnare_unmarked_targets(
         let debuff = debuff(
             register,
             "ensnared",
-            unique(21015),
+            unique(LightConeId::RESOLUTION_SHINES_AS_PEARLS_OF_SWEAT),
             duration_turns,
             Some(base_chance),
             vec![defense_down(defense_reduction)],
@@ -20,7 +20,10 @@ pub(in crate::light_cones) fn ensnare_unmarked_targets(
                 hostile(),
                 not(hit(AttackType::Dot)),
                 not(flag(EventFlag::BreakDamage)),
-                not(grouped(21015, EventTarget)),
+                not(grouped(
+                    LightConeId::RESOLUTION_SHINES_AS_PEARLS_OF_SWEAT,
+                    EventTarget,
+                )),
             ]),
             vec![activate(debuff, EventTarget)],
         )])

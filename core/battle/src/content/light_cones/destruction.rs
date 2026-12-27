@@ -44,7 +44,7 @@ pub(in crate::light_cones) fn slow_broken_targets(
         let id = debuff(
             register,
             "routed",
-            unique(23025),
+            unique(LightConeId::WHEREABOUTS_SHOULD_DREAMS_REST),
             duration_turns,
             None,
             vec![

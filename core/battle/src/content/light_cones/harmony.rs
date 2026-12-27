@@ -29,7 +29,7 @@ pub(in crate::light_cones) fn reward_matching_paths(
         let id = mode_status(
             register,
             "peers",
-            unique(21046),
+            unique(LightConeId::POISED_TO_BLOOM),
             None,
             vec![
                 bonus(Attribute::CritDamage, shared_crit_damage),

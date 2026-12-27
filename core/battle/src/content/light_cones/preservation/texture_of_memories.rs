@@ -22,7 +22,7 @@ pub(in crate::light_cones) fn shield_when_attacked(
         )]),
         on(E::AfterBeingAttacked, move |register| {
             let shield = Effect::LayeredShield {
-                key: 0x4c43_0000 + 24002,
+                key: group(LightConeId::TEXTURE_OF_MEMORIES),
                 mode: ShieldMode::Replace,
                 amount: scaled(Expression::MaxHp, shield_ratio),
                 max_total: num(f64::MAX),

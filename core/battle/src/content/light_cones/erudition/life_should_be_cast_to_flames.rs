@@ -18,7 +18,7 @@ pub(in crate::light_cones) fn reward_skill_and_ultimate(
             let id = debuff(
                 register,
                 "sear",
-                unique(23041),
+                unique(LightConeId::LIFE_SHOULD_BE_CAST_TO_FLAMES),
                 duration_turns,
                 None,
                 vec![defense_down(defense_reduction)],

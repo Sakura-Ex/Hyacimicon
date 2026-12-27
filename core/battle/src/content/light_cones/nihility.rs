@@ -35,14 +35,21 @@ pub(in crate::light_cones) fn strike_random_target(
 pub(in crate::light_cones) fn apply_mirage(
     [_, mirage_damage, ultimate_damage]: [f64; 3],
 ) -> Option<Vec<ConeEffect>> {
-    let cond = HitCondition::MarkedByAttacker(group(23024));
+    let cond = HitCondition::MarkedByAttacker(group(LightConeId::ALONG_THE_PASSING_SHORE));
     Some(vec![
         passive(vec![
             hit_change(HitFilter::Any, cond, HitStat::Damage, mirage_damage),
             hit_change(HitFilter::Ultimate, cond, HitStat::Damage, ultimate_damage),
         ]),
         on(E::BeforeAttackHit, move |register| {
-            let id = debuff(register, "mirage", unique(23024), 1, None, vec![])?;
+            let id = debuff(
+                register,
+                "mirage",
+                unique(LightConeId::ALONG_THE_PASSING_SHORE),
+                1,
+                None,
+                vec![],
+            )?;
             Ok(vec![activate(id, EventTarget)])
         }),
     ])

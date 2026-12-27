@@ -281,7 +281,7 @@ pub mod shadowed_by_night {
         let bonus = constant(P::SpeedAddedRatio, speed_bonus(rank, [])?);
         Some(vec![
             turn_limited(
-                21047,
+                const { LightConeId::new(21047).unwrap() },
                 E::DamageResolved,
                 Some(flag(EventFlag::BreakDamage)),
                 length,

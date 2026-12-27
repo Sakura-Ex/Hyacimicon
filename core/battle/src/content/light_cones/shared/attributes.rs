@@ -119,12 +119,15 @@ pub(in crate::light_cones) fn range_moment(amount: f64) -> Vec<ConeEffect> {
 pub(in crate::light_cones) fn aura(properties: Vec<PropertyChange>) -> Vec<ConeEffect> {
     aura_with(None, properties)
 }
-pub(in crate::light_cones) fn unique_aura(id: u32, property: PropertyChange) -> Vec<ConeEffect> {
+pub(in crate::light_cones) fn unique_aura(
+    id: LightConeId,
+    property: PropertyChange,
+) -> Vec<ConeEffect> {
     aura_with(Some(id), vec![property])
 }
 
 pub(in crate::light_cones) fn aura_with(
-    group: Option<u32>,
+    group: Option<LightConeId>,
     mut properties: Vec<PropertyChange>,
 ) -> Vec<ConeEffect> {
     properties.push(constant(P::ExcludeFromInheritance, 1.));

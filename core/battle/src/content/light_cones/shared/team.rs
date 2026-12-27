@@ -29,7 +29,7 @@ impl Window {
             personal: vec![],
         }
     }
-    pub(in crate::light_cones) fn exclusive(mut self, id: u32) -> Self {
+    pub(in crate::light_cones) fn exclusive(mut self, id: LightConeId) -> Self {
         self.mode = unique(id);
         self
     }
@@ -190,7 +190,7 @@ pub(in crate::light_cones) fn at_count(
 // 同一光环从多种属性中选一种，后续入场的单位沿用来源当前激活的那项。
 #[derive(Clone)]
 pub(in crate::light_cones) struct ChoiceAura {
-    pub(in crate::light_cones) id: u32,
+    pub(in crate::light_cones) id: LightConeId,
     pub(in crate::light_cones) options: Vec<(&'static str, PropertyChange)>,
 }
 impl ChoiceAura {

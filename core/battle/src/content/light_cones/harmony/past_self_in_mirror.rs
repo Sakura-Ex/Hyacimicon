@@ -30,12 +30,12 @@ pub(in crate::light_cones) fn reward_break_effect(
             let id = mode_status(
                 register,
                 "pulse",
-                unique(23019),
+                unique(LightConeId::PAST_SELF_IN_MIRROR),
                 duration(E::WaveStart, 1),
                 vec![],
             )?;
             Ok(vec![when(
-                not(grouped(23019, SelfUnit)),
+                not(grouped(LightConeId::PAST_SELF_IN_MIRROR, SelfUnit)),
                 vec![
                     activate(id, TeamAuraRecipients),
                     team_energy(wave_energy, true),

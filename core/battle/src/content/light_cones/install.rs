@@ -10,17 +10,30 @@ impl Scenario {
     /// 缺少角色资料、非前台、编号或叠影无效、重复装配或状态冲突时返回错误，场景保持原样。
     ///
     /// ```no_run
-    /// use battle_core::light_cones::ids;
+    /// use battle_core::model::LightConeId;
     /// use battle_core::model::{Scenario,UnitId,BattlePath,BattleProfile};
     /// use battle_core::elements::Element;
     /// fn equip(scene: &mut Scenario, owner: UnitId) -> Result<(), String> {
     ///     scene.mechanics.battle_profiles.insert(owner,
     ///         BattleProfile::new(1102, Some(BattlePath::Hunt), Element::Quantum));
-    ///     assert!(scene.install_light_cone(owner, ids::SWORDPLAY, 1)?);
+    ///     assert!(scene.install_light_cone(owner, LightConeId::SWORDPLAY, 1)?);
     ///     Ok(())
     /// }
     /// ```
-    pub fn install_light_cone(&mut self, owner: UnitId, id: u32, rank: u8) -> Result<bool, String> {
+    ///
+    /// 原始数字需要先通过 [LightConeId::new] 校验。
+    /// ```compile_fail
+    /// use battle_core::model::{Scenario, UnitId};
+    /// fn equip(scene: &mut Scenario, owner: UnitId) {
+    ///     let _ = scene.install_light_cone(owner, 21010, 1);
+    /// }
+    /// ```
+    pub fn install_light_cone(
+        &mut self,
+        owner: UnitId,
+        id: LightConeId,
+        rank: u8,
+    ) -> Result<bool, String> {
         let index = self
             .allies
             .iter()

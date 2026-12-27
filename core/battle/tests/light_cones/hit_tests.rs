@@ -10,7 +10,7 @@ use battle_core::{
     modifiers::*,
 };
 
-fn scene(id: u32) -> Scenario {
+fn scene(id: LightConeId) -> Scenario {
     let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
     s.max_actions = 1;
     s.allies[0].initial_hp = 500.;
@@ -82,10 +82,14 @@ fn health_comparisons_and_insert_fallback() {
         (500., 100., 120., 148.),
         (501., 120., 120., 124.),
     ] {
-        for (id, expected) in [(20009, above), (21012, relative), (21006, insert)] {
+        for (id, expected) in [
+            (LightConeId::SHATTERED_HOME, above),
+            (LightConeId::A_SECRET_VOW, relative),
+            (LightConeId::THE_BIRTH_OF_THE_SELF, insert),
+        ] {
             let mut s = scene(id);
             s.waves[0][0].initial_hp = hp;
-            if id == 21006 {
+            if id == LightConeId::THE_BIRTH_OF_THE_SELF {
                 s.allies[0].actions[0].effects = vec![Effect::ElementalDamage {
                     scale: Scale::Attack,
                     ratio: Expression::Constant { value: 0. },
@@ -101,13 +105,13 @@ fn health_comparisons_and_insert_fallback() {
             close(dealt(s), expected);
         }
     }
-    close(dealt(scene(21006)), 100.);
+    close(dealt(scene(LightConeId::THE_BIRTH_OF_THE_SELF)), 100.);
 }
 
 #[test]
 fn full_energy_and_speed_steps_are_read_before_damage() {
     for (energy, expected) in [(0., 124.), (99.99, 124.), (100., 148.)] {
-        let mut s = scene(21017);
+        let mut s = scene(LightConeId::SUBSCRIBE_FOR_MORE);
         s.allies[0].initial_energy = energy;
         close(dealt(s), expected);
     }
@@ -118,7 +122,7 @@ fn full_energy_and_speed_steps_are_read_before_damage() {
         (160., 136.),
         (250., 136.),
     ] {
-        let mut s = scene(23001);
+        let mut s = scene(LightConeId::IN_THE_NIGHT);
         s.allies[0].stats.speed = speed;
         close(dealt(s), expected);
     }
@@ -127,7 +131,10 @@ fn full_energy_and_speed_steps_are_read_before_damage() {
 #[test]
 fn flags_and_counts_are_per_target() {
     use Element::*;
-    for (id, a, b, other) in [(21022, Wind, Thunder, Fire), (21026, Fire, Physical, Wind)] {
+    for (id, a, b, other) in [
+        (LightConeId::FERMATA, Wind, Thunder, Fire),
+        (LightConeId::WOOF_WALK_TIME, Fire, Physical, Wind),
+    ] {
         for (tags, expected) in [
             (vec![other], 100.),
             (vec![a], 116.),
@@ -142,27 +149,27 @@ fn flags_and_counts_are_per_target() {
         }
     }
     for n in 0..=4 {
-        let mut s = scene(21001);
+        let mut s = scene(LightConeId::GOOD_NIGHT_AND_SLEEP_WELL);
         for i in 0..n {
             add(&mut s, &format!("dot{i}"), Property::Dot(Fire), 1.)
         }
         close(dealt(s), 100. + 12. * f64::from(n.min(3)));
     }
-    let mut s = scene(22004);
+    let mut s = scene(LightConeId::THE_GREAT_COSMIC_ENTERPRISE);
     s.mechanics
         .natural_weaknesses
         .insert(UnitId(1), vec![Fire, Ice, Wind]);
     close(dealt(s), 112.);
-    let mut s = scene(20011);
+    let mut s = scene(LightConeId::THE_LOOP);
     add(&mut s, "slow", Property::Bonus(Attribute::Speed), -0.1);
     close(dealt(s), 124.);
-    close(dealt(scene(20011)), 100.);
+    close(dealt(scene(LightConeId::THE_LOOP)), 100.);
 }
 
 #[test]
 fn defense_and_slow_share_one_critical_damage_bonus() {
     for (slow, defense) in [(true, false), (false, true), (true, true), (false, false)] {
-        let mut s = scene(21044);
+        let mut s = scene(LightConeId::BOUNDLESS_CHOREO);
         s.allies[0].stats.crit_rate = 1.;
         if let Effect::Damage { can_crit, .. } = &mut s.allies[0].actions[0].effects[0] {
             *can_crit = true;
@@ -179,16 +186,16 @@ fn defense_and_slow_share_one_critical_damage_bonus() {
 
 #[test]
 fn secondary_callbacks_are_installed_with_hit_rules() {
-    let result = simulate(&scene(21013), 42).unwrap();
+    let result = simulate(&scene(LightConeId::MAKE_THE_WORLD_CLAMOR), 42).unwrap();
     close(state(&result, UnitId(0)).energy, 20.);
-    let mut s = scene(24001);
+    let mut s = scene(LightConeId::CRUISING_IN_THE_STELLAR_SEA);
     s.waves[0][0].initial_hp = 50.;
     let result = simulate(&s, 42).unwrap();
     assert!(state(&result, UnitId(0))
         .modifiers
         .iter()
         .any(|m| m.id == "timed_bonus"));
-    let mut s = scene(23004);
+    let mut s = scene(LightConeId::IN_THE_NAME_OF_THE_WORLD);
     s.allies[0].actions[0].kind = ActionKind::Skill;
     s.allies[0].actions[0].effects = vec![Effect::Damage {
         scale: Scale::Attack,
@@ -210,26 +217,31 @@ fn secondary_callbacks_are_installed_with_hit_rules() {
 #[test]
 fn all_hit_ranks_have_independent_expected_values() {
     for (id, first, step) in [
-        (20009, 0.20, 0.05),
-        (20011, 0.24, 0.06),
-        (21001, 0.12, 0.03),
-        (21006, 0.24, 0.06),
-        (21012, 0.20, 0.05),
-        (21013, 0.32, 0.08),
-        (21017, 0.24, 0.06),
-        (21022, 0.16, 0.04),
-        (21026, 0.16, 0.04),
-        (21044, 0.24, 0.06),
-        (22004, 0.04, 0.01),
-        (23001, 0.06, 0.01),
-        (23004, 0.24, 0.04),
-        (24001, 0.08, 0.02),
+        (LightConeId::SHATTERED_HOME, 0.20, 0.05),
+        (LightConeId::THE_LOOP, 0.24, 0.06),
+        (LightConeId::GOOD_NIGHT_AND_SLEEP_WELL, 0.12, 0.03),
+        (LightConeId::THE_BIRTH_OF_THE_SELF, 0.24, 0.06),
+        (LightConeId::A_SECRET_VOW, 0.20, 0.05),
+        (LightConeId::MAKE_THE_WORLD_CLAMOR, 0.32, 0.08),
+        (LightConeId::SUBSCRIBE_FOR_MORE, 0.24, 0.06),
+        (LightConeId::FERMATA, 0.16, 0.04),
+        (LightConeId::WOOF_WALK_TIME, 0.16, 0.04),
+        (LightConeId::BOUNDLESS_CHOREO, 0.24, 0.06),
+        (LightConeId::THE_GREAT_COSMIC_ENTERPRISE, 0.04, 0.01),
+        (LightConeId::IN_THE_NIGHT, 0.06, 0.01),
+        (LightConeId::IN_THE_NAME_OF_THE_WORLD, 0.24, 0.04),
+        (LightConeId::CRUISING_IN_THE_STELLAR_SEA, 0.08, 0.02),
     ] {
         for rank in 1..=5 {
             let rules = cone_effects(id, rank).unwrap();
             assert_eq!(
                 rules.len(),
-                if matches!(id, 21013 | 23004 | 24001) {
+                if matches!(
+                    id,
+                    LightConeId::MAKE_THE_WORLD_CLAMOR
+                        | LightConeId::IN_THE_NAME_OF_THE_WORLD
+                        | LightConeId::CRUISING_IN_THE_STELLAR_SEA
+                ) {
                     2
                 } else {
                     1
@@ -245,7 +257,7 @@ fn all_hit_ranks_have_independent_expected_values() {
                 };
                 close(
                     value,
-                    if id == 23001 && index == 1 {
+                    if id == LightConeId::IN_THE_NIGHT && index == 1 {
                         expected * 2.
                     } else {
                         expected
@@ -261,7 +273,11 @@ fn all_hit_ranks_have_independent_expected_values() {
 
 #[test]
 fn ultimate_alias_uses_speed_critical_damage_but_not_basic_bonus() {
-    for (id, expected) in [(23001, 236.), (21013, 264.), (21006, 248.)] {
+    for (id, expected) in [
+        (LightConeId::IN_THE_NIGHT, 236.),
+        (LightConeId::MAKE_THE_WORLD_CLAMOR, 264.),
+        (LightConeId::THE_BIRTH_OF_THE_SELF, 248.),
+    ] {
         let mut s = scene(id);
         s.allies[0].stats.speed = 130.;
         s.allies[0].stats.crit_rate = 1.;
@@ -286,7 +302,7 @@ fn ultimate_alias_uses_speed_critical_damage_but_not_basic_bonus() {
 
 #[test]
 fn conditional_critical_rate_switches_at_half_hp() {
-    let mut s = scene(24001);
+    let mut s = scene(LightConeId::CRUISING_IN_THE_STELLAR_SEA);
     s.allies[0].stats.crit_rate = 0.92;
     if let Effect::Damage { can_crit, .. } = &mut s.allies[0].actions[0].effects[0] {
         *can_crit = true

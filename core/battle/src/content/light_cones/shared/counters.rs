@@ -55,16 +55,20 @@ pub(in crate::light_cones) fn remove(id: &str, target: Target) -> Effect {
         from_any_source: false,
     }
 }
-pub(in crate::light_cones) fn once(id: u32, scope: LimitScope, effects: Vec<Effect>) -> Effect {
+pub(in crate::light_cones) fn once(
+    id: LightConeId,
+    scope: LimitScope,
+    effects: Vec<Effect>,
+) -> Effect {
     Effect::Limited {
         scope,
-        key: 0x4c43_0000 + id,
+        key: group(id),
         max_uses: 1,
         effects,
     }
 }
 pub(in crate::light_cones) fn turn_limited(
-    cone: u32,
+    cone: LightConeId,
     event: E,
     condition: Option<Condition>,
     length: u32,

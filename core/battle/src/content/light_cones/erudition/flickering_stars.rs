@@ -9,7 +9,7 @@ pub(in crate::light_cones) fn track_turn_spending(
         "cone.23061.left",
         vec![bonus(Attribute::DefenseIgnore, defense_ignore)],
     )
-    .exclusive(23061)
+    .exclusive(LightConeId::FLICKERING_STARS)
     .personal(vec![attacks(false, true, false, false, skill_damage)]);
     let duration_turns = ticks(duration_turns)?;
     let spending_threshold = ticks(spending_threshold)?;

@@ -10,7 +10,7 @@ pub(in crate::light_cones) fn convert_spent_energy(
         "cone.23062.left",
         vec![bonus(Attribute::CritDamage, crit_damage)],
     )
-    .exclusive(23062);
+    .exclusive(LightConeId::I_AM_AS_YOU_BEHOLD);
     let duration_turns = ticks(duration_turns)?;
     let start = aura.begin(duration_turns);
     let refresh = aura.refresh(E::BeforeSkillUse, cast(Act::Ultimate), duration_turns);

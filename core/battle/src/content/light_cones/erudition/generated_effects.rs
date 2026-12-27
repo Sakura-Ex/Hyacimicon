@@ -51,7 +51,7 @@ pub mod passkey {
             BattleEvent::ActionEnd,
             kind(ActionKind::Skill),
             limited_energy(
-                20013,
+                const { LightConeId::new(20013).unwrap() },
                 LimitScope::UntilTurnEnd,
                 1,
                 energy_after_skill(rank, [])?,

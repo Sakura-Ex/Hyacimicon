@@ -117,7 +117,7 @@ pub mod day_one_of_my_new_life {
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         Some(unique_aura(
-            21002,
+            const { LightConeId::new(21002).unwrap() },
             constant(
                 Property::Bonus(Attribute::Resistance),
                 team_resistance(rank, [opening_resistance(rank, [])?])?,

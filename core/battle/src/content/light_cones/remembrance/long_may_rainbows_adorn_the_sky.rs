@@ -35,7 +35,7 @@ pub(in crate::light_cones) fn spend_team_hp(
             let id = debuff(
                 register,
                 "rainbow",
-                unique(23042),
+                unique(LightConeId::LONG_MAY_RAINBOWS_ADORN_THE_SKY),
                 duration_turns,
                 None,
                 vec![vuln(vulnerability)],

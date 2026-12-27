@@ -8,7 +8,7 @@ pub(in crate::light_cones) fn rotate_team_bonus(
     const INDEX: &str = "cone.21032.index";
     const LAST: &str = "cone.21032.last";
     let aura = ChoiceAura {
-        id: 21032,
+        id: LightConeId::CARVE_THE_MOON_WEAVE_THE_CLOUDS,
         options: vec![
             ("moon", constant(P::AttackAddedRatio, attack_ratio)),
             ("cloud", bonus(Attribute::CritDamage, crit_damage)),

@@ -25,7 +25,7 @@ pub(in crate::light_cones) fn store_healing_for_damage(
                     compare(value(TOTAL), Comparison::Greater, num(0.)),
                 ]),
                 vec![random_hit(vec![once(
-                    23013,
+                    LightConeId::TIME_WAITS_FOR_NO_ONE,
                     LimitScope::OwnerTurn,
                     vec![hit, put(TOTAL, 0.)],
                 )])],

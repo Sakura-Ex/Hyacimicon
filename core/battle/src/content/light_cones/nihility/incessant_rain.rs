@@ -19,7 +19,7 @@ pub(in crate::light_cones) fn apply_aether_code(
                 let id = debuff(
                     register,
                     "aether",
-                    unique(23007),
+                    unique(LightConeId::INCESSANT_RAIN),
                     1,
                     Some(base_chance),
                     vec![vuln(vulnerability)],
@@ -27,7 +27,7 @@ pub(in crate::light_cones) fn apply_aether_code(
                 Ok(pick_one(
                     "cone.23007.chosen",
                     struck(),
-                    not(grouped(23007, ContextTarget)),
+                    not(grouped(LightConeId::INCESSANT_RAIN, ContextTarget)),
                     activate(id, ContextTarget),
                 ))
             })

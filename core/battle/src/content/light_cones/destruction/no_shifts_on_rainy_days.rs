@@ -16,7 +16,7 @@ pub(in crate::light_cones) fn combine_snacks_and_drinks(
                 pierce(HitFilter::BasicOrUltimate, defense_ignore),
                 hit_change(
                     HitFilter::BasicOrUltimate,
-                    HitCondition::AttackerGroup(group(23066)),
+                    HitCondition::AttackerGroup(group(LightConeId::NO_SHIFTS_ON_RAINY_DAYS)),
                     HitStat::DefenseIgnore,
                     extra_ignore,
                 ),
@@ -30,7 +30,7 @@ pub(in crate::light_cones) fn combine_snacks_and_drinks(
             let id = mode_status(
                 register,
                 "snack",
-                unique(23066),
+                unique(LightConeId::NO_SHIFTS_ON_RAINY_DAYS),
                 turns(2),
                 vec![constant(P::AttackAddedRatio, attack_ratio)],
             )?;

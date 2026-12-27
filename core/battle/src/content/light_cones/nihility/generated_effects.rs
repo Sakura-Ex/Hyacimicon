@@ -254,7 +254,7 @@ pub mod holiday_thermae_escapade {
             let id = debuff(
                 reg,
                 "expose",
-                unique(21061),
+                unique(const { LightConeId::new(21061).unwrap() }),
                 n,
                 chance,
                 vec![constant(P::Vulnerability, amount)],

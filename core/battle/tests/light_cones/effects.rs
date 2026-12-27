@@ -2,7 +2,7 @@
 #[path = "regression.rs"]
 mod regression;
 use super::common::*;
-use battle_core::light_cones::{cone_effects, ids, LIGHT_CONES};
+use battle_core::light_cones::{cone_effects, LIGHT_CONES};
 use battle_core::{
     elements::{Element, ElementProfile},
     engine::simulate,
@@ -12,12 +12,17 @@ use battle_core::{
 
 #[test]
 fn named_ids_match_the_equipment_catalog() {
+    assert!(LightConeId::new(0).is_none());
+    assert!(LIGHT_CONES
+        .iter()
+        .map(|c| c.id)
+        .eq(battle_core::light_cones::LIGHT_CONE_IDS.iter().copied()));
     for (id, number, name) in [
-        (ids::SWORDPLAY, 21010, "论剑"),
-        (ids::DANCE_DANCE_DANCE, 21018, "舞！舞！舞！"),
-        (ids::WE_WILL_MEET_AGAIN, 21029, "后会有期"),
+        (LightConeId::SWORDPLAY, 21010, "论剑"),
+        (LightConeId::DANCE_DANCE_DANCE, 21018, "舞！舞！舞！"),
+        (LightConeId::WE_WILL_MEET_AGAIN, 21029, "后会有期"),
     ] {
-        assert_eq!(id, number);
+        assert_eq!(id.raw(), number);
         assert_eq!(LIGHT_CONES.iter().find(|c| c.id == id).unwrap().name, name);
     }
 }
@@ -32,7 +37,7 @@ fn near(actual: f64, expected: f64) {
         "expected {expected}, got {actual}"
     )
 }
-fn equip(s: &mut Scenario, id: u32, rank: u8, owner: UnitId) {
+fn equip(s: &mut Scenario, id: LightConeId, rank: u8, owner: UnitId) {
     let cone = LIGHT_CONES.iter().find(|c| c.id == id).unwrap();
     s.mechanics.battle_profiles.get_mut(&owner).unwrap().path = Some(cone.path);
     assert_eq!(
@@ -72,7 +77,7 @@ fn base() -> Scenario {
     }
     s
 }
-fn scene(id: u32) -> Scenario {
+fn scene(id: LightConeId) -> Scenario {
     let mut s = base();
     equip(&mut s, id, 1, OWNER);
     s
@@ -105,9 +110,9 @@ fn ultimate(s: &mut Scenario, effects: Vec<Effect>) {
 #[test]
 fn team_energy_and_healing_keep_caster_and_recipient_separate() {
     for (id, kind, amount) in [
-        (20008, ActionKind::Basic, 6.),
-        (21007, ActionKind::Skill, 2.),
-        (21007, ActionKind::Basic, 0.),
+        (LightConeId::FINE_FRUIT, ActionKind::Basic, 6.),
+        (LightConeId::SHARED_FEELING, ActionKind::Skill, 2.),
+        (LightConeId::SHARED_FEELING, ActionKind::Basic, 0.),
     ] {
         let mut s = scene(id);
         s.allies[0].actions[0].kind = kind;
@@ -116,7 +121,10 @@ fn team_energy_and_healing_keep_caster_and_recipient_separate() {
             close(state(&r, who).energy, amount)
         }
     }
-    for (id, hp0, hp1) in [(21023, 440., 1300.), (21028, 220., 1040.)] {
+    for (id, hp0, hp1) in [
+        (LightConeId::WE_ARE_WILDFIRE, 440., 1300.),
+        (LightConeId::WARMTH_SHORTENS_COLD_NIGHTS, 220., 1040.),
+    ] {
         let mut s = scene(id);
         s.allies[0].initial_hp = 200.;
         s.allies[1].stats.max_hp = 2000.;
@@ -129,7 +137,7 @@ fn team_energy_and_healing_keep_caster_and_recipient_separate() {
 #[test]
 fn break_listeners_distinguish_attacker_from_broken_target() {
     for source in [0, 1] {
-        let mut s = scene(20017);
+        let mut s = scene(LightConeId::PIONEERING);
         s.allies[0].initial_hp = 500.;
         s.allies[source].stats.speed = 200.;
         s.allies[source].actions = vec![action(
@@ -148,12 +156,12 @@ fn break_listeners_distinguish_attacker_from_broken_target() {
 
 #[test]
 fn basic_cost_updates_the_next_turn_and_attack_stacks_cover_the_first_hit() {
-    let mut s = scene(20015);
+    let mut s = scene(LightConeId::MULTIPLICATION);
     s.max_actions = 2;
     close(run(&s).elapsed_av, 188.);
     s.allies[0].actions[0].kind = ActionKind::Skill;
     close(run(&s).elapsed_av, 200.);
-    let mut s = scene(24000);
+    let mut s = scene(LightConeId::ON_THE_FALL_OF_AN_AEON);
     s.allies[0].actions = vec![action(
         "test",
         vec![
@@ -179,7 +187,7 @@ fn basic_cost_updates_the_next_turn_and_attack_stacks_cover_the_first_hit() {
 
 #[test]
 fn ultimate_damage_and_healing_windows_expire_after_the_action() {
-    let mut s = scene(21000);
+    let mut s = scene(LightConeId::POST_OP_CONVERSATION);
     s.allies[0].initial_hp = 100.;
     let heal = Effect::Heal {
         scale: Scale::Attack,
@@ -191,7 +199,7 @@ fn ultimate_damage_and_healing_windows_expire_after_the_action() {
     ultimate(&mut s, vec![heal]);
     s.max_actions = 2;
     close(state(&run(&s), OWNER).hp, 312.);
-    let mut s = scene(23018);
+    let mut s = scene(LightConeId::AN_INSTANT_BEFORE_A_GAZE);
     s.allies[0].max_energy = 300.;
     ultimate(
         &mut s,
@@ -232,7 +240,7 @@ fn actual_cost_controls_the_second_bonus_and_skill_point_refund() {
         (400., 399., 130.),
         (1., 0., 130.),
     ] {
-        let mut s = scene(23039);
+        let mut s = scene(LightConeId::FLAME_OF_BLOOD_BLAZE_MY_PATH);
         s.allies[0].stats.max_hp = 10000.;
         s.allies[0].initial_hp = hp;
         s.allies[0].actions = vec![Action {
@@ -244,7 +252,7 @@ fn actual_cost_controls_the_second_bonus_and_skill_point_refund() {
         near(state(&result, FOE).hp, 1000. - damage);
     }
     for (paid, expected) in [(139., 0), (140., 1), (280., 1)] {
-        let mut s = scene(23037);
+        let mut s = scene(LightConeId::INTO_THE_UNREACHABLE_VEIL);
         s.allies[0].max_energy = 300.;
         ultimate(&mut s, vec![strike()]);
         s.allies[0].actions[1].energy_cost = paid;
@@ -254,7 +262,7 @@ fn actual_cost_controls_the_second_bonus_and_skill_point_refund() {
 
 #[test]
 fn hp_change_heals_and_damage_share_charges() {
-    let mut s = scene(23011);
+    let mut s = scene(LightConeId::SHE_ALREADY_SHUT_HER_EYES);
     s.allies[0].initial_hp = 500.;
     s.allies[1].initial_hp = 100.;
     s.allies[0].actions = vec![action("sacrifice", vec![pay(0.1), pay(0.1), strike()])];
@@ -262,7 +270,7 @@ fn hp_change_heals_and_damage_share_charges() {
     near(state(&r, OWNER).hp, 700.);
     near(state(&r, ALLY).hp, 820.);
     near(state(&r, FOE).hp, 891.);
-    let mut s = scene(22003);
+    let mut s = scene(LightConeId::NINJA_RECORD_SOUND_HUNT);
     s.allies[0].actions = vec![action(
         "sacrifice",
         vec![
@@ -283,7 +291,10 @@ fn hp_change_heals_and_damage_share_charges() {
 
 #[test]
 fn lowest_hp_ratio_and_raw_hp_choose_different_allies() {
-    for (id, hp0, hp1) in [(23017, 300., 700.), (23051, 302., 501.)] {
+    for (id, hp0, hp1) in [
+        (LightConeId::NIGHT_OF_FRIGHT, 300., 700.),
+        (LightConeId::THOUGH_WORLDS_APART, 302., 501.),
+    ] {
         let mut s = scene(id);
         s.allies[0].initial_hp = 300.;
         s.allies[1].stats.max_hp = 2000.;
@@ -292,7 +303,7 @@ fn lowest_hp_ratio_and_raw_hp_choose_different_allies() {
         let r = run(&s);
         near(state(&r, OWNER).hp, hp0);
         near(state(&r, ALLY).hp, hp1);
-        if id == 23017 {
+        if id == LightConeId::NIGHT_OF_FRIGHT {
             assert!(!has(&r, OWNER, "layers"));
             assert!(has(&r, ALLY, "layers"));
         } else {
@@ -303,7 +314,7 @@ fn lowest_hp_ratio_and_raw_hp_choose_different_allies() {
 
 #[test]
 fn repeated_kill_does_not_heal_until_next_owner_turn_ends() {
-    let mut s = scene(23002);
+    let mut s = scene(LightConeId::SOMETHING_IRREPLACEABLE);
     s.waves[0].push(unit(UnitId(3), 1.));
     s.waves[0].push(unit(UnitId(4), 1.));
     for u in &mut s.waves[0][..2] {
@@ -321,7 +332,7 @@ fn repeated_kill_does_not_heal_until_next_owner_turn_ends() {
 
 #[test]
 fn two_basics_after_an_ultimate_advance_exactly_once() {
-    let mut s = scene(23033);
+    let mut s = scene(LightConeId::NINJUTSU_INSCRIPTION_DAZZLING_EVILBREAKER);
     ultimate(&mut s, vec![strike()]);
     s.max_actions = 5;
     near(run(&s).elapsed_av, 350.);
@@ -355,8 +366,8 @@ fn shield(target: Target) -> Effect {
 #[test]
 fn hp_and_punchline_ranges_switch_on_the_correct_side_of_the_boundary() {
     for (id, stat, before, after, threshold) in [
-        (20003, A::Defense, 150., 166., 500.),
-        (20016, A::CritRate, 0., 0.12, 800.),
+        (LightConeId::AMBER, A::Defense, 150., 166., 500.),
+        (LightConeId::MUTUAL_DEMISE, A::CritRate, 0., 0.12, 800.),
     ] {
         let mut s = scene(id);
         s.allies[0].initial_hp = threshold;
@@ -382,7 +393,7 @@ fn hp_and_punchline_ranges_switch_on_the_correct_side_of_the_boundary() {
         near(get(&r, OWNER, "after"), after);
         near(get(&r, OWNER, "restored"), before);
     }
-    let mut s = scene(20024);
+    let mut s = scene(LightConeId::LINGERING_TEAR);
     s.allies[0].actions = vec![action(
         "points",
         vec![
@@ -400,8 +411,8 @@ fn hp_and_punchline_ranges_switch_on_the_correct_side_of_the_boundary() {
 #[test]
 fn field_counts_change_between_attacks_and_do_not_count_shield_layers() {
     for (id, stat, a, b) in [
-        (21003, A::CritRate, 0., 0.12),
-        (23000, A::Attack, 12.7, 11.8),
+        (LightConeId::ONLY_SILENCE_REMAINS, A::CritRate, 0., 0.12),
+        (LightConeId::NIGHT_ON_THE_MILKY_WAY, A::Attack, 12.7, 11.8),
     ] {
         let mut s = scene(id);
         s.waves[0].extend([unit(UnitId(3), 1.), unit(UnitId(4), 1.)]);
@@ -414,7 +425,7 @@ fn field_counts_change_between_attacks_and_do_not_count_shield_layers() {
         near(get(&r, OWNER, "before"), a);
         near(get(&r, OWNER, "after"), b);
     }
-    let mut s = scene(21043);
+    let mut s = scene(LightConeId::CONCERT_FOR_TWO);
     s.allies[0].actions = vec![action(
         "protect",
         vec![
@@ -431,13 +442,16 @@ fn field_counts_change_between_attacks_and_do_not_count_shield_layers() {
 
 #[test]
 fn team_thresholds_follow_each_recipient() {
-    for id in [21053, 21055] {
+    for id in [
+        LightConeId::JOURNEY_FOREVER_PEACEFUL,
+        LightConeId::UNTO_TOMORROWS_MORROW,
+    ] {
         let mut s = scene(id);
         s.max_actions = 2;
         s.allies[1].stats.speed = 90.;
         s.allies[0].initial_hp = 499.;
         s.allies[1].initial_hp = 500.;
-        let effects = if id == 21053 {
+        let effects = if id == LightConeId::JOURNEY_FOREVER_PEACEFUL {
             vec![strike(), shield(Target::AllAllies)]
         } else {
             vec![strike()]
@@ -446,12 +460,12 @@ fn team_thresholds_follow_each_recipient() {
         s.allies[1].actions = vec![action("second", vec![strike()])];
         let r = run(&s);
         near(state(&r, FOE).hp, 788.);
-        if id == 21053 {
+        if id == LightConeId::JOURNEY_FOREVER_PEACEFUL {
             near(state(&r, ALLY).shield, 112.)
         }
     }
     for (defense, bonus) in [(99., 0.), (100., 0.008), (999., 0.072), (9000., 0.32)] {
-        let mut s = scene(21039);
+        let mut s = scene(LightConeId::DESTINYS_THREADS_FOREWOVEN);
         s.allies[0].stats.defense = defense;
         s.allies[0].actions = vec![action("read", vec![sample("bonus", A::DamageBonus)])];
         near(get(&run(&s), OWNER, "bonus"), bonus);
@@ -460,7 +474,7 @@ fn team_thresholds_follow_each_recipient() {
 
 #[test]
 fn shield_is_created_after_the_attack_and_expires_independently_of_cooldown() {
-    let mut s = scene(24002);
+    let mut s = scene(LightConeId::TEXTURE_OF_MEMORIES);
     s.waves[0][0].stats.speed = 180.;
     s.waves[0][0].actions = vec![action("attack", vec![strike()])];
     let r = run(&s);
@@ -584,8 +598,13 @@ fn grant(s: &mut Scenario, stat: A, value: f64, who: UnitId) {
 
 #[test]
 fn first_hit_can_install_a_debuff_and_a_second_wearer_cannot_overwrite_ensnared() {
-    let mut s = scene(21015);
-    equip(&mut s, 21015, 5, ALLY);
+    let mut s = scene(LightConeId::RESOLUTION_SHINES_AS_PEARLS_OF_SWEAT);
+    equip(
+        &mut s,
+        LightConeId::RESOLUTION_SHINES_AS_PEARLS_OF_SWEAT,
+        5,
+        ALLY,
+    );
     grant(&mut s, A::EffectHit, 1., OWNER);
     s.allies[1].stats.speed = 90.;
     s.waves[0][0].stats.defense = 210.;
@@ -601,7 +620,7 @@ fn first_hit_can_install_a_debuff_and_a_second_wearer_cannot_overwrite_ensnared(
 
 #[test]
 fn each_attack_selects_one_unmarked_victim_and_turn_start_uses_real_energy() {
-    let mut s = scene(23007);
+    let mut s = scene(LightConeId::INCESSANT_RAIN);
     s.waves[0].push(unit(UnitId(3), 1.));
     s.allies[0].actions = vec![action(
         "split",
@@ -619,7 +638,7 @@ fn each_attack_selects_one_unmarked_victim_and_turn_start_uses_real_energy() {
         assert!(has(&r, id, "aether"))
     }
     for (initial, receive) in [(49., 57.), (50., 50.)] {
-        let mut s = scene(21021);
+        let mut s = scene(LightConeId::QUID_PRO_QUO);
         s.allies[1].initial_energy = initial;
         let r = run(&s);
         near(state(&r, OWNER).energy, 0.);
@@ -629,7 +648,7 @@ fn each_attack_selects_one_unmarked_victim_and_turn_start_uses_real_energy() {
 
 #[test]
 fn defense_based_burn_ticks_on_the_attacker_and_not_on_the_holder() {
-    let mut s = scene(21016);
+    let mut s = scene(LightConeId::TREND_OF_THE_UNIVERSAL_MARKET);
     s.waves[0][0].stats.speed = 105.;
     s.allies[0].stats.defense = 250.;
     s.waves[0][0].actions = vec![action("attack", vec![strike()])];
@@ -643,9 +662,9 @@ fn defense_based_burn_ticks_on_the_attacker_and_not_on_the_holder() {
 #[test]
 fn follow_up_debuffs_use_the_right_side_of_the_hit() {
     for (id, loss, mark) in [
-        (23023, 220., "exposed"),
-        (23016, 260., "tame"),
-        (23024, 248., "mirage"),
+        (LightConeId::INHERENTLY_UNJUST_DESTINY, 220., "exposed"),
+        (LightConeId::WORRISOME_BLISSFUL, 260., "tame"),
+        (LightConeId::ALONG_THE_PASSING_SHORE, 248., "mirage"),
     ] {
         let mut s = scene(id);
         s.allies[0].actions = vec![action("follow", vec![pursue(), pursue()])];
@@ -653,7 +672,7 @@ fn follow_up_debuffs_use_the_right_side_of_the_hit() {
         near(state(&r, FOE).hp, 1000. - loss);
         assert_eq!(stack_count(&r, FOE, mark), 1, "{id}");
     }
-    let mut s = scene(23031);
+    let mut s = scene(LightConeId::I_VENTURE_FORTH_TO_HUNT);
     s.allies[0].actions = vec![action(
         "follow",
         vec![
@@ -679,13 +698,13 @@ fn a_live_crit_damage_conversion_uses_whole_steps_and_stops_at_the_cap() {
         (1.8, 136.),
         (3.2, 148.),
     ] {
-        let mut s = scene(23028);
+        let mut s = scene(LightConeId::YET_HOPE_IS_PRICELESS);
         s.allies[0].stats.crit_damage = crit;
         s.allies[0].actions = vec![action("hit", vec![pursue()])];
         near(state(&run(&s), FOE).hp, 1000. - expected);
     }
     for (energy, expected) in [(100., 1.1), (129., 1.1), (130., 1.103), (900., 1.208)] {
-        let mut s = scene(23058);
+        let mut s = scene(LightConeId::UNTIL_THE_FLOWERS_BLOOM_AGAIN);
         s.allies[0].max_energy = energy;
         s.allies[0].actions = vec![action("test", vec![sample("regen", A::EnergyRegenRate)])];
         near(get(&run(&s), OWNER, "regen"), expected);
@@ -694,7 +713,12 @@ fn a_live_crit_damage_conversion_uses_whole_steps_and_stops_at_the_cap() {
 
 #[test]
 fn break_takes_pre_hit_vulnerability_and_filters_source() {
-    for (id, modifier) in [(23025, 1.24), (23035, 1.18), (23027, 1.), (21056, 1.16)] {
+    for (id, modifier) in [
+        (LightConeId::WHEREABOUTS_SHOULD_DREAMS_REST, 1.24),
+        (LightConeId::LONG_ROAD_LEADS_HOME, 1.18),
+        (LightConeId::SAILING_TOWARDS_A_SECOND_LIFE, 1.),
+        (LightConeId::IN_PURSUIT_OF_THE_WIND, 1.16),
+    ] {
         let mut s = scene(id);
         s.mechanics
             .natural_weaknesses
@@ -726,7 +750,7 @@ fn break_takes_pre_hit_vulnerability_and_filters_source() {
 #[test]
 fn restoration_counts_overflow_and_flame_refresh_excludes_the_wearer() {
     for (gain, remaining, flames) in [(3, 3., 3.), (4, 4., 0.), (5, 4., 0.)] {
-        let mut s = scene(23021);
+        let mut s = scene(LightConeId::EARTHLY_ESCAPADE);
         s.ally_skill_points.initial = 5;
         s.allies[0].actions[0].sp_gain = gain;
         let r = run(&s);
@@ -738,7 +762,7 @@ fn restoration_counts_overflow_and_flame_refresh_excludes_the_wearer() {
 }
 #[test]
 fn refresh_and_expiry_follow_the_wearers_turns() {
-    let mut s = scene(23038);
+    let mut s = scene(LightConeId::IF_TIME_WERE_A_FLOWER);
     s.max_actions = 3;
     let r = run(&s);
     near(state(&r, OWNER).energy, 21.);
@@ -748,7 +772,7 @@ fn refresh_and_expiry_follow_the_wearers_turns() {
     near(state(&r, OWNER).energy, 57.);
     assert!(has(&r, OWNER, "aura") && has(&r, ALLY, "aura"));
     near(get(&r, OWNER, "cone.23038.left"), 2.);
-    let mut s = scene(23056);
+    let mut s = scene(LightConeId::THE_FINALE_OF_A_LIE);
     s.allies[0].actions = vec![action(
         "burst",
         vec![
@@ -765,7 +789,7 @@ fn refresh_and_expiry_follow_the_wearers_turns() {
 #[test]
 fn four_points_must_be_paid_in_one_turn_and_aura_precedes_skill_damage() {
     for cost in [3, 4] {
-        let mut s = scene(23061);
+        let mut s = scene(LightConeId::FLICKERING_STARS);
         s.ally_skill_points.initial = 5;
         s.allies[0].actions = vec![Action {
             kind: ActionKind::Skill,
@@ -783,7 +807,7 @@ fn four_points_must_be_paid_in_one_turn_and_aura_precedes_skill_damage() {
 #[test]
 fn paid_energy_uses_actual_cost_and_caps_the_bonus() {
     for (cost, expected) in [(100., 120.), (400., 172.)] {
-        let mut s = scene(23062);
+        let mut s = scene(LightConeId::I_AM_AS_YOU_BEHOLD);
         s.allies[0].max_energy = 400.;
         ultimate(
             &mut s,
@@ -797,8 +821,8 @@ fn paid_energy_uses_actual_cost_and_caps_the_bonus() {
 }
 #[test]
 fn wave_start_refills_only_once_across_two_wearers_and_rearms_next_wave() {
-    let mut s = scene(23019);
-    equip(&mut s, 23019, 1, ALLY);
+    let mut s = scene(LightConeId::PAST_SELF_IN_MIRROR);
+    equip(&mut s, LightConeId::PAST_SELF_IN_MIRROR, 1, ALLY);
     let r = run(&s);
     for u in [OWNER, ALLY] {
         near(state(&r, u).energy, 10.)
@@ -815,7 +839,7 @@ fn wave_start_refills_only_once_across_two_wearers_and_rearms_next_wave() {
 #[test]
 fn offensive_and_support_ultimates_use_different_branches() {
     for support in [false, true] {
-        let mut s = scene(23003);
+        let mut s = scene(LightConeId::BUT_THE_BATTLE_ISNT_OVER);
         ultimate(
             &mut s,
             vec![if support {
@@ -826,20 +850,23 @@ fn offensive_and_support_ultimates_use_different_branches() {
         );
         assert_eq!(run(&s).ally_skill_points, u8::from(support));
     }
-    let s = scene(23054);
+    let s = scene(LightConeId::WHEN_SHE_DECIDED_TO_SEE);
     let r = run(&s);
     near(state(&r, OWNER).energy, 15.);
     assert!(has(&r, OWNER, "personal") && !has(&r, ALLY, "personal") && has(&r, ALLY, "aura"));
 }
 #[test]
 fn next_action_relay_and_opening_speed_have_separate_recipients() {
-    for id in [21025, 23003] {
+    for id in [
+        LightConeId::PAST_AND_FUTURE,
+        LightConeId::BUT_THE_BATTLE_ISNT_OVER,
+    ] {
         let mut s = scene(id);
         s.allies[0].actions[0].kind = ActionKind::Skill;
         let r = run(&s);
         assert!(has(&r, ALLY, "relay") && !has(&r, OWNER, "relay"));
     }
-    let s = scene(23063);
+    let s = scene(LightConeId::RISE_AND_SING);
     let r = run(&s);
     near(r.elapsed_av, 10000. / 120. * 0.7);
     assert!(has(&r, ALLY, "aura"));
@@ -858,10 +885,10 @@ fn assist(s: &mut Scenario) {
 #[test]
 fn ally_cast_requires_a_single_friendly_recipient() {
     for (id, name) in [
-        (23034, "hymn"),
-        (23048, "recipient"),
-        (24006, "recipient"),
-        (23065, "pierce"),
+        (LightConeId::A_GROUNDED_ASCENT, "hymn"),
+        (LightConeId::EPOCH_ETCHED_IN_GOLDEN_BLOOD, "recipient"),
+        (LightConeId::ELATION_BRIMMING_WITH_BLESSINGS, "recipient"),
+        (LightConeId::UPON_THE_FIRST_ECHO_OF_AHA, "pierce"),
     ] {
         let mut s = scene(id);
         s.allies[0].actions = vec![Action {
@@ -872,7 +899,7 @@ fn ally_cast_requires_a_single_friendly_recipient() {
         assist(&mut s);
         let r = run(&s);
         assert!(has(&r, ALLY, name), "{id}");
-        if id == 23034 {
+        if id == LightConeId::A_GROUNDED_ASCENT {
             near(state(&r, OWNER).energy, 6.);
             s.max_actions = 2;
             let r = run(&s);
@@ -903,12 +930,12 @@ fn second_enemy(s: &mut Scenario) -> UnitId {
 }
 #[test]
 fn additional_damage_picks_one_actual_victim_and_fades_after_one_basic() {
-    let mut s = scene(20018);
+    let mut s = scene(LightConeId::HIDDEN_SHADOW);
     skill_then_basic(&mut s, vec![strike()], vec![strike()]);
     s.max_actions = 3;
     let r = run(&s);
     near(state(&r, FOE).hp, 694.);
-    let mut s = scene(ids::WE_WILL_MEET_AGAIN);
+    let mut s = scene(LightConeId::WE_WILL_MEET_AGAIN);
     let other = second_enemy(&mut s);
     s.allies[0].actions = vec![action("aoe", vec![strike(), strike()])];
     let r = run(&s);
@@ -916,7 +943,7 @@ fn additional_damage_picks_one_actual_victim_and_fades_after_one_basic() {
 }
 #[test]
 fn duel_stacks_after_each_hit_and_drops_before_damaging_a_new_target() {
-    let mut s = scene(ids::SWORDPLAY);
+    let mut s = scene(LightConeId::SWORDPLAY);
     s.allies[0].actions = vec![action("repeat", vec![strike(); 7])];
     let r = run(&s);
     near(state(&r, FOE).hp, 1000. - 700. - 8. * 20.);
@@ -931,7 +958,7 @@ fn duel_stacks_after_each_hit_and_drops_before_damaging_a_new_target() {
 }
 #[test]
 fn ultimate_flat_bonus_uses_the_caster_defense_once_per_target() {
-    let mut s = scene(21030);
+    let mut s = scene(LightConeId::THIS_IS_ME);
     s.allies[0].stats.defense = 100.;
     let other = second_enemy(&mut s);
     ultimate(
@@ -947,13 +974,13 @@ fn ultimate_flat_bonus_uses_the_caster_defense_once_per_target() {
 #[test]
 fn hp_loss_uses_strict_single_payment_or_accumulated_incoming_attack() {
     for (payment, expected) in [(0.25, 500.), (0.26, 630.)] {
-        let mut s = scene(21038);
+        let mut s = scene(LightConeId::FLAMES_AFAR);
         s.allies[0].actions = vec![action("pay", vec![pay(payment), pay(payment)])];
         let r = run(&s);
         near(state(&r, OWNER).hp, expected);
         assert_eq!(has(&r, OWNER, "flame"), payment > 0.25)
     }
-    let mut s = scene(21038);
+    let mut s = scene(LightConeId::FLAMES_AFAR);
     s.waves[0][0].stats.speed = 120.;
     s.waves[0][0].actions = vec![action("incoming", vec![strike(); 3])];
     let r = run(&s);
@@ -963,7 +990,7 @@ fn hp_loss_uses_strict_single_payment_or_accumulated_incoming_attack() {
 #[test]
 fn weakness_checks_distinct_targets_and_uses_the_wearers_element() {
     for element in [Element::Fire, Element::Physical] {
-        let mut s = scene(21040);
+        let mut s = scene(LightConeId::THE_DAY_THE_COSMOS_FELL);
         let other = second_enemy(&mut s);
         s.mechanics
             .natural_weaknesses
@@ -975,7 +1002,7 @@ fn weakness_checks_distinct_targets_and_uses_the_wearers_element() {
 }
 #[test]
 fn dream_covers_the_first_follow_up_and_all_of_its_hits() {
-    let mut s = scene(23010);
+    let mut s = scene(LightConeId::BEFORE_DAWN);
     skill_then_basic(
         &mut s,
         vec![strike()],
@@ -993,7 +1020,7 @@ fn dream_covers_the_first_follow_up_and_all_of_its_hits() {
 }
 #[test]
 fn failed_crit_requires_a_basic_or_skill_and_cannot_refresh_during_cooldown() {
-    let mut s = scene(23012);
+    let mut s = scene(LightConeId::SLEEP_LIKE_THE_DEAD);
     s.allies[0].actions = vec![action("hit", vec![strike()])];
     assert!(has(&run(&s), OWNER, "sleep"));
     s.max_actions = 2;
@@ -1004,7 +1031,7 @@ fn failed_crit_requires_a_basic_or_skill_and_cannot_refresh_during_cooldown() {
 }
 #[test]
 fn raw_heal_including_overheal_converts_once_and_keeps_the_next_record() {
-    let mut s = scene(23013);
+    let mut s = scene(LightConeId::TIME_WAITS_FOR_NO_ONE);
     let heal = Effect::Heal {
         scale: Scale::Attack,
         ratio: 0.,
@@ -1036,7 +1063,7 @@ fn raw_heal_including_overheal_converts_once_and_keeps_the_next_record() {
 }
 #[test]
 fn eclipse_counts_only_other_allies_and_is_consumed_by_the_first_attack() {
-    let mut s = scene(23014);
+    let mut s = scene(LightConeId::I_SHALL_BE_MY_OWN_SWORD);
     let payment = Effect::ConsumeHp {
         cost: HpCost::Max { ratio: 0.05 },
         minimum_hp: 1.,
@@ -1062,7 +1089,10 @@ fn eclipse_counts_only_other_allies_and_is_consumed_by_the_first_attack() {
 
 #[test]
 fn team_aura_contributes_once_and_another_wearer_can_take_over() {
-    for (id, stat, expected) in [(20005, A::Attack, 10.8), (21002, A::Resistance, 0.08)] {
+    for (id, stat, expected) in [
+        (LightConeId::CHORUS, A::Attack, 10.8),
+        (LightConeId::DAY_ONE_OF_MY_NEW_LIFE, A::Resistance, 0.08),
+    ] {
         let mut s = scene(id);
         equip(&mut s, id, 1, ALLY);
         s.allies[0].actions = vec![action(
@@ -1085,7 +1115,7 @@ fn team_aura_contributes_once_and_another_wearer_can_take_over() {
 }
 #[test]
 fn alternate_team_effects_never_repeat_and_only_the_last_skill_type_matters() {
-    let mut s = scene(21032);
+    let mut s = scene(LightConeId::CARVE_THE_MOON_WEAVE_THE_CLOUDS);
     s.max_av = 1001.;
     let mut last = 0.;
     for i in 1..=10 {
@@ -1098,7 +1128,7 @@ fn alternate_team_effects_never_repeat_and_only_the_last_skill_type_matters() {
         assert_eq!(names.iter().filter(|key| has(&r, ALLY, key)).count(), 1);
         last = index
     }
-    let mut s = scene(21036);
+    let mut s = scene(LightConeId::DREAMVILLE_ADVENTURE);
     skill_then_basic(&mut s, vec![strike()], vec![strike()]);
     assert!(has(&run(&s), ALLY, "skill"));
     s.max_actions = 3;
@@ -1109,7 +1139,7 @@ fn alternate_team_effects_never_repeat_and_only_the_last_skill_type_matters() {
 #[test]
 fn matching_element_uses_the_wearer_and_actual_hit_not_the_allies_identity() {
     for (element, damage) in [(Element::Physical, 112.), (Element::Ice, 100.)] {
-        let mut s = scene(21011);
+        let mut s = scene(LightConeId::PLANETARY_RENDEZVOUS);
         s.mechanics.battle_profiles.get_mut(&OWNER).unwrap().element = element;
         s.allies[1].stats.speed = 120.;
         s.allies[1].actions = vec![action(
@@ -1122,7 +1152,7 @@ fn matching_element_uses_the_wearer_and_actual_hit_not_the_allies_identity() {
 #[test]
 fn paths_and_named_performer_distinguish_the_character_from_a_moment() {
     for same in [true, false] {
-        let mut s = scene(21046);
+        let mut s = scene(LightConeId::POISED_TO_BLOOM);
         if same {
             s.mechanics.battle_profiles.get_mut(&ALLY).unwrap().path = Some(BattlePath::Harmony)
         }
@@ -1132,7 +1162,7 @@ fn paths_and_named_performer_distinguish_the_character_from_a_moment() {
         }
     }
     for (character, expected) in [(1511, 1.24), (1512, 1.12)] {
-        let mut s = scene(22009);
+        let mut s = scene(LightConeId::SEE_YOU_AT_THE_WORLDS_END);
         for profile in s.mechanics.battle_profiles.values_mut() {
             profile.path = Some(BattlePath::Elation)
         }
@@ -1148,11 +1178,11 @@ fn paths_and_named_performer_distinguish_the_character_from_a_moment() {
 #[test]
 fn capacity_counts_paths_and_spending_threshold_resets_between_turns() {
     for (cost, active) in [(3, false), (4, true)] {
-        let mut s = scene(23053);
+        let mut s = scene(LightConeId::DAZZLED_BY_A_FLOWERY_WORLD);
         for profile in s.mechanics.battle_profiles.values_mut() {
             profile.path = Some(BattlePath::Elation)
         }
-        equip(&mut s, 23053, 1, ALLY);
+        equip(&mut s, LightConeId::DAZZLED_BY_A_FLOWERY_WORLD, 1, ALLY);
         s.ally_skill_points.initial = 5;
         s.max_actions = 2;
         s.allies[0].actions = vec![Action {
@@ -1189,14 +1219,14 @@ fn moment(s: &mut Scenario, effects: Vec<Effect>) {
 }
 #[test]
 fn moment_only_boost_ends_before_normal_action_and_team_elation_is_classified() {
-    let mut s = scene(20023);
+    let mut s = scene(LightConeId::SNEERING);
     s.allies[0].actions = vec![action("observe", vec![sample("after", A::Elation)])];
     moment(&mut s, vec![sample("during", A::Elation)]);
     s.max_actions = 2;
     let r = run(&s);
     near(get(&r, OWNER, "during"), 0.16);
     near(get(&r, OWNER, "after"), 0.);
-    let mut s = scene(23055);
+    let mut s = scene(LightConeId::COLORS_FOR_TOMORROW);
     s.allies[0].stats.defense = 100.;
     s.allies[1].initial_hp = 500.;
     moment(&mut s, vec![shield(Target::AllAllies)]);
@@ -1208,7 +1238,7 @@ fn moment_only_boost_ends_before_normal_action_and_team_elation_is_classified() 
 #[test]
 fn opener_priority_and_weakness_cooldown_use_the_actual_caster() {
     use battle_core::modifiers::*;
-    let mut s = scene(23050);
+    let mut s = scene(LightConeId::NEVER_FORGET_HER_FLAME);
     s.mechanics.battle_profiles.get_mut(&ALLY).unwrap().opener = true;
     s.mechanics.modifier_definitions.insert(
         "weak".into(),
@@ -1270,7 +1300,7 @@ fn template(s: &mut Scenario, owner: UnitId, id: UnitId, effects: Vec<Effect>) {
         currency_wars: None,
     });
 }
-fn spirits(id: u32, effects: Vec<Effect>) -> Scenario {
+fn spirits(id: LightConeId, effects: Vec<Effect>) -> Scenario {
     let mut s = scene(id);
     template(&mut s, OWNER, SPRITE, effects);
     s.allies[0].actions = vec![action("summon", vec![summon_sprite()])];
@@ -1279,7 +1309,7 @@ fn spirits(id: u32, effects: Vec<Effect>) -> Scenario {
 }
 #[test]
 fn first_summon_survives_replacement_and_ignores_another_owners_sprite() {
-    let mut s = spirits(20021, vec![strike()]);
+    let mut s = spirits(LightConeId::SHADOWBURN, vec![strike()]);
     let other = UnitId(4);
     template(&mut s, ALLY, other, vec![strike()]);
     s.mechanics.triggers.push(Trigger::new(
@@ -1299,7 +1329,10 @@ fn first_summon_survives_replacement_and_ignores_another_owners_sprite() {
 }
 #[test]
 fn sprite_turn_stacks_on_both_without_inheriting_the_bonus_twice() {
-    for (id, expected) in [(20022, 108.), (21052, 124.)] {
+    for (id, expected) in [
+        (LightConeId::REMINISCENCE, 108.),
+        (LightConeId::SWEAT_NOW_CRY_LESS, 124.),
+    ] {
         let mut s = spirits(id, vec![strike()]);
         s.mechanics.memosprite_inheritance.insert(
             SPRITE,
@@ -1311,7 +1344,11 @@ fn sprite_turn_stacks_on_both_without_inheriting_the_bonus_twice() {
         );
         let r = run(&s);
         near(state(&r, FOE).hp, 1000. - expected);
-        let name = if id == 20022 { "memory" } else { "bond" };
+        let name = if id == LightConeId::REMINISCENCE {
+            "memory"
+        } else {
+            "bond"
+        };
         for who in [OWNER, SPRITE] {
             assert_eq!(stack_count(&r, who, name), 1)
         }
@@ -1326,7 +1363,7 @@ fn sprite_turn_stacks_on_both_without_inheriting_the_bonus_twice() {
 fn sprite_ally_cast_attack_and_personal_crit_have_distinct_recipients() {
     for support in [false, true] {
         let s = spirits(
-            21050,
+            LightConeId::VICTORY_IN_A_BLINK,
             vec![if support {
                 shield(Target::AllAllies)
             } else {
@@ -1338,15 +1375,18 @@ fn sprite_ally_cast_attack_and_personal_crit_have_distinct_recipients() {
             assert_eq!(has(&r, u, "sprite_team"), support)
         }
     }
-    let r = run(&spirits(21054, vec![strike()]));
+    let r = run(&spirits(LightConeId::THE_STORYS_NEXT_PAGE, vec![strike()]));
     assert!(has(&r, OWNER, "pair") && has(&r, SPRITE, "pair") && !has(&r, ALLY, "pair"));
-    let r = run(&spirits(21057, vec![sample("cd", A::CritDamage)]));
+    let r = run(&spirits(
+        LightConeId::THE_FLOWER_REMEMBERS,
+        vec![sample("cd", A::CritDamage)],
+    ));
     near(get(&r, SPRITE, "cd"), 1.24);
     assert!(!has(&r, OWNER, "sprite"));
 }
 #[test]
 fn ultimate_greeting_includes_the_new_sprite_and_only_modifies_basic_hits() {
-    let mut s = spirits(21051, vec![strike()]);
+    let mut s = spirits(LightConeId::GENIUSES_GREETINGS, vec![strike()]);
     ultimate(&mut s, vec![summon_sprite()]);
     s.max_actions = 1;
     let r = run(&s);
@@ -1361,7 +1401,7 @@ fn ultimate_greeting_includes_the_new_sprite_and_only_modifies_basic_hits() {
 #[test]
 fn named_trailblazer_effect_checks_both_identity_and_enhancement() {
     for (id, enhanced, expected) in [(8007, true, 168.), (8008, false, 108.), (8009, true, 100.)] {
-        let mut s = scene(22006);
+        let mut s = scene(LightConeId::FLY_INTO_A_PINK_TOMORROW);
         let p = s.mechanics.battle_profiles.get_mut(&OWNER).unwrap();
         p.character = id;
         if enhanced {
@@ -1376,7 +1416,10 @@ fn named_trailblazer_effect_checks_both_identity_and_enhancement() {
 }
 #[test]
 fn weave_counts_attacks_and_copies_capped_stacks_to_late_summons() {
-    let mut s = spirits(23036, vec![sample("cd", A::CritDamage), strike()]);
+    let mut s = spirits(
+        LightConeId::TIME_WOVEN_INTO_GOLD,
+        vec![sample("cd", A::CritDamage), strike()],
+    );
     s.mechanics.memosprites[0].unit.actions[0].kind = ActionKind::Basic;
     let mut effects = vec![
         Effect::AttackInstance {
@@ -1391,14 +1434,14 @@ fn weave_counts_attacks_and_copies_capped_stacks_to_late_summons() {
     assert_eq!(stack_count(&r, SPRITE, "woven"), 6);
     near(get(&r, SPRITE, "cd"), 1.54);
     near(state(&r, FOE).hp, 246.);
-    let s = spirits(23036, vec![strike(), strike()]);
+    let s = spirits(LightConeId::TIME_WOVEN_INTO_GOLD, vec![strike(), strike()]);
     assert_eq!(stack_count(&run(&s), OWNER, "weave"), 1);
 }
 
 #[test]
 fn bloom_follows_the_owner_clock_and_departure_uses_the_advance_once() {
     let mut s = spirits(
-        23040,
+        LightConeId::MAKE_FAREWELLS_MORE_BEAUTIFUL,
         vec![sample("bloom", A::DefenseIgnore), dismiss_sprite()],
     );
     s.allies[0].actions[0].effects.push(pay(0.01));
@@ -1408,7 +1451,7 @@ fn bloom_follows_the_owner_clock_and_departure_uses_the_advance_once() {
     s.max_actions = 5;
     let r = run(&s);
     near(r.elapsed_av, 288.);
-    let mut s = spirits(23040, vec![strike()]);
+    let mut s = spirits(LightConeId::MAKE_FAREWELLS_MORE_BEAUTIFUL, vec![strike()]);
     s.allies[1].stats.speed = 120.;
     s.allies[1].actions = vec![action(
         "other",
@@ -1423,7 +1466,7 @@ fn bloom_follows_the_owner_clock_and_departure_uses_the_advance_once() {
 #[test]
 fn rainbow_collects_actual_cost_and_spends_it_on_one_sprite_attack_only() {
     let mut s = spirits(
-        23042,
+        LightConeId::LONG_MAY_RAINBOWS_ADORN_THE_SKY,
         vec![
             Effect::AttackInstance {
                 effects: vec![strike()]
@@ -1445,7 +1488,7 @@ fn rainbow_collects_actual_cost_and_spends_it_on_one_sprite_attack_only() {
 }
 #[test]
 fn night_begins_with_a_sprite_skill_and_late_allied_sprites_inherit_only_pierce() {
-    let mut s = spirits(23049, vec![strike()]);
+    let mut s = spirits(LightConeId::TO_EVERNIGHTS_STARS, vec![strike()]);
     s.max_actions = 1;
     let r = run(&s);
     assert!(!has(&r, OWNER, "night"));
@@ -1470,7 +1513,10 @@ fn night_begins_with_a_sprite_skill_and_late_allied_sprites_inherit_only_pierce(
 }
 #[test]
 fn verse_and_blank_combine_once_and_end_when_the_sprite_leaves() {
-    let mut s = spirits(23052, vec![strike(), sample("verse", A::CritDamage)]);
+    let mut s = spirits(
+        LightConeId::THIS_LOVE_FOREVER,
+        vec![strike(), sample("verse", A::CritDamage)],
+    );
     let r = run(&s);
     near(get(&r, SPRITE, "verse"), 1.16);
     near(state(&r, FOE).hp, 900.);
@@ -1529,11 +1575,21 @@ fn every_cone_handles_five_ranks_with_a_summon_attack_exit_and_resummon() {
 #[test]
 fn ordinary_energy_scales_with_each_recipient_and_fixed_energy_ignores_regeneration() {
     for (id, kind, owner, ally) in [
-        (20008, ActionKind::Basic, 9., 7.5),
-        (21007, ActionKind::Skill, 3., 2.5),
-        (21021, ActionKind::Basic, 0., 10.),
-        (23019, ActionKind::Basic, 10., 10.),
-        (23054, ActionKind::Basic, 15., 0.),
+        (LightConeId::FINE_FRUIT, ActionKind::Basic, 9., 7.5),
+        (LightConeId::SHARED_FEELING, ActionKind::Skill, 3., 2.5),
+        (LightConeId::QUID_PRO_QUO, ActionKind::Basic, 0., 10.),
+        (
+            LightConeId::PAST_SELF_IN_MIRROR,
+            ActionKind::Basic,
+            10.,
+            10.,
+        ),
+        (
+            LightConeId::WHEN_SHE_DECIDED_TO_SEE,
+            ActionKind::Basic,
+            15.,
+            0.,
+        ),
     ] {
         let mut s = scene(id);
         grant(&mut s, A::EnergyRegenRate, 0.5, OWNER);
@@ -1547,7 +1603,10 @@ fn ordinary_energy_scales_with_each_recipient_and_fixed_energy_ignores_regenerat
 
 #[test]
 fn limited_and_target_count_energy_scale_after_computing_the_grant() {
-    for (id, expected) in [(20012, 6.), (23008, 9.)] {
+    for (id, expected) in [
+        (LightConeId::MESHING_COGS, 6.),
+        (LightConeId::ECHOES_OF_THE_COFFIN, 9.),
+    ] {
         let mut s = scene(id);
         grant(&mut s, A::EnergyRegenRate, 0.5, OWNER);
         s.allies[0].actions[0].effects = vec![
@@ -1565,7 +1624,7 @@ fn elation_skill_windows_and_damage_types_are_independent_at_all_ranks() {
     for rank in 1..=5 {
         let step = f64::from(rank - 1);
         let mut s = base();
-        equip(&mut s, 21066, rank, OWNER);
+        equip(&mut s, LightConeId::A_LITTLE_GETAWAY, rank, OWNER);
         s.allies[0].actions = vec![action("observe", vec![sample("outside", A::DefenseIgnore)])];
         moment(&mut s, vec![sample("inside", A::DefenseIgnore)]);
         s.max_actions = 2;
@@ -1587,7 +1646,7 @@ fn elation_skill_windows_and_damage_types_are_independent_at_all_ranks() {
             ],
         );
         let control = run(&s);
-        equip(&mut s, 21064, rank, OWNER);
+        equip(&mut s, LightConeId::MUSHY_SHROOMYS_ADVENTURES, rank, OWNER);
         let r = run(&s);
         for u in [FOE, other] {
             let elation = 900. - state(&control, u).hp;
@@ -1602,7 +1661,7 @@ fn elation_skill_windows_and_damage_types_are_independent_at_all_ranks() {
 fn attack_vulnerability_applies_once_after_the_attack_and_only_to_actual_victims() {
     for rank in 1..=5 {
         let mut s = base();
-        equip(&mut s, 21061, rank, OWNER);
+        equip(&mut s, LightConeId::HOLIDAY_THERMAE_ESCAPADE, rank, OWNER);
         let other = second_enemy(&mut s);
         s.waves[0][0].initial_hp = 900.;
         s.allies[0].actions = vec![action(
@@ -1647,10 +1706,10 @@ fn catalog_equips_every_front_cone_at_all_ranks() {
 fn installation_checks_owner_rank_row_path_and_status_conflicts() {
     let mut s = base();
     for (owner, id, rank) in [
-        (OWNER, 20000, 0),
-        (OWNER, 20000, 6),
-        (OWNER, 1, 1),
-        (FOE, 20000, 1),
+        (OWNER, LightConeId::ARROWS, 0),
+        (OWNER, LightConeId::ARROWS, 6),
+        (OWNER, LightConeId::new(1).unwrap(), 1),
+        (FOE, LightConeId::ARROWS, 1),
     ] {
         assert!(s.install_light_cone(owner, id, rank).is_err());
     }
@@ -1661,25 +1720,31 @@ fn installation_checks_owner_rank_row_path_and_status_conflicts() {
         },
         BattlePosition::Support,
     ];
-    assert!(s.install_light_cone(OWNER, 20000, 1).is_err());
-    assert!(s.install_light_cone(ALLY, 20000, 1).is_err());
+    assert!(s.install_light_cone(OWNER, LightConeId::ARROWS, 1).is_err());
+    assert!(s.install_light_cone(ALLY, LightConeId::ARROWS, 1).is_err());
     s.mechanics.ally_positions.clear();
     assert!(s.mechanics.equipped_light_cones.is_empty());
-    assert_eq!(s.install_light_cone(OWNER, 20002, 1), Ok(false));
+    assert_eq!(
+        s.install_light_cone(OWNER, LightConeId::COLLAPSING_SKY, 1),
+        Ok(false)
+    );
     assert!(s.mechanics.triggers.is_empty());
     assert!(s.mechanics.modifier_definitions.is_empty());
     let mut s = base();
     let mut other = base();
-    assert_eq!(other.install_light_cone(OWNER, 20000, 1), Ok(true));
+    assert_eq!(
+        other.install_light_cone(OWNER, LightConeId::ARROWS, 1),
+        Ok(true)
+    );
     s.mechanics.modifier_definitions = other.mechanics.modifier_definitions;
-    assert!(s.install_light_cone(OWNER, 20000, 1).is_err());
+    assert!(s.install_light_cone(OWNER, LightConeId::ARROWS, 1).is_err());
     assert!(s.mechanics.equipped_light_cones.is_empty());
     assert!(s.mechanics.triggers.is_empty());
 }
 
 #[test]
 fn light_cone_damage_uses_owner_element_without_prepared_panels() {
-    for id in [ids::WE_WILL_MEET_AGAIN, 20018] {
+    for id in [LightConeId::WE_WILL_MEET_AGAIN, LightConeId::HIDDEN_SHADOW] {
         let mut s = base();
         s.mechanics.element_profiles.clear();
         equip(&mut s, id, 1, OWNER);
@@ -1687,7 +1752,7 @@ fn light_cone_damage_uses_owner_element_without_prepared_panels() {
             s.mechanics.element_profiles[&OWNER].damage_bonus[&Element::Physical],
             0.
         );
-        if id == 20018 {
+        if id == LightConeId::HIDDEN_SHADOW {
             skill_then_basic(&mut s, vec![strike()], vec![strike()]);
             s.max_actions = 3;
             near(state(&run(&s), FOE).hp, 694.);
@@ -1716,10 +1781,21 @@ fn equipment_keeps_explicit_element_values_and_prepares_future_waves() {
     let mut next = unit(UnitId(3), 1.);
     next.stats.resistance = 0.2;
     s.waves.push(vec![next]);
-    equip(&mut s, ids::WE_WILL_MEET_AGAIN, 1, OWNER);
+    equip(&mut s, LightConeId::WE_WILL_MEET_AGAIN, 1, OWNER);
     let panels = &s.mechanics.element_profiles;
     near(panels[&OWNER].damage_bonus[&Element::Physical], 0.5);
     near(panels[&FOE].resistance[&Element::Physical], 0.25);
     near(panels[&UnitId(3)].resistance[&Element::Physical], 0.2);
     near(panels[&UnitId(3)].resistance[&Element::Wind], 0.2);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn equipment_ids_keep_the_numeric_wire_format() {
+    let id = LightConeId::SWORDPLAY;
+    assert_eq!(serde_json::to_string(&id).unwrap(), "21010");
+    assert_eq!(serde_json::from_str::<LightConeId>("21010").unwrap(), id);
+    for invalid in ["0", "-1", "65536"] {
+        assert!(serde_json::from_str::<LightConeId>(invalid).is_err());
+    }
 }

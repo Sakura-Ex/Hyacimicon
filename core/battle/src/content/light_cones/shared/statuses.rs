@@ -1,12 +1,12 @@
 use super::*;
 // 同类规则使用稳定组号，状态 ID 仍由安装者分配。
-pub(in crate::light_cones) fn group(id: u32) -> u32 {
-    0x4c43_0000 + id
+pub(in crate::light_cones) fn group(id: LightConeId) -> u32 {
+    0x4c43_0000 + u32::from(id.raw())
 }
-pub(in crate::light_cones) fn unique(id: u32) -> StackMode {
+pub(in crate::light_cones) fn unique(id: LightConeId) -> StackMode {
     StackMode::ReplaceGroup(group(id))
 }
-pub(in crate::light_cones) fn grouped(id: u32, target: Target) -> Condition {
+pub(in crate::light_cones) fn grouped(id: LightConeId, target: Target) -> Condition {
     Condition::HasModifierGroup {
         group: group(id),
         target,
