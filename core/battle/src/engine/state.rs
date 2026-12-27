@@ -813,6 +813,7 @@ pub(super) struct Opening<'a, F> {
     companions: super::companions::Links,
     element_profiles: std::borrow::Cow<'a, ElementProfiles>,
     form_actions: super::runtime::FormActions,
+    action_profiles: std::sync::Arc<operations::ActionProfiles>,
     phase_actions: Option<PhaseActions<'a>>,
     listeners: listeners::Registry<'a, F>,
     modifier_index: super::modifier_index::ModifierIndex<'a>,
@@ -828,6 +829,7 @@ pub(super) struct Opening<'a, F> {
 pub(super) struct State<'a, F> {
     pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
+    pub(super) action_profiles: std::sync::Arc<operations::ActionProfiles>,
     phase_actions: Option<PhaseActions<'a>>,
     pub(super) form_actions: super::runtime::FormActions,
     pub(super) defeated_enemies: u32,
@@ -1265,13 +1267,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ..
         } = super::declarations::References::collect(s, &modifier_index)?;
         modifier_index.bind(&modifiers, &implants)?;
+        let mut action_ids = 1u32..;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {
                 if let Some(actions) = phase.actions.as_deref() {
                     validate_action_energy(id, actions)?;
                     let mut table = ActionTable::new(actions);
-                    table.bind(id, rules, &modifier_index, &listeners.names, &requests)?;
+                    table.bind(
+                        id,
+                        rules,
+                        &modifier_index,
+                        &listeners.names,
+                        &requests,
+                        &mut action_ids,
+                    )?;
                     phase_actions.insert((id, offset + 2), table);
                 }
             }
@@ -1294,6 +1304,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &modifier_index,
                 &listeners.names,
                 &requests,
+                &mut action_ids,
             )?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
@@ -1312,7 +1323,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )
             })
         });
+        let action_profiles = std::sync::Arc::new(operations::ActionProfiles::bind(
+            &units,
+            rules,
+            &listeners.names,
+            action_ids,
+        ));
         Ok(Opening {
+            action_profiles,
             input: s,
             formula,
             units,
@@ -1373,6 +1391,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             companions,
             element_profiles,
             form_actions,
+            action_profiles,
             phase_actions,
             modifier_index,
             tracked_group_marks,
@@ -1418,6 +1437,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
+            action_profiles,
             phase_actions,
             defeated_enemies: 0,
             companions,

@@ -38,6 +38,7 @@ pub(in crate::engine) struct BoundBreath<'a> {
 }
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
+    pub profile: super::operations::ActionProfile,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub friendly: bool,
@@ -115,6 +116,7 @@ impl<'a> ActionTable<'a> {
         modifiers: &ModifierIndex<'a>,
         events: &EventNames<'a>,
         requests: &Requests<'a>,
+        ids: &mut std::ops::RangeFrom<u32>,
     ) -> Result<(), String> {
         let modifier = |id: &String| {
             modifiers
@@ -207,6 +209,13 @@ impl<'a> ActionTable<'a> {
                 choices.priority.push((id, checks));
             }
         }
+        let profile = m.battle_profiles.get(&owner).or_else(|| {
+            m.transformations.iter().find_map(|(id, form)| {
+                (form.entity_id == owner)
+                    .then(|| m.battle_profiles.get(id))
+                    .flatten()
+            })
+        });
         let scores = m.break_blast_targets.get(&owner);
         for a in self.iter() {
             let blast = m
@@ -274,7 +283,17 @@ impl<'a> ActionTable<'a> {
                 .or_else(|| m.enemy_target_modifiers.get(&owner)?.get(&a.id))
                 .and_then(|id| modifiers.resolve(id));
             let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
+            let friendly = m
+                .ally_target_actions
+                .get(&owner)
+                .is_some_and(|r| r.contains(&a.id));
             choices.selections.push(Selection {
+                profile: super::operations::ActionProfile::bind(
+                    a,
+                    profile,
+                    friendly,
+                    ids.next().unwrap(),
+                ),
                 ally,
                 bonuses,
                 mark,
@@ -285,10 +304,7 @@ impl<'a> ActionTable<'a> {
                     .map(modifier)
                     .transpose()?,
                 strong: strong.is_some(),
-                friendly: m
-                    .ally_target_actions
-                    .get(&owner)
-                    .is_some_and(|r| r.contains(&a.id)),
+                friendly,
                 weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
                 preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
                 enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),

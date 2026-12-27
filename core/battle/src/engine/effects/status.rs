@@ -80,7 +80,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|p| {
                 !matches!(
                     p.property,
-                    Property::Conversion { .. }
+                    Property::HitBonus { .. }
+                        | Property::Conversion { .. }
                         | Property::HolderConversion(_)
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
@@ -348,7 +349,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         }
                         snapshot
                     }
-                    None => self.capture_dot(actor, element, self.evaluate(actor, &change.value)?)?,
+                    None => {
+                        self.capture_dot(actor, element, self.evaluate(actor, &change.value)?)?
+                    }
                 })
             } else {
                 None

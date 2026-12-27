@@ -68,6 +68,9 @@
 //! assert_eq!(enemy.hp, 1000.0 - 175.0 - 100.0);
 //! ```
 
+mod groups;
+pub use groups::ModifierGroups;
+
 use crate::mechanics::attributes::{Attribute, Layer};
 use crate::model::{EventId, UnitId};
 use crate::{
@@ -82,12 +85,17 @@ use crate::{
 pub enum HitFilter {
     /// 包括持续伤害。
     Any,
-    /// 普攻或战技。
-    BasicOrSkill,
-    /// 普攻或终结技。命中同时具有多个分类时只加一次。
-    BasicOrUltimate,
-    /// 终结技或追加攻击。
-    UltimateOrInsert,
+    /// 命中任一选中类别即生效。原类别与别名同时匹配时仅计一次。
+    Attacks {
+        /// 施放者普攻的普通直接命中。
+        basic: bool,
+        /// 施放者战技的普通直接命中。
+        skill: bool,
+        /// 终结技或视为终结技的命中。
+        ultimate: bool,
+        /// 追加攻击或视为追加攻击的命中。
+        insert: bool,
+    },
     /// 持续伤害及其引爆。
     Dot,
     /// 欢愉伤害。
@@ -96,65 +104,6 @@ pub enum HitFilter {
     Assist,
     /// 当前命中使用的属性。
     Element(crate::elements::Element),
-    /// 终结技或视为终结技的命中。
-    Ultimate,
-    /// 追加攻击或视为追加攻击的命中。
-    Insert,
-}
-
-/// 每次命中重新读取的条件。计数条件返回档数，其他条件返回零或一。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
-pub enum HitCondition {
-    /// 无额外条件。
-    Always,
-    /// 目标生命比例严格大于指定百分比。
-    HpAbove(u8),
-    /// 目标生命比例小于或等于指定百分比。
-    HpAtMost(u8),
-    /// 目标生命比例大于或等于攻击者。
-    HpAtLeastAttacker,
-    /// 攻击者有正的能量上限且已满。
-    FullEnergy,
-    /// 目标有减速状态。
-    Slowed,
-    /// 目标有减速或减防状态，两者同时存在按一次计。
-    SlowedOrDefenseDown,
-    /// 目标拥有任一指定属性的持续伤害。
-    EitherDot(crate::elements::Element, crate::elements::Element),
-    /// 目标持有攻击者施加的指定组状态。
-    MarkedByAttacker(u32),
-    /// 目标仍有攻击者施加的弱点。
-    WeaknessByAttacker,
-    /// 攻击者持有指定组状态。
-    AttackerGroup(u32),
-    /// 当前增益实例的层数达到下限。
-    StacksAtLeast(u32),
-    /// 目标负面状态数达到下限。
-    DebuffsAtLeast(u8),
-    /// 额外暴击伤害按完整百分比档位换算。
-    CritDamageSteps {
-        /// 起算百分比。
-        base: u16,
-        /// 每档所需百分点。
-        step: std::num::NonZeroU16,
-        /// 档数上限。
-        cap: u8,
-    },
-    /// 目标负面状态数量，参数为计数上限。
-    Debuffs(u8),
-    /// 目标不同属性的弱点数量，参数为计数上限。
-    Weaknesses(u8),
-    /// 攻击者实时速度超出起点的完整档数。
-    SpeedSteps {
-        /// 起算速度。
-        base: u16,
-        /// 每档所需速度。
-        step: std::num::NonZeroU16,
-        /// 档数上限。
-        cap: u8,
-    },
 }
 
 /// 命中前修改的攻击者属性。各项先加算再判定暴击。
@@ -191,12 +140,10 @@ pub enum HitStat {
 /// assert_eq!(Property::snapshot(target), Property::Snapshot { target, layer: Layer::Extra });
 /// ```
 pub enum Property {
-    /// 每档加成由状态提供，每次命中按攻击类别和实时条件计算。
+    /// 筛选通过后，逐目标计算 PropertyChange.value，再乘当前实例层数。
     HitBonus {
         /// 命中类别筛选。
         filter: HitFilter,
-        /// 激活条件或计数方式。
-        condition: HitCondition,
         /// 接受加成的属性。
         stat: HitStat,
     },
@@ -392,17 +339,6 @@ pub enum Property {
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。
     UltimateDamageBonus,
-    /// 命中选中的任一攻击类别时计入一次增伤。原类别和别名同时匹配也只计一次。
-    DamageBonusForAttacks {
-        /// 由当前普攻动作直接造成的普通命中。
-        basic: bool,
-        /// 由当前战技动作直接造成的普通命中。
-        skill: bool,
-        /// 终结技或视为终结技的命中。
-        ultimate: bool,
-        /// 插入攻击或视为插入攻击的命中。
-        insert: bool,
-    },
     /// 持有者受到终结技伤害时的额外易伤。
     UltimateVulnerability,
     /// 持有者施放终结技时的额外抗性穿透。
@@ -939,8 +875,7 @@ impl PropertyGroup {
             Restrict(_) => Self::Restrictions,
             Immunity(_) => Self::Immunity,
             AutomaticTurn => Self::Turn,
-            DamageBonusForAttacks { .. }
-            | DamageBonusAgainstDot(_)
+            DamageBonusAgainstDot(_)
             | DamageBonusAtWeaknessCount { .. }
             | DamageBonusAgainstWeakness(_) => Self::ConditionalDamage,
             DefenseIgnorePerWeakness => Self::DefensePerWeakness,
@@ -1384,10 +1319,19 @@ impl<'a> ModifierBook<'a> {
             })
     }
 
-    /// 此实体是否持有该来源可单独撤销的状态。
-    pub(crate) fn group(&self, group: u32) -> Option<&ModifierInstance<'a>> {
+    /// 统一按来源读取生效的实例。属性、弱点和负面状态计数包含链接贡献。
+    pub(crate) fn instances_from(
+        &self,
+        source: Option<UnitId>,
+    ) -> impl Iterator<Item = &ModifierInstance<'a>> {
         self.instances
             .iter()
+            .filter(move |m| source.is_none_or(|id| m.state.source == id))
+    }
+
+    /// 互斥替换仅作用于本地实例，链接由原持有者控制。
+    pub(crate) fn group(&self, group: u32) -> Option<&ModifierInstance<'a>> {
+        self.instances_from(None)
             .find(|m| m.link.is_none() && m.definition.stack_mode == StackMode::ReplaceGroup(group))
     }
 
@@ -1551,9 +1495,8 @@ impl<'a> ModifierBook<'a> {
         if !self.tracks(group) {
             return 0.;
         }
-        self.instances
-            .iter()
-            .filter(|m| m.state.source == source && m.groups & group.bit() != 0)
+        self.instances_from(Some(source))
+            .filter(|m| m.groups & group.bit() != 0)
             .map(|m| {
                 m.values
                     .iter()

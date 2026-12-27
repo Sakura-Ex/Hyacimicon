@@ -2,10 +2,10 @@
 use crate::common::{action, close, damage, scenario, state, unit};
 use battle_core::{
     engine::simulate,
-    expression::{Expression as X, FieldValue, TargetHealthField},
+    expression::{Expression as X, FieldValue, HitValue, TargetHealthField},
     mechanics::attributes::Attribute,
     model::*,
-    modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    modifiers::{HitFilter, HitStat, ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
 fn constant(value: f64) -> X {
@@ -102,4 +102,156 @@ fn holder_conversions_recheck_each_recipient_and_count_only_living_opponents() {
     let r = simulate(&s, 1).unwrap();
     // 第一次命中时有两个敌人。换人后只剩一个，生命超过阈值后再加一份。
     close(state(&r, c).hp, 1000. - 40. - 20. - 30.);
+}
+
+fn hit_scene(value: X) -> Scenario {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 125.)],
+        vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    s.waves[0][1].initial_hp = 500.;
+    s.mechanics.modifier_definitions.insert(
+        "bonus".into(),
+        ModifierDefinition {
+            lifetime: None,
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 2,
+            properties: vec![PropertyChange {
+                property: Property::HitBonus {
+                    filter: HitFilter::Any,
+                    stat: HitStat::Damage,
+                },
+                value,
+            }],
+        },
+    );
+    s.allies[0].actions = vec![action(
+        "strike",
+        vec![
+            Effect::AddModifier {
+                id: "bonus".into(),
+                stacks: constant(2.),
+                target: Target::SelfUnit,
+            },
+            damage(100., Target::AllEnemies),
+            damage(100., Target::AllEnemies),
+        ],
+    )];
+    s
+}
+
+#[test]
+fn hit_conditions_short_circuit_and_recheck_each_target_after_damage() {
+    let s = hit_scene(X::When {
+        condition: Box::new(Condition::All {
+            conditions: vec![
+                Condition::Compare {
+                    left: X::Hit {
+                        field: HitValue::Stacks,
+                    },
+                    comparison: Comparison::Equal,
+                    right: constant(2.),
+                },
+                Condition::Compare {
+                    left: X::TargetHealth {
+                        target: Target::ContextTarget,
+                        field: TargetHealthField::Hp,
+                    },
+                    comparison: Comparison::Greater,
+                    right: constant(700.),
+                },
+                Condition::Any {
+                    conditions: vec![
+                        Condition::Not {
+                            condition: Box::new(Condition::Slowed {
+                                target: Target::ContextTarget,
+                            }),
+                        },
+                        Condition::Compare {
+                            left: X::Divide {
+                                left: Box::new(constant(1.)),
+                                right: Box::new(constant(0.)),
+                            },
+                            comparison: Comparison::Greater,
+                            right: constant(0.),
+                        },
+                    ],
+                },
+            ],
+        }),
+        value: Box::new(X::Multiply {
+            left: Box::new(X::attribute(Attribute::Speed).capped_steps(
+                100,
+                std::num::NonZeroU16::new(10).unwrap(),
+                3,
+            )),
+            right: Box::new(constant(0.5)),
+        }),
+    });
+    let result = simulate(&s, 1).unwrap();
+    // 首个目标首击吃到两档、两层加成，第二击恰好落在严格阈值上。
+    close(state(&result, UnitId(1)).hp, 600.);
+    close(state(&result, UnitId(2)).hp, 300.);
+}
+
+#[test]
+fn hit_expressions_reject_ambient_targets_and_defaulted_variables() {
+    for (value, message) in [
+        (
+            X::TargetEnergy {
+                target: Target::AbilityTarget,
+            },
+            "unsupported hit target",
+        ),
+        (
+            X::VariableOrDefault {
+                key: "fallback".into(),
+                default: 1.,
+            },
+            "unsupported expression",
+        ),
+        (
+            X::When {
+                condition: Box::new(Condition::InAction),
+                value: Box::new(constant(1.)),
+            },
+            "unsupported condition",
+        ),
+        (
+            X::When {
+                condition: Box::new(Condition::Any {
+                    conditions: vec![
+                        Condition::All { conditions: vec![] },
+                        Condition::HasModifier {
+                            id: "named".into(),
+                            target: Target::ContextTarget,
+                        },
+                    ],
+                }),
+                value: Box::new(constant(1.)),
+            },
+            "unsupported condition",
+        ),
+    ] {
+        let mut s = hit_scene(value);
+        // 即便没有施加该状态，也必须在建场时拒绝隐藏在短路分支里的非法读取。
+        s.allies[0].actions[0].effects = vec![damage(10., Target::AllEnemies)];
+        let error = simulate(&s, 1).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+    assert!(X::Hit {
+        field: HitValue::Stacks
+    }
+    .evaluate(&|_| None)
+    .is_err());
+}
+
+#[test]
+fn complete_steps_clamp_below_base_and_above_cap() {
+    let step = std::num::NonZeroU16::new(10).unwrap();
+    for (speed, expected) in [(90., 0.), (109.99, 0.), (110., 1.), (150., 3.)] {
+        let steps = constant(speed).capped_steps(100, step, 3);
+        close(steps.evaluate(&|_| None).unwrap(), expected);
+    }
 }

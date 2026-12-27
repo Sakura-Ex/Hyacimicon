@@ -55,33 +55,71 @@ impl<F: DamageFormula> State<'_, F> {
             })
             .count()
     }
-    pub(in crate::engine) fn current_action_slot(&self) -> f64 {
+    pub(in crate::engine) fn current_action_identity(&self) -> f64 {
         self.current_action
-            .and_then(|a| a.slot)
-            .map_or(0., |slot| (slot.0 + 1) as f64)
-    }
-    pub(in crate::engine) fn current_enhanced_basic(&self) -> bool {
-        self.current_action.is_some_and(|a| {
-            a.kind == ActionKind::Basic
-                && self
-                    .profile(a.actor)
-                    .is_some_and(|p| p.enhanced_basics.contains(&a.definition.id))
-        })
+            .map_or(0., |a| f64::from(a.profile.identity))
     }
 
-    /// 优先使用场景声明，再查已绑定的单体目标和队伍支援动作。攻击的附带治疗不改变主要目标。
+    pub(in crate::engine) fn current_enhanced_basic(&self) -> bool {
+        self.current_action
+            .is_some_and(|a| a.profile.enhanced_basic)
+    }
+
     pub(in crate::engine) fn current_audience(&self) -> Option<SkillAudience> {
         let a = self.current_action?;
-        if let Some(explicit) = self
-            .profile(a.actor)
-            .and_then(|p| p.audiences.get(&a.definition.id))
-        {
-            return Some(*explicit);
+        Some(match a.profile.audience {
+            Audience::Fixed(value) => value,
+            Audience::BoundOr(fallback) => {
+                if self
+                    .bound_target
+                    .is_some_and(|i| self.units[i.index()].ally == self.units[a.actor.index()].ally)
+                {
+                    SkillAudience::SingleAlly
+                } else {
+                    fallback
+                }
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ActionProfile {
+    identity: u32,
+    audience: Audience,
+    enhanced_basic: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Audience {
+    Fixed(SkillAudience),
+    /// 分段施放时主目标可能变化，查询时再判断阵营。
+    BoundOr(SkillAudience),
+}
+
+impl ActionProfile {
+    pub(in crate::engine) fn bind(
+        action: &Action,
+        profile: Option<&BattleProfile>,
+        friendly: bool,
+        identity: u32,
+    ) -> Self {
+        let audience = match profile.and_then(|p| p.audiences.get(&action.id)) {
+            Some(&value) => Audience::Fixed(value),
+            None if friendly => Audience::Fixed(SkillAudience::SingleAlly),
+            None => Audience::infer(&action.effects),
+        };
+        Self {
+            identity,
+            audience,
+            enhanced_basic: action.kind == ActionKind::Basic
+                && profile.is_some_and(|p| p.enhanced_basics.contains(&action.id)),
         }
-        if a.slot.is_some_and(|id| self.targets_allies(a.actor, id)) {
-            return Some(SkillAudience::SingleAlly);
-        }
-        let effects = &a.definition.effects;
+    }
+}
+
+impl Audience {
+    fn infer(effects: &[Effect]) -> Self {
         if effects.iter().any(|e| {
             targets::direct_attack_target(e).is_some()
                 || matches!(
@@ -92,7 +130,7 @@ impl<F: DamageFormula> State<'_, F> {
                         | Effect::PreselectedVolley { .. }
                 )
         }) {
-            return Some(SkillAudience::Opponent);
+            return Self::Fixed(SkillAudience::Opponent);
         }
         if effects.iter().any(|e| {
             matches!(
@@ -111,20 +149,101 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             )
         }) {
-            return Some(SkillAudience::Team);
+            return Self::Fixed(SkillAudience::Team);
         }
-        if self
-            .bound_target
-            .is_some_and(|i| self.units[i.index()].ally == self.units[a.actor.index()].ally)
-        {
-            return Some(SkillAudience::SingleAlly);
+        Self::BoundOr(
+            if effects
+                .iter()
+                .any(|e| support_target(e) == Some(Target::SelfUnit))
+            {
+                SkillAudience::Caster
+            } else {
+                SkillAudience::Opponent
+            },
+        )
+    }
+}
+
+/// 没有普通动作槽的传统召唤物和心控动作，在建场时绑定事件名和动作分类。
+#[derive(Default)]
+pub(in crate::engine) struct ActionProfiles {
+    controls: Vec<Option<(ActionProfile, Option<EventNameId>)>>,
+    summons: Vec<SummonProfile>,
+}
+struct SummonProfile {
+    owner: UnitId,
+    original: ActionProfile,
+    transformed: ActionProfile,
+    event_name: Option<EventNameId>,
+}
+
+impl ActionProfiles {
+    pub(in crate::engine) fn bind(
+        units: &[state::CombatUnit<'_>],
+        rules: &Mechanics,
+        events: &EventNames<'_>,
+        mut ids: std::ops::RangeFrom<u32>,
+    ) -> Self {
+        let mut result = Self::default();
+        if let Some(c) = &rules.mind_control {
+            let event_name = events.lookup(&c.action.id);
+            result.controls.extend(units.iter().map(|unit| {
+                (!unit.ally).then(|| {
+                    (
+                        ActionProfile::bind(
+                            &c.action,
+                            rules.battle_profiles.get(&unit.spec.rule_id),
+                            false,
+                            ids.next().unwrap(),
+                        ),
+                        event_name,
+                    )
+                })
+            }));
         }
-        if effects
-            .iter()
-            .any(|e| support_target(e) == Some(Target::SelfUnit))
-        {
-            return Some(SkillAudience::Caster);
+        // 受控召唤物会在变身时移交给实体，实体没有独立资料时沿用主人资料。
+        for summon in &rules.traditional_summons {
+            let owner = summon.owner;
+            let action = &summon.action;
+            let identity = ids.next().unwrap();
+            let original =
+                ActionProfile::bind(action, rules.battle_profiles.get(&owner), false, identity);
+            let transformed = rules
+                .transformations
+                .get(&owner)
+                .and_then(|form| rules.battle_profiles.get(&form.entity_id))
+                .map_or(original, |profile| {
+                    ActionProfile::bind(action, Some(profile), false, identity)
+                });
+            result.summons.push(SummonProfile {
+                owner,
+                original,
+                transformed,
+                event_name: events.lookup(&action.id),
+            });
         }
-        Some(SkillAudience::Opponent)
+        result
+    }
+
+    pub(super) fn resolve(
+        &self,
+        unit: &state::CombatUnit<'_>,
+        slot: Option<ActionId>,
+        summon: Option<SummonId>,
+    ) -> (ActionProfile, Option<EventNameId>) {
+        if let Some(id) = slot {
+            let selected = &unit.spec.actions.choices.selections[id.0];
+            (selected.profile, selected.event_name)
+        } else if let Some(id) = summon {
+            let binding = &self.summons[id.0];
+            let profile = if binding.owner == unit.spec.rule_id {
+                binding.original
+            } else {
+                binding.transformed
+            };
+            (profile, binding.event_name)
+        } else {
+            self.controls[unit.spec.rule_id.index()].expect("无槽且非召唤物的动作仅来自心控")
+        }
     }
 }

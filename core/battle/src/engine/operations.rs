@@ -4,6 +4,7 @@ mod inserts;
 mod mind_control;
 pub(super) use mind_control::ControlActions;
 mod profiles;
+pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
 pub(super) use targets::Targets;
@@ -43,6 +44,7 @@ pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
     actor: UnitId,
     by_summon: bool,
+    profile: profiles::ActionProfile,
     slot: Option<ActionId>,
     pub(super) event_name: Option<EventNameId>,
     pub(super) kind: ActionKind,
@@ -1639,10 +1641,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary_target
         };
         let assist = slot.is_some_and(|id| table.choices.assist == Some(id));
-        let event_name = match slot {
-            Some(id) => table.choices.selections[id.0].event_name,
-            None => self.listeners.names.lookup(&action.id),
-        };
+        let (profile, event_name) =
+            self.action_profiles
+                .resolve(&self.units[actor.index()], slot, summon);
         self.bound_target = if segmented
             || mode == CastMode::UntargetedDeathRattle
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
@@ -1672,6 +1673,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             spent_sp: false,
             actor,
             by_summon: summon.is_some(),
+            profile,
             slot,
             event_name,
             kind: action.kind,

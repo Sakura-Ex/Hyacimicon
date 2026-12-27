@@ -191,3 +191,133 @@ fn next_action_ranks_by_remaining_distance_over_speed_after_a_shift() {
     close(state(&r, b).energy, 0.);
     close(state(&r, c).energy, 7.);
 }
+
+#[test]
+fn summon_uses_its_own_audience_and_never_inherits_the_owners_basic_slot() {
+    let owner = UnitId(0);
+    let mut s = scenario(vec![unit(owner, 50.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    let mut profile = BattleProfile::new(1, None, Element::Ice);
+    profile.enhanced_basics.push("shared".into());
+    profile
+        .audiences
+        .insert("shared".into(), SkillAudience::Team);
+    s.mechanics.battle_profiles.insert(owner, profile);
+    s.allies[0].actions[0].id = "shared".into();
+    let mut strike = action(
+        "shared",
+        vec![
+            check(
+                Condition::Audience {
+                    audience: SkillAudience::Team,
+                },
+                2.,
+            ),
+            check(Condition::EnhancedBasic, 4.),
+        ],
+    );
+    strike.kind = ActionKind::FollowUp;
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "summon".into(),
+        owner,
+        speed: 150.,
+        action: strike,
+    });
+    close(state(&simulate(&s, 42).unwrap(), owner).energy, 2.);
+}
+
+#[test]
+fn phase_replacement_rebinds_the_same_slot_to_the_new_basic() {
+    let (hero, boss) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(hero, 120.)], vec![vec![unit(boss, 100.)]]);
+    s.max_actions = 2;
+    s.allies[0].actions = vec![action(
+        "finish",
+        vec![crate::common::damage(5000., Target::AllEnemies)],
+    )];
+    let mut profile = BattleProfile::new(2, None, Element::Ice);
+    profile.enhanced_basics.push("second".into());
+    profile
+        .audiences
+        .insert("second".into(), SkillAudience::Team);
+    s.mechanics.battle_profiles.insert(boss, profile);
+    s.mechanics.enemy_phases.insert(
+        boss,
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: Some(vec![action(
+                "second",
+                vec![
+                    check(
+                        Condition::Audience {
+                            audience: SkillAudience::Team,
+                        },
+                        2.,
+                    ),
+                    check(Condition::EnhancedBasic, 4.),
+                ],
+            )]),
+            clear_modifiers: false,
+        }],
+    );
+    close(state(&simulate(&s, 42).unwrap(), boss).energy, 6.);
+}
+
+#[test]
+fn different_tables_do_not_reuse_the_same_slot_as_action_identity() {
+    let (hero, boss) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(hero, 100.)], vec![vec![unit(boss, 120.)]]);
+    s.max_actions = 3;
+    s.allies[0].actions = vec![action(
+        "strike",
+        vec![crate::common::damage(5000., Target::AllEnemies)],
+    )];
+    let identity = X::Field {
+        field: FieldValue::ActionIdentity,
+    };
+    s.mechanics
+        .dynamic_values
+        .insert(boss, [("prior".into(), 0.)].into());
+    s.waves[0][0].actions = vec![action(
+        "first",
+        vec![Effect::SetDynamicValue {
+            key: "prior".into(),
+            target: Target::SelfUnit,
+            value: identity.clone(),
+        }],
+    )];
+    let previous = X::Variable {
+        key: "prior".into(),
+    };
+    s.mechanics.enemy_phases.insert(
+        boss,
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            clear_modifiers: false,
+            actions: Some(vec![action(
+                "second",
+                vec![
+                    check(
+                        Condition::Compare {
+                            left: previous.clone(),
+                            comparison: Comparison::Greater,
+                            right: num(0.),
+                        },
+                        1.,
+                    ),
+                    check(
+                        Condition::Compare {
+                            left: previous,
+                            comparison: Comparison::NotEqual,
+                            right: identity,
+                        },
+                        2.,
+                    ),
+                ],
+            )]),
+        }],
+    );
+    close(state(&simulate(&s, 42).unwrap(), boss).energy, 3.);
+}

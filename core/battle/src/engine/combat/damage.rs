@@ -7,6 +7,17 @@ mod hit;
 mod segment;
 pub(in crate::engine) use segment::DamageBatch;
 
+impl AttackType {
+    /// 原类别或当前来源的别名匹配时，本次命中满足该类别。
+    pub(in crate::engine) fn matches_attack_type(
+        self,
+        alias: Option<Self>,
+        required: Self,
+    ) -> bool {
+        self == required || alias == Some(required)
+    }
+}
+
 enum DamageOrigin {
     Direct,
     Additional {
@@ -317,13 +328,21 @@ impl<F: DamageFormula> State<'_, F> {
                 attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
                 let regarded = self.regarded_hit_attack_type(actor, attack_type);
                 let modifiers = &self.units[actor.index()].modifiers;
+                // 联合攻击会切换攻击帧的来源，动作类别仍归原施放者。
+                let direct_action = self
+                    .current_action
+                    .filter(|_| {
+                        direct
+                            && self.attack.owner == Some(actor)
+                            && self.action_caster() == Some(actor)
+                    })
+                    .map(|a| a.kind);
                 if self.has_slow_crit
                     && can_crit
-                    && direct
-                    && self.attack.owner == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| matches!(a.kind, ActionKind::Skill | ActionKind::Ultimate))
+                    && matches!(
+                        direct_action,
+                        Some(ActionKind::Skill | ActionKind::Ultimate)
+                    )
                     && self.units[victim.index()].modifiers.slowed()
                 {
                     attacker.crit_rate +=
@@ -331,36 +350,13 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_damage +=
                         modifiers.delta(Property::SkillOrUltimateCritDamageAgainstSlowed)?;
                 }
-                if direct
-                    && self.attack.owner == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| a.kind == ActionKind::Skill)
-                {
+                if direct_action == Some(ActionKind::Skill) {
                     attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
                 }
-                let direct_action = self
-                    .current_action
-                    .filter(|_| direct && self.attack.owner == Some(actor))
-                    .map(|a| a.kind);
-                let ultimate =
-                    attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
-                let insert =
-                    attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
+                let ultimate = attack_type.matches_attack_type(regarded, AttackType::Ultimate);
+                let insert = attack_type.matches_attack_type(regarded, AttackType::Insert);
                 attacker.damage_bonus +=
                     modifiers.conditional_damage_bonus(|property| match property {
-                        Property::DamageBonusForAttacks {
-                            basic,
-                            skill,
-                            ultimate: on_ultimate,
-                            insert: on_insert,
-                        } => {
-                            (on_ultimate && ultimate)
-                                || (on_insert && insert)
-                                || (attack_type == AttackType::Direct
-                                    && ((basic && direct_action == Some(ActionKind::Basic))
-                                        || (skill && direct_action == Some(ActionKind::Skill))))
-                        }
                         Property::DamageBonusAgainstDot(element) => {
                             self.units[victim.index()].modifiers.has_dot(element)
                         }
@@ -432,24 +428,29 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .source_delta(Property::HitBaseFromSource, actor)
                 };
-                let (mut input, retention) =
-                    self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
-                if attack_type == AttackType::Elation {
-                    input.vulnerability += self.units[victim.index()]
-                        .modifiers
-                        .delta(Property::ElationVulnerability)?;
-                }
                 let received_follow_up = insert || self.implicit_follow_up(actor);
-                if received_follow_up {
-                    let target = &self.units[victim.index()].modifiers;
-                    input.vulnerability += target.delta(Property::InsertVulnerability)?;
-                    input.crit_damage += target.delta(Property::InsertCritDamageTaken)?;
-                }
-                if ultimate {
-                    input.vulnerability += self.units[victim.index()]
-                        .modifiers
-                        .delta(Property::UltimateVulnerability)?;
-                }
+                let recipient_input = |state: &Self, target: UnitId| -> Result<_, String> {
+                    let (mut input, retention) = state.hit_input(
+                        Some(actor),
+                        target,
+                        base,
+                        &attacker,
+                        state.damage_element,
+                    )?;
+                    let recipient = &state.units[target.index()].modifiers;
+                    if attack_type == AttackType::Elation {
+                        input.vulnerability += recipient.delta(Property::ElationVulnerability)?;
+                    }
+                    if received_follow_up {
+                        input.vulnerability += recipient.delta(Property::InsertVulnerability)?;
+                        input.crit_damage += recipient.delta(Property::InsertCritDamageTaken)?;
+                    }
+                    if ultimate {
+                        input.vulnerability += recipient.delta(Property::UltimateVulnerability)?;
+                    }
+                    Ok((input, retention))
+                };
+                let (input, retention) = recipient_input(self, victim)?;
                 let mut result = self.calculate_damage(HitContext {
                     actor,
                     victim,
@@ -468,25 +469,7 @@ impl<F: DamageFormula> State<'_, F> {
                     action,
                     &mut result,
                     |state, target, hit| {
-                        let (mut input, retention) = state.hit_input(
-                            Some(actor),
-                            target,
-                            base,
-                            &attacker,
-                            state.damage_element,
-                        )?;
-                        if received_follow_up {
-                            let recipient = &state.units[target.index()].modifiers;
-                            input.vulnerability +=
-                                recipient.delta(Property::InsertVulnerability)?;
-                            input.crit_damage +=
-                                recipient.delta(Property::InsertCritDamageTaken)?;
-                        }
-                        if ultimate {
-                            input.vulnerability += state.units[target.index()]
-                                .modifiers
-                                .delta(Property::UltimateVulnerability)?;
-                        }
+                        let (input, retention) = recipient_input(state, target)?;
                         // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
                         let crit = if hit.critical {
                             1. + input.crit_damage
