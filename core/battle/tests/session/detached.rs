@@ -118,3 +118,24 @@ fn redirected_skill_falls_back_when_the_last_detached_enemy_leaves() {
     close(state(&r, UnitId(2)).hp, 800.);
     close(state(&r, UnitId(3)).hp, 1000.);
 }
+
+#[test]
+fn redirected_skill_checks_marks_in_the_destination_formation() {
+    let mut s = scene();
+    s.allies[0].stats.speed = 10.;
+    let mut mark = war_buff(&mut s, "aim", &[]);
+    if let Effect::AddModifier { target, .. } = &mut mark {
+        *target = Target::AllEnemies;
+    }
+    let mut hit = action("shot", vec![damage(80., Target::AbilityTarget)]);
+    hit.kind = ActionKind::Skill;
+    let mut prepare = action("prepare", vec![mark]);
+    prepare.kind = ActionKind::Skill;
+    s.allies[1].actions = vec![hit, prepare];
+    s.mechanics
+        .required_enemy_marks
+        .insert(UnitId(1), [("shot".into(), "aim".into())].into());
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 920.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+}

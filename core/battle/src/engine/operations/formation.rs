@@ -69,7 +69,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.selectable_for(actor, i, kind)
     }
 
-    pub(super) fn selectable_for(
+    pub(in crate::engine) fn selectable_for(
         &self,
         actor: UnitId,
         i: UnitId,

@@ -82,3 +82,24 @@ fn controlled_holder_can_attack_opposing_side() {
     let r = simulate(&s, 1).unwrap();
     close(state(&r, UnitId(1)).hp, 950.);
 }
+
+#[test]
+fn replacement_still_requires_its_enemy_mark() {
+    let mut s = scene();
+    s.max_actions = 1;
+    mark(&mut s, "replace");
+    let mut fallback = action("fallback", vec![damage(10., Target::AllEnemies)]);
+    fallback.kind = ActionKind::Skill;
+    s.allies[0].actions = vec![
+        action("new", vec![damage(40., Target::AbilityTarget)]),
+        fallback,
+    ];
+    s.mechanics
+        .action_replacements
+        .insert("replace".into(), vec!["new".into()]);
+    s.mechanics
+        .required_enemy_marks
+        .insert(UnitId(0), [("new".into(), "replace".into())].into());
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 990.);
+}

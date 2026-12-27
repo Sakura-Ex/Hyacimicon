@@ -177,7 +177,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let replay = request.target_policy == state::TargetPolicy::ReplayUltimate;
         if replay {
             primary = primary.filter(|&i| {
-                self.state.selectable(actor, i) && self.state.accepts_primary(actor, action, i)
+                self.state.selectable_for(actor, i, Some(skill.kind))
+                    && self.state.accepts_primary(actor, action, i)
             });
         }
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
@@ -219,7 +220,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             .is_some();
         if !reselect
             && primary.is_some_and(|i| {
-                !self.state.selectable(actor, i)
+                !self.state.selectable_for(actor, i, Some(skill.kind))
                     || (marked && !self.state.accepts_primary(actor, action, i))
             })
         {
@@ -249,7 +250,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         // 先核对执行资格，作废的请求不推进随机流。
         if reselect
             && !primary.is_some_and(|i| {
-                self.state.is_primary_enemy(actor, i)
+                self.state.units[actor.index()].ally != self.state.units[i.index()].ally
+                    && self.state.selectable_for(actor, i, Some(skill.kind))
                     && (!marked || self.state.accepts_primary(actor, action, i))
             })
         {

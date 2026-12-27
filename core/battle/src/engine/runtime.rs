@@ -57,7 +57,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn accepts_primary(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
         let selection = self.selection(actor, id);
         if let Some(mark) = selection.required_enemy_mark {
-            return self.is_primary_enemy(actor, target)
+            let caster = &self.units[actor.index()];
+            return caster.ally != self.units[target.index()].ally
+                && self.selectable_for(actor, target, Some(caster.spec.actions.get(id).kind))
                 && self.units[target.index()].modifiers.has_source(mark, actor);
         }
         let front_only = self.front_only(actor, id);
@@ -119,9 +121,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })
             });
             if let Some(names) = active {
-                return names.contains(&action.id) && self.action_modifier_allows(actor, id);
-            }
-            if rules.values().any(|names| names.contains(&action.id)) {
+                if !names.contains(&action.id) {
+                    return false;
+                }
+            } else if rules.values().any(|names| names.contains(&action.id)) {
                 return false;
             }
         }
@@ -167,7 +170,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 返回当前动作可选的首个已标记敌人，手动和自动选人共用资格判断。
     pub(super) fn marked_enemy(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
-        self.candidates(actor, !self.units[actor.index()].ally)
+        self.field
+            .side(!self.units[actor.index()].ally)
+            .iter()
+            .copied()
             .find(|&i| self.accepts_primary(actor, id, i))
     }
 
