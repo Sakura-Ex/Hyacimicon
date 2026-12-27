@@ -369,6 +369,8 @@ pub enum Effect {
     },
     /// 重放当前施放者的终结技。无法重放时改为请求额外回合。
     ReplayUltimateOrExtraTurn,
+    /// 在 `BeforeActionCopy` 窗口请求复制当前动作。多个请求合并为一次，副本不再开启复制窗口。
+    CopyAction,
     /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
     ElationAdditionalDamage {
         element: crate::elements::Element,
@@ -1431,6 +1433,8 @@ pub enum Condition {
     },
     /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
     ExtraSkill,
+    /// 当前正在执行复制得到的动作。用于区分副本和随后执行的原动作。
+    CopiedAction,
     /// 对单个条件取反。
     Not {
         /// 决定执行分支的条件。

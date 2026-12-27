@@ -190,7 +190,7 @@ impl<F: DamageFormula> State<'_, F> {
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
         ) && !self.targets_allies(actor, id)
             && self.accepts_primary(actor, id, source)
-            && bound_enemy_hit(&action.effects, 0, false))
+            && enemy_hit(&action.effects, 0, EnemyAim::Taunt))
         .then_some(source)
     }
 
@@ -394,14 +394,48 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     }
 }
 
-/// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
-pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
-    bound_enemy_hit(effects, depth, true)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnemyAim {
+    Taunt,
+    Primary,
+    Cast,
 }
 
-fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
+pub(super) fn has_enemy_cast(effects: &[Effect]) -> bool {
+    enemy_hit(effects, 0, EnemyAim::Cast)
+}
+
+fn selects_enemy(effect: &Effect) -> bool {
+    let target = match effect {
+        Effect::DynamicBounce { .. }
+        | Effect::WithScoredEnemy { .. }
+        | Effect::WithEnemyTargets { .. }
+        | Effect::SelectNextEnemy { .. } => return true,
+        Effect::AddModifier { target, .. }
+        | Effect::Chance { target, .. }
+        | Effect::AdditionalDamage { target, .. } => Some(*target),
+        _ => direct_attack_target(effect),
+    };
+    matches!(
+        target,
+        Some(
+            Target::AllEnemies
+                | Target::EnemyLowestHp
+                | Target::EnemyRandomTaunt
+                | Target::EnemyRandomUniform
+        )
+    )
+}
+
+/// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
+pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
+    enemy_hit(effects, depth, EnemyAim::Primary)
+}
+
+fn enemy_hit(effects: &[Effect], depth: usize, aim: EnemyAim) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
+            effect if aim == EnemyAim::Cast && selects_enemy(effect) => true,
             Effect::WithScoredEnemy { manual: true, .. } => true,
             Effect::DynamicBounce {
                 selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,
@@ -414,7 +448,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                         ..
                     },
                 ..
-            } => include_area,
+            } => aim != EnemyAim::Taunt,
             Effect::AddModifier {
                 target: Target::AbilityTarget,
                 ..
@@ -495,9 +529,13 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 then_effects,
                 else_effects,
                 ..
-            } => {
-                bound_enemy_hit(then_effects, depth + 1, include_area)
-                    && bound_enemy_hit(else_effects, depth + 1, include_area)
+            } => enemy_hit(then_effects, depth + 1, aim) && enemy_hit(else_effects, depth + 1, aim),
+            Effect::Repeat { effects, .. }
+            | Effect::Chance { effects, .. }
+            | Effect::DynamicChance { effects, .. }
+                if aim == EnemyAim::Cast =>
+            {
+                enemy_hit(effects, depth + 1, aim)
             }
             Effect::PreselectedVolley {
                 opening: effects, ..
@@ -508,9 +546,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             | Effect::AttackInstance { effects }
             | Effect::LinkedAttackInstance { effects, .. }
             | Effect::AttackSegment { effects }
-            | Effect::WithAttackTypeAlias { effects, .. } => {
-                bound_enemy_hit(effects, depth + 1, include_area)
-            }
+            | Effect::WithAttackTypeAlias { effects, .. } => enemy_hit(effects, depth + 1, aim),
             _ => false,
         })
 }

@@ -137,8 +137,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<bool, String> {
         // 濒死回调内本人仍持有状态，和 state_targets 对零血实例的写入范围一致。
         if *target == Target::SelfUnit
-            && self.units[actor.index()].pending_zero
-            && self.event.target == Some(actor)
+            && (self.away_during_form(actor)
+                || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
         {
             return Ok(matches(&self.units[actor.index()]));
         }
@@ -529,7 +529,11 @@ impl<F: DamageFormula> State<'_, F> {
                 let r = self.evaluate(actor, right)?;
                 compare(l, *comparison, r)
             }
-            Condition::CanSummonEnemy{capacity}=>self.enemy_reserve(actor,*capacity).is_some(), Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::CanSummonEnemy { capacity } => self.enemy_reserve(actor, *capacity).is_some(),
+            Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::CopiedAction => self
+                .current_action
+                .is_some_and(|a| a.mode == CastMode::Copy),
             Condition::ExtraSkill => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::ExtraSkill),

@@ -91,9 +91,10 @@ impl<F: DamageFormula> State<'_, F> {
             BattleEvent::EnemyEntered
             | BattleEvent::BreakEnded
             | BattleEvent::ToughnessRecovered => subject,
-            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
-                self.bound_target
-            }
+            BattleEvent::BeforeActionCopy
+            | BattleEvent::ActionStart
+            | BattleEvent::BeforeSkillUse
+            | BattleEvent::ActionEnd => self.bound_target,
             _ => None,
         };
         self.dispatch_event(

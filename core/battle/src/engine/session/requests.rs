@@ -96,7 +96,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(true);
         }
         if selected.is_some() {
-            // 成功的预选沿用付款后的余额。作废时记录未付款的余额。
             trace!(
                 self.state,
                 "extra_turn_start",
@@ -187,9 +186,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         }
         let mut mode = match request.kind {
-            RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
-                CastMode::Normal
-            }
+            RequestKind::Ultimate | RequestKind::FollowUp => CastMode::Normal,
+            RequestKind::ExtraTurn => CastMode::ExtraTurn(None),
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
             RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
@@ -280,13 +278,10 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn
         );
         if inserted {
-            if mode != CastMode::FreeUltimate {
-                let paid = self.state.pay(actor, skill, mode);
-                mode = if request.kind == RequestKind::ExtraTurn {
-                    CastMode::ExtraTurn(Some(paid))
-                } else {
-                    CastMode::Prepaid(paid)
-                };
+            if request.kind == RequestKind::Ultimate
+                && !matches!(skill.kind, ActionKind::Basic | ActionKind::Skill)
+            {
+                mode = CastMode::Prepaid(self.state.pay(actor, skill, mode));
             }
             trace!(
                 self.state,

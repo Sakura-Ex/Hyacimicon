@@ -1174,3 +1174,60 @@ fn replacing_a_phase_allows_a_new_ultimate_in_the_same_slot() {
     };
     close(state(r, UnitId(0)).hp, 900.);
 }
+
+#[test]
+fn a_modifier_on_the_enemy_can_clear_its_absent_casters_own_status() {
+    use battle_core::modifiers::{ModifierDefinition, StackMode};
+    for remove in [false, true] {
+        let mut s = single_turn_form();
+        let owner = UnitId(0);
+        let form = s.mechanics.transformations.get_mut(&owner).unwrap();
+        form.entity_actions[0].effects = vec![damage(10., Target::AllEnemies)];
+        form.entity_actions[1].effects = vec![damage(10., Target::AllEnemies)];
+        for key in ["watch", "temporary"] {
+            s.mechanics.modifier_definitions.insert(
+                key.into(),
+                ModifierDefinition {
+                    properties: vec![],
+                    max_stacks: 1,
+                    stack_mode: StackMode::ReplaceBySource,
+                    lifetime: None,
+                },
+            );
+        }
+        let add = |key: &str, target| Effect::AddModifier {
+            id: key.into(),
+            stacks: Expression::Constant { value: 1. },
+            target,
+        };
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::BattleStart,
+            vec![add("watch", Target::AllEnemies)],
+        ));
+        let mut effects = vec![add("temporary", Target::SelfUnit)];
+        if remove {
+            effects.push(Effect::RemoveModifier {
+                id: "temporary".into(),
+                from_any_source: false,
+                target: Target::SelfUnit,
+            });
+        }
+        s.mechanics.modifier_triggers.insert(
+            "watch".into(),
+            vec![ModifierTrigger {
+                event: BattleEvent::AfterBeingAttacked,
+                effects,
+            }],
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, owner).absent);
+        assert_eq!(
+            state(&r, owner)
+                .modifiers
+                .iter()
+                .any(|m| m.id == "temporary"),
+            !remove
+        );
+    }
+}

@@ -1,0 +1,148 @@
+//! 独立验证复制窗口、目标重选、动作额度和费用。
+use crate::common::{action, close, damage, scenario, state, unit};
+use battle_core::{
+    engine::{simulate, BattleSession},
+    model::*,
+};
+const ACTOR: UnitId = UnitId(0);
+const FIRST: UnitId = UnitId(1);
+const SECOND: UnitId = UnitId(2);
+fn scene() -> Scenario {
+    scene_with(vec![Effect::CopyAction, Effect::CopyAction])
+}
+fn scene_with(window: Vec<Effect>) -> Scenario {
+    let mut s = scenario(
+        vec![unit(ACTOR, 100.)],
+        vec![vec![unit(FIRST, 1.), unit(SECOND, 1.)]],
+    );
+    s.ally_skill_points.initial = 1;
+    s.max_actions = 2;
+    s.max_av = 110.;
+    let mut skill = action(
+        "strike",
+        vec![Effect::Conditional {
+            condition: Condition::CopiedAction,
+            then_effects: vec![damage(7., Target::AbilityTarget)],
+            else_effects: vec![damage(50., Target::AbilityTarget)],
+        }],
+    );
+    skill.kind = ActionKind::Skill;
+    skill.sp_cost = 1;
+    skill.energy_gain = 10.;
+    s.allies[0].actions = vec![skill];
+    s.mechanics
+        .register_trigger(Trigger::new(ACTOR, BattleEvent::BeforeActionCopy, window));
+    s
+}
+#[test]
+fn requests_coalesce_and_only_original_pays() {
+    let r = simulate(&scene(), 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, ACTOR).energy, 20.);
+    assert_eq!(r.ally_skill_points, 0);
+    close(state(&r, FIRST).hp + state(&r, SECOND).hp, 1943.);
+}
+#[test]
+fn lethal_copy_precedes_original_and_rebinds_the_survivor() {
+    let mut s = scene();
+    s.waves[0][0].initial_hp = 5.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, FIRST).hp, 0.);
+    close(state(&r, SECOND).hp, 950.);
+}
+#[test]
+fn self_target_actions_do_not_open_the_copy_window() {
+    let mut s = scene();
+    s.mechanics
+        .self_target_actions
+        .insert(ACTOR, ["strike".into()].into());
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 1);
+    close(state(&r, ACTOR).energy, 10.);
+    s.mechanics
+        .self_target_actions
+        .insert(ACTOR, ["missing".into()].into());
+    assert!(BattleSession::new(&s, 42).is_err());
+}
+#[test]
+fn copy_effect_outside_the_window_is_rejected() {
+    let mut s = scene();
+    s.allies[0].actions[0].effects = vec![Effect::CopyAction];
+    assert!(simulate(&s, 42).is_err());
+}
+
+fn debit() -> Effect {
+    Effect::SkillPoints {
+        amount: battle_core::expression::Expression::Constant { value: -1. },
+    }
+}
+#[test]
+fn an_unpaid_action_cannot_overdraw_after_a_listener_without_a_copy() {
+    let mut s = scene_with(vec![debit()]);
+    s.max_av = 101.;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 0);
+    assert_eq!(r.actions, 0);
+    close(state(&r, ACTOR).energy, 0.);
+    close(state(&r, FIRST).hp, 1000.);
+}
+#[test]
+fn copied_preselected_and_interactive_extra_turns_pay_only_when_the_original_runs() {
+    for limit in [1, 2] {
+        for selected in [true, false] {
+            let mut s = scene();
+            s.max_actions = limit;
+            s.max_av = 50.;
+            let extra = if selected {
+                Effect::Request {
+                    kind: RequestKind::ExtraTurn,
+                    action: Some("strike".into()),
+                    target: Target::SelfUnit,
+                }
+            } else {
+                Effect::RequestExtraTurn {
+                    priority: InsertActionPriority::Normal,
+                }
+            };
+            s.mechanics.register_trigger(Trigger::new(
+                ACTOR,
+                BattleEvent::BattleStart,
+                vec![extra],
+            ));
+            s.mechanics.register_trigger(Trigger::new(
+                ACTOR,
+                BattleEvent::SkillPointsSpent,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 5.,
+                }],
+            ));
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.actions, limit, "preselected={selected}");
+            assert_eq!(
+                r.ally_skill_points,
+                if limit == 1 { 1 } else { 0 },
+                "limit={limit} preselected={selected}"
+            );
+            close(state(&r, ACTOR).energy, if limit == 1 { 10. } else { 25. });
+        }
+    }
+}
+#[test]
+fn repeating_an_enemy_hit_preserves_copy_eligibility() {
+    for repeat in [false, true] {
+        let mut s = scene();
+        let hit = damage(7., Target::EnemyLowestHp);
+        s.allies[0].actions[0].effects = if repeat {
+            vec![Effect::Repeat {
+                count: battle_core::expression::Expression::Constant { value: 1. },
+                effects: vec![hit],
+            }]
+        } else {
+            vec![hit]
+        };
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 2, "repeat={repeat}");
+        close(state(&r, FIRST).hp + state(&r, SECOND).hp, 1986.);
+    }
+}

@@ -32,6 +32,7 @@ macro_rules! unit_rule_fields {
             dynamic_values,
             variable_keys,
             ally_target_actions,
+            self_target_actions,
             request_only_actions,
             ally_preferences,
             ally_action_rules,

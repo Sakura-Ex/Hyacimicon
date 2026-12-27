@@ -41,6 +41,7 @@ pub(super) struct Selection<'a> {
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub friendly: bool,
+    pub enemy_cast: bool,
     pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
     pub preference: Option<&'a AllyPreference>,
     pub bonuses: Vec<(ModifierId, f64, f64)>,
@@ -285,6 +286,12 @@ impl<'a> ActionTable<'a> {
                     .map(modifier)
                     .transpose()?,
                 strong: strong.is_some(),
+                enemy_cast: matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                    && !m
+                        .self_target_actions
+                        .get(&owner)
+                        .is_some_and(|actions| actions.contains(&a.id))
+                    && a.has_enemy_target(),
                 friendly: m
                     .ally_target_actions
                     .get(&owner)

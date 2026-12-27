@@ -266,6 +266,16 @@ pub enum Property {
     DefenseIgnorePerWeakness,
     /// 战技直接命中的暴击伤害加成。
     SkillCritDamage,
+    /// 普攻直接命中额外获得的暴击伤害。
+    BasicCritDamage,
+    /// 普攻直接命中的额外抗性穿透。
+    BasicResistancePenetration,
+    /// 战技直接命中的额外抗性穿透。
+    SkillResistancePenetration,
+    /// 普攻直接命中的额外防御无视比例。
+    BasicDefenseIgnore,
+    /// 战技直接命中的额外防御无视比例。
+    SkillDefenseIgnore,
     /// 追加攻击命中时额外计入增伤。
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。

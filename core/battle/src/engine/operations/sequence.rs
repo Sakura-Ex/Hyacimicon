@@ -150,7 +150,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, Some(action), None, mode, None)?;
+        if !self.begin_action(actor, skill, Some(action), None, mode, None)? {
+            return Ok(());
+        }
         self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_sequence(Segment {
             actor,
@@ -253,7 +255,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rule: BoundCombo<'a>,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, Some(action), None, mode, primary)?;
+        if !self.begin_action(actor, skill, Some(action), None, mode, primary)? {
+            return Ok(());
+        }
         self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_combo(
             Segment {
