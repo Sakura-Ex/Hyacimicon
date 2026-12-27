@@ -15,7 +15,7 @@ pub(in crate::light_cones) fn share_matching_element(
                 vec![
                     hit_change(
                         HitFilter::Element(element),
-                        HitCondition::Always,
+                        num(1.),
                         HitStat::Damage,
                         matching_damage,
                     ),

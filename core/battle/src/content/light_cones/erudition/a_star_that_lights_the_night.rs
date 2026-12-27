@@ -21,13 +21,13 @@ pub(in crate::light_cones) fn stack_assist_damage(
                 vec![
                     hit_change(
                         HitFilter::Assist,
-                        HitCondition::Always,
+                        num(1.),
                         HitStat::Damage,
                         assist_per_stack,
                     ),
                     hit_change(
-                        HitFilter::Ultimate,
-                        HitCondition::StacksAtLeast(ticks(ultimate_threshold)?),
+                        ULTIMATE,
+                        hit_count_at_least(HitValue::Stacks, ticks(ultimate_threshold)?),
                         HitStat::Damage,
                         ultimate_per_stack,
                     ),

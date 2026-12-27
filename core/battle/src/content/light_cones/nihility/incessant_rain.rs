@@ -9,7 +9,7 @@ pub(in crate::light_cones) fn apply_aether_code(
     Some(vec![
         passive(vec![hit_change(
             HitFilter::Any,
-            HitCondition::DebuffsAtLeast(debuff_threshold),
+            hit_count_at_least(HitValue::DebuffCount, debuff_threshold),
             HitStat::CritRate,
             crit_rate,
         )]),

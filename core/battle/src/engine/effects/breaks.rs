@@ -285,19 +285,24 @@ impl<F: DamageFormula> State<'_, F> {
                 let prior_broken = unit.toughness_broken;
                 let multi = extra && prior.multiplier > 0.;
                 let loss = left.min(gauge);
-                if !forced
+                // 只有实际扣除的韧性计入攻击。最后一条主韧性要等所有前置回调通过。
+                let count_loss = !forced
                     && self.units[actor.index()].ally != unit.ally
-                    && self.attack.is_current(actor, self.event_depth)
-                {
-                    let total = if let Some(snapshot) = &mut self.attack.snapshot {
-                        &mut snapshot.toughness_loss
-                    } else {
-                        &mut self.attack.opening_toughness_loss
-                    };
-                    *total = finite(*total + loss, "attack toughness loss")?;
-                }
+                    && self.attack.is_current(actor, self.event_depth);
+                let record_loss = |state: &mut Self| -> Result<(), String> {
+                    if count_loss {
+                        let total = if let Some(snapshot) = &mut state.attack.snapshot {
+                            &mut snapshot.toughness_loss
+                        } else {
+                            &mut state.attack.opening_toughness_loss
+                        };
+                        *total = finite(*total + loss, "attack toughness loss")?;
+                    }
+                    Ok(())
+                };
                 left -= loss;
                 if gauge - loss > 8. * f64::EPSILON * reduction.max(gauge) {
+                    record_loss(self)?;
                     let unit = &mut self.units[recipient.index()];
                     if extra {
                         unit.exo.current -= loss;
@@ -318,6 +323,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let unit = &mut self.units[recipient.index()];
                     unit.toughness_bars -= 1;
                     unit.toughness = next;
+                    record_loss(self)?;
                     self.dispatch_event(
                         BattleEvent::ToughnessBarDepleted,
                         Some(recipient.into()),
@@ -327,6 +333,14 @@ impl<F: DamageFormula> State<'_, F> {
                     )?;
                     break;
                 }
+                let same_break = |state: &Self, expected_exo: ExoToughness| {
+                    let unit = &state.units[recipient.index()];
+                    same_target(state)
+                        && unit.toughness_broken == prior_broken
+                        && unit.exo == expected_exo
+                        && unit.toughness == prior_gauge
+                        && (extra || forced || unit.toughness_bars <= 1)
+                };
                 if self.listeners.observes(BattleEvent::BeforeBreak) {
                     self.dispatch_event(
                         BattleEvent::BeforeBreak,
@@ -335,18 +349,13 @@ impl<F: DamageFormula> State<'_, F> {
                         None,
                         context,
                     )?;
-                    let unit = &self.units[recipient.index()];
-                    if !same_target(self)
-                        || unit.toughness_broken != prior_broken
-                        || unit.exo != prior
-                        || unit.toughness != prior_gauge
-                        || (!extra && !forced && unit.toughness_bars > 1)
-                    {
+                    if !same_break(self, prior) {
                         break;
                     }
                 }
                 if extra {
                     self.units[recipient.index()].exo.advance();
+                    record_loss(self)?;
                     if self.listeners.observes(BattleEvent::ExoBreak) {
                         self.dispatch_event(
                             BattleEvent::ExoBreak,
@@ -368,7 +377,10 @@ impl<F: DamageFormula> State<'_, F> {
                             element.name()
                         )
                     })?;
-                    if !self.before_damage_roll(actor, recipient, action, None, false)? {
+                    let expected_exo = self.units[recipient.index()].exo;
+                    if !self.before_damage_roll(actor, recipient, action, None, false)?
+                        || !same_break(self, expected_exo)
+                    {
                         break;
                     }
                     let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
@@ -385,6 +397,7 @@ impl<F: DamageFormula> State<'_, F> {
                     None
                 };
                 if !extra {
+                    record_loss(self)?;
                     let unit = &mut self.units[recipient.index()];
                     unit.exo = ExoToughness::start(&unit.modifiers, unit.max_toughness)?;
                     unit.toughness = 0.;

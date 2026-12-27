@@ -7,6 +7,9 @@ pub(super) use common::*;
 #[path = "shared/counters.rs"]
 mod counters;
 pub(super) use counters::*;
+#[path = "shared/hits.rs"]
+mod hits;
+pub(super) use hits::*;
 #[path = "shared/memory.rs"]
 mod memory;
 pub(super) use memory::*;
@@ -22,12 +25,12 @@ pub(super) use team::*;
 
 pub(super) use crate::{
     elements::{DamageElement, Element},
-    expression::{Expression, FieldValue, TargetHealthField},
+    expression::{Expression, FieldValue, HitValue, TargetHealthField},
     mechanics::attributes::{Attribute, Read},
     model::*,
     modifiers::{
-        HitCondition, HitFilter, HitStat, Lifetime, ModifierDefinition, Property, PropertyChange,
-        StackMode, TickUnit,
+        HitFilter, HitStat, Lifetime, ModifierDefinition, Property, PropertyChange, StackMode,
+        TickUnit,
     },
 };
 pub(super) use ActionKind as Act;
@@ -147,22 +150,6 @@ pub(super) fn constant(property: Property, value: f64) -> PropertyChange {
         property,
         value: Expression::Constant { value },
     }
-}
-
-pub(super) fn hit_change(
-    filter: HitFilter,
-    condition: HitCondition,
-    stat: HitStat,
-    value: f64,
-) -> PropertyChange {
-    constant(
-        Property::HitBonus {
-            filter,
-            condition,
-            stat,
-        },
-        value,
-    )
 }
 
 pub(super) fn count(value: f64) -> Option<u8> {

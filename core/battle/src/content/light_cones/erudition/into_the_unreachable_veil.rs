@@ -20,12 +20,7 @@ pub(in crate::light_cones) fn refund_points_after_ultimate(
             SelfUnit,
             ticks(buff_turns)?,
             vec![constant(
-                P::DamageBonusForAttacks {
-                    basic: false,
-                    skill: true,
-                    ultimate: true,
-                    insert: false,
-                },
+                attack_damage(false, true, true, false),
                 damage_bonus,
             )],
         ),

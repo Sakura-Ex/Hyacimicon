@@ -94,6 +94,8 @@ impl Axis {
 /// 召唤物的局部状态只作用于该轴位，独立于主人的战斗状态。
 #[derive(Clone)]
 pub(in crate::engine) struct SummonAxis<'a> {
+    /// 声明序号。未参战的主人不会创建运行时召唤轴。
+    pub declaration: usize,
     /// 召唤物随变身转移，执行时再核对当前主人的规则编号。
     pub designation: Option<(UnitId, &'a DesignationRules)>,
     pub axis: usize,

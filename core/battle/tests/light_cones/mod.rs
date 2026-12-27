@@ -42,11 +42,14 @@ fn attack_filters_and_rank_params() {
             let [basic, skill, ultimate, insert] = tags;
             assert_eq!(
                 bonus.property,
-                Property::DamageBonusForAttacks {
-                    basic,
-                    skill,
-                    ultimate,
-                    insert,
+                Property::HitBonus {
+                    stat: battle_core::modifiers::HitStat::Damage,
+                    filter: battle_core::modifiers::HitFilter::Attacks {
+                        basic,
+                        skill,
+                        ultimate,
+                        insert,
+                    }
                 }
             );
             let Expression::Constant { value } = bonus.value else {

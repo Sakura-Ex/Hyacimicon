@@ -161,15 +161,7 @@ pub(in crate::light_cones) fn attacks(
     insert: bool,
     amount: f64,
 ) -> PropertyChange {
-    constant(
-        P::DamageBonusForAttacks {
-            basic,
-            skill,
-            ultimate,
-            insert,
-        },
-        amount,
-    )
+    constant(attack_damage(basic, skill, ultimate, insert), amount)
 }
 pub(in crate::light_cones) fn at_count(
     key: &'static str,

@@ -195,14 +195,14 @@ pub mod subscribe_for_more {
                 None,
                 vec![
                     hit_change(
-                        HitFilter::BasicOrSkill,
-                        HitCondition::Always,
+                        BASIC_OR_SKILL,
+                        num(1.),
                         HitStat::Damage,
                         basic_and_skill_damage(rank, [])?,
                     ),
                     hit_change(
-                        HitFilter::BasicOrSkill,
-                        HitCondition::FullEnergy,
+                        BASIC_OR_SKILL,
+                        full_energy(),
                         HitStat::Damage,
                         full_energy_damage(rank, [])? - basic_and_skill_damage(rank, [])?,
                     ),
@@ -304,12 +304,7 @@ pub mod see_you_at_the_end {
 
     pub(crate) fn attack_property(rank: u8) -> Option<PropertyChange> {
         Some(PropertyChange {
-            property: Property::DamageBonusForAttacks {
-                basic: false,
-                skill: true,
-                ultimate: false,
-                insert: true,
-            },
+            property: attack_damage(false, true, false, true),
             value: Expression::Constant {
                 value: skill_and_follow_up_damage(rank, [])?,
             },
@@ -528,7 +523,10 @@ pub mod cruising_in_the_stellar_sea {
                     None,
                     vec![hit_change(
                         HitFilter::Any,
-                        HitCondition::HpAtMost(percent(target_hp_threshold(rank, [])?)?),
+                        hit_hp(
+                            Comparison::LessEqual,
+                            percent(target_hp_threshold(rank, [])?)?,
+                        ),
                         HitStat::CritRate,
                         crit_rate_bonus(rank, [])?,
                     )],

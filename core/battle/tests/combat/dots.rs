@@ -131,6 +131,37 @@ fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
     }
 }
 #[test]
+fn task_formula_dot_refresh_uses_the_new_base_once_per_stack() {
+    use battle_core::{dynamic_scope::DynamicScope, variables::VariableId};
+
+    let mut s = scene();
+    s.max_actions = 1;
+    let scope = DynamicScope::TaskTemplate;
+    let id = VariableId::new(0);
+    let shock = s.mechanics.modifier_definitions.get_mut("shock").unwrap();
+    shock.properties = vec![PropertyChange {
+        property: Property::FormulaDot(Thunder),
+        value: Expression::ScopedVariable { scope, id },
+    }];
+    let cast = |value| Effect::WithDynamicScope {
+        scope,
+        effects: vec![
+            Effect::SetScopedDynamicValue {
+                scope,
+                id,
+                value: Expression::Constant { value },
+            },
+            apply("shock"),
+            detonate(1., Some(Thunder)),
+        ],
+    };
+    s.allies[0].stats.attack = 10.;
+    s.allies[0].actions = vec![action("shock_twice", vec![cast(7.), cast(13.)])];
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, UnitId(3)).hp, 1000. - 7. - 2. * 13.);
+}
+
+#[test]
 fn stacked_and_independent_dots_use_original_sources_and_live_resistance() {
     let mut s = scene();
     s.mechanics
@@ -579,7 +610,7 @@ fn later_dot_callback_cancels_the_prior_lifes_hit_and_share() {
     close(state(&r, UnitId(2)).hp, 985.);
 }
 
-fn install_hit_bonus(s: &mut Scenario, condition: battle_core::modifiers::HitCondition) {
+fn install_hit_bonus(s: &mut Scenario, condition: Condition) {
     use battle_core::modifiers::{HitFilter, HitStat};
     s.mechanics.modifier_definitions.insert(
         "threshold".into(),
@@ -590,10 +621,12 @@ fn install_hit_bonus(s: &mut Scenario, condition: battle_core::modifiers::HitCon
             properties: vec![PropertyChange {
                 property: Property::HitBonus {
                     filter: HitFilter::Any,
-                    condition,
                     stat: HitStat::Damage,
                 },
-                value: Expression::Constant { value: 0.5 },
+                value: Expression::When {
+                    condition: Box::new(condition),
+                    value: Box::new(Expression::Constant { value: 0.5 }),
+                },
             }],
         },
     );
@@ -610,10 +643,19 @@ fn install_hit_bonus(s: &mut Scenario, condition: battle_core::modifiers::HitCon
 
 #[test]
 fn matching_two_dots_counts_once_and_detonation_reads_live_target() {
-    use battle_core::modifiers::HitCondition;
     let mut s = scene();
     s.max_actions = 1;
-    install_hit_bonus(&mut s, HitCondition::EitherDot(Thunder, Wind));
+    install_hit_bonus(
+        &mut s,
+        Condition::Any {
+            conditions: [Thunder, Wind]
+                .map(|element| Condition::HasDot {
+                    element,
+                    target: Target::ContextTarget,
+                })
+                .to_vec(),
+        },
+    );
     s.allies[0].actions = vec![action(
         "test",
         vec![
@@ -629,13 +671,28 @@ fn matching_two_dots_counts_once_and_detonation_reads_live_target() {
 
 #[test]
 fn threshold_is_rechecked_for_each_hit_and_target() {
-    use battle_core::modifiers::HitCondition;
     let mut s = scenario(
         vec![unit(UnitId(0), 100.)],
         vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)]],
     );
     s.max_actions = 1;
-    install_hit_bonus(&mut s, HitCondition::HpAbove(50));
+    install_hit_bonus(
+        &mut s,
+        Condition::Compare {
+            left: Expression::TargetHealth {
+                target: Target::ContextTarget,
+                field: battle_core::expression::TargetHealthField::Hp,
+            },
+            comparison: Comparison::Greater,
+            right: Expression::Multiply {
+                left: Box::new(Expression::TargetHealth {
+                    target: Target::ContextTarget,
+                    field: battle_core::expression::TargetHealthField::MaxHp,
+                }),
+                right: Box::new(Expression::Constant { value: 0.5 }),
+            },
+        },
+    );
     s.waves[0][0].initial_hp = 650.;
     s.waves[0][1].initial_hp = 500.;
     s.allies[0].actions = vec![action(

@@ -15,7 +15,7 @@ pub(in crate::light_cones) fn spend_hunt_stacks(
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: max,
                 lifetime: None,
-                properties: vec![pierce(HitFilter::Ultimate, ignore_per_stack)],
+                properties: vec![pierce(ULTIMATE, ignore_per_stack)],
             },
             None,
         )

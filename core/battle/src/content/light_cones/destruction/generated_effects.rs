@@ -10,12 +10,7 @@ pub mod collapsing_sky {
 
     pub(crate) fn attack_property(rank: u8) -> Option<PropertyChange> {
         Some(PropertyChange {
-            property: Property::DamageBonusForAttacks {
-                basic: true,
-                skill: true,
-                ultimate: false,
-                insert: false,
-            },
+            property: attack_damage(true, true, false, false),
             value: Expression::Constant {
                 value: basic_and_skill_damage(rank, [])?,
             },
@@ -63,7 +58,10 @@ pub mod shattered_home {
                 None,
                 vec![hit_change(
                     HitFilter::Any,
-                    HitCondition::HpAbove(percent(target_hp_threshold(rank, [])?)?),
+                    hit_hp(
+                        Comparison::Greater,
+                        percent(target_hp_threshold(rank, [])?)?,
+                    ),
                     HitStat::Damage,
                     high_hp_damage(rank, [])?,
                 )],
@@ -159,7 +157,7 @@ pub mod a_secret_vow {
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         Some(vec![passive(vec![hit_change(
             HitFilter::Any,
-            HitCondition::HpAtLeastAttacker,
+            hp_at_least_attacker(),
             HitStat::Damage,
             extra_damage(rank, [])?,
         )])])
@@ -225,7 +223,7 @@ pub mod woof_walk_time {
                 None,
                 vec![hit_change(
                     HitFilter::Any,
-                    HitCondition::EitherDot(Element::Physical, Element::Fire),
+                    either_dot(Element::Physical, Element::Fire),
                     HitStat::Damage,
                     damage_to_burning_or_bleeding(rank, [])?,
                 )],
@@ -315,12 +313,7 @@ pub mod a_trail_of_bygone_blood {
 
     pub(crate) fn attack_property(rank: u8) -> Option<PropertyChange> {
         Some(PropertyChange {
-            property: Property::DamageBonusForAttacks {
-                basic: false,
-                skill: true,
-                ultimate: true,
-                insert: false,
-            },
+            property: attack_damage(false, true, true, false),
             value: Expression::Constant {
                 value: skill_and_ultimate_damage(rank, [])?,
             },

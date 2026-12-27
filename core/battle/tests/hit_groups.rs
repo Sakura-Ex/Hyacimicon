@@ -85,18 +85,25 @@ fn critical_damage_from_a_mark_and_defense_ignore_are_local_to_the_hit() {
             StackMode::ReplaceGroup(5),
         ),
     );
-    s.mechanics.modifier_definitions.insert(
-        "pierce".into(),
-        rule(
-            Property::HitBonus {
-                filter: HitFilter::BasicOrUltimate,
-                condition: HitCondition::MarkedByAttacker(5),
-                stat: HitStat::DefenseIgnore,
+    let mut pierce = rule(
+        Property::HitBonus {
+            filter: HitFilter::Attacks {
+                basic: true,
+                skill: false,
+                ultimate: true,
+                insert: false,
             },
-            1.,
-            StackMode::ReplaceBySource,
-        ),
+            stat: HitStat::DefenseIgnore,
+        },
+        1.,
+        StackMode::ReplaceBySource,
     );
+    pierce.properties[0].value = X::Hit {
+        field: battle_core::expression::HitValue::MarkedByAttacker(5),
+    };
+    s.mechanics
+        .modifier_definitions
+        .insert("pierce".into(), pierce);
     for (i, unit) in s.allies.iter_mut().enumerate() {
         unit.stats.crit_rate = 1.;
         let mut effects = vec![mark("pierce", Target::SelfUnit)];
@@ -116,6 +123,48 @@ fn critical_damage_from_a_mark_and_defense_ignore_are_local_to_the_hit() {
     close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - 220. - 100.);
     s.allies[0].actions[0].kind = ActionKind::Skill;
     close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - 110. - 100.);
+}
+
+#[test]
+fn an_attack_and_its_alias_match_each_bonus_once() {
+    let (a, x) = (UnitId(0), UnitId(1));
+    for (basic, insert, expected) in [
+        (true, true, 150.),
+        (true, false, 150.),
+        (false, true, 150.),
+        (false, false, 100.),
+    ] {
+        let mut s = scenario(vec![unit(a, 100.)], vec![vec![unit(x, 1.)]]);
+        s.max_actions = 1;
+        s.mechanics.modifier_definitions.insert(
+            "bonus".into(),
+            rule(
+                Property::HitBonus {
+                    filter: HitFilter::Attacks {
+                        basic,
+                        skill: true,
+                        ultimate: false,
+                        insert,
+                    },
+                    stat: HitStat::Damage,
+                },
+                0.5,
+                StackMode::ReplaceBySource,
+            ),
+        );
+        s.allies[0].actions = vec![action(
+            "basic",
+            vec![
+                mark("bonus", Target::SelfUnit),
+                Effect::WithAttackTypeAlias {
+                    original: AttackType::Direct,
+                    regarded_as: AttackType::Insert,
+                    effects: vec![damage(100., Target::AllEnemies)],
+                },
+            ],
+        )];
+        close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - expected);
+    }
 }
 
 #[test]

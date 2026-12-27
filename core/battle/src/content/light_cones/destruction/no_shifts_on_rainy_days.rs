@@ -13,10 +13,10 @@ pub(in crate::light_cones) fn combine_snacks_and_drinks(
             SelfUnit,
             3,
             vec![
-                pierce(HitFilter::BasicOrUltimate, defense_ignore),
+                pierce(BASIC_OR_ULTIMATE, defense_ignore),
                 hit_change(
-                    HitFilter::BasicOrUltimate,
-                    HitCondition::AttackerGroup(group(LightConeId::NO_SHIFTS_ON_RAINY_DAYS)),
+                    BASIC_OR_ULTIMATE,
+                    on_hit_if(grouped(LightConeId::NO_SHIFTS_ON_RAINY_DAYS, SelfUnit)),
                     HitStat::DefenseIgnore,
                     extra_ignore,
                 ),

@@ -10,12 +10,7 @@ pub mod data_bank {
 
     pub(crate) fn attack_property(rank: u8) -> Option<PropertyChange> {
         Some(PropertyChange {
-            property: Property::DamageBonusForAttacks {
-                basic: false,
-                skill: false,
-                ultimate: true,
-                insert: false,
-            },
+            property: attack_damage(false, false, true, false),
             value: Expression::Constant {
                 value: ultimate_damage(rank, [])?,
             },
@@ -136,14 +131,17 @@ pub mod the_birth_of_the_self {
                 None,
                 vec![
                     hit_change(
-                        HitFilter::Insert,
-                        HitCondition::Always,
+                        INSERT,
+                        num(1.),
                         HitStat::Damage,
                         follow_up_damage(rank, [])?,
                     ),
                     hit_change(
-                        HitFilter::Insert,
-                        HitCondition::HpAtMost(percent(target_hp_threshold(rank, [])?)?),
+                        INSERT,
+                        hit_hp(
+                            Comparison::LessEqual,
+                            percent(target_hp_threshold(rank, [])?)?,
+                        ),
                         HitStat::Damage,
                         low_hp_follow_up_damage(rank, [])? - follow_up_damage(rank, [])?,
                     ),
@@ -180,8 +178,8 @@ pub mod make_the_world_clamor {
                     Target::SelfUnit,
                     None,
                     vec![hit_change(
-                        HitFilter::Ultimate,
-                        HitCondition::Always,
+                        ULTIMATE,
+                        num(1.),
                         HitStat::Damage,
                         ultimate_damage(rank, [])?,
                     )],
@@ -384,12 +382,7 @@ pub mod a_dream_scented_in_wheat {
 
     pub(crate) fn attack_property(rank: u8) -> Option<PropertyChange> {
         Some(PropertyChange {
-            property: Property::DamageBonusForAttacks {
-                basic: false,
-                skill: false,
-                ultimate: true,
-                insert: true,
-            },
+            property: attack_damage(false, false, true, true),
             value: Expression::Constant {
                 value: ultimate_and_follow_up_damage(rank, [])?,
             },
@@ -423,7 +416,12 @@ pub mod the_great_cosmic_enterprise {
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         Some(vec![passive(vec![hit_change(
             HitFilter::Any,
-            HitCondition::Weaknesses(7),
+            cap(
+                Expression::WeaknessCount {
+                    target: ContextTarget,
+                },
+                7.,
+            ),
             HitStat::Damage,
             weakness_damage(rank, [1.])?,
         )])])
@@ -529,12 +527,7 @@ pub mod an_instant_before_a_gaze {
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         let [basic, skill, ultimate, insert] = [false, false, true, false];
-        let property = P::DamageBonusForAttacks {
-            basic,
-            skill,
-            ultimate,
-            insert,
-        };
+        let property = attack_damage(basic, skill, ultimate, insert);
         Some(vec![during(
             Act::Ultimate,
             vec![change(

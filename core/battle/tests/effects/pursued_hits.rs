@@ -548,11 +548,14 @@ fn attack_bonus_filters_direct_actions_and_counts_matching_alias_once() {
                     max_stacks: 1,
                     lifetime: None,
                     properties: vec![PropertyChange {
-                        property: Property::DamageBonusForAttacks {
-                            basic: false,
-                            skill,
-                            ultimate,
-                            insert,
+                        property: Property::HitBonus {
+                            stat: battle_core::modifiers::HitStat::Damage,
+                            filter: battle_core::modifiers::HitFilter::Attacks {
+                                basic: false,
+                                skill,
+                                ultimate,
+                                insert,
+                            },
                         },
                         value: num(value),
                     }],

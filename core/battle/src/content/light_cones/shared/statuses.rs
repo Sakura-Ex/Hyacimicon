@@ -92,7 +92,7 @@ pub(in crate::light_cones) fn debuff(
     negative(reg, name, mode, 1, turns(n), chance, changes)
 }
 pub(in crate::light_cones) fn pierce(filter: HitFilter, value: f64) -> PropertyChange {
-    hit_change(filter, HitCondition::Always, HitStat::DefenseIgnore, value)
+    hit_change(filter, num(1.), HitStat::DefenseIgnore, value)
 }
 pub(in crate::light_cones) fn vuln(n: f64) -> PropertyChange {
     constant(P::Vulnerability, n)

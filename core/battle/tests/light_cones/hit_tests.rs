@@ -252,7 +252,12 @@ fn all_hit_ranks_have_independent_expected_values() {
             };
             let expected = first + step * f64::from(rank - 1);
             for (index, change) in definition.properties.iter().enumerate() {
-                let Expression::Constant { value } = change.value else {
+                // 条件加成由命中时的倍率乘以叠影系数，常驻加成直接保存系数。
+                let coefficient = match &change.value {
+                    Expression::Multiply { right, .. } => right.as_ref(),
+                    other => other,
+                };
+                let Expression::Constant { value } = *coefficient else {
                     panic!("未绑定叠影")
                 };
                 close(

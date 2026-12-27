@@ -48,7 +48,11 @@ impl<'a, 'i> References<'a, 'i> {
         let m = &s.mechanics;
         for definition in m.modifier_definitions.values() {
             for change in &definition.properties {
-                refs.expression(&change.value);
+                if matches!(change.property, crate::modifiers::Property::HitBonus { .. }) {
+                    change.value.validate_hit()?;
+                } else {
+                    refs.expression(&change.value);
+                }
             }
         }
         for u in s.allies.iter().chain(s.waves.iter().flatten()) {

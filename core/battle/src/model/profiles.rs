@@ -58,10 +58,10 @@ pub struct BattleProfile {
     /// 是否由该角色开战。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub opener: bool,
-    /// 按动作名覆盖自动识别的施放对象。
+    /// 建场时按动作名为各动作表的同名槽位和无槽动作指定施放对象。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub audiences: BTreeMap<String, SkillAudience>,
-    /// 由角色规则确认的强化普攻动作名。
+    /// 建场时按名称标记强化普攻，同名的其他动作种类保持原分类。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub enhanced_basics: Vec<String>,
 }

@@ -21,7 +21,7 @@ pub(in crate::light_cones) fn track_elation_skill(
                 None,
                 vec![bonus(Attribute::Elation, elation_bonus)],
             )?;
-            let slot = field(FieldValue::ActionSlot);
+            let slot = field(FieldValue::ActionIdentity);
             Ok(vec![when(
                 cast(Act::Elation),
                 vec![

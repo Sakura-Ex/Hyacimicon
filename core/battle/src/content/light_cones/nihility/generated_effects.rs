@@ -54,7 +54,9 @@ pub mod the_loop {
                 None,
                 vec![hit_change(
                     HitFilter::Any,
-                    HitCondition::Slowed,
+                    on_hit_if(Condition::Slowed {
+                        target: ContextTarget,
+                    }),
                     HitStat::Damage,
                     slowed_target_damage(rank, [])?,
                 )],
@@ -104,7 +106,7 @@ pub mod good_night_and_sleep_well {
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         Some(vec![passive(vec![hit_change(
             HitFilter::Any,
-            HitCondition::Debuffs(count(debuff_limit(rank, [])?)?),
+            debuffs(count(debuff_limit(rank, [])?)?),
             HitStat::Damage,
             damage_bonus(rank, [damage_per_debuff(rank, [])?, 1.])?,
         )])])
@@ -164,7 +166,7 @@ pub mod fermata {
                 None,
                 vec![hit_change(
                     HitFilter::Any,
-                    HitCondition::EitherDot(Element::Thunder, Element::Wind),
+                    either_dot(Element::Thunder, Element::Wind),
                     HitStat::Damage,
                     damage_to_shocked_or_wind_sheared(rank, [])?,
                 )],
@@ -215,7 +217,7 @@ pub mod boundless_choreo {
                 None,
                 vec![hit_change(
                     HitFilter::Any,
-                    HitCondition::SlowedOrDefenseDown,
+                    slowed_or_defense_down(),
                     HitStat::CritDamage,
                     debuffed_target_crit_damage(rank, [])?,
                 )],
@@ -317,7 +319,7 @@ pub mod in_the_name_of_the_world {
                     None,
                     vec![hit_change(
                         HitFilter::Any,
-                        HitCondition::Debuffs(1),
+                        debuffs(1),
                         HitStat::Damage,
                         debuffed_target_damage(rank, [])?,
                     )],

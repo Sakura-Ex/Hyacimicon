@@ -16,7 +16,7 @@ pub(in crate::light_cones) fn stack_eclipse(
                 constant(P::DamageBonus, damage_per_stack),
                 hit_change(
                     HitFilter::Any,
-                    HitCondition::StacksAtLeast(stack_limit),
+                    hit_count_at_least(HitValue::Stacks, stack_limit),
                     HitStat::DefenseIgnore,
                     defense_ignore / f64::from(stack_limit),
                 ),

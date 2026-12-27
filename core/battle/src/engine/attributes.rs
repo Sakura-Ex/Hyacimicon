@@ -238,8 +238,8 @@ impl<F: DamageFormula> State<'_, F> {
             }
             SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
             Punchlines => return Ok(self.independents.punchlines),
+            ActionIdentity => return Ok(self.current_action_identity()),
             InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
-            ActionSlot => return Ok(self.current_action_slot()),
             PathCount(path) => return Ok(self.path_count(owner, path) as f64),
             BaseAttack => &mechanics.base_attack,
             BaseDefense => &mechanics.base_defense,

@@ -6,11 +6,11 @@ pub(in crate::light_cones) fn speed_bonuses(
     [_, speed_per_stack, basic_and_skill_damage, ultimate_crit_damage, stack_limit]: [f64; 5],
 ) -> Option<Vec<ConeEffect>> {
     let step = speed_per_stack;
-    let steps = HitCondition::SpeedSteps {
-        base: 100,
-        step: std::num::NonZeroU16::new(u16::try_from(ticks(step)?).ok()?)?,
-        cap: count(stack_limit)?,
-    };
+    let steps = total(Attribute::Speed).capped_steps(
+        100,
+        std::num::NonZeroU16::new(u16::try_from(ticks(step)?).ok()?)?,
+        count(stack_limit)?,
+    );
     Some(vec![listen(
         E::BattleStart,
         None,
@@ -20,17 +20,12 @@ pub(in crate::light_cones) fn speed_bonuses(
             None,
             vec![
                 hit_change(
-                    HitFilter::BasicOrSkill,
-                    steps,
+                    BASIC_OR_SKILL,
+                    steps.clone(),
                     HitStat::Damage,
                     basic_and_skill_damage,
                 ),
-                hit_change(
-                    HitFilter::Ultimate,
-                    steps,
-                    HitStat::CritDamage,
-                    ultimate_crit_damage,
-                ),
+                hit_change(ULTIMATE, steps, HitStat::CritDamage, ultimate_crit_damage),
             ],
         ),
     )])

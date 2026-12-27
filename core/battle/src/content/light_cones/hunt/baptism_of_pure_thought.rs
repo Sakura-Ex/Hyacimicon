@@ -8,7 +8,7 @@ pub(in crate::light_cones) fn start_debate(
     Some(vec![
         passive(vec![hit_change(
             HitFilter::Any,
-            HitCondition::Debuffs(u8::try_from(ticks(debuff_limit)?).ok()?),
+            debuffs(u8::try_from(ticks(debuff_limit)?).ok()?),
             HitStat::CritDamage,
             crit_per_debuff,
         )]),
@@ -20,7 +20,7 @@ pub(in crate::light_cones) fn start_debate(
             ticks(duration_turns)?,
             vec![
                 constant(P::DamageBonus, damage_bonus),
-                pierce(HitFilter::Insert, defense_ignore),
+                pierce(INSERT, defense_ignore),
             ],
         ),
     ])

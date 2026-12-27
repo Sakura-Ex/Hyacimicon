@@ -9,7 +9,9 @@ pub(in crate::light_cones) fn reward_skill_and_ultimate(
     Some(vec![
         passive(vec![hit_change(
             HitFilter::Any,
-            HitCondition::WeaknessByAttacker,
+            Expression::Hit {
+                field: HitValue::WeaknessByAttacker,
+            },
             HitStat::Damage,
             damage_bonus,
         )]),
