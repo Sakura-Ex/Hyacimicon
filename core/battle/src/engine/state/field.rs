@@ -358,6 +358,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.activate(id);
         self.initialize_enemy_distance(id)?;
+        #[cfg(feature = "diagnostics")]
+        if self.interval_trace {
+            trace!(self, "enemy_enter", id, None, None, None, None);
+        }
         Ok(id)
     }
 

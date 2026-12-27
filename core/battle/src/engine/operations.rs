@@ -1084,7 +1084,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }))
     }
 
+    fn player_control(&self) -> bool {
+        #[cfg(feature = "diagnostics")]
+        return self.player_control;
+        #[cfg(not(feature = "diagnostics"))]
+        false
+    }
+
     pub(super) fn is_automatic_actor(&self, actor: UnitId) -> bool {
+        if self.player_control() && !self.units[actor.index()].ally {
+            return true;
+        }
         self.input
             .mechanics
             .automatic_allies
@@ -1149,7 +1159,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .legal_operations(point, actor)
             .filter(|op| point != DecisionPoint::Insert || !self.declined_insert(*op, declined));
         let mut skipped = false;
-        if self.input.mechanics.automatic_allies.is_empty() {
+        if !self.player_control() && self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations.map(|op| self.public_operation(op)));
         } else {
             for op in operations {
@@ -1162,8 +1172,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
-        // 保留原本就为空的插入观测。普通回合和额外回合无招可选时直接收尾。
-        if legal.is_empty() && (skipped || point != DecisionPoint::Insert) {
+        // 通用会话保留空插入观测，玩家会话直接越过只能放弃的窗口。
+        if legal.is_empty() && (self.player_control() || skipped || point != DecisionPoint::Insert)
+        {
             ManualWindow::Pass
         } else {
             ManualWindow::Await
@@ -1171,7 +1182,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn forced_insert(&self) -> Option<BoundOperation> {
-        if self.input.mechanics.automatic_allies.is_empty() {
+        if !self.player_control() && self.input.mechanics.automatic_allies.is_empty() {
             return None;
         }
         self.legal_operations(DecisionPoint::Insert, None)
@@ -1321,6 +1332,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
             enemy_skill_points: self.sp[1],
             axis,
             units: self.unit_snapshots(units)?,
+            #[cfg(feature = "diagnostics")]
+            unit_details: if !self.interval_trace {
+                Vec::new()
+            } else {
+                self.public_order
+                    .iter()
+                    .map(|id| {
+                        let unit = &self.units[id.index()];
+                        UnitDetails {
+                            position: unit.position,
+                            max_energy: unit.spec.max_energy,
+                            max_toughness: unit.max_toughness,
+                            actions: unit
+                                .spec
+                                .actions
+                                .iter()
+                                .map(|action| ActionInfo {
+                                    id: action.id.clone(),
+                                    kind: action.kind,
+                                    energy_cost: action.energy_cost,
+                                })
+                                .collect(),
+                        }
+                    })
+                    .collect()
+            },
         })
     }
 
@@ -1679,14 +1716,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(actor),
             Some((&action.id).into()),
         )?;
-        trace!(
-            self,
+        #[cfg(feature = "diagnostics")]
+        self.emit_source(
             "action",
-            self.trace_actor(actor, summon),
-            primary_target,
+            (self.trace_actor(actor, summon), Some((actor, action.kind))),
+            primary_target.map(Source::Unit),
             Some(&action.id),
             None,
-            None
+            None,
         );
         self.current_summon = summon;
         self.character_cast(actor, action)?;

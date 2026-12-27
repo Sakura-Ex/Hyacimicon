@@ -53,3 +53,9 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 [场景定义](../../../core/battle/examples/benchmark/scenes.rs)给出每轮场数。单挑检查短战开销，多波战斗检查换波，额外的 128 个监听器订阅未发生的事件，Anaxa 使用公开近似输入。合成场景 `stress` 有 4 名前台、4 名后台、5 名敌人、2 条召唤轴，覆盖三段群攻、幸运一击、开场增益和攻击后叠层。合成参数用于稳定负载。
 
 `--verify` 对每个场景输出一个 SHA-256 摘要。输入包括种子 0、1、42、49、`u64::MAX` 的完整事件和战果、逐步决策与观测、首选策略战果，以及主种子 42 的 32 场批次结果。1、2、4 线程的批次逐场对照串行结果。另将仅按合法操作选招的每个窗口、候选顺序和最终战果与完整观测路径逐项比对。比较优化前后的输出，出现差异时按场景和种子检查事件和操作记录。规则正确性另由战斗测试验证。
+
+### 玩家分步会话
+
+启用 `diagnostics` 后，可用 `PreparedBattle::start_player` 复用场景绑定。敌方按引擎策略行动，跳过没有可选动作的插入窗口。需要控制双方时用 `start_with_interval_events`。两种会话都在决策观测中按单位顺序提供站位、资源上限和当前技能表。
+
+在决策或终局调用 `interval_events` 读取本段事件。提交成功后开始新的一段，提交被拒时仍可重读。用 `legal_operation_names` 标注动作，用 `optional_primary_targets` 获取当前可选目标。无需指定目标时返回空列表，显式提交目标仍按原规则校验。

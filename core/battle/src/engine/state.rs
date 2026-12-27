@@ -938,6 +938,10 @@ pub(super) struct State<'a, F> {
     /// 双方当前战技点，零索引为我方。
     pub(super) sp: [u8; 2],
     #[cfg(feature = "diagnostics")]
+    pub(super) player_control: bool,
+    #[cfg(feature = "diagnostics")]
+    pub(super) interval_trace: bool,
+    #[cfg(feature = "diagnostics")]
     /// 是否启用本场诊断回放。
     pub(super) trace: bool,
     #[cfg(feature = "diagnostics")]
@@ -1463,6 +1467,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
             #[cfg(feature = "diagnostics")]
             trace,
+            #[cfg(feature = "diagnostics")]
+            player_control: false,
+            #[cfg(feature = "diagnostics")]
+            interval_trace: false,
             #[cfg(feature = "diagnostics")]
             events: Vec::new(),
             #[cfg(feature = "diagnostics")]

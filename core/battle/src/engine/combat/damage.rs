@@ -679,6 +679,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if self.attack.insert_target(victim) {
+            #[cfg(feature = "diagnostics")]
+            if self.interval_trace {
+                trace!(self, "hit_target", actor, Some(victim), None, None, None);
+            }
             for status in &mut self.units[victim.index()].modifiers.instances {
                 if status.break_tick.as_ref().is_some_and(|tick| {
                     tick.element == Element::Quantum && tick.action != self.actions

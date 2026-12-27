@@ -113,8 +113,30 @@ impl<'input> PreparedBattle<'input> {
             self.inner.clone(),
             seed,
             #[cfg(feature = "diagnostics")]
-            false,
+            Capture::Off,
             #[cfg(feature = "diagnostics")]
+            None,
+        )
+    }
+
+    /// 复用已校验的布阵，启动敌方自动选招的玩家会话。
+    #[cfg(feature = "diagnostics")]
+    pub fn start_player(&self, seed: u64) -> Result<BattleSession<'input>, String> {
+        BattleSession::start(
+            self.inner.clone(),
+            seed,
+            Capture::Interval { player: true },
+            None,
+        )
+    }
+
+    /// 启动双方手动选招的会话，按决策分段记录事件。
+    #[cfg(feature = "diagnostics")]
+    pub fn start_with_interval_events(&self, seed: u64) -> Result<BattleSession<'input>, String> {
+        BattleSession::start(
+            self.inner.clone(),
+            seed,
+            Capture::Interval { player: false },
             None,
         )
     }
@@ -204,7 +226,7 @@ impl<'input> BattleSession<'input> {
             input,
             seed,
             #[cfg(feature = "diagnostics")]
-            false,
+            Capture::Off,
             #[cfg(feature = "diagnostics")]
             None,
         )
@@ -231,10 +253,46 @@ impl<'input> BattleSession<'input> {
         Ok(Self { inner })
     }
 
+    /// 建立玩家原型会话，敌方沿用引擎自动选招，空插入窗口直接推进。
+    /// 每次推进后用 [Self::interval_events] 读取本段诊断事件。
+    #[cfg(feature = "diagnostics")]
+    pub fn new_player(input: &'input Scenario, seed: u64) -> Result<Self, String> {
+        Self::create(input, seed, Capture::Interval { player: true }, None)
+    }
+
+    /// 创建双方手动选招、按决策分段记录事件的会话。读取方式见 [Self::interval_events]。
+    #[cfg(feature = "diagnostics")]
+    pub fn with_interval_events(input: &'input Scenario, seed: u64) -> Result<Self, String> {
+        Self::create(input, seed, Capture::Interval { player: false }, None)
+    }
+
+    /// 读取开局或上次成功提交以来的事件。仅分段会话在等待决策或终局时可读。
+    /// 每段从零编号，重复读取不消费事件，超过诊断容量返回错误。
+    ///
+    /// ```
+    /// use battle_core::{diagnostics::ScenarioFile, engine::{BattleSession, BattleStep}};
+    /// let file = ScenarioFile::from_slice(include_bytes!(concat!(
+    ///     env!("CARGO_MANIFEST_DIR"), "/examples/team-waves.json"
+    /// )))?;
+    /// let mut session = BattleSession::with_interval_events(&file.battle, 42)?;
+    /// session.advance()?;
+    /// assert!(session.interval_events()?.iter().any(|event| event.kind == "enemy_enter"));
+    /// # Ok::<(), String>(())
+    /// ```
+    #[cfg(feature = "diagnostics")]
+    pub fn interval_events(&self) -> Result<&[crate::diagnostics::Event], String> {
+        dispatch!(&self.inner, interval_events())
+    }
+
     /// 创建开发会话；trace 指定是否收集回放，规则执行与正式入口共用。
     #[cfg(feature = "diagnostics")]
     pub fn with_trace(input: &'input Scenario, seed: u64, trace: bool) -> Result<Self, String> {
-        Self::create(input, seed, trace, None)
+        Self::create(
+            input,
+            seed,
+            if trace { Capture::Trace } else { Capture::Off },
+            None,
+        )
     }
 
     #[cfg(feature = "diagnostics")]
@@ -243,13 +301,13 @@ impl<'input> BattleSession<'input> {
         seed: u64,
         draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
-        Self::create(input, seed, true, draws)
+        Self::create(input, seed, Capture::Trace, draws)
     }
 
     fn create(
         input: &'input Scenario,
         seed: u64,
-        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
         // 单场直接移交初始布阵，批次和多会话调用才复制。
@@ -257,7 +315,7 @@ impl<'input> BattleSession<'input> {
             PreparedBattle::new(input)?.inner,
             seed,
             #[cfg(feature = "diagnostics")]
-            trace,
+            capture,
             #[cfg(feature = "diagnostics")]
             draws,
         )
@@ -266,7 +324,7 @@ impl<'input> BattleSession<'input> {
     fn start(
         opening: PreparedMode<'input>,
         seed: u64,
-        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
         let inner = match opening {
@@ -274,7 +332,7 @@ impl<'input> BattleSession<'input> {
                 initial,
                 seed,
                 #[cfg(feature = "diagnostics")]
-                trace,
+                capture,
                 #[cfg(feature = "diagnostics")]
                 draws,
             )?),
@@ -282,7 +340,7 @@ impl<'input> BattleSession<'input> {
                 initial,
                 seed,
                 #[cfg(feature = "diagnostics")]
-                trace,
+                capture,
                 #[cfg(feature = "diagnostics")]
                 draws,
             )?),
@@ -391,13 +449,46 @@ impl<'input> BattleSession<'input> {
         dispatch!(&mut self.inner, submit(decision_id, choice))
     }
 
+    /// 在等待提交时查询公开施放者实例号和当前技能标识，供外部策略标注候选。
+    ///
+    /// 传入同一决策的编号与合法操作。过期或非法输入保留原决策，调用者可重新查询。
+    /// 转化或换表后请使用新决策查询。
+    #[cfg(feature = "diagnostics")]
+    pub fn legal_operation_names(
+        &self,
+        decision_id: u64,
+        op: &Operation,
+    ) -> Result<(UnitId, &str), String> {
+        let decision = dispatch!(&self.inner, awaiting_decision(decision_id))?;
+        if !decision.legal.contains(op) {
+            return Err("policy returned an illegal operation".into());
+        }
+        Ok(self.operation_names(op))
+    }
+
     /// 按在场顺序返回当前操作可指定的主目标实例。
     pub fn legal_primary_targets(
         &self,
         decision_id: u64,
         choice: &Operation,
     ) -> Result<Vec<UnitId>, String> {
-        dispatch!(&self.inner, legal_primary_targets(decision_id, choice))
+        dispatch!(
+            &self.inner,
+            legal_primary_targets(decision_id, choice, false)
+        )
+    }
+
+    /// 查询候选的可选主目标。无需选敌或启动后才选敌时返回空列表。
+    #[cfg(feature = "diagnostics")]
+    pub fn optional_primary_targets(
+        &self,
+        decision_id: u64,
+        choice: &Operation,
+    ) -> Result<Vec<UnitId>, String> {
+        dispatch!(
+            &self.inner,
+            legal_primary_targets(decision_id, choice, true)
+        )
     }
 
     /// Submit a legal operation with a primary target identified by its unit ID.
@@ -449,6 +540,14 @@ impl BoundaryBudget {
         }
         Ok(())
     }
+}
+
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Copy)]
+enum Capture {
+    Off,
+    Trace,
+    Interval { player: bool },
 }
 
 struct SessionCore<'input, F> {
@@ -550,18 +649,22 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn create(
         initial: state::Opening<'input, F>,
         seed: u64,
-        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
         let mut state = State::new(
             initial,
             seed,
             #[cfg(feature = "diagnostics")]
-            trace,
+            !matches!(capture, Capture::Off),
         );
         let input = state.input;
         #[cfg(feature = "diagnostics")]
         {
+            if let Capture::Interval { player } = capture {
+                state.interval_trace = true;
+                state.player_control = player;
+            }
             if let Some(draws) = draws {
                 state.recorded_random = Some(super::recorded_rng::RecordedRandom::new(
                     draws,
@@ -578,6 +681,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let first_wave = &regular[..initial_enemies];
         for enemy in first_wave {
             state.initialize_enemy_distance(enemy.id)?;
+            #[cfg(feature = "diagnostics")]
+            if state.interval_trace {
+                trace!(state, "enemy_enter", enemy.id, None, None, None, None);
+            }
         }
         state.install_revival_countdown()?;
         state.apply_opening_effects()?;
@@ -745,6 +852,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &self,
         decision_id: u64,
         choice: &Operation,
+        optional: bool,
     ) -> Result<Vec<UnitId>, String> {
         let (_, legal) = self.phase.checked_options(decision_id, &self.buffers)?;
         if !legal.contains(choice) {
@@ -754,11 +862,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.choosing_sequence() {
             return Ok(Vec::new());
         }
-        Ok(self
+        let targets = match self
             .state
-            .primary_candidates(actor, ActionId(choice.action))?
-            .map(|id| self.state.public_ids.unit(id))
-            .collect())
+            .primary_candidates(actor, ActionId(choice.action))
+        {
+            Ok(it) => it,
+            Err(_) if optional => return Ok(Vec::new()),
+            Err(reason) => return Err(reason.into()),
+        };
+        Ok(targets.map(|id| self.state.public_ids.unit(id)).collect())
     }
 
     fn submit_targeted(
@@ -768,6 +880,31 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         target: UnitId,
     ) -> Result<(), String> {
         self.submit_choice(decision_id, Some(choice), Some(target))
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn interval_events(&self) -> Result<&[crate::diagnostics::Event], String> {
+        if !self.state.interval_trace {
+            return Err("requires interval event capture".into());
+        }
+        if !matches!(self.phase, Phase::Awaiting(_) | Phase::Finished(..)) {
+            return Err("advance to a decision or finish before reading events".into());
+        }
+        if self.state.trace_truncated {
+            return Err("battle trace was truncated".into());
+        }
+        Ok(&self.state.events)
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn awaiting_decision(&self, decision_id: u64) -> Result<&Decision, String> {
+        let Phase::Awaiting(decision) = &self.phase else {
+            return Err("battle is not awaiting a decision".into());
+        };
+        if decision.id != decision_id {
+            return Err("stale decision id".into());
+        }
+        Ok(decision)
     }
 
     fn submit_choice(
@@ -816,6 +953,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         if let Phase::Awaiting(decision) = &mut self.phase {
             self.buffers.reclaim(decision);
+        }
+        #[cfg(feature = "diagnostics")]
+        if self.state.interval_trace {
+            self.state.events.clear();
+            self.state.trace_truncated = false;
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
         let choice = choice
