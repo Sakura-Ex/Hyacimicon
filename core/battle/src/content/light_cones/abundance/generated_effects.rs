@@ -30,10 +30,10 @@ pub mod cornucopia {
                     unit: TickUnit::Owner,
                     ticks: 1,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::HealingBonus),
-                    skill_and_ultimate_healing(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::HealingBonus),
+                    value: num(skill_and_ultimate_healing(rank, [])?),
+                }],
             ),
         }])
     }
@@ -302,14 +302,16 @@ pub mod dreams_montage {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let restored_energy = [3.0, 3.5, 4.0, 4.5, 5.0][tier];
-        let turn_limit = 2.0;
-        crate::light_cones::abundance::restore_energy_on_break([
-            [0.08, 0.09, 0.1, 0.11, 0.12][tier],
-            restored_energy,
-            turn_limit,
-        ])
+        Some(vec![listen(
+            E::AttackCompleted,
+            Some(Condition::AttackHitBrokenEnemy),
+            limited_energy(
+                const { LightConeId::new(21048).unwrap() },
+                LimitScope::OwnerTurn,
+                ticks(turn_limit(rank, [])?)?,
+                restored_energy(rank, [])?,
+            ),
+        )])
     }
 }
 
@@ -377,18 +379,75 @@ pub mod hey_over_here {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::HealingBonus),
-                    healing_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::HealingBonus),
+                    value: num(healing_bonus(rank, [])?),
+                }],
             ),
         }])
     }
 }
 
 /// 棺的回响（23008）。
-#[path = "echoes_of_the_coffin/generated_effects.rs"]
-pub mod echoes_of_the_coffin;
+pub mod echoes_of_the_coffin {
+    use crate::light_cones::support::*;
+
+    /// 棺的回响。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn flat_speed(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([12_f64, 14_f64, 16_f64, 18_f64, 20_f64][rank])
+    }
+
+    /// 棺的回响。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn target_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    /// 棺的回响。按 `[targets]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn next_target_count(level: u8, [targets]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(targets + 1_f64)
+    }
+
+    /// 棺的回响。按 `[targets]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn restored_energy(level: u8, [targets]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(targets * [3_f64, 3.5_f64, 4_f64, 4.5_f64, 5_f64][rank])
+    }
+
+    /// 棺的回响。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_speed(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([12_f64, 14_f64, 16_f64, 18_f64, 20_f64][rank])
+    }
+
+    /// 棺的回响。按 `[flat_speed]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_bonus(level: u8, [flat_speed]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(flat_speed)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            listen(
+                E::AttackCompleted,
+                None,
+                target_energy(target_limit(rank, [])?, restored_energy(rank, [1.])?),
+            ),
+            listen(
+                E::ActionEnd,
+                kind(Act::Ultimate),
+                status(
+                    "team_speed",
+                    AllAllies,
+                    turns(1),
+                    constant(P::Bonus(Attribute::Speed), team_speed(rank, [])?),
+                ),
+            ),
+        ])
+    }
+}
 
 /// 时节不居（23013）。
 #[path = "time_waits_for_no_one/generated_effects.rs"]

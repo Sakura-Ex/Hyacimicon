@@ -27,7 +27,10 @@ pub mod void {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(Property::EffectHit, effect_hit_rate(rank, [])?)],
+                vec![PropertyChange {
+                    property: Property::EffectHit,
+                    value: num(effect_hit_rate(rank, [])?),
+                }],
             ),
         }])
     }
@@ -66,8 +69,33 @@ pub mod the_loop {
 }
 
 /// 匿影（20018）。
-#[path = "hidden_shadow/generated_effects.rs"]
-pub mod hidden_shadow;
+pub mod hidden_shadow {
+    use crate::light_cones::support::*;
+
+    /// 匿影。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn additional_damage_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.6_f64, 0.75_f64, 0.9_f64, 1.05_f64, 1.2_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        const READY: &str = "cone.20018.ready";
+        Some(vec![
+            effect(E::ActionEnd, kind(Act::Skill), put(READY, 1.)),
+            effect(
+                E::AttackCompleted,
+                Some(all(vec![cast(Act::Basic), is(READY, 1.)])),
+                random_hit(vec![extra(
+                    SelfUnit,
+                    additional_damage_ratio(rank, [])?,
+                    num(0.),
+                    ContextTarget,
+                )]),
+            ),
+            effect(E::ActionEnd, kind(Act::Basic), put(READY, 0.)),
+        ])
+    }
+}
 
 /// 晚安与睡颜（21001）。
 pub mod good_night_and_sleep_well {
@@ -132,10 +160,10 @@ pub mod eyes_of_the_prey {
                 "passive_bonus",
                 Target::SelfUnit,
                 None,
-                vec![constant(
-                    Property::DotDamageBonus,
-                    damage_over_time_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::DotDamageBonus,
+                    value: num(damage_over_time_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -233,15 +261,98 @@ pub mod we_will_meet_again {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let additional_damage_ratio = [0.48, 0.6, 0.72, 0.84, 0.96][tier];
-        crate::light_cones::nihility::strike_random_target([additional_damage_ratio])
+        Some(vec![effect(
+            E::AttackCompleted,
+            Some(basic_skill()),
+            random_hit(vec![extra(
+                SelfUnit,
+                additional_damage_ratio(rank, [])?,
+                num(0.),
+                ContextTarget,
+            )]),
+        )])
     }
 }
 
 /// 好戏开演（21041）。
-#[path = "its_showtime/generated_effects.rs"]
-pub mod its_showtime;
+pub mod its_showtime {
+    use crate::light_cones::support::*;
+
+    /// 好戏开演。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn effect_hit_rate_max(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0.8_f64)
+    }
+
+    /// 好戏开演。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn effect_hit_rate_min(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0.8_f64)
+    }
+
+    /// 好戏开演。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1_f64)
+    }
+
+    /// 好戏开演。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    /// 好戏开演。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.06_f64, 0.07_f64, 0.08_f64, 0.09_f64, 0.1_f64][rank] * stacks)
+    }
+
+    /// 好戏开演。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.2_f64, 0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let cap = ticks(stack_limit(rank, [])?)?;
+        let duration = ticks(duration_turns(rank, [])?)?;
+        let amount = damage_bonus(rank, [1.])?;
+        let layer = watch(E::DebuffApplied, move |r| {
+            let id = layers(
+                r,
+                "layers",
+                cap,
+                turns(duration),
+                vec![constant(P::DamageBonus, amount)],
+            )?;
+            Ok(vec![when(
+                all(vec![
+                    flag(EventFlag::SourceIsSelf),
+                    not(Condition::EventTargetInTeam),
+                ]),
+                vec![activate(id, SelfUnit)],
+            )])
+        });
+        Some(vec![
+            passive(vec![live(
+                Attribute::Attack,
+                times(
+                    field(FieldValue::BaseAttack),
+                    scaled(
+                        test(
+                            total(Attribute::EffectHit),
+                            Comparison::GreaterEqual,
+                            num(effect_hit_rate_min(rank, [])?),
+                        ),
+                        attack_bonus(rank, [])?,
+                    ),
+                ),
+            )]),
+            layer,
+        ])
+    }
+}
 
 /// 无边曼舞（21044）。
 pub mod boundless_choreo {
@@ -387,8 +498,14 @@ pub mod in_the_name_of_the_world {
                         ticks: 1,
                     }),
                     vec![
-                        constant(Property::AttackAddedRatio, skill_attack(rank, [])?),
-                        constant(Property::EffectHit, skill_effect_hit_rate(rank, [])?),
+                        PropertyChange {
+                            property: Property::AttackAddedRatio,
+                            value: num(skill_attack(rank, [])?),
+                        },
+                        PropertyChange {
+                            property: Property::EffectHit,
+                            value: num(skill_effect_hit_rate(rank, [])?),
+                        },
                     ],
                 ),
             },
@@ -440,13 +557,35 @@ pub mod along_the_passing_shore {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let mirage_damage = [0.24, 0.28, 0.32, 0.36, 0.4][tier];
-        let ultimate_damage = [0.24, 0.28, 0.32, 0.36, 0.4][tier];
-        crate::light_cones::nihility::apply_mirage([
-            [0.36, 0.42, 0.48, 0.54, 0.6][tier],
-            mirage_damage,
-            ultimate_damage,
+        let cond = Expression::Hit {
+            field: HitValue::MarkedByAttacker(group(const { LightConeId::new(23024).unwrap() })),
+        };
+        Some(vec![
+            passive(vec![
+                hit_change(
+                    HitFilter::Any,
+                    cond.clone(),
+                    HitStat::Damage,
+                    mirage_damage_ratio(rank, [])?,
+                ),
+                hit_change(
+                    ULTIMATE,
+                    cond,
+                    HitStat::Damage,
+                    ultimate_damage_ratio(rank, [])?,
+                ),
+            ]),
+            on(E::BeforeAttackHit, move |r| {
+                let id = debuff(
+                    r,
+                    "mirage",
+                    unique(const { LightConeId::new(23024).unwrap() }),
+                    1,
+                    None,
+                    vec![],
+                )?;
+                Ok(vec![activate(id, EventTarget)])
+            }),
         ])
     }
 }

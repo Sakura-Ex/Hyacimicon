@@ -27,10 +27,10 @@ pub mod arrows {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritRate),
-                    crit_rate_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: num(crit_rate_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -71,10 +71,10 @@ pub mod darting_arrow {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_after_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_after_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -115,10 +115,10 @@ pub mod adversarial {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::SpeedAddedRatio,
-                    speed_after_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::SpeedAddedRatio,
+                    value: num(speed_after_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -213,12 +213,100 @@ pub mod subscribe_for_more {
 }
 
 /// 春水初生（21024）。
-#[path = "river_flows_in_spring/generated_effects.rs"]
-pub mod river_flows_in_spring;
+pub mod river_flows_in_spring {
+    use crate::light_cones::support::*;
+
+    /// 春水初生。按 `[hp_before_hit]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn previous_hp(level: u8, [hp_before_hit]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(hp_before_hit)
+    }
+
+    /// 春水初生。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    /// 春水初生。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let speed = speed_bonus(rank, [])?;
+        let damage = damage_bonus(rank, [])?;
+        let status = move |r: &mut Register<'_>| {
+            define(
+                r,
+                "spring",
+                None,
+                vec![
+                    constant(P::SpeedAddedRatio, speed),
+                    constant(P::DamageBonus, damage),
+                ],
+            )
+        };
+        Some(vec![
+            ConeEffect {
+                priority: -80,
+                ..on(E::BattleStart, move |r| {
+                    Ok(vec![activate(status(r)?, SelfUnit)])
+                })
+            },
+            on(E::HpLost, move |r| {
+                Ok(vec![when(
+                    not(flag(EventFlag::HpConsumption)),
+                    vec![remove(&status(r)?, SelfUnit)],
+                )])
+            }),
+            on(E::TurnEnd, move |r| {
+                let id = status(r)?;
+                Ok(vec![when(
+                    missing(&id, SelfUnit),
+                    vec![activate(id, SelfUnit)],
+                )])
+            }),
+        ])
+    }
+}
 
 /// 重返幽冥（21031）。
-#[path = "return_to_darkness/generated_effects.rs"]
-pub mod return_to_darkness;
+pub mod return_to_darkness {
+    use crate::light_cones::support::*;
+
+    /// 重返幽冥。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn dispel_chance(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.16_f64, 0.2_f64, 0.24_f64, 0.28_f64, 0.32_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        const DONE: &str = "cone.21031.done";
+        Some(vec![
+            effect(E::AttackStart, None, put(DONE, 0.)),
+            effect(
+                E::Hit,
+                Some(all(vec![
+                    hostile(),
+                    flag(EventFlag::Critical),
+                    is(DONE, 0.),
+                ])),
+                Effect::DynamicChance {
+                    probability: num(dispel_chance(rank, [])?),
+                    effects: vec![
+                        put(DONE, 1.),
+                        Effect::DispelLatest {
+                            kind: StatusKind::Buff,
+                            target: EventTarget,
+                        },
+                    ],
+                },
+            ),
+        ])
+    }
+}
 
 /// 最后的赢家（21037）。
 pub mod final_victor {
@@ -245,10 +333,10 @@ pub mod final_victor {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 duration(BattleEvent::TurnEnd, 1),
-                vec![constant(
-                    Property::Bonus(Attribute::CritDamage),
-                    crit_damage_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritDamage),
+                    value: num(crit_damage_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -354,10 +442,10 @@ pub mod race_to_the_horizon {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 duration(BattleEvent::TurnEnd, ticks(duration_turns(rank, [])?)?),
-                vec![constant(
-                    Property::Bonus(Attribute::CritDamage),
-                    crit_damage_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritDamage),
+                    value: num(crit_damage_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -522,22 +610,124 @@ pub mod worrisome_blissful {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let follow_up_damage = [0.3, 0.35, 0.4, 0.45, 0.5][tier];
-        let crit_damage_per_stack = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
-        let stack_limit = 2.0;
-        crate::light_cones::hunt::apply_tame([
-            [0.18, 0.21, 0.24, 0.27, 0.3][tier],
-            follow_up_damage,
-            crit_damage_per_stack,
-            stack_limit,
+        let max = ticks(stack_limit(rank, [])?)?;
+        let crit = crit_damage_per_stack(rank, [])?;
+        Some(vec![
+            passive(vec![constant(
+                P::InsertDamageBonus,
+                follow_up_damage(rank, [])?,
+            )]),
+            after_targets(Some(Condition::AttackIncludesFollowUp), move |r| {
+                let id = negative(
+                    r,
+                    "tame",
+                    StackMode::AddBySource,
+                    max,
+                    None,
+                    None,
+                    vec![constant(P::CritDamageTaken, crit)],
+                )?;
+                Ok(vec![activate(id, ContextTarget)])
+            }),
         ])
     }
 }
 
 /// 纯粹思维的洗礼（23020）。
-#[path = "baptism_of_pure_thought/generated_effects.rs"]
-pub mod baptism_of_pure_thought;
+pub mod baptism_of_pure_thought {
+    use crate::light_cones::support::*;
+
+    /// 纯粹思维的洗礼。按 `[debuff_limit]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn cap_threshold(level: u8, [debuff_limit]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(debuff_limit)
+    }
+
+    /// 纯粹思维的洗礼。按 `[debuff_limit]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn capped_count(level: u8, [debuff_limit]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(debuff_limit)
+    }
+
+    /// 纯粹思维的洗礼。按 `[crit_damage_per_debuff, debuff_count]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_bonus(
+        level: u8,
+        [crit_damage_per_debuff, debuff_count]: [f64; 2],
+    ) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage_per_debuff * debuff_count)
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.36_f64, 0.42_f64, 0.48_f64, 0.54_f64, 0.6_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.36_f64, 0.42_f64, 0.48_f64, 0.54_f64, 0.6_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn defense_ignore(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64, 0.4_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。按 `[ignore_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_defense_penalty(level: u8, [ignore_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(-ignore_ratio)
+    }
+
+    /// 纯粹思维的洗礼。按 `[damage_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, [damage_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(damage_ratio)
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_per_debuff(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn debuff_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            passive(vec![hit_change(
+                HitFilter::Any,
+                debuffs(u8::try_from(ticks(debuff_limit(rank, [])?)?).ok()?),
+                HitStat::CritDamage,
+                crit_damage_per_debuff(rank, [])?,
+            )]),
+            timed(
+                E::AttackStart,
+                kind(Act::Ultimate),
+                "disputation",
+                SelfUnit,
+                ticks(duration_turns(rank, [])?)?,
+                vec![
+                    constant(P::DamageBonus, damage_ratio(rank, [])?),
+                    pierce(INSERT, defense_ignore(rank, [])?),
+                ],
+            ),
+        ])
+    }
+}
 
 /// 驶向第二次生命（23027）。
 pub mod sailing_towards_a_second_life {
@@ -580,26 +770,162 @@ pub mod sailing_towards_a_second_life {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let break_threshold = 1.5;
-        let defense_ignore = [0.2, 0.23, 0.26, 0.29, 0.32][tier];
-        let speed_ratio = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
-        crate::light_cones::hunt::convert_break_effect([
-            [0.6, 0.7, 0.8, 0.9, 1.0][tier],
-            break_threshold,
-            defense_ignore,
-            speed_ratio,
-        ])
+        let qualified = test(
+            total(Attribute::BreakEffect),
+            Comparison::GreaterEqual,
+            num(break_effect_threshold(rank, [])?),
+        );
+        Some(vec![passive(vec![
+            constant(P::BreakDefenseIgnore, -(break_defense_penalty(rank, [])?)),
+            live(
+                Attribute::Speed,
+                times(
+                    scaled(field(FieldValue::BaseSpeed), speed_on_entry(rank, [])?),
+                    qualified,
+                ),
+            ),
+        ])])
     }
 }
 
 /// 我将，巡征追猎（23031）。
-#[path = "i_venture_forth_to_hunt/generated_effects.rs"]
-pub mod i_venture_forth_to_hunt;
+pub mod i_venture_forth_to_hunt {
+    use crate::light_cones::support::*;
+
+    /// 我将，巡征追猎。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 我将，巡征追猎。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stored_stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 我将，巡征追猎。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_defense_penalty(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite((-[0.27_f64, 0.3_f64, 0.33_f64, 0.36_f64, 0.39_f64][rank]) * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        const AMOUNT: &str = "cone.23031.layers";
+        const ADDED: &str = "cone.23031.added";
+        let max = ticks(stack_limit(rank, [])?)?;
+        let ignore = -(ultimate_defense_penalty(rank, [1.])?);
+        let rule = move |r: &mut Register<'_>| {
+            r(
+                "stream",
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: max,
+                    lifetime: None,
+                    properties: vec![pierce(ULTIMATE, ignore)],
+                },
+                None,
+            )
+        };
+        Some(vec![
+            effect(E::AttackStart, None, put(ADDED, 0.)),
+            on(E::BeforeDamage, move |r| {
+                let id = rule(r)?;
+                Ok(vec![when(
+                    all(vec![hit(AttackType::Insert), is(ADDED, 0.)]),
+                    vec![
+                        put(ADDED, 1.),
+                        add_stacks(id.clone(), SelfUnit, sum(stacks(&id, SelfUnit), num(1.))),
+                    ],
+                )])
+            }),
+            on(E::TurnEnd, move |r| {
+                let id = rule(r)?;
+                Ok(vec![
+                    save(AMOUNT, stacks(&id, SelfUnit)),
+                    either(
+                        compare(value(AMOUNT), Comparison::Greater, num(1.)),
+                        vec![add_stacks(
+                            id.clone(),
+                            SelfUnit,
+                            diff(value(AMOUNT), num(1.)),
+                        )],
+                        vec![remove(&id, SelfUnit)],
+                    ),
+                ])
+            }),
+        ])
+    }
+}
 
 /// 理想燃烧的地狱（23046）。
-#[path = "the_hell_where_ideals_burn/generated_effects.rs"]
-pub mod the_hell_where_ideals_burn;
+pub mod the_hell_where_ideals_burn {
+    use crate::light_cones::support::*;
+
+    /// 理想燃烧的地狱。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 理想燃烧的地狱。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_per_skill(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.1_f64, 0.125_f64, 0.15_f64, 0.175_f64, 0.2_f64][rank])
+    }
+
+    /// 理想燃烧的地狱。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn skill_point_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(6_f64)
+    }
+
+    /// 理想燃烧的地狱。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn opening_attack(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.4_f64, 0.5_f64, 0.6_f64, 0.7_f64, 0.8_f64][rank])
+    }
+
+    /// 理想燃烧的地狱。按 `[attack_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn base_attack_bonus(level: u8, [attack_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(attack_ratio)
+    }
+
+    /// 理想燃烧的地狱。按 `[attack_per_skill, stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stacked_attack(level: u8, [attack_per_skill, stacks]: [f64; 2]) -> Option<f64> {
+        rank_index(level)?;
+        finite(attack_per_skill * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            listen(
+                E::WaveStart,
+                Some(compare(
+                    field(FieldValue::SkillPointCap),
+                    Comparison::GreaterEqual,
+                    num(skill_point_threshold(rank, [])?),
+                )),
+                status(
+                    "initial",
+                    SelfUnit,
+                    None,
+                    constant(P::AttackAddedRatio, opening_attack(rank, [])?),
+                ),
+            ),
+            listen(
+                E::ActionEnd,
+                kind(Act::Skill),
+                layered(
+                    ticks(stack_limit(rank, [])?)?,
+                    None,
+                    vec![constant(P::AttackAddedRatio, attack_per_skill(rank, [])?)],
+                ),
+            ),
+        ])
+    }
+}
 
 /// 一场谎言的终幕（23056）。
 #[path = "the_finale_of_a_lie/generated_effects.rs"]
@@ -666,10 +992,10 @@ pub mod cruising_in_the_stellar_sea {
                         unit: TickUnit::Owner,
                         ticks: ticks(duration_turns(rank, [])?)?,
                     }),
-                    vec![constant(
-                        Property::AttackAddedRatio,
-                        attack_after_kill(rank, [])?,
-                    )],
+                    vec![PropertyChange {
+                        property: Property::AttackAddedRatio,
+                        value: num(attack_after_kill(rank, [])?),
+                    }],
                 ),
             },
         ])

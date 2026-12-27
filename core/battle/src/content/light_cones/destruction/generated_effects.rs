@@ -132,9 +132,22 @@ pub mod the_moles_welcome_you {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let additional_mark_attack = [0.12, 0.15, 0.18, 0.21, 0.24][tier];
-        crate::light_cones::destruction::collect_skill_marks([additional_mark_attack])
+        let amount = additional_mark_attack(rank, [])?;
+        Some(
+            [
+                (Act::Basic, "mark_Basic"),
+                (Act::Skill, "mark_Skill"),
+                (Act::Ultimate, "mark_Ultimate"),
+            ]
+            .map(|(kind, key)| {
+                listen(
+                    E::AttackCompleted,
+                    Some(all(vec![cast(kind), Condition::TeamAttackHitEnemy])),
+                    status(key, SelfUnit, None, constant(P::AttackAddedRatio, amount)),
+                )
+            })
+            .into(),
+        )
     }
 }
 
@@ -193,10 +206,10 @@ pub mod under_the_blue_sky {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritRate),
-                    crit_rate_on_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: num(crit_rate_on_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -292,10 +305,10 @@ pub mod indelible_promise {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritRate),
-                    crit_rate_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: num(crit_rate_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -382,8 +395,76 @@ pub mod ninja_record_sound_hunt {
 }
 
 /// 无可取代的东西（23002）。
-#[path = "something_irreplaceable/generated_effects.rs"]
-pub mod something_irreplaceable;
+pub mod something_irreplaceable {
+    use crate::light_cones::support::*;
+
+    /// 无可取代的东西。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn healing_on_kill(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    /// 无可取代的东西。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn healing_when_hit(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    /// 无可取代的东西。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64, 0.4_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        const CLEAR: &str = "cone.23002.clear";
+        let healing = healing_on_kill(rank, [])?;
+        let bonus = damage_bonus(rank, [])?;
+        let status = move |r: &mut Register<'_>| {
+            define(
+                r,
+                "irreplaceable",
+                None,
+                vec![constant(P::DamageBonus, bonus)],
+            )
+        };
+        let apply = move |r: &mut Register<'_>| {
+            let id = status(r)?;
+            Ok(vec![when(
+                missing(&id, SelfUnit),
+                vec![
+                    Effect::Heal {
+                        scale: Scale::Attack,
+                        ratio: healing,
+                        flat: 0.,
+                        target: SelfUnit,
+                    },
+                    put(CLEAR, 0.),
+                    activate(id, SelfUnit),
+                ],
+            )])
+        };
+        Some(vec![
+            on(E::Kill, apply),
+            on(E::AfterBeingAttacked, apply),
+            on(E::TurnStart, move |r| {
+                Ok(vec![when(
+                    Condition::HasModifier {
+                        id: status(r)?,
+                        target: SelfUnit,
+                    },
+                    vec![put(CLEAR, 1.)],
+                )])
+            }),
+            on(E::TurnEnd, move |r| {
+                Ok(vec![when(
+                    is(CLEAR, 1.),
+                    vec![remove(&status(r)?, SelfUnit), put(CLEAR, 0.)],
+                )])
+            }),
+        ])
+    }
+}
 
 /// 到不了的彼岸（23009）。
 pub mod the_unreachable_side {
@@ -457,11 +538,14 @@ pub mod brighter_than_the_sun {
                 ticks(stack_limit(rank, [])?)?,
                 duration(BattleEvent::TurnEnd, ticks(duration_turns(rank, [])?)?),
                 vec![
-                    constant(Property::AttackAddedRatio, attack_bonus(rank, [1.])?),
-                    constant(
-                        Property::Bonus(Attribute::EnergyRegenRate),
-                        energy_regeneration(rank, [1.])?,
-                    ),
+                    PropertyChange {
+                        property: Property::AttackAddedRatio,
+                        value: num(attack_bonus(rank, [1.])?),
+                    },
+                    PropertyChange {
+                        property: Property::Bonus(Attribute::EnergyRegenRate),
+                        value: num(energy_regeneration(rank, [1.])?),
+                    },
                 ],
             ),
         )])
@@ -491,22 +575,81 @@ pub mod whereabouts_should_dreams_rest {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let break_vulnerability = [0.24, 0.28, 0.32, 0.36, 0.4][tier];
-        let speed_reduction = 0.2;
-        let duration_turns = 2.0;
-        crate::light_cones::destruction::slow_broken_targets([
-            [0.6, 0.7, 0.8, 0.9, 1.0][tier],
-            break_vulnerability,
-            speed_reduction,
-            duration_turns,
-        ])
+        let turns = ticks(duration_turns(rank, [])?)?;
+        let amount = break_vulnerability(rank, [])?;
+        let speed = speed_penalty(rank, [])?;
+        Some(vec![on(E::BeforeDamage, move |r| {
+            let id = debuff(
+                r,
+                "routed",
+                unique(const { LightConeId::new(23025).unwrap() }),
+                turns,
+                None,
+                vec![
+                    constant(P::BreakVulnerabilityFromSource, amount),
+                    constant(P::SpeedAddedRatio, speed),
+                ],
+            )?;
+            Ok(vec![when(
+                all(vec![hostile(), flag(EventFlag::BreakDamage)]),
+                vec![activate(id, EventTarget)],
+            )])
+        })])
     }
 }
 
 /// 落日时起舞（23030）。
-#[path = "dance_at_sunset/generated_effects.rs"]
-pub mod dance_at_sunset;
+pub mod dance_at_sunset {
+    use crate::light_cones::support::*;
+
+    /// 落日时起舞。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn taunt_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(5_f64)
+    }
+
+    /// 落日时起舞。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 落日时起舞。按 `[total_bonus]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_damage(level: u8, [total_bonus]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(total_bonus)
+    }
+
+    /// 落日时起舞。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stacked_damage(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.36_f64, 0.42_f64, 0.48_f64, 0.54_f64, 0.6_f64][rank] * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            listen(
+                E::BattleStart,
+                None,
+                status(
+                    "taunt",
+                    SelfUnit,
+                    None,
+                    constant(P::TauntRatio, taunt_ratio(rank, [])?),
+                ),
+            ),
+            listen(
+                E::ActionEnd,
+                kind(Act::Ultimate),
+                layered(
+                    ticks(stack_limit(rank, [])?)?,
+                    turns(ticks(2.0)?),
+                    vec![constant(P::InsertDamageBonus, stacked_damage(rank, [1.])?)],
+                ),
+            ),
+        ])
+    }
+}
 
 /// 血火啊，燃烧前路（23039）。
 #[path = "flame_of_blood_blaze_my_path/generated_effects.rs"]
@@ -541,13 +684,21 @@ pub mod thus_burns_the_dawn {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let defense_ignore = [0.18, 0.225, 0.27, 0.315, 0.36][tier];
-        let damage_bonus = [0.6, 0.78, 0.96, 1.14, 1.32][tier];
-        crate::light_cones::destruction::grant_sunlight([
-            [12.0, 14.0, 16.0, 18.0, 20.0][tier],
-            defense_ignore,
-            damage_bonus,
+        Some(vec![
+            passive(vec![bonus(
+                Attribute::DefenseIgnore,
+                defense_ignore(rank, [])?,
+            )]),
+            listen(
+                E::ActionEnd,
+                kind(Act::Ultimate),
+                status(
+                    "sun",
+                    SelfUnit,
+                    duration(E::TurnStart, 1),
+                    constant(P::DamageBonus, sunlight_damage(rank, [])?),
+                ),
+            ),
         ])
     }
 }
@@ -658,5 +809,74 @@ pub mod i_am_as_you_behold;
 pub mod no_shifts_on_rainy_days;
 
 /// 记一位星神的陨落（24000）。
-#[path = "on_the_fall_of_an_aeon/generated_effects.rs"]
-pub mod on_the_fall_of_an_aeon;
+pub mod on_the_fall_of_an_aeon {
+    use crate::light_cones::support::*;
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn next_stack_attack(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank])
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn first_stack_attack(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank])
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn first_stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 记一位星神的陨落。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_bonus(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank] * stacks)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_damage_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let turns_left = ticks(break_duration(rank, [])?)?;
+        let damage = constant(P::DamageBonus, break_damage_bonus(rank, [])?);
+        Some(vec![
+            listen(
+                E::AttackStart,
+                None,
+                layered(
+                    ticks(stack_limit(rank, [])?)?,
+                    None,
+                    vec![constant(P::AttackAddedRatio, next_stack_attack(rank, [])?)],
+                ),
+            ),
+            on_break(move |r| {
+                let id = define(r, "break", turns(turns_left), vec![damage.clone()])?;
+                Ok(vec![activate(id, SelfUnit)])
+            }),
+        ])
+    }
+}

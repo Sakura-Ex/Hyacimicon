@@ -100,10 +100,10 @@ pub mod todays_good_luck {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 None,
-                vec![constant(
-                    Property::Bonus(Attribute::Elation),
-                    elation_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::Elation),
+                    value: num(elation_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -161,10 +161,10 @@ pub mod tomorrow_together {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::Elation),
-                    team_elation(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::Elation),
+                    value: num(team_elation(rank, [])?),
+                }],
             ),
         }])
     }

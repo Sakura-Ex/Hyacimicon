@@ -86,10 +86,10 @@ pub mod sagacity {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_after_ultimate(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_after_ultimate(rank, [])?),
+                }],
             ),
         }])
     }
@@ -224,10 +224,10 @@ pub mod geniuses_repose {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritDamage),
-                    crit_damage_on_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritDamage),
+                    value: num(crit_damage_on_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -256,10 +256,10 @@ pub mod the_seriousness_of_breakfast {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 None,
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -307,14 +307,12 @@ pub mod today_is_another_peaceful_day {
                 PropertyChange {
                     property: Property::Bonus(Attribute::DamageBonus),
                     value: scaled(
-                        Expression::Minimum {
-                            left: Box::new(Expression::TargetMaxEnergy {
+                        cap(
+                            Expression::TargetMaxEnergy {
                                 target: Target::SelfUnit,
-                            }),
-                            right: Box::new(Expression::Constant {
-                                value: energy_threshold(rank, [])?,
-                            }),
-                        },
+                            },
+                            energy_threshold(rank, [])?,
+                        ),
                         damage_bonus(rank, [1.])?,
                     ),
                 },
@@ -364,7 +362,10 @@ pub mod after_the_charmony_fall {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(Property::SpeedAddedRatio, speed_bonus(rank, [])?)],
+                vec![PropertyChange {
+                    property: Property::SpeedAddedRatio,
+                    value: num(speed_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -491,8 +492,54 @@ pub mod night_on_the_milky_way {
 }
 
 /// 拂晓之前（23010）。
-#[path = "before_dawn/generated_effects.rs"]
-pub mod before_dawn;
+pub mod before_dawn {
+    use crate::light_cones::support::*;
+
+    /// 拂晓之前。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn skill_and_ultimate_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.18_f64, 0.21_f64, 0.24_f64, 0.27_f64, 0.3_f64][rank])
+    }
+
+    /// 拂晓之前。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.48_f64, 0.56_f64, 0.64_f64, 0.72_f64, 0.8_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let follow = follow_up_damage(rank, [])?;
+        let dream = move |r: &mut Register<'_>| {
+            define(
+                r,
+                "dream",
+                None,
+                vec![constant(P::InsertDamageBonus, follow)],
+            )
+        };
+        Some(vec![
+            passive(vec![attacks(
+                false,
+                true,
+                true,
+                false,
+                skill_and_ultimate_damage(rank, [])?,
+            )]),
+            ConeEffect {
+                condition: Some(skill_or_ultimate()),
+                ..on(E::ActionEnd, move |r| {
+                    Ok(vec![activate(dream(r)?, SelfUnit)])
+                })
+            },
+            ConeEffect {
+                condition: Some(Condition::AttackIncludesFollowUp),
+                ..on(E::AttackCompleted, move |r| {
+                    Ok(vec![remove(&dream(r)?, SelfUnit)])
+                })
+            },
+        ])
+    }
+}
 
 /// 片刻，留在眼底（23018）。
 pub mod an_instant_before_a_gaze {
@@ -672,5 +719,75 @@ pub mod a_star_that_lights_the_night;
 pub mod flickering_stars;
 
 /// 不息的演算（24004）。
-#[path = "eternal_calculus/generated_effects.rs"]
-pub mod eternal_calculus;
+pub mod eternal_calculus {
+    use crate::light_cones::support::*;
+
+    /// 不息的演算。按 `[target_count]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_per_target(level: u8, [target_count]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(target_count * [0.04_f64, 0.05_f64, 0.06_f64, 0.07_f64, 0.08_f64][rank])
+    }
+
+    /// 不息的演算。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn target_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    /// 不息的演算。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1_f64)
+    }
+
+    /// 不息的演算。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank])
+    }
+
+    /// 不息的演算。按 `[attack_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_bonus(level: u8, [attack_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(attack_ratio)
+    }
+
+    /// 不息的演算。按 `[speed_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_bonus(level: u8, [speed_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(speed_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            listen(
+                E::AttackCompleted,
+                at_least(1.),
+                ConeTask::Status {
+                    local: "targets",
+                    target: SelfUnit,
+                    stacks: targets(),
+                    definition: ModifierDefinition {
+                        stack_mode: StackMode::ReplaceBySource,
+                        max_stacks: u32::MAX,
+                        lifetime: duration(E::AttackCompleted, 1),
+                        properties: vec![constant(
+                            P::AttackAddedRatio,
+                            attack_per_target(rank, [1.])?,
+                        )],
+                    },
+                },
+            ),
+            listen(
+                E::AttackCompleted,
+                at_least(target_threshold(rank, [])?),
+                status(
+                    "speed",
+                    SelfUnit,
+                    turns(ticks(duration_turns(rank, [])?)?),
+                    constant(P::SpeedAddedRatio, speed_ratio(rank, [])?),
+                ),
+            ),
+        ])
+    }
+}
