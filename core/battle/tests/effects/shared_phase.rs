@@ -218,3 +218,170 @@ fn phase_marks_refresh_speed_on_entry_and_expiration() {
         crate::common::close(state(&r, UnitId(1)).speed, speed);
     }
 }
+
+fn switch(active: bool) -> Effect {
+    Effect::SetSharedPhase {
+        key: "shared".into(),
+        active,
+    }
+}
+
+fn observe(s: &mut Scenario, owner: UnitId, event: BattleEvent, key: &str, amount: f64) {
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        action: Some(key.into()),
+        ..Trigger::new(
+            owner,
+            event,
+            vec![Effect::RegenerateEnergy {
+                amount: battle_core::expression::Expression::Constant { value: amount },
+                target: Target::EventTarget,
+            }],
+        )
+    });
+}
+
+#[test]
+fn transitions_notify_the_affected_members_using_the_phase_key() {
+    for (av, expect) in [(51., 0.), (101., 1.), (181., 11.)] {
+        let mut s = scene();
+        s.max_av = av;
+        let owner = UnitId(2);
+        observe(&mut s, owner, BattleEvent::SharedPhaseEntered, "shared", 1.);
+        observe(&mut s, owner, BattleEvent::SharedPhaseEntered, "wrong", 30.);
+        observe(&mut s, owner, BattleEvent::SharedPhaseExited, "shared", 10.);
+        let r = simulate(&s, 2).unwrap();
+        assert_eq!(state(&r, owner).energy, expect);
+    }
+}
+
+#[test]
+fn explicit_exit_clears_progress_and_cancels_the_queued_activation() {
+    for threshold in [1, 3] {
+        let mut s = scene();
+        s.max_av = 55.;
+        s.mechanics
+            .shared_phases
+            .get_mut("shared")
+            .unwrap()
+            .threshold = threshold;
+        s.waves[0][0].actions[0]
+            .effects
+            .extend([Effect::AttackFinish, switch(false)]);
+        observe(
+            &mut s,
+            UnitId(2),
+            BattleEvent::SharedPhaseEntered,
+            "shared",
+            10.,
+        );
+        let r = simulate(&s, 1).unwrap();
+        for uid in [UnitId(1), UnitId(2)] {
+            assert!(state(&r, uid).modifiers.is_empty())
+        }
+        assert_eq!(state(&r, UnitId(2)).energy, 0.);
+    }
+}
+
+#[test]
+fn starting_an_active_phase_refreshes_its_clock_without_duplicate_entry() {
+    for (av, active) in [(129., true), (151., false)] {
+        let mut s = scene();
+        s.max_av = av;
+        s.allies[0].stats.speed = 150.;
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(1),
+            BattleEvent::BattleStart,
+            vec![switch(true)],
+        ));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(0).into()),
+            uses: 1,
+            ..Trigger::new(UnitId(1), BattleEvent::TurnEnd, vec![switch(true)])
+        });
+        observe(
+            &mut s,
+            UnitId(2),
+            BattleEvent::SharedPhaseEntered,
+            "shared",
+            2.,
+        );
+        let r = simulate(&s, 3).unwrap();
+        let holder = state(&r, UnitId(2));
+        assert_eq!(holder.energy, 2.);
+        assert_eq!(holder.modifiers.iter().any(|m| m.id == "active"), active);
+    }
+}
+
+#[test]
+fn invalid_phase_name_fails_at_execution() {
+    let mut s = scene();
+    s.waves[0][0].actions = vec![action(
+        "unknown",
+        vec![Effect::SetSharedPhase {
+            key: "unknown".into(),
+            active: true,
+        }],
+    )];
+    assert!(simulate(&s, 0)
+        .unwrap_err()
+        .contains("unknown shared phase"));
+}
+
+#[test]
+fn member_notification_observes_the_complete_group_and_break_emits_only_one_exit() {
+    let mut s = scene();
+    s.max_av = 181.;
+    s.allies[0].stats.speed = 80.;
+    s.allies[0].actions = vec![action(
+        "break",
+        vec![Effect::Toughness {
+            amount: 10.,
+            target: Target::EnemyLowestHp,
+        }],
+    )];
+    s.waves[0][0].initial_hp = 100.;
+    for unit in &mut s.waves[0] {
+        unit.stats.toughness_broken = false;
+        s.mechanics.toughness.insert(unit.id, 10.);
+        s.mechanics.max_toughness.insert(unit.id, 10.);
+    }
+    let peers = Effect::WithTargets {
+        selection: TargetSelection {
+            exclude_self: true,
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effects: vec![Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: "active".into(),
+                target: Target::ContextTarget,
+            },
+            then_effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+            else_effects: vec![],
+        }],
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(UnitId(1), BattleEvent::SharedPhaseEntered, vec![peers])
+    });
+    observe(
+        &mut s,
+        UnitId(1),
+        BattleEvent::SharedPhaseExited,
+        "shared",
+        10.,
+    );
+    observe(
+        &mut s,
+        UnitId(2),
+        BattleEvent::SharedPhaseExited,
+        "shared",
+        20.,
+    );
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, UnitId(1)).energy, 11.);
+    assert_eq!(state(&r, UnitId(2)).energy, 20.);
+}

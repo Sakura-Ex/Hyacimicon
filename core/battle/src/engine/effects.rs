@@ -882,6 +882,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     result?;
                 }
             }
+            Effect::SetSharedPhase { ref key, active } => self.set_shared_phase(key, active)?,
             Effect::Linked { event } => self.linked_event(actor, event)?,
             Effect::SummonEnemy {
                 nearest_end,

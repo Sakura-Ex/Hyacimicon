@@ -160,18 +160,25 @@ impl<F: DamageFormula> State<'_, F> {
                 && members.contains(&u)
             {
                 // 入场与复活本身也可以是计数或退出事件。
-                self.phase_mark(u, mark, u32::from(active))?;
+                let changed = self.sync_active_mark(i, u, active)?;
                 if active || event != rule.gain || count >= rule.threshold {
                     self.phase_mark(u, progress, count)?;
                 }
+                if changed {
+                    self.notify_member(i, u, active)?;
+                }
             }
             if active {
-                if Some(event) == rule.exit && members.contains(&u) {
-                    self.phase_mark(u, mark, 0)?
+                if Some(event) == rule.exit
+                    && members.contains(&u)
+                    && self.sync_active_mark(i, u, false)?
+                {
+                    self.notify_member(i, u, false)?;
                 }
-                if !members
-                    .iter()
-                    .any(|m| self.units[m.index()].modifiers.contains(mark))
+                if self.independents.phases[i].active
+                    && !members
+                        .iter()
+                        .any(|m| self.units[m.index()].modifiers.contains(mark))
                 {
                     self.pending.queue_phase(i, rule.priority)?;
                 }
@@ -198,18 +205,64 @@ impl<F: DamageFormula> State<'_, F> {
             self.axes[a].remaining = DISTANCE;
         }
     }
-    pub(in crate::engine) fn switch_phase(&mut self, i: usize) -> Result<(), String> {
+    fn sync_active_mark(&mut self, i: usize, u: UnitId, active: bool) -> Result<bool, String> {
+        let mark = self.independents.phases[i].active_mark;
+        let before = self.units[u.index()].modifiers.contains(mark);
+        self.phase_mark(u, mark, u32::from(active))?;
+        Ok(before != active && self.units[u.index()].modifiers.contains(mark) == active)
+    }
+    fn notify_member(&mut self, i: usize, u: UnitId, active: bool) -> Result<(), String> {
         let phase = &self.independents.phases[i];
-        let r = &self.input.mechanics.shared_phases[&phase.name];
-        let members = self.members(i, r);
-        let (progress, mark) = (phase.progress, phase.active_mark);
-        let entering = !phase.active && !members.is_empty();
-        self.set_phase(i, entering);
+        let unit = &self.units[u.index()];
+        if !unit.alive() || unit.modifiers.contains(phase.active_mark) != active {
+            return Ok(());
+        }
+        let (key, _) = self
+            .input
+            .mechanics
+            .shared_phases
+            .get_key_value(&phase.name)
+            .ok_or("missing shared phase")?;
+        let event = if active {
+            BattleEvent::SharedPhaseEntered
+        } else {
+            BattleEvent::SharedPhaseExited
+        };
+        self.dispatch(event, Some(u), Some(key.into()))
+    }
+    pub(in crate::engine) fn set_shared_phase(
+        &mut self,
+        key: &str,
+        active: bool,
+    ) -> Result<(), String> {
+        let i = self
+            .independents
+            .phases
+            .iter()
+            .position(|p| p.name == key)
+            .ok_or_else(|| format!("unknown shared phase {key}"))?;
+        self.pending.cancel_phase(i);
+        self.apply_phase(i, active)
+    }
+    pub(in crate::engine) fn switch_phase(&mut self, i: usize) -> Result<(), String> {
+        self.apply_phase(i, !self.independents.phases[i].active)
+    }
+    fn apply_phase(&mut self, i: usize, active: bool) -> Result<(), String> {
+        let phase = &self.independents.phases[i];
+        let members = self.members(i, &self.input.mechanics.shared_phases[&phase.name]);
+        let progress = phase.progress;
+        let active = active && !members.is_empty();
+        self.set_phase(i, active);
+        // 先让全组状态一致，响应入口才可以观察队友。
+        let mut changed = Vec::new();
         for u in members {
-            if entering {
-                self.phase_mark(u, progress, 0)?
+            self.phase_mark(u, progress, 0)?;
+            if self.sync_active_mark(i, u, active)? {
+                changed.push(u)
             }
-            self.phase_mark(u, mark, u32::from(entering))?;
+        }
+        for u in changed {
+            self.notify_member(i, u, active)?
         }
         Ok(())
     }

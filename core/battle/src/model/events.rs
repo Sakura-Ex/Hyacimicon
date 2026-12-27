@@ -33,6 +33,10 @@ pub enum BattleEvent {
     EnemyReinforced,
     /// 同一敌人完成阶段切换后分派一次，主体为该敌人。
     EnemyPhaseChanged,
+    /// 存活成员获得共享阶段的生效标记后派发。主体和目标为成员，动作名为阶段名。
+    SharedPhaseEntered,
+    /// 存活成员因提前退出、阶段重设或到期失去生效标记。主体和目标为成员，动作名为阶段名。
+    SharedPhaseExited,
     /// 敌方单位死亡且未即时复活。同实例转阶段不触发。
     EnemyDefeated,
     /// 每次负面或控制状态成功施加或刷新后分派，主体为接收者。
