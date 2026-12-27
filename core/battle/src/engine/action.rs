@@ -1,6 +1,6 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
 use super::{modifier_index::ModifierIndex, ModifierId};
-use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Mechanics};
+use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Effect, Mechanics};
 use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
@@ -36,6 +36,12 @@ pub(in crate::engine) struct BoundBreath<'a> {
     pub claw: ActionId,
     pub finish: ActionId,
 }
+#[derive(Clone, Copy)]
+pub(super) struct Preparation {
+    pub count_free_sp: bool,
+    pub needs_enemy: bool,
+}
+
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
     pub ally: Option<&'a AllyActionRule>,
@@ -53,6 +59,7 @@ pub(super) struct Selection<'a> {
     pub required_enemy_mark: Option<ModifierId>,
     pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
+    pub preparation: Option<Preparation>,
     pub event_name: Option<EventNameId>,
     pub requirement: Option<(ModifierId, bool)>,
     pub skip: Option<(ModifierId, Option<u8>)>,
@@ -209,7 +216,49 @@ impl<'a> ActionTable<'a> {
             }
         }
         let scores = m.break_blast_targets.get(&owner);
-        for a in self.iter() {
+        for (slot, a) in self.entries() {
+            let friendly = m
+                .ally_target_actions
+                .get(&owner)
+                .is_some_and(|ids| ids.contains(&a.id));
+            let preparation = match a.effects.first() {
+                Some(Effect::PrepareSkill { count_free_sp }) => {
+                    if a.kind != ActionKind::Skill
+                        || a.energy_gain != 0.
+                        || a.sp_gain != 0
+                        || choices.assist == Some(slot)
+                        || choices.enhancement.is_some_and(|pair| pair.contains(&slot))
+                        || choices
+                            .breath
+                            .is_some_and(|r| r.breath == slot || r.finish == slot)
+                        || m.request_only_actions
+                            .get(&owner)
+                            .is_some_and(|ids| ids.contains(&a.id))
+                        || a.effects[1..].iter().any(|e| {
+                            matches!(
+                                e,
+                                Effect::PrepareSkill { .. }
+                                    | Effect::ContinueTurn
+                                    | Effect::SelectNextEnemy { .. }
+                            )
+                        })
+                    {
+                        return Err(format!("invalid skill preparation {owner:?}/{}", a.id));
+                    }
+                    Some(Preparation {
+                        count_free_sp: *count_free_sp,
+                        needs_enemy: !friendly && a.binds_enemy_at_cast(),
+                    })
+                }
+                _ if a
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::PrepareSkill { .. })) =>
+                {
+                    return Err(format!("misplaced skill preparation {owner:?}/{}", a.id));
+                }
+                _ => None,
+            };
             let blast = m
                 .auto_blast_attacks
                 .get(&owner)
@@ -276,6 +325,7 @@ impl<'a> ActionTable<'a> {
                 .and_then(|id| modifiers.resolve(id));
             let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
             choices.selections.push(Selection {
+                preparation,
                 ally,
                 bonuses,
                 mark,
@@ -286,16 +336,14 @@ impl<'a> ActionTable<'a> {
                     .map(modifier)
                     .transpose()?,
                 strong: strong.is_some(),
-                enemy_cast: matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                enemy_cast: preparation.is_none()
+                    && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
                     && !m
                         .self_target_actions
                         .get(&owner)
                         .is_some_and(|actions| actions.contains(&a.id))
                     && a.has_enemy_target(),
-                friendly: m
-                    .ally_target_actions
-                    .get(&owner)
-                    .is_some_and(|r| r.contains(&a.id)),
+                friendly,
                 weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
                 preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
                 enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),

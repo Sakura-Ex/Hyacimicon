@@ -229,6 +229,8 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[owner.index()].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
+                TargetValue::Punchlines => Ok(self.independents.punchlines),
+                TargetValue::Banger => Ok(self.banger(owner)),
                 TargetValue::LuckyHitRate => {
                     let roster = self
                         .roster_position(owner)

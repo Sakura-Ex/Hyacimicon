@@ -2070,17 +2070,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Reduction::Imaginary(break_damage),
                 )?;
             }
+            Effect::PrepareSkill { .. } => {
+                return Err("prepare_skill must be the first effect of a turn skill".into());
+            }
             Effect::ContinueTurn => {
                 if self.action_caster() != Some(actor) {
                     return Err("continue_turn requires the acting unit".into());
                 }
                 self.continue_turn = true;
             }
-            Effect::RequestExtraTurn { priority } => {
+            Effect::RequestExtraTurn { priority }
+            | Effect::RequestExtraTurnOrSave { priority, .. } => {
                 if self.self_summon(Target::SelfUnit).is_some() {
                     return Err("traditional summons cannot request selectable turns".into());
                 }
-                self.request_extra_turn(actor, priority)?;
+                if let Effect::RequestExtraTurnOrSave { modifier, .. } = effect {
+                    let key = self.modifier_index.required(modifier)?;
+                    self.request_turn_with_policy(
+                        actor,
+                        priority,
+                        state::TargetPolicy::SaveTurn(key),
+                    )?;
+                } else {
+                    self.request_extra_turn(actor, priority)?;
+                }
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
             Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,
