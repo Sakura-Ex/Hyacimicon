@@ -371,3 +371,42 @@ fn recasting_prayer_changes_the_recipient_until_e6() {
         }
     }
 }
+
+#[test]
+fn foxian_prayer_uses_the_season_tag_until_a_score_is_supplied() {
+    for (tag, recipient) in [(None, A), (Some(100.), A), (Some(0.), F)] {
+        for reverse in [false, true] {
+            let mut s = raw(Front, 2, 100., true);
+            add_elements(&mut s, &[Element::Physical]);
+            let mut team = TeamBuild::default();
+            team.scores.entry(F).or_default().damage_carry = 0.5;
+            if let Some(value) = tag {
+                team.scores.entry(A).or_default().damage_carry = value;
+            }
+            let mut ally = build_at(A, 131502, Some(0.));
+            ally.break_damage = Some(profile());
+            let mut party = [build(S2), ally];
+            if reverse {
+                party.reverse();
+            }
+            s.install_lineup(&party, team).unwrap();
+            s.max_actions = 1;
+            let r = simulate(&s, 42).unwrap();
+            for holder in [F, A] {
+                assert_eq!(
+                    state(&r, holder)
+                        .modifiers
+                        .iter()
+                        .any(|m| m.id == "fugue.foxian_prayer"),
+                    holder == recipient,
+                    "tag={tag:?}, reverse={reverse}"
+                );
+            }
+            let manual = play(&s, &[(0, Skill, Some(F))]);
+            assert!(state(&manual, F)
+                .modifiers
+                .iter()
+                .any(|m| m.id == "fugue.foxian_prayer"));
+        }
+    }
+}

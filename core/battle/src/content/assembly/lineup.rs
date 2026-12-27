@@ -335,6 +335,15 @@ pub(crate) struct Team {
 }
 
 impl Team {
+    /// 按参战实例读取输出标签。显式评分（含零）优先，缺省时取该队员的赛季值。
+    pub(crate) fn damage_carry_for(&self, id: UnitId) -> Option<f64> {
+        self.input
+            .scores
+            .get(&id)
+            .map(|score| score.damage_carry)
+            .or_else(|| self.damage_carry.get(&id).copied().flatten())
+    }
+
     /// PowerOfDamageCarry 为 2 的抽选。先用完整抽样权重，其次用同一来源的标签。
     pub(crate) fn carry_weights(&self, eligible: impl Fn(UnitId) -> bool) -> BTreeMap<UnitId, f64> {
         let scores = &self.input.scores;
@@ -883,12 +892,12 @@ impl Scenario {
         crate::content::currency_wars::break_trait::install(scene, &team)?;
         team.install_global_skills(scene, &slots)?;
         scene.install_team_moment(moment)?;
-        for (&owner, &season) in &team.damage_carry {
+        for &owner in team.damage_carry.keys() {
             let score = team.input.scores.get(&owner);
             let profile = scene.mechanics.auto_profiles.entry(owner).or_default();
             profile.power_weight = score.map(|s| s.carry_weight);
             profile.elation_path = team.paths.get(&owner).map(|p| *p == CharacterPath::Elation);
-            profile.damage_carry = score.map(|s| s.damage_carry).or(season);
+            profile.damage_carry = team.damage_carry_for(owner);
             profile.skill_weight = score.map(|s| s.max_skill_tag_weight);
             profile.eidolons = slots[owner.index()].map(|b| b.eidolons);
         }

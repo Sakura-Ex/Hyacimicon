@@ -334,7 +334,7 @@ fn sprite(
                 ..base
             },
         );
-        sprite.auto_attack(
+        sprite.prefer_weighted_blast(
             BURST,
             BlastScoring {
                 single: SingleAttackScoring::HealthWithNeighborFactor { strength: 200 },

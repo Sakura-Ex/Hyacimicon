@@ -456,11 +456,7 @@ fn front(
                 .break_profiles
                 .get(&unit.id)
                 .map_or(0., |p| p.break_effect);
-            let carry = team
-                .input
-                .scores
-                .get(&unit.id)
-                .map_or(0., |s| s.damage_carry);
+            let carry = team.damage_carry_for(unit.id).unwrap_or(0.);
             (unit.id, generated_ai::ally(effect, carry))
         })
         .collect();

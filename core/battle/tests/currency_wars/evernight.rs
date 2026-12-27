@@ -489,3 +489,34 @@ fn evey_counts_only_live_neighbors_around_a_vacated_slot() {
         close(target_loss(&r, UnitId(5)), 0.);
     }
 }
+
+#[test]
+fn eveys_burst_uses_enemy_rank_even_when_another_enemy_has_patron() {
+    for (id, cipher) in [(BASE, 1406), (S2, 140602)] {
+        for (patron, elite) in [(ENEMY, UnitId(3)), (UnitId(3), ENEMY)] {
+            let mut s = raw(id, Front);
+            s.waves[0][patron.index() - ENEMY.index()].stats.max_hp = 120000.;
+            s.mechanics.elite_enemies.insert(elite);
+            s.max_av = 900.;
+            let mut b = build(id);
+            b.eidolons = 2;
+            s.install_lineup(
+                &[b, build_at(FRIEND, cipher, Some(0.))],
+                TeamBuild::default(),
+            )
+            .unwrap();
+            s.max_actions = 5;
+            let before = simulate(&s, 42).unwrap();
+            assert!(state(&before, patron)
+                .modifiers
+                .iter()
+                .any(|m| m.id == "cipher/patron"));
+            assert!(target_loss(&before, patron) > target_loss(&before, elite));
+            s.max_actions = 6;
+            let after = simulate(&s, 42).unwrap();
+            let delta = |i| state(&before, i).hp - state(&after, i).hp;
+            assert!(delta(patron) > 0.);
+            close(delta(elite), 2. * delta(patron));
+        }
+    }
+}
