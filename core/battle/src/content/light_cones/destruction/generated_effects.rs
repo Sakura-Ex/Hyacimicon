@@ -193,10 +193,10 @@ pub mod under_the_blue_sky {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritRate),
-                    crit_rate_on_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: num(crit_rate_on_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -292,10 +292,10 @@ pub mod indelible_promise {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritRate),
-                    crit_rate_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: num(crit_rate_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -457,11 +457,14 @@ pub mod brighter_than_the_sun {
                 ticks(stack_limit(rank, [])?)?,
                 duration(BattleEvent::TurnEnd, ticks(duration_turns(rank, [])?)?),
                 vec![
-                    constant(Property::AttackAddedRatio, attack_bonus(rank, [1.])?),
-                    constant(
-                        Property::Bonus(Attribute::EnergyRegenRate),
-                        energy_regeneration(rank, [1.])?,
-                    ),
+                    PropertyChange {
+                        property: Property::AttackAddedRatio,
+                        value: num(attack_bonus(rank, [1.])?),
+                    },
+                    PropertyChange {
+                        property: Property::Bonus(Attribute::EnergyRegenRate),
+                        value: num(energy_regeneration(rank, [1.])?),
+                    },
                 ],
             ),
         )])

@@ -27,7 +27,10 @@ pub mod void {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(Property::EffectHit, effect_hit_rate(rank, [])?)],
+                vec![PropertyChange {
+                    property: Property::EffectHit,
+                    value: num(effect_hit_rate(rank, [])?),
+                }],
             ),
         }])
     }
@@ -66,8 +69,33 @@ pub mod the_loop {
 }
 
 /// 匿影（20018）。
-#[path = "hidden_shadow/generated_effects.rs"]
-pub mod hidden_shadow;
+pub mod hidden_shadow {
+    use crate::light_cones::support::*;
+
+    /// 匿影。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn additional_damage_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.6_f64, 0.75_f64, 0.9_f64, 1.05_f64, 1.2_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        const READY: &str = "cone.20018.ready";
+        Some(vec![
+            effect(E::ActionEnd, kind(Act::Skill), put(READY, 1.)),
+            effect(
+                E::AttackCompleted,
+                Some(all(vec![cast(Act::Basic), is(READY, 1.)])),
+                random_hit(vec![extra(
+                    SelfUnit,
+                    additional_damage_ratio(rank, [])?,
+                    num(0.),
+                    ContextTarget,
+                )]),
+            ),
+            effect(E::ActionEnd, kind(Act::Basic), put(READY, 0.)),
+        ])
+    }
+}
 
 /// 晚安与睡颜（21001）。
 pub mod good_night_and_sleep_well {
@@ -132,10 +160,10 @@ pub mod eyes_of_the_prey {
                 "passive_bonus",
                 Target::SelfUnit,
                 None,
-                vec![constant(
-                    Property::DotDamageBonus,
-                    damage_over_time_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::DotDamageBonus,
+                    value: num(damage_over_time_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -233,9 +261,16 @@ pub mod we_will_meet_again {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let additional_damage_ratio = [0.48, 0.6, 0.72, 0.84, 0.96][tier];
-        crate::light_cones::nihility::strike_random_target([additional_damage_ratio])
+        Some(vec![effect(
+            E::AttackCompleted,
+            Some(basic_skill()),
+            random_hit(vec![extra(
+                SelfUnit,
+                additional_damage_ratio(rank, [])?,
+                num(0.),
+                ContextTarget,
+            )]),
+        )])
     }
 }
 
@@ -387,8 +422,14 @@ pub mod in_the_name_of_the_world {
                         ticks: 1,
                     }),
                     vec![
-                        constant(Property::AttackAddedRatio, skill_attack(rank, [])?),
-                        constant(Property::EffectHit, skill_effect_hit_rate(rank, [])?),
+                        PropertyChange {
+                            property: Property::AttackAddedRatio,
+                            value: num(skill_attack(rank, [])?),
+                        },
+                        PropertyChange {
+                            property: Property::EffectHit,
+                            value: num(skill_effect_hit_rate(rank, [])?),
+                        },
                     ],
                 ),
             },

@@ -102,10 +102,10 @@ pub mod mediation {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::Speed),
-                    team_speed(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::Speed),
+                    value: num(team_speed(rank, [])?),
+                }],
             ),
         }])
     }
@@ -361,10 +361,10 @@ pub mod for_tomorrows_journey {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::DamageBonus),
-                    ultimate_damage_boost(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::DamageBonus),
+                    value: num(ultimate_damage_boost(rank, [])?),
+                }],
             ),
         }])
     }
@@ -399,10 +399,10 @@ pub mod the_forever_victual {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 None,
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }

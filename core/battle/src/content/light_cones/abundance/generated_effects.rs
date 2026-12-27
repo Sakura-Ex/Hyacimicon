@@ -30,10 +30,10 @@ pub mod cornucopia {
                     unit: TickUnit::Owner,
                     ticks: 1,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::HealingBonus),
-                    skill_and_ultimate_healing(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::HealingBonus),
+                    value: num(skill_and_ultimate_healing(rank, [])?),
+                }],
             ),
         }])
     }
@@ -377,10 +377,10 @@ pub mod hey_over_here {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::HealingBonus),
-                    healing_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::HealingBonus),
+                    value: num(healing_bonus(rank, [])?),
+                }],
             ),
         }])
     }

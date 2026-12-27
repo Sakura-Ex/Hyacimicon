@@ -227,10 +227,10 @@ pub mod memorys_curtain_never_falls {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::DamageBonus),
-                    team_damage(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::DamageBonus),
+                    value: num(team_damage(rank, [])?),
+                }],
             ),
         }])
     }

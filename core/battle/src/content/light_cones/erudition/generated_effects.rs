@@ -86,10 +86,10 @@ pub mod sagacity {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_after_ultimate(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_after_ultimate(rank, [])?),
+                }],
             ),
         }])
     }
@@ -224,10 +224,10 @@ pub mod geniuses_repose {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritDamage),
-                    crit_damage_on_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritDamage),
+                    value: num(crit_damage_on_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -256,10 +256,10 @@ pub mod the_seriousness_of_breakfast {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 None,
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -307,14 +307,12 @@ pub mod today_is_another_peaceful_day {
                 PropertyChange {
                     property: Property::Bonus(Attribute::DamageBonus),
                     value: scaled(
-                        Expression::Minimum {
-                            left: Box::new(Expression::TargetMaxEnergy {
+                        cap(
+                            Expression::TargetMaxEnergy {
                                 target: Target::SelfUnit,
-                            }),
-                            right: Box::new(Expression::Constant {
-                                value: energy_threshold(rank, [])?,
-                            }),
-                        },
+                            },
+                            energy_threshold(rank, [])?,
+                        ),
                         damage_bonus(rank, [1.])?,
                     ),
                 },
@@ -364,7 +362,10 @@ pub mod after_the_charmony_fall {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(Property::SpeedAddedRatio, speed_bonus(rank, [])?)],
+                vec![PropertyChange {
+                    property: Property::SpeedAddedRatio,
+                    value: num(speed_bonus(rank, [])?),
+                }],
             ),
         }])
     }

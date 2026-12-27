@@ -152,8 +152,14 @@ pub mod landaus_choice {
                 Target::SelfUnit,
                 None,
                 vec![
-                    constant(Property::TauntRatio, taunt_ratio(rank, [])?),
-                    constant(Property::DamageReduction, damage_reduction(rank, [])?),
+                    PropertyChange {
+                        property: Property::TauntRatio,
+                        value: num(taunt_ratio(rank, [])?),
+                    },
+                    PropertyChange {
+                        property: Property::DamageReduction,
+                        value: num(damage_reduction(rank, [])?),
+                    },
                 ],
             ),
         }])

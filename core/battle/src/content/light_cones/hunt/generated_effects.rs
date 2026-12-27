@@ -27,10 +27,10 @@ pub mod arrows {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::Bonus(Attribute::CritRate),
-                    crit_rate_bonus(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: num(crit_rate_bonus(rank, [])?),
+                }],
             ),
         }])
     }
@@ -71,10 +71,10 @@ pub mod darting_arrow {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::AttackAddedRatio,
-                    attack_after_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::AttackAddedRatio,
+                    value: num(attack_after_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -115,10 +115,10 @@ pub mod adversarial {
                     unit: TickUnit::Owner,
                     ticks: ticks(duration_turns(rank, [])?)?,
                 }),
-                vec![constant(
-                    Property::SpeedAddedRatio,
-                    speed_after_kill(rank, [])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::SpeedAddedRatio,
+                    value: num(speed_after_kill(rank, [])?),
+                }],
             ),
         }])
     }
@@ -245,10 +245,10 @@ pub mod final_victor {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 duration(BattleEvent::TurnEnd, 1),
-                vec![constant(
-                    Property::Bonus(Attribute::CritDamage),
-                    crit_damage_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritDamage),
+                    value: num(crit_damage_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -354,10 +354,10 @@ pub mod race_to_the_horizon {
             layered(
                 ticks(stack_limit(rank, [])?)?,
                 duration(BattleEvent::TurnEnd, ticks(duration_turns(rank, [])?)?),
-                vec![constant(
-                    Property::Bonus(Attribute::CritDamage),
-                    crit_damage_bonus(rank, [1.])?,
-                )],
+                vec![PropertyChange {
+                    property: Property::Bonus(Attribute::CritDamage),
+                    value: num(crit_damage_bonus(rank, [1.])?),
+                }],
             ),
         )])
     }
@@ -666,10 +666,10 @@ pub mod cruising_in_the_stellar_sea {
                         unit: TickUnit::Owner,
                         ticks: ticks(duration_turns(rank, [])?)?,
                     }),
-                    vec![constant(
-                        Property::AttackAddedRatio,
-                        attack_after_kill(rank, [])?,
-                    )],
+                    vec![PropertyChange {
+                        property: Property::AttackAddedRatio,
+                        value: num(attack_after_kill(rank, [])?),
+                    }],
                 ),
             },
         ])
