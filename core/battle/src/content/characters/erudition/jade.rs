@@ -603,9 +603,15 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
 }
 
 /// 本体和后台共用 Add01_Jade_BPSkillSelect。取技能标签的最高权重，
-/// 再按 DamageCarry 分段乘算。缺少两个标签时采用 AllyScore 的零值输入。
+/// 再按 DamageCarry 分段乘算。赛季标签可超过 2，传给翡翠的曲线时限制到上端点。
 pub(crate) fn collector_score(input: &AllyScore) -> Option<f64> {
-    generated_ai::collector_score(input)
+    if !input.damage_carry.is_finite() {
+        return None;
+    }
+    generated_ai::collector_score(&AllyScore {
+        damage_carry: input.damage_carry.min(2.),
+        ..*input
+    })
 }
 
 fn targeting(

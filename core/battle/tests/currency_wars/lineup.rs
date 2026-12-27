@@ -664,3 +664,63 @@ fn hanya_bonus_after_pam_ultimate_counts_towards_the_next_record() {
         );
     }
 }
+
+#[test]
+fn jade_local_curve_accepts_large_carry_tags_without_losing_the_original_team_value() {
+    use battle_core::elements::Element;
+    for value in [1., 2., 9., 11., 20., 40., 50., 60., 80., 100., 200.] {
+        for reverse in [false, true] {
+            let mut s = super::elation_scene(
+                (0..3)
+                    .map(|i| (unit(UnitId(i), 100. - 10. * i as f64), BattleRow::Front))
+                    .collect(),
+                2,
+                true,
+            );
+            super::add_elements(&mut s, &[Element::Ice]);
+            let ally = UnitId(2);
+            let mut team = TeamBuild::default();
+            team.scores.insert(
+                ally,
+                AllyScore {
+                    damage_carry: value,
+                    ..Default::default()
+                },
+            );
+            let mut cyrene = super::build_at(UnitId(0), 1415, None);
+            cyrene.levels.memosprite_skill = 6;
+            cyrene.levels.memosprite_talent = 6;
+            let mut builds = [cyrene, super::build_at(UnitId(1), 1314, Some(0.))];
+            if reverse {
+                builds.reverse();
+            }
+            s.install_lineup_with_fixed_allies(&builds, team).unwrap();
+            let sprite = s.mechanics.memosprites[0].unit.id;
+            let weights = s.mechanics.ally_target_weights[&sprite]
+                .values()
+                .next()
+                .unwrap();
+            let expected = if value >= 10. { 5. } else { 0.01 };
+            close(weights[&ally], expected + 2. * value / 300.);
+            let r = simulate(&s, 42).unwrap();
+            assert!(state(&r, ally).alive);
+        }
+    }
+}
+
+#[test]
+fn collector_curve_keeps_the_gap_and_rejects_invalid_team_inputs_atomically() {
+    for carry in [-1., 0.75, f64::INFINITY, f64::NAN] {
+        let mut s = raw();
+        let mut t = settings();
+        t.scores.entry(UnitId(2)).or_default().damage_carry = carry;
+        let error = super::rejected_install(&mut s, |s| s.install_lineup(&team(), t));
+        let expected = if carry.is_finite() {
+            "unsupported Jade AI inputs"
+        } else {
+            "invalid ally score"
+        };
+        assert!(error.contains(expected), "{error}");
+        s.install_lineup(&team(), settings()).unwrap();
+    }
+}

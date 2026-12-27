@@ -795,3 +795,23 @@ fn automatic_front_basic_hits_a_center_while_manual_can_target_the_edge() {
     close(super::enemy_loss(&manual, 0), 9.);
     close(super::enemy_loss(&manual, 2), 0.);
 }
+
+#[test]
+fn front_and_back_apply_the_collector_band_only_to_jades_score() {
+    for row in [Front, Back] {
+        for carry in [2., 11., 20., 40., 50., 60., 80., 100., 200.] {
+            let t = TeamBuild {
+                scores: [
+                    (FRONT, jade_score(1., carry)),
+                    (RESERVE, jade_score(6., 0.5)),
+                ]
+                .into(),
+                ..Default::default()
+            };
+            let s = scoring_party(row, 0, t);
+            let r = simulate(&s, 47).unwrap();
+            assert!(state(&r, FRONT).speed > 10.);
+            close(state(&r, RESERVE).speed, 5.);
+        }
+    }
+}
