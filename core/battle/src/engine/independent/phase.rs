@@ -11,6 +11,7 @@ pub(super) struct Phase {
     active_mark: ModifierId,
     axis: Option<usize>,
     count: u32,
+    threshold: u32,
     active: bool,
 }
 
@@ -63,6 +64,7 @@ impl<F: DamageFormula> State<'_, F> {
                 progress,
                 active_mark,
                 count: 0,
+                threshold: r.threshold,
                 active: false,
             });
         }
@@ -157,8 +159,10 @@ impl<F: DamageFormula> State<'_, F> {
             if members.is_empty() {
                 self.pending.cancel_phase(i);
                 self.set_phase(i, false);
+                self.independents.phases[i].threshold = rule.threshold;
                 continue;
             }
+            let threshold = phase.threshold;
             let (active, count, progress, mark) =
                 (phase.active, phase.count, phase.progress, phase.active_mark);
             if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive)
@@ -166,7 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 // 入场与复活本身也可以是计数或退出事件。
                 let changed = self.sync_active_mark(i, u, active)?;
-                if active || event != rule.gain || count >= rule.threshold {
+                if active || event != rule.gain || count >= threshold {
                     self.phase_mark(u, progress, count)?;
                 }
                 if changed {
@@ -187,13 +191,13 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     self.pending.queue_phase(i, rule.priority)?;
                 }
-            } else if event == rule.gain && count < rule.threshold {
+            } else if event == rule.gain && count < threshold {
                 let count = count + 1;
                 self.independents.phases[i].count = count;
                 for m in members {
                     self.phase_mark(m, progress, count)?
                 }
-                if count == rule.threshold {
+                if count == threshold {
                     self.pending.queue_phase(i, rule.priority)?
                 }
             }
@@ -235,17 +239,47 @@ impl<F: DamageFormula> State<'_, F> {
         };
         self.dispatch(event, Some(u), Some(key.into()))
     }
+    fn phase_index(&self, key: &str) -> Result<usize, String> {
+        self.independents
+            .phases
+            .iter()
+            .position(|p| p.name == key)
+            .ok_or_else(|| format!("unknown shared phase {key}"))
+    }
+    pub(in crate::engine) fn set_phase_threshold(
+        &mut self,
+        key: &str,
+        threshold: u32,
+    ) -> Result<(), String> {
+        let i = self.phase_index(key)?;
+        let phase = &mut self.independents.phases[i];
+        if !(1..=10_000).contains(&threshold)
+            || self.modifier_index[phase.progress]
+                .definition
+                .is_none_or(|d| d.max_stacks < threshold)
+        {
+            return Err(format!(
+                "invalid threshold {threshold} for shared phase {key}"
+            ));
+        }
+        phase.threshold = threshold;
+        // 生效期只改变下一轮门槛，保留已有的倒计时与待执行退出。
+        if !phase.active {
+            if phase.count >= threshold {
+                self.pending
+                    .queue_phase(i, self.input.mechanics.shared_phases[key].priority)?;
+            } else {
+                self.pending.cancel_phase(i);
+            }
+        }
+        Ok(())
+    }
     pub(in crate::engine) fn set_shared_phase(
         &mut self,
         key: &str,
         active: bool,
     ) -> Result<(), String> {
-        let i = self
-            .independents
-            .phases
-            .iter()
-            .position(|p| p.name == key)
-            .ok_or_else(|| format!("unknown shared phase {key}"))?;
+        let i = self.phase_index(key)?;
         self.pending.cancel_phase(i);
         self.apply_phase(i, active)
     }

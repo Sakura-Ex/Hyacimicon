@@ -911,6 +911,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     result?;
                 }
             }
+            Effect::SetSharedPhaseThreshold { ref key, threshold } => {
+                self.set_phase_threshold(key, threshold)?
+            }
             Effect::SetSharedPhase { ref key, active } => self.set_shared_phase(key, active)?,
             Effect::Linked { event } => self.linked_event(actor, event)?,
             Effect::SummonEnemy {

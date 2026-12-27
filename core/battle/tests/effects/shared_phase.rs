@@ -385,3 +385,52 @@ fn member_notification_observes_the_complete_group_and_break_emits_only_one_exit
     assert_eq!(state(&r, UnitId(1)).energy, 11.);
     assert_eq!(state(&r, UnitId(2)).energy, 20.);
 }
+
+fn threshold(n: u32) -> Effect {
+    Effect::SetSharedPhaseThreshold {
+        key: "shared".into(),
+        threshold: n,
+    }
+}
+#[test]
+fn threshold_change_rechecks_current_count_and_can_cancel_pending_activation() {
+    for (changes, expected) in [
+        (vec![threshold(1)], "active"),
+        (vec![threshold(1), threshold(3)], "count"),
+    ] {
+        let mut s = scene();
+        s.max_av = 51.;
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(1).into()),
+            ..Trigger::new(UnitId(1), BattleEvent::ActionEnd, changes)
+        });
+        let r = simulate(&s, 0).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let marks = &state(&r, id).modifiers;
+            assert_eq!(marks.len(), 1);
+            assert_eq!(marks[0].id, expected);
+            assert_eq!(marks[0].stacks, 1);
+        }
+    }
+}
+#[test]
+fn changed_threshold_survives_phase_end_and_respects_progress_capacity() {
+    let mut s = scene();
+    s.max_av = 151.;
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![threshold(1)],
+    ));
+    let r = simulate(&s, 0).unwrap();
+    assert_eq!(state(&r, UnitId(1)).modifiers[0].id, "active");
+    for n in [0, 4] {
+        let mut s = scene();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(1),
+            BattleEvent::BattleStart,
+            vec![threshold(n)],
+        ));
+        assert!(simulate(&s, 0).unwrap_err().contains("threshold"));
+    }
+}
