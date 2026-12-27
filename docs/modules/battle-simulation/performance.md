@@ -59,3 +59,9 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 启用 `diagnostics` 后，可用 `PreparedBattle::start_player` 复用场景绑定。敌方按引擎策略行动，跳过没有可选动作的插入窗口。需要控制双方时用 `start_with_interval_events`。两种会话都在决策观测中按单位顺序提供站位、资源上限和当前技能表。
 
 在决策或终局调用 `interval_events` 读取本段事件。提交成功后开始新的一段，提交被拒时仍可重读。用 `legal_operation_names` 标注动作，用 `optional_primary_targets` 获取当前可选目标。无需指定目标时返回空列表，显式提交目标仍按原规则校验。
+
+### 分步批次并行
+
+`BattlePool::new(n)` 使用标准库线程，每轮用 `map_ordered` 推进一组独立槽位，返回顺序与输入相同。单线程、单个槽位和池内嵌套调用直接在当前线程执行。调用者保留槽位编号，完成动作校验后再分发任务，收到整轮结果后按编号补位。并发批次可通过 `Arc` 共享线程池。
+
+常驻线程接收拥有所有权的任务。借用局部场景的整场评估继续使用 `run_batch_parallel`，支持取消和按场次派生种子。策略推理在调用端执行。

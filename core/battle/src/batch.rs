@@ -1,8 +1,10 @@
 //! 按场次独立派生随机种子的串行与并行评估，胜负频率只统计完成场次。
 mod parallel;
+mod pool;
 use crate::engine::PreparedBattle;
 use crate::model::{Outcome, Scenario, Termination};
 pub use parallel::run_batch_parallel;
+pub use pool::BattlePool;
 #[cfg(feature = "diagnostics")]
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
