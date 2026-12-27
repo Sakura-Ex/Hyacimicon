@@ -163,7 +163,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .field
                     .queue_slots
                     .iter()
-                    .map(|i| i.filter(|&i| self.units[i.index()].alive()))
+                    .map(|i| {
+                        i.filter(|&i| self.units[i.index()].alive())
+                            .map(|id| self.public_ids.unit(id))
+                    })
                     .collect(),
                 remaining_ids: self.input.regular_wave(0)[self.field.queue_next..]
                     .iter()

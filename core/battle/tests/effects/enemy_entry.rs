@@ -177,3 +177,21 @@ fn interval_reports_each_enemy_life_once() {
     }
     assert_eq!(entries, [UnitId(1), UnitId(2), UnitId(3)]);
 }
+
+#[test]
+fn resummoned_queue_slot_uses_public_id_after_opening_event() {
+    let mut s = reserve_scene();
+    let mut strike = action("opening", vec![damage(1., Target::AllEnemies)]);
+    strike.kind = ActionKind::FollowUp;
+    s.mechanics.opening_battle_event = Some(OpeningBattleEvent {
+        id: "opening".into(),
+        stats: s.allies[0].stats.clone(),
+        action: strike,
+    });
+    let r = simulate(&s, 7).unwrap();
+    assert!(state(&r, UnitId(3)).alive);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [Some(UnitId(1)), Some(UnitId(3))]
+    );
+}
