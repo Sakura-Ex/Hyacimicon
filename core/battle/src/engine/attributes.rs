@@ -611,10 +611,15 @@ impl<F: DamageFormula> State<'_, F> {
         )?;
         let modifiers = &self.units[actor.index()].modifiers;
         if let Some(element) = element {
+            let value = finite(
+                value + modifiers.delta(Property::ElementResistanceDelta(element))?,
+                "element resistance",
+            )?;
             let delta = modifiers.delta(Property::ResistanceDeltaIfDot(element))?;
             if delta != 0. && modifiers.has_dot(element) {
                 return finite(value + delta, "resistance against DOT element");
             }
+            return Ok(value);
         }
         Ok(value)
     }

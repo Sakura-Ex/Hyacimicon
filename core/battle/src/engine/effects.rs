@@ -2012,6 +2012,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::ExitBreakState { target }
+            | Effect::SetHiddenWeakness { target, .. }
             | Effect::ResetToughness { target, .. }
             | Effect::ResetToughnessBars { target }
             | Effect::ReduceToughnessRatio { target, .. } => {
@@ -2034,6 +2035,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .unwrap_or_else(|| self.target_scope(self.bound_target, index));
                     self.with_target_scope(id, frame, |s| match effect {
                         Effect::ExitBreakState { .. } => s.exit_break_state(id),
+                        Effect::SetHiddenWeakness { element, .. } => {
+                            s.units[id.index()].secret_weakness = element.map(|e| (e, false));
+                            Ok(())
+                        }
                         Effect::ResetToughnessBars { .. } => s.reset_toughness_bars(id),
                         Effect::ResetToughness {
                             value,

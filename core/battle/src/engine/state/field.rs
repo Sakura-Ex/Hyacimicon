@@ -586,11 +586,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.modifiers.currency_wars_revision += 1;
                 }
 
+                unit.toughness_basis = next.toughness.or(unit.toughness_basis);
                 unit.refresh_hp_limits()?;
                 unit.hp = unit.health.recoverable_hp_cap.min(unit.health.max_hp);
 
                 unit.exo = Default::default();
-                unit.max_toughness = next.toughness.or(unit.max_toughness);
+                unit.secret_weakness = None;
                 if let Some(maximum) = unit
                     .max_toughness
                     .or_else(|| rules.toughness.get(&unit.spec.rule_id).copied())

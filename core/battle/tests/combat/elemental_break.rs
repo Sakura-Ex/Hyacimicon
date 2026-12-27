@@ -613,3 +613,99 @@ fn cancelled_break_does_not_contribute_to_attack_toughness_loss() {
         close(state(&r, UnitId(0)).energy, if reset { 0. } else { 10. });
     }
 }
+
+fn enemy_property(s: &mut Scenario, property: Property, value: f64) -> Effect {
+    let _ = war_buff(s, "change", &[]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("change")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property,
+            value: Expression::Constant { value },
+        });
+    Effect::AddModifier {
+        id: "change".into(),
+        target: Target::AllEnemies,
+        stacks: Expression::Constant { value: 1. },
+    }
+}
+
+#[test]
+fn temporary_maximum_changes_reset_and_clamps_on_removal() {
+    for (remove, expected) in [(false, 50.), (true, 20.)] {
+        let mut s = scene(Fire);
+        let mut effects = vec![
+            enemy_property(&mut s, Property::MaxToughnessFlat, 30.),
+            Effect::ResetToughness {
+                target: Target::AllEnemies,
+                value: ToughnessReset::Full,
+                forbid_when_empty: false,
+                skip_team_lock: false,
+            },
+        ];
+        if remove {
+            effects.push(Effect::RemoveModifier {
+                id: "change".into(),
+                target: Target::AllEnemies,
+                from_any_source: false,
+            });
+        }
+        s.allies[0].actions[0].effects = effects;
+        close(
+            state(&simulate(&s, 7).unwrap(), UnitId(1)).toughness,
+            expected,
+        );
+    }
+}
+#[test]
+fn hidden_weakness_is_revealed_only_by_matching_hit() {
+    for (element, visible) in [(Wind, false), (Ice, true)] {
+        let mut s = scene(Fire);
+        s.mechanics.toughness.insert(UnitId(1), 20.);
+        s.allies[0].actions[0].effects = vec![
+            Effect::SetHiddenWeakness {
+                target: Target::AllEnemies,
+                element: Some(Ice),
+            },
+            hit(element, 0., 0.),
+        ];
+        let r = simulate(&s, 7).unwrap();
+        let enemy = state(&r, UnitId(1));
+        close(enemy.toughness, if visible { 10. } else { 20. });
+        let weaknesses = enemy.weaknesses.as_ref().unwrap();
+        assert_eq!(weaknesses.all.contains(&Ice), visible);
+        assert!(weaknesses.natural.contains(&Fire));
+    }
+}
+#[test]
+fn ice_resistance_changes_only_ice_damage_even_without_dot() {
+    let loss = |element, delta| {
+        let mut s = scene(Fire);
+        for id in [UnitId(0), UnitId(1)] {
+            s.mechanics.element_profiles.insert(
+                id,
+                battle_core::elements::ElementProfile {
+                    damage_bonus: Element::ALL.map(|e| (e, 0.)).into(),
+                    resistance: Element::ALL.map(|e| (e, 0.)).into(),
+                },
+            );
+        }
+        s.allies[0].actions[0].effects = vec![
+            enemy_property(&mut s, Property::ElementResistanceDelta(Ice), delta),
+            Effect::ElementalDamage {
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 0. },
+                flat: Expression::Constant { value: 100. },
+                element: battle_core::elements::DamageElement::Fixed { element },
+                attack_type: AttackType::Direct,
+                can_crit: false,
+                target: Target::AllEnemies,
+            },
+        ];
+        1000. - state(&simulate(&s, 7).unwrap(), UnitId(1)).hp
+    };
+    close(loss(Wind, -0.2), loss(Wind, 0.));
+    assert!(loss(Ice, -0.2) > loss(Ice, 0.));
+}

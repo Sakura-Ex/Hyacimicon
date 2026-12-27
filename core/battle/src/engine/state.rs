@@ -346,6 +346,8 @@ pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
     pub(super) form_owner: Option<UnitId>,
     pub(super) phase: u32,
+    pub(super) toughness_basis: Option<f64>,
+    pub(super) secret_weakness: Option<(Element, bool)>,
     pub(super) max_toughness: Option<f64>,
     /// 入场或直接设定的速度，不含活动状态。
     pub(super) unmodified_speed: f64,
@@ -532,6 +534,8 @@ impl<'a> CombatUnit<'a> {
             hp_basis: spec.stats.max_hp,
             converted_hp: 0.,
             phase: 1,
+            toughness_basis: mechanics.max_toughness.get(&spec.rule_id).copied(),
+            secret_weakness: None,
             max_toughness: mechanics.max_toughness.get(&spec.rule_id).copied(),
             occupied_hp: 0.,
             health: crate::expression::HealthValues {
@@ -601,6 +605,7 @@ impl<'a> CombatUnit<'a> {
 
     /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
     pub(super) fn refresh_hp_limits(&mut self) -> Result<(), String> {
+        self.refresh_toughness_limit()?;
         let base = self.hp_basis;
         let initial = self.health.initial_max_hp;
         let ratio = self.modifiers.delta(Property::MaxHpRatio)?;

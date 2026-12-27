@@ -185,6 +185,10 @@ pub enum Property {
     AllDotStatuses,
     /// 目标持有指定属性的持续伤害状态时，该属性的抗性改变量。
     ResistanceDeltaIfDot(crate::elements::Element),
+    /// 指定属性的抗性增量。与通用抗性、持续伤害条件抗性相加。
+    ElementResistanceDelta(crate::elements::Element),
+    /// 单条主韧性上限的固定增量，当前韧性超出新上限时截断。
+    MaxToughnessFlat,
     /// 技能持续伤害的增伤，与普通增伤加算。
     DotDamageBonus,
     /// 持有者在场时为同阵营的技能与击破持续伤害提供独立增幅，按伤害结算时的层数加算。
@@ -612,6 +616,7 @@ impl ModifierDefinition {
                     | Property::MaxHpMultiplier
                     | Property::MaxHpRatioAboveSpeed { .. }
                     | Property::MaxHpFlat
+                    | Property::MaxToughnessFlat
                     | Property::TeamMaxHpConversion
                     | Property::RecoverableHpReduction
             )
@@ -932,8 +937,8 @@ impl PropertyGroup {
             DotDamageBonus | IndependentDotBonus | DotVulnerability | DotVulnerabilityOnce => {
                 Self::Dot
             }
-            ResistanceDeltaIfDot(_) => Self::DotResistance,
-            TeamToughnessLock | ToughnessLock => Self::Toughness,
+            ResistanceDeltaIfDot(_) | ElementResistanceDelta(_) => Self::DotResistance,
+            MaxToughnessFlat | TeamToughnessLock | ToughnessLock => Self::Toughness,
             IgnoreWeaknessRatio => Self::IgnoreWeakness,
             SkillSuperBreak
             | AttackSuperBreak

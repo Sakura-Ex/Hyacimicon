@@ -1039,6 +1039,11 @@ pub enum Effect {
     DetonateRandom { count: u32, target: Target },
     /// 退出击破并清空附属韧性。主韧性数值保持原值，仅状态切换时通知 BreakEnded。
     ExitBreakState { target: Target },
+    /// 为目标设置一个隐藏弱点。首次同属性命中时公开，传入 None 清除。
+    SetHiddenWeakness {
+        target: Target,
+        element: Option<crate::elements::Element>,
+    },
     /// 只重置主韧性数值。每次接受重置后通知 ToughnessRecovered。
     ResetToughness {
         target: Target,

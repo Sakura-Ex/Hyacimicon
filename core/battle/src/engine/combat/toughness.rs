@@ -9,6 +9,21 @@ impl state::CombatUnit<'_> {
     pub(in crate::engine) fn toughness_locked(&self) -> Result<bool, String> {
         Ok(self.modifiers.delta(Property::ToughnessLock)? > 0. || self.team_toughness_locked()?)
     }
+    pub(in crate::engine) fn refresh_toughness_limit(&mut self) -> Result<(), String> {
+        if let Some(base) = self.toughness_basis {
+            let delta = self.modifiers.delta(Property::MaxToughnessFlat)?;
+            let maximum = finite(base + delta, "modified max toughness")?;
+            if delta != 0. && maximum <= 0. {
+                return Err("nonpositive modified max toughness".into());
+            }
+            let decreased = self.max_toughness.is_some_and(|old| maximum < old);
+            self.max_toughness = Some(maximum);
+            if decreased && maximum > 0. {
+                self.toughness = self.toughness.min(maximum);
+            }
+        }
+        Ok(())
+    }
     fn gauge_limit(&self) -> Result<f64, String> {
         self.max_toughness
             .filter(|v| v.is_finite() && *v > 0.)

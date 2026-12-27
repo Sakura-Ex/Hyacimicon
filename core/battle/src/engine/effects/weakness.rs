@@ -9,6 +9,13 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn reveal_weakness(&mut self, owner: UnitId, element: Element) {
+        if let Some((weakness, visible)) = &mut self.units[owner.index()].secret_weakness {
+            if *weakness == element {
+                *visible = true;
+            }
+        }
+    }
     fn natural_mask(&self, owner: UnitId) -> u8 {
         let rule = self.units[owner.index()].spec.rule_id;
         self.input
@@ -139,6 +146,11 @@ impl<F: DamageFormula> State<'_, F> {
                     .iter()
                     .copied()
             })
+            .chain(
+                self.units[owner.index()]
+                    .secret_weakness
+                    .and_then(|(e, visible)| visible.then_some(e)),
+            )
             .chain(
                 self.form
                     .as_ref()

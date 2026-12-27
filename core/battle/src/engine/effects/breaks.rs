@@ -234,6 +234,9 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[recipient.index()].alive() {
                 continue;
             }
+            if let Some((element, _)) = profile {
+                self.reveal_weakness(recipient, element);
+            }
             let before = self.units[recipient.index()].toughness;
             let maximum = if let Some((element, _)) = profile {
                 self.checked_gauge(recipient, before, element.name())?

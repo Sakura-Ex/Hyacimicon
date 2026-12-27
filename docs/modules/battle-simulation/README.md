@@ -355,3 +355,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `SetEnemyFormation { present: false }` 让施放者暂离所在阵列，左右单位靠拢，释放容量。实例、预留编号、状态和自然行动轴保留。再次设置相同状态没有额外效果。以 `present: true` 回到原下标，越过队尾时追加到末尾。返回前应先腾出空位，满员返回会报错。
 
 以上能力依据 TurnBasedGameData 4.8.0（`dde48a738`）中的阵列移除与恢复、行动条变更限制、专属资源差额结算设计。[合成测试](../../../core/battle/tests/recipient.rs) 验证运行行为。满员和多次进出时的具体站位规则待实机核对。
+
+### 单属性抗性、隐藏弱点与韧性上限
+
+4.8 TurnBasedGameData（dde48a73）中，IceResistanceDelta 对应 `Property::ElementResistanceDelta(Element::Ice)`，随通用抗性叠加。SecretList 可用 `Effect::SetHiddenWeakness` 设置单个隐藏属性，目标受到相应属性伤害或相应属性削韧时向观测公开，原有自然弱点和植入弱点继续保留。传入 None 或换阶段时清除。
+
+MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高上限保留当前值，降低时截断。需要同时补韧时另用 `ResetToughness`，由重置操作发送恢复事件。合成面板测试见 `tests/combat/elemental_break.rs`。
