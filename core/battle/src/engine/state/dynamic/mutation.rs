@@ -229,7 +229,7 @@ mod value_tests {
     #[test]
     fn combo_reset_cannot_overwrite_a_live_timer() {
         let scene = duel();
-        let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
         let key = state.builtin_keys.combo.clone();
         state.set_timer(UnitId(0), &key, 100., 50., None).unwrap();
         let result = state.try_currency_wars_combo(UnitId(0), &scene.allies[0].actions[0]);
@@ -252,7 +252,7 @@ mod value_tests {
             UnitId(0),
             [("balance".into(), 3.), ("counter".into(), 2.)].into(),
         );
-        let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
         state.units[0]
             .dynamic_values
             .bind(UnitId(0), Counters::new(&["counter"]))
@@ -295,7 +295,7 @@ mod value_tests {
             .mechanics
             .dynamic_values
             .insert(UnitId(0), [(key.clone(), 1.)].into());
-        let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
         state.units[0]
             .dynamic_values
             .bind(UnitId(0), Counters::new(&["counter"]))

@@ -89,6 +89,36 @@ pub struct Observation {
     pub axis: Vec<AxisPosition>,
     /// 已经入场的单位，死亡记录保留。
     pub units: Vec<UnitResult>,
+    /// 分段会话中与 units 同序的当前站位、资源上限和技能表，按本次决策的形态读取。
+    #[cfg(feature = "diagnostics")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unit_details: Vec<UnitDetails>,
+}
+
+/// 开发观测中随形态或场上位置改变的单位信息。
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct UnitDetails {
+    /// 当前所在格。未部署的实例没有位置。
+    pub position: Option<BattlePosition>,
+    /// 当前能量容量。
+    pub max_energy: f64,
+    /// 适用时的韧性上限。
+    pub max_toughness: Option<f64>,
+    /// 当前动作表，与 Operation.action 同序。合法性以 Decision.legal 为准。
+    pub actions: Vec<ActionInfo>,
+}
+
+/// 当前动作表的标识、类别与基础消耗。
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ActionInfo {
+    /// 当前形态的技能名。
+    pub id: String,
+    /// 动作种类。
+    pub kind: ActionKind,
+    /// 定义中的能量消耗。
+    pub energy_cost: f64,
 }
 
 /// 一个暂停点的观测与合法选项，供自动策略、模型推理和训练读取。

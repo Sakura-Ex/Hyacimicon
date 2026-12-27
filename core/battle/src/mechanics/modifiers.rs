@@ -585,6 +585,9 @@ pub(crate) struct ActiveModifier {
     pub(crate) remaining_ticks: Option<u32>,
 }
 
+/// 常见的单属性快照随实例保存，多属性快照按原声明顺序扩展。
+pub(crate) type ModifierValues = crate::entries::Entries<(Property, f64)>;
+
 /// 状态定义与施加或刷新时求值的属性快照。
 #[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
@@ -598,9 +601,11 @@ pub(crate) struct ModifierInstance<'a> {
     pub(crate) link: Option<&'a MemospriteStatusLink>,
     /// 借用施加时选定的共享规则。
     pub definition: &'a ModifierDefinition,
-    // Values are evaluated at application/stack time and replaced on refresh.
+    // 安装时按定义记录属性，按实际快照记录其他查询组。层数和持续时间不影响覆盖范围。
+    attributes: u32,
+    groups: u32,
     /// 施加或刷新时求值的每层属性贡献快照。
-    pub values: Vec<(Property, f64)>,
+    pub values: ModifierValues,
     /// 持续伤害首次施加时保存的来源面板和计时状态。
     pub dot: Option<Box<ActiveDot>>,
     /// 持续治疗保留施放时的来源面板，受治疗者属性在每跳读取。
@@ -611,6 +616,10 @@ pub(crate) struct ModifierInstance<'a> {
 }
 
 impl ModifierInstance<'_> {
+    pub(crate) fn touches(&self, stat: Attribute) -> bool {
+        self.attributes & (1 << stat as u8) != 0
+    }
+
     pub(crate) fn add_stacks(&mut self, amount: u32) {
         self.state.stacks = self
             .state
@@ -759,6 +768,107 @@ pub(crate) struct SuperBreakGrants {
     pub(crate) team: Vec<(UnitId, f64)>,
 }
 
+/// 只用来排除从未出现过的查询。共享一组的属性仍按具体条件逐项结算。
+/// 组数受一个 u32 限制。新属性默认与 Other 共用，有别名时应放在同一组。
+#[derive(Clone, Copy)]
+enum PropertyGroup {
+    Restrictions,
+    Immunity,
+    Turn,
+    ConditionalDamage,
+    DefensePerWeakness,
+    DebuffCrit,
+    Skill,
+    Ultimate,
+    FollowUp,
+    Summon,
+    Elite,
+    Penetration,
+    DamageTaken,
+    DefenseTaken,
+    CritTaken,
+    Vulnerability,
+    Reduction,
+    DisableReduction,
+    Block,
+    Dot,
+    DotResistance,
+    Toughness,
+    IgnoreWeakness,
+    SuperBreak,
+    BreakDamage,
+    Health,
+    Healing,
+    Other,
+}
+
+const _: () = assert!((PropertyGroup::Other as u32) < u32::BITS);
+
+impl PropertyGroup {
+    #[inline]
+    fn of(property: Property) -> Self {
+        use Property::*;
+        match property {
+            Restrict(_) => Self::Restrictions,
+            Immunity(_) => Self::Immunity,
+            AutomaticTurn => Self::Turn,
+            DamageBonusAgainstDot(_)
+            | DamageBonusAtWeaknessCount { .. }
+            | DamageBonusAgainstWeakness(_) => Self::ConditionalDamage,
+            DefenseIgnorePerWeakness => Self::DefensePerWeakness,
+            CritRateAgainstDebuffed => Self::DebuffCrit,
+            SkillCritDamage
+            | SkillOrUltimateCritRateAgainstSlowed
+            | SkillOrUltimateCritDamageAgainstSlowed => Self::Skill,
+            UltimateResistancePenetration | UltimateDamageBonus | UltimateVulnerability => {
+                Self::Ultimate
+            }
+            InsertDamageBonus | InsertCritDamage | InsertCritDamageTaken | InsertVulnerability => {
+                Self::FollowUp
+            }
+            SummonDefenseIgnore | SummonDamageBonus | SummonRequiresUncontrolledOwner => {
+                Self::Summon
+            }
+            DamageBonusAgainstElite => Self::Elite,
+            ElementResistancePenetration(_) => Self::Penetration,
+            DamageBonusTaken => Self::DamageTaken,
+            DefenseReductionTaken => Self::DefenseTaken,
+            CritDamageTaken => Self::CritTaken,
+            VulnerabilityBelowHalf => Self::Vulnerability,
+            DamageReduction => Self::Reduction,
+            DisableDamageReduction => Self::DisableReduction,
+            BlockDamageExcludeDot => Self::Block,
+            DotDamageBonus | IndependentDotBonus | DotVulnerability | DotVulnerabilityOnce => {
+                Self::Dot
+            }
+            ResistanceDeltaIfDot(_) => Self::DotResistance,
+            TeamToughnessLock | ToughnessLock => Self::Toughness,
+            IgnoreWeaknessRatio => Self::IgnoreWeakness,
+            SkillSuperBreak
+            | AttackSuperBreak
+            | TeamSuperBreak
+            | SuperBreak
+            | SuperBreakBrokenOnly
+            | SuperBreakBeforeBreak => Self::SuperBreak,
+            BreakDamageBonus => Self::BreakDamage,
+            MaxHpRatio
+            | MaxHpRatioAboveSpeed { .. }
+            | MaxHpMultiplier
+            | MaxHpFlat
+            | RecoverableHpReduction
+            | TeamMaxHpConversion => Self::Health,
+            HealingBonusBelowHalf
+            | HealingBonusBelowThirtyPercent
+            | HealingBonusPerMissingHpRatio => Self::Healing,
+            _ => Self::Other,
+        }
+    }
+
+    fn bit(self) -> u32 {
+        1 << self as u8
+    }
+}
+
 #[derive(Clone, Default)]
 /// 单个单位拥有的全部活动属性状态。
 pub(crate) struct ModifierBook<'a> {
@@ -771,6 +881,8 @@ pub(crate) struct ModifierBook<'a> {
     tracks_timeline: bool,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u32,
+    // 与 touched 相同，移除时无需回扫其他来源，命中后读当前实例。
+    groups: u32,
     /// 曾安装按装备件数增伤的状态。和属性标记一样，移除后按当前实例求值。
     pub(crate) tracks_equipment_damage: bool,
     inherited_mask: u32,
@@ -866,7 +978,7 @@ impl<'a> ModifierBook<'a> {
         source: UnitId,
         stacks: u32,
         definition: &'a ModifierDefinition,
-        values: Vec<(Property, f64)>,
+        values: ModifierValues,
         dot: Option<DotSnapshot>,
     ) -> &mut ModifierInstance<'a> {
         let position = self.instances.iter().position(|m| {
@@ -909,6 +1021,8 @@ impl<'a> ModifierBook<'a> {
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
             definition,
+            attributes: 0,
+            groups: 0,
             values,
             dot,
             healing: None,
@@ -937,14 +1051,16 @@ impl<'a> ModifierBook<'a> {
             }
         };
         use crate::model::Permission;
-        self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
-            matches!(
+        // 以实例的实际贡献建索引，包括击破在结算时生成的限制。
+        for &(property, value) in &instance.values {
+            instance.groups |= PropertyGroup::of(property).bit();
+            self.follow_up_blocked |= matches!(
                 property,
                 Property::Restrict(
                     Permission::Action | Permission::Timeline | Permission::FollowUp
                 )
-            ) && value > 0.
-        });
+            ) && value > 0.;
+        }
         for change in &instance.definition.properties {
             self.tracks_timeline |= matches!(
                 change.property,
@@ -953,7 +1069,7 @@ impl<'a> ModifierBook<'a> {
             self.tracks_equipment_damage |=
                 matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
-                self.touched |= 1 << stat as u8;
+                instance.attributes |= 1 << stat as u8;
                 if stat == Attribute::Speed
                     && matches!(change.property, Property::Conversion { .. })
                 {
@@ -961,6 +1077,8 @@ impl<'a> ModifierBook<'a> {
                 }
             }
         }
+        self.touched |= instance.attributes;
+        self.groups |= instance.groups;
         if instance.has_currency_wars() {
             self.currency_wars_revision += 1;
         }
@@ -993,6 +1111,8 @@ impl<'a> ModifierBook<'a> {
                 link: Some(rule),
                 state: source.state,
                 definition: source.definition,
+                attributes: 0,
+                groups: 0,
                 values: source.values.clone(),
                 dot: None,
                 healing: source.healing.clone(),
@@ -1205,18 +1325,24 @@ impl<'a> ModifierBook<'a> {
 
     /// 任一有效来源均可限制权限。
     /// 强制执行本人的回合招式时，助战无法代替该招式，终结技仍沿用原控制权。
+    fn tracks(&self, group: PropertyGroup) -> bool {
+        self.groups & group.bit() != 0 && !self.instances.is_empty()
+    }
+
     pub(crate) fn automatic_turn(&self) -> bool {
-        self.instances.iter().any(|m| {
-            m.values
-                .iter()
-                .any(|&(p, v)| p == Property::AutomaticTurn && v > 0.)
-        })
+        self.tracks(PropertyGroup::Turn)
+            && self.instances.iter().any(|m| {
+                m.values
+                    .iter()
+                    .any(|&(p, v)| p == Property::AutomaticTurn && v > 0.)
+            })
     }
 
     pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
         use crate::model::Permission;
-        if matches!(permission, Permission::Timeline | Permission::NaturalTurn)
-            && !self.tracks_timeline
+        if !self.tracks(PropertyGroup::Restrictions)
+            || (matches!(permission, Permission::Timeline | Permission::NaturalTurn)
+                && !self.tracks_timeline)
         {
             return false;
         }
@@ -1231,11 +1357,12 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn immune(&self, kind: crate::model::StatusKind) -> bool {
-        self.instances.iter().any(|m| {
-            m.values
-                .iter()
-                .any(|&(p, v)| matches!(p,Property::Immunity(k) if k.includes(kind)) && v > 0.0)
-        })
+        self.tracks(PropertyGroup::Immunity)
+            && self.instances.iter().any(|m| {
+                m.values
+                    .iter()
+                    .any(|&(p, v)| matches!(p,Property::Immunity(k) if k.includes(kind)) && v > 0.0)
+            })
     }
 
     pub(crate) fn has_dot(&self, element: crate::elements::Element) -> bool {
@@ -1244,12 +1371,34 @@ impl<'a> ModifierBook<'a> {
 
     /// 结算时读取目标状态，普通攻击与持续伤害共用。
     pub(crate) fn bonus_against_dot(&self, target: &ModifierBook<'_>) -> Result<f64, String> {
-        self.sum_matching(|p| matches!(p, Property::DamageBonusAgainstDot(e) if target.has_dot(e)))
+        self.conditional_damage_bonus(
+            |p| matches!(p, Property::DamageBonusAgainstDot(e) if target.has_dot(e)),
+        )
+    }
+
+    /// 按持续伤害或弱点条件筛选增伤，条件随目标与命中时点变化。
+    pub(crate) fn conditional_damage_bonus(
+        &self,
+        active: impl Fn(Property) -> bool + Copy,
+    ) -> Result<f64, String> {
+        if !self.tracks(PropertyGroup::ConditionalDamage) {
+            return Ok(std::iter::empty::<f64>().sum());
+        }
+        self.sum_matching(PropertyGroup::ConditionalDamage, active)
     }
 
     /// 合计指定属性的逐层贡献和首层贡献，非有限合计返回错误。
+    #[inline]
     pub fn delta(&self, property: Property) -> Result<f64, String> {
-        self.sum_matching(|p| {
+        let group = PropertyGroup::of(property);
+        if !self.tracks(group) {
+            return Ok(std::iter::empty::<f64>().sum());
+        }
+        self.property_sum(property, group)
+    }
+
+    fn property_sum(&self, property: Property, group: PropertyGroup) -> Result<f64, String> {
+        self.sum_matching(group, |p| {
             p == property
                 || (property == Property::DotVulnerability && p == Property::DotVulnerabilityOnce)
                 || matches!((property, p),
@@ -1258,13 +1407,15 @@ impl<'a> ModifierBook<'a> {
         })
     }
 
-    pub(crate) fn sum_matching(
+    fn sum_matching(
         &self,
+        group: PropertyGroup,
         active: impl Fn(Property) -> bool + Copy,
     ) -> Result<f64, String> {
         let value: f64 = self
             .instances
             .iter()
+            .filter(|m| m.groups & group.bit() != 0)
             .flat_map(|m| {
                 m.values
                     .iter()
@@ -1283,6 +1434,9 @@ impl<'a> ModifierBook<'a> {
 
     /// 无视弱点的削韧比例在技能和状态之间取最高值。
     pub(crate) fn ignore_weakness_ratio(&self, mut ratio: f64) -> Result<f64, String> {
+        if !self.tracks(PropertyGroup::IgnoreWeakness) {
+            return Ok(ratio);
+        }
         for instance in &self.instances {
             for &(property, value) in &instance.values {
                 if property == Property::IgnoreWeaknessRatio {
@@ -1299,6 +1453,9 @@ impl<'a> ModifierBook<'a> {
     /// 按实例顺序收集本段适用的转化倍率。broken 表示段首实际破韧状态，独立于结界。
     pub(crate) fn super_break_grants(&self, broken: bool) -> Result<SuperBreakGrants, String> {
         let mut grants = SuperBreakGrants::default();
+        if !self.tracks(PropertyGroup::SuperBreak) {
+            return Ok(grants);
+        }
         for instance in &self.instances {
             for &(property, value) in &instance.values {
                 let grouped = match property {
@@ -1328,15 +1485,19 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn reduction_disabled(&self) -> bool {
-        self.instances.iter().any(|m| {
-            m.state.stacks > 0
-                && m.values
-                    .iter()
-                    .any(|&(p, v)| p == Property::DisableDamageReduction && v > 0.0)
-        })
+        self.tracks(PropertyGroup::DisableReduction)
+            && self.instances.iter().any(|m| {
+                m.state.stacks > 0
+                    && m.values
+                        .iter()
+                        .any(|&(p, v)| p == Property::DisableDamageReduction && v > 0.0)
+            })
     }
 
     pub(crate) fn stack_retention(&self) -> f64 {
+        if !self.tracks(PropertyGroup::Reduction) {
+            return 1.;
+        }
         let mut retained = 1.0;
         for instance in &self.instances {
             for (property, value) in &instance.values {
@@ -1357,5 +1518,101 @@ impl<'a> ModifierBook<'a> {
     /// 按种类查询任一来源的活动状态。
     pub(crate) fn contains(&self, id: ModifierId) -> bool {
         self.instances.iter().any(|m| m.state.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(property: Property) -> ModifierDefinition {
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 5,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property,
+                value: Expression::Constant { value: 0.25 },
+            }],
+        }
+    }
+
+    #[test]
+    fn grouped_queries_follow_aliases_stacks_and_live_speed() -> Result<(), String> {
+        let once = Property::DotVulnerabilityOnce;
+        let speed = Property::MaxHpRatioAboveSpeed { threshold: 100 };
+        let dot = definition(once);
+        let hp = definition(speed);
+        let mut book = ModifierBook::default();
+        let source = UnitId(0);
+        book.apply(
+            ModifierId(0),
+            source,
+            3,
+            &dot,
+            ModifierValues::One((once, 0.25)),
+            None,
+        );
+        book.apply(
+            ModifierId(1),
+            source,
+            2,
+            &hp,
+            ModifierValues::One((speed, 0.25)),
+            None,
+        );
+        assert_eq!(book.delta(Property::DotVulnerability)?, 0.25);
+        assert_eq!(book.delta(Property::IndependentDotBonus)?, 0.);
+        book.update_speed_steps(100.);
+        assert_eq!(book.delta(Property::MaxHpRatio)?, 0.);
+        book.update_speed_steps(101.);
+        assert_eq!(book.delta(Property::MaxHpRatio)?, 0.5);
+        book.apply(
+            ModifierId(1),
+            source,
+            2,
+            &hp,
+            ModifierValues::One((speed, 0.25)),
+            None,
+        );
+        assert_eq!(book.delta(Property::MaxHpRatio)?, 1.);
+        book.update_speed_steps(99.);
+        assert_eq!(book.delta(Property::MaxHpRatio)?, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_and_removal_read_only_current_instances() -> Result<(), String> {
+        let property = Property::InsertCritDamage;
+        let bonus = definition(property);
+        let other = definition(Property::InsertDamageBonus);
+        let id = ModifierId(0);
+        let mut from = ModifierBook::default();
+        let instance = from
+            .apply(
+                id,
+                UnitId(0),
+                2,
+                &bonus,
+                ModifierValues::One((property, 0.25)),
+                None,
+            )
+            .clone();
+        let mut to = ModifierBook::default();
+        to.install(None, instance);
+        to.apply(
+            ModifierId(1),
+            UnitId(1),
+            1,
+            &other,
+            ModifierValues::One((Property::InsertDamageBonus, 0.25)),
+            None,
+        );
+        assert_eq!(to.delta(property)?, 0.5);
+        assert_eq!(to.remove(id, None).0, 1);
+        assert_eq!(to.delta(property)?, 0.);
+        assert_eq!(to.delta(Property::InsertDamageBonus)?, 0.25);
+        assert_eq!(from.delta(property)?, 0.5);
+        Ok(())
     }
 }

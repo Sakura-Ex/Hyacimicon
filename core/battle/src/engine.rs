@@ -46,7 +46,9 @@ impl<'a> From<&'a String> for EffectOrigin<'a> {
 macro_rules! trace {
     ($state:expr, $kind:expr, $actor:expr, $target:expr, $($argument:expr),* $(,)?) => {
         #[cfg(feature = "diagnostics")]
-        $state.emit($kind,$actor,$target.map(Source::Unit),$($argument),*);
+        if $state.trace {
+            $state.emit($kind,$actor,$target.map(Source::Unit),$($argument),*);
+        }
     };
 }
 
@@ -91,7 +93,7 @@ use timeline::axis::{self, Axis, AxisKind, SummonAxis, SummonId, COUNTDOWN};
 #[cfg(feature = "diagnostics")]
 use Source::Axis as TraceAxis;
 
-pub use session::{BattleSession, BattleStep};
+pub use session::{BattleSession, BattleStep, PreparedBattle};
 
 /// 诊断报告记录的随机算法及分流版本。
 #[cfg(feature = "diagnostics")]
@@ -128,23 +130,5 @@ pub fn simulate_with_policy(
     cancel: &mut impl FnMut() -> bool,
     policy: &mut impl Policy,
 ) -> Result<BattleResult, String> {
-    drive(BattleSession::new(input, seed)?, cancel, policy)
-}
-
-/// 连续驱动一个已初始化会话，供正式入口与诊断入口共用。
-pub(crate) fn drive(
-    mut session: BattleSession<'_>,
-    cancel: &mut impl FnMut() -> bool,
-    policy: &mut impl Policy,
-) -> Result<BattleResult, String> {
-    loop {
-        let (id, choice) = match session.advance_continuous(cancel)? {
-            BattleStep::Decision(decision) => (
-                decision.id,
-                policy.decide(decision.point, &decision.observation, &decision.legal),
-            ),
-            BattleStep::Finished(_) => return session.into_result(),
-        };
-        session.submit(id, choice)?;
-    }
+    BattleSession::new(input, seed)?.run_with_policy(cancel, policy)
 }

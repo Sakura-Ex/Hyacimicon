@@ -102,7 +102,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 逐项效果完成和事件回调开始时观察状态。只维护资格，不在回调栈中执行响应。
+    #[inline]
     pub(in crate::engine) fn refresh_ordered(&mut self) -> Result<(), String> {
+        if self.listeners.ordered.is_empty() {
+            return Ok(());
+        }
+        self.refresh_ordered_targets()
+    }
+
+    fn refresh_ordered_targets(&mut self) -> Result<(), String> {
         for index in 0..self.listeners.ordered.len() {
             let rule = self.listeners.ordered[index].rule;
             if matches!(rule.source, OrderedSource::Ranked { .. }) {

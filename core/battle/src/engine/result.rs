@@ -57,7 +57,8 @@ impl<F: DamageFormula> State<'_, F> {
             units: self.take_unit_snapshots(units)?,
             summon_axes,
             #[cfg(feature = "diagnostics")]
-            events: std::mem::take(&mut self.events),
+            // 分段记录留在会话中，终局仍可读取最后一段。
+            events: if self.interval_trace { Vec::new() } else { std::mem::take(&mut self.events) },
             #[cfg(feature = "diagnostics")]
             trace_truncated: self.trace_truncated,
         })

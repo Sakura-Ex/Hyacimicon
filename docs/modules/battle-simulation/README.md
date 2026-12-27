@@ -99,6 +99,8 @@ let effect = fields.stacks.set(fields.limit.read());
 
 ## 运行示例
 
+测量建场、整场、策略、分支和批量评估的开销，见[性能基准](performance.md)。
+
 在仓库根目录执行。下列场景都随代码提供。
 
 ```powershell
@@ -106,6 +108,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- si
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- replay core/battle/examples/team-waves.json 42 core/battle/examples/team-waves-operations.json
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/duel.json 16 42
 ```
+
+反复运行同一场景时，先用 [`PreparedBattle::new`](../../../core/battle/src/engine/session.rs) 校验并绑定动作、状态和监听器。用 `start(seed)` 启动分步会话，或用 `simulate(seed)` 取得完整战果。每场从初始布阵独立抽取入场延迟并执行开战效果。批量评估在首场通过取消检查后准备一次，按场次派生种子并复用布阵。在提交决策前尝试不同选择时用 `BattleSession::fork`。
 
 [单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。[那刻夏样例](anaxa-scenario.md)演示排队补位、弹射选敌和额外施放。
 
@@ -116,8 +120,10 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 组装输入 | [`Scenario` 和 `Mechanics`](../../../core/battle/src/model/scenario.rs) | 每个参战实例有独立 ID。调用方准备阵容、站位、面板、初始资源和[动作效果](../../../core/battle/src/model/action.rs) |
 | 单场执行 | [`engine::simulate`](../../../core/battle/src/engine.rs) | 传入只读场景和种子。需要自定义策略时使用 `simulate_with_policy` |
 | 外部决策 | [`BattleSession`](../../../core/battle/src/engine/session.rs) | 用 `advance` 推进到决策或结束。按[当前合法操作](../../../core/battle/src/decision.rs)提交决策编号、动作及可选主目标 |
-| 比较两种操作 | [`BattleSession::fork`](../../../core/battle/src/engine/session.rs) | 在决策等待提交时复制会话。两边共享场景，各自推进队列、状态和随机流 |
+| 仅按合法操作选招 | [`BattleSession::run_with_choices`](../../../core/battle/src/engine/session.rs) | 回调读取当前窗口和候选操作，返回选中的操作。插入窗口可放弃。使用默认选敌，结束时取得完整战果 |
+| 比较两种操作 | [`BattleSession::fork`](../../../core/battle/src/engine/session.rs) | 在决策等待提交时复制会话。两边共享场景和当前只读决策，各自推进队列、状态和随机流 |
 | 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
+| 并行批量评估 | [`batch::run_batch_parallel`](../../../core/battle/src/batch/parallel.rs) | 指定线程上限，按串行编号派生种子。取消回调可并发调用，诊断摘要按场次排序。参见[性能基准](performance.md) |
 | 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
 
 手写场景使用显式动作和效果。使用图鉴中的角色时，先按[角色开发与进度](characters.md)选择形态、配置养成和组装阵容。两种场景共用同一套战斗入口。运营棋子跨战持久化。整局层在每场战斗装配时重新建立对应关系。

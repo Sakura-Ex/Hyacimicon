@@ -163,7 +163,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .field
                     .queue_slots
                     .iter()
-                    .map(|i| i.filter(|&i| self.units[i.index()].alive()))
+                    .map(|i| {
+                        i.filter(|&i| self.units[i.index()].alive())
+                            .map(|id| self.public_ids.unit(id))
+                    })
                     .collect(),
                 remaining_ids: self.input.regular_wave(0)[self.field.queue_next..]
                     .iter()
@@ -339,6 +342,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 *dst = Some(i);
             }
         }
+        #[cfg(feature = "diagnostics")]
+        self.record_enemy_entry(id);
         self.dispatch(BattleEvent::EnemyEntered, Some(id), None)
     }
     /// 后续波次和队列补位沿用建场时为该敌人分配的实例。
@@ -358,7 +363,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.activate(id);
         self.initialize_enemy_distance(id)?;
+        #[cfg(feature = "diagnostics")]
+        self.record_enemy_entry(id);
         Ok(id)
+    }
+
+    /// 记录完成布阵的运行时实例，先于入场监听器产生的效果。
+    #[cfg(feature = "diagnostics")]
+    pub(in crate::engine) fn record_enemy_entry(&mut self, id: UnitId) {
+        if self.interval_trace {
+            trace!(self, "enemy_enter", id, None, None, None, None);
+        }
     }
 
     fn install_ultimates(&mut self, index: UnitId) {
@@ -659,7 +674,7 @@ mod tests {
             },
         ];
         s.mechanics.roster_only.insert(1);
-        let mut state = State::new(&s, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&s, StandardDamage).unwrap(), 1, false);
         for hp in [0., 1.] {
             state.units[0].hp = hp;
             let expected = if hp > 0. { vec![UnitId(0)] } else { vec![] };
@@ -697,7 +712,7 @@ mod tests {
             dismiss_on_owner_death: true,
             currency_wars: None,
         });
-        let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
         let enemy = &scene.waves[1][0];
         let actor = state.enter_unit(CombatUnit::new(
             &guest,

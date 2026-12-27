@@ -17,6 +17,7 @@ pub mod decision;
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics;
 pub mod engine;
+mod entries;
 pub mod mechanics;
 pub mod model;
 pub mod variables;

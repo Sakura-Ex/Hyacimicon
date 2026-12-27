@@ -148,3 +148,50 @@ fn death_listener_can_reuse_only_a_finally_defeated_reserve() {
         assert_eq!(r.units.iter().filter(|u| u.alive).count(), 3);
     }
 }
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn interval_reports_each_enemy_life_once() {
+    use battle_core::engine::{BattleSession, BattleStep};
+    let s = reserve_scene();
+    let mut session = BattleSession::new_player(&s, 7).unwrap();
+    let mut entries = Vec::new();
+    loop {
+        let op = match session.advance().unwrap() {
+            BattleStep::Decision(d) => Some((d.id, d.legal.first().cloned())),
+            BattleStep::Finished(_) => None,
+        };
+        for event in session
+            .interval_events()
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "enemy_enter")
+        {
+            assert_eq!(event.source_ally, Some(false));
+            let id = event.source_unit.unwrap();
+            assert_eq!(event.actor, EventId::Unit(id));
+            entries.push(id);
+        }
+        let Some((id, choice)) = op else { break };
+        session.submit(id, choice).unwrap();
+    }
+    assert_eq!(entries, [UnitId(1), UnitId(2), UnitId(3)]);
+}
+
+#[test]
+fn resummoned_queue_slot_uses_public_id_after_opening_event() {
+    let mut s = reserve_scene();
+    let mut strike = action("opening", vec![damage(1., Target::AllEnemies)]);
+    strike.kind = ActionKind::FollowUp;
+    s.mechanics.opening_battle_event = Some(OpeningBattleEvent {
+        id: "opening".into(),
+        stats: s.allies[0].stats.clone(),
+        action: strike,
+    });
+    let r = simulate(&s, 7).unwrap();
+    assert!(state(&r, UnitId(3)).alive);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [Some(UnitId(1)), Some(UnitId(3))]
+    );
+}

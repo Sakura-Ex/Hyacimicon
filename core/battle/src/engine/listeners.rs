@@ -13,6 +13,7 @@
 //! 具体绑定规则见 [OrderedSource]。
 use super::*;
 use crate::variables::ValueKey;
+use std::sync::Arc;
 mod ordered;
 use ordered::OrderedWatch;
 
@@ -153,7 +154,7 @@ type ValueSources = std::collections::BTreeMap<ValueKey, EventNameId>;
 /// 本场战斗的事件索引、持续监听和独立单位回调。分支独立维护名单与运行标记。
 pub(super) struct Registry<'a, F> {
     /// 参演角色的属性查询与类型化监听共用一份只读索引，分支会话共享。
-    pub(super) performers: std::sync::Arc<performers::Index<'a>>,
+    pub(super) performers: Arc<performers::Index<'a>>,
     /// 按声明顺序复查的直接效果。
     effects: Vec<EffectWatch<'a>>,
     /// 按声明顺序申请的动作，执行顺序由调度器决定。
@@ -163,8 +164,9 @@ pub(super) struct Registry<'a, F> {
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
     /// 建场后各分支共享同一份计时条来源索引。
-    pub(super) value_sources: std::sync::Arc<ValueSources>,
-    pub(super) by_event: [EventHooks; BattleEvent::COUNT],
+    pub(super) value_sources: Arc<ValueSources>,
+    /// 初始分派表由所有场次和分支共享。击破新增寿命事件时才复制。
+    pub(super) by_event: Arc<[EventHooks; BattleEvent::COUNT]>,
     damage: Vec<(IndependentId, DamageFn<F>)>,
     after_death: Vec<(IndependentId, DeathFn<F>)>,
     turn_clock: Vec<(IndependentId, TickFn<F>)>,
@@ -211,14 +213,14 @@ impl<'a, F> Registry<'a, F> {
             reacts_modifiers: false,
         }; BattleEvent::COUNT];
         let mut registry = Self {
-            performers: std::sync::Arc::new(performers::bind(scenario, units, modifiers)?),
+            performers: Arc::new(performers::bind(scenario, units, modifiers)?),
             effects: vec![],
             persistent: vec![],
             ordered: vec![],
             hooks: Vec::with_capacity(end),
             names: EventNames::default(),
             value_sources: Default::default(),
-            by_event,
+            by_event: Arc::new(by_event),
             damage: Vec::new(),
             after_death: Vec::new(),
             turn_clock: Vec::new(),
@@ -401,7 +403,7 @@ impl<'a, F> Registry<'a, F> {
             .into_iter()
             .flatten()
             {
-                registry.by_event[event as usize].reacts_phases = true;
+                Arc::make_mut(&mut registry.by_event)[event as usize].reacts_phases = true;
             }
         }
         for id in mechanics.modifier_damage_snapshots.keys() {
@@ -421,10 +423,10 @@ impl<'a, F> Registry<'a, F> {
                 if rule.event.is_global() {
                     return Err(format!("modifier {id} requires a unit event"));
                 }
-                registry.by_event[rule.event as usize].reacts_modifiers = true;
+                Arc::make_mut(&mut registry.by_event)[rule.event as usize].reacts_modifiers = true;
             }
         }
-        registry.value_sources = std::sync::Arc::new(sources);
+        registry.value_sources = Arc::new(sources);
         Ok(registry)
     }
 
@@ -432,16 +434,19 @@ impl<'a, F> Registry<'a, F> {
     pub(super) fn register(&mut self, subscription: Subscription<'a, F>) {
         match subscription {
             Subscription::ModifierClock(event) => {
-                self.by_event[event as usize].ticks_modifiers = true
+                if !self.by_event[event as usize].ticks_modifiers {
+                    Arc::make_mut(&mut self.by_event)[event as usize].ticks_modifiers = true;
+                }
             }
             Subscription::Damage(id, f) => self.damage.push((id, f)),
             Subscription::AfterDeath(id, f) => self.after_death.push((id, f)),
             Subscription::TurnClock(id, f) => self.turn_clock.push((id, f)),
             Subscription::Trigger(t, source_name) => {
                 let index = self.hooks.len();
-                let next = std::mem::replace(&mut self.by_event[t.event as usize].first, index);
+                let events = Arc::make_mut(&mut self.by_event);
+                let next = std::mem::replace(&mut events[t.event as usize].first, index);
                 let next_expiry = t.expires_on.map_or(usize::MAX, |event| {
-                    std::mem::replace(&mut self.by_event[event as usize].expiry, index)
+                    std::mem::replace(&mut events[event as usize].expiry, index)
                 });
                 self.hooks.push(Hook {
                     spec: t,

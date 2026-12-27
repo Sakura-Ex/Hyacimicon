@@ -1,8 +1,8 @@
 //! 默认构建的简短主流程检查，保持正式入口独立于诊断功能。
 use crate::common;
 use battle_core::{
-    batch::{run_batch, BatchRequest},
-    engine::{simulate, simulate_cancellable, BattleSession, BattleStep},
+    batch::{run_batch, run_batch_parallel, BatchRequest},
+    engine::{simulate, simulate_cancellable, BattleSession, BattleStep, PreparedBattle},
     expression::Expression,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
@@ -23,6 +23,135 @@ fn prepared_input_executes_through_the_production_api() {
     assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
     close(result.elapsed_av, 100.0);
     close(input.allies[0].initial_hp, 1000.0);
+}
+
+#[test]
+fn prepared_sessions_restart_spawn_draws_and_finite_opening_hooks() {
+    let mut input = prepared();
+    input.mechanics.enemy_spawn_delay_ratios = vec![0., 0.5];
+    let mut once = Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 7.,
+        }],
+    );
+    once.uses = 1;
+    input.mechanics.register_trigger(once);
+    for war in [false, true] {
+        if war {
+            input
+                .mechanics
+                .currency_wars
+                .push(CurrencyWarsPanel::default());
+        }
+        let scene = PreparedBattle::new(&input).unwrap();
+        let mut distances = Vec::new();
+        for seed in 0..32 {
+            let mut reused = scene.start(seed).unwrap();
+            let mut fresh = BattleSession::new(&input, seed).unwrap();
+            let BattleStep::Decision(a) = reused.advance().unwrap() else {
+                panic!("missing opening")
+            };
+            let BattleStep::Decision(b) = fresh.advance().unwrap() else {
+                panic!("missing reference opening")
+            };
+            close(a.observation.units[0].energy, 7.);
+            let distance = a.observation.units[1].remaining_distance;
+            close(distance, b.observation.units[1].remaining_distance);
+            distances.push(distance);
+            let result = scene.simulate(seed).unwrap();
+            assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
+        }
+        assert!(distances.contains(&10_000.) && distances.contains(&15_000.));
+    }
+}
+
+#[test]
+fn cancellation_before_the_first_trial_skips_even_scenario_binding() {
+    let mut input = prepared();
+    input.waves.clear();
+    let request = BatchRequest {
+        trials: 2,
+        seed: 42,
+    };
+    let batch = run_batch(&input, &request, &mut || true).unwrap();
+    assert_eq!(
+        (batch.started, batch.unstarted, batch.cancellation_requested),
+        (0, 2, true)
+    );
+    assert_eq!(
+        run_batch(&input, &request, &mut || false).unwrap_err(),
+        "trial 0, seed 929680476152720637: scenario requires at least one wave"
+    );
+}
+
+#[test]
+fn parallel_batches_preserve_statistics_and_check_arguments_before_polling() {
+    let input = prepared();
+    let request = BatchRequest {
+        trials: 7,
+        seed: 42,
+    };
+    let no_poll = || panic!("invalid request polled cancellation");
+    assert_eq!(
+        run_batch_parallel(&input, &request, 0, &no_poll).unwrap_err(),
+        "workers must be positive"
+    );
+    for trials in [0, 1_000_001] {
+        let invalid = BatchRequest { trials, seed: 42 };
+        assert_eq!(
+            run_batch_parallel(&input, &invalid, 3, &no_poll).unwrap_err(),
+            "trials must be 1..1000000"
+        );
+    }
+    for workers in [1, 2, 4, usize::MAX] {
+        let batch = run_batch_parallel(&input, &request, workers, &|| false).unwrap();
+        assert_eq!((batch.started, batch.completed, batch.wins), (7, 7, 7));
+        assert_eq!(batch.probability_denominator, 7);
+        assert_eq!(batch.win_rate, Some(1.));
+        assert_eq!(
+            (batch.incomplete, batch.unstarted, batch.cancelled),
+            (0, 0, 0)
+        );
+        assert!(!batch.cancellation_requested);
+    }
+}
+
+#[test]
+fn parallel_errors_report_the_lowest_failed_index_and_its_seed() {
+    let mut input = prepared();
+    let request = BatchRequest {
+        trials: 16,
+        seed: 42,
+    };
+    input.allies[0].actions[0].effects = vec![Effect::DynamicEnergy {
+        amount: Expression::Variable {
+            key: "missing".into(),
+        },
+        target: Target::SelfUnit,
+    }];
+    let error = run_batch_parallel(&input, &request, 4, &|| false).unwrap_err();
+    assert_eq!(
+        error,
+        format!(
+            "trial 0, seed 929680476152720637: unresolved dynamic key {}",
+            battle_core::variables::ValueKey::from("missing")
+        )
+    );
+    input.waves.clear();
+    assert_eq!(
+        run_batch_parallel(&input, &request, 3, &|| false).unwrap_err(),
+        "trial 0, seed 929680476152720637: scenario requires at least one wave"
+    );
+    let batch = run_batch_parallel(&input, &request, 3, &|| true).unwrap();
+    assert_eq!(
+        (batch.started, batch.unstarted, batch.cancelled),
+        (0, 16, 0)
+    );
+    assert!(batch.cancellation_requested);
+    assert!(batch.win_rate.is_none() && batch.win_rate_ci95.is_none());
 }
 
 #[test]

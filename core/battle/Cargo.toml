@@ -44,6 +44,11 @@ required-features = ["diagnostics", "roster"]
 [[example]]
 name = "benchmark_auto"
 required-features = ["diagnostics"]
+test = true
+
+[[example]]
+name = "benchmark_allocations"
+required-features = ["diagnostics"]
 
 [[example]]
 name = "benchmark_talents"

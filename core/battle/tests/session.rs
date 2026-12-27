@@ -17,3 +17,6 @@ mod runtime_control;
 mod segmented_turn;
 #[cfg(feature = "diagnostics")]
 mod stepping;
+
+#[cfg(feature = "diagnostics")]
+mod player;

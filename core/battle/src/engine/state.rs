@@ -650,8 +650,15 @@ impl<'a> CombatUnit<'a> {
         states.truncate(active.len());
         for (old, current) in states.iter_mut().zip(active) {
             let state = current.state;
-            index[state.id].name.clone_into(&mut old.id);
-            old.source = ids.source(state.source);
+            let name = index[state.id].name;
+            if old.id != name {
+                name.clone_into(&mut old.id);
+            }
+            if let (None, EventId::Unit(source)) = (&ids.opening, &mut old.source) {
+                *source = state.source;
+            } else {
+                old.source = ids.source(state.source);
+            }
             old.stacks = state.stacks;
             old.remaining_ticks = state.remaining_ticks;
         }
@@ -790,6 +797,32 @@ impl PublicIds {
     }
 }
 
+/// 已完成校验和绑定的初始布阵。此时尚未创建随机流，也没有派发入场事件。
+/// 各场共享动作和修饰器等只读索引，复制单位初值、时钟及监听次数。
+#[derive(Clone)]
+pub(super) struct Opening<'a, F> {
+    input: &'a Scenario,
+    formula: F,
+    units: Vec<CombatUnit<'a>>,
+    field: FieldIndex,
+    public_order: Vec<UnitId>,
+    public_ids: PublicIds,
+    axes: Vec<Axis>,
+    timeline: Timeline,
+    control: Option<(UnitId, operations::ControlActions<'a>)>,
+    companions: super::companions::Links,
+    element_profiles: std::borrow::Cow<'a, ElementProfiles>,
+    form_actions: super::runtime::FormActions,
+    phase_actions: Option<PhaseActions<'a>>,
+    listeners: listeners::Registry<'a, F>,
+    modifier_index: super::modifier_index::ModifierIndex<'a>,
+    tracked_group_marks: Vec<ModifierId>,
+    has_hit_healing: bool,
+    has_slow_crit: bool,
+    has_team_hp_conversion: bool,
+    track_segments: bool,
+}
+
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 #[derive(Clone)]
 pub(super) struct State<'a, F> {
@@ -830,6 +863,8 @@ pub(super) struct State<'a, F> {
     /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
     pub(super) has_hit_healing: bool,
     pub(super) has_slow_crit: bool,
+    /// 可能从角色、护盾或场地取得加成的属性。实际值随战况读取。
+    pub(super) bonus_mask: u32,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
@@ -902,6 +937,10 @@ pub(super) struct State<'a, F> {
     pub(super) wave: usize,
     /// 双方当前战技点，零索引为我方。
     pub(super) sp: [u8; 2],
+    #[cfg(feature = "diagnostics")]
+    pub(super) player_control: bool,
+    #[cfg(feature = "diagnostics")]
+    pub(super) interval_trace: bool,
     #[cfg(feature = "diagnostics")]
     /// 是否启用本场诊断回放。
     pub(super) trace: bool,
@@ -994,14 +1033,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(defense)
     }
 
-    /// 按所属类型的初始配置建立独立运行状态。
-    pub(super) fn new(
-        input: &'a Scenario,
-        seed: u64,
-        formula: F,
-        #[cfg(feature = "diagnostics")] trace: bool,
-    ) -> Result<Self, String> {
-        let s = input;
+    /// 校验场景并绑定所有声明。只在完成绑定后才允许按种子启动。
+    pub(super) fn prepare(s: &'a Scenario, formula: F) -> Result<Opening<'a, F>, String> {
         if s.waves.is_empty() {
             return Err("scenario requires at least one wave".into());
         }
@@ -1015,7 +1048,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 );
             }
         }
-        s.validate_lineup_ids()?;
+        let declared = s.validate_lineup_ids()?;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
@@ -1165,7 +1198,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .queue_capacity
             .unwrap_or(first_wave.len())
             .min(first_wave.len());
-        let mut units: Vec<CombatUnit<'a>> = Vec::new();
+        let instances = declared + usize::from(rules.opening_battle_event.is_some());
+        let mut units = Vec::with_capacity(instances);
         let mut public_order = Vec::with_capacity(s.allies.len() + initial_count);
         let mut next_slot = [0; 2];
         for (i, ally) in s.roster() {
@@ -1276,8 +1310,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )
             })
         });
-        Ok(Self {
-            builtin_keys: crate::variables::BuiltinKeys::shared(),
+        Ok(Opening {
+            input: s,
+            formula,
+            units,
+            field,
+            public_order,
+            public_ids: PublicIds { opening },
+            axes,
+            timeline,
+            control,
+            companions,
+            element_profiles,
+            form_actions,
+            phase_actions: (!phase_actions.is_empty()).then(|| std::sync::Arc::new(phase_actions)),
+            modifier_index,
+            tracked_group_marks: group_marks,
+            track_segments: has_hit_healing
+                || target_attack_damage
+                || observes(BattleEvent::BeforeGroupHit)
+                || observes(BattleEvent::AfterBeingAttacked)
+                || observes(BattleEvent::UnitAttacked)
+                || observes(BattleEvent::AfterFrontCharacterAttacked)
+                || observes(BattleEvent::AfterFrontTargetAttacked),
+            listeners,
+            has_team_hp_conversion: s.mechanics.modifier_definitions.values().any(|def| {
+                def.properties
+                    .iter()
+                    .any(|p| p.property == Property::TeamMaxHpConversion)
+            }),
             has_hit_healing,
             has_slow_crit: s.mechanics.modifier_definitions.values().any(|definition| {
                 definition.properties.iter().any(|change| {
@@ -1288,14 +1349,62 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 })
             }),
-            input,
+        })
+    }
+
+    /// 用一份独立的布阵和种子建立本场状态，开战效果稍后由会话执行。
+    pub(super) fn new(
+        opening: Opening<'a, F>,
+        seed: u64,
+        #[cfg(feature = "diagnostics")] trace: bool,
+    ) -> Self {
+        let Opening {
+            input: s,
+            formula,
+            units,
+            field,
+            public_order,
+            public_ids,
+            axes,
+            timeline,
+            control,
+            companions,
+            element_profiles,
+            form_actions,
+            phase_actions,
+            modifier_index,
+            tracked_group_marks,
+            track_segments,
+            listeners,
+            has_team_hp_conversion,
+            has_hit_healing,
+            has_slow_crit,
+        } = opening;
+        let observes = |event| listeners.observes(event);
+        // 联动可查询任意属性。护盾层在战斗中动态授予。
+        let mut bonus_mask = if companions.is_empty() {
+            listeners.performers.bonus_mask()
+                | (1 << Attribute::CritDamage as u8)
+                | (1 << Attribute::EffectRes as u8)
+        } else {
+            u32::MAX
+        };
+        if s.mechanics.aha_moment.is_some() {
+            bonus_mask |= 1 << Attribute::Elation as u8;
+        }
+        Self {
+            bonus_mask,
+            builtin_keys: crate::variables::BuiltinKeys::shared(),
+            has_hit_healing,
+            has_slow_crit,
+            input: s,
             element_profiles,
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
             field,
             units,
             public_order,
-            public_ids: PublicIds { opening },
+            public_ids,
             occupation: s.mechanics.hp_occupation.as_ref(),
             control,
             axes,
@@ -1307,7 +1416,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
-            phase_actions: (!phase_actions.is_empty()).then(|| std::sync::Arc::new(phase_actions)),
+            phase_actions,
             defeated_enemies: 0,
             companions,
             pending: Default::default(),
@@ -1326,13 +1435,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             independents: Independents::default(),
             effect_depth: 0,
             speed_targets: Vec::new(),
-            has_team_hp_conversion: s.mechanics.modifier_definitions.values().any(|def| {
-                def.properties
-                    .iter()
-                    .any(|p| p.property == Property::TeamMaxHpConversion)
-            }),
+            has_team_hp_conversion,
             hp_inheritance: Vec::new(),
-            tracked_group_marks: group_marks,
+            tracked_group_marks,
             modifier_index,
             status_links: Vec::new(),
             effect_steps: 0,
@@ -1349,14 +1454,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action_targets: Vec::new(),
             joint_damage: None,
             attack: AttackFrame {
-                segment_targets: (has_hit_healing
-                    || target_attack_damage
-                    || observes(BattleEvent::BeforeGroupHit)
-                    || observes(BattleEvent::AfterBeingAttacked)
-                    || observes(BattleEvent::UnitAttacked)
-                    || observes(BattleEvent::AfterFrontCharacterAttacked)
-                    || observes(BattleEvent::AfterFrontTargetAttacked))
-                .then(Vec::new),
+                segment_targets: track_segments.then(Vec::new),
                 ..Default::default()
             },
             current_summon: None,
@@ -1370,6 +1468,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             trace,
             #[cfg(feature = "diagnostics")]
+            player_control: false,
+            #[cfg(feature = "diagnostics")]
+            interval_trace: false,
+            #[cfg(feature = "diagnostics")]
             events: Vec::new(),
             #[cfg(feature = "diagnostics")]
             trace_truncated: false,
@@ -1382,7 +1484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .then(|| stream(seed, b"lucky-hits")),
             formula,
             elements: stream(seed, b"elements"),
-            enemy_spawn_delays: (spawn_delays.len() > 1)
+            enemy_spawn_delays: (s.mechanics.enemy_spawn_delay_ratios.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
             modifier_snapshot: None,
@@ -1393,7 +1495,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             has_death_rattle: observes(BattleEvent::DeathRattle),
             listeners,
             dynamic_scopes: Default::default(),
-        })
+        }
     }
 
     /// 仅初始化首批单位。后续补位、换波和复活沿用常规入场流程。
@@ -1763,14 +1865,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.pending.remove_summons(owner);
     }
 
-    /// 观测复用上次的变长列表，标量字段从当前实例读取。
-    fn unit_snapshot(
+    /// 公开顺序只在尾部追加，复用位置始终对应同一实例。
+    fn write_unit_snapshot(
         &self,
         index: UnitId,
-        previous: Option<&mut UnitResult>,
-    ) -> Result<UnitResult, String> {
+        slot: usize,
+        out: &mut Vec<UnitResult>,
+    ) -> Result<(), String> {
         let unit = &self.units[index.index()];
-        let (weaknesses, dynamic_values, modifiers) = if let Some(old) = previous {
+        let axis = unit.axis.map(|i| &self.axes[i]);
+        let retention = self.damage_retention(index)? * self.formula.retention(index);
+        let strength = self.formula.unconverted_strength(index, &self.units)?;
+        let mut previous = out.get_mut(slot);
+        let (weaknesses, dynamic_values, modifiers) = if let Some(old) = previous.as_deref_mut() {
             debug_assert_eq!(old.id, self.public_ids.unit(index));
             self.refresh_weaknesses(index, &mut old.weaknesses);
             (
@@ -1781,11 +1888,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             (self.weakness_state(index), Default::default(), Vec::new())
         };
-        let axis = unit.axis.map(|i| &self.axes[i]);
-        let retention = self.damage_retention(index)? * self.formula.retention(index);
-        Ok(UnitResult {
+        let snapshot = UnitResult {
             id: self.public_ids.unit(index),
-            unconverted_strength: self.formula.unconverted_strength(index, &self.units)?,
+            unconverted_strength: strength,
             weaknesses,
             dynamic_values,
             modifiers,
@@ -1809,33 +1914,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
             toughness_broken: unit.toughness_broken,
             toughness_bars: unit.toughness_bars,
             exo_toughness: unit.exo.current,
-        })
+        };
+        if let Some(old) = previous {
+            *old = snapshot;
+        } else {
+            debug_assert_eq!(slot, out.len());
+            out.push(snapshot);
+        }
+        Ok(())
     }
 
-    /// 公开单位按入场顺序追加。会话只对外借出决策，回收的每个槽仍对应原实例。
     pub(super) fn unit_snapshots(
         &self,
         mut units: Vec<UnitResult>,
     ) -> Result<Vec<UnitResult>, String> {
         let count = self.public_unit_count();
         debug_assert!(units.len() <= count);
-        for (old, &id) in units.iter_mut().zip(&self.public_order) {
-            *old = self.unit_snapshot(id, Some(old))?;
+        units.reserve(count - units.len());
+        for (slot, &id) in self.public_order.iter().enumerate() {
+            self.write_unit_snapshot(id, slot, &mut units)?;
             self.units[id.index()].refresh_snapshot_lists(
-                old,
+                &mut units[slot],
                 &self.public_ids,
                 &self.modifier_index,
             );
-        }
-        units.reserve(count - units.len());
-        for &id in &self.public_order[units.len()..] {
-            let mut out = self.unit_snapshot(id, None)?;
-            let unit = &self.units[id.index()];
-            unit.dynamic_values.snapshot(&mut out.dynamic_values);
-            out.modifiers = self
-                .modifier_index
-                .states(&unit.modifiers, &self.public_ids);
-            units.push(out);
         }
         self.project_characters(&mut units);
         Ok(units)
@@ -1852,8 +1954,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let count = self.public_unit_count();
         // 动态继承和跨单位转化依赖其他单位的状态，全部读完后再移走。
         let mut snapshots = Vec::with_capacity(count);
-        for &id in &self.public_order {
-            snapshots.push(self.unit_snapshot(id, None)?);
+        for (slot, &id) in self.public_order.iter().enumerate() {
+            self.write_unit_snapshot(id, slot, &mut snapshots)?;
         }
         for (snapshot, &id) in snapshots.iter_mut().zip(&self.public_order) {
             let unit = &mut self.units[id.index()];

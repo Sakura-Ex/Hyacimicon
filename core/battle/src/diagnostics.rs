@@ -14,6 +14,15 @@ pub struct Event {
     pub kind: String,
     /// 执行者的实例、独立轴或计时条身份。
     pub actor: EventId,
+    /// 分段记录中的来源单位，传统召唤物指向所属角色。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_unit: Option<crate::model::UnitId>,
+    /// 来源单位在事件发生时的阵营。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_ally: Option<bool>,
+    /// 分段记录中实际开始施放的动作类型。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_kind: Option<crate::model::ActionKind>,
     /// 有明确目标时记录目标的事件身份。
     pub target: Option<EventId>,
     /// 触发事件的动作标识。
@@ -197,11 +206,7 @@ pub fn simulate_with_policy(
     cancel: &mut impl FnMut() -> bool,
     policy: &mut impl crate::decision::Policy,
 ) -> Result<BattleResult, String> {
-    crate::engine::drive(
-        crate::engine::BattleSession::with_trace(input, seed, trace)?,
-        cancel,
-        policy,
-    )
+    crate::engine::BattleSession::with_trace(input, seed, trace)?.run_with_policy(cancel, policy)
 }
 /// JSON transports full-width seeds as strings so TypeScript cannot round them.
 pub mod seed_decimal {
