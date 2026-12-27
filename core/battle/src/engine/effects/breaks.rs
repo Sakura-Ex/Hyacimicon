@@ -327,6 +327,14 @@ impl<F: DamageFormula> State<'_, F> {
                     )?;
                     break;
                 }
+                let same_break = |state: &Self, expected_exo: ExoToughness| {
+                    let unit = &state.units[recipient.index()];
+                    same_target(state)
+                        && unit.toughness_broken == prior_broken
+                        && unit.exo == expected_exo
+                        && unit.toughness == prior_gauge
+                        && (extra || forced || unit.toughness_bars <= 1)
+                };
                 if self.listeners.observes(BattleEvent::BeforeBreak) {
                     self.dispatch_event(
                         BattleEvent::BeforeBreak,
@@ -335,13 +343,7 @@ impl<F: DamageFormula> State<'_, F> {
                         None,
                         context,
                     )?;
-                    let unit = &self.units[recipient.index()];
-                    if !same_target(self)
-                        || unit.toughness_broken != prior_broken
-                        || unit.exo != prior
-                        || unit.toughness != prior_gauge
-                        || (!extra && !forced && unit.toughness_bars > 1)
-                    {
+                    if !same_break(self, prior) {
                         break;
                     }
                 }
@@ -368,7 +370,10 @@ impl<F: DamageFormula> State<'_, F> {
                             element.name()
                         )
                     })?;
-                    if !self.before_damage_roll(actor, recipient, action, None, false)? {
+                    let expected_exo = self.units[recipient.index()].exo;
+                    if !self.before_damage_roll(actor, recipient, action, None, false)?
+                        || !same_break(self, expected_exo)
+                    {
                         break;
                     }
                     let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
