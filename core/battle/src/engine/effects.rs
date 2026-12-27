@@ -1283,6 +1283,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (targets, frame) = self.select_group(actor, action, selection)?;
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
+            Effect::ChoosePartyMember { ref effects } => {
+                let side = if self.units[actor.index()].ally {
+                    TargetSide::Friendly
+                } else {
+                    TargetSide::Opposing
+                };
+                let (mut targets, _) = self.select_group(
+                    actor,
+                    action,
+                    TargetSelection {
+                        area: TargetArea::Participants,
+                        order: TargetOrder::HighestScore,
+                        count: Some(1),
+                        ..TargetSelection::new(side)
+                    },
+                )?;
+                if let Some(i) = targets.next() {
+                    self.apply_to_context_target(actor, action, i, 1, effects)?;
+                }
+            }
             Effect::WithScoredEnemy {
                 ref key,
                 manual,

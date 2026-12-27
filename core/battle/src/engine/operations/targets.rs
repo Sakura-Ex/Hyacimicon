@@ -236,13 +236,17 @@ impl<F: DamageFormula> State<'_, F> {
         if !selecting_segment && !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
             return Err(NoPrimary::Unbound);
         }
-        let forced = if selecting_segment {
+        let party = selecting_segment && self.choosing_party_member();
+        let forced = if party {
+            None
+        } else if selecting_segment {
             self.active_taunt_source(actor)
         } else {
             self.forced_primary(actor, id)
         };
         Ok(self
-            .candidates(actor, friendly == self.units[actor.index()].ally)
+            .candidates(actor, party || friendly == self.units[actor.index()].ally)
+            .filter(move |&i| !party || self.is_participating_character(i))
             .filter(move |&i| forced.is_none_or(|source| source == i))
             .filter(move |&i| selecting_segment || self.accepts_primary(actor, id, i)))
     }

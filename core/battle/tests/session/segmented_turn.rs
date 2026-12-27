@@ -19,6 +19,55 @@ fn hook(event: BattleEvent, effect: Effect) -> Trigger {
     }
 }
 
+#[test]
+fn opposing_turn_offers_party_choice_without_replaying_the_prefix() {
+    let mut enemy = unit(UnitId(2), 200.);
+    enemy.actions = vec![action(
+        "invite",
+        vec![
+            gain(Target::SelfUnit, 7.),
+            Effect::ChoosePartyMember {
+                effects: vec![gain(Target::ContextTarget, 15.)],
+            },
+            gain(Target::SelfUnit, 3.),
+        ],
+    )];
+    let mut s = scenario(
+        vec![unit(UnitId(0), 10.), unit(UnitId(1), 10.)],
+        vec![vec![enemy]],
+    );
+    s.max_actions = 1;
+    s.mechanics
+        .target_scores
+        .insert(UnitId(2), [(UnitId(1), 9.)].into());
+    let auto = simulate(&s, 42).unwrap();
+    close(state(&auto, UnitId(1)).energy, 15.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing choice")
+        };
+        let seq = d.id;
+        if d.point == DecisionPoint::SegmentTarget {
+            break (seq, d.legal[0].clone());
+        }
+        let choice = (d.point == DecisionPoint::NormalTurn).then(|| d.legal[0].clone());
+        session.submit(seq, choice).unwrap();
+    };
+    assert_eq!(
+        session.legal_primary_targets(id, &op).unwrap(),
+        [UnitId(0), UnitId(1)]
+    );
+    session
+        .submit_targeted(id, op.clone(), UnitId(2))
+        .unwrap_err();
+    session.submit_targeted(id, op, UnitId(0)).unwrap();
+    let result = done(session);
+    close(state(&result, UnitId(0)).energy, 15.);
+    close(state(&result, UnitId(1)).energy, 0.);
+    close(state(&result, UnitId(2)).energy, 10.);
+}
+
 fn select() -> Effect {
     Effect::SelectNextEnemy {
         target: Target::EnemyLowestHp,

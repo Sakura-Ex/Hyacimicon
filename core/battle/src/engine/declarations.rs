@@ -339,6 +339,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | AttackInstance { effects }
                 | WithAttackTypeAlias { effects, .. }
                 | ForEachAttackTarget { effects }
+                | ChoosePartyMember { effects }
                 | WithScoredEnemy { effects, .. }
                 | WithEnemyTargets { effects, .. }
                 | DynamicBounce { effects, .. }

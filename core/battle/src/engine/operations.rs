@@ -119,10 +119,12 @@ impl Action {
 
 /// 回合动作顶层的选敌点要暂停施放，等待手动提交或自动选敌。
 fn reselects_enemy(action: &Action) -> bool {
-    action
-        .effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::SelectNextEnemy { .. }))
+    action.effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
+        )
+    })
 }
 
 /// 群攻可以直接命中全体，也可以先选中全体再逐个结算。
@@ -165,7 +167,8 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
                     },
                 ..
             } => true,
-            Effect::WithScoredEnemy { effects, .. }
+            Effect::ChoosePartyMember { effects }
+            | Effect::WithScoredEnemy { effects, .. }
             | Effect::Repeat { effects, .. }
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
@@ -1484,21 +1487,41 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
+    pub(super) fn choosing_party_member(&self) -> bool {
+        self.segment.is_some_and(|s| {
+            s.turn.is_some()
+                && matches!(
+                    self.units[s.actor.index()]
+                        .spec
+                        .actions
+                        .get(s.action)
+                        .effects
+                        .get(s.offset),
+                    Some(Effect::ChoosePartyMember { .. })
+                )
+        })
+    }
+
     fn advance_turn_segments(&mut self, mut segment: Segment, from: usize) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.units[actor.index()].spec.actions.get(segment.action);
         let remaining = &skill.effects[from..];
-        if let Some((next, target)) = remaining.iter().enumerate().find_map(|(i, effect)| {
-            if let Effect::SelectNextEnemy { target } = effect {
-                Some((i, *target))
-            } else {
-                None
-            }
+        if let Some(next) = remaining.iter().position(|e| {
+            matches!(
+                e,
+                Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
+            )
         }) {
             let (prefix, following) = remaining.split_at(next);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
-            target.validate_segment_selector()?;
-            if self.units[actor.index()].alive() && self.has_segment_target(actor) {
+            let available = if let Effect::SelectNextEnemy { target } = remaining[next] {
+                target.validate_segment_selector()?;
+                self.has_segment_target(actor)
+            } else {
+                self.candidates(actor, true)
+                    .any(|i| self.is_participating_character(i))
+            };
+            if self.units[actor.index()].alive() && available {
                 segment.offset = from + next;
                 self.segment = Some(segment);
                 return Ok(());
@@ -1523,7 +1546,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let skill = self.units[actor.index()].spec.actions.get(action);
         if turn.is_some() {
             if let Some(i) = target {
-                self.bound_target = Some(i);
+                if let Effect::ChoosePartyMember { effects } = &skill.effects[offset] {
+                    self.apply_to_context_target(actor, (&skill.id).into(), i, 1, effects)?;
+                } else {
+                    self.bound_target = Some(i);
+                }
             } else {
                 self.apply_effects(actor, (&skill.id).into(), &skill.effects[offset..=offset])?;
             }

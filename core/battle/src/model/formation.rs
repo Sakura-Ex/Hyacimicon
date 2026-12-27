@@ -109,6 +109,8 @@ pub enum TargetArea {
     RowIncludingUnselectable(BattleRow),
     /// 指定排的我方阵容角色，排除动态入场的忆灵。
     RosterRow(BattleRow),
+    /// 当前参战角色，排除忆灵和战斗事件，包含代理原主的实体。
+    Participants,
     /// 间接效果覆盖该排所有存活阵容角色，包含暂时不可选者，排除忆灵。
     RosterRowIncludingUnselectable(BattleRow),
     /// 指定阵位。每排从零编号，换位后跟随格子上的单位。

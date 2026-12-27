@@ -51,7 +51,7 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::ImaginaryToughness { .. }
         // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。
         | Effect::WithScoredEnemy { .. } => true,
-        Effect::Chance { effects, .. }
+        Effect::ChoosePartyMember { effects } | Effect::Chance { effects, .. }
         | Effect::DynamicChance { effects, .. }
         | Effect::Limited { effects, .. }
         | Effect::WithDynamicScope { effects, .. }

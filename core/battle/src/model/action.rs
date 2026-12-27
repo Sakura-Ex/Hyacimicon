@@ -643,6 +643,12 @@ pub enum Effect {
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
+    /// 由我方选择一名可选参战角色，子效果通过 ContextTarget 读取角色。
+    /// 回合动作顶层可暂停提交，自动结算按施放者的目标评分选择。
+    ChoosePartyMember {
+        /// 无候选时跳过的子效果。
+        effects: Vec<Effect>,
+    },
     /// 回合动作顶层的分段选敌点。手动提交新主目标，自动按指定选择器重选。
     SelectNextEnemy {
         /// 仅接受最低生命比例、按嘲讽权重随机或均匀随机三种单敌选择器。

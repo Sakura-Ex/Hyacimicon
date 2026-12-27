@@ -240,7 +240,10 @@ impl<F: DamageFormula> State<'_, F> {
         };
         for effect in effects {
             // 之后的主目标尚未提交，后续段实际命中时再通知。
-            if matches!(effect, Effect::SelectNextEnemy { .. }) {
+            if matches!(
+                effect,
+                Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
+            ) {
                 break;
             }
             let mut victims = if let Effect::WithTargets { selection, effects } = effect {
@@ -856,6 +859,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let selected = match q.area {
                 A::All => true,
+                A::Participants => self.is_participating_character(i),
                 // 间接全体可越过暂时的选中限制，后援仍只接受友方全体效果。
                 A::AllIncludingUnselectable => {
                     pos != P::Beyond

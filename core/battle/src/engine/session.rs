@@ -929,7 +929,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 .primary_candidates(actor, ActionId(op.action))?
                 .find(|&id| self.state.public_ids.unit(id) == target);
             let Some(selected) = selected else {
-                let side = if point != DecisionPoint::SegmentTarget
+                let side = if self.state.choosing_party_member() {
+                    "party member"
+                } else if point != DecisionPoint::SegmentTarget
                     && self.state.targets_allies(actor, ActionId(op.action))
                 {
                     "ally"
@@ -1774,8 +1776,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     // 每段的控制权跟随最初选招的队员。助战的施放者仍负责伤害和支付。
                     let user = self.pending_assist.map_or(segment.actor, |cast| cast.user);
                     if automatic
-                        || self.state.is_automatic_actor(user)
-                        || !self.state.units[user.index()].ally
+                        || (!self.state.choosing_party_member()
+                            && (self.state.is_automatic_actor(user)
+                                || !self.state.units[user.index()].ally))
                     {
                         self.continue_segment(None, None)?;
                     } else {
