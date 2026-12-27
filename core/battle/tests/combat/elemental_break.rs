@@ -44,6 +44,55 @@ fn scene(element: Element) -> Scenario {
     s
 }
 #[test]
+fn before_damage_can_finish_or_prevent_the_pending_break() {
+    let enemy = UnitId(1);
+    for (effect, broken, gauge, breaks) in [
+        (
+            Effect::TriggerBreak {
+                target: Target::EventTarget,
+                ignore_lock: false,
+            },
+            true,
+            0.,
+            1.,
+        ),
+        (
+            Effect::ResetToughness {
+                target: Target::EventTarget,
+                value: ToughnessReset::Full,
+                forbid_when_empty: false,
+                skip_team_lock: false,
+            },
+            false,
+            20.,
+            0.,
+        ),
+    ] {
+        let mut s = scene(Fire);
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDamage,
+            vec![effect],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            enemy,
+            BattleEvent::Break,
+            vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 1.,
+            }],
+        ));
+        let result = simulate(&s, 1).unwrap();
+        let target = state(&result, enemy);
+        close(target.energy, breaks);
+        assert_eq!(target.toughness_broken, broken);
+        close(target.toughness, gauge);
+        close(target.hp, 1000.);
+        assert!(target.modifiers.is_empty());
+    }
+}
+
+#[test]
 fn recovery_notifies_once_after_freeze_and_before_the_enemy_acts() {
     let mut s = scene(Ice);
     let id = UnitId(1);
@@ -528,5 +577,39 @@ fn explicit_stacks_keep_entanglement_damage_and_cap() {
         effects.push(extra);
         s.max_av = 146.;
         close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, hp);
+    }
+}
+
+#[test]
+fn cancelled_break_does_not_contribute_to_attack_toughness_loss() {
+    for reset in [false, true] {
+        let mut s = scene(Fire);
+        s.allies[0].actions[0].effects = vec![Effect::AttackInstance {
+            effects: vec![hit(Fire, 0., 0.), damage(1., Target::AllEnemies)],
+        }];
+        if reset {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                BattleEvent::BeforeDamage,
+                vec![Effect::ResetToughness {
+                    target: Target::EventTarget,
+                    value: ToughnessReset::Full,
+                    forbid_when_empty: false,
+                    skip_team_lock: false,
+                }],
+            ));
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::AttackCompleted,
+            vec![Effect::DynamicEnergy {
+                target: Target::SelfUnit,
+                amount: Expression::Event {
+                    field: EventValue::ToughnessLoss,
+                },
+            }],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).energy, if reset { 0. } else { 10. });
     }
 }

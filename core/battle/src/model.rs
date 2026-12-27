@@ -38,6 +38,8 @@ pub(crate) mod moment;
 pub use moment::*;
 pub mod performers;
 pub mod priority;
+mod profiles;
+pub use profiles::*;
 mod result;
 mod scenario;
 mod unit;

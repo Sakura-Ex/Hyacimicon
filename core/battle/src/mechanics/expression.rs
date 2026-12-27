@@ -41,6 +41,36 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 命中加成中先判断条件，成立才计算每层数值，否则取零。
+    /// 支持 All、Any、Not、Compare、Slowed、HasDot 和 HasModifierGroup。
+    /// SelfUnit 指攻击者，ContextTarget 指本击目标。
+    When {
+        /// 条件中的比较沿用本击的数值读取范围。
+        condition: Box<crate::model::Condition>,
+        /// 条件成立时计算的表达式。
+        value: Box<Self>,
+    },
+    /// 读取命中实例或目标上与攻击者有关的数据。
+    Hit {
+        /// 本击提供的只读数据。
+        field: HitValue,
+    },
+    /// 取战斗中的实例编号加 1。可用于逐次比较命中目标，换代后实例编号也随之变化。
+    Instance { target: Target },
+    /// 读取当前阵营、在场单位或求值者的基础面板。
+    Field {
+        /// 需要读取的数据。
+        field: FieldValue,
+    },
+    /// 两侧满足条件时取 1，否则取 0。可与实时属性转化相乘。
+    Test {
+        /// 左侧表达式。
+        left: Box<Expression>,
+        /// 与条件树共用的比较运算。
+        comparison: crate::model::Comparison,
+        /// 右侧表达式。
+        right: Box<Expression>,
+    },
     /// 从当前事件或攻击快照读取数值，所需上下文缺失时返回错误。
     Event {
         /// 当前事件应提供的数值项。
@@ -235,6 +265,56 @@ pub enum Expression {
     },
 }
 
+/// 命中加成专用数据。布尔量成立时取 1，否则取 0。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum HitValue {
+    /// 提供本条加成的实例层数。
+    Stacks,
+    /// 目标的负面状态数量。
+    DebuffCount,
+    /// 目标是否处于减防状态。
+    DefenseDown,
+    /// 目标指定组的状态是否由攻击者施加。
+    MarkedByAttacker(u32),
+    /// 目标是否仍有攻击者施加的弱点。
+    WeaknessByAttacker,
+}
+
+pub(crate) enum ContextRead<'a> {
+    Event(crate::model::EventValue),
+    Hit(HitValue),
+    Condition(&'a crate::model::Condition),
+}
+
+/// 按求值者所属阵营统计。基础属性来自入场面板，缺失时报错。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum FieldValue {
+    /// 当前动作定义在本场的身份，无施放时为 0。只供场内相等性比较，禁止持久化或按编号匹配技能。
+    ActionIdentity,
+    /// 阿哈时刻正在进行时取 1。
+    InMoment,
+    /// 本方参战阵容内指定命途的人数。
+    PathCount(crate::model::BattlePath),
+    /// 在场、存活的对方单位数。
+    EnemyCount,
+    /// 我方有护盾的存活阵容角色数。
+    ShieldedCharacters,
+    /// 当前战技点上限。
+    SkillPointCap,
+    /// 尚未消耗的笑点。
+    Punchlines,
+    /// 基础攻击力。
+    BaseAttack,
+    /// 基础防御力。
+    BaseDefense,
+    /// 基础速度。
+    BaseSpeed,
+}
+
 /// 目标当前的生命数据。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -291,6 +371,8 @@ pub(crate) enum TargetValue<'a> {
     UltimateResource(Target),
     Energy(Target),
     MaxEnergy(Target),
+    Instance(Target),
+    Field(FieldValue),
     LuckyHitRate,
     TeamCount(bool),
     ShieldedAllyCount {
@@ -314,6 +396,91 @@ pub(crate) struct HealthValues {
 }
 
 impl Expression {
+    /// 建场时遍历所有分支，包括运行时可能短路的分支。这里只检查读取范围，
+    /// 算术与属性求值留到命中筛选通过后执行。
+    pub(crate) fn validate_hit(&self) -> Result<(), String> {
+        use crate::model::Condition;
+
+        fn check_target(target: Target) -> Result<(), String> {
+            match target {
+                Target::SelfUnit | Target::ContextTarget => Ok(()),
+                _ => Err(format!("unsupported hit target {target:?}")),
+            }
+        }
+
+        fn check_condition(condition: &Condition) -> Result<(), String> {
+            match condition {
+                Condition::All { conditions } | Condition::Any { conditions } => {
+                    conditions.iter().try_for_each(check_condition)
+                }
+                Condition::Not { condition } => check_condition(condition),
+                Condition::Compare { left, right, .. } => {
+                    left.validate_hit()?;
+                    right.validate_hit()
+                }
+                Condition::Slowed { target }
+                | Condition::HasDot { target, .. }
+                | Condition::HasModifierGroup { target, .. } => check_target(*target),
+                _ => Err("unsupported condition in hit bonus".into()),
+            }
+        }
+
+        match self {
+            Self::Constant { value } if value.is_finite() => Ok(()),
+            Self::Hit { .. }
+            | Self::Attribute {
+                stat: Attribute::Speed | Attribute::CritDamage,
+                ..
+            } => Ok(()),
+            Self::TargetHealth {
+                target,
+                field: TargetHealthField::Hp | TargetHealthField::MaxHp,
+            }
+            | Self::TargetEnergy { target }
+            | Self::TargetMaxEnergy { target }
+            | Self::WeaknessCount { target } => check_target(*target),
+            Self::When { condition, value } => {
+                check_condition(condition)?;
+                value.validate_hit()
+            }
+            Self::Add { left, right }
+            | Self::Subtract { left, right }
+            | Self::Multiply { left, right }
+            | Self::Divide { left, right }
+            | Self::Minimum { left, right }
+            | Self::Maximum { left, right }
+            | Self::Test { left, right, .. } => {
+                left.validate_hit()?;
+                right.validate_hit()
+            }
+            Self::Floor { value } | Self::Negate { value } => value.validate_hit(),
+            _ => Err("unsupported expression in hit bonus".into()),
+        }
+    }
+
+    /// 用已有算术节点构造完整档数。低于起点取零，达到上限后保持上限。
+    /// 起点和步长与输入值使用同一单位。
+    pub fn capped_steps(self, base: u16, step: std::num::NonZeroU16, cap: u8) -> Self {
+        let constant = |value| Box::new(Self::Constant { value });
+        let excess = Self::Subtract {
+            left: Box::new(self),
+            right: constant(f64::from(base)),
+        };
+        let steps = Self::Floor {
+            value: Box::new(Self::Divide {
+                left: Box::new(excess),
+                right: constant(f64::from(step.get())),
+            }),
+        };
+        Self::Minimum {
+            left: Box::new(Self::Maximum {
+                left: constant(0.),
+                right: Box::new(steps),
+            }),
+            right: constant(f64::from(cap)),
+        }
+    }
+
     /// 构造读取求值单位基本区属性的表达式。需要额外区时用 [`Self::Attribute`] 指定 [`Read::Total`]。
     pub fn attribute(stat: Attribute) -> Self {
         Self::Attribute {
@@ -398,8 +565,32 @@ impl Expression {
         event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
         target_value: &impl Fn(TargetValue<'_>) -> Result<f64, String>,
     ) -> Result<f64, String> {
+        self.evaluate_bound(
+            lookup,
+            scoped,
+            attribute,
+            health,
+            &|read| match read {
+                ContextRead::Event(field) => event(field),
+                ContextRead::Hit(_) | ContextRead::Condition(_) => {
+                    Err("hit expression requires hit context".into())
+                }
+            },
+            target_value,
+        )
+    }
+
+    pub(crate) fn evaluate_bound(
+        &self,
+        lookup: &impl Fn(VariableRef<'_>) -> Result<Option<f64>, String>,
+        scoped: &impl Fn(DynamicScope, VariableId) -> Option<f64>,
+        attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
+        health: Option<HealthValues>,
+        context: &impl Fn(ContextRead<'_>) -> Result<f64, String>,
+        target_value: &impl Fn(TargetValue<'_>) -> Result<f64, String>,
+    ) -> Result<f64, String> {
         let eval = |child: &Self| {
-            child.evaluate_in(lookup, scoped, attribute, health, event, target_value)
+            child.evaluate_bound(lookup, scoped, attribute, health, context, target_value)
         };
         let hp = || health.ok_or("health value requires combat context");
         let value = match self {
@@ -411,6 +602,13 @@ impl Expression {
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
             }
+            Self::Test {
+                left,
+                comparison,
+                right,
+            } => f64::from(comparison.test(eval(left)?, eval(right)?)),
+            Self::Instance { target } => target_value(TargetValue::Instance(*target))?,
+            Self::Field { field } => target_value(TargetValue::Field(*field))?,
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
             Self::TeamCount { summons_only } => {
                 target_value(TargetValue::TeamCount(*summons_only))?
@@ -450,7 +648,15 @@ impl Expression {
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
             Self::AccumulatedHpLoss => hp()?.accumulated_hp_loss,
-            Self::Event { field } => event(*field)?,
+            Self::Event { field } => context(ContextRead::Event(*field))?,
+            Self::Hit { field } => context(ContextRead::Hit(*field))?,
+            Self::When { condition, value } => {
+                if context(ContextRead::Condition(condition))? != 0. {
+                    eval(value)?
+                } else {
+                    0.
+                }
+            }
             Self::LocalVariable { id } => lookup(VariableRef::Local(*id))?
                 .ok_or_else(|| format!("unresolved local variable {}", id.index()))?,
             Self::LocalVariableOrDefault { id, default } => {

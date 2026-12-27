@@ -91,10 +91,13 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn debuff_count(&self, i: UnitId) -> usize {
+        self.debuff_count_from(i, None)
+    }
+
+    pub(in crate::engine) fn debuff_count_from(&self, i: UnitId, source: Option<UnitId>) -> usize {
         self.units[i.index()]
             .modifiers
-            .instances
-            .iter()
+            .instances_from(source)
             .filter(|m| {
                 m.break_tick.is_some()
                     || self.modifier_index[m.state.id]
@@ -491,6 +494,10 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 ..
             }
             | Effect::ElementalToughness {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::DerivedDamage {
                 target: Target::AbilityTarget,
                 ..
             }

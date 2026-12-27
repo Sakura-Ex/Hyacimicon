@@ -7,6 +7,7 @@ macro_rules! unit_rule_fields {
     ($visit:ident) => {
         $visit!(
             map,
+            battle_profiles,
             charge_sequences,
             combo_sequences,
             assist_skills,

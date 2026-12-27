@@ -540,3 +540,26 @@ fn shared_keys_preserve_distinct_inputs_and_axis_identity() {
         );
     }
 }
+
+#[test]
+fn registered_groups_reserve_preexisting_numbers_and_share_only_matching_keys() {
+    use battle_core::{
+        model::Mechanics,
+        modifiers::{ModifierDefinition, ModifierGroups, StackMode},
+    };
+    let mut m = Mechanics::default();
+    m.modifier_definitions.insert(
+        "existing".into(),
+        ModifierDefinition {
+            properties: vec![],
+            stack_mode: StackMode::ReplaceGroup(0),
+            max_stacks: 1,
+            lifetime: None,
+        },
+    );
+    let mut groups = ModifierGroups::new(&m);
+    let a = groups.register((1, 42)).unwrap();
+    assert_ne!(a, 0);
+    assert_ne!(a, groups.register((2, 42)).unwrap());
+    assert_eq!(a, groups.register((1, 42)).unwrap());
+}

@@ -815,6 +815,7 @@ pub(super) struct Opening<'a, F> {
     companions: super::companions::Links,
     element_profiles: std::borrow::Cow<'a, ElementProfiles>,
     form_actions: super::runtime::FormActions,
+    action_profiles: std::sync::Arc<operations::ActionProfiles>,
     phase_actions: Option<PhaseActions<'a>>,
     listeners: listeners::Registry<'a, F>,
     modifier_index: super::modifier_index::ModifierIndex<'a>,
@@ -830,6 +831,7 @@ pub(super) struct Opening<'a, F> {
 pub(super) struct State<'a, F> {
     pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
+    pub(super) action_profiles: std::sync::Arc<operations::ActionProfiles>,
     phase_actions: Option<PhaseActions<'a>>,
     pub(super) form_actions: super::runtime::FormActions,
     pub(super) defeated_enemies: u32,
@@ -940,6 +942,8 @@ pub(super) struct State<'a, F> {
     pub(super) wave: usize,
     /// 双方当前战技点，零索引为我方。
     pub(super) sp: [u8; 2],
+    capacity_bonus: [Vec<(u32, UnitId, u8)>; 2],
+    capacity: [u8; 2],
     #[cfg(feature = "diagnostics")]
     pub(super) player_control: bool,
     #[cfg(feature = "diagnostics")]
@@ -1270,13 +1274,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ..
         } = super::declarations::References::collect(s, &modifier_index)?;
         modifier_index.bind(&modifiers, &implants)?;
+        let mut action_ids = 1u32..;
         let mut phase_actions = std::collections::BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {
                 if let Some(actions) = phase.actions.as_deref() {
                     validate_action_energy(id, actions)?;
                     let mut table = ActionTable::new(actions);
-                    table.bind(id, rules, &modifier_index, &listeners.names, &requests)?;
+                    table.bind(
+                        id,
+                        rules,
+                        &modifier_index,
+                        &listeners.names,
+                        &requests,
+                        &mut action_ids,
+                    )?;
                     phase_actions.insert((id, offset + 2), table);
                 }
             }
@@ -1299,6 +1311,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &modifier_index,
                 &listeners.names,
                 &requests,
+                &mut action_ids,
             )?;
             unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
@@ -1317,7 +1330,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )
             })
         });
+        let action_profiles = std::sync::Arc::new(operations::ActionProfiles::bind(
+            &units,
+            rules,
+            &listeners.names,
+            action_ids,
+        ));
         Ok(Opening {
+            action_profiles,
             input: s,
             formula,
             units,
@@ -1378,6 +1398,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             companions,
             element_profiles,
             form_actions,
+            action_profiles,
             phase_actions,
             modifier_index,
             tracked_group_marks,
@@ -1424,6 +1445,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
+            action_profiles,
             phase_actions,
             defeated_enemies: 0,
             companions,
@@ -1473,6 +1495,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actions: 0,
             wave: 0,
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
+            capacity_bonus: Default::default(),
+            capacity: [s.ally_skill_points.maximum, s.enemy_skill_points.maximum],
             #[cfg(feature = "diagnostics")]
             trace,
             #[cfg(feature = "diagnostics")]
@@ -1577,7 +1601,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let mut ids = std::collections::HashSet::new();
-        for summon in summons {
+        for (declaration, summon) in summons.iter().enumerate() {
             let id = &summon.id;
             if id.is_empty() || !ids.insert(id.as_str()) {
                 return Err(format!(
@@ -1625,6 +1649,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || control == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
+                declaration,
                 designation: self.input.mechanics.finale.as_ref().and_then(|f| {
                     f.designation
                         .as_ref()
@@ -1985,13 +2010,42 @@ impl<'a, F: DamageFormula> State<'a, F> {
         usize::from(!self.units[actor.index()].ally)
     }
 
-    /// 按资源侧索引读取组装时确定的共享战技点上限。
+    /// 按资源侧索引读取当前上限。撤销额度时同步压低已持有的余额。
     pub(super) fn sp_max(&self, side: usize) -> u8 {
-        if side == 0 {
+        self.capacity[side]
+    }
+
+    pub(super) fn set_capacity_bonus(
+        &mut self,
+        actor: UnitId,
+        group: u32,
+        amount: f64,
+    ) -> Result<(), String> {
+        if !(0. ..=255.).contains(&amount) || amount.fract() != 0. {
+            return Err("invalid skill point capacity bonus".into());
+        }
+        let side = self.side(actor);
+        let mut entries = self.capacity_bonus[side].clone();
+        entries.retain(|&(key, unit, _)| key != group || unit != actor);
+        if amount > 0. {
+            entries.push((group, actor, amount as u8));
+        }
+        entries.sort_unstable_by_key(|v| v.0);
+        let mut cap = if side == 0 {
             self.input.ally_skill_points.maximum
         } else {
             self.input.enemy_skill_points.maximum
+        };
+        for chunk in entries.chunk_by(|x, y| x.0 == y.0) {
+            let value = chunk.iter().map(|v| v.2).max().unwrap_or(0);
+            cap = cap
+                .checked_add(value)
+                .ok_or("skill point capacity overflow")?;
         }
+        self.capacity_bonus[side] = entries;
+        self.capacity[side] = cap;
+        self.sp[side] = self.sp[side].min(cap);
+        Ok(())
     }
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。

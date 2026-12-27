@@ -378,6 +378,12 @@ pub struct AllyPreference {
 /// 用 [`Self::variables_for`] 分配本地变量，用 [`Self::register_trigger`] 登记事件响应。
 /// 需要在控制解除或目标变化后复查的条件见 [`PersistentListener`]。
 pub struct Mechanics {
+    /// 场景绑定的身份、属性和技能选人覆盖。按规则实例编号登记。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub battle_profiles: BTreeMap<UnitId, BattleProfile>,
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1331,6 +1337,7 @@ impl Default for Mechanics {
             free_skill_modifiers: Default::default(),
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
+            battle_profiles: Default::default(),
             charge_sequences: BTreeMap::new(),
             combo_sequences: BTreeMap::new(),
             challenge_weights: Default::default(),

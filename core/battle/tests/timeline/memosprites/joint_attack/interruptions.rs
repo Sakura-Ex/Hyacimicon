@@ -28,6 +28,81 @@ fn replay_joint(
 }
 
 #[test]
+fn recall_before_damage_cancels_the_pending_linked_hit_and_break() {
+    let break_damage = BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    };
+    let reduction = Effect::DynamicElementalToughness {
+        amount: Expression::Constant { value: 10. },
+        hits: 1,
+        element: Element::Wind,
+        ignore_weakness: 1.,
+        efficiency: 0.,
+        super_break: None,
+        break_damage,
+        target: Target::AbilityTarget,
+    };
+    let additional = Effect::AdditionalBreakDamage {
+        element: Element::Wind,
+        ratio: Expression::Constant { value: 1. },
+        break_damage,
+        target: Target::AbilityTarget,
+    };
+    use BattleEvent::{BeforeBreak, BeforeDamage};
+    let formula = |final_formula| Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 10. },
+        element: DamageElement::Fixed {
+            element: Element::Wind,
+        },
+        attack_type: AttackType::Direct,
+        final_formula,
+        can_crit: false,
+        target: Target::AbilityTarget,
+    };
+    for (event, owner, effect) in [
+        (
+            BeforeDamage,
+            UnitId(2),
+            formula(FinalFormulaType::ByBaseDamage),
+        ),
+        (
+            BeforeDamage,
+            UnitId(2),
+            formula(FinalFormulaType::ByPureDamage),
+        ),
+        (BeforeDamage, UnitId(2), damage(10., Target::AbilityTarget)),
+        (BeforeBreak, UnitId(1), reduction.clone()),
+        (BeforeDamage, UnitId(2), reduction),
+        (BeforeDamage, UnitId(2), additional),
+    ] {
+        let mut s = joint(vec![linked(vec![effect])]);
+        s.waves[0][0].stats.toughness_broken = false;
+        s.mechanics.toughness.insert(UnitId(1), 10.);
+        s.mechanics.max_toughness.insert(UnitId(1), 20.);
+        s.mechanics.triggers.push(hook(
+            UnitId(0),
+            event,
+            Some(owner),
+            vec![
+                Effect::DismissMemosprite { id: UnitId(2) },
+                Effect::SummonMemosprite { id: UnitId(2) },
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, UnitId(2)).alive);
+        assert!(state(&r, UnitId(3)).alive);
+        let enemy = state(&r, UnitId(1));
+        close(enemy.hp, 1000.);
+        close(enemy.toughness, 10.);
+        assert!(!enemy.toughness_broken);
+    }
+}
+
+#[test]
 fn recall_in_the_first_hit_does_not_pass_remaining_segments_to_a_replacement() {
     let mut fixed = damage(10., Target::AbilityTarget);
     let Effect::Damage { hits, .. } = &mut fixed else {
@@ -321,4 +396,108 @@ fn a_nested_attack_start_can_recall_the_source_before_element_and_target_rolls()
         close(state(&r, UnitId(1)).hp, 1000.);
         close(state(&r, UnitId(2)).hp, 1000.);
     }
+}
+
+fn early_super_break(amount: f64, hits: u8) -> Scenario {
+    let mut s = joint(vec![]);
+    let grant = war_buff(&mut s, "early", &[]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("early")
+        .unwrap()
+        .properties = [Property::SuperBreakBeforeBreak, Property::SkillSuperBreak]
+        .into_iter()
+        .map(|property| PropertyChange {
+            property,
+            value: Expression::Constant { value: 1. },
+        })
+        .collect();
+    s.allies[0].actions[0].effects = vec![linked(vec![
+        grant,
+        Effect::DynamicElementalToughness {
+            amount: Expression::Constant { value: amount },
+            hits,
+            element: Element::Wind,
+            ignore_weakness: 1.,
+            efficiency: 0.,
+            super_break: None,
+            break_damage: BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target: Target::AbilityTarget,
+        },
+    ])];
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(UnitId(1), 20.);
+    s.mechanics.max_toughness.insert(UnitId(1), 20.);
+    s
+}
+
+#[test]
+fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
+    let mut s = early_super_break(10., 2);
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::BeforeBreak,
+        Some(UnitId(1)),
+        vec![Effect::DismissMemosprite { id: UnitId(2) }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    let enemy = state(&r, UnitId(1));
+    close(enemy.toughness, 10.);
+    close(enemy.hp, 910.);
+}
+
+#[test]
+fn recall_before_extra_break_keeps_conversion_for_the_committed_segment() {
+    let mut s = early_super_break(20., 1);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    let mut gauge = war_buff(&mut s, "gauge", &[]);
+    if let Effect::AddModifier { target, .. } = &mut gauge {
+        *target = Target::AllEnemies;
+    }
+    s.mechanics
+        .modifier_definitions
+        .get_mut("gauge")
+        .unwrap()
+        .properties = [
+        (Property::MultiToughnessRatio, 0.25),
+        (Property::MultiToughnessCount, 3.),
+        (Property::MultiToughnessIncrement, 2.),
+        (Property::MultiToughnessMaxRatio, 0.5),
+    ]
+    .into_iter()
+    .map(|(property, value)| PropertyChange {
+        property,
+        value: Expression::Constant { value },
+    })
+    .collect();
+    s.allies[0].actions[0].effects.insert(0, gauge);
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::BeforeBreak,
+        Some(UnitId(1)),
+        vec![Effect::Conditional {
+            condition: Condition::ToughnessBroken {
+                target: Target::EventTarget,
+            },
+            then_effects: vec![Effect::DismissMemosprite { id: UnitId(2) }],
+            else_effects: vec![],
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    let enemy = state(&r, UnitId(1));
+    assert!(!state(&r, UnitId(2)).alive);
+    close(enemy.exo_toughness, 5.);
+    // 同一段已击破主条，完整的 20 点削韧应转化一次。
+    s.mechanics
+        .modifier_definitions
+        .get_mut("early")
+        .unwrap()
+        .properties
+        .pop();
+    let baseline = simulate(&s, 42).unwrap();
+    close(state(&baseline, UnitId(1)).hp - enemy.hp, 200.);
 }

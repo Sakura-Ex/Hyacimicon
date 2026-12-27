@@ -177,8 +177,12 @@ pub enum TargetOrder {
     },
     /// 攻击力由高到低。
     HighestAttack,
+    /// 参战队员优先按开战者、其次按当前击破特攻从高到低。
+    OpenerOrHighestBreak,
     /// 速度由高到低。
     Fastest,
+    /// 按存活、可行动单位的普通行动轴剩余行动值从小到大排序。相同时沿用阵位顺序。
+    NextAction,
     /// 从候选中随机选择。是否允许同一人重复出现由 [`TargetSelection::repeat`] 指定。
     Random,
     /// 从施放者登记的目标分数中取最高分，平分时等概率抽一人。

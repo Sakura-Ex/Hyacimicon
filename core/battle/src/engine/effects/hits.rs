@@ -17,7 +17,7 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn formula_hit(
+    pub(super) fn formula_hit<const ADDITIONAL: bool>(
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
@@ -31,7 +31,13 @@ impl<F: DamageFormula> State<'_, F> {
                 actor,
                 action,
                 amount,
-                DamageSequence::Attack(1),
+                if ADDITIONAL {
+                    DamageSequence::Additional {
+                        counts_as_hit: false,
+                    }
+                } else {
+                    DamageSequence::Attack(1)
+                },
                 can_crit,
                 target,
             );
@@ -53,21 +59,49 @@ impl<F: DamageFormula> State<'_, F> {
             input.damage_bonus = 0.;
             math::damage_with_retention(&input, false, retention)
         };
-        let segment = self.begin_segment();
+        let linked = self.is_linked_actor(actor);
+        let segment = !ADDITIONAL && self.begin_segment();
         let mut victims = self.targets(actor, action, target)?;
-        self.before_attack_hits(actor, action, victims.as_mut_slice())?;
-        let guard = self.guard_candidate(actor, target, victims.as_mut_slice());
+        let guard = if ADDITIONAL {
+            None
+        } else {
+            self.before_attack_hits(actor, action, victims.as_mut_slice())?;
+            self.guard_candidate(actor, target, victims.as_mut_slice())
+        };
         let mut batch = self.damage_batch(victims.as_mut_slice());
         for victim in victims {
-            if !self.units[victim.index()].alive()
-                || !self.before_being_attacked(actor.into(), victim, action)?
-            {
+            if linked && !self.can_act(actor) {
+                break;
+            }
+            if !self.units[victim.index()].alive() {
                 continue;
             }
-            if guard == Some(victim) {
-                self.offer_attack_guard(actor, action, victim)?;
+            if !ADDITIONAL {
+                if !self.before_being_attacked(actor.into(), victim, action)? {
+                    continue;
+                }
+                if linked && !self.can_act(actor) {
+                    break;
+                }
+                if guard == Some(victim) {
+                    self.offer_attack_guard(actor, action, victim)?;
+                }
             }
-            self.record_attack_recipient(actor, victim, target);
+            if !self.before_damage_roll(
+                actor,
+                victim,
+                action,
+                Some(self.hit_attack_type(actor)),
+                ADDITIONAL,
+            )? {
+                continue;
+            }
+            if linked && !self.can_act(actor) {
+                break;
+            }
+            if !ADDITIONAL {
+                self.record_attack_recipient(actor, victim, target);
+            }
             let mut hit = DamageResult::plain(compute(self, victim)?);
             self.split_hit(
                 &mut batch,
@@ -77,7 +111,11 @@ impl<F: DamageFormula> State<'_, F> {
                 &mut hit,
                 |state, target, _| compute(state, target),
             )?;
-            self.direct_hit(&mut batch, actor.into(), victim, action, hit)?;
+            if ADDITIONAL {
+                self.derived_hit(&mut batch, actor, victim, action, hit)?;
+            } else {
+                self.direct_hit(&mut batch, actor.into(), victim, action, hit)?;
+            }
         }
         self.finish_damage_batch(action, batch)?;
         self.end_segment(actor, action, segment)
@@ -162,6 +200,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let element = match element {
             DamageElement::Fixed { element } => element,
+            DamageElement::Unit { target } => {
+                self.profile_element(self.expression_target(actor, target)?)?
+            }
             DamageElement::RandomAll => self.draw_damage_element(actor, action)?,
         };
         trace!(

@@ -381,7 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if !self.listeners.observes(event) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
-            self.limits.boundary(event);
+            self.limits.boundary(event, subject);
             return Ok(());
         }
         self.dispatch_observed(event, subject, action, reaction, context, tick_turn)
@@ -414,7 +414,7 @@ impl<F: DamageFormula> State<'_, F> {
             _ => None,
         };
         if matches!(event, BattleEvent::ActionStart | BattleEvent::TurnStart) {
-            self.limits.boundary(event);
+            self.limits.boundary(event, subject);
         }
         let previous_snapshot = self.modifier_snapshot.take();
         let result = self
@@ -438,7 +438,7 @@ impl<F: DamageFormula> State<'_, F> {
                 Ok(())
             });
         if matches!(event, BattleEvent::ActionEnd | BattleEvent::TurnEnd) {
-            self.limits.boundary(event);
+            self.limits.boundary(event, subject);
         }
         self.modifier_snapshot = previous_snapshot;
         self.event = previous_event;

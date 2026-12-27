@@ -1,7 +1,7 @@
 //! 战斗属性沿当前生效的状态读取。只在匹配的动态贡献上追溯来源。
 use super::*;
 use crate::expression::{
-    Expression, TargetContextField, TargetHealthField, TargetValue, VariableRef,
+    Expression, FieldValue, TargetContextField, TargetHealthField, TargetValue, VariableRef,
 };
 
 struct Path<'a> {
@@ -210,6 +210,47 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 动态属性以施加者为求值单位，逐目标赋值以当前接收者为求值单位。
     /// 局部编号直接访问该单位的槽位。持久变量和临时变量借用表达式中的数字键，
+    fn field_value(&self, owner: UnitId, field: FieldValue) -> Result<f64, String> {
+        use FieldValue::*;
+        let id = self.owner_id(owner);
+        let side = self.units[owner.index()].ally;
+        let mechanics = &self.input.mechanics;
+        let base = match field {
+            EnemyCount => {
+                return Ok(self
+                    .field
+                    .side(!side)
+                    .iter()
+                    .filter(|&&i| self.units[i.index()].alive() && !self.is_opening_event(i))
+                    .count() as f64)
+            }
+            ShieldedCharacters => {
+                return Ok(self
+                    .field
+                    .side(side)
+                    .iter()
+                    .filter(|&&i| {
+                        self.roster_position(i).is_some()
+                            && self.units[i.index()].alive()
+                            && self.units[i.index()].shields.total() > 0.
+                    })
+                    .count() as f64)
+            }
+            SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
+            Punchlines => return Ok(self.independents.punchlines),
+            ActionIdentity => return Ok(self.current_action_identity()),
+            InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
+            PathCount(path) => return Ok(self.path_count(owner, path) as f64),
+            BaseAttack => &mechanics.base_attack,
+            BaseDefense => &mechanics.base_defense,
+            BaseSpeed => &mechanics.base_speed,
+        };
+        base.get(&id)
+            .copied()
+            .filter(|x| x.is_finite() && *x >= 0.)
+            .ok_or_else(|| format!("missing or invalid {field:?} for unit {id}"))
+    }
+
     /// 跨单位读取时先解析目标，再用同一个键查询目标的持久变量表。
     fn formula(
         &self,
@@ -229,6 +270,10 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[owner.index()].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
+                TargetValue::Instance(target) => {
+                    Ok((self.expression_target(owner, target)?.index() + 1) as f64)
+                }
+                TargetValue::Field(field) => self.field_value(owner, field),
                 TargetValue::LuckyHitRate => {
                     let roster = self
                         .roster_position(owner)
@@ -687,12 +732,18 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             for change in &instance.definition.properties {
-                if let Property::Conversion { target, layer } = change.property {
-                    if stat == target && layer.included(read) {
-                        delta += self.formula(instance.state.source, &change.value, Some(&path))?
-                            * stacks;
+                let evaluator = match change.property {
+                    Property::Conversion { target, layer }
+                        if stat == target && layer.included(read) =>
+                    {
+                        instance.state.source
                     }
-                }
+                    Property::HolderConversion(target) if stat == target && read == Read::Total => {
+                        actor
+                    }
+                    _ => continue,
+                };
+                delta += self.formula(evaluator, &change.value, Some(&path))? * stacks;
             }
         }
         if stat == Attribute::Defense {

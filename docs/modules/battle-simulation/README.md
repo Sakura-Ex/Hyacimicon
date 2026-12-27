@@ -8,6 +8,24 @@
 
 手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。回放加载会拒绝依赖外部角色配置的场景。
 
+### 实时属性与场上数据
+
+[表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。
+
+### 来源与状态分组
+
+状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换先安装并同步新实例，再结算旧实例的满血回能。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。
+
+三种直接伤害公式都在计算前派发 `BeforeDamage`。此时 `HitIndex` 和 `TargetCount` 预览本击生效后的序号与去重目标数。若回调让目标死亡、复活或转阶段，原命中取消，攻击收尾仅统计实际命中的目标。联动出手者在 `BeforeBreak` 或 `BeforeDamage` 回调中被召回时，取消待结算的直接命中、尚未扣除的主韧性及其击破伤害、独立追加的击破伤害。超击破倍率在削韧段开始时取快照，取消的段不计入攻击组，先前有效段仍按原值结算。同一段跨多条韧性时，一旦扣过韧，后续击破被中断也保留该段的一次完整转化。重召的忆灵无法接续原命中。已扣除韧性并派发击破事件的结算继续完成。
+
+### 阵容身份与队伍资源
+
+[战斗身份](../../../core/battle/src/model/profiles.rs)通过 `Mechanics::battle_profiles` 按单位登记。建场时按每套动作表绑定强化普攻和施放目标，运行时直接读取动作槽中的分类。召唤物和心控另存无槽动作的分类。施放目标先查显式覆盖，再看友方单体绑定、直接攻击、团队支援与自身效果。复合技能和强化普攻由组装者补充明确的动作名。按命途统计参战角色时排除召唤物，按属性结算伤害时优先使用该实体自己的属性，未单独设置的忆灵可沿用主人的属性。
+
+`SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
+
+按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。
@@ -245,6 +263,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
 
+当记录值和实际伤害来源属于不同单位时，使用 `Effect::DerivedDamage`。监听者计算基础量，指定来源提供战斗属性、普通公式面板和伤害归属。它与直接攻击共用三种公式，保留原攻击的目标名单和段号，派发带附伤标记的伤害结算。合成回归覆盖监听者与来源分离、目标抗性、输出加成和事件次数。
+
 规则依据为 4.8 dde48a738 的 AttackData、固定数值伤害奇物和货币战争基础伤害规则。ByPureDamage 的乘区组合暂按击破类配置推断，需实测核对。参见[三种公式的对照测试](../../../core/battle/tests/effects/final_formula.rs)。
 
 ## 按状态选敌和植入弱点
@@ -285,3 +305,35 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `Property::DamageHpFloor` 按承伤生命池的当前生命上限取比例，多项取最高值。护盾吸收后先限制扣血量，再判断致命保护。已有生命低于下限时保持原值。消耗生命独立结算。
 
 `Permission::ReceiveAdvance` 由接收者限制行动提前和立即就绪。自然计时与延后照常生效。施加者能否提前其他单位仍由 `AdvanceOthers` 判断。
+
+## 按攻击类型增伤
+
+`Property::HitBonus` 的 `HitFilter::Attacks` 可同时选择普攻、战技、终结技和插入攻击。普攻和战技要求当前动作持有者的直接普通命中，终结技和插入攻击同时检查原类别及别名。单个属性项匹配多类时计算一次，不同属性项分别相加。联合攻击中的搭档独立出手，普攻、战技和助战身份仅归动作施放者。分摊伤害按各承伤者自身的欢愉易伤计算。
+
+### 装配接口迁移
+
+| 原规则 | 当前写法 |
+| --- | --- |
+| 按动作名匹配强化普攻和施放对象 | 在 `BattleProfile` 填写名称，绑定后直接读分类。换表时随新表切换 |
+| 记录上一次施放的技能 | `FieldValue::ActionIdentity` 读取当前动作，无动作时为零。首次施放时将身份存入施放者变量。后续每次施放先与保存值比较，再用当前身份覆盖，确保每个动作只更新一次。同一槽位换表后可对应不同动作，禁止硬编码编号 |
+| `DamageBonusForAttacks` 或固定的二选一攻击组合 | `Property::HitBonus { filter: HitFilter::Attacks { basic, skill, ultimate, insert }, stat: HitStat::Damage }`，所需类别设为真 |
+| `HitCondition` | 每层数值写入 `PropertyChange.value`。无条件直接给值，有条件用 `Expression::When`，同时命中多个或条件仍只贡献一次 |
+| 读取层数、减防、来源标记和负面状态数量 | `Expression::Hit` 读取 `HitValue`。层数用于判断门槛，最终贡献自动乘层数 |
+| 速度或暴击伤害分档 | 先统一单位，再调用 `Expression::capped_steps`。暴击伤害按百分数分档时先乘 100 |
+| 手动约定互斥编号 | 整队装配共用一个 `ModifierGroups::new(&mechanics)`，用模块和规则组成的键调用 `register`，将返回编号同时用于替换和查询 |
+
+装配时预留已定义的互斥编号。互斥组仅替换本地状态，按来源统计负面状态、属性与弱点时包含共享链接。`FormulaDot` 的表达式给出每层基础量，同源重挂时沿用原攻击面板。击破结算在命中前回调返回后重新核对韧性，取消已被内层击破或恢复打断的外层结算。
+
+### 逐命中条件
+
+建场会校验每个命中表达式，包括短路分支。`SelfUnit` 是攻击者，`ContextTarget` 是本次受击者。条件可组合 All、Any、Not、Compare、Slowed、HasDot 和 HasModifierGroup。数值支持生命、能量、弱点数、速度、暴击伤害与命中字段。满能量需要同时检查上限大于零和当前值达到上限。参见 [条件组合与非法读取测试](../../../core/battle/tests/fields.rs) 和 [持续伤害测试](../../../core/battle/tests/combat/dots.rs)。
+
+`Property::HitBonus` 组合命中类别、计数条件和属性。普通攻击按每段实际目标重读生命比例、负面状态、弱点和攻击者资源，按各自规则检查阈值。普攻和战技筛选只接受普通直接命中，追加攻击和终结技也检查攻击别名。两种状态同时满足同一个或条件时计一次。
+
+技能持续伤害和引爆使用原施加者的攻击快照，结算时再读取目标和来源的条件增伤。击破伤害及没有来源快照的固定伤害沿用各自的结算路径。合成用例见 `core/battle/tests/combat/dots.rs`，光锥实例依据 TurnBasedGameData 4.8.0 dde48a738，实机时序待验证。
+
+### 攻击收尾与触发次数
+
+`AttackCompleted` 监听可通过 `AttackHitBrokenEnemy` 和 `AttackHitDefenseDownEnemy` 查询整次攻击实际命中的敌人。收尾时检查当前击破状态和正值减防，同一次攻击命中多个符合条件的敌人时条件成立一次。
+
+`Effect::Limited` 按来源和键共享额度。`UntilTurnEnd` 在任意自然回合结束后清零，`OwnerTurn` 在来源自己的自然回合开始时清零。两者均覆盖开场和回合外动作。依据 TurnBasedGameData 4.8.0 dde48a738，合成测试见 `core/battle/tests/effects/event_context.rs`，实机时序待验证。
