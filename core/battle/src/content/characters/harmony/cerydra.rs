@@ -1,4 +1,5 @@
 //! 刻律德菈的军功归属、充能、爵位晋升与奇袭结算。
+mod generated_bonuses;
 mod generated_keys;
 mod generated_listeners;
 mod generated_skills;
@@ -18,9 +19,9 @@ use crate::{
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_bonuses as bonus;
 use generated_keys::*;
 pub(crate) use generated_keys::{MERIT, SKILL};
-use parameters as params;
 use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
 const COMBO: ModifierKey = ModifierKey::new("cerydra.combo");
@@ -85,7 +86,7 @@ fn define(
             lifetime: (key == SPEED).then_some(Lifetime {
                 event: BattleEvent::TurnEnd,
                 unit: TickUnit::Owner,
-                ticks: 3,
+                ticks: bonus::SPEED_TURNS as u32,
             }),
         },
         None,
@@ -116,11 +117,11 @@ fn traces(b: &CharacterBuild) -> Vec<PropertyChange> {
         let steps = Expr::Floor {
             value: Expr::Divide {
                 left: Expr::Maximum {
-                    left: add(attack(), -2000.).into(),
+                    left: add(attack(), -bonus::ATTACK_THRESHOLD).into(),
                     right: n(0.).into(),
                 }
                 .into(),
-                right: n(100.).into(),
+                right: n(bonus::ATTACK_STEP).into(),
             }
             .into(),
         };
@@ -129,15 +130,18 @@ fn traces(b: &CharacterBuild) -> Vec<PropertyChange> {
             Expr::Minimum {
                 left: Expr::Multiply {
                     left: steps.into(),
-                    right: n(0.18).into(),
+                    right: n(bonus::CRIT_DAMAGE_PER_STEP).into(),
                 }
                 .into(),
-                right: n(3.6).into(),
+                right: n(bonus::CRIT_DAMAGE_CAP).into(),
             },
         ));
     }
     if b.traces.b2 {
-        out.push(change(Property::Bonus(Attribute::CritRate), 1.));
+        out.push(change(
+            Property::Bonus(Attribute::CritRate),
+            bonus::TRACE_CRIT_RATE,
+        ));
     }
     out
 }
@@ -175,25 +179,25 @@ fn buffs(
     if b.eidolons >= 1 {
         merit.push(change(
             Property::Bonus(Attribute::DefenseIgnore),
-            params::E1_MERIT,
+            bonus::E1_MERIT,
         ));
-        peerage.push(change(Property::SkillDefenseIgnore, params::E1_PEERAGE));
+        peerage.push(change(Property::SkillDefenseIgnore, bonus::E1_PEERAGE));
         if back.is_some() {
-            peerage.push(change(Property::BasicDefenseIgnore, params::E1_PEERAGE));
+            peerage.push(change(Property::BasicDefenseIgnore, bonus::E1_PEERAGE));
         }
     }
     if b.eidolons >= 2 {
-        merit.push(change(Property::DamageBonus, params::E2_MERIT));
-        support.push(change(Property::DamageBonus, params::E2_SUPPORT));
+        merit.push(change(Property::DamageBonus, bonus::E2_MERIT));
+        support.push(change(Property::DamageBonus, bonus::E2_SUPPORT));
     }
     if b.eidolons >= 6 {
         let pen = change(
             Property::Bonus(Attribute::ResistancePenetration),
-            params::E6_PEN,
+            bonus::E6_PEN,
         );
         merit.push(pen.clone());
         support.push(pen);
-        extra += params::E6_ADDITIONAL;
+        extra += bonus::E6_ADDITIONAL;
     }
     define(scene, MERIT, merit)?;
     define(scene, PEERAGE, peerage)?;
@@ -203,7 +207,10 @@ fn buffs(
     define(
         scene,
         SPEED,
-        vec![change(Property::Bonus(Attribute::Speed), 20.)],
+        vec![change(
+            Property::Bonus(Attribute::Speed),
+            bonus::SPEED_BONUS,
+        )],
     )?;
     Ok(extra)
 }
@@ -263,7 +270,7 @@ pub(crate) fn skill_effects(b: &CharacterBuild, back: bool) -> Vec<Effect> {
     }
     if b.eidolons >= 1 {
         out.push(Effect::Energy {
-            amount: params::E1_ENERGY,
+            amount: bonus::E1_ENERGY,
             target,
         });
     }
@@ -363,7 +370,11 @@ fn listeners(
                     compare(ULTIMATE_USED, Comparison::Equal, 0.),
                     compare(CHARGE, Comparison::Less, 8.),
                 ]),
-                vec![ULTIMATE_USED.set(n(1.)), charge(1.), promote(EventSource)],
+                vec![
+                    ULTIMATE_USED.set(n(1.)),
+                    charge(bonus::ULTIMATE_CHARGE),
+                    promote(EventSource),
+                ],
             )],
         )?;
     }
@@ -444,7 +455,7 @@ fn ultimate(b: &CharacterBuild, base_ratio: f64) -> Vec<Effect> {
     ];
     let ratio = base_ratio
         + if b.eidolons >= 4 {
-            params::E4_ULTIMATE
+            bonus::E4_ULTIMATE
         } else {
             0.
         };

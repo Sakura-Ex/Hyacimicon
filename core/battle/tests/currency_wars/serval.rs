@@ -566,3 +566,17 @@ fn technique_checks_existing_shock_before_applying_its_own() {
         );
     }
 }
+
+#[test]
+fn basic_at_each_side_of_the_third_rank_boundary_uses_the_basic_track() {
+    for (rank, level, expected) in [(2, 1, 5.), (3, 1, 6.), (2, 6, 10.), (3, 6, 11.)] {
+        let mut b = build(1103);
+        b.eidolons = rank;
+        b.levels.basic = level;
+        b.levels.skill = 4;
+        let r = play(&scene(b, 1), &[(0, Basic, Some(UnitId(2)))]);
+        close(loss(&r, 0), expected);
+        close(state(&r, SERVAL).energy, 20.);
+        assert_eq!(r.ally_skill_points, 2);
+    }
+}

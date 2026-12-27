@@ -1,16 +1,8 @@
 //! 刻律德菈的星魂效果与赛季星级参数。
 
-pub(crate) const E1_MERIT: f64 = 0.16;
-pub(crate) const E1_PEERAGE: f64 = 0.2;
-pub(crate) const E1_ENERGY: f64 = 2.0;
-pub(crate) const E2_MERIT: f64 = 0.4;
-pub(crate) const E2_SUPPORT: f64 = 1.6;
 pub(crate) const BACK_E3_AMP: f64 = 0.03;
-pub(crate) const E4_ULTIMATE: f64 = 2.4;
 pub(crate) const BACK_E4_DAMAGE: f64 = 0.25;
 pub(crate) const BACK_E5_AMP: f64 = 0.03;
-pub(crate) const E6_PEN: f64 = 0.2;
-pub(crate) const E6_ADDITIONAL: f64 = 3.0;
 
 #[derive(Clone, Copy)]
 /// S2 星级面板及后台技能倍率。军功暴伤在安装时另计身高加成。

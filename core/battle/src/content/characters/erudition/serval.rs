@@ -1,37 +1,33 @@
 //! 希露瓦（1103）的雷属性攻击、触电和按目标触发的附加伤害。
-//! 4.8.0 1d1c113d0 Avatar_Serval_00_Ability、AvatarSkillConfig 110301–07、
+//! 4.8.0 dde48a738 Avatar_Serval_00_Ability、AvatarSkillConfig 110301–07、
 //! AvatarRankConfig 110301–06、AvatarSkillTreeConfig 1103101–03。
+mod generated_bonuses;
+mod generated_keys;
+mod generated_properties;
+mod generated_skills;
+
 use crate::{
-    content::characters::{attack_hit, skill_growth_steps as growth},
-    content::prelude::*,
+    content::{
+        characters::{
+            attack_hit, n, skill_growth_steps as growth,
+            support::{change, grant as apply},
+        },
+        prelude::*,
+    },
     elements::{DamageElement, Element},
-    expression::Expression as Expr,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_bonuses as bonus;
+use generated_keys::{BASIC, E6};
+pub(crate) use generated_keys::{SKILL, ULTIMATE};
+use generated_skills::Params;
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("serval.basic");
-pub(crate) const SKILL: ActionKey = ActionKey::new("serval.skill");
-pub(crate) const ULTIMATE: ActionKey = ActionKey::new("serval.ultimate");
 pub(crate) const SHOCK: ModifierKey = ModifierKey::new("serval.shock");
 const MAZE: ModifierKey = ModifierKey::new("serval.technique_shock");
-const ATTACK: ModifierKey = ModifierKey::new("serval.attack");
-const E6: ModifierKey = ModifierKey::new("serval.e6");
 const THUNDER: DamageElement = DamageElement::Fixed {
     element: Element::Thunder,
 };
-
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-
-fn apply(id: ModifierKey, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        stacks: n(1.),
-        target,
-    }
-}
 
 fn energy(amount: f64) -> Effect {
     Effect::RegenerateEnergy {
@@ -91,36 +87,47 @@ pub(crate) fn shock(target: Target, chance: f64) -> Effect {
     }
 }
 
-fn basic(input: &CharacterBuild) -> Action {
-    let level = input.levels.basic + u8::from(input.eidolons >= 3);
-    let ratio = 0.5 + 0.1 * f64::from(level - 1);
-    let mut effects = hit(input, AbilityTarget, AttackType::Direct, ratio, 10.);
+fn basic(input: &CharacterBuild, p: &Params) -> Action {
+    let mut effects = hit(
+        input,
+        AbilityTarget,
+        AttackType::Direct,
+        p.basic,
+        p.basic_stance,
+    );
     if input.eidolons >= 1 {
         effects.push(area(
             TargetArea::Splash,
             true,
-            hit(input, ContextTarget, AttackType::Direct, ratio * 0.6, 10.),
+            hit(
+                input,
+                ContextTarget,
+                AttackType::Direct,
+                p.basic * bonus::E1_SPLASH,
+                p.basic_stance,
+            ),
         ));
     }
     Action {
         id: BASIC.into(),
         kind: ActionKind::Basic,
-        sp_gain: 1,
+        sp_gain: p.basic_sp_gain,
         sp_cost: 0,
         energy_cost: 0.,
-        energy_gain: 20.,
+        energy_gain: p.basic_energy,
         effects,
     }
 }
 
-fn skill(input: &CharacterBuild, level: u8) -> Action {
-    let g = growth(level);
+fn skill(input: &CharacterBuild, p: &Params) -> Action {
+    let g = growth(input.levels.skill + 2 * u8::from(input.eidolons >= 3));
+    let [direct, _, splash] = p.skill_stance;
     let mut effects = hit(
         input,
         AbilityTarget,
         AttackType::Direct,
         0.7 + 0.07 * g,
-        20.,
+        direct / 3.,
     );
     effects.push(area(
         TargetArea::Splash,
@@ -130,11 +137,16 @@ fn skill(input: &CharacterBuild, level: u8) -> Action {
             ContextTarget,
             AttackType::Direct,
             0.3 + 0.03 * g,
-            10.,
+            splash / 3.,
         ),
     ));
     // 战技挂电后由动作统一分派 OnAfterAttack，新触电也参与本次天赋。
-    let chance = if input.traces.b1 { 1. } else { 0.8 };
+    let chance = p.shock_chance
+        + if input.traces.b1 {
+            bonus::SHOCK_CHANCE_BONUS
+        } else {
+            0.
+        };
     effects.push(area(
         TargetArea::Blast,
         false,
@@ -145,14 +157,14 @@ fn skill(input: &CharacterBuild, level: u8) -> Action {
         id: SKILL.into(),
         kind: ActionKind::Skill,
         sp_gain: 0,
-        sp_cost: 1,
+        sp_cost: p.skill_sp_cost,
         energy_cost: 0.,
-        energy_gain: 30.,
+        energy_gain: p.skill_energy,
         effects,
     }
 }
 
-fn ultimate(input: &CharacterBuild) -> Action {
+fn ultimate(input: &CharacterBuild, p: &Params) -> Action {
     let level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 5);
     let mut effects = Vec::new();
     // 四魂在直伤前补缺，伤害后再延长全部来源的触电，包含本击造成的击破。
@@ -163,7 +175,7 @@ fn ultimate(input: &CharacterBuild) -> Action {
             vec![Effect::Conditional {
                 condition: shocked(),
                 then_effects: vec![],
-                else_effects: vec![shock(ContextTarget, 1.)],
+                else_effects: vec![shock(ContextTarget, bonus::E4_CHANCE)],
             }],
         ));
     }
@@ -172,12 +184,12 @@ fn ultimate(input: &CharacterBuild) -> Action {
         AllEnemies,
         AttackType::Ultimate,
         1.08 + 0.072 * growth(level),
-        20.,
+        p.ultimate_stance,
     ));
     effects.push(Effect::ExtendDot {
         target: AllEnemies,
         element: Element::Thunder,
-        turns: 2,
+        turns: p.extend_turns as u32,
     });
     effects.push(Effect::AttackFinish);
     Action {
@@ -185,8 +197,8 @@ fn ultimate(input: &CharacterBuild) -> Action {
         kind: ActionKind::Ultimate,
         sp_gain: 0,
         sp_cost: 0,
-        energy_cost: 100.,
-        energy_gain: 5.,
+        energy_cost: p.ultimate_cost,
+        energy_gain: p.ultimate_energy,
         effects,
     }
 }
@@ -206,7 +218,7 @@ fn talent(input: &CharacterBuild) -> Effect {
         counts_as_hit: false,
     }];
     if input.eidolons >= 2 {
-        then_effects.push(energy(4.));
+        then_effects.push(energy(bonus::E2_ENERGY));
     }
     // OnAfterAttack 遍历所有触电敌人，包括主攻击范围以外的目标。
     area(
@@ -223,8 +235,7 @@ fn talent(input: &CharacterBuild) -> Effect {
 fn define(
     scene: &mut CharacterSetup<'_>,
     id: ModifierKey,
-    property: Property,
-    value: f64,
+    property: PropertyChange,
     clock: Option<(BattleEvent, u32)>,
     status: Option<StatusRule>,
 ) -> Result<(), String> {
@@ -232,10 +243,7 @@ fn define(
         .register_modifier(
             id.name(),
             ModifierDefinition {
-                properties: vec![PropertyChange {
-                    property,
-                    value: n(value),
-                }],
+                properties: vec![property],
                 lifetime: clock.map(|(event, ticks)| Lifetime {
                     event,
                     ticks,
@@ -259,8 +267,7 @@ fn dot(
     define(
         scene,
         id,
-        Property::Dot(Element::Thunder),
-        ratio,
+        change(Property::Dot(Element::Thunder), ratio),
         Some((BattleEvent::NormalTurnStartEnd, turns)),
         Some(StatusRule {
             kind: StatusKind::Debuff,
@@ -270,7 +277,11 @@ fn dot(
     )
 }
 
-fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
+fn passive(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    p: &Params,
+) -> Result<(), String> {
     let trigger = |owner: UnitId, event, effects| Trigger {
         owner: owner.into(),
         event,
@@ -292,38 +303,46 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(),
         define(
             scene,
             E6,
-            Property::DamageBonusAgainstDot(Element::Thunder),
-            0.3,
+            change(
+                Property::DamageBonusAgainstDot(Element::Thunder),
+                bonus::E6_DAMAGE,
+            ),
             None,
             None,
         )?;
         opening.push(apply(E6, SelfUnit));
     }
     if input.traces.b2 {
-        opening.push(energy(15.));
+        opening.push(energy(bonus::OPENING_ENERGY));
     }
     if input.traces.b3 {
+        let (attack, property) = generated_properties::attack();
         define(
             scene,
-            ATTACK,
-            Property::AttackAddedRatio,
-            0.2,
-            Some((BattleEvent::TurnEnd, 2)),
+            attack,
+            property,
+            Some((BattleEvent::TurnEnd, bonus::ATTACK_TURNS as u32)),
             None,
         )?;
         scene.add_trigger(trigger(
             scene.owner(),
             BattleEvent::Kill,
-            vec![apply(ATTACK, SelfUnit)],
+            vec![apply(attack, SelfUnit)],
         ));
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
-        dot(scene, MAZE, 0.5, 3, Some(Chance::Base(1.)))?;
+        dot(
+            scene,
+            MAZE,
+            p.maze_shock,
+            p.maze_turns as u32,
+            Some(Chance::Base(p.maze_chance)),
+        )?;
         let damage = area(
             TargetArea::All,
             true,
-            hit(input, ContextTarget, AttackType::Maze, 0.5, 0.),
+            hit(input, ContextTarget, AttackType::Maze, p.maze_hit, 0.),
         );
         // DamagePerformFinish 先让天赋结算已有触电，再给全体判定秘技触电。
         scene.add_opening(
@@ -345,8 +364,9 @@ pub(crate) fn install_basic_and_passives(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
 ) -> Result<(), String> {
-    scene.add_action(basic(input));
-    passive(scene, input)
+    let p = generated_skills::resolve(input);
+    scene.add_action(basic(input, &p));
+    passive(scene, input, &p)
 }
 
 pub(crate) fn install(
@@ -356,12 +376,13 @@ pub(crate) fn install(
     _: &Team,
 ) -> Result<(), String> {
     check_ultimate(scene)?;
-    let level = input.levels.skill + 2 * u8::from(input.eidolons >= 3);
+    let p = generated_skills::resolve(input);
     // 110302 触电与直伤分别成长，等级已由 CharacterBuild 校验。
-    let ratio = [
-        0.4, 0.44, 0.48, 0.52, 0.56, 0.62, 0.7, 0.8, 0.92, 1.04, 1.092, 1.144,
-    ][usize::from(level - 1)];
-    dot(scene, SHOCK, ratio, 2, None)?;
-    scene.set_actions(vec![skill(input, level), ultimate(input)]);
-    install_basic_and_passives(scene, input)
+    dot(scene, SHOCK, p.shock_ratio, p.shock_turns as u32, None)?;
+    scene.set_actions(vec![
+        skill(input, &p),
+        ultimate(input, &p),
+        basic(input, &p),
+    ]);
+    passive(scene, input, &p)
 }

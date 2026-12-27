@@ -841,3 +841,37 @@ fn ultimate_buffs_the_garmentmaker_but_restores_shared_energy_once() {
         }
     }
 }
+
+#[test]
+fn ultimate_energy_and_attack_follow_the_same_effective_level() {
+    for (rank, level, energy, attack) in [
+        (2, 1, 15., 12.4),
+        (3, 1, 16., 12.72),
+        (2, 6, 17.5, 13.2),
+        (3, 6, 18.75, 13.6),
+        (3, 10, 21., 14.32),
+    ] {
+        let mut b = build(1217);
+        b.eidolons = rank;
+        b.levels.ultimate = level;
+        b.initial_energy = Some(140.);
+        let mut s = raw(Front, 1);
+        s.allies[0].stats.speed = 200.;
+        s.allies[0].max_energy = 100.;
+        s.allies[0].actions = vec![action(
+            "strike",
+            vec![Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 1.,
+                flat: 0.,
+                hits: 1,
+                can_crit: false,
+                target: Target::AllEnemies,
+            }],
+        )];
+        s.max_actions = 2;
+        let r = play(&install(s, b), &[(3, Ultimate, None), (0, Basic, None)]);
+        close(state(&r, ALLY_A).energy, energy);
+        close(loss(&r, 0), attack);
+    }
+}
