@@ -112,7 +112,14 @@ fn protect(kit: &Kit, target: Target) -> Effect {
     when(
         all(vec![
             low_hp_condition(kit, target),
-            not(has(LOW_HP_GUARD, target)),
+            Condition::Compare {
+                left: Expr::ModifierStacks {
+                    id: LOW_HP_GUARD.into(),
+                    target,
+                },
+                comparison: Comparison::Equal,
+                right: n(0.),
+            },
         ]),
         vec![grant(LOW_HP_GUARD, target)],
     )
@@ -128,30 +135,39 @@ fn protection_target() -> Condition {
     ])
 }
 
-/// 前台真珠在每波开始、自身复活和生命变化时检查减伤。后台真珠在目标损失生命后检查。
+/// 前台真珠在每波开始和自己从零血恢复时复查前排。后台真珠检查损血或刚从零血恢复的前台目标。
 fn low_hp(scene: &mut CharacterSetup<'_>, kit: &Kit) -> Result<(), String> {
     define(
         scene,
         LOW_HP_GUARD,
         vec![change(Property::DamageReduction, kit.p.low_hp_reduction)],
     )?;
-    let event = if kit.back {
-        BattleEvent::UnitHpLost
+    let check = when(protection_target(), vec![protect(kit, EventTarget)]);
+    let recovered = Condition::EventFlag {
+        flag: EventFlag::RecoveredFromZero,
+    };
+    let on_change = if kit.back {
+        listen(scene, BattleEvent::UnitHpLost, None, vec![check.clone()]);
+        when(recovered, vec![check])
     } else {
-        let initial = vec![each(
+        // 真珠暂时归零时可能错过同段队友的生命变化，恢复后按当前前台重新检查。
+        let front = each(
             TargetArea::RowIncludingUnselectable(BattleRow::Front),
             vec![protect(kit, ContextTarget)],
-        )];
-        scene.add_wave_opening(priority::EnterBattle::BeforeBattle, initial.clone());
-        listen(scene, BattleEvent::Revive, Some(scene.owner()), initial);
-        BattleEvent::HpChanged
+        );
+        scene.add_wave_opening(priority::EnterBattle::BeforeBattle, vec![front.clone()]);
+        Effect::Conditional {
+            condition: all(vec![
+                recovered,
+                Condition::EventFlag {
+                    flag: EventFlag::TargetIsSelf,
+                },
+            ]),
+            then_effects: vec![front],
+            else_effects: vec![check],
+        }
     };
-    listen(
-        scene,
-        event,
-        None,
-        vec![when(protection_target(), vec![protect(kit, EventTarget)])],
-    );
+    listen(scene, BattleEvent::HpChanged, None, vec![on_change]);
     scene.add_modifier_trigger(
         LOW_HP_GUARD.name(),
         ModifierTrigger {

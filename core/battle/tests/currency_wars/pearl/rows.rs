@@ -315,3 +315,208 @@ fn a_front_memosprite_can_receive_low_hp_reduction_without_spending_a_rescue() {
         }
     }
 }
+
+/// 符玄开阵后在同一伤害段内分摊群攻，交换真珠与寒鸦的受击次序。
+fn shared_sweep(pearl_first: bool, hanya_hp: f64, hit: f64) -> (BattleResult, UnitId, UnitId) {
+    let (pearl, hanya) = if pearl_first {
+        (ALLY, UnitId(2))
+    } else {
+        (UnitId(2), ALLY)
+    };
+    let mut s = elation_scene(
+        (0..3).map(|i| (unit(UnitId(i), 10.), Front)).collect(),
+        1,
+        false,
+    );
+    add_elements(&mut s, &[Element::Ice, Element::Thunder, Element::Fire]);
+    s.allies[pearl.index()].initial_hp = 10.;
+    s.allies[hanya.index()].initial_hp = hanya_hp;
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action("sweep", vec![damage(hit, Target::AllEnemies)])];
+    s.mechanics.currency_wars[pearl.index()].eidolons = 1;
+    let mut p = elation_build(pearl, S2);
+    p.eidolons = 1;
+    let h = super::super::build_at(hanya, 121502, Some(0.));
+    let mut fu = super::super::build_at(UnitId(0), 120802, Some(0.));
+    fu.technique = true;
+    fu.levels.skill = 1;
+    let lineup = if pearl_first { [fu, p, h] } else { [fu, h, p] };
+    s.install_lineup(&lineup, elation_team(1.)).unwrap();
+    let r = simulate(&s, 42).unwrap();
+    (r, pearl, hanya)
+}
+
+#[test]
+fn a_shared_sweep_can_save_both_the_guard_and_her_teammate_in_either_order() {
+    for first in [true, false] {
+        // 1 级穷观阵将两人的生命上限都提高到 1030。
+        let (r, p, h) = shared_sweep(first, 10., 500.);
+        for id in [p, h] {
+            close(state(&r, id).hp, 515.);
+            assert!(tagged(&r, id, "pearl.low_hp_guard"));
+        }
+        close(observed(&r, p, "pearl.rescues_left"), 0.);
+    }
+}
+
+#[test]
+fn a_pending_fatal_hit_does_not_turn_off_banger_during_the_same_sweep() {
+    for first in [true, false] {
+        let (r, p, h) = shared_sweep(first, 200., 500.);
+        close(state(&r, p).hp, 515.);
+        close(state(&r, h).hp, 200. - 500. * 0.82 * 0.35 * 0.7 * 0.4);
+        close(observed(&r, p, "pearl.rescues_left"), 1.);
+    }
+}
+
+#[test]
+fn a_back_guard_protects_the_next_hit_after_a_half_hp_rescue_or_revival() {
+    for rank in [1, 0] {
+        let mut s = protected_party(Back, rank, [400., 1000.], &[100.]);
+        if rank == 0 {
+            s.allies[ALLY.index()].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        s.waves[0][0].actions = vec![action(
+            "strike",
+            vec![
+                damage(1500., Target::EnemyLowestHp),
+                damage(1300., Target::EnemyLowestHp),
+            ],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, ALLY).hp, 500. - 1300. * 0.7 * 0.4);
+        assert!(tagged(&r, ALLY, "pearl.low_hp_guard"));
+        if rank == 1 {
+            close(observed(&r, OWNER, "pearl.rescues_left"), 1.);
+        }
+    }
+}
+
+#[test]
+fn death_disables_banger_and_low_hp_reduction_before_the_next_hit() {
+    let mut s = protected_party(Front, 0, [200., 1000.], &[100.]);
+    s.allies[OWNER.index()].initial_hp = 1.;
+    s.waves[0][0].actions = vec![action(
+        "strike",
+        vec![
+            damage(1000., Target::EnemyLowestHp),
+            damage(100., Target::EnemyLowestHp),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, OWNER).alive);
+    close(state(&r, ALLY).hp, 100.);
+    assert!(!tagged(&r, ALLY, "pearl.low_hp_guard"));
+}
+
+#[test]
+fn a_saved_guard_rechecks_allies_who_crossed_half_hp_in_the_same_sweep() {
+    for first in [true, false] {
+        for hp in [550., 700.] {
+            let (r, p, h) = shared_sweep(first, hp, 500.);
+            close(state(&r, p).hp, 515.);
+            close(state(&r, h).hp, hp - 500. * 0.82 * 0.35 * 0.4);
+            assert_eq!(tagged(&r, h, "pearl.low_hp_guard"), hp == 550.);
+        }
+    }
+}
+
+#[test]
+fn pending_guard_cannot_spend_two_rescues_on_three_fatal_hits() {
+    for first in [true, false] {
+        let (r, p, h) = shared_sweep(first, 10., 5000.);
+        let survivors = [UnitId(0), p, h]
+            .into_iter()
+            .filter(|&id| state(&r, id).alive)
+            .count();
+        assert_eq!(survivors, 2);
+        close(observed(&r, p, "pearl.rescues_left"), 0.);
+    }
+}
+
+#[test]
+fn a_saved_front_sprite_receives_low_hp_reduction_before_the_next_effect() {
+    for (row, heal) in [(Front, true), (Front, false), (Back, true), (Back, false)] {
+        let mut s = with_hyacine(row, build(S2));
+        let ica = s.mechanics.memosprites[0].unit.id;
+        let save = if heal {
+            Effect::PreventDeathHeal { fraction: 0.5 }
+        } else {
+            Effect::RestoreEventHp { fraction: 0.5 }
+        };
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(ica.into()),
+            ..Trigger::new(
+                OWNER,
+                BattleEvent::BeforeIncapacitation,
+                vec![
+                    save,
+                    Effect::SetDynamicValue {
+                        key: "guard_after_save".into(),
+                        target: Target::SelfUnit,
+                        value: Expression::ModifierStacks {
+                            id: "pearl.low_hp_guard".into(),
+                            target: Target::EventTarget,
+                        },
+                    },
+                ],
+            )
+        });
+        s.waves[0][0].stats.speed = 140.;
+        s.waves[0][0].actions = vec![action("sweep", vec![damage(1400., Target::AllEnemies)])];
+        s.max_actions = 8;
+        s.max_av = 75.;
+        let r = play(&s, &[(1, Skill, None)]);
+        // 小伊卡稍后还要消耗 4% 生命替队友治疗，在保命调用返回时立即检查。
+        assert!(state(&r, ica).alive);
+        assert_eq!(
+            observed(&r, OWNER, "guard_after_save"),
+            1.,
+            "{row:?}, heal = {heal}"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_heal_cannot_start_the_back_guard_before_the_first_hp_loss() {
+    let mut s = protected_party(Back, 0, [400., 1000.], &[100.]);
+    s.waves[0][0].actions = vec![action(
+        "heal then strike",
+        vec![
+            Effect::Heal {
+                scale: Scale::Attack,
+                flat: 50.,
+                ratio: 0.,
+                target: Target::EnemyLowestHp,
+            },
+            damage(100., Target::EnemyLowestHp),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, ALLY).hp, 450. - 100. * 0.4);
+    assert!(tagged(&r, ALLY, "pearl.low_hp_guard"));
+}
+
+#[test]
+fn a_back_guard_ignores_revival_above_half_hp() {
+    let mut s = protected_party(Back, 0, [400., 1000.], &[100.]);
+    s.allies[ALLY.index()].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.6,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].actions = vec![action(
+        "strike",
+        vec![
+            damage(1500., Target::EnemyLowestHp),
+            damage(100., Target::EnemyLowestHp),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, ALLY).hp, 600. - 100. * 0.4);
+    assert!(!tagged(&r, ALLY, "pearl.low_hp_guard"));
+}
