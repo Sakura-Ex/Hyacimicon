@@ -3,17 +3,6 @@ use crate::engine::*;
 use crate::expression::Expression;
 use crate::variables::VariableId;
 
-fn compare(l: f64, comparison: Comparison, r: f64) -> bool {
-    match comparison {
-        Comparison::Equal => l == r,
-        Comparison::NotEqual => l != r,
-        Comparison::Greater => l > r,
-        Comparison::GreaterEqual => l >= r,
-        Comparison::Less => l < r,
-        Comparison::LessEqual => l <= r,
-    }
-}
-
 impl<F: DamageFormula> State<'_, F> {
     /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
     pub(super) fn set_dynamic_value(
@@ -344,7 +333,7 @@ impl<F: DamageFormula> State<'_, F> {
                         let unit = &self.units[i.index()];
                         self.roster_on_row(i, *row)
                             && (*include_unselectable || self.selectable(actor, i))
-                            && compare(unit.hp, *comparison, unit.health.max_hp * fraction)
+                            && comparison.test(unit.hp, unit.health.max_hp * fraction)
                     })
             }
             Condition::CanRescue => self.can_rescue(actor),
@@ -537,7 +526,7 @@ impl<F: DamageFormula> State<'_, F> {
             } => {
                 let l = self.evaluate(actor, left)?;
                 let r = self.evaluate(actor, right)?;
-                compare(l, *comparison, r)
+                comparison.test(l, r)
             }
             Condition::CanSummonEnemy{capacity}=>self.enemy_reserve(actor,*capacity).is_some(), Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
             Condition::ExtraSkill => self

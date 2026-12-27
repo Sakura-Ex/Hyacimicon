@@ -8,6 +8,10 @@
 
 手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。回放加载会拒绝依赖外部角色配置的场景。
 
+### 实时属性与场上数据
+
+[表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

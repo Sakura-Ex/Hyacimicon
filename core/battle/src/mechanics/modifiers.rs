@@ -305,6 +305,8 @@ pub enum Property {
     TauntRatio,
     /// 正值使持有者的主动单体选敌优先锁定状态来源。
     ForcedTaunt,
+    /// 按状态持有者的实时数值转化到额外区，群体效果可逐人判断。
+    HolderConversion(Attribute),
     /// 转化在读取属性时求值，默认写入额外区。
     Conversion {
         /// 持有者接收实时转化的属性。
@@ -523,6 +525,7 @@ impl Property {
     pub(crate) fn attribute(self) -> Option<Attribute> {
         match self {
             Self::Bonus(target)
+            | Self::HolderConversion(target)
             | Self::Conversion { target, .. }
             | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
@@ -1156,7 +1159,10 @@ impl<'a> ModifierBook<'a> {
             if let Some(stat) = change.property.attribute() {
                 instance.attributes |= 1 << stat as u8;
                 if stat == Attribute::Speed
-                    && matches!(change.property, Property::Conversion { .. })
+                    && matches!(
+                        change.property,
+                        Property::Conversion { .. } | Property::HolderConversion(_)
+                    )
                 {
                     self.live_speed = true;
                 }

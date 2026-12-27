@@ -41,6 +41,20 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 读取当前阵营、在场单位或求值者的基础面板。
+    Field {
+        /// 需要读取的数据。
+        field: FieldValue,
+    },
+    /// 两侧满足条件时取 1，否则取 0。可与实时属性转化相乘。
+    Test {
+        /// 左侧表达式。
+        left: Box<Expression>,
+        /// 与条件树共用的比较运算。
+        comparison: crate::model::Comparison,
+        /// 右侧表达式。
+        right: Box<Expression>,
+    },
     /// 从当前事件或攻击快照读取数值，所需上下文缺失时返回错误。
     Event {
         /// 当前事件应提供的数值项。
@@ -235,6 +249,27 @@ pub enum Expression {
     },
 }
 
+/// 按求值者所属阵营统计。基础属性来自入场面板，缺失时报错。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum FieldValue {
+    /// 在场、存活的对方单位数。
+    EnemyCount,
+    /// 我方有护盾的存活阵容角色数。
+    ShieldedCharacters,
+    /// 当前战技点上限。
+    SkillPointCap,
+    /// 尚未消耗的笑点。
+    Punchlines,
+    /// 基础攻击力。
+    BaseAttack,
+    /// 基础防御力。
+    BaseDefense,
+    /// 基础速度。
+    BaseSpeed,
+}
+
 /// 目标当前的生命数据。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -291,6 +326,7 @@ pub(crate) enum TargetValue<'a> {
     UltimateResource(Target),
     Energy(Target),
     MaxEnergy(Target),
+    Field(FieldValue),
     LuckyHitRate,
     TeamCount(bool),
     ShieldedAllyCount {
@@ -411,6 +447,12 @@ impl Expression {
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
             }
+            Self::Test {
+                left,
+                comparison,
+                right,
+            } => f64::from(comparison.test(eval(left)?, eval(right)?)),
+            Self::Field { field } => target_value(TargetValue::Field(*field))?,
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
             Self::TeamCount { summons_only } => {
                 target_value(TargetValue::TeamCount(*summons_only))?

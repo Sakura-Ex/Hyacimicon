@@ -81,6 +81,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 !matches!(
                     p.property,
                     Property::Conversion { .. }
+                        | Property::HolderConversion(_)
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
                         | Property::BaseDamageDot(_)

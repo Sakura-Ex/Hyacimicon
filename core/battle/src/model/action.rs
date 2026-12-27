@@ -1153,7 +1153,7 @@ pub enum Effect {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 数值条件采用的比较运算。
@@ -1170,6 +1170,19 @@ pub enum Comparison {
     Less,
     /// 左侧小于或等于右侧。
     LessEqual,
+}
+
+impl Comparison {
+    pub(crate) fn test(self, left: f64, right: f64) -> bool {
+        match self {
+            Self::Equal => left == right,
+            Self::NotEqual => left != right,
+            Self::Less => left < right,
+            Self::LessEqual => left <= right,
+            Self::Greater => left > right,
+            Self::GreaterEqual => left >= right,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
