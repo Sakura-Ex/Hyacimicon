@@ -1,6 +1,7 @@
 //! 4.8.0 1d1c113d0 AvatarSkillConfig 130401–04/07、AvatarSkillTreeConfig、
 //! AvatarRankConfig、Avatar_Aventurine_00_Ability。玩法倍率由对应形态提供。
 mod generated_ai;
+mod generated_bonuses;
 mod generated_keys;
 mod generated_segments;
 mod generated_skills;
@@ -34,6 +35,7 @@ const PASSIVE: ModifierKey = ModifierKey::new("aventurine.passive");
 
 #[derive(Clone, Copy)]
 pub(crate) struct Rules {
+    params: generated_skills::Params,
     pub(crate) shield_row: Option<BattleRow>,
     pub(crate) follow_shield: bool,
     pub(crate) self_hit_bonus: f64,
@@ -56,41 +58,32 @@ pub(crate) struct Rules {
     pub(crate) follow_energy: f64,
 }
 impl Rules {
+    /// 组装时按本体等级和星魂读取一次参数。玩法入口随后覆盖本场采用的护盾、回能与伤害数值。
     pub(crate) fn new(b: &CharacterBuild) -> Self {
-        let e5 = 2 * u8::from(b.eidolons >= 5);
-        let s = usize::from(b.levels.skill + e5 - 1);
-        let u = usize::from(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3) - 1);
-        let t = usize::from(b.levels.talent + e5 - 1);
-        let crit_taken = [
-            0.09, 0.096, 0.102, 0.108, 0.114, 0.12, 0.1275, 0.135, 0.1425, 0.15, 0.156, 0.162,
-        ][u];
-        let eff_res = [
-            0.25, 0.275, 0.3, 0.325, 0.35, 0.375, 0.40625, 0.4375, 0.46875, 0.5, 0.525, 0.55,
-        ][t];
+        let params = generated_skills::resolve(b);
+        let crit_taken = params.crit_taken;
+        let eff_res = params.eff_res;
         Self {
+            params,
             shield_row: None,
             follow_shield: b.traces.b3,
             self_hit_bonus: 1.,
             self_only_control: true,
             hit_energy: 1.,
-            shield_ratio: [
-                0.16, 0.17, 0.18, 0.19, 0.2, 0.208, 0.216, 0.224, 0.232, 0.24, 0.248, 0.256,
-            ][s],
-            shield_flat: [
-                80., 128., 164., 200., 224., 248., 266., 284., 302., 320., 338., 356.,
-            ][s],
+            shield_ratio: params.shield_ratio,
+            shield_flat: params.shield_flat,
             cap: 2.,
             opening_factor: 1.,
             ultimate: 18. * crit_taken,
             crit_taken,
             follow: eff_res * 0.5,
             eff_res,
-            follow_shield_ratio: 0.072,
-            follow_shield_flat: 96.,
+            follow_shield_ratio: generated_bonuses::FOLLOW_SHIELD_RATIO,
+            follow_shield_flat: generated_bonuses::FOLLOW_SHIELD_FLAT,
             hit_points: 1.,
             ally_points: 1.,
-            skill_energy: 30.,
-            ult_energy: 5.,
+            skill_energy: params.skill_energy,
+            ult_energy: params.ult_energy,
             follow_energy: 0.,
         }
     }
@@ -230,14 +223,13 @@ fn hit(
     }
     effects
 }
-fn basic(b: &CharacterBuild) -> Action {
-    let params = generated_skills::resolve(b);
-    let (mut effects, energy_gain) = generated_segments::basic(&params, b.break_damage);
+fn basic(b: &CharacterBuild, id: ActionKey, params: &generated_skills::Params) -> Action {
+    let (mut effects, energy_gain) = generated_segments::basic(params, b.break_damage);
     if b.eidolons >= 2 {
         effects.insert(0, apply(RES, AbilityTarget));
     }
     Action {
-        id: BASIC.into(),
+        id: id.into(),
         kind: ActionKind::Basic,
         sp_cost: 0,
         sp_gain: params.basic_sp_gain,
@@ -254,7 +246,13 @@ fn ultimate(b: &CharacterBuild, r: Rules) -> Action {
     }];
     effects.extend(gain(COIN.read_or(0.)));
     effects.push(apply(CRIT, AbilityTarget));
-    effects.extend(hit(b, AbilityTarget, r.ultimate, AttackType::Ultimate, 30.));
+    effects.extend(hit(
+        b,
+        AbilityTarget,
+        r.ultimate,
+        AttackType::Ultimate,
+        r.params.ult_stance,
+    ));
     if b.eidolons >= 1 {
         effects.push(Effect::AttackFinish);
         effects.push(r.team_shield(false, 1.));
@@ -264,7 +262,7 @@ fn ultimate(b: &CharacterBuild, r: Rules) -> Action {
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
-        energy_cost: 110.,
+        energy_cost: r.params.ult_cost,
         energy_gain: r.ult_energy,
         effects,
     }
@@ -545,7 +543,8 @@ fn talent(scene: &mut CharacterSetup<'_>, r: Rules) {
 
 /// 入口决定携带的动作、行迹与开场效果。相同攻击由两个形态共用。
 pub(crate) struct Skills {
-    pub basic: Option<Action>,
+    /// 携带普攻时，动作和自动选招共用此技能键。
+    pub basic: Option<ActionKey>,
     pub skill_cost: u8,
     pub technique_uses: Option<u8>,
     pub opening_shield: bool,
@@ -555,7 +554,7 @@ pub(crate) struct Skills {
 impl Skills {
     pub(crate) fn new(b: &CharacterBuild) -> Self {
         Self {
-            basic: Some(basic(b)),
+            basic: Some(BASIC),
             skill_cost: 1,
             technique_uses: b.technique.then_some(b.technique_uses.max(1)),
             opening_shield: b.traces.b2,
@@ -613,10 +612,8 @@ pub(crate) fn install_with_rules(
         back,
         SingleAttackScoring::MidHealthStrong,
     );
-    if back {
-        scene.auto_precheck(&[], &[ULT], true);
-    } else {
-        generated_ai::install(scene, BASIC, SKILL, ULT, Element::Imaginary);
+    if let Some(basic) = skills.basic {
+        generated_ai::install(scene, basic, SKILL, ULT, Element::Imaginary);
         // 两份 OnStack 均检查 AvatarRankConfig 130402 的 Trigger.Hash 523552506。
         scene.auto_heal(
             SKILL,
@@ -626,6 +623,8 @@ pub(crate) fn install_with_rules(
                 row: r.shield_row,
             },
         );
+    } else {
+        scene.auto_precheck(&[], &[ULT], true);
     }
     let mut actions = vec![Action {
         id: SKILL.into(),
@@ -636,7 +635,7 @@ pub(crate) fn install_with_rules(
         energy_gain: r.skill_energy,
         effects: vec![r.team_shield(false, 1.)],
     }];
-    actions.extend(skills.basic);
+    actions.extend(skills.basic.map(|id| basic(b, id, &r.params)));
     actions.extend([wrap_attack(ultimate(b, r)), wrap_attack(follow(b, r))]);
     scene.set_actions(actions);
     Ok(())

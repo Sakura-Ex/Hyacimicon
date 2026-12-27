@@ -47,6 +47,29 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 #[test]
+fn healing_and_sunny_health_follow_their_own_eidolon_increases() {
+    for (rank, skill_heal, ultimate_heal, max_hp) in [
+        (0, 109., 251.25, 1742.5),
+        (3, 109., 283.75, 2347.5),
+        (5, 155., 283.75, 2347.5),
+    ] {
+        let mut b = build(1409);
+        b.eidolons = rank;
+        b.levels.skill = 2;
+        b.levels.ultimate = 7;
+        b.initial_energy = Some(140.);
+        let mut scene = raw(Front);
+        scene.allies[1].initial_hp = 190.;
+        let scene = install(scene, b);
+        let skill = play(&scene, &[S]);
+        close(state(&skill, ALLY_A).hp, 190. + skill_heal);
+        let ult = play(&scene, &[U]);
+        close(state(&ult, ALLY_A).hp, 190. + ultimate_heal);
+        close(state(&ult, ALLY_A).max_hp, max_hp);
+    }
+}
+
+#[test]
 fn a_backliner_without_natural_turns_can_apply_the_team_speed_aura() {
     let mut s = raw(Back);
     s.allies[0].stats.speed = 0.;

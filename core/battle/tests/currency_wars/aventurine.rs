@@ -63,6 +63,26 @@ fn slam(s: &mut Scenario, amount: f64, hits: usize) {
     )];
 }
 #[test]
+fn normal_and_ultimate_shields_use_the_same_skill_level() {
+    for (rank, shield) in [(0, 298.), (3, 298.), (5, 390.)] {
+        let mut b = build(1304);
+        b.eidolons = rank;
+        b.levels.skill = 2;
+        b.levels.ultimate = 7;
+        b.levels.talent = 1;
+        b.initial_energy = Some(110.);
+        let scene = install(raw(Front, 1), b);
+        let skill = play(&scene, &[(3, Skill, None)]);
+        let ult = play(&scene, &[(3, Ultimate, Some(UnitId(4)))]);
+        close(state(&skill, UnitId(1)).shield, shield);
+        close(
+            state(&ult, UnitId(1)).shield,
+            if rank == 0 { 0. } else { shield },
+        );
+    }
+}
+
+#[test]
 fn basic_uses_defense_and_selects_one_enemy() {
     let mut s = raw(Front, 2);
     s.allies[3].stats.attack = 777.;

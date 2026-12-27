@@ -1,5 +1,6 @@
 //! 符玄（1208）。穷观阵按受击者处理分摊与回能，回天在动作结算后检查生命。
 mod generated_ai;
+mod generated_skills;
 use crate::{
     content::characters::{
         n,
@@ -430,27 +431,18 @@ fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
 
 /// 登记本体动作和穷观阵，启用秘技时在开场布阵。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
+    let params = generated_skills::resolve(b);
     let e3 = 2 * u8::from(b.eidolons >= 3);
     let e5 = u8::from(b.eidolons >= 5);
     let s = usize::from(b.levels.skill + e3 - 1);
-    let t = usize::from(b.levels.talent + e3 - 1);
-    let u = usize::from(b.levels.ultimate + 2 * e5 - 1);
+    // 战技第 6 至 8 级的配置尾数与原计算不同。保留穷观阵现有生命上限及暴击率的运算顺序。
     let ratio = [
         0.03, 0.033, 0.036, 0.039, 0.042, 0.045, 0.04875, 0.0525, 0.05625, 0.06, 0.063, 0.066,
     ][s];
-    let reduction = [
-        0.1, 0.108, 0.116, 0.124, 0.132, 0.14, 0.15, 0.16, 0.17, 0.18, 0.188, 0.196,
-    ][t];
-    let heal = [
-        0.8, 0.81, 0.82, 0.83, 0.84, 0.85, 0.8625, 0.875, 0.8875, 0.9, 0.91, 0.92,
-    ][t];
-    let damage = [
-        0.6, 0.64, 0.68, 0.72, 0.76, 0.8, 0.85, 0.9, 0.95, 1., 1.04, 1.08,
-    ][u];
     define(
         scene,
         AURA,
-        vec![prop(Property::DamageReduction, reduction)],
+        vec![prop(Property::DamageReduction, params.reduction)],
         0,
     )?;
     scene
@@ -476,7 +468,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         opening.extend(matrix(b, ratio, 2.));
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
-    let restore = restore(scene, heal);
+    let restore = restore(scene, params.heal);
     let mut skill = vec![];
     if b.traces.b1 {
         skill.push(when(
@@ -531,7 +523,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
                 false,
             ),
         },
-        ultimate(b, damage, 2., 20., after),
+        ultimate(b, params.damage, 2., params.ultimate_stance, after),
         restore,
     ]);
     Ok(())

@@ -2,6 +2,7 @@
 //! 依据 4.8.0 1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
 //! Avatar_Hyacine_00_Ability 与 ComplexSkillAI。
 mod generated_ai;
+mod generated_skills;
 mod ica;
 mod passives;
 
@@ -205,22 +206,29 @@ fn heal(target: Target, ratio: f64, flat: f64) -> Effect {
 }
 
 /// 战技和终结技先召唤并分组治疗，终结技随后进入雨过天晴。
-fn cast(input: &CharacterBuild, id: UnitId, ultimate: bool) -> Action {
-    let level = if ultimate {
-        input.levels.ultimate + 2 * u8::from(input.eidolons >= 3)
+fn cast(
+    input: &CharacterBuild,
+    id: UnitId,
+    ultimate: bool,
+    params: &generated_skills::Params,
+) -> Action {
+    let (level, team_flat, ica_flat) = if ultimate {
+        (
+            input.levels.ultimate + 2 * u8::from(input.eidolons >= 3),
+            params.ultimate_heal_flat,
+            params.ultimate_ica_heal_flat,
+        )
     } else {
-        input.levels.skill + 2 * u8::from(input.eidolons >= 5)
+        (
+            input.levels.skill + 2 * u8::from(input.eidolons >= 5),
+            params.skill_heal_flat,
+            params.skill_ica_heal_flat,
+        )
     };
 
+    // 战技第 2、7 级的配置比例有精度差异，沿用先除以 1000 再乘目标系数的顺序。
     let index = usize::from(level - 1);
-    // 4.8 AvatarSkillConfig 140902、140903，逐级核对 1–12 级。
-    // 战技 2–9 级为 4.5%/5%/5.5%/6%/6.4%/6.8%/7.2%/7.6%。
-    // 对应固定值为 64/82/100/112/124/133/142/151。
-    // 战技对小伊卡乘 1.25，终结技对普通目标乘 1.25、对小伊卡乘 1.5。
     let ratio = [40., 45., 50., 55., 60., 64., 68., 72., 76., 80., 84., 88.][index] / 1000.;
-    let flat = [
-        40., 64., 82., 100., 112., 124., 133., 142., 151., 160., 169., 178.,
-    ][index];
 
     let (team, ica) = if ultimate { (1.25, 1.5) } else { (1., 1.25) };
 
@@ -234,9 +242,9 @@ fn cast(input: &CharacterBuild, id: UnitId, ultimate: bool) -> Action {
         });
     }
 
-    effects.push(others(vec![heal(ContextTarget, ratio * team, flat * team)]));
+    effects.push(others(vec![heal(ContextTarget, ratio * team, team_flat)]));
 
-    effects.push(heal(OwnedMemosprite, ratio * ica, flat * ica));
+    effects.push(heal(OwnedMemosprite, ratio * ica, ica_flat));
 
     if ultimate {
         effects.push(apply(SUNNY, AllAllies));
@@ -294,28 +302,26 @@ pub(crate) fn install(
     );
     scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     let id = scene.next_memosprite_id();
-    scene.set_actions(vec![cast(input, id, false), basic, cast(input, id, true)]);
+    let params = generated_skills::resolve(input);
+    scene.set_actions(vec![
+        cast(input, id, false, &params),
+        basic,
+        cast(input, id, true, &params),
+    ]);
 
     let ratio = 0.02 * f64::from(4 + input.levels.memosprite_skill + e3);
 
-    install_ica(scene, id, ica_skill(input, ratio), ica::talent(input))?;
+    install_ica(
+        scene,
+        id,
+        ica_skill(input, ratio),
+        ica::talent(input, params.talent_damage_bonus),
+    )?;
     passives::traces(scene, input)?;
     if input.eidolons >= 2 {
         scene.prepare_ally_speeds();
     }
     eidolons(scene, input, has(SUNNY, SelfUnit), None, others)?;
-
-    let level = usize::from(input.levels.ultimate + 2 * e3 - 1);
-
-    // 140903 ParamList[2..=3]。晴天生命上限有独立成长曲线。
-    // 7–9 级分别为 24.375%+498.75、26.25%+532.5、28.125%+566.25。
-    let hp = [
-        0.15, 0.165, 0.18, 0.195, 0.21, 0.225, 0.24375, 0.2625, 0.28125, 0.3, 0.315, 0.33,
-    ][level];
-
-    let flat = [
-        150., 240., 307.5, 375., 420., 465., 498.75, 532.5, 566.25, 600., 633.75, 667.5,
-    ][level];
 
     status(
         scene,
@@ -323,9 +329,9 @@ pub(crate) fn install(
         vec![
             change(
                 Property::MaxHpRatio,
-                hp + if input.eidolons >= 1 { 0.5 } else { 0. },
+                params.sunny_hp_ratio + if input.eidolons >= 1 { 0.5 } else { 0. },
             ),
-            change(Property::MaxHpFlat, flat),
+            change(Property::MaxHpFlat, params.sunny_hp_flat),
         ],
         1,
         Some(Lifetime {

@@ -140,11 +140,10 @@ pub(crate) fn install_ica(
     Ok(())
 }
 
-/// 按本体天赋和忆灵天赋的实际等级分别计算增伤与补疗。
-pub(super) fn talent(input: &CharacterBuild) -> IcaTalent {
+/// `damage_bonus` 取自风堇本体天赋。补疗量按小伊卡的忆灵天赋等级和五魂加级计算。
+pub(super) fn talent(input: &CharacterBuild, damage_bonus: f64) -> IcaTalent {
     let e5 = u8::from(input.eidolons >= 5);
     let level = f64::from(4 + input.levels.memosprite_talent + e5);
-    let index = usize::from(input.levels.talent + 2 * e5 - 1);
 
     IcaTalent {
         recovery_row: None,
@@ -153,9 +152,7 @@ pub(super) fn talent(input: &CharacterBuild) -> IcaTalent {
         heal_ratio: 0.002 * level,
         heal_flat: 2. * level,
         cost: 0.04,
-        damage_bonus: [
-            0.4, 0.44, 0.48, 0.52, 0.56, 0.6, 0.65, 0.7, 0.75, 0.8, 0.84, 0.88,
-        ][index],
+        damage_bonus,
         ticks: 2,
         stacks: 3,
     }

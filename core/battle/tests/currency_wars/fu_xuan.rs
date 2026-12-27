@@ -42,6 +42,28 @@ fn points(r: &BattleResult) -> f64 {
     state(r, FU_XUAN).dynamic_values[&"fu_xuan.huitian".into()]
 }
 #[test]
+fn skill_health_talent_reduction_and_ultimate_damage_use_separate_levels() {
+    for (rank, hp, reduction, damage) in [
+        (0, 1033., 0.10, 850.),
+        (3, 1039., 0.116, 850.),
+        (5, 1039., 0.116, 950.),
+    ] {
+        let mut b = build(1208);
+        b.eidolons = rank;
+        b.levels.skill = 2;
+        b.levels.ultimate = 7;
+        b.levels.talent = 1;
+        b.initial_energy = Some(135.);
+        let scene = setup(raw(Front, 1), b);
+        let skill = play(&scene, &[(0, Skill, None)]);
+        close(state(&skill, ALLY_A).max_hp, hp);
+        close(state(&skill, ALLY_A).damage_reduction, reduction);
+        let ult = play(&scene, &[(0, Ultimate, None)]);
+        close(state(&ult, UnitId(2)).hp, 100000. - damage);
+    }
+}
+
+#[test]
 fn base_hp_scaling_sp_and_energy() {
     for (kind, dmg, sp, energy) in [
         (Basic, 500., 4, 20.),
