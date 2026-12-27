@@ -75,6 +75,26 @@ impl<F: DamageFormula> State<'_, F> {
         self.stage_hit(batch, actor, victim, action, hit, DamageOrigin::Direct)
     }
 
+    pub(in crate::engine) fn derived_hit(
+        &mut self,
+        batch: &mut DamageBatch,
+        actor: UnitId,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        hit: DamageResult,
+    ) -> Result<(), String> {
+        self.stage_hit(
+            batch,
+            actor.into(),
+            victim,
+            action,
+            hit,
+            DamageOrigin::Additional {
+                counts_as_hit: false,
+            },
+        )
+    }
+
     pub(super) fn stage_hit(
         &mut self,
         batch: &mut DamageBatch,

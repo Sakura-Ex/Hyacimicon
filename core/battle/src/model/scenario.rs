@@ -392,6 +392,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub auto_target_priorities: BTreeMap<String, AutoTargetPriority>,
+    /// 场景绑定的身份、属性和技能选人覆盖。按规则实例编号登记。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub battle_profiles: BTreeMap<UnitId, BattleProfile>,
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1325,6 +1331,7 @@ impl Default for Mechanics {
             trait_status: Vec::new(),
             auto_profiles: BTreeMap::new(),
             auto_target_priorities: BTreeMap::new(),
+            battle_profiles: Default::default(),
             charge_sequences: BTreeMap::new(),
             combo_sequences: BTreeMap::new(),
             challenge_weights: Default::default(),

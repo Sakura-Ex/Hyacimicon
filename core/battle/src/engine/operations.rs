@@ -3,6 +3,8 @@ mod formation;
 mod inserts;
 mod mind_control;
 pub(super) use mind_control::ControlActions;
+mod profiles;
+pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
 pub(super) use targets::{EnemyTargets, Targets};
@@ -58,6 +60,7 @@ pub(super) struct ActiveAction<'a> {
     copy: CopyState,
     actor: UnitId,
     by_summon: bool,
+    profile: profiles::ActionProfile,
     slot: Option<ActionId>,
     pub(super) event_name: Option<EventNameId>,
     pub(super) kind: ActionKind,
@@ -80,6 +83,14 @@ impl ActiveAction<'_> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn casting_assist(&self) -> bool {
+        self.current_action.is_some_and(|a| {
+            !a.by_summon
+                && a.slot
+                    .is_some_and(|id| self.assist_rule(a.actor, id).is_some())
+        })
+    }
+
     pub(super) fn in_extra_turn(&self, actor: UnitId) -> bool {
         self.current_action
             .is_some_and(|a| a.actor == actor && matches!(a.mode, CastMode::ExtraTurn(_)))
@@ -1804,10 +1815,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary_target
         };
         let assist = slot.is_some_and(|id| table.choices.assist == Some(id));
-        let event_name = match slot {
-            Some(id) => table.choices.selections[id.0].event_name,
-            None => self.listeners.names.lookup(&action.id),
-        };
+        let (profile, event_name) = self.action_profiles.resolve(
+            &self.units[actor.index()],
+            slot,
+            summon.map(|id| self.summons[id.0].declaration),
+        );
         self.bound_target = if segmented
             || mode == CastMode::UntargetedDeathRattle
             || (mode.is_extra_skill() && primary_target.is_none())
@@ -1836,6 +1848,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             copy: CopyState::Original,
             actor,
             by_summon: summon.is_some(),
+            profile,
             slot,
             event_name,
             kind: action.kind,

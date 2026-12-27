@@ -611,3 +611,138 @@ fn manual_attack_totals_include_following_additional_damage_inside_a_loop() {
         close(state(&r, UnitId(0)).dynamic_values[&"total".into()], 120.);
     }
 }
+
+fn ice_profiles(s: &mut Scenario) {
+    s.mechanics
+        .battle_profiles
+        .insert(UnitId(0), BattleProfile::new(1, None, Element::Ice));
+    for id in [UnitId(0), UnitId(1)] {
+        s.mechanics.element_profiles.insert(
+            id,
+            ElementProfile {
+                damage_bonus: [(Element::Ice, 0.)].into(),
+                resistance: [(Element::Ice, 0.)].into(),
+            },
+        );
+    }
+}
+
+#[test]
+fn cone_before_damage_runs_once_for_each_direct_formula() {
+    for final_formula in [
+        FinalFormulaType::Default,
+        FinalFormulaType::ByPureDamage,
+        FinalFormulaType::ByBaseDamage,
+    ] {
+        let mut s = scene(vec![Effect::FormulaDamage {
+            scale: Scale::Attack,
+            ratio: Expression::Constant { value: 0. },
+            flat: Expression::Constant { value: 10. },
+            element: DamageElement::Fixed {
+                element: Element::Ice,
+            },
+            attack_type: AttackType::Pursued,
+            final_formula,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }]);
+        ice_profiles(&mut s);
+        s.mechanics.triggers.push(listen(
+            BattleEvent::BeforeDamage,
+            vec![
+                record("pending", EventValue::HitIndex),
+                Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                },
+            ],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        let hero = state(&r, UnitId(0));
+        close(hero.energy, 1.);
+        close(hero.dynamic_values[&"pending".into()], 1.);
+    }
+}
+
+#[test]
+fn cone_cancelled_hit_does_not_count_after_revival() {
+    let mut s = scene(vec![damage(100., Target::AllEnemies)]);
+    s.waves[0].push(unit(UnitId(2), 1.));
+    for enemy in &mut s.waves[0] {
+        enemy.revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 0.,
+        });
+    }
+    s.mechanics.triggers.push(Trigger {
+        uses: 1,
+        ..listen(
+            BattleEvent::BeforeDamage,
+            vec![Effect::TrueDamage {
+                amount: Expression::Constant { value: 1500. },
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    s.mechanics.triggers.push(listen(
+        BattleEvent::AttackCompleted,
+        vec![
+            record("hits", EventValue::HitIndex),
+            record("targets", EventValue::TargetCount),
+        ],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    let values = &state(&r, UnitId(0)).dynamic_values;
+    close(values[&"hits".into()], 1.);
+    close(values[&"targets".into()], 1.);
+}
+
+#[test]
+fn cone_derived_damage_reads_the_same_running_total_without_other_listeners() {
+    for extra in [false, true] {
+        let mut s = scene(vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            hits: 2,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }]);
+        ice_profiles(&mut s);
+        s.mechanics.triggers.push(listen(
+            BattleEvent::DamageResolved,
+            vec![Effect::Conditional {
+                condition: Condition::Not {
+                    condition: Box::new(Condition::EventFlag {
+                        flag: EventFlag::AdditionalDamage,
+                    }),
+                },
+                then_effects: vec![Effect::DerivedDamage {
+                    source: Target::SelfUnit,
+                    amount: Expression::Multiply {
+                        left: Box::new(Expression::Event {
+                            field: EventValue::TargetAttackDamage,
+                        }),
+                        right: Box::new(Expression::Constant { value: 0.1 }),
+                    },
+                    final_formula: FinalFormulaType::ByBaseDamage,
+                    target: Target::EventTarget,
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        if extra {
+            s.mechanics.triggers.push(listen(
+                BattleEvent::UnitAttacked,
+                vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            ));
+        }
+        let r = simulate(&s, 1).unwrap();
+        // 首段 100 产生 10 点附伤，第二段累计 210 产生 21 点附伤。
+        close(state(&r, UnitId(1)).hp, 769.);
+    }
+}

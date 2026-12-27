@@ -347,6 +347,16 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             BattleEvent::SkillPointsSpent
         };
-        self.resource_event(event, actor, actor, action, actual.abs())
+        self.resource_event(event, actor, actor, action, actual.abs())?;
+        if points > 0. {
+            self.resource_event(
+                BattleEvent::SkillPointsRestored,
+                actor,
+                actor,
+                action,
+                points,
+            )?;
+        }
+        Ok(())
     }
 }

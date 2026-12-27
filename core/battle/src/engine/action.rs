@@ -46,6 +46,7 @@ pub(super) struct Preparation {
 
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
+    pub profile: super::operations::ActionProfile,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub check_points: bool,
@@ -132,6 +133,7 @@ impl<'a> ActionTable<'a> {
         modifiers: &ModifierIndex<'a>,
         events: &EventNames<'a>,
         requests: &Requests<'a>,
+        ids: &mut std::ops::RangeFrom<u32>,
     ) -> Result<(), String> {
         let modifier = |id: &String| {
             modifiers
@@ -231,6 +233,13 @@ impl<'a> ActionTable<'a> {
                 choices.priority.push((id, checks));
             }
         }
+        let profile = m.battle_profiles.get(&owner).or_else(|| {
+            m.transformations.iter().find_map(|(id, form)| {
+                (form.entity_id == owner)
+                    .then(|| m.battle_profiles.get(id))
+                    .flatten()
+            })
+        });
         let scores = m.break_blast_targets.get(&owner);
         let stance = if let Some((skill, basic, key, enhanced)) =
             choices.auto_profile.and_then(|p| p.health_stance.as_ref())
@@ -369,6 +378,12 @@ impl<'a> ActionTable<'a> {
                     .get(&owner)
                     .is_some_and(|actions| actions.contains(&a.id));
             choices.selections.push(Selection {
+                profile: super::operations::ActionProfile::bind(
+                    a,
+                    profile,
+                    friendly,
+                    ids.next().unwrap(),
+                ),
                 preparation,
                 stance_basic: stance.and_then(|(_, basic, key, enhanced, _)| {
                     (basic == &a.id).then_some((key, enhanced))

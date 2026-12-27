@@ -91,10 +91,13 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn debuff_count(&self, i: UnitId) -> usize {
+        self.debuff_count_from(i, None)
+    }
+
+    pub(in crate::engine) fn debuff_count_from(&self, i: UnitId, source: Option<UnitId>) -> usize {
         self.units[i.index()]
             .modifiers
-            .instances
-            .iter()
+            .instances_from(source)
             .filter(|m| {
                 m.break_tick.is_some()
                     || self.modifier_index[m.state.id]
@@ -459,6 +462,7 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
         Effect::AddModifier { target, .. }
         | Effect::AdditionalDamage { target, .. }
+        | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
         | Effect::ElationDamageBy {
@@ -507,7 +511,10 @@ impl EnemyTargets {
                 self.taunt |= aim == Aim::Primary;
                 self.area |= aim == Aim::AllEnemies
                     && (direct_attack_target(effect).is_some()
-                        || matches!(effect, Effect::AdditionalDamage { .. }));
+                        || matches!(
+                            effect,
+                            Effect::AdditionalDamage { .. } | Effect::DerivedDamage { .. }
+                        ));
                 continue;
             }
             let visit = |targets: &mut Self, child: &[Effect], aim| {
