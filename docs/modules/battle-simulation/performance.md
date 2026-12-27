@@ -58,7 +58,7 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 
 启用 `diagnostics` 后，可用 `PreparedBattle::start_player` 复用场景绑定。敌方按引擎策略行动，跳过没有可选动作的插入窗口。需要控制双方时用 `start_with_interval_events`。两种会话都在决策观测中按单位顺序提供站位、资源上限和当前技能表。
 
-在决策或终局调用 `interval_events` 读取本段事件。提交成功后开始新的一段，提交被拒时仍可重读。用 `legal_operation_names` 标注动作，用 `optional_primary_targets` 获取当前可选目标。无需指定目标时返回空列表，显式提交目标仍按原规则校验。
+在决策或终局调用 `interval_events` 读取本段事件。提交成功后开始新的一段，提交被拒时仍可重读。开场、换波、队列补位和召唤都会为每个入场敌人记录一次 `enemy_enter`。重召使用新实例号，原地复活和转阶段沿用原实例，不重复记录入场。用 `legal_operation_names` 标注动作，用 `optional_primary_targets` 获取当前可选目标。无需指定目标时返回空列表，显式提交目标仍按原规则校验。
 
 ### 分步批次并行
 

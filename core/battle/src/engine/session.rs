@@ -682,9 +682,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         for enemy in first_wave {
             state.initialize_enemy_distance(enemy.id)?;
             #[cfg(feature = "diagnostics")]
-            if state.interval_trace {
-                trace!(state, "enemy_enter", enemy.id, None, None, None, None);
-            }
+            state.record_enemy_entry(enemy.id);
         }
         state.install_revival_countdown()?;
         state.apply_opening_effects()?;
