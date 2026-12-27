@@ -40,6 +40,7 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
     match effect {
         Effect::AttackFinish
         | Effect::AdditionalDamage { .. }
+        | Effect::DerivedDamage { .. }
         | Effect::CriticalAdditionalDamage { .. }
         | Effect::ElationAdditionalDamage { .. }
         | Effect::AdditionalBreakDamage { .. }

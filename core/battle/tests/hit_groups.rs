@@ -172,3 +172,75 @@ fn a_bonus_to_the_base_applies_before_damage_multipliers_and_only_to_its_source(
     s.allies[1].actions = vec![action("other", vec![damage(100., Target::AllEnemies)])];
     close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - 210. - 100.);
 }
+
+#[test]
+fn derived_damage_keeps_the_listener_amount_source_element_and_recipient_defenses() {
+    use battle_core::elements::{Element, ElementProfile};
+    let (a, b, x) = (UnitId(0), UnitId(1), UnitId(2));
+    for (formula, expected) in [
+        (FinalFormulaType::Default, 150.),
+        (FinalFormulaType::ByPureDamage, 75.),
+        (FinalFormulaType::ByBaseDamage, 100.),
+    ] {
+        let mut s = scenario(vec![unit(a, 100.), unit(b, 90.)], vec![vec![unit(x, 1.)]]);
+        s.max_actions = 1;
+        s.mechanics
+            .battle_profiles
+            .insert(b, BattleProfile::new(1, None, Element::Ice));
+        for u in [a, b, x] {
+            s.mechanics.element_profiles.insert(
+                u,
+                ElementProfile {
+                    damage_bonus: Element::ALL.map(|e| (e, 0.)).into(),
+                    resistance: Element::ALL
+                        .map(|e| (e, if e == Element::Ice { 0.25 } else { 0. }))
+                        .into(),
+                },
+            );
+        }
+        s.allies[1].stats.damage_bonus = 1.;
+        s.allies[1].stats.max_hp = 2000.;
+        // 首位角色给队友转交一笔由首位生命上限计算的伤害。队友的自身面板只影响普通公式。
+        s.allies[0].actions = vec![action(
+            "share",
+            vec![Effect::WithTargets {
+                selection: TargetSelection {
+                    exclude_self: true,
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::DerivedDamage {
+                    source: Target::ContextTarget,
+                    amount: X::Multiply {
+                        left: Box::new(X::MaxHp),
+                        right: Box::new(X::Constant { value: 0.1 }),
+                    },
+                    final_formula: formula,
+                    target: Target::AllEnemies,
+                }],
+            }],
+        )];
+        let reward = |amount| Effect::Energy {
+            amount,
+            target: Target::SelfUnit,
+        };
+        s.mechanics.triggers.push(Trigger::new(
+            b,
+            BattleEvent::DamageResolved,
+            vec![Effect::Conditional {
+                condition: Condition::EventFlag {
+                    flag: EventFlag::AdditionalDamage,
+                },
+                then_effects: vec![reward(1.)],
+                else_effects: vec![],
+            }],
+        ));
+        for event in [BattleEvent::AttackCompleted, BattleEvent::Hit] {
+            s.mechanics
+                .triggers
+                .push(Trigger::new(b, event, vec![reward(5.)]));
+        }
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, x).hp, 1000. - expected);
+        close(state(&r, b).energy, 1.);
+    }
+}

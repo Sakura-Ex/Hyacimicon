@@ -92,7 +92,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 在条件求值时读取已绑定的存活单位，不重新选人。
-    fn condition_unit(
+    pub(super) fn condition_unit(
         &self,
         actor: UnitId,
         target: &Target,

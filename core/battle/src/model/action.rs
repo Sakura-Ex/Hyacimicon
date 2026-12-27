@@ -522,6 +522,18 @@ pub enum Effect {
         /// 本次暴击的额外伤害比例。
         crit_damage: f64,
     },
+    /// 由监听者计算固定基础量，交给指定来源按其战斗属性结算一笔附伤。
+    /// 保留外层的命中名单和段号，按 Pursued 分类。默认公式可暴击，其余公式跳过暴击。
+    DerivedDamage {
+        /// 存活的单一来源。未选中来源时跳过，不消耗随机数。
+        source: Target,
+        /// 在监听者与原目标上下文中求值的基础量。
+        amount: crate::expression::Expression,
+        /// 结算时使用的乘区组合。
+        final_formula: FinalFormulaType,
+        /// 按伤害来源的阵营选取接收者。
+        target: Target,
+    },
     /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
     AdditionalDamage {
         /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。

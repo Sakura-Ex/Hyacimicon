@@ -157,6 +157,9 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             | Effect::DynamicElementalDamage {
                 target: AllEnemies, ..
             }
+            | Effect::DerivedDamage {
+                target: AllEnemies, ..
+            }
             | Effect::AdditionalDamage {
                 target: AllEnemies, ..
             }
