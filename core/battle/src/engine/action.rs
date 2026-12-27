@@ -6,6 +6,7 @@ use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Co
 use std::{collections::HashMap, sync::Arc};
 
 use super::declarations::{Declaration, Requests};
+use super::operations::EnemyTargets;
 use crate::entries::Entries;
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
@@ -38,6 +39,7 @@ pub(in crate::engine) struct BoundBreath<'a> {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Preparation {
+    pub max_uses_per_turn: u8,
     pub count_free_sp: bool,
     pub needs_enemy: bool,
 }
@@ -47,7 +49,7 @@ pub(super) struct Selection<'a> {
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub friendly: bool,
-    pub enemy_cast: bool,
+    pub targets: EnemyTargets,
     pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
     pub preference: Option<&'a AllyPreference>,
     pub bonuses: Vec<(ModifierId, f64, f64)>,
@@ -221,9 +223,14 @@ impl<'a> ActionTable<'a> {
                 .ally_target_actions
                 .get(&owner)
                 .is_some_and(|ids| ids.contains(&a.id));
+            let mut targets = EnemyTargets::analyze(&a.effects);
             let preparation = match a.effects.first() {
-                Some(Effect::PrepareSkill { count_free_sp }) => {
-                    if a.kind != ActionKind::Skill
+                Some(Effect::PrepareSkill {
+                    max_uses_per_turn,
+                    count_free_sp,
+                }) => {
+                    if *max_uses_per_turn == 0
+                        || a.kind != ActionKind::Skill
                         || a.energy_gain != 0.
                         || a.sp_gain != 0
                         || choices.assist == Some(slot)
@@ -246,8 +253,9 @@ impl<'a> ActionTable<'a> {
                         return Err(format!("invalid skill preparation {owner:?}/{}", a.id));
                     }
                     Some(Preparation {
+                        max_uses_per_turn: *max_uses_per_turn,
                         count_free_sp: *count_free_sp,
-                        needs_enemy: !friendly && a.binds_enemy_at_cast(),
+                        needs_enemy: !friendly && targets.primary,
                     })
                 }
                 _ if a
@@ -324,6 +332,12 @@ impl<'a> ActionTable<'a> {
                 .or_else(|| m.enemy_target_modifiers.get(&owner)?.get(&a.id))
                 .and_then(|id| modifiers.resolve(id));
             let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
+            targets.cast &= preparation.is_none()
+                && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                && !m
+                    .self_target_actions
+                    .get(&owner)
+                    .is_some_and(|actions| actions.contains(&a.id));
             choices.selections.push(Selection {
                 preparation,
                 ally,
@@ -336,13 +350,7 @@ impl<'a> ActionTable<'a> {
                     .map(modifier)
                     .transpose()?,
                 strong: strong.is_some(),
-                enemy_cast: preparation.is_none()
-                    && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-                    && !m
-                        .self_target_actions
-                        .get(&owner)
-                        .is_some_and(|actions| actions.contains(&a.id))
-                    && a.has_enemy_target(),
+                targets,
                 friendly,
                 weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
                 preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),

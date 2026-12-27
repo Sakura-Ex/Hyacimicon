@@ -172,7 +172,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         };
         let previous = self.bound_target.replace(target);
-        let result = self.apply_control_status(owner, key);
+        let result = self.apply_bound_modifier(owner, key, Target::AbilityTarget);
         self.bound_target = previous;
         result?;
         if mutual && self.controlled_by(target, owner, mutual_id) {
