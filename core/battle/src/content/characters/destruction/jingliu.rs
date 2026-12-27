@@ -1,4 +1,5 @@
 //! 强化镜流（1212）。朔望决定转魄的进入与退出，月色按队友实际损失的生命累计。
+mod generated_ai;
 use super::blade::splash;
 use crate::{
     content::characters::{
@@ -401,6 +402,54 @@ fn common(scene: &mut CharacterSetup<'_>, on_loss: Vec<Effect>) -> Result<(), St
     Ok(())
 }
 
+pub(crate) fn automatic(scene: &mut CharacterSetup<'_>, base: bool, back: bool) {
+    let enhanced = ActionKey::new("jingliu.enhanced");
+    scene.register_blast(
+        enhanced,
+        Element::Ice,
+        generated_ai::ENHANCED_WEIGHTS,
+        back,
+        SingleAttackScoring::Health,
+    );
+    if back {
+        return;
+    }
+    let ultimate = ActionKey::new("jingliu.ultimate");
+    scene.register_blast(
+        ultimate,
+        Element::Ice,
+        generated_ai::ULT_WEIGHTS,
+        false,
+        SingleAttackScoring::Health,
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    scene.auto_precheck(&[], &[enhanced, ultimate], true);
+    if base {
+        let basic = ActionKey::new("jingliu.basic");
+        let skill = ActionKey::new("jingliu.skill");
+        generated_ai::install(scene, basic, skill);
+        // 正式选敌只比较相对高低，单攻和弱点击破按 100:30 同比缩放。
+        scene.prefer_common_attack(basic, Element::Ice, generated_ai::BASIC_TARGET, false);
+        scene.prefer_common_attack(skill, Element::Ice, generated_ai::SKILL_TARGET, false);
+        scene.auto_blast_attack(
+            skill,
+            AutoBlastAttack {
+                attack: basic.into(),
+                precheck: Some(
+                    [generated_ai::BASIC_PRE, [0, 0, 0]].map(|weights| BlastScoring {
+                        element: Element::Ice,
+                        weights,
+                        single: SingleAttackScoring::Health,
+                        prefer_lowest_hp: false,
+                    }),
+                ),
+                // 战技基础分为 70，从固定 100 分中扣去 30，再加战技点项。
+                by_sp: generated_ai::BY_SP.to_vec(),
+            },
+        );
+    }
+}
+
 /// 将终结技绑定到调用方提供的扣血和朔望获取效果。
 pub(crate) fn install_ultimate(
     scene: &mut CharacterSetup<'_>,
@@ -476,6 +525,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         scene.set_variable(key, 0.)?;
     }
     common(scene, on_loss)?;
+    automatic(scene, true, false);
     let level = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
     let mut form = vec![prop(
         Property::Bonus(Attribute::CritRate),

@@ -1,4 +1,5 @@
 //! 符玄（1208）。穷观阵按受击者处理分摊与回能，回天在动作结算后检查生命。
+mod generated_ai;
 use crate::{
     content::characters::{
         n,
@@ -18,7 +19,7 @@ pub(crate) const POINTS: VariableKey = VariableKey::new(0, "fu_xuan.huitian");
 const CONTROL: ModifierKey = ModifierKey::new("fu_xuan_control_resist");
 const LOSS: VariableKey = VariableKey::new(1, "fu_xuan.hp_loss");
 const AURA: ModifierKey = ModifierKey::new("fu_xuan.avoidance");
-const TURNS: VariableKey = VariableKey::new(3, "fu_xuan.turns");
+pub(crate) const TURNS: VariableKey = VariableKey::new(3, "fu_xuan.turns");
 const KNOWLEDGE: ModifierKey = ModifierKey::new("fu_xuan.knowledge");
 pub(crate) const HP: VariableKey = VariableKey::new(2, "fu_xuan.hp_bonus");
 const BASIC: ActionKey = ActionKey::new("fu_xuan.basic");
@@ -500,6 +501,11 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             }],
         });
     }
+    // Add10_Fuxuan_BuffBPSkill 是乘组，非刷新期为零，开启时乘 20。
+    let basic = BASIC;
+
+    generated_ai::install(scene, basic, SKILL, Element::Quantum);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.set_actions(vec![
         Action {
             id: SKILL.into(),

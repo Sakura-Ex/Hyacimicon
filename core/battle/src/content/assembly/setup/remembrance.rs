@@ -100,12 +100,25 @@ impl CharacterSetup<'_> {
                     ..Trigger::new(executor, event, effects)
                 }
             };
+        let mut opening = vec![mark];
+        if heir.front_phainon {
+            let wait = cyrene::blessings::WAIT;
+            opening.push(Effect::AddModifier {
+                id: wait.into(),
+                target: Target::SelfUnit,
+                stacks: crate::expression::Expression::Constant { value: 1. },
+            });
+            m.auto_skip_with_modifier
+                .entry(owner)
+                .or_default()
+                .insert(phainon::ULTIMATE.into(), wait.into());
+        }
         m.register_trigger(listener(
             owner,
             BattleEvent::BattleStart,
             None,
             None,
-            vec![mark],
+            opening,
         ));
         if !expire.is_empty() {
             m.register_trigger(listener(
@@ -257,6 +270,22 @@ pub(crate) struct MemospriteSetup<'a> {
 }
 
 impl MemospriteSetup<'_> {
+    /// 将忆灵自己的动作和选敌规则绑定到模板，重召时使用新实例的联动状态。
+    pub(crate) fn auto_attack(&mut self, action: ActionKey, scoring: BlastScoring) {
+        let id = self.mechanics.memosprites[self.index].unit.id;
+        self.mechanics
+            .break_blast_targets
+            .entry(id)
+            .or_default()
+            .insert(action.into(), scoring);
+        self.mechanics
+            .auto_profiles
+            .entry(id)
+            .or_default()
+            .priority_attacks
+            .insert(action.into());
+    }
+
     /// 让本忆灵通过专用补给恢复生命，普通治疗跳过它的结算和事件。
     pub(crate) fn set_supply_only(&mut self) {
         let id = self.mechanics.memosprites[self.index].unit.id;
@@ -355,7 +384,7 @@ impl MemospriteSetup<'_> {
         &mut self,
         skill: &str,
         weights: BTreeMap<UnitId, f64>,
-        skip: &str,
+        granted: [&str; 2],
         story: &str,
     ) {
         let m = &mut self.mechanics;
@@ -373,9 +402,14 @@ impl MemospriteSetup<'_> {
             .entry(id)
             .or_default()
             .insert(story.into());
-        m.auto_skip_with_modifier
+        let rule = m
+            .ally_action_rules
             .entry(id)
             .or_default()
-            .insert(skill.into(), skip.into());
+            .entry(skill.into())
+            .or_default();
+        rule.minimum_score = Some(5);
+        rule.score_modifiers
+            .extend(granted.map(|key| (key.to_owned(), -8., 1.)));
     }
 }

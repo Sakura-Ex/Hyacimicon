@@ -69,6 +69,30 @@ fn spend(ratio: f64) -> Effect {
 }
 
 #[test]
+fn auto_uses_free_skill_and_prefers_lower_health_at_equal_width() {
+    for (id, row) in [(BASE, Front), (S2, Front), (S2, Back)] {
+        let mut s = raw(row, 2);
+        s.waves[0][1].initial_hp *= 0.2;
+        s.ally_skill_points.initial = 0;
+        let s = install(s, build(id));
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 0);
+        assert!(20000. - state(&r, UnitId(3)).hp > 100000. - state(&r, UnitId(2)).hp);
+    }
+}
+
+#[test]
+fn automatic_dragon_uses_claw_at_one_hp() {
+    let mut s = install(raw(Front, 1), build(BASE));
+    prime(&mut s, 34000.);
+    s.max_actions = 2;
+    s.waves[0][0].initial_hp = 1.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(3)).hp, 34000.);
+    assert!(!state(&r, UnitId(2)).alive);
+}
+
+#[test]
 fn ordinary_skill_consumes_current_hp_and_counts_only_real_losses() {
     let mut s = party(Front, 4, 3);
     s.allies[1].initial_hp = 2.;
@@ -696,4 +720,74 @@ fn dragon_exit_clears_domain_even_while_the_boss_awaits_phase_change() {
         .modifiers
         .iter()
         .any(|m| m.id == "castorice/resistance_down"));
+}
+
+#[test]
+fn castorice_and_silver_wolf_follow_the_first_ready_party_slot() {
+    for (c, w) in [(UnitId(0), UnitId(1)), (UnitId(1), UnitId(0))] {
+        let mut s = super::elation_scene(
+            vec![
+                (unit(UnitId(0), 100.), Front),
+                (unit(UnitId(1), 100.), Front),
+            ],
+            1,
+            true,
+        );
+        for u in &mut s.allies {
+            u.stats.level = 80;
+        }
+        let mut castorice = build(BASE);
+        castorice.owner = c;
+        let wolf = super::elation_build(w, 1506);
+        s.install_lineup(&[castorice, wolf], super::elation_team(1.))
+            .unwrap();
+        let max = s.mechanics.resources[&c].maximum;
+        s.mechanics
+            .dynamic_values
+            .get_mut(&c)
+            .unwrap()
+            .insert("castorice/newbud".into(), max);
+        s.mechanics
+            .dynamic_values
+            .get_mut(&w)
+            .unwrap()
+            .insert("silver_wolf_999/score".into(), 60.);
+        s.max_actions = 1;
+        assert_eq!(s.mechanics.ultimate_priority[&w], 10);
+        assert_eq!(s.mechanics.ultimate_priority[&c], 10);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let battle_core::engine::BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected simultaneous ultimates");
+        };
+        let ready: Vec<_> = d
+            .legal
+            .iter()
+            .map(|op| d.observation.units[op.actor].id)
+            .collect();
+        assert_eq!(ready, [UnitId(0), UnitId(1)]);
+        let r = simulate(&s, 42).unwrap();
+        let remaining = state(&r, w).dynamic_values[&"silver_wolf_999/remain".into()];
+        assert_eq!(remaining > 0., w == UnitId(0));
+        close(
+            state(&r, c).dynamic_values[&"castorice/newbud".into()],
+            if c == UnitId(0) { 0. } else { max },
+        );
+
+        // 模型对照：第一位尚未就绪时，第二位应直接使用终结技。
+        let first = s.mechanics.dynamic_values.get_mut(&UnitId(0)).unwrap();
+        if c == UnitId(0) {
+            first.insert("castorice/newbud".into(), 0.);
+        } else {
+            first.insert("silver_wolf_999/score".into(), 0.);
+        }
+        let r = simulate(&s, 42).unwrap();
+        if c == UnitId(1) {
+            close(state(&r, c).dynamic_values[&"castorice/newbud".into()], 0.);
+        } else {
+            close(
+                state(&r, w).dynamic_values[&"silver_wolf_999/remain".into()],
+                3.,
+            );
+        }
+    }
 }

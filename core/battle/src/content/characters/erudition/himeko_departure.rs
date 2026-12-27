@@ -1,4 +1,5 @@
 //! 姬子·启行（1510）的战旗、助战与同行协议。助战借用队员的行动，伤害和回能归姬子。
+mod generated_ai;
 pub(crate) mod ultimate;
 
 use crate::{
@@ -524,6 +525,9 @@ pub(crate) fn install_actions(
         InsertActionPriority::Assist,
     );
     scene.register_assist_skill(rules.skill)?;
+    let basic_key = BASIC;
+    generated_ai::install(scene, basic_key, SKILL, Element::Fire);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.set_actions(vec![
         Action {
             id: SKILL.into(),

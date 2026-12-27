@@ -605,6 +605,26 @@ fn v48_back_blast_favors_two_neighbors_over_one_when_other_scores_match() {
 }
 
 #[test]
+fn automatic_zone_opening_reserves_a_point_and_basic_favors_fire_weakness() {
+    for id in [BASE, S2] {
+        let mut s = raw(Front, 2);
+        s.ally_skill_points.initial = 1;
+        s.mechanics.natural_weaknesses.insert(UnitId(2), vec![]);
+        let mut s = install(s, build(id));
+        assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], 20);
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        close(state(&r, UnitId(2)).toughness, 500.);
+        close(state(&r, UnitId(3)).toughness, 490.);
+    }
+}
+#[test]
 fn v48_auto_skill_respects_zone_and_sp_without_restricting_manual_play() {
     for id in [BASE, S2] {
         for (zone, points, skill) in [(false, 1, true), (true, 3, false), (true, 4, true)] {

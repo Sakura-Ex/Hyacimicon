@@ -3,6 +3,7 @@
 //! 依据 4.8.0（1d1c113d0）Avatar_Yunli_00_Ability、AvatarSkillConfig
 //! 122101 至 122104、122107、AvatarRankConfig 及行迹 1221101 至 1221103。
 
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth},
     content::prelude::*,
@@ -566,16 +567,15 @@ pub(crate) fn install_with(
     for id in [COUNTER, CULL] {
         scene.set_insert_ability_priority(id.name(), InsertAbilityPriority::Attack);
     }
-    scene.prefer_common_attack(BASIC, Physical, [40, 30], false);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+    generated_ai::install(scene, BASIC, SKILL, Physical);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     // Avatar_Yunli_00_ComplexSkillAI 的战技按弱点击破、邻位和战技点分别计分。
-    scene.prefer_weighted_blast(SKILL, Physical, [0, 40, 70]);
     scene.auto_blast_attack(
         SKILL,
         AutoBlastAttack {
             precheck: None,
             attack: BASIC.into(),
-            by_sp: vec![0., 10., 20., 40., 100.],
+            by_sp: generated_ai::BY_SP.to_vec(),
         },
     );
     Ok(())

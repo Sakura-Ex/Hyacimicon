@@ -262,6 +262,112 @@ fn enhanced_basics_never_refund_points_and_second_ultimate_spends_twelve() {
     assert_eq!(observed(&d, UnitId(0)).ultimate_resource, Some(0.));
 }
 #[test]
+fn auto_compares_field_with_basic_and_reserves_the_last_point() {
+    for id in [1415, 141502] {
+        for (hp, reserve, gain) in [(1., false, 3.), (0.1, false, 1.), (1., true, 1.)] {
+            let mut s = install(raw(1), build(id));
+            // S2 入波追加攻击先占一次行动。
+            s.max_actions = if id == 141502 { 2 } else { 1 };
+            s.waves[0][0].initial_hp *= hp;
+            s.ally_skill_points.initial = 1;
+            if reserve {
+                s.mechanics
+                    .auto_profiles
+                    .entry(UnitId(1))
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::AlwaysNeedsPoint);
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(
+                charge(&r),
+                gain,
+                "{id} {hp} {reserve} SP {} actions {}",
+                r.ally_skill_points,
+                r.actions
+            );
+        }
+    }
+}
+
+#[test]
+fn auto_weighs_a_regular_ally_against_the_dance() {
+    for (damage_carry, bless) in [(9., false), (11., true)] {
+        let mut s = raw(1);
+        s.mechanics.currency_wars.clear();
+        let mut team = TeamBuild::default();
+        team.scores.insert(
+            UnitId(1),
+            AllyScore {
+                damage_carry,
+                ..Default::default()
+            },
+        );
+        s.install_lineup_with_fixed_allies(&[build(1415)], team)
+            .unwrap();
+        let mut s = ready(s, 24.);
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            state(&r, UnitId(1))
+                .modifiers
+                .iter()
+                .any(|m| m.id == "cyrene.normal"),
+            bless,
+            "{damage_carry}"
+        );
+    }
+}
+
+#[test]
+fn auto_blessing_moves_to_the_next_heir_after_a_permanent_grant() {
+    let mut s = quantum_scene(
+        vec![
+            (unit(UnitId(0), 100.), Front),
+            (unit(UnitId(1), 1.), Front),
+            (unit(UnitId(2), 1.), Front),
+        ],
+        1,
+    );
+    super::add_elements(
+        &mut s,
+        &[
+            Element::Ice,
+            Element::Quantum,
+            Element::Thunder,
+            Element::Wind,
+        ],
+    );
+    s.mechanics.currency_wars.clear();
+    s.install_lineup(
+        &[
+            build(1415),
+            CharacterBuild::new(UnitId(1), 1403),
+            CharacterBuild::new(UnitId(2), 1402),
+        ],
+        TeamBuild::default(),
+    )
+    .unwrap();
+    let mut s = ready(s, 24.);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    assert!(state(&r, UnitId(1))
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cyrene.forever"));
+    assert!(!state(&r, UnitId(2))
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cyrene.romance"));
+    s.max_actions = 10;
+    let r = simulate(&s, 42).unwrap();
+    assert!(state(&r, UnitId(2))
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cyrene.romance"));
+}
+
+#[test]
 fn automatic_runs_are_repeatable_across_all_eidolons() {
     for rank in 0..=6 {
         let mut b = build(1415);
@@ -312,6 +418,30 @@ fn first_cast_activates_acheron_without_forcing_her_to_spend_dream() {
     session.submit(d.id, None).unwrap();
     let d = next(&mut session);
     assert_eq!(observed(&d, UnitId(1)).ultimate_resource, Some(9.));
+}
+#[test]
+fn phainon_waits_for_cyrenes_blessing_only_on_auto() {
+    let mut s = duo(1408);
+    s.mechanics.resources.get_mut(&UnitId(1)).unwrap().initial = 15.;
+    s.mechanics.resources.get_mut(&UnitId(0)).unwrap().initial = 0.;
+    s.max_actions = 1;
+    let d = next(&mut BattleSession::new(&s, 42).unwrap());
+    assert!(d
+        .legal
+        .iter()
+        .any(|op| op.actor == 1 && s.allies[1].actions[op.action].kind == Ultimate));
+    let waiting = |r: &BattleResult| {
+        state(r, UnitId(1))
+            .modifiers
+            .iter()
+            .any(|m| m.id == "cyrene.wait_for_blessing")
+    };
+    let before = simulate(&s, 42).unwrap();
+    assert!(!state(&before, UnitId(1)).absent);
+    assert!(waiting(&before));
+    s.mechanics.resources.get_mut(&UnitId(0)).unwrap().initial = 24.;
+    s.max_actions = 2;
+    assert!(!waiting(&simulate(&s, 42).unwrap()));
 }
 #[test]
 fn poem_of_worldbearing_reaches_the_real_form_and_renews_after_eight_turns() {

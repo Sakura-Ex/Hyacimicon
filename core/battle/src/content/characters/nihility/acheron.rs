@@ -1,5 +1,6 @@
 //! 黄泉 1308。4.8.0 @1d1c113d0 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、
 //! AvatarExRankConfig 130801 与 Avatar_Acheron_00_Ability。
+mod generated_ai;
 pub(crate) mod resources;
 pub(crate) mod ultimate;
 
@@ -271,26 +272,35 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Effect {
     )
 }
 
-// ComplexSkillAI 的 Skill01/02 共用 CheckBuff。按本人施加的集真赤评分，
-// 战技另计可选邻位。通用 EnemyScore 尚不能叠加负面数量、生命和弱点项。
-// Skill31–33 每斩从当前集真赤重新选人，手动操作由 WithScoredEnemy 接收。
+// Skill01/02 比较负面数量和集真赤，Skill03 和后续每一斩使用不同生命权重。
 fn automatic(scene: &mut CharacterSetup<'_>) {
-    for (action, neighbors) in [(BASIC, [0.; 3]), (SKILL, [3., 3., 30.])] {
-        scene.set_enemy_score(
-            action,
-            EnemyScore {
-                unmarked_percent: None,
-                compare_basic: None,
-                prefer_lowest_hp: false,
-                strength: [0.; 3],
-                neighbors,
-                modifier: resources::KNOT.into(),
-                // 评分区间不含右端点，单列九层的封顶值。
-                ranges: vec![[0., 9., 0., 200.], [9., 10., 200., 200.]],
-            },
-        );
+    for (action, weights, source) in [
+        (
+            BASIC,
+            generated_ai::BASIC_WEIGHTS,
+            SingleAttackScoring::HealthWithDebuffs,
+        ),
+        (
+            SKILL,
+            generated_ai::SKILL_WEIGHTS,
+            SingleAttackScoring::HealthWithDebuffs,
+        ),
+        (
+            ULTIMATE,
+            generated_ai::ULT_WEIGHTS,
+            SingleAttackScoring::MidHealthWithStacks,
+        ),
+    ] {
+        scene.prefer_enemy(action.name(), resources::KNOT.name());
+        scene.register_blast(action, Element::Thunder, weights, false, source);
     }
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
+    generated_ai::install(scene, BASIC, SKILL, ULTIMATE).segment_score = Some(BlastScoring {
+        element: Element::Thunder,
+        single: SingleAttackScoring::Health,
+        weights: generated_ai::SEGMENT,
+        prefer_lowest_hp: false,
+    });
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
 }
 
 pub(crate) fn install(

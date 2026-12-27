@@ -302,7 +302,7 @@ pub(super) fn install(
     sprite.set_supply_only();
     sprite.set_lethal_guard(5.);
     sprite.set_breath_sequence(BreathSequence {
-        stop_at_enemy_hp: 0,
+        stop_at_enemy_hp: 1,
         breath: BREATH.into(),
         claw: CLAW.into(),
         finish: WINGS.into(),

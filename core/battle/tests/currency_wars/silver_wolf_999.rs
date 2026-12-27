@@ -17,6 +17,44 @@ fn score(owner: UnitId, r: &BattleResult) -> f64 {
     state(r, owner).dynamic_values[&"silver_wolf_999/score".into()]
 }
 #[test]
+fn auto_compares_one_point_with_reserve_and_targets_the_weaker_enemy() {
+    for id in [1506, 150602] {
+        let mut s = elation_scene(
+            vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)],
+            2,
+            id == 1506,
+        );
+        s.install_lineup_with_fixed_allies(&[elation_build(UnitId(0), id)], elation_team(1.))
+            .unwrap();
+        s.ally_skill_points.initial = 1;
+        s.waves[0][1].initial_hp *= 0.25;
+        assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], 10);
+        if id == 150602 {
+            // S2 开局自带 60 隐藏分，优先变身。
+            let opening = simulate(&s, 42).unwrap();
+            close(
+                state(&opening, UnitId(0)).dynamic_values[&"silver_wolf_999/remain".into()],
+                3.,
+            );
+            assert_eq!(opening.ally_skill_points, 1);
+            continue;
+        }
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 0);
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        if id == 1506 {
+            close(state(&r, UnitId(2)).hp, 100000.);
+        }
+        assert!(state(&r, UnitId(3)).hp < 25000.);
+    }
+}
+#[test]
 fn skill_gains_five_more_points_than_basic_and_hits_both() {
     let s = scene(elation_build(UnitId(0), 1506), 1.);
     let normal = play(&s, &[(0, Basic, Some(UnitId(2)))]);

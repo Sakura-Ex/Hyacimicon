@@ -2,7 +2,7 @@ use super::*;
 
 const RECEIVED: ModifierKey = ModifierKey::new("cyrene.received");
 const FIRST_STORY: ModifierKey = ModifierKey::new("cyrene.first_story");
-const AUTO_ATTACK: ModifierKey = ModifierKey::new("cyrene.auto_attack");
+pub(super) const FOREVER: ModifierKey = ModifierKey::new("cyrene.forever");
 
 fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Action {
     let ratio = 0.06 * f64::from(4 + input.levels.memosprite_skill + u8::from(input.eidolons >= 3));
@@ -59,9 +59,9 @@ fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Actio
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    ids: &BTreeMap<UnitId, u32>,
+    team: &Team,
 ) -> Result<(), String> {
-    let owner = scene.owner();
+    let ids = team.base_ids();
     let id = scene.next_memosprite_id();
     let cast = blessings::on_cast(scene, input, ids);
     let mut grant = cast.clone();
@@ -79,35 +79,35 @@ pub(super) fn install(
             ],
         ));
     }
-    // 自动选择优先尚可获得收益的祝福。临时祝福消失后重新开放选招。
-    grant.push(apply(AUTO_ATTACK, SelfUnit));
-    let weights: BTreeMap<UnitId, f64> = scene
+    // 两个分组各加一次 DamageCarry / 300。永久与一次性祝福命中后各扣回八分。
+    let weights = scene
         .participants()
         .filter(|(i, _)| scene.ally_row(*i) == BattleRow::Front)
         .map(|(_, unit)| {
-            let weight = match ids.get(&unit.id).copied() {
-                Some(1402) => 8.,
-                // 4.8 GameCoreConstValue 的 ForeverEffectChrysos 包含赛飞儿和遐蝶。
-                Some(1403 | 1406..=1408 | 1413) => 2.,
+            let carry = team
+                .input
+                .scores
+                .get(&unit.id)
+                .map(|v| v.damage_carry)
+                .or_else(|| team.damage_carry.get(&unit.id).copied().flatten())
+                .unwrap_or_default();
+            let base = match ids.get(&unit.id).copied() {
+                Some(1402 | 1404 | 1405 | 1410) => 8.,
+                Some(1403 | 1406..=1408 | 1412 | 1413 | 8007 | 8008) => 10.,
                 Some(1409 | 1414) => 0.01,
-                _ if unit.id == owner => 0.,
-                _ => 1.,
+                Some(BASE_ID) => 0.,
+                _ if carry >= 10. => 5.,
+                _ => 0.01,
             };
-            (unit.id, weight)
+            (unit.id, base + 2. * (carry / 300.).clamp(0., 1.))
         })
         .collect();
-    // 同权时沿用留场顺序中的最后一位，决定谁的行动结束会重新开放祝福。
-    let preferred = weights
-        .iter()
-        .filter(|(unit, _)| **unit != owner)
-        .max_by(|(a, x), (b, y)| x.total_cmp(y).then(a.cmp(b)))
-        .map(|(&unit, _)| unit);
     let actions = vec![
         action(MEMO_SKILL, ActionKind::Skill, grant),
         dance(input, false, cast.clone()),
         dance(input, true, cast),
     ];
-    for key in [RECEIVED, FIRST_STORY, AUTO_ATTACK] {
+    for key in [RECEIVED, FIRST_STORY, FOREVER] {
         define(scene, key, 1, vec![])?;
     }
     let mut stats = scene.unit().stats.clone();
@@ -148,29 +148,6 @@ pub(super) fn install(
             ..Trigger::new(id, event, effects)
         });
     };
-    if let Some(unit) = preferred {
-        let refresh = match ids.get(&unit).copied() {
-            Some(1402) => Some(blessings::ROMANCE),
-            Some(1403 | 1406..=1409 | 1413 | 1414) => None,
-            _ => Some(blessings::NORMAL),
-        };
-        if let Some(key) = refresh {
-            listen(
-                BattleEvent::ActionEnd,
-                Some(unit),
-                vec![when(
-                    not(has(key, EventSource)),
-                    vec![remove(AUTO_ATTACK, SelfUnit)],
-                )],
-            );
-        }
-    } else {
-        listen(
-            BattleEvent::MemospriteEnter,
-            Some(id),
-            vec![apply(AUTO_ATTACK, SelfUnit)],
-        );
-    }
     if input.eidolons >= 6 {
         for event in [
             BattleEvent::WaveStart,
@@ -200,7 +177,7 @@ pub(super) fn install(
     sprite.set_blessing_actions(
         MEMO_SKILL.name(),
         weights,
-        AUTO_ATTACK.name(),
+        [FOREVER.name(), blessings::ROMANCE.name()],
         STORY_ATTACK.name(),
     );
     Ok(())

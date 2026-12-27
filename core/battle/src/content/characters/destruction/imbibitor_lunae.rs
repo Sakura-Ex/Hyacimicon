@@ -2,6 +2,7 @@
 //!
 //! 依据 4.8.0（1d1c113d0）的 Avatar_DanHengIL_00_Ability、ComplexSkillAI、
 //! AvatarSkillConfig、AvatarRankConfig、AvatarExRankConfig 和 AvatarSkillTreeConfig。
+mod generated_ai;
 use crate::{
     content::characters::{attack_damage, attack_toughness, skill_growth_steps as growth},
     content::prelude::*,
@@ -581,14 +582,20 @@ pub(crate) fn install_with(
         energy_gain: 0.,
         effects: vec![],
     };
-    // 自动优先强化，其次确认当前普攻。取消留给手动选择。
+    // 强化按钮与当前普攻逐档比较。取消留给手动选择。
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    let profile = generated_ai::install(scene, ENHANCE, ULTIMATE);
+    profile
+        .priority_attacks
+        .extend((0..=max_cost).map(|cost| String::from(BasicKey(cost))));
     let mut actions = vec![control(ENHANCE)];
     for cost in 0..=max_cost {
         let key = BasicKey(cost);
-        let (single, weights) = match cost {
-            0 => (SingleAttackScoring::HighHealth, [20, 40, 0]),
-            1 => (SingleAttackScoring::HealthWithStrength, [20, 40, 0]),
-            _ => (SingleAttackScoring::MidHealthWithStrength, [5, 5, 70]),
+        let weights = generated_ai::BASIC_WEIGHTS[usize::from(cost.min(2))];
+        let single = match cost {
+            0 => SingleAttackScoring::HighHealth,
+            1 => SingleAttackScoring::HealthWithStrength,
+            _ => SingleAttackScoring::MidHealthWithStrength,
         };
         let action = basic(input, &rules, key);
         scene.score_enemy_attack(&action, IMG, weights, single);
@@ -596,7 +603,12 @@ pub(crate) fn install_with(
     }
     // Ultra_Common_SingleAttack 的分值为普通生命曲线的十倍，权重为 0.1。
     let ultimate = ultimate(input, &rules);
-    scene.score_enemy_attack(&ultimate, IMG, [50, 0, 50], SingleAttackScoring::MidHealth);
+    scene.score_enemy_attack(
+        &ultimate,
+        IMG,
+        generated_ai::ULTIMATE_WEIGHTS,
+        SingleAttackScoring::MidHealth,
+    );
     actions.push(control(CANCEL));
     actions.push(ultimate);
     if input.ex_rank {

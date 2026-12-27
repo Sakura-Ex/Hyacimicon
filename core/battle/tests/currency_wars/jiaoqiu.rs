@@ -31,6 +31,23 @@ fn layers(r: &BattleResult, id: UnitId) -> u32 {
         .sum()
 }
 #[test]
+fn automatic_skill_requires_three_points_and_prefers_two_neighbors() {
+    for id in [1218, 121802] {
+        let mut s = scene(build(id), 3);
+        assert_eq!(s.mechanics.ultimate_priority[&JIAOQIU], 20);
+        s.ally_skill_points.initial = 2;
+        s.waves[0][2].initial_hp *= 0.2;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 3);
+        assert_eq!(layers(&r, UnitId(3)), 1);
+        s.ally_skill_points.initial = 3;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        assert_eq!(layers(&r, UnitId(2)), 2);
+        assert_eq!(layers(&r, UnitId(1)), 1);
+    }
+}
+#[test]
 fn basic_and_blast_apply_one_stack_per_hit_enemy_plus_one_at_center() {
     let s = scene(build(1218), 4);
     let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);

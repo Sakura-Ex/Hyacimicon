@@ -20,6 +20,8 @@ pub(super) const NORMAL: ModifierKey = ModifierKey::new("cyrene.normal");
 pub(super) const ROMANCE: ModifierKey = ModifierKey::new("cyrene.romance");
 const WEAVING_KEY: ModifierKey = ModifierKey::new("cyrene.weaving");
 pub(crate) const WEAVING: &str = WEAVING_KEY.name();
+/// 4.8 Avatar_Cyrene_00_Ability，首波入场到白厄收到 AmazingBuff 或昔涟阵亡。
+pub(crate) const WAIT: ModifierKey = ModifierKey::new("cyrene.wait_for_blessing");
 const RENEWAL: VariableKey = VariableKey::new(8, "phainon.cyrene_renewal");
 const SKY: VariableKey = VariableKey::new(1, "cyrene.sky");
 const SKY_RATIO: VariableKey = VariableKey::new(2, "cyrene.sky_ratio");
@@ -179,12 +181,21 @@ pub(super) fn install(
         vec![(Property::DamageBonus, 0.12 * scale)],
         None,
     )?;
+    if roster
+        .iter()
+        .any(|h| is_front_phainon(h.base_id(), scene.line_row(h.index())))
+    {
+        status(scene, WAIT, vec![], None)?;
+    }
     for heir in roster {
         let key = marker(scene.allies()[heir.index()].id);
         status(scene, &key, vec![], None)?;
         let expire = match heir.base_id() {
             1402 => vec![remove(ROMANCE), remove(WEAVING_KEY)],
             1403 => vec![remove(TRIBBIE)],
+            1408 if scene.line_row(heir.index()) == Some(BattleRow::Front) => {
+                vec![remove(WAIT), set(RENEWAL, 0., SelfUnit)]
+            }
             1408 => vec![set(RENEWAL, 0., SelfUnit)],
             1409 => vec![set(SKY, 0., SelfUnit)],
             1414 => vec![
@@ -287,7 +298,7 @@ pub(super) fn grant(
     let mut result = vec![apply(NORMAL, target)];
     for (heir, id) in heirs(scene, ids) {
         let i = heir.index();
-        let effects = match id {
+        let mut effects = match id {
             1402 => vec![
                 apply(ROMANCE, target),
                 apply(WEAVING_KEY, target),
@@ -298,6 +309,11 @@ pub(super) fn grant(
             // 后台遐蝶计入黄金裔人数，德谬歌的单体祝福只选择前台。
             1407 if scene.line_row(i) == Some(BattleRow::Front) => castorice::grant(target, scale),
             _ if is_front_phainon(id, scene.line_row(i)) => vec![
+                Effect::RemoveModifier {
+                    id: WAIT.into(),
+                    target,
+                    from_any_source: true,
+                },
                 set(RENEWAL, 1., target),
                 Effect::UltimateResource {
                     amount: n(6.),
@@ -322,6 +338,9 @@ pub(super) fn grant(
             // 自身的故事由德谬歌维护，后台白厄没有前台的变身资源。
             _ => vec![],
         };
+        if matches!(id, 1403 | 1406..=1408 | 1412 | 1413 | 8007 | 8008) {
+            effects.push(apply(super::demiurge::FOREVER, target));
+        }
         result = vec![Effect::Conditional {
             condition: Condition::HasModifier {
                 id: marker(heir),

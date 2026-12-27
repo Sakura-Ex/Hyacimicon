@@ -6,11 +6,12 @@
 //! 后台光锥 [`LightConeId::A_GROUNDED_ASCENT`](crate::content::prelude::LightConeId::A_GROUNDED_ASCENT)
 //! 的独立增幅由传入的有效面板承接，角色安装时保留该值。
 
+mod generated_ai;
 use crate::{
     content::characters::{
         harmony::sunday::{
-            install_buffs, install_with, skill_effects, targeting, ultimate_effects, JUST_ADVANCED,
-            LINK, SKILL, TEAM_CRIT,
+            install_buffs, install_with, skill_effects, targeting, ultimate_effects, ADVANCED_RATE,
+            JUST_ADVANCED, LINK, SKILL, TEAM_CRIT,
         },
         n,
     },
@@ -101,7 +102,7 @@ fn avoid_just_advanced(scene: &mut CharacterSetup<'_>, skill: ActionKey) -> Resu
         },
         None,
     )?;
-    scene.ally_score_modifier(skill, JUST_ADVANCED, 0., 0.000010000076);
+    scene.ally_score_modifier(skill, JUST_ADVANCED, 0., ADVANCED_RATE);
     Ok(())
 }
 
@@ -170,7 +171,7 @@ fn install_back(
     let weights = targeting(scene, team, BACK_SKILL, BACK_ULTIMATE, true)?;
     scene.set_ally_target(BACK_SKILL.name(), Some(weights.clone()));
     scene.set_ally_target(BACK_ULTIMATE.name(), Some(weights));
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::AddSp);
+    generated_ai::install(scene);
     Ok(())
 }
 

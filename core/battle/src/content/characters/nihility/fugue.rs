@@ -1,5 +1,6 @@
 //! 忘归人通过狐祈让队友跨弱点削韧，并为击破后的敌人提供额外韧性。
 
+mod generated_ai;
 use crate::{
     content::characters::{attack_damage, attack_hit, n, skill_growth_steps, support::*},
     content::prelude::*,
@@ -459,21 +460,16 @@ fn front(
                 .input
                 .scores
                 .get(&unit.id)
-                .map_or(0., |s| s.damage_carry)
-                .clamp(0., 1.);
-            let factor = if carry < 0.001 {
-                0.1 + 0.9 * carry / 0.001
-            } else {
-                1. + 9. * (carry - 0.001) / 0.999
-            };
-            (unit.id, (1. + 99.999 * effect.min(1000.)) * factor)
+                .map_or(0., |s| s.damage_carry);
+            (unit.id, generated_ai::ally(effect, carry))
         })
         .collect();
     scene.set_ally_preference(SKILL, weights, None);
+    generated_ai::install(scene, SKILL);
     scene.auto_skip_with_modifier(SKILL.name(), TORRID.name());
-    scene.prefer_common_attack(BASIC, Element::Fire, [20, 40], false);
-    scene.prefer_weighted_blast(ENHANCED, Element::Fire, [0, 40, 40]);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
+    scene.prefer_common_attack(BASIC, Element::Fire, generated_ai::BASIC_WEIGHTS, false);
+    scene.prefer_weighted_blast(ENHANCED, Element::Fire, generated_ai::ENHANCED_WEIGHTS);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     let recipient = if b.eidolons >= 6 {
         TeamAuraRecipients
     } else {
@@ -515,7 +511,14 @@ fn front(
 /// 后台持续使用强化普攻，二魂每两次强化普攻推进全队行动。
 fn back(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, kit: &Kit) -> Result<(), String> {
     scene.set_automatic();
-    scene.prefer_weak_break_blast(ENHANCED, Element::Fire, true);
+    scene.auto_precheck(&[], &[ENHANCED], false);
+    scene.register_blast(
+        ENHANCED,
+        Element::Fire,
+        generated_ai::BACK_WEIGHTS,
+        true,
+        SingleAttackScoring::Health,
+    );
     if b.eidolons >= 2 {
         scene.set_variable(COUNT, 0.)?;
         let trigger = Effect::Conditional {

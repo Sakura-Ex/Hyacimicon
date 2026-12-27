@@ -41,6 +41,34 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s
 }
 #[test]
+fn automatic_heal_compares_current_attack_instead_of_a_fixed_cutoff() {
+    for id in [1203, 120302] {
+        let mut s = raw(Front, 1);
+        s.allies[0].initial_hp = 6200.;
+        let mut s = install(s, build(id));
+        assert_eq!(s.mechanics.ultimate_priority[&LUOCHA], 20);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        assert!(state(&r, PATIENT_A).hp > 6200.);
+        s.allies[0].initial_hp = 5900.;
+        s.waves[0][0].initial_hp *= 0.1;
+        s.mechanics
+            .natural_weaknesses
+            .insert(FIRST_FOE, vec![battle_core::elements::Element::Imaginary]);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 4);
+    }
+}
+#[test]
+fn automatic_back_heal_breaks_ties_reproducibly() {
+    let mut s = raw(Back, 1);
+    s.allies[0].initial_hp = 6500.;
+    s.allies[1].initial_hp = 6500.;
+    let s = install(s, build(120302));
+    let healed = |seed| state(&simulate(&s, seed).unwrap(), PATIENT_A).hp > 6500.;
+    assert_eq!(healed(42), healed(42));
+    assert!((0..32).any(|seed| healed(seed) != healed(42)));
+}
+#[test]
 fn basic_and_ultimate_target_the_right_enemies() {
     let s = install(raw(Front, 3), build(1203));
     let r = play(&s, &[(2, Basic, Some(SECOND_FOE))]);

@@ -1,5 +1,6 @@
 //! 灵砂与浮元共用灵砂的攻击力和效果来源。浮元有独立行动轴，插入追击保留当前进度。
 
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
@@ -24,7 +25,6 @@ const BREAK: ModifierKey = ModifierKey::new("lingsha.break_effect");
 const RES: ModifierKey = ModifierKey::new("lingsha.resistance_down");
 const TRACE_CD: ModifierKey = ModifierKey::new("lingsha.trace_cooldown");
 const WARS_CD: ModifierKey = ModifierKey::new("lingsha.emergency_cooldown");
-const HOLD: ModifierKey = ModifierKey::new("lingsha.hold_skill");
 
 #[derive(Clone, Copy)]
 /// 治疗量的攻击力系数与固定值。
@@ -394,35 +394,6 @@ fn lowest(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn auto_skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
-    register(scene, HOLD, 0, vec![])?;
-    scene.auto_skip_with_modifier(SKILL.name(), HOLD.name());
-    scene.auto_skip_below_sp(SKILL, 4);
-    scene.add_trigger(Trigger {
-        subject: Some(b.owner.into()),
-        ..Trigger::new(
-            b.owner,
-            BattleEvent::NormalTurnStartEnd,
-            vec![
-                revoke(HOLD),
-                lowest(
-                    TargetArea::All,
-                    vec![when(
-                        Condition::All {
-                            conditions: vec![
-                                compare(LEFT.read(), Comparison::Greater, 1.),
-                                low(ContextTarget, Comparison::Greater, 0.5),
-                            ],
-                        },
-                        vec![grant(HOLD, SelfUnit)],
-                    )],
-                ),
-            ],
-        )
-    });
-    Ok(())
-}
-
 /// 行迹在友方失去生命时检查，赛季急救在敌方攻击完成后检查。两者分别计时。
 fn emergency(
     scene: &mut CharacterSetup<'_>,
@@ -619,7 +590,7 @@ fn actions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: &Rates, id: &s
         effects: skill,
     }];
     if !r.back {
-        scene.prefer_common_attack(BASIC, Fire, [0, 50], false);
+        generated_ai::install(scene, BASIC, SKILL, Fire);
         let mut basic = attack_hit(
             Fire,
             AbilityTarget,
@@ -668,7 +639,10 @@ fn actions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: &Rates, id: &s
         energy_gain: 5.,
         effects: ult,
     });
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+    if r.back {
+        scene.auto_precheck(&[], &[], true);
+    }
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.set_actions(actions);
 }
 
@@ -681,7 +655,12 @@ pub(crate) fn install_kit(
     let id = format!("{}.{}", FUYUAN.name(), b.owner.index());
     if !r.wars {
         scene.set_variable(LEFT, if b.technique { 3. } else { 0. })?;
-        auto_skill(scene, b)?;
+        scene.auto_heal(
+            SKILL,
+            AutoHeal::RefreshSummon {
+                remaining: LEFT.id(),
+            },
+        );
     }
     if scene.has_natural_weaknesses() || b.break_damage.is_some() {
         scene.declare_variable(COUNT)?;

@@ -1,5 +1,6 @@
 //! 货币战争 S2 缇宝（140302）。依据 4.8.0 1d1c113d0 的 GridFightRoleStar、
 //! GridFightFrontSkill、GridFightBackBESkillConfig 和前后台 Tribbie 行为脚本。
+mod generated_ai;
 use crate::{
     content::characters::{
         harmony::tribbie::{add, base_rules, common, count, hit, RankFour, FOLLOW, ULT},
@@ -25,7 +26,7 @@ fn gain(amount: f64, cap: f64) -> Effect {
 /// 后台终结技按 OnlyBuff 排序，追击结束后叠加常驻增伤。
 fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     scene.set_automatic();
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+    generated_ai::install(scene);
     // GridFightBackRoleRank 03、05 各给全队 2%，给自己额外 5%。
     let ranks = f64::from(u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5));
     scene.add_team_multiplier(ranks * 0.07, ranks * 0.02);

@@ -1,5 +1,6 @@
 //! 缇宝（1403）。依据 4.8.0 1d1c113d0 的 Avatar_Tribbie_00_Ability、
 //! AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig 与 ComplexSkillAI。
+mod generated_ai;
 use crate::{
     content::characters::{n, skill_growth_steps},
     content::prelude::*,
@@ -488,13 +489,16 @@ pub(crate) fn common(
     listen(scene, BattleEvent::Revive, false, entering);
     let skill = vec![apply(REVELATION, SelfUnit), apply(TEAM, TeamAuraRecipients)];
     let (skill_cost, normal) = if rules.durations.is_none() {
+        scene.auto_precheck(&[], &[ULT], true);
+        scene.prefer_common_attack(ULT, Element::Quantum, [0, 0], true);
         scene.set_inactive_turns();
         opening.push(Effect::RequestAreaSkill {
             action: SKILL.into(),
         });
         (0, None)
     } else {
-        scene.prefer_weak_break_blast(BASIC, Element::Quantum, false);
+        generated_ai::install(scene, BASIC, SKILL);
+        scene.prefer_weighted_blast(BASIC, Element::Quantum, generated_ai::BASIC_WEIGHTS);
         scene.auto_skip_with_modifier(SKILL.name(), REVELATION.name());
         listen(
             scene,

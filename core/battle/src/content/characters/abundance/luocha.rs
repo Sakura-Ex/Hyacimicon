@@ -1,4 +1,5 @@
 //! 罗刹的白花之刻、急救与结界。治疗目标和冷却按当前持有者独立结算。
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_hit, n,
@@ -23,7 +24,6 @@ const FATIGUE: ModifierKey = ModifierKey::new("luocha.fatigue");
 const RES: ModifierKey = ModifierKey::new("luocha.resistance");
 const CONTROL: ModifierKey = ModifierKey::new("luocha.control_res");
 const HEAL: ModifierKey = ModifierKey::new("luocha.healing");
-const HOLD: ModifierKey = ModifierKey::new("luocha.hold_skill");
 const BASIC: ActionKey = ActionKey::new("luocha.basic");
 const ULTIMATE: ActionKey = ActionKey::new("luocha.ultimate");
 const SKILL: ActionKey = ActionKey::new("luocha.skill");
@@ -503,19 +503,16 @@ impl Kit {
                     opening.push(grant(CONTROL, SelfUnit));
                 }
                 scene.set_ally_target(SKILL.name(), None);
-                define(scene, HOLD, vec![])?;
-                scene.auto_skip_with_modifier(SKILL.name(), HOLD.name());
-                listen(
-                    scene,
-                    BattleEvent::NormalTurnStartEnd,
-                    true,
-                    vec![Effect::Conditional {
-                        // Base_Natasha_SingleHeal 在 60% 时仍为 80 分，到 70% 降为零。
-                        // 自动选招以高分区为界，手动战技保留全部合法目标。
-                        condition: Condition::FrontHpAtMost { fraction: 0.6 },
-                        then_effects: vec![remove(HOLD, SelfUnit)],
-                        else_effects: vec![grant(HOLD, SelfUnit)],
-                    }],
+                let basic_key = BASIC;
+                let skill_key = SKILL;
+                generated_ai::install(scene, basic_key, skill_key, Element::Imaginary);
+                scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+                scene.auto_heal(
+                    skill_key,
+                    AutoHeal::CompareAttack {
+                        curve: vec![(0., 150.), (0.4, 110.), (0.6, 80.), (0.7, 0.), (1., 0.)],
+                        attack: basic_key.into(),
+                    },
                 );
                 (self.standard_actions(b, ultimate_scale), b.traces.b3)
             }

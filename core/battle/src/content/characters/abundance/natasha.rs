@@ -1,5 +1,6 @@
 //! 娜塔莎本体和 S2 前台。依据 4.8.0 1d1c113d0 的 AvatarSkillConfig 110501–07、
 //! AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Natasha_00_Ability 和 ComplexSkillAI。
+mod generated_ai;
 use super::healing;
 use crate::{
     content::characters::{attack_damage, attack_hit, n, skill_growth_steps},
@@ -169,7 +170,7 @@ fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, S
     scene.auto_heal(
         SKILL,
         AutoHeal::CompareAttack {
-            curve: vec![(0., 150.), (0.4, 110.), (0.6, 80.), (0.7, 0.), (1., 0.)],
+            curve: generated_ai::HEAL.to_vec(),
             attack: BASIC.into(),
         },
     );
@@ -200,7 +201,7 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
         });
     }
     effects.push(heal(AllAllies, healing(level, 92.)));
-    scene.auto_heal(ULTIMATE, AutoHeal::AtMost(0.5));
+    scene.auto_heal(ULTIMATE, AutoHeal::AtMost(generated_ai::CUTOFF));
     Ok(Action {
         id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
@@ -340,7 +341,9 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         duration: 0,
         effects: vec![apply(TALENT, SelfUnit)],
     });
-    scene.prefer_common_attack(BASIC, Element::Physical, [50, 30], false);
+    generated_ai::install(scene, BASIC, SKILL, Element::Physical);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+
     let mut actions = vec![skill(scene, b)?, basic(b), ultimate(scene, b)?];
     if b.eidolons >= 1 {
         actions.push(on_hit(scene, b)?);

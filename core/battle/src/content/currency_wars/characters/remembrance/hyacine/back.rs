@@ -1,5 +1,6 @@
 //! 货币战争 S2 后台风堇。依据 4.8.0 的 GridFightBackBESkillConfig、
 //! GridFightBackRoleRank 与 BattleEvent_GridFight_S2_Hyacine_00_Ability 及同名配置。
+mod generated_ai;
 use super::*;
 use base::{IcaTalent, HYACINE_SKILL};
 
@@ -146,7 +147,7 @@ pub(super) fn install(
     let ica = scene.next_memosprite_id();
     scene.set_actions(vec![action(ica, i, false), action(ica, i, true)]);
     scene.set_automatic();
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+    generated_ai::install(scene);
     passives(scene, input)?;
     let attack = base::ica_skill(input, [0.2, 0.25, 0.35][i]);
     base::install_ica(

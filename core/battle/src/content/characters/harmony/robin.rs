@@ -2,6 +2,7 @@
 //! AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig 和 ComplexSkillAI。
 //! 战技随本人自然回合计时。协奏用独立倒计时，期间冻结本人行动条。
 
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth},
     content::prelude::*,
@@ -407,9 +408,18 @@ pub(crate) fn install_with(
         sp_gain: 0,
         effects: song(),
     };
-    scene.prefer_common_attack(BASIC, Element::Physical, [20, 40], false);
+    generated_ai::install(scene, BASIC, SKILL);
+    scene.register_blast(
+        BASIC,
+        Element::Physical,
+        generated_ai::BASIC_WEIGHTS,
+        false,
+        SingleAttackScoring::HealthWithBase {
+            fixed: generated_ai::BASIC_FIXED,
+        },
+    );
     scene.auto_skip_with_modifier(SKILL.name(), SONG.name());
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.defer_ultimate_during_team_action();
     scene.set_actions(vec![skill, basic, ultimate(b)]);
     Ok(())

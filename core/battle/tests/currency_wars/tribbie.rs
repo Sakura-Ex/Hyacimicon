@@ -486,6 +486,25 @@ fn zone_follows_the_party_to_new_enemies() {
 }
 
 #[test]
+fn auto_reserves_the_last_point_without_blocking_the_free_opening() {
+    for (id, row) in [(1403, Front), (140302, Front), (140302, Back)] {
+        let mut s = scene(build(id), row, 1);
+        s.ally_skill_points.initial = 1;
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, if row == Front { 2 } else { 1 });
+        let p = &s.mechanics.auto_profiles[&TRIBBIE];
+        assert_eq!(p.checked_skills.is_empty(), row == Back);
+        assert!(p.wait_for_opening_buff);
+    }
+}
+
+#[test]
 fn auto_maintains_three_turn_skill_but_manual_can_refresh() {
     let mut s = scene(build(1403), Front, 1);
     s.allies[1].stats.speed = 1.;

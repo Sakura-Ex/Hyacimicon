@@ -1,4 +1,6 @@
 //! 组装本体和货币战争前台共用的衣匠模板、连携动作与开战效果。
+mod generated_ai;
+use super::weaving_keys as key;
 use crate::content::prelude::*;
 
 /// 组装常规阿格莱雅。货币战争由玩法入口提供星级后调用同一套绑定流程。
@@ -90,11 +92,34 @@ pub(crate) fn install_pair(
     let mut sprite = scene.register_memosprite(id, stats, vec![skill], position, rules, vec![])?;
     sprite.inherit_base_speed(SPEED_RATIO);
     sprite.set_automatic();
+    // 4.8 GridFightServantStar 140202 的覆盖表为空，沿用 Servant Skill01。
+    sprite.auto_attack(
+        key::SPRITE_SKILL,
+        BlastScoring {
+            element: super::Aglaea::ELEMENT,
+            weights: generated_ai::SPRITE_WEIGHTS,
+            prefer_lowest_hp: false,
+            single: SingleAttackScoring::HealthWithLinkedTarget {
+                fixed: 0,
+                neighbors: generated_ai::SPRITE_NEAR,
+                marked: generated_ai::SPRITE_MARK,
+                player_priority: true,
+            },
+        },
+    );
     for (priority, effect) in opening(build, id) {
         scene.add_opening(priority, vec![effect]);
     }
     scene.register_link(LinkBuild::Weaver(build, stars))?;
     scene.set_actions(actions);
+    generated_ai::install(
+        scene,
+        key::BASIC,
+        key::SKILL,
+        key::ENHANCED,
+        super::Aglaea::ELEMENT,
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     Ok(())
 }
 

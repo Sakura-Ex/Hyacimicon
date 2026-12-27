@@ -1,5 +1,6 @@
 //! 藿藿。4.8.0 TurnBasedGameData dde48a738，AvatarSkillConfig 1121701–04/07、
 //! AvatarRankConfig、AvatarSkillTreeConfig 和 Avatar_Advanced_Huohuo_00_Ability。
+mod generated_ai;
 mod generated_bonuses;
 mod generated_keys;
 mod generated_properties;
@@ -19,13 +20,21 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use generated_bonuses as bonus;
-use generated_keys::*;
+use generated_keys::{CLEANSES, DAMAGE, FATIGUE, SAVES, SPEED};
 use generated_skills::Params;
 use Target::{
     AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, EventTarget, SelfUnit,
 };
 
-const HOLD_SKILL: ModifierKey = ModifierKey::new("huohuo.hold_skill");
+/// @ai Skill01
+const BASIC: ActionKey = generated_keys::BASIC;
+/// @ai Skill02
+const SKILL: ActionKey = generated_keys::SKILL;
+/// @ai Skill03
+const ULT: ActionKey = generated_keys::ULT;
+/// @ai Huohuo_Passive_HotCount
+const TURNS: VariableKey = generated_keys::TURNS;
+
 const HEALING: ModifierKey = ModifierKey::new("huohuo.healing");
 const HIGH_ATTACK: ModifierKey = ModifierKey::new("huohuo.high_attack");
 const PASSIVE: ModifierKey = ModifierKey::new("huohuo.passive");
@@ -264,7 +273,7 @@ fn ultimate(
     ];
     effects.extend(refresh);
     Ok(Action {
-        id: ULT.into(),
+        id: generated_ai::ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -338,39 +347,11 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, p: &Params) {
         listen(scene, event, false, vec![when(conditions, effects.clone())]);
     }
     // ModifierPhase1End 在本次回合开始治疗之后扣减。
-    // Advanced/Avatar_Advanced_Huohuo_00_ComplexSkillAI 的 HotCount 和 LowHP。
-    // 禳命仍有效且全队都高于半血时，自动行动保留战技点。
     listen(
         scene,
         BattleEvent::TurnStart,
         true,
-        vec![
-            when(vec![available(TURNS)], consume(b)),
-            when(
-                vec![available(TURNS)],
-                vec![Effect::WithTargets {
-                    selection: TargetSelection {
-                        order: TargetOrder::LowestHpRatio,
-                        count: Some(1),
-                        ..TargetSelection::new(TargetSide::Friendly)
-                    },
-                    effects: vec![when(
-                        vec![Condition::Compare {
-                            left: health(TargetHealthField::Hp),
-                            comparison: Comparison::Greater,
-                            right: mul(health(TargetHealthField::MaxHp), 0.5),
-                        }],
-                        vec![apply(HOLD_SKILL, SelfUnit)],
-                    )],
-                }],
-            ),
-        ],
-    );
-    listen(
-        scene,
-        BattleEvent::TurnEnd,
-        true,
-        vec![remove(HOLD_SKILL, SelfUnit)],
+        vec![when(vec![available(TURNS)], consume(b))],
     );
 }
 
@@ -494,13 +475,11 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, p: &Params) -> R
             vec![Effect::RevokeModifier { id: SPEED.into() }],
         );
     }
-    let mut reset = vec![TURNS.set(n(0.)), remove(HOLD_SKILL, SelfUnit)];
+    let mut reset = vec![TURNS.set(n(0.))];
     if b.eidolons >= 1 {
         reset.extend([remove(SPEED, SelfUnit), remove(HEALING, SelfUnit)]);
     }
     listen(scene, BattleEvent::Revive, true, reset);
-    define(scene, HOLD_SKILL, vec![], None, None)?;
-    scene.auto_skip_with_modifier(SKILL.name(), HOLD_SKILL.name());
     talent(scene, b, p);
     Ok(())
 }
@@ -508,6 +487,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, p: &Params) -> R
 pub(crate) fn install_front(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
+    team: &Team,
 ) -> Result<(), String> {
     // 开场挂符前，监听器也能读取本人的回合数和净化次数。
     for key in [TURNS, CLEANSES] {
@@ -516,10 +496,7 @@ pub(crate) fn install_front(
     if b.eidolons >= 1 {
         scene.prepare_ally_speeds();
     }
-    // 普攻单攻与弱点击破权重为 0.5 和 1，选敌时同比缩放以满足百分比上限。
-    scene.prefer_common_attack(BASIC, Element::Wind, [25, 50], false);
-    scene.set_ally_target(SKILL.name(), None);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::AddTeamSp);
+    generated_ai::install(scene, team);
     let p = generated_skills::resolve(b);
     let refresh = grant(b, &p, if b.eidolons >= 1 { 4. } else { 3. });
     let actions = vec![

@@ -38,6 +38,20 @@
 
 [形态注册测试](../../../core/battle/tests/characters/registration.rs)检查编号、角色关联和技能复用。飞霄的[本体回归](../../../core/battle/tests/characters/hunt/feixiao.rs)验证飞黄、天赋、连击和分段选择，[玩法回归](../../../core/battle/tests/currency_wars/feixiao.rs)验证战勋、星级赠送、扩散及连续施放。两组通过[同一套场景工具](../../../core/battle/tests/support/lineup.rs)选招和核对战果。
 
+### 按图鉴核对自动战斗
+
+按图鉴编号分别核对本体、前台和后台。先查 [4.8 角色星级表](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/ExcelOutput/GridFightRoleStar.json) 的 `AIPath` 和 `BEID`。前台结合本体的 `SkillMap` 核对赛季覆盖，后台按 [战斗事件表](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/ExcelOutput/GridFightBackBEData.json) 找到 `SkillList`。逐招分开检查预检、正式评分、主目标和终结技顺序。角色组装时登记已有评分规则，模拟时按当前战况求值。
+
+图鉴 001 至 055 已接入统一自动战斗评分。下表以最初三位角色为例。[自动战斗核对记录](automatic.md)列出 4.8 配置出处、首次决策差异、输入要求和实机待确认项。
+
+| 图鉴与配置 | 已接入 | 回归场景 |
+| --- | --- | --- |
+| [001 星神★阿哈](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/Config/ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Nihilux_10_ComplexSkillAI.json) | 本体和三个费阶共用普攻评分、首次指定、刷新留点、令使加权抽选与开场终结技等待 | [选敌、选人、战技点边界、严格回放和手动指定](../../../core/battle/tests/currency_wars/aha.rs) |
+| [002 翡翠](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/Config/ConfigCharacter/BattleEvent/GridFight/4.7/AvatarConfig/BattleEvent_GridFight_S2_Jade_00_Config.json) | 前台按契约与战技点选招，前后台共用收债人评分和随机加分，终结技按 `DamageBeforeHeal` 插入 | [近分、改签、留点、手动指定和终结技排序](../../../core/battle/tests/currency_wars/jade.rs) |
+| [003 阿格莱雅](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/Config/ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Aglaea_00_ComplexSkillAI.json) | 本体和前台按衣匠状态比较召唤、治疗与普攻，强化普攻和衣匠分别计算金线标记，终结技按 `DamageAfterHeal` 插入 | [治疗临界值、标记和空位重选、手动分支](../../../core/battle/tests/currency_wars/aglaea.rs) |
+
+终结技排序方向沿用场景配置。同档跨角色的先后顺序见[待实机确认](automatic.md#同档终结技实测)。
+
 ## 开场与插入能力
 
 [优先级接入清单](priority-checklist.md)按图鉴列出角色的登记位置和待核对项。每波开场沿用已登记的档位。实际执行者决定回合计时，敌方行动和轮次分别暂停。罗刹按事件记录急救候选，符玄按排名绑定患者。角色技能通过专用插入效果完成结界和救援。

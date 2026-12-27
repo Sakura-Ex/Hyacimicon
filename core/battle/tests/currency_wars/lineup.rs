@@ -313,6 +313,53 @@ fn team_parameters_do_not_require_inspecting_the_roster() {
 }
 
 #[test]
+fn designation_uses_final_weights_then_squared_team_or_season_tags() {
+    let weights = |input| {
+        let mut s = super::quantum_scene(
+            (0..3)
+                .map(|i| (unit(UnitId(i), 100.), BattleRow::Front))
+                .collect(),
+            1,
+        );
+        let builds = team();
+        s.install_lineup_with_fixed_allies(&builds[..1], input)
+            .unwrap();
+        s.mechanics.finale.unwrap().designation.unwrap().weights
+    };
+    let season = mixed()
+        .mechanics
+        .finale
+        .unwrap()
+        .designation
+        .unwrap()
+        .weights;
+    close(season[&UnitId(1)], 0.64);
+    close(season[&UnitId(2)], 1.);
+    let mut explicit = settings();
+    for (id, tag) in [(0, 99.), (1, f64::MAX * 0.5), (2, f64::MAX)] {
+        explicit.scores.insert(
+            UnitId(id),
+            AllyScore {
+                damage_carry: tag,
+                carry_weight: if id == 0 { 100. } else { 0. },
+                ..Default::default()
+            },
+        );
+    }
+    let mut incomplete = explicit.clone();
+    incomplete.scores.remove(&UnitId(1));
+    assert!(weights(incomplete).is_empty());
+    let raw = weights(explicit.clone());
+    close(raw[&UnitId(1)], 0.25);
+    close(raw[&UnitId(2)], 1.);
+    explicit.scores.get_mut(&UnitId(1)).unwrap().carry_weight = 2.;
+    explicit.scores.get_mut(&UnitId(2)).unwrap().carry_weight = 3.;
+    let provided = weights(explicit);
+    close(provided[&UnitId(1)], 2.);
+    close(provided[&UnitId(2)], 3.);
+}
+
+#[test]
 fn both_automatic_selectors_use_team_scores_without_per_character_setup() {
     let mut s = raw();
     s.allies[0].stats.speed = 400.;
@@ -329,7 +376,7 @@ fn both_automatic_selectors_use_team_scores_without_per_character_setup() {
                 carry_weight,
                 max_skill_tag_weight,
                 damage_carry,
-                damage_need_attack: None,
+                ..Default::default()
             },
         );
     }

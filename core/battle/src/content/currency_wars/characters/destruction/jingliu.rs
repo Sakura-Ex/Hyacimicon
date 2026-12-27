@@ -274,6 +274,7 @@ pub(crate) fn install(
     };
 
     let back = scene.row() == BattleRow::Back;
+    base::automatic(scene, false, back);
 
     if !back {
         base::install_ultimate(scene, input, drain(), gain(input))?;

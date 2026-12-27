@@ -2,6 +2,7 @@
 //! 星级取自 GridFightRoleStar 和 GridFightFrontSkill 13100298、13100299 各档。
 //! Avatar_GridFight_S2_Sam_00_Ability 的 Skill11、Skill21 与 Skill32 共用速度档位。
 
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_damage,
@@ -183,6 +184,6 @@ pub(crate) fn install(
             },
         ],
     );
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+    generated_ai::install(scene);
     Ok(())
 }

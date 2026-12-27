@@ -1,4 +1,5 @@
 //! 千冶·刃本体与前台的结界、失血充能和追击。
+mod generated_ai;
 use crate::{
     content::characters::{n, skill_growth_steps as growth},
     content::prelude::*,
@@ -609,8 +610,34 @@ pub(crate) fn install(
         listen(scene, BattleEvent::MemospriteEnter, false, refresh.clone());
         listen(scene, BattleEvent::Revive, false, refresh);
     }
-    scene.prefer_strong_enemy(BASIC.name(), TAUNT.name());
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+    generated_ai::install(scene, SKILL).ultimate_override =
+        Some((ZONE.into(), generated_ai::ZONE_PRIORITY as i32));
+    // 两套普攻均不引用 DefaultNormalSkill 的正式优先标记。
+    scene.prefer_enemy(BASIC.name(), TAUNT.name());
+    scene.register_blast(
+        BASIC,
+        Element::Fire,
+        generated_ai::BASIC_WEIGHTS,
+        false,
+        SingleAttackScoring::StrengthWithoutMark,
+    );
+    scene.prefer_common_attack(SKILL, Element::Fire, [0, 0], false);
+    scene.auto_blast_attack(
+        SKILL,
+        AutoBlastAttack {
+            attack: BASIC.into(),
+            precheck: Some(
+                [generated_ai::BASIC_PRE, [0, 0, 0]].map(|weights| BlastScoring {
+                    element: Element::Fire,
+                    single: SingleAttackScoring::Health,
+                    weights,
+                    prefer_lowest_hp: false,
+                }),
+            ),
+            by_sp: vec![0.],
+        },
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.add_opening(priority::EnterBattle::CharacterBuff, start);
     scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     countdown(scene, b);

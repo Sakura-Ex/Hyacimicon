@@ -1,5 +1,6 @@
 //! 飞霄本体。依据 4.7 dfdfe3337 的 1220 技能、行迹、星魂和 Avatar_Feixiao_00。
 //! 飞黄只在攻击收尾结算。战技自带追击与队友触发的限次追击各自入队。
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_hit, n, skill_growth_steps as growth,
@@ -421,6 +422,28 @@ impl Skills<'_> {
         }
         scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
         scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
+        let basic = BASIC;
+        let skill = SKILL;
+        let ult = ULT;
+        generated_ai::install(scene, basic, skill, ult);
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+        // 普攻与战技同比除以二，终结技同比除以二十。强度每档都折合一百分。
+        for key in [basic, skill] {
+            scene.register_blast(
+                key,
+                Wind,
+                generated_ai::ATTACK_WEIGHTS,
+                false,
+                SingleAttackScoring::HealthWithNeighborFactor { strength: 100 },
+            );
+        }
+        scene.register_blast(
+            ult,
+            Wind,
+            generated_ai::ATTACK_WEIGHTS,
+            false,
+            SingleAttackScoring::MidHealthStrongPriority,
+        );
         let chase = follow(scene, b)?;
         scene.set_actions(vec![direct(b, true), direct(b, false), chase]);
         self.ultimate.install(scene, b);

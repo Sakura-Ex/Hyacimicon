@@ -29,7 +29,7 @@ impl CharacterSetup<'_> {
     }
 
     /// 仅在该动作需要额外选友规则时创建配置。
-    fn ally_action_rule(
+    pub(crate) fn ally_action_rule(
         &mut self,
         action: ActionKey,
     ) -> &mut crate::content::prelude::AllyActionRule {
@@ -39,16 +39,6 @@ impl CharacterSetup<'_> {
             .or_default()
             .entry(action.into())
             .or_default()
-    }
-
-    /// 自动施放该辅助动作时同时检查自身状态和当前可用战技点。
-    pub(crate) fn auto_support(
-        &mut self,
-        action: ActionKey,
-        required: ModifierKey,
-        minimum_sp: u8,
-    ) {
-        self.ally_action_rule(action).required_status = Some((required.into(), minimum_sp));
     }
 
     /// 声明由其他参战角色接受该动作。前台限制同时作用于手动选人和自动候选。
@@ -253,6 +243,23 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
+    /// 登记使用通用战技预检的动作和开场终结技等待规则。
+    pub(crate) fn auto_precheck(
+        &mut self,
+        skills: &[ActionKey],
+        attacks: &[ActionKey],
+        wait_for_opening_buff: bool,
+    ) -> &mut crate::model::AutoProfile {
+        let owner = self.owner();
+        let p = self.mechanics.auto_profiles.entry(owner).or_default();
+        p.checked_skills
+            .extend(skills.iter().map(|key| key.name().to_owned()));
+        p.priority_attacks
+            .extend(attacks.iter().map(|key| key.name().to_owned()));
+        p.wait_for_opening_buff = wait_for_opening_buff;
+        p
+    }
+
     /// 登记本人终结技的自动施放顺序，优先级的排序方向由场景决定。
     pub(crate) fn set_auto_ultimate_priority(
         &mut self,
@@ -321,33 +328,9 @@ impl CharacterSetup<'_> {
             .insert(action.into(), modifier.into());
     }
 
-    pub(crate) fn prefer_strong_enemy(&mut self, action: &str, modifier: &str) {
-        self.mechanics
-            .strong_enemy_targets
-            .entry(self.allies[self.index].id)
-            .or_default()
-            .insert(action.into(), modifier.into());
-    }
-
     /// 按单攻和邻位评分选择击破扩散中心。
     pub(crate) fn prefer_break_blast(&mut self, action: ActionKey, element: Element) {
         self.prefer_weighted_blast(action, element, BlastScoring::BREAK);
-    }
-
-    /// 按属性弱点、击破状态和邻位评分。后台可启用最低生命加分。
-    pub(crate) fn prefer_weak_break_blast(
-        &mut self,
-        action: ActionKey,
-        element: Element,
-        prefer_lowest_hp: bool,
-    ) {
-        self.register_blast(
-            action,
-            element,
-            BlastScoring::WEAK_BREAK,
-            prefer_lowest_hp,
-            SingleAttackScoring::Toughness,
-        );
     }
 
     /// 按单攻、弱点击破、邻位三项百分比配置评分，剩余份额为固定分。
@@ -362,22 +345,6 @@ impl CharacterSetup<'_> {
             element,
             weights,
             false,
-            SingleAttackScoring::Toughness,
-        );
-    }
-
-    /// 在相同权重评分上叠加后台最低生命加分。
-    pub(crate) fn prefer_weighted_blast_with_lowest_hp(
-        &mut self,
-        action: ActionKey,
-        element: Element,
-        weights: [u8; 3],
-    ) {
-        self.register_blast(
-            action,
-            element,
-            weights,
-            true,
             SingleAttackScoring::Toughness,
         );
     }
@@ -461,6 +428,10 @@ impl CharacterSetup<'_> {
         self.mechanics
             .auto_wait_for_team_action
             .insert(self.allies[self.index].id);
+    }
+
+    pub(crate) fn has_natural_weaknesses(&self) -> bool {
+        !self.mechanics.natural_weaknesses.is_empty()
     }
 
     pub(crate) fn auto_skip_with_modifier(&mut self, action: &str, modifier: &str) {

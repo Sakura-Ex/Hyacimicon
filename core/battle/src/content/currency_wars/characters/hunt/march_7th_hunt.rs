@@ -141,18 +141,6 @@ pub(crate) fn install(
     Ok(())
 }
 
-fn score(carry: f64) -> f64 {
-    if carry < 0.5 {
-        0.01
-    } else if carry < 5. {
-        1.
-    } else if carry < 50. {
-        10.
-    } else {
-        20.
-    }
-}
-
 /// 指定师父须在前台。未指定或需要重选时按前台强度和输出权重排序。
 fn bind_master(
     scene: &mut CharacterSetup<'_>,
@@ -169,10 +157,18 @@ fn bind_master(
         return Err("March 7th requires a front row master".into());
     }
     for id in candidates {
-        let panel = scene.participant_panel(id).ok_or("missing master panel")?;
-        let front = panel.strength();
-        let carry = team.input.scores.get(&id).map_or(0., |x| x.damage_carry);
-        if scene.set_target_score(id, front * score(carry)).is_some() {
+        scene.participant_panel(id).ok_or("missing master panel")?;
+        let carry = team
+            .input
+            .scores
+            .get(&id)
+            .map(|x| x.damage_carry)
+            .or_else(|| team.damage_carry.get(&id).copied().flatten())
+            .unwrap_or_default();
+        if scene
+            .set_target_score(id, base::back_score(carry))
+            .is_some()
+        {
             return Err(format!("duplicate March 7th score for {id:?}"));
         }
     }
@@ -182,7 +178,7 @@ fn bind_master(
             order: if id.is_some() {
                 TargetOrder::Formation
             } else {
-                TargetOrder::HighestScore
+                TargetOrder::HighestFrontPowerScore
             },
             count: Some(1),
             ..TargetSelection::new(TargetSide::Friendly)

@@ -307,8 +307,8 @@ fn technique_hits_all_before_first_turn_and_does_not_consume_sp() {
     }
 }
 #[test]
-fn auto_uses_affordable_skill_then_falls_back_to_basic() {
-    for (points, expected, energy) in [(0, 1, 20.), (1, 0, 30.)] {
+fn season_auto_compares_skill_and_basic_even_when_both_are_affordable() {
+    for (points, expected, energy) in [(0, 1, 20.), (1, 2, 20.), (3, 2, 30.)] {
         let mut s = scene(build(121402), 1, true, TeamBuild::default());
         s.ally_skill_points.initial = points;
         let r = simulate(&s, 42).unwrap();
@@ -371,6 +371,20 @@ fn fourth_rank_break_buff_applies_before_ultimate_and_expires_after_two_turns() 
     s.max_actions = 10;
     s.max_av = 201.;
     assert!(!active(&simulate(&s, 42).unwrap()));
+}
+
+#[test]
+fn auto_ultimate_prefers_seventy_percent_health_over_the_first_intact_enemy() {
+    for id in [1214, 121402] {
+        let mut b = build(id);
+        b.initial_energy = Some(120.);
+        let mut s = scene(b, 2, false, TeamBuild::default());
+        s.waves[0][1].initial_hp *= 0.7;
+        assert_eq!(s.mechanics.ultimate_priority[&XUEYI], 30);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(3)).toughness, 460.);
+        close(state(&r, UnitId(2)).toughness, 500.);
+    }
 }
 
 #[test]

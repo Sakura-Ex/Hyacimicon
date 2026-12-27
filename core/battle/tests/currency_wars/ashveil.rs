@@ -37,6 +37,22 @@ fn attack(s: &mut Scenario) {
 }
 
 #[test]
+fn back_skill_has_no_point_precheck_and_ultimate_uses_damage_priority() {
+    let mut s = party(1, 1, 0, 0.);
+    s.ally_skill_points.initial = 0;
+    s.mechanics
+        .auto_profiles
+        .entry(UnitId(1))
+        .or_default()
+        .tags
+        .insert(AutoTag::AdvancedReserve);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).energy, 30.);
+    assert_eq!(r.ally_skill_points, 0);
+    assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], 30);
+}
+
+#[test]
 fn three_stars_apply_speed_panel_and_mark_before_the_first_turn() {
     for (stars, speed, hit) in [(1, 160., 150.), (2, 200., 300.), (3, 240., 15000.)] {
         let mut s = party(1, stars, 0, 0.);
@@ -753,6 +769,7 @@ fn back_charge_and_gluttony_are_independent_after_fork_for_every_rank() {
 #[test]
 fn back_skill_without_bait_bonus_uses_absolute_health_instead_of_ratio() {
     let mut s = party(2, 1, 0, 0.);
+    s.mechanics.auto_target_priorities.remove(ASHVEIL_BAIT);
     s.mechanics
         .enemy_target_modifiers
         .get_mut(&UnitId(0))

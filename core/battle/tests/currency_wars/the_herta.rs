@@ -269,3 +269,17 @@ fn mixed_replay_preserves_typed_marks_and_automatic_choices() {
     let run = |s: &Scenario| serde_json::to_value(simulate(s, 42).unwrap()).unwrap();
     assert_eq!(run(&s), run(&restored));
 }
+
+#[test]
+fn interpretation_can_outscore_an_isolated_normal_target_but_not_an_elite() {
+    for elite in [false, true] {
+        let mut s = raw(BASE, 1);
+        if elite {
+            s.mechanics.elite_enemies.insert(UnitId(1));
+        }
+        s.install_lineup(&[build_at(THE_HERTA, BASE, Some(0.))], TeamBuild::default())
+            .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, if elite { 2 } else { 4 });
+    }
+}

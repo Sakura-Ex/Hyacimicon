@@ -184,7 +184,7 @@ impl Aglaea {
         }
     }
 
-    /// 自动战技在没有衣匠时召唤，已有衣匠时暂按生命低于一半治疗。
+    /// 兼容未登记治疗评分的旧场景。新装配使用 Skill21 的单体回复曲线。
     pub(crate) fn auto(
         &self,
         actor: UnitId,

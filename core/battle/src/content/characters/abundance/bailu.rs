@@ -1,5 +1,6 @@
 //! 白露本体与 S2 前后台共用治疗。依据 4.8.0 1d1c113d0 的 AvatarSkillConfig 121101–07、
 //! AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Bailu_00_Ability 和 ComplexSkillAI。
+mod generated_ai;
 use super::healing;
 use crate::{
     content::characters::{attack_hit, n},
@@ -259,7 +260,7 @@ fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, S
     scene.auto_heal(
         SKILL,
         AutoHeal::CompareAttack {
-            curve: vec![(0., 150.), (0.4, 110.), (0.6, 80.), (0.7, 0.), (1., 0.)],
+            curve: generated_ai::HEAL.to_vec(),
             attack: BASIC.into(),
         },
     );
@@ -300,7 +301,7 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
         )?;
         effects.push(apply(HEALING, SelfUnit));
     }
-    scene.auto_heal(ULTIMATE, AutoHeal::AtMost(0.5));
+    scene.auto_heal(ULTIMATE, AutoHeal::AtMost(generated_ai::CUTOFF));
     Ok(Action {
         id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
@@ -315,7 +316,9 @@ fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action
 /// 安装白露本体与 S2 前台的动作、天赋和自动选招。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     talent(scene, b)?;
-    scene.prefer_common_attack(BASIC, Element::Thunder, [60, 40], false);
+    generated_ai::install(scene, BASIC, SKILL, Element::Thunder);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+
     let actions = vec![skill(scene, b)?, basic(b), ultimate(scene, b)?];
     scene.set_actions(actions);
     Ok(())

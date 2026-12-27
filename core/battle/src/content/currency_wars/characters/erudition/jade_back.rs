@@ -2,6 +2,7 @@
 //! GridFightBackBESkillConfig、GridFightBackRoleRank 和 BattleEvent_GridFight_S2_Jade_00_Ability。
 //! 签约与续约按当时的前台阵位选人，天赋充能与追击申请沿用本体规则。
 pub(crate) mod assembly;
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_damage,
@@ -314,32 +315,17 @@ struct JadeBack {
     charged: (Condition, PersistentResponse),
 }
 
-/// 1d1c113d0 ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Jade_00_ComplexSkillAI.json
-/// 168–229。首段缺省 xmin 暂取 0，按端点线性插值。未覆盖的区间不推断分数。
-fn collector_score(input: &AllyScore) -> Option<f64> {
-    let weight = input.max_skill_tag_weight;
-    if !(0.0..=6.0).contains(&weight) {
-        return None;
-    }
-    let factor = match input.damage_carry {
-        0.0..=0.5 => 0.01,
-        1.0..=2.0 => 1.0,
-        _ => return None,
-    };
-    Some((10.0 + weight * 590.0 / 6.0) * factor)
-}
-
-fn back<'a>(
+fn back(
     owner: UnitId,
     stars: u8,
     energy: f64,
     eid: u8,
-    scores: impl Iterator<Item = (&'a UnitId, &'a AllyScore)>,
+    scores: impl Iterator<Item = (UnitId, AllyScore)>,
 ) -> Result<JadeBack, String> {
     let r = Rates::at(stars)?;
     let mut collector_scores = BTreeMap::new();
-    for (&id, input) in scores {
-        let score = collector_score(input)
+    for (id, input) in scores {
+        let score = jade::collector_score(&input)
             .ok_or_else(|| format!("unsupported Jade AI inputs for {id:?}: {input:?}"))?;
         collector_scores.insert(id, score);
     }
@@ -464,15 +450,11 @@ fn back<'a>(
     };
 
     // 68–72、410–422、3421–3447：开战与每个回合开始检查前台契约。
-    // Add01_Common_RandomWeight01 的 0.001 权重暂只用于最高分并列时破同分。
+    // 候选均为其他前台队员，常数乘数相同。每次签约独立比较当前候选。
     let automatic = Effect::WithTargets {
         selection: TargetSelection {
             area: TargetArea::RosterRow(BattleRow::Front),
-            order: if !collector_scores.is_empty() {
-                TargetOrder::HighestScore
-            } else {
-                TargetOrder::Formation
-            },
+            order: TargetOrder::HighestScore,
             count: Some(1),
             ..TargetSelection::new(TargetSide::Friendly)
         },

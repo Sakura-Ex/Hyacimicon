@@ -810,10 +810,35 @@ fn war_unenhanced_basic_applies_the_correction_once() {
 }
 
 #[test]
-fn base_auto_uses_the_strongest_affordable_basic_and_caps_at_three() {
+fn auto_compares_the_current_basic_against_enhancement_at_one_point() {
+    for (id, unbroken, reserve, left) in [
+        (1213, false, false, 2),
+        (1213, true, false, 0),
+        (121302, false, false, 0),
+        (121302, false, true, 1),
+    ] {
+        let mut s = scene(build(id), 1, TeamBuild::default());
+        for enemy in &mut s.waves[0] {
+            enemy.stats.toughness_broken = !unbroken;
+        }
+        if reserve {
+            s.mechanics
+                .auto_profiles
+                .entry(FRIEND)
+                .or_default()
+                .tags
+                .insert(AutoTag::AlwaysNeedsPoint);
+        }
+        assert_eq!(s.mechanics.ultimate_priority[&MOON], 30);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+    }
+}
+
+#[test]
+fn base_auto_compares_scores_and_caps_at_three() {
     for (sp, left, energy, primary, side) in [
         (0, 1, 20., 10.7, 0.),
-        (1, 0, 30., 28.626, 0.),
+        (1, 2, 20., 10.7, 0.),
         (2, 0, 35., 45.6, 8.1),
         (3, 0, 40., 65.09, 26.1),
         (5, 2, 40., 65.09, 26.1),
@@ -1080,6 +1105,7 @@ fn auto_uses_distinct_health_curves_for_basic_and_enhanced_tiers() {
         let hp = [100000., 15000., 70000., 30000., 40000.];
         for (enemy, v) in s.waves[0].iter_mut().zip(hp) {
             enemy.initial_hp = v;
+            enemy.stats.toughness_broken = false;
         }
         let r = simulate(&s, 42).unwrap();
         let damage = |i: usize| hp[i] - state(&r, s.waves[0][i].id).hp;

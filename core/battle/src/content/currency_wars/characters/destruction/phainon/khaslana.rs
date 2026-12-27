@@ -1,4 +1,5 @@
 //! 后台卡厄斯兰那常驻原阵容槽，使用独立技能和团队被动。
+mod generated_ai;
 use crate::{
     content::characters::attack_hit,
     content::prelude::*,
@@ -83,6 +84,7 @@ pub(super) fn install(
     scene.add_action(skill(input, i));
     let owner = scene.owner();
     scene.set_automatic();
+    generated_ai::install(scene, SKILL, Element::Physical);
     let bonus = |property, value| PropertyChange {
         property,
         value: n(value),

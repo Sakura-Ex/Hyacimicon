@@ -1,4 +1,5 @@
 //! 桂乃芬（1210）。普攻、战技和秘技按命中目标施加状态，终结技结算全体伤害并引爆灼烧。
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
@@ -292,7 +293,35 @@ pub(crate) fn install_kit(
         energy_gain: if back { 0. } else { 30. },
         effects: skill,
     }];
-    scene.prefer_weighted_blast(SKILL, Fire, [0, 20, 50]);
+    scene.register_blast(
+        SKILL,
+        Fire,
+        generated_ai::SKILL_WEIGHTS,
+        back,
+        SingleAttackScoring::HealthWithBase { fixed: 0 },
+    );
+    if back {
+        scene.auto_precheck(&[], &[SKILL], false);
+    } else {
+        generated_ai::install(scene, BASIC, SKILL, Fire);
+        let score = |weights, fixed| BlastScoring {
+            element: Fire,
+            weights,
+            single: SingleAttackScoring::HealthWithBase { fixed },
+            prefer_lowest_hp: false,
+        };
+        scene.auto_blast_attack(
+            SKILL,
+            AutoBlastAttack {
+                attack: BASIC.into(),
+                precheck: Some([
+                    score(generated_ai::BASIC_PRE, generated_ai::BASIC_FIXED),
+                    score(generated_ai::SKILL_PRE, generated_ai::SKILL_FIXED),
+                ]),
+                by_sp: generated_ai::BY_SP.to_vec(),
+            },
+        );
+    }
     let enemy = Condition::Not {
         condition: Box::new(Condition::EventTargetInTeam),
     };
@@ -364,8 +393,7 @@ pub(crate) fn install_kit(
         if b.technique {
             scene.add_opening(priority::EnterBattle::CharacterDamage, technique());
         }
-        scene.prefer_common_attack(BASIC, Fire, [50, 30], false);
-        scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
         actions.extend(front_actions(b, &burn));
     }
     scene.set_actions(actions);

@@ -258,6 +258,42 @@ fn trace_one_floors_starting_energy_without_reducing_a_higher_value() {
     }
 }
 #[test]
+fn automatic_zone_changes_ultimate_order_and_low_health_can_favor_basic() {
+    let mut s = raw(Front, 1);
+    s.allies[1].stats.speed = 120.;
+    let mut other = action("other.ultimate", vec![]);
+    other.kind = ActionKind::Ultimate;
+    other.energy_cost = 100.;
+    s.allies[1].actions = vec![
+        action(
+            "fill",
+            vec![Effect::Energy {
+                amount: 300.,
+                target: Target::AllAllies,
+            }],
+        ),
+        other,
+    ];
+    s.mechanics.ultimate_priority.insert(UnitId(1), 20);
+    let s = install(s, build(1507, 160.), 3);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(1)).energy, 0.);
+    close(state(&r, UnitId(0)).energy, 160.);
+    for (hp, left) in [(1., 3), (0.1, 4)] {
+        let mut s = base(2);
+        s.waves[0][0].initial_hp *= hp;
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 3);
+        s.mechanics
+            .auto_profiles
+            .get_mut(&UnitId(0))
+            .unwrap()
+            .tags
+            .remove(&battle_core::model::AutoTag::PreferSkill);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+    }
+}
+
+#[test]
 fn trace_one_banks_at_most_eighty_energy_and_swaps_ultimate() {
     let mut s = raw(Front, 1);
     s.allies[1].stats.speed = 120.;

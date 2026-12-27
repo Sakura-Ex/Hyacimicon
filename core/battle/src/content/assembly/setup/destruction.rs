@@ -1,8 +1,21 @@
 use super::*;
 
 impl CharacterSetup<'_> {
-    pub(crate) fn has_natural_weaknesses(&self) -> bool {
-        !self.mechanics.natural_weaknesses.is_empty()
+    /// 变身角色使用自身的攻击动作表与自动预检。
+    pub(crate) fn form_attack(
+        &mut self,
+        entity: UnitId,
+        action: ActionKey,
+        score: BlastScoring,
+    ) -> &mut AutoProfile {
+        self.mechanics
+            .break_blast_targets
+            .entry(entity)
+            .or_default()
+            .insert(action.into(), score);
+        let profile = self.mechanics.auto_profiles.entry(entity).or_default();
+        profile.priority_attacks.insert(action.into());
+        profile
     }
 
     pub(crate) fn set_trigger_only_ultimate(&mut self) {

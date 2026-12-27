@@ -2,6 +2,7 @@
 //! GridFightRoleStar、GridFightBackBESkillConfig、GridFightBackRoleRank 和
 //! BattleEvent_GridFight_S2_Castorice_00_Ability。新蕊由后台事件持有，跨波次保留。
 mod dragon;
+mod generated_ai;
 mod talent;
 
 use super::storm;
@@ -167,7 +168,7 @@ pub(crate) fn install(
     let id = scene.next_memosprite_id();
     scene.set_actions(vec![skill(b, i, id)]);
     // 后台战技按单攻、弱点击破、邻位分别计 10%、20%、70%，再给当前生命最低者加分。
-    scene.prefer_weighted_blast_with_lowest_hp(SKILL, Element::Quantum, [10, 20, 70]);
+    generated_ai::install(scene, SKILL, Element::Quantum);
     let step = storm::install(scene, b)?;
     talent::install(scene, b, i, id)?;
     dragon::install(scene, b, i, id, step)

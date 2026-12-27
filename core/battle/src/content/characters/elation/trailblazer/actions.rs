@@ -3,7 +3,9 @@
 //! 普攻和战技使用攻击力结算。战技额外伤害、欢愉技随机段与均分尾段
 //! 使用欢愉伤害公式。终结技通过公共插入队列请求指定队员单独施放欢愉技。
 
+mod generated_ai;
 use super::*;
+pub(crate) use generated_ai::DRAW;
 
 /// 构造供自动和手动战斗共用的动作。
 ///
@@ -238,27 +240,18 @@ fn ally_preference(scene: &mut CharacterSetup<'_>, team: &Team, back: bool) {
                 .input
                 .scores
                 .get(&unit.id)
-                .map_or(0., |score| score.damage_carry);
-            let base = if tag < 0.5 {
-                50.
-            } else if tag < 50. {
-                300.
-            } else {
-                400.
-            };
-            let bonus = if team.paths.get(&unit.id) == Some(&CharacterPath::Elation) {
-                200.
-            } else {
-                0.
-            };
-            (unit.id, base + bonus)
+                .map(|score| score.damage_carry)
+                .or_else(|| team.damage_carry.get(&unit.id).copied().flatten())
+                .unwrap_or_default();
+            let elation = team.paths.get(&unit.id) == Some(&CharacterPath::Elation);
+            (unit.id, generated_ai::ally(tag, elation))
         })
         .collect::<BTreeMap<_, _>>();
     let promoted = team
         .base_ids()
         .iter()
-        .find(|(_, id)| **id == 1511)
-        .map(|(id, _)| (*id, 10000.));
+        .find(|(_, id)| **id == generated_ai::PROMOTED_ID)
+        .map(|(id, _)| (*id, generated_ai::PROMOTED_BONUS));
     if back {
         scene.set_ally_target(ULTIMATE.name(), Some(weights.clone()));
     }
@@ -282,8 +275,13 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, team: 
     scene.set_actions(actions);
 
     ally_preference(scene, team, k.back);
-    if !k.back {
-        // 普攻自动评分由四成固定基础分和六成单攻评分组成。
-        scene.prefer_common_attack(BASIC, Element::Thunder, [60, 0], false);
+    if k.back {
+        scene.auto_precheck(&[], &[], true);
+        scene.set_auto_ultimate_priority(generated_ai::BACK_PRIORITY);
+    } else {
+        // Skill02_Player_40_Check 在两点起为 1，基础分各 100。
+        generated_ai::install(scene, BASIC, SKILL, Element::Thunder).skill_point_gate =
+            Some(generated_ai::MIN_SP);
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     }
 }

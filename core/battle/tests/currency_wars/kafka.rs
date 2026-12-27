@@ -681,9 +681,38 @@ fn mutual_hits_use_the_controlled_enemy_and_detonate_only_once() {
     assert!(BattleSession::new(&s, 42).is_err());
 }
 #[test]
-fn auto_uses_skill_when_one_skill_point_is_available() {
+fn auto_compares_thunder_weakness_with_points_and_neighbors() {
+    for id in [1005, 100502] {
+        for (n, sp, energy) in [(1, 1, 20.), (1, 2, 20.), (1, 3, 30.), (3, 1, 30.)] {
+            let mut s = scene(build(id), n);
+            for enemy in &mut s.waves[0] {
+                enemy.stats.toughness_broken = false;
+                if id == 100502 {
+                    s.mechanics.mind_control_resistant.insert(enemy.id);
+                }
+            }
+            s.ally_skill_points.initial = sp;
+            s.mechanics
+                .natural_weaknesses
+                .insert(FIRST_FOE, vec![battle_core::elements::Element::Thunder]);
+            assert_eq!(s.mechanics.ultimate_priority[&KAFKA], 30);
+            close(state(&simulate(&s, 42).unwrap(), KAFKA).energy, 30.);
+            s.mechanics
+                .auto_profiles
+                .get_mut(&KAFKA)
+                .unwrap()
+                .tags
+                .remove(&battle_core::model::AutoTag::PreferSkill);
+            close(state(&simulate(&s, 42).unwrap(), KAFKA).energy, energy);
+        }
+    }
+}
+
+#[test]
+fn auto_uses_skill_against_an_unbroken_nonweak_enemy_at_one_point() {
     for (sp, energy) in [(0, 20.), (1, 30.)] {
         let mut s = scene(build(1005), 1);
+        s.waves[0][0].stats.toughness_broken = false;
         s.ally_skill_points.initial = sp;
         close(state(&simulate(&s, 42).unwrap(), KAFKA).energy, energy);
     }

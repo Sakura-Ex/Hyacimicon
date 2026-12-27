@@ -63,6 +63,66 @@ fn value(r: &BattleResult, key: &str) -> f64 {
     state(r, RAPPA).dynamic_values[&key.into()]
 }
 #[test]
+fn automatic_basic_follows_weakness_when_reserving_for_a_teammate() {
+    for id in [1317, 131702] {
+        let mut s = raw(Front, 2, false);
+        s.ally_skill_points.initial = 1;
+        s.mechanics
+            .natural_weaknesses
+            .insert(SECOND_FOE, vec![Element::Imaginary]);
+        let mut s = setup(s, build(id));
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 0);
+        s.mechanics
+            .auto_profiles
+            .entry(ALLY)
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        close(state(&r, FIRST_FOE).toughness, 500.);
+        close(state(&r, SECOND_FOE).toughness, 490.);
+    }
+}
+#[test]
+fn automatic_blast_uses_both_segments_on_the_weak_center() {
+    for mut s in [
+        transformed(5, false, 0),
+        setup(raw(Back, 5, false), build(131702)),
+    ] {
+        s.mechanics
+            .natural_weaknesses
+            .insert(FOURTH_FOE, vec![Element::Imaginary]);
+        let r = simulate(&s, 42).unwrap();
+        assert!(state(&r, FOURTH_FOE).toughness < state(&r, THIRD_FOE).toughness);
+        close(
+            state(&r, FIRST_FOE).toughness,
+            state(&r, SECOND_FOE).toughness,
+        );
+        close(
+            state(&r, THIRD_FOE).toughness,
+            state(&r, FIFTH_FOE).toughness,
+        );
+    }
+}
+#[test]
+fn automatic_second_segment_retargets_after_the_first_center_dies() {
+    for mut s in [
+        transformed(5, false, 0),
+        setup(raw(Back, 5, false), build(131702)),
+    ] {
+        s.waves[0][2].initial_hp = 1.;
+        for key in [THIRD_FOE, FOURTH_FOE] {
+            s.mechanics
+                .natural_weaknesses
+                .insert(key, vec![Element::Imaginary]);
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, THIRD_FOE).alive);
+        assert!(state(&r, FIFTH_FOE).toughness < state(&r, FIRST_FOE).toughness);
+    }
+}
+#[test]
 fn basic_is_single_target_and_skill_is_aoe() {
     for (kind, target, sp, energy) in [(Basic, Some(SECOND_FOE), 4, 20.), (Skill, None, 2, 30.)] {
         let s = setup(raw(Front, 3, true), build(1317));

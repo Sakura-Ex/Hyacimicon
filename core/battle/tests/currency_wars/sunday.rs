@@ -549,7 +549,7 @@ fn backline_cannot_target_another_backliner_even_with_the_highest_carry_score() 
     }
 }
 #[test]
-fn automatic_front_skips_full_energy_and_saves_the_last_skill_point() {
+fn automatic_front_skips_full_energy_and_uses_a_refunded_skill() {
     let mut s = raw(BASE, Front);
     s.allies[1].initial_energy = 100.;
     s.ally_skill_points.initial = 1;
@@ -566,8 +566,8 @@ fn automatic_front_skips_full_energy_and_saves_the_last_skill_point() {
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     close(state(&r, ALLY_B).energy, 20.);
-    assert_eq!(r.ally_skill_points, 2);
-    close(enemy_loss(&r, 0), 10.);
+    assert_eq!(r.ally_skill_points, 1);
+    close(enemy_loss(&r, 0), 0.);
 }
 #[cfg(feature = "diagnostics")]
 #[test]
@@ -642,4 +642,45 @@ fn six_eidolon_talent_caps_at_three_and_converts_excess_only_once() {
     let second = 100. * 1.63 * (2. + 0.464 + 1.32);
     let third = 100. * 1.33 * (2. + 1.32);
     close(enemy_loss(&r, 0), first + second + third);
+}
+
+#[test]
+fn automatic_first_skill_works_before_blessing_but_respects_last_point_reserve() {
+    for id in [BASE, S2] {
+        for reserve in [false, true] {
+            let mut s = raw(id, Front);
+            s.ally_skill_points.initial = 1;
+            if reserve {
+                s.mechanics
+                    .auto_profiles
+                    .entry(ALLY_A)
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::AlwaysNeedsPoint);
+            }
+            let r = simulate(&installed(s, build(id, 0.)), 42).unwrap();
+            assert_eq!(r.ally_skill_points, if reserve { 2 } else { 0 });
+        }
+    }
+}
+
+#[test]
+fn full_carry_holds_energy_until_the_best_eligible_target_has_room() {
+    let mut s = raw(BASE, Front);
+    s.allies[1].initial_energy = 100.;
+    let mut team = TeamBuild::default();
+    for (id, damage_carry) in [(ALLY_A, 100.), (ALLY_B, 1.)] {
+        team.scores.insert(
+            id,
+            AllyScore {
+                damage_carry,
+                ..Default::default()
+            },
+        );
+    }
+    s.install_lineup_with_fixed_allies(&[build(BASE, 130.)], team)
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, SUNDAY).energy, 130.);
+    close(state(&r, ALLY_B).energy, 0.);
 }

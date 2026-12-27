@@ -1,4 +1,5 @@
 //! 千冶·刃的货币战争淬刀效果、前台装配与后台自动攻击。
+mod generated_ai;
 use crate::{
     content::characters::{n, nihility::blade_sp as base},
     content::prelude::*,
@@ -241,9 +242,7 @@ fn install_back(
     star: usize,
 ) -> Result<(), String> {
     scene.set_automatic();
-    scene.prefer_common_attack(SKILL, Element::Fire, [10, 10], true);
-    scene.prefer_common_attack(ULTIMATE, Element::Fire, [0, 0], true);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageBeforeHeal);
+    generated_ai::install(scene, SKILL, ULTIMATE, Element::Fire);
     let rank = input.eidolons;
     let ranks = f64::from(u8::from(rank >= 3) + u8::from(rank >= 5));
     scene.add_team_multiplier(ranks * 0.07, ranks * 0.02);

@@ -1,5 +1,6 @@
 //! 4.8.0 1d1c113d0 AvatarSkillConfig 130401–04/07、AvatarSkillTreeConfig、
 //! AvatarRankConfig、Avatar_Aventurine_00_Ability。玩法倍率由对应形态提供。
+mod generated_ai;
 use crate::{
     content::characters::{
         n,
@@ -26,7 +27,6 @@ const CRIT: ModifierKey = ModifierKey::new("aventurine.unnerved");
 const RES: ModifierKey = ModifierKey::new("aventurine.res_down");
 const DEF: ModifierKey = ModifierKey::new("aventurine.defense");
 const PASSIVE: ModifierKey = ModifierKey::new("aventurine.passive");
-const HOLD: ModifierKey = ModifierKey::new("aventurine.hold_skill");
 
 #[derive(Clone, Copy)]
 pub(crate) struct Rules {
@@ -165,13 +165,6 @@ fn when(conditions: Vec<Condition>, then_effects: Vec<Effect>) -> Effect {
         condition: Condition::All { conditions },
         then_effects,
         else_effects: vec![],
-    }
-}
-fn remove(id: ModifierKey) -> Effect {
-    Effect::RemoveModifier {
-        id: id.into(),
-        target: SelfUnit,
-        from_any_source: false,
     }
 }
 fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
@@ -556,30 +549,6 @@ fn talent(scene: &mut CharacterSetup<'_>, r: Rules) {
     }
 }
 
-fn automatic(scene: &mut CharacterSetup<'_>, r: Rules) -> Result<(), String> {
-    define(scene, HOLD, vec![], 0, None)?;
-    scene.auto_skip_with_modifier(SKILL.name(), HOLD.name());
-    listen(
-        scene,
-        BattleEvent::TurnStart,
-        true,
-        vec![
-            apply(HOLD, SelfUnit),
-            r.group(vec![when(
-                vec![Condition::Not {
-                    condition: Condition::HasShield {
-                        key: SHIELD,
-                        target: ContextTarget,
-                    }
-                    .into(),
-                }],
-                vec![remove(HOLD)],
-            )]),
-        ],
-    );
-    listen(scene, BattleEvent::TurnEnd, true, vec![remove(HOLD)]);
-    Ok(())
-}
 /// 入口决定携带的动作、行迹与开场效果。相同攻击由两个形态共用。
 pub(crate) struct Skills {
     pub basic: Option<Action>,
@@ -641,10 +610,29 @@ pub(crate) fn install_with_rules(
     }
     scene.set_insert_ability_priority(FOLLOW.name(), InsertAbilityPriority::Attack);
     talent(scene, r);
-    if skills.basic.is_some() {
-        automatic(scene, r)?;
+    let back = skills.basic.is_none();
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    scene.register_blast(
+        ULT,
+        Element::Imaginary,
+        generated_ai::ULT_WEIGHTS,
+        back,
+        SingleAttackScoring::MidHealthStrong,
+    );
+    if back {
+        scene.auto_precheck(&[], &[ULT], true);
+    } else {
+        generated_ai::install(scene, BASIC, SKILL, ULT, Element::Imaginary);
+        // 两份 OnStack 均检查 AvatarRankConfig 130402 的 Trigger.Hash 523552506。
+        scene.auto_heal(
+            SKILL,
+            AutoHeal::ReinforceShield {
+                key: SHIELD,
+                mute: b.eidolons >= 2,
+                row: r.shield_row,
+            },
+        );
     }
-    scene.prefer_strong_enemy(ULT.name(), CRIT.name());
     let mut actions = vec![Action {
         id: SKILL.into(),
         kind: ActionKind::Skill,

@@ -1,5 +1,6 @@
 //! 4.8.0 S2 后台刃 120502。1d1c113d0 的 GridFightRoleStar、BackBESkillConfig、
 //! BackRoleRank、RankAttachment 和 BattleEvent_GridFight_S2_Ren_00 的 Ability、Config。
+mod generated_ai;
 use crate::{
     content::characters::{
         destruction::blade::{
@@ -415,6 +416,7 @@ pub(crate) fn install(
         .set_insert_ability_priority(RECOVER.name(), InsertAbilityPriority::RecoverSelf)
         .permission = InsertPermission::Alive;
     scene.set_automatic();
+    generated_ai::install(scene, BASIC, crate::elements::Element::Wind, ULT);
     scene.set_trigger_only_ultimate();
     for action in actions(input, i, scene.unit().max_energy) {
         scene.add_action(action);

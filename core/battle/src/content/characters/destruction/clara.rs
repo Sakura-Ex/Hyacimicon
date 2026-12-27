@@ -2,6 +2,7 @@
 //!
 //! 4.8.0（1d1c113d0） Avatar_Klara_00_Ability，AvatarSkillConfig 110701–04/07，
 //! AvatarRankConfig 110701–06，AvatarSkillTreeConfig 1107101–03。
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, skill_growth_steps as growth},
     content::prelude::*,
@@ -295,17 +296,8 @@ fn reactions(input: &CharacterBuild, on_invalid: CounterFallback) -> Vec<Effect>
 /// 战技取固定 20 分，加上战技点分的 30% 和反击标记分的 50%。
 /// 标记数为三时取第二段右端点，四名起使用第三段。S2 前台的专用组为空，沿用本体。
 fn automatic(scene: &mut CharacterSetup<'_>) {
-    scene.prefer_common_attack(BASIC, Element::Physical, [40, 30], false);
-    scene.auto_marked_attack(
-        SKILL,
-        AutoMarkedAttack {
-            coverage: None,
-            attack: BASIC.into(),
-            modifier: MARK.into(),
-            by_sp: vec![20., 35., 50., 80., 170.],
-            by_count: vec![0., 25., 50., 75., 75., 100.],
-        },
-    );
+    generated_ai::install(scene, BASIC, SKILL, Element::Physical);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
 }
 
 /// 安装 1107 的基础技能、行迹与星魂。

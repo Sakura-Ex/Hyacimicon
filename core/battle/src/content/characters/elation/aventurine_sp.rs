@@ -4,6 +4,7 @@
 //! 4.8.0（1d1c113d0）对应 AvatarSkillConfig 151301–151304、151307、151320–151321
 //! 和 Avatar_AventurineW_00_Ability。
 pub(crate) mod assembly;
+mod generated_ai;
 use crate::{
     content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps},
     content::prelude::*,
@@ -348,7 +349,7 @@ pub(crate) fn install(
         );
     }
     scene.set_actions(actions);
-    scene.prefer_common_attack(BASIC, Element::Quantum, [60, 0], false);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+    generated_ai::install(scene, BASIC, SKILL, Element::Quantum);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     Ok(())
 }

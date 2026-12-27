@@ -1,4 +1,5 @@
 //! 普攻与战技仍接受手动主目标。后台战技按生命上限重选老主顾，追击只消费一次额度。
+mod generated_ai;
 use super::*;
 
 /// 构造零消耗动作，普攻、战技和终结技在各自入口补充收支。
@@ -260,10 +261,66 @@ pub(super) fn install(
                 hit(b, AbilityTarget, AttackType::Direct, basic, 10.),
             )
         });
+        generated_ai::install(scene, BASIC, SKILL);
+        // 普攻预检在 50 至 93.75 分之间。战技三点时 40，四点时 100。
+        scene.auto_blast_attack(
+            SKILL,
+            AutoBlastAttack {
+                attack: BASIC.into(),
+                precheck: Some(
+                    [generated_ai::BASIC_PRE, [0, 0, 0]].map(|weights| BlastScoring {
+                        element: Element::Quantum,
+                        weights,
+                        single: SingleAttackScoring::Health,
+                        prefer_lowest_hp: false,
+                    }),
+                ),
+                // 普攻固定余量为 65，双方平移 15 分。
+                by_sp: generated_ai::BY_SP.to_vec(),
+            },
+        );
+        scene.register_blast(
+            BASIC,
+            Element::Quantum,
+            generated_ai::BASIC_WEIGHTS,
+            false,
+            SingleAttackScoring::HealthWithMark {
+                points: generated_ai::BASIC_MARK,
+            },
+        );
+        scene.register_blast(
+            SKILL,
+            Element::Quantum,
+            generated_ai::SKILL_WEIGHTS,
+            false,
+            SingleAttackScoring::HealthWithMark {
+                points: generated_ai::SKILL_MARK,
+            },
+        );
         scene.prefer_enemy(BASIC.name(), PATRON.name());
         scene.prefer_enemy(SKILL.name(), PATRON.name());
+        // 终结技的强度、生命和老主顾三项同比除以二十。
+        scene.prefer_enemy(ULTIMATE.name(), PATRON.name());
+        scene.register_blast(
+            ULTIMATE,
+            Element::Quantum,
+            generated_ai::ULT_WEIGHTS,
+            false,
+            SingleAttackScoring::MidHealthStrongMark {
+                points: generated_ai::ULT_MARK,
+            },
+        );
+    } else {
+        scene.register_blast(
+            ULTIMATE,
+            Element::Quantum,
+            generated_ai::BACK_ULT,
+            true,
+            SingleAttackScoring::MidHealthRaw,
+        );
     }
-    scene.prefer_strong_enemy(ULTIMATE.name(), PATRON.name());
+    scene.auto_precheck(&[], &[ULTIMATE], true);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     actions.extend([ultimate(b, kit), follow(b, kit)]);
     scene.set_actions(actions);
     Ok(())

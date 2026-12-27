@@ -1,4 +1,5 @@
 //! 托帕提供战技和终结技，账账持有独立行动轴。两种攻击入口共用负债证明和强化次数。
+mod generated_ai;
 // 4.8.0 @1d1c113d0，Avatar_Topaz_00_Ability 与 GridFight/4.7 同名技能及战斗事件。
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
@@ -396,7 +397,18 @@ pub(crate) fn install_kit(
         effects: numby(b, &r, false, back),
     }];
     scene.prefer_enemy(SKILL.name(), DEBT.name());
-    scene.prefer_common_attack(SKILL, Element::Fire, [10, 50], false);
+    scene.register_blast(
+        SKILL,
+        Element::Fire,
+        generated_ai::SKILL_WEIGHTS,
+        back,
+        SingleAttackScoring::HealthWithMark {
+            points: generated_ai::SKILL_MARK,
+        },
+    );
+    if back {
+        scene.auto_precheck(&[], &[SKILL], false);
+    }
     if !back {
         let basic = attack_hit(
             Element::Fire,
@@ -429,8 +441,34 @@ pub(crate) fn install_kit(
             effects: vec![CHARGES.set(n(if b.eidolons >= 6 { 3. } else { 2. }))],
         });
         scene.prefer_enemy(BASIC.name(), DEBT.name());
-        scene.prefer_common_attack(BASIC, Element::Fire, [40, 30], false);
-        scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+        generated_ai::install(scene, BASIC, SKILL);
+        scene.register_blast(
+            BASIC,
+            Element::Fire,
+            generated_ai::BASIC_WEIGHTS,
+            false,
+            SingleAttackScoring::HealthWithMark {
+                points: generated_ai::BASIC_MARK,
+            },
+        );
+        let score = |fixed, weights| BlastScoring {
+            element: Element::Fire,
+            weights,
+            prefer_lowest_hp: false,
+            single: SingleAttackScoring::HealthWithBase { fixed },
+        };
+        scene.auto_blast_attack(
+            SKILL,
+            AutoBlastAttack {
+                attack: BASIC.into(),
+                precheck: Some([
+                    score(generated_ai::BASIC_FIXED, generated_ai::BASIC_PRE),
+                    score(0, generated_ai::SKILL_PRE),
+                ]),
+                by_sp: generated_ai::BY_SP.to_vec(),
+            },
+        );
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     }
     scene.set_actions(actions);
     Ok(())

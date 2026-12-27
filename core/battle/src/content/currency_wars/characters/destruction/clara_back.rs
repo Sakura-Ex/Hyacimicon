@@ -1,6 +1,7 @@
 //! 克拉拉 S2 后台 110702。4.8.0（1d1c113d0）的 GridFightRoleStar、GridFightBackBESkillConfig、
 //! GridFightBackRoleRank、GridFightRankAttachment、GridFightClaraEnhance。
 //! 行为依据 BattleEvent_GridFight_S2_Klara_00_Ability.json，参数由同名 Config 绑定。
+mod generated_ai;
 use super::clara_front::Upgrades;
 use crate::{
     content::characters::{
@@ -235,8 +236,7 @@ pub(crate) fn install(
     }
     scene.set_variable(CHARGE, 0.)?;
     scene.set_automatic();
-    // 4.8 后台默认攻击只参与选敌，群攻仍覆盖全体敌人。
-    scene.prefer_common_attack(SKILL, Element::Physical, [0, 20], true);
+    generated_ai::install(scene, SKILL, Element::Physical);
     register(scene, MARK, status(vec![]))?;
     // Skill02 第四项是后台速度倍率，读取基本区后写入额外区。
     let mut passive = vec![PropertyChange {

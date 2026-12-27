@@ -325,6 +325,18 @@ pub(super) fn install(
         end_effects,
         remaining_resource: REMAINING.into(),
     };
+    scene
+        .form_attack(
+            form.entity_id,
+            BASIC,
+            BlastScoring {
+                element: Element::Physical,
+                single: SingleAttackScoring::HealthWithStrongPriority,
+                weights: super::generated_ai::FORM_WEIGHTS,
+                prefer_lowest_hp: false,
+            },
+        )
+        .advance_enemies = Some(GUARD_ACTION.into());
     scene.register_khaslana(
         form,
         GUARD_ACTION,

@@ -357,6 +357,35 @@ fn back_row_earns_ten_energy_on_natural_fuyuan_turn() {
 }
 
 #[test]
+fn current_fuyuan_charges_health_and_points_drive_auto_refresh() {
+    for (hp, points, expected) in [(501., 3, 4), (500., 3, 2), (1000., 4, 3)] {
+        let mut s = raw(Front, 1, 400.);
+        s.allies[1].initial_hp = hp;
+        s.ally_skill_points.initial = points;
+        let mut b = build(BASE);
+        b.technique = true;
+        let r = simulate(&setup(s, b, 1), 42).unwrap();
+        assert_eq!(r.ally_skill_points, expected);
+    }
+    for id in [BASE, S2] {
+        let mut s = raw(Front, 1, 400.);
+        s.ally_skill_points.initial = 1;
+        s.mechanics
+            .auto_profiles
+            .entry(A)
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        assert_eq!(
+            simulate(&setup(s, build(id), 1), 42)
+                .unwrap()
+                .ally_skill_points,
+            2
+        );
+    }
+}
+
+#[test]
 fn healing_trait_uses_membership_even_without_lingsha_or_hyacine() {
     for tier in [0, 2, 4, 6] {
         let mut s = raw(Front, 1, 100.);

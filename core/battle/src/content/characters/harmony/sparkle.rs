@@ -4,6 +4,7 @@
 //! AvatarSkillConfig 1130601 至 1130604、1130607、同组星魂及行迹。
 //! 幻相随花火计时，谜诡随各持有者计时。命中时按攻击者的谜诡和当前幻相层数计算额外易伤。
 
+mod generated_ai;
 use crate::content::characters::support::{change, grant, has, revoke, when};
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth},
@@ -386,22 +387,41 @@ fn ultimate(b: &CharacterBuild, mut extra: Vec<Effect>) -> Action {
 /// 强化版评分组为空。缺少权重时优先队友，再按输出标签和当前攻击力排序。
 fn targeting(scene: &mut CharacterSetup<'_>, team: &Team) -> Result<(), String> {
     let mut weights = std::collections::BTreeMap::new();
-    let mut draw = std::collections::BTreeMap::new();
+    let owner = scene.owner();
+    let mut draw = team.carry_weights(|id| id != owner);
+    if !team
+        .input
+        .scores
+        .iter()
+        .any(|(&id, s)| id != owner && s.carry_weight > 0.)
+    {
+        for (id, w) in &mut draw {
+            *w *= 1.
+                - team
+                    .input
+                    .scores
+                    .get(id)
+                    .and_then(|s| s.damage_need_no_crit)
+                    .unwrap_or(0.1);
+        }
+    }
+    let weighted = draw.values().any(|&w| w > 0.);
     for (i, unit) in scene.participants() {
         let score = team.input.scores.get(&unit.id).copied().unwrap_or_default();
         weights.insert(
             unit.id,
-            if i == scene.index() {
+            if weighted {
+                0.1
+            } else if i == scene.index() {
                 -1.
             } else {
                 score.damage_carry
             },
         );
-        draw.insert(unit.id, score.carry_weight);
     }
     scene.set_ally_preference(SKILL, weights, None);
-    if draw.values().any(|&w| w > 0.) {
-        scene.set_ally_random_bonus(SKILL, draw, 100.)?;
+    if weighted {
+        scene.set_ally_random_bonus(SKILL, draw, generated_ai::BONUS)?;
     }
     Ok(())
 }
@@ -417,8 +437,16 @@ pub(crate) fn install_with(
     statuses(scene, b)?;
     reactions(scene, b);
     targeting(scene, team)?;
-    scene.prefer_common_attack(BASIC, Element::Quantum, [20, 40], false);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+    generated_ai::install(scene, BASIC, SKILL, Element::Quantum).team_skill = Some((
+        BlastScoring {
+            element: Element::Quantum,
+            weights: generated_ai::BASIC_PRE,
+            single: SingleAttackScoring::Health,
+            prefer_lowest_hp: false,
+        },
+        generated_ai::TEAM_POINTS,
+    ));
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     let mut opening = vec![];
     if b.eidolons >= 1 {
         opening.push(grant(HASTE, SelfUnit));

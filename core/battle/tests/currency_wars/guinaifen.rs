@@ -374,3 +374,21 @@ fn mixed_team_replays_with_the_same_owners_in_either_install_order() {
         }
     }
 }
+
+#[test]
+fn low_health_elite_can_tie_the_skill_before_weakness_targeting() {
+    for id in [BASE, S2] {
+        for (points, left) in [(1, 2), (2, 3), (3, 2)] {
+            let mut s = scene(build(id), Front, 1, 1);
+            s.ally_skill_points.initial = points;
+            s.mechanics.elite_enemies.insert(F);
+            s.mechanics
+                .natural_weaknesses
+                .insert(F, vec![Element::Quantum]);
+            let foe = &mut s.waves[0][0];
+            foe.initial_hp = foe.stats.max_hp * 0.1;
+            foe.stats.toughness_broken = false;
+            assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+        }
+    }
+}

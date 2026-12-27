@@ -1,5 +1,6 @@
 //! 4.8.0 1d1c113d0，Avatar_Hanya_00_Ability 与 Avatar_Hanya_00_ComplexSkillAI。
 //! 承负按施放次数结算。战技伤害后挂印，秘技在首波挂印。
+mod generated_ai;
 use crate::content::characters::support::{grant as apply, has, when};
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth},
@@ -258,19 +259,35 @@ fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
     )
 }
 
+/// Add01_Hanya_BPSkill，按普通、精英和首领的强度取分。
+pub(crate) fn burden_score(back: bool) -> EnemyScore {
+    EnemyScore {
+        strength: generated_ai::STRENGTH,
+        unmarked_percent: Some(generated_ai::UNMARKED),
+        neighbors: [0.; 3],
+        modifier: BURDEN.into(),
+        ranges: vec![],
+        prefer_lowest_hp: back,
+        compare_basic: (!back).then_some(BlastScoring {
+            element: Element::Physical,
+            single: SingleAttackScoring::Health,
+            weights: generated_ai::BASIC_PRE,
+            prefer_lowest_hp: false,
+        }),
+    }
+}
+
 /// 登记两种形态的终结技选友、承负结算、天赋增伤和前两层星魂。
 pub(crate) fn common(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    team: &TeamBuild,
+    team: &Team,
     r: Rules,
 ) -> Result<(), String> {
-    let weights = team
-        .scores
-        .iter()
-        .map(|(id, s)| (*id, s.carry_weight))
-        .collect();
-    scene.set_ally_target(r.ultimate.name(), Some(weights));
+    let weights = team.carry_weights(|id| scene.line_row(id.index()) == Some(BattleRow::Front));
+    scene.set_ally_target(r.ultimate.name(), Some(Default::default()));
+    scene.set_ally_random_bonus(r.ultimate, weights, generated_ai::BONUS)?;
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     status(scene, BURDEN, vec![], None)?;
     status(scene, CURRENT_TURN, vec![], Some(1))?;
     scene.add_trigger(trigger(
@@ -418,7 +435,7 @@ pub(crate) fn common(
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    team: &TeamBuild,
+    team: &Team,
 ) -> Result<(), String> {
     let e3 = u8::from(input.eidolons >= 3);
     let e5 = 2 * u8::from(input.eidolons >= 5);
@@ -486,10 +503,18 @@ pub(crate) fn install(
             }],
         );
     }
-    scene.prefer_strong_enemy(SKILL.name(), BURDEN.name());
-    // Skill01 优先承负（0.8），无印时按单攻（0.2）和物理弱点击破（0.1）选敌。
+    generated_ai::install(scene, BASIC, SKILL);
+    scene.set_enemy_score(SKILL, burden_score(false));
     scene.prefer_enemy(BASIC.name(), BURDEN.name());
-    scene.prefer_common_attack(BASIC, Element::Physical, [20, 10], false);
+    scene.register_blast(
+        BASIC,
+        Element::Physical,
+        generated_ai::BASIC_WEIGHTS,
+        false,
+        SingleAttackScoring::HealthWithMark {
+            points: generated_ai::BASIC_MARK,
+        },
+    );
     let mut basic = hit(
         input,
         AbilityTarget,

@@ -10,6 +10,30 @@ fn base(b: CharacterBuild, speed: f64) -> Scenario {
     s
 }
 #[test]
+fn automatic_field_yields_to_reserve_and_basic_targets_the_middle() {
+    let mut s = elation_scene(
+        vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)],
+        3,
+        true,
+    );
+    s.install_lineup_with_fixed_allies(&[elation_build(UnitId(0), 1502)], elation_team(1.))
+        .unwrap();
+    assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], 25);
+    s.ally_skill_points.initial = 1;
+    assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 0);
+    s.mechanics
+        .auto_profiles
+        .entry(UnitId(1))
+        .or_default()
+        .tags
+        .insert(AutoTag::AlwaysNeedsPoint);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 2);
+    for id in 2..=4 {
+        assert!(state(&r, UnitId(id)).hp < 100000.);
+    }
+}
+#[test]
 fn blast_uses_selected_center_and_awards_thirty_energy() {
     let s = base(elation_build(UnitId(0), 1502), 1.);
     let r = play(&s, &[(0, Basic, Some(UnitId(1)))]);

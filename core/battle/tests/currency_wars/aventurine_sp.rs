@@ -31,6 +31,35 @@ fn solo(b: CharacterBuild, speed: f64) -> Scenario {
 }
 
 #[test]
+fn auto_keeps_the_last_point_for_a_teammate_but_manual_can_spend_it() {
+    for id in [1513, 151302] {
+        let mut s = quantum_scene(
+            vec![(unit(UnitId(0), 100.), Front), (unit(UnitId(1), 1.), Front)],
+            2,
+        );
+        if id == 1513 {
+            s.mechanics.currency_wars.clear();
+        }
+        s.ally_skill_points.initial = 1;
+        s.mechanics.base_speed.insert(UnitId(0), 100.);
+        s.install_lineup_with_fixed_allies(&[build(id)], team(1.))
+            .unwrap();
+        // 赛季阿哈时刻速度为 101，让本人先动。
+        s.allies[0].stats.speed = 150.;
+        s.mechanics.base_speed.insert(UnitId(0), 150.);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 0);
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 2);
+        assert_eq!(play(&s, &[(0, Skill, None)]).ally_skill_points, 0);
+    }
+}
+
+#[test]
 fn basic_hits_only_the_selected_enemy_and_skill_hits_both() {
     let s = solo(build(1513), 1.);
     let r = play(&s, &[(0, Basic, Some(UnitId(2)))]);

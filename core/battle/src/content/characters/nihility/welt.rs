@@ -1,4 +1,5 @@
 //! 强化瓦尔特的基础动作、减速附伤与失重。每名敌人独立记录失重推条次数。
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
@@ -491,12 +492,26 @@ pub(crate) fn install_kit(
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     weightless(scene, b, &r, back)?;
     hits(scene, b, &r, wars, back)?;
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     if !back {
-        scene.prefer_common_attack(BASIC, Element::Imaginary, [40, 30], false);
-        if !wars {
-            scene.prefer_common_attack(SKILL, Element::Imaginary, [20, 30], false);
-        }
+        generated_ai::install(scene, BASIC, SKILL, Element::Imaginary);
+        scene.register_blast(
+            SKILL,
+            Element::Imaginary,
+            generated_ai::SKILL_WEIGHTS,
+            false,
+            SingleAttackScoring::HealthWithEnemyDpt,
+        );
+        scene.auto_blast_attack(
+            SKILL,
+            AutoBlastAttack {
+                attack: BASIC.into(),
+                precheck: None,
+                by_sp: generated_ai::BY_SP.to_vec(),
+            },
+        );
+    } else {
+        scene.auto_precheck(&[], &[], true);
     }
     scene.set_actions(actions(b, &r, wars, back));
     Ok(())

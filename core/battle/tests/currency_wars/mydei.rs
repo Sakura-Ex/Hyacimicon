@@ -500,3 +500,23 @@ fn mixed_replay_preserves_vendetta_and_rocket_state() {
     let run = |s: &Scenario| serde_json::to_value(simulate(s, 42).unwrap()).unwrap();
     assert_eq!(run(&s), run(&restored));
 }
+
+#[test]
+fn free_skill_needs_no_points_and_basic_priority_can_override_it() {
+    for id in [BASE, S2] {
+        for basic in [false, true] {
+            let mut s = raw(id, Front, 1);
+            if basic {
+                s.mechanics
+                    .auto_profiles
+                    .entry(MYDEI)
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::PreferBasic);
+            }
+            let s = install(s, build_at(MYDEI, id, Some(0.)));
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.ally_skill_points, u8::from(basic));
+        }
+    }
+}

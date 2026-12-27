@@ -2,6 +2,7 @@
 //!
 //! 星级参数取自 `TurnBasedGameData@1d1c113d0` 的 GridFightRoleStar 和
 //! GridFightBackBESkillConfig。事件沿用 4.7 目录下的 BattleEvent_GridFight_Origin_100502_00。
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n},
     content::prelude::*,
@@ -279,7 +280,7 @@ pub(crate) fn install(
     // 4.8 的 Base_GridFight_BE_DefaultAttack 偏好当前生命最低者，沿用默认选敌。
     // 两招均命中全体。满能量即进入自动终结技队列，按 DamageAfterHeal 排序。
     scene.set_automatic();
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
+    generated_ai::install(scene, SKILL, Element::Quantum);
     scene.add_action(attack(input, i, false, owner));
     scene.add_action(attack(input, i, true, owner));
     Ok(())

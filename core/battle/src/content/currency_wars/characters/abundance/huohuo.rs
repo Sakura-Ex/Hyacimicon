@@ -1,4 +1,5 @@
 //! 4.8.0 S2 121702 前后台面板与后台战斗事件 62515。技能参数按 GridFightBackBESkillConfig 星级读取。
+mod generated_ai;
 mod talents;
 
 use crate::{
@@ -10,7 +11,9 @@ use crate::{
 };
 use Target::{ContextTarget, EventTarget, SelfUnit};
 
+/// @ai Skill02
 const SKILL: ActionKey = ActionKey::new("huohuo.back.skill");
+/// @ai Skill03
 const ULT: ActionKey = ActionKey::new("huohuo.back.ultimate");
 const BURN: ModifierKey = ModifierKey::new("huohuo.back.spirit_burn");
 const ATK: ModifierKey = ModifierKey::new("huohuo.back.attack");
@@ -97,14 +100,11 @@ fn skill() -> Action {
         sp_cost: 0,
         sp_gain: 0,
         effects: vec![Effect::WithTargets {
-            selection: highest(Some(1)),
-            effects: vec![Effect::WithTargets {
-                selection: TargetSelection {
-                    area: TargetArea::ContextBlast,
-                    ..TargetSelection::new(TargetSide::Opposing)
-                },
-                effects: vec![apply(BURN, ContextTarget)],
-            }],
+            selection: TargetSelection {
+                area: TargetArea::Blast,
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![apply(BURN, ContextTarget)],
         }],
     }
 }
@@ -138,7 +138,7 @@ fn ultimate(input: &CharacterBuild) -> Action {
         effects: vec![apply(ATK, ContextTarget)],
     });
     Action {
-        id: ULT.into(),
+        id: generated_ai::ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         energy_cost: 140.,
         energy_gain: 5.,
@@ -215,7 +215,7 @@ fn burn(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Res
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    _team: &TeamBuild,
+    team: &Team,
 ) -> Result<(), String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
@@ -227,9 +227,9 @@ pub(crate) fn install(
         .set_panel_base(Some(front_base), Some(back_base), 1., 0.)
         .map_err(|_| "missing Huohuo panel")?;
     if scene.row() == BattleRow::Front {
-        return crate::content::characters::abundance::huohuo::install_front(scene, input);
+        return crate::content::characters::abundance::huohuo::install_front(scene, input, team);
     }
-    scene.set_automatic();
+    generated_ai::install(scene);
     // 后台倍率也作用于按速度白值计算的增益。无行动条的零速队友无需速度白值。
     if input.eidolons >= 1 {
         scene.prepare_ally_speeds();

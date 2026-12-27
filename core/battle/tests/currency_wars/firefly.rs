@@ -501,3 +501,38 @@ fn auto_blast_prefers_two_neighbors_until_an_edge_boss_takes_priority() {
         }
     }
 }
+
+#[test]
+fn automatic_basic_priority_overrides_skill_priority_in_both_forms() {
+    for id in [BASE, S2] {
+        for prefer_basic in [false, true] {
+            let mut s = raw(id == BASE);
+            // S2 首先释放开场终结技。
+            if id == S2 {
+                s.max_actions = 2;
+            }
+            s.ally_skill_points.initial = 1;
+            s.mechanics
+                .auto_profiles
+                .entry(PARTNER)
+                .or_default()
+                .tags
+                .insert(AutoTag::AlwaysNeedsPoint);
+            if prefer_basic {
+                s.mechanics
+                    .auto_profiles
+                    .entry(SAM)
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::PreferBasic);
+            }
+            let s = installed(s, build(id, 0.));
+            assert_eq!(
+                s.mechanics.ultimate_priority[&SAM],
+                if id == BASE { 10 } else { 20 }
+            );
+            let result = simulate(&s, 42).unwrap();
+            assert_eq!(result.ally_skill_points, if prefer_basic { 2 } else { 0 });
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! 娜塔莎 110502 后台。4.8.0 1d1c113d0 的 GridFightRoleStar、
 //! GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankSkillModify
 //! 和 BattleEvent_GridFight_S2_Natasha_00_Ability。
+mod generated_ai;
 mod rescue;
 
 use crate::{
@@ -246,7 +247,7 @@ pub(crate) fn install(
         0.,
     )?;
     scene.set_automatic();
-    scene.prefer_weak_break_blast(BASIC, Physical, true);
+    generated_ai::install(scene, BASIC, Physical);
     scene.scale_speed([1.6, 2., 2.4, 2.8][i]);
     scene.add_trigger(Trigger {
         subject: Some(scene.owner().into()),

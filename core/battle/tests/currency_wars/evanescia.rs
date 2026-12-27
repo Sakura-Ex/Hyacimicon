@@ -376,3 +376,21 @@ fn leaving_manifold_discards_unspent_overflow_on_both_rows() {
         }
     }
 }
+
+#[test]
+fn automatic_uses_row_priority_and_respects_basic_override() {
+    for (id, row, priority) in [(1505, Front, 30), (150502, Front, 30), (150502, Back, 20)] {
+        let mut s = solo(elation_build(UnitId(0), id), row, 3);
+        assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], priority);
+        if row == Front {
+            s.allies[0].initial_energy = 0.;
+            s.mechanics
+                .auto_profiles
+                .get_mut(&UnitId(0))
+                .unwrap()
+                .tags
+                .insert(AutoTag::PreferBasic);
+            assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 4);
+        }
+    }
+}

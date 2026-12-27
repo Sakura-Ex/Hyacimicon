@@ -457,3 +457,23 @@ fn robin_and_xueyi_preserve_karma_and_concerto_across_reversed_registration() {
     }
     close(enemy_loss(&a, 0), enemy_loss(&b, 0));
 }
+
+#[test]
+fn automatic_aria_respects_reserve_and_opening_state() {
+    for (id, reserve, expected) in [(BASE, true, 2), (BASE, false, 0), (S2, false, 2)] {
+        let mut s = raw(id == BASE);
+        s.ally_skill_points.initial = 1;
+        if reserve {
+            s.mechanics
+                .auto_profiles
+                .entry(ALLY)
+                .or_default()
+                .tags
+                .insert(AutoTag::AlwaysNeedsPoint);
+        }
+        s.install_lineup_with_fixed_allies(&[build_at(ROBIN, id, Some(0.))], TeamBuild::default())
+            .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, expected);
+    }
+}

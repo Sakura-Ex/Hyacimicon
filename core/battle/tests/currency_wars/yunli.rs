@@ -576,3 +576,22 @@ fn extra_cast_during_parry_does_not_start_a_new_turn() {
         close(enemy_loss(&r, 0), if extra { 1. } else { 0. });
     }
 }
+
+#[test]
+fn automatic_reserve_and_ultimate_order_follow_the_active_row() {
+    for id in [BASE, S2] {
+        let mut s = raw(Front, 3);
+        s.ally_skill_points.initial = 1;
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let s = install(s, build(id));
+        assert_eq!(s.mechanics.ultimate_priority[&YUNLI], 10);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 2);
+    }
+    let back = install(raw(Back, 3), build(S2));
+    assert_eq!(back.mechanics.ultimate_priority[&YUNLI], 50);
+}

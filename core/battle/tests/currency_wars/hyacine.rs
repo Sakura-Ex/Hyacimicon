@@ -91,6 +91,72 @@ fn basic_uses_hp_and_does_not_summon() {
         .any(|u| u.id == ica(&s) && u.alive && !u.absent));
 }
 #[test]
+fn automatic_summons_then_compares_team_reserve_and_remaining_points() {
+    for id in [1409, 140902] {
+        for (initial, reserve, left) in [(2, false, 2), (3, false, 1), (3, true, 3)] {
+            let mut s = install(raw(Front), build(id));
+            s.ally_skill_points.initial = initial;
+            s.max_actions = 10;
+            s.max_av = 201.;
+            if reserve {
+                s.mechanics
+                    .auto_profiles
+                    .entry(ALLY_A)
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::AdvancedReserve);
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.ally_skill_points, left, "{id} {initial} {reserve}");
+        }
+    }
+}
+
+#[test]
+fn advanced_reserve_yields_to_control_or_a_patient_below_half_hp() {
+    for (control, cost, left) in [(false, 0.5, 3), (false, 0.51, 1), (true, 0., 1)] {
+        let mut s = base();
+        s.mechanics
+            .auto_profiles
+            .entry(ALLY_A)
+            .or_default()
+            .tags
+            .insert(AutoTag::AdvancedReserve);
+        // 隔离小伊卡在扣血后立即触发的治疗。
+        s.allies[1].stats.incoming_healing_bonus = -1.;
+        let effect = if control {
+            timed_status(
+                &mut s,
+                "auto_control",
+                StatusKind::Control,
+                3,
+                &[],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap()
+        } else {
+            Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: cost },
+                minimum_hp: 1.,
+                target: Target::SelfUnit,
+            }
+        };
+        let mut t = Trigger::new(ALLY_A, BattleEvent::TurnEnd, vec![effect]);
+        t.subject = Some(HYACINE.into());
+        t.uses = 1;
+        s.mechanics.register_trigger(t);
+        s.max_actions = 10;
+        s.max_av = 201.;
+        assert_eq!(
+            simulate(&s, 42).unwrap().ally_skill_points,
+            left,
+            "{control} {cost}"
+        );
+    }
+}
+
+#[test]
 fn first_skill_heals_each_ally_summons_once_and_grants_75() {
     let mut s = raw(Front);
     s.allies[1].initial_hp = 300.;

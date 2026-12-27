@@ -219,6 +219,13 @@ fn a_teammates_identically_named_skill_routes_each_event_at_its_own_scope() {
         .unwrap()
         .id
         .clone();
+    // 下方用同名测试动作替换克拉拉战技，同时撤下原战技的自动预检。
+    s.mechanics
+        .auto_profiles
+        .get_mut(&UnitId(0))
+        .unwrap()
+        .checked_skills
+        .clear();
     for groups in [1, 2] {
         let mut skill = action(&id, Vec::new());
         skill.kind = Skill;

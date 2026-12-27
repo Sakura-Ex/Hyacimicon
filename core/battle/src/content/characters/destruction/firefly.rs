@@ -2,6 +2,7 @@
 //! AvatarSkillConfig 1131001–09、AvatarSkillTreeConfig 11310101–03 与 AvatarRankConfig 1131001–06。
 //! 本体用独立倒计时退出完全燃烧。玩法前台沿用强化攻击和星魂，另行提供终结技。
 mod actions;
+mod generated_ai;
 mod talent;
 
 use crate::{
@@ -126,6 +127,7 @@ pub(crate) fn install_with(
     rules: Option<&Rules>,
 ) -> Result<(), String> {
     talent::install(scene, b, rules.is_some())?;
+    scene.auto_precheck(&[ENHANCED_SKILL], &[ENHANCED_BASIC, ENHANCED_SKILL], true);
     let mut list = Vec::new();
     if rules.is_none() {
         for key in [BASIC, SKILL, ULTIMATE, ENHANCED_BASIC, ENHANCED_SKILL] {
@@ -137,20 +139,21 @@ pub(crate) fn install_with(
                 return Err(format!("conflicting Firefly action {}", key.name()));
             }
         }
-        scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
+        generated_ai::install(scene, BASIC, SKILL);
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
         for key in [SKILL, BASIC] {
-            scene.prefer_weighted_blast(key, Element::Fire, [100, 0, 0]);
+            scene.prefer_weighted_blast(key, Element::Fire, generated_ai::DIRECT);
         }
         list.extend(actions::normal(b));
     }
     // Avatar_Sam_00_ComplexSkillAI 的三种单攻共用 BasePp_Sam_SingleAttack。
-    scene.prefer_weighted_blast(ENHANCED_BASIC, Element::Fire, [100, 0, 0]);
+    scene.prefer_weighted_blast(ENHANCED_BASIC, Element::Fire, generated_ai::DIRECT);
     // Skill21Groups 先按强度、弱点和邻位评分，LockWeakness 再压低锁韧目标的优先级。
     let enhanced_skill = actions::enhanced(b, rules, true);
     scene.score_enemy_attack(
         &enhanced_skill,
         Element::Fire,
-        [100, 0, 0],
+        generated_ai::IMPLANT,
         SingleAttackScoring::ImplantBlast,
     );
     list.push(enhanced_skill);

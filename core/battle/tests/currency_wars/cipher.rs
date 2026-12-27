@@ -41,6 +41,19 @@ fn tally(r: &BattleResult) -> f64 {
 }
 
 #[test]
+fn auto_uses_skill_at_four_points_and_prioritizes_the_patron() {
+    for (points, left) in [(3, 4), (4, 3)] {
+        let mut s = raw(Front, 3);
+        s.waves[0][1].stats.max_hp = 120000.;
+        s.ally_skill_points.initial = points;
+        let s = install(s, build(BASE), 0);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, left);
+        assert!(enemy_loss(&r, 1) > enemy_loss(&r, 0));
+        assert!(enemy_loss(&r, 1) > enemy_loss(&r, 2));
+    }
+}
+#[test]
 fn manual_skill_moves_patron_before_blast_but_basic_does_not() {
     for id in [BASE, S2] {
         let mut s = raw(Front, 3);

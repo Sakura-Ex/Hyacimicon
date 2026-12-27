@@ -612,6 +612,24 @@ fn field_refresh_does_not_compound_hp_and_expires_after_three_turns() {
 }
 
 #[test]
+fn automatic_matrix_yields_to_emergency_healing_but_ignores_advanced_reserve() {
+    for id in [1208, 120802] {
+        let mut s = setup(raw(Front, 1), build(id));
+        assert_eq!(s.mechanics.ultimate_priority[&FU_XUAN], 50);
+        s.ally_skill_points.initial = 1;
+        s.mechanics
+            .auto_profiles
+            .entry(ALLY_A)
+            .or_default()
+            .tags
+            .extend([AutoTag::AdvancedReserve, AutoTag::HealingSkill]);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 0);
+        s.allies[1].initial_hp = 400.;
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 2);
+        assert_eq!(play(&s, &[(0, Skill, None)]).ally_skill_points, 0);
+    }
+}
+#[test]
 fn automatic_recast_after_two_basics_keeps_field_energy() {
     let mut b = build(1208);
     b.traces.b1 = true;

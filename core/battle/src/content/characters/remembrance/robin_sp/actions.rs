@@ -1,4 +1,5 @@
 //! 注册角色与乐手的动作。终结技将行动提前、回能和嘉宾身份交给同一位队友。
+mod generated_ai;
 use super::*;
 
 fn hit(b: &CharacterBuild, target: Target, ratio: f64, toughness: bool) -> Vec<Effect> {
@@ -207,7 +208,18 @@ pub(super) fn install(
             energy_gain: 20.,
             effects,
         });
-        scene.prefer_common_attack(BASIC, Element::Wind, [30, 30], false);
+        generated_ai::install(scene, BASIC, SKILL);
+        scene.register_blast(
+            BASIC,
+            Element::Wind,
+            generated_ai::BASIC_WEIGHTS,
+            false,
+            SingleAttackScoring::HealthWithBase {
+                fixed: generated_ai::BASIC_FIXED,
+            },
+        );
+    } else {
+        scene.auto_precheck(&[], &[], true);
     }
     let mut ult = ultimate(t);
     if b.eidolons >= 6 {
@@ -230,8 +242,19 @@ pub(super) fn install(
         .collect();
     scene.target_other_character(ULTIMATE, t.wars);
     scene.set_ally_preference(ULTIMATE, weights, None);
-    scene.auto_charge_advance(ULTIMATE, t.wars, (b.eidolons >= 6).then_some(AI_LOCK));
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::AddSp);
+    let draw = team.carry_weights(|id| id != b.owner);
+    if draw.values().any(|w| *w > 0.) {
+        scene.set_ally_random_bonus(ULTIMATE, draw, generated_ai::BONUS)?;
+    }
+    scene.auto_charge_advance(
+        ULTIMATE,
+        t.wars,
+        (b.eidolons >= 6 && !t.back).then_some(AI_LOCK),
+    );
+    if t.back && b.eidolons >= 6 {
+        scene.ally_score_modifier(ULTIMATE, AI_LOCK, 0., generated_ai::LOCK_RATE);
+    }
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.set_actions(list);
     Ok(())
 }

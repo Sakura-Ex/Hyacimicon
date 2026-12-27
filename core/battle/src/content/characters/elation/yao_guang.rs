@@ -1,5 +1,6 @@
 //! 爻光的结界与额外阿哈时刻在组装时登记。大吉大利在一组攻击完成后选取仍存活的受击者。
 pub(crate) mod assembly;
+mod generated_ai;
 use crate::model::performers::{registration::*, Additional, AttackBonus, Panel, Values};
 use crate::{
     content::characters::{
@@ -445,8 +446,25 @@ pub(crate) fn install(
     if let Some(amount) = skills.field_gain {
         field.push(Effect::GainPunchlines { amount });
     }
-
+    // 结界存在时 CheckCasterBuff 乘零，消失后战技重新优先，仍须检查留点。
     scene.auto_skip_with_modifier(SKILL.name(), FIELD.name());
+    let basic_key = BASIC;
+    let back = scene.row() == BattleRow::Back;
+    if back {
+        scene.auto_precheck(&[], &[basic_key], true);
+    } else {
+        generated_ai::install(scene, basic_key, SKILL);
+    }
+    scene.register_blast(
+        basic_key,
+        Element::Physical,
+        generated_ai::BASIC_WEIGHTS,
+        back,
+        SingleAttackScoring::HealthWithNeighborFactor {
+            strength: generated_ai::STRENGTH,
+        },
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     if skills.opening_field {
         scene.add_opening(
             priority::EnterBattle::CharacterInsert,

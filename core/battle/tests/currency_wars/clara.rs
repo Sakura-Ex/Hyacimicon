@@ -1053,6 +1053,24 @@ fn only_currency_wars_retargets_a_counter_when_the_attacker_dies() {
 }
 
 #[test]
+fn auto_reserves_points_only_for_paid_skills_and_orders_ultimates_by_form() {
+    for (id, row, priority) in [(1107, Front, 10), (110702, Front, 10), (110702, Back, 20)] {
+        let mut s = scene(build(id), row);
+        s.ally_skill_points.initial = 3;
+        assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], priority);
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AdvancedReserve);
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!(result.ally_skill_points, if row == Front { 4 } else { 3 });
+        assert!(state(&result, UnitId(0)).energy > 0.);
+    }
+}
+
+#[test]
 fn auto_compares_unmarked_and_marked_attacks_at_the_last_skill_point() {
     for id in [1107, 110702] {
         for (sp, marked, after) in [(1, false, 2), (1, true, 0), (3, false, 2)] {

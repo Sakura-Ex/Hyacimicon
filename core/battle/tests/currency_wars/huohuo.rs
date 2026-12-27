@@ -618,21 +618,66 @@ fn technique_reduces_enemy_attack_for_two_turns() {
 }
 
 #[test]
+fn auto_centers_healing_between_two_injured_allies_even_with_a_different_carry() {
+    let mut s = raw(Front, 1);
+    s.mechanics.currency_wars.clear();
+    for i in [0, 2] {
+        s.allies[i].stats.max_hp = 3000.;
+        s.allies[i].initial_hp = 300.;
+    }
+    let mut team = TeamBuild::default();
+    team.scores.insert(
+        ALLY_C,
+        AllyScore {
+            carry_weight: 1.,
+            ..Default::default()
+        },
+    );
+    s.install_lineup_with_fixed_allies(&[build(1217)], team)
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    for i in [ALLY_A, ALLY_C] {
+        close(state(&r, i).hp, 1004.);
+    }
+}
+
+#[test]
+fn back_burn_prefers_an_elite_over_a_healthier_normal_enemy() {
+    let mut s = scene(build(121702), Back, 4);
+    s.mechanics.elite_enemies.insert(UnitId(7));
+    s.waves[0][3].initial_hp = 50000.;
+    let r = simulate(&s, 42).unwrap();
+    for i in 4..8 {
+        assert_eq!(
+            state(&r, UnitId(i))
+                .modifiers
+                .iter()
+                .any(|m| m.id == "huohuo.back.spirit_burn"),
+            i >= 6
+        );
+    }
+}
+
+#[test]
 fn active_provision_saves_a_skill_point_on_auto_but_allows_manual_refresh() {
     let mut b = build(1217);
     b.traces.b1 = true;
     let mut s = scene(b, Front, 1);
-    let r = simulate(&s, 42).unwrap();
-    assert_eq!(r.ally_skill_points, 4);
+    for (points, left) in [(1, 2), (2, 3), (3, 2)] {
+        s.ally_skill_points.initial = points;
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+    }
     let r = play(&s, &[(3, Skill, Some(ALLY_B))]);
     assert_eq!(r.ally_skill_points, 2);
     close(
         state(&r, HUOHUO).dynamic_values[&"huohuo.divine_turns".into()],
         3.,
     );
+    s.ally_skill_points.initial = 1;
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    assert_eq!(r.ally_skill_points, 3);
+    // 第二次行动时禳命已经失效，重新施放战技。
+    assert_eq!(r.ally_skill_points, 1);
 }
 
 #[test]
@@ -838,6 +883,94 @@ fn ultimate_buffs_the_garmentmaker_but_restores_shared_energy_once() {
                 .modifiers
                 .iter()
                 .any(|m| m.id == "huohuo.attack"));
+        }
+    }
+}
+
+#[test]
+fn generated_rules_bind_healer_and_ultimate_in_all_forms() {
+    for (id, row) in [(1217, Front), (121702, Front), (121702, Back)] {
+        let s = scene(build(id), row, 1);
+        let profile = &s.mechanics.auto_profiles[&HUOHUO];
+        assert!(profile.tags.contains(&AutoTag::HealingSkill));
+        assert!(profile.wait_for_opening_buff);
+        assert_eq!(s.mechanics.ultimate_priority[&HUOHUO], 70);
+        if row == Front {
+            assert!(profile.checked_skills.contains("huohuo.skill"));
+            assert_eq!(
+                s.mechanics.break_blast_targets[&HUOHUO]["huohuo.basic"].weights,
+                [25, 50, 0]
+            );
+        } else {
+            assert!(profile.checked_skills.is_empty());
+            assert_eq!(
+                s.mechanics.break_blast_targets[&HUOHUO]["huohuo.back.skill"].weights,
+                [10, 10, 0]
+            );
+        }
+    }
+}
+
+#[test]
+fn back_skill_uses_buff_curve_then_current_hp_on_a_tie() {
+    for n in [0, 1, 5, 6] {
+        let mut s = raw(Back, 4);
+        s.waves[0][0].initial_hp = 50000.;
+        // 敌人先加增益，下一次行动晚于速度 160 的后台藿藿。
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][3].initial_hp = 90000.;
+        for i in [1, 2] {
+            s.waves[0][i].initial_hp = 10000.;
+        }
+        let effects = (0..n)
+            .map(|i| {
+                timed_status(
+                    &mut s,
+                    &format!("buff{i}"),
+                    StatusKind::Buff,
+                    10,
+                    &[],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap()
+            })
+            .collect();
+        s.waves[0][0].actions = vec![action("buff", effects)];
+        s.max_actions = 2;
+        let r = simulate(&install(s, build(121702)), 42).unwrap();
+        for i in 4..8 {
+            assert_eq!(
+                state(&r, UnitId(i))
+                    .modifiers
+                    .iter()
+                    .any(|m| m.id == "huohuo.back.spirit_burn"),
+                if n == 0 { i >= 6 } else { i < 6 },
+                "{n} buffs, slot {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn huohuo_healing_tag_changes_jades_last_point_decision_in_all_forms() {
+    for (id, row) in [(1217, Front), (121702, Front), (121702, Back)] {
+        for (hp, remaining) in [(499., 2), (500., 0)] {
+            let mut s = raw(row, 1);
+            if id == 1217 {
+                s.mechanics.currency_wars.clear();
+            }
+            s.allies[0].stats.speed = 300.;
+            s.mechanics.base_speed.insert(ALLY_A, 300.);
+            // 后台藿藿在翡翠回合开始时先治疗 165，比较选招时的 499 和 500。
+            s.allies[1].initial_hp = hp - if row == Back { 165. } else { 0. };
+            s.ally_skill_points.initial = 1;
+            let jade = super::build_at(ALLY_A, if id == 1217 { 1314 } else { 131402 }, Some(0.));
+            s.install_lineup_with_fixed_allies(&[jade, build(id)], TeamBuild::default())
+                .unwrap();
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, ALLY_B).hp, hp);
+            assert_eq!(r.ally_skill_points, remaining, "{id} {row:?} {hp}");
         }
     }
 }

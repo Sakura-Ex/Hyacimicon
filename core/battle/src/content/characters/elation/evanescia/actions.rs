@@ -1,4 +1,5 @@
 //! 绯英的选敌与伤害结算。终结技逐段重选存活目标，所有段共用施放时的增幅。
+mod generated_ai;
 use super::*;
 use crate::model::performers::{registration::SpecialAttack, AttackContext, SkillAttack};
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
@@ -134,17 +135,28 @@ impl Evanescia {
             scene.register_blast(
                 BASIC,
                 Physical,
-                [30, 30, 0],
+                generated_ai::BASIC_WEIGHTS,
                 false,
-                SingleAttackScoring::Health,
+                SingleAttackScoring::HealthWithBase {
+                    fixed: generated_ai::BASIC_FIXED,
+                },
             );
+        }
+        if self.back {
+            scene.auto_precheck(&[], &[SKILL], true);
+            scene.set_auto_ultimate_priority(generated_ai::BACK_PRIORITY);
+        } else {
+            generated_ai::install(scene, BASIC, SKILL);
+            scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
         }
         scene.register_blast(
             SKILL,
             Physical,
-            [0, 50, 7],
-            false,
-            SingleAttackScoring::HealthWithNeighborFactor { strength: 200 },
+            generated_ai::SKILL_WEIGHTS,
+            self.back,
+            SingleAttackScoring::HealthWithNeighborFactor {
+                strength: generated_ai::STRENGTH,
+            },
         );
         actions.extend([
             action(

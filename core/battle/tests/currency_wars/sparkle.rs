@@ -579,3 +579,35 @@ fn the_free_skill_counts_actual_point_losses_from_cost_and_effect_together() {
         assert_eq!(r.ally_skill_points, expected, "cost {cost} change {change}");
     }
 }
+
+#[test]
+fn crit_weight_excludes_a_noncrit_carry_from_the_draw() {
+    for id in [1306, 130602] {
+        let mut s = stage(id == 1306);
+        let mut team = TeamBuild::default();
+        for (i, carry, no_crit) in [(1, 100., 1.), (2, 10., 0.)] {
+            team.scores.insert(
+                UnitId(i),
+                AllyScore {
+                    damage_carry: carry,
+                    damage_need_no_crit: Some(no_crit),
+                    ..Default::default()
+                },
+            );
+        }
+        s.install_lineup_with_fixed_allies(&[build_at(SPARKLE, id, Some(0.))], team)
+            .unwrap();
+        for seed in 0..4 {
+            let r = simulate(&s, seed).unwrap();
+            assert!(state(&r, UnitId(2))
+                .modifiers
+                .iter()
+                .any(|m| m.id == "sparkle.dream"));
+        }
+        let r = play(&s, &[(0, Skill, Some(UnitId(1)))]);
+        assert!(state(&r, UnitId(1))
+            .modifiers
+            .iter()
+            .any(|m| m.id == "sparkle.dream"));
+    }
+}

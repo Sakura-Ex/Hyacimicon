@@ -4,6 +4,7 @@ use crate::model::*;
 mod aha;
 mod aha_debt;
 mod ashveil;
+mod automatic;
 mod blade;
 mod elation;
 mod elation_support;

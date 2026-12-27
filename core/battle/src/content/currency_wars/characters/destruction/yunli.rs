@@ -4,6 +4,7 @@
 //! 和 GridFightBackRoleRank。攻击及回能顺序按 BattleEvent_GridFight_S2_Yunli_00_Ability
 //! 执行，技能参数由同名战斗事件配置绑定。
 
+mod generated_ai;
 use crate::{
     content::characters::{
         destruction::yunli::{blast, cull},
@@ -291,7 +292,7 @@ pub(crate) fn install(
     scene.set_inactive_turns();
     scene.set_variable(CHARGE, 1.)?;
     scene.set_insert_ability_priority(COUNTER.name(), InsertAbilityPriority::Attack);
-    scene.prefer_common_attack(ULTIMATE, Element::Physical, [0, 20], true);
+    generated_ai::install(scene, ULTIMATE, Element::Physical);
     let ranks = u8::from(b.eidolons >= 3) + u8::from(b.eidolons >= 5);
     scene.add_team_multiplier(0.08 * f64::from(ranks), 0.);
     passives(scene, b)?;

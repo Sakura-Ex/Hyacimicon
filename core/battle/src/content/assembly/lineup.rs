@@ -227,6 +227,8 @@ pub struct AllyScore {
     pub damage_carry: f64,
     /// 角色 AI 的 DamageNeedAttack 标签，指定时须有限且非负，缺省值由具体选人规则提供。
     pub damage_need_attack: Option<f64>,
+    /// DamageNeedNoCrit，取 0 至 1。花火按其补数计算暴击收益权重。
+    pub damage_need_no_crit: Option<f64>,
 }
 
 /// 运营层为绯英选定的幻月游戏进度。每场按一种规则计算终结技倍率。
@@ -319,6 +321,8 @@ pub(crate) struct Team {
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
     pub elements: BTreeMap<UnitId, Element>,
+    /// 参战角色的赛季 DamageCarry 覆盖值。缺省时保留未知。
+    pub damage_carry: BTreeMap<UnitId, Option<f64>>,
     /// 参战角色星级与基础击破面板。
     pub stars: BTreeMap<UnitId, u8>,
     pub break_profiles: BTreeMap<UnitId, BreakDamage>,
@@ -331,6 +335,47 @@ pub(crate) struct Team {
 }
 
 impl Team {
+    /// PowerOfDamageCarry 为 2 的抽选。先用完整抽样权重，其次用同一来源的标签。
+    pub(crate) fn carry_weights(&self, eligible: impl Fn(UnitId) -> bool) -> BTreeMap<UnitId, f64> {
+        let scores = &self.input.scores;
+        if scores
+            .iter()
+            .any(|(&id, s)| eligible(id) && s.carry_weight > 0.)
+        {
+            return scores
+                .iter()
+                .filter(|(id, _)| eligible(**id))
+                .map(|(&id, s)| (id, s.carry_weight.max(0.)))
+                .collect();
+        }
+        let supplied = scores.keys().any(|&id| eligible(id));
+        let tags = self
+            .damage_carry
+            .iter()
+            .filter(|(id, _)| eligible(**id))
+            .map(|(&id, &value)| {
+                (
+                    id,
+                    if supplied {
+                        scores.get(&id).map(|s| s.damage_carry)
+                    } else {
+                        value
+                    },
+                )
+            });
+        let Some(max) = tags
+            .clone()
+            .try_fold(0.0_f64, |max, (_, v)| Some(max.max(v?)))
+        else {
+            return Default::default();
+        };
+        if max <= 0. {
+            return Default::default();
+        }
+        tags.filter_map(|(id, v)| Some((id, (v?.max(0.) / max).powi(2))))
+            .collect()
+    }
+
     /// 按本体编号检查留场角色是否达到指定星魂，适用于本体和玩法形态。
     pub(crate) fn has_eidolon(&self, base: u32, rank: u8) -> bool {
         self.ranks.iter().any(|&(id, n)| id == base && n >= rank)
@@ -614,6 +659,7 @@ impl Scenario {
             ranks: Vec::new(),
             input,
             elements: BTreeMap::new(),
+            damage_carry: BTreeMap::new(),
             stars: BTreeMap::new(),
             break_profiles: BTreeMap::new(),
             paths: BTreeMap::new(),
@@ -629,6 +675,9 @@ impl Scenario {
                 || !score.carry_weight.is_finite()
                 || !score.max_skill_tag_weight.is_finite()
                 || !score.damage_carry.is_finite()
+                || score
+                    .damage_need_no_crit
+                    .is_some_and(|x| !(0.0..=1.0).contains(&x))
                 || score
                     .damage_need_attack
                     .is_some_and(|x| !x.is_finite() || x < 0.)
@@ -757,6 +806,13 @@ impl Scenario {
             if !scene.is_participant(index) {
                 continue;
             }
+            let owner = scene.allies[index].id;
+            // 反向站位的后台角色按实际出战的本体读取标签。
+            let tag = registered
+                .iter()
+                .find(|(i, _, _)| *i == index)
+                .and_then(|(_, _, reg)| super::automatic::season_damage_carry(reg.id));
+            team.damage_carry.insert(owner, tag);
             for item in items(index) {
                 let guard = locked.get_or_insert_with(|| EquipmentLineup::capture(scene));
                 equip(scene, index, item)?;
@@ -784,6 +840,8 @@ impl Scenario {
             team.base_ids.insert(build.owner, reg.base_id);
             team.ranks.push((reg.base_id, build.eidolons));
             scene.prepare_character(i, build, reg)?;
+            let row = scene.mechanics.ally_row(i);
+            super::automatic::register_tags(&mut scene.mechanics, build, reg, row);
             // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
             let points = &mut scene.ally_skill_points;
             points.maximum = points
@@ -825,6 +883,16 @@ impl Scenario {
         crate::content::currency_wars::break_trait::install(scene, &team)?;
         team.install_global_skills(scene, &slots)?;
         scene.install_team_moment(moment)?;
+        for (&owner, &season) in &team.damage_carry {
+            let score = team.input.scores.get(&owner);
+            let profile = scene.mechanics.auto_profiles.entry(owner).or_default();
+            profile.power_weight = score.map(|s| s.carry_weight);
+            profile.elation_path = team.paths.get(&owner).map(|p| *p == CharacterPath::Elation);
+            profile.damage_carry = score.map(|s| s.damage_carry).or(season);
+            profile.skill_weight = score.map(|s| s.max_skill_tag_weight);
+            profile.eidolons = slots[owner.index()].map(|b| b.eidolons);
+        }
+        super::automatic::register_target_flags(&mut scene.mechanics);
         after_install.finish_listeners(&mut scene.mechanics.triggers)?;
         scene.validate_lineup_ids()?;
         scene.finish_memosprite_panels(first_sprite);

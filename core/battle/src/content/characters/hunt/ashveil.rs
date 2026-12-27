@@ -1,5 +1,6 @@
 //! 本体 1504。4.8.0 TurnBasedGameData@1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
 //! AvatarSkillTreeConfig 和 Avatar_Ashveil_00_Ability。技能等级由组装入口校验。
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps},
     content::prelude::*,
@@ -627,6 +628,7 @@ pub(crate) fn register_rules(
     {
         return Err(format!("conflicting Ashveil rules for {:?}", scene.owner()));
     }
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     for action in bait_actions {
         scene.prefer_enemy(action.name(), BAIT.name());
     }
@@ -697,12 +699,8 @@ pub(crate) fn install(
         if input.technique { 3. } else { 2. },
         &[SKILL, ULTIMATE, FOLLOW_UP, ENHANCED_FOLLOW_UP],
     )?;
-    // 普攻按生命、强度和雷弱点击破评分。战技和终结技的饲饵加分为 50 × 100，
-    // 超过普通单攻的最高分；原饵不可选时再从可选敌人中比较单攻分。
-    scene.prefer_common_attack(BASIC, Element::Thunder, [20, 40], false);
-    for action in [SKILL, ULTIMATE] {
-        scene.prefer_common_attack(action, Element::Thunder, [100, 0], false);
-    }
+    // 饲饵本身也带 STAT_AITargetHigherPriority，普攻按公共组读取。
+    generated_ai::install(scene, BASIC, SKILL, ULTIMATE, Element::Thunder);
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
         scene.add_opening(

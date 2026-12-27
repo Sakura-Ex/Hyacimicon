@@ -1,6 +1,7 @@
 //! 希露瓦（1103）的雷属性攻击、触电和按目标触发的附加伤害。
 //! 4.8.0 dde48a738 Avatar_Serval_00_Ability、AvatarSkillConfig 110301–07、
 //! AvatarRankConfig 110301–06、AvatarSkillTreeConfig 1103101–03。
+mod generated_ai;
 mod generated_bonuses;
 mod generated_keys;
 mod generated_properties;
@@ -360,10 +361,34 @@ pub(crate) fn check_ultimate(scene: &CharacterSetup<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn install_automatic(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
+    generated_ai::install(scene, BASIC, SKILL, Element::Thunder);
+    // S2 将邻位 60% 换成固定分。两套战技都有 20% 战技点项，抵消余量中的 20 分。
+    scene.prefer_weighted_blast(
+        SKILL,
+        Element::Thunder,
+        if input.id == 110302 {
+            generated_ai::FRONT_SKILL
+        } else {
+            generated_ai::BASE_SKILL
+        },
+    );
+    scene.auto_blast_attack(
+        SKILL,
+        AutoBlastAttack {
+            attack: BASIC.into(),
+            precheck: None,
+            by_sp: generated_ai::BY_SP.to_vec(),
+        },
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+}
+
 pub(crate) fn install_basic_and_passives(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
 ) -> Result<(), String> {
+    install_automatic(scene, input);
     let p = generated_skills::resolve(input);
     scene.add_action(basic(input, &p));
     passive(scene, input, &p)
@@ -376,6 +401,7 @@ pub(crate) fn install(
     _: &Team,
 ) -> Result<(), String> {
     check_ultimate(scene)?;
+    install_automatic(scene, input);
     let p = generated_skills::resolve(input);
     // 110302 触电与直伤分别成长，等级已由 CharacterBuild 校验。
     dot(scene, SHOCK, p.shock_ratio, p.shock_turns as u32, None)?;

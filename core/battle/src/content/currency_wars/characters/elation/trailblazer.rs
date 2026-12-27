@@ -5,7 +5,7 @@ mod encore;
 
 use crate::{
     content::characters::{
-        elation::trailblazer::{Kit, ULTIMATE},
+        elation::trailblazer::{Kit, DRAW, ULTIMATE},
         n,
     },
     content::prelude::*,
@@ -130,19 +130,8 @@ pub(crate) fn install(
     let mut kit = Kit::base(b);
     kit.borrow = 1.;
     kit.back = scene.row() == BattleRow::Back;
-    let power = scene
-        .participants()
-        .filter(|(i, _)| !kit.back || scene.line_row(*i) == Some(BattleRow::Front))
-        .map(|(_, u)| {
-            (
-                u.id,
-                team.input
-                    .scores
-                    .get(&u.id)
-                    .map_or(0., |score| score.carry_weight),
-            )
-        })
-        .collect();
+    let power =
+        team.carry_weights(|id| !kit.back || scene.line_row(id.index()) == Some(BattleRow::Front));
     if kit.back {
         // GridFightSpecialModify 800902291 至 800902293 只改主角光环的前两项。
         kit.enhanced_manifold = crate::content::characters::elation::aha::enhanced_passive(team);
@@ -165,5 +154,5 @@ pub(crate) fn install(
     aura(scene, team, [0.2, 0.4, 0.8][i])?;
     encore::install(scene, b.stars)?;
     kit.install(scene, b, team)?;
-    scene.set_ally_random_bonus(ULTIMATE, power, 250.)
+    scene.set_ally_random_bonus(ULTIMATE, power, DRAW)
 }

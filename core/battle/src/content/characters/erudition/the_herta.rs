@@ -2,6 +2,7 @@
 //! AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig 与 ComplexSkillAI。
 //! 解读属于每个敌人，谜底与灵感由施放者持有。强化战技在重置前记录本次倍率。
 
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_hit, n, skill_growth_steps,
@@ -518,46 +519,11 @@ impl Rules<'_> {
 /// Skill01 在 42 层时不再鼓励普攻该目标。Skill21 的满层评分跃升到两万。
 /// 普通战技更偏好两个邻位都可选的中心。
 fn targeting(scene: &mut CharacterSetup<'_>) {
-    let score = |strength, neighbors, ranges| EnemyScore {
-        unmarked_percent: None,
-        compare_basic: None,
-        strength,
-        neighbors,
-        ranges,
-        modifier: MARK.into(),
-        prefer_lowest_hp: false,
-    };
-    scene.set_enemy_score(
-        BASIC,
-        score(
-            [0.; 3],
-            [0.; 3],
-            vec![
-                [0., 5., 2., 20.],
-                [5., 10., 20., 40.],
-                [10., 20., 40., 70.],
-                [20., 30., 70., 100.],
-                [30., 41.5, 100., 150.],
-            ],
-        ),
-    );
-    scene.set_enemy_score(SKILL, score([20., 400., 550.], [50., 350., 1500.], vec![]));
-    scene.set_enemy_score(
-        ENHANCED,
-        score(
-            [200., 4000., 5500.],
-            [500., 500., 3000.],
-            vec![
-                [0., 5., 2000., 2000.],
-                [5., 10., 2000., 4000.],
-                [10., 20., 4000., 7000.],
-                [20., 30., 7000., 10000.],
-                [30., 41.5, 10000., 16000.],
-                [41.5, 1000., 20000., 20000.],
-            ],
-        ),
-    );
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageBeforeHeal);
+    generated_ai::install(scene, BASIC, SKILL, ENHANCED);
+    scene.set_enemy_score(BASIC, generated_ai::basic(MARK.into()));
+    scene.set_enemy_score(SKILL, generated_ai::skill(MARK.into()));
+    scene.set_enemy_score(ENHANCED, generated_ai::enhanced(MARK.into()));
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
 }
 
 /// 安装本体和前台共用动作。智识和群攻按参战实例取并集，四魂按真实命途加速。

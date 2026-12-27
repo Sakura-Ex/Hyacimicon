@@ -209,7 +209,7 @@ fn invalid_enemy_score_is_rejected_before_the_first_command() {
         match invalid {
             0 => rule.strength[1] = f64::NAN,
             1 => rule.ranges = vec![[1., 1., 0., 1.]],
-            2 => rule.ranges.push([1., 3., 0., 1.]),
+            2 => rule.ranges = vec![[1., 2., 0., 1.], [1., 3., 0., 1.]],
             _ => rule.modifier = "missing".into(),
         }
         assert!(BattleSession::new(&s, 42).is_err());
@@ -445,6 +445,56 @@ fn successful_combo_spends_only_the_temporary_chance() {
         state(&r, HANYA).dynamic_values[&CURRENCY_WARS_COMBO_RATE.into()],
         0.,
     );
+}
+
+#[test]
+fn auto_spends_based_on_enemy_rank_health_and_ally_reserve() {
+    for (elite, reserve, left) in [(false, false, 2), (true, false, 0), (true, true, 2)] {
+        let mut s = base(build(1215), 1);
+        s.ally_skill_points.initial = 1;
+        s.waves[0][0].initial_hp *= 0.1;
+        if elite {
+            s.mechanics.elite_enemies.insert(FIRST);
+        }
+        if reserve {
+            s.mechanics
+                .auto_profiles
+                .entry(ALLY_A)
+                .or_default()
+                .tags
+                .insert(AutoTag::AlwaysNeedsPoint);
+        }
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+    }
+}
+
+#[test]
+fn back_ultimate_draws_from_squared_carry_tags() {
+    let mut s = raw(true, 1);
+    let mut b = build(121502);
+    b.initial_energy = Some(140.);
+    let mut team = TeamBuild {
+        level_base_attack: 100.,
+        ..Default::default()
+    };
+    for (id, damage_carry) in [(ALLY_A, 1.), (ALLY_B, 2.)] {
+        team.scores.insert(
+            id,
+            AllyScore {
+                damage_carry,
+                ..Default::default()
+            },
+        );
+    }
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
+    assert_eq!(s.mechanics.ultimate_priority[&HANYA], 10);
+    let weights = &s.mechanics.target_scores[&HANYA];
+    close(weights[&ALLY_A], 0.25);
+    close(weights[&ALLY_B], 1.);
+    let count = (0..64)
+        .filter(|&seed| state(&simulate(&s, seed).unwrap(), ALLY_B).speed > 30.)
+        .count();
+    assert!((32..64).contains(&count), "{count}");
 }
 
 #[test]

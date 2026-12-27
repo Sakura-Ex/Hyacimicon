@@ -53,8 +53,6 @@ pub(crate) struct Rules {
     pub ally_toughness_gain: f64,
     /// 队友单次攻击未削韧时获得的恶报层数。
     pub ally_hit_gain: Option<f64>,
-    /// 启用本体的选招评分、选敌标记与终结技优先级。
-    pub use_base_ai: bool,
 }
 
 fn n(value: f64) -> Expr {
@@ -127,11 +125,7 @@ fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn actions(
-    scene: &mut CharacterSetup<'_>,
-    input: &CharacterBuild,
-    rules: &Rules,
-) -> Result<Vec<Action>, String> {
+fn actions(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, rules: &Rules) -> Vec<Action> {
     let ignore = rules.ignore_weakness;
     let basic_level = input.levels.basic + u8::from(input.eidolons >= 3);
     let basic = 0.4 + 0.1 * f64::from(basic_level);
@@ -172,9 +166,7 @@ fn actions(
         energy_gain: 30.,
         effects: blast,
     };
-    if rules.use_base_ai {
-        targeting::install(scene, input, &skill_action)?;
-    }
+    targeting::install(scene);
     let mut actions = vec![
         skill_action,
         Action {
@@ -204,7 +196,7 @@ fn actions(
             ],
         });
     }
-    Ok(actions)
+    actions
 }
 
 /// Skill03_AddAttackRatio 在 OnBeforeHit 预估全属性削韧。原表的 30 折合 10 韧性。
@@ -298,7 +290,6 @@ pub(crate) fn install(
         after_ultimate: vec![],
         ally_toughness_gain: 1.,
         ally_hit_gain: None,
-        use_base_ai: true,
     };
     install_with(scene, input, &rules)
 }
@@ -418,7 +409,7 @@ pub(crate) fn install_with(
         );
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
-    let mut attacks = actions(scene, input, rules)?;
+    let mut attacks = actions(scene, input, rules);
     attacks.push(ultimate(input, rules, growth));
     scene.set_actions(attacks);
     karma::install(scene, input, rules)

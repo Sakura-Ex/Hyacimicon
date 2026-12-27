@@ -40,6 +40,32 @@ fn peer(s: &mut Scenario, effects: Vec<Effect>) {
 }
 
 #[test]
+fn automatic_hellscape_compares_health_then_retargets_the_enhanced_basic() {
+    for id in [1205, 120502] {
+        for (hp, after) in [(200., 2), (800., 0)] {
+            let mut s = scene(build(id), Front, 3);
+            s.allies[1].initial_hp = hp;
+            s.ally_skill_points.initial = 1;
+            assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 0);
+            s.mechanics
+                .auto_profiles
+                .get_mut(&UnitId(1))
+                .unwrap()
+                .tags
+                .remove(&battle_core::model::AutoTag::PreferSkill);
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.ally_skill_points, after, "{id} {hp}");
+            if hp > 500. {
+                s.max_actions = 2;
+                let r = simulate(&s, 42).unwrap();
+                assert!(loss(&r, 1) > loss(&r, 0));
+                assert!(loss(&r, 2) > 0.);
+            }
+        }
+    }
+}
+
+#[test]
 fn shard_sword_scales_from_hp_and_recovers_a_point() {
     let mut s = scene(build(1205), Front, 2);
     s.allies[1].stats.attack = 12345.;

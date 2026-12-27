@@ -589,6 +589,29 @@ fn technique_uses_one_of_three_defense_bonuses_on_the_whole_opening_shield() {
 }
 
 #[test]
+fn auto_reinforcement_checks_four_points_second_rank_and_reserve() {
+    for id in [1304, 130402] {
+        for (rank, reserve, left) in [(0, false, 3), (1, false, 3), (2, false, 5), (0, true, 5)] {
+            let mut b = build(id);
+            b.traces.b2 = true;
+            b.eidolons = rank;
+            let mut s = install(raw(Front, 1), b);
+            s.ally_skill_points.initial = 4;
+            if reserve {
+                s.mechanics
+                    .auto_profiles
+                    .entry(UnitId(0))
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::AdvancedReserve);
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.ally_skill_points, left, "{id} {rank} {reserve}");
+        }
+    }
+}
+
+#[test]
 fn auto_preserves_points_while_manual_skill_can_reinforce_healthy_shields() {
     let mut b = build(1304);
     b.traces.b2 = true;

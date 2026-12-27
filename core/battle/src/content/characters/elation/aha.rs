@@ -12,6 +12,7 @@ use crate::{
 };
 
 pub(crate) mod debt;
+pub(crate) mod generated_ai;
 mod rules;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ pub(crate) mod aha_keys {
     use crate::content::prelude::{ActionKey, ModifierKey, VariableKey};
 
     /// 令使状态。
+    /// @ai MAvatar_Nihilux_10_Skill02_Buff_LingShi
     pub(crate) const EMANATOR: ModifierKey = ModifierKey::new("aha.emanator");
     /// 万相状态。
     pub(crate) const MANIFOLD: ModifierKey = ModifierKey::new("aha.manifold");
@@ -31,10 +33,13 @@ pub(crate) mod aha_keys {
     /// 天赋的全队暴击伤害加成。
     pub(crate) const CRIT: ModifierKey = ModifierKey::new("aha.crit");
     /// 普攻。
+    /// @ai Skill01
     pub(crate) const BASIC: ActionKey = ActionKey::new("151101");
     /// 指定令使的战技。
+    /// @ai Skill02
     pub(crate) const SKILL: ActionKey = ActionKey::new("151102");
     /// 终结技。
+    /// @ai Skill03
     pub(crate) const ULTIMATE: ActionKey = ActionKey::new("151103");
     /// 战技触发的独立追击。
     pub(crate) const FOLLOW_UP: ActionKey = ActionKey::new("151121");
@@ -83,7 +88,7 @@ pub struct AhaBuild {
     pub point_b3: bool,
     /// 按队员实例编号记录令使追加伤害的属性。
     pub ally_elements: BTreeMap<UnitId, Element>,
-    /// 组装方提供含装备修正的 DamageCarry 权重，同权重按编队顺序。
+    /// 组装方提供含装备修正的最终抽样权重。选人时只考虑仍可选的其他参战队员。
     pub carry_weights: BTreeMap<UnitId, f64>,
     /// 启用韧性时传入我方击破面板，削韧按显示单位。
     pub break_damage: Option<BreakDamage>,
@@ -325,7 +330,7 @@ pub(crate) fn base(owner: UnitId, b: &AhaBuild) -> Result<BaseKit, String> {
         }],
     });
     let ultimate = action(
-        aha_keys::ULTIMATE,
+        generated_ai::ULTIMATE,
         ActionKind::Ultimate,
         vec![Effect::WithAttackTypeAlias {
             original: AttackType::Elation,

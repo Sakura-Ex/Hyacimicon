@@ -69,6 +69,34 @@ fn run(s: &Scenario, moves: &[&str]) -> BattleResult {
     session.into_result().unwrap()
 }
 #[test]
+fn automatic_flag_reserves_the_last_point_and_targets_fire_weakness() {
+    for id in [1510, 151002] {
+        let mut s = raw(2);
+        s.ally_skill_points.initial = 1;
+        for enemy in &mut s.waves[0] {
+            enemy.stats.toughness_broken = false;
+        }
+        s.mechanics
+            .natural_weaknesses
+            .insert(SECOND, vec![Element::Fire]);
+        let mut s = setup(s, build(id));
+        assert_eq!(s.mechanics.ultimate_priority[&H], 50);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 0);
+        s.mechanics
+            .auto_profiles
+            .entry(A)
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        close(loss(&r, 0), 0.);
+        assert!(loss(&r, 1) > 0.);
+        assert_eq!(run(&s, &["skill"]).ally_skill_points, 0);
+    }
+}
+#[test]
 fn basic_hits_only_selected_enemy_and_refunds_one_point() {
     let s = setup(raw(2), build(1510));
     let mut session = BattleSession::new(&s, 42).unwrap();

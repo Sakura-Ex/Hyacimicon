@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
 
 mod actions;
+pub(crate) use actions::DRAW;
 mod passive;
 
 /// 两段雷属性单攻。

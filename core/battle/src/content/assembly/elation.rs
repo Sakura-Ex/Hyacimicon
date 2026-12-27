@@ -114,7 +114,7 @@ impl CharacterSetup<'_> {
         unit.actions
             .retain(|a| matches!(a.kind, ActionKind::FollowUp | ActionKind::Elation));
         unit.actions.extend(kit.actions);
-        self.set_ally_target(aha_keys::SKILL.name(), None);
+        crate::content::characters::elation::aha::generated_ai::install(self);
         self.register_resource(ResourceDefinition::paid(0., 10., 8.))?;
         self.add_opening(priority::EnterBattle::BeforeBattle, kit.opening);
         self.set_insert_ability_priority(aha_keys::FOLLOW_UP.name(), InsertAbilityPriority::Attack);

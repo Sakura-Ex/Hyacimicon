@@ -78,6 +78,47 @@ fn only_the_s2_backline_form_exists_and_invalid_rows_roll_back() {
     assert_eq!(format!("{s:?}"), before);
 }
 #[test]
+fn automatic_waits_for_the_opening_buff_and_keeps_the_free_attack() {
+    for (buff, energy) in [(false, 0.), (true, 119.)] {
+        let mut s = party(1, 1, Some(0.));
+        // 回合内充满，回合结束扣一点，区分增益前和增益后的插入窗口。
+        for (event, amount) in [(BattleEvent::TurnStart, 120.), (BattleEvent::TurnEnd, -1.)] {
+            let mut t = Trigger::new(
+                POM_POM,
+                event,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            );
+            t.subject = Some(FRIEND.into());
+            t.uses = 1;
+            s.mechanics.register_trigger(t);
+        }
+        s.max_actions = 2;
+        s.max_av = 40.;
+        s.ally_skill_points.initial = 0;
+        s.allies[1].stats.speed = 300.;
+        if buff {
+            s.mechanics
+                .auto_profiles
+                .entry(FRIEND)
+                .or_default()
+                .tags
+                .insert(AutoTag::DamageBuffSkill);
+        }
+        assert_eq!(s.mechanics.ultimate_priority[&POM_POM], 50);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, POM_POM).energy, energy);
+    }
+    let mut s = party(1, 1, Some(0.));
+    s.ally_skill_points.initial = 0;
+    let r = simulate(&s, 42).unwrap();
+    assert!(lost(&r, FIRST_FOE) > 0.);
+    assert_eq!(r.ally_skill_points, 0);
+}
+
+#[test]
 fn skill_uses_six_hits_per_enemy_then_applies_vulnerability() {
     for (stars, power, speed, hit, rate) in [
         (1, 200., 160., 200., 0.3),

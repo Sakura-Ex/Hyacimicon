@@ -1,4 +1,5 @@
 //! S2 后台不死途的面板、动作和选敌设置。
+mod generated_ai;
 use crate::{
     content::characters::hunt::ashveil::{register_rules, SKILL, ULTIMATE},
     content::prelude::*,
@@ -18,8 +19,8 @@ pub(crate) fn install(
     register_rules(scene, kit.modifiers, kit.charge, &kit.bait_actions)?;
     scene.set_panel_base(Some(kit.front), Some(kit.back), 0.5, 0.)?;
     scene.set_automatic();
-    scene.prefer_common_attack(SKILL, Element::Thunder, [0, 0], true);
-    scene.prefer_common_attack(ULTIMATE, Element::Thunder, [100, 0], true);
+    // 后台 Skill02 没有预检，免耗且没有普攻备选。
+    generated_ai::install(scene, SKILL, ULTIMATE, Element::Thunder);
     scene.add_opening(priority::EnterBattle::CharacterBuff, kit.opening);
     scene.add_triggers(kit.triggers);
     scene.set_actions(kit.actions);

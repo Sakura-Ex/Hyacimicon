@@ -420,6 +420,31 @@ fn an_inactive_slot_cannot_become_master_or_redirect_a_valid_choice() {
 }
 
 #[test]
+fn automatic_teaches_once_then_attacks_and_can_start_at_zero_points() {
+    for id in [BASE, S2] {
+        for (points, actions, remaining) in [(3, 1, 2), (3, 2, 3), (0, 1, 1)] {
+            let mut s = setup(raw(Front, 1.), build(id), actions);
+            s.ally_skill_points.initial = points;
+            let r = simulate(&s, 53).unwrap();
+            assert_eq!(r.ally_skill_points, remaining, "{id} {points} {actions}");
+            close(state(&r, A).speed, if points == 0 { 1. } else { 1.1 });
+        }
+    }
+}
+
+#[test]
+fn automatic_ultimate_prefers_seventy_percent_health_to_full() {
+    let mut b = build(BASE);
+    b.initial_energy = Some(110.);
+    let mut s = setup(raw(Front, 1.), b, 1);
+    let before = s.waves[0][1].stats.max_hp * 0.7;
+    s.waves[0][1].initial_hp = before;
+    let r = simulate(&s, 53).unwrap();
+    close(loss(&r, 0), 0.);
+    close(before - state(&r, UnitId(3)).hp, 24.);
+}
+
+#[test]
 fn fixed_master_without_a_profile_preserves_imaginary_toughness_damage() {
     let mut s = raw(Front, 1.);
     s.mechanics.currency_wars.clear();

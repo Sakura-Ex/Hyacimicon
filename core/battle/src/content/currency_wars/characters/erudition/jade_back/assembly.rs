@@ -1,6 +1,6 @@
 //! 翡翠后台形态的面板、角色变量和签约评分登记。
 use super::{jade, ScopedModifier, IN_FOLLOW};
-use crate::{content::prelude::*, elements::Element};
+use crate::content::prelude::*;
 
 const CORRECTION: f64 = 0.75;
 const PER_EIDOLON: f64 = 0.05;
@@ -40,13 +40,16 @@ pub(crate) fn install(
     let scores = scene
         .participants()
         .filter(|(i, _)| in_row(*i, BattleRow::Front))
-        .filter_map(|(_, unit)| team.input.scores.get_key_value(&unit.id));
+        .map(|(_, unit)| {
+            (
+                unit.id,
+                team.input.scores.get(&unit.id).copied().unwrap_or_default(),
+            )
+        });
     let kit = super::back(owner, input.stars, energy, eidolons, scores)?;
     // 装备回调结束后按显式站位同步面板排位。
     scene.sync_panel_row();
-    scene.set_automatic();
-    // 4.8 的后台普攻追加 DefaultAttack，给当前生命最低的首名候选加一分。
-    scene.prefer_weak_break_blast(jade::BASIC, Element::Quantum, true);
+    super::generated_ai::install(scene);
     for key in [jade::CHARGE, jade::ENHANCED, jade::PAWN, IN_FOLLOW] {
         scene.set_variable(key, 0.)?;
     }

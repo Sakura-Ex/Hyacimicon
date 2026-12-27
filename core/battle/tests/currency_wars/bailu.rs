@@ -483,3 +483,25 @@ fn extending_invigoration_preserves_consumed_hits_and_the_original_snapshot() {
     // 第一次受击消耗一次。群疗补满后只剩一次，二魂不追溯旧生息。
     close(state(&r, UnitId(1)).hp, 1000. - 600. + 198.);
 }
+
+#[test]
+fn automatic_reserves_the_last_point_for_a_demanding_ally() {
+    for form in [BASE, S2] {
+        for points in [1, 2] {
+            let mut s = raw(Front);
+            s.ally_skill_points.initial = points;
+            s.allies[1].initial_hp = 200.;
+            s.mechanics
+                .auto_profiles
+                .entry(UnitId(2))
+                .or_default()
+                .tags
+                .insert(AutoTag::AlwaysNeedsPoint);
+            let s = install(s, build(form));
+            assert_eq!(s.mechanics.ultimate_priority[&UnitId(0)], 40);
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.ally_skill_points, if points == 1 { 2 } else { 1 });
+            assert_eq!(state(&r, UnitId(1)).hp > 200., points == 2);
+        }
+    }
+}

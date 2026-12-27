@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// 本体行迹属性，同时用于自动战斗的战技点保留规则。
+/// 本体行迹属性。
 const PASSIVE: ModifierKey = ModifierKey::new("trailblazer_elation/passive");
 
 /// 秘技获得忍俊不禁时使用的欢愉度加成。
@@ -270,11 +270,6 @@ fn traces(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), Stri
         subject: Some(b.owner.into()),
         ..Trigger::new(b.owner, BattleEvent::Revive, vec![apply(PASSIVE, SelfUnit)])
     });
-
-    // Skill02_Player_40_Check 在自动战斗时保留一个战技点。
-    // 手动战斗仍可在剩余一个战技点时选择战技。
-    scene.auto_skip_with_modifier(SKILL.name(), PASSIVE.name());
-    scene.auto_skip_below_sp(SKILL, 2);
 
     Ok(())
 }

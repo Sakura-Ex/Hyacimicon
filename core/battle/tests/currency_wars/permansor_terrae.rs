@@ -298,6 +298,44 @@ fn additional_damage_uses_the_comrades_crit_and_reports_the_comrade_as_source() 
 }
 
 #[test]
+fn comrade_uses_front_season_weights_unless_given_team_scores() {
+    for supplied in [false, true] {
+        let mut s = super::quantum_scene(
+            vec![
+                (unit(OTHER, 1.), BattleRow::Front),
+                (unit(CARRY, 1.), BattleRow::Front),
+                (unit(TERRA, 100.), BattleRow::Back),
+            ],
+            2,
+        );
+        let mut team = TeamBuild::default();
+        if supplied {
+            team.scores.insert(
+                OTHER,
+                AllyScore {
+                    damage_carry: 2.,
+                    damage_need_attack: Some(0.5),
+                    ..Default::default()
+                },
+            );
+        }
+        s.install_lineup(
+            &[
+                CharacterBuild::new(OTHER, 130402),
+                CharacterBuild::new(CARRY, 100502),
+                CharacterBuild::new(TERRA, 141402),
+            ],
+            team,
+        )
+        .unwrap();
+        let weights = &s.mechanics.target_scores[&TERRA];
+        close(weights[&OTHER], if supplied { 2. } else { 250. });
+        close(weights[&CARRY], if supplied { 0. } else { 1000. });
+        assert!(!weights.contains_key(&TERRA));
+    }
+}
+
+#[test]
 fn auto_target_is_weighted_not_locked_to_the_top_scorer() {
     let s = scored(1, 0, 1., 2.);
     let chosen = |seed| {

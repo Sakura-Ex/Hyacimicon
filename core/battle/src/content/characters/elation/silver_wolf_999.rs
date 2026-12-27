@@ -1,5 +1,6 @@
 //! 银狼 LV.999 的动作与规则。隐藏分、变身回合和跨波续射进度分别绑定到参演者。
 pub(crate) mod assembly;
+mod generated_ai;
 use crate::{
     content::characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps},
     content::prelude::*,
@@ -190,6 +191,11 @@ pub(crate) fn install(
         start.push(rules::gain(score));
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, start);
+    // Skill02 一点时为 55 + 50，已超过普攻固定的 100 分。
+    let basic = BASIC;
+    generated_ai::install(scene, basic, SKILL, Element::Imaginary);
+
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     let normal = |target, ratio| {
         let mut hits = hit(b, target, ratio, 10., false);
         hits.push(Effect::Conditional {

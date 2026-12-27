@@ -9,6 +9,32 @@ use BattleRow::{Back, Front};
 const S2: u32 = 122002;
 const MERIT: &str = "feixiao/merit";
 #[test]
+fn auto_normal_and_combo_use_different_health_curves() {
+    for id in [BASE, S2] {
+        let make = |start| {
+            let mut s = raw(Front, 2);
+            s.ally_skill_points.initial = 1;
+            s.waves[0][0].initial_hp *= 0.15;
+            s.waves[0][1].initial_hp *= 0.7;
+            install(s, build(id, start), 0)
+        };
+        let mut s = make(0.);
+        assert_eq!(s.mechanics.ultimate_priority[&FEIXIAO], 50);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 0);
+        assert!(state(&r, FIRST_ENEMY).hp < 15000.);
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 2);
+        let r = simulate(&make(6.), 42).unwrap();
+        assert!(70000. - state(&r, SECOND_ENEMY).hp > 15000. - state(&r, FIRST_ENEMY).hp);
+    }
+}
+#[test]
 fn attack_groups_and_enemy_count_do_not_multiply_flying_aureus() {
     for (row, points) in [(Front, 0.5), (Back, 1.)] {
         let mut s = raw(row, 3);

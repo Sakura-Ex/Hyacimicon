@@ -396,7 +396,25 @@ fn entry_pawn_counts_each_instance_in_consecutive_waves() {
 }
 
 #[test]
-fn ashveil_basic_auto_and_manual_can_ignore_bait_while_skill_prefers_it() {
+fn ashveil_reserves_points_even_if_attacking_bait_would_refund_one() {
+    for id in [1504, 150402] {
+        let mut s = setup(id, 0., 0);
+        assert_eq!(s.mechanics.ultimate_priority[&MAIN], 30);
+        s.mechanics
+            .auto_profiles
+            .entry(PEER)
+            .or_default()
+            .tags
+            .insert(AutoTag::AdvancedReserve);
+        let auto = simulate(&s, 42).unwrap();
+        assert_eq!(auto.ally_skill_points, 4);
+        let manual = play(&s, &[(0, Skill, None)]);
+        assert_eq!(manual.ally_skill_points, 3);
+    }
+}
+
+#[test]
+fn ashveil_default_basic_prefers_bait_but_manual_can_target_another_enemy() {
     let mut s = setup(150402, 0., 0);
     s.waves[0][0].stats.max_hp = 200000.;
     s.waves[0][0].initial_hp = 30000.;
@@ -404,8 +422,13 @@ fn ashveil_basic_auto_and_manual_can_ignore_bait_while_skill_prefers_it() {
     s.waves[0][1].stats.max_hp = 20000.;
     s.ally_skill_points.initial = 0;
     let auto = simulate(&s, 42).unwrap();
-    assert!(state(&auto, FIRST).hp < 30000.);
-    close(state(&auto, SECOND).hp, 20000.);
+    close(state(&auto, FIRST).hp, 30000.);
+    assert!(state(&auto, SECOND).hp < 20000.);
+    // 只移除公共优先级时，普攻改按生命比例评分，战技仍有独立的饲饵加分。
+    s.mechanics.auto_target_priorities.remove(ASHVEIL_BAIT);
+    let ordinary = simulate(&s, 42).unwrap();
+    assert!(state(&ordinary, FIRST).hp < 30000.);
+    close(state(&ordinary, SECOND).hp, 20000.);
     let manual = play(&s, &[(0, Basic, Some(THIRD))]);
     close(state(&manual, FIRST).hp, 30000.);
     assert!(state(&manual, THIRD).hp < 100000.);

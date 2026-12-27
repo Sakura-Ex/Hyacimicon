@@ -2,7 +2,8 @@
 //! 星级参数来自 GridFightBackBESkillConfig，六魂取 GridFightRankSkillModify。
 use crate::{
     content::characters::harmony::hanya::{
-        bonus, common, hit, mark, set, speed, speed_without_haste, status, trigger, Rules, BURDEN,
+        bonus, burden_score, common, hit, mark, set, speed, speed_without_haste, status, trigger,
+        Rules,
     },
     content::characters::n,
     content::characters::support::{grant as apply, when},
@@ -118,11 +119,11 @@ fn ultimate(i: usize, eidolons: u8) -> Action {
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    team: &TeamBuild,
+    team: &Team,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
     let stage_speed = [1.6, 2., 2.4][i];
-    let payout = team.level_base_attack * [3.2, 4., 5.76][i];
+    let payout = team.input.level_base_attack * [3.2, 4., 5.76][i];
     if !payout.is_finite() || payout <= 0. {
         return Err("backline Hanya requires a positive finite level_base_attack".into());
     }
@@ -132,20 +133,8 @@ pub(crate) fn install(
         .set_panel_base(Some(front_base), Some(back_base), 2., 0.)
         .map_err(|_| "missing Hanya panel")?;
     scene.set_automatic();
-    // Add01_Hanya_BPSkill 无印时强度分乘 0.75。三档中最小的带印优势为 10 分，
-    // 统一加 10 分保留相同排序，Base_GridFight_BE_DefaultAttack 的 1 分只打破平局。
-    scene.set_enemy_score(
-        SKILL,
-        EnemyScore {
-            unmarked_percent: None,
-            compare_basic: None,
-            strength: [40., 60., 100.],
-            neighbors: [0.; 3],
-            modifier: BURDEN.into(),
-            ranges: vec![[1., 2., 10., 10.]],
-            prefer_lowest_hp: true,
-        },
-    );
+    scene.auto_precheck(&[], &[SKILL], true);
+    scene.set_enemy_score(SKILL, burden_score(true));
     scene.set_value(BASE_COMBO.into(), [0.15, 0.2, 0.3][i]);
     let damage_bonus = [0.3, 0.5, 0.8][i] + if input.eidolons >= 6 { 0.3 } else { 0. };
     // 入场面板已有星级倍率。二魂按速度白值另加，同时受星级和后台倍率影响。

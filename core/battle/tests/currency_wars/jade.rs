@@ -129,7 +129,11 @@ fn collector_follows_team_scores_and_invalid_installations_leave_no_residue() {
     }
     assert_eq!(format!("{s:?}"), before);
     let mut replay = s.clone();
-    install_jade(&mut s, JADE, 1, TeamBuild::default()).unwrap();
+    let by_score = TeamBuild {
+        scores: [(RESERVE, jade_score(3., 1.))].into(),
+        ..Default::default()
+    };
+    install_jade(&mut s, JADE, 1, by_score).unwrap();
     assert!(install_jade(&mut s, JADE, 1, TeamBuild::default()).is_err());
     let mut team = TeamBuild::default();
     team.scores.insert(
@@ -272,6 +276,25 @@ fn catalog_strength_and_correction_apply_once() {
 }
 
 #[test]
+fn v48_auto_ultimate_follows_buff_and_precedes_heal() {
+    for (priority, jade_first) in [(10, false), (40, true)] {
+        let mut s = party(1);
+        let mut ult = action("other.ultimate", vec![damage(1., Target::AllEnemies)]);
+        ult.kind = ActionKind::Ultimate;
+        ult.energy_cost = 100.;
+        s.allies[1].actions.push(ult);
+        s.allies[1].initial_energy = 100.;
+        s.allies[0].initial_energy = 140.;
+        s.mechanics.ultimate_priority.insert(FRONT, priority);
+        s.mechanics.larger_priority_first = false;
+        install_jade(&mut s, JADE, 1, TeamBuild::default()).unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, JADE).energy, if jade_first { 0. } else { 140. });
+        close(state(&r, FRONT).energy, if jade_first { 100. } else { 0. });
+    }
+}
+
+#[test]
 fn manual_ultimate_can_be_declined_without_skipping_the_automatic_one() {
     let (front_id, jade_id) = (UnitId(0), UnitId(1));
     let mut s = quantum_scene(vec![(unit(front_id, 10.), Front), (jade(jade_id), Back)], 1);
@@ -359,7 +382,11 @@ fn defeated_collector_is_replaced_on_the_next_turn() {
     let foe = &mut s.waves[0][0];
     foe.stats.speed = 300.;
     foe.actions = vec![action("kill", vec![damage(20., Target::EnemyLowestHp)])];
-    install_jade(&mut s, JADE, 1, TeamBuild::default()).unwrap();
+    let team = TeamBuild {
+        scores: [(FRONT, jade_score(6., 1.))].into(),
+        ..Default::default()
+    };
+    install_jade(&mut s, JADE, 1, team).unwrap();
     let r = simulate(&s, 1).unwrap();
     assert!(!state(&r, FRONT).alive);
     close(state(&r, RESERVE).speed, 5.);
@@ -552,6 +579,180 @@ fn front_contract_and_unassigned_branch_keep_separate_charge_and_speed() {
             state(&unsigned, JADE).dynamic_values[&"jade.charge".into()],
             2.,
         );
+    }
+}
+
+fn scoring_party(row: BattleRow, eidolons: u8, team: TeamBuild) -> Scenario {
+    let mut s = quantum_scene(
+        vec![
+            (jade(JADE), row),
+            (unit(FRONT, 10.), Front),
+            (unit(RESERVE, 5.), Front),
+        ],
+        1,
+    );
+    s.ally_skill_points.initial = 3;
+    // 攻击力不参与 SourceMaxSkillTagWeight 同分比较。
+    s.allies[1].stats.attack = 900.;
+    for u in &s.allies {
+        s.mechanics.base_attack.insert(u.id, u.stats.attack);
+        s.mechanics.base_speed.insert(u.id, u.stats.speed);
+    }
+    let mut build = super::build_at(JADE, 131402, Some(0.));
+    build.eidolons = eidolons;
+    s.install_lineup_with_fixed_allies(&[build], team).unwrap();
+    s
+}
+
+fn jade_score(tag: f64, damage_carry: f64) -> AllyScore {
+    AllyScore {
+        max_skill_tag_weight: tag,
+        damage_carry,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn front_and_back_contracts_compare_independent_random_bonuses() {
+    for row in [Front, Back] {
+        for (gap, expected) in [(0., 90..165), (0.05, 12..57), (0.11, 0..1)] {
+            // 低输出组基础分为 0.1 + 标签 × 590 / 600。
+            // 分差 0.05 时，较低分胜出的概率约为 (1 - 0.5)^2 / 2。
+            let s = scoring_party(
+                row,
+                0,
+                TeamBuild {
+                    scores: [
+                        (FRONT, jade_score(0., 0.)),
+                        (RESERVE, jade_score(gap * 600. / 590., 0.)),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+            );
+            let mut first = 0;
+            for seed in 0..256 {
+                let r = simulate(&s, seed).unwrap();
+                let front = state(&r, FRONT).speed > 10.;
+                assert_ne!(front, state(&r, RESERVE).speed > 5.);
+                first += usize::from(front);
+            }
+            assert!(
+                expected.contains(&first),
+                "{row:?}, gap {gap}, first {first}"
+            );
+        }
+    }
+}
+
+#[test]
+fn self_penalty_and_e6_fixed_score_do_not_limit_manual_contracts() {
+    for eid in [0, 6] {
+        let s = scoring_party(
+            Front,
+            eid,
+            TeamBuild {
+                scores: [
+                    (JADE, jade_score(6., 1.)),
+                    (FRONT, jade_score(0., 0.)),
+                    (RESERVE, jade_score(0., 0.)),
+                ]
+                .into(),
+                ..Default::default()
+            },
+        );
+        // 零魂本人约 0.6 分，高于两名队友的上限。六魂本人固定 0.01 分。
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            state(&r, FRONT).speed > 10. || state(&r, RESERVE).speed > 5.,
+            eid == 6
+        );
+        let other = super::play(&s, &[(0, ActionKind::Skill, Some(RESERVE))]);
+        close(state(&other, RESERVE).speed, 35.);
+        let own = super::play(&s, &[(0, ActionKind::Skill, Some(JADE))]);
+        close(state(&own, FRONT).speed, 10.);
+        close(state(&own, RESERVE).speed, 5.);
+    }
+}
+
+#[test]
+fn contract_precheck_reserves_points_only_when_required() {
+    use AutoTag::*;
+    for (tag, points, hp, signed) in [
+        (HealingSkill, 1, 499., false),
+        (HealingSkill, 1, 500., true),
+        (HealingSkill, 2, 100., true),
+        (AlwaysNeedsPoint, 1, 1000., false),
+        (AlwaysNeedsPoint, 2, 1000., true),
+        (AdvancedReserve, 6, 1000., false),
+        (AdvancedReserve, 7, 1000., true),
+    ] {
+        let mut s = scoring_party(Front, 0, TeamBuild::default());
+        s.ally_skill_points.maximum = 7;
+        s.ally_skill_points.initial = points;
+        s.allies[2].initial_hp = hp;
+        s.mechanics
+            .auto_profiles
+            .entry(FRONT)
+            .or_default()
+            .tags
+            .insert(tag);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            r.ally_skill_points,
+            if signed { points - 1 } else { points + 1 },
+            "{tag:?} {points} {hp}"
+        );
+        let manual = super::play(&s, &[(0, ActionKind::Skill, Some(RESERVE))]);
+        assert_eq!(manual.ally_skill_points, points - 1);
+        close(state(&manual, RESERVE).speed, 35.);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn replay_checks_the_reachable_contract_scores_and_skips_manual_draws() {
+    use super::replay_skill_target as run;
+    let s = scoring_party(
+        Front,
+        0,
+        TeamBuild {
+            scores: [(FRONT, jade_score(0., 0.)), (RESERVE, jade_score(0.05, 0.))].into(),
+            ..Default::default()
+        },
+    );
+    run(&s, None, Some(1)).unwrap();
+    run(&s, None, Some(2)).unwrap();
+    assert!(run(&s, None, Some(0)).is_err());
+    assert!(run(&s, None, None).is_err());
+    run(&s, Some(0), None).unwrap();
+    let clear = scoring_party(
+        Front,
+        0,
+        TeamBuild {
+            scores: [(FRONT, jade_score(2., 1.))].into(),
+            ..Default::default()
+        },
+    );
+    run(&clear, None, None).unwrap();
+    assert!(run(&clear, None, Some(1)).is_err());
+}
+
+#[test]
+fn an_active_matrix_releases_the_last_skill_point_for_jade() {
+    for technique in [false, true] {
+        let mut s = quantum_scene(vec![(jade(JADE), Front), (unit(FRONT, 10.), Front)], 1);
+        s.ally_skill_points.initial = 1;
+        let mut fu_xuan = super::build_at(FRONT, 120802, Some(0.));
+        fu_xuan.technique = technique;
+        s.install_lineup(
+            &[super::build_at(JADE, 131402, Some(0.)), fu_xuan],
+            TeamBuild::default(),
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, if technique { 0 } else { 2 });
+        close(state(&r, FRONT).speed, if technique { 40. } else { 10. });
     }
 }
 

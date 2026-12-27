@@ -492,6 +492,106 @@ fn self_ultimate_uses_each_rank_bonus_and_consumes_the_ready_echo() {
 }
 
 #[test]
+fn auto_checks_advanced_reserve_after_the_two_point_threshold() {
+    for id in [BASE, 8010, S2] {
+        let mut s = solo(build(id), Front, 1, 1.);
+        assert_eq!(s.mechanics.ultimate_priority[&TRAILBLAZER], 20);
+        s.ally_skill_points.initial = 2;
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 1);
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AdvancedReserve);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 3);
+    }
+}
+#[test]
+fn auto_ultimate_compares_output_tags_and_adds_the_season_draw() {
+    for (id, row, recipient) in [
+        (BASE, Front, 2),
+        (8010, Front, 2),
+        (S2, Front, 1),
+        (S2, Back, 1),
+    ] {
+        let mut b = build(id);
+        b.initial_energy = Some(160.);
+        let mut other = unit(UnitId(2), 1.);
+        // 两个本体用相反的攻击力顺序，400 分并列时都应选后一个。
+        other.stats.attack = if id == 8010 { 1. } else { 100. };
+        let mut s = elation_scene(
+            vec![
+                (unit(TRAILBLAZER, 100.), row),
+                (unit(UnitId(1), 1.), Front),
+                (other, Front),
+            ],
+            1,
+            id != S2,
+        );
+        let mut team = elation_team(1.);
+        for (target, weight) in [(1, 1.), (2, 0.)] {
+            team.scores.insert(
+                UnitId(target),
+                AllyScore {
+                    damage_carry: 100.,
+                    carry_weight: weight,
+                    ..Default::default()
+                },
+            );
+        }
+        s.install_lineup_with_fixed_allies(&[b], team).unwrap();
+        assert_eq!(
+            s.mechanics.ultimate_priority[&TRAILBLAZER],
+            if row == Back { 10 } else { 20 }
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert!(
+            state(&r, UnitId(recipient))
+                .modifiers
+                .iter()
+                .any(|m| m.id == "trailblazer_elation/crit_damage"),
+            "{id} {row:?}"
+        );
+    }
+}
+#[test]
+fn automatic_elation_ultimate_prefers_the_later_tied_carry_across_formations() {
+    for (caster, first, last) in [(2, 0, 1), (0, 1, 3), (2, 1, 3)] {
+        for high_attack in [first, last] {
+            let party = (0..4)
+                .map(|i| {
+                    let mut u = unit(UnitId(i), if i == caster { 100. } else { 1. });
+                    if i == high_attack {
+                        u.stats.attack = 100.;
+                    }
+                    (u, Front)
+                })
+                .collect();
+            let mut s = elation_scene(party, 1, true);
+            let mut b = elation_build(UnitId(caster), BASE);
+            b.initial_energy = Some(160.);
+            let mut team = elation_team(1.);
+            for i in [first, last] {
+                team.scores.insert(
+                    UnitId(i),
+                    AllyScore {
+                        damage_carry: 100.,
+                        ..Default::default()
+                    },
+                );
+            }
+            s.install_lineup_with_fixed_allies(&[b], team).unwrap();
+            let r = simulate(&s, 42).unwrap();
+            assert!(state(&r, UnitId(last))
+                .modifiers
+                .iter()
+                .any(|m| m.id == "trailblazer_elation/crit_damage"));
+        }
+    }
+}
+
+#[test]
 fn automatic_reserves_the_last_skill_point_but_manual_can_spend_it() {
     let mut s = solo(build(BASE), Front, 2, 1.);
     s.ally_skill_points.initial = 1;

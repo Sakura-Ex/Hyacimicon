@@ -1,6 +1,7 @@
 //! 万敌（1404）。依据 4.8.0@1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
 //! AvatarSkillTreeConfig 和 Avatar_Mydeimos_00_Ability 结算血仇与两种强化战技。
 
+mod generated_ai;
 use crate::{
     content::characters::{
         n, skill_growth_steps as growth,
@@ -503,8 +504,9 @@ fn front(
     if b.eidolons >= 6 {
         scene.add_opening(priority::EnterBattle::CharacterInsert, vec![gain(n(100.))]);
     }
+    generated_ai::install(scene, BASIC, SKILL, ULT);
     scene.prefer_enemy(GOD.name(), MARK.name());
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageBeforeHeal);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     for id in [BASIC, SKILL] {
         if !scene.require_action_modifier(id.name(), FORM.name(), false) {
             return Err(format!("duplicate Mydei action requirement {id:?}"));
@@ -575,9 +577,9 @@ pub(crate) fn install_with(
         // ComplexSkillAI 的邻位权重为 10 倍，强敌每档加 100 分。
         // 普攻的单攻、弱点和邻位同时减半，固定项不影响同招式内选敌。
         for (id, weights, strength) in [
-            (SKILL, [0, 60, 10], 100),
-            (BASIC, [50, 15, 5], 0),
-            (ULT, [10, 20, 10], 100),
+            (SKILL, generated_ai::SKILL_WEIGHTS, 100),
+            (BASIC, generated_ai::BASIC_WEIGHTS, 0),
+            (ULT, generated_ai::ULT_WEIGHTS, 100),
         ] {
             scene.register_blast(
                 id,
@@ -596,6 +598,7 @@ pub(crate) fn install_with(
         true,
         vec![when(compare(LOCK, Comparison::Equal, 0.), vec![loss])],
     );
+    scene.auto_precheck(&[], &[KING, GOD], !back);
     for id in [KING, GOD] {
         if !scene.require_action_modifier(id.name(), FORM.name(), true) {
             return Err(format!("duplicate Mydei action requirement {id:?}"));
@@ -603,7 +606,7 @@ pub(crate) fn install_with(
         scene.register_blast(
             id,
             Imaginary,
-            [0, 20, 10],
+            generated_ai::ENHANCED_WEIGHTS,
             back,
             SingleAttackScoring::HealthWithNeighborFactor { strength: 100 },
         );

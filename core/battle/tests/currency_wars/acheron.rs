@@ -36,6 +36,29 @@ fn curse(s: &mut Scenario, name: &str, target: Target) -> Effect {
     timed_status(s, name, StatusKind::Debuff, 30, &[], None, target).unwrap()
 }
 #[test]
+fn auto_reserves_for_teammates_and_counts_debuffs_before_health() {
+    for id in [1308, 130802] {
+        let mut s = raw(2);
+        s.ally_skill_points.initial = 1;
+        s.waves[0][0].initial_hp *= 0.2;
+        let curse = curse(&mut s, "test_curse", Target::SelfUnit);
+        s.waves[0][1].stats.speed = 120.;
+        s.waves[0][1].actions = vec![action("curse", vec![curse])];
+        let mut s = install(s, build(id));
+        s.max_actions = 2;
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 2);
+        assert!(loss(&r, 1) > 0.);
+    }
+}
+
+#[test]
 fn basic_preserves_dream_and_skill_builds_one_with_blast() {
     let s = install(raw(3), build(1308));
     let r = play(&s, &[(0, Basic, Some(UnitId(4)))]);

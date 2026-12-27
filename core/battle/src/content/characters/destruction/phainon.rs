@@ -1,6 +1,7 @@
 //! 4.8.0（1d1c113d0）Avatar_Phainon_00_Ability、AvatarSkillConfig 140801–11、AvatarRankConfig 140801–06。
 //! 专属终结技资源负责火种扣费和溢出保留。
 mod actions;
+mod generated_ai;
 mod khaslana;
 mod talent;
 use crate::{
@@ -42,7 +43,7 @@ const B3: ModifierKey = ModifierKey::new("phainon.b3");
 const LIMBO: VariableKey = VariableKey::new(12, "phainon.limbo");
 const NORMAL: ActionKey = ActionKey::new("phainon.basic");
 const SKILL: ActionKey = ActionKey::new("phainon.skill");
-const ULTIMATE: ActionKey = ActionKey::new("phainon.ultimate");
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("phainon.ultimate");
 const GUARD_ACTION: ActionKey = ActionKey::new("phainon.guard");
 /// 队友一次施技内首次回能才额外提供火种。
 const ENERGY_READY: VariableKey = VariableKey::new(10, "phainon.energy_ready");
@@ -189,6 +190,8 @@ pub(crate) fn install(
     ))?;
     scene.set_initial_energy(0.);
     talent::install(scene, input)?;
+    generated_ai::install(scene, NORMAL, SKILL, Element::Physical);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.set_actions(actions::build(input));
     khaslana::install(scene, input, base, speed_bonus_ratio)
 }

@@ -4,6 +4,7 @@
 //! AvatarSkillTreeConfig 和 AvatarRankConfig。战技和蒙福在施放时选中主人和在场忆灵，
 //! 后召出的忆灵不补领。传统召唤物沿主人结算伤害，行动轴独立。
 
+mod generated_ai;
 use crate::content::characters::support::{change, grant, has, revoke, when};
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth},
@@ -13,6 +14,7 @@ use crate::{
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+pub(crate) use generated_ai::ADVANCED_RATE;
 use Target::{AbilityTarget, AbilityTargetMemosprite, SelfUnit};
 
 /// S2 战技暂时降低刚被拉条者的再次选中权重。
@@ -245,7 +247,7 @@ pub(crate) use actions::{skill_effects, ultimate_effects};
 /// 两个动作共用运营提供的输出权重。首次登记写入权重，第二次传入空表复用。
 /// 前后台战技均为蒙福目标增加 5000 分，并合并主人与忆灵的选择。
 ///
-/// 前台自动战技要求星期日持有蒙福计时状态且战技点至少为二。
+/// 前台战技通过公共留点后由战技优先标签结束预检。
 /// 自动终结技排除自己及满能量目标。返回同一份输出评分，供后台限定前台人选。
 /// 刚被拉条目标的评分修正由 S2 模块追加。
 pub(crate) fn targeting(
@@ -256,16 +258,41 @@ pub(crate) fn targeting(
     back: bool,
 ) -> Result<std::collections::BTreeMap<UnitId, f64>, String> {
     let mut weights = std::collections::BTreeMap::new();
-    let mut draw = std::collections::BTreeMap::new();
-
+    let owner = scene.owner();
+    let draw = team.carry_weights(|id| id != owner);
+    let weighted = draw.values().any(|&w| w > 0.);
+    let mut tags = std::collections::BTreeMap::new();
+    let mut complete = true;
     for (i, unit) in scene.participants() {
-        let score = team.input.scores.get(&unit.id).copied().unwrap_or_default();
         let own = i == scene.index();
-
-        weights.insert(unit.id, if own { -1. } else { score.damage_carry });
-        draw.insert(unit.id, if own { 0. } else { score.carry_weight });
+        let tag = team
+            .input
+            .scores
+            .get(&unit.id)
+            .map(|s| s.damage_carry)
+            .or_else(|| team.damage_carry.get(&unit.id).copied().flatten());
+        if !own {
+            if let Some(value) = tag {
+                tags.insert(unit.id, value);
+            } else {
+                complete = false;
+            }
+        }
+        weights.insert(
+            unit.id,
+            if own {
+                -1.
+            } else if weighted {
+                generated_ai::OTHER
+            } else {
+                tag.unwrap_or_default()
+            },
+        );
     }
-
+    let p = scene.auto_precheck(&[], &[], true);
+    if complete {
+        p.energy_carry = tags;
+    }
     if !back {
         scene.set_ally_preference(skill, weights.clone(), None);
         scene.set_ally_preference(ultimate, weights.clone(), None);
@@ -273,16 +300,17 @@ pub(crate) fn targeting(
     scene.merge_memosprite_target(skill);
     scene.merge_memosprite_target(ultimate);
 
-    if draw.values().any(|&w| w > 0.) {
-        scene.set_ally_random_bonus(skill, draw, 100.)?;
-        scene.set_ally_random_bonus(ultimate, std::collections::BTreeMap::new(), 100.)?;
+    if weighted {
+        scene.set_ally_random_bonus(skill, draw, generated_ai::BONUS)?;
+        scene.set_ally_random_bonus(
+            ultimate,
+            std::collections::BTreeMap::new(),
+            generated_ai::BONUS,
+        )?;
     }
 
-    scene.ally_score_modifier(skill, BLESSED, 5000., 1.);
+    scene.ally_score_modifier(skill, BLESSED, generated_ai::BLESSED_SCORE, 1.);
 
-    if !back {
-        scene.auto_support(skill, LINK, 2);
-    }
     scene.auto_energy_target(ultimate);
     Ok(weights)
 }
@@ -306,8 +334,17 @@ pub(crate) fn install_with(
     install_buffs(scene, b, s2, None)?;
     targeting(scene, team, SKILL, ULTIMATE, false)?;
 
-    scene.prefer_common_attack(BASIC, Element::Imaginary, [20, 40], false);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::AddSp);
+    generated_ai::install(scene, BASIC, SKILL);
+    scene.register_blast(
+        BASIC,
+        Element::Imaginary,
+        generated_ai::BASIC_WEIGHTS,
+        false,
+        SingleAttackScoring::HealthWithBase {
+            fixed: generated_ai::BASIC_FIXED,
+        },
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
 
     let mut opening = vec![];
 

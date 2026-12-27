@@ -484,3 +484,32 @@ fn another_refill_before_the_lord_resumes_does_not_queue_a_fresh_attack() {
         assert_eq!(r.ally_skill_points, 4);
     }
 }
+
+#[test]
+fn skill_priority_precedes_count_score_but_respects_reserve() {
+    for id in [BASE, S2] {
+        for (priority, reserve, left) in [(true, false, 0), (false, false, 2), (true, true, 2)] {
+            let mut s = raw(Front, 1, 400.);
+            s.ally_skill_points.initial = 1;
+            s.waves[0][0].initial_hp = 0.1 * s.waves[0][0].stats.max_hp;
+            if reserve {
+                s.mechanics
+                    .auto_profiles
+                    .entry(PEER)
+                    .or_default()
+                    .tags
+                    .insert(AutoTag::AlwaysNeedsPoint);
+            }
+            let mut s = install(s, build(id, 0.), 1);
+            if !priority {
+                s.mechanics
+                    .auto_profiles
+                    .get_mut(&OWNER)
+                    .unwrap()
+                    .tags
+                    .remove(&AutoTag::PreferSkill);
+            }
+            assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+        }
+    }
+}

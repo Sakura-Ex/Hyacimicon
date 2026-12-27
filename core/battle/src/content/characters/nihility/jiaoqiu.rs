@@ -1,4 +1,5 @@
 //! 椒丘的烬煨与结界。层数、有效期和移交按施加者区分。
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_hit, n, skill_growth_steps as growth,
@@ -499,6 +500,33 @@ pub(crate) fn install_talent(
         scene.declare_variable(LOW)?;
     }
     install_triggers(scene, b, talent, ultimate);
+    let skill = ActionKey::new("jiaoqiu.skill");
+    let basic = ActionKey::new("jiaoqiu.basic");
+    generated_ai::install(scene, basic, skill, Element::Fire);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    scene.register_blast(
+        skill,
+        Element::Fire,
+        [0, 0, 100],
+        false,
+        SingleAttackScoring::NeighborStrengthBreak,
+    );
+    scene.auto_blast_attack(
+        skill,
+        AutoBlastAttack {
+            attack: basic.into(),
+            precheck: Some(
+                [generated_ai::BASIC_PRE, [0, 0, 0]].map(|weights| BlastScoring {
+                    element: Element::Fire,
+                    weights,
+                    single: SingleAttackScoring::Health,
+                    prefer_lowest_hp: false,
+                }),
+            ),
+            // Add10_Jiaoqiu_BPPointCheck 在三点处从零跳到 150。
+            by_sp: generated_ai::BY_SP.to_vec(),
+        },
+    );
     scene.set_actions(actions(b, ultimate));
     Ok(())
 }

@@ -1,4 +1,5 @@
 //! 景元通过技能增加神君段数。神君独立行动，逐段选择主目标和相邻目标。
+mod generated_ai;
 // 4.8.0 @1d1c113d0，Avatar_JingYuan_00_Ability，GridFight/4.7 同名角色与战斗事件。
 use crate::{
     content::characters::{attack_damage, attack_hit, n, skill_growth_steps as growth, support::*},
@@ -452,7 +453,12 @@ pub(crate) fn install_kit(
         effects: direct(b, &r, SKILL),
     });
     if !r.back {
-        scene.prefer_common_attack(BASIC, Thunder, [50, 30], false);
+        generated_ai::install(scene, BASIC, SKILL, Thunder).count_attack = Some(BlastScoring {
+            element: Thunder,
+            weights: generated_ai::BASIC_PRE,
+            single: SingleAttackScoring::Health,
+            prefer_lowest_hp: false,
+        });
         actions.push(Action {
             id: BASIC.into(),
             kind: ActionKind::Basic,
@@ -472,7 +478,11 @@ pub(crate) fn install_kit(
         energy_gain: 5.,
         effects: direct(b, &r, ULTIMATE),
     });
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageBeforeHeal);
+    if r.back {
+        scene.auto_precheck(&[], &[], true);
+    } else {
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    }
     scene.set_actions(actions);
     Ok(())
 }

@@ -404,3 +404,16 @@ fn an_untargetable_last_enemy_keeps_debt_until_a_replacement_exists() {
         assert!(state(&r, FIRST).modifiers.iter().any(|m| m.id == name));
     }
 }
+
+#[test]
+fn automatic_points_and_enemy_health_are_compared_before_debt_bonus() {
+    for id in [BASE, S2] {
+        for (points, hp, left) in [(1, 1., 2), (2, 1., 1), (2, 0.1, 3), (3, 0.1, 2)] {
+            let mut s = raw(Front, 1, 400.);
+            s.ally_skill_points.initial = points;
+            s.waves[0][0].initial_hp = hp * s.waves[0][0].stats.max_hp;
+            let r = simulate(&install(s, build(id, 0.), 1), 42).unwrap();
+            assert_eq!(r.ally_skill_points, left);
+        }
+    }
+}

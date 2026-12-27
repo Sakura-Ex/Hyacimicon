@@ -1,4 +1,5 @@
 //! 遐蝶的主动技能、连携和秘技开场。动作可用性由遗世冥域统一切换。
+mod generated_ai;
 use super::*;
 use crate::{content::characters::attack_toughness, elements::DamageElement};
 
@@ -110,9 +111,24 @@ pub(super) fn install(
         }
     }
     // ComplexSkillAI 的单攻、弱点击破、邻位权重。剩余部分为固定基础分。
-    scene.prefer_weighted_blast(BASIC, Element::Quantum, [40, 30, 0]);
+    generated_ai::install(scene, BASIC, SKILL, ENHANCED, Element::Quantum);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     for key in [SKILL, ENHANCED] {
-        scene.prefer_weighted_blast(key, Element::Quantum, [10, 20, 70]);
+        scene.register_blast(
+            key,
+            Element::Quantum,
+            generated_ai::SKILL_WEIGHTS,
+            false,
+            SingleAttackScoring::Health,
+        );
+        scene.auto_blast_attack(
+            key,
+            AutoBlastAttack {
+                attack: BASIC.into(),
+                precheck: None,
+                by_sp: vec![0.],
+            },
+        );
     }
     let initiates = team.input.initiator.is_none_or(|owner| owner == b.owner);
     if (b.technique || b.technique_uses > 0) && initiates {

@@ -423,3 +423,13 @@ fn back_firekiss_reads_arcana_as_burn_after_a_natural_tick() {
         1
     );
 }
+
+#[test]
+fn automatic_skill_crosses_basic_at_two_points() {
+    for (points, after) in [(1, 2), (2, 1)] {
+        let mut s = scene(build(BASE), Front, 3, 1);
+        s.ally_skill_points.initial = points;
+        let result = simulate(&s, 55).unwrap();
+        assert_eq!(result.ally_skill_points, after);
+    }
+}

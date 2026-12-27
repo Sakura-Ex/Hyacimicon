@@ -1,6 +1,7 @@
 //! 风堇（1409）本体及货币战争前台共用技能。
 //! 依据 4.8.0 1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
 //! Avatar_Hyacine_00_Ability 与 ComplexSkillAI。
+mod generated_ai;
 mod ica;
 mod passives;
 
@@ -284,8 +285,14 @@ pub(crate) fn install(
     };
 
     // 普攻按普通单攻与弱点击破评分，BaseWeight 对所有候选相同。
-    scene.prefer_common_attack(HYACINE_BASIC, Element::Wind, [40, 30], false);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::Heal);
+    generated_ai::install(scene, HYACINE_BASIC, HYACINE_SKILL, Element::Wind);
+    scene.auto_heal(
+        HYACINE_SKILL,
+        AutoHeal::SummonOrCleanse {
+            attack: HYACINE_BASIC.into(),
+        },
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     let id = scene.next_memosprite_id();
     scene.set_actions(vec![cast(input, id, false), basic, cast(input, id, true)]);
 

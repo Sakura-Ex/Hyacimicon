@@ -187,6 +187,6 @@ pub(crate) fn install(
         base::skill(b, factor, true),
         follow(b, dot, i, factor),
     ]);
-    scene.prefer_weighted_blast(SKILL, Wind, [0, 20, 50]);
+    base::target_skill(scene, true);
     Ok(())
 }

@@ -80,7 +80,6 @@ pub(crate) fn install(
         after_ultimate: vec![after_ultimate],
         ally_toughness_gain: 2.,
         ally_hit_gain: Some(1.),
-        use_base_ai: false,
     };
     xueyi::install_with(scene, input, &rules)
 }

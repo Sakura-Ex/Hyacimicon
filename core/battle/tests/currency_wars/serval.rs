@@ -111,6 +111,17 @@ fn fourth_rank_applies_then_extends_and_regular_ultimate_cannot_create_shock() {
 }
 
 #[test]
+fn auto_compares_base_neighbors_and_season_flat_score() {
+    for (id, n, points, after) in [(1103, 1, 1, 2), (1103, 3, 1, 0), (110302, 1, 0, 0)] {
+        let mut s = scene(build(id), n);
+        s.ally_skill_points.initial = points;
+        assert_eq!(s.mechanics.ultimate_priority[&SERVAL], 40);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, after);
+    }
+}
+
+#[test]
 fn front_skill_is_free_and_uses_the_starting_notes_before_gaining_one() {
     for (stars, power, count, direct, bounce) in [
         (1, 1.75, 6, 2.4, 5.2),
@@ -342,7 +353,7 @@ fn damage_bonus_checks_current_shock_once_even_with_two_sources() {
         assert_eq!(layers(&r, 0, 2), 1);
         s.max_actions = 2;
         s.waves[0][0].stats.speed = 90.;
-        let after = simulate(&s, 42).unwrap();
+        let after = play(&s, &[(0, Skill, Some(UnitId(2)))]);
         close(loss(&after, 0) - loss(&r, 0), 10. + 11.44 * bonus);
     }
 }
@@ -493,6 +504,10 @@ fn a_repeated_enemy_uses_its_own_resistance_for_breaks_and_requires_unprepared_e
         .unwrap()
         .damage_bonus
         .insert(Element::Ice, 0.);
+    // 替换整张动作表时一并移除旧动作的选招和选敌规则。
+    s.mechanics.auto_profiles.remove(&SERVAL);
+    s.mechanics.auto_blast_attacks.remove(&SERVAL);
+    s.mechanics.break_blast_targets.remove(&SERVAL);
     s.allies[0].actions = vec![action(
         "ice",
         vec![Effect::ElementalDamage {
@@ -564,6 +579,22 @@ fn technique_checks_existing_shock_before_applying_its_own() {
             loss(&r, 0) + loss(&r, 1),
             5. + if preexisting { 14.4 } else { 0. },
         );
+    }
+}
+
+#[test]
+fn season_skill_ties_basic_on_an_isolated_low_health_enemy() {
+    // S2 战技免耗，只有普攻回复一点。
+    for (points, expected) in [(1, 2), (2, 3), (3, 3)] {
+        let mut s = scene(build(110302), 1);
+        s.ally_skill_points.initial = points;
+        let enemy = &mut s.waves[0][0];
+        enemy.initial_hp = enemy.stats.max_hp * 0.1;
+        enemy.stats.toughness_broken = false;
+        s.mechanics
+            .natural_weaknesses
+            .insert(enemy.id, vec![Element::Wind]);
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, expected);
     }
 }
 

@@ -1,4 +1,5 @@
 //! 4.8.0 Avatar_Advanced_Ren_00_Ability，技能 1120501–08、行迹 11205101–03、星魂 1120501–06。
+mod generated_ai;
 pub(crate) use crate::content::characters::skill_growth_steps as growth;
 use crate::{
     content::characters::{
@@ -485,6 +486,18 @@ pub(crate) fn install(
         technique.push(Effect::AttackFinish);
         scene.add_opening(priority::EnterBattle::CharacterDamage, technique);
     }
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    generated_ai::install(scene, BASIC, SKILL, ULT, Element::Wind).health_stance = Some((
+        SKILL.into(),
+        BASIC.into(),
+        HELL.into(),
+        BlastScoring {
+            element: Element::Wind,
+            single: SingleAttackScoring::Health,
+            weights: generated_ai::ENHANCED_WEIGHTS,
+            prefer_lowest_hp: false,
+        },
+    ));
     let mut actions = vec![skill(), basic(input)];
     if let Some(limit) = limit {
         actions.extend([ultimate(input), follow(input)]);

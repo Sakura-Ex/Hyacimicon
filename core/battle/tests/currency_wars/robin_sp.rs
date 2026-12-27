@@ -600,3 +600,19 @@ fn back_musician_does_not_generate_frontline_atmosphere() {
     assert!(target_loss(&after, FOE) > target_loss(&before, FOE));
     close(mood(&after), mood(&before));
 }
+
+#[test]
+fn auto_spending_respects_last_point_when_the_ally_needs_it() {
+    for id in [BASE, S2] {
+        let mut s = raw(Front);
+        s.ally_skill_points.initial = 1;
+        s.mechanics
+            .auto_profiles
+            .entry(ALLY)
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let s = install(s, build(id));
+        assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 2);
+    }
+}

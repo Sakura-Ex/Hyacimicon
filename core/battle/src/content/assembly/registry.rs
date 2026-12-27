@@ -481,7 +481,7 @@ const HANYA: CharacterRegistration = CharacterRegistration {
     max_energy: 140.,
     initial_energy: 0.,
     install: |scene, input, _, team| {
-        crate::content::characters::harmony::hanya::install(scene, input, &team.input)
+        crate::content::characters::harmony::hanya::install(scene, input, team)
     },
 };
 
@@ -751,8 +751,8 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, input, _, _| {
-        crate::content::characters::abundance::huohuo::install_front(scene, input)
+    install: |scene, input, _, team| {
+        crate::content::characters::abundance::huohuo::install_front(scene, input, team)
     },
 };
 
@@ -1277,7 +1277,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         row: BattleRow::Back,
         initial_energy: 70.,
         install: |scene, input, _, team| {
-            crate::content::currency_wars::characters::abundance::huohuo::install(scene, input, &team.input)
+            crate::content::currency_wars::characters::abundance::huohuo::install(scene, input, team)
         },
         ..HUOHUO
     },
@@ -1612,7 +1612,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         row: BattleRow::Back,
         initial_energy: 70.,
         install: |scene, input, _, team| {
-            crate::content::currency_wars::characters::harmony::hanya::install(scene, input, &team.input)
+            crate::content::currency_wars::characters::harmony::hanya::install(scene, input, team)
         },
         ..HANYA
     },

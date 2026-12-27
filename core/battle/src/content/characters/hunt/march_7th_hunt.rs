@@ -1,5 +1,6 @@
 //! 巡猎三月七的拜师、充能与连击。师父按本场友方实例绑定，命途决定附加伤害或削韧加成。
 
+mod generated_ai;
 use crate::{
     content::{
         characters::{
@@ -16,6 +17,7 @@ use crate::{
     mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+pub(crate) use generated_ai::back_score;
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
 const BASIC: ActionKey = ActionKey::new("march_7th_hunt.basic");
@@ -422,6 +424,13 @@ impl Kit<'_> {
                 )],
             ));
         }
+        scene.auto_precheck(&[], &[ENHANCED], !self.back);
+        scene.prefer_common_attack(
+            ENHANCED,
+            Imaginary,
+            generated_ai::ENHANCED_WEIGHTS,
+            self.back,
+        );
         scene.add_action(self.enhanced());
         Ok(())
     }
@@ -489,6 +498,16 @@ pub(crate) fn install(
     if b.eidolons >= 6 {
         register(scene, CRIT, vec![change(Property::CritDamage, 0.5)])?;
     }
+    generated_ai::install(scene, BASIC, SKILL, ULT, Imaginary);
+
+    scene.register_blast(
+        ULT,
+        Imaginary,
+        generated_ai::ULT_WEIGHTS,
+        false,
+        SingleAttackScoring::MidHealthRawStrong,
+    );
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.after_equipment(score_masters);
     scene.target_other_character(SKILL, true);
     scene.auto_skip_with_modifier(SKILL.name(), STUDENT.name());
@@ -563,15 +582,21 @@ fn score_masters(
                 .input
                 .scores
                 .get(&id)
-                .is_some_and(|score| score.damage_carry >= 1.);
-            let weight = if team.paths.get(&id).copied().is_some_and(offensive) {
-                1.
-            } else {
-                0.01
-            };
-            (id, unit.stats.speed * weight * if carry { 1. } else { 0.1 })
+                .map(|s| s.damage_carry)
+                .or_else(|| team.damage_carry.get(&id).copied().flatten())
+                .unwrap_or_default();
+            let path = team.paths.get(&id).copied();
+            (
+                id,
+                generated_ai::master(
+                    carry,
+                    path == Some(CharacterPath::Elation),
+                    path.is_some_and(offensive),
+                ),
+            )
         })
         .collect();
     scene.set_ally_preference(SKILL, weights, None);
+    scene.ally_action_rule(SKILL).score_attribute = Some(crate::model::AllyScoreAttribute::Speed);
     Ok(())
 }

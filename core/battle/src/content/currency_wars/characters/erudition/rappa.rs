@@ -113,6 +113,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             reset: vec![gain(initial), grant(SPEED, SelfUnit)],
         },
     );
+    base::automatic(scene, true);
     scene.set_automatic();
     scene.set_actions(vec![blade]);
     Ok(())

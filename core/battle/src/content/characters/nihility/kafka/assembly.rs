@@ -1,4 +1,5 @@
 //! 卡芙卡两种形态共用充能槽与自动选敌。
+mod generated_ai;
 use super::{Kit, Talent, BASIC, CHARGE, FOLLOW_UP, SKILL};
 use crate::content::prelude::*;
 use crate::elements::Element;
@@ -38,8 +39,8 @@ pub(crate) fn prepare(
 pub(crate) fn install_kit(scene: &mut CharacterSetup<'_>, kit: Kit) -> Result<(), String> {
     scene.set_variable(CHARGE, 2.)?;
     // Avatar_Kafka_00_ComplexSkillAI：战技点对所有候选加分相同，选敌只比较单攻、邻位和持续伤害。
-    scene.prefer_common_attack(BASIC, Element::Thunder, [40, 50], false);
-    scene.prefer_dot_blast(SKILL, Element::Thunder, [20, 0, 50]);
+    generated_ai::install(scene, BASIC, SKILL, Element::Thunder);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     for (id, definition) in kit.modifiers {
         scene
             .register_modifier(id.name(), definition, kit.statuses.get(&id).copied())

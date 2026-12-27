@@ -255,6 +255,7 @@ pub(crate) fn install(
             target: ContextTarget,
         }],
     );
+    scene.auto_precheck(&[], &[], true);
     scene.set_actions(vec![
         base::ultimate(input, [1.2, 1.5, 2.16][i], [4., 4., 5.][i], 0., vec![heal]),
         insert,

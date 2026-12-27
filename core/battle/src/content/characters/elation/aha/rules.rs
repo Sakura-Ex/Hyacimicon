@@ -36,9 +36,9 @@ impl AhaBuild {
                 refund_step: Some(10.),
             }),
             designation: Some(DesignationRules {
-                action: aha_keys::SKILL.into(),
-                status: aha_keys::EMANATOR.into(),
-                refresh_sp: 2,
+                action: generated_ai::DESIGNATE.into(),
+                status: generated_ai::EMANATOR.into(),
+                refresh_sp: generated_ai::REFRESH_SP,
                 weights: self.carry_weights,
                 elements: self.ally_elements,
                 attack_alias: EMANATOR_ALIAS,

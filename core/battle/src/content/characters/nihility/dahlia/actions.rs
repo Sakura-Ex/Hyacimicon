@@ -1,4 +1,5 @@
 //! 战技在扩散前展开结界。终结技先锁定分母，弹射每段重新抽取存活目标。
+mod generated_ai;
 use super::*;
 
 const BASIC: ActionKey = ActionKey::new("dahlia.basic");
@@ -157,8 +158,11 @@ fn request() -> Effect {
 /// 普攻 BaseWeight 为 100，战技为 50 加 AddNP_Common_BPSkill 的 15%。
 /// 三点时战技为 80 分，四点起为 125 分。结界结束时恢复优先施放战技。
 fn front_auto(scene: &mut CharacterSetup<'_>) {
+    // Aura 建立和销毁分别清除、恢复 BPSkillPriority。有结界时四点起超过普攻。
+    generated_ai::install(scene, BASIC, SKILL);
+    scene.prefer_weighted_blast(BASIC, Element::Fire, generated_ai::BASIC_WEIGHTS);
     scene.auto_skip_with_modifier(SKILL.name(), ZONE.name());
-    scene.auto_skip_below_sp(SKILL, 4);
+    scene.auto_skip_below_sp(SKILL, generated_ai::MIN_SP);
     scene.prefer_break_blast(SKILL, Element::Fire);
 }
 
@@ -169,6 +173,10 @@ pub(super) fn install(
     team: &Team,
     kit: &Kit,
 ) -> Result<(), String> {
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    if kit.back {
+        scene.auto_precheck(&[], &[], true);
+    }
     let lifetime = (!kit.back).then_some(Lifetime {
         event: BattleEvent::TurnStart,
         unit: TickUnit::Source,

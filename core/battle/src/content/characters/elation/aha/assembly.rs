@@ -32,11 +32,6 @@ pub(crate) fn prepare(input: &CharacterBuild, team: &Team) -> AhaBuild {
         point_b3: input.traces.b3,
         break_damage: input.break_damage,
         ally_elements: team.elements.clone(),
-        carry_weights: team
-            .input
-            .scores
-            .iter()
-            .map(|(id, score)| (*id, score.carry_weight))
-            .collect(),
+        carry_weights: team.carry_weights(|id| id != input.owner),
     }
 }

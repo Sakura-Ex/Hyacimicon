@@ -1,5 +1,6 @@
 //! 黑天鹅的攻击与奥迹结算。组装时选定倍率，每个敌人分别保存奥迹。
 
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
@@ -624,8 +625,35 @@ pub(crate) fn install(
             effects: ultimate,
         },
     ]);
-    scene.prefer_common_attack(BASIC, Wind, [40, 50], false);
-    scene.prefer_dot_blast(SKILL, Wind, [10, 15, 15]);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+    generated_ai::install(scene, BASIC, SKILL).skill_point_gate = Some(generated_ai::MIN_SP);
+    scene.register_blast(
+        BASIC,
+        Wind,
+        generated_ai::BASIC_WEIGHTS,
+        false,
+        SingleAttackScoring::StrengthWithDotTypes {
+            fixed: generated_ai::BASIC_FIXED,
+            per_type: generated_ai::DOT_BONUS,
+        },
+    );
+    target_skill(scene, false);
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     Ok(())
+}
+
+/// 两种站位都按持续伤害种类、弱点击破、强度和邻位评分。后台额外标出最低生命敌人。
+pub(crate) fn target_skill(scene: &mut CharacterSetup<'_>, back: bool) {
+    if back {
+        scene.auto_precheck(&[], &[SKILL], false);
+    }
+    scene.register_blast(
+        SKILL,
+        Wind,
+        generated_ai::SKILL_WEIGHTS,
+        back,
+        SingleAttackScoring::StrengthWithDotTypes {
+            fixed: 0,
+            per_type: generated_ai::DOT_BONUS,
+        },
+    );
 }

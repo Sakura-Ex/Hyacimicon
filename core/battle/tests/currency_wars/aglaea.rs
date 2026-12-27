@@ -155,6 +155,45 @@ fn invalid_installations_are_atomic_and_allow_a_retry() {
 }
 
 #[test]
+fn v48_auto_basic_trades_thunder_weakness_for_a_large_hp_gap() {
+    let mut s = fixture(0., 2);
+    s.ally_skill_points.initial = 0;
+    s.mechanics
+        .natural_weaknesses
+        .insert(UnitId(2), vec![Element::Thunder]);
+    s.install_lineup(&[war(1)], TeamBuild::default()).unwrap();
+    for (hp, target) in [
+        (90_000., UnitId(2)),
+        (65_000., UnitId(1)),
+        (40_000., UnitId(1)),
+    ] {
+        s.waves[0][0].initial_hp = hp;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, UnitId(1)).hp < hp, target == UnitId(1));
+        assert_eq!(state(&r, UnitId(2)).hp < 100_000., target == UnitId(2));
+    }
+}
+
+#[test]
+fn v48_auto_ultimate_waits_for_heal_in_ascending_order() {
+    let ally = UnitId(1);
+    let mut healer = unit(ally, 1.);
+    let mut ult = action("heal.ultimate", vec![damage(1., Target::AllEnemies)]);
+    ult.kind = ActionKind::Ultimate;
+    ult.energy_cost = 100.;
+    healer.initial_energy = 100.;
+    healer.actions.push(ult);
+    let mut s = fixture_with_ally(350., 1, Some((healer, BattleRow::Front)));
+    s.mechanics.ultimate_priority.insert(ally, 40);
+    s.mechanics.larger_priority_first = false;
+    s.install_lineup_with_fixed_allies(&[war(1)], TeamBuild::default())
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, ally).energy, 0.);
+    close(state(&r, OWNER).energy, 350.);
+}
+
+#[test]
 fn ordinary_basic_preserves_above_half_energy_and_has_no_thread_without_sprite() {
     for initial in [0., 175., 240.] {
         let mut s = base(initial, 0, 1);
@@ -813,15 +852,245 @@ fn saved_currency_wars_scene_preserves_actions_and_seeded_results() {
     }
 }
 #[test]
-fn auto_heal_decision_changes_across_half_sprite_hp() {
-    for (hit, points) in [(600., 3), (630., 1)] {
+fn restore_compares_sprite_hp_against_the_best_live_basic() {
+    // 受击 380 时衣匠为 848/1228，预检约 37.56 分。敌人接近满血时普攻约 30.6 分，
+    // 雷弱点、已击破各增加 15 分，低于两成血的普通敌人未击破时普攻可达 80 分。
+    for (hit, foe_hp, weak, broken, points) in [
+        (350., 100_000., false, false, 3),
+        (380., 100_000., false, false, 1),
+        (380., 100_000., true, false, 3),
+        (380., 100_000., false, true, 3),
+        (380., 10_000., false, false, 3),
+        (600., 100_000., false, true, 1),
+        (630., 100_000., false, true, 1),
+    ] {
         let mut s = base(175., 0, 1);
+        s.waves[0][0].initial_hp = foe_hp;
+        s.waves[0][0].stats.toughness_broken = broken;
+        if weak {
+            s.mechanics
+                .natural_weaknesses
+                .insert(UnitId(1), vec![Element::Thunder]);
+        }
         s.waves[0][0].stats.speed = 10000. / 150.;
         s.waves[0][0].actions = vec![action("aoe", vec![damage(hit, Target::AllEnemies)])];
         s.max_actions = 20;
         s.max_av = 201.;
         let r = simulate(&s, 42).unwrap();
-        assert_eq!(r.ally_skill_points, points);
+        assert_eq!(
+            r.ally_skill_points, points,
+            "{hit}, {foe_hp}, weak {weak}, broken {broken}"
+        );
+    }
+}
+
+#[test]
+fn summon_obeys_reserves_and_manual_skill_can_still_summon() {
+    let mut s = fixture_with_ally(175., 1, Some((unit(UnitId(1), 1.), BattleRow::Front)));
+    s.mechanics
+        .auto_profiles
+        .entry(UnitId(1))
+        .or_default()
+        .tags
+        .insert(AutoTag::AdvancedReserve);
+    s.install_lineup_with_fixed_allies(&[CharacterBuild::new(OWNER, 1402)], TeamBuild::default())
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 3);
+    let manual = super::play(&s, &[(0, ActionKind::Skill, None)]);
+    assert_eq!(manual.ally_skill_points, 1);
+}
+
+fn marked_enemy(r: &BattleResult, count: usize) -> usize {
+    let ids = (1..=count)
+        .filter(|&i| state(r, UnitId(i)).dynamic_values[&AGLAEA_THREAD.into()] == 1.)
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 1);
+    ids[0]
+}
+
+#[test]
+fn enhanced_basic_can_move_an_edge_mark_and_prefers_a_mark_among_equal_centers() {
+    for id in [1402, 140202] {
+        let mut s = fixture(350., 4);
+        if id == 1402 {
+            s.mechanics.currency_wars.clear();
+        }
+        let mut b = CharacterBuild::new(OWNER, id);
+        b.technique = true;
+        s.install_lineup(&[b], TeamBuild::default()).unwrap();
+        let mut seen = [false; 4];
+        for seed in 0..32 {
+            s.max_actions = 1;
+            let start = marked_enemy(&simulate(&s, seed).unwrap(), 4);
+            seen[start - 1] = true;
+            s.max_actions = 2;
+            let auto = simulate(&s, seed).unwrap();
+            let after = marked_enemy(&auto, 4);
+            // 两个中心各有 70 邻位分。边位加上原标记也只有 7 + 20。
+            assert_eq!(
+                after,
+                if start == 3 { 3 } else { 2 },
+                "{id} seed {seed}, start {start}"
+            );
+        }
+        assert!(seen.into_iter().all(|b| b));
+    }
+}
+
+#[test]
+fn garmentmaker_follows_a_living_mark_then_scores_neighbors_when_it_dies() {
+    for hp in [10., 10_000.] {
+        let mut s = base(0., 0, 4);
+        s.max_actions = 3;
+        s.waves[0][0].initial_hp = hp;
+        let r = simulate(&s, 42).unwrap();
+        if hp == 10. {
+            // 首次普攻击杀边位。剩余三个位置中选中间的 3 号并扩散到 2、4 号。
+            assert!(!state(&r, UnitId(1)).alive);
+            assert!(state(&r, UnitId(3)).hp < state(&r, UnitId(2)).hp);
+            close(state(&r, UnitId(2)).hp, state(&r, UnitId(4)).hp);
+        } else {
+            assert_eq!(marked_enemy(&r, 4), 1);
+            assert!(state(&r, UnitId(2)).hp < 100_000.);
+            close(state(&r, UnitId(3)).hp, 100_000.);
+        }
+    }
+}
+
+#[test]
+fn garmentmaker_prefers_the_player_specified_group_over_a_high_priority_center() {
+    let mut s = fixture(190., 3);
+    s.mechanics.currency_wars.clear();
+    s.waves[0][1].initial_hp = 90_000.;
+    let mut priority = damage_mark(&mut s, "center_priority", 0.);
+    if let Effect::AddModifier { target, .. } = &mut priority {
+        *target = Target::EnemyLowestHp;
+    }
+    s.mechanics
+        .auto_target_priorities
+        .insert("center_priority".into(), AutoTargetPriority::Higher);
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::BattleStart,
+        vec![priority],
+    ));
+    let mut b = CharacterBuild::new(OWNER, 1402);
+    b.technique = true;
+    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    let mut edges = 0;
+    for seed in 0..12 {
+        let result = simulate(&s, seed).unwrap();
+        let mark = marked_enemy(&result, 3);
+        if mark != 2 {
+            edges += 1;
+            // 秘技已命中全体。衣匠追击边位时，另一侧边位只受秘技伤害。
+            close(state(&result, UnitId(4 - mark)).hp, 99_900.);
+        }
+    }
+    assert!(edges > 0);
+}
+
+#[test]
+fn garmentmaker_counts_available_neighbors_across_an_empty_slot() {
+    let mut s = base(0., 0, 4);
+    s.max_actions = 3;
+    // 两成生命以下的普攻分相同。让 1 号超过两成，确保 2 号单独取得最高分。
+    s.waves[0][0].initial_hp = 30_000.;
+    s.waves[0][1].initial_hp = 10.;
+    let r = simulate(&s, 42).unwrap();
+    // 主人击杀 2 号，1 号成为孤立目标。衣匠选择相邻的 3、4 号。
+    assert!(!state(&r, UnitId(2)).alive);
+    close(state(&r, UnitId(1)).hp, 30_000.);
+    assert!(state(&r, UnitId(3)).hp < state(&r, UnitId(4)).hp);
+    assert!(state(&r, UnitId(4)).hp < 100_000.);
+}
+
+#[test]
+fn only_a_wounded_roster_member_triggers_the_team_healing_reserve() {
+    use BattleRow::Front;
+    let jade = UnitId(1);
+    let healer = UnitId(2);
+    let sprite = UnitId(4);
+    for (hp, points) in [(1000., 0), (490., 2)] {
+        let mut owner = unit(OWNER, 10.);
+        owner.max_energy = 350.;
+        let mut ally = unit(jade, 300.);
+        ally.max_energy = 140.;
+        let mut s = quantum_scene(
+            vec![(owner, Front), (ally, Front), (unit(healer, 1.), Front)],
+            1,
+        );
+        s.ally_skill_points.initial = 1;
+        s.allies[healer.index()].initial_hp = hp;
+        s.max_actions = 2;
+        s.mechanics.base_speed.insert(OWNER, 10.);
+        s.mechanics
+            .element_profiles
+            .get_mut(&OWNER)
+            .unwrap()
+            .damage_bonus
+            .insert(Element::Thunder, 0.);
+        s.mechanics
+            .element_profiles
+            .get_mut(&UnitId(3))
+            .unwrap()
+            .resistance
+            .insert(Element::Thunder, 0.);
+        s.mechanics
+            .auto_profiles
+            .entry(healer)
+            .or_default()
+            .tags
+            .insert(AutoTag::HealingSkill);
+        let mut b = super::build_at(OWNER, 1402, Some(0.));
+        b.technique = true;
+        s.install_lineup_with_fixed_allies(
+            &[b, super::build_at(jade, 131402, Some(0.))],
+            TeamBuild::default(),
+        )
+        .unwrap();
+        // 衣匠在 0 AV 行动。翡翠选招前令衣匠降至残血，对照是否有原阵容角色也低于一半。
+        let mut lower = Trigger::new(
+            OWNER,
+            BattleEvent::TurnStart,
+            vec![Effect::SetMemospriteHp {
+                amount: battle_core::expression::Expression::Constant { value: 10. },
+                target: Target::OwnedMemosprite,
+            }],
+        );
+        lower.subject = Some(EventId::Unit(jade));
+        s.mechanics.register_trigger(lower);
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, sprite).hp, 10.);
+        assert_eq!(result.ally_skill_points, points);
+    }
+}
+
+#[test]
+fn manual_joint_attack_and_summon_do_not_require_auto_target_scores() {
+    for energy in [0., 350.] {
+        let mut s = base(energy, 0, 3);
+        s.max_actions = 2;
+        let first = if energy == 0. {
+            ActionKind::Skill
+        } else {
+            ActionKind::Ultimate
+        };
+        let commands = [(0, first, None), (0, ActionKind::Basic, Some(UnitId(3)))];
+        let before = super::play(&s, &commands);
+        // 保留登记的治疗曲线及全部角色状态，单独去除自动选敌分。
+        s.mechanics.break_blast_targets.clear();
+        s.mechanics.auto_profiles.clear();
+        let after = super::play(&s, &commands);
+        assert_eq!(before.actions, after.actions);
+        close(before.elapsed_av, after.elapsed_av);
+        assert_eq!(before.ally_skill_points, after.ally_skill_points);
+        for i in 0..=4 {
+            close(state(&before, UnitId(i)).hp, state(&after, UnitId(i)).hp);
+        }
+        assert_eq!(marked_enemy(&before, 3), 3);
+        assert_eq!(marked_enemy(&after, 3), 3);
     }
 }
 

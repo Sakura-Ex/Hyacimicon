@@ -4,6 +4,7 @@
 //! AvatarSkillTreeConfig 1410101–03、AvatarRankConfig 141001–06 和
 //! Avatar_Harscyline_00_Ability。每个受击者独立抽取状态、累计结界次数。
 
+mod generated_ai;
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth, support::*},
     content::prelude::*,
@@ -17,7 +18,6 @@ use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 const BASIC: ActionKey = ActionKey::new("hysilens.basic");
 const SKILL: ActionKey = ActionKey::new("hysilens.skill");
 const ULTIMATE: ActionKey = ActionKey::new("hysilens.ultimate");
-const COVERED: ModifierKey = ModifierKey::new("hysilens.covered");
 const VULNERABILITY: ModifierKey = ModifierKey::new("hysilens.vulnerability");
 /// 结界存在期间用于同步本体和后台二魂的持有者状态。
 pub(crate) const ZONE: ModifierKey = ModifierKey::new("hysilens.zone");
@@ -330,41 +330,28 @@ fn actions(input: &CharacterBuild, r: &Rates, back: bool, deploy: Vec<Effect>) -
     actions
 }
 
-/// 本体自动战技在两点起优先补易伤，五点起忽略覆盖情况。
-/// 选招前遍历当前可选敌人，任一目标缺少易伤即移除全覆盖标记。
-fn automatic(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
-    register(scene, COVERED, vec![], None, 1, false)?;
-    for event in [BattleEvent::NormalTurnStartEnd, BattleEvent::ExtraTurnStart] {
-        scene.add_trigger(Trigger {
-            subject: Some(input.owner.into()),
-            ..Trigger::new(
-                input.owner,
-                event,
-                vec![
-                    grant(COVERED, SelfUnit),
-                    each(vec![when(
-                        absent(VULNERABILITY, ContextTarget),
-                        vec![revoke(COVERED)],
-                    )]),
-                ],
-            )
-        });
-    }
-    scene.prefer_common_attack(BASIC, Element::Physical, [30, 30], false);
+/// 预检直接读取可选敌人的易伤，不在回合开始缓存覆盖情况。
+fn automatic(scene: &mut CharacterSetup<'_>) {
+    generated_ai::install(scene, BASIC, SKILL);
+    scene.register_blast(
+        BASIC,
+        Element::Physical,
+        generated_ai::BASIC_WEIGHTS,
+        false,
+        SingleAttackScoring::HealthWithBase {
+            fixed: generated_ai::BASIC_FIXED,
+        },
+    );
     scene.auto_marked_attack(
         SKILL,
         AutoMarkedAttack {
-            coverage: None,
             attack: BASIC.into(),
             modifier: VULNERABILITY.into(),
-            by_sp: vec![0., 0., 500.],
+            coverage: Some((70, 2, 500)),
+            by_sp: generated_ai::BY_SP.to_vec(),
             by_count: vec![0.],
         },
     );
-    scene.auto_skip_with_modifier(SKILL.name(), COVERED.name());
-    scene.auto_skip_below_sp(SKILL, 5);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
-    Ok(())
 }
 
 /// 将本体技能和星魂组装到当前实例，开场能量交给注册表处理。
@@ -584,8 +571,15 @@ pub(crate) fn install_kit(
         ));
     }
     if !back {
-        automatic(scene, input)?;
+        automatic(scene);
+    } else {
+        scene.auto_precheck(&[], &[], true);
     }
+    scene.set_auto_ultimate_priority(if input.id == 1410 {
+        generated_ai::PRIORITY
+    } else {
+        generated_ai::FRONT_PRIORITY
+    });
     scene.set_actions(actions(input, &r, back, deploy));
     Ok(())
 }

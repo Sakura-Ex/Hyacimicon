@@ -460,3 +460,26 @@ fn replay_retains_sprite_healing_zone_and_random_selection() {
         assert_eq!(run(&s), run(&restored));
     }
 }
+
+#[test]
+fn automatic_checks_live_vulnerability_and_season_priority() {
+    for id in [BASE, S2] {
+        for (points, left) in [(5, 5), (6, 4)] {
+            let mut s = install(raw(id, Front, 2), build(id));
+            s.ally_skill_points.maximum = 6;
+            s.ally_skill_points.initial = points;
+            s.max_actions = 2;
+            assert_eq!(
+                s.mechanics.ultimate_priority[&HYSILENS],
+                if id == BASE { 20 } else { 30 }
+            );
+            assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, left);
+        }
+    }
+    assert_eq!(
+        install(raw(S2, Back, 2), build(S2))
+            .mechanics
+            .ultimate_priority[&HYSILENS],
+        30
+    );
+}

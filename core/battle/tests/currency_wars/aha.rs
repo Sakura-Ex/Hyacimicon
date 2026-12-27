@@ -587,6 +587,253 @@ fn full_scene() -> Scenario {
     s
 }
 
+fn emanator(r: &BattleResult, id: usize) -> bool {
+    state(r, UnitId(id))
+        .modifiers
+        .iter()
+        .any(|m| m.id == AHA_EMANATOR)
+}
+
+#[test]
+fn weighted_designation_uses_the_target_stream_and_respects_manual_choice() {
+    let mut s = full_scene();
+    let rule = s
+        .mechanics
+        .finale
+        .as_mut()
+        .unwrap()
+        .designation
+        .as_mut()
+        .unwrap();
+    rule.weights.insert(UnitId(1), 1.);
+    rule.weights.insert(UnitId(2), 3.);
+    // 同一场景的两个正权重候选都能被选中。最大权重独占或等概率都不符合 1:3。
+    let mut first = 0;
+    for seed in 0..256 {
+        let r = simulate(&s, seed).unwrap();
+        assert_ne!(emanator(&r, 1), emanator(&r, 2));
+        first += usize::from(emanator(&r, 1));
+    }
+    assert!((40..90).contains(&first), "first selected {first} times");
+    let r = super::play(&s, &[(0, ActionKind::Skill, Some(UnitId(1)))]);
+    assert!(emanator(&r, 1));
+    assert!(!emanator(&r, 2));
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn designation_replay_consumes_only_the_required_target_draw() {
+    use super::replay_skill_target as run;
+    let mut s = full_scene();
+    run(&s, None, None).unwrap();
+    s.mechanics
+        .finale
+        .as_mut()
+        .unwrap()
+        .designation
+        .as_mut()
+        .unwrap()
+        .weights
+        .insert(UnitId(1), 1.);
+    run(&s, None, Some(1)).unwrap();
+    run(&s, None, Some(2)).unwrap();
+    assert!(run(&s, None, Some(0)).is_err());
+    assert!(run(&s, None, None).is_err());
+    run(&s, Some(1), None).unwrap();
+}
+
+#[test]
+fn designation_refresh_rechecks_the_live_holder_and_skill_points() {
+    // 首次指定即使仅剩一点也应通过。第二次选招仅剩一点则普攻，两点则重选。
+    for (points, remaining) in [(1, 2), (2, 1), (3, 2)] {
+        let mut s = full_scene();
+        s.ally_skill_points.initial = points;
+        // 第一个动作指定，第二个动作是追击并回一点，第三个动作才是下次选招。
+        s.max_actions = 3;
+        let r = simulate(&s, 42).unwrap();
+        assert!(emanator(&r, 2));
+        assert_eq!(r.ally_skill_points, remaining);
+    }
+}
+
+#[test]
+fn first_designation_precedes_reserve_but_refresh_obeys_it() {
+    for (points, exempt, remaining) in [(2, false, 3), (6, false, 7), (7, false, 6), (2, true, 1)] {
+        let mut s = full_scene();
+        s.ally_skill_points.maximum = 7;
+        s.ally_skill_points.initial = points;
+        s.max_actions = 3;
+        s.mechanics
+            .auto_profiles
+            .entry(UnitId(1))
+            .or_default()
+            .tags
+            .insert(AutoTag::AdvancedReserve);
+        if exempt {
+            s.mechanics
+                .auto_profiles
+                .get_mut(&UnitId(0))
+                .unwrap()
+                .tags
+                .insert(AutoTag::ExemptAdvancedReserve);
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert!(emanator(&r, 2));
+        assert_eq!(
+            r.ally_skill_points, remaining,
+            "initial {points}, exempt {exempt}"
+        );
+    }
+}
+
+#[test]
+fn s2_reserve_tag_depends_on_the_actual_teammate_form() {
+    for (id, advanced) in [(1213, false), (121302, true)] {
+        let mut s = quantum_scene(
+            vec![(unit(UnitId(0), 300.), Front), (unit(UnitId(1), 1.), Front)],
+            1,
+        );
+        s.ally_skill_points.initial = 2;
+        s.max_actions = 3;
+        s.install_lineup(
+            &[
+                CharacterBuild::new(UnitId(0), 151122),
+                CharacterBuild::new(UnitId(1), id),
+            ],
+            TeamBuild {
+                moment: Some(AhaMoment {
+                    speed: 1.,
+                    ..moment()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.mechanics
+                .auto_profiles
+                .get(&UnitId(1))
+                .is_some_and(|p| p.tags.contains(&AutoTag::AdvancedReserve)),
+            advanced
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert!(emanator(&r, 1));
+        assert_eq!(r.ally_skill_points, if advanced { 3 } else { 1 });
+    }
+}
+
+#[test]
+fn spotlight_normal_priority_can_outrank_the_initial_designation() {
+    let mut s = full_scene();
+    s.mechanics
+        .auto_profiles
+        .get_mut(&UnitId(0))
+        .unwrap()
+        .tags
+        .insert(AutoTag::PreferBasic);
+    let r = simulate(&s, 42).unwrap();
+    assert!(!emanator(&r, 2));
+    assert_eq!(r.ally_skill_points, 2);
+    let manual = super::play(&s, &[(0, ActionKind::Skill, Some(UnitId(2)))]);
+    assert!(emanator(&manual, 2));
+}
+
+#[test]
+fn opening_buff_owner_delays_newly_ready_ultimate_only_for_auto() {
+    let mut s = full_scene();
+    let ally = UnitId(1);
+    s.allies[1].stats.speed = 320.;
+    let mut fill = Trigger::new(
+        UnitId(0),
+        BattleEvent::TurnStart,
+        vec![Effect::UltimateResource {
+            amount: battle_core::expression::Expression::Constant { value: 8. },
+            target: Target::SelfUnit,
+        }],
+    );
+    fill.subject = Some(EventId::Unit(ally));
+    fill.uses = 1;
+    s.mechanics.register_trigger(fill);
+    // 自然行动结束与回合结束之间有插入窗口。结束时扣一点愿力，区分窗口内和窗口后。
+    let mut expire = Trigger::new(
+        UnitId(0),
+        BattleEvent::TurnEnd,
+        vec![Effect::UltimateResource {
+            amount: battle_core::expression::Expression::Constant { value: -1. },
+            target: Target::SelfUnit,
+        }],
+    );
+    expire.subject = Some(EventId::Unit(ally));
+    expire.uses = 1;
+    s.mechanics.register_trigger(expire);
+    s.max_actions = 2;
+    let immediate = simulate(&s, 42).unwrap();
+    close(state(&immediate, UnitId(0)).ultimate_resource.unwrap(), 0.);
+    s.mechanics
+        .auto_profiles
+        .entry(ally)
+        .or_default()
+        .tags
+        .insert(AutoTag::DamageBuffSkill);
+    let wait = simulate(&s, 42).unwrap();
+    close(state(&wait, UnitId(0)).ultimate_resource.unwrap(), 7.);
+    let manual = super::play(
+        &s,
+        &[
+            (1, ActionKind::Basic, None),
+            (0, ActionKind::Ultimate, None),
+        ],
+    );
+    close(state(&manual, UnitId(0)).ultimate_resource.unwrap(), 0.);
+}
+
+#[test]
+fn default_attack_flags_affect_auto_targeting_without_changing_manual_legality() {
+    for (flag, hp, first) in [
+        (AutoTargetPriority::Higher, 90_000., true),
+        (AutoTargetPriority::Lower, 10_000., false),
+    ] {
+        let mut s = quantum_scene(vec![(unit(UnitId(0), 100.), Front)], 2);
+        s.waves[0][0].initial_hp = hp;
+        s.mechanics
+            .natural_weaknesses
+            .insert(UnitId(2), vec![battle_core::elements::Element::Quantum]);
+        let mut mark = damage_mark(&mut s, "enemy.preference", 0.);
+        if let Effect::AddModifier { target, .. } = &mut mark {
+            *target = Target::EnemyLowestHp;
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![mark],
+        ));
+        s.mechanics
+            .auto_target_priorities
+            .insert("enemy.preference".into(), flag);
+        install(
+            &mut s,
+            151112,
+            1,
+            AhaMoment {
+                speed: 1.,
+                ..moment()
+            },
+        )
+        .unwrap();
+        let auto = simulate(&s, 42).unwrap();
+        assert_eq!(state(&auto, UnitId(1)).hp < hp, first);
+        let manual = super::play(
+            &s,
+            &[(
+                0,
+                ActionKind::Basic,
+                Some(UnitId(if first { 2 } else { 1 })),
+            )],
+        );
+        assert_eq!(state(&manual, UnitId(1)).hp < hp, !first);
+    }
+}
+
 #[test]
 fn full_kit_assigns_emanator_and_spends_only_one_skill_point() {
     let mut s = full_scene();
@@ -912,6 +1159,39 @@ fn enemy_phases_inherit_occupation_by_ratio_without_an_old_unit_id() {
 }
 
 #[test]
+fn v48_auto_basic_balances_quantum_weakness_and_hp() {
+    for id in [151112, 151122, 151132] {
+        let mut s = quantum_scene(vec![(unit(UnitId(0), 100.), Front)], 2);
+        s.ally_skill_points.initial = 0;
+        s.waves[0][0].initial_hp = 65_000.;
+        s.mechanics
+            .natural_weaknesses
+            .insert(UnitId(2), vec![battle_core::elements::Element::Quantum]);
+        install(
+            &mut s,
+            id,
+            1,
+            AhaMoment {
+                speed: 1.,
+                ..moment()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).hp, 65_000.);
+        assert!(state(&r, UnitId(2)).hp < 100_000.);
+        let manual = super::play(&s, &[(0, ActionKind::Basic, Some(UnitId(1)))]);
+        assert!(state(&manual, UnitId(1)).hp < 65_000.);
+        close(state(&manual, UnitId(2)).hp, 100_000.);
+
+        s.waves[0][0].initial_hp = 40_000.;
+        let low = simulate(&s, 42).unwrap();
+        assert!(state(&low, UnitId(1)).hp < 40_000.);
+        close(state(&low, UnitId(2)).hp, 100_000.);
+    }
+}
+
+#[test]
 fn v48_basic_and_designation_keep_different_target_sets() {
     use battle_core::engine::BattleSession;
     for id in [1511, 151112, 151122, 151132] {
@@ -1125,6 +1405,11 @@ fn designation_requires_a_skill_registered_for_friendly_targets() {
         .unwrap()
         .action = AHA_BASIC.into();
     let mut friendly_basic = basic.clone();
+    // 将普攻改为友方动作时同步撤下选敌评分，单独验证令使必须由战技指定。
+    friendly_basic
+        .mechanics
+        .break_blast_targets
+        .remove(&UnitId(0));
     friendly_basic
         .mechanics
         .ally_target_actions

@@ -2,6 +2,7 @@
 //! Avatar_Cyrene_00_Ability 与 Servant_CyreneServant_00_Ability。
 pub(crate) mod blessings;
 mod demiurge;
+mod generated_ai;
 mod talent;
 
 use crate::{
@@ -311,9 +312,17 @@ pub(crate) fn install_with_field(
     }
     let mut skill = gain(3.);
     skill.extend(talent::open_field());
-    scene.prefer_common_attack(BASIC, Element::Ice, [70, 0], false);
-    scene.prefer_common_attack(ENHANCED_BASIC, Element::Ice, [20, 40], false);
-    scene.set_auto_ultimate_priority(priority::AutoUltimate::ChargeOthers);
+    // CompareDPT 的抽中者得 100 分，战技开启全队领域，受益者不随抽中者变化。
+    generated_ai::install(scene, BASIC, SKILL, ENHANCED_BASIC, Element::Ice).team_skill = Some((
+        BlastScoring {
+            element: Element::Ice,
+            weights: generated_ai::BASIC_PRE,
+            single: SingleAttackScoring::Health,
+            prefer_lowest_hp: false,
+        },
+        generated_ai::TEAM_POINTS,
+    ));
+    scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
     scene.set_actions(vec![
         action(SKILL, ActionKind::Skill, skill),
         action(BASIC, ActionKind::Basic, basic),
@@ -337,5 +346,5 @@ pub(crate) fn install_with_field(
     });
     talent::install(scene, input, team.base_ids(), field)?;
     blessings::install(scene, input, team)?;
-    demiurge::install(scene, input, team.base_ids())
+    demiurge::install(scene, input, team)
 }

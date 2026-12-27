@@ -2,6 +2,7 @@
 //!
 //! 星级参数取自 GridFightRoleStar 和 GridFightBackBESkillConfig 的
 //! 1414020201–03、1414020401–03。星魂取自 GridFightBackRoleRank 的 14140201–06。
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_hit,
@@ -402,6 +403,23 @@ pub(crate) fn install(
     } else {
         shield(spirit_amount)
     };
+    // 同一次抽选使用同一来源。缺少任何前台的赛季覆盖值时沿用均匀抽选。
+    let front_ids = front_elements.iter().map(|&(i, _)| scene.allies()[i].id);
+    let supplied = front_ids
+        .clone()
+        .any(|id| team.input.scores.contains_key(&id));
+    let weights = front_ids
+        .map(|id| {
+            let weight = if supplied {
+                let score = team.input.scores.get(&id).copied().unwrap_or_default();
+                generated_ai::weight(score.damage_carry, score.damage_need_attack)
+            } else {
+                generated_ai::weight(team.damage_carry.get(&id).copied().flatten()?, None)
+            };
+            Some((id, weight))
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
     let companions = front_elements
         .into_iter()
         .map(|(index, element)| (scene.allies()[index].id, element));
@@ -414,7 +432,7 @@ pub(crate) fn install(
     );
     scene.add_action(skill(
         shield(amount(skill_ratio, skill_flat + bonus)),
-        !team.input.scores.is_empty(),
+        !weights.is_empty(),
         has_cyrene,
     ));
     scene.set_automatic();
@@ -427,8 +445,7 @@ pub(crate) fn install(
         })
         .map_err(|_| duplicate)?;
     // Base_Tingyun_CompareDPT 的标签默认值为 0.1，DamageCarry 指数为 2。
-    for (&id, score) in &team.input.scores {
-        let weight = score.damage_carry.max(0.).powi(2) * score.damage_need_attack.unwrap_or(0.1);
+    for (id, weight) in weights {
         if !weight.is_finite() {
             return Err("invalid comrade weight".into());
         }

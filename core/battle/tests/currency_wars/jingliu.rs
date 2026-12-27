@@ -82,6 +82,33 @@ fn run(s: &Scenario, moves: &[&str]) -> BattleResult {
     session.into_result().unwrap()
 }
 #[test]
+fn auto_reserves_normal_skill_but_always_uses_the_free_blast() {
+    let mut s = base(2);
+    s.waves[0][1].initial_hp *= 0.1;
+    s.ally_skill_points.initial = 1;
+    s.mechanics
+        .natural_weaknesses
+        .insert(FIRST_FOE, vec![Element::Ice]);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 0);
+    assert!(lost(&r, 0) > 0.);
+    s.mechanics
+        .auto_profiles
+        .entry(A)
+        .or_default()
+        .tags
+        .insert(AutoTag::AlwaysNeedsPoint);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 2);
+    assert!(lost(&r, 1) > 0.);
+    for row in [Front, Back] {
+        let mut s = war(row, 1, 3);
+        s.ally_skill_points.initial = 0;
+        let r = simulate(&s, 42).unwrap();
+        assert!(lost(&r, 0) > 0. && lost(&r, 2) > 0.);
+    }
+}
+#[test]
 fn basic_and_skill_use_enhanced_hp_scaling() {
     for (name, dmg, sp, n) in [("basic", 500., 4, 0.), ("skill", 1500., 2, 1.)] {
         let r = run(&base(1), &[name]);

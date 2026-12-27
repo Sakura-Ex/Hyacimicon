@@ -106,6 +106,28 @@ fn manual(s: &Scenario, kind: ActionKind, target: UnitId) -> BattleResult {
     session.into_result().unwrap()
 }
 #[test]
+fn auto_reserves_for_allies_and_uses_distinct_form_targets() {
+    let mut s = base(build(1408), 3);
+    assert_eq!(s.mechanics.ultimate_priority[&PHAINON], 80);
+    let entity = s.mechanics.transformations[&PHAINON].entity_id;
+    assert_eq!(
+        s.mechanics.break_blast_targets[&entity]["phainon.enhanced_basic"].weights,
+        [10, 10, 30]
+    );
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, 1), 30.);
+    s.mechanics
+        .auto_profiles
+        .entry(UnitId(1))
+        .or_default()
+        .tags
+        .insert(AutoTag::AdvancedReserve);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 4);
+    close(loss(&r, 0), 10.);
+}
+
+#[test]
 fn ordinary_actions_target_correctly_and_only_skill_grants_two_coreflames() {
     let s = base(build(1408), 5);
     let basic = manual(&s, ActionKind::Basic, UnitId(4));
@@ -1500,16 +1522,34 @@ fn first_eidolon_crit_buff_is_inherited_and_retained_after_normal_exit() {
 fn low_hp_changes_automatic_guard_but_preserves_manual_access() {
     let khaslana = UnitId(5);
     // 变身后上限 3700，天裁结束后当前生命 1000 + 740。分别保留 9% 与 11%。
-    for (cost, expected) in [(1740. / 3700. - 0.09, 2.), (1740. / 3700. - 0.11, 3.)] {
+    for (ratio, keep_delay, expected) in [(0.09, false, 2.), (0.11, false, 3.), (0.11, true, 2.)] {
+        let cost = 1740. / 3700. - ratio;
         let mut s = base(build(1408), 3);
         s.mechanics.resources.get_mut(&PHAINON).unwrap().initial = 12.;
         s.max_actions = 3;
+        let delay = keep_delay.then(|| {
+            s.mechanics.auto_target_priorities.insert(
+                "cw/status/keep_delay".into(),
+                AutoTargetPriority::KeepActionDelay,
+            );
+            timed_status(
+                &mut s,
+                "keep_delay",
+                StatusKind::Debuff,
+                2,
+                &[],
+                None,
+                Target::AllEnemies,
+            )
+            .unwrap()
+        });
         let form = s.mechanics.transformations.get_mut(&PHAINON).unwrap();
         let rain = form
             .entity_actions
             .iter_mut()
             .find(|a| a.id == "phainon.rain")
             .unwrap();
+        rain.effects.extend(delay);
         rain.effects.push(Effect::ConsumeHp {
             cost: HpCost::Max { ratio: cost },
             minimum_hp: 1.,

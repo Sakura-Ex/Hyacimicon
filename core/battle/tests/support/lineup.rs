@@ -110,6 +110,46 @@ pub(crate) fn quantum_scene(
     }
     s
 }
+/// 首位角色在首个普通回合施放战技，检查显式选择和选人随机记录。
+#[cfg(feature = "diagnostics")]
+pub(crate) fn replay_skill_target(
+    s: &Scenario,
+    explicit: Option<usize>,
+    recorded: Option<usize>,
+) -> Result<(), String> {
+    use battle_core::diagnostics::{
+        replay::{replay, ReplayScript},
+        ScenarioFile,
+    };
+    use serde_json::json;
+    let skill = &s.allies[0]
+        .actions
+        .iter()
+        .find(|a| a.kind == battle_core::model::ActionKind::Skill)
+        .unwrap()
+        .id;
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
+    let mut choice = json!({"kind":"action", "actor":0, "action":skill});
+    if let Some(id) = explicit {
+        choice["target"] = json!(id);
+    }
+    let draws: Vec<_> = recorded
+        .into_iter()
+        .map(|id| {
+            json!({
+                "step":1, "actor":0, "action":skill,
+                "result":{"kind":"formation","target":id}
+            })
+        })
+        .collect();
+    let script: ReplayScript = serde_json::from_value(json!({
+        "schema_version":1, "steps":[{"point":"insert", "choice":{"kind":"skip"}},
+            {"point":"normal_turn", "choice":choice}], "random_outcomes":draws
+    }))
+    .unwrap();
+    replay(&file, 42, &script).map(|_| ())
+}
+
 pub(crate) fn play(
     s: &battle_core::model::Scenario,
     steps: &[(usize, battle_core::model::ActionKind, Option<UnitId>)],
@@ -265,6 +305,10 @@ pub(crate) fn blade_loss_scene(s: &mut Scenario, stars: u8, attack: battle_core:
     };
     s.install_lineup(&[build], TeamBuild::default()).unwrap();
     s.mechanics.currency_wars[0].lucky_hit_rate = 0.;
+    // 仅保留追击与测试用扣血动作，移除原动作表的预检和选敌规则。
+    let id = s.allies[0].id;
+    s.mechanics.auto_profiles.remove(&id);
+    s.mechanics.break_blast_targets.remove(&id);
     let actions = &mut s.allies[0].actions;
     actions.retain(|a| matches!(a.id.as_str(), "blade.extra" | "blade.charged"));
     actions.insert(0, attack);

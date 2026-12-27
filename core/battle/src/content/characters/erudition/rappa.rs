@@ -1,4 +1,5 @@
 //! 乱破（1317）。结印期间以一次强化普攻完成两段独立选敌和末段群攻。
+mod generated_ai;
 use crate::{
     content::characters::{
         attack_damage, n, skill_growth_steps as growth,
@@ -328,6 +329,32 @@ fn technique(profile: BreakDamage) -> Vec<Effect> {
     ]
 }
 
+pub(crate) fn automatic(scene: &mut CharacterSetup<'_>, back: bool) {
+    let enhanced = ENHANCED;
+    scene.register_blast(
+        enhanced,
+        Imaginary,
+        [0, 0, 100],
+        back,
+        SingleAttackScoring::NeighborWeaknessStrength,
+    );
+    scene
+        .auto_precheck(&[], &[enhanced], !back)
+        .retain_segment_target = back;
+    if !back {
+        let basic = BASIC;
+        scene.register_blast(
+            basic,
+            Imaginary,
+            generated_ai::BASIC_WEIGHTS,
+            false,
+            SingleAttackScoring::WeaknessOnly,
+        );
+        generated_ai::install(scene, basic, SKILL);
+        scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
+    }
+}
+
 /// 为本体登记动作、秘技与结印的进入和退出条件。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let e6 = b.eidolons >= 6;
@@ -359,6 +386,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             scene.add_opening(priority::EnterBattle::CharacterDamage, technique(profile));
         }
     }
+    automatic(scene, false);
     for id in [BASIC, SKILL, ULT, ENHANCED] {
         if !scene.require_action_modifier(id.name(), SEAL.name(), id == ENHANCED) {
             return Err(format!("conflicting Rappa action {}", id.name()));

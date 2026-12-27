@@ -285,3 +285,17 @@ fn sixth_eidolon_adds_crit_damage_only_to_direct_skill_and_ultimate_hits_on_slow
         close(losses[1] - losses[0], 10. * ratio * 0.6);
     }
 }
+
+#[test]
+fn dpt_weight_changes_the_one_point_decision_for_both_front_forms() {
+    for id in [BASE, S2] {
+        for (ratio, expected) in [(0., 2), (1., 0)] {
+            let mut s = raw(Front, 1);
+            s.ally_skill_points.initial = 1;
+            s.waves[0][0].initial_hp = s.waves[0][0].stats.max_hp * 0.6;
+            s.mechanics.enemy_dpt_ratio.insert(FOE, ratio);
+            let s = install(s, build(id, 0.));
+            assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, expected);
+        }
+    }
+}

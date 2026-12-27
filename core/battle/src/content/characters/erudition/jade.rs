@@ -1,4 +1,5 @@
 //! 4.8.0 1d1c113d0 Avatar_Jade_00_Ability，131401–131407 与 Avatar_Jade_00_ComplexSkillAI。
+pub(crate) mod generated_ai;
 use crate::{
     content::characters::attack_hit,
     content::prelude::*,
@@ -10,9 +11,12 @@ use crate::{
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, SelfUnit};
 
 /// 本体与后台共用的动作键。公开编号沿用原名，供回放与动作查询使用。
+/// @ai Skill01
 pub(crate) const BASIC: ActionKey = ActionKey::new("jade.basic");
+/// @ai Skill03
 pub(crate) const ULTIMATE: ActionKey = ActionKey::new("jade.ultimate");
 pub(crate) const FOLLOW_UP: ActionKey = ActionKey::new("jade.follow_up");
+/// @ai Skill02
 const SKILL: ActionKey = ActionKey::new("jade.skill");
 const TECH: ActionKey = ActionKey::new("jade.technique");
 
@@ -339,7 +343,7 @@ fn actions(input: &CharacterBuild, talent: f64) -> Vec<Action> {
             effects: basic,
         },
         Action {
-            id: ULTIMATE.into(),
+            id: generated_ai::ULT.into(),
             kind: ActionKind::Ultimate,
             sp_cost: 0,
             sp_gain: 0,
@@ -598,6 +602,12 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     scene.add_persistent_listener(condition, response);
 }
 
+/// 本体和后台共用 Add01_Jade_BPSkillSelect。取技能标签的最高权重，
+/// 再按 DamageCarry 分段乘算。缺少两个标签时采用 AllyScore 的零值输入。
+pub(crate) fn collector_score(input: &AllyScore) -> Option<f64> {
+    generated_ai::collector_score(input)
+}
+
 fn targeting(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -609,34 +619,16 @@ fn targeting(
             continue;
         }
         let id = unit.id;
-        let Some(s) = team.scores.get(&id) else {
-            // 缺少标签时优先队友，同分沿用引擎的攻击力排序。
-            if index == scene.index() {
-                weights.insert(id, -1.);
-            }
-            continue;
-        };
-        let weight = s.max_skill_tag_weight;
-        if !(0.0..=6.0).contains(&weight) {
-            return Err(format!("unsupported Jade skill tag for {id}"));
-        }
-        let factor = match s.damage_carry {
-            0.0..=0.5 => 0.01,
-            1.0..=2.0 => 1.,
-            _ => return Err(format!("unsupported Jade DamageCarry for {id}")),
-        };
-        let mut score = (10. + weight * 590. / 6.) * factor;
-        if index == scene.index() {
-            score = if input.eidolons >= 6 {
-                0.01
-            } else {
-                score * 0.001
-            };
-        }
-        weights.insert(id, score);
+        let s = team.scores.get(&id).copied().unwrap_or_default();
+        let score = collector_score(&s)
+            .ok_or_else(|| format!("unsupported Jade AI inputs for {id:?}: {s:?}"))?;
+        weights.insert(
+            id,
+            generated_ai::adjust(score, index == scene.index(), input.eidolons >= 6),
+        );
     }
     scene.set_ally_target(SKILL.name(), Some(weights));
-    scene.prefer_weak_break_blast(BASIC, Element::Quantum, false);
+    generated_ai::install(scene, input.eidolons >= 6);
     Ok(())
 }
 
@@ -659,4 +651,33 @@ pub(crate) fn install(
     scene.set_insert_ability_priority(FOLLOW_UP.name(), InsertAbilityPriority::Attack);
     scene.set_actions(actions(input, talent));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jade_collector_uses_both_closed_bands_and_rejects_the_gap() {
+        let score = |max_skill_tag_weight, damage_carry| {
+            collector_score(&AllyScore {
+                max_skill_tag_weight,
+                damage_carry,
+                ..Default::default()
+            })
+        };
+        assert_eq!(score(0., 0.5), Some(0.1));
+        assert_eq!(score(6., 0.5), Some(6.));
+        assert_eq!(score(3., 1.), Some(305.));
+        assert_eq!(score(6., 2.), Some(600.));
+        for (tag, carry) in [
+            (1., 0.51),
+            (1., 0.99),
+            (6.1, 1.),
+            (-0.1, 0.),
+            (1., f64::NAN),
+        ] {
+            assert_eq!(score(tag, carry), None);
+        }
+    }
 }

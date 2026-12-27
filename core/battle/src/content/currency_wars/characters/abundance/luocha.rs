@@ -19,7 +19,7 @@ fn automatic_heal(kit: &Kit, b: &CharacterBuild) -> Action {
             Effect::WithTargets {
                 selection: TargetSelection {
                     area: TargetArea::Row(BattleRow::Front),
-                    order: TargetOrder::LowestHpRatio,
+                    order: TargetOrder::SingleHeal,
                     count: Some(1),
                     ..TargetSelection::new(TargetSide::Friendly)
                 },
