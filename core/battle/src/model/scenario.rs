@@ -357,6 +357,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub battle_profiles: BTreeMap<UnitId, BattleProfile>,
+    /// 已装配的前台光锥，按角色实例记录装备编号和叠影。监听与状态在装配时写入。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub equipped_light_cones: BTreeMap<UnitId, (u32, u8)>,
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1274,6 +1280,7 @@ impl Default for Mechanics {
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
             battle_profiles: Default::default(),
+            equipped_light_cones: Default::default(),
             charge_sequences: BTreeMap::new(),
             combo_sequences: BTreeMap::new(),
             challenge_weights: Default::default(),

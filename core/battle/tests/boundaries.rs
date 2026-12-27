@@ -41,3 +41,43 @@ fn runtime_and_content_use_the_model_without_importing_each_other() {
         }
     }
 }
+
+#[test]
+fn hand_written_light_cones_only_consume_battle_helpers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/content/light_cones");
+    for path in [
+        "abundance",
+        "destruction",
+        "elation",
+        "erudition",
+        "harmony",
+        "hunt",
+        "nihility",
+        "preservation",
+        "remembrance",
+    ] {
+        let banned = [
+            "generated_",
+            "codegen",
+            "formulas::",
+            "::formulas",
+            "include!(",
+            "usesuper::*",
+        ];
+        check(&root.join(format!("{path}.rs")), &banned);
+        for file in fs::read_dir(root.join(path)).unwrap() {
+            let file = file.unwrap().path();
+            if file.is_file() && !file.ends_with("generated_effects.rs") {
+                check(&file, &banned);
+            }
+        }
+    }
+    check(
+        &root.join("support.rs"),
+        &["generated_", "codegen", "formulas::", "::formulas"],
+    );
+    check(
+        &root.join("shared"),
+        &["generated_", "codegen", "formulas::", "::formulas"],
+    );
+}

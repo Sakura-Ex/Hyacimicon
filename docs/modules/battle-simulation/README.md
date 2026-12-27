@@ -8,6 +8,18 @@
 
 手写场景可直接提供[共享时刻与压轴规则](../../../core/battle/src/model/moment.rs)。指定队友的动作必须是施放者唯一的同名战技，并在 `ally_target_actions` 中登记。回放加载会拒绝依赖外部角色配置的场景。
 
+### 前台光锥装配
+
+[光锥目录](../../../core/battle/src/content/light_cones/generated_registry.rs)覆盖 4.8.0 的 174 件前台光锥。规则随 `battle-core` 一起编译。调用方准备好账号静态面板、基础攻防速度和 [BattleProfile](../../../core/battle/src/model/profiles.rs) 后，在创建战斗会话前调用 `scene.install_light_cone(owner, id, rank)?`。其中 `owner` 是我方角色实例，`id` 是装备编号，`rank` 是 1 至 5 的叠影。
+
+返回 `true` 时，场景已登记被动所需的状态、触发器和优先级。命途不符返回 `false`，保留装备记录。重复装备、非前台、缺少角色资料、无效编号或叠影、状态名冲突都会返回错误，保留原场景。一次装配后可重复模拟。账号面板已包含的静态属性由上游提供。
+
+[光锥源码](../../../core/battle/src/content/light_cones/)按命途组织。短规则放在命途文件，独立状态和跨事件逻辑放在同名子模块，多件共用的辅助函数放在 `shared/`。例如[过往未来](../../../core/battle/src/content/light_cones/harmony.rs)直接构造下一位队友的增伤，[论剑](../../../core/battle/src/content/light_cones/hunt/swordplay.rs)记录换目标与逐段叠层。
+
+手写入口只读取具名参数和战斗类型。生成的 `generated_effects.rs` 绑定叠影并调用手写入口，`generated_registry.rs` 统一列出编号、命途和模块。查单条公式可用 `battle_core::light_cones::formulas::hunt::in_the_night::basic_and_skill_damage(1, [3.0])`。更新配置时在配套生成器中运行 `generate light-cone`，核对生成文件后与手写改动一起提交。
+
+运行 `cargo test --locked -p battle-core --test battle -- light_cones:: boundaries::`，核对五档装配、混合战斗、状态时序和模块依赖。规则依据为 4.8.0 装备与技能配置及合成战斗，实机时序仍待复核。
+
 ### 实时属性与场上数据
 
 [表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。

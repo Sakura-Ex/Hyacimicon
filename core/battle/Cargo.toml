@@ -45,3 +45,7 @@ test = true
 [[example]]
 name = "benchmark_allocations"
 required-features = ["diagnostics"]
+
+[[bench]]
+name = "light_cone_formulas"
+harness = false

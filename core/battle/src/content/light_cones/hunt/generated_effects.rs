@@ -1,0 +1,557 @@
+/// 锋镝（20000）。
+pub mod arrows {
+    use crate::light_cones::support::*;
+
+    /// 锋镝。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_rate_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 锋镝。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![ConeEffect {
+            event: BattleEvent::BattleStart,
+            priority: 0,
+            condition: None,
+            task: status_group(
+                "timed_bonus",
+                Target::SelfUnit,
+                Some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: ticks(duration_turns(rank, [])?)?,
+                }),
+                vec![constant(
+                    Property::Bonus(Attribute::CritRate),
+                    crit_rate_bonus(rank, [])?,
+                )],
+            ),
+        }])
+    }
+}
+
+/// 离弦（20007）。
+pub mod darting_arrow {
+    use crate::light_cones::support::*;
+
+    /// 离弦。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    /// 离弦。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_after_kill(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.3_f64, 0.36_f64, 0.42_f64, 0.48_f64][rank])
+    }
+
+    /// 离弦。按 `[attack_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_bonus(level: u8, [attack_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(attack_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![ConeEffect {
+            event: BattleEvent::Kill,
+            priority: 0,
+            condition: None,
+            task: status_group(
+                "timed_bonus",
+                Target::SelfUnit,
+                Some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: ticks(duration_turns(rank, [])?)?,
+                }),
+                vec![constant(
+                    Property::AttackAddedRatio,
+                    attack_after_kill(rank, [])?,
+                )],
+            ),
+        }])
+    }
+}
+
+/// 相抗（20014）。
+pub mod adversarial {
+    use crate::light_cones::support::*;
+
+    /// 相抗。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 相抗。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_after_kill(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64][rank])
+    }
+
+    /// 相抗。按 `[speed_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_bonus(level: u8, [speed_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(speed_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![ConeEffect {
+            event: BattleEvent::Kill,
+            priority: 0,
+            condition: None,
+            task: status_group(
+                "timed_bonus",
+                Target::SelfUnit,
+                Some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: ticks(duration_turns(rank, [])?)?,
+                }),
+                vec![constant(
+                    Property::SpeedAddedRatio,
+                    speed_after_kill(rank, [])?,
+                )],
+            ),
+        }])
+    }
+}
+
+/// 唯有沉默（21003）。
+pub mod only_silence_remains {
+    use crate::light_cones::support::*;
+
+    /// 唯有沉默。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn arrival_crit_rate(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 唯有沉默。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn departure_crit_rate(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 唯有沉默。按 `[crit_rate]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_rate_bonus(level: u8, [crit_rate]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_rate)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let bonuses = range(
+            test(
+                field(FieldValue::EnemyCount),
+                Comparison::LessEqual,
+                num(2.),
+            ),
+            Attribute::CritRate,
+            None,
+            arrival_crit_rate(rank, [])?,
+        );
+        Some(bonuses)
+    }
+}
+
+/// 论剑（21010）。
+#[path = "swordplay/generated_effects.rs"]
+pub mod swordplay;
+
+/// 点个关注吧！（21017）。
+pub mod subscribe_for_more {
+    use crate::light_cones::support::*;
+
+    /// 点个关注吧！。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn full_energy_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(
+            [0.24_f64, 0.3_f64, 0.36_f64, 0.42_f64, 0.48_f64][rank]
+                + [0.24_f64, 0.3_f64, 0.36_f64, 0.42_f64, 0.48_f64][rank],
+        )
+    }
+
+    /// 点个关注吧！。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn basic_and_skill_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.3_f64, 0.36_f64, 0.42_f64, 0.48_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![ConeEffect {
+            event: BattleEvent::BattleStart,
+            priority: 0,
+            condition: None,
+            task: status_group(
+                "hit_bonus",
+                Target::SelfUnit,
+                None,
+                vec![
+                    hit_change(
+                        HitFilter::BasicOrSkill,
+                        HitCondition::Always,
+                        HitStat::Damage,
+                        basic_and_skill_damage(rank, [])?,
+                    ),
+                    hit_change(
+                        HitFilter::BasicOrSkill,
+                        HitCondition::FullEnergy,
+                        HitStat::Damage,
+                        full_energy_damage(rank, [])? - basic_and_skill_damage(rank, [])?,
+                    ),
+                ],
+            ),
+        }])
+    }
+}
+
+/// 春水初生（21024）。
+#[path = "river_flows_in_spring/generated_effects.rs"]
+pub mod river_flows_in_spring;
+
+/// 重返幽冥（21031）。
+#[path = "return_to_darkness/generated_effects.rs"]
+pub mod return_to_darkness;
+
+/// 最后的赢家（21037）。
+pub mod final_victor {
+    use crate::light_cones::support::*;
+
+    /// 最后的赢家。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 最后的赢家。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_bonus(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank] * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![listen(
+            BattleEvent::DamageResolved,
+            Some(Condition::EventFlag {
+                flag: EventFlag::Critical,
+            }),
+            layered(
+                ticks(stack_limit(rank, [])?)?,
+                duration(BattleEvent::TurnEnd, 1),
+                vec![constant(
+                    Property::Bonus(Attribute::CritDamage),
+                    crit_damage_bonus(rank, [1.])?,
+                )],
+            ),
+        )])
+    }
+}
+
+/// 黑夜如影随行（21047）。
+pub mod shadowed_by_night {
+    use crate::light_cones::support::*;
+
+    /// 黑夜如影随行。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 黑夜如影随行。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn opening_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 黑夜如影随行。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let length = ticks(break_duration(rank, [])?)?;
+        let bonus = constant(P::SpeedAddedRatio, speed_bonus(rank, [])?);
+        Some(vec![
+            turn_limited(
+                21047,
+                E::DamageResolved,
+                Some(flag(EventFlag::BreakDamage)),
+                length,
+                bonus.clone(),
+            ),
+            opening(status("limited", SelfUnit, turns(length), bonus.clone())),
+        ])
+    }
+}
+
+/// 于那终点再见（21062）。
+pub mod see_you_at_the_end {
+    use crate::light_cones::support::*;
+
+    /// 于那终点再见。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn skill_and_follow_up_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64, 0.4_f64][rank])
+    }
+
+    pub(crate) fn attack_property(rank: u8) -> Option<PropertyChange> {
+        Some(PropertyChange {
+            property: Property::DamageBonusForAttacks {
+                basic: false,
+                skill: true,
+                ultimate: false,
+                insert: true,
+            },
+            value: Expression::Constant {
+                value: skill_and_follow_up_damage(rank, [])?,
+            },
+        })
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![listen(
+            BattleEvent::BattleStart,
+            None,
+            status(
+                "attack_bonus",
+                Target::SelfUnit,
+                None,
+                attack_property(rank)?,
+            ),
+        )])
+    }
+}
+
+/// 向着地平线的终点（22008）。
+pub mod race_to_the_horizon {
+    use crate::light_cones::support::*;
+
+    /// 向着地平线的终点。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 向着地平线的终点。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(10_f64)
+    }
+
+    /// 向着地平线的终点。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_bonus(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.03_f64, 0.035_f64, 0.04_f64, 0.044999998_f64, 0.05_f64][rank] * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![listen(
+            BattleEvent::AttackCompleted,
+            Some(Condition::AttackIncludesFollowUp),
+            layered(
+                ticks(stack_limit(rank, [])?)?,
+                duration(BattleEvent::TurnEnd, ticks(duration_turns(rank, [])?)?),
+                vec![constant(
+                    Property::Bonus(Attribute::CritDamage),
+                    crit_damage_bonus(rank, [1.])?,
+                )],
+            ),
+        )])
+    }
+}
+
+/// 于夜色中（23001）。
+#[path = "in_the_night/generated_effects.rs"]
+pub mod in_the_night;
+
+/// 如泥酣眠（23012）。
+#[path = "sleep_like_the_dead/generated_effects.rs"]
+pub mod sleep_like_the_dead;
+
+/// 烦恼着，幸福着（23016）。
+pub mod worrisome_blissful {
+    use crate::light_cones::support::*;
+
+    /// 烦恼着，幸福着。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.3_f64, 0.35_f64, 0.4_f64, 0.45_f64, 0.5_f64][rank])
+    }
+
+    /// 烦恼着，幸福着。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 烦恼着，幸福着。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_per_stack(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    /// 烦恼着，幸福着。按 `[crit_damage_per_stack, stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_bonus(level: u8, [crit_damage_per_stack, stacks]: [f64; 2]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage_per_stack * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let tier = rank_index(rank)?;
+        let follow_up_damage = [0.3, 0.35, 0.4, 0.45, 0.5][tier];
+        let crit_damage_per_stack = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
+        let stack_limit = 2.0;
+        crate::light_cones::hunt::apply_tame([
+            [0.18, 0.21, 0.24, 0.27, 0.3][tier],
+            follow_up_damage,
+            crit_damage_per_stack,
+            stack_limit,
+        ])
+    }
+}
+
+/// 纯粹思维的洗礼（23020）。
+#[path = "baptism_of_pure_thought/generated_effects.rs"]
+pub mod baptism_of_pure_thought;
+
+/// 驶向第二次生命（23027）。
+pub mod sailing_towards_a_second_life {
+    use crate::light_cones::support::*;
+
+    /// 驶向第二次生命。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_effect_max(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1.5_f64)
+    }
+
+    /// 驶向第二次生命。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_on_change(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    /// 驶向第二次生命。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_defense_penalty(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(0_f64 - [0.2_f64, 0.23_f64, 0.26_f64, 0.29_f64, 0.32_f64][rank])
+    }
+
+    /// 驶向第二次生命。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_effect_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1.5_f64)
+    }
+
+    /// 驶向第二次生命。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_on_entry(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    /// 驶向第二次生命。按 `[speed_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_bonus(level: u8, [speed_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(speed_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let tier = rank_index(rank)?;
+        let break_threshold = 1.5;
+        let defense_ignore = [0.2, 0.23, 0.26, 0.29, 0.32][tier];
+        let speed_ratio = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
+        crate::light_cones::hunt::convert_break_effect([
+            [0.6, 0.7, 0.8, 0.9, 1.0][tier],
+            break_threshold,
+            defense_ignore,
+            speed_ratio,
+        ])
+    }
+}
+
+/// 我将，巡征追猎（23031）。
+#[path = "i_venture_forth_to_hunt/generated_effects.rs"]
+pub mod i_venture_forth_to_hunt;
+
+/// 理想燃烧的地狱（23046）。
+#[path = "the_hell_where_ideals_burn/generated_effects.rs"]
+pub mod the_hell_where_ideals_burn;
+
+/// 一场谎言的终幕（23056）。
+#[path = "the_finale_of_a_lie/generated_effects.rs"]
+pub mod the_finale_of_a_lie;
+
+/// 星海巡航（24001）。
+pub mod cruising_in_the_stellar_sea {
+    use crate::light_cones::support::*;
+
+    /// 星海巡航。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn target_hp_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0.5_f64)
+    }
+
+    /// 星海巡航。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_rate_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank])
+    }
+
+    /// 星海巡航。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 星海巡航。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_after_kill(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.2_f64, 0.25_f64, 0.3_f64, 0.35_f64, 0.4_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            ConeEffect {
+                event: BattleEvent::BattleStart,
+                priority: 0,
+                condition: None,
+                task: status_group(
+                    "hit_bonus",
+                    Target::SelfUnit,
+                    None,
+                    vec![hit_change(
+                        HitFilter::Any,
+                        HitCondition::HpAtMost(percent(target_hp_threshold(rank, [])?)?),
+                        HitStat::CritRate,
+                        crit_rate_bonus(rank, [])?,
+                    )],
+                ),
+            },
+            ConeEffect {
+                event: BattleEvent::Kill,
+                priority: 0,
+                condition: None,
+                task: status_group(
+                    "timed_bonus",
+                    Target::SelfUnit,
+                    Some(Lifetime {
+                        event: BattleEvent::TurnEnd,
+                        unit: TickUnit::Owner,
+                        ticks: ticks(duration_turns(rank, [])?)?,
+                    }),
+                    vec![constant(
+                        Property::AttackAddedRatio,
+                        attack_after_kill(rank, [])?,
+                    )],
+                ),
+            },
+        ])
+    }
+}
