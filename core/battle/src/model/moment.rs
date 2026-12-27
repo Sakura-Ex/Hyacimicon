@@ -180,7 +180,7 @@ pub struct DesignationRules {
     pub status: String,
     /// 已有存活持有者时，自动再次指定所需的最低战技点。
     pub refresh_sp: u8,
-    /// 按队员实例编号登记的自动选择权重。未登记者权重为零。
+    /// 按实例登记的最终抽样权重。只计可选队员的正权重，全零时从候选中等概率选取。
     pub weights: BTreeMap<UnitId, f64>,
     /// 按队员实例编号登记的代行伤害属性。
     pub elements: BTreeMap<UnitId, crate::elements::Element>,
@@ -190,19 +190,6 @@ pub struct DesignationRules {
     pub elation: f64,
     /// 指定增益生效期间增加的暴击伤害。
     pub crit_damage: f64,
-}
-
-impl DesignationRules {
-    /// 每次选人时只比较当前可选队员，同分优先取编队下标较小者。
-    pub(crate) fn choose_ally(
-        &self,
-        candidates: impl Iterator<Item = (UnitId, UnitId)>,
-    ) -> Option<UnitId> {
-        let weight = |id: UnitId| self.weights.get(&id).copied().unwrap_or_default();
-        candidates
-            .max_by(|(a, left), (b, right)| weight(*left).total_cmp(&weight(*right)).then(b.cmp(a)))
-            .map(|(i, _)| i)
-    }
 }
 
 /// 增加笑点并达到门槛时，由压轴施放者按登记顺序执行奖励效果。

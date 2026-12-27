@@ -3,6 +3,16 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 4.8 SourcePropertyFormation 的选友评分来源。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+pub enum AllyScoreAttribute {
+    /// 计入当前加速和减速效果。
+    Speed,
+    /// 当前前台强度基础值乘以强度加成。
+    FrontPower,
+}
+
 /// 按施放者和动作单独启用的选友规则。空配置沿用动作原有的候选与评分。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -10,6 +20,8 @@ use std::collections::BTreeMap;
 pub struct AllyActionRule {
     /// 只允许选择其他参战角色，排除本人、忆灵和独立事件。手动与自动共用。
     pub other_character: bool,
+    /// 施放时乘入各候选的实时属性。角色只需登记各自的标签和命途系数。
+    pub score_attribute: Option<AllyScoreAttribute>,
     /// 将友方主目标范围限制在前台，独立于自动评分与能量偏好。
     pub front_only: bool,
     /// 主人可选时将忆灵合并到主人，手动与自动共用。
@@ -30,6 +42,8 @@ pub struct AllyActionRule {
     )]
     /// 目标持有施放者给予的该状态时，自动施放等待或改选其他队友。
     pub auto_target_lock: Option<String>,
+    /// 自动选择该动作所需的最低选友分数，含目标状态修正。
+    pub minimum_score: Option<u16>,
     /// 依次检查本人施加的目标状态，按登记顺序先加分再乘倍率。
     pub score_modifiers: Vec<(String, f64, f64)>,
 }
@@ -50,6 +64,12 @@ pub enum ChargeAdvance {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct EnemyScore {
+    /// 无标记时强度项的百分比。省略时沿用全额。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub unmarked_percent: Option<u8>,
+    /// 预检时与普攻比较的评分。战技另加 AddNP_Common_BPSkill。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub compare_basic: Option<BlastScoring>,
     /// 后台默认攻击给当前生命最低的可选敌人加一分，同血量取首位。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub prefer_lowest_hp: bool,
@@ -65,6 +85,9 @@ pub struct EnemyScore {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct AutoBlastAttack {
+    /// 普攻与战技的独立预检评分。省略时沿用正式选敌的权重。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub precheck: Option<[BlastScoring; 2]>,
     /// 参与比较的普攻，沿用该动作的单攻评分。
     pub attack: String,
     /// 从零点起各档战技点的加分。超出表长时沿用末档。
@@ -76,6 +99,9 @@ pub struct AutoBlastAttack {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct AutoMarkedAttack {
+    /// 使用固定普攻分和全覆盖判断时，分别给出普攻分、补标记最低点数和缺口加分。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub coverage: Option<(u16, u8, u16)>,
     /// 参与比较的单攻动作，沿用该动作的选敌评分。
     pub attack: String,
     /// 每名可选敌人至多贡献一次标记。
@@ -122,6 +148,9 @@ pub struct FrontLethalGuard {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct BreathSequence {
+    /// 全部可选敌人的当前生命不超过该值时，允许结束就改用普攻。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub stop_at_enemy_hp: u16,
     /// 可以重复施放的战技。
     pub breath: String,
     /// 主动结束连击的普攻。
@@ -351,6 +380,18 @@ pub struct AllyPreference {
 /// 用 [`Self::variables_for`] 分配本地变量，用 [`Self::register_trigger`] 登记事件响应。
 /// 需要在控制解除或目标变化后复查的条件见 [`PersistentListener`]。
 pub struct Mechanics {
+    /// 参战实例的自动预检和选招标签。手动操作沿用合法操作表。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_profiles: BTreeMap<UnitId, AutoProfile>,
+    /// 影响自动选敌的状态，由建场步骤绑定到状态编号。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_target_priorities: BTreeMap<String, AutoTargetPriority>,
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -786,7 +827,7 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub ally_action_rules: BTreeMap<UnitId, BTreeMap<String, AllyActionRule>>,
-    /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
+    /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分时按当前阵位选人，同排优先较大格号。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
@@ -816,6 +857,9 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub required_enemy_marks: BTreeMap<UnitId, BTreeMap<String, String>>,
+    /// CompareEnemyDPT 的队内相对值，输入范围 0 至 1，缺省不加分。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub enemy_dpt_ratio: BTreeMap<UnitId, f64>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1273,6 +1317,8 @@ impl Default for Mechanics {
             free_skill_modifiers: Default::default(),
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
+            auto_profiles: BTreeMap::new(),
+            auto_target_priorities: BTreeMap::new(),
             charge_sequences: BTreeMap::new(),
             combo_sequences: BTreeMap::new(),
             challenge_weights: Default::default(),
@@ -1339,6 +1385,7 @@ impl Default for Mechanics {
             break_blast_targets: Default::default(),
             enemy_scores: Default::default(),
             required_enemy_marks: Default::default(),
+            enemy_dpt_ratio: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),

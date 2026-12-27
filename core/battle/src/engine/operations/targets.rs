@@ -116,6 +116,19 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(Some(i));
             }
         }
+        if manual {
+            if let Some(score) = self.units[actor.index()]
+                .spec
+                .actions
+                .choices
+                .auto_profile
+                .and_then(|p| p.segment_score)
+            {
+                return Ok(self
+                    .blast_with_stacks(actor, score, None, Some(key), false)?
+                    .map(|(target, _)| target));
+            }
+        }
         let mut best = None;
         let mut tied = Vec::new();
         for i in self.candidates(actor, !self.units[actor.index()].ally) {
@@ -167,7 +180,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.units[actor.index()].ally && self.selection(actor, id).friendly
     }
 
-    fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
+    pub(in crate::engine) fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
         self.units[actor.index()]
             .modifiers
             .instances
@@ -260,20 +273,29 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
-        self.lowest_hp_among(self.candidates(actor, ally))
+        self.lowest_hp_among(self.candidates(actor, ally), false)
     }
 
-    /// 从已筛选的候选中选择生命比例最低者，平局保留迭代顺序。
+    /// 从已筛选的候选中选择生命比例最低者。自动选敌在生命比例相同时按格号排序，无评分选友与技能效果保留原顺序。
     pub(in crate::engine) fn lowest_hp_among(
         &self,
         candidates: impl Iterator<Item = UnitId>,
+        by_enemy_slot: bool,
     ) -> Option<UnitId> {
-        // 阵营列表保持入场顺序，比例相同时保留先入场者。
         let ratio = |i: UnitId| {
             let unit = &self.units[i.index()];
             unit.hp / unit.health.max_hp
         };
-        candidates.min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
+        candidates.min_by(|&a, &b| {
+            ratio(a).total_cmp(&ratio(b)).then_with(|| {
+                if by_enemy_slot {
+                    self.auto_target_order(a, false)
+                        .cmp(&self.auto_target_order(b, false))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+        })
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。

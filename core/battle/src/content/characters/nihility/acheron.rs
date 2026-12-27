@@ -279,6 +279,8 @@ fn automatic(scene: &mut CharacterSetup<'_>) {
         scene.set_enemy_score(
             action,
             EnemyScore {
+                unmarked_percent: None,
+                compare_basic: None,
                 prefer_lowest_hp: false,
                 strength: [0.; 3],
                 neighbors,

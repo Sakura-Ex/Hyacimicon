@@ -81,6 +81,7 @@ pub(super) fn install(
     scene.auto_blast_attack(
         SKILL,
         AutoBlastAttack {
+            precheck: None,
             attack: BASIC.into(),
             by_sp: vec![-20., -10., 0., 20., 80.],
         },

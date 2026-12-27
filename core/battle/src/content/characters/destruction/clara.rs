@@ -299,6 +299,7 @@ fn automatic(scene: &mut CharacterSetup<'_>) {
     scene.auto_marked_attack(
         SKILL,
         AutoMarkedAttack {
+            coverage: None,
             attack: BASIC.into(),
             modifier: MARK.into(),
             by_sp: vec![20., 35., 50., 80., 170.],

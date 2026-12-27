@@ -351,10 +351,7 @@ impl<F: DamageFormula> State<'_, F> {
                 })
             }
             Condition::CurrentActorInTeam => self
-                .extra_turns
-                .last()
-                .map(|turn| turn.owner)
-                .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
+                .turn_owner()
                 .is_some_and(|i| self.units[i.index()].ally == self.units[actor.index()].ally),
             Condition::TurnRosterSpentAtLeast { amount } => self
                 .extra_turns

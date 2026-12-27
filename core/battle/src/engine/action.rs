@@ -48,6 +48,10 @@ pub(super) struct Preparation {
 pub(super) struct Selection<'a> {
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
+    pub check_points: bool,
+    pub priority_attack: bool,
+    pub stance_basic: Option<(ModifierId, BlastScoring)>,
+    pub stance_skill: Option<BlastScoring>,
     pub friendly: bool,
     pub targets: EnemyTargets,
     pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
@@ -82,6 +86,8 @@ pub(super) struct Choices<'a> {
     pub combo: Option<BoundCombo<'a>>,
     pub charge: Option<BoundCharge<'a>>,
     pub breath: Option<BoundBreath<'a>>,
+    pub auto_profile: Option<&'a crate::model::AutoProfile>,
+    pub ultimate_override: Option<(ModifierId, i32)>,
     pub free_skill: Option<ModifierId>,
     pub substitute: Option<ModifierId>,
     pub assist: Option<ActionId>,
@@ -133,6 +139,13 @@ impl<'a> ActionTable<'a> {
         };
         let mut choices = Choices {
             selections: Vec::with_capacity(self.definitions.len()),
+            auto_profile: m.auto_profiles.get(&owner),
+            ultimate_override: m
+                .auto_profiles
+                .get(&owner)
+                .and_then(|p| p.ultimate_override.as_ref())
+                .map(|(id, n)| modifier(id).map(|key| (key, *n)))
+                .transpose()?,
             free_skill: m
                 .free_skill_modifiers
                 .get(&owner)
@@ -218,6 +231,19 @@ impl<'a> ActionTable<'a> {
             }
         }
         let scores = m.break_blast_targets.get(&owner);
+        let stance = if let Some((skill, basic, key, enhanced)) =
+            choices.auto_profile.and_then(|p| p.health_stance.as_ref())
+        {
+            unique(skill, ActionKind::Skill)?;
+            unique(basic, ActionKind::Basic)?;
+            let normal = scores
+                .and_then(|s| s.get(basic))
+                .copied()
+                .ok_or_else(|| format!("missing stance attack {owner:?}/{basic}"))?;
+            Some((skill, basic, modifier(key)?, *enhanced, normal))
+        } else {
+            None
+        };
         for (slot, a) in self.entries() {
             let friendly = m
                 .ally_target_actions
@@ -278,7 +304,10 @@ impl<'a> ActionTable<'a> {
                             .copied()
                             .ok_or_else(|| format!("missing blast score {owner:?}/{id}"))
                     };
-                    Ok::<_, String>((rule, score(&rule.attack)?, score(&a.id)?))
+                    let [basic, skill] = rule
+                        .precheck
+                        .unwrap_or([score(&rule.attack)?, score(&a.id)?]);
+                    Ok::<_, String>((rule, basic, skill))
                 })
                 .transpose()?;
             let marked = m
@@ -340,6 +369,17 @@ impl<'a> ActionTable<'a> {
                     .is_some_and(|actions| actions.contains(&a.id));
             choices.selections.push(Selection {
                 preparation,
+                stance_basic: stance.and_then(|(_, basic, key, enhanced, _)| {
+                    (basic == &a.id).then_some((key, enhanced))
+                }),
+                stance_skill: stance
+                    .and_then(|(skill, _, _, _, normal)| (skill == &a.id).then_some(normal)),
+                priority_attack: choices
+                    .auto_profile
+                    .is_some_and(|p| p.priority_attacks.contains(&a.id)),
+                check_points: choices
+                    .auto_profile
+                    .is_some_and(|p| p.checked_skills.contains(&a.id)),
                 ally,
                 bonuses,
                 mark,
@@ -363,9 +403,11 @@ impl<'a> ActionTable<'a> {
                     .filter(|r| r.action == a.id),
                 scoring: scores.and_then(|r| r.get(&a.id)).copied(),
                 heal_attack: match heal {
-                    Some(AutoHeal::CompareAttack { attack, .. }) => {
-                        scores.and_then(|r| r.get(attack)).copied()
-                    }
+                    Some(
+                        AutoHeal::CompareAttack { attack, .. }
+                        | AutoHeal::SummonOrCleanse { attack }
+                        | AutoHeal::SummonOrRestore { attack, .. },
+                    ) => scores.and_then(|r| r.get(attack)).copied(),
                     _ => None,
                 },
                 event_name: events.lookup(&a.id),

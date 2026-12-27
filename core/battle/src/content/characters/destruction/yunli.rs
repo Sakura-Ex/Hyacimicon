@@ -573,6 +573,7 @@ pub(crate) fn install_with(
     scene.auto_blast_attack(
         SKILL,
         AutoBlastAttack {
+            precheck: None,
             attack: BASIC.into(),
             by_sp: vec![0., 10., 20., 40., 100.],
         },

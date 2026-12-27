@@ -274,6 +274,28 @@ fn a_copied_skill_and_its_original_each_restore_energy_but_charge_only_once() {
     close(charge(&r), 1.);
 }
 
+fn prefer_a() -> TeamBuild {
+    let mut team = TeamBuild::default();
+    team.scores.insert(
+        A,
+        AllyScore {
+            carry_weight: 1.,
+            ..Default::default()
+        },
+    );
+    team
+}
+
+#[test]
+fn backline_merit_uses_the_rightmost_front_ally_only_on_tied_scores() {
+    for (team, expected, other) in [(TeamBuild::default(), B, A), (prefer_a(), A, B)] {
+        let mut s = raw(S2, Back);
+        s.max_actions = 1;
+        let r = simulate(&setup(s, build(S2), team), 42).unwrap();
+        assert!(marked(&r, expected, "cerydra.merit"));
+        assert!(!marked(&r, other, "cerydra.merit"));
+    }
+}
 #[test]
 fn backline_merit_never_installs_the_frontline_energy_listener() {
     let mut b = build(S2);
@@ -281,7 +303,7 @@ fn backline_merit_never_installs_the_frontline_energy_listener() {
     let mut s = raw(S2, Back);
     s.max_actions = 2;
     set_speed(&mut s, 1, 100.);
-    let r = play(&base(s, b), &[(1, Basic, Some(E))]);
+    let r = play(&setup(s, b, prefer_a()), &[(1, Basic, Some(E))]);
     assert!(marked(&r, A, "cerydra.merit"));
     close(state(&r, C).energy, 0.);
 }
@@ -527,11 +549,8 @@ fn backend_only_copies_native_combo_basics() {
         s.mechanics
             .natural_weaknesses
             .insert(E, vec![Element::Wind]);
-        s.install_lineup_with_fixed_allies(
-            &[build(S2), build_at(A, id, Some(0.))],
-            TeamBuild::default(),
-        )
-        .unwrap();
+        s.install_lineup_with_fixed_allies(&[build(S2), build_at(A, id, Some(0.))], prefer_a())
+            .unwrap();
         let r = play(&s, &[(1, Basic, Some(E))]);
         close(state(&r, A).energy, energy);
     }
@@ -601,7 +620,7 @@ fn height_adds_only_to_the_holders_crit_damage() {
         b.extra_height = height;
         set_speed(&mut s, 1, 90.);
         s.allies[1].stats.crit_rate = 1.;
-        let r = play(&setup(s, b, TeamBuild::default()), &[(1, Basic, Some(F))]);
+        let r = play(&setup(s, b, prefer_a()), &[(1, Basic, Some(F))]);
         loss(&r, 1)
     };
     close(fire(2) - fire(0), 12. * 0.30);

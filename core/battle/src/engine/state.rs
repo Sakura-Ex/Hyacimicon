@@ -877,6 +877,8 @@ pub(super) struct State<'a, F> {
     /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
     pub(super) natural_roster_spent: u32,
     pub(super) natural_preparations: Vec<(&'a Action, u8)>,
+    /// 首回合自动终结技预检用的我方自然回合计数，区分 0、1 和后续回合。
+    pub(super) light_turns_started: u8,
     // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
     pub(super) normal_tier: u8,
     pub(super) extra_tier: u8,
@@ -1430,6 +1432,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             turn: None,
             natural_roster_spent: 0,
             natural_preparations: Vec::new(),
+            light_turns_started: 0,
             normal_tier: 0,
             extra_tier: 0,
             continue_turn: false,
@@ -1747,6 +1750,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.can_act(actor)
         }
+    }
+
+    /// 插入攻击期间仍由最内层额外回合或原自然回合持有行动权。
+    pub(super) fn turn_owner(&self) -> Option<UnitId> {
+        self.extra_turns
+            .last()
+            .map(|turn| turn.owner)
+            .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
     }
 
     /// 临时形态沿用原主的身份与队伍配置。

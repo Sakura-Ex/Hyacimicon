@@ -33,7 +33,24 @@ fn moment() -> AhaMoment {
 // 三人混编迁移前的独立输出，来自 b5bbdfde 的无诊断构建。无装备、无场地修正。
 #[test]
 fn three_characters_match_pre_migration_battles() {
-    let s = mixed();
+    let mut s = raw();
+    // 固定迁移前的收债人和令使，单独对照伤害、资源和后续随机流。
+    let mut input = settings();
+    input.scores.insert(
+        UnitId(0),
+        AllyScore {
+            damage_carry: 1.,
+            ..Default::default()
+        },
+    );
+    input.scores.insert(
+        UnitId(1),
+        AllyScore {
+            carry_weight: 1.,
+            ..Default::default()
+        },
+    );
+    s.install_lineup(&team(), input).unwrap();
     for (seed, time, hp, wish, jade, aglaea) in [
         (1, 187.5, 9963773.229974998, 7., 130., 65.),
         (42, 187.5, 9962715.013124999, 7., 130., 65.),

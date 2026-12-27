@@ -354,6 +354,7 @@ fn automatic(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(
     scene.auto_marked_attack(
         SKILL,
         AutoMarkedAttack {
+            coverage: None,
             attack: BASIC.into(),
             modifier: VULNERABILITY.into(),
             by_sp: vec![0., 0., 500.],

@@ -519,6 +519,8 @@ impl Rules<'_> {
 /// 普通战技更偏好两个邻位都可选的中心。
 fn targeting(scene: &mut CharacterSetup<'_>) {
     let score = |strength, neighbors, ranges| EnemyScore {
+        unmarked_percent: None,
+        compare_basic: None,
         strength,
         neighbors,
         ranges,

@@ -7,6 +7,7 @@ macro_rules! unit_rule_fields {
     ($visit:ident) => {
         $visit!(
             map,
+            auto_profiles,
             charge_sequences,
             combo_sequences,
             assist_skills,
@@ -42,6 +43,7 @@ macro_rules! unit_rule_fields {
             break_blast_targets,
             enemy_scores,
             required_enemy_marks,
+            enemy_dpt_ratio,
             enemy_target_modifiers,
             auto_skip_with_modifier,
             auto_skip_below_sp,
@@ -242,6 +244,9 @@ impl Mechanics {
         if let Some(rule) = &mut self.hp_occupation {
             rule.excluded.remove(&id);
         }
+        for profile in self.auto_profiles.values_mut() {
+            profile.energy_carry.remove(&id);
+        }
         for weights in self.target_scores.values_mut() {
             weights.remove(&id);
         }
@@ -289,6 +294,11 @@ impl Mechanics {
                         "invalid target_scores weight for {owner} -> {target}"
                     ));
                 }
+            }
+        }
+        for profile in self.auto_profiles.values() {
+            for &target in profile.energy_carry.keys() {
+                check("energy_carry", target)?;
             }
         }
         for skills in self.ally_target_weights.values() {

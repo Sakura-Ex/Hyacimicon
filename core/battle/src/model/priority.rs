@@ -238,7 +238,7 @@ pub enum AutoUltimate {
     DamageBeforeHeal = 30,
     /// `AddHP` 待设计。
     Heal = 40,
-    /// `DamageAfterHeal` 待设计。
+    /// `DamageAfterHeal`，治疗之后插入伤害终结技。
     DamageAfterHeal = 50,
     /// `AddSP` 待设计。
     AddSp = 60,

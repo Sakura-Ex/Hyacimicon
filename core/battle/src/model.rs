@@ -14,6 +14,8 @@
 //! 以队友受击后加攻为例，受击者、监听器持有者和加攻的受益人可以是三名不同单位。
 //! 先确定事件携带谁、条件按谁求值、效果施加给谁，再选取对应的目标与变量。
 mod action;
+mod automatic;
+pub use automatic::*;
 pub mod links;
 pub use links::LinkSignal;
 mod control;

@@ -1113,23 +1113,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let turns = actor
             .into_iter()
             .flat_map(move |i| self.turn_actions(i, point));
-        let ultimates = if point == DecisionPoint::ExtraTurn {
-            &[][..]
-        } else {
-            self.field.ultimates()
-        };
-        turns.chain(ultimates.iter().filter_map(move |op| {
-            let i = op.actor;
-            if !self.affordable(i, op.action, CastMode::Normal)
+        let ultimates = self.ordered_ultimates(point == DecisionPoint::ExtraTurn);
+        turns.chain(ultimates.filter_map(move |(i, action)| {
+            if !self.affordable(i, action, CastMode::Normal)
                 || !self.can_act(i)
                 || self.pending.has_ultimate(i)
             {
                 return None;
             }
-            Some(BoundOperation {
-                actor: i,
-                action: op.action,
-            })
+            Some(BoundOperation { actor: i, action })
         }))
     }
 
@@ -1644,6 +1636,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if turn.is_some() {
             if let Some(i) = target {
                 self.bound_target = Some(i);
+            } else if self.selection(actor, action).scoring.is_some() {
+                // 上一段可能击杀目标或改变弱点，重新按当前存活阵位选敌。
+                let retain = self.units[actor.index()]
+                    .spec
+                    .actions
+                    .choices
+                    .auto_profile
+                    .is_some_and(|p| p.retain_segment_target);
+                if !retain || !self.bound_target.is_some_and(|i| self.selectable(actor, i)) {
+                    self.bound_target = self.default_primary(actor, action)?;
+                }
             } else {
                 self.apply_effects(actor, (&skill.id).into(), &skill.effects[offset..=offset])?;
             }

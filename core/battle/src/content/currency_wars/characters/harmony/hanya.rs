@@ -137,6 +137,8 @@ pub(crate) fn install(
     scene.set_enemy_score(
         SKILL,
         EnemyScore {
+            unmarked_percent: None,
+            compare_basic: None,
             strength: [40., 60., 100.],
             neighbors: [0.; 3],
             modifier: BURDEN.into(),

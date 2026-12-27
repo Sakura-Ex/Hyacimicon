@@ -91,10 +91,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 按参战顺序列出其余可选队员，排除召唤物和独立事件。
-    pub(super) fn teammates(&self, actor: UnitId) -> impl Iterator<Item = (UnitId, UnitId)> + '_ {
-        self.living_participants()
-            .filter(move |&i| i != actor && self.selectable(actor, i))
-            .map(|i| (i, self.units[i.index()].spec.rule_id))
+    pub(super) fn teammates(&self, actor: UnitId) -> impl Iterator<Item = UnitId> + '_ {
+        self.living_allies()
+            .filter(move |&i| self.other_ally(actor, i))
     }
 
     fn action_modifier_allows(&self, actor: UnitId, id: ActionId) -> bool {
