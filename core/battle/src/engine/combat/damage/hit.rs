@@ -7,6 +7,7 @@ pub(super) struct HitBonuses {
     pub damage: f64,
     pub crit_rate: f64,
     pub crit_damage: f64,
+    pub defense_ignore: f64,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -17,6 +18,7 @@ impl<F: DamageFormula> State<'_, F> {
         kind: AttackType,
         action: Option<ActionKind>,
         alias: Option<AttackType>,
+        element: Option<Element>,
     ) -> Result<HitBonuses, String> {
         let source = &self.units[actor.index()];
         let mut result = HitBonuses::default();
@@ -33,7 +35,19 @@ impl<F: DamageFormula> State<'_, F> {
                 else {
                     continue;
                 };
+                let is = |ty| kind == ty || alias == Some(ty);
                 let matches = match filter {
+                    HitFilter::BasicOrUltimate => {
+                        is(AttackType::Ultimate)
+                            || (kind == AttackType::Direct && action == Some(ActionKind::Basic))
+                    }
+                    HitFilter::UltimateOrInsert => {
+                        is(AttackType::Ultimate) || is(AttackType::Insert)
+                    }
+                    HitFilter::Dot => is(AttackType::Dot),
+                    HitFilter::Elation => is(AttackType::Elation),
+                    HitFilter::Element(required) => element == Some(required),
+                    HitFilter::Assist => action.is_some() && self.casting_assist(),
                     HitFilter::Any => true,
                     HitFilter::BasicOrSkill => {
                         kind == AttackType::Direct
@@ -51,8 +65,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let value = amount
                     * f64::from(instance.state.stacks)
-                    * self.hit_steps(actor, victim, condition)?;
+                    * self.hit_steps(actor, victim, condition, instance.state.stacks)?;
                 match stat {
+                    HitStat::DefenseIgnore => result.defense_ignore += value,
                     HitStat::Damage => result.damage += value,
                     HitStat::CritRate => result.crit_rate += value,
                     HitStat::CritDamage => result.crit_damage += value,
@@ -67,6 +82,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         victim: UnitId,
         condition: HitCondition,
+        stacks: u32,
     ) -> Result<f64, String> {
         use HitCondition::*;
         let source = &self.units[actor.index()];
@@ -83,6 +99,21 @@ impl<F: DamageFormula> State<'_, F> {
             Slowed => statuses.slowed(),
             SlowedOrDefenseDown => statuses.slowed() || statuses.defense_down(),
             EitherDot(a, b) => statuses.has_dot(a) || statuses.has_dot(b),
+            StacksAtLeast(minimum) => stacks >= minimum,
+            DebuffsAtLeast(minimum) => self.debuff_count(victim) >= usize::from(minimum),
+            AttackerGroup(key) => source.modifiers.group(key).is_some(),
+            MarkedByAttacker(key) => statuses.group(key).is_some_and(|m| m.state.source == actor),
+            WeaknessByAttacker => statuses.instances.iter().any(|m| {
+                m.state.source == actor && !self.modifier_index[m.state.id].weaknesses.is_empty()
+            }),
+            CritDamageSteps { base, step, cap } => {
+                let percent = self.total(actor, Attribute::CritDamage)? * 100.;
+                return Ok(
+                    (((percent - f64::from(base)) / f64::from(step.get())) + 1e-10)
+                        .floor()
+                        .clamp(0., f64::from(cap)),
+                );
+            }
             Debuffs(cap) => return Ok(self.debuff_count(victim).min(usize::from(cap)) as f64),
             Weaknesses(cap) => {
                 return Ok(f64::from(self.weakness_count(victim).min(u32::from(cap))))

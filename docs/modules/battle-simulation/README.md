@@ -12,6 +12,10 @@
 
 [表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。
 
+### 来源与状态分组
+
+状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

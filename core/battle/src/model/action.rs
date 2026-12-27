@@ -1418,6 +1418,12 @@ pub enum Condition {
     TeammateAttackHitModifier { id: String },
     /// 敌人当前血条已经归零，等待本次动作结束后转阶段，且仍持有指定状态。
     PhasingEnemyHasModifier { id: String },
+    /// 指定组内存在本地状态。组号对应 [crate::modifiers::StackMode::ReplaceGroup]。
+    HasModifierGroup { group: u32, target: Target },
+    /// 指定单体仍持有本监听者施加的持续伤害，包括击破状态和死亡结算中的原目标。
+    HasOwnDot { target: Target },
+    /// 当前施放的是所属单位登记的助战技。
+    AssistSkill,
     /// 检查目标是否持有指定状态。选取全体敌人时，任一可选敌人持有即成立。
     HasModifier {
         /// 所属对象的稳定标识。

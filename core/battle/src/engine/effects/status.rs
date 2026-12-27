@@ -84,6 +84,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         | Property::HolderConversion(_)
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
+                        | Property::FormulaDot(_)
                         | Property::BaseDamageDot(_)
                         | Property::CappedBleed { .. }
                 )
@@ -271,6 +272,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
+            // 免疫、抵抗或概率失败时保留旧状态。通过原移除流程同步状态链接、生命和速度。
+            if let StackMode::ReplaceGroup(group) = definition.stack_mode {
+                let old = self
+                    .effect_modifiers(recipient, summon)
+                    .group(group)
+                    .map(|m| (m.state.id, m.state.source));
+                if let Some((old, source)) = old.filter(|v| *v != (key, actor)) {
+                    self.remove_modifier_from_targets(
+                        actor,
+                        old,
+                        Some(source),
+                        summon,
+                        Targets::One(Some(recipient)),
+                    )?;
+                }
+            }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
                 std::mem::take(&mut values)
@@ -320,7 +337,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             attacker: None,
                         }
                     } else {
-                        self.capture_dot(actor, element, value)?
+                        match change.property {
+                            Property::FormulaDot(_) => {
+                                let mut dot = self.capture_dot(actor, element, 0.)?;
+                                dot.base_per_stack = Self::dot_base_per_stack(element, value, 1.)?;
+                                dot
+                            }
+                            _ => self.capture_dot(actor, element, value)?,
+                        }
                     }
                 })
             } else {

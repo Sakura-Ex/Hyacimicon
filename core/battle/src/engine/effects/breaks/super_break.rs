@@ -181,6 +181,9 @@ impl<F: DamageFormula> State<'_, F> {
         base: f64,
         factor: f64,
     ) -> Result<(), String> {
+        if !self.before_damage_roll(actor, victim, action, None, false)? {
+            return Ok(());
+        }
         let amount = self.break_amount(
             actor,
             victim,

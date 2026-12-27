@@ -91,10 +91,15 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn debuff_count(&self, i: UnitId) -> usize {
+        self.debuff_count_from(i, None)
+    }
+
+    pub(in crate::engine) fn debuff_count_from(&self, i: UnitId, source: Option<UnitId>) -> usize {
         self.units[i.index()]
             .modifiers
             .instances
             .iter()
+            .filter(|m| source.is_none_or(|s| s == m.state.source))
             .filter(|m| {
                 m.break_tick.is_some()
                     || self.modifier_index[m.state.id]

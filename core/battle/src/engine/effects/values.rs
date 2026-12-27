@@ -510,6 +510,12 @@ impl<F: DamageFormula> State<'_, F> {
                     })
                 })
             }
+            Condition::HasModifierGroup{group,target}=>self.any_status_target(actor,target,|unit| unit.modifiers.group(*group).is_some())?,
+            Condition::HasOwnDot{target}=>{
+                let id=self.expression_target(actor,*target)?;
+                self.units[id.index()].modifiers.instances.iter().any(|m|m.state.source==actor && m.dot_element().is_some())
+            }
+            Condition::AssistSkill=>self.casting_assist(),
             Condition::HasModifier { id, target } => {
                 let key = self.modifier_index.resolve(id);
                 self.any_status_target(actor, target, |unit| {
@@ -562,7 +568,7 @@ impl<F: DamageFormula> State<'_, F> {
                 Some(Reaction::Received { blocked: true, .. })
             ),
             Condition::HitAttackType { attack_type } => {
-                self.event.damage().and_then(|d| d.attack_type).is_some_and(
+                self.event.hit_type().is_some_and(
                     |(original, regarded_as)| {
                         original == *attack_type || regarded_as == Some(*attack_type)
                     },

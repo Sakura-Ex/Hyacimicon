@@ -6,6 +6,7 @@ mod common;
 mod diagnostics;
 mod effects;
 mod fields;
+mod hit_groups;
 mod interactions;
 mod session;
 mod timeline;

@@ -50,6 +50,14 @@ pub(super) struct ActiveAction<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn casting_assist(&self) -> bool {
+        self.current_action.is_some_and(|a| {
+            !a.by_summon
+                && a.slot
+                    .is_some_and(|id| self.assist_rule(a.actor, id).is_some())
+        })
+    }
+
     pub(super) fn in_extra_turn(&self, actor: UnitId) -> bool {
         self.current_action
             .is_some_and(|a| a.actor == actor && matches!(a.mode, CastMode::ExtraTurn(_)))

@@ -84,6 +84,18 @@ pub enum HitFilter {
     Any,
     /// 普攻或战技。
     BasicOrSkill,
+    /// 普攻或终结技。命中同时具有多个分类时只加一次。
+    BasicOrUltimate,
+    /// 终结技或追加攻击。
+    UltimateOrInsert,
+    /// 持续伤害及其引爆。
+    Dot,
+    /// 欢愉伤害。
+    Elation,
+    /// 已登记的助战技能。
+    Assist,
+    /// 当前命中使用的属性。
+    Element(crate::elements::Element),
     /// 终结技或视为终结技的命中。
     Ultimate,
     /// 追加攻击或视为追加攻击的命中。
@@ -111,6 +123,25 @@ pub enum HitCondition {
     SlowedOrDefenseDown,
     /// 目标拥有任一指定属性的持续伤害。
     EitherDot(crate::elements::Element, crate::elements::Element),
+    /// 目标持有攻击者施加的指定组状态。
+    MarkedByAttacker(u32),
+    /// 目标仍有攻击者施加的弱点。
+    WeaknessByAttacker,
+    /// 攻击者持有指定组状态。
+    AttackerGroup(u32),
+    /// 当前增益实例的层数达到下限。
+    StacksAtLeast(u32),
+    /// 目标负面状态数达到下限。
+    DebuffsAtLeast(u8),
+    /// 额外暴击伤害按完整百分比档位换算。
+    CritDamageSteps {
+        /// 起算百分比。
+        base: u16,
+        /// 每档所需百分点。
+        step: std::num::NonZeroU16,
+        /// 档数上限。
+        cap: u8,
+    },
     /// 目标负面状态数量，参数为计数上限。
     Debuffs(u8),
     /// 目标不同属性的弱点数量，参数为计数上限。
@@ -137,6 +168,8 @@ pub enum HitStat {
     CritRate,
     /// 暴击伤害。
     CritDamage,
+    /// 本次命中无视防御的比例。
+    DefenseIgnore,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +228,8 @@ pub enum Property {
     },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
+    /// 表达式给出逐层基础伤害，保留普通持续伤害的面板快照与结算乘区。
+    FormulaDot(crate::elements::Element),
     /// 施加时将表达式值保存为每层基础伤害。按 ByBaseDamage 结算，允许任意元素。
     BaseDamageDot(crate::elements::Element),
     /// 同一个持续伤害状态同时满足风化、裂伤、灼烧和触电筛选，伤害属性保持原值。
@@ -221,6 +256,16 @@ pub enum Property {
     IgnoreWeaknessRatio,
     /// 持有者造成击破伤害时使用的增伤比例。
     BreakDamageBonus,
+    /// 仅在击破、超击破与击破衍生伤害中无视防御。
+    BreakDefenseIgnore,
+    /// 仅状态来源造成的击破伤害获得此易伤。
+    BreakVulnerabilityFromSource,
+    /// 仅状态来源暴击时提高其暴击伤害。
+    CritDamageTakenFromSource,
+    /// 按状态来源施加的负面状态数增加持续伤害易伤。
+    DotVulnerabilityPerDebuff { cap: u8 },
+    /// 仅承受欢愉伤害时计入易伤。
+    ElationVulnerability,
     /// 仅在削韧段开始时目标已击破才提供的独立倍率，结界无法提前启用这一项。
     SuperBreakBrokenOnly,
     /// 施加者或目标持有正值时，未破韧的有效削韧段也能转为超击破，倍率由技能和状态提供。
@@ -474,6 +519,8 @@ pub enum StackMode {
     ExtendBySource,
     /// 同一持有者上跨来源替换同 ID 的普通实例，来源变为本次施加者。
     ReplaceGlobal,
+    /// 对同一持有者，用成功施加的新状态替换同组本地实例。组号跨来源、跨状态 ID。
+    ReplaceGroup(u32),
     /// 每次施加新建实例，各自保存层数、快照和寿命。
     Independent,
 }
@@ -574,6 +621,7 @@ impl ModifierDefinition {
             let element = match change.property {
                 Property::Dot(element)
                 | Property::UnscaledDot(element)
+                | Property::FormulaDot(element)
                 | Property::BaseDamageDot(element) => element,
                 Property::CappedBleed { .. } => crate::elements::Element::Physical,
                 _ => continue,
@@ -911,7 +959,7 @@ impl PropertyGroup {
             ElementResistancePenetration(_) => Self::Penetration,
             DamageBonusTaken => Self::DamageTaken,
             DefenseReductionTaken => Self::DefenseTaken,
-            CritDamageTaken => Self::CritTaken,
+            CritDamageTaken | CritDamageTakenFromSource => Self::CritTaken,
             VulnerabilityBelowHalf => Self::Vulnerability,
             DamageReduction => Self::Reduction,
             DisableDamageReduction => Self::DisableReduction,
@@ -928,7 +976,9 @@ impl PropertyGroup {
             | SuperBreak
             | SuperBreakBrokenOnly
             | SuperBreakBeforeBreak => Self::SuperBreak,
-            BreakDamageBonus => Self::BreakDamage,
+            BreakDamageBonus | BreakDefenseIgnore | BreakVulnerabilityFromSource => {
+                Self::BreakDamage
+            }
             MaxHpRatio
             | MaxHpRatioAboveSpeed { .. }
             | MaxHpMultiplier
@@ -1333,6 +1383,12 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 此实体是否持有该来源可单独撤销的状态。
+    pub(crate) fn group(&self, group: u32) -> Option<&ModifierInstance<'a>> {
+        self.instances
+            .iter()
+            .find(|m| m.link.is_none() && m.definition.stack_mode == StackMode::ReplaceGroup(group))
+    }
+
     pub(crate) fn has_source(&self, id: ModifierId, source: UnitId) -> bool {
         self.instances
             .iter()
@@ -1486,6 +1542,23 @@ impl<'a> ModifierBook<'a> {
             return Ok(std::iter::empty::<f64>().sum());
         }
         self.property_sum(property, group)
+    }
+
+    pub(crate) fn source_delta(&self, property: Property, source: UnitId) -> f64 {
+        let group = PropertyGroup::of(property);
+        if !self.tracks(group) {
+            return 0.;
+        }
+        self.instances
+            .iter()
+            .filter(|m| m.state.source == source && m.groups & group.bit() != 0)
+            .map(|m| {
+                m.values
+                    .iter()
+                    .filter_map(|&(p, v)| (p == property).then_some(v * f64::from(m.state.stacks)))
+                    .sum::<f64>()
+            })
+            .sum()
     }
 
     fn property_sum(&self, property: Property, group: PropertyGroup) -> Result<f64, String> {

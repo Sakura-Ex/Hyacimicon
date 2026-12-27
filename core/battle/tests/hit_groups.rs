@@ -1,0 +1,153 @@
+//! 分组互斥、来源筛选与每次命中读取的防御参数。
+use crate::common::{action, close, damage, scenario, state, unit};
+use battle_core::{engine::simulate, expression::Expression as X, model::*, modifiers::*};
+
+fn mark(id: &str, target: Target) -> Effect {
+    Effect::AddModifier {
+        id: id.to_owned(),
+        target,
+        stacks: X::Constant { value: 1. },
+    }
+}
+fn rule(property: Property, amount: f64, stack_mode: StackMode) -> ModifierDefinition {
+    ModifierDefinition {
+        properties: vec![PropertyChange {
+            property,
+            value: X::Constant { value: amount },
+        }],
+        stack_mode,
+        max_stacks: 1,
+        lifetime: None,
+    }
+}
+
+#[test]
+fn group_replacement_needs_a_successful_application_and_is_scoped_to_the_holder() {
+    for succeeds in [false, true] {
+        let (a, b, x, y) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
+        let mut s = scenario(
+            vec![unit(a, 100.), unit(b, 99.)],
+            vec![vec![unit(x, 1.), unit(y, 1.)]],
+        );
+        s.max_actions = 2;
+        for (id, n) in [("a", 0.1), ("b", 0.3)] {
+            s.mechanics.modifier_definitions.insert(
+                id.into(),
+                rule(Property::Vulnerability, n, StackMode::ReplaceGroup(7)),
+            );
+        }
+        s.mechanics.status_rules.insert(
+            "b".into(),
+            StatusRule {
+                kind: StatusKind::Debuff,
+                dispellable: true,
+                chance: Some(Chance::Fixed(f64::from(succeeds))),
+            },
+        );
+        s.allies[0].actions = vec![action("open", vec![mark("a", Target::AllEnemies)])];
+        s.allies[1].actions = vec![action(
+            "test",
+            vec![
+                Effect::Conditional {
+                    condition: Condition::HasModifierGroup {
+                        group: 7,
+                        target: Target::AbilityTarget,
+                    },
+                    then_effects: vec![mark("b", Target::AbilityTarget)],
+                    else_effects: vec![],
+                },
+                damage(100., Target::AllEnemies),
+            ],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let mut hp = [x, y].map(|id| {
+            let v = state(&r, id);
+            assert_eq!(v.modifiers.len(), 1);
+            v.hp
+        });
+        hp.sort_by(f64::total_cmp);
+        close(hp[0], if succeeds { 870. } else { 890. });
+        close(hp[1], 890.);
+    }
+}
+
+#[test]
+fn critical_damage_from_a_mark_and_defense_ignore_are_local_to_the_hit() {
+    let (a, b, x) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(vec![unit(a, 100.), unit(b, 99.)], vec![vec![unit(x, 1.)]]);
+    s.max_actions = 2;
+    s.waves[0][0].stats.defense = 210.;
+    s.mechanics.modifier_definitions.insert(
+        "mark".into(),
+        rule(
+            Property::CritDamageTakenFromSource,
+            0.2,
+            StackMode::ReplaceGroup(5),
+        ),
+    );
+    s.mechanics.modifier_definitions.insert(
+        "pierce".into(),
+        rule(
+            Property::HitBonus {
+                filter: HitFilter::BasicOrUltimate,
+                condition: HitCondition::MarkedByAttacker(5),
+                stat: HitStat::DefenseIgnore,
+            },
+            1.,
+            StackMode::ReplaceBySource,
+        ),
+    );
+    for (i, unit) in s.allies.iter_mut().enumerate() {
+        unit.stats.crit_rate = 1.;
+        let mut effects = vec![mark("pierce", Target::SelfUnit)];
+        if i == 0 {
+            effects.push(mark("mark", Target::AllEnemies));
+        }
+        effects.push(Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            hits: 1,
+            can_crit: true,
+            target: Target::AllEnemies,
+        });
+        unit.actions = vec![action("hit", effects)];
+    }
+    close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - 220. - 100.);
+    s.allies[0].actions[0].kind = ActionKind::Skill;
+    close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - 110. - 100.);
+}
+
+#[test]
+fn before_damage_reads_hit_type_and_applies_only_to_the_matching_segment() {
+    let (a, x) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(a, 100.)], vec![vec![unit(x, 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.modifier_definitions.insert(
+        "tag".into(),
+        rule(Property::Vulnerability, 0.5, StackMode::ReplaceBySource),
+    );
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::BeforeDamage,
+        vec![Effect::Conditional {
+            condition: Condition::HitAttackType {
+                attack_type: AttackType::Insert,
+            },
+            then_effects: vec![mark("tag", Target::EventTarget)],
+            else_effects: vec![],
+        }],
+    ));
+    s.allies[0].actions = vec![action(
+        "two",
+        vec![
+            damage(100., Target::AllEnemies),
+            Effect::WithAttackTypeAlias {
+                original: AttackType::Direct,
+                regarded_as: AttackType::Insert,
+                effects: vec![damage(100., Target::AllEnemies)],
+            },
+        ],
+    )];
+    close(state(&simulate(&s, 1).unwrap(), x).hp, 750.);
+}

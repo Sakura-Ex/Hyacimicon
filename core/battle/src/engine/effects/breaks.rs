@@ -368,6 +368,9 @@ impl<F: DamageFormula> State<'_, F> {
                             element.name()
                         )
                     })?;
+                    if !self.before_damage_roll(actor, recipient, action, None, false)? {
+                        break;
+                    }
                     let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
                     let amount = self.break_amount(
                         actor,
@@ -466,6 +469,9 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.spec.rule_id
                 )
             })?;
+        if !self.before_damage_roll(actor, victim, action, None, false)? {
+            return Ok(());
+        }
         let snapshot = self.break_snapshot(actor, victim, element, max, profile)?;
         let amount = self.break_amount(
             actor,
@@ -766,6 +772,9 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let id = self.modifier_index[key].name;
+            if !self.before_damage_roll(actor, victim, id.into(), None, false)? {
+                break;
+            }
             let amount = self.break_amount(
                 actor,
                 victim,

@@ -61,6 +61,9 @@ pub enum BattleEvent {
     BeforeBeingAttacked,
     /// 一段攻击的所有目标完成结算。
     AttackSegmentEnd,
+    /// 每个伤害目标在读取防御与命中条件前分派，主体和来源为攻击者。
+    /// 可查命中类型、追加伤害和击破标记，伤害量与暴击结果须等到结算后读取。
+    BeforeDamage,
     /// 单次伤害完成扣盾扣血。
     DamageResolved,
     /// 显式攻击实例收尾或执行 AttackFinish。
@@ -258,6 +261,8 @@ pub enum EventFlag {
     SharedDamage,
     /// 当前伤害带有灼烧标记，包含被视为灼烧的风属性奥迹。
     BurnDamage,
+    /// 本次结算为击破伤害、超击破或击破衍生的持续伤害。
+    BreakDamage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

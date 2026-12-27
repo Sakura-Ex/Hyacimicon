@@ -73,6 +73,22 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    pub(super) fn dot_vulnerability(&self, victim: UnitId) -> Result<f64, String> {
+        let book = &self.units[victim.index()].modifiers;
+        let mut bonus = book.delta(Property::DotVulnerability)?;
+        for mark in &book.instances {
+            for &(property, ratio) in &mark.values {
+                if let Property::DotVulnerabilityPerDebuff { cap } = property {
+                    let count = self
+                        .debuff_count_from(victim, Some(mark.state.source))
+                        .min(usize::from(cap));
+                    bonus += ratio * (count as f64) * f64::from(mark.state.stacks);
+                }
+            }
+        }
+        Ok(bonus)
+    }
+
     fn dot_input(
         &self,
         victim: UnitId,
@@ -82,16 +98,21 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(math::DamageInput, f64), String> {
         let (mut input, retention) =
             self.hit_input(Some(dot.source), victim, base, attacker, Some(dot.element))?;
-        input.damage_bonus += self
-            .hit_bonuses(dot.source, victim, AttackType::Dot, None, None)?
-            .damage;
+        let extra = self.hit_bonuses(
+            dot.source,
+            victim,
+            AttackType::Dot,
+            None,
+            None,
+            Some(dot.element),
+        )?;
+        input.damage_bonus += extra.damage;
+        input.defense_ignore += extra.defense_ignore;
         input.independent_multiplier += self.team_dot_bonus(dot.source)?;
         input.damage_bonus += self.units[dot.source.index()]
             .modifiers
             .bonus_against_dot(&self.units[victim.index()].modifiers)?;
-        input.vulnerability += self.units[victim.index()]
-            .modifiers
-            .delta(Property::DotVulnerability)?;
+        input.vulnerability += self.dot_vulnerability(victim)?;
         Ok((input, retention))
     }
 
@@ -145,6 +166,9 @@ impl<F: DamageFormula> State<'_, F> {
         dot: &DotSnapshot,
         tick: DotTick,
     ) -> Result<(), String> {
+        if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
+            return Ok(());
+        }
         let base = finite(dot.base_per_stack * tick.multiplier, "stacked DOT damage")?;
         let calculate = |state: &mut Self, victim| {
             let Some(attacker) = &dot.attacker else {
