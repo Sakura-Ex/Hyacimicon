@@ -161,6 +161,8 @@ pub enum TargetOrder {
     LowestShield,
     /// 按当前生命值的绝对点数从高到低排列。
     HighestHp,
+    /// 按当前生命占上限的比例从高到低排列，平局沿用阵位顺序。
+    HighestHpRatio,
     /// 先取最高敌人等级，再取当前生命最高者。同分时等概率抽取一人。
     StrongestRandom,
     /// 按生命上限从高到低排列，与已损失的生命无关。

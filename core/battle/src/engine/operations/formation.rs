@@ -922,6 +922,7 @@ impl<F: DamageFormula> State<'_, F> {
             O::LowestHp => u.hp,
             O::LowestHpRatio => u.hp / u.health.max_hp,
             O::HighestHp => -u.hp,
+            O::HighestHpRatio => -u.hp / u.health.max_hp,
             O::HighestMaxHp => -u.health.max_hp,
             O::HighestAttack => -self.total(i, Attribute::Attack)?,
             O::Fastest => -u

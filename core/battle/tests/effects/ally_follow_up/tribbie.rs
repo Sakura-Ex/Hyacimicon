@@ -111,6 +111,7 @@ fn current_hp_maximum_hp_and_health_ratio_choose_different_units() {
             mark(HighestHp, 1.),
             mark(HighestMaxHp, 2.),
             mark(LowestHpRatio, 4.),
+            mark(TargetOrder::HighestHpRatio, 8.),
         ],
     );
     s.waves[0].push(unit(UnitId(5), 1.));
@@ -126,7 +127,7 @@ fn current_hp_maximum_hp_and_health_ratio_choose_different_units() {
     for (id, energy) in [
         (UnitId(2), 1.),
         (UnitId(3), 2.),
-        (UnitId(4), 0.),
+        (UnitId(4), 8.),
         (UnitId(5), 4.),
     ] {
         close(state(&r, id).energy, energy);
