@@ -101,7 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
             event,
             source,
             action,
-            None,
+            (event == BattleEvent::BeforeActionCopy).then_some(Reaction::BeforeActionCopy),
             EventContext {
                 source,
                 target,

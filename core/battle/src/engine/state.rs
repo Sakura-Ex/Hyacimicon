@@ -739,6 +739,7 @@ pub(super) struct PendingDeathRattle {
 /// Runtime participants of the current instance-owned reaction.
 #[derive(Clone)]
 pub(super) enum Reaction {
+    BeforeActionCopy,
     Guard,
     HpLoss {
         recipient: UnitId,

@@ -407,19 +407,43 @@ pub(super) fn has_enemy_cast(effects: &[Effect]) -> bool {
 
 fn selects_enemy(effect: &Effect) -> bool {
     let target = match effect {
+        Effect::WithTargets { selection, .. } => return selection.side == TargetSide::Opposing,
         Effect::DynamicBounce { .. }
+        | Effect::PreselectedVolley { .. }
+        | Effect::SplitElationDamage { .. }
+        | Effect::SplitMomentDamage { .. }
         | Effect::WithScoredEnemy { .. }
         | Effect::WithEnemyTargets { .. }
         | Effect::SelectNextEnemy { .. } => return true,
         Effect::AddModifier { target, .. }
         | Effect::Chance { target, .. }
-        | Effect::AdditionalDamage { target, .. } => Some(*target),
+        | Effect::AdditionalDamage { target, .. }
+        | Effect::TrueDamage { target, .. }
+        | Effect::ElationAdditionalDamage { target, .. }
+        | Effect::AdditionalBreakDamage { target, .. }
+        | Effect::Toughness { target, .. }
+        | Effect::DynamicToughness { target, .. }
+        | Effect::DynamicElementalToughness {
+            hits: 1.., target, ..
+        }
+        | Effect::FixedElementalToughness { target, .. }
+        | Effect::ElementalToughness { target, .. }
+        | Effect::ImaginaryToughness { target, .. }
+        | Effect::TriggerBreak { target, .. }
+        | Effect::ReduceToughnessRatio { target, .. }
+        | Effect::DotAttack { target, .. }
+        | Effect::DynamicInstantDot { target, .. }
+        | Effect::InstantDot { target, .. }
+        | Effect::ExtendDot { target, .. }
+        | Effect::Detonate { target, .. }
+        | Effect::DetonateRandom { target, .. } => Some(*target),
         _ => direct_attack_target(effect),
     };
     matches!(
         target,
         Some(
-            Target::AllEnemies
+            Target::AbilityTarget
+                | Target::AllEnemies
                 | Target::EnemyLowestHp
                 | Target::EnemyRandomTaunt
                 | Target::EnemyRandomUniform
@@ -529,8 +553,20 @@ fn enemy_hit(effects: &[Effect], depth: usize, aim: EnemyAim) -> bool {
                 then_effects,
                 else_effects,
                 ..
+            }
+            | Effect::RetargetAttackRandom {
+                effects: then_effects,
+                empty_effects: else_effects,
+            } if aim == EnemyAim::Cast => {
+                enemy_hit(then_effects, depth + 1, aim) || enemy_hit(else_effects, depth + 1, aim)
+            }
+            Effect::Conditional {
+                then_effects,
+                else_effects,
+                ..
             } => enemy_hit(then_effects, depth + 1, aim) && enemy_hit(else_effects, depth + 1, aim),
             Effect::Repeat { effects, .. }
+            | Effect::ForEachAttackTarget { effects }
             | Effect::Chance { effects, .. }
             | Effect::DynamicChance { effects, .. }
                 if aim == EnemyAim::Cast =>

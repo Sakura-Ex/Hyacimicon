@@ -38,11 +38,18 @@ impl CastMode {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyState {
+    Original,
+    Requested,
+    Copied,
+}
+
 /// 嵌套攻击和监听器可以改变攻击来源，完整动作仍归原施放者。
 #[derive(Clone, Copy)]
 pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
-    copy_request: Option<bool>,
+    copy: CopyState,
     actor: UnitId,
     by_summon: bool,
     slot: Option<ActionId>,
@@ -50,6 +57,20 @@ pub(super) struct ActiveAction<'a> {
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
     pub(super) definition: &'a Action,
+}
+
+impl ActiveAction<'_> {
+    pub(super) fn is_copy(&self) -> bool {
+        self.copy == CopyState::Copied
+    }
+
+    fn payment_mode(&self) -> CastMode {
+        if self.is_copy() {
+            CastMode::Copy
+        } else {
+            self.mode
+        }
+    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -120,7 +141,7 @@ impl Action {
     }
 
     pub(super) fn has_enemy_target(&self) -> bool {
-        targets::has_enemy_cast(&self.effects) || has_area_attack(&self.effects, 0)
+        targets::has_enemy_cast(&self.effects)
     }
 }
 
@@ -1627,12 +1648,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 登记一个复制请求。离开当前动作的复制窗口后调用会返回错误。
     pub(super) fn request_action_copy(&mut self) -> Result<(), String> {
-        let requested = self
-            .current_action
-            .as_mut()
-            .and_then(|a| a.copy_request.as_mut())
-            .ok_or("copy_action requires before_action_copy")?;
-        *requested = true;
+        let (Some(Reaction::BeforeActionCopy), Some(active)) =
+            (&self.reaction, &mut self.current_action)
+        else {
+            return Err("copy_action requires before_action_copy".into());
+        };
+        active.copy = CopyState::Requested;
         Ok(())
     }
 
@@ -1640,7 +1661,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         active: &ActiveAction<'a>,
         id: ActionId,
-        mode: CastMode,
         locked: Option<UnitId>,
     ) -> Result<bool, String> {
         let actor = active.actor;
@@ -1653,7 +1673,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .actions
                 .still_binds(id, action)
             || !self.has_selectable_enemy(actor)
-            || !self.affordable(actor, id, mode)
+            || !self.affordable(actor, id, active.payment_mode())
         {
             return Ok(false);
         }
@@ -1750,7 +1770,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let active = ActiveAction {
             spent_sp: false,
-            copy_request: None,
+            copy: CopyState::Original,
             actor,
             by_summon: summon.is_some(),
             slot,
@@ -1781,37 +1801,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && self.has_selectable_enemy(actor)
         }) {
             let mut locked = self.bound_target;
-            self.current_action = Some(ActiveAction {
-                copy_request: Some(false),
-                ..active
-            });
-            self.dispatch(
+            self.current_action = Some(active);
+            let result = self.dispatch(
                 BattleEvent::BeforeActionCopy,
                 Some(actor),
                 Some((&action.id).into()),
-            )?;
-            if self
-                .current_action
-                .take()
-                .is_some_and(|a| a.copy_request == Some(true))
-            {
-                if !self.revalidate_enemy_cast(&active, id, CastMode::Copy, locked)? {
+            );
+            let window = self.current_action.take();
+            result?;
+            if window.is_some_and(|a| a.copy == CopyState::Requested) {
+                let copy = ActiveAction {
+                    copy: CopyState::Copied,
+                    ..active
+                };
+                if !self.revalidate_enemy_cast(&copy, id, locked)? {
                     return Ok(false);
                 }
                 locked = self.bound_target;
-                self.start_cast(
-                    ActiveAction {
-                        mode: CastMode::Copy,
-                        ..active
-                    },
-                    None,
-                    locked,
-                )?;
+                self.start_cast(copy, None, locked)?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
                 trace_target = locked;
             }
-            if !self.revalidate_enemy_cast(&active, id, mode, locked)? {
+            if !self.revalidate_enemy_cast(&active, id, locked)? {
                 return Ok(false);
             }
             if self.bound_target != locked {
@@ -1831,9 +1843,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let ActiveAction {
             actor,
             definition: action,
-            mode,
             ..
         } = active;
+        let mode = active.payment_mode();
         self.continue_turn = false;
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.attack.owner = Some(actor);
