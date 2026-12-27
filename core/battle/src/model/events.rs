@@ -123,7 +123,7 @@ pub enum BattleEvent {
     /// 本人损血响应后通知其他监听者，早于无法战斗判定。
     UnitHpLost,
     /// 实际扣血、有效治疗、直接提高生命或复活后通知。主体和事件目标均为生命变化者。
-    /// 可依据当前生命复查队伍。需要扣血量或治疗量时分别监听 UnitHpLost 或 Heal。
+    /// 用 [EventFlag::RecoveredFromZero] 识别从零血恢复。损失量或治疗量见 [Self::UnitHpLost] 和 [Self::Heal]。
     HpChanged,
     /// 敌方攻击扣盾前，主体为本段命中的存活前台角色中生命比例最低者。
     BeforeFrontCharacterDamage,
@@ -164,6 +164,7 @@ pub enum BattleEvent {
     /// 逐目标结算治疗，事件主体为治疗者，满血也分派。
     Heal,
     /// 生命仍为零，允许保命效果在进入无法战斗前响应。
+    /// 同段分摊伤害后，仍在场且等待濒死判定的保命者也能救援队友。
     BeforeIncapacitation,
     /// 进入无法战斗，早于系统复活。
     Death,
@@ -263,6 +264,8 @@ pub enum EventFlag {
     HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。
     Lethal,
+    /// 仅在 [BattleEvent::HpChanged] 中表示生命从零恢复到正值，包括保命和系统复活。
+    RecoveredFromZero,
     /// 当前伤害处于联合攻击范围内。
     JointAttack,
     /// 当前目标承接的分摊份额。原受击者保留的伤害不带此标记。

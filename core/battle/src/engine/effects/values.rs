@@ -1,4 +1,5 @@
 //! 写入动态变量，读取表达式与运行时条件。
+use crate::engine::operations::Targets;
 use crate::engine::*;
 use crate::expression::{ContextRead, Expression, HitValue, TargetHealthField, TargetValue};
 use crate::variables::VariableId;
@@ -47,7 +48,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut targets = if target == Target::EnemyField {
             self.enemy_field(actor, true)
         } else {
-            self.state_targets(actor, action, target)?
+            self.variable_targets(actor, action, target)?
         };
         let recipients: &[UnitId] = targets.as_mut_slice();
         match value {
@@ -77,12 +78,28 @@ impl<F: DamageFormula> State<'_, F> {
         id: VariableId,
         value: &Expression,
     ) -> Result<(), String> {
-        for owner in self.state_targets(actor, action, Target::SelfUnit)? {
+        for owner in self.variable_targets(actor, action, Target::SelfUnit)? {
             let amount = self.evaluate(owner, value)?;
             let slot = self.units[owner.index()].dynamic_values.local_slot(id)?;
             self.write_slot(actor, owner, slot, amount)?;
         }
         Ok(())
+    }
+
+    /// 解析变量的写入对象。保命者在同段暂时归零时仍可扣除自己的救援次数。
+    fn variable_targets(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        if target == Target::SelfUnit
+            && matches!(self.reaction, Some(Reaction::Prevention { .. }))
+            && self.units[actor.index()].pending_zero_on_field()
+        {
+            return Ok(Targets::One(Some(actor)));
+        }
+        self.state_targets(actor, action, target)
     }
 
     fn source_character_or_sprite(&self) -> Option<UnitId> {

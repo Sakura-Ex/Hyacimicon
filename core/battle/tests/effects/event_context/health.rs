@@ -273,3 +273,46 @@ fn negative_amounts_and_floor_are_rejected() {
             .contains("negative"));
     }
 }
+
+#[test]
+fn only_the_hp_change_out_of_zero_marks_recovery() {
+    let (hero, ally) = (UnitId(0), UnitId(1));
+    for save in [
+        Some(Effect::RestoreEventHp { fraction: 0.5 }),
+        Some(Effect::PreventDeathHeal { fraction: 0.5 }),
+        None,
+    ] {
+        let mut s = scene(vec![
+            heal(100., Target::SelfUnit),
+            spend(HpCost::Current { ratio: 1. }, 0., Target::SelfUnit),
+        ]);
+        s.allies[0].initial_hp = 600.;
+        let recovered = |amount| when(EventFlag::RecoveredFromZero, reward(amount));
+        s.mechanics.triggers.push(hook(
+            ally,
+            BattleEvent::HpChanged,
+            vec![reward(1.), recovered(10.)],
+        ));
+        s.mechanics
+            .triggers
+            .push(hook(ally, BattleEvent::Heal, vec![recovered(50.)]));
+        if let Some(effect) = save {
+            // 嵌套恢复结束后，外层仍然是濒死事件。
+            s.mechanics.triggers.push(hook(
+                ally,
+                BattleEvent::BeforeIncapacitation,
+                vec![effect, recovered(50.)],
+            ));
+        } else {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, hero).hp, 500.);
+        // 普通治疗、扣到零、恢复各通知一次。仅最后一次命中标记。
+        close(state(&result, ally).energy, 13.);
+    }
+}

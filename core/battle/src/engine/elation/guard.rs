@@ -46,7 +46,10 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let front = target.on_row(BattleRow::Front);
         for (&owner, guard) in &self.input.mechanics.banger_guards {
-            if (guard.front_only && !front) || !self.units[owner.index()].alive() {
+            let provider = &self.units[owner.index()];
+            if (guard.front_only && !front)
+                || !(provider.alive() || provider.pending_zero_on_field())
+            {
                 continue;
             }
             let available = self.banger(owner);

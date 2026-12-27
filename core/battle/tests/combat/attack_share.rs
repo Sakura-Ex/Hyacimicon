@@ -229,3 +229,51 @@ fn an_allied_guard_uses_the_same_registered_window() {
         close(state(&r, UnitId(2)).energy, shares);
     }
 }
+
+#[test]
+fn a_pending_provider_can_spend_its_own_charge_to_rescue_another_recipient() {
+    use battle_core::expression::Expression;
+    let mut s = sharing_scene(
+        AttackShareRecipient::AliveOrPendingZero,
+        vec![damage(100., Target::AllEnemies)],
+        true,
+    );
+    let (first, provider) = (UnitId(0), UnitId(1));
+    s.mechanics.damage_shares.insert("guard".into(), 0.5);
+    s.allies[0].initial_hp = 50.;
+    s.allies[1].initial_hp = 40.;
+    for (owner, key) in [(first, "ordinary"), (provider, "spent")] {
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [(key.into(), 0.)].into());
+    }
+    let write = |key: &str, target| Effect::SetDynamicValue {
+        key: key.into(),
+        target,
+        value: Expression::Constant { value: 1. },
+    };
+    // 两人都已扣到零。提供者可以响应濒死事件，其他受击回调继续按存活条件过滤。
+    for (event, effects) in [
+        (
+            BattleEvent::UnitHpLost,
+            vec![write("ordinary", Target::EventTarget)],
+        ),
+        (
+            BattleEvent::BeforeIncapacitation,
+            vec![
+                write("spent", Target::SelfUnit),
+                Effect::RestoreEventHp { fraction: 0.25 },
+            ],
+        ),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(first.into()),
+            ..Trigger::new(provider, event, effects)
+        });
+    }
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, first).hp, 250.);
+    assert!(!state(&r, provider).alive);
+    close(state(&r, provider).dynamic_values[&"spent".into()], 1.);
+    close(state(&r, first).dynamic_values[&"ordinary".into()], 0.);
+}
