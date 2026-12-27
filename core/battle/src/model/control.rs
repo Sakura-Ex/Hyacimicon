@@ -12,6 +12,10 @@ pub enum Permission {
     AdvanceOthers,
     /// 接受行动提前和立即就绪。自然计时和行动延后独立结算。
     ReceiveAdvance,
+    /// 拒绝其他单位造成的行动提前与立即就绪，保留本人提前。
+    ExternalAdvance,
+    /// 拒绝行动延后，包括击破和状态附带的推迟。自然计时保持原速。
+    ReceiveDelay,
     Skill,
     Ultimate,
     FollowUp,

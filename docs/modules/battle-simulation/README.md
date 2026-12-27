@@ -337,3 +337,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `AttackCompleted` 监听可通过 `AttackHitBrokenEnemy` 和 `AttackHitDefenseDownEnemy` 查询整次攻击实际命中的敌人。收尾时检查当前击破状态和正值减防，同一次攻击命中多个符合条件的敌人时条件成立一次。
 
 `Effect::Limited` 按来源和键共享额度。`UntilTurnEnd` 在任意自然回合结束后清零，`OwnerTurn` 在来源自己的自然回合开始时清零。两者均覆盖开场和回合外动作。依据 TurnBasedGameData 4.8.0 dde48a738，合成测试见 `core/battle/tests/effects/event_context.rs`，实机时序待验证。
+
+### 行动条变更来源
+
+`Permission::ExternalAdvance` 拒绝其他单位发起的行动提前与立即就绪，保留本人提前。`ReceiveDelay` 拒绝行动延后。两者可以组合，解除后按当前距离继续结算。自然计时由原有时间轴权限控制。

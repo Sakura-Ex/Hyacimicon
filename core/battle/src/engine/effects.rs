@@ -83,8 +83,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .restricted(Permission::ReceiveAdvance)
     }
 
-    fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {
-        if target.is_some_and(|i| !self.accepts_advance(i)) {
+    pub(in crate::engine) fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {
+        if target.is_some_and(|i| {
+            !self.accepts_advance(i)
+                || (actor != i
+                    && self.units[i.index()]
+                        .modifiers
+                        .restricted(Permission::ExternalAdvance))
+        }) {
             return false;
         }
         if target.is_some_and(|i| {
@@ -112,7 +118,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 先绑定施放时的有效轴，再直接归零。时间线和观测共用本次同刻优先顺序。
-    fn advance_with_summons(&mut self, owner: UnitId) -> Result<(), String> {
+    fn advance_with_summons(&mut self, actor: UnitId, owner: UnitId) -> Result<(), String> {
         let current = self.turn.map(state::NaturalTurn::axis);
         let sprite = self
             .owned_memosprite(owner)
@@ -128,7 +134,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .chain(sprite)
             .filter(|&i| {
                 Some(i) != current
-                    && self.accepts_advance(self.axes[i].unit())
+                    && self.allows_advance(actor, Some(self.axes[i].unit()))
                     && self.axes[i].active(&self.units)
             })
             .collect::<Vec<_>>();
@@ -158,6 +164,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<(), String> {
+        if fraction < 0.
+            && self.units[self.axes[axis].unit().index()]
+                .modifiers
+                .restricted(Permission::ReceiveDelay)
+        {
+            return Ok(());
+        }
         if fraction > 0. && !self.allows_advance(_actor, Some(self.axes[axis].unit())) {
             return Ok(());
         }
@@ -1761,7 +1774,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::ActivateUltimate { target } => {
                 self.for_each_effect_target(actor, action, target, |state, recipient| {
-                    state.activate_ultimate(actor, recipient, action)
+                    state.activate_ultimate( actor, recipient, action)
                 })?;
             }
             Effect::RecoverSkillPoints {
@@ -1827,7 +1840,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if !self.allows_advance(actor, Some(recipient)) {
                         continue;
                     }
-                    self.advance_with_summons(recipient)?;
+                    self.advance_with_summons(actor, recipient)?;
                     let Some(id) = after.filter(|_| {
                         self.units[recipient.index()]
                             .axis

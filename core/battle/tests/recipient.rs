@@ -80,3 +80,63 @@ fn recipient_can_reject_advances_and_keep_natural_time_and_delay() {
         close(simulate(&s, 1).unwrap().elapsed_av, 240.);
     }
 }
+
+#[test]
+fn distance_lock_allows_only_self_advance() {
+    let mut s = setup(
+        &[
+            (Property::Restrict(Permission::ExternalAdvance), 1.),
+            (Property::Restrict(Permission::ReceiveDelay), 1.),
+        ],
+        vec![
+            Effect::Advance {
+                target: Target::SelfUnit,
+                fraction: -0.2,
+            },
+            Effect::Advance {
+                target: Target::SelfUnit,
+                fraction: 0.25,
+            },
+        ],
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![
+            Effect::Advance {
+                target: Target::AllEnemies,
+                fraction: 0.35,
+            },
+            Effect::MakeTargetReady {
+                target: Target::AllEnemies,
+            },
+            Effect::Advance {
+                target: Target::AllEnemies,
+                fraction: -0.4,
+            },
+        ],
+    ));
+    s.allies[0].stats.speed = 10.;
+    s.max_actions = 1;
+    close(simulate(&s, 1).unwrap().elapsed_av, 150.);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![
+            Effect::RemoveModifier {
+                id: "rule".into(),
+                target: Target::AllEnemies,
+                from_any_source: true,
+            },
+            Effect::Advance {
+                target: Target::AllEnemies,
+                fraction: 0.5,
+            },
+            Effect::Advance {
+                target: Target::AllEnemies,
+                fraction: -0.1,
+            },
+        ],
+    ));
+    close(simulate(&s, 1).unwrap().elapsed_av, 70.);
+}
