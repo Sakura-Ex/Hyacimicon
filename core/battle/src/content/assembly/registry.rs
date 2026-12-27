@@ -136,6 +136,21 @@ const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::content::characters::elation::yao_guang::assembly::install,
 };
+const PEARL: CharacterRegistration = CharacterRegistration {
+    id: 1503,
+    #[cfg(feature = "diagnostics")]
+    name: "真珠",
+    growth: PERFORMER,
+    base_id: 1503,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 180.,
+    initial_energy: 0.,
+    install: crate::content::characters::elation::pearl::install,
+};
 const EVANESCIA: CharacterRegistration = CharacterRegistration {
     id: 1505,
     #[cfg(feature = "diagnostics")]
@@ -1371,6 +1386,15 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 90.,
         install: crate::content::currency_wars::characters::elation::yao_guang::install,
         ..YAO_GUANG
+    },
+    PEARL,
+    CharacterRegistration {
+        id: 150302,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 90.,
+        install: crate::content::currency_wars::characters::elation::pearl::install,
+        ..PEARL
     },
     EVANESCIA,
     CharacterRegistration {

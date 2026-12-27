@@ -4,9 +4,30 @@
 //! 通过 [`CharacterSetup::register_performer`] 向队伍已配置的阿哈时刻登记参演动作。
 //! 砂金·戏浪、爻光、银狼 LV.999 和绯英 各有一个专属登记入口，每种角色在一场战斗中限一名持有者。
 use super::*;
-use crate::content::characters::elation::sparxie::Sparxie;
+use crate::content::characters::elation::{pearl::Pearl, sparxie::Sparxie};
 
 impl CharacterSetup<'_> {
+    /// 保存当前真珠的实例身份和全队属性规则。队伍重复登记时返回错误。
+    pub(crate) fn register_pearl(&mut self, kit: Pearl) -> Result<(), String> {
+        if self.mechanics.characters.pearl.is_some() {
+            return Err("duplicate Pearl in lineup".into());
+        }
+        self.mechanics.characters.pearl = Some((self.owner(), kit));
+        Ok(())
+    }
+
+    /// 将抵挡伤害所用的好活规则绑定到提供者。重复登记同一提供者时保留原规则并返回错误。
+    pub(crate) fn register_banger_guard(&mut self, guard: BangerGuard) -> Result<(), String> {
+        let owner = self.owner();
+        let std::collections::btree_map::Entry::Vacant(slot) =
+            self.mechanics.banger_guards.entry(owner)
+        else {
+            return Err(format!("duplicate banger guard for {owner:?}"));
+        };
+        slot.insert(guard);
+        Ok(())
+    }
+
     /// 按当前实例 ID 写入欢愉技参数。
     ///
     /// 首次登记返回 `true`。重复登记会替换原参数并返回 `false`，调用方据此报告装配冲突。

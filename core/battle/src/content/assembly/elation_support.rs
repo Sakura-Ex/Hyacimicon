@@ -52,5 +52,6 @@ impl CharacterRules {
             )
             .chain(self.evanescia.iter().map(|(id, kit)| (*id, kit.register())))
             .chain(self.sparxie.iter().map(|(id, kit)| (*id, kit.register())))
+            .chain(self.pearl.iter().map(|(id, kit)| (*id, kit.register())))
     }
 }

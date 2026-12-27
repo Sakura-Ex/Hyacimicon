@@ -49,6 +49,7 @@ mod luocha;
 mod march_7th_hunt;
 mod mydei;
 mod natasha;
+mod pearl;
 mod permansor_terrae;
 mod phainon;
 mod pom_pom;
