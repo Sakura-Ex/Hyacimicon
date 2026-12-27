@@ -5,7 +5,7 @@ mod mind_control;
 pub(super) use mind_control::ControlActions;
 mod sequence;
 mod targets;
-pub(super) use targets::Targets;
+pub(super) use targets::{EnemyTargets, Targets};
 
 use super::*;
 use std::sync::Arc;
@@ -21,17 +21,23 @@ pub(super) enum CastMode {
     UntargetedDeathRattle,
     ExtraTurn(Option<u8>),
     FreeUltimate,
-    ExtraSkill,
+    ExtraSkill {
+        copy_can_repeat: bool,
+    },
     Copy,
 }
 
 impl CastMode {
+    pub(super) fn is_extra_skill(self) -> bool {
+        matches!(self, Self::ExtraSkill { .. })
+    }
+
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
             Self::UntargetedDeathRattle
             | Self::FreeUltimate
             | Self::Copy
-            | Self::ExtraSkill
+            | Self::ExtraSkill { .. }
             | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
@@ -137,11 +143,7 @@ impl Action {
                 .effects
                 .iter()
                 .any(|effect| matches!(effect, Effect::WithScoredEnemy { manual: true, .. }))
-            && targets::has_bound_enemy_hit(&self.effects, 0)
-    }
-
-    pub(super) fn has_enemy_target(&self) -> bool {
-        targets::has_enemy_cast(&self.effects)
+            && EnemyTargets::analyze(&self.effects).primary
     }
 }
 
@@ -151,65 +153,6 @@ fn reselects_enemy(action: &Action) -> bool {
         .effects
         .iter()
         .any(|effect| matches!(effect, Effect::SelectNextEnemy { .. }))
-}
-
-/// 群攻可以直接命中全体，也可以先选中全体再逐个结算。
-fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
-    use Target::AllEnemies;
-    depth < 64
-        && effects.iter().any(|effect| match effect {
-            Effect::Damage {
-                target: AllEnemies, ..
-            }
-            | Effect::FormulaDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::TraitDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::ElementalDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::DynamicDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::DynamicElementalDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::AdditionalDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::WithEnemyTargets {
-                selection: EnemyTargetSelection::All,
-                ..
-            }
-            | Effect::WithTargets {
-                selection:
-                    TargetSelection {
-                        side: TargetSide::Opposing,
-                        area: TargetArea::All,
-                        count: None,
-                        ..
-                    },
-                ..
-            } => true,
-            Effect::WithScoredEnemy { effects, .. }
-            | Effect::Repeat { effects, .. }
-            | Effect::Limited { effects, .. }
-            | Effect::WithDynamicScope { effects, .. }
-            | Effect::JointAttack { effects }
-            | Effect::AttackInstance { effects }
-            | Effect::AttackSegment { effects }
-            | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
-            Effect::Conditional {
-                then_effects,
-                else_effects,
-                ..
-            } => {
-                has_area_attack(then_effects, depth + 1) || has_area_attack(else_effects, depth + 1)
-            }
-            _ => false,
-        })
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -530,7 +473,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<(), String> {
         if self.current_action.is_some_and(|a| {
-            a.mode == CastMode::ExtraSkill && (a.actor == actor || target == Target::ContextTarget)
+            a.mode.is_extra_skill() && (a.actor == actor || target == Target::ContextTarget)
         }) {
             return Ok(());
         }
@@ -599,6 +542,42 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|id| !id.is_empty())
             .ok_or("extra_skill requires an action ID")?;
         let index = self.unique_enemy_action(actor, id, ActionKind::Skill, "extra_skill")?;
+        self.enqueue_enemy_skill(actor, index, state::TargetPolicy::EnemyOrRandom)
+    }
+
+    pub(super) fn request_extra_skill_from_copy(&mut self, actor: UnitId) -> Result<(), String> {
+        let Some(active) = self.current_action.as_mut() else {
+            return Ok(());
+        };
+        if active.actor != actor
+            || !active.is_copy()
+            || self.current_summon.is_some()
+            || self.bound_target.is_none()
+        {
+            return Ok(());
+        }
+        let (CastMode::ExtraSkill { copy_can_repeat }, Some(slot)) =
+            (&mut active.mode, active.slot)
+        else {
+            return Ok(());
+        };
+        let unit = &self.units[actor.index()];
+        if !*copy_can_repeat
+            || !unit.alive()
+            || !unit.spec.actions.still_binds(slot, active.definition)
+        {
+            return Ok(());
+        }
+        *copy_can_repeat = false;
+        self.enqueue_enemy_skill(actor, slot, state::TargetPolicy::ExtraSkillFromCopy)
+    }
+
+    fn enqueue_enemy_skill(
+        &mut self,
+        actor: UnitId,
+        index: ActionId,
+        target_policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         let Some(primary) = self.bound_target else {
             return Ok(());
         };
@@ -611,7 +590,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(primary),
-            target_policy: state::TargetPolicy::EnemyOrRandom,
+            target_policy,
         })
     }
 
@@ -622,7 +601,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         if let Some(active) = self.current_action {
-            if active.mode == CastMode::ExtraSkill {
+            if active.mode.is_extra_skill() {
                 return Ok(());
             }
             // 紧急触发的召唤物效果也可能由主人以追击执行。
@@ -635,13 +614,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .next()
             .ok_or_else(|| format!("unknown area skill {id:?}"))?;
         let ambiguous = actions.count() != 0;
+        let targets = self.selection(actor, index).targets;
         if id.is_empty()
             || ambiguous
             || skill.kind != ActionKind::Skill
             || skill.energy_cost != 0.
             || self.targets_allies(actor, index)
-            || targets::has_bound_enemy_hit(&skill.effects, 0)
-            || !(has_area_attack(&skill.effects, 0)
+            || targets.primary
+            || !(targets.area
                 || skill.effects.iter().any(|effect| {
                     matches!(
                         effect,
@@ -821,7 +801,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || matches.next().is_some()
             || skill.kind != kind
             || self.targets_allies(actor, index)
-            || !targets::has_bound_enemy_hit(&skill.effects, 0)
+            || !self.selection(actor, index).targets.primary
         {
             return Err(format!(
                 "{request} requires a unique enemy-targeted {label} {id:?}"
@@ -889,7 +869,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || (!self
                 .bound_target
                 .is_some_and(|i| self.selectable(executor, i))
-                && targets::has_bound_enemy_hit(effects, 0))
+                && EnemyTargets::analyze(effects).primary)
         {
             return Ok(None);
         }
@@ -1094,14 +1074,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let own = self
             .selectable_actions(actor)
             .filter_map(move |(action, a)| {
-                if self
-                    .selection(actor, action)
-                    .preparation
-                    .is_some_and(|p| p.needs_enemy)
-                    && !self.has_selectable_enemy(actor)
-                {
-                    return None;
-                }
                 let legal = match rule {
                     Some([enhance, _]) if action == enhance => can_enhance,
                     Some([_, cancel]) if action == cancel => tier > 0,
@@ -1446,7 +1418,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
-        if mode == CastMode::ExtraSkill {
+        if mode.is_extra_skill() {
             if let Some(rule) = self.assist_rule(actor, index) {
                 self.mark_assist(actor, actor, rule)?;
             }
@@ -1547,6 +1519,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         };
         self.record_resolution(Some(actor), &action.id)?;
+        let uses = self
+            .extra_turns
+            .last_mut()
+            .map_or(&mut self.natural_preparations, |turn| {
+                &mut turn.preparations
+            });
+        if let Some((_, used)) = uses
+            .iter_mut()
+            .find(|(skill, _)| std::ptr::eq(*skill, action))
+        {
+            *used += 1;
+        } else {
+            uses.push((action, 1));
+        }
         let previous = std::mem::replace(&mut self.bound_target, target);
         let paid = self.pay(actor, action, mode);
         let spent = if preparation.count_free_sp {
@@ -1752,7 +1738,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(forced)
         } else if self.is_primary_enemy(actor, target) && self.accepts_primary(actor, id, target) {
             Some(target)
-        } else if active.mode == CastMode::ExtraSkill
+        } else if active.mode.is_extra_skill()
             && self.selection(actor, id).required_enemy_mark.is_none()
         {
             self.random_enemy(actor, (&action.id).into(), Target::EnemyRandomUniform)?
@@ -1818,11 +1804,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         self.bound_target = if segmented
             || mode == CastMode::UntargetedDeathRattle
-            || (mode == CastMode::ExtraSkill && primary_target.is_none())
+            || (mode.is_extra_skill() && primary_target.is_none())
             || (assist
-                && !slot.is_some_and(|id| self.targets_allies(actor, id))
-                && !targets::has_bound_enemy_hit(&action.effects, 0))
-        {
+                && !slot.is_some_and(|id| {
+                    self.targets_allies(actor, id) || self.selection(actor, id).targets.primary
+                })) {
             None
         } else if assist && primary_target.is_some() {
             // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
@@ -1859,13 +1845,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     CastMode::Normal
                         | CastMode::Prepaid(_)
                         | CastMode::ExtraTurn(_)
-                        | CastMode::ExtraSkill
+                        | CastMode::ExtraSkill { .. }
                 )
                 && matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
                 && !self.is_opening_event(actor)
                 && !assist
                 && !self.targets_allies(actor, id)
-                && self.selection(actor, id).enemy_cast
+                && self.selection(actor, id).targets.cast
                 && self
                     .bound_target
                     .is_none_or(|i| self.is_primary_enemy(actor, i))

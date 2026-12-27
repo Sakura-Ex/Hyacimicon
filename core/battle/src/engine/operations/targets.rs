@@ -190,8 +190,8 @@ impl<F: DamageFormula> State<'_, F> {
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
         ) && !self.targets_allies(actor, id)
             && self.accepts_primary(actor, id, source)
-            && enemy_hit(&action.effects, 0, EnemyAim::Taunt))
-        .then_some(source)
+            && self.selection(actor, id).targets.taunt)
+            .then_some(source)
     }
 
     fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
@@ -233,7 +233,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
         let friendly = !selecting_segment && self.targets_allies(actor, id);
-        if !selecting_segment && !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
+        if !selecting_segment && !friendly && !combo && !self.selection(actor, id).targets.primary {
             return Err(NoPrimary::Unbound);
         }
         let forced = if selecting_segment {
@@ -394,29 +394,43 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(in crate::engine) struct EnemyTargets {
+    pub primary: bool,
+    pub taunt: bool,
+    pub cast: bool,
+    pub area: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EnemyAim {
-    Taunt,
+enum Aim {
+    Other,
     Primary,
-    Cast,
+    Opposing,
+    AllEnemies,
 }
 
-pub(super) fn has_enemy_cast(effects: &[Effect]) -> bool {
-    enemy_hit(effects, 0, EnemyAim::Cast)
+impl Aim {
+    fn resolve(self, target: Target) -> Self {
+        match target {
+            Target::AbilityTarget => Self::Primary,
+            Target::ContextTarget => self,
+            Target::AllEnemies => Self::AllEnemies,
+            Target::EnemyLowestHp | Target::EnemyRandomTaunt | Target::EnemyRandomUniform => {
+                Self::Opposing
+            }
+            _ => Self::Other,
+        }
+    }
 }
 
-fn selects_enemy(effect: &Effect) -> bool {
-    let target = match effect {
-        Effect::WithTargets { selection, .. } => return selection.side == TargetSide::Opposing,
-        Effect::DynamicBounce { .. }
-        | Effect::PreselectedVolley { .. }
-        | Effect::SplitElationDamage { .. }
-        | Effect::SplitMomentDamage { .. }
-        | Effect::WithScoredEnemy { .. }
-        | Effect::WithEnemyTargets { .. }
-        | Effect::SelectNextEnemy { .. } => return true,
+fn offensive_target(effect: &Effect) -> Option<Target> {
+    match effect {
+        Effect::SplitElationDamage { .. } | Effect::SplitMomentDamage { .. } => {
+            Some(Target::AllEnemies)
+        }
+        Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
         Effect::AddModifier { target, .. }
-        | Effect::Chance { target, .. }
         | Effect::AdditionalDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
@@ -438,151 +452,123 @@ fn selects_enemy(effect: &Effect) -> bool {
         | Effect::Detonate { target, .. }
         | Effect::DetonateRandom { target, .. } => Some(*target),
         _ => direct_attack_target(effect),
-    };
-    matches!(
-        target,
-        Some(
-            Target::AbilityTarget
-                | Target::AllEnemies
-                | Target::EnemyLowestHp
-                | Target::EnemyRandomTaunt
-                | Target::EnemyRandomUniform
-        )
-    )
+    }
 }
 
-/// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
-pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
-    enemy_hit(effects, depth, EnemyAim::Primary)
-}
+impl EnemyTargets {
+    pub(in crate::engine) fn analyze(effects: &[Effect]) -> Self {
+        let mut result = Self::default();
+        let preparing = matches!(effects.first(), Some(Effect::PrepareSkill { .. }));
+        result.visit(effects, Aim::Other, 0, preparing);
+        result
+    }
 
-fn enemy_hit(effects: &[Effect], depth: usize, aim: EnemyAim) -> bool {
-    depth < 64
-        && effects.iter().any(|effect| match effect {
-            effect if aim == EnemyAim::Cast && selects_enemy(effect) => true,
-            Effect::WithScoredEnemy { manual: true, .. } => true,
-            Effect::DynamicBounce {
-                selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,
-                ..
+    fn visit(&mut self, effects: &[Effect], context: Aim, depth: usize, preparing: bool) {
+        if depth >= 64 {
+            return;
+        }
+        for effect in effects {
+            if let Some(target) = offensive_target(effect) {
+                let aim = context.resolve(target);
+                self.cast |= aim != Aim::Other;
+                self.primary |= aim == Aim::Primary;
+                self.taunt |= aim == Aim::Primary;
+                self.area |= aim == Aim::AllEnemies
+                    && (direct_attack_target(effect).is_some()
+                        || matches!(effect, Effect::AdditionalDamage { .. }));
+                continue;
             }
-            | Effect::WithTargets {
-                selection:
-                    TargetSelection {
-                        area: TargetArea::Blast | TargetArea::Splash,
-                        ..
-                    },
-                ..
-            } => aim != EnemyAim::Taunt,
-            Effect::AddModifier {
-                target: Target::AbilityTarget,
-                ..
+            let visit = |targets: &mut Self, child: &[Effect], aim| {
+                targets.visit(child, aim, depth + 1, preparing);
+            };
+            let nested = match effect {
+                Effect::Conditional {
+                    then_effects,
+                    else_effects,
+                    ..
+                } if !preparing => {
+                    // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
+                    let mut yes = Self::default();
+                    let mut no = Self::default();
+                    visit(&mut yes, then_effects, context);
+                    visit(&mut no, else_effects, context);
+                    self.primary |= yes.primary && no.primary;
+                    self.taunt |= yes.taunt && no.taunt;
+                    self.cast |= yes.cast || no.cast;
+                    self.area |= yes.area || no.area;
+                    continue;
+                }
+                Effect::WithTargets { selection, .. } => {
+                    match (selection.side, selection.area, selection.count) {
+                        (TargetSide::Friendly, _, _) => Aim::Other,
+                        (_, TargetArea::All, None) => Aim::AllEnemies,
+                        (_, TargetArea::Blast | TargetArea::Splash, _) => {
+                            self.primary = true;
+                            Aim::Opposing
+                        }
+                        _ => Aim::Opposing,
+                    }
+                }
+                Effect::WithEnemyTargets { selection, .. } => match selection {
+                    EnemyTargetSelection::All => Aim::AllEnemies,
+                    EnemyTargetSelection::RandomUniform => Aim::Opposing,
+                },
+                Effect::WithScoredEnemy { manual, .. } => {
+                    let segment = *manual && depth == 0 && !preparing;
+                    self.primary |= segment;
+                    self.taunt |= segment;
+                    Aim::Opposing
+                }
+                Effect::DynamicBounce { selection, .. } => {
+                    self.primary |= matches!(
+                        selection,
+                        BounceSelection::BoundFirst | BounceSelection::PreferUnhit
+                    );
+                    Aim::Opposing
+                }
+                Effect::Chance { target, .. } => {
+                    let aim = context.resolve(*target);
+                    self.primary |= aim == Aim::Primary;
+                    self.taunt |= aim == Aim::Primary;
+                    aim
+                }
+                Effect::PreselectedVolley {
+                    count,
+                    opening,
+                    effects,
+                } => {
+                    visit(self, opening, context);
+                    if !matches!(count, crate::expression::Expression::Constant { value: 0. }) {
+                        visit(self, effects, Aim::Opposing);
+                    }
+                    continue;
+                }
+                Effect::ForEachAttackTarget { .. } => Aim::Other,
+                Effect::RetargetAttackRandom {
+                    effects,
+                    empty_effects,
+                } => {
+                    visit(self, effects, Aim::Other);
+                    visit(self, empty_effects, context);
+                    continue;
+                }
+                Effect::ExitBreakState { target }
+                | Effect::ResetToughness { target, .. }
+                | Effect::ResetToughnessBars { target } => {
+                    let primary = context.resolve(*target) == Aim::Primary;
+                    self.primary |= primary;
+                    self.taunt |= primary;
+                    continue;
+                }
+                Effect::Repeat {
+                    count: crate::expression::Expression::Constant { value: 0. },
+                    ..
+                } => continue,
+                _ => context,
+            };
+            for child in effect.nested_effects() {
+                visit(self, child, nested);
             }
-            | Effect::Chance {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ExitBreakState {
-                target: Target::AbilityTarget,
-            }
-            | Effect::ResetToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ResetToughnessBars {
-                target: Target::AbilityTarget,
-            }
-            | Effect::ReduceToughnessRatio {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::TriggerBreak {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::AdditionalBreakDamage {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicElementalToughness {
-                hits: 1..,
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DotAttack {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicInstantDot {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::InstantDot {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ExtendDot {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::Detonate {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DetonateRandom {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::FixedElementalToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ElementalToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::AdditionalDamage {
-                target: Target::AbilityTarget,
-                ..
-            } => true,
-            effect if direct_attack_target(effect) == Some(Target::AbilityTarget) => true,
-            Effect::Conditional {
-                then_effects,
-                else_effects,
-                ..
-            }
-            | Effect::RetargetAttackRandom {
-                effects: then_effects,
-                empty_effects: else_effects,
-            } if aim == EnemyAim::Cast => {
-                enemy_hit(then_effects, depth + 1, aim) || enemy_hit(else_effects, depth + 1, aim)
-            }
-            Effect::Conditional {
-                then_effects,
-                else_effects,
-                ..
-            } => enemy_hit(then_effects, depth + 1, aim) && enemy_hit(else_effects, depth + 1, aim),
-            Effect::Repeat { effects, .. }
-            | Effect::ForEachAttackTarget { effects }
-            | Effect::Chance { effects, .. }
-            | Effect::DynamicChance { effects, .. }
-                if aim == EnemyAim::Cast =>
-            {
-                enemy_hit(effects, depth + 1, aim)
-            }
-            Effect::PreselectedVolley {
-                opening: effects, ..
-            }
-            | Effect::Limited { effects, .. }
-            | Effect::WithDynamicScope { effects, .. }
-            | Effect::JointAttack { effects }
-            | Effect::AttackInstance { effects }
-            | Effect::LinkedAttackInstance { effects, .. }
-            | Effect::AttackSegment { effects }
-            | Effect::WithAttackTypeAlias { effects, .. } => enemy_hit(effects, depth + 1, aim),
-            _ => false,
-        })
+        }
+    }
 }

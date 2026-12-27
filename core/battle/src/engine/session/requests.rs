@@ -7,6 +7,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state.extra_turns.push(state::ExtraTurn {
             owner: actor,
             roster_spent: 0,
+            preparations: Vec::new(),
         });
         self.state
             .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)
@@ -131,12 +132,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 && (!self.state.can_execute_request(actor)
                     || !self.state.has_selectable_enemy(actor))
             {
-                const ONE: crate::expression::Expression =
-                    crate::expression::Expression::Constant { value: 1. };
-                let name = self.state.modifier_index[key].name;
                 return self
                     .state
-                    .add_modifier(actor, name.into(), key, &ONE, Target::SelfUnit);
+                    .apply_bound_modifier(actor, key, Target::SelfUnit);
             }
         }
         if !self.state.can_execute_request(actor) {
@@ -202,7 +200,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             RequestKind::Ultimate | RequestKind::FollowUp => CastMode::Normal,
             RequestKind::ExtraTurn => CastMode::ExtraTurn(None),
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
-            RequestKind::ExtraSkill => CastMode::ExtraSkill,
+            RequestKind::ExtraSkill => CastMode::ExtraSkill {
+                copy_can_repeat: request.target_policy == state::TargetPolicy::EnemyOrRandom,
+            },
             RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
         };
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
@@ -219,6 +219,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let reselect = matches!(
             request.target_policy,
             state::TargetPolicy::EnemyOrRandom
+                | state::TargetPolicy::ExtraSkillFromCopy
                 | state::TargetPolicy::AllyCounter {
                     on_invalid: CounterFallback::RandomEnemy,
                     ..

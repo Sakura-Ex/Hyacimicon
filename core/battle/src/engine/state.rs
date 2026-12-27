@@ -691,6 +691,7 @@ pub(super) enum TargetPolicy {
     },
     /// 优先使用原主目标，缺失或失效时从当前可选敌人中等概率重选。
     EnemyOrRandom,
+    ExtraSkillFromCopy,
 }
 
 #[derive(Clone)]
@@ -723,10 +724,11 @@ impl NaturalTurn {
 }
 
 /// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
-#[derive(Clone, Copy)]
-pub(super) struct ExtraTurn {
+#[derive(Clone)]
+pub(super) struct ExtraTurn<'a> {
     pub(super) owner: UnitId,
     pub(super) roster_spent: u32,
+    pub(super) preparations: Vec<(&'a Action, u8)>,
 }
 
 /// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
@@ -874,6 +876,7 @@ pub(super) struct State<'a, F> {
     pub(super) turn: Option<NaturalTurn>,
     /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
     pub(super) natural_roster_spent: u32,
+    pub(super) natural_preparations: Vec<(&'a Action, u8)>,
     // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
     pub(super) normal_tier: u8,
     pub(super) extra_tier: u8,
@@ -883,7 +886,7 @@ pub(super) struct State<'a, F> {
     pub(super) continuations: Vec<(DecisionPoint, UnitId, u8, bool)>,
     /// 从额外回合开始监听到结束监听，最内层回合持有人优先于被打断的自然回合。
     /// 终结技和追击插入时保留原回合归属。
-    pub(super) extra_turns: Vec<ExtraTurn>,
+    pub(super) extra_turns: Vec<ExtraTurn<'a>>,
     /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
     pub(super) closing_extra_turn: Option<UnitId>,
     /// Turn owner during its opening effects, before selection or action.
@@ -1426,6 +1429,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             pending_phases: Vec::new(),
             turn: None,
             natural_roster_spent: 0,
+            natural_preparations: Vec::new(),
             normal_tier: 0,
             extra_tier: 0,
             continue_turn: false,
@@ -1992,6 +1996,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn affordable(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
         let unit = &self.units[actor.index()];
         let action = unit.spec.actions.get(id);
+        if let Some(input) = self.selection(actor, id).preparation {
+            let uses = self
+                .extra_turns
+                .last()
+                .map_or(&self.natural_preparations, |turn| &turn.preparations);
+            if uses.iter().any(|&(skill, used)| {
+                std::ptr::eq(skill, action) && used >= input.max_uses_per_turn
+            }) || (input.needs_enemy && !self.has_selectable_enemy(actor))
+            {
+                return false;
+            }
+        }
         let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
         let can_pay =
             free || matches!(

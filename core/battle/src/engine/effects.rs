@@ -434,11 +434,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 心控已经绑定定义，沿用单个效果的执行预算、监听刷新和速度同步。
-    pub(super) fn apply_control_status(
+    pub(super) fn apply_bound_modifier(
         &mut self,
         owner: UnitId,
         key: ModifierId,
+        target: Target,
     ) -> Result<(), String> {
         self.effect_step(true, |state| {
             state.add_modifier(
@@ -446,7 +446,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.modifier_index[key].name.into(),
                 key,
                 &crate::expression::Expression::Constant { value: 1. },
-                Target::AbilityTarget,
+                target,
             )
         })
     }
@@ -2096,6 +2096,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
+            Effect::RequestExtraSkillFromCopy => self.request_extra_skill_from_copy(actor)?,
             Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,
             Effect::RequestOrdered {
                 action: ref id,

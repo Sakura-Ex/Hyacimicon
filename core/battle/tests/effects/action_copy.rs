@@ -208,3 +208,28 @@ fn selecting_teammates_to_restore_energy_is_not_an_enemy_attack() {
     assert_eq!(r.actions, 1);
     close(state(&r, ACTOR).energy, 12.);
 }
+
+#[test]
+fn an_ally_selection_preserves_nested_enemy_hits_without_copying_friendly_only_actions() {
+    for offensive in [false, true] {
+        let mut s = scene();
+        let effect = if offensive {
+            damage(7., Target::AllEnemies)
+        } else {
+            Effect::Energy {
+                amount: 3.,
+                target: Target::ContextTarget,
+            }
+        };
+        s.allies[0].actions[0].effects = vec![Effect::WithTargets {
+            selection: TargetSelection::new(TargetSide::Friendly),
+            effects: vec![effect],
+        }];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, if offensive { 2 } else { 1 });
+        for id in [FIRST, SECOND] {
+            close(state(&r, id).hp, if offensive { 986. } else { 1000. });
+        }
+        close(state(&r, ACTOR).energy, if offensive { 20. } else { 13. });
+    }
+}
