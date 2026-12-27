@@ -131,6 +131,37 @@ fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
     }
 }
 #[test]
+fn task_formula_dot_refresh_uses_the_new_base_once_per_stack() {
+    use battle_core::{dynamic_scope::DynamicScope, variables::VariableId};
+
+    let mut s = scene();
+    s.max_actions = 1;
+    let scope = DynamicScope::TaskTemplate;
+    let id = VariableId::new(0);
+    let shock = s.mechanics.modifier_definitions.get_mut("shock").unwrap();
+    shock.properties = vec![PropertyChange {
+        property: Property::FormulaDot(Thunder),
+        value: Expression::ScopedVariable { scope, id },
+    }];
+    let cast = |value| Effect::WithDynamicScope {
+        scope,
+        effects: vec![
+            Effect::SetScopedDynamicValue {
+                scope,
+                id,
+                value: Expression::Constant { value },
+            },
+            apply("shock"),
+            detonate(1., Some(Thunder)),
+        ],
+    };
+    s.allies[0].stats.attack = 10.;
+    s.allies[0].actions = vec![action("shock_twice", vec![cast(7.), cast(13.)])];
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, UnitId(3)).hp, 1000. - 7. - 2. * 13.);
+}
+
+#[test]
 fn stacked_and_independent_dots_use_original_sources_and_live_resistance() {
     let mut s = scene();
     s.mechanics

@@ -308,25 +308,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .dot_snapshot(key, actor)
                         .cloned()
                 };
-                Some(if let Some(mut snapshot) = prior {
-                    if let (
-                        Some(attacker),
-                        Expression::ScopedVariable {
-                            scope: DynamicScope::TaskTemplate,
-                            ..
-                        },
-                    ) = (&snapshot.attacker, &change.value)
-                    {
-                        snapshot.base_per_stack = Self::dot_base_per_stack(
-                            element,
-                            attacker.attack,
-                            self.evaluate(actor, &change.value)?,
-                        )?;
+                let refresh = matches!(
+                    change.value,
+                    Expression::ScopedVariable {
+                        scope: DynamicScope::TaskTemplate,
+                        ..
                     }
-                    snapshot
-                } else {
-                    let value = self.evaluate(actor, &change.value)?;
-                    if matches!(change.property, Property::BaseDamageDot(_)) {
+                );
+                Some(match prior {
+                    Some(snapshot) if !refresh || snapshot.attacker.is_none() => snapshot,
+                    _ if matches!(change.property, Property::BaseDamageDot(_)) => {
+                        let value = self.evaluate(actor, &change.value)?;
                         if !value.is_finite() || value < 0. {
                             return Err("invalid base DOT damage".into());
                         }
@@ -336,16 +328,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             base_per_stack: value,
                             attacker: None,
                         }
-                    } else {
-                        match change.property {
-                            Property::FormulaDot(_) => {
-                                let mut dot = self.capture_dot(actor, element, 0.)?;
-                                dot.base_per_stack = Self::dot_base_per_stack(element, value, 1.)?;
-                                dot
-                            }
-                            _ => self.capture_dot(actor, element, value)?,
-                        }
                     }
+                    prior if matches!(change.property, Property::FormulaDot(_)) => {
+                        let value = self.evaluate(actor, &change.value)?;
+                        let mut snapshot = match prior {
+                            Some(snapshot) => snapshot,
+                            None => self.capture_dot(actor, element, 0.)?,
+                        };
+                        snapshot.base_per_stack = Self::dot_base_per_stack(element, value, 1.)?;
+                        snapshot
+                    }
+                    Some(mut snapshot) => {
+                        if let Some(attacker) = &snapshot.attacker {
+                            snapshot.base_per_stack = Self::dot_base_per_stack(
+                                element,
+                                attacker.attack,
+                                self.evaluate(actor, &change.value)?,
+                            )?;
+                        }
+                        snapshot
+                    }
+                    None => self.capture_dot(actor, element, self.evaluate(actor, &change.value)?)?,
                 })
             } else {
                 None
