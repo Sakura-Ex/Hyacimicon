@@ -268,6 +268,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut left = if locked { 0. } else { reduction };
             // 强制击破也能处理退出击破后尚未回填的空条。
             let mut force_empty = forced && before == 0. && !locked;
+            let mut committed = false;
             while (left > 0. || force_empty) && same_target(self) {
                 force_empty = false;
                 let unit = &self.units[recipient.index()];
@@ -350,6 +351,10 @@ impl<F: DamageFormula> State<'_, F> {
                         context,
                     )?;
                     if linked && !self.can_act(actor) {
+                        // 一段可跨多条韧性。已扣过韧时停止后续击破，保留本段转化。
+                        if committed {
+                            break;
+                        }
                         return Ok(());
                     }
                     if !same_break(self, prior) {
@@ -410,6 +415,7 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.toughness_bars = 0;
                     unit.toughness_broken = true;
                 }
+                committed = true;
                 trace!(
                     self,
                     "break",

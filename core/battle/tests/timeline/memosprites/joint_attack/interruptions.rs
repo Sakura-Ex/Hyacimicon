@@ -398,8 +398,7 @@ fn a_nested_attack_start_can_recall_the_source_before_element_and_target_rolls()
     }
 }
 
-#[test]
-fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
+fn early_super_break(amount: f64, hits: u8) -> Scenario {
     let mut s = joint(vec![]);
     let grant = war_buff(&mut s, "early", &[]);
     s.mechanics
@@ -416,8 +415,8 @@ fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
     s.allies[0].actions[0].effects = vec![linked(vec![
         grant,
         Effect::DynamicElementalToughness {
-            amount: Expression::Constant { value: 10. },
-            hits: 2,
+            amount: Expression::Constant { value: amount },
+            hits,
             element: Element::Wind,
             ignore_weakness: 1.,
             efficiency: 0.,
@@ -433,6 +432,12 @@ fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
     s.waves[0][0].stats.toughness_broken = false;
     s.mechanics.toughness.insert(UnitId(1), 20.);
     s.mechanics.max_toughness.insert(UnitId(1), 20.);
+    s
+}
+
+#[test]
+fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
+    let mut s = early_super_break(10., 2);
     s.mechanics.triggers.push(hook(
         UnitId(0),
         BattleEvent::BeforeBreak,
@@ -443,4 +448,56 @@ fn recall_on_second_reduction_keeps_only_the_first_group_super_break() {
     let enemy = state(&r, UnitId(1));
     close(enemy.toughness, 10.);
     close(enemy.hp, 910.);
+}
+
+#[test]
+fn recall_before_extra_break_keeps_conversion_for_the_committed_segment() {
+    let mut s = early_super_break(20., 1);
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    let mut gauge = war_buff(&mut s, "gauge", &[]);
+    if let Effect::AddModifier { target, .. } = &mut gauge {
+        *target = Target::AllEnemies;
+    }
+    s.mechanics
+        .modifier_definitions
+        .get_mut("gauge")
+        .unwrap()
+        .properties = [
+        (Property::MultiToughnessRatio, 0.25),
+        (Property::MultiToughnessCount, 3.),
+        (Property::MultiToughnessIncrement, 2.),
+        (Property::MultiToughnessMaxRatio, 0.5),
+    ]
+    .into_iter()
+    .map(|(property, value)| PropertyChange {
+        property,
+        value: Expression::Constant { value },
+    })
+    .collect();
+    s.allies[0].actions[0].effects.insert(0, gauge);
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::BeforeBreak,
+        Some(UnitId(1)),
+        vec![Effect::Conditional {
+            condition: Condition::ToughnessBroken {
+                target: Target::EventTarget,
+            },
+            then_effects: vec![Effect::DismissMemosprite { id: UnitId(2) }],
+            else_effects: vec![],
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    let enemy = state(&r, UnitId(1));
+    assert!(!state(&r, UnitId(2)).alive);
+    close(enemy.exo_toughness, 5.);
+    // 同一段已击破主条，完整的 20 点削韧应转化一次。
+    s.mechanics
+        .modifier_definitions
+        .get_mut("early")
+        .unwrap()
+        .properties
+        .pop();
+    let baseline = simulate(&s, 42).unwrap();
+    close(state(&baseline, UnitId(1)).hp - enemy.hp, 200.);
 }
