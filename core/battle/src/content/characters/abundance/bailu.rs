@@ -1,18 +1,22 @@
 //! 白露本体与 S2 前后台共用治疗。依据 4.8.0 1d1c113d0 的 AvatarSkillConfig 121101–07、
 //! AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Bailu_00_Ability 和 ComplexSkillAI。
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
+
 use super::healing;
 use crate::{
-    content::characters::{attack_hit, n},
+    content::characters::n,
     content::prelude::*,
     elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_keys::BASIC;
 use Target::{AbilityTarget, AllAllies, ContextTarget, EventTarget, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("bailu.basic");
 const SKILL: ActionKey = ActionKey::new("bailu.skill");
 const ULTIMATE: ActionKey = ActionKey::new("bailu.ultimate");
 const SAVES: VariableKey = VariableKey::new(0, "bailu.rescues");
@@ -232,27 +236,6 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), Stri
     rescue(scene, 1 + u32::from(b.eidolons >= 6), healing(level, 120.))
 }
 
-/// 雷属性单体普攻，五魂提高一级。
-fn basic(b: &CharacterBuild) -> Action {
-    let level = b.levels.basic + u8::from(b.eidolons >= 5);
-    Action {
-        id: BASIC.into(),
-        kind: ActionKind::Basic,
-        sp_cost: 0,
-        sp_gain: 1,
-        energy_cost: 0.,
-        energy_gain: 20.,
-        effects: attack_hit(
-            Element::Thunder,
-            AbilityTarget,
-            AttackType::Direct,
-            n(0.4 + f64::from(level) * 0.1),
-            10.,
-            b.break_damage,
-        ),
-    }
-}
-
 /// 战技沿用 Base_Natasha_SingleHeal 曲线，与白露自己的单攻评分比较。
 fn skill(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, String> {
     let level = b.levels.skill + 2 * u8::from(b.eidolons >= 3);
@@ -319,7 +302,11 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     generated_ai::install(scene, BASIC, SKILL, Element::Thunder);
     scene.set_auto_ultimate_priority(generated_ai::PRIORITY);
 
-    let actions = vec![skill(scene, b)?, basic(b), ultimate(scene, b)?];
+    let actions = vec![
+        skill(scene, b)?,
+        generated_segments::basic(b),
+        ultimate(scene, b)?,
+    ];
     scene.set_actions(actions);
     Ok(())
 }

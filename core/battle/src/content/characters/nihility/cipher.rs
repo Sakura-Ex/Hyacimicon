@@ -9,15 +9,18 @@ use crate::{
     mechanics::attributes::{Attribute, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_keys::BASIC;
 use Target::{
     AbilityTarget, AllEnemies, ContextTarget, EnemyAuraRecipients, EventTarget, SelfUnit,
 };
 
 mod actions;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
 mod ledger;
 mod patron;
 
-const BASIC: ActionKey = ActionKey::new("cipher.basic");
 const SKILL: ActionKey = ActionKey::new("cipher.skill");
 const ULTIMATE: ActionKey = ActionKey::new("cipher.ultimate");
 const FOLLOW: ActionKey = ActionKey::new("cipher.follow_up");

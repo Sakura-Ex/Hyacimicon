@@ -1,6 +1,10 @@
 //! 4.8.0 1d1c113d0，Avatar_Hanya_00_Ability 与 Avatar_Hanya_00_ComplexSkillAI。
 //! 承负按施放次数结算。战技伤害后挂印，秘技在首波挂印。
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
+
 use crate::content::characters::support::{grant as apply, has, when};
 use crate::{
     content::characters::{attack_hit, n, skill_growth_steps as growth},
@@ -10,10 +14,10 @@ use crate::{
     mechanics::attributes::{Attribute, Layer, Read},
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
+use generated_keys::BASIC;
 use Target::{AbilityTarget, ContextTarget, EventSource, EventTarget, SelfUnit};
 
 /// 本体动作对应 121501 至 121503，终结技增益与动作同名、分别登记。
-const BASIC: ActionKey = ActionKey::new("hanya.basic");
 const SKILL: ActionKey = ActionKey::new("hanya.skill");
 const ULT: ActionKey = ActionKey::new("hanya.ultimate");
 const ULT_BUFF: ModifierKey = ModifierKey::new(ULT.name());
@@ -515,13 +519,6 @@ pub(crate) fn install(
             points: generated_ai::BASIC_MARK,
         },
     );
-    let mut basic = hit(
-        input,
-        AbilityTarget,
-        0.4 + 0.1 * f64::from(input.levels.basic + e3),
-        10.,
-    );
-    basic.push(Effect::AttackFinish);
     let mut skill = hit(
         input,
         AbilityTarget,
@@ -563,15 +560,7 @@ pub(crate) fn install(
             sp_cost: 1,
             effects: skill,
         },
-        Action {
-            id: BASIC.into(),
-            kind: ActionKind::Basic,
-            energy_gain: 20.,
-            energy_cost: 0.,
-            sp_gain: 1,
-            sp_cost: 0,
-            effects: basic,
-        },
+        generated_segments::basic(input),
         Action {
             id: ULT.into(),
             kind: ActionKind::Ultimate,

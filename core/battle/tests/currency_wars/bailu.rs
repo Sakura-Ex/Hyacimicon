@@ -505,3 +505,25 @@ fn automatic_reserves_the_last_point_for_a_demanding_ally() {
         }
     }
 }
+
+#[test]
+fn basic_finishes_a_target_exactly_at_the_second_level_damage_threshold() {
+    // 相邻两个可表示的生命值分别触发击倒与存活。普攻倍率沿用截距加等级乘积的计算顺序。
+    for (id, attack) in [(BASE, 10.), (S2, 20.)] {
+        let damage = attack * (0.4_f64 + 0.1 * 2.);
+        for (life, killed) in [
+            (damage, true),
+            (f64::from_bits(damage.to_bits() + 1), false),
+        ] {
+            let mut b = build(id);
+            b.levels.basic = 2;
+            let mut s = raw(Front);
+            let victim = s.waves[0][0].id;
+            s.waves[0][0].initial_hp = life;
+            let result = play(&install(s, b), &[(0, Basic, Some(victim))]);
+            let target = state(&result, victim);
+            assert_eq!(target.hp, life - damage);
+            assert_eq!(target.hp == 0., killed);
+        }
+    }
+}

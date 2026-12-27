@@ -468,3 +468,27 @@ fn revoke_aura_during_an_attack_includes_zero_hp_pending_boss_only_for_removal()
         assert_eq!(has("new"), expected);
     }
 }
+
+#[test]
+fn second_eidolon_applies_vulnerability_before_the_basic_hit_only_to_the_selected_target() {
+    for id in [BASE, S2] {
+        for (rank, expected) in [(1, 10.), (2, 13.)] {
+            let mut s = raw(Front, 3);
+            s.waves[0][0].stats.max_hp = 120000.;
+            let mut b = build(id);
+            b.eidolons = rank;
+            let r = play(&install(s, b, 0), &[(0, Basic, Some(UnitId(3)))]);
+            close(enemy_loss(&r, 1), expected);
+            close(tally(&r), 0.);
+            for unit in [UnitId(2), UnitId(3), UnitId(4)] {
+                assert_eq!(
+                    state(&r, unit)
+                        .modifiers
+                        .iter()
+                        .any(|m| m.id == "cipher/vulnerability"),
+                    rank == 2 && unit == UnitId(3)
+                );
+            }
+        }
+    }
+}

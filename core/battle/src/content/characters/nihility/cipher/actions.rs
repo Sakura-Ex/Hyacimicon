@@ -251,16 +251,11 @@ pub(super) fn install(
             entry.push(Effect::AttackFinish);
             scene.add_opening(priority::EnterBattle::CharacterInsert, entry);
         }
-        let basic = 0.5 + 0.1 * f64::from(b.levels.basic + u8::from(b.eidolons >= 3) - 1);
-        actions.push(Action {
-            sp_gain: 1,
-            ..action(
-                BASIC,
-                ActionKind::Basic,
-                20.,
-                hit(b, AbilityTarget, AttackType::Direct, basic, 10.),
-            )
-        });
+        let mut basic = generated_segments::basic(b);
+        if b.eidolons >= 2 {
+            basic.effects.insert(0, apply(E2, AbilityTarget));
+        }
+        actions.push(basic);
         generated_ai::install(scene, BASIC, SKILL);
         // 普攻预检在 50 至 93.75 分之间。战技三点时 40，四点时 100。
         scene.auto_blast_attack(

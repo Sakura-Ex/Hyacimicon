@@ -3,6 +3,10 @@
 //! 解读属于每个敌人，谜底与灵感由施放者持有。强化战技在重置前记录本次倍率。
 
 mod generated_ai;
+mod generated_keys;
+mod generated_segments;
+mod generated_skills;
+
 use crate::{
     content::characters::{
         attack_hit, n, skill_growth_steps,
@@ -16,9 +20,9 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
     variables::VariableId,
 };
+use generated_keys::BASIC;
 use Target::{AbilityTarget, ContextTarget, EventSource, EventTarget, SelfUnit};
 
-const BASIC: ActionKey = ActionKey::new("the_herta.basic");
 const SKILL: ActionKey = ActionKey::new("the_herta.skill");
 const ENHANCED: ActionKey = ActionKey::new("the_herta.enhanced_skill");
 const ULTIMATE: ActionKey = ActionKey::new("the_herta.ultimate");
@@ -651,28 +655,10 @@ pub(crate) fn install_with(
             ));
         }
     }
-    let level = b.levels.basic + u8::from(b.eidolons >= 5);
-    let mut basic = attack_hit(
-        Ice,
-        AbilityTarget,
-        AttackType::Direct,
-        n(0.4 + 0.1 * f64::from(level)),
-        10.,
-        b.break_damage,
-    );
-    basic.push(Effect::AttackFinish);
     scene.set_actions(vec![
         rules.skill(true),
         rules.skill(false),
-        Action {
-            id: BASIC.into(),
-            kind: ActionKind::Basic,
-            energy_cost: 0.,
-            energy_gain: 20.,
-            sp_cost: 0,
-            sp_gain: 1,
-            effects: basic,
-        },
+        generated_segments::basic(b),
         rules.ultimate(),
     ]);
     Ok(())
