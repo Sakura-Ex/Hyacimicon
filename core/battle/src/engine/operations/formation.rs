@@ -802,8 +802,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         use BattlePosition as P;
         use TargetArea as A;
-        // 无附加筛选时，循环里只检查可选性。
-        if q.area == A::All && !q.exclude_self {
+        // NextAction 还需检查普通行动轴，统一走下方的资格筛选。
+        if q.area == A::All && !q.exclude_self && q.order != TargetOrder::NextAction {
             for &i in indices {
                 if self.selectable(actor, i) {
                     if let Some(pos) = self.units[i.index()].position {

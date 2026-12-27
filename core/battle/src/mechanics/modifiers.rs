@@ -1343,11 +1343,24 @@ impl<'a> ModifierBook<'a> {
 
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
     pub fn remove(&mut self, id: ModifierId, source: Option<UnitId>) -> (usize, bool) {
+        self.remove_matching(|m| {
+            m.state.id == id && !m.shared() && source.is_none_or(|index| m.state.source == index)
+        })
+    }
+
+    /// 互斥替换只撤销选中的本地实例，保留同名同源的链接副本。
+    pub(crate) fn remove_local(&mut self, serial: u64) -> (usize, bool) {
+        self.remove_matching(|m| m.link.is_none() && m.serial == serial)
+    }
+
+    fn remove_matching(
+        &mut self,
+        matches: impl Fn(&ModifierInstance<'a>) -> bool,
+    ) -> (usize, bool) {
         let before = self.instances.len();
         let mut tracks_hp = false;
         self.instances.retain(|m| {
-            if m.state.id != id || m.shared() || source.is_some_and(|index| m.state.source != index)
-            {
+            if !matches(m) {
                 return true;
             }
             self.speed_dirty |= m.definition.tracks_speed();

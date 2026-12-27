@@ -368,3 +368,36 @@ fn skipped_summon_does_not_shift_other_action_profiles() {
     assert_eq!(r.summon_axes.len(), 1);
     close(state(&r, owner).energy, 2.);
 }
+
+#[test]
+fn next_action_skips_dormant_units_even_with_default_area() {
+    let (a, b) = (UnitId(0), UnitId(1));
+    let mut s = scenario(
+        vec![unit(a, 100.), unit(b, 200.)],
+        vec![vec![unit(UnitId(2), 90.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.inactive_turns.insert(b);
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::BattleStart,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                count: Some(1),
+                order: TargetOrder::NextAction,
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![Effect::Energy {
+                amount: 7.,
+                target: Target::ContextTarget,
+            }],
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, a).energy, 7.);
+    close(state(&r, b).energy, 0.);
+    s.mechanics.inactive_turns.insert(a);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, a).energy, 0.);
+    close(state(&r, b).energy, 0.);
+}

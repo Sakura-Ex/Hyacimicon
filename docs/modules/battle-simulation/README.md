@@ -20,7 +20,7 @@ scene.install_light_cone(owner, LightConeId::SWORDPLAY, 1)?;
 
 返回 `true` 时，场景已登记被动所需的状态、触发器和优先级。命途不符返回 `false`，保留装备记录。重复装备、非前台、缺少角色资料、无效编号或叠影、状态名冲突都会返回错误，保留原场景。一次装配后可重复模拟。账号面板已包含的静态属性由上游提供。装配会补齐装备者本属性和光锥持续伤害所需的元素面板，缺省增伤按零、敌人抗性按该实例的基础抗性填写，保留已提供的数值。
 
-[光锥源码](../../../core/battle/src/content/light_cones/)按命途组织。短规则放在命途文件，独立状态和跨事件逻辑放在同名子模块，多件共用的辅助函数放在 `shared/`。例如[过往未来](../../../core/battle/src/content/light_cones/harmony.rs)直接构造下一位队友的增伤，[论剑](../../../core/battle/src/content/light_cones/hunt/swordplay.rs)记录换目标与逐段叠层。
+[光锥源码](../../../core/battle/src/content/light_cones/)按命途组织。短规则放在命途文件，独立状态和跨事件逻辑放在同名子模块，多件共用的辅助函数放在 `shared/`。例如[织造命运之线](../../../core/battle/src/content/light_cones/preservation.rs)按防御力分段计算增伤，[论剑](../../../core/battle/src/content/light_cones/hunt/swordplay.rs)记录换目标与逐段叠层。
 
 手写入口只读取具名参数和战斗类型。生成的 `generated_effects.rs` 绑定叠影并调用手写入口，`generated_registry.rs` 统一列出编号、命途和模块。查单条公式可用 `battle_core::light_cones::formulas::hunt::in_the_night::basic_and_skill_damage(1, [3.0])`。更新配置时在配套生成器中运行 `generate light-cone`，核对生成文件后与手写改动一起提交。
 
@@ -32,9 +32,9 @@ scene.install_light_cone(owner, LightConeId::SWORDPLAY, 1)?;
 
 ### 来源与状态分组
 
-状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。
+状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换先安装并同步新实例，再结算旧实例的满血回能。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。
 
-三种直接伤害公式都在计算前派发 `BeforeDamage`。此时 `HitIndex` 和 `TargetCount` 预览本击生效后的序号与去重目标数。若回调让目标死亡、复活或转阶段，原命中取消，攻击收尾仅统计实际命中的目标。
+三种直接伤害公式都在计算前派发 `BeforeDamage`。此时 `HitIndex` 和 `TargetCount` 预览本击生效后的序号与去重目标数。若回调让目标死亡、复活或转阶段，原命中取消，攻击收尾仅统计实际命中的目标。联动出手者在 `BeforeBreak` 或 `BeforeDamage` 回调中被召回时，取消待结算的直接命中、尚未扣除的主韧性及其击破伤害、独立追加的击破伤害。超击破倍率在削韧段开始时取快照，取消的段不计入攻击组，先前有效段仍按原值结算。同一段跨多条韧性时，一旦扣过韧，后续击破被中断也保留该段的一次完整转化。重召的忆灵无法接续原命中。已扣除韧性并派发击破事件的结算继续完成。
 
 ### 阵容身份与队伍资源
 
@@ -42,7 +42,7 @@ scene.install_light_cone(owner, LightConeId::SWORDPLAY, 1)?;
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
-按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，跳过休眠或禁止普通回合的单位。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
+按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
 
 ### 声明装配变量
 
@@ -305,7 +305,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 | 原规则 | 当前写法 |
 | --- | --- |
 | 按动作名匹配强化普攻和施放对象 | 在 `BattleProfile` 填写名称，绑定后直接读分类。换表时随新表切换 |
-| 记录上一次施放的技能 | 用 `FieldValue::ActionIdentity` 做场内相等性比较，无动作时为零。同一槽位换表后可对应不同动作，禁止硬编码编号 |
+| 记录上一次施放的技能 | `FieldValue::ActionIdentity` 读取当前动作，无动作时为零。首次施放时将身份存入施放者变量。后续每次施放先与保存值比较，再用当前身份覆盖，确保每个动作只更新一次。同一槽位换表后可对应不同动作，禁止硬编码编号 |
 | `DamageBonusForAttacks` 或固定的二选一攻击组合 | `Property::HitBonus { filter: HitFilter::Attacks { basic, skill, ultimate, insert }, stat: HitStat::Damage }`，所需类别设为真 |
 | `HitCondition` | 每层数值写入 `PropertyChange.value`。无条件直接给值，有条件用 `Expression::When`，同时命中多个或条件仍只贡献一次 |
 | 读取层数、减防、来源标记和负面状态数量 | `Expression::Hit` 读取 `HitValue`。层数用于判断门槛，最终贡献自动乘层数 |

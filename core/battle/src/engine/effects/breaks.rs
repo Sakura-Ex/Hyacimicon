@@ -268,6 +268,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut left = if locked { 0. } else { reduction };
             // 强制击破也能处理退出击破后尚未回填的空条。
             let mut force_empty = forced && before == 0. && !locked;
+            let mut committed = false;
             while (left > 0. || force_empty) && same_target(self) {
                 force_empty = false;
                 let unit = &self.units[recipient.index()];
@@ -349,6 +350,13 @@ impl<F: DamageFormula> State<'_, F> {
                         None,
                         context,
                     )?;
+                    if linked && !self.can_act(actor) {
+                        // 一段可跨多条韧性。已扣过韧时停止后续击破，保留本段转化。
+                        if committed {
+                            break;
+                        }
+                        return Ok(());
+                    }
                     if !same_break(self, prior) {
                         break;
                     }
@@ -378,9 +386,12 @@ impl<F: DamageFormula> State<'_, F> {
                         )
                     })?;
                     let expected_exo = self.units[recipient.index()].exo;
-                    if !self.before_damage_roll(actor, recipient, action, None, false)?
-                        || !same_break(self, expected_exo)
-                    {
+                    let valid = self.before_damage_roll(actor, recipient, action, None, false)?;
+                    // 额外韧性已在 ExoBreak 前扣除，主韧性仍待提交。
+                    if !extra && linked && !self.can_act(actor) {
+                        return Ok(());
+                    }
+                    if !valid || !same_break(self, expected_exo) {
                         break;
                     }
                     let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
@@ -404,6 +415,7 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.toughness_bars = 0;
                     unit.toughness_broken = true;
                 }
+                committed = true;
                 trace!(
                     self,
                     "break",
@@ -482,7 +494,9 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.spec.rule_id
                 )
             })?;
-        if !self.before_damage_roll(actor, victim, action, None, false)? {
+        if !self.before_damage_roll(actor, victim, action, None, false)?
+            || (self.is_linked_actor(actor) && !self.can_act(actor))
+        {
             return Ok(());
         }
         let snapshot = self.break_snapshot(actor, victim, element, max, profile)?;

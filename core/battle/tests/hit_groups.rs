@@ -72,6 +72,129 @@ fn group_replacement_needs_a_successful_application_and_is_scoped_to_the_holder(
 }
 
 #[test]
+fn group_refund_listener_can_restore_the_removed_member_once() {
+    let (a, x) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(a, 100.)], vec![vec![unit(x, 1.)]]);
+    s.max_actions = 1;
+    let group = StackMode::ReplaceGroup(7);
+    s.mechanics.modifier_definitions.insert(
+        "refund".into(),
+        rule(
+            Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 10,
+            },
+            1.,
+            group,
+        ),
+    );
+    s.mechanics
+        .modifier_definitions
+        .insert("next".into(), rule(Property::Vulnerability, 0.1, group));
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::EnergyGained,
+        vec![mark("refund", Target::SelfUnit)],
+    ));
+    s.allies[0].actions = vec![action(
+        "replace",
+        vec![
+            mark("refund", Target::SelfUnit),
+            mark("next", Target::SelfUnit),
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    let holder = state(&r, a);
+    close(holder.energy, 10.);
+    assert_eq!(holder.modifiers.len(), 1);
+    assert_eq!(holder.modifiers[0].id, "refund");
+}
+
+#[test]
+fn group_transfer_checks_immunity_and_moves_the_original_snapshot() {
+    for immune in [false, true] {
+        let (a, x) = (UnitId(0), UnitId(1));
+        let mut s = scenario(vec![unit(a, 100.)], vec![vec![unit(x, 1.)]]);
+        s.max_actions = 1;
+        s.allies[0].initial_energy = 1.;
+        let group = StackMode::ReplaceGroup(7);
+        let mut moving = rule(Property::Vulnerability, 0., group);
+        moving.properties[0].value = X::TargetEnergy {
+            target: Target::SelfUnit,
+        };
+        moving.max_stacks = 3;
+        moving.lifetime = Some(Lifetime {
+            event: BattleEvent::TurnStart,
+            unit: TickUnit::Owner,
+            ticks: 3,
+        });
+        s.mechanics
+            .modifier_definitions
+            .insert("moving".into(), moving);
+        s.mechanics.status_rules.insert(
+            "moving".into(),
+            StatusRule {
+                kind: StatusKind::Debuff,
+                dispellable: true,
+                chance: None,
+            },
+        );
+        let old = if immune {
+            rule(Property::Immunity(StatusKind::Debuff), 1., group)
+        } else {
+            rule(Property::Vulnerability, 0.5, group)
+        };
+        s.mechanics.modifier_definitions.insert("old".into(), old);
+        s.mechanics.triggers.push(Trigger::new(
+            a,
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: "moving".into(),
+                target: Target::SelfUnit,
+                stacks: X::Constant { value: 2. },
+            }],
+        ));
+        s.mechanics.triggers.push(Trigger::new(
+            a,
+            BattleEvent::EnergyGained,
+            vec![Effect::TransferModifier {
+                id: "moving".into(),
+                target: Target::EnemyLowestHp,
+            }],
+        ));
+        s.allies[0].actions = vec![action(
+            "move",
+            vec![
+                mark("old", Target::AllEnemies),
+                Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                },
+                damage(100., Target::AllEnemies),
+            ],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let (source, target) = (state(&r, a), state(&r, x));
+        assert_eq!(target.modifiers.len(), 1);
+        let holder = if immune {
+            assert_eq!(target.modifiers[0].id, "old");
+            close(target.hp, 900.);
+            source
+        } else {
+            assert!(source.modifiers.is_empty());
+            // 每层沿用施加时的 1 点能量，转移时已升到 2 点。
+            close(target.hp, 700.);
+            target
+        };
+        assert_eq!(holder.modifiers.len(), 1);
+        let moved = &holder.modifiers[0];
+        assert_eq!(moved.id, "moving");
+        assert_eq!(moved.stacks, 2);
+        assert_eq!(moved.remaining_ticks, Some(2));
+    }
+}
+
+#[test]
 fn critical_damage_from_a_mark_and_defense_ignore_are_local_to_the_hit() {
     let (a, b, x) = (UnitId(0), UnitId(1), UnitId(2));
     let mut s = scenario(vec![unit(a, 100.), unit(b, 99.)], vec![vec![unit(x, 1.)]]);

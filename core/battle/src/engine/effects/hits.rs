@@ -59,6 +59,7 @@ impl<F: DamageFormula> State<'_, F> {
             input.damage_bonus = 0.;
             math::damage_with_retention(&input, false, retention)
         };
+        let linked = self.is_linked_actor(actor);
         let segment = !ADDITIONAL && self.begin_segment();
         let mut victims = self.targets(actor, action, target)?;
         let guard = if ADDITIONAL {
@@ -69,12 +70,18 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut batch = self.damage_batch(victims.as_mut_slice());
         for victim in victims {
+            if linked && !self.can_act(actor) {
+                break;
+            }
             if !self.units[victim.index()].alive() {
                 continue;
             }
             if !ADDITIONAL {
                 if !self.before_being_attacked(actor.into(), victim, action)? {
                     continue;
+                }
+                if linked && !self.can_act(actor) {
+                    break;
                 }
                 if guard == Some(victim) {
                     self.offer_attack_guard(actor, action, victim)?;
@@ -88,6 +95,9 @@ impl<F: DamageFormula> State<'_, F> {
                 ADDITIONAL,
             )? {
                 continue;
+            }
+            if linked && !self.can_act(actor) {
+                break;
             }
             if !ADDITIONAL {
                 self.record_attack_recipient(actor, victim, target);
