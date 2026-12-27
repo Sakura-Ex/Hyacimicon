@@ -120,28 +120,7 @@ impl Action {
     }
 
     pub(super) fn has_enemy_target(&self) -> bool {
-        targets::has_bound_enemy_hit(&self.effects, 0)
-            || has_area_attack(&self.effects, 0)
-            || self.effects.iter().any(|effect| {
-                let target = match effect {
-                    Effect::DynamicBounce { .. }
-                    | Effect::WithScoredEnemy { .. }
-                    | Effect::SelectNextEnemy { .. } => return true,
-                    Effect::AddModifier { target, .. }
-                    | Effect::Chance { target, .. }
-                    | Effect::AdditionalDamage { target, .. } => Some(*target),
-                    _ => targets::direct_attack_target(effect),
-                };
-                matches!(
-                    target,
-                    Some(
-                        Target::AllEnemies
-                            | Target::EnemyLowestHp
-                            | Target::EnemyRandomTaunt
-                            | Target::EnemyRandomUniform
-                    )
-                )
-            })
+        targets::has_enemy_cast(&self.effects) || has_area_attack(&self.effects, 0)
     }
 }
 
@@ -1657,6 +1636,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    fn revalidate_enemy_cast(
+        &mut self,
+        active: &ActiveAction<'a>,
+        id: ActionId,
+        mode: CastMode,
+        locked: Option<UnitId>,
+    ) -> Result<bool, String> {
+        let actor = active.actor;
+        let action = active.definition;
+        self.bound_target = None;
+        if self.actions >= self.input.max_actions
+            || !self.can_act(actor)
+            || !self.units[actor.index()]
+                .spec
+                .actions
+                .still_binds(id, action)
+            || !self.has_selectable_enemy(actor)
+            || !self.affordable(actor, id, mode)
+        {
+            return Ok(false);
+        }
+        let Some(target) = locked else {
+            return Ok(true);
+        };
+        self.bound_target = if let Some(forced) = self.forced_primary(actor, id) {
+            Some(forced)
+        } else if self.is_primary_enemy(actor, target) && self.accepts_primary(actor, id, target) {
+            Some(target)
+        } else if active.mode == CastMode::ExtraSkill
+            && self.selection(actor, id).required_enemy_mark.is_none()
+        {
+            self.random_enemy(actor, (&action.id).into(), Target::EnemyRandomUniform)?
+        } else {
+            self.bind_primary(actor, id, None)?
+        };
+        Ok(self.bound_target.is_some())
+    }
+
     fn begin_action(
         &mut self,
         actor: UnitId,
@@ -1763,6 +1780,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .is_none_or(|i| self.is_primary_enemy(actor, i))
                 && self.has_selectable_enemy(actor)
         }) {
+            let mut locked = self.bound_target;
             self.current_action = Some(ActiveAction {
                 copy_request: Some(false),
                 ..active
@@ -1777,7 +1795,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .take()
                 .is_some_and(|a| a.copy_request == Some(true))
             {
-                let locked = self.bound_target;
+                if !self.revalidate_enemy_cast(&active, id, CastMode::Copy, locked)? {
+                    return Ok(false);
+                }
+                locked = self.bound_target;
                 self.start_cast(
                     ActiveAction {
                         mode: CastMode::Copy,
@@ -1788,34 +1809,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
-
-                let unit = &self.units[actor.index()];
-                if self.actions >= self.input.max_actions
-                    || !self.can_act(actor)
-                    || !unit.spec.actions.still_binds(id, action)
-                    || !self.has_selectable_enemy(actor)
-                    || !self.affordable(actor, id, mode)
-                {
-                    return Ok(false);
-                }
-                if !segmented && locked.is_some() {
-                    let retained = locked.filter(|&i| {
-                        self.is_primary_enemy(actor, i) && self.accepts_primary(actor, id, i)
-                    });
-                    let primary = self.forced_primary(actor, id).or(retained);
-                    self.bound_target = if mode == CastMode::ExtraSkill
-                        && primary.is_none()
-                        && self.selection(actor, id).required_enemy_mark.is_none()
-                    {
-                        self.random_enemy(actor, (&action.id).into(), Target::EnemyRandomUniform)?
-                    } else {
-                        self.bind_primary(actor, id, primary)?
-                    };
-                    if self.bound_target.is_none() {
-                        return Ok(false);
-                    }
-                    trace_target = self.bound_target;
-                }
+                trace_target = locked;
+            }
+            if !self.revalidate_enemy_cast(&active, id, mode, locked)? {
+                return Ok(false);
+            }
+            if self.bound_target != locked {
+                trace_target = self.bound_target;
             }
         }
         self.start_cast(active, summon, trace_target)?;

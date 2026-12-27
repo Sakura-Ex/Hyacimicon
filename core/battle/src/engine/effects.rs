@@ -485,9 +485,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<Targets, String> {
         if target == Target::SelfUnit
-            && (self.away_during_form(actor)
-                || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
+            && self.units[actor.index()].pending_zero
+            && self.event.target == Some(actor)
         {
+            return Ok(Targets::One(Some(actor)));
+        }
+        self.targets_with_away_self(actor, action, target)
+    }
+
+    fn targets_with_away_self(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        if target == Target::SelfUnit && self.away_during_form(actor) {
             return Ok(Targets::One(Some(actor)));
         }
         self.targets(actor, action, target)
@@ -1393,7 +1405,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if let Some(key) = self.modifier_index.resolve(id) {
                     let summon = self.modifier_summon(target);
-                    for recipient in self.targets(actor, action, target)? {
+                    for recipient in self.targets_with_away_self(actor, action, target)? {
                         let changed = self
                             .effect_modifiers(recipient, summon)
                             .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);

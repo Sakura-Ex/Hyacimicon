@@ -8,6 +8,9 @@ const ACTOR: UnitId = UnitId(0);
 const FIRST: UnitId = UnitId(1);
 const SECOND: UnitId = UnitId(2);
 fn scene() -> Scenario {
+    scene_with(vec![Effect::CopyAction, Effect::CopyAction])
+}
+fn scene_with(window: Vec<Effect>) -> Scenario {
     let mut s = scenario(
         vec![unit(ACTOR, 100.)],
         vec![vec![unit(FIRST, 1.), unit(SECOND, 1.)]],
@@ -27,11 +30,8 @@ fn scene() -> Scenario {
     skill.sp_cost = 1;
     skill.energy_gain = 10.;
     s.allies[0].actions = vec![skill];
-    s.mechanics.register_trigger(Trigger::new(
-        ACTOR,
-        BattleEvent::BeforeActionCopy,
-        vec![Effect::CopyAction, Effect::CopyAction],
-    ));
+    s.mechanics
+        .register_trigger(Trigger::new(ACTOR, BattleEvent::BeforeActionCopy, window));
     s
 }
 #[test]
@@ -69,4 +69,80 @@ fn copy_effect_outside_the_window_is_rejected() {
     let mut s = scene();
     s.allies[0].actions[0].effects = vec![Effect::CopyAction];
     assert!(simulate(&s, 42).is_err());
+}
+
+fn debit() -> Effect {
+    Effect::SkillPoints {
+        amount: battle_core::expression::Expression::Constant { value: -1. },
+    }
+}
+#[test]
+fn an_unpaid_action_cannot_overdraw_after_a_listener_without_a_copy() {
+    let mut s = scene_with(vec![debit()]);
+    s.max_av = 101.;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 0);
+    assert_eq!(r.actions, 0);
+    close(state(&r, ACTOR).energy, 0.);
+    close(state(&r, FIRST).hp, 1000.);
+}
+#[test]
+fn copied_preselected_and_interactive_extra_turns_pay_only_when_the_original_runs() {
+    for limit in [1, 2] {
+        for selected in [true, false] {
+            let mut s = scene();
+            s.max_actions = limit;
+            s.max_av = 50.;
+            let extra = if selected {
+                Effect::Request {
+                    kind: RequestKind::ExtraTurn,
+                    action: Some("strike".into()),
+                    target: Target::SelfUnit,
+                }
+            } else {
+                Effect::RequestExtraTurn {
+                    priority: InsertActionPriority::Normal,
+                }
+            };
+            s.mechanics.register_trigger(Trigger::new(
+                ACTOR,
+                BattleEvent::BattleStart,
+                vec![extra],
+            ));
+            s.mechanics.register_trigger(Trigger::new(
+                ACTOR,
+                BattleEvent::SkillPointsSpent,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 5.,
+                }],
+            ));
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(r.actions, limit, "preselected={selected}");
+            assert_eq!(
+                r.ally_skill_points,
+                if limit == 1 { 1 } else { 0 },
+                "limit={limit} preselected={selected}"
+            );
+            close(state(&r, ACTOR).energy, if limit == 1 { 10. } else { 25. });
+        }
+    }
+}
+#[test]
+fn repeating_an_enemy_hit_preserves_copy_eligibility() {
+    for repeat in [false, true] {
+        let mut s = scene();
+        let hit = damage(7., Target::EnemyLowestHp);
+        s.allies[0].actions[0].effects = if repeat {
+            vec![Effect::Repeat {
+                count: battle_core::expression::Expression::Constant { value: 1. },
+                effects: vec![hit],
+            }]
+        } else {
+            vec![hit]
+        };
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 2, "repeat={repeat}");
+        close(state(&r, FIRST).hp + state(&r, SECOND).hp, 1986.);
+    }
 }
