@@ -146,3 +146,65 @@ fn repeating_an_enemy_hit_preserves_copy_eligibility() {
         close(state(&r, FIRST).hp + state(&r, SECOND).hp, 1986.);
     }
 }
+
+#[test]
+fn enemy_selection_does_not_depend_on_how_the_hits_are_grouped() {
+    use battle_core::expression::Expression;
+    for e in [
+        damage(7., Target::EnemyLowestHp),
+        Effect::WithTargets {
+            selection: TargetSelection {
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(7., Target::ContextTarget)],
+        },
+        Effect::PreselectedVolley {
+            count: Expression::Constant { value: 1. },
+            opening: vec![],
+            effects: vec![damage(7., Target::ContextTarget)],
+        },
+        Effect::Conditional {
+            condition: Condition::HasSelectableEnemy,
+            then_effects: vec![damage(7., Target::EnemyLowestHp)],
+            else_effects: vec![],
+        },
+    ] {
+        let mut s = scene();
+        s.allies[0].actions[0].effects = vec![e];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 2, "{:?}", s.allies[0].actions[0].effects);
+        close(state(&r, FIRST).hp + state(&r, SECOND).hp, 1986.);
+        assert_eq!(r.ally_skill_points, 0);
+    }
+}
+
+#[test]
+fn nested_energy_listener_cannot_open_a_copy_on_behalf_of_the_outer_listener() {
+    let mut s = scene_with(vec![Effect::Energy {
+        target: Target::SelfUnit,
+        amount: 2.,
+    }]);
+    s.allies[0].actions[0].energy_gain = 0.;
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(ACTOR, BattleEvent::EnergyGained, vec![Effect::CopyAction])
+    });
+    assert!(simulate(&s, 42).is_err());
+}
+
+#[test]
+fn selecting_teammates_to_restore_energy_is_not_an_enemy_attack() {
+    let mut s = scene();
+    s.allies[0].initial_hp = 400.;
+    s.allies[0].actions[0].effects = vec![Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Friendly),
+        effects: vec![Effect::Energy {
+            target: Target::ContextTarget,
+            amount: 2.,
+        }],
+    }];
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 1);
+    close(state(&r, ACTOR).energy, 12.);
+}

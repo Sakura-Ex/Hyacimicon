@@ -93,6 +93,10 @@ pub enum Expression {
         /// 承受状态的绑定单位。
         target: Target,
     },
+    /// 全队当前可用的笑点余额。
+    Punchlines,
+    /// 求值单位当前持有的好活总量。
+    Banger,
     /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
     LuckyHitRate,
     /// 读取求值方当前的在场单位数，跳过独立战斗事件。
@@ -291,6 +295,8 @@ pub(crate) enum TargetValue<'a> {
     UltimateResource(Target),
     Energy(Target),
     MaxEnergy(Target),
+    Punchlines,
+    Banger,
     LuckyHitRate,
     TeamCount(bool),
     ShieldedAllyCount {
@@ -411,6 +417,8 @@ impl Expression {
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
             }
+            Self::Punchlines => target_value(TargetValue::Punchlines)?,
+            Self::Banger => target_value(TargetValue::Banger)?,
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
             Self::TeamCount { summons_only } => {
                 target_value(TargetValue::TeamCount(*summons_only))?

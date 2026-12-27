@@ -673,6 +673,7 @@ impl<'a> CombatUnit<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TargetPolicy {
     Normal,
+    SaveTurn(ModifierId),
     /// 复用终结技原主目标，目标失效时重新选取。
     ReplayUltimate,
     /// 交权者获得的可插入额外回合，恢复选招时保留来源。
@@ -739,6 +740,7 @@ pub(super) struct PendingDeathRattle {
 /// Runtime participants of the current instance-owned reaction.
 #[derive(Clone)]
 pub(super) enum Reaction {
+    BeforeActionCopy,
     Guard,
     HpLoss {
         recipient: UnitId,

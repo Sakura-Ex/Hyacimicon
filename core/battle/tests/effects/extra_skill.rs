@@ -336,3 +336,49 @@ fn draws_after_refill_and_rejects_a_dead_or_locked_recorded_target() {
         close(state(&r, UnitId(0)).energy, 60.);
     }
 }
+
+#[test]
+fn extra_skill_copies_keep_both_flags_and_terminate_without_consuming_the_budget() {
+    for limit in [14, 40] {
+        let mut s = scene(1);
+        s.max_actions = limit;
+        s.mechanics.dynamic_values.insert(
+            UnitId(0),
+            ["copies", "extra", "payments", "both"]
+                .map(|key| (key.into(), 0.))
+                .into(),
+        );
+        s.mechanics.triggers.extend([
+            hook(BattleEvent::BeforeActionCopy, vec![Effect::CopyAction]),
+            hook(BattleEvent::SkillPointsSpent, vec![count("payments")]),
+            hook(
+                BattleEvent::ActionEnd,
+                vec![
+                    count_if(Condition::CopiedAction, "copies"),
+                    count_if(Condition::ExtraSkill, "extra"),
+                    count_if(
+                        Condition::All {
+                            conditions: vec![Condition::ExtraSkill, Condition::CopiedAction],
+                        },
+                        "both",
+                    ),
+                ],
+            ),
+        ]);
+        let r = simulate(&s, 42).unwrap();
+        // 普通战技和它的副本各请求一次额外战技，额外战技本身仍能被复制。
+        assert_eq!(r.actions, 6);
+        assert_eq!(r.termination, Termination::AvBudgetExhausted);
+        assert_eq!(r.ally_skill_points, 0);
+        close(state(&r, UnitId(1)).hp, 958.);
+        let v = &state(&r, UnitId(0)).dynamic_values;
+        for (key, n) in [
+            ("copies", 3.),
+            ("extra", 4.),
+            ("payments", 1.),
+            ("both", 2.),
+        ] {
+            close(v[&key.into()], n);
+        }
+    }
+}

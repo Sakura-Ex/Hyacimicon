@@ -312,6 +312,7 @@ impl<'a, 'i> References<'a, 'i> {
                         .push((modifiers, *missing_weight, *attached_weight));
                 }
                 AddModifier { id, .. }
+                | RequestExtraTurnOrSave { modifier: id, .. }
                 | RedistributeModifier { id, .. }
                 | AdvanceWithSummons {
                     after: Some(id), ..

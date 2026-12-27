@@ -148,6 +148,8 @@ pub enum BattleEvent {
     SkillPointsSpent,
     /// 我方共享笑点增加。全场监听，单位提供时 EventSource 指向提供者。
     PunchlinesGained,
+    /// 参演者依次完成欢愉技、获得好活并结清笑点后触发一次，常规和额外时刻共用。
+    AhaMomentEnd,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
     /// 关联计时条自然到期，主体为持有者。用 [Trigger::on_timer] 指定要监听的键。
@@ -294,6 +296,7 @@ impl BattleEvent {
             self,
             Self::TimeAdvanced
                 | Self::PunchlinesGained
+                | Self::AhaMomentEnd
                 | Self::BattleStart
                 | Self::WaveStart
                 | Self::EnemyReinforced

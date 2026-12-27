@@ -531,9 +531,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Condition::CanSummonEnemy { capacity } => self.enemy_reserve(actor, *capacity).is_some(),
             Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
-            Condition::CopiedAction => self
-                .current_action
-                .is_some_and(|a| a.mode == CastMode::Copy),
+            Condition::CopiedAction => self.current_action.is_some_and(|a| a.is_copy()),
             Condition::ExtraSkill => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::ExtraSkill),

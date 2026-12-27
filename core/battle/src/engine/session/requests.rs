@@ -126,6 +126,19 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if request.kind == RequestKind::InsertEffects {
             return self.state.execute_insert_effects(request);
         }
+        if let state::TargetPolicy::SaveTurn(key) = request.target_policy {
+            if self.state.units[actor.index()].alive()
+                && (!self.state.can_execute_request(actor)
+                    || !self.state.has_selectable_enemy(actor))
+            {
+                const ONE: crate::expression::Expression =
+                    crate::expression::Expression::Constant { value: 1. };
+                let name = self.state.modifier_index[key].name;
+                return self
+                    .state
+                    .add_modifier(actor, name.into(), key, &ONE, Target::SelfUnit);
+            }
+        }
         if !self.state.can_execute_request(actor) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
@@ -199,6 +212,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             .state
             .basic_enhancement(actor)
             .is_some_and(|rule| rule.contains(&action))
+            || self.state.selection(actor, action).preparation.is_some()
         {
             return Err("a selection control cannot be a requested action".into());
         }

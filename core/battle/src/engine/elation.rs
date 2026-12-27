@@ -225,6 +225,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.seed_punchlines(config)?;
+        if self.listeners.observes(BattleEvent::AhaMomentEnd) {
+            self.dispatch(BattleEvent::AhaMomentEnd, None, Some(MOMENT_AXIS.into()))?;
+        }
         trace!(
             self,
             "aha_moment_end",
