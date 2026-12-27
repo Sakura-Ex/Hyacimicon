@@ -579,3 +579,37 @@ fn explicit_stacks_keep_entanglement_damage_and_cap() {
         close(state(&simulate(&s, 1).unwrap(), UnitId(1)).hp, hp);
     }
 }
+
+#[test]
+fn cancelled_break_does_not_contribute_to_attack_toughness_loss() {
+    for reset in [false, true] {
+        let mut s = scene(Fire);
+        s.allies[0].actions[0].effects = vec![Effect::AttackInstance {
+            effects: vec![hit(Fire, 0., 0.), damage(1., Target::AllEnemies)],
+        }];
+        if reset {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                BattleEvent::BeforeDamage,
+                vec![Effect::ResetToughness {
+                    target: Target::EventTarget,
+                    value: ToughnessReset::Full,
+                    forbid_when_empty: false,
+                    skip_team_lock: false,
+                }],
+            ));
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::AttackCompleted,
+            vec![Effect::DynamicEnergy {
+                target: Target::SelfUnit,
+                amount: Expression::Event {
+                    field: EventValue::ToughnessLoss,
+                },
+            }],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).energy, if reset { 0. } else { 10. });
+    }
+}
