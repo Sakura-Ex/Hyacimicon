@@ -241,6 +241,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ## 最终伤害公式
 
+状态用 `Property::Restrict(Permission::ReceiveCritical)` 使持有者免受暴击。每次命中按受击前响应后的状态判断。依赖攻击者身份的规则可在 `BeforeBeingAttacked` 施加，在 `AfterBeingAttacked` 移除。同次群攻的其他目标正常判定。免暴将该次暴击率固定为零，保留货币战争的幸运一击判定。
+
 `Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
 
 规则依据为 4.8 dde48a738 的 AttackData、固定数值伤害奇物和货币战争基础伤害规则。ByPureDamage 的乘区组合暂按击破类配置推断，需实测核对。参见[三种公式的对照测试](../../../core/battle/tests/effects/final_formula.rs)。

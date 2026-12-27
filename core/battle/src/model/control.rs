@@ -13,6 +13,8 @@ pub enum Permission {
     Skill,
     Ultimate,
     FollowUp,
+    /// 限制期间命中持有者的伤害无法暴击。每个受击者独立判断。
+    ReceiveCritical,
     Target,
 }
 

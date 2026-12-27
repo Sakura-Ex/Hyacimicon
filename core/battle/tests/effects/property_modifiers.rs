@@ -97,6 +97,65 @@ fn mount(owner: UnitId, effects: Vec<Effect>) -> Trigger {
 }
 
 #[test]
+fn incoming_crit_restriction_applies_per_recipient_until_removed() {
+    let mut hero = unit(UnitId(0), 200.);
+    hero.stats.crit_rate = 1.;
+    let hit = Effect::Damage {
+        scale: Scale::Attack,
+        ratio: 0.,
+        flat: 10.,
+        hits: 1,
+        can_crit: true,
+        target: Target::AllEnemies,
+    };
+    hero.actions = vec![action("hits", vec![hit.clone(), Effect::AttackFinish, hit])];
+    let holder = UnitId(1);
+    let mut s = scenario(
+        vec![hero],
+        vec![vec![unit(holder, 10.), unit(UnitId(2), 10.)]],
+    );
+    s.max_actions = 1;
+    let mut guard = definition(StackMode::ReplaceGlobal, None, 1.);
+    guard.properties[0].property = Property::Restrict(Permission::ReceiveCritical);
+    s.mechanics
+        .modifier_definitions
+        .insert("guard".into(), guard);
+    let mut start = Trigger::new(
+        holder,
+        BattleEvent::BeforeBeingAttacked,
+        vec![add("guard", Target::SelfUnit)],
+    );
+    start.uses = 1;
+    s.mechanics.register_trigger(start);
+    s.mechanics.register_trigger(Trigger::new(
+        holder,
+        BattleEvent::AfterBeingAttacked,
+        vec![Effect::RemoveModifier {
+            id: "guard".into(),
+            from_any_source: true,
+            target: Target::SelfUnit,
+        }],
+    ));
+    let r = simulate(&s, 2, true).unwrap();
+    let critical = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "damage")
+        .map(|e| e.critical)
+        .collect::<Vec<_>>();
+    assert_eq!(critical, [Some(false), Some(true), Some(true), Some(true)]);
+    s.mechanics.currency_wars.push(CurrencyWarsPanel {
+        lucky_hit_rate: 1.,
+        ..Default::default()
+    });
+    let war = simulate(&s, 2, true).unwrap();
+    assert_eq!(
+        war.events.iter().filter(|e| e.kind == "lucky_hit").count(),
+        4
+    );
+}
+
+#[test]
 fn defense_ratio_uses_base_defense_and_expires_on_owner_clock() {
     let mut hero = unit(UnitId(0), 100.0);
     hero.stats.level = 80;

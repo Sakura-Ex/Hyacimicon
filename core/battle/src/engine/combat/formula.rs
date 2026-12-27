@@ -120,6 +120,14 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         mut hit: HitContext<'_>,
     ) -> Result<DamageResult, String> {
+        // 只把本次暴击率置零，保留货币战争幸运一击的独立判定。
+        if hit.crit_rate.is_some()
+            && self.units[hit.victim.index()]
+                .modifiers
+                .restricted(crate::model::Permission::ReceiveCritical)
+        {
+            hit.crit_rate = Some(0.);
+        }
         // 装备按攻击来源实时读取。忆灵沿用主人件数，实际增幅取自出手者身上的光环。
         let modifiers = &self.units[hit.actor.index()].modifiers;
         if modifiers.tracks_equipment_damage {
