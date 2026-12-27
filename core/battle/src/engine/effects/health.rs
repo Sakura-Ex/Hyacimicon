@@ -636,8 +636,17 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
+        let hp_owner = self.hp_recipient(recipient);
+        let blocked = |id: UnitId| {
+            self.units[id.index()]
+                .modifiers
+                .restricted(crate::model::Permission::ReceiveHealing)
+        };
+        if blocked(recipient) || (hp_owner != recipient && blocked(hp_owner)) {
+            return Ok(());
+        }
         let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
-        let recipient = self.hp_recipient(recipient);
+        let recipient = hp_owner;
         let unit = &self.units[recipient.index()];
         let missing = 1. - unit.hp / unit.health.max_hp;
         let mut outgoing = snapshot.outgoing + missing * snapshot.per_missing;

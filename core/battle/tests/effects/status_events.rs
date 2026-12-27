@@ -1,0 +1,138 @@
+use crate::common::*;
+use battle_core::{
+    engine::simulate,
+    model::*,
+    modifiers::{Property, StackMode},
+};
+fn scene() -> Scenario {
+    let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    s
+}
+fn count(amount: f64) -> Effect {
+    Effect::Energy {
+        amount,
+        target: Target::SelfUnit,
+    }
+}
+#[test]
+fn debuff_matches_only_the_written_instance() {
+    let mut s = scene();
+    let mut effects = vec![];
+    for (key, kind) in [
+        ("ice", StatusKind::Control),
+        ("armor", StatusKind::Debuff),
+        ("frost", StatusKind::Control),
+    ] {
+        effects.push(timed_status(&mut s, key, kind, 2, &[], None, Target::AllEnemies).unwrap());
+        if kind == StatusKind::Control {
+            s.mechanics
+                .modifier_definitions
+                .get_mut(&format!("cw/status/{key}"))
+                .unwrap()
+                .stack_mode = StackMode::ReplaceGroup(7);
+        }
+    }
+    s.allies[0].actions = vec![action("apply", effects)];
+    for (condition, amount) in [
+        (
+            Condition::AppliedModifier {
+                id: "cw/status/ice".into(),
+            },
+            10.,
+        ),
+        (Condition::AppliedModifierGroup { group: 7 }, 1.),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::DebuffApplied,
+            vec![Effect::Conditional {
+                condition,
+                then_effects: vec![count(amount)],
+                else_effects: vec![],
+            }],
+        ));
+    }
+    close(state(&simulate(&s, 1).unwrap(), UnitId(0)).energy, 12.);
+}
+#[test]
+fn blocked_healing_emits_no_heal_and_recovers_on_release() {
+    let mut s = scene();
+    s.allies[0].initial_hp = 500.;
+    let target = Target::SelfUnit;
+    let block = timed_status(
+        &mut s,
+        "block",
+        StatusKind::Debuff,
+        2,
+        &[Property::Restrict(Permission::ReceiveHealing)],
+        None,
+        target,
+    )
+    .unwrap();
+    let heal = Effect::Heal {
+        scale: Scale::MaxHp,
+        ratio: 0.,
+        flat: 100.,
+        target,
+    };
+    s.allies[0].actions = vec![action(
+        "heal",
+        vec![
+            block,
+            heal.clone(),
+            Effect::RemoveModifier {
+                id: "cw/status/block".into(),
+                from_any_source: true,
+                target,
+            },
+            heal,
+        ],
+    )];
+    s.mechanics
+        .register_trigger(Trigger::new(UnitId(0), BattleEvent::Heal, vec![count(1.)]));
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, UnitId(0));
+    close(u.hp, 600.);
+    close(u.energy, 1.);
+}
+
+#[test]
+fn restriction_also_blocks_an_already_running_heal() {
+    let mut s = scene();
+    s.allies[0].initial_hp = 500.;
+    s.max_actions = 2;
+    let target = Target::SelfUnit;
+    let regen = timed_status(
+        &mut s,
+        "regen",
+        StatusKind::Buff,
+        3,
+        &[Property::PeriodicHealing],
+        None,
+        target,
+    )
+    .unwrap();
+    let block = timed_status(
+        &mut s,
+        "blocked",
+        StatusKind::Debuff,
+        3,
+        &[Property::Restrict(Permission::ReceiveHealing)],
+        None,
+        target,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/regen")
+        .unwrap()
+        .lifetime
+        .as_mut()
+        .unwrap()
+        .event = BattleEvent::NormalTurnStartEnd;
+    s.allies[0].actions = vec![action("regen", vec![regen.clone()])];
+    assert!(state(&simulate(&s, 1).unwrap(), UnitId(0)).hp > 500.);
+    s.allies[0].actions = vec![action("regen", vec![regen, block])];
+    close(state(&simulate(&s, 1).unwrap(), UnitId(0)).hp, 500.);
+}

@@ -1503,6 +1503,10 @@ pub enum Condition {
     AttackedWithShield { key: u32 },
     /// 当前护盾事件的来源内编号。
     ShieldKey { key: u32 },
+    /// 当前 DebuffApplied 事件写入了指定状态，含刷新及击破状态。
+    AppliedModifier { id: String },
+    /// 当前 DebuffApplied 事件写入的状态属于此 ReplaceGroup 组。
+    AppliedModifierGroup { group: u32 },
     /// 严格比较事件目标当前生命与生命上限的比例。
     EventHpBelow { fraction: f64 },
     /// 从当前事件的结算结果检查指定标记。

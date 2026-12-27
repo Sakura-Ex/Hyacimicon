@@ -44,6 +44,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         recipient: UnitId,
+        key: ModifierId,
     ) -> Result<(), String> {
         self.dispatch_event(
             BattleEvent::DebuffApplied,
@@ -53,7 +54,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                change: EventResult::None,
+                change: EventResult::AppliedModifier(key),
             },
         )
     }
@@ -447,7 +448,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if summon.is_none()
                 && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
             {
-                self.dispatch_debuff(actor, action, recipient)?;
+                self.dispatch_debuff(actor, action, recipient, key)?;
                 if rule.is_some_and(|r| r.kind == StatusKind::Control) {
                     self.control_applied(actor, recipient, action)?;
                 }
