@@ -752,6 +752,11 @@ pub enum Effect {
     SkillPoints {
         amount: crate::expression::Expression,
     },
+    /// 设置来源对共享战技点上限的非负整数加值。零表示撤销，同组只取最大值。
+    SkillPointCapacity {
+        group: u32,
+        amount: crate::expression::Expression,
+    },
     /// 恢复共享战技点，将超出当前上限的部分累加至施放者的储备。
     RecoverSkillPoints {
         /// 本次尝试恢复的点数。
@@ -1237,6 +1242,31 @@ impl Comparison {
 /// assert_eq!(result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap().energy, 15.);
 /// ```
 pub enum Condition {
+    /// 目标是当前持有者的忆灵。
+    OwnedSprite { target: Target },
+    /// 目标是任意在场忆灵。
+    IsSprite { target: Target },
+    /// 对比当前事件来源与绑定目标。独立轴没有单位实例时返回假。
+    SameUnit { left: Target, right: Target },
+    /// 目标是已登记的阵容角色。
+    IsCharacter { target: Target },
+    /// 匹配规则角色编号。
+    CharacterIs { target: Target, character: u32 },
+    /// 阵容中存在另一名同命途队员。
+    SharesPath { target: Target },
+    /// 登记的开战者。
+    IsOpener { target: Target },
+    /// 当前来源的战斗属性。
+    CombatElement {
+        target: Target,
+        element: crate::elements::Element,
+    },
+    /// 目标持有与效果来源战斗属性相同的弱点。
+    MatchesSourceWeakness { target: Target },
+    /// 当前动作的主要施放对象类型。
+    Audience { audience: SkillAudience },
+    /// 当前动作是场景确认的强化普攻。
+    EnhancedBasic,
     /// 单个绑定目标拥有存活忆灵或在场传统召唤轴。直接选中忆灵时也成立。
     HasSummon { target: Target },
     /// 除当前回合外，没有其他已到达行动点的敌方行动轴。

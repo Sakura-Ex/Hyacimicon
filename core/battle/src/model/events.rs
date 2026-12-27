@@ -143,6 +143,8 @@ pub enum BattleEvent {
     EnergySpent,
     /// 获得战技点，主体是执行者。
     SkillPointsGained,
+    /// 战技点恢复请求按执行者分派，ResourceAmount 包括因上限截断的部分。
+    SkillPointsRestored,
     /// 消耗战技点，主体是执行者，金额取实付点数的绝对值。
     SkillPointsSpent,
     /// 我方共享笑点增加。全场监听，单位提供时 EventSource 指向提供者。

@@ -937,6 +937,8 @@ pub(super) struct State<'a, F> {
     pub(super) wave: usize,
     /// 双方当前战技点，零索引为我方。
     pub(super) sp: [u8; 2],
+    capacity_bonus: [Vec<(u32, UnitId, u8)>; 2],
+    capacity: [u8; 2],
     #[cfg(feature = "diagnostics")]
     pub(super) player_control: bool,
     #[cfg(feature = "diagnostics")]
@@ -1465,6 +1467,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actions: 0,
             wave: 0,
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
+            capacity_bonus: Default::default(),
+            capacity: [s.ally_skill_points.maximum, s.enemy_skill_points.maximum],
             #[cfg(feature = "diagnostics")]
             trace,
             #[cfg(feature = "diagnostics")]
@@ -1977,13 +1981,42 @@ impl<'a, F: DamageFormula> State<'a, F> {
         usize::from(!self.units[actor.index()].ally)
     }
 
-    /// 按资源侧索引读取组装时确定的共享战技点上限。
+    /// 按资源侧索引读取当前上限。撤销额度时同步压低已持有的余额。
     pub(super) fn sp_max(&self, side: usize) -> u8 {
-        if side == 0 {
+        self.capacity[side]
+    }
+
+    pub(super) fn set_capacity_bonus(
+        &mut self,
+        actor: UnitId,
+        group: u32,
+        amount: f64,
+    ) -> Result<(), String> {
+        if !(0. ..=255.).contains(&amount) || amount.fract() != 0. {
+            return Err("invalid skill point capacity bonus".into());
+        }
+        let side = self.side(actor);
+        let mut entries = self.capacity_bonus[side].clone();
+        entries.retain(|&(key, unit, _)| key != group || unit != actor);
+        if amount > 0. {
+            entries.push((group, actor, amount as u8));
+        }
+        entries.sort_unstable_by_key(|v| v.0);
+        let mut cap = if side == 0 {
             self.input.ally_skill_points.maximum
         } else {
             self.input.enemy_skill_points.maximum
+        };
+        for chunk in entries.chunk_by(|x, y| x.0 == y.0) {
+            let value = chunk.iter().map(|v| v.2).max().unwrap_or(0);
+            cap = cap
+                .checked_add(value)
+                .ok_or("skill point capacity overflow")?;
         }
+        self.capacity_bonus[side] = entries;
+        self.capacity[side] = cap;
+        self.sp[side] = self.sp[side].min(cap);
+        Ok(())
     }
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。

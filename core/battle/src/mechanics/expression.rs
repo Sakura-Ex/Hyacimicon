@@ -41,6 +41,8 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 取战斗中的实例编号加 1。可用于逐次比较命中目标，换代后实例编号也随之变化。
+    Instance { target: Target },
     /// 读取当前阵营、在场单位或求值者的基础面板。
     Field {
         /// 需要读取的数据。
@@ -254,6 +256,12 @@ pub enum Expression {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum FieldValue {
+    /// 当前施放动作在施放者动作表中的编号，从 1 起算，无动作时为 0。
+    ActionSlot,
+    /// 阿哈时刻正在进行时取 1。
+    InMoment,
+    /// 本方参战阵容内指定命途的人数。
+    PathCount(crate::model::BattlePath),
     /// 在场、存活的对方单位数。
     EnemyCount,
     /// 我方有护盾的存活阵容角色数。
@@ -326,6 +334,7 @@ pub(crate) enum TargetValue<'a> {
     UltimateResource(Target),
     Energy(Target),
     MaxEnergy(Target),
+    Instance(Target),
     Field(FieldValue),
     LuckyHitRate,
     TeamCount(bool),
@@ -452,6 +461,7 @@ impl Expression {
                 comparison,
                 right,
             } => f64::from(comparison.test(eval(left)?, eval(right)?)),
+            Self::Instance { target } => target_value(TargetValue::Instance(*target))?,
             Self::Field { field } => target_value(TargetValue::Field(*field))?,
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
             Self::TeamCount { summons_only } => {

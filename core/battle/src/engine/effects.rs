@@ -1679,6 +1679,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.refill_skill_points(actor, action, reserve)?;
                 }
             }
+            Effect::SkillPointCapacity { group, ref amount } => {
+                self.set_capacity_bonus(actor, group, self.evaluate(actor, amount)?)?
+            }
             Effect::SkillPoints { ref amount } => {
                 let points = self.evaluate(actor, amount)?;
                 self.change_points(

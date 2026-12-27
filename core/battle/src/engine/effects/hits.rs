@@ -162,6 +162,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let element = match element {
             DamageElement::Fixed { element } => element,
+            DamageElement::Unit { target } => {
+                self.profile_element(self.expression_target(actor, target)?)?
+            }
             DamageElement::RandomAll => self.draw_damage_element(actor, action)?,
         };
         trace!(

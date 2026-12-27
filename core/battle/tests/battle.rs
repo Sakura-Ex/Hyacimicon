@@ -8,6 +8,7 @@ mod effects;
 mod fields;
 mod hit_groups;
 mod interactions;
+mod profiles;
 mod session;
 mod timeline;
 mod variables;

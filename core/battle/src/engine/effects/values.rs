@@ -170,6 +170,17 @@ impl<F: DamageFormula> State<'_, F> {
         condition: &Condition,
     ) -> Result<bool, String> {
         Ok(match condition {
+            Condition::OwnedSprite{target}=>self.condition_unit(actor,target,"owned sprite")?.is_some_and(|i|self.memosprite_owner(i)==Some(actor)),
+            Condition::IsSprite{target}=>self.condition_unit(actor,target,"sprite")?.is_some_and(|i|self.memosprite_owner(i).is_some()),
+            Condition::SameUnit{left,right}=>{let a=self.condition_unit(actor,left,"left unit")?;a.is_some() && a==self.condition_unit(actor,right,"right unit")?},
+            Condition::IsCharacter{target}=>self.condition_unit(actor,target,"character")?.is_some_and(|i|self.is_participating_character(i)),
+            Condition::CharacterIs{target,character}=>self.condition_unit(actor,target,"character id")?.and_then(|i|self.profile(i)).is_some_and(|p|p.character==*character),
+            Condition::SharesPath{target}=>self.condition_unit(actor,target,"path")?.is_some_and(|i|self.is_participating_character(i) && self.profile(i).and_then(|p|p.path).is_some_and(|p|self.path_count(i,p)>=2)),
+            Condition::IsOpener{target}=>self.condition_unit(actor,target,"opener")?.and_then(|i|self.profile(i)).is_some_and(|p|p.opener),
+            Condition::CombatElement{target,element}=>self.profile_element(self.expression_target(actor,*target)?)?==*element,
+            Condition::MatchesSourceWeakness{target}=>self.target_has_weakness(self.condition_unit(actor,target,"weakness")?,self.profile_element(actor)?,"source")?,
+            Condition::Audience{audience}=>self.current_audience()==Some(*audience),
+            Condition::EnhancedBasic=>self.current_enhanced_basic(),
             Condition::SkillTargetsSelf => self.skill_targets_ally(actor)?,
             Condition::AbilityTargetIsMemosprite => self.bound_target.is_some_and(|i| {
                 self.units[i.index()].alive() && self.memosprite_owner(i).is_some()

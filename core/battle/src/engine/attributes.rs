@@ -238,6 +238,9 @@ impl<F: DamageFormula> State<'_, F> {
             }
             SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
             Punchlines => return Ok(self.independents.punchlines),
+            InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
+            ActionSlot => return Ok(self.current_action_slot()),
+            PathCount(path) => return Ok(self.path_count(owner, path) as f64),
             BaseAttack => &mechanics.base_attack,
             BaseDefense => &mechanics.base_defense,
             BaseSpeed => &mechanics.base_speed,
@@ -267,6 +270,9 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[owner.index()].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
+                TargetValue::Instance(target) => {
+                    Ok((self.expression_target(owner, target)?.index() + 1) as f64)
+                }
                 TargetValue::Field(field) => self.field_value(owner, field),
                 TargetValue::LuckyHitRate => {
                     let roster = self

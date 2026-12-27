@@ -3,6 +3,7 @@ mod formation;
 mod inserts;
 mod mind_control;
 pub(super) use mind_control::ControlActions;
+mod profiles;
 mod sequence;
 mod targets;
 pub(super) use targets::Targets;

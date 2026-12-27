@@ -142,29 +142,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(true);
         }
         // 清除旧契约等全队清理操作不参与本次技能选人。
-        let support_target = |effect: &Effect| match effect {
-            Effect::Heal { target, .. }
-            | Effect::DynamicHeal { target, .. }
-            | Effect::HealBy { target, .. }
-            | Effect::Shield { target, .. }
-            | Effect::LayeredShield { target, .. }
-            | Effect::AddModifier { target, .. }
-            | Effect::Dispel { target, .. }
-            | Effect::DispelLatest { target, .. }
-            | Effect::Energy { target, .. }
-            | Effect::DynamicEnergy { target, .. }
-            | Effect::RegenerateEnergy { target, .. }
-            | Effect::UltimateResource { target, .. }
-            | Effect::ActivateUltimate { target }
-            | Effect::Speed { target, .. }
-            | Effect::MakeTargetReady { target }
-            | Effect::Advance { target, .. }
-            | Effect::AdvanceAxes { target, .. }
-            | Effect::AdvanceWithSummons { target, .. }
-            | Effect::AdvanceByTurn { target, .. }
-            | Effect::AdvanceNext { target, .. } => Some(*target),
-            _ => None,
-        };
+        use super::profiles::support_target;
         for effect in &active.definition.effects {
             if support_target(effect) == Some(Target::AllAllies) {
                 return Ok(true);
@@ -923,6 +901,13 @@ impl<F: DamageFormula> State<'_, F> {
             O::LowestHpRatio => u.hp / u.health.max_hp,
             O::HighestHp => -u.hp,
             O::HighestMaxHp => -u.health.max_hp,
+            O::OpenerOrHighestBreak => {
+                if self.profile(i).is_some_and(|p| p.opener) {
+                    -f64::MAX
+                } else {
+                    -self.total(i, Attribute::BreakEffect)?
+                }
+            }
             O::HighestAttack => -self.total(i, Attribute::Attack)?,
             O::Fastest => -u
                 .axis
