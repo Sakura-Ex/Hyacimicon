@@ -2,9 +2,7 @@
 use crate::light_cones::support::*;
 
 pub mod inherently_unjust_destiny;
-pub mod she_already_shut_her_eyes;
 pub mod texture_of_memories;
-pub mod this_is_me;
 pub mod though_worlds_apart;
 pub mod trend_of_the_universal_market;
 
@@ -21,20 +19,6 @@ pub(in crate::light_cones) fn convert_defense_to_damage(
                 damage_per_step,
             ),
             damage_cap,
-        ),
-    )])])
-}
-
-/// 两个人的演唱会。
-/// @cone 21043
-pub(in crate::light_cones) fn reward_shielded_allies(
-    [_, damage_per_shielded_ally]: [f64; 2],
-) -> Option<Vec<ConeEffect>> {
-    Some(vec![passive(vec![live(
-        Attribute::DamageBonus,
-        scaled(
-            field(FieldValue::ShieldedCharacters),
-            damage_per_shielded_ally,
         ),
     )])])
 }

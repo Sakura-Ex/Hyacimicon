@@ -132,9 +132,22 @@ pub mod the_moles_welcome_you {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let additional_mark_attack = [0.12, 0.15, 0.18, 0.21, 0.24][tier];
-        crate::light_cones::destruction::collect_skill_marks([additional_mark_attack])
+        let amount = additional_mark_attack(rank, [])?;
+        Some(
+            [
+                (Act::Basic, "mark_Basic"),
+                (Act::Skill, "mark_Skill"),
+                (Act::Ultimate, "mark_Ultimate"),
+            ]
+            .map(|(kind, key)| {
+                listen(
+                    E::AttackCompleted,
+                    Some(all(vec![cast(kind), Condition::TeamAttackHitEnemy])),
+                    status(key, SelfUnit, None, constant(P::AttackAddedRatio, amount)),
+                )
+            })
+            .into(),
+        )
     }
 }
 
@@ -796,5 +809,77 @@ pub mod i_am_as_you_behold;
 pub mod no_shifts_on_rainy_days;
 
 /// 记一位星神的陨落（24000）。
-#[path = "on_the_fall_of_an_aeon/generated_effects.rs"]
-pub mod on_the_fall_of_an_aeon;
+pub mod on_the_fall_of_an_aeon {
+    use crate::light_cones::support::*;
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn next_stack_attack(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank])
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn first_stack_attack(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank])
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn first_stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 记一位星神的陨落。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn attack_bonus(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.1_f64, 0.12_f64, 0.14_f64, 0.16_f64][rank] * stacks)
+    }
+
+    /// 记一位星神的陨落。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn break_damage_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let turns_left = ticks(break_duration(rank, [])?)?;
+        let damage = constant(
+            P::Bonus(Attribute::DamageBonus),
+            break_damage_bonus(rank, [])?,
+        );
+        Some(vec![
+            listen(
+                E::AttackStart,
+                None,
+                layered(
+                    ticks(stack_limit(rank, [])?)?,
+                    None,
+                    vec![constant(P::AttackAddedRatio, next_stack_attack(rank, [])?)],
+                ),
+            ),
+            on_break(move |r| {
+                let id = define(r, "break", turns(turns_left), vec![damage.clone()])?;
+                Ok(vec![activate(id, SelfUnit)])
+            }),
+        ])
+    }
+}

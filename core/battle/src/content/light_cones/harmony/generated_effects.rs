@@ -259,8 +259,56 @@ pub mod past_and_future {
 pub mod carve_the_moon_weave_the_clouds;
 
 /// 美梦小镇大冒险（21036）。
-#[path = "dreamville_adventure/generated_effects.rs"]
-pub mod dreamville_adventure;
+pub mod dreamville_adventure {
+    use crate::light_cones::support::*;
+
+    /// 美梦小镇大冒险。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn basic_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    /// 美梦小镇大冒险。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn skill_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    /// 美梦小镇大冒险。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let aura = ChoiceAura {
+            id: const { LightConeId::new(21036).unwrap() },
+            options: vec![
+                (
+                    "basic",
+                    attacks(true, false, false, false, basic_damage(rank, [])?),
+                ),
+                (
+                    "skill",
+                    attacks(false, true, false, false, skill_damage(rank, [])?),
+                ),
+                (
+                    "ultimate",
+                    attacks(false, false, true, false, ultimate_damage(rank, [])?),
+                ),
+            ],
+        };
+        let choose = aura.clone();
+        Some(aura.bind(vec![on(E::ActionEnd, move |r| {
+            Ok(choose
+                .keys(r)?
+                .into_iter()
+                .zip([Act::Basic, Act::Skill, Act::Ultimate])
+                .map(|(id, kind)| when(cast(kind), vec![activate(id, TeamAuraRecipients)]))
+                .collect())
+        })]))
+    }
+}
 
 /// 芳华待灼（21046）。
 pub mod poised_to_bloom {
@@ -540,8 +588,89 @@ pub mod flowing_nightglow;
 pub mod a_grounded_ascent;
 
 /// 如果时间是一朵花（23038）。
-#[path = "if_time_were_a_flower/generated_effects.rs"]
-pub mod if_time_were_a_flower;
+pub mod if_time_were_a_flower {
+    use crate::light_cones::support::*;
+
+    /// 如果时间是一朵花。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 如果时间是一朵花。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_crit_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.48_f64, 0.6_f64, 0.72_f64, 0.84_f64, 0.96_f64][rank])
+    }
+
+    /// 如果时间是一朵花。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_energy(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(12_f64)
+    }
+
+    /// 如果时间是一朵花。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn opening_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 如果时间是一朵花。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn opening_crit_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.48_f64, 0.6_f64, 0.72_f64, 0.84_f64, 0.96_f64][rank])
+    }
+
+    /// 如果时间是一朵花。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn starting_energy(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(21_f64)
+    }
+
+    /// 如果时间是一朵花。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn aura_crit_damage(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage)
+    }
+
+    /// 如果时间是一朵花。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn shared_crit_damage(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage)
+    }
+
+    /// 如果时间是一朵花。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_crit_damage(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let aura = Window::team(
+            "cone.23038.left",
+            vec![bonus(
+                Attribute::CritDamage,
+                follow_up_crit_damage(rank, [])?,
+            )],
+        );
+        let enter = aura.begin(ticks(opening_duration(rank, [])?)?);
+        let refresh = aura.refresh(
+            E::AttackCompleted,
+            Condition::AttackIncludesFollowUp,
+            ticks(follow_up_duration(rank, [])?)?,
+        );
+        Some(aura.bind(vec![
+            opening(ConeTask::Immediate(energy(starting_energy(rank, [])?))),
+            enter,
+            effect(
+                E::AttackCompleted,
+                Some(Condition::AttackIncludesFollowUp),
+                energy(follow_up_energy(rank, [])?),
+            ),
+            refresh,
+        ]))
+    }
+}
 
 /// 金血铭刻的时代（23048）。
 pub mod epoch_etched_in_golden_blood {
@@ -585,5 +714,71 @@ pub mod epoch_etched_in_golden_blood {
 }
 
 /// 闪亮如她（23067）。
-#[path = "shine_bright_like_her/generated_effects.rs"]
-pub mod shine_bright_like_her;
+pub mod shine_bright_like_her {
+    use crate::light_cones::support::*;
+
+    /// 闪亮如她。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_delay_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0_f64 - 0.24_f64)
+    }
+
+    /// 闪亮如她。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn action_advance(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0.24_f64)
+    }
+
+    /// 闪亮如她。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 闪亮如她。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.4_f64, 0.5_f64, 0.6_f64, 0.7_f64, 0.8_f64][rank])
+    }
+
+    /// 闪亮如她。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_bonus(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage)
+    }
+
+    /// 闪亮如她。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn shared_crit_damage(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage)
+    }
+
+    /// 闪亮如她。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_crit_damage(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let aura = Window::team(
+            "cone.23067.left",
+            vec![bonus(Attribute::CritDamage, crit_damage_ratio(rank, [])?)],
+        );
+        let refresh = aura.refresh(
+            E::ActionEnd,
+            cast(Act::Ultimate),
+            ticks(duration_turns(rank, [])?)?,
+        );
+        Some(aura.bind(vec![
+            effect(
+                E::ActionEnd,
+                kind(Act::Ultimate),
+                Effect::AdvanceByTurn {
+                    fraction: action_advance(rank, [])?,
+                    target: AllAllies,
+                },
+            ),
+            refresh,
+        ]))
+    }
+}

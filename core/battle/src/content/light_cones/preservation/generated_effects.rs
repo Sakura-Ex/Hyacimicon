@@ -209,8 +209,53 @@ pub mod we_are_wildfire {
 }
 
 /// 这就是我啦！（21030）。
-#[path = "this_is_me/generated_effects.rs"]
-pub mod this_is_me;
+pub mod this_is_me {
+    use crate::light_cones::support::*;
+
+    /// 这就是我啦！。按 `[defense]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_flat_damage(level: u8, [defense]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.6_f64, 0.75_f64, 0.9_f64, 1.05_f64, 1.2_f64][rank] * defense)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let ratio = ultimate_flat_damage(rank, [1.])?;
+        Some(vec![on(E::BeforeDamage, move |r| {
+            let seen = define(
+                r,
+                "struck",
+                Some(Lifetime {
+                    event: E::ActionEnd,
+                    unit: TickUnit::Source,
+                    ticks: 1,
+                }),
+                vec![],
+            )?;
+            let base = define(
+                r,
+                "impact",
+                Some(Lifetime {
+                    event: E::DamageResolved,
+                    unit: TickUnit::Source,
+                    ticks: 1,
+                }),
+                vec![change(
+                    P::HitBaseFromSource,
+                    scaled(total(Attribute::Defense), ratio),
+                )],
+            )?;
+            Ok(vec![when(
+                all(vec![
+                    direct(),
+                    cast(Act::Ultimate),
+                    hit(AttackType::Ultimate),
+                    missing(&seen, EventTarget),
+                ]),
+                vec![activate(seen, EventTarget), activate(base, EventTarget)],
+            )])
+        })])
+    }
+}
 
 /// 织造命运之线（21039）。
 pub mod destinys_threads_forewoven {
@@ -391,12 +436,13 @@ pub mod concert_for_two {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let damage_per_shielded_ally = [0.04, 0.05, 0.06, 0.07, 0.08][tier];
-        crate::light_cones::preservation::reward_shielded_allies([
-            [0.16, 0.2, 0.24, 0.28, 0.32][tier],
-            damage_per_shielded_ally,
-        ])
+        Some(vec![passive(vec![live(
+            Attribute::DamageBonus,
+            scaled(
+                field(FieldValue::ShieldedCharacters),
+                damage_from_shields(rank, [1.])?,
+            ),
+        )])])
     }
 }
 
@@ -469,8 +515,58 @@ pub mod moment_of_victory {
 }
 
 /// 她已闭上双眼（23011）。
-#[path = "she_already_shut_her_eyes/generated_effects.rs"]
-pub mod she_already_shut_her_eyes;
+pub mod she_already_shut_her_eyes {
+    use crate::light_cones::support::*;
+
+    /// 她已闭上双眼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 她已闭上双眼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_after_hp_loss(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.09_f64, 0.105_f64, 0.12_f64, 0.135_f64, 0.15_f64][rank])
+    }
+
+    /// 她已闭上双眼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn wave_healing(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.8_f64, 0.85_f64, 0.9_f64, 0.95_f64, 1_f64][rank])
+    }
+
+    /// 她已闭上双眼。按 `[damage_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_damage(level: u8, [damage_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(damage_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let ratio = wave_healing(rank, [])?;
+        let bonus = damage_after_hp_loss(rank, [])?;
+        let duration = ticks(duration_turns(rank, [])?)?;
+        Some(vec![
+            ConeEffect {
+                priority: -80,
+                ..on(E::WaveStart, move |_| Ok(vec![team_heal(ratio, true)]))
+            },
+            on(E::HpLost, move |r| {
+                let id = define(
+                    r,
+                    "team_damage",
+                    turns(duration),
+                    vec![constant(P::DamageBonus, bonus)],
+                )?;
+                Ok(vec![once(
+                    const { LightConeId::new(23011).unwrap() },
+                    LimitScope::UntilTurnEnd,
+                    vec![activate(id, AllAllies)],
+                )])
+            }),
+        ])
+    }
+}
 
 /// 命运从未公平（23023）。
 #[path = "inherently_unjust_destiny/generated_effects.rs"]

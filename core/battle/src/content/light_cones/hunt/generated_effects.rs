@@ -678,16 +678,21 @@ pub mod sailing_towards_a_second_life {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let break_threshold = 1.5;
-        let defense_ignore = [0.2, 0.23, 0.26, 0.29, 0.32][tier];
-        let speed_ratio = [0.12, 0.14, 0.16, 0.18, 0.2][tier];
-        crate::light_cones::hunt::convert_break_effect([
-            [0.6, 0.7, 0.8, 0.9, 1.0][tier],
-            break_threshold,
-            defense_ignore,
-            speed_ratio,
-        ])
+        let qualified = test(
+            total(Attribute::BreakEffect),
+            Comparison::GreaterEqual,
+            num(break_effect_threshold(rank, [])?),
+        );
+        Some(vec![passive(vec![
+            constant(P::BreakDefenseIgnore, -(break_defense_penalty(rank, [])?)),
+            live(
+                Attribute::Speed,
+                times(
+                    scaled(field(FieldValue::BaseSpeed), speed_on_entry(rank, [])?),
+                    qualified,
+                ),
+            ),
+        ])])
     }
 }
 
