@@ -389,6 +389,54 @@ fn actions(b: &CharacterBuild, t: Talent, params: &Params) -> Vec<Action> {
     ]
 }
 
+/// 战技在口袋未满三层时优先考虑剩余韧性，三层起偏向强敌。
+/// 终结技按对峙标记、锁韧和物理弱点修正选敌分。
+fn automatic(scene: &mut CharacterSetup<'_>) {
+    use AutoTargetCheck::*;
+
+    let profile = scene.auto_precheck(&[SKILL], &[BASIC, ENHANCED, SKILL, ULT], true);
+    profile.tags.insert(AutoTag::PreferSkill);
+    let pocket = POCKET.id();
+    let bonus = |conditions, by_rank| AutoTargetBonus {
+        conditions,
+        by_rank,
+    };
+    let mut skill = Vec::with_capacity(5);
+    for limit in [10, 20, 30, 40] {
+        skill.push(bonus(
+            vec![
+                ActorBelow(pocket, 3),
+                Weakness(true),
+                PositiveToughnessAtMost(limit),
+                Unlocked,
+            ],
+            [25; 3],
+        ));
+    }
+    skill.push(bonus(vec![ActorAtLeast(pocket, 3)], [0, 100, 100]));
+    profile.enemy_bonuses.insert(SKILL.into(), skill);
+    profile.enemy_bonuses.insert(
+        ULT.into(),
+        vec![
+            bonus(vec![], [10, 30, 40]),
+            bonus(vec![OwnMark, Broken(false), Unlocked], [1000; 3]),
+            bonus(vec![Weakness(false), Unlocked], [250; 3]),
+            bonus(vec![Weakness(true), Unlocked], [125; 3]),
+        ],
+    );
+    scene.prefer_common_attack(BASIC, Physical, [20, 60], false);
+    scene.prefer_common_attack(SKILL, Physical, [70, 30], false);
+    scene.prefer_enemy(ULT.name(), MARK.name());
+    scene.register_blast(
+        ULT,
+        Physical,
+        [100, 0, 0],
+        false,
+        SingleAttackScoring::MidHealth,
+    );
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+}
+
 /// 安装技能与天赋。传入的层数为本场开战前已持有的总量，超出当前形态上限时返回错误。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
@@ -488,6 +536,7 @@ pub(crate) fn install(
     if !opening.is_empty() {
         scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     }
+    automatic(scene);
     scene.set_actions(actions(b, t, &params));
     Ok(())
 }

@@ -725,3 +725,59 @@ fn promotion_removes_control_before_the_next_cast() {
         assert_eq!(marked(&r, A, "bind"), present);
     }
 }
+
+#[test]
+fn backline_slot_priority_checks_the_active_threshold() {
+    for (threshold, expected) in [(0, B), (1, B), (2, A)] {
+        let mut team = TeamBuild::default();
+        team.scores.insert(
+            B,
+            AllyScore {
+                carry_weight: 50.,
+                ..Default::default()
+            },
+        );
+        team.trait_status = vec![LineupTrait {
+            id: Some(200402),
+            members: 2,
+            active_threshold: threshold,
+        }];
+        let mut s = raw(S2, Back);
+        s.max_actions = 1;
+        let r = simulate(&setup(s, build(S2), team), 42).unwrap();
+        assert!(
+            marked(&r, expected, "cerydra.merit"),
+            "threshold {threshold}"
+        );
+        assert_eq!(r.ally_skill_points, 4);
+    }
+}
+#[test]
+fn backline_retains_its_own_merit_when_the_power_gap_is_smaller_than_the_refresh_score() {
+    let mut team = TeamBuild::default();
+    for (id, weight) in [(A, 49995.), (B, 50005.)] {
+        team.scores.insert(
+            id,
+            AllyScore {
+                carry_weight: weight,
+                ..Default::default()
+            },
+        );
+    }
+    let mut s = raw(S2, Back);
+    s.max_actions = 1;
+    let mut s = setup(s, build(S2), team);
+    s.mechanics.register_trigger(Trigger::new(
+        C,
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "cerydra.merit".into(),
+            target: Target::AllyLowestHp,
+            stacks: battle_core::expression::Expression::Constant { value: 1. },
+        }],
+    ));
+    s.allies[1].initial_hp = 900.;
+    let r = simulate(&s, 42).unwrap();
+    assert!(marked(&r, A, "cerydra.merit"));
+    assert!(!marked(&r, B, "cerydra.merit"));
+}

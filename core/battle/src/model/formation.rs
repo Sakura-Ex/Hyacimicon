@@ -731,6 +731,35 @@ impl Mechanics {
             if let Some(turns) = profile.reserve_expiry {
                 turns.registered_key(self.variable_keys.get(owner))?;
             }
+            for (id, bonuses) in &profile.enemy_bonuses {
+                if !self
+                    .break_blast_targets
+                    .get(owner)
+                    .is_some_and(|m| m.contains_key(id))
+                    || self
+                        .enemy_scores
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                {
+                    return Err(format!("invalid automatic target bonus {owner:?}/{id:?}"));
+                }
+                let mark = self
+                    .enemy_target_modifiers
+                    .get(owner)
+                    .and_then(|m| m.get(id));
+                for check in bonuses.iter().flat_map(|b| &b.conditions) {
+                    match check {
+                        AutoTargetCheck::ActorBelow(key, _)
+                        | AutoTargetCheck::ActorAtLeast(key, _) => {
+                            key.registered_key(self.variable_keys.get(owner))?;
+                        }
+                        AutoTargetCheck::OwnMark if mark.is_none() => {
+                            return Err(format!("missing automatic target mark {owner:?}/{id:?}"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             if let Some(bonus) = profile.ally_score_bonus {
                 if [bonus.own, bonus.other]
                     .iter()

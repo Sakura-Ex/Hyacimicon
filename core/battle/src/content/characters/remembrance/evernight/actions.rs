@@ -292,10 +292,29 @@ fn sprite(
         }]
     };
     let mut sprite = scene.register_memosprite(id, stats, actions, position, rules, triggers)?;
+    let base = BlastScoring {
+        element: Element::Ice,
+        single: SingleAttackScoring::Health,
+        weights: [0; 3],
+        prefer_lowest_hp: false,
+    };
     if let Some(back) = t.back {
         sprite.inherit_base_speed(back.speed);
         sprite.set_automatic();
         sprite.request_only(BURST);
+        sprite.auto_attack(
+            NORMAL,
+            BlastScoring {
+                single: SingleAttackScoring::HealthWithLinkedTarget {
+                    fixed: 100,
+                    neighbors: [1, 50, 100],
+                    marked: 0,
+                    player_priority: false,
+                },
+                ..base
+            },
+        );
+        sprite.prefer_weighted_blast(BURST, base);
     } else {
         for (key, ready) in [(NORMAL, false), (BURST, true)] {
             if !sprite.require_action_modifier(key.name(), READY.name(), ready) {
@@ -303,13 +322,24 @@ fn sprite(
             }
         }
         sprite.prefer_enemy(NORMAL.name(), LAST_TARGET.name());
-        sprite.prefer_weighted_blast(
+        sprite.auto_attack(
+            NORMAL,
+            BlastScoring {
+                single: SingleAttackScoring::HealthWithLinkedTarget {
+                    fixed: 100,
+                    neighbors: [1, 50, 100],
+                    marked: 5000,
+                    player_priority: true,
+                },
+                ..base
+            },
+        );
+        sprite.auto_attack(
             BURST,
             BlastScoring {
-                element: Element::Ice,
                 single: SingleAttackScoring::HealthWithNeighborFactor { strength: 200 },
                 weights: [0, 40, 1],
-                prefer_lowest_hp: false,
+                ..base
             },
         );
     }
@@ -340,6 +370,7 @@ pub(super) fn install(
                 ));
             }
         }
+        scene.auto_precheck(&[SKILL, REFRESH], &[BASIC], false);
         scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAfterHeal);
         // 单攻与弱点击破的相对权重为 1 : 0.3，同时缩半保持选敌顺序。
         scene.prefer_common_attack(BASIC, Element::Ice, [50, 15], false);

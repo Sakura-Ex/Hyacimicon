@@ -58,6 +58,7 @@ pub(super) struct Selection<'a> {
     pub preference: Option<&'a AllyPreference>,
     pub bonuses: Vec<(ModifierId, f64, f64)>,
     pub enemy: Option<&'a EnemyScore>,
+    pub enemy_bonuses: &'a [crate::model::AutoTargetBonus],
     pub scoring: Option<BlastScoring>,
     pub strong: bool,
     pub mark: Option<ModifierId>,
@@ -395,6 +396,10 @@ impl<'a> ActionTable<'a> {
                 weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
                 preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
                 enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),
+                enemy_bonuses: choices
+                    .auto_profile
+                    .and_then(|p| p.enemy_bonuses.get(&a.id))
+                    .map_or(&[], Vec::as_slice),
                 designation: m
                     .finale
                     .as_ref()

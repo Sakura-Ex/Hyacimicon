@@ -42,7 +42,7 @@
 
 按图鉴编号分别核对本体、前台和后台。先查 [4.8 角色星级表](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/ExcelOutput/GridFightRoleStar.json) 的 `AIPath` 和 `BEID`。前台结合本体的 `SkillMap` 核对赛季覆盖，后台按 [战斗事件表](https://github.com/DimbreathBot/TurnBasedGameData/blob/1d1c113d09a6087123687227eb37ebff699fff5f/ExcelOutput/GridFightBackBEData.json) 找到 `SkillList`。逐招分开检查预检、正式评分、主目标和终结技顺序。角色组装时登记已有评分规则，模拟时按当前战况求值。
 
-图鉴 001 至 055 已接入统一自动战斗评分。下表以最初三位角色为例。[自动战斗核对记录](automatic.md)列出 4.8 配置出处、首次决策差异、输入要求和实机待确认项。
+图鉴 001 至 055 使用自动战斗分支的选招和评分。056 至 060 按 4.8.0 的技能配置手写登记到相同入口。下表以最初三位角色为例。[自动战斗核对记录](automatic.md)列出 4.8 配置出处、首次决策差异、输入要求和实机待确认项。
 
 | 图鉴与配置 | 已接入 | 回归场景 |
 | --- | --- | --- |

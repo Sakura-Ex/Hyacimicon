@@ -152,7 +152,7 @@ fn passives(
     b: &CharacterBuild,
     team: &Team,
     talent: f64,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let owner = scene.owner();
     for (element, key) in IMPLANTS {
         define(
@@ -176,6 +176,7 @@ fn passives(
         properties.push(change(Property::DefenseIgnorePerWeakness, 0.04));
     }
     let mut opening = vec![grant(TALENT, SelfUnit)];
+    let mut crit_trace = false;
     if b.traces.b2 {
         let double = team
             .paths
@@ -183,7 +184,8 @@ fn passives(
             .filter(|&&path| path == CharacterPath::Erudition)
             .count()
             >= 2;
-        if !double || b.eidolons >= 6 {
+        crit_trace = !double || b.eidolons >= 6;
+        if crit_trace {
             properties.push(change(Property::Bonus(Attribute::CritDamage), 1.4));
         }
         if double || b.eidolons >= 6 {
@@ -274,7 +276,7 @@ fn passives(
         )?;
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
-    Ok(())
+    Ok(crit_trace)
 }
 
 fn basic(b: &CharacterBuild, ratio: f64) -> Action {
@@ -426,16 +428,11 @@ fn ultimate(
     })
 }
 
-/// 为本体和前台形态登记共同的技能、行迹、星魂和选敌规则。
-pub(crate) fn install_with(
-    scene: &mut CharacterSetup<'_>,
-    b: &CharacterBuild,
-    team: &Team,
-) -> Result<(), String> {
-    let params = generated_skills::resolve(b);
-    passives(scene, b, team, params.talent)?;
-    let skill = skill(scene, b, params.skill)?;
-    let ultimate = ultimate(scene, b, params.ultimate)?;
+/// 复用装配时确定的暴伤行迹状态选择自动战技的点数门槛。
+/// 暴伤行迹生效时采用主输出战技点门槛。普攻和战技共用五弱点加分。
+fn automatic(scene: &mut CharacterSetup<'_>, crit_trace: bool) {
+    let profile = scene.auto_precheck(&[SKILL], &[BASIC, SKILL], true);
+    profile.skill_point_gate = Some(if crit_trace { 1 } else { 3 });
     for key in [BASIC, SKILL] {
         scene.register_blast(
             key,
@@ -449,6 +446,19 @@ pub(crate) fn install_with(
         );
     }
     scene.set_auto_ultimate_priority(priority::AutoUltimate::DamageAndBuff);
+}
+
+/// 为本体和前台形态登记共同的技能、行迹、星魂和选敌规则。
+pub(crate) fn install_with(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    team: &Team,
+) -> Result<(), String> {
+    let params = generated_skills::resolve(b);
+    let crit_trace = passives(scene, b, team, params.talent)?;
+    let skill = skill(scene, b, params.skill)?;
+    let ultimate = ultimate(scene, b, params.ultimate)?;
+    automatic(scene, crit_trace);
     scene.set_actions(vec![skill, basic(b, params.basic), ultimate]);
     Ok(())
 }

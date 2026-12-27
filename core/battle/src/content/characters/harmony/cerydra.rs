@@ -471,7 +471,12 @@ fn ultimate(b: &CharacterBuild, base_ratio: f64) -> Vec<Effect> {
     effects
 }
 
-fn targeting(scene: &mut CharacterSetup<'_>, team: &Team) {
+/// 由前台成员的战力占比和阵位修正计算授勋基础分，结算时另加本人军功的刷新分。
+pub(crate) fn set_merit_targets(
+    scene: &mut CharacterSetup<'_>,
+    team: &Team,
+    adjust: impl Fn(UnitId, Option<usize>, f64) -> f64,
+) {
     let power = |id| {
         team.input
             .scores
@@ -484,21 +489,33 @@ fn targeting(scene: &mut CharacterSetup<'_>, team: &Team) {
         .filter(|(i, _)| scene.line_row(*i) == Some(BattleRow::Front))
         .map(|(i, u)| {
             let share = if total > 0. { power(u.id) / total } else { 0. };
-            let tag = team
-                .input
-                .scores
-                .get(&u.id)
-                .map_or(if i == scene.index() { 0. } else { 1. }, |s| s.damage_carry);
-            let factor = if tag < 10. {
-                0.01 + 0.099 * tag.max(0.)
-            } else {
-                tag * 0.1
-            };
-            (u.id, 1000. * (60. + 40. * share) * factor)
+            let base = 1000. * (60. + 40. * share);
+            (u.id, adjust(u.id, scene.line_slot(i), base))
         })
         .collect();
     scene.set_ally_target(SKILL.name(), Some(weights));
-    scene.ally_score_modifier(SKILL, MERIT, 0.1, 1.);
+    scene.ally_score_modifier(SKILL, MERIT, 10., 1.);
+}
+
+fn targeting(scene: &mut CharacterSetup<'_>, team: &Team) {
+    let owner = scene.owner();
+    set_merit_targets(scene, team, |id, _, base| {
+        let tag = team
+            .input
+            .scores
+            .get(&id)
+            .map(|score| score.damage_carry)
+            .or_else(|| team.damage_carry.get(&id).copied().flatten())
+            .unwrap_or(if id == owner { 0. } else { 1. })
+            .clamp(0., 100.);
+        let factor = if tag < 10. {
+            0.01 + 0.099 * tag
+        } else {
+            tag * 0.1
+        };
+        base * factor
+    });
+    scene.auto_precheck(&[SKILL], &[BASIC], true);
     scene.auto_skip_with_modifier(SKILL.name(), SUPPORT.name());
     scene.auto_skip_below_sp(SKILL, 3);
     scene.prefer_common_attack(BASIC, Element::Wind, [20, 60], false);

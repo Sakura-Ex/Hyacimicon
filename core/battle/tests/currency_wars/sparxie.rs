@@ -387,3 +387,34 @@ fn band_grants_the_star_dependent_speed_bonus_once_and_skips_roster_only_teammat
         }
     }
 }
+
+#[test]
+fn front_reserve_changes_the_automatic_opening_without_removing_the_manual_button() {
+    for id in [BASE, S2] {
+        let mut s = elation_scene(
+            vec![(unit(OWNER, 100.), Front), (unit(LEFT, 5.), Front)],
+            1,
+            id == BASE,
+        );
+        add_elements(&mut s, &[Element::Fire]);
+        s.ally_skill_points.initial = 1;
+        s.install_lineup_with_fixed_allies(&[build(id)], elation_team(1.))
+            .unwrap();
+        s.mechanics
+            .auto_profiles
+            .entry(LEFT)
+            .or_default()
+            .tags
+            .insert(AutoTag::AlwaysNeedsPoint);
+        let auto = simulate(&s, 42).unwrap();
+        let basic = play(&s, &[(0, Basic, Some(CENTER))]);
+        let stream = play(&s, &[(0, Skill, Some(CENTER)), (0, Basic, Some(CENTER))]);
+        assert!(target_loss(&stream, CENTER) > target_loss(&basic, CENTER));
+        if id == S2 {
+            close(target_loss(&auto, CENTER), target_loss(&basic, CENTER));
+            assert_eq!(auto.ally_skill_points, 2);
+        } else {
+            assert!(target_loss(&auto, CENTER) > target_loss(&basic, CENTER));
+        }
+    }
+}

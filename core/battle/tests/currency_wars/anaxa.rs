@@ -469,3 +469,47 @@ fn basic_and_skill_select_their_own_level_across_the_growth_breakpoint() {
         }
     }
 }
+
+#[test]
+fn automatic_skill_gate_tracks_the_active_erudition_bonus_not_the_roster_order() {
+    for (rank, count, points, expected) in [
+        (0, 1, 2, Skill),
+        (0, 2, 2, Basic),
+        (0, 2, 3, Skill),
+        (6, 2, 2, Skill),
+    ] {
+        for reversed in [false, true] {
+            let mut units = vec![(unit(A, 100.), Front)];
+            let mut b = build(BASE);
+            b.traces.b2 = true;
+            b.break_damage = None;
+            b.eidolons = rank;
+            let mut team = vec![b];
+            if count == 2 {
+                units.push((unit(E, 1.), Front));
+                team.push(build_at(E, 1204, Some(0.)));
+            }
+            if reversed {
+                team.reverse();
+            }
+            let mut s = quantum_scene(units, 1);
+            s.mechanics.currency_wars.clear();
+            s.ally_skill_points.initial = points;
+            add_elements(&mut s, &ALL);
+            let foe = s.waves[0][0].id;
+            s.mechanics.natural_weaknesses.insert(foe, vec![]);
+            s.install_lineup(&team, TeamBuild::default()).unwrap();
+            let auto = battle_core::engine::simulate(&s, 42).unwrap();
+            let manual = play(&s, &[(0, expected, Some(foe))]);
+            assert_eq!(
+                auto.ally_skill_points, manual.ally_skill_points,
+                "E{rank} {count} {points}"
+            );
+            close(state(&auto, A).energy, state(&manual, A).energy);
+            close(state(&auto, foe).hp, state(&manual, foe).hp);
+            let there =
+                |r: &BattleResult| state(r, foe).weaknesses.as_ref().unwrap().attached.clone();
+            assert_eq!(there(&auto), there(&manual));
+        }
+    }
+}

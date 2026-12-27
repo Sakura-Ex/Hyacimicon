@@ -40,6 +40,12 @@ impl Kit {
             [0, 50, 7],
             SingleAttackScoring::HealthWithNeighborFactor { strength: 200 },
         );
+        let profile = if self.runtime.back {
+            scene.auto_precheck(&[ENGAGE], &[SKILL], false)
+        } else {
+            scene.auto_precheck(&[SKILL, ENGAGE], &[BASIC, SKILL], true)
+        };
+        profile.tags.insert(AutoTag::PreferSkill);
         let mut actions = vec![opening, self.preparation(false), self.enhanced()];
         if !self.runtime.back {
             scene.set_energy_pool(self.skills.ultimate_cost, scene.unit().initial_energy)?;

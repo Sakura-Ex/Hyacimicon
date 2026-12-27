@@ -582,3 +582,54 @@ fn the_team_aura_uses_current_pockets_on_revival_without_duplicating_stacks() {
         assert_eq!(stacks, 3, "victim={victim}");
     }
 }
+
+#[test]
+fn automatic_duel_switches_from_low_toughness_to_elite_at_three_stacks() {
+    for (id, stacks, expected) in [
+        (BASE, 2, E),
+        (BASE, 3, OTHER),
+        (S2, 0, E),
+        (S2, 2, E),
+        (S2, 3, OTHER),
+        (S2, 99, OTHER),
+    ] {
+        let mut s = raw(150., true);
+        s.mechanics.elite_enemies.insert(OTHER);
+        s.mechanics.toughness.insert(E, 10.);
+        s.waves[0][1].initial_hp *= 0.9;
+        let s = setup(s, build(id), carry(stacks));
+        let auto = simulate(&s, 42).unwrap();
+        let manual = play(
+            &s,
+            &[(0, Skill, Some(expected)), (0, Basic, Some(expected))],
+        );
+        for target in [E, OTHER] {
+            close(state(&auto, target).hp, state(&manual, target).hp);
+            close(
+                state(&auto, target).toughness,
+                state(&manual, target).toughness,
+            );
+        }
+        assert_eq!(auto.ally_skill_points, manual.ally_skill_points);
+        close(pocket(&auto), pocket(&manual));
+        close(state(&auto, B).energy, state(&manual, B).energy);
+    }
+}
+
+#[test]
+fn automatic_ultimate_prefers_implanting_a_missing_weakness_but_manual_can_choose_the_other_enemy()
+{
+    let mut s = raw(500., true);
+    s.waves[0][0].initial_hp *= 0.7;
+    s.mechanics.natural_weaknesses.insert(OTHER, vec![]);
+    let mut b = build(BASE);
+    b.initial_energy = Some(115.);
+    s.max_actions = 1;
+    let s = setup(s, b, carry(0));
+    let auto = simulate(&s, 42).unwrap();
+    let manual = play(&s, &[(0, Ultimate, Some(E))]);
+    close(state(&auto, E).hp, s.waves[0][0].initial_hp);
+    assert!(state(&auto, OTHER).hp < s.waves[0][1].initial_hp);
+    assert!(state(&manual, E).hp < s.waves[0][0].initial_hp);
+    close(state(&manual, OTHER).hp, s.waves[0][1].initial_hp);
+}

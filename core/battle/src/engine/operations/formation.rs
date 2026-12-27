@@ -816,6 +816,49 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((strength * weakness + area + intact) * priority * lock)
     }
 
+    /// 在当前候选上逐项检查施放者变量、标记和韧性，累加符合条件的强度分。
+    fn enemy_target_bonus(
+        &self,
+        actor: UnitId,
+        target: UnitId,
+        selection: &action::Selection<'_>,
+        matches: bool,
+    ) -> Result<f64, String> {
+        use AutoTargetCheck::*;
+
+        let unit = &self.units[target.index()];
+        let rank = self.enemy_rank(target);
+        let value = |id| {
+            self.units[actor.index()]
+                .dynamic_values
+                .get_local(id)?
+                .ok_or_else(|| format!("missing automatic score variable {actor:?}/{id:?}"))
+        };
+        let mut score = 0.;
+        'bonus: for bonus in selection.enemy_bonuses {
+            for &check in &bonus.conditions {
+                let applies = match check {
+                    ActorBelow(id, limit) => value(id)? < f64::from(limit),
+                    ActorAtLeast(id, limit) => value(id)? >= f64::from(limit),
+                    PositiveToughnessAtMost(limit) => {
+                        unit.toughness > 0. && unit.toughness <= f64::from(limit)
+                    }
+                    Weakness(expected) => matches == expected,
+                    Unlocked => !unit.toughness_locked()?,
+                    Broken(expected) => unit.toughness_broken == expected,
+                    OwnMark => selection
+                        .mark
+                        .is_some_and(|key| unit.modifiers.has_source(key, actor)),
+                };
+                if !applies {
+                    continue 'bonus;
+                }
+            }
+            score += f64::from(bonus.by_rank[rank]);
+        }
+        Ok(score)
+    }
+
     /// 按 4.8 的单攻、弱点击破及邻位权重选择主目标。
     ///
     /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
@@ -882,7 +925,9 @@ impl<F: DamageFormula> State<'_, F> {
             let target = automatic_target.and_then(|id| {
                 self.companion_target(actor, self.units[actor.index()].spec.actions.get(id))
             });
-            Some((neighbors, target, marked, player_priority))
+            // 同一联动可以由场上同伴指定，也可由动作已绑定的目标标记指定。
+            let marker = automatic_target.and_then(|id| self.selection(actor, id).mark);
+            Some((neighbors, target, marker, marked, player_priority))
         } else {
             None
         };
@@ -894,7 +939,11 @@ impl<F: DamageFormula> State<'_, F> {
             ) => self.selection(actor, id).mark.map(|key| (key, points)),
             _ => None,
         };
-        if weights == [0; 3] && !use_flags && linked.is_none() && mark.is_none() {
+        let extra = automatic_target
+            .map(|id| self.selection(actor, id))
+            .filter(|s| !s.enemy_bonuses.is_empty());
+        if weights == [0; 3] && !use_flags && linked.is_none() && mark.is_none() && extra.is_none()
+        {
             let target = lowest.or_else(|| ids.first().copied());
             return Ok(target.map(|i| (i, 100. + f64::from(u8::from(lowest == Some(i))))));
         }
@@ -950,9 +999,11 @@ impl<F: DamageFormula> State<'_, F> {
                 };
             }
             let mut specified = false;
-            if let Some((curve, target, marked, priority)) = linked {
+            if let Some((curve, target, marker, marked, priority)) = linked {
                 base_score += f64::from(curve[neighbors.min(2)]);
-                if target == Some(i) {
+                if target == Some(i)
+                    || (target.is_none() && marker.is_some_and(|key| unit.modifiers.contains(key)))
+                {
                     base_score += f64::from(marked);
                     specified = priority;
                 }
@@ -1027,6 +1078,9 @@ impl<F: DamageFormula> State<'_, F> {
                     .any(|m| m.dot_element().is_some())
             {
                 base_score += 50.;
+            }
+            if let Some(selection) = extra {
+                base_score += self.enemy_target_bonus(actor, i, selection, matches)?;
             }
             let bonus = if lowest == Some(i) { 1. } else { 0. };
             let mut score = base_score + bonus;

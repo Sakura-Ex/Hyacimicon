@@ -436,3 +436,56 @@ fn boothill_supplies_break_effect_to_evey_exactly_once() {
         close(run(pockets, 10.) - run(pockets, 20.), expected);
     }
 }
+
+#[test]
+fn unmarked_evey_prefers_two_neighbors_even_if_the_leftmost_enemy_is_wounded() {
+    for id in [BASE, S2] {
+        let mut s = elation_scene(
+            vec![(unit(OWNER, 200.), Front), (unit(FRIEND, 5.), Front)],
+            3,
+            id == BASE,
+        );
+        add_elements(&mut s, &[Element::Ice]);
+        s.waves[0][0].initial_hp *= 0.1;
+        let s = install(s, build(id));
+        let r = simulate(&s, 42).unwrap();
+        let loss = |i: usize| {
+            let foe = &s.waves[0][i];
+            foe.initial_hp - state(&r, foe.id).hp
+        };
+        close(loss(0), 0.);
+        assert!(loss(1) > 0.);
+        close(loss(2), 0.);
+    }
+}
+
+#[test]
+fn evey_counts_only_live_neighbors_around_a_vacated_slot() {
+    for id in [BASE, S2] {
+        let mut s = elation_scene(
+            vec![(unit(OWNER, 200.), Front), (unit(FRIEND, 5.), Front)],
+            4,
+            id == BASE,
+        );
+        add_elements(&mut s, &[Element::Ice]);
+        s.waves[0][1].initial_hp = 1.;
+        s.mechanics.register_trigger(Trigger::new(
+            FRIEND,
+            BattleEvent::BattleStart,
+            vec![Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 10.,
+                hits: 1,
+                can_crit: false,
+                target: Target::EnemyLowestHp,
+            }],
+        ));
+        let s = install(s, build(id));
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, UnitId(3)).alive);
+        close(target_loss(&r, ENEMY), 0.);
+        assert!(target_loss(&r, UnitId(4)) > 0.);
+        close(target_loss(&r, UnitId(5)), 0.);
+    }
+}

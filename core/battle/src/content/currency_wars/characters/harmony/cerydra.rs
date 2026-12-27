@@ -4,7 +4,7 @@ use crate::{
         harmony::cerydra::{
             install_with,
             parameters::{season, Season, BACK_E3_AMP, BACK_E4_DAMAGE, BACK_E5_AMP},
-            skill_effects, MERIT, SKILL,
+            set_merit_targets, skill_effects, SKILL,
         },
         support::{change, grant},
     },
@@ -30,32 +30,15 @@ fn targeting(scene: &mut CharacterSetup<'_>, team: &Team) {
     let grid = scene
         .trait_status()
         .iter()
-        .any(|t| t.id == Some(200402) && t.active_threshold > 0);
-    let power = |id| {
-        team.input
-            .scores
-            .get(&id)
-            .map_or(0., |s| s.carry_weight.max(0.))
-    };
-    let total: f64 = scene.participants().map(|(_, u)| power(u.id)).sum();
-    let weights = scene
-        .participants()
-        .filter(|(i, _)| scene.line_row(*i) == Some(BattleRow::Front))
-        .map(|(i, u)| {
-            let share = if total > 0. { power(u.id) / total } else { 0. };
-            let mut score = 1000. * (60. + 40. * share);
-            if team.form_ids.get(&u.id) == Some(&141302) {
-                score *= 0.5;
-            }
-            if grid && scene.line_slot(i) == Some(0) {
-                score += 1_000_000.;
-            }
-            (u.id, score)
-        })
-        .collect();
+        .any(|t| t.id == Some(200402) && t.active_threshold >= 2);
     scene.target_other_character(SKILL, true);
-    scene.set_ally_target(SKILL.name(), Some(weights));
-    scene.ally_score_modifier(SKILL, MERIT, 0.1, 1.);
+    set_merit_targets(scene, team, |_, slot, base| {
+        if grid && slot == Some(0) {
+            base + 1_000_000.
+        } else {
+            base
+        }
+    });
 }
 
 /// 登记后台行动速度、星魂增益和自动战技。

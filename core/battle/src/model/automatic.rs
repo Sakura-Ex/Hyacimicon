@@ -73,6 +73,12 @@ pub struct AutoProfile {
     pub energy_carry: std::collections::BTreeMap<super::UnitId, f64>,
     /// 正式选敌时读取目标优先级状态的动作名。
     pub priority_attacks: BTreeSet<String>,
+    /// 按动作登记的选敌加分。命中的规则逐项累加，省略时沿用原始评分。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub enemy_bonuses: std::collections::BTreeMap<String, Vec<AutoTargetBonus>>,
     /// 敌方存在保留行动延后标记时，变身自动策略跳过的拉条动作。
     pub advance_enemies: Option<String>,
     /// 选友权重表和友方 HighestScore 候选的额外随机分。
@@ -89,6 +95,38 @@ pub struct AutoProfile {
     pub ultimate_override: Option<(String, i32)>,
     /// 耗血强化战技、受影响的普攻、强化状态和状态内普攻的选敌评分。
     pub health_stance: Option<(String, String, String, super::BlastScoring)>,
+}
+
+/// 当前候选满足全部条件时，按敌人强度叠加一次分值。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct AutoTargetBonus {
+    /// 所有条件取交集。空列表表示始终加分。
+    pub conditions: Vec<AutoTargetCheck>,
+    /// 普通、精英、首领三个强度档的加分。
+    pub by_rank: [u16; 3],
+}
+
+/// 按施放者的局部变量和当前候选状态判断单项选敌条件。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AutoTargetCheck {
+    /// 施放者的指定变量严格小于阈值。
+    ActorBelow(crate::variables::VariableId, u8),
+    /// 施放者的指定变量达到阈值。
+    ActorAtLeast(crate::variables::VariableId, u8),
+    /// 候选剩余韧性大于零且不超过给定值。
+    PositiveToughnessAtMost(u16),
+    /// 候选对本次攻击属性的弱点判定符合给定值。
+    Weakness(bool),
+    /// 候选没有个人或队伍锁韧。
+    Unlocked,
+    /// 候选的弱点击破状态符合给定值。
+    Broken(bool),
+    /// 候选持有由本次施放者施加的指定标记。
+    OwnMark,
 }
 
 /// 状态对自动选敌的影响。多个同类状态只计一次。
