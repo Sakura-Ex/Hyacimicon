@@ -275,15 +275,20 @@ impl<'a> UltimateBalance<'a> {
         value: f64,
         promoted: impl FnOnce() -> bool,
     ) -> f64 {
+        value.clamp(0., self.current_maximum(unit, promoted))
+    }
+    pub(super) fn current_maximum(
+        &self,
+        unit: &CombatUnit<'_>,
+        promoted: impl FnOnce() -> bool,
+    ) -> f64 {
         let max = self
             .promoted_maximum
             .filter(|_| promoted())
             .unwrap_or(self.maximum);
-        let max = self
-            .overflow
+        self.overflow
             .filter(|(id, _)| unit.modifiers.contains(*id))
-            .map_or(max, |(_, capacity)| max.max(capacity));
-        value.clamp(0., max)
+            .map_or(max, |(_, capacity)| max.max(capacity))
     }
 
     /// 仅在通过门槛检查后调用一次。无费用的终结技由角色效果决定何时清算。

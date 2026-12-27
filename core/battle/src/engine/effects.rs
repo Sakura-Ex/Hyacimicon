@@ -1772,9 +1772,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let amount = self.evaluate(actor, amount)?;
                 self.change_ultimate_resource(actor, action, target, amount)?;
             }
-            Effect::ActivateUltimate { target } => {
+            Effect::ActivateUltimate { target } | Effect::FillUltimate { target } => {
+                let fill = matches!(effect, Effect::FillUltimate { .. });
                 self.for_each_effect_target(actor, action, target, |state, recipient| {
-                    state.activate_ultimate( actor, recipient, action)
+                    state.activate_ultimate(fill, actor, recipient, action)
                 })?;
             }
             Effect::RecoverSkillPoints {

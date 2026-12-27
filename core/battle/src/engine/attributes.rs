@@ -366,6 +366,13 @@ impl<F: DamageFormula> State<'_, F> {
                         .find(|m| m.state.id == id && m.state.source == owner && !m.shared())
                         .map_or(0., |m| f64::from(m.state.stacks)))
                 }
+                TargetValue::MaxUltimateResource(target) => {
+                    let id = self.expression_target(owner, target)?;
+                    let unit = &self.units[id.index()];
+                    unit.ultimate_resource
+                        .map(|b| b.current_maximum(unit, || self.elation_promoted(id)))
+                        .ok_or_else(|| "target has no ultimate resource".to_owned())
+                }
                 TargetValue::UltimateResource(target) => {
                     let unit = &self.units[self.expression_target(owner, target)?.index()];
                     unit.ultimate_resource

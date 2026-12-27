@@ -813,6 +813,8 @@ pub enum Effect {
     /// 有专属资源时补至当前施放门槛，其余目标补满普通能量。
     /// 保留超额余额，施放仍须满足角色形态和状态限制。
     ActivateUltimate { target: Target },
+    /// 补满目标的当前专属终结技资源，普通能量角色沿用激活终结技的回能规则。
+    FillUltimate { target: Target },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
         amount: crate::expression::Expression,

@@ -140,3 +140,72 @@ fn distance_lock_allows_only_self_advance() {
     ));
     close(simulate(&s, 1).unwrap().elapsed_av, 70.);
 }
+#[test]
+fn fill_respects_maximum_above_cost() {
+    for (effect, value) in [
+        (
+            Effect::ActivateUltimate {
+                target: Target::SelfUnit,
+            },
+            6.,
+        ),
+        (
+            Effect::FillUltimate {
+                target: Target::SelfUnit,
+            },
+            10.,
+        ),
+    ] {
+        let mut s = scenario(
+            vec![unit(UnitId(0), 100.)],
+            vec![vec![unit(UnitId(1), 10.)]],
+        );
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::Ultimate,
+            ..action("burst", vec![damage(1., Target::AbilityTarget)])
+        });
+        s.mechanics
+            .resources
+            .insert(UnitId(0), ResourceDefinition::paid(2., 10., 6.));
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![
+                effect,
+                Effect::DynamicEnergy {
+                    target: Target::SelfUnit,
+                    amount: battle_core::expression::Expression::TargetMaxUltimateResource {
+                        target: Target::SelfUnit,
+                    },
+                },
+            ],
+        ));
+        s.max_actions = 1;
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).ultimate_resource.unwrap(), value - 6.);
+        close(state(&r, UnitId(0)).energy, 10.);
+    }
+}
+#[test]
+fn fill_uses_normal_energy_when_there_is_no_special_balance() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 10.)]],
+    );
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("burst", vec![damage(75., Target::AbilityTarget)])
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![Effect::FillUltimate {
+            target: Target::SelfUnit,
+        }],
+    ));
+    s.max_actions = 1;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 925.);
+    close(r.elapsed_av, 0.);
+}

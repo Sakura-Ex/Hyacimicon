@@ -147,13 +147,18 @@ impl<F: DamageFormula> State<'_, F> {
     /// 补到当前形态的施放门槛。已达门槛时保留余额和已有奖励。
     pub(super) fn activate_ultimate(
         &mut self,
+        fill: bool,
         actor: UnitId,
         recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<(), String> {
         let unit = &self.units[recipient.index()];
         if let Some(balance) = unit.ultimate_resource {
-            let threshold = balance.threshold(unit);
+            let threshold = if fill {
+                balance.current_maximum(unit, || self.elation_promoted(recipient))
+            } else {
+                balance.threshold(unit)
+            };
             if balance.amount(unit) < threshold {
                 self.write_ultimate_resource(actor, recipient, action, threshold)?;
             }

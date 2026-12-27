@@ -341,3 +341,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ### 行动条变更来源
 
 `Permission::ExternalAdvance` 拒绝其他单位发起的行动提前与立即就绪，保留本人提前。`ReceiveDelay` 拒绝行动延后。两者可以组合，解除后按当前距离继续结算。自然计时由原有时间轴权限控制。
+
+### 终结技资源上限
+
+`TargetMaxUltimateResource` 读取专属资源当前上限，包含提拔和状态扩容。`FillUltimate` 补至这个上限，`ActivateUltimate` 补至施放门槛。两者在普通能量角色上都沿用补满能量的流程。

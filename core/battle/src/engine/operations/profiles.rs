@@ -16,6 +16,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::RegenerateEnergy { target, .. }
         | Effect::UltimateResource { target, .. }
         | Effect::ActivateUltimate { target }
+        | Effect::FillUltimate { target }
         | Effect::Speed { target, .. }
         | Effect::MakeTargetReady { target }
         | Effect::Advance { target, .. }

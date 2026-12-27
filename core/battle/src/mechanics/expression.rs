@@ -101,7 +101,12 @@ pub enum Expression {
         /// 读取当前值、上限或累计量。
         field: TargetHealthField,
     },
-    /// 读取专属终结技资源余额，目标未配置该资源时返回错误。
+    /// 读取当前专属终结技资源上限，包含提拔和状态扩容，目标未配置该资源时返回错误。
+    TargetMaxUltimateResource {
+        /// 资源所属的绑定单位。
+        target: Target,
+    },
+    /// 读取目标当前持有的专属终结技资源。
     TargetUltimateResource {
         /// 资源所属的绑定单位。
         target: Target,
@@ -369,6 +374,7 @@ pub(crate) enum TargetValue<'a> {
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
     UltimateResource(Target),
+    MaxUltimateResource(Target),
     Energy(Target),
     MaxEnergy(Target),
     Instance(Target),
@@ -620,6 +626,9 @@ impl Expression {
                 exclude_self: *exclude_self,
                 front_only: *front_only,
             })?,
+            Self::TargetMaxUltimateResource { target } => {
+                target_value(TargetValue::MaxUltimateResource(*target))?
+            }
             Self::TargetUltimateResource { target } => {
                 target_value(TargetValue::UltimateResource(*target))?
             }
