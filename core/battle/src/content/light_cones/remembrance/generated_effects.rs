@@ -28,8 +28,45 @@ pub mod shadowburn {
 }
 
 /// 溯忆（20022）。
-#[path = "reminiscence/generated_effects.rs"]
-pub mod reminiscence;
+pub mod reminiscence {
+    use crate::light_cones::support::*;
+
+    /// 溯忆。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn wearer_stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 溯忆。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn sprite_stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 溯忆。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank] * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let limit = ticks(wearer_stack_limit(rank, [])?)?;
+        let amount = damage_bonus(rank, [1.])?;
+        let rule = move |r: &mut Register<'_>| {
+            layers(
+                r,
+                "memory",
+                limit,
+                None,
+                separate(vec![constant(P::DamageBonus, amount)]),
+            )
+        };
+        Some(vec![
+            sprite_event(E::TurnStart, move |r| Ok(both(rule(r)?))),
+            sprite_event(E::MemospriteExit, move |r| Ok(vec![revoke(rule(r)?)])),
+        ])
+    }
+}
 
 /// 胜利只在朝夕间（21050）。
 pub mod victory_in_a_blink {

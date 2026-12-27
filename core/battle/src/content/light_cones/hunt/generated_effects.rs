@@ -634,8 +634,100 @@ pub mod worrisome_blissful {
 }
 
 /// 纯粹思维的洗礼（23020）。
-#[path = "baptism_of_pure_thought/generated_effects.rs"]
-pub mod baptism_of_pure_thought;
+pub mod baptism_of_pure_thought {
+    use crate::light_cones::support::*;
+
+    /// 纯粹思维的洗礼。按 `[debuff_limit]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn cap_threshold(level: u8, [debuff_limit]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(debuff_limit)
+    }
+
+    /// 纯粹思维的洗礼。按 `[debuff_limit]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn capped_count(level: u8, [debuff_limit]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(debuff_limit)
+    }
+
+    /// 纯粹思维的洗礼。按 `[crit_damage_per_debuff, debuff_count]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_bonus(
+        level: u8,
+        [crit_damage_per_debuff, debuff_count]: [f64; 2],
+    ) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage_per_debuff * debuff_count)
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.36_f64, 0.42_f64, 0.48_f64, 0.54_f64, 0.6_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_ratio(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.36_f64, 0.42_f64, 0.48_f64, 0.54_f64, 0.6_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn defense_ignore(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64, 0.4_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。按 `[ignore_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_defense_penalty(level: u8, [ignore_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(-ignore_ratio)
+    }
+
+    /// 纯粹思维的洗礼。按 `[damage_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, [damage_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(damage_ratio)
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_per_debuff(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.08_f64, 0.09_f64, 0.1_f64, 0.11_f64, 0.12_f64][rank])
+    }
+
+    /// 纯粹思维的洗礼。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn debuff_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            passive(vec![hit_change(
+                HitFilter::Any,
+                debuffs(u8::try_from(ticks(debuff_limit(rank, [])?)?).ok()?),
+                HitStat::CritDamage,
+                crit_damage_per_debuff(rank, [])?,
+            )]),
+            timed(
+                E::AttackStart,
+                kind(Act::Ultimate),
+                "disputation",
+                SelfUnit,
+                ticks(duration_turns(rank, [])?)?,
+                vec![
+                    constant(P::DamageBonus, damage_ratio(rank, [])?),
+                    pierce(INSERT, defense_ignore(rank, [])?),
+                ],
+            ),
+        ])
+    }
+}
 
 /// 驶向第二次生命（23027）。
 pub mod sailing_towards_a_second_life {
@@ -697,8 +789,74 @@ pub mod sailing_towards_a_second_life {
 }
 
 /// 我将，巡征追猎（23031）。
-#[path = "i_venture_forth_to_hunt/generated_effects.rs"]
-pub mod i_venture_forth_to_hunt;
+pub mod i_venture_forth_to_hunt {
+    use crate::light_cones::support::*;
+
+    /// 我将，巡征追猎。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 我将，巡征追猎。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stored_stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 我将，巡征追猎。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_defense_penalty(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite((-[0.27_f64, 0.3_f64, 0.33_f64, 0.36_f64, 0.39_f64][rank]) * stacks)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        const AMOUNT: &str = "cone.23031.layers";
+        const ADDED: &str = "cone.23031.added";
+        let max = ticks(stack_limit(rank, [])?)?;
+        let ignore = -(ultimate_defense_penalty(rank, [1.])?);
+        let rule = move |r: &mut Register<'_>| {
+            r(
+                "stream",
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: max,
+                    lifetime: None,
+                    properties: vec![pierce(ULTIMATE, ignore)],
+                },
+                None,
+            )
+        };
+        Some(vec![
+            effect(E::AttackStart, None, put(ADDED, 0.)),
+            on(E::BeforeDamage, move |r| {
+                let id = rule(r)?;
+                Ok(vec![when(
+                    all(vec![hit(AttackType::Insert), is(ADDED, 0.)]),
+                    vec![
+                        put(ADDED, 1.),
+                        add_stacks(id.clone(), SelfUnit, sum(stacks(&id, SelfUnit), num(1.))),
+                    ],
+                )])
+            }),
+            on(E::TurnEnd, move |r| {
+                let id = rule(r)?;
+                Ok(vec![
+                    save(AMOUNT, stacks(&id, SelfUnit)),
+                    either(
+                        compare(value(AMOUNT), Comparison::Greater, num(1.)),
+                        vec![add_stacks(
+                            id.clone(),
+                            SelfUnit,
+                            diff(value(AMOUNT), num(1.)),
+                        )],
+                        vec![remove(&id, SelfUnit)],
+                    ),
+                ])
+            }),
+        ])
+    }
+}
 
 /// 理想燃烧的地狱（23046）。
 pub mod the_hell_where_ideals_burn {

@@ -573,8 +573,112 @@ pub mod she_already_shut_her_eyes {
 pub mod inherently_unjust_destiny;
 
 /// 纵然山河万程（23051）。
-#[path = "though_worlds_apart/generated_effects.rs"]
-pub mod though_worlds_apart;
+pub mod though_worlds_apart {
+    use crate::light_cones::support::*;
+
+    /// 纵然山河万程。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64)
+    }
+
+    /// 纵然山河万程。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn base_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.24_f64, 0.3_f64, 0.36_f64, 0.42_f64, 0.48_f64][rank])
+    }
+
+    /// 纵然山河万程。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn extra_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 纵然山河万程。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn team_healing(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.1_f64, 0.125_f64, 0.15_f64, 0.175_f64, 0.2_f64][rank])
+    }
+
+    /// 纵然山河万程。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn lowest_ally_healing(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.1_f64, 0.125_f64, 0.15_f64, 0.175_f64, 0.2_f64][rank])
+    }
+
+    /// 纵然山河万程。按 `[base_damage, extra_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn enhanced_damage(level: u8, [base_damage, extra_damage]: [f64; 2]) -> Option<f64> {
+        rank_index(level)?;
+        finite(base_damage + extra_damage)
+    }
+
+    /// 纵然山河万程。按 `[base_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn normal_damage(level: u8, [base_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(base_damage)
+    }
+
+    /// 纵然山河万程。按 `[damage_ratio]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn damage_bonus(level: u8, [damage_ratio]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(damage_ratio)
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let duration = ticks(duration_turns(rank, [])?)?;
+        let base = base_damage(rank, [])?;
+        let extra = extra_damage(rank, [])?;
+        let heal = team_healing(rank, [])?;
+        let lowest = lowest_ally_healing(rank, [])?;
+        Some(vec![on(E::BeforeSkillUse, move |r| {
+            let id = define(
+                r,
+                "guard",
+                turns(duration),
+                vec![constant(P::DamageBonus, base)],
+            )?;
+            let more = define(
+                r,
+                "summoner",
+                turns(duration),
+                vec![constant(P::DamageBonus, extra)],
+            )?;
+            Ok(vec![when(
+                cast(Act::Ultimate),
+                vec![
+                    team(vec![
+                        activate(id, ContextTarget),
+                        when(
+                            Condition::HasSummon {
+                                target: ContextTarget,
+                            },
+                            vec![activate(more, ContextTarget)],
+                        ),
+                    ]),
+                    Effect::Heal {
+                        scale: Scale::Attack,
+                        ratio: heal,
+                        flat: 0.,
+                        target: AllAllies,
+                    },
+                    Effect::WithTargets {
+                        selection: TargetSelection {
+                            order: TargetOrder::LowestHp,
+                            count: Some(1),
+                            ..TargetSelection::new(TargetSide::Friendly)
+                        },
+                        effects: vec![Effect::Heal {
+                            scale: Scale::Attack,
+                            ratio: lowest,
+                            flat: 0.,
+                            target: ContextTarget,
+                        }],
+                    },
+                ],
+            )])
+        })])
+    }
+}
 
 /// 记忆的质料（24002）。
 #[path = "texture_of_memories/generated_effects.rs"]

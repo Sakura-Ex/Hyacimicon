@@ -538,10 +538,7 @@ pub mod past_self_in_mirror {
                 "team",
                 AllAllies,
                 ticks(duration_turns(rank, [])?)?,
-                vec![constant(
-                    P::Bonus(Attribute::DamageBonus),
-                    team_damage(rank, [])?,
-                )],
+                vec![constant(P::DamageBonus, team_damage(rank, [])?)],
             ),
             effect(
                 E::ActionEnd,

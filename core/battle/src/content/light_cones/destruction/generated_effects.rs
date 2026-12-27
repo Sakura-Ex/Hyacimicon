@@ -862,10 +862,7 @@ pub mod on_the_fall_of_an_aeon {
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
         let turns_left = ticks(break_duration(rank, [])?)?;
-        let damage = constant(
-            P::Bonus(Attribute::DamageBonus),
-            break_damage_bonus(rank, [])?,
-        );
+        let damage = constant(P::DamageBonus, break_damage_bonus(rank, [])?);
         Some(vec![
             listen(
                 E::AttackStart,
