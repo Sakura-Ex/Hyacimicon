@@ -287,3 +287,52 @@ fn explicitly_selected_reserve_returns_with_a_new_instance() {
     assert!(!state(&r, UnitId(2)).alive);
     assert!(state(&r, UnitId(3)).alive);
 }
+
+#[test]
+fn replacement_uses_the_vacated_slot_and_each_defeat_gets_a_new_identity() {
+    use EnemyPlacement::*;
+    let mut s = mixed_reserves(vec![
+        deploy(0, First),
+        deploy(1, AfterCaster),
+        deploy(2, Last),
+    ]);
+    s.allies[0].actions = vec![action(
+        "middle",
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Slot {
+                    row: BattleRow::Front,
+                    slot: 2,
+                },
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(5000., Target::ContextTarget)],
+        }],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(5).into()),
+        ..Trigger::new(
+            UnitId(1),
+            BattleEvent::EnemyDefeated,
+            vec![deploy(1, Vacated)],
+        )
+    });
+    s.max_actions = 12;
+    s.max_av = 224.;
+    let r = simulate(&s, 7).unwrap();
+    assert!(!state(&r, UnitId(5)).alive);
+    assert!(!state(&r, UnitId(7)).alive);
+    assert!(state(&r, UnitId(8)).alive);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [4, 1, 8, 2, 6].map(|i| Some(UnitId(i)))
+    );
+}
+
+#[test]
+fn vacated_position_requires_a_departing_enemy() {
+    let s = mixed_reserves(vec![deploy(0, EnemyPlacement::Vacated)]);
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("vacated enemy position"));
+}

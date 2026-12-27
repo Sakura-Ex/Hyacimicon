@@ -329,6 +329,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EnemyPlacement::AfterCaster => rank + 1,
             EnemyPlacement::NearestEnd if rank * 2 + 1 < lineup.len() => 0,
             EnemyPlacement::NearestEnd => lineup.len(),
+            EnemyPlacement::Vacated => {
+                let old = self
+                    .event
+                    .target
+                    .filter(|&i| {
+                        self.field.side(false).contains(&i) && !self.occupies_enemy_slot(i)
+                    })
+                    .ok_or("missing vacated enemy position")?;
+                let Some(BattlePosition::Line { slot, .. }) = self.units[old.index()].position
+                else {
+                    return Err("missing vacated enemy position".into());
+                };
+                lineup.partition_point(|i| matches!(self.units[i.index()].position, Some(BattlePosition::Line { slot: n,.. }) if n < slot))
+            }
         };
         let position = |slot| BattlePosition::Line {
             row: BattleRow::Front,
