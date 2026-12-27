@@ -507,3 +507,90 @@ fn global_event_has_no_damage_amount() {
         .unwrap_err()
         .contains("requires damage context"));
 }
+
+#[test]
+fn owner_and_global_turn_limits_include_opening_and_reset_independently() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 2.)]],
+    );
+    s.max_actions = 2;
+    for owner in [UnitId(0), UnitId(1)] {
+        for event in [BattleEvent::BattleStart, BattleEvent::TurnStart] {
+            s.mechanics.triggers.push(Trigger::new(
+                owner,
+                event,
+                vec![
+                    limited(LimitScope::UntilTurnEnd, reward(1.)),
+                    limited(LimitScope::OwnerTurn, reward(10.)),
+                ],
+            ));
+        }
+    }
+    let r = simulate(&s, 42).unwrap();
+    // 开场两人各获 11。首回合只有行动者的个人计数重置，第二回合两人都重置全局计数。
+    close(state(&r, UnitId(0)).energy, 32.);
+    close(state(&r, UnitId(1)).energy, 12.);
+}
+
+#[test]
+fn completed_attack_checks_only_hit_enemies_once() {
+    use battle_core::modifiers::{ModifierDefinition, Property, PropertyChange, StackMode};
+    for (broken, down, expected) in [
+        (false, false, 0.),
+        (true, false, 1.),
+        (false, true, 10.),
+        (true, true, 11.),
+    ] {
+        let mut s = scenario(
+            vec![unit(UnitId(0), 100.)],
+            vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 2.)]],
+        );
+        s.max_actions = 1;
+        for target in &mut s.waves[0] {
+            target.stats.toughness_broken = broken;
+        }
+        let mut effects = vec![];
+        if down {
+            s.mechanics.modifier_definitions.insert(
+                "def".into(),
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    properties: vec![PropertyChange {
+                        property: Property::DefenseReductionTaken,
+                        value: Expression::Constant { value: 0.1 },
+                    }],
+                },
+            );
+            effects.push(Effect::AddModifier {
+                id: "def".into(),
+                stacks: Expression::Constant { value: 1. },
+                target: Target::AllEnemies,
+            });
+        }
+        effects.push(Effect::AttackInstance {
+            effects: vec![damage(1., Target::AllEnemies); 2],
+        });
+        s.allies[0].actions = vec![action("test", effects)];
+        for (condition, amount) in [
+            (Condition::AttackHitBrokenEnemy, 1.),
+            (Condition::AttackHitDefenseDownEnemy, 10.),
+        ] {
+            s.mechanics.triggers.push(Trigger::new(
+                UnitId(0),
+                BattleEvent::AttackCompleted,
+                vec![Effect::Conditional {
+                    condition,
+                    then_effects: vec![reward(amount)],
+                    else_effects: vec![],
+                }],
+            ));
+        }
+        close(
+            state(&simulate(&s, 42).unwrap(), UnitId(0)).energy,
+            expected,
+        );
+    }
+}

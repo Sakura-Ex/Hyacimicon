@@ -85,6 +85,76 @@ fn quantum(ratio: f64) -> Effect {
 }
 
 #[test]
+fn only_the_caster_receives_basic_skill_and_assist_bonuses() {
+    use battle_core::modifiers::{
+        HitFilter, HitStat, ModifierDefinition, Property, PropertyChange, StackMode,
+    };
+    let attacks = HitFilter::Attacks {
+        basic: true,
+        skill: true,
+        ultimate: false,
+        insert: false,
+    };
+    for (kind, filter, partner_damage) in [
+        (ActionKind::Basic, HitFilter::Any, 300.),
+        (ActionKind::Basic, attacks, 200.),
+        (ActionKind::Skill, attacks, 200.),
+        (ActionKind::Skill, HitFilter::Assist, 200.),
+    ] {
+        let buff = Effect::AddModifier {
+            id: "cast_bonus".into(),
+            target: Target::SelfUnit,
+            stacks: Expression::Constant { value: 1. },
+        };
+        let mut s = joint(vec![
+            buff.clone(),
+            Effect::AttackInstance {
+                effects: vec![damage(100., Target::AbilityTarget)],
+            },
+            linked(vec![damage(200., Target::AbilityTarget)]),
+        ]);
+        s.allies[0].actions[0].kind = kind;
+        if filter == HitFilter::Assist {
+            s.mechanics.assist_skills.insert(
+                UnitId(0),
+                AssistSkill {
+                    action: "joint".into(),
+                    charges: "charges".into(),
+                    flag_turns: "flag".into(),
+                    self_use: "self".into(),
+                    partner_index: "partner".into(),
+                    self_free: true,
+                    ..Default::default()
+                },
+            );
+        }
+        s.mechanics.modifier_definitions.insert(
+            "cast_bonus".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::HitBonus {
+                        filter,
+                        stat: HitStat::Damage,
+                    },
+                    value: Expression::Constant { value: 0.5 },
+                }],
+            },
+        );
+        s.mechanics.triggers.push(hook(
+            UnitId(2),
+            BattleEvent::MemospriteEnter,
+            Some(UnitId(2)),
+            vec![buff],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).hp, 1000. - 150. - partner_damage);
+    }
+}
+
+#[test]
 fn castorice_joint_skill_pays_once_and_uses_the_casters_max_hp_for_both_sources() {
     // characters-034，前台 1407020901「骸爪，冥龙之环拥」。按队员身份扣血，排除死龙。
     let mut effects: Vec<_> = (0..2)

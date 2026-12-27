@@ -48,7 +48,11 @@ impl<'a, 'i> References<'a, 'i> {
         let m = &s.mechanics;
         for definition in m.modifier_definitions.values() {
             for change in &definition.properties {
-                refs.expression(&change.value);
+                if matches!(change.property, crate::modifiers::Property::HitBonus { .. }) {
+                    change.value.validate_hit()?;
+                } else {
+                    refs.expression(&change.value);
+                }
             }
         }
         for u in s.allies.iter().chain(s.waves.iter().flatten()) {
@@ -166,7 +170,8 @@ impl<'a, 'i> References<'a, 'i> {
             | Multiply { left, right }
             | Divide { left, right }
             | Minimum { left, right }
-            | Maximum { left, right } => {
+            | Maximum { left, right }
+            | Test { left, right, .. } => {
                 self.expression(left);
                 self.expression(right);
             }
@@ -216,6 +221,8 @@ impl<'a, 'i> References<'a, 'i> {
             match e {
                 EventSourceTrueDamage { amount: value, .. }
                 | TrueDamage { amount: value, .. }
+                | DerivedDamage { amount: value, .. }
+                | SkillPointCapacity { amount: value, .. }
                 | DynamicChance {
                     probability: value, ..
                 }

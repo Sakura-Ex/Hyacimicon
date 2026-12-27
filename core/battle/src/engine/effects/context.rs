@@ -16,6 +16,7 @@ pub(in crate::engine) struct DamageReport {
     pub shared: bool,
     /// 供伤后监听者识别灼烧，包括多种状态共用的持续伤害。
     pub burn: bool,
+    pub break_damage: bool,
     pub counts_as_hit: bool,
     pub dot_element: Option<Element>,
     pub attack_type: Option<(AttackType, Option<AttackType>)>,
@@ -28,6 +29,11 @@ pub(in crate::engine) enum EventResult {
     None,
     Attack(state::AttackSnapshot),
     Received(Option<state::AttackSnapshot>, f64),
+    PendingDamage {
+        snapshot: Option<state::AttackSnapshot>,
+        kind: Option<(AttackType, Option<AttackType>)>,
+        additional: bool,
+    },
     Damage(DamageReport),
     Resource(f64),
     Punchlines {
@@ -69,6 +75,7 @@ impl EventContext {
         match self.change {
             EventResult::Attack(snapshot) => Some(snapshot),
             EventResult::Received(snapshot, _) => snapshot,
+            EventResult::PendingDamage { snapshot, .. } => snapshot,
             EventResult::Damage(report) => report.attack,
             _ => None,
         }
@@ -135,7 +142,24 @@ impl EventContext {
         }
     }
 
+    pub(in crate::engine) fn hit_type(&self) -> Option<(AttackType, Option<AttackType>)> {
+        match self.change {
+            EventResult::PendingDamage { kind, .. } => kind,
+            _ => self.damage().and_then(|d| d.attack_type),
+        }
+    }
+
     pub(in crate::engine) fn matches(&self, actor: UnitId, flag: EventFlag) -> bool {
+        if let EventResult::PendingDamage {
+            kind, additional, ..
+        } = self.change
+        {
+            match flag {
+                EventFlag::BreakDamage => return kind.is_none(),
+                EventFlag::AdditionalDamage => return additional,
+                _ => {}
+            }
+        }
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),
@@ -144,6 +168,7 @@ impl EventContext {
             EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),
             EventFlag::AdditionalDamage => self.damage().is_some_and(|d| d.additional),
             EventFlag::JointAttack => self.damage().is_some_and(|d| d.joint),
+            EventFlag::BreakDamage => self.damage().is_some_and(|d| d.break_damage),
             EventFlag::BurnDamage => self
                 .damage()
                 .is_some_and(|d| d.burn || d.dot_element == Some(Element::Fire)),
@@ -157,12 +182,14 @@ impl EventContext {
 pub(in crate::engine) struct EventLimits {
     action: Vec<(Source, u32, u32)>,
     turn: Vec<(Source, u32, u32)>,
+    until_end: Vec<(Source, u32, u32)>,
+    owner_turn: Vec<(Source, u32, u32)>,
     in_action: bool,
     in_turn: bool,
 }
 
 impl EventLimits {
-    pub(super) fn boundary(&mut self, event: BattleEvent) {
+    pub(super) fn boundary(&mut self, event: BattleEvent, subject: Option<Source>) {
         match event {
             BattleEvent::ActionStart => {
                 self.action.clear();
@@ -170,10 +197,15 @@ impl EventLimits {
             }
             BattleEvent::ActionEnd => self.in_action = false,
             BattleEvent::TurnStart => {
+                self.owner_turn
+                    .retain(|(owner, _, _)| Some(*owner) != subject);
                 self.turn.clear();
                 self.in_turn = true;
             }
-            BattleEvent::TurnEnd => self.in_turn = false,
+            BattleEvent::TurnEnd => {
+                self.in_turn = false;
+                self.until_end.clear();
+            }
             _ => {}
         }
     }
@@ -189,6 +221,8 @@ impl EventLimits {
             return Err("limited effect requires positive max_uses".into());
         }
         let counts = match scope {
+            LimitScope::UntilTurnEnd => &mut self.until_end,
+            LimitScope::OwnerTurn => &mut self.owner_turn,
             LimitScope::Action if self.in_action => &mut self.action,
             LimitScope::NaturalTurn if self.in_turn => &mut self.turn,
             _ => return Ok(false),

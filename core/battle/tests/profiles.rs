@@ -1,0 +1,403 @@
+//! 队伍资料、技能范围和共享战技点的构建与回放约束。
+use crate::common::{action, close, scenario, state, unit};
+use battle_core::{
+    elements::Element,
+    engine::simulate,
+    expression::{Expression as X, FieldValue},
+    model::*,
+};
+
+fn num(value: f64) -> X {
+    X::Constant { value }
+}
+fn restore(amount: f64) -> Effect {
+    Effect::SkillPoints {
+        amount: num(amount),
+    }
+}
+fn capacity(group: u32, n: f64) -> Effect {
+    Effect::SkillPointCapacity {
+        group,
+        amount: num(n),
+    }
+}
+fn energy(amount: X) -> Effect {
+    Effect::DynamicEnergy {
+        amount,
+        target: Target::SelfUnit,
+    }
+}
+fn check(condition: Condition, amount: f64) -> Effect {
+    Effect::Conditional {
+        condition,
+        then_effects: vec![energy(num(amount))],
+        else_effects: vec![],
+    }
+}
+
+#[test]
+fn capacity_replaces_per_source_takes_group_maximum_and_clamps_on_withdrawal() {
+    let (a, b) = (UnitId(0), UnitId(1));
+    let mut s = scenario(
+        vec![unit(a, 100.), unit(b, 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::BattleStart,
+        vec![capacity(1, 2.), capacity(1, 3.), capacity(2, 1.)],
+    ));
+    s.mechanics.triggers.push(Trigger::new(
+        b,
+        BattleEvent::BattleStart,
+        vec![capacity(1, 2.)],
+    ));
+    s.allies[0].actions = vec![action(
+        "pay",
+        vec![
+            restore(12.),
+            energy(X::Field {
+                field: FieldValue::SkillPointCap,
+            }),
+            capacity(1, 0.),
+        ],
+    )];
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::SkillPointsRestored,
+        vec![energy(X::Event {
+            field: EventValue::ResourceAmount,
+        })],
+    ));
+    s.mechanics.triggers.push(Trigger::new(
+        b,
+        BattleEvent::SkillPointsGained,
+        vec![energy(X::Event {
+            field: EventValue::ResourceAmount,
+        })],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(r.ally_skill_points, 8);
+    close(state(&r, a).energy, 21.);
+    close(state(&r, b).energy, 9.);
+    s.allies[0].actions = vec![action("invalid", vec![capacity(3, 255.)])];
+    assert!(simulate(&s, 1).unwrap_err().contains("capacity overflow"));
+}
+
+#[test]
+fn identity_and_audience_queries_distinguish_friend_from_enemy_and_self() {
+    let (a, b) = (UnitId(0), UnitId(1));
+    let mut s = scenario(
+        vec![unit(a, 100.), unit(b, 90.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    let path = BattlePath::Hunt;
+    for id in [a, b] {
+        s.mechanics
+            .battle_profiles
+            .insert(id, BattleProfile::new(42, Some(path), Element::Ice));
+    }
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::BeforeSkillUse,
+        vec![
+            check(
+                Condition::SharesPath {
+                    target: Target::SelfUnit,
+                },
+                1.,
+            ),
+            check(
+                Condition::CombatElement {
+                    target: Target::SelfUnit,
+                    element: Element::Ice,
+                },
+                2.,
+            ),
+            check(
+                Condition::Audience {
+                    audience: SkillAudience::Team,
+                },
+                4.,
+            ),
+            check(
+                Condition::Audience {
+                    audience: SkillAudience::Caster,
+                },
+                8.,
+            ),
+            check(Condition::EnhancedBasic, 16.),
+            energy(X::Field {
+                field: FieldValue::PathCount(path),
+            }),
+        ],
+    ));
+    s.allies[0].actions = vec![action(
+        "assist",
+        vec![Effect::Energy {
+            amount: 1.,
+            target: Target::AllAllies,
+        }],
+    )];
+    close(state(&simulate(&s, 42).unwrap(), a).energy, 10.);
+    let profile = s.mechanics.battle_profiles.get_mut(&a).unwrap();
+    profile.enhanced_basics.push("assist".into());
+    profile
+        .audiences
+        .insert("assist".into(), SkillAudience::Caster);
+    close(state(&simulate(&s, 42).unwrap(), a).energy, 30.);
+    s.mechanics.battle_profiles.get_mut(&b).unwrap().path = None;
+    close(state(&simulate(&s, 42).unwrap(), a).energy, 28.);
+}
+
+#[test]
+fn next_action_ranks_by_remaining_distance_over_speed_after_a_shift() {
+    let (a, b, c, d) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
+    let mut s = scenario(
+        vec![unit(a, 120.), unit(b, 90.), unit(c, 70.)],
+        vec![vec![unit(d, 1.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "choose",
+        vec![
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::Ally(c),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Advance {
+                    fraction: 0.4,
+                    target: Target::ContextTarget,
+                }],
+            },
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    exclude_self: true,
+                    count: Some(1),
+                    order: TargetOrder::NextAction,
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Energy {
+                    amount: 7.,
+                    target: Target::ContextTarget,
+                }],
+            },
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, b).energy, 0.);
+    close(state(&r, c).energy, 7.);
+}
+
+#[test]
+fn summon_uses_its_own_audience_and_never_inherits_the_owners_basic_slot() {
+    let owner = UnitId(0);
+    let mut s = scenario(vec![unit(owner, 50.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    let mut profile = BattleProfile::new(1, None, Element::Ice);
+    profile.enhanced_basics.push("shared".into());
+    profile
+        .audiences
+        .insert("shared".into(), SkillAudience::Team);
+    s.mechanics.battle_profiles.insert(owner, profile);
+    s.allies[0].actions[0].id = "shared".into();
+    let mut strike = action(
+        "shared",
+        vec![
+            check(
+                Condition::Audience {
+                    audience: SkillAudience::Team,
+                },
+                2.,
+            ),
+            check(Condition::EnhancedBasic, 4.),
+        ],
+    );
+    strike.kind = ActionKind::FollowUp;
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "summon".into(),
+        owner,
+        speed: 150.,
+        action: strike,
+    });
+    close(state(&simulate(&s, 42).unwrap(), owner).energy, 2.);
+}
+
+#[test]
+fn phase_replacement_rebinds_the_same_slot_to_the_new_basic() {
+    let (hero, boss) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(hero, 120.)], vec![vec![unit(boss, 100.)]]);
+    s.max_actions = 2;
+    s.allies[0].actions = vec![action(
+        "finish",
+        vec![crate::common::damage(5000., Target::AllEnemies)],
+    )];
+    let mut profile = BattleProfile::new(2, None, Element::Ice);
+    profile.enhanced_basics.push("second".into());
+    profile
+        .audiences
+        .insert("second".into(), SkillAudience::Team);
+    s.mechanics.battle_profiles.insert(boss, profile);
+    s.mechanics.enemy_phases.insert(
+        boss,
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: Some(vec![action(
+                "second",
+                vec![
+                    check(
+                        Condition::Audience {
+                            audience: SkillAudience::Team,
+                        },
+                        2.,
+                    ),
+                    check(Condition::EnhancedBasic, 4.),
+                ],
+            )]),
+            clear_modifiers: false,
+        }],
+    );
+    close(state(&simulate(&s, 42).unwrap(), boss).energy, 6.);
+}
+
+#[test]
+fn different_tables_do_not_reuse_the_same_slot_as_action_identity() {
+    let (hero, boss) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(hero, 100.)], vec![vec![unit(boss, 120.)]]);
+    s.max_actions = 3;
+    s.allies[0].actions = vec![action(
+        "strike",
+        vec![crate::common::damage(5000., Target::AllEnemies)],
+    )];
+    let identity = X::Field {
+        field: FieldValue::ActionIdentity,
+    };
+    s.mechanics
+        .dynamic_values
+        .insert(boss, [("prior".into(), 0.)].into());
+    s.waves[0][0].actions = vec![action(
+        "first",
+        vec![Effect::SetDynamicValue {
+            key: "prior".into(),
+            target: Target::SelfUnit,
+            value: identity.clone(),
+        }],
+    )];
+    let previous = X::Variable {
+        key: "prior".into(),
+    };
+    s.mechanics.enemy_phases.insert(
+        boss,
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            clear_modifiers: false,
+            actions: Some(vec![action(
+                "second",
+                vec![
+                    check(
+                        Condition::Compare {
+                            left: previous.clone(),
+                            comparison: Comparison::Greater,
+                            right: num(0.),
+                        },
+                        1.,
+                    ),
+                    check(
+                        Condition::Compare {
+                            left: previous,
+                            comparison: Comparison::NotEqual,
+                            right: identity,
+                        },
+                        2.,
+                    ),
+                ],
+            )]),
+        }],
+    );
+    close(state(&simulate(&s, 42).unwrap(), boss).energy, 3.);
+}
+
+#[test]
+fn skipped_summon_does_not_shift_other_action_profiles() {
+    let owner = UnitId(1);
+    let mut s = scenario(
+        vec![unit(UnitId(0), 50.), unit(owner, 50.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+    ];
+    s.mechanics.roster_only.insert(0);
+    let mut profile = BattleProfile::new(2, None, Element::Ice);
+    profile
+        .audiences
+        .insert("second".into(), SkillAudience::Team);
+    s.mechanics.battle_profiles.insert(owner, profile);
+    for (i, name) in ["first", "second"].into_iter().enumerate() {
+        let mut strike = action(
+            name,
+            vec![check(
+                Condition::Audience {
+                    audience: SkillAudience::Team,
+                },
+                2.,
+            )],
+        );
+        strike.kind = ActionKind::FollowUp;
+        s.mechanics.traditional_summons.push(TraditionalSummon {
+            id: name.into(),
+            owner: UnitId(i),
+            speed: 150.,
+            action: strike,
+        });
+    }
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.summon_axes.len(), 1);
+    close(state(&r, owner).energy, 2.);
+}
+
+#[test]
+fn next_action_skips_dormant_units_even_with_default_area() {
+    let (a, b) = (UnitId(0), UnitId(1));
+    let mut s = scenario(
+        vec![unit(a, 100.), unit(b, 200.)],
+        vec![vec![unit(UnitId(2), 90.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.inactive_turns.insert(b);
+    s.mechanics.triggers.push(Trigger::new(
+        a,
+        BattleEvent::BattleStart,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                count: Some(1),
+                order: TargetOrder::NextAction,
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![Effect::Energy {
+                amount: 7.,
+                target: Target::ContextTarget,
+            }],
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, a).energy, 7.);
+    close(state(&r, b).energy, 0.);
+    s.mechanics.inactive_turns.insert(a);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, a).energy, 0.);
+    close(state(&r, b).energy, 0.);
+}

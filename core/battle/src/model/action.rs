@@ -522,6 +522,18 @@ pub enum Effect {
         /// 本次暴击的额外伤害比例。
         crit_damage: f64,
     },
+    /// 由监听者计算固定基础量，交给指定来源按其战斗属性结算一笔附伤。
+    /// 保留外层的命中名单和段号，按 Pursued 分类。默认公式可暴击，其余公式跳过暴击。
+    DerivedDamage {
+        /// 存活的单一来源。未选中来源时跳过，不消耗随机数。
+        source: Target,
+        /// 在监听者与原目标上下文中求值的基础量。
+        amount: crate::expression::Expression,
+        /// 结算时使用的乘区组合。
+        final_formula: FinalFormulaType,
+        /// 按伤害来源的阵营选取接收者。
+        target: Target,
+    },
     /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
     AdditionalDamage {
         /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。
@@ -750,6 +762,11 @@ pub enum Effect {
     ActivateUltimate { target: Target },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
+        amount: crate::expression::Expression,
+    },
+    /// 设置来源对共享战技点上限的非负整数加值。零表示撤销，同组只取最大值。
+    SkillPointCapacity {
+        group: u32,
         amount: crate::expression::Expression,
     },
     /// 恢复共享战技点，将超出当前上限的部分累加至施放者的储备。
@@ -1153,7 +1170,7 @@ pub enum Effect {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 数值条件采用的比较运算。
@@ -1172,7 +1189,20 @@ pub enum Comparison {
     LessEqual,
 }
 
-#[derive(Clone, Debug)]
+impl Comparison {
+    pub(crate) fn test(self, left: f64, right: f64) -> bool {
+        match self {
+            Self::Equal => left == right,
+            Self::NotEqual => left != right,
+            Self::Less => left < right,
+            Self::LessEqual => left <= right,
+            Self::Greater => left > right,
+            Self::GreaterEqual => left >= right,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
     feature = "diagnostics",
@@ -1224,6 +1254,31 @@ pub enum Comparison {
 /// assert_eq!(result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap().energy, 15.);
 /// ```
 pub enum Condition {
+    /// 目标是当前持有者的忆灵。
+    OwnedSprite { target: Target },
+    /// 目标是任意在场忆灵。
+    IsSprite { target: Target },
+    /// 对比当前事件来源与绑定目标。独立轴没有单位实例时返回假。
+    SameUnit { left: Target, right: Target },
+    /// 目标是已登记的阵容角色。
+    IsCharacter { target: Target },
+    /// 匹配规则角色编号。
+    CharacterIs { target: Target, character: u32 },
+    /// 阵容中存在另一名同命途队员。
+    SharesPath { target: Target },
+    /// 登记的开战者。
+    IsOpener { target: Target },
+    /// 当前来源的战斗属性。
+    CombatElement {
+        target: Target,
+        element: crate::elements::Element,
+    },
+    /// 目标持有与效果来源战斗属性相同的弱点。
+    MatchesSourceWeakness { target: Target },
+    /// 当前动作的主要施放对象类型。
+    Audience { audience: SkillAudience },
+    /// 当前动作是场景确认的强化普攻。
+    EnhancedBasic,
     /// 单个绑定目标拥有存活忆灵或在场传统召唤轴。直接选中忆灵时也成立。
     HasSummon { target: Target },
     /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
@@ -1310,6 +1365,10 @@ pub enum Condition {
     TeamAttackHitEnemy,
     /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
     AttackIncludesFollowUp,
+    /// 本次攻击的命中名单中至少有一个处于弱点击破状态的敌人。
+    AttackHitBrokenEnemy,
+    /// 本次攻击的命中名单中至少有一个受到减防的敌人。
+    AttackHitDefenseDownEnemy,
     /// 当前命中属于追加攻击，包含同时视作追加攻击的其他动作。
     IncomingFollowUp,
     /// 当前自然回合由本单位名下的召唤物发起。
@@ -1401,6 +1460,12 @@ pub enum Condition {
     TeammateAttackHitModifier { id: String },
     /// 敌人当前血条已经归零，等待本次动作结束后转阶段，且仍持有指定状态。
     PhasingEnemyHasModifier { id: String },
+    /// 指定组内存在本地状态。组号对应 [crate::modifiers::StackMode::ReplaceGroup]。
+    HasModifierGroup { group: u32, target: Target },
+    /// 指定单体仍持有本监听者施加的持续伤害，包括击破状态和死亡结算中的原目标。
+    HasOwnDot { target: Target },
+    /// 当前施放的是所属单位登记的助战技。
+    AssistSkill,
     /// 检查目标是否持有指定状态。选取全体敌人时，任一可选敌人持有即成立。
     HasModifier {
         /// 所属对象的稳定标识。

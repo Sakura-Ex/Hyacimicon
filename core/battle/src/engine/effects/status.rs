@@ -2,6 +2,13 @@
 use super::*;
 use crate::{dynamic_scope::DynamicScope, expression::Expression, modifiers::ModifierDefinition};
 
+#[derive(Clone, Copy)]
+enum Removal {
+    BySource(Option<UnitId>),
+    /// 转移已排除治疗实例，互斥替换由调用方在写入后结算回能。
+    LocalSerial(u64),
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
     /// 等待转阶段的零血实例，因为下一阶段可以保留原实例的状态。
@@ -80,9 +87,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|p| {
                 !matches!(
                     p.property,
-                    Property::Conversion { .. }
+                    Property::HitBonus { .. }
+                        | Property::Conversion { .. }
+                        | Property::HolderConversion(_)
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
+                        | Property::FormulaDot(_)
                         | Property::BaseDamageDot(_)
                         | Property::CappedBleed { .. }
                 )
@@ -270,6 +280,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
+            let refund =
+                self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
                 std::mem::take(&mut values)
@@ -290,25 +302,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .dot_snapshot(key, actor)
                         .cloned()
                 };
-                Some(if let Some(mut snapshot) = prior {
-                    if let (
-                        Some(attacker),
-                        Expression::ScopedVariable {
-                            scope: DynamicScope::TaskTemplate,
-                            ..
-                        },
-                    ) = (&snapshot.attacker, &change.value)
-                    {
-                        snapshot.base_per_stack = Self::dot_base_per_stack(
-                            element,
-                            attacker.attack,
-                            self.evaluate(actor, &change.value)?,
-                        )?;
+                let refresh = matches!(
+                    change.value,
+                    Expression::ScopedVariable {
+                        scope: DynamicScope::TaskTemplate,
+                        ..
                     }
-                    snapshot
-                } else {
-                    let value = self.evaluate(actor, &change.value)?;
-                    if matches!(change.property, Property::BaseDamageDot(_)) {
+                );
+                Some(match prior {
+                    Some(snapshot) if !refresh || snapshot.attacker.is_none() => snapshot,
+                    _ if matches!(change.property, Property::BaseDamageDot(_)) => {
+                        let value = self.evaluate(actor, &change.value)?;
                         if !value.is_finite() || value < 0. {
                             return Err("invalid base DOT damage".into());
                         }
@@ -318,8 +322,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             base_per_stack: value,
                             attacker: None,
                         }
-                    } else {
-                        self.capture_dot(actor, element, value)?
+                    }
+                    prior if matches!(change.property, Property::FormulaDot(_)) => {
+                        let value = self.evaluate(actor, &change.value)?;
+                        let mut snapshot = match prior {
+                            Some(snapshot) => snapshot,
+                            None => self.capture_dot(actor, element, 0.)?,
+                        };
+                        snapshot.base_per_stack = Self::dot_base_per_stack(element, value, 1.)?;
+                        snapshot
+                    }
+                    Some(mut snapshot) => {
+                        if let Some(attacker) = &snapshot.attacker {
+                            snapshot.base_per_stack = Self::dot_base_per_stack(
+                                element,
+                                attacker.attack,
+                                self.evaluate(actor, &change.value)?,
+                            )?;
+                        }
+                        snapshot
+                    }
+                    None => {
+                        self.capture_dot(actor, element, self.evaluate(actor, &change.value)?)?
                     }
                 })
             } else {
@@ -394,6 +418,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(before) = weakness_before {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
+            }
+            if let Some((old, amount)) = refund {
+                self.grant_full_hp_energy(recipient, old, amount)?;
             }
             if summon.is_none()
                 && !entry.weaknesses.is_empty()
@@ -543,7 +570,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if targets.next().is_some() {
             return Err("modifier transfer requires a single recipient".into());
         }
-        if from == to || self.units[to.index()].modifiers.contains(key) {
+        let definition = instance.definition;
+        let destination = &self.units[to.index()].modifiers;
+        let occupied = match definition.stack_mode {
+            crate::modifiers::StackMode::ReplaceGroup(group) => destination
+                .group(group)
+                .is_some_and(|m| m.state.id == key && m.state.source == actor),
+            _ => destination.contains(key),
+        };
+        if from == to || occupied {
             return Ok(());
         }
         if let Some(rule) = self.modifier_index[key].status {
@@ -551,11 +586,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
         }
-        let definition = instance.definition;
         if definition.tracks_speed() {
             self.prepare_speed(to, definition.uses_base_speed())?;
         }
-        self.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::One(Some(from)))?;
+        self.remove_instances(
+            actor,
+            key,
+            Removal::LocalSerial(instance.serial),
+            None,
+            Targets::One(Some(from)),
+        )?;
+        let refund = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
         let serial = self.units[to.index()].modifiers.install(None, instance);
@@ -574,6 +615,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             id,
             Some(f64::from(stacks)),
         );
+        if let Some((old, amount)) = refund {
+            self.grant_full_hp_energy(to, old, amount)?;
+        }
         if self.modifier_index[key]
             .status
             .is_some_and(|r| r.kind == StatusKind::Control)
@@ -641,12 +685,53 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.remove_modifier_from_targets(actor, key, source, summon, recipients)
     }
 
+    /// 判定成功后撤销同组旧实例。同源同名刷新沿用原快照。
+    /// 新实例安装并同步后再回能，让监听器看到完整的组，避免反复移除它补回的状态。
+    fn replace_group_member(
+        &mut self,
+        actor: UnitId,
+        key: ModifierId,
+        mode: crate::modifiers::StackMode,
+        recipient: UnitId,
+        summon: Option<SummonId>,
+    ) -> Result<Option<(ModifierId, u8)>, String> {
+        let crate::modifiers::StackMode::ReplaceGroup(group) = mode else {
+            return Ok(None);
+        };
+        let Some(old) = self.effect_modifiers(recipient, summon).group(group) else {
+            return Ok(None);
+        };
+        if old.state.id == key && old.state.source == actor {
+            return Ok(None);
+        }
+        let (id, serial, amount) = (old.state.id, old.serial, old.full_hp_energy());
+        self.remove_instances(
+            actor,
+            id,
+            Removal::LocalSerial(serial),
+            summon,
+            Targets::One(Some(recipient)),
+        )?;
+        Ok((amount > 0).then_some((id, amount)))
+    }
+
     /// 以本场编号移除选定来源的状态，按需同步链接、生命上限和诊断记录。
     pub(in crate::engine) fn remove_modifier_from_targets(
         &mut self,
-        _actor: UnitId,
+        actor: UnitId,
         key: ModifierId,
         source: Option<UnitId>,
+        summon: Option<SummonId>,
+        recipients: Targets,
+    ) -> Result<(), String> {
+        self.remove_instances(actor, key, Removal::BySource(source), summon, recipients)
+    }
+
+    fn remove_instances(
+        &mut self,
+        _actor: UnitId,
+        key: ModifierId,
+        removal: Removal,
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<(), String> {
@@ -656,17 +741,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let book = self.effect_modifiers(recipient, summon);
-            let energy: Vec<_> = book
-                .instances
-                .iter()
-                .filter(|m| m.state.id == key && source.is_none_or(|i| i == m.state.source))
-                .map(|m| m.full_hp_energy())
-                .filter(|&amount| amount > 0)
-                .collect();
-            let (removed, tracks_hp) = book.remove(key, source);
-            for amount in energy {
-                self.grant_full_hp_energy(recipient, key, amount)?;
-            }
+            let (removed, tracks_hp) = match removal {
+                Removal::LocalSerial(serial) => book.remove_local(serial),
+                Removal::BySource(source) => {
+                    let energy: Vec<_> = book
+                        .instances
+                        .iter()
+                        .filter(|m| m.state.id == key && source.is_none_or(|i| i == m.state.source))
+                        .map(|m| m.full_hp_energy())
+                        .filter(|&amount| amount > 0)
+                        .collect();
+                    let result = book.remove(key, source);
+                    for amount in energy {
+                        self.grant_full_hp_energy(recipient, key, amount)?;
+                    }
+                    result
+                }
+            };
             if self.has_status_links() && removed != 0 && summon.is_none() {
                 self.update_status_links(recipient, key, None)?;
             }

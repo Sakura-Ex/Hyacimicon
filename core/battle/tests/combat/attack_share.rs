@@ -77,6 +77,68 @@ fn sharing_scene(rule: AttackShareRecipient, effects: Vec<Effect>, allied_guard:
 }
 
 #[test]
+fn shared_elation_uses_each_recipients_own_vulnerability() {
+    use battle_core::{
+        expression::Expression as X,
+        modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    };
+    let mut s = scene(
+        AttackShareRecipient::Alive,
+        vec![Effect::ElationDamage {
+            element: Element::Fire,
+            ratio: 1.,
+            target: Target::AllEnemies,
+        }],
+    );
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Elation,
+        ..action("moment", vec![])
+    });
+    s.mechanics.aha_moment = Some(AhaMoment {
+        speed: 1.,
+        base_damage: 100.,
+        performers: vec![AhaPerformer {
+            owner: HERO,
+            number: 1,
+            action: "moment".into(),
+            promoted_action: None,
+        }],
+        ..Default::default()
+    });
+    s.mechanics.damage_shares.insert("guard".into(), 0.5);
+    let baseline = simulate(&s, 1).unwrap();
+    let half = 1000. - state(&baseline, ALLY).hp;
+    assert!(half > 0.);
+    close(1000. - state(&baseline, GUARD).hp, 3. * half);
+    for (holder, id, value) in [(GUARD, "guard_bonus", 0.2), (ALLY, "ally_bonus", 0.4)] {
+        s.mechanics.modifier_definitions.insert(
+            id.into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceGlobal,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::ElationVulnerability,
+                    value: X::Constant { value },
+                }],
+            },
+        );
+        s.mechanics.register_trigger(Trigger::new(
+            holder,
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: id.into(),
+                target: Target::SelfUnit,
+                stacks: X::Constant { value: 1. },
+            }],
+        ));
+    }
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, GUARD).hp, 1000. - 3. * half * 1.2);
+    close(state(&r, ALLY).hp, 1000. - half * 1.4);
+}
+
+#[test]
 fn the_pending_zero_window_ends_before_the_next_hit() {
     for (rule, shares) in [
         (AttackShareRecipient::Alive, 0.),

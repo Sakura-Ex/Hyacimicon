@@ -69,6 +69,8 @@ impl Element {
 )]
 /// 一次显式元素命中的元素选择方式。
 pub enum DamageElement {
+    /// 按指定单位的战斗身份读取元素。忆灵未单独指定时沿用主人。
+    Unit { target: crate::model::Target },
     /// 使用明确指定的固定元素。
     Fixed {
         /// 本次伤害的固定或随机元素规则。

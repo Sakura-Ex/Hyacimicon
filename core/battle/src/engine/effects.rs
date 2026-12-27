@@ -1049,6 +1049,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     },
                 )?;
             }
+            Effect::DerivedDamage {
+                source,
+                ref amount,
+                final_formula,
+                target,
+            } => {
+                if let Some(source) =
+                    self.condition_unit(actor, &source, "derived damage source")?
+                {
+                    let base = finite(self.evaluate(actor, amount)?, "derived damage")?;
+                    if base < 0. {
+                        return Err("negative derived damage".into());
+                    }
+                    if base > 0. {
+                        let snapshot = self.modifier_snapshot.take();
+                        let summon = self.current_summon.take();
+                        let result = self.with_damage_element(
+                            source,
+                            action,
+                            DamageElement::Unit {
+                                target: Target::SelfUnit,
+                            },
+                            AttackType::Pursued,
+                            |state| {
+                                state.formula_hit::<true>(
+                                    source,
+                                    action,
+                                    base,
+                                    final_formula,
+                                    final_formula == FinalFormulaType::Default,
+                                    target,
+                                )
+                            },
+                        );
+                        self.current_summon = summon;
+                        self.modifier_snapshot = snapshot;
+                        result?;
+                    }
+                }
+            }
             Effect::AdditionalDamage {
                 from_context,
                 scale,
@@ -1119,7 +1159,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         DamageElement::Fixed { element },
                         AttackType::Pursued,
                         |state| {
-                            state.formula_hit(
+                            state.formula_hit::<false>(
                                 actor,
                                 action,
                                 amount,
@@ -1162,7 +1202,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
-                    state.formula_hit(actor, action, base, formula, can_crit, target)
+                    state.formula_hit::<false>(actor, action, base, formula, can_crit, target)
                 })?;
             }
             Effect::DynamicDamage {
@@ -1678,6 +1718,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }) {
                     self.refill_skill_points(actor, action, reserve)?;
                 }
+            }
+            Effect::SkillPointCapacity { group, ref amount } => {
+                self.set_capacity_bonus(actor, group, self.evaluate(actor, amount)?)?
             }
             Effect::SkillPoints { ref amount } => {
                 let points = self.evaluate(actor, amount)?;

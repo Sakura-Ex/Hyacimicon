@@ -511,3 +511,82 @@ fn missing_retarget_context_fails_during_execution() {
         "context target used outside a retarget scope"
     );
 }
+
+#[test]
+fn attack_bonus_filters_direct_actions_and_counts_matching_alias_once() {
+    use battle_core::modifiers::{Property, PropertyChange};
+    for (kind, expected) in [(ActionKind::Basic, 100.), (ActionKind::Skill, 150.)] {
+        let mut hero = unit(UnitId(0), 100.);
+        hero.actions = vec![Action {
+            kind,
+            ..action(
+                "test",
+                vec![
+                    damage(100., Target::AbilityTarget),
+                    Effect::WithAttackTypeAlias {
+                        original: AttackType::Insert,
+                        regarded_as: AttackType::Ultimate,
+                        effects: vec![insert_hit()],
+                    },
+                    insert_hit(),
+                ],
+            )
+        }];
+        let mut input = scenario(vec![hero], vec![vec![unit(UnitId(1), 1.)]]);
+        input.max_actions = 1;
+        install_panels(&mut input);
+        let mut mount = Vec::new();
+        for (id, skill, ultimate, insert, value) in [
+            ("skill", true, false, false, 0.5),
+            ("either", false, true, true, 0.2),
+            ("ultimate", false, true, false, 0.1),
+        ] {
+            input.mechanics.modifier_definitions.insert(
+                id.into(),
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    properties: vec![PropertyChange {
+                        property: Property::HitBonus {
+                            stat: battle_core::modifiers::HitStat::Damage,
+                            filter: battle_core::modifiers::HitFilter::Attacks {
+                                basic: false,
+                                skill,
+                                ultimate,
+                                insert,
+                            },
+                        },
+                        value: num(value),
+                    }],
+                },
+            );
+            mount.push(Effect::AddModifier {
+                id: id.into(),
+                stacks: num(1.),
+                target: Target::SelfUnit,
+            });
+        }
+        input.mechanics.triggers.push(Trigger {
+            owner: UnitId(0).into(),
+            event: BattleEvent::BattleStart,
+            subject: None,
+            action: None,
+            uses: 1,
+            effects: mount,
+            expires_on: None,
+            duration: 0,
+        });
+        let result = simulate(&input, 7, true).unwrap();
+        let hits: Vec<_> = result
+            .events
+            .iter()
+            .filter(|e| e.kind == "damage")
+            .map(|e| e.amount.unwrap())
+            .collect();
+        assert_eq!(hits.len(), 3);
+        for (actual, expected) in hits.into_iter().zip([expected, 13., 12.]) {
+            close(actual, expected);
+        }
+    }
+}
