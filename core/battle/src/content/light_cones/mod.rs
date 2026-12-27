@@ -1,5 +1,6 @@
 //! 前台光锥。按命途组织公式与战斗规则，装配时绑定装备者的状态和监听。
-//! 从 [LIGHT_CONES] 查找编号和命途，通过 [crate::model::Scenario::install_light_cone] 安装到场景。
+//! 在 [ids] 中按英文名选择光锥，通过 [crate::model::Scenario::install_light_cone] 安装到场景。
+//! [LIGHT_CONES] 列出全部编号、显示名和命途。
 mod abundance;
 mod destruction;
 mod elation;
@@ -9,6 +10,9 @@ mod erudition;
 pub mod formulas;
 mod harmony;
 mod hunt;
+/// 按英文名查找光锥编号。例如「论剑」对应 [ids::SWORDPLAY]。
+#[path = "generated_ids.rs"]
+pub mod ids;
 mod install;
 mod nihility;
 mod preservation;

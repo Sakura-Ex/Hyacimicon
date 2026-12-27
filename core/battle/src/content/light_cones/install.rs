@@ -10,12 +10,13 @@ impl Scenario {
     /// 缺少角色资料、非前台、编号或叠影无效、重复装配或状态冲突时返回错误，场景保持原样。
     ///
     /// ```no_run
+    /// use battle_core::light_cones::ids;
     /// use battle_core::model::{Scenario,UnitId,BattlePath,BattleProfile};
     /// use battle_core::elements::Element;
     /// fn equip(scene: &mut Scenario, owner: UnitId) -> Result<(), String> {
     ///     scene.mechanics.battle_profiles.insert(owner,
     ///         BattleProfile::new(1102, Some(BattlePath::Hunt), Element::Quantum));
-    ///     assert!(scene.install_light_cone(owner, 21010, 1)?);
+    ///     assert!(scene.install_light_cone(owner, ids::SWORDPLAY, 1)?);
     ///     Ok(())
     /// }
     /// ```

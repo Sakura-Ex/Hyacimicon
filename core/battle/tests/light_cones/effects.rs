@@ -2,13 +2,26 @@
 #[path = "regression.rs"]
 mod regression;
 use super::common::*;
-use battle_core::light_cones::{cone_effects, LIGHT_CONES};
+use battle_core::light_cones::{cone_effects, ids, LIGHT_CONES};
 use battle_core::{
     elements::{Element, ElementProfile},
     engine::simulate,
     expression::Expression,
     model::*,
 };
+
+#[test]
+fn named_ids_match_the_equipment_catalog() {
+    for (id, number, name) in [
+        (ids::SWORDPLAY, 21010, "论剑"),
+        (ids::DANCE_DANCE_DANCE, 21018, "舞！舞！舞！"),
+        (ids::WE_WILL_MEET_AGAIN, 21029, "后会有期"),
+    ] {
+        assert_eq!(id, number);
+        assert_eq!(LIGHT_CONES.iter().find(|c| c.id == id).unwrap().name, name);
+    }
+}
+
 const OWNER: UnitId = UnitId(0);
 const ALLY: UnitId = UnitId(1);
 const FOE: UnitId = UnitId(2);
@@ -895,7 +908,7 @@ fn additional_damage_picks_one_actual_victim_and_fades_after_one_basic() {
     s.max_actions = 3;
     let r = run(&s);
     near(state(&r, FOE).hp, 694.);
-    let mut s = scene(21029);
+    let mut s = scene(ids::WE_WILL_MEET_AGAIN);
     let other = second_enemy(&mut s);
     s.allies[0].actions = vec![action("aoe", vec![strike(), strike()])];
     let r = run(&s);
@@ -903,7 +916,7 @@ fn additional_damage_picks_one_actual_victim_and_fades_after_one_basic() {
 }
 #[test]
 fn duel_stacks_after_each_hit_and_drops_before_damaging_a_new_target() {
-    let mut s = scene(21010);
+    let mut s = scene(ids::SWORDPLAY);
     s.allies[0].actions = vec![action("repeat", vec![strike(); 7])];
     let r = run(&s);
     near(state(&r, FOE).hp, 1000. - 700. - 8. * 20.);
@@ -1666,7 +1679,7 @@ fn installation_checks_owner_rank_row_path_and_status_conflicts() {
 
 #[test]
 fn light_cone_damage_uses_owner_element_without_prepared_panels() {
-    for id in [21029, 20018] {
+    for id in [ids::WE_WILL_MEET_AGAIN, 20018] {
         let mut s = base();
         s.mechanics.element_profiles.clear();
         equip(&mut s, id, 1, OWNER);
@@ -1703,7 +1716,7 @@ fn equipment_keeps_explicit_element_values_and_prepares_future_waves() {
     let mut next = unit(UnitId(3), 1.);
     next.stats.resistance = 0.2;
     s.waves.push(vec![next]);
-    equip(&mut s, 21029, 1, OWNER);
+    equip(&mut s, ids::WE_WILL_MEET_AGAIN, 1, OWNER);
     let panels = &s.mechanics.element_profiles;
     near(panels[&OWNER].damage_bonus[&Element::Physical], 0.5);
     near(panels[&FOE].resistance[&Element::Physical], 0.25);
