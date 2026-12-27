@@ -300,7 +300,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 每波先排列正常敌人，再排列召唤预留单位。`enemy_reserves` 将预留编号关联到同波召唤者，预留单位不参与开波、队列补位和全灭判定。`CanSummonEnemy` 同时检查在场人数、队列容量与空闲声明。
 
-`SummonEnemy` 选取施放者的首个空闲声明。`SummonEnemyAt` 与 `CanSummonEnemyAt` 按波次声明顺序，从零开始数本施放者的预留位。已上场的声明仍参与编号。指定位置已占用或队列已满时保留现有阵容，有空位但编号越界时返回错误。每次入场可选队首、队尾、靠近施放者的一端或施放者前后，后续效果按更新后的站位计算。`EnemyPlacement::Vacated` 在 `EnemyDefeated` 回调中读取事件目标尚未清退的阵位，按在场敌人的先后顺序补入新实例。目标仍占位或已清退时返回错误。[补位回归](../../../core/battle/tests/effects/enemy_entry.rs)覆盖同一位置的连续替换。
+`SummonEnemy` 选取施放者的首个空闲声明。`SummonEnemyAt` 与 `CanSummonEnemyAt` 按波次声明顺序，从零开始数本施放者的预留位。已上场的声明仍参与编号。指定位置已占用或队列已满时保留现有阵容，有空位但编号越界时返回错误。每次入场可选队首、队尾、靠近施放者的一端或施放者前后，后续效果按更新后的站位计算。`EnemyPlacement::NearestAdjacent` 紧邻召唤者插入人数较少的一侧，人数相同时放在后面。该选项对应 TurnBasedGameData 4.8 的 `AroundCaster`。两侧人数相同时的方向沿用 `NearestEnd` 的约定，待实机核对。`EnemyPlacement::Vacated` 在 `EnemyDefeated` 回调中读取事件目标尚未清退的阵位，按在场敌人的先后顺序补入新实例。目标仍占位或已清退时返回错误。[补位回归](../../../core/battle/tests/effects/enemy_entry.rs)覆盖同一位置的连续替换。
 
 两种召唤首次入场使用预留编号，重召沿用忆灵的独立实例分配与监听重新绑定。继承生命和设置阵位、行动距离后派发 EnemyEntered。显式距离比例直接乘标准距离，不额外抽取随机入场延迟。待判定死亡、待转阶段或待复活的敌人仍占用阵位。死亡回调中，复活次数耗尽且没有后续阶段的敌人才会释放阵位。重召从首阶段技能表开始。挑战总权重按声明计算，同一预留编号仅首次击败计分。
 

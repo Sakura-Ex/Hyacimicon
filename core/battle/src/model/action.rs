@@ -245,6 +245,8 @@ pub enum EnemyPlacement {
     AfterCaster,
     /// 离召唤者较近的一端，居中时靠后。
     NearestEnd,
+    /// 紧靠召唤者，插到人数较少的一侧。两侧人数相同时插在召唤者后方。
+    NearestAdjacent,
     /// 在本次事件中退场敌人的空位补入新单位，保留其余在场者的相对顺序。
     /// 事件目标未退场或已离开队列时返回错误。
     Vacated,

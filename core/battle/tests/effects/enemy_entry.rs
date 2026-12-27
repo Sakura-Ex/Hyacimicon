@@ -222,6 +222,22 @@ fn mixed_reserves(effects: Vec<Effect>) -> Scenario {
 }
 
 #[test]
+fn adjacent_summons_fill_the_shorter_side_beside_their_owner() {
+    use EnemyPlacement::*;
+    // 起始站位 [1, 2]，补到队首后两边各一人。接下来两次依次插在 1 后和 1 前。
+    let s = mixed_reserves(vec![
+        deploy(0, First),
+        deploy(1, NearestAdjacent),
+        deploy(2, NearestAdjacent),
+    ]);
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [4, 6, 1, 5, 2].map(|n| Some(UnitId(n)))
+    );
+}
+
+#[test]
 fn requested_enemy_reserves_do_not_substitute_each_other() {
     // 连续指定同一召唤者的第二项，第一次入场后其余声明仍要保留。
     let summon = deploy(1, EnemyPlacement::BeforeCaster);

@@ -443,6 +443,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EnemyPlacement::AfterCaster => (rank + 1).min(lineup.len()),
             EnemyPlacement::NearestEnd if rank * 2 + 1 < lineup.len() => 0,
             EnemyPlacement::NearestEnd => lineup.len(),
+            EnemyPlacement::NearestAdjacent if rank * 2 + 1 < lineup.len() => rank,
+            EnemyPlacement::NearestAdjacent => (rank + 1).min(lineup.len()),
             EnemyPlacement::Vacated => {
                 let old = self
                     .event
