@@ -12,7 +12,7 @@
 
 [光锥目录](../../../core/battle/src/content/light_cones/generated_registry.rs)覆盖 4.8.0 的 174 件前台光锥。规则随 `battle-core` 一起编译。调用方准备好账号静态面板、基础攻防速度和 [BattleProfile](../../../core/battle/src/model/profiles.rs) 后，在创建战斗会话前调用 `scene.install_light_cone(owner, id, rank)?`。其中 `owner` 是我方角色实例，`id` 是装备编号，`rank` 是 1 至 5 的叠影。
 
-返回 `true` 时，场景已登记被动所需的状态、触发器和优先级。命途不符返回 `false`，保留装备记录。重复装备、非前台、缺少角色资料、无效编号或叠影、状态名冲突都会返回错误，保留原场景。一次装配后可重复模拟。账号面板已包含的静态属性由上游提供。
+返回 `true` 时，场景已登记被动所需的状态、触发器和优先级。命途不符返回 `false`，保留装备记录。重复装备、非前台、缺少角色资料、无效编号或叠影、状态名冲突都会返回错误，保留原场景。一次装配后可重复模拟。账号面板已包含的静态属性由上游提供。装配会补齐装备者本属性和光锥持续伤害所需的元素面板，缺省增伤按零、敌人抗性按该实例的基础抗性填写，保留已提供的数值。
 
 [光锥源码](../../../core/battle/src/content/light_cones/)按命途组织。短规则放在命途文件，独立状态和跨事件逻辑放在同名子模块，多件共用的辅助函数放在 `shared/`。例如[过往未来](../../../core/battle/src/content/light_cones/harmony.rs)直接构造下一位队友的增伤，[论剑](../../../core/battle/src/content/light_cones/hunt/swordplay.rs)记录换目标与逐段叠层。
 

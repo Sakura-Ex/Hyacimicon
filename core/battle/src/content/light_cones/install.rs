@@ -48,7 +48,8 @@ impl Scenario {
         let effects =
             cone_effects(id, rank).ok_or_else(|| format!("invalid light cone {id} rank {rank}"))?;
         let mut states = Vec::new();
-        let mut elements = BTreeSet::new();
+        // 附加伤害和治疗转伤害读取装备者本属性，持续伤害还可能指定其他属性。
+        let mut elements = BTreeSet::from([profile.element]);
         let hooks = bind_with_status(effects, owner, |local, definition, status| {
             let key = format!("unit.{index}.cone.{local}");
             if m.modifier_definitions.contains_key(&key) || m.status_rules.contains_key(&key) {
@@ -64,7 +65,7 @@ impl Scenario {
             states.push((key.clone(), definition, status));
             Ok(key)
         })?;
-        // 先完整构造，再一次写入。额外持续伤害保留调用方给出的元素面板。
+        // 先完整构造，再一次写入。保留显式增伤与抗性。新建敌方面板时为其他属性击破保留基础抗性。
         for element in elements {
             let blank = || crate::elements::ElementProfile {
                 damage_bonus: Default::default(),

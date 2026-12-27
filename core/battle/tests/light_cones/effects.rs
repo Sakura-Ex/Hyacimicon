@@ -1663,3 +1663,50 @@ fn installation_checks_owner_rank_row_path_and_status_conflicts() {
     assert!(s.mechanics.equipped_light_cones.is_empty());
     assert!(s.mechanics.triggers.is_empty());
 }
+
+#[test]
+fn light_cone_damage_uses_owner_element_without_prepared_panels() {
+    for id in [21029, 20018] {
+        let mut s = base();
+        s.mechanics.element_profiles.clear();
+        equip(&mut s, id, 1, OWNER);
+        assert_eq!(
+            s.mechanics.element_profiles[&OWNER].damage_bonus[&Element::Physical],
+            0.
+        );
+        if id == 20018 {
+            skill_then_basic(&mut s, vec![strike()], vec![strike()]);
+            s.max_actions = 3;
+            near(state(&run(&s), FOE).hp, 694.);
+        } else {
+            s.allies[0].actions = vec![action("basic", vec![strike()])];
+            near(state(&run(&s), FOE).hp, 895.2);
+        }
+    }
+}
+
+#[test]
+fn equipment_keeps_explicit_element_values_and_prepares_future_waves() {
+    let mut s = base();
+    s.mechanics
+        .element_profiles
+        .get_mut(&OWNER)
+        .unwrap()
+        .damage_bonus
+        .insert(Element::Physical, 0.5);
+    s.mechanics
+        .element_profiles
+        .get_mut(&FOE)
+        .unwrap()
+        .resistance
+        .insert(Element::Physical, 0.25);
+    let mut next = unit(UnitId(3), 1.);
+    next.stats.resistance = 0.2;
+    s.waves.push(vec![next]);
+    equip(&mut s, 21029, 1, OWNER);
+    let panels = &s.mechanics.element_profiles;
+    near(panels[&OWNER].damage_bonus[&Element::Physical], 0.5);
+    near(panels[&FOE].resistance[&Element::Physical], 0.25);
+    near(panels[&UnitId(3)].resistance[&Element::Physical], 0.2);
+    near(panels[&UnitId(3)].resistance[&Element::Wind], 0.2);
+}
