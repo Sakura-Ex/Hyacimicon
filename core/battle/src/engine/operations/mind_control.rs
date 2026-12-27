@@ -350,8 +350,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some((id, action)) = basic else {
             return Ok(());
         };
+        // 强制普攻尚未进入施放上下文，显式使用普攻的阵列重定向规则。
         let mut candidates: Targets = self
-            .candidates(actor, !self.units[actor.index()].ally)
+            .field
+            .side(!self.units[actor.index()].ally)
+            .iter()
+            .copied()
+            .filter(|&i| self.selectable_for(actor, i, Some(action.kind)))
             .filter(|&i| self.accepts_primary(actor, id, i))
             .collect();
         if candidates.as_mut_slice().is_empty() {

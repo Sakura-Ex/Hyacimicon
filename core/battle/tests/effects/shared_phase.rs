@@ -466,3 +466,25 @@ fn changed_threshold_survives_phase_end_and_respects_progress_capacity() {
         assert!(simulate(&s, 0).unwrap_err().contains("threshold"));
     }
 }
+
+#[test]
+fn resetting_progress_in_a_buff_callback_clears_every_member() {
+    let mut s = scene();
+    s.max_av = 51.;
+    s.mechanics.status_rules.insert(
+        "count".into(),
+        StatusRule {
+            kind: StatusKind::Buff,
+            dispellable: false,
+            chance: None,
+        },
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(UnitId(1), BattleEvent::BuffApplied, vec![switch(false)])
+    });
+    let r = simulate(&s, 0).unwrap();
+    for id in [UnitId(1), UnitId(2)] {
+        assert!(state(&r, id).modifiers.is_empty(), "{id:?}");
+    }
+}
