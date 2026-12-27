@@ -352,6 +352,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) axis: Option<usize>,
     /// 入场时确定格号，敌人补位或换波退场后清空。
     pub(super) position: Option<BattlePosition>,
+    pub(super) return_slot: Option<usize>,
     pub(super) toughness_broken: bool,
     pub(super) toughness_bars: u8,
     pub(super) exo: ExoToughness,
@@ -542,6 +543,7 @@ impl<'a> CombatUnit<'a> {
             unmodified_speed: spec.stats.speed,
             axis: None,
             position: Some(position),
+            return_slot: None,
             toughness_broken: spec.stats.toughness_broken,
             toughness_bars: if toughness > 0. {
                 mechanics

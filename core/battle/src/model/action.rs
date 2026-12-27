@@ -815,6 +815,8 @@ pub enum Effect {
     ActivateUltimate { target: Target },
     /// 补满目标的当前专属终结技资源，普通能量角色沿用激活终结技的回能规则。
     FillUltimate { target: Target },
+    /// 敌人本人暂离阵列或按原下标返回。保留生命、状态与行动轴，满员时返回报错。
+    SetEnemyFormation { present: bool },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
         amount: crate::expression::Expression,

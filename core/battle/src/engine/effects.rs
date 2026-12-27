@@ -1772,6 +1772,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let amount = self.evaluate(actor, amount)?;
                 self.change_ultimate_resource(actor, action, target, amount)?;
             }
+            Effect::SetEnemyFormation { present } => self.set_enemy_formation(actor, present)?,
             Effect::ActivateUltimate { target } | Effect::FillUltimate { target } => {
                 let fill = matches!(effect, Effect::FillUltimate { .. });
                 self.for_each_effect_target(actor, action, target, |state, recipient| {

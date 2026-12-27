@@ -209,3 +209,47 @@ fn fill_uses_normal_energy_when_there_is_no_special_balance() {
     close(state(&r, UnitId(1)).hp, 925.);
     close(r.elapsed_av, 0.);
 }
+#[test]
+fn leaving_formation_keeps_turn_and_frees_slot() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![
+            unit(UnitId(1), 70.),
+            unit(UnitId(2), 60.),
+            unit(UnitId(3), 10.),
+        ]],
+    );
+    s.mechanics.queue_capacity = Some(2);
+    s.mechanics.enemy_reserves.insert(UnitId(3), UnitId(2));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![Effect::SetEnemyFormation { present: false }],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![Effect::SummonEnemy {
+            delay_ratio: 1.,
+            nearest_end: false,
+            inherit_hp: false,
+        }],
+    ));
+    s.allies[0].actions = vec![action("wave", vec![damage(100., Target::AllEnemies)])];
+    s.waves[0][0].actions = vec![action(
+        "return",
+        vec![Effect::SetEnemyFormation { present: true }],
+    )];
+    s.waves[0][2].initial_hp = 50.;
+    s.max_actions = 1;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 1000.);
+    close(state(&r, UnitId(3)).hp, 0.);
+    s.max_actions = 4;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 900.);
+    s.waves[0][2].initial_hp = 500.;
+    assert!(simulate(&s, 1)
+        .unwrap_err()
+        .contains("enemy formation is full"));
+}

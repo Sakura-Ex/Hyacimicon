@@ -284,6 +284,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn occupies_enemy_slot(&self, id: UnitId) -> bool {
+        self.units[id.index()].return_slot.is_none() && self.holds_enemy_instance(id)
+    }
+    fn holds_enemy_instance(&self, id: UnitId) -> bool {
         let u = &self.units[id.index()];
         // Death 回调先于复活扣次，仍有次数的实例继续占位。
         u.alive() || u.pending_zero || u.revivals_left > 0 || self.pending_phases.contains(&id)
@@ -324,7 +327,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return false;
             }
             !side.iter().any(|i| {
-                self.units[i.index()].spec.rule_id == child.id && self.occupies_enemy_slot(*i)
+                self.units[i.index()].spec.rule_id == child.id && self.holds_enemy_instance(*i)
             })
         };
         if let Some(index) = requested {
@@ -335,6 +338,76 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             Ok(owned.find(vacant))
         }
+    }
+
+    fn enemy_lineup(&self, group: Option<UnitId>) -> Vec<UnitId> {
+        let mut lineup: Vec<_> = self
+            .field
+            .side(false)
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.reserve_formation(self.units[i.index()].spec.rule_id) == group
+                    && self.occupies_enemy_slot(i)
+            })
+            .collect();
+        lineup.sort_by_key(|i| match self.units[i.index()].position {
+            Some(BattlePosition::Line { slot, .. }) => slot,
+            _ => usize::MAX,
+        });
+        lineup
+    }
+    fn place_enemies(&mut self, group: Option<UnitId>, lineup: Vec<UnitId>) {
+        for (slot, &i) in lineup.iter().enumerate() {
+            self.units[i.index()].position = Some(BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            });
+        }
+        if group.is_none() && !self.field.queue_slots.is_empty() {
+            self.field.queue_slots.fill(None);
+            for (dst, i) in self.field.queue_slots.iter_mut().zip(lineup) {
+                *dst = Some(i);
+            }
+        }
+    }
+    pub(in crate::engine) fn set_enemy_formation(
+        &mut self,
+        actor: UnitId,
+        present: bool,
+    ) -> Result<(), String> {
+        let u = &self.units[actor.index()];
+        if u.ally || !u.alive() || !self.field.side(false).contains(&actor) {
+            return Err("formation change requires a living enemy".into());
+        }
+        if present == u.return_slot.is_none() {
+            return Ok(());
+        }
+        let group = self.reserve_formation(u.spec.rule_id);
+        let mut lineup = self.enemy_lineup(group);
+        if let Some(slot) = u.return_slot {
+            if self
+                .input
+                .mechanics
+                .queue_capacity
+                .is_some_and(|capacity| lineup.len() >= capacity)
+            {
+                return Err("enemy formation is full".into());
+            }
+            lineup.insert(slot.min(lineup.len()), actor);
+            self.units[actor.index()].return_slot = None;
+        } else {
+            let slot = lineup
+                .iter()
+                .position(|&i| i == actor)
+                .ok_or("missing enemy position")?;
+            lineup.remove(slot);
+            let u = &mut self.units[actor.index()];
+            u.return_slot = Some(slot);
+            u.position = Some(BattlePosition::Beyond);
+        }
+        self.place_enemies(group, lineup);
+        Ok(())
     }
     pub(in crate::engine) fn summon_enemy(
         &mut self,
@@ -353,26 +426,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let owner = &self.units[actor.index()];
         let group = self.reserve_formation(spec.id);
-        let mut lineup: Vec<_> = self
-            .field
-            .side(false)
-            .iter()
-            .copied()
-            .filter(|&i| {
-                self.reserve_formation(self.units[i.index()].spec.rule_id) == group
-                    && self.occupies_enemy_slot(i)
-            })
-            .collect();
-        lineup.sort_by_key(|i| match self.units[i.index()].position {
-            Some(BattlePosition::Line { slot, .. }) => slot,
-            _ => usize::MAX,
-        });
+        let mut lineup = self.enemy_lineup(group);
         let rank = if group.is_some() {
             lineup.len() / 2
         } else {
             lineup
                 .iter()
                 .position(|i| *i == actor)
+                .or_else(|| owner.return_slot.map(|i| i.min(lineup.len())))
                 .ok_or("summoner is off field")?
         };
         let slot = match position {
@@ -430,15 +491,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let axis = self.primary(id);
         self.axes[axis].remaining = distance;
         lineup.insert(slot, id);
-        for (n, &i) in lineup.iter().enumerate() {
-            self.units[i.index()].position = Some(position(n));
-        }
-        if group.is_none() && !self.field.queue_slots.is_empty() {
-            self.field.queue_slots.fill(None);
-            for (dst, i) in self.field.queue_slots.iter_mut().zip(lineup) {
-                *dst = Some(i);
-            }
-        }
+        self.place_enemies(group, lineup);
         #[cfg(feature = "diagnostics")]
         self.record_enemy_entry(id);
         self.dispatch(BattleEvent::EnemyEntered, Some(id), None)
