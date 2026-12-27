@@ -136,3 +136,48 @@ fn restriction_also_blocks_an_already_running_heal() {
     s.allies[0].actions = vec![action("regen", vec![regen, block])];
     close(state(&simulate(&s, 1).unwrap(), UnitId(0)).hp, 500.);
 }
+
+#[test]
+fn restraint_blocks_healing_until_the_captor_breaks() {
+    let mut s = scene();
+    s.allies[0].initial_hp = 500.;
+    s.allies[0].stats.speed = 60.;
+    s.waves[0][0].stats.speed = 100.;
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(UnitId(1), 10.);
+    s.mechanics.max_toughness.insert(UnitId(1), 10.);
+    let hold = s.register_restraint().unwrap();
+    s.waves[0][0].actions = vec![action(
+        "hold",
+        vec![
+            Effect::SelectNextEnemy {
+                target: Target::EnemyRandomTaunt,
+            },
+            hold,
+        ],
+    )];
+    let heal = Effect::Heal {
+        scale: Scale::MaxHp,
+        ratio: 0.,
+        flat: 100.,
+        target: Target::SelfUnit,
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::ActionEnd,
+            vec![
+                heal.clone(),
+                Effect::Toughness {
+                    amount: 20.,
+                    target: Target::AllEnemies,
+                },
+                heal,
+            ],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert!(state(&r, UnitId(1)).toughness_broken);
+    close(state(&r, UnitId(0)).hp, 600.);
+}

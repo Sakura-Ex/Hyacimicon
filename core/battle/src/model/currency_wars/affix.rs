@@ -57,7 +57,7 @@ impl Scenario {
         })
     }
 
-    /// 辅助机械臂「巨掌之间」101401003。击破施加者时解除其拘束。
+    /// 辅助机械臂「巨掌之间」101401003。拘束期间禁止行动、被选中及受治疗，击破施加者时解除。
     pub fn register_restraint(&mut self) -> Result<Effect, String> {
         self.register_status(
             "restraint",
@@ -69,13 +69,17 @@ impl Scenario {
                     unit: TickUnit::Source,
                     ticks: 1,
                 }),
-                properties: [Permission::Action, Permission::Target]
-                    .into_iter()
-                    .map(|permission| PropertyChange {
-                        property: Property::Restrict(permission),
-                        value: Expr::Constant { value: 1.0 },
-                    })
-                    .collect(),
+                properties: [
+                    Permission::Action,
+                    Permission::Target,
+                    Permission::ReceiveHealing,
+                ]
+                .into_iter()
+                .map(|permission| PropertyChange {
+                    property: Property::Restrict(permission),
+                    value: Expr::Constant { value: 1.0 },
+                })
+                .collect(),
             },
             StatusRule {
                 kind: StatusKind::Control,
