@@ -1,0 +1,186 @@
+//! 同一名受控者可在自动模拟和外部交权会话中执行由状态指定的动作。
+use crate::common::*;
+use battle_core::{
+    engine::{simulate, BattleSession, BattleStep},
+    expression::Expression::Constant,
+    model::*,
+    modifiers::{Lifetime, TickUnit},
+};
+
+const ACTOR: UnitId = UnitId(0);
+const OTHER: UnitId = UnitId(1);
+const CASTER: UnitId = UnitId(2);
+
+fn scene() -> Scenario {
+    let mut s = scenario(
+        vec![unit(ACTOR, 200.), unit(OTHER, 20.)],
+        vec![vec![unit(CASTER, 1.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].initial_hp = 900.;
+    s.allies[0].actions = vec![action("normal", vec![damage(25., Target::AllEnemies)])];
+    s.waves[0][0].stats.attack = 40.;
+    war_buff(&mut s, "confused", &[]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("confused")
+        .unwrap()
+        .lifetime = Some(Lifetime {
+        unit: TickUnit::Owner,
+        event: BattleEvent::TurnEnd,
+        ticks: 1,
+    });
+    s.mechanics.status_rules.insert(
+        "confused".into(),
+        StatusRule {
+            kind: StatusKind::Control,
+            dispellable: true,
+            chance: None,
+        },
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        CASTER,
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "confused".into(),
+            target: Target::EnemyLowestHp,
+            stacks: Constant { value: 1. },
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(ACTOR.into()),
+        action: Some("turn".into()),
+        ..Trigger::new(
+            ACTOR,
+            BattleEvent::ActionEnd,
+            vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 7.,
+            }],
+        )
+    });
+    s.mechanics.control_actions.insert(
+        "confused".into(),
+        action(
+            "turn",
+            vec![Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 1.,
+                flat: 0.,
+                hits: 1,
+                can_crit: false,
+                target: Target::AbilityTarget,
+            }],
+        ),
+    );
+    s
+}
+
+#[test]
+fn control_on_a_player_spends_the_holders_turn_but_uses_the_casters_attack() {
+    let s = scene();
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, ACTOR).hp, 900.);
+    close(state(&r, OTHER).hp, 960.);
+    close(state(&r, CASTER).hp, 1000.);
+    close(state(&r, ACTOR).energy, 7.);
+    let mut session = BattleSession::new(&s, 1).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        assert_eq!(d.point, battle_core::decision::DecisionPoint::Insert);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+    close(state(&session.into_result().unwrap(), OTHER).hp, 960.);
+}
+
+#[test]
+fn expired_or_dispelled_control_allows_the_holders_normal_choice() {
+    let mut s = scene();
+    s.max_actions = 2;
+    let r = simulate(&s, 2).unwrap();
+    close(state(&r, OTHER).hp, 960.);
+    close(state(&r, CASTER).hp, 975.);
+    s.max_actions = 1;
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(ACTOR.into()),
+        ..Trigger::new(
+            ACTOR,
+            BattleEvent::TurnStart,
+            vec![Effect::Dispel {
+                kind: StatusKind::Control,
+                target: Target::SelfUnit,
+                count: None,
+            }],
+        )
+    });
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, OTHER).hp, 1000.);
+    close(state(&r, CASTER).hp, 975.);
+}
+
+#[test]
+fn no_eligible_ally_still_consumes_the_turn_without_self_damage() {
+    let mut s = scene();
+    s.allies.pop();
+    number_enemies(&mut s);
+    s.mechanics.triggers[0].owner = UnitId(1).into();
+    let r = simulate(&s, 4).unwrap();
+    close(state(&r, ACTOR).hp, 900.);
+    close(state(&r, ACTOR).energy, 7.);
+    close(state(&r, UnitId(1)).hp, 1000.);
+}
+
+#[test]
+fn invalid_control_actions_are_rejected_at_setup() {
+    let mut s = scene();
+    s.mechanics
+        .control_actions
+        .get_mut("confused")
+        .unwrap()
+        .sp_cost = 1;
+    assert!(BattleSession::new(&s, 1).is_err());
+    let mut s = scene();
+    s.mechanics.status_rules.get_mut("confused").unwrap().kind = StatusKind::Debuff;
+    assert!(BattleSession::new(&s, 1).is_err());
+}
+
+#[test]
+fn hostile_control_checks_the_live_original_source_on_each_turn() {
+    let mut s = scene();
+    s.waves[0].push(unit(UnitId(3), 1.));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(ACTOR.into()),
+        uses: 1,
+        ..Trigger::new(
+            CASTER,
+            BattleEvent::TurnStart,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, OTHER).hp, 1000.);
+    close(state(&r, UnitId(3)).hp, 975.);
+    close(state(&r, ACTOR).energy, 0.);
+}
+
+#[test]
+fn a_control_action_can_read_the_holder_and_the_actual_target() {
+    let mut s = scene();
+    use battle_core::expression::{Expression as E, TargetHealthField};
+    s.mechanics
+        .control_actions
+        .get_mut("confused")
+        .unwrap()
+        .effects = vec![Effect::TrueDamage {
+        amount: E::Multiply {
+            left: Box::new(E::TargetHealth {
+                target: Target::ActionCaster,
+                field: TargetHealthField::Hp,
+            }),
+            right: Box::new(Constant { value: 0.1 }),
+        },
+        target: Target::AbilityTarget,
+    }];
+    let r = simulate(&s, 7).unwrap();
+    close(state(&r, OTHER).hp, 910.);
+}

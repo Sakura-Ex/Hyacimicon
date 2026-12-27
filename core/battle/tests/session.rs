@@ -1,6 +1,7 @@
 mod assist;
 mod boundary_cases;
 mod charge_sequence;
+mod control_actions;
 mod core;
 #[cfg(feature = "diagnostics")]
 mod engine;

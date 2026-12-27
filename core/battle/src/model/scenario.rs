@@ -440,6 +440,14 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub mind_control: Option<MindControl>,
+    /// 按控制状态登记受控普攻。使用无资源费用与收益的普攻，技能效果由原施加者结算。
+    /// 状态持有者的回合随机攻击一名其他同阵营单位。独处时仍消耗本次行动。
+    /// 只读取异阵营存活来源的非共享状态，同时命中多条时按实例顺序使用首条。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub control_actions: BTreeMap<String, Action>,
     /// 无法使用魅惑攻击或强制可行动的敌人，只允许自妨。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1259,6 +1267,7 @@ impl Default for Mechanics {
             enemy_reserves: Default::default(),
             enemy_phases: Default::default(),
             mind_control: None,
+            control_actions: Default::default(),
             mind_control_resistant: Default::default(),
             mind_control_fallback: Default::default(),
             mind_control_hits: Default::default(),

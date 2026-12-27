@@ -57,6 +57,9 @@ impl<'a, 'i> References<'a, 'i> {
         for sprite in &m.memosprites {
             refs.actions(&sprite.unit.actions)?;
         }
+        for action in m.control_actions.values() {
+            refs.effects(&action.effects);
+        }
         if let Some(c) = &m.mind_control {
             refs.effects(&c.action.effects);
         }

@@ -11,6 +11,7 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub definition: Option<&'a ModifierDefinition>,
     pub status: Option<&'a StatusRule>,
+    pub control_action: Option<&'a Action>,
     pub weaknesses: &'a [Element],
     pub share: Option<f64>,
     pub attack_share: Option<crate::model::AttackShareRecipient>,
@@ -47,6 +48,7 @@ impl<'a> ModifierIndex<'a> {
                 name,
                 definition: rules.modifier_definitions.get(name),
                 status: rules.status_rules.get(name),
+                control_action: rules.control_actions.get(name),
                 weaknesses: rules
                     .modifier_weaknesses
                     .get(name)

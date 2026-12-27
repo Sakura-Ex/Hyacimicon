@@ -18,20 +18,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err(format!("invalid mind control hit count for {id:?}"));
             }
         }
+        let valid = |a: &Action| {
+            !a.id.is_empty()
+                && a.kind == ActionKind::Basic
+                && a.sp_cost == 0
+                && a.sp_gain == 0
+                && a.energy_cost == 0.
+                && a.energy_gain == 0.
+        };
+        for (name, action) in &rules.control_actions {
+            if !valid(action)
+                || name.is_empty()
+                || !rules.modifier_definitions.contains_key(name)
+                || !rules
+                    .status_rules
+                    .get(name)
+                    .is_some_and(|s| s.kind == StatusKind::Control)
+                || action.next_target_segment(0).is_some()
+                || rules
+                    .mind_control
+                    .as_ref()
+                    .is_some_and(|c| name == &c.mutual || name == &c.self_harm)
+            {
+                return Err(format!("invalid controlled action for {name}"));
+            }
+        }
         let Some(c) = &rules.mind_control else {
             return Ok(None);
         };
         if c.owner.index() >= input.allies.len() {
             return Err("unknown mind control owner".into());
         }
-        let a = &c.action;
         if c.mutual == c.self_harm
-            || a.id.is_empty()
-            || a.kind != ActionKind::Basic
-            || a.sp_cost != 0
-            || a.sp_gain != 0
-            || a.energy_cost != 0.
-            || a.energy_gain != 0.
+            || !valid(&c.action)
             || [&c.mutual, &c.self_harm].into_iter().any(|id| {
                 id.is_empty()
                     || !rules.modifier_definitions.contains_key(id)
@@ -58,12 +77,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .any(|m| m.state.source == owner && m.state.id == id)
     }
 
-    pub(in crate::engine) fn mutual_controlled(&self, actor: UnitId) -> bool {
-        self.control.is_some_and(|(owner, c)| {
-            !self.units[actor.index()].ally
-                && self.units[owner.index()].alive()
-                && self.controlled_by(actor, owner, c.mutual)
+    fn status_control(&self, actor: UnitId) -> Option<(UnitId, &'a Action)> {
+        if self.input.mechanics.control_actions.is_empty() {
+            return None;
+        }
+        let holder = &self.units[actor.index()];
+        holder.modifiers.instances.iter().find_map(|m| {
+            if m.shared() {
+                return None;
+            }
+            let action = self.modifier_index[m.state.id].control_action?;
+            let source = &self.units[m.state.source.index()];
+            (source.ally != holder.ally && source.alive()).then_some((m.state.source, action))
         })
+    }
+
+    pub(in crate::engine) fn mutual_controlled(&self, actor: UnitId) -> bool {
+        self.status_control(actor).is_some()
+            || self.control.is_some_and(|(owner, c)| {
+                !self.units[actor.index()].ally
+                    && self.units[owner.index()].alive()
+                    && self.controlled_by(actor, owner, c.mutual)
+            })
     }
 
     /// 互妨只攻击其他敌人。生命相同时保留入场顺序。
@@ -195,7 +230,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let id = if self.controlled_by(actor, owner, c.self_harm) {
             self.modifier_index[c.self_harm].name
-        } else if self.mutual_controlled(actor) && self.charm_target(owner, actor).is_none() {
+        } else if self.controlled_by(actor, owner, c.mutual)
+            && self.charm_target(owner, actor).is_none()
+        {
             self.modifier_index[c.mutual].name
         } else {
             return Ok(());
@@ -258,6 +295,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn force_control_action(&mut self, actor: UnitId) -> Result<(), String> {
+        if let Some((owner, action)) = self.status_control(actor) {
+            let selection = TargetSelection {
+                order: TargetOrder::Random,
+                count: Some(1),
+                exclude_self: true,
+                ..TargetSelection::new(TargetSide::Friendly)
+            };
+            let target = self
+                .select_group(actor, (&action.id).into(), selection)?
+                .0
+                .next()
+                .unwrap_or(actor);
+            return self.execute_action(
+                actor,
+                action,
+                None,
+                None,
+                CastMode::Controlled(owner),
+                Some(target),
+            );
+        }
         let (owner, c) = self.control.ok_or("missing mind control")?;
         // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
         let target = self.charm_target(owner, actor).unwrap_or(actor);
