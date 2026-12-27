@@ -28,6 +28,59 @@ fn replay_joint(
 }
 
 #[test]
+fn recall_before_damage_cancels_the_pending_linked_hit_and_break() {
+    let break_damage = BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    };
+    let reduction = Effect::DynamicElementalToughness {
+        amount: Expression::Constant { value: 10. },
+        hits: 1,
+        element: Element::Wind,
+        ignore_weakness: 1.,
+        efficiency: 0.,
+        super_break: None,
+        break_damage,
+        target: Target::AbilityTarget,
+    };
+    let additional = Effect::AdditionalBreakDamage {
+        element: Element::Wind,
+        ratio: Expression::Constant { value: 1. },
+        break_damage,
+        target: Target::AbilityTarget,
+    };
+    use BattleEvent::{BeforeBreak, BeforeDamage};
+    for (event, owner, effect) in [
+        (BeforeDamage, UnitId(2), damage(10., Target::AbilityTarget)),
+        (BeforeBreak, UnitId(1), reduction.clone()),
+        (BeforeDamage, UnitId(2), reduction),
+        (BeforeDamage, UnitId(2), additional),
+    ] {
+        let mut s = joint(vec![linked(vec![effect])]);
+        s.waves[0][0].stats.toughness_broken = false;
+        s.mechanics.toughness.insert(UnitId(1), 10.);
+        s.mechanics.max_toughness.insert(UnitId(1), 20.);
+        s.mechanics.triggers.push(hook(
+            UnitId(0),
+            event,
+            Some(owner),
+            vec![
+                Effect::DismissMemosprite { id: UnitId(2) },
+                Effect::SummonMemosprite { id: UnitId(2) },
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, UnitId(2)).alive);
+        assert!(state(&r, UnitId(3)).alive);
+        let enemy = state(&r, UnitId(1));
+        close(enemy.hp, 1000.);
+        close(enemy.toughness, 10.);
+        assert!(!enemy.toughness_broken);
+    }
+}
+
+#[test]
 fn recall_in_the_first_hit_does_not_pass_remaining_segments_to_a_replacement() {
     let mut fixed = damage(10., Target::AbilityTarget);
     let Effect::Damage { hits, .. } = &mut fixed else {

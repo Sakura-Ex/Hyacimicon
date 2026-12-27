@@ -296,6 +296,9 @@ impl<F: DamageFormula> State<'_, F> {
                 if !self.before_damage_roll(actor, victim, action, Some(attack_type), ADDITIONAL)? {
                     continue;
                 }
+                if LINKED && !self.can_act(actor) {
+                    break;
+                }
                 if !ADDITIONAL {
                     self.record_attack_recipient(actor, victim, target);
                 }

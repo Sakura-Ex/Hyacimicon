@@ -349,6 +349,9 @@ impl<F: DamageFormula> State<'_, F> {
                         None,
                         context,
                     )?;
+                    if linked && !self.can_act(actor) {
+                        return Ok(());
+                    }
                     if !same_break(self, prior) {
                         break;
                     }
@@ -378,9 +381,12 @@ impl<F: DamageFormula> State<'_, F> {
                         )
                     })?;
                     let expected_exo = self.units[recipient.index()].exo;
-                    if !self.before_damage_roll(actor, recipient, action, None, false)?
-                        || !same_break(self, expected_exo)
-                    {
+                    let valid = self.before_damage_roll(actor, recipient, action, None, false)?;
+                    // 额外韧性已在 ExoBreak 前扣除，主韧性仍待提交。
+                    if !extra && linked && !self.can_act(actor) {
+                        return Ok(());
+                    }
+                    if !valid || !same_break(self, expected_exo) {
                         break;
                     }
                     let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
@@ -482,7 +488,9 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.spec.rule_id
                 )
             })?;
-        if !self.before_damage_roll(actor, victim, action, None, false)? {
+        if !self.before_damage_roll(actor, victim, action, None, false)?
+            || (self.is_linked_actor(actor) && !self.can_act(actor))
+        {
             return Ok(());
         }
         let snapshot = self.break_snapshot(actor, victim, element, max, profile)?;
