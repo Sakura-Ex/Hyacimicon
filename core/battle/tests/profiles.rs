@@ -151,3 +151,43 @@ fn identity_and_audience_queries_distinguish_friend_from_enemy_and_self() {
     s.mechanics.battle_profiles.get_mut(&b).unwrap().path = None;
     close(state(&simulate(&s, 42).unwrap(), a).energy, 28.);
 }
+
+#[test]
+fn next_action_ranks_by_remaining_distance_over_speed_after_a_shift() {
+    let (a, b, c, d) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
+    let mut s = scenario(
+        vec![unit(a, 120.), unit(b, 90.), unit(c, 70.)],
+        vec![vec![unit(d, 1.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "choose",
+        vec![
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::Ally(c),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Advance {
+                    fraction: 0.4,
+                    target: Target::ContextTarget,
+                }],
+            },
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    exclude_self: true,
+                    count: Some(1),
+                    order: TargetOrder::NextAction,
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Energy {
+                    amount: 7.,
+                    target: Target::ContextTarget,
+                }],
+            },
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, b).energy, 0.);
+    close(state(&r, c).energy, 7.);
+}

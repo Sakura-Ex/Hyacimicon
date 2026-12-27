@@ -22,6 +22,8 @@
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
+按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，跳过休眠或禁止普通回合的单位。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

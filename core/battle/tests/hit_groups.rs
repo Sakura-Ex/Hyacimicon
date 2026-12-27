@@ -151,3 +151,24 @@ fn before_damage_reads_hit_type_and_applies_only_to_the_matching_segment() {
     )];
     close(state(&simulate(&s, 1).unwrap(), x).hp, 750.);
 }
+
+#[test]
+fn a_bonus_to_the_base_applies_before_damage_multipliers_and_only_to_its_source() {
+    let (a, b, x) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(vec![unit(a, 100.), unit(b, 99.)], vec![vec![unit(x, 1.)]]);
+    s.max_actions = 2;
+    s.mechanics.modifier_definitions.insert(
+        "base".into(),
+        rule(Property::HitBaseFromSource, 40., StackMode::ReplaceBySource),
+    );
+    s.allies[0].stats.damage_bonus = 0.5;
+    s.allies[0].actions = vec![action(
+        "tag",
+        vec![
+            mark("base", Target::AllEnemies),
+            damage(100., Target::AllEnemies),
+        ],
+    )];
+    s.allies[1].actions = vec![action("other", vec![damage(100., Target::AllEnemies)])];
+    close(state(&simulate(&s, 1).unwrap(), x).hp, 1000. - 210. - 100.);
+}

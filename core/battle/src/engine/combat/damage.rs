@@ -409,6 +409,15 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_rate = 1.;
                     attacker.crit_damage = damage;
                 }
+                let base = if ADDITIONAL
+                    || matches!(attack_type, AttackType::Dot | AttackType::TrueDamage)
+                {
+                    base
+                } else {
+                    base + self.units[victim.index()]
+                        .modifiers
+                        .source_delta(Property::HitBaseFromSource, actor)
+                };
                 let (mut input, retention) =
                     self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
                 if attack_type == AttackType::Elation {

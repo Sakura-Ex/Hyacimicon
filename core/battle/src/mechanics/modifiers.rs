@@ -262,6 +262,8 @@ pub enum Property {
     BreakVulnerabilityFromSource,
     /// 仅状态来源暴击时提高其暴击伤害。
     CritDamageTakenFromSource,
+    /// 在伤害乘区之前加到指定来源的直接命中基础量上。
+    HitBaseFromSource,
     /// 按状态来源施加的负面状态数增加持续伤害易伤。
     DotVulnerabilityPerDebuff { cap: u8 },
     /// 仅承受欢愉伤害时计入易伤。
@@ -957,7 +959,7 @@ impl PropertyGroup {
             }
             DamageBonusAgainstElite => Self::Elite,
             ElementResistancePenetration(_) => Self::Penetration,
-            DamageBonusTaken => Self::DamageTaken,
+            DamageBonusTaken | HitBaseFromSource => Self::DamageTaken,
             DefenseReductionTaken => Self::DefenseTaken,
             CritDamageTaken | CritDamageTakenFromSource => Self::CritTaken,
             VulnerabilityBelowHalf => Self::Vulnerability,

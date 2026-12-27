@@ -877,6 +877,14 @@ impl<F: DamageFormula> State<'_, F> {
             if !selected || (!indirect && !self.selectable(actor, i)) {
                 continue;
             }
+            if q.order == TargetOrder::NextAction
+                && !u.axis.is_some_and(|axis| {
+                    let axis = &self.axes[axis];
+                    axis.active(&self.units) && axis.speed > 0.
+                })
+            {
+                continue;
+            }
             let candidate = self.rank_candidate(q.order, i, pos, centered && center != Some(i))?;
             visit(candidate);
             if direct {
@@ -909,6 +917,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             O::HighestAttack => -self.total(i, Attribute::Attack)?,
+            O::NextAction => u.axis.map_or(f64::MAX, |axis| {
+                let axis = &self.axes[axis];
+                axis.remaining.max(0.) / axis.speed
+            }),
             O::Fastest => -u
                 .axis
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
