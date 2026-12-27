@@ -9,7 +9,6 @@ pub mod never_forget_her_flame;
 pub mod patience_is_all_you_need;
 pub mod reforged_in_hellfire;
 pub mod reforged_remembrance;
-pub mod resolution_shines_as_pearls_of_sweat;
 pub mod those_many_springs;
 pub mod why_does_the_ocean_sing;
 
@@ -76,27 +75,4 @@ pub(in crate::light_cones) fn apply_charring(
         )?;
         Ok(vec![when(hostile(), vec![activate(id, EventTarget)])])
     })])
-}
-
-/// 孤独的疗愈。
-/// @cone 24003
-pub(in crate::light_cones) fn reward_defeated_dot_targets(
-    [_, dot_bonus, duration_turns, restored_energy]: [f64; 4],
-) -> Option<Vec<ConeEffect>> {
-    Some(vec![
-        timed(
-            E::BeforeSkillUse,
-            kind(Act::Ultimate),
-            "dot",
-            SelfUnit,
-            ticks(duration_turns)?,
-            vec![constant(P::DotDamageBonus, dot_bonus)],
-        ),
-        watch(E::EnemyDefeated, move |_| {
-            Ok(vec![when(
-                own_dot(EventTarget),
-                vec![energy(restored_energy)],
-            )])
-        }),
-    ])
 }

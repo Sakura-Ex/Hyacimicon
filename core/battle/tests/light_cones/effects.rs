@@ -1027,6 +1027,10 @@ fn failed_crit_requires_a_basic_or_skill_and_cannot_refresh_during_cooldown() {
     assert!(has(&run(&s), OWNER, "sleep"));
     s.max_actions = 2;
     assert!(!has(&run(&s), OWNER, "sleep"));
+    s.max_actions = 3;
+    assert!(!has(&run(&s), OWNER, "sleep"));
+    s.max_actions = 4;
+    assert!(has(&run(&s), OWNER, "sleep"));
     s.max_actions = 1;
     s.allies[0].actions[0].effects = vec![pursue()];
     assert!(!has(&run(&s), OWNER, "sleep"));

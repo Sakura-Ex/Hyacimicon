@@ -204,3 +204,50 @@ pub(in crate::light_cones) fn cooldown(
     effects.insert(0, activate(id.clone(), SelfUnit));
     Ok(when(missing(&id, SelfUnit), effects))
 }
+
+/// 开场和后入场成员共享装备者属性对应的元素增伤。
+pub(in crate::light_cones) fn element_aura(
+    element: Element,
+    matching_damage: f64,
+) -> [ConeEffect; 4] {
+    let rule = move |register: &mut Register<'_>| {
+        define(
+            register,
+            element.name(),
+            None,
+            vec![
+                hit_change(
+                    HitFilter::Element(element),
+                    num(1.),
+                    HitStat::Damage,
+                    matching_damage,
+                ),
+                constant(P::ExcludeFromInheritance, 1.),
+            ],
+        )
+    };
+    let equip = move |register: &mut Register<'_>| {
+        Ok(vec![when(
+            Condition::CombatElement {
+                target: SelfUnit,
+                element,
+            },
+            vec![activate(rule(register)?, TeamAuraRecipients)],
+        )])
+    };
+    [
+        ConeEffect {
+            priority: -80,
+            ..on(E::BattleStart, equip)
+        },
+        watch(E::MemospriteEnter, move |register| {
+            let id = rule(register)?;
+            Ok(vec![when(
+                all(vec![has(&id, SelfUnit), Condition::EventTargetInTeam]),
+                vec![activate(id, EventTarget)],
+            )])
+        }),
+        on(E::Death, move |register| Ok(vec![revoke(rule(register)?)])),
+        on(E::Revive, equip),
+    ]
+}

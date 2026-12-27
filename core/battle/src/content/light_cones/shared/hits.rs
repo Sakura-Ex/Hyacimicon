@@ -122,3 +122,36 @@ pub(in crate::light_cones) fn either_dot(a: Element, b: Element) -> Expression {
     };
     on_hit_if(any(vec![dot(a), dot(b)]))
 }
+
+/// 将暴击伤害比例换算为完整档数，按本击实时属性计算。
+pub(in crate::light_cones) fn crit_damage_steps(
+    crit_threshold: f64,
+    crit_step: f64,
+    limit: u8,
+) -> Option<Expression> {
+    let base = u16::try_from(ticks((crit_threshold * 100.).round())?).ok()?;
+    let step = u16::try_from(ticks((crit_step * 100.).round())?).ok()?;
+    let excess = Expression::Subtract {
+        left: Box::new(scaled(total(Attribute::CritDamage), 100.)),
+        right: Box::new(num(f64::from(base))),
+    };
+    let steps = Expression::Divide {
+        left: Box::new(excess),
+        right: Box::new(num(f64::from(step))),
+    };
+    // 容差的单位是档数。先除以每档百分点，再校正临界值并向下取整。
+    let whole = Expression::Floor {
+        value: Box::new(Expression::Add {
+            left: Box::new(steps),
+            right: Box::new(num(1e-10)),
+        }),
+    };
+    let cond = cap(
+        Expression::Maximum {
+            left: Box::new(whole),
+            right: Box::new(num(0.)),
+        },
+        f64::from(limit),
+    );
+    Some(cond)
+}

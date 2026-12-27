@@ -136,8 +136,68 @@ pub mod memories_of_the_past {
 }
 
 /// 与行星相会（21011）。
-#[path = "planetary_rendezvous/generated_effects.rs"]
-pub mod planetary_rendezvous;
+pub mod planetary_rendezvous {
+    use crate::light_cones::support::*;
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn physical_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn fire_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ice_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn lightning_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn wind_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn quantum_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    /// 与行星相会。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn imaginary_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.12_f64, 0.15_f64, 0.18_f64, 0.21_f64, 0.24_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let mut result = vec![];
+        for element in Element::ALL {
+            let amount = match element {
+                Element::Fire => fire_damage(rank, [])?,
+                Element::Ice => ice_damage(rank, [])?,
+                Element::Imaginary => imaginary_damage(rank, [])?,
+                Element::Physical => physical_damage(rank, [])?,
+                Element::Quantum => quantum_damage(rank, [])?,
+                Element::Thunder => lightning_damage(rank, [])?,
+                Element::Wind => wind_damage(rank, [])?,
+            };
+            result.extend(element_aura(element, amount));
+        }
+        Some(result)
+    }
+}
 
 /// 舞！舞！舞！（21018）。
 pub mod dance_dance_dance {
@@ -187,10 +247,10 @@ pub mod past_and_future {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let damage_bonus = [0.16, 0.2, 0.24, 0.28, 0.32][tier];
-        let duration_turns = 1.0;
-        crate::light_cones::harmony::empower_next_ally([damage_bonus, duration_turns])
+        Some(vec![next_ally(
+            next_ally_damage(rank, [])?,
+            ticks(duration_turns(rank, [])?)?,
+        )])
     }
 }
 
@@ -213,12 +273,27 @@ pub mod poised_to_bloom {
     }
 
     pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
-        let tier = rank_index(rank)?;
-        let shared_crit_damage = [0.16, 0.2, 0.24, 0.28, 0.32][tier];
-        crate::light_cones::harmony::reward_matching_paths([
-            [0.16, 0.2, 0.24, 0.28, 0.32][tier],
-            shared_crit_damage,
-        ])
+        Some(vec![{
+            let shared_change = constant(
+                P::Bonus(Attribute::CritDamage),
+                shared_path_crit_damage(rank, [])?,
+            );
+            on(E::BattleStart, move |register| {
+                let id = mode_status(
+                    register,
+                    "peers",
+                    unique(const { LightConeId::new(21046).unwrap() }),
+                    None,
+                    vec![shared_change, constant(P::ExcludeFromInheritance, 1.)],
+                )?;
+                Ok(vec![team(vec![when(
+                    Condition::SharesPath {
+                        target: ContextTarget,
+                    },
+                    vec![activate(id, ContextTarget)],
+                )])])
+            })
+        }])
     }
 }
 
@@ -334,8 +409,43 @@ pub mod the_forever_victual {
 }
 
 /// 但战斗还未结束（23003）。
-#[path = "but_the_battle_isnt_over/generated_effects.rs"]
-pub mod but_the_battle_isnt_over;
+pub mod but_the_battle_isnt_over {
+    use crate::light_cones::support::*;
+
+    /// 但战斗还未结束。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1_f64)
+    }
+
+    /// 但战斗还未结束。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn next_ally_damage(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.3_f64, 0.35_f64, 0.4_f64, 0.45_f64, 0.5_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![
+            next_ally(
+                next_ally_damage(rank, [])?,
+                ticks(duration_turns(rank, [])?)?,
+            ),
+            {
+                const LOCK: &str = "cone.23003.lock";
+                on(E::ActionEnd, move |_| {
+                    Ok(vec![when(
+                        cast(Act::Ultimate),
+                        vec![either(
+                            is(LOCK, 1.),
+                            vec![put(LOCK, 0.)],
+                            vec![when(allies(), vec![put(LOCK, 1.), sp(1.)])],
+                        )],
+                    )])
+                })
+            },
+        ])
+    }
+}
 
 /// 镜中故我（23019）。
 #[path = "past_self_in_mirror/generated_effects.rs"]

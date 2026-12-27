@@ -364,12 +364,134 @@ pub mod race_to_the_horizon {
 }
 
 /// 于夜色中（23001）。
-#[path = "in_the_night/generated_effects.rs"]
-pub mod in_the_night;
+pub mod in_the_night {
+    use crate::light_cones::support::*;
+
+    /// 于夜色中。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(100_f64 + 10_f64)
+    }
+
+    /// 于夜色中。按 `[speed]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn excess_speed(level: u8, [speed]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(speed - 100_f64)
+    }
+
+    /// 于夜色中。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(6_f64)
+    }
+
+    /// 于夜色中。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn speed_per_stack(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(10_f64)
+    }
+
+    /// 于夜色中。按 `[excess_speed]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn remaining_speed(level: u8, [excess_speed]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(excess_speed - 10_f64)
+    }
+
+    /// 于夜色中。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn next_stack(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(stacks + 1_f64)
+    }
+
+    /// 于夜色中。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn basic_and_skill_damage(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(stacks * [0.06_f64, 0.07_f64, 0.08_f64, 0.09_f64, 0.1_f64][rank])
+    }
+
+    /// 于夜色中。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_crit_damage(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(stacks * [0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let limit = count(stack_limit(rank, [])?)?;
+        let step = speed_per_stack(rank, [])?;
+        let steps = total(Attribute::Speed).capped_steps(
+            100,
+            std::num::NonZeroU16::new(ticks(step)?.try_into().ok()?)?,
+            limit,
+        );
+        Some(vec![listen(
+            E::BattleStart,
+            None,
+            status_group(
+                "hit_bonus",
+                SelfUnit,
+                None,
+                vec![
+                    hit_change(
+                        BASIC_OR_SKILL,
+                        steps.clone(),
+                        HitStat::Damage,
+                        basic_and_skill_damage(rank, [1.])?,
+                    ),
+                    hit_change(
+                        ULTIMATE,
+                        steps,
+                        HitStat::CritDamage,
+                        ultimate_crit_damage(rank, [1.])?,
+                    ),
+                ],
+            ),
+        )])
+    }
+}
 
 /// 如泥酣眠（23012）。
-#[path = "sleep_like_the_dead/generated_effects.rs"]
-pub mod sleep_like_the_dead;
+pub mod sleep_like_the_dead {
+    use crate::light_cones::support::*;
+
+    /// 如泥酣眠。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn duration_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1_f64)
+    }
+
+    /// 如泥酣眠。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn cooldown_turns(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(3_f64 - 1_f64)
+    }
+
+    /// 如泥酣眠。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_rate_bonus(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.36_f64, 0.42_f64, 0.48_f64, 0.54_f64, 0.6_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        Some(vec![{
+            let life = ticks(duration_turns(rank, [])?)?;
+            let cd = ticks(cooldown_turns(rank, [])? + 1.)?;
+            let change = constant(P::Bonus(Attribute::CritRate), crit_rate_bonus(rank, [])?);
+            on(E::Hit, move |register| {
+                let id = define(register, "sleep", turns(life), vec![change])?;
+                let proc = cooldown(register, cd, vec![activate(id, SelfUnit)])?;
+                Ok(vec![when(
+                    all(vec![
+                        basic_skill(),
+                        direct(),
+                        hit(AttackType::Direct),
+                        not(flag(EventFlag::Critical)),
+                    ]),
+                    vec![proc],
+                )])
+            })
+        }])
+    }
+}
 
 /// 烦恼着，幸福着（23016）。
 pub mod worrisome_blissful {

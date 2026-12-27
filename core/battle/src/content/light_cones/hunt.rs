@@ -3,10 +3,8 @@ use crate::light_cones::support::*;
 
 pub mod baptism_of_pure_thought;
 pub mod i_venture_forth_to_hunt;
-pub mod in_the_night;
 pub mod return_to_darkness;
 pub mod river_flows_in_spring;
-pub mod sleep_like_the_dead;
 pub mod swordplay;
 pub mod the_finale_of_a_lie;
 pub mod the_hell_where_ideals_burn;

@@ -547,8 +547,109 @@ pub mod an_instant_before_a_gaze {
 }
 
 /// 偏偏希望无价（23028）。
-#[path = "yet_hope_is_priceless/generated_effects.rs"]
-pub mod yet_hope_is_priceless;
+pub mod yet_hope_is_priceless {
+    use crate::light_cones::support::*;
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_threshold(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(1.2_f64 + 0.2_f64)
+    }
+
+    /// 偏偏希望无价。按 `[crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn excess_crit_damage(level: u8, [crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(crit_damage - 1.2_f64)
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn stack_limit(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(4_f64)
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn crit_damage_per_stack(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(0.2_f64)
+    }
+
+    /// 偏偏希望无价。按 `[excess_crit_damage]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn remaining_crit_damage(level: u8, [excess_crit_damage]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(excess_crit_damage - 0.2_f64)
+    }
+
+    /// 偏偏希望无价。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn next_stack(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        rank_index(level)?;
+        finite(stacks + 1_f64)
+    }
+
+    /// 偏偏希望无价。按 `[stacks]` 传入战斗数值。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn follow_up_damage(level: u8, [stacks]: [f64; 1]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(stacks * [0.12_f64, 0.14_f64, 0.16_f64, 0.18_f64, 0.2_f64][rank])
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn ultimate_defense_ignore(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.2_f64, 0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64][rank])
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn basic_duration(level: u8, _: [f64; 0]) -> Option<f64> {
+        rank_index(level)?;
+        finite(2_f64)
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn basic_defense_ignore(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite([0.2_f64, 0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64][rank])
+    }
+
+    /// 偏偏希望无价。无需战斗输入。叠影等级超出 1 至 5 或结果非有限时返回 `None`。
+    pub fn defense_penalty(level: u8, _: [f64; 0]) -> Option<f64> {
+        let rank = rank_index(level)?;
+        finite(-[0.2_f64, 0.24_f64, 0.28_f64, 0.32_f64, 0.36_f64][rank])
+    }
+
+    pub(crate) fn effects(rank: u8) -> Option<Vec<ConeEffect>> {
+        let limit = count(stack_limit(rank, [])?)?;
+        let step = crit_damage_per_stack(rank, [])?;
+        let steps = crit_damage_steps(-excess_crit_damage(rank, [0.])?, step, limit)?;
+        let duration = ticks(ultimate_duration(rank, [])?)?;
+        let amount = -defense_penalty(rank, [])?;
+        let add = move |event, condition| {
+            timed(
+                event,
+                condition,
+                "ignore",
+                SelfUnit,
+                duration,
+                vec![pierce(ULTIMATE_OR_INSERT, amount)],
+            )
+        };
+        Some(vec![
+            passive(vec![hit_change(
+                INSERT,
+                steps,
+                HitStat::Damage,
+                follow_up_damage(rank, [1.])?,
+            )]),
+            add(E::BattleStart, None),
+            add(E::ActionEnd, kind(Act::Basic)),
+        ])
+    }
+}
 
 /// 忍法帖•缭乱破魔（23033）。
 #[path = "ninjutsu_inscription_dazzling_evilbreaker/generated_effects.rs"]
