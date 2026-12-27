@@ -1,7 +1,7 @@
 //! 技能持续伤害和提前结算共用来源快照及目标实时面板。
 use super::DamageBatch;
 use crate::engine::*;
-use crate::modifiers::DotSnapshot;
+use crate::modifiers::{DotBase, DotSnapshot};
 
 /// 单次结算的倍率和灼烧标记。伤害属性保留在持续伤害快照中。
 struct DotTick {
@@ -31,12 +31,13 @@ impl<F: DamageFormula> State<'_, F> {
             })
     }
 
-    /// 用施加时的攻击力和本次状态倍率计算每层基础伤害。
+    /// 保存每层的固定伤害或生命比例，裂伤可以额外限制来源攻击力上限。
     pub(in crate::engine) fn dot_base_per_stack(
         element: Element,
         attack: f64,
         ratio: f64,
-    ) -> Result<f64, String> {
+        property: Property,
+    ) -> Result<DotBase, String> {
         if !ratio.is_finite() || ratio < 0. {
             return Err(if element == Element::Fire {
                 "Burn ratio must be non-negative"
@@ -45,11 +46,20 @@ impl<F: DamageFormula> State<'_, F> {
             }
             .into());
         }
+        if property == Property::MaxHpBleed {
+            return Ok(DotBase::MaxHp(ratio));
+        }
         let base_per_stack = finite(attack * ratio, "base DOT damage per stack")?;
         if base_per_stack < 0. {
             return Err("base DOT damage per stack must be non-negative".into());
         }
-        Ok(base_per_stack)
+        Ok(match property {
+            Property::CappedBleed { max_hp_percent } => DotBase::Capped {
+                fraction: f64::from(max_hp_percent) / 100.,
+                cap: base_per_stack,
+            },
+            _ => DotBase::Fixed(base_per_stack),
+        })
     }
 
     pub(in crate::engine) fn capture_dot(
@@ -58,9 +68,19 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         ratio: f64,
     ) -> Result<DotSnapshot, String> {
+        self.capture_status_dot(actor, element, ratio, Property::Dot(element))
+    }
+
+    pub(in crate::engine) fn capture_status_dot(
+        &self,
+        actor: UnitId,
+        element: Element,
+        ratio: f64,
+        property: Property,
+    ) -> Result<DotSnapshot, String> {
         element.validate_dot()?;
         let mut attacker = self.snapshot_attack(actor, element)?;
-        let base_per_stack = Self::dot_base_per_stack(element, attacker.attack, ratio)?;
+        let base_per_stack = Self::dot_base_per_stack(element, attacker.attack, ratio, property)?;
         attacker.damage_bonus += self.units[actor.index()]
             .modifiers
             .delta(Property::DotDamageBonus)?;
@@ -142,7 +162,14 @@ impl<F: DamageFormula> State<'_, F> {
         dot: &DotSnapshot,
         tick: DotTick,
     ) -> Result<(), String> {
-        let base = finite(dot.base_per_stack * tick.multiplier, "stacked DOT damage")?;
+        let per_stack = match dot.base_per_stack {
+            DotBase::Fixed(amount) => amount,
+            DotBase::MaxHp(fraction) => self.scale(victim, Scale::MaxHp)? * fraction,
+            DotBase::Capped { fraction, cap } => {
+                (self.scale(victim, Scale::MaxHp)? * fraction).min(cap)
+            }
+        };
+        let base = finite(per_stack * tick.multiplier, "stacked DOT damage")?;
         let calculate = |state: &mut Self, victim| {
             let Some(attacker) = &dot.attacker else {
                 return Ok(DamageResult::plain(base));
@@ -295,19 +322,7 @@ impl<F: DamageFormula> State<'_, F> {
             else {
                 continue;
             };
-            let mut dot = dot.clone();
-            // 自然跳伤和引爆均重读目标生命上限，来源攻击力上限沿用施加时的快照。
-            if dot.element == Element::Physical {
-                let definition =
-                    self.units[victim.index()].modifiers.instances[position].definition;
-                for change in &definition.properties {
-                    if let Property::CappedBleed { max_hp_percent } = change.property {
-                        let hp = self.scale(victim, Scale::MaxHp)?;
-                        let base = hp * f64::from(max_hp_percent) / 100.;
-                        dot.base_per_stack = dot.base_per_stack.min(base);
-                    }
-                }
-            }
+            let dot = dot.clone();
             if detonation.is_none() {
                 if let Some(dot) = &mut self.units[victim.index()].modifiers.instances[position].dot
                 {

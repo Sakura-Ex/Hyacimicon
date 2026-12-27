@@ -115,6 +115,8 @@ pub enum Property {
     BreakEfficiency,
     /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
     Dot(crate::elements::Element),
+    /// 裂伤每层按目标实时生命上限乘以属性值，0.05 表示 5%。保留来源伤害加成。
+    MaxHpBleed,
     /// 裂伤每层按目标当前生命上限的指定百分比结算，属性值为来源攻击力快照的倍率上限。
     CappedBleed {
         /// 目标生命上限百分数，10 表示 10%。
@@ -488,7 +490,9 @@ impl ModifierDefinition {
                 Property::Dot(element)
                 | Property::UnscaledDot(element)
                 | Property::BaseDamageDot(element) => element,
-                Property::CappedBleed { .. } => crate::elements::Element::Physical,
+                Property::MaxHpBleed | Property::CappedBleed { .. } => {
+                    crate::elements::Element::Physical
+                }
                 _ => continue,
             };
             if !matches!(change.property, Property::BaseDamageDot(_)) {
@@ -730,13 +734,21 @@ pub(crate) struct ActiveDot {
     pub snapshot: DotSnapshot,
 }
 
+/// 快照保存来源一侧的数值。目标生命上限在引爆和自然结算时读取。
+#[derive(Clone, Copy)]
+pub(crate) enum DotBase {
+    Fixed(f64),
+    MaxHp(f64),
+    Capped { fraction: f64, cap: f64 },
+}
+
 #[derive(Clone)]
 /// 技能持续伤害首次施加时记录的来源参数。
 pub(crate) struct DotSnapshot {
     /// 施加者在本场战斗的下标，施加者阵亡后仍保留。
     pub source: UnitId,
     /// 每层基础伤害。以任务临时变量传入的倍率在同源刷新时重算，攻击力沿用首次快照。
-    pub base_per_stack: f64,
+    pub base_per_stack: DotBase,
     pub element: crate::elements::Element,
     /// 常规公式保存来源面板，ByBaseDamage 直接使用每层基础伤害。
     pub attacker: Option<Stats>,

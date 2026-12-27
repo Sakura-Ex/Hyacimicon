@@ -578,3 +578,53 @@ fn later_dot_callback_cancels_the_prior_lifes_hit_and_share() {
     // 第三人承受自身的 10 点和第二人的 5 点，第一人旧生命的分摊已取消。
     close(state(&r, UnitId(2)).hp, 985.);
 }
+
+#[test]
+fn bleed_uses_live_max_hp_on_detonation_and_tick_with_an_optional_attack_cap() {
+    for (property, value, per_layer) in [
+        (Property::CappedBleed { max_hp_percent: 5 }, 2., 20.),
+        (Property::MaxHpBleed, 0.05, 75.),
+        (Property::CappedBleed { max_hp_percent: 5 }, 12., 75.),
+    ] {
+        let mut s = scene();
+        s.max_av = 101.;
+        s.allies[0].stats.speed = 190.;
+        s.allies[0].stats.damage_bonus = 0.2;
+        s.mechanics
+            .modifier_definitions
+            .get_mut("bleed")
+            .unwrap()
+            .properties[0] = PropertyChange {
+            property,
+            value: Expression::Constant { value },
+        };
+        s.mechanics.modifier_definitions.insert(
+            "hp".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::MaxHpFlat,
+                    value: Expression::Constant { value: 500. },
+                }],
+            },
+        );
+        s.allies[0].actions = vec![action(
+            "apply",
+            vec![apply("bleed"), apply("bleed"), apply("hp")],
+        )];
+        s.allies[1].actions = vec![action("burst", vec![detonate(0.5, Some(Physical))])];
+        s.allies[2].actions = vec![idle()];
+        s.max_actions = 1;
+        let before = state(&simulate(&s, 1).unwrap(), UnitId(3)).hp;
+        for (actions, multiplier) in [(2, 0.5), (4, 1.5)] {
+            s.max_actions = actions;
+            let r = simulate(&s, 1).unwrap();
+            close(
+                before - state(&r, UnitId(3)).hp,
+                per_layer * 2. * 1.2 * multiplier,
+            );
+        }
+    }
+}

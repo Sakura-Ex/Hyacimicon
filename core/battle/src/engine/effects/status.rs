@@ -84,6 +84,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         | Property::Dot(_)
                         | Property::UnscaledDot(_)
                         | Property::BaseDamageDot(_)
+                        | Property::MaxHpBleed
                         | Property::CappedBleed { .. }
                 )
             })
@@ -303,6 +304,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             element,
                             attacker.attack,
                             self.evaluate(actor, &change.value)?,
+                            change.property,
                         )?;
                     }
                     snapshot
@@ -315,11 +317,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         crate::modifiers::DotSnapshot {
                             source: actor,
                             element,
-                            base_per_stack: value,
+                            base_per_stack: crate::modifiers::DotBase::Fixed(value),
                             attacker: None,
                         }
                     } else {
-                        self.capture_dot(actor, element, value)?
+                        self.capture_status_dot(actor, element, value, change.property)?
                     }
                 })
             } else {
