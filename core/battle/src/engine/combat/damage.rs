@@ -43,8 +43,20 @@ impl<F: DamageFormula> State<'_, F> {
         let target = &self.units[victim.index()];
         let life = (target.phase, target.revivals_left);
         let source = Some(actor.into());
+        // 命中前事件预览本击序号与目标数，实际记录等嵌套结算通过后再写入。
+        let mut snapshot = self.attack_snapshot();
+        if !additional
+            && kind.is_some_and(|k| k != AttackType::Dot)
+            && self.attack.owner == Some(actor)
+        {
+            if let Some(next) = &mut snapshot {
+                next.hit_index += 1;
+                next.target_count =
+                    self.attack.targets.len() + usize::from(!self.attack.targets.contains(&victim));
+            }
+        }
         let change = EventResult::PendingDamage {
-            snapshot: self.attack_snapshot(),
+            snapshot,
             kind: kind.map(|k| (k, self.regarded_hit_attack_type(actor, k))),
             additional,
         };
@@ -268,11 +280,13 @@ impl<F: DamageFormula> State<'_, F> {
                     if guard == Some(victim) {
                         self.offer_attack_guard(actor, action, victim)?;
                     }
-                    self.record_attack_recipient(actor, victim, target);
                 }
                 let attack_type = self.hit_attack_type(actor);
                 if !self.before_damage_roll(actor, victim, action, Some(attack_type), ADDITIONAL)? {
                     continue;
+                }
+                if !ADDITIONAL {
+                    self.record_attack_recipient(actor, victim, target);
                 }
                 let snapshot = self
                     .modifier_snapshot

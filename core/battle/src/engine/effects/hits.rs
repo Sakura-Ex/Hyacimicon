@@ -72,23 +72,24 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[victim.index()].alive() {
                 continue;
             }
-            if ADDITIONAL {
-                if !self.before_damage_roll(
-                    actor,
-                    victim,
-                    action,
-                    Some(self.hit_attack_type(actor)),
-                    true,
-                )? {
-                    continue;
-                }
-            } else {
+            if !ADDITIONAL {
                 if !self.before_being_attacked(actor.into(), victim, action)? {
                     continue;
                 }
                 if guard == Some(victim) {
                     self.offer_attack_guard(actor, action, victim)?;
                 }
+            }
+            if !self.before_damage_roll(
+                actor,
+                victim,
+                action,
+                Some(self.hit_attack_type(actor)),
+                ADDITIONAL,
+            )? {
+                continue;
+            }
+            if !ADDITIONAL {
                 self.record_attack_recipient(actor, victim, target);
             }
             let mut hit = DamageResult::plain(compute(self, victim)?);

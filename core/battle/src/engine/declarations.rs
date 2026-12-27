@@ -166,7 +166,8 @@ impl<'a, 'i> References<'a, 'i> {
             | Multiply { left, right }
             | Divide { left, right }
             | Minimum { left, right }
-            | Maximum { left, right } => {
+            | Maximum { left, right }
+            | Test { left, right, .. } => {
                 self.expression(left);
                 self.expression(right);
             }
@@ -216,6 +217,8 @@ impl<'a, 'i> References<'a, 'i> {
             match e {
                 EventSourceTrueDamage { amount: value, .. }
                 | TrueDamage { amount: value, .. }
+                | DerivedDamage { amount: value, .. }
+                | SkillPointCapacity { amount: value, .. }
                 | DynamicChance {
                     probability: value, ..
                 }
