@@ -552,3 +552,33 @@ fn standoff_uses_the_leveled_enhanced_basic_and_each_talent_tier() {
         }
     }
 }
+
+#[test]
+fn the_team_aura_uses_current_pockets_on_revival_without_duplicating_stacks() {
+    for victim in 0..=1 {
+        let mut s = raw(500., true);
+        for u in &mut s.allies {
+            u.stats.speed = 1.;
+        }
+        s.max_actions = 1;
+        s.max_av = 55.;
+        s.allies[victim].initial_hp = 1.;
+        s.allies[victim].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 0.,
+        });
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][0].actions = vec![action("strike", vec![damage(30., Target::AllEnemies)])];
+        let r = simulate(&setup(s, build(S2), carry(3)), 42).unwrap();
+        assert!(state(&r, B).alive);
+        assert!(state(&r, A).alive);
+        let stacks = state(&r, A)
+            .modifiers
+            .iter()
+            .filter(|m| m.id == "boothill/team_break")
+            .map(|m| m.stacks)
+            .sum::<u32>();
+        assert_eq!(stacks, 3, "victim={victim}");
+    }
+}
