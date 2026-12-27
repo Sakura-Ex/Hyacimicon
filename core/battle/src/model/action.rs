@@ -230,6 +230,23 @@ pub enum EnemyTargetSelection {
     RandomUniform,
 }
 
+/// 召唤单位相对当前在场队列的插入点。每次入场后重排，下一项读取更新后的阵位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EnemyPlacement {
+    /// 队首。
+    First,
+    /// 队尾。
+    Last,
+    /// 紧靠召唤者前方。
+    BeforeCaster,
+    /// 紧靠召唤者后方。
+    AfterCaster,
+    /// 离召唤者较近的一端，居中时靠后。
+    NearestEnd,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -404,6 +421,17 @@ pub enum Effect {
         /// 选取离召唤者较近的一端，居中时靠后。关闭时总在末尾入场。
         nearest_end: bool,
         inherit_hp: bool,
+        delay_ratio: f64,
+    },
+    /// 激活同波中属于施放者的指定预留声明。已占用或满员时保留现场，越界时报错。
+    SummonEnemyAt {
+        /// 从零开始计数，包括已占用的声明。其他召唤者的声明不计入。
+        reserve: usize,
+        /// 相对当前队列的插入点。
+        position: EnemyPlacement,
+        /// 同时继承召唤者的当前生命和上限。
+        inherit_hp: bool,
+        /// 初始行动距离与标准距离之比，须为非负有限数。
         delay_ratio: f64,
     },
     /// 主人召唤指定忆灵。该忆灵仍在场时保留当前实例的状态。
@@ -1389,6 +1417,8 @@ pub enum Condition {
     ToughnessBroken { target: Target },
     /// 当前敌方人数低于指定容量且施放者有空闲预留位。
     CanSummonEnemy { capacity: usize },
+    /// 与 [Effect::SummonEnemyAt] 共用编号和占位检查，另限制本次可容纳的在场人数。
+    CanSummonEnemyAt { reserve: usize, capacity: usize },
     /// 查询单个目标的行动权限，包含存活与行动轴暂停检查。控制状态可另用 HasStatusKind 判断。
     CanAct { target: Target },
     /// 绑定目标的行动轴是否正持有自然回合。插入动作沿用被打断的轴。

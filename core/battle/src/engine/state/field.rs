@@ -1,5 +1,6 @@
 //! 场上单位、行动轴、终结技和有限队列的索引。退场保留历史实例。
 use super::*;
+use crate::model::EnemyPlacement;
 
 /// 排序键依次为优先级、入场下标、技能下标。可用性在每个决策点重新检查。
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -242,7 +243,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         actor: UnitId,
         capacity: usize,
-    ) -> Option<&'a Unit> {
+        requested: Option<usize>,
+    ) -> Result<Option<&'a Unit>, String> {
         let side = self.field.side(false);
         let owner = &self.units[actor.index()];
         let cap = self
@@ -259,25 +261,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .count()
                 >= cap
         {
-            return None;
+            return Ok(None);
         }
         let reserves = &self.input.mechanics.enemy_reserves;
-        self.input.waves[self.wave].iter().find(|child| {
-            reserves.get(&child.id) == Some(&owner.spec.rule_id)
-                && !side.iter().any(|i| {
-                    let u = &self.units[i.index()];
-                    u.spec.rule_id == child.id && self.occupies_enemy_slot(*i)
-                })
-        })
+        let mut owned = self.input.waves[self.wave]
+            .iter()
+            .filter(|child| reserves.get(&child.id) == Some(&owner.spec.rule_id));
+        let vacant = |child: &&Unit| {
+            !side.iter().any(|i| {
+                self.units[i.index()].spec.rule_id == child.id && self.occupies_enemy_slot(*i)
+            })
+        };
+        if let Some(index) = requested {
+            let child = owned
+                .nth(index)
+                .ok_or_else(|| format!("unknown enemy reserve {index} for summoner {actor}"))?;
+            Ok(Some(child).filter(vacant))
+        } else {
+            Ok(owned.find(vacant))
+        }
     }
     pub(in crate::engine) fn summon_enemy(
         &mut self,
         actor: UnitId,
-        nearest_end: bool,
+        requested: Option<usize>,
+        position: EnemyPlacement,
         inherit: bool,
         delay: f64,
     ) -> Result<(), String> {
-        let Some(spec) = self.enemy_reserve(actor, usize::MAX) else {
+        let Some(spec) = self.enemy_reserve(actor, usize::MAX, requested)? else {
             return Ok(());
         };
         let distance = DISTANCE * delay;
@@ -300,10 +312,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .position(|i| *i == actor)
             .ok_or("summoner is off field")?;
-        let slot = if nearest_end && rank * 2 + 1 < lineup.len() {
-            0
-        } else {
-            lineup.len()
+        let slot = match position {
+            EnemyPlacement::First => 0,
+            EnemyPlacement::Last => lineup.len(),
+            EnemyPlacement::BeforeCaster => rank,
+            EnemyPlacement::AfterCaster => rank + 1,
+            EnemyPlacement::NearestEnd if rank * 2 + 1 < lineup.len() => 0,
+            EnemyPlacement::NearestEnd => lineup.len(),
         };
         let position = |slot| BattlePosition::Line {
             row: BattleRow::Front,

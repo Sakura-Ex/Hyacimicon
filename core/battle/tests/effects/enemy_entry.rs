@@ -195,3 +195,95 @@ fn resummoned_queue_slot_uses_public_id_after_opening_event() {
         [Some(UnitId(1)), Some(UnitId(3))]
     );
 }
+
+fn deploy(reserve: usize, position: EnemyPlacement) -> Effect {
+    Effect::SummonEnemyAt {
+        reserve,
+        position,
+        inherit_hp: false,
+        delay_ratio: 0.4,
+    }
+}
+fn mixed_reserves(effects: Vec<Effect>) -> Scenario {
+    let mut owner = unit(UnitId(1), 180.);
+    owner.actions = vec![action("deploy", effects)];
+    let mut wave = vec![owner];
+    wave.extend((2..=6).map(|i| unit(UnitId(i), 40.)));
+    let mut s = scenario(vec![unit(UnitId(0), 90.)], vec![wave]);
+    s.mechanics.enemy_reserves.extend([
+        (UnitId(3), UnitId(2)),
+        (UnitId(4), UnitId(1)),
+        (UnitId(5), UnitId(1)),
+        (UnitId(6), UnitId(1)),
+    ]);
+    s.mechanics.queue_capacity = Some(5);
+    s.max_actions = 1;
+    s
+}
+
+#[test]
+fn requested_enemy_reserves_do_not_substitute_each_other() {
+    // 连续指定同一召唤者的第二项，第一次入场后其余声明仍要保留。
+    let summon = deploy(1, EnemyPlacement::BeforeCaster);
+    let s = mixed_reserves(vec![summon.clone(), summon]);
+    let r = simulate(&s, 7).unwrap();
+    close(state(&r, UnitId(5)).remaining_distance, 4000.);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [
+            Some(UnitId(5)),
+            Some(UnitId(1)),
+            Some(UnitId(2)),
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn reserve_order_is_local_to_the_owner_and_slots_follow_the_live_lineup() {
+    use EnemyPlacement::*;
+    let mut s = mixed_reserves(vec![
+        deploy(2, BeforeCaster),
+        deploy(1, AfterCaster),
+        Effect::Conditional {
+            condition: Condition::CanSummonEnemyAt {
+                reserve: 2,
+                capacity: 5,
+            },
+            then_effects: vec![deploy(0, Last)],
+            else_effects: vec![deploy(0, First)],
+        },
+    ]);
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [4, 6, 1, 5, 2].map(|n| Some(UnitId(n)))
+    );
+    s.mechanics.queue_capacity = Some(3);
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [6, 1, 2].map(|n| Some(UnitId(n)))
+    );
+    let s = mixed_reserves(vec![deploy(3, Last)]);
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("unknown enemy reserve"));
+}
+
+#[test]
+fn explicitly_selected_reserve_returns_with_a_new_instance() {
+    let mut s = reserve_scene();
+    s.waves[0][0].actions[0].effects = vec![Effect::Conditional {
+        condition: Condition::CanSummonEnemyAt {
+            reserve: 0,
+            capacity: 2,
+        },
+        then_effects: vec![deploy(0, EnemyPlacement::Last)],
+        else_effects: vec![],
+    }];
+    let r = simulate(&s, 7).unwrap();
+    assert!(!state(&r, UnitId(2)).alive);
+    assert!(state(&r, UnitId(3)).alive);
+}

@@ -887,7 +887,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 nearest_end,
                 inherit_hp,
                 delay_ratio,
-            } => self.summon_enemy(actor, nearest_end, inherit_hp, delay_ratio)?,
+            } => {
+                use crate::model::EnemyPlacement;
+                let position = if nearest_end {
+                    EnemyPlacement::NearestEnd
+                } else {
+                    EnemyPlacement::Last
+                };
+                self.summon_enemy(actor, None, position, inherit_hp, delay_ratio)?;
+            }
+            Effect::SummonEnemyAt {
+                reserve,
+                position,
+                inherit_hp,
+                delay_ratio,
+            } => {
+                self.summon_enemy(actor, Some(reserve), position, inherit_hp, delay_ratio)?;
+            }
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, *id)?,
             Effect::SummonMemospriteAtHp { ref id, fraction } => {
                 self.summon_memosprite_at_hp(actor, *id, Some(fraction))?;
