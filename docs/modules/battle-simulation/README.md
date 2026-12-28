@@ -418,7 +418,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `excluded` 按声明编号排除主人及其全部召唤物，也可以单独排除一只忆灵。直接选中的忆灵独立检查拉条权限。主人拒绝拉条时，获准的直接目标仍按自己的排期入队。见[多召唤物联动测试](../../../core/battle/tests/timeline/advance_order/summons.rs)。
 
-整批登记后，按选人顺序给每次成功拉到零的主目标施加 `after` 状态。随主人归零的忆灵在名单中也被直接选中时，按自己的选人序号获得状态。重复命中逐次判定状态概率，状态回调发起的拉条另算一批。直接引用 `ContextTarget` 时沿用当前目标的序号和中心。重新选人时，`TargetIndex` 按新名单从 1 开始，返回外层后恢复之前的目标和序号。见[选人和拉条回归](../../../core/battle/tests/effects/target_parameters.rs)。
+整批登记后，按选人顺序给每次成功拉到零的主目标施加 `after` 状态。随主人归零的忆灵在名单中也被直接选中时，按自己的选人序号获得状态。重复命中逐次判定状态概率，状态回调发起的拉条另算一批。`after` 改变速度时，后续选人和自然行动都按新速度计算等待时间。直接引用 `ContextTarget` 时沿用当前目标的序号和中心。重新选人时，`TargetIndex` 按新名单从 1 开始，返回外层后恢复之前的目标和序号。见[选人和拉条回归](../../../core/battle/tests/effects/target_parameters.rs)。
 
 `Permission::ExternalAdvance` 拒绝其他单位发起的行动提前与立即就绪，保留本人提前。`ReceiveDelay` 拒绝行动延后。两者可以组合，解除后按当前距离继续结算。剩余距离实际增加时才移除带有 `RemoveOnDelay` 的状态。自然计时由原有时间轴权限控制。
 

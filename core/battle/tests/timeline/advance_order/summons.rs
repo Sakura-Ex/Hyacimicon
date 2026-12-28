@@ -143,3 +143,64 @@ fn acting_owner_leaves_the_group_to_the_first_participating_summon() {
     let r = check(&s, &[2], [2, 4, 5, 1, 0]);
     close(state(&r, UnitId(2)).max_hp, 1000.);
 }
+
+#[test]
+fn after_speed_applies_before_the_next_selection_and_natural_turn() {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    };
+    for preselected in [false, true] {
+        let mut s = team();
+        s.max_actions = 1;
+        s.mechanics.base_speed.insert(UnitId(2), 100.);
+        s.mechanics.modifier_definitions.insert(
+            "marker".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::AddBySource,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::SpeedAddedRatio,
+                    value: Expression::Constant { value: 2. },
+                }],
+            },
+        );
+        let next = TargetSelection {
+            order: TargetOrder::NextAction,
+            count: Some(1),
+            ..TargetSelection::new(TargetSide::Friendly)
+        };
+        if preselected {
+            start(
+                &mut s,
+                1,
+                selected(
+                    TargetSelection {
+                        exclude_self: true,
+                        ..next
+                    },
+                    marked(Target::ContextTarget),
+                ),
+            );
+        } else {
+            start(&mut s, 2, marked(Target::SelfUnit));
+        }
+        // 2 号重新延后一整条后，按新速度需要 100/3 AV，早于 1 号的 50 AV。
+        start(&mut s, 2, pull(Target::SelfUnit, -1.));
+        start(
+            &mut s,
+            0,
+            selected(
+                next,
+                Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 7.,
+                },
+            ),
+        );
+        let r = check(&s, &[], [2]);
+        close(r.elapsed_av, 100. / 3.);
+        close(state(&r, UnitId(2)).energy, 7.);
+    }
+}

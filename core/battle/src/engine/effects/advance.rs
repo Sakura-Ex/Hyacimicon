@@ -98,7 +98,9 @@ impl<F: DamageFormula> State<'_, F> {
                     Target::ContextTarget,
                 )
             })
-        })
+        })?;
+        // after 直接写入状态。没有状态监听器时也要在下一次选人前更新排期。
+        self.sync_speeds()
     }
 
     /// 记下拉条前的排期。同一时刻沿用原来的就绪组和登记顺序。
