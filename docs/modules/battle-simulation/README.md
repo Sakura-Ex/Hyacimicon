@@ -14,6 +14,10 @@
 
 命中条件中的 `ContextTargetHasWeakness` 读取本击受击者的有效弱点。逐击无视防御可以覆盖全部命中，也可以用 `HitFilter::Break` 限定击破，或用 `HitFilter::SuperBreak` 只选超击破。超击破同时满足两种筛选。击破持续伤害按每个匹配项各计一次。命中表达式读取的击破特攻包含当前加成与该削韧段传入的面板值。
 
+命中表达式按实际受击单位逐次读取状态。`HitValue::DotCount` 统计持续伤害实例，包含可引爆的击破持续伤害，同一实例的层数与多种属性别名只计一次。`HitValue::Imprisoned` 识别虚数击破的禁锢和带 `Property::Imprisonment` 标记的控制。后者的标记值须为 1，减速与推迟行动由调用方另行声明。
+
+状态是否已经存在与刚刚施加的状态种类分别查询。`HitValue::DefenseDown` 检查目标是否有正值 `DefenseReductionTaken` 贡献。`EventFlag::DefenseDownApplied` 只检查当前 `DebuffApplied` 回调对应实例的贡献快照。成功刷新会通知，抵抗和免疫跳过通知，目标已有减防时新增其他负面状态不会携带此标记。
+
 ### 来源与状态分组
 
 状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换先安装并同步新实例，再结算旧实例的满血回能。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。

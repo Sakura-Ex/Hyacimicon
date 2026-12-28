@@ -255,3 +255,44 @@ fn complete_steps_clamp_below_base_and_above_cap() {
         close(steps.evaluate(&|_| None).unwrap(), expected);
     }
 }
+
+#[test]
+fn imprisonment_reads_the_current_victim_and_ends_on_dispel() {
+    let mut s = hit_scene(X::Hit {
+        field: HitValue::Imprisoned,
+    });
+    let prison = crate::common::timed_status(
+        &mut s,
+        "restraint",
+        StatusKind::Control,
+        2,
+        &[Property::Imprisonment],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    let effects = &mut s.allies[0].actions[0].effects;
+    effects.insert(1, prison);
+    effects.insert(
+        3,
+        Effect::Dispel {
+            kind: StatusKind::Control,
+            count: None,
+            target: Target::AllEnemies,
+        },
+    );
+    let result = simulate(&s, 7).unwrap();
+    // 低血目标仅首击获得两层命中加成，另一目标的两击均无加成。
+    close(state(&result, UnitId(1)).hp, 800.);
+    close(state(&result, UnitId(2)).hp, 100.);
+    s.mechanics
+        .status_rules
+        .get_mut("cw/status/restraint")
+        .unwrap()
+        .kind = StatusKind::Debuff;
+    let error = simulate(&s, 7).unwrap_err();
+    assert!(
+        error.contains("imprisonment requires a control status"),
+        "{error}"
+    );
+}

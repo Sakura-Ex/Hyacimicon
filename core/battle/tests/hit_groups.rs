@@ -416,3 +416,56 @@ fn derived_damage_keeps_the_listener_amount_source_element_and_recipient_defense
         close(state(&r, b).energy, 1.);
     }
 }
+
+#[test]
+fn defense_down_applied_checks_only_the_successful_modifier_snapshot() {
+    let (a, x) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(a, 100.)], vec![vec![unit(x, 1.)]]);
+    s.max_actions = 1;
+    let reward = |amount| Effect::Energy {
+        amount,
+        target: Target::SelfUnit,
+    };
+    s.mechanics.register_trigger(Trigger::new(
+        a,
+        BattleEvent::DebuffApplied,
+        vec![Effect::Conditional {
+            condition: Condition::EventFlag {
+                flag: EventFlag::DefenseDownApplied,
+            },
+            then_effects: vec![reward(1.)],
+            else_effects: vec![reward(10.)],
+        }],
+    ));
+    let mut applications = vec![];
+    for (id, property, amount, chance) in [
+        ("first", Property::DefenseReductionTaken, 0.4, None),
+        ("unrelated", Property::Vulnerability, 0.5, None),
+        ("zero", Property::DefenseReductionTaken, 0., None),
+        (
+            "blocked",
+            Property::DefenseReductionTaken,
+            0.3,
+            Some(Chance::Fixed(0.)),
+        ),
+    ] {
+        let application = s
+            .register_status(
+                id,
+                rule(property, amount, StackMode::ReplaceBySource),
+                StatusRule {
+                    kind: StatusKind::Debuff,
+                    dispellable: true,
+                    chance,
+                },
+                Target::AllEnemies,
+            )
+            .unwrap();
+        applications.push(application);
+    }
+    applications.push(applications[0].clone());
+    s.allies[0].actions = vec![action("apply", applications)];
+    let result = simulate(&s, 3).unwrap();
+    // 首次与刷新各给 1。其余两个成功状态各给 10，失败的申请不发事件。
+    close(state(&result, a).energy, 22.);
+}

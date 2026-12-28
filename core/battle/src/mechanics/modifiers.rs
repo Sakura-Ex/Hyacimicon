@@ -157,6 +157,8 @@ pub enum Property {
     Restrict(crate::model::Permission),
     /// 免疫指定类别覆盖的状态，标记值填 1。
     Immunity(crate::model::StatusKind),
+    /// 禁锢标记，控制状态填 1。推迟行动和减速由各自的属性单独声明。
+    Imprisonment,
     /// 按层增加效果命中。
     EffectHit,
     /// 按持有者攻击白值加算的比例。
@@ -696,6 +698,22 @@ impl ModifierInstance<'_> {
             .saturating_add(amount)
             .min(self.definition.max_stacks);
     }
+    pub(crate) fn defense_down(&self) -> bool {
+        self.values
+            .iter()
+            .any(|&(p, v)| p == Property::DefenseReductionTaken && v > 0.)
+    }
+
+    pub(crate) fn imprisoned(&self) -> bool {
+        self.break_tick
+            .as_ref()
+            .is_some_and(|tick| tick.element == crate::elements::Element::Imaginary)
+            || self
+                .values
+                .iter()
+                .any(|&(p, _)| p == Property::Imprisonment)
+    }
+
     /// 击破状态中仅持续伤害参与属性查询、延期和引爆。
     pub(crate) fn dot_element(&self) -> Option<crate::elements::Element> {
         self.dot
@@ -971,11 +989,7 @@ pub(crate) struct ModifierBook<'a> {
 
 impl<'a> ModifierBook<'a> {
     pub(crate) fn defense_down(&self) -> bool {
-        self.instances.iter().any(|m| {
-            m.values
-                .iter()
-                .any(|&(p, v)| p == Property::DefenseReductionTaken && v > 0.)
-        })
+        self.instances.iter().any(ModifierInstance::defense_down)
     }
 
     pub(crate) fn slowed(&self) -> bool {

@@ -225,6 +225,14 @@ impl<F: DamageFormula> State<'_, F> {
                 ContextRead::Hit(field) => Ok(match field {
                     HitValue::Stacks => f64::from(hit.stacks),
                     HitValue::DebuffCount => self.debuff_count(hit.victim) as f64,
+                    HitValue::DotCount => statuses
+                        .instances
+                        .iter()
+                        .filter(|m| m.dot_element().is_some())
+                        .count() as f64,
+                    HitValue::Imprisoned => {
+                        f64::from(statuses.instances.iter().any(|m| m.imprisoned()))
+                    }
                     HitValue::DefenseDown => f64::from(statuses.defense_down()),
                     HitValue::MarkedByAttacker(group) => f64::from(
                         statuses
