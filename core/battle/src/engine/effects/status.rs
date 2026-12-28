@@ -9,6 +9,7 @@ use crate::{
 #[derive(Clone, Copy)]
 enum Removal {
     BySource(ModifierId, Option<UnitId>),
+    Protection(ModifierId),
     Dots,
     /// 转移已排除治疗实例，互斥替换由调用方在写入后结算回能。
     LocalSerial(u64),
@@ -307,7 +308,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     *ticks = ticks.saturating_add(1);
                     if buff {
                         if self.has_status_links() {
-                            self.update_status_links(recipient, key, None)?;
+                            self.sync_shared_links(recipient, key, false)?;
                         }
                         self.dispatch_status(
                             BattleEvent::BuffApplied,
@@ -817,15 +818,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.remove_instances(actor, Removal::Dots, None, Targets::One(Some(recipient)))
     }
 
+    /// 先清除整组保护，再按持有者顺序结算回能和移除通知，保留回调重施的新实例。
+    pub(super) fn remove_protection(
+        &mut self,
+        source: UnitId,
+        key: ModifierId,
+        holders: Targets,
+    ) -> Result<(), String> {
+        self.remove_instances(source, Removal::Protection(key), None, holders)
+    }
+
     fn remove_instances(
         &mut self,
-        _actor: UnitId,
+        actor: UnitId,
         removal: Removal,
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<(), String> {
         // 互斥替换和转移由调用方在新实例安装后回能、派发通知。
         let deferred = matches!(removal, Removal::LocalSerial(_));
+        let grouped = matches!(removal, Removal::Protection(_));
+        let mut pending = Vec::new();
         let report =
             !deferred && summon.is_none() && self.listeners.observes(BattleEvent::ModifierRemoved);
         let links = summon.is_none() && self.has_status_links();
@@ -848,6 +861,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (removed, tracks_hp) = match removal {
                 Removal::LocalSerial(serial) => book.remove_local(serial, record),
                 Removal::BySource(key, source) => book.remove(key, source, record),
+                Removal::Protection(key) => book.remove(key, Some(actor), record),
                 Removal::Dots => book.remove_dots(record),
             };
             if removed == 0 {
@@ -855,13 +869,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if links {
                 for group in changes.as_slice().chunk_by(|a, b| a.key == b.key) {
-                    self.update_status_links(recipient, group[0].key, None)?;
+                    self.sync_shared_links(recipient, group[0].key, false)?;
                 }
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
-            if !deferred {
+            if !deferred && !grouped {
                 for &old in &changes {
                     self.refund_removed_modifier(recipient, old)?;
                 }
@@ -871,7 +885,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 for old in &changes {
                     self.trace_modifier_change(
                         "modifier_removed",
-                        _actor,
+                        actor,
                         recipient,
                         summon,
                         self.modifier_index[old.key].name,
@@ -885,6 +899,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .map(|old| self.modifier_index[old.key].name.into());
                     self.record_weakness_change(recipient, before, name);
                 }
+            }
+            if grouped {
+                pending.push((recipient, changes));
+            } else if report {
+                for old in &changes {
+                    self.notify_modifier_removed(recipient, old.key, old.source)?;
+                }
+            }
+        }
+        for (recipient, changes) in pending {
+            // 同一持有者可能有多个独立实例。沿用先结清该持有者回能、再逐个通知的顺序。
+            for &old in &changes {
+                self.refund_removed_modifier(recipient, old)?;
             }
             if report {
                 for old in &changes {

@@ -99,13 +99,13 @@ impl<'a> ActiveLink<'a> {
             m.link.is_some_and(|link| std::ptr::eq(link, self.rule))
                 && Some(m.state.source) != source
         });
-        stale && recipient.sync_shared(self.rule, None)
+        stale && recipient.sync_shared(self.rule, None, false)
     }
 
     /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。
-    fn sync(self, units: &mut [CombatUnit<'a>]) -> bool {
+    fn sync(self, units: &mut [CombatUnit<'a>], sync_stacks: bool) -> bool {
         let (original, recipient) = self.books(units);
-        recipient.sync_shared(self.rule, Some(original))
+        recipient.sync_shared(self.rule, Some(original), sync_stacks)
     }
 }
 
@@ -205,7 +205,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if link.rule.mode == StatusLinkMode::Shared
                 && self.units[target.index()]
                     .modifiers
-                    .sync_shared(link.rule, None)
+                    .sync_shared(link.rule, None, false)
                 && target != sprite
             {
                 if link.definition.tracks_hp() {
@@ -224,13 +224,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 只转发本地施加成功的状态。移除只同步共享实例，复制状态沿用接收方时钟。
+    /// 施加成功时转发指定实例。直接加层时只同步已经接收的共享实例。
     pub(in crate::engine) fn update_status_links(
         &mut self,
         holder: UnitId,
         id: ModifierId,
         applied_serial: Option<u64>,
     ) -> Result<(), String> {
+        let Some(serial) = applied_serial else {
+            return self.sync_shared_links(holder, id, true);
+        };
         // 免控消耗保护时，移除回调可能收回或重召忆灵。按原入场实例处理本次传递。
         let links: Entries<_> = self
             .status_links
@@ -243,18 +246,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let (_, to) = link.endpoints();
-            if let Some(serial) = applied_serial {
-                if !link.transfer(self, Some(serial))? {
-                    continue;
-                }
-                if link.definition.tracks_speed() {
-                    self.prepare_speed(to, link.definition.uses_base_speed())?;
-                }
-            } else if link.rule.mode != StatusLinkMode::Shared || !link.sync(&mut self.units) {
+            if !link.transfer(self, Some(serial))? {
                 continue;
+            }
+            if link.definition.tracks_speed() {
+                self.prepare_speed(to, link.definition.uses_base_speed())?;
             }
             if link.definition.tracks_hp() {
                 self.refresh_expired_hp(to)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 移除和续期只核对原件及其寿命。直接加层另同步层数，复制状态独立计时。
+    pub(in crate::engine) fn sync_shared_links(
+        &mut self,
+        holder: UnitId,
+        id: ModifierId,
+        sync_stacks: bool,
+    ) -> Result<(), String> {
+        for index in 0..self.status_links.len() {
+            let link = self.status_links[index];
+            if link.key == id
+                && link.endpoints().0 == holder
+                && link.rule.mode == StatusLinkMode::Shared
+                && self.units[link.sprite.index()].position.is_some()
+                && link.sync(&mut self.units, sync_stacks)
+                && link.definition.tracks_hp()
+            {
+                self.refresh_expired_hp(link.endpoints().1)?;
             }
         }
         Ok(())
@@ -272,7 +293,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .lifetime
                     .as_ref()
                     .is_some_and(|life| life.event == event)
-                && link.sync(&mut self.units)
+                && link.sync(&mut self.units, false)
                 && link.definition.tracks_hp()
             {
                 let target = link.endpoints().1;

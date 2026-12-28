@@ -1277,11 +1277,12 @@ impl<'a> ModifierBook<'a> {
         changed
     }
 
-    /// 共享状态只在原持有者处扣减寿命。断开链接时清理全部对应实例。
+    /// 共享状态随原件计时和撤销。仅显式加层时同步层数，避免计时补回被抵抗的刷新。
     pub(crate) fn sync_shared(
         &mut self,
         rule: &MemospriteStatusLink,
         source: Option<&Self>,
+        sync_stacks: bool,
     ) -> bool {
         let before = self.instances.len();
         let mut stacks_changed = false;
@@ -1298,7 +1299,7 @@ impl<'a> ModifierBook<'a> {
                         && other.state.source == m.state.source
                 })
             }) {
-                if m.state.stacks != original.state.stacks {
+                if sync_stacks && m.state.stacks != original.state.stacks {
                     m.state.stacks = original.state.stacks;
                     stacks_changed = true;
                     self.speed_dirty |= m.definition.tracks_speed();

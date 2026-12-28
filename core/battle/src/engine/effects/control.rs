@@ -90,7 +90,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         recipient: UnitId,
         trigger: ProtectionTrigger,
-    ) -> Result<Option<(Vec<UnitId>, DeathProtection)>, String> {
+    ) -> Result<bool, String> {
         let death = matches!(trigger, ProtectionTrigger::Death);
         let Some((id, source, ratio)) = self.units[recipient.index()]
             .modifiers
@@ -110,9 +110,9 @@ impl<F: DamageFormula> State<'_, F> {
                 Some((id, source, ratio))
             })
         else {
-            return Ok(None);
+            return Ok(false);
         };
-        let holders: Vec<_> = self
+        let mut holders: Targets = self
             .entrants()
             .filter_map(|(i, unit)| {
                 unit.modifiers
@@ -122,28 +122,31 @@ impl<F: DamageFormula> State<'_, F> {
                     .then_some(i)
             })
             .collect();
-        // 移除保护会立即派发回调。同一行动中的嵌套控制也要读到整组抵抗。
-        if let ProtectionTrigger::Control(actor) = trigger {
-            if self.current_action.is_some() {
-                self.resisted_controls
-                    .extend(holders.iter().map(|&i| (actor, i)));
+        // 移除回调可再次施加控制或造成致命伤害。先登记整组保护和已用的免死来源。
+        let group = holders.as_mut_slice().iter().copied();
+        match trigger {
+            ProtectionTrigger::Control(actor) if self.current_action.is_some() => {
+                self.resisted_controls.extend(group.map(|i| (actor, i)));
+            }
+            ProtectionTrigger::Control(_) => {}
+            ProtectionTrigger::Death => {
+                let protection = DeathProtection {
+                    fraction: ratio,
+                    heal_first: self.modifier_index[id].heal_first,
+                };
+                self.spent_death_guards.push((source, id));
+                self.protected_allies
+                    .extend(group.map(|i| (i, Some(protection))));
             }
         }
-        self.remove_modifier_from_targets(
-            source,
-            id,
-            Some(source),
-            None,
-            holders.iter().copied().collect(),
-        )?;
-        let protection = DeathProtection {
-            fraction: ratio,
-            heal_first: death && self.modifier_index[id].heal_first,
-        };
-        if death {
-            self.spent_death_guards.push((source, id));
+        // 行动外的免死只属于本段。回调里的另一段伤害会独立结清自己的保护。
+        let segment = (death && self.current_action.is_none())
+            .then(|| std::mem::take(&mut self.protected_allies));
+        let result = self.remove_protection(source, id, holders);
+        if let Some(guards) = segment {
+            self.protected_allies = guards;
         }
-        Ok(Some((holders, protection)))
+        result.map(|()| true)
     }
 
     pub(in crate::engine) fn block_incoming_status(
@@ -163,9 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(false);
         }
-        Ok(self
-            .consume_protection(recipient, ProtectionTrigger::Control(actor))?
-            .is_some())
+        self.consume_protection(recipient, ProtectionTrigger::Control(actor))
     }
 
     pub(super) fn shared_death_guard(
@@ -176,14 +177,10 @@ impl<F: DamageFormula> State<'_, F> {
         if self.input.mechanics.death_guards.is_empty() {
             return Ok(());
         }
-        if !self.protected_allies.iter().any(|&(i, _)| i == recipient) {
-            let Some((holders, protection)) =
-                self.consume_protection(recipient, ProtectionTrigger::Death)?
-            else {
-                return Ok(());
-            };
-            self.protected_allies
-                .extend(holders.into_iter().map(|i| (i, Some(protection))));
+        if !self.protected_allies.iter().any(|&(i, _)| i == recipient)
+            && !self.consume_protection(recipient, ProtectionTrigger::Death)?
+        {
+            return Ok(());
         }
         let heal = self
             .protected_allies

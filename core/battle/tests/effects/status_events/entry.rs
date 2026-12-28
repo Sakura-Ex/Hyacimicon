@@ -48,6 +48,146 @@ fn control_and_guard(s: &mut Scenario) -> (Effect, Effect) {
     (control, guard)
 }
 
+fn recast_guard_scene(recast: BattleEvent) -> Scenario {
+    let mut s = scenario(
+        vec![unit(OWNER, 10.), unit(UnitId(1), 10.)],
+        vec![vec![unit(UnitId(2), 200.)]],
+    );
+    s.max_actions = 1;
+    let team = Target::AllAllies;
+    let properties: &[Property] = if recast == BattleEvent::EnergyGained {
+        &[Property::LimitedHealingOnHit {
+            hits: 1,
+            full_hp_energy: 5,
+        }]
+    } else {
+        &[]
+    };
+    let guard = timed_status(&mut s, "guard", StatusKind::Buff, 3, properties, None, team).unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::BattleStart,
+        vec![guard.clone()],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(OWNER.into()),
+        uses: 1,
+        ..Trigger::new(OWNER, recast, vec![guard])
+    });
+    s
+}
+
+#[test]
+fn group_guard_recast_survives_the_old_removals() {
+    let ally = UnitId(1);
+    for (mode, event, energy) in [
+        (StackMode::Independent, BattleEvent::ModifierRemoved, 1.),
+        (StackMode::AddBySource, BattleEvent::EnergyGained, 6.),
+    ] {
+        let mut s = recast_guard_scene(event);
+        s.mechanics.control_resists.insert(GUARD.into());
+        let control = timed_status(
+            &mut s,
+            "control",
+            StatusKind::Control,
+            2,
+            &[],
+            None,
+            Target::AllEnemies,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::EventTarget,
+            }],
+        ));
+        s.waves[0][0].actions = vec![action("control", vec![control])];
+        s.mechanics
+            .modifier_definitions
+            .get_mut(GUARD)
+            .unwrap()
+            .stack_mode = mode;
+        let r = simulate(&s, 1).unwrap();
+        for id in [OWNER, ally] {
+            let holder = state(&r, id);
+            assert_eq!(holder.modifiers.len(), 1);
+            assert_eq!(holder.modifiers[0].id, GUARD);
+            assert_eq!(holder.modifiers[0].source, EventId::Unit(OWNER));
+            close(holder.energy, energy);
+        }
+        // 第二人的旧通知仍可撤销首个回调重施的两份保护。
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(ally.into()),
+            uses: 1,
+            ..Trigger::new(
+                OWNER,
+                BattleEvent::ModifierRemoved,
+                vec![Effect::RevokeModifier { id: GUARD.into() }],
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        for id in [OWNER, ally] {
+            assert!(state(&r, id).modifiers.is_empty());
+            close(state(&r, id).energy, 2. * energy);
+        }
+    }
+}
+
+#[test]
+fn death_guard_covers_nested_damage_and_rejects_recast_from_spent_source() {
+    let mut s = recast_guard_scene(BattleEvent::ModifierRemoved);
+    s.mechanics.death_guards.insert(GUARD.into(), 0.1);
+    s.allies[1].initial_hp = 10.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(40., Target::EnemyLowestHp)])];
+    // 队友濒死触发整组免死。首人的移除回调尝试重施后，敌人立即对施加者造成致命伤害。
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(OWNER.into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(2),
+            BattleEvent::ModifierRemoved,
+            vec![damage(1100., Target::AllEnemies)],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    for id in [OWNER, UnitId(1)] {
+        let holder = state(&r, id);
+        assert!(holder.modifiers.is_empty());
+        close(holder.hp, 100.);
+    }
+}
+
+#[test]
+fn opening_guard_survives_a_separate_damage_segment_in_the_callback() {
+    let mut s = recast_guard_scene(BattleEvent::ModifierRemoved);
+    s.mechanics.death_guards.insert(GUARD.into(), 0.1);
+    s.allies[1].initial_hp = 10.;
+    s.max_av = 1.;
+    // 敌人在移除回调里自伤致死，结清内层伤害时仍须保留队友在外层的免死。
+    s.waves[0].push(unit(UnitId(3), 10.));
+    let enemy = UnitId(2);
+    s.mechanics.register_trigger(Trigger::new(
+        enemy,
+        BattleEvent::BattleStart,
+        vec![damage(40., Target::EnemyLowestHp)],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(OWNER.into()),
+        uses: 1,
+        ..Trigger::new(
+            enemy,
+            BattleEvent::ModifierRemoved,
+            vec![damage(1100., Target::SelfUnit)],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert!(!state(&r, enemy).alive);
+    close(state(&r, UnitId(1)).hp, 100.);
+}
+
 #[test]
 fn guard_resists_nested_control_until_the_action_ends() {
     let mut s = scenario(vec![unit(OWNER, 10.)], vec![vec![unit(ENEMY, 200.)]]);
@@ -131,6 +271,77 @@ fn resisted_refresh_keeps_the_previously_received_stack() {
     assert_eq!(protected[0].source, EventId::Unit(ENEMY));
     assert_eq!(protected[0].stacks, 1);
     assert_eq!(state(&r, OWNER).modifiers[0].stacks, 2);
+}
+
+#[test]
+fn resisted_refresh_keeps_accepted_stacks_when_clocks_sync() {
+    let mut s = global_control_scene(ENEMY);
+    s.max_av = 150.;
+    s.max_actions = 3;
+    // 敌人回合结束时只同步。主人也完成回合时，所有共享实例的寿命扣一次。
+    for (speed, remaining) in [(10., 2), (80., 1)] {
+        s.allies[0].stats.speed = speed;
+        let r = simulate(&s, 1).unwrap();
+        for (id, stacks) in [(OWNER, 2), (SPRITE, 1), (UnitId(3), 2)] {
+            let holder = state(&r, id);
+            assert_eq!(holder.modifiers.len(), 1);
+            assert_eq!(holder.modifiers[0].stacks, stacks);
+            assert_eq!(holder.modifiers[0].remaining_ticks, Some(remaining));
+            close(holder.max_hp, 1000. + f64::from(stacks));
+        }
+    }
+
+    // 下一次成功传递时重新接收原件的层数和完整寿命。
+    s.allies[0].stats.speed = 80.;
+    s.max_av = 225.;
+    let r = simulate(&s, 1).unwrap();
+    let sprite = state(&r, SPRITE);
+    assert_eq!(sprite.modifiers[0].stacks, 2);
+    assert_eq!(sprite.modifiers[0].remaining_ticks, Some(2));
+    close(sprite.max_hp, 1002.);
+
+    s.max_av = 150.;
+    s.mechanics
+        .modifier_definitions
+        .get_mut(CONTROL)
+        .unwrap()
+        .lifetime
+        .as_mut()
+        .unwrap()
+        .ticks = 1;
+    let r = simulate(&s, 1).unwrap();
+    for id in [OWNER, SPRITE, UnitId(3)] {
+        assert!(state(&r, id).modifiers.is_empty());
+        close(state(&r, id).max_hp, 1000.);
+    }
+}
+
+#[test]
+fn revoking_another_source_during_resistance_keeps_the_accepted_stack() {
+    let mut s = global_control_scene(ENEMY);
+    s.mechanics
+        .modifier_definitions
+        .get_mut(CONTROL)
+        .unwrap()
+        .stack_mode = StackMode::AddBySource;
+    s.mechanics.register_trigger_at(
+        -1,
+        Trigger::new(OWNER, BattleEvent::BattleStart, vec![own_control(1.)]),
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::RevokeModifier { id: CONTROL.into() }],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let sprite = state(&r, SPRITE);
+    assert_eq!(sprite.modifiers.len(), 1);
+    assert_eq!(sprite.modifiers[0].source, EventId::Unit(ENEMY));
+    assert_eq!(sprite.modifiers[0].stacks, 1);
+    close(sprite.max_hp, 1001.);
 }
 
 #[test]
