@@ -170,6 +170,52 @@ fn part_keeps_its_slot_until_the_owner_changes_phase_or_revives() {
 }
 
 #[test]
+fn part_revives_with_the_current_pool_before_listeners_run() {
+    use battle_core::expression::{Expression, TargetHealthField};
+
+    let mut s = scene();
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    s.waves[0][1].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        uses: 1,
+        ..Trigger::new(
+            part,
+            BattleEvent::BeforeDamage,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    s.waves[0][1].max_energy = 1000.;
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(part.into()),
+        ..Trigger::new(
+            part,
+            BattleEvent::HpChanged,
+            vec![Effect::DynamicEnergy {
+                target: Target::SelfUnit,
+                amount: Expression::TargetHealth {
+                    target: Target::SelfUnit,
+                    field: TargetHealthField::Hp,
+                },
+            }],
+        )
+    });
+    for hp in [700., 300.] {
+        s.waves[0][0].initial_hp = hp;
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, owner).hp, hp);
+        close(state(&r, part).hp, hp);
+        close(state(&r, part).energy, hp);
+        assert_eq!(state(&r, part).revivals_left, 0);
+    }
+}
+
+#[test]
 fn defeated_part_stays_dead_when_the_owner_pays_hp() {
     let mut s = scene();
     s.allies[0].actions[0].effects.clear();

@@ -36,7 +36,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 恢复生命可能重新激活队伍加速，也会改变按当前生命实时转化的速度。
     /// 与扣血时一样，更新行动速度并保留已经前进的距离。
     pub(super) fn sync_restored_hp(&mut self, recipient: UnitId) -> Result<(), String> {
-        self.sync_shared_hp(recipient);
+        // 部位独自复活也从仍绑定的主体读取生命，回调与行动轴都使用同步后的值。
+        self.sync_shared_hp(self.hp_recipient(recipient));
         self.sync_sprite_hp(recipient);
         self.refresh_ordered()?;
         self.sync_speeds()
