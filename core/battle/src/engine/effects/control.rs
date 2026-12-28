@@ -7,6 +7,11 @@ pub(in crate::engine) struct DeathProtection {
     heal_first: bool,
 }
 
+enum ProtectionTrigger {
+    Control(UnitId),
+    Death,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum DispelOrder {
     Oldest(Option<u16>),
@@ -84,8 +89,9 @@ impl<F: DamageFormula> State<'_, F> {
     fn consume_protection(
         &mut self,
         recipient: UnitId,
-        death: bool,
+        trigger: ProtectionTrigger,
     ) -> Result<Option<(Vec<UnitId>, DeathProtection)>, String> {
+        let death = matches!(trigger, ProtectionTrigger::Death);
         let Some((id, source, ratio)) = self.units[recipient.index()]
             .modifiers
             .instances
@@ -116,6 +122,13 @@ impl<F: DamageFormula> State<'_, F> {
                     .then_some(i)
             })
             .collect();
+        // 移除保护会立即派发回调。同一行动中的嵌套控制也要读到整组抵抗。
+        if let ProtectionTrigger::Control(actor) = trigger {
+            if self.current_action.is_some() {
+                self.resisted_controls
+                    .extend(holders.iter().map(|&i| (actor, i)));
+            }
+        }
         self.remove_modifier_from_targets(
             source,
             id,
@@ -150,14 +163,9 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(false);
         }
-        let Some((holders, _)) = self.consume_protection(recipient, false)? else {
-            return Ok(false);
-        };
-        if self.current_action.is_some() {
-            self.resisted_controls
-                .extend(holders.into_iter().map(|i| (actor, i)));
-        }
-        Ok(true)
+        Ok(self
+            .consume_protection(recipient, ProtectionTrigger::Control(actor))?
+            .is_some())
     }
 
     pub(super) fn shared_death_guard(
@@ -169,7 +177,9 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         if !self.protected_allies.iter().any(|&(i, _)| i == recipient) {
-            let Some((holders, protection)) = self.consume_protection(recipient, true)? else {
+            let Some((holders, protection)) =
+                self.consume_protection(recipient, ProtectionTrigger::Death)?
+            else {
                 return Ok(());
             };
             self.protected_allies

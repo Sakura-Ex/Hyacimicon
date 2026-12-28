@@ -68,6 +68,7 @@ impl<'a> ActiveLink<'a> {
             };
             if let Some(rule) = rule {
                 if state.block_incoming_status(instance.state.source, target, rule.kind)? {
+                    changed |= self.withdraw_stale_mirror(&mut state.units);
                     continue;
                 }
             }
@@ -77,6 +78,28 @@ impl<'a> ActiveLink<'a> {
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// 免控回调可能重施或重召。按当前原件核对旧链接，拒收同源刷新时保留已接收的层数。
+    fn withdraw_stale_mirror(self, units: &mut [CombatUnit<'a>]) -> bool {
+        if self.rule.mode != StatusLinkMode::Shared
+            || !self.definition.stack_mode.global()
+            || units[self.sprite.index()].position.is_none()
+        {
+            return false;
+        }
+        let (original, recipient) = self.books(units);
+        let source = original
+            .instances
+            .iter()
+            .find(|m| m.link.is_none() && m.state.id == self.key)
+            .map(|m| m.state.source);
+        // 全局状态在每条链接上至多有一个镜像，来源被替换后原镜像随之失效。
+        let stale = recipient.instances.iter().any(|m| {
+            m.link.is_some_and(|link| std::ptr::eq(link, self.rule))
+                && Some(m.state.source) != source
+        });
+        stale && recipient.sync_shared(self.rule, None)
     }
 
     /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。

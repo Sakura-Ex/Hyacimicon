@@ -1,4 +1,4 @@
-//! 入场传递第一份控制时，保护消耗回调可以改变尚未传递的原件或收回忆灵。
+//! 免控保护的移除回调可再次施加控制、改写原件或收回忆灵。
 use super::*;
 use battle_core::expression::Expression;
 
@@ -27,21 +27,9 @@ fn own_control(stacks: f64) -> Effect {
     }
 }
 
-fn on_guard_removed(effects: Vec<Effect>) -> Scenario {
-    let mut s = scene();
-    s.max_av = 1.;
-    s.mechanics.memosprites.push(Memosprite {
-        owner: OWNER,
-        unit: unit(SPRITE, 10.),
-        position: BattlePosition::Line {
-            row: BattleRow::Front,
-            slot: 1,
-        },
-        dismiss_on_owner_death: true,
-        currency_wars: None,
-    });
+fn control_and_guard(s: &mut Scenario) -> (Effect, Effect) {
     let control = timed_status(
-        &mut s,
+        s,
         "control",
         StatusKind::Control,
         2,
@@ -55,17 +43,150 @@ fn on_guard_removed(effects: Vec<Effect>) -> Scenario {
         .get_mut(CONTROL)
         .unwrap()
         .max_stacks = 2;
-    let guard = timed_status(
-        &mut s,
-        "guard",
-        StatusKind::Buff,
-        2,
-        &[],
-        None,
-        Target::SelfUnit,
-    )
-    .unwrap();
+    let guard = timed_status(s, "guard", StatusKind::Buff, 2, &[], None, Target::SelfUnit).unwrap();
     s.mechanics.control_resists.insert(GUARD.into());
+    (control, guard)
+}
+
+#[test]
+fn guard_resists_nested_control_until_the_action_ends() {
+    let mut s = scenario(vec![unit(OWNER, 10.)], vec![vec![unit(ENEMY, 200.)]]);
+    let (control, guard) = control_and_guard(&mut s);
+    s.mechanics
+        .register_trigger(Trigger::new(OWNER, BattleEvent::BattleStart, vec![guard]));
+    s.mechanics.register_trigger(Trigger::new(
+        ENEMY,
+        BattleEvent::ModifierRemoved,
+        vec![Effect::Conditional {
+            condition: Condition::RemovedModifier { id: GUARD.into() },
+            then_effects: vec![count(1.), control.clone()],
+            else_effects: vec![],
+        }],
+    ));
+    s.waves[0][0].actions = vec![action("control", vec![control.clone(), control])];
+    s.max_actions = 1;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, ENEMY).energy, 1.);
+    assert!(state(&r, OWNER).modifiers.is_empty());
+
+    s.max_actions = 2;
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, OWNER).modifiers[0].id, CONTROL);
+}
+
+fn global_control_scene(first_source: UnitId) -> Scenario {
+    // 两只忆灵先接收一层控制，只有第一只在敌人叠层时有免控保护。
+    let mut s = shared_control_scene();
+    let control = s.mechanics.modifier_definitions.get_mut(CONTROL).unwrap();
+    control.stack_mode = StackMode::AddGlobal;
+    control.max_stacks = 2;
+    control
+        .properties
+        .push(battle_core::modifiers::PropertyChange {
+            property: Property::MaxHpFlat,
+            value: Expression::Constant { value: 1. },
+        });
+    let opening = if first_source == OWNER {
+        vec![own_control(1.)]
+    } else {
+        s.waves[0][0].actions[0].effects.clone()
+    };
+    s.mechanics.register_trigger_at(
+        -1,
+        Trigger::new(first_source, BattleEvent::BattleStart, opening),
+    );
+    s
+}
+
+#[test]
+fn resisted_source_change_withdraws_the_shared_control_but_keeps_the_copy() {
+    for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
+        let mut s = global_control_scene(OWNER);
+        s.mechanics.memosprite_status_links[0].mode = mode;
+        let r = simulate(&s, 1).unwrap();
+        for id in [OWNER, UnitId(3)] {
+            let marks = &state(&r, id).modifiers;
+            assert_eq!(marks.len(), 1);
+            assert_eq!(marks[0].source, EventId::Unit(ENEMY));
+            assert_eq!(marks[0].stacks, 2);
+        }
+        let sprite = state(&r, SPRITE);
+        if mode == StatusLinkMode::Shared {
+            assert!(sprite.modifiers.is_empty(), "{:?}", sprite.modifiers);
+            close(sprite.max_hp, 1000.);
+        } else {
+            assert_eq!(sprite.modifiers.len(), 1);
+            assert_eq!(sprite.modifiers[0].source, EventId::Unit(OWNER));
+            assert_eq!(sprite.modifiers[0].stacks, 1);
+            close(sprite.max_hp, 1001.);
+        }
+    }
+}
+
+#[test]
+fn resisted_refresh_keeps_the_previously_received_stack() {
+    let r = simulate(&global_control_scene(ENEMY), 1).unwrap();
+    let protected = &state(&r, SPRITE).modifiers;
+    assert_eq!(protected.len(), 1);
+    assert_eq!(protected[0].source, EventId::Unit(ENEMY));
+    assert_eq!(protected[0].stacks, 1);
+    assert_eq!(state(&r, OWNER).modifiers[0].stacks, 2);
+}
+
+#[test]
+fn source_change_keeps_the_control_reapplied_during_guard_removal() {
+    let mut s = global_control_scene(OWNER);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        ..Trigger::new(OWNER, BattleEvent::ModifierRemoved, vec![own_control(1.)])
+    });
+    let r = simulate(&s, 1).unwrap();
+    for id in [OWNER, SPRITE, UnitId(3)] {
+        let marks = &state(&r, id).modifiers;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].source, EventId::Unit(OWNER));
+        assert_eq!(marks[0].stacks, 2);
+    }
+}
+
+#[test]
+fn resistance_stays_with_the_recalled_sprite_during_source_change() {
+    let mut s = global_control_scene(OWNER);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::ModifierRemoved,
+            vec![
+                Effect::DismissMemosprite { id: SPRITE },
+                Effect::SummonMemosprite { id: SPRITE },
+            ],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert!(!state(&r, SPRITE).alive);
+    assert!(state(&r, SPRITE).modifiers.is_empty());
+    let fresh = state(&r, UnitId(4));
+    assert_eq!(fresh.modifiers.len(), 1);
+    assert_eq!(fresh.modifiers[0].source, EventId::Unit(ENEMY));
+    assert_eq!(fresh.modifiers[0].stacks, 2);
+    close(fresh.max_hp, 1002.);
+}
+
+fn on_guard_removed(effects: Vec<Effect>) -> Scenario {
+    let mut s = scene();
+    s.max_av = 1.;
+    s.mechanics.memosprites.push(Memosprite {
+        owner: OWNER,
+        unit: unit(SPRITE, 10.),
+        position: BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 1,
+        },
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    let (control, guard) = control_and_guard(&mut s);
     share(&mut s, GUARD);
     share(&mut s, CONTROL);
     // 主人先后持有敌方和自己的控制。忆灵先接收保护，再抵抗敌方的那一份。
