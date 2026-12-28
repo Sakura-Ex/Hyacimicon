@@ -311,6 +311,8 @@ pub enum FieldValue {
     SkillPointCap,
     /// 尚未消耗的笑点。
     Punchlines,
+    /// 求值单位尚未到期的好活当赏总量。未持有时返回零，与全队笑点分开。
+    Banger,
     /// 基础攻击力。
     BaseAttack,
     /// 基础防御力。

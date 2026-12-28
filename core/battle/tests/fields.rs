@@ -296,3 +296,44 @@ fn imprisonment_reads_the_current_victim_and_ends_on_dispel() {
         "{error}"
     );
 }
+
+#[test]
+fn banger_field_reads_the_current_owner_after_each_gain() {
+    let (a, b, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(a, 120.), unit(b, 80.)],
+        vec![vec![unit(enemy, 1.)]],
+    );
+    s.max_actions = 1;
+    s.allies[1].actions.push(Action {
+        kind: ActionKind::Elation,
+        ..action("moment", vec![])
+    });
+    s.mechanics.aha_moment = Some(AhaMoment {
+        speed: 1.,
+        base_damage: 100.,
+        performers: vec![AhaPerformer {
+            owner: b,
+            number: 1,
+            action: "moment".into(),
+            promoted_action: None,
+        }],
+        ..Default::default()
+    });
+    let read = Effect::DynamicEnergy {
+        amount: X::Field {
+            field: FieldValue::Banger,
+        },
+        target: Target::SelfUnit,
+    };
+    // Only b receives the opening grant. The three reads for a must be 0, 4 and 11.
+    s.allies[0].actions[0].effects = vec![
+        read.clone(),
+        Effect::GainBanger { amount: 4. },
+        read.clone(),
+        Effect::GainBanger { amount: 7. },
+        read,
+    ];
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, a).energy, 15.);
+}

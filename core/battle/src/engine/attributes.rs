@@ -237,6 +237,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .count() as f64)
             }
             SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
+            Banger => return Ok(self.banger(owner)),
             Punchlines => return Ok(self.independents.punchlines),
             ActionIdentity => return Ok(self.current_action_identity()),
             InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
