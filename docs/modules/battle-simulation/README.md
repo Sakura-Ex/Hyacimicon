@@ -104,7 +104,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 并行批量评估 | [`batch::run_batch_parallel`](../../../core/battle/src/batch/parallel.rs) | 指定线程上限，按串行编号派生种子。取消回调可并发调用，诊断摘要按场次排序。参见[性能基准](performance.md) |
 | 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
 
-当前工作区可以直接用手写场景验证战斗。角色注册、整队装配和整局接入分别在后续改动中提供。技能来自场景给出的动作和效果。
+当前工作区可以直接用手写场景验证战斗。技能来自场景给出的动作和效果。角色、光锥和遗器的接入顺序及联调结果见[整队装配设计](assembly.md)。
 
 [观测生成](../../../core/battle/src/engine/observation.rs)在决策边界读取行动轴和入场列表。手动会话与完整观测策略复用同一投影过程。分支共享上一帧时单独构造下一帧，独占时可以复用容器。单位位置、技能和资源上限按当前形态重读，分段会话换表时更新技能名称并移除旧条目。仅选招的策略跳过该过程。
 
