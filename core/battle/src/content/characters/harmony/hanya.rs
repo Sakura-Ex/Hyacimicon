@@ -21,6 +21,7 @@ use Target::{AbilityTarget, ContextTarget, EventSource, EventTarget, SelfUnit};
 const SKILL: ActionKey = ActionKey::new("hanya.skill");
 const ULT: ActionKey = ActionKey::new("hanya.ultimate");
 const ULT_BUFF: ModifierKey = ModifierKey::new(ULT.name());
+const ULT_IN_TURN: ModifierKey = ModifierKey::new("hanya.ultimate_in_turn");
 
 /// 两种形态共用的承负，供自动战技识别带印目标。
 pub(crate) const BURDEN: ModifierKey = ModifierKey::new("hanya.burden");
@@ -189,15 +190,15 @@ pub(crate) struct Rules {
     pub ultimate: ActionKey,
     pub damage_bonus: f64,
     pub follow_damage: Option<f64>,
-    pub kill_buff: ModifierKey,
+    pub kill_condition: Condition,
 }
 
 // 获得增益的当前自然回合不扣时长。跨回合刷新时先移除另一种时长的同一增益。
-fn grant(id: ModifierKey, in_turn: ModifierKey) -> Effect {
+fn grant(id: ModifierKey, in_turn: ModifierKey, target: Target) -> Effect {
     Effect::Conditional {
-        condition: has(CURRENT_TURN, EventSource),
-        then_effects: vec![remove(id, EventSource), apply(in_turn, EventSource)],
-        else_effects: vec![remove(in_turn, EventSource), apply(id, EventSource)],
+        condition: has(CURRENT_TURN, target),
+        then_effects: vec![remove(id, target), apply(in_turn, target)],
+        else_effects: vec![remove(in_turn, target), apply(id, target)],
     }
 }
 
@@ -240,7 +241,7 @@ fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
         });
     } else {
         if input.traces.b1 {
-            restore.push(grant(TRACE, TRACE_IN_TURN))
+            restore.push(grant(TRACE, TRACE_IN_TURN, EventSource))
         }
         if input.traces.b3 {
             restore.push(Effect::RegenerateEnergy {
@@ -335,7 +336,7 @@ pub(crate) fn common(
             Condition::All {
                 conditions: vec![supported.clone(), has(BURDEN, EventTarget)],
             },
-            vec![grant(TALENT, TALENT_IN_TURN)],
+            vec![grant(TALENT, TALENT_IN_TURN, EventSource)],
         )],
     ));
     scene.add_trigger(trigger(
@@ -390,7 +391,7 @@ pub(crate) fn common(
             vec![when(
                 Condition::All {
                     conditions: vec![
-                        has(r.kill_buff, EventSource),
+                        r.kill_condition,
                         Condition::Compare {
                             left: ADVANCED.read_or(0.),
                             comparison: Comparison::Equal,
@@ -456,18 +457,23 @@ pub(crate) fn install(
             ultimate: ULT,
             damage_bonus: talent,
             follow_damage: None,
-            kill_buff: ULT_BUFF,
+            kill_condition: Condition::Any {
+                conditions: vec![has(ULT_BUFF, EventSource), has(ULT_IN_TURN, EventSource)],
+            },
         },
     )?;
-    status(
-        scene,
-        ULT_BUFF,
-        vec![
-            speed(0.15 + 0.005 * ult),
-            bonus(Property::AttackAddedRatio, 0.36 + 0.024 * ult),
-        ],
-        Some(2 + u32::from(input.eidolons >= 4)),
-    )?;
+    let turns = 2 + u32::from(input.eidolons >= 4);
+    for (id, ticks) in [(ULT_BUFF, turns), (ULT_IN_TURN, turns + 1)] {
+        status(
+            scene,
+            id,
+            vec![
+                speed(0.15 + 0.005 * ult),
+                bonus(Property::AttackAddedRatio, 0.36 + 0.024 * ult),
+            ],
+            Some(ticks),
+        )?;
+    }
     if input.traces.b1 {
         status(
             scene,
@@ -568,7 +574,7 @@ pub(crate) fn install(
             energy_cost: 140.,
             sp_gain: 0,
             sp_cost: 0,
-            effects: vec![apply(ULT_BUFF, AbilityTarget)],
+            effects: vec![grant(ULT_BUFF, ULT_IN_TURN, AbilityTarget)],
         },
     ]);
     Ok(())

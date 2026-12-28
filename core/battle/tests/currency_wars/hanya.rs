@@ -51,13 +51,19 @@ fn base(b: CharacterBuild, n: usize) -> Scenario {
     s
 }
 fn manual(s: &Scenario, kind: ActionKind, target: UnitId) -> BattleResult {
+    manual_after(s, kind, target, 0.)
+}
+
+fn manual_after(s: &Scenario, kind: ActionKind, target: UnitId, earliest_av: f64) -> BattleResult {
     let mut session = BattleSession::new(s, 42).unwrap();
     let mut used = false;
     while let BattleStep::Decision(d) = session.advance().unwrap() {
         let id = d.id;
-        if d.point == DecisionPoint::Insert && (used || kind != ActionKind::Ultimate) {
+        if d.point == DecisionPoint::Insert
+            && (used || kind != ActionKind::Ultimate || d.observation.now < earliest_av)
+        {
             session.submit(id, None).unwrap();
-        } else if !used {
+        } else if !used && (kind != ActionKind::Ultimate || d.point == DecisionPoint::Insert) {
             let op = d
                 .legal
                 .iter()
@@ -548,6 +554,42 @@ fn first_eidolon_advances_the_caster_when_the_buff_recipient_kills() {
         s.waves[0][0].initial_hp = 5.;
         let r = manual(&s, ActionKind::Ultimate, ALLY_A);
         close(r.elapsed_av, expected);
+    }
+}
+
+#[test]
+fn first_eidolon_recognizes_an_ultimate_inserted_on_the_killers_turn() {
+    let mut b = build(1215);
+    b.initial_energy = Some(140.);
+    b.eidolons = 1;
+    let mut s = base(b, 2);
+    s.max_actions = 5;
+    s.allies[1].stats.speed = 125.;
+    s.mechanics.base_speed.insert(ALLY_A, 125.);
+    s.allies[1].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
+    s.waves[0][0].initial_hp = 180.;
+    // 队友第二次出手击杀，寒鸦的下一动从 200 提前至 185。
+    let result = manual_after(&s, ActionKind::Ultimate, ALLY_A, 80.);
+    close(result.elapsed_av, 185.);
+}
+
+#[test]
+fn ultimate_inserted_after_recipient_attack_keeps_all_future_turns() {
+    for (rank, turns) in [(0, 2), (4, 3)] {
+        let mut b = build(1215);
+        b.initial_energy = Some(140.);
+        b.eidolons = rank;
+        let mut s = base(b, 1);
+        s.max_actions = 20;
+        s.allies[1].stats.speed = 125.;
+        s.mechanics.base_speed.insert(ALLY_A, 125.);
+        // 目标在 80 AV 出手后插入终结技，本回合不扣时。参考 https://hsr.keqingmains.com/hanya/
+        let last = 80. + f64::from(turns) * 10000. / 145.;
+        for (end, speed) in [(last - 1., 145.), (last + 1., 125.)] {
+            s.max_av = end;
+            let result = manual_after(&s, ActionKind::Ultimate, ALLY_A, 80.);
+            close(state(&result, ALLY_A).speed, speed);
+        }
     }
 }
 

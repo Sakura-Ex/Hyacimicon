@@ -6,7 +6,7 @@ use crate::{
         Rules,
     },
     content::characters::n,
-    content::characters::support::{grant as apply, when},
+    content::characters::support::{grant as apply, has, when},
     content::prelude::*,
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::{Attribute, Layer},
@@ -146,7 +146,7 @@ pub(crate) fn install(
         Rules {
             haste_multiplier,
             ultimate: ULT,
-            kill_buff: KILL,
+            kill_condition: has(KILL, Target::EventSource),
             damage_bonus,
             follow_damage: Some(payout),
         },
