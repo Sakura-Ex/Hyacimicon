@@ -1174,6 +1174,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.cancel_inserts_on_death(target);
         if self.units[target.index()].ally && self.input.mechanics.aha_moment.is_some() {
+            self.revoke_elation_bonus(target, None);
             self.sync_banger_caps();
         }
         if notify_death {

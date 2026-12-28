@@ -23,6 +23,36 @@ pub struct BangerGuard {
     pub scale_with_shield: bool,
 }
 
+/// 额外回合开始时借给队伍和行动者的资源，结算时优先扣除临时余额。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ElationTurnBonus {
+    /// 全队共享的临时笑点。
+    pub punchlines: f64,
+    /// 行动者在本回合内持有的临时好活。
+    pub banger: f64,
+    /// 申请者升格时，回合结束可保留的笑点占授予量的比例。
+    pub promoted_punchline_retention: f64,
+    /// 申请者升格时，回合结束可保留的好活占授予量的比例。
+    pub promoted_banger_retention: f64,
+}
+
+impl ElationTurnBonus {
+    pub(crate) fn validate(self) -> Result<(), String> {
+        if !self.punchlines.is_finite()
+            || self.punchlines < 0.
+            || !self.banger.is_finite()
+            || self.banger < 0.
+            || !(0.0..=1.0).contains(&self.promoted_punchline_retention)
+            || !(0.0..=1.0).contains(&self.promoted_banger_retention)
+        {
+            return Err("invalid extra turn elation bonus".into());
+        }
+        Ok(())
+    }
+}
+
 /// 羁绊阿哈在施放时提供的增量。所有比例均用小数，零值表示没有贡献。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(

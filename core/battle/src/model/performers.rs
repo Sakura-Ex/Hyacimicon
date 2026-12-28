@@ -17,6 +17,8 @@ pub struct Panel {
     pub base_speed: f64,
     pub promoted: bool,
     pub enhanced: bool,
+    /// 属性计算时全队当前可用的笑点余额。额外时刻指定的固定点数单独结算。
+    pub punchlines: f64,
 }
 
 pub mod registration;

@@ -1,5 +1,6 @@
 //! 合成参演者、共享好活和临时资源。
 mod moment;
+mod turn;
 
 use crate::common::*;
 use battle_core::{

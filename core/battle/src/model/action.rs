@@ -1208,6 +1208,15 @@ pub enum Effect {
         /// 已登记的待补回合状态，叠层上限由其定义控制。
         modifier: String,
     },
+    /// 为指定队员申请额外回合。临时资源在该回合开始时发放，结束时回收。
+    RequestElationTurn {
+        /// 执行额外回合的队员。
+        target: Target,
+        /// 本次申请的插队优先级。
+        priority: InsertActionPriority,
+        /// 临时资源额度和升格后的保留比例。
+        bonus: ElationTurnBonus,
+    },
     /// 将目标按实际结算顺序登记到本人指定的有序监听。省略目标时直接申请复查。
     RequestOrdered {
         action: String,

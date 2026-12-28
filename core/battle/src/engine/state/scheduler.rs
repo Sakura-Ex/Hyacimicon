@@ -174,6 +174,20 @@ impl PendingQueue {
         });
     }
 
+    pub(in crate::engine) fn revoke_elation_bonus(
+        &mut self,
+        actor: UnitId,
+        source: Option<UnitId>,
+    ) {
+        for (_, request) in &mut self.turns {
+            if let TargetPolicy::ElationTurn { source: giver, .. } = request.target_policy {
+                if request.actor == actor && source.is_none_or(|id| id == giver) {
+                    request.target_policy = TargetPolicy::Normal;
+                }
+            }
+        }
+    }
+
     pub(in crate::engine) fn clear_inserts(&mut self, actor: UnitId) {
         // 死亡或退场结束本次绑定。复活后可重新申请，不能继承原队列位置。
         if self.starting_target == Some(actor)

@@ -20,11 +20,16 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn spend_banger(&mut self, owner: UnitId, mut amount: f64) {
+        for turn in self.extra_turns.iter_mut().rev() {
+            if turn.owner == owner {
+                if let Some(credit) = &mut turn.elation {
+                    turn::debit(&mut credit.banger.remaining, &mut amount);
+                }
+            }
+        }
         for (id, balance, _) in &mut self.independents.bangers {
             if *id == owner {
-                let paid = amount.min(*balance);
-                *balance -= paid;
-                amount -= paid;
+                turn::debit(balance, &mut amount);
             }
         }
     }

@@ -268,7 +268,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
             Banger => return Ok(self.banger(owner)),
-            Punchlines => return Ok(self.independents.punchlines),
+            Punchlines => return Ok(self.punchlines()),
             ActionIdentity => return Ok(self.current_action_identity()),
             InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
             PathCount(path) => return Ok(self.path_count(owner, path) as f64),
@@ -432,6 +432,9 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.ultimate_resource
                         .map(|balance| balance.amount(unit))
                         .ok_or_else(|| "target has no ultimate resource".to_owned())
+                }
+                TargetValue::TargetBanger(target) => {
+                    Ok(self.banger(self.expression_target(owner, target)?))
                 }
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?.index()].energy)

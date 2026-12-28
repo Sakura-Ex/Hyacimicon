@@ -708,11 +708,16 @@ impl<'a> CombatUnit<'a> {
     }
 }
 /// 选敌规则与动作的支付方式相互独立。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum TargetPolicy {
     Normal,
     /// 出队时无法执行的额外回合改为给持有者添加状态。
     SaveTurn(ModifierId),
+    /// 队伍和行动者在本次额外回合内使用的暂借资源。
+    ElationTurn {
+        source: UnitId,
+        bonus: ElationTurnBonus,
+    },
     /// 复用终结技原主目标，目标失效时重新选取。
     ReplayUltimate,
     /// 交权者获得的可插入额外回合，恢复选招时保留来源。
@@ -767,6 +772,7 @@ impl NaturalTurn {
 #[derive(Clone)]
 pub(super) struct ExtraTurn<'a> {
     pub(super) owner: UnitId,
+    pub(super) elation: Option<elation::TurnCredit>,
     pub(super) roster_spent: u32,
     pub(super) preparations: Vec<(&'a Action, u8)>,
 }

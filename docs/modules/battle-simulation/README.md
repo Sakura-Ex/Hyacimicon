@@ -44,6 +44,12 @@
 
 `BattleEvent::AhaMomentEnd` 每次共享时刻触发一次。跨波续放时先完成剩余欢愉技与压轴，再发放好活、结清本次笑点并补入下一轮笑点。常规时刻和额外时刻都派发这个全场事件。通过 `RequestElation` 单独施放欢愉技时，监听者按普通动作事件响应。见[跨波与单次施放测试](../../../core/battle/tests/effects/elation/moment.rs)。
 
+### 额外回合的临时笑点与好活
+
+`Effect::RequestElationTurn` 为选中的队友申请一次额外回合。可用笑点和好活在 `ExtraTurnStart` 前入账，直到 `ExtraTurnEnd` 监听结束。用 `FieldValue::Punchlines` 读取队伍余额，用 `FieldValue::Banger` 或 `Expression::TargetBanger` 读取本人或指定队友的余额。实际获得的好活受持有者上限约束。
+
+消耗先从最近的临时额度扣除。申请者在发放时已升格，结算时可保留实际授予量乘保留比例再减去已使用量，最低为零。另行获得的资源按通常规则保存。同一来源重复为同一人申请时，仅最新一轮附带额度。行动者死亡时撤销其临时额度。见[临时资源测试](../../../core/battle/tests/effects/elation/turn.rs)。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。

@@ -1,0 +1,168 @@
+//! 临时额度先于回合开始事件入账，在回合结束事件后回收。
+use super::*;
+
+fn request(bonus: ElationTurnBonus) -> Effect {
+    Effect::RequestElationTurn {
+        target: Target::SelfUnit,
+        priority: InsertActionPriority::Normal,
+        bonus,
+    }
+}
+
+fn turn() -> Scenario {
+    let mut s = stage();
+    s.waves[0][0].stats.speed = 1.;
+    s.max_actions = 10;
+    s.max_av = 110.;
+    s.mechanics.banger_guards.insert(HOLDER, guard());
+    s.allies[0].actions[0] = action(
+        "measure",
+        vec![
+            record(
+                "banger",
+                Expression::TargetBanger {
+                    target: Target::SelfUnit,
+                },
+            ),
+            record(
+                "points",
+                Expression::Field {
+                    field: FieldValue::Punchlines,
+                },
+            ),
+        ],
+    );
+    s
+}
+
+fn grant() -> ElationTurnBonus {
+    ElationTurnBonus {
+        punchlines: 10.,
+        banger: 24.,
+        promoted_punchline_retention: 0.5,
+        promoted_banger_retention: 0.25,
+    }
+}
+
+#[test]
+fn the_end_listener_sees_the_unspent_credit_and_normal_gains_survive_reclaim() {
+    for promoted in [false, true] {
+        let mut s = turn();
+        if promoted {
+            let effect = promotion(&mut s);
+            s.mechanics.register_trigger(Trigger::new(
+                ALLY,
+                BattleEvent::BattleStart,
+                vec![effect],
+            ));
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            BattleEvent::BattleStart,
+            vec![request(grant())],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            BattleEvent::ExtraTurnStart,
+            vec![
+                record(
+                    "opening",
+                    Expression::Field {
+                        field: FieldValue::Banger,
+                    },
+                ),
+                record(
+                    "loan",
+                    Expression::Field {
+                        field: FieldValue::Punchlines,
+                    },
+                ),
+                Effect::SpendPunchlines {
+                    amount: 3,
+                    result: "paid".into(),
+                },
+                Effect::GainPunchlines { amount: 2. },
+            ],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            BattleEvent::ExtraTurnEnd,
+            vec![
+                record(
+                    "closing",
+                    Expression::TargetBanger {
+                        target: Target::SelfUnit,
+                    },
+                ),
+                record(
+                    "available",
+                    Expression::Field {
+                        field: FieldValue::Punchlines,
+                    },
+                ),
+            ],
+        ));
+        let r = simulate(&s, 17).unwrap();
+        assert_eq!(r.actions, 2);
+        let starting = if promoted { 2. } else { 1. };
+        let balance = if promoted { 44. } else { 40. };
+        close(read(&r, "opening"), balance);
+        close(read(&r, "loan"), starting + 10.);
+        close(read(&r, "paid"), 3.);
+        close(read(&r, "closing"), balance);
+        close(read(&r, "available"), starting + 9.);
+        // 保留量按实际授予量计算，先扣已花的三点笑点。
+        close(
+            read(&r, "points"),
+            starting + 2. + if promoted { 2. } else { 0. },
+        );
+        close(read(&r, "banger"), if promoted { 26. } else { 20. });
+    }
+}
+
+#[test]
+fn only_the_latest_request_from_the_same_source_keeps_its_credit() {
+    let mut s = turn();
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::BattleStart,
+        vec![
+            request(grant()),
+            request(ElationTurnBonus {
+                banger: 3.,
+                punchlines: 2.,
+                ..Default::default()
+            }),
+        ],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::ExtraTurnStart,
+        vec![Effect::DynamicEnergy {
+            amount: Expression::Field {
+                field: FieldValue::Banger,
+            },
+            target: Target::SelfUnit,
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 3);
+    close(state(&r, HOLDER).energy, 43.);
+    close(read(&r, "banger"), 20.);
+    close(read(&r, "points"), 1.);
+}
+
+#[test]
+fn invalid_credit_is_rejected_before_queueing() {
+    let mut s = turn();
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::BattleStart,
+        vec![request(ElationTurnBonus {
+            promoted_banger_retention: 1.01,
+            ..grant()
+        })],
+    ));
+    let err = simulate(&s, 1).unwrap_err();
+    assert!(err.contains("invalid extra turn elation bonus"), "{err}");
+}
