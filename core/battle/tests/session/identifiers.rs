@@ -561,6 +561,44 @@ fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_
 }
 
 #[test]
+fn planned_enemy_replacement_keeps_the_reserve_slot_but_drops_shared_hp() {
+    let (owner, replaced, other) = (UnitId(1), UnitId(2), UnitId(3));
+    let mut hero = unit(UnitId(0), 200.);
+    hero.actions = vec![action("hit", vec![damage(100., Target::EnemyLowestHp)])];
+    let mut s = scenario(
+        vec![hero],
+        vec![vec![
+            unit(owner, 10.),
+            unit(replaced, 10.),
+            unit(other, 10.),
+        ]],
+    );
+    s.max_actions = 1;
+    s.mechanics.enemy_reserves = [(replaced, owner), (other, owner)].into();
+    s.mechanics.shared_hp_reserves = [replaced, other].into();
+    s.mechanics.triggers.push(opening(
+        owner,
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::BeforeCaster,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    ));
+    s.replace_planned_enemies(|_, old| {
+        (old.id == replaced).then(|| Unit {
+            initial_hp: 500.,
+            ..unit(UnitId(9), 10.)
+        })
+    })
+    .unwrap();
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, owner).hp, 1000.);
+    close(state(&r, replaced).hp, 400.);
+    assert_eq!(s.mechanics.shared_hp_reserves, [other].into());
+}
+
+#[test]
 fn planned_enemy_replacement_validates_before_consuming_rolls() {
     let mut s = scenario(
         vec![unit(UnitId(0), 100.)],

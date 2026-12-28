@@ -74,6 +74,7 @@ macro_rules! unit_rule_fields {
             automatic_allies,
             elite_enemies,
             boss_enemies,
+            shared_hp_reserves,
             toughness_recovery,
         );
     };
