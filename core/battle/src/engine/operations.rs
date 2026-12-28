@@ -1265,10 +1265,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .last()
             .map_or(&self.natural_preparations, |turn| &turn.preparations);
         uses.last().map_or(InputPermission::Open, |(action, _)| {
-            self.input
-                .mechanics
-                .input_permission(self.units[actor.index()].spec.rule_id, action)
+            self.action_permission(actor, action)
         })
+    }
+
+    /// 无动作槽的施放和已使用的准备招式按当前持有人的规则编号查权限。
+    pub(super) fn action_permission(&self, actor: UnitId, action: &Action) -> InputPermission {
+        self.input
+            .mechanics
+            .input_permission(self.units[actor.index()].spec.rule_id, action)
     }
 
     /// 只剩终结技时，公开窗口变为 Insert，选招权仍归原回合。嵌套回合单独使用自己的准备记录。
@@ -1383,9 +1388,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.end_elation_borrow(actor);
         result
     }
+
+    /// 召唤轴可随变身换主人。登记和实际执行都从轴上读取当前主人和招式。
+    pub(super) fn summon_action(&self, i: SummonId) -> (UnitId, &'a Action) {
+        let summon = &self.summons[i.0];
+        (self.axes[summon.axis].unit(), summon.action)
+    }
+
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
-        let s = &self.summons[i.0];
-        let owner = self.axes[s.axis].unit();
+        let (owner, action) = self.summon_action(i);
         if self.units[owner.index()]
             .modifiers
             .delta(Property::SummonRequiresUncontrolledOwner)?
@@ -1394,7 +1405,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        self.execute_action(owner, s.action, None, Some(i), CastMode::Normal, None)
+        self.execute_action(owner, action, None, Some(i), CastMode::Normal, None)
     }
     fn execute_action(
         &mut self,

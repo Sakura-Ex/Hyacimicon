@@ -1079,21 +1079,28 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     fn registration_window(&mut self) -> Result<bool, String> {
         self.buffers.legal.clear();
+        let mut permission = InputPermission::Open;
+        let mut preparation = self.state.selection_permission();
         let selected = match &self.selected_action {
             Some(ResumeAction::Turn(_, op, _)) => Some((op.actor, op.action)),
             Some(ResumeAction::Request(p, action, ..)) => Some((p.actor, *action)),
-            Some(ResumeAction::Controlled(_, actor, ControlledAction::Basic(id, _))) => {
-                Some((*actor, *id))
+            Some(ResumeAction::Controlled(_, actor, action)) => {
+                // 受控者选定动作时，自然回合已转入结算阶段。
+                preparation = self.state.preparation_permission(*actor);
+                match action {
+                    ControlledAction::Basic(id, _) => Some((*actor, *id)),
+                    ControlledAction::Fixed(_, skill) | ControlledAction::Mutual(_, skill) => {
+                        permission = self.state.action_permission(*actor, skill);
+                        None
+                    }
+                }
             }
-            _ => None,
-        };
-        let mut permission = InputPermission::Open;
-        let mut preparation = match &self.selected_action {
-            // 受控者选定动作时，自然回合已转入结算阶段。
-            Some(ResumeAction::Controlled(_, actor, _)) => {
-                self.state.preparation_permission(*actor)
+            Some(ResumeAction::Summon(i)) => {
+                let (owner, action) = self.state.summon_action(*i);
+                permission = self.state.action_permission(owner, action);
+                None
             }
-            _ => self.state.selection_permission(),
+            Some(ResumeAction::Moment(_) | ResumeAction::Independent(_)) | None => None,
         };
         let mut reserved = None;
         if let Some((actor, id)) = selected {
@@ -1108,14 +1115,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if kind == ActionKind::Ultimate {
                 reserved = Some(actor);
             }
-        } else if let Some(ResumeAction::Controlled(
-            _,
-            actor,
-            ControlledAction::Fixed(_, action) | ControlledAction::Mutual(_, action),
-        )) = &self.selected_action
-        {
-            let owner = self.state.units[actor.index()].spec.rule_id;
-            permission = self.state.input.mechanics.input_permission(owner, action);
         }
         self.buffers
             .legal

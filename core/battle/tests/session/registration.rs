@@ -380,6 +380,91 @@ fn follow_up_runs_before_registered_ultimate_and_cancel_preserves_payment() {
     close(state(&r, UnitId(4)).hp, 970.);
 }
 
+fn summon_scene(immediate: bool, permission: InputPermission) -> Scenario {
+    let mut s = table();
+    s.max_av = 60.;
+    s.max_actions = 2;
+    s.waves[0].truncate(1);
+    s.allies[2].initial_energy = 0.;
+    s.allies[2].actions[1].effects = vec![damage(200., Target::AllEnemies)];
+    let owner = if immediate { UnitId(2) } else { UnitId(0) };
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "axis".into(),
+        owner,
+        speed: if immediate { 1. } else { 200. },
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..action("burst", vec![damage(40., Target::EnemyLowestHp)])
+        },
+    });
+    s.mechanics
+        .action_input_permissions
+        .entry(owner)
+        .or_default()
+        .insert("burst".into(), permission);
+    if immediate {
+        s.mechanics.controlled_summons.insert("axis".into(), true);
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::BattleStart,
+            vec![Effect::ControlSummon {
+                id: "axis".into(),
+                active: true,
+                immediate: true,
+            }],
+        ));
+    }
+    // 剩余一个动作额度，施放前登记的终结技先于结束监听的请求入队。
+    s.mechanics.register_trigger(Trigger {
+        subject: None,
+        action: Some("burst".into()),
+        ..Trigger::new(
+            UnitId(2),
+            BattleEvent::ActionEnd,
+            vec![Effect::Request {
+                kind: RequestKind::FreeUltimate,
+                action: Some("ult".into()),
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    s
+}
+
+#[test]
+fn summon_registration_uses_the_owner_and_cast_before_queueing() {
+    use InputPermission::{Exclusive, HideCustom, Open};
+    let only = |id| HideCustom {
+        registrant: Some(UnitId(id)),
+    };
+    for immediate in [false, true] {
+        let cases = [
+            (Open, true),
+            (Exclusive, false),
+            (only(0), false),
+            (only(1), true),
+        ];
+        for (panel, early) in cases {
+            let s = summon_scene(immediate, panel);
+            let mut player = BattleSession::new_player(&s, 42).unwrap();
+            leave_insert(&mut player);
+            let d = decision(&mut player, DecisionPoint::Insert);
+            assert_eq!(actor_ids(&d), [1]);
+            close(d.observation.now, if immediate { 0. } else { 50. });
+            close(d.observation.units[3].hp, if early { 1000. } else { 960. });
+            let declined = player.fork().unwrap();
+            player
+                .submit_targeted(d.id, d.legal[0].clone(), UnitId(3))
+                .unwrap();
+            let r = finish(player);
+            assert_eq!(r.actions, 2);
+            close(state(&r, UnitId(3)).hp, if early { 860. } else { 760. });
+            close(state(&r, UnitId(1)).energy, if early { 0. } else { 100. });
+            close(state(&finish(declined), UnitId(3)).hp, 760.);
+        }
+    }
+}
+
 #[test]
 fn a_registration_between_performers_waits_for_the_entire_moment() {
     let mut s = table();
