@@ -34,6 +34,65 @@ fn reversed() -> Scenario {
 }
 
 #[test]
+fn next_action_blast_follows_the_ready_group_before_its_center() {
+    let mut s = reversed();
+    let (center, neighbor, sprite) = (UnitId(0), UnitId(1), UnitId(4));
+    // 插入窗口保留尚未消费的就绪组，便于对照选人、公开顺序和实际首动。
+    s.allies[0].initial_energy = 100.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("ult", vec![damage(10., Target::AllEnemies)])
+    });
+    s.mechanics.triggers.push(Trigger::new(
+        center,
+        BattleEvent::BattleStart,
+        vec![Effect::ActImmediately],
+    ));
+    s.mechanics.triggers.push(Trigger::new(
+        neighbor,
+        BattleEvent::BattleStart,
+        vec![
+            Effect::AdvanceWithSummons {
+                target: Target::SelfUnit,
+                excluded: vec![],
+                after: None,
+            },
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::AllyBlast(center),
+                    order: TargetOrder::NextAction,
+                    count: Some(1),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 7.,
+                }],
+            },
+        ],
+    ));
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected ultimate window")
+    };
+    let ready: Vec<_> = d
+        .observation
+        .scheduled_axes()
+        .take_while(|a| a.waiting_av == Some(0.))
+        .map(|a| a.id.clone())
+        .collect();
+    assert_eq!(ready, [neighbor, sprite, center].map(EventId::Unit));
+    assert_eq!(d.observation.units[1].energy, 7., "first scheduled ally");
+    let id = d.id;
+    session.submit(id, None).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected the neighbor's turn")
+    };
+    assert_eq!(d.observation.units[d.legal[0].actor].id, neighbor);
+}
+
+#[test]
 fn same_priority_ultimates_follow_entry_order_in_both_modes() {
     let mut s = reversed();
     for (sprite, power) in s.mechanics.memosprites.iter_mut().zip([100., 200.]) {

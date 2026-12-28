@@ -896,7 +896,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         Ok(Candidate {
             key,
-            secondary,
+            // 按行动顺序选人时，扩散中心只限定范围，同刻由行动轴裁决。
+            secondary: secondary && order != O::NextAction,
             formation: if order == O::NextAction {
                 (0, 0, self.axis_tie_rank(self.primary(i)))
             } else {

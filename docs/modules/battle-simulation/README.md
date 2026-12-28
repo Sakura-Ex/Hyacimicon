@@ -362,7 +362,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 | `Persistent` | 额外显示暂停自然回合的正速普通单位，按冻结距离与当前速度计算位置 |
 | `Hidden` | 隐藏条目，仍可按原规则行动、到期或参与技能选人 |
 
-计时条和独立事件只在激活期间显示。`Observation::axis` 按 `display_av` 升序排列。`AxisPosition::waiting_av` 现为可选值，无自然排期时返回 `None`（诊断 JSON 为 `null`）。策略可用 `scheduled_axes()` 遍历有排期的可见条目。引擎选人使用包含隐藏轴的实际排期，`NextAction` 同刻按就绪组优先、其余按轴登记顺序处理。敌方和轮次暂停分别计入预计等待。
+计时条和独立事件只在激活期间显示。`Observation::axis` 按 `display_av` 升序排列。`AxisPosition::waiting_av` 现为可选值，无自然排期时返回 `None`（诊断 JSON 为 `null`）。策略可用 `scheduled_axes()` 遍历有排期的可见条目。引擎选人使用包含隐藏轴的实际排期，`NextAction` 同刻按就绪组优先、其余按轴登记顺序处理。扩散中心限定候选范围，同刻也按行动顺序选择，见[忆灵与主人同刻就绪测试](../../../core/battle/tests/timeline/memosprites/order.rs)。敌方和轮次暂停分别计入预计等待。
 
 按玩家提供的实测，零速单位显示 999 AV，时间推进与拉条均不改变其位置。999 只用于显示排序，实际等待超过 999 的单位仍排在其后。自然回合由 `inactive_turns` 控制，正速休眠单位仍可改变距离，禁止接受拉条另用 `Permission::ReceiveAdvance`。零速轴同时禁止拉条，两种限制在客户端是否独立配置尚待验证。
 
