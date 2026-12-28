@@ -241,4 +241,141 @@ fn buff_application_refresh_and_actual_stack_gain_keep_source_and_recipient() {
     close(state(&r, UnitId(1)).energy, 9.);
 }
 
+fn shared_control_scene() -> Scenario {
+    let owner = UnitId(0);
+    let mut s = scenario(vec![unit(owner, 10.)], vec![vec![unit(UnitId(1), 100.)]]);
+    s.max_actions = 1;
+    s.allies[0].initial_hp = 500.;
+    let control = timed_status(
+        &mut s,
+        "control",
+        StatusKind::Control,
+        2,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/control")
+        .unwrap()
+        .stack_mode = StackMode::ReplaceGroup(7);
+    s.waves[0][0].actions = vec![action("control", vec![control])];
+
+    let mut opening = Vec::new();
+    for (id, slot) in [(UnitId(2), 1), (UnitId(3), 2)] {
+        s.mechanics.memosprites.push(Memosprite {
+            owner,
+            unit: unit(id, 10.),
+            position: BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            },
+            dismiss_on_owner_death: true,
+            currency_wars: None,
+        });
+        s.mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: id,
+                modifier: "cw/status/control".into(),
+                direction: StatusLinkDirection::OwnerToSprite,
+                mode: StatusLinkMode::Shared,
+            });
+        opening.push(Effect::SummonMemosprite { id });
+    }
+    // 第一只忆灵抵抗共享控制时消耗保护，移除回调在第二只接收控制前执行。
+    opening.push(
+        timed_status(
+            &mut s,
+            "guard",
+            StatusKind::Buff,
+            2,
+            &[],
+            None,
+            Target::OwnedMemosprite,
+        )
+        .unwrap(),
+    );
+    s.mechanics.control_resists.insert("cw/status/guard".into());
+    s.mechanics
+        .register_trigger(Trigger::new(owner, BattleEvent::BattleStart, opening));
+    s
+}
+
+#[test]
+fn shared_control_guard_removal_skips_only_recalled_sprites() {
+    for recalled in [UnitId(2), UnitId(3)] {
+        let mut s = shared_control_scene();
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(2).into()),
+            ..Trigger::new(
+                UnitId(0),
+                BattleEvent::ModifierRemoved,
+                vec![count(1.), Effect::DismissMemosprite { id: recalled }],
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).energy, 1.);
+        assert!(!state(&r, recalled).alive);
+        assert!(state(&r, recalled).modifiers.is_empty());
+        assert!(state(&r, UnitId(2)).modifiers.is_empty());
+        if recalled == UnitId(2) {
+            let received = &state(&r, UnitId(3)).modifiers;
+            assert_eq!(received.len(), 1);
+            assert_eq!(received[0].id, "cw/status/control");
+            assert_eq!(received[0].source, EventId::Unit(UnitId(1)));
+        }
+    }
+}
+
+#[test]
+fn shared_control_guard_removal_keeps_reapplication_from_new_source() {
+    let mut s = shared_control_scene();
+    let owner = UnitId(0);
+    let sprite = UnitId(2);
+    let replacement = Effect::AddModifier {
+        id: "cw/status/control".into(),
+        stacks: battle_core::expression::Expression::Constant { value: 1. },
+        target: Target::SelfUnit,
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(sprite.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::ModifierRemoved,
+            vec![
+                count(1.),
+                Effect::DismissMemosprite { id: sprite },
+                replacement,
+            ],
+        )
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Energy {
+                amount: 2.,
+                target: Target::EventSource,
+            }],
+        )
+    });
+
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, owner).energy, 1.);
+    close(state(&r, UnitId(1)).energy, 2.);
+    assert!(!state(&r, sprite).alive);
+    assert!(state(&r, sprite).modifiers.is_empty());
+    // 内层重施改写了来源。外层传递恢复时，另一只忆灵应保留新来源的镜像。
+    for id in [owner, UnitId(3)] {
+        let retained = &state(&r, id).modifiers;
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].id, "cw/status/control");
+        assert_eq!(retained[0].source, EventId::Unit(owner));
+    }
+}
+
 mod removal;

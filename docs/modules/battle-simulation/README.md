@@ -400,7 +400,7 @@ MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高�
 
 `BattleEvent::ModifierRemoved` 每个实际移除的单位状态实例通知一次。主体和 `EventTarget` 是原持有者，`EventSource` 是原施加者。按原状态 ID 用 `Condition::RemovedModifier`，按互斥组用 `Condition::RemovedModifierGroup`。免疫、空移除、刷新和加层都跳过通知。独立召唤轴和跟随原件的共享镜像沿用各自的寿命处理。
 
-显式移除按目标和状态结算。替换和转移先装好新实例，原持有者的移除回调可以立即读取新状态。自然到期先结清同一时点的状态、链接和监听寿命。换阶段清理时先更新同批面板。回调重新施加的状态有独立的实例号。
+显式移除按目标和状态结算。替换和转移先装好新实例，原持有者的移除回调可以立即读取新状态。自然到期先结清同一时点的状态、链接和监听寿命。换阶段清理时先更新同批面板。回调重新施加的状态有独立的实例号。共享控制在传递前固定原有的忆灵实例。若免控保护被消耗，移除回调收回的忆灵退出本次传递，其余忆灵继续按原来源和实例号核对状态。见[共享状态回归](../../../core/battle/tests/effects/status_events.rs)。
 
 `Expression::ModifierGroupCount { group, side, row }` 按相对阵营和前后台统计存活在场、持有指定 `ReplaceGroup` 本地状态的单位。不可选中仍计数，每个持有者计一次。要按人数刷新属性快照，在 `DebuffApplied` 和 `ModifierRemoved` 上分别筛选施加组和移除组，重写同源增益。
 

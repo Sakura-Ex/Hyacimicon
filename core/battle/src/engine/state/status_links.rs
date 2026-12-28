@@ -190,12 +190,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ModifierId,
         applied_serial: Option<u64>,
     ) -> Result<(), String> {
-        for i in 0..self.status_links.len() {
-            let link = self.status_links[i];
-            let (from, to) = link.endpoints();
-            if from != holder || link.key != id {
+        // 免控消耗保护时，移除回调可能收回或重召忆灵。按原入场实例处理本次传递。
+        let links: crate::entries::Entries<_> = self
+            .status_links
+            .iter()
+            .copied()
+            .filter(|link| link.key == id && link.endpoints().0 == holder)
+            .collect();
+        for &link in &links {
+            if self.units[link.sprite.index()].position.is_none() {
                 continue;
             }
+            let (_, to) = link.endpoints();
             if let Some(serial) = applied_serial {
                 if !link.transfer(self, Some(serial))? {
                     continue;
