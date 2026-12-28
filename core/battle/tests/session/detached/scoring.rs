@@ -110,20 +110,98 @@ fn only_the_scored_action_receives_its_dot_and_lowest_hp_bonuses() {
 }
 
 #[test]
-fn healing_and_marked_skills_compare_the_same_dot_bonus_in_the_other_formation() {
-    // 副阵列普攻为 125 + 50 分。群攻覆盖的主阵列没有标记。
-    for (score, hp) in [(175., 190.), (176., 200.)] {
-        for mut s in [
-            marked_turn(ActionKind::Basic, score, UnitId(3)),
-            healing_turn([score; 2]),
-        ] {
-            add_dot(&mut s, UnitId(3), Target::SelfUnit);
-            let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
-            scores.get_mut("normal").unwrap().single = SingleAttackScoring::HealthWithDotBonus;
-            let result = simulate(&s, 1).unwrap();
-            close(state(&result, UnitId(3)).hp, hp);
+fn paired_skills_compare_the_full_basic_score_in_both_orders() {
+    use SingleAttackScoring::*;
+    // 副阵列普攻打带持续伤害的普通敌人。群攻覆盖的主阵列没有标记。
+    let strength = HealthWithNeighborFactor { strength: 20 };
+    for (single, weights, basic) in [
+        (Health, [0; 3], 100.),
+        (strength, [0; 3], 120.),
+        (HealthWithDotBonus, [0; 3], 150.),
+        // 单攻权重为零时，邻位分别按倍率和百分比计算。
+        (strength, [0, 0, 1], 99. + 10. + 20.),
+        (HealthWithDotBonus, [0, 0, 10], 90. + 1. + 50.),
+        (HealthWithDotBonus, [100, 0, 0], 125. + 50.),
+    ] {
+        for (score, hp, sp) in [(basic, 190., 1), (basic + 1., 200., 0)] {
+            for mut s in [
+                blast_turn(ActionKind::Basic, 0, [0; 3], score - 100.),
+                marked_turn(ActionKind::Basic, score, UnitId(3)),
+                healing_turn([score; 2]),
+            ] {
+                add_dot(&mut s, UnitId(3), Target::SelfUnit);
+                let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
+                scores.insert(
+                    "normal".into(),
+                    BlastScoring {
+                        single,
+                        ..health_score(weights)
+                    },
+                );
+                s.ally_skill_points.initial = 1;
+                s.allies[1].actions[0].sp_cost = 1;
+                for _ in 0..2 {
+                    let r = simulate(&s, 1).unwrap();
+                    assert_eq!(
+                        (state(&r, UnitId(3)).hp, r.ally_skill_points),
+                        (hp, sp),
+                        "{single:?}, weights={weights:?}, score={score}, first={}",
+                        s.allies[1].actions[0].id
+                    );
+                    s.allies[1].actions.reverse();
+                }
+            }
         }
     }
+}
+
+/// 按主阵列 2 号、副阵列 3 和 4 号的顺序核对两种登记顺序下的落点。
+fn check_blast_targets(s: &mut Scenario, expected: [f64; 3]) {
+    for _ in 0..2 {
+        let r = simulate(s, 1).unwrap();
+        let hp = [UnitId(2), UnitId(3), UnitId(4)].map(|id| state(&r, id).hp);
+        assert_eq!(hp, expected, "first={}", s.allies[1].actions[0].id);
+        s.allies[1].actions.reverse();
+    }
+}
+
+#[test]
+fn zero_weight_blast_uses_the_bonus_of_the_actual_center() {
+    use SingleAttackScoring::*;
+    // 3 号生命最低，加 1 分。4 号是带持续伤害的精英，独立加分更高。
+    for (single, bonus) in [
+        (HealthWithNeighborFactor { strength: 20 }, 60.),
+        (HealthWithDotBonus, 50.),
+    ] {
+        for (adjustment, main, side) in [(-bonus, 990., 1000.), (0.5 - bonus, 1000., 920.)] {
+            let mut s = blast_turn(ActionKind::Skill, 0, [0; 3], adjustment);
+            append_detached_enemy(&mut s, UnitId(4));
+            s.mechanics.elite_enemies.insert(UnitId(4));
+            add_dot(&mut s, UnitId(4), Target::SelfUnit);
+            let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
+            let skill = scores.get_mut("skill").unwrap();
+            skill.single = single;
+            skill.prefer_lowest_hp = true;
+            check_blast_targets(&mut s, [main, 200., side]);
+        }
+    }
+}
+
+#[test]
+fn zero_weight_bonuses_use_the_lowest_hp_among_legal_centers() {
+    // 战技得 100 + 50 + 10.5 分。普攻选副阵列精英得 160 分，嘲讽使它成为唯一合法中心，再加 1 分。
+    let mut s = blast_turn(ActionKind::Basic, 0, [0; 3], 10.5);
+    append_detached_enemy(&mut s, UnitId(4));
+    s.mechanics.elite_enemies.insert(UnitId(4));
+    add_dot(&mut s, UnitId(2), Target::SelfUnit);
+    let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
+    let basic = scores.get_mut("normal").unwrap();
+    basic.single = SingleAttackScoring::HealthWithNeighborFactor { strength: 20 };
+    basic.prefer_lowest_hp = true;
+    scores.get_mut("skill").unwrap().single = SingleAttackScoring::HealthWithDotBonus;
+    check_blast_targets(&mut s, [920., 200., 1000.]);
+    taunt_party(&mut s, UnitId(4));
+    check_blast_targets(&mut s, [1000., 200., 990.]);
 }
 
 #[test]

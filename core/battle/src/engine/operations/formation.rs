@@ -634,10 +634,7 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             legal
         };
-        if weights == [0; 3] {
-            let target = preferred.or(lowest).or_else(|| centers.first().copied());
-            return Ok(target.map(|i| (i, 100. + f64::from(u8::from(lowest == Some(i))))));
-        }
+        // 权重全零时固定分为 100，仍要逐个中心计算独立的强度、持续伤害和最低生命加分。
         let mut best = None;
         let mut best_score = f64::NEG_INFINITY;
         for &i in centers {
