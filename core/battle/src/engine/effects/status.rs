@@ -9,6 +9,13 @@ enum Removal {
     LocalSerial(u64),
 }
 
+/// 互斥替换完成后，按旧实例的来源派发移除并结算回能。
+struct Displaced {
+    key: ModifierId,
+    source: UnitId,
+    energy: u8,
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
     /// 等待转阶段的零血实例，因为下一阶段可以保留原实例的状态。
@@ -277,7 +284,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
-            let refund =
+            let displaced =
                 self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
@@ -411,9 +418,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
-            if let Some((old, amount)) = refund {
-                self.grant_full_hp_energy(recipient, old, amount)?;
-            }
+            self.finish_replacement(recipient, summon, displaced)?;
             if summon.is_none()
                 && !entry.weaknesses.is_empty()
                 && self.listeners.observes(BattleEvent::WeaknessApplied)
@@ -590,7 +595,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             Targets::One(Some(from)),
         )?;
-        let refund = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
+        let displaced = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
         let serial = self.units[to.index()].modifiers.install(None, instance);
@@ -609,9 +614,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             id,
             Some(f64::from(stacks)),
         );
-        if let Some((old, amount)) = refund {
-            self.grant_full_hp_energy(to, old, amount)?;
-        }
+        self.finish_replacement(to, None, displaced)?;
+        self.notify_modifier_removed(from, key, actor)?;
         if self.modifier_index[key]
             .status
             .is_some_and(|r| r.kind == StatusKind::Control)
@@ -680,7 +684,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 判定成功后撤销同组旧实例。同源同名刷新沿用原快照。
-    /// 新实例安装并同步后再回能，让监听器看到完整的组，避免反复移除它补回的状态。
+    /// 新实例安装并同步后再回能和通知，让监听器看到完整的组，避免反复移除它补回的状态。
     fn replace_group_member(
         &mut self,
         actor: UnitId,
@@ -688,7 +692,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: crate::modifiers::StackMode,
         recipient: UnitId,
         summon: Option<SummonId>,
-    ) -> Result<Option<(ModifierId, u8)>, String> {
+    ) -> Result<Option<Displaced>, String> {
         let crate::modifiers::StackMode::ReplaceGroup(group) = mode else {
             return Ok(None);
         };
@@ -698,7 +702,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if old.state.id == key && old.state.source == actor {
             return Ok(None);
         }
-        let (id, serial, amount) = (old.state.id, old.serial, old.full_hp_energy());
+        let (id, serial) = (old.state.id, old.serial);
+        let displaced = Displaced {
+            key: id,
+            source: old.state.source,
+            energy: old.full_hp_energy(),
+        };
         self.remove_instances(
             actor,
             id,
@@ -706,7 +715,47 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon,
             Targets::One(Some(recipient)),
         )?;
-        Ok((amount > 0).then_some((id, amount)))
+        Ok(Some(displaced))
+    }
+
+    fn finish_replacement(
+        &mut self,
+        recipient: UnitId,
+        summon: Option<SummonId>,
+        displaced: Option<Displaced>,
+    ) -> Result<(), String> {
+        let Some(old) = displaced else { return Ok(()) };
+        if old.energy > 0 {
+            self.grant_full_hp_energy(recipient, old.key, old.energy)?;
+        }
+        if summon.is_none() {
+            self.notify_modifier_removed(recipient, old.key, old.source)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn notify_modifier_removed(
+        &mut self,
+        recipient: UnitId,
+        key: ModifierId,
+        source: UnitId,
+    ) -> Result<(), String> {
+        if !self.listeners.observes(BattleEvent::ModifierRemoved) {
+            return Ok(());
+        }
+        // 回调内可能立刻按行动顺序选人。
+        self.sync_speeds()?;
+        self.dispatch_event(
+            BattleEvent::ModifierRemoved,
+            Some(recipient.into()),
+            None,
+            None,
+            EventContext {
+                source: Some(source.into()),
+                target: Some(recipient),
+                change: EventResult::RemovedModifier(key),
+            },
+        )
     }
 
     /// 以本场编号移除选定来源的状态，按需同步链接、生命上限和诊断记录。
@@ -731,6 +780,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         #[cfg(feature = "diagnostics")]
         let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
+        let report = summon.is_none() && self.listeners.observes(BattleEvent::ModifierRemoved);
+        let mut removed_sources = Vec::new();
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
@@ -738,14 +789,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (removed, tracks_hp) = match removal {
                 Removal::LocalSerial(serial) => book.remove_local(serial),
                 Removal::BySource(source) => {
-                    let energy: Vec<_> = book
-                        .instances
-                        .iter()
-                        .filter(|m| m.state.id == key && source.is_none_or(|i| i == m.state.source))
-                        .map(|m| m.full_hp_energy())
-                        .filter(|&amount| amount > 0)
-                        .collect();
-                    let result = book.remove(key, source);
+                    let mut energy = Vec::new();
+                    let result = book.remove(key, source, |m| {
+                        if report {
+                            removed_sources.push(m.state.source);
+                        }
+                        let amount = m.full_hp_energy();
+                        if amount > 0 {
+                            energy.push(amount);
+                        }
+                    });
                     for amount in energy {
                         self.grant_full_hp_energy(recipient, key, amount)?;
                     }
@@ -776,6 +829,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(before) = weakness_before {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
+            }
+            for source in removed_sources.drain(..) {
+                self.notify_modifier_removed(recipient, key, source)?;
             }
         }
         Ok(())

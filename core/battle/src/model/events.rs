@@ -188,6 +188,9 @@ pub enum BattleEvent {
     BeforeFirstHit,
     /// 每组攻击首次命中各敌对目标前分派。AttackFinish 后再次命中同一目标会重新分派。
     BeforeGroupHit,
+    /// 单位的状态实例被移除或到期。主体和目标是原持有者，来源是原施加者。
+    /// 同一实例刷新或增加层数不触发。同组替换和转移完成后再通知。
+    ModifierRemoved,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }

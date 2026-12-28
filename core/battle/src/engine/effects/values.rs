@@ -705,6 +705,15 @@ impl<F: DamageFormula> State<'_, F> {
                         .target
                         .is_some_and(|i| self.attack.hit_shields.contains(&(i, actor, *key)))
             }
+            Condition::RemovedModifier { id } => matches!(
+                self.event.change, EventResult::RemovedModifier(key)
+                    if self.modifier_index[key].name == id.as_str()
+            ),
+            Condition::RemovedModifierGroup { group } => matches!(
+                self.event.change, EventResult::RemovedModifier(key)
+                    if self.modifier_index[key].definition.is_some_and(|d|
+                        d.stack_mode == crate::modifiers::StackMode::ReplaceGroup(*group))
+            ),
             Condition::AppliedModifier { id } => matches!(
                 self.event.change, EventResult::AppliedModifier(key)
                     if self.modifier_index[key].name == id.as_str()

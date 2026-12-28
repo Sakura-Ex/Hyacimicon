@@ -513,7 +513,9 @@ impl<F: DamageFormula> State<'_, F> {
             BattleEvent::MemospriteEnter | BattleEvent::MemospriteExit
         );
         let global = event.is_global();
+        let mut removals = Vec::new();
         if entry.ticks_modifiers {
+            let report = self.listeners.observes(BattleEvent::ModifierRemoved);
             // Settle all expiry before callbacks. Future-wave units are absent here.
             #[cfg(feature = "diagnostics")]
             let mut expired = vec![];
@@ -529,7 +531,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
-                let mut record = |_id: ModifierId, amount: u8| {
+                let mut record = |_id: ModifierId, source: UnitId, amount: u8| {
+                    if report {
+                        removals.push((owner, _id, source));
+                    }
                     if amount > 0 {
                         energy.push((owner, _id, amount));
                     }
@@ -573,7 +578,7 @@ impl<F: DamageFormula> State<'_, F> {
             for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
                     s.modifiers
-                        .tick(event, subject, subject_axis == Some(s.axis), |_id, _| {
+                        .tick(event, subject, subject_axis == Some(s.axis), |_id, _, _| {
                             #[cfg(feature = "diagnostics")]
                             if self.trace {
                                 expired.push((TraceAxis(s.axis), _id));
@@ -631,6 +636,10 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                 }
             }
+        }
+        // 先结清同一时点的状态、链接和监听寿命，再响应每个到期实例。
+        for (owner, key, source) in removals {
+            self.notify_modifier_removed(owner, key, source)?;
         }
         if entry.reacts_phases {
             self.phase_event(event, subject)?;

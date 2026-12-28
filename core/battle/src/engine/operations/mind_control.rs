@@ -167,19 +167,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let active = self.units[owner.index()].hp > 0.;
         let mutual_id = c.mutual;
         let self_harm = c.self_harm;
+        let mut expired = Vec::new();
+        let mut controlled = false;
         for &i in self.field.side(false) {
-            if !active || !self.units[i.index()].alive() {
-                self.units[i.index()]
-                    .modifiers
-                    .remove(mutual_id, Some(owner));
-                self.units[i.index()]
-                    .modifiers
-                    .remove(self_harm, Some(owner));
-            } else if self.controlled_by(i, owner, mutual_id)
-                || self.controlled_by(i, owner, self_harm)
-            {
-                return Ok(());
+            if self.controlled_by(i, owner, mutual_id) || self.controlled_by(i, owner, self_harm) {
+                if active && self.units[i.index()].alive() {
+                    controlled = true;
+                    break;
+                }
+                expired.push(i);
             }
+        }
+        for holder in expired {
+            for key in [mutual_id, self_harm] {
+                self.remove_modifier_from_targets(
+                    owner,
+                    key,
+                    Some(owner),
+                    None,
+                    Targets::One(Some(holder)),
+                )?;
+            }
+        }
+        if controlled {
+            return Ok(());
         }
         if !self.can_act(owner) {
             return Ok(());

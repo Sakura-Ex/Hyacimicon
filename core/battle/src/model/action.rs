@@ -1521,6 +1521,10 @@ pub enum Condition {
     AppliedModifier { id: String },
     /// 当前 BuffApplied 或 DebuffApplied 事件写入的状态属于此 ReplaceGroup 组。
     AppliedModifierGroup { group: u32 },
+    /// 当前 ModifierRemoved 事件移除了指定状态。
+    RemovedModifier { id: String },
+    /// 当前 ModifierRemoved 事件移除了指定 ReplaceGroup 组中的状态。
+    RemovedModifierGroup { group: u32 },
     /// 严格比较事件目标当前生命与生命上限的比例。
     EventHpBelow { fraction: f64 },
     /// 从当前事件的结算结果检查指定标记。

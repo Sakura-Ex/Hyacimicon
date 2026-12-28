@@ -23,7 +23,7 @@
 use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
-    model::Target,
+    model::{BattleRow, Target, TargetSide},
     variables::{ValueKey, VariableId},
 };
 
@@ -134,6 +134,15 @@ pub enum Expression {
     TeamCount {
         /// 为真时只计在场忆灵和活动中的传统召唤轴。
         summons_only: bool,
+    },
+    /// 按阵营和排统计持有指定互斥组状态的在场存活单位。每个持有者只计一次，包含暂不可选单位。
+    ModifierGroupCount {
+        /// 与 StackMode::ReplaceGroup 的组号一致。
+        group: u32,
+        /// 相对求值单位选择阵营。
+        side: TargetSide,
+        /// 只计入该排的单位。
+        row: BattleRow,
     },
     /// 同阵营存活且有护盾的目标数，每个目标只计一次。
     ShieldedAllyCount {
@@ -381,6 +390,7 @@ pub(crate) enum TargetValue<'a> {
     Field(FieldValue),
     LuckyHitRate,
     TeamCount(bool),
+    ModifierGroupCount(u32, TargetSide, BattleRow),
     ShieldedAllyCount {
         exclude_self: bool,
         front_only: bool,
@@ -616,6 +626,9 @@ impl Expression {
             Self::Instance { target } => target_value(TargetValue::Instance(*target))?,
             Self::Field { field } => target_value(TargetValue::Field(*field))?,
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
+            Self::ModifierGroupCount { group, side, row } => {
+                target_value(TargetValue::ModifierGroupCount(*group, *side, *row))?
+            }
             Self::TeamCount { summons_only } => {
                 target_value(TargetValue::TeamCount(*summons_only))?
             }

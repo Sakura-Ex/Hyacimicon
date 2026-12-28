@@ -1,0 +1,369 @@
+//! 按实例、来源和互斥组验证状态移除事件。
+use super::*;
+use battle_core::{
+    expression::Expression,
+    mechanics::attributes::{Attribute, Read},
+    modifiers::TickUnit,
+};
+
+fn grouped(s: &mut Scenario, id: &str, target: Target) -> Effect {
+    let effect = timed_status(s, id, StatusKind::Control, 1, &[], None, target).unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut(&format!("cw/status/{id}"))
+        .unwrap()
+        .stack_mode = StackMode::ReplaceGroup(7);
+    effect
+}
+
+fn front_count(side: TargetSide) -> Expression {
+    Expression::ModifierGroupCount {
+        group: 7,
+        side,
+        row: BattleRow::Front,
+    }
+}
+
+fn read_attack() -> Effect {
+    Effect::DynamicEnergy {
+        amount: Expression::Attribute {
+            stat: Attribute::Attack,
+            read: Read::Total,
+        },
+        target: Target::SelfUnit,
+    }
+}
+
+#[test]
+fn front_group_updates_an_enemy_attack_snapshot_within_the_action() {
+    let mut s = scenario(
+        (0..3).map(|n| unit(UnitId(n), 10.)).collect(),
+        vec![vec![unit(UnitId(3), 100.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 1,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 0,
+        },
+    ];
+    let apply = grouped(&mut s, "dream", Target::EnemyAuraRecipients);
+    let buff = timed_status(
+        &mut s,
+        "attack",
+        StatusKind::Buff,
+        2,
+        &[Property::AttackAddedRatio],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/attack")
+        .unwrap()
+        .properties[0]
+        .value = Expression::Multiply {
+        left: Box::new(Expression::Constant { value: 0.15 }),
+        right: Box::new(Expression::Minimum {
+            left: Box::new(front_count(TargetSide::Opposing)),
+            right: Box::new(Expression::Constant { value: 4. }),
+        }),
+    };
+    for (event, condition) in [
+        (
+            BattleEvent::DebuffApplied,
+            Condition::AppliedModifierGroup { group: 7 },
+        ),
+        (
+            BattleEvent::ModifierRemoved,
+            Condition::RemovedModifierGroup { group: 7 },
+        ),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(3),
+            event,
+            vec![Effect::Conditional {
+                condition,
+                then_effects: vec![buff.clone()],
+                else_effects: vec![],
+            }],
+        ));
+    }
+    s.waves[0][0].actions = vec![action(
+        "strike",
+        vec![
+            apply,
+            read_attack(),
+            Effect::Dispel {
+                kind: StatusKind::Debuff,
+                count: None,
+                target: Target::EnemyLowestHp,
+            },
+            read_attack(),
+            Effect::RemoveModifier {
+                id: "cw/status/dream".into(),
+                from_any_source: true,
+                target: Target::EnemyAuraRecipients,
+            },
+            read_attack(),
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).energy, 13. + 11.5 + 10.);
+    assert!(r
+        .units
+        .iter()
+        .all(|u| u.modifiers.iter().all(|m| m.id != "cw/status/dream")));
+}
+
+#[test]
+fn replacing_group_observes_the_successor_and_refresh_skips_removal() {
+    let mut s = scene();
+    s.max_actions = 2;
+    s.max_av = 150.;
+    s.mechanics.ally_positions = vec![BattlePosition::Line {
+        row: BattleRow::Front,
+        slot: 0,
+    }];
+    let first = grouped(&mut s, "first", Target::SelfUnit);
+    let second = grouped(&mut s, "second", Target::SelfUnit);
+    s.allies[0].actions = vec![action("switch", vec![first.clone(), first, second])];
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::ModifierRemoved,
+        vec![
+            Effect::Conditional {
+                condition: Condition::RemovedModifier {
+                    id: "cw/status/first".into(),
+                },
+                then_effects: vec![Effect::DynamicEnergy {
+                    amount: front_count(TargetSide::Friendly),
+                    target: Target::SelfUnit,
+                }],
+                else_effects: vec![count(10.)],
+            },
+            count(2.),
+        ],
+    ));
+    // 替换时读取新成员，第二个状态在本人回合末自然消失。
+    close(
+        state(&simulate(&s, 1).unwrap(), UnitId(0)).energy,
+        1. + 2. + 10. + 2.,
+    );
+}
+
+#[test]
+fn source_expiration_removes_the_entire_batch_before_reactions() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 1.), unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 100.)]],
+    );
+    s.max_actions = 2;
+    s.max_av = 150.;
+    s.mechanics.ally_positions = (0..2)
+        .map(|slot| BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        })
+        .collect();
+    s.mechanics.register_trigger(Trigger {
+        expires_on: Some(BattleEvent::TurnEnd),
+        duration: 1,
+        ..Trigger::new(UnitId(2), BattleEvent::ModifierRemoved, vec![count(20.)])
+    });
+    let apply = grouped(&mut s, "sleep", Target::AllEnemies);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/sleep")
+        .unwrap()
+        .lifetime
+        .as_mut()
+        .unwrap()
+        .unit = TickUnit::Source;
+    s.waves[0][0].actions = vec![action("sleep", vec![apply])];
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::ModifierRemoved,
+        vec![
+            Effect::DynamicEnergy {
+                amount: front_count(TargetSide::Friendly),
+                target: Target::SelfUnit,
+            },
+            Effect::Energy {
+                amount: 2.,
+                target: Target::EventSource,
+            },
+            Effect::Energy {
+                amount: 5.,
+                target: Target::EventTarget,
+            },
+        ],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).energy, 5.);
+    close(state(&r, UnitId(1)).energy, 5.);
+    close(state(&r, UnitId(2)).energy, 4.);
+}
+
+#[test]
+fn removing_multiple_sources_notifies_once_per_instance_and_keeps_reapplications() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 10.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    let apply = timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    for owner in [0, 1] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(owner),
+            BattleEvent::BattleStart,
+            vec![apply.clone()],
+        ));
+    }
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(2).into()),
+        ..Trigger::new(
+            UnitId(1),
+            BattleEvent::ModifierRemoved,
+            vec![
+                Effect::Energy {
+                    amount: 2.,
+                    target: Target::EventSource,
+                },
+                Effect::Energy {
+                    amount: 5.,
+                    target: Target::EventTarget,
+                },
+                apply,
+            ],
+        )
+    });
+    s.allies[0].actions = vec![action(
+        "clean",
+        vec![
+            Effect::RemoveModifier {
+                id: "cw/status/mark".into(),
+                from_any_source: true,
+                target: Target::AllEnemies,
+            },
+            Effect::RemoveModifier {
+                id: "cw/status/mark".into(),
+                from_any_source: false,
+                target: Target::AllEnemies,
+            },
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).energy, 2.);
+    close(state(&r, UnitId(1)).energy, 2.);
+    let target = state(&r, UnitId(2));
+    close(target.energy, 10.);
+    assert_eq!(target.modifiers.len(), 1);
+    assert_eq!(target.modifiers[0].source, EventId::Unit(UnitId(1)));
+}
+
+#[test]
+fn transfer_commits_the_destination_before_notifying_the_original_holder() {
+    let mut s = scene();
+    let apply = timed_status(
+        &mut s,
+        "token",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.allies[0].actions = vec![action("place", vec![apply])];
+    let id = String::from("cw/status/token");
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::DebuffApplied,
+        vec![Effect::TransferModifier {
+            id: id.clone(),
+            target: Target::SelfUnit,
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id,
+                    target: Target::SelfUnit,
+                },
+                then_effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::EventTarget,
+                }],
+                else_effects: vec![],
+            }],
+        )
+    });
+    close(state(&simulate(&s, 1).unwrap(), UnitId(1)).energy, 1.);
+}
+
+#[test]
+fn phase_change_reports_only_states_cleared_by_the_new_phase() {
+    for clear_modifiers in [true, false] {
+        let mut s = scene();
+        s.max_actions = 2;
+        s.max_av = 150.;
+        let apply = timed_status(
+            &mut s,
+            "token",
+            StatusKind::Debuff,
+            2,
+            &[],
+            None,
+            Target::AllEnemies,
+        )
+        .unwrap();
+        s.allies[0].actions = vec![action(
+            "strike",
+            vec![apply, damage(1500., Target::AllEnemies)],
+        )];
+        s.mechanics.enemy_phases.insert(
+            UnitId(1),
+            vec![EnemyPhase {
+                max_hp: 700.,
+                toughness: None,
+                actions: None,
+                clear_modifiers,
+            }],
+        );
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::EventTarget,
+            }],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        let enemy = state(&r, UnitId(1));
+        close(enemy.hp, 700.);
+        close(enemy.energy, if clear_modifiers { 1. } else { 0. });
+    }
+}

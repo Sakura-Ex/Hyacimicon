@@ -240,3 +240,5 @@ fn buff_application_refresh_and_actual_stack_gain_keep_source_and_recipient() {
     close(state(&r, UnitId(0)).energy, 4.);
     close(state(&r, UnitId(1)).energy, 9.);
 }
+
+mod removal;

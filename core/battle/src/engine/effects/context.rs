@@ -36,6 +36,7 @@ pub(in crate::engine) enum EventResult {
     },
     Damage(DamageReport),
     AppliedModifier(ModifierId),
+    RemovedModifier(ModifierId),
     Resource(f64),
     Punchlines {
         amount: f64,

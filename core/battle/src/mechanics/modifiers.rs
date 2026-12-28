@@ -1391,20 +1391,31 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
-    pub fn remove(&mut self, id: ModifierId, source: Option<UnitId>) -> (usize, bool) {
-        self.remove_matching(|m| {
-            m.state.id == id && !m.shared() && source.is_none_or(|index| m.state.source == index)
-        })
+    pub fn remove(
+        &mut self,
+        id: ModifierId,
+        source: Option<UnitId>,
+        on_removed: impl FnMut(&ModifierInstance<'a>),
+    ) -> (usize, bool) {
+        self.remove_matching(
+            |m| {
+                m.state.id == id
+                    && !m.shared()
+                    && source.is_none_or(|index| m.state.source == index)
+            },
+            on_removed,
+        )
     }
 
     /// 互斥替换只撤销选中的本地实例，保留同名同源的链接副本。
     pub(crate) fn remove_local(&mut self, serial: u64) -> (usize, bool) {
-        self.remove_matching(|m| m.link.is_none() && m.serial == serial)
+        self.remove_matching(|m| m.link.is_none() && m.serial == serial, |_| {})
     }
 
     fn remove_matching(
         &mut self,
         matches: impl Fn(&ModifierInstance<'a>) -> bool,
+        mut on_removed: impl FnMut(&ModifierInstance<'a>),
     ) -> (usize, bool) {
         let before = self.instances.len();
         let mut tracks_hp = false;
@@ -1412,6 +1423,7 @@ impl<'a> ModifierBook<'a> {
             if !matches(m) {
                 return true;
             }
+            on_removed(m);
             self.speed_dirty |= m.definition.tracks_speed();
             tracks_hp |= m.definition.tracks_hp();
             if m.has_currency_wars() {
@@ -1422,13 +1434,13 @@ impl<'a> ModifierBook<'a> {
         (before - self.instances.len(), tracks_hp)
     }
 
-    /// 按事件和主体扣减寿命，移除到期状态并按顺序报告其 ID。
+    /// 按事件和主体扣减寿命，移除到期状态并按顺序报告其 ID、来源和回能量。
     pub fn tick(
         &mut self,
         event: BattleEvent,
         subject: Option<UnitId>,
         owner_is_subject: bool,
-        mut on_expire: impl FnMut(ModifierId, u8),
+        mut on_expire: impl FnMut(ModifierId, UnitId, u8),
     ) {
         self.instances.retain_mut(|m| {
             if m.ticks_on(event, subject, owner_is_subject) {
@@ -1458,7 +1470,7 @@ impl<'a> ModifierBook<'a> {
                     if m.has_currency_wars() {
                         self.currency_wars_revision += 1;
                     }
-                    on_expire(m.state.id, m.full_hp_energy());
+                    on_expire(m.state.id, m.state.source, m.full_hp_energy());
                     return false;
                 }
             }
@@ -1768,8 +1780,8 @@ mod tests {
         );
         assert_eq!(third.state.stacks, 5);
         assert_eq!(third.serial, second_serial);
-        assert_eq!(book.remove(id, Some(UnitId(0))).0, 0);
-        assert_eq!(book.remove(id, Some(UnitId(1))).0, 1);
+        assert_eq!(book.remove(id, Some(UnitId(0)), |_| {}).0, 0);
+        assert_eq!(book.remove(id, Some(UnitId(1)), |_| {}).0, 1);
         Ok(())
     }
 
@@ -1845,7 +1857,7 @@ mod tests {
             None,
         );
         assert_eq!(to.delta(property)?, 0.5);
-        assert_eq!(to.remove(id, None).0, 1);
+        assert_eq!(to.remove(id, None, |_| {}).0, 1);
         assert_eq!(to.delta(property)?, 0.);
         assert_eq!(to.delta(Property::InsertDamageBonus)?, 0.25);
         assert_eq!(from.delta(property)?, 0.5);

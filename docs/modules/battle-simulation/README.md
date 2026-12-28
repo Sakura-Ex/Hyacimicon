@@ -391,3 +391,13 @@ MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高�
 `Property::TotalCappedBleed { source_hp_percent }` 的属性值是每层的目标生命上限比例。每次自然跳伤和引爆先按当前目标生命上限乘比例与层数，再用来源首次施加时的生命上限快照乘 `source_hp_percent / 100` 截断。引爆倍率和伤害乘区最后应用。同来源叠层保留快照，移除后重施重新取值。`CappedBleed` 继续按攻击力限制单层。
 
 4.8 敌人组装需求见敌人分支记录 `145bb137` 的 `Monster_W2_Beast01_03_Bleed`。合成用例覆盖自然结算、引爆、来源上限变化和多来源，实机数值待核对。
+
+### 按状态移除重算人数
+
+`BattleEvent::ModifierRemoved` 每个实际移除的单位状态实例通知一次。主体和 `EventTarget` 是原持有者，`EventSource` 是原施加者。按原状态 ID 用 `Condition::RemovedModifier`，按互斥组用 `Condition::RemovedModifierGroup`。免疫、空移除、刷新和加层都跳过通知。独立召唤轴和跟随原件的共享镜像沿用各自的寿命处理。
+
+显式移除按目标和状态结算。替换和转移先装好新实例，原持有者的移除回调可以立即读取新状态。自然到期先结清同一时点的状态、链接和监听寿命。换阶段清理时先更新同批面板。回调重新施加的状态有独立的实例号。
+
+`Expression::ModifierGroupCount { group, side, row }` 按相对阵营和前后台统计存活在场、持有指定 `ReplaceGroup` 本地状态的单位。不可选中仍计数，每个持有者计一次。要按人数刷新属性快照，在 `DebuffApplied` 和 `ModifierRemoved` 上分别筛选施加组和移除组，重写同源增益。
+
+4.8 敌人分支 `145bb137` 的异梦联动可用 `0.15 × min(4, 对方前台人数)` 配置。合成用例覆盖同一动作内驱散、主动解除、替换、转移、同批到期和多来源重施。具体敌人配置与实机验证由内容分支跟进。

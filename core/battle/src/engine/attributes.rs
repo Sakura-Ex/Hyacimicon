@@ -290,6 +290,21 @@ impl<F: DamageFormula> State<'_, F> {
                     )?
                     .lucky_hit_rate)
                 }
+                TargetValue::ModifierGroupCount(group, side, row) => {
+                    let ally = self.units[owner.index()].ally == (side == TargetSide::Friendly);
+                    Ok(self
+                        .field
+                        .side(ally)
+                        .iter()
+                        .filter(|&&i| {
+                            let unit = &self.units[i.index()];
+                            unit.alive()
+                                && unit.on_row(row)
+                                && !self.is_opening_event(i)
+                                && unit.modifiers.group(group).is_some()
+                        })
+                        .count() as f64)
+                }
                 TargetValue::TeamCount(summons_only) => {
                     let team = self.units[owner.index()].ally;
                     let units = self

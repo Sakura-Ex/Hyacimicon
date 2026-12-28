@@ -555,6 +555,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let batch = std::mem::take(&mut self.pending_phases);
             let rules = &self.input.mechanics;
             let mut resets = Vec::new();
+            let mut removals = Vec::new();
 
             for &index in &batch {
                 let unit = &mut self.units[index.index()];
@@ -583,6 +584,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .map_or(0., |rule| unit.retained_occupation(rule));
 
                 if next.clear_modifiers {
+                    if self.listeners.observes(BattleEvent::ModifierRemoved) {
+                        removals.extend(
+                            unit.modifiers
+                                .instances
+                                .iter()
+                                .filter(|m| !m.shared())
+                                .map(|m| (index, m.state.id, m.state.source)),
+                        );
+                    }
                     unit.modifiers.instances.clear();
                     unit.modifiers.speed_dirty = true;
                     unit.modifiers.currency_wars_revision += 1;
@@ -626,6 +636,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.sync_speeds()?;
             // 同批面板全部就绪后再通知，避免监听器观察到部分换阶段的队伍。
+            for (owner, key, source) in removals {
+                self.notify_modifier_removed(owner, key, source)?;
+            }
             for (id, ended, phase, lives) in resets {
                 let current = |s: &Self| {
                     let u = &s.units[id.index()];
