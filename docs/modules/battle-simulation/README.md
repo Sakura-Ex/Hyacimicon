@@ -410,7 +410,7 @@ MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高�
 
 ### 引爆后按类别清除持续伤害
 
-`Effect::Detonate` 负责结算当前已有的持续伤害。要在引爆后消耗状态，紧接着对相同的绑定目标执行 `Effect::RemoveDots { target }`。逐目标选人时，两个效果都用 `ContextTarget`，避免第二次选择随机目标。
+`Effect::Detonate` 负责结算当前已有的持续伤害。要在引爆后消耗状态，紧接着对相同的绑定目标执行 `Effect::RemoveDots { target }`。逐目标选人时，两个效果都用 `ContextTarget`，避免第二次选择随机目标。若引爆使目标进入等待换阶段的状态，`ContextTarget` 和 `AbilityTarget` 仍可清除已绑定实例的持续伤害。对共生部位执行时按主体判断换阶段，仅清理该部位。
 
 清除按全属性引爆的筛选规则处理所有来源，包含技能持续伤害和物理、火、雷、风的击破持续伤害。清除时忽略常规驱散限制，保留减速、冻结、纠缠、禁锢等其他状态。每个目标的匹配实例先一起移除，再逐个派发 `ModifierRemoved`，监听器补回的状态可以继续生效。
 

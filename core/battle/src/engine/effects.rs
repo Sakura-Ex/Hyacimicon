@@ -1509,9 +1509,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
             Effect::RemoveDots { target } => {
-                self.for_each_effect_target(actor, action, target, |state, victim| {
-                    state.remove_dots(actor, victim)
-                })?;
+                // 引爆后沿用已绑定的目标。共生部位按主体判断转阶段，持续伤害仍由原部位持有。
+                let bound = match target {
+                    Target::ContextTarget => self.target_context.target,
+                    Target::AbilityTarget => self.bound_target,
+                    _ => None,
+                };
+                let remove = |state: &mut Self, victim| state.remove_dots(actor, victim);
+                if let Some(victim) =
+                    bound.filter(|&i| self.pending_phases.contains(&self.hp_recipient(i)))
+                {
+                    self.for_each_active(actor, [victim], remove)?;
+                } else {
+                    self.for_each_effect_target(actor, action, target, remove)?;
+                }
             }
             Effect::RemoveModifier {
                 ref id,

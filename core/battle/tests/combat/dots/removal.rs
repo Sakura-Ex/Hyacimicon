@@ -117,6 +117,108 @@ fn clearing_a_bound_target_leaves_the_other_holder_intact() {
     assert_eq!(counts, [0, 5]);
 }
 
+fn lethal_detonation(target: Target) -> Scenario {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.waves[0][0].initial_hp = 5.;
+    s.mechanics.enemy_phases.insert(
+        UnitId(3),
+        vec![EnemyPhase {
+            max_hp: 1500.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    let burst = vec![
+        Effect::Detonate {
+            target,
+            element: None,
+            ratio: 1.25,
+        },
+        Effect::RemoveDots { target },
+        Effect::Energy { target, amount: 1. },
+    ];
+    let effects = &mut s.allies[0].actions[0].effects;
+    *effects = vec![apply("bleed")];
+    if target == Target::ContextTarget {
+        effects.push(Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Slot {
+                    row: BattleRow::Front,
+                    slot: 0,
+                },
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: burst,
+        });
+    } else {
+        effects.extend(burst);
+    }
+    s
+}
+
+#[test]
+fn bound_detonation_removes_dots_before_the_next_phase() {
+    for target in [Target::AbilityTarget, Target::ContextTarget] {
+        let s = lethal_detonation(target);
+        let r = simulate(&s, 1).unwrap();
+        let boss = state(&r, UnitId(3));
+        close(boss.hp, 1500.);
+        assert!(boss.modifiers.is_empty(), "{target:?}");
+        close(boss.energy, 0.);
+    }
+}
+
+#[test]
+fn pending_phase_removal_clears_only_the_bound_part() {
+    let mut s = lethal_detonation(Target::ContextTarget);
+    s.waves[0].push(unit(UnitId(4), 100.));
+    let profile = s.mechanics.element_profiles[&UnitId(3)].clone();
+    s.mechanics.element_profiles.insert(UnitId(4), profile);
+    s.mechanics.enemy_reserves.insert(UnitId(4), UnitId(3));
+    s.mechanics.shared_hp_reserves.insert(UnitId(4));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(3),
+        BattleEvent::BattleStart,
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::First,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    let boss = state(&r, UnitId(3));
+    let part = state(&r, UnitId(4));
+    close(boss.hp, 1500.);
+    close(part.hp, 1500.);
+    assert_eq!(boss.modifiers.len(), 1);
+    assert!(part.modifiers.is_empty());
+    close(part.energy, 0.);
+}
+
+#[test]
+fn removal_skips_final_deaths_and_does_not_reselect_pending_enemies() {
+    for target in [Target::AbilityTarget, Target::AllEnemies] {
+        let mut s = lethal_detonation(target);
+        if target == Target::AbilityTarget {
+            s.mechanics.enemy_phases.clear();
+        }
+        let r = simulate(&s, 1).unwrap();
+        let boss = state(&r, UnitId(3));
+        close(
+            boss.hp,
+            if target == Target::AbilityTarget {
+                0.
+            } else {
+                1500.
+            },
+        );
+        assert_eq!(boss.modifiers.len(), 1, "{target:?}");
+    }
+}
+
 #[test]
 fn consumed_skill_and_break_burn_do_not_tick_again() {
     let mut s = break_scene(Fire);
