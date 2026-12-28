@@ -315,6 +315,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             };
             for victim in victims {
+                self.recheck_damage_batch(batch);
                 if LINKED && !self.can_act(actor) {
                     break;
                 }

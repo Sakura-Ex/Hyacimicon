@@ -75,6 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut batch = self.damage_batch(victims.as_mut_slice());
         for victim in victims {
+            self.recheck_damage_batch(&mut batch);
             if linked && !self.can_act(actor) {
                 break;
             }

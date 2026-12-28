@@ -340,6 +340,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 装配时预留已定义的互斥编号。互斥组仅替换本地状态，按来源统计负面状态、属性与弱点时包含共享链接。`FormulaDot` 的表达式给出每层基础量，同源重挂时沿用原攻击面板。击破结算在命中前回调返回后重新核对韧性，取消已被内层击破或恢复打断的外层结算。共生部位受击时同时核对部位和主体的生命。任一方在回调中复活或转阶段时，取消尚未结算的命中、分摊与击破转化，保留已经结算的伤害。
 
+受击前、首次受击前和群体受击前的回调结束时，先复查当前生命，再继续命中流程。同段后续目标的回调也可能使前面暂存的命中失效。下一目标预览和整段扣血前会清除失效记录，更新命中序号、目标数和受击标记。独立分摊者复活时，原目标仍承担自己的份额。见[待结算命中回归](../../../core/battle/tests/effects/pending_hits.rs)。这些回调时点是引擎约定，仍待实测。
+
 ### 逐命中条件
 
 独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。监听器能读取触发命中的别名。即使攻击者相同，监听器另起攻击时也只沿用监听器内部声明的 `WithAttackTypeAlias`。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。即时持续伤害在 `BeforeDotHit`、`BeforeDamage` 与 `DamageResolved` 均按持续伤害和本击显式别名判定。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)。

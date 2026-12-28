@@ -1,0 +1,495 @@
+//! 回调中复活时，待结算的命中和分摊仍属于先前的生命。
+use crate::common::*;
+use battle_core::{
+    elements::{DamageElement, Element, ElementProfile},
+    engine::simulate,
+    expression::Expression,
+    model::*,
+};
+
+const HERO: UnitId = UnitId(0);
+const OWNER: UnitId = UnitId(1);
+const PART: UnitId = UnitId(2);
+
+fn empty_hp() -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+        target: Target::EventTarget,
+    }
+}
+
+fn reward(amount: f64) -> Effect {
+    Effect::Energy {
+        amount,
+        target: Target::SelfUnit,
+    }
+}
+
+fn summon(reserve: usize, position: EnemyPlacement) -> Trigger {
+    Trigger::new(
+        OWNER,
+        BattleEvent::BattleStart,
+        vec![Effect::SummonEnemyAt {
+            reserve,
+            position,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    )
+}
+
+fn record(key: &str, field: EventValue) -> Effect {
+    Effect::SetDynamicValue {
+        key: key.into(),
+        value: Expression::Event { field },
+        target: Target::SelfUnit,
+    }
+}
+
+fn scene(shared: bool, effects: Vec<Effect>) -> Scenario {
+    let mut hero = unit(HERO, 100.);
+    hero.actions = vec![action("strike", effects)];
+    let mut owner = unit(OWNER, 1.);
+    owner.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    let mut s = scenario(vec![hero], vec![vec![owner, unit(PART, 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.enemy_reserves.insert(PART, OWNER);
+    if shared {
+        s.mechanics.shared_hp_reserves.insert(PART);
+    }
+    s.mechanics
+        .register_trigger(summon(0, EnemyPlacement::BeforeCaster));
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::AttackCompleted,
+        vec![
+            record("hits", EventValue::HitIndex),
+            record("targets", EventValue::TargetCount),
+        ],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        PART,
+        BattleEvent::AfterBeingAttacked,
+        vec![reward(1.)],
+    ));
+    s
+}
+
+fn assert_attack(r: &BattleResult, hits: f64, targets: f64) {
+    let values = &state(r, HERO).dynamic_values;
+    close(values[&"hits".into()], hits);
+    close(values[&"targets".into()], targets);
+}
+
+fn strike_part(effects: Vec<Effect>) -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects,
+    }
+}
+
+#[test]
+fn pre_hit_revival_stops_later_callbacks_until_the_next_hit() {
+    use BattleEvent::*;
+    for shared in [false, true] {
+        for (event, before) in [
+            (BeforeGroupHit, 1.),
+            (BeforeFirstHit, 3.),
+            (BeforeBeingAttacked, 7.),
+        ] {
+            let hit = damage(100., Target::ContextTarget);
+            let mut s = scene(shared, vec![strike_part(vec![hit.clone()])]);
+            if !shared {
+                s.waves[0][1].revival = s.waves[0][0].revival.clone();
+            }
+            // 为每个回调分配独立的能量值，完整命中应依次收到全部五个回调。
+            for (callback, amount) in [
+                (BeforeGroupHit, 1.),
+                (BeforeFirstHit, 2.),
+                (BeforeBeingAttacked, 4.),
+                (BeforeDamage, 8.),
+                (DamageResolved, 16.),
+            ] {
+                s.mechanics.register_trigger(Trigger::new(
+                    PART,
+                    callback,
+                    vec![Effect::Energy {
+                        target: Target::EventSource,
+                        amount,
+                    }],
+                ));
+            }
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                ..Trigger::new(PART, event, vec![empty_hp()])
+            });
+            let r = simulate(&s, 0).unwrap();
+            close(state(&r, PART).hp, 500.);
+            close(state(&r, PART).energy, 0.);
+            close(state(&r, HERO).energy, before);
+            assert_attack(&r, 0., 0.);
+
+            // 同次攻击的下一击重新取得生命和首次命中资格。
+            s.allies[0].actions[0].effects = vec![strike_part(vec![hit.clone(), hit])];
+            let r = simulate(&s, 0).unwrap();
+            close(state(&r, PART).hp, 400.);
+            close(state(&r, PART).energy, 1.);
+            close(state(&r, HERO).energy, before + 31.);
+            assert_attack(&r, 1., 1.);
+        }
+    }
+}
+
+fn sharing_attack(shared: bool, final_formula: FinalFormulaType) -> Scenario {
+    let mut s = scene(
+        shared,
+        vec![
+            Effect::SetHiddenWeakness {
+                target: Target::AllEnemies,
+                element: Some(Element::Ice),
+            },
+            Effect::FormulaDamage {
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 0. },
+                flat: Expression::Constant { value: 10. },
+                element: DamageElement::Fixed {
+                    element: Element::Ice,
+                },
+                attack_type: AttackType::Pursued,
+                final_formula,
+                can_crit: false,
+                target: Target::AllEnemies,
+            },
+        ],
+    );
+    for id in [HERO, OWNER, PART] {
+        s.mechanics.element_profiles.insert(
+            id,
+            ElementProfile {
+                damage_bonus: [(Element::Ice, 0.)].into(),
+                resistance: [(Element::Ice, 0.)].into(),
+            },
+        );
+    }
+    for id in [OWNER, PART] {
+        s.mechanics
+            .natural_weaknesses
+            .insert(id, vec![Element::Fire]);
+    }
+    war_buff(&mut s, "share", &[]);
+    s.mechanics.damage_shares.insert("share".into(), 0.5);
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "share".into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::AllAllies,
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::DamageResolved,
+        vec![
+            Effect::Conditional {
+                condition: Condition::EventFlag {
+                    flag: EventFlag::SharedDamage,
+                },
+                then_effects: vec![reward(10.)],
+                else_effects: vec![reward(1.)],
+            },
+            record("resolved", EventValue::HitIndex),
+        ],
+    ));
+    s
+}
+
+fn revive_owner(s: &mut Scenario) {
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(HERO.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::BeforeDamage,
+            vec![Effect::Conditional {
+                condition: Condition::EventFlag {
+                    flag: EventFlag::TargetIsSelf,
+                },
+                then_effects: vec![empty_hp()],
+                else_effects: vec![],
+            }],
+        )
+    });
+}
+
+fn ice_visible(r: &BattleResult, id: UnitId) -> bool {
+    state(r, id)
+        .weaknesses
+        .as_ref()
+        .unwrap()
+        .all
+        .contains(&Element::Ice)
+}
+
+#[test]
+fn later_target_revival_cancels_only_shares_from_the_old_life() {
+    use FinalFormulaType::*;
+    for formula in [Default, ByBaseDamage, ByPureDamage] {
+        for shared in [false, true] {
+            let mut s = sharing_attack(shared, formula);
+            let control = simulate(&s, 0).unwrap();
+            close(state(&control, OWNER).hp, if shared { 980. } else { 985. });
+            close(state(&control, PART).hp, if shared { 980. } else { 995. });
+            close(state(&control, HERO).energy, 12.);
+            assert_attack(&control, 2., 2.);
+            assert!(ice_visible(&control, PART) && ice_visible(&control, OWNER));
+
+            revive_owner(&mut s);
+            let r = simulate(&s, 0).unwrap();
+            // 独立生命的部位保留自己的 5 点。共生部位的两份伤害一起取消。
+            let valid = if shared { 0. } else { 1. };
+            close(state(&r, OWNER).hp, 500.);
+            close(state(&r, PART).hp, if shared { 500. } else { 995. });
+            close(state(&r, HERO).energy, valid);
+            close(state(&r, PART).energy, valid);
+            assert_attack(&r, valid, valid);
+            assert_eq!(ice_visible(&r, PART), !shared);
+            assert!(!ice_visible(&r, OWNER));
+        }
+    }
+}
+
+#[test]
+fn reviving_the_original_target_also_cancels_its_independent_guards_share() {
+    let mut s = sharing_attack(false, FinalFormulaType::Default);
+    s.waves[0][1].revival = s.waves[0][0].revival.clone();
+    s.mechanics.register_trigger(Trigger::new(
+        PART,
+        BattleEvent::BeforeDamage,
+        vec![Effect::Conditional {
+            condition: Condition::EventFlag {
+                flag: EventFlag::TargetIsSelf,
+            },
+            then_effects: vec![],
+            else_effects: vec![Effect::ForceDefeatSelf],
+        }],
+    ));
+    let r = simulate(&s, 0).unwrap();
+    close(state(&r, PART).hp, 500.);
+    close(state(&r, OWNER).hp, 990.);
+    close(state(&r, HERO).energy, 1.);
+    assert_attack(&r, 1., 1.);
+    assert!(!ice_visible(&r, PART));
+    assert!(ice_visible(&r, OWNER));
+}
+
+fn add_other(s: &mut Scenario, position: EnemyPlacement) -> UnitId {
+    let other = UnitId(3);
+    s.waves[0].push(unit(other, 1.));
+    s.mechanics.enemy_reserves.insert(other, OWNER);
+    s.mechanics.register_trigger(summon(1, position));
+    let profile = s.mechanics.element_profiles[&PART].clone();
+    s.mechanics.element_profiles.insert(other, profile);
+    other
+}
+
+#[test]
+fn later_damage_previews_skip_cancelled_hits_and_targets() {
+    use FinalFormulaType::*;
+    for formula in [Default, ByBaseDamage, ByPureDamage] {
+        let mut s = sharing_attack(true, formula);
+        let other = add_other(&mut s, EnemyPlacement::Last);
+        s.mechanics.shared_hp_reserves.insert(other);
+        revive_owner(&mut s);
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::BeforeDamage,
+            vec![
+                record("preview_hit", EventValue::HitIndex),
+                record("preview_targets", EventValue::TargetCount),
+            ],
+        ));
+        let r = simulate(&s, 0).unwrap();
+        // 第二个目标复活使首击失效，第三个目标在预览和实际结算时都应是第一击。
+        let values = &state(&r, HERO).dynamic_values;
+        close(values[&"preview_hit".into()], 1.);
+        close(values[&"preview_targets".into()], 1.);
+        close(values[&"resolved".into()], 1.);
+        assert_attack(&r, 1., 1.);
+    }
+}
+
+#[test]
+fn cancelled_batch_keeps_earlier_hits_and_renumbers_the_survivor() {
+    for previous in [false, true] {
+        let mut s = sharing_attack(true, FinalFormulaType::Default);
+        let other = add_other(&mut s, EnemyPlacement::Last);
+        s.mechanics.shared_hp_reserves.insert(other);
+        if previous {
+            s.allies[0].actions[0]
+                .effects
+                .insert(0, strike_part(vec![damage(4., Target::ContextTarget)]));
+        }
+        revive_owner(&mut s);
+        let r = simulate(&s, 0).unwrap();
+        // 后一个部位命中新生命，前一段已结算的命中仍计入收尾。
+        close(state(&r, OWNER).hp, 490.);
+        let hits = if previous { 2. } else { 1. };
+        assert_attack(&r, hits, hits);
+        close(state(&r, HERO).dynamic_values[&"resolved".into()], hits);
+        close(state(&r, PART).energy, if previous { 1. } else { 0. });
+        assert!(!ice_visible(&r, PART));
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn player_events_keep_the_nested_hit_but_drop_the_cancelled_one() {
+    use battle_core::engine::{BattleSession, BattleStep};
+    let mut s = sharing_attack(true, FinalFormulaType::Default);
+    let other = add_other(&mut s, EnemyPlacement::Last);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            HERO,
+            BattleEvent::BeforeDamage,
+            vec![Effect::AttackInstance {
+                effects: vec![damage(1., Target::EventTarget)],
+            }],
+        )
+    });
+    revive_owner(&mut s);
+    let mut session = BattleSession::new_player(&s, 0).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected attack")
+    };
+    let (id, op) = (d.id, d.legal[0].clone());
+    session.submit(id, Some(op)).unwrap();
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    let events = session.interval_events().unwrap();
+    let targets: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == "hit_target")
+        .map(|e| e.target.clone())
+        .collect();
+    assert_eq!(targets, [Some(PART.into()), Some(other.into())]);
+    assert!(events
+        .iter()
+        .enumerate()
+        .all(|(i, e)| e.index as usize == i));
+}
+
+#[test]
+fn cancelling_a_later_hit_preserves_the_first_targets_marks() {
+    let mut s = sharing_attack(true, FinalFormulaType::Default);
+    let other = add_other(&mut s, EnemyPlacement::First);
+    let mark = war_buff(&mut s, "marked", &[]);
+    s.mechanics
+        .register_trigger(Trigger::new(other, BattleEvent::BattleStart, vec![mark]));
+    revive_owner(&mut s);
+    s.mechanics.register_trigger(Trigger::new(
+        other,
+        BattleEvent::AfterAttack,
+        vec![Effect::Conditional {
+            condition: Condition::GroupHitOwnedModifier {
+                id: "marked".into(),
+                follow_up: false,
+            },
+            then_effects: vec![reward(1.)],
+            else_effects: vec![],
+        }],
+    ));
+    // 首个敌人的有效命中已见到标记。后续回调即使移除了它，收尾仍应看到这次命中。
+    close(state(&simulate(&s, 0).unwrap(), other).energy, 1.);
+    s.mechanics.register_trigger(Trigger::new(
+        other,
+        BattleEvent::Revive,
+        vec![Effect::RemoveModifier {
+            id: "marked".into(),
+            target: Target::SelfUnit,
+            from_any_source: true,
+        }],
+    ));
+    let r = simulate(&s, 0).unwrap();
+    assert_attack(&r, 1., 1.);
+    close(state(&r, other).energy, 1.);
+    assert!(!state(&r, other).modifiers.iter().any(|m| m.id == "marked"));
+}
+
+#[test]
+fn nested_attack_can_hit_the_new_life_without_resuming_its_parent() {
+    let mut s = scene(
+        true,
+        vec![strike_part(vec![damage(100., Target::ContextTarget)])],
+    );
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            HERO,
+            BattleEvent::BeforeFirstHit,
+            vec![
+                empty_hp(),
+                Effect::AttackInstance {
+                    effects: vec![damage(7., Target::EventTarget)],
+                },
+            ],
+        )
+    });
+    let r = simulate(&s, 0).unwrap();
+    close(state(&r, PART).hp, 493.);
+    close(state(&r, PART).energy, 1.);
+    assert_attack(&r, 0., 0.);
+}
+
+#[test]
+fn retry_reads_shields_from_the_new_life() {
+    let hit = damage(10., Target::ContextTarget);
+    let mut s = scene(true, vec![strike_part(vec![hit.clone(), hit])]);
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::BattleStart,
+        vec![Effect::TeamShield {
+            key: 7,
+            amount: Expression::Constant { value: 10. },
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            HERO,
+            BattleEvent::BeforeFirstHit,
+            vec![
+                Effect::TrueDamage {
+                    amount: Expression::Constant { value: 10. },
+                    target: Target::EventTarget,
+                },
+                empty_hp(),
+            ],
+        )
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::UnitAttacked,
+        vec![Effect::Conditional {
+            condition: Condition::AttackedWithShield { key: 7 },
+            then_effects: vec![reward(1.)],
+            else_effects: vec![reward(2.)],
+        }],
+    ));
+    let r = simulate(&s, 0).unwrap();
+    close(state(&r, PART).hp, 490.);
+    close(state(&r, OWNER).energy, 2.);
+}

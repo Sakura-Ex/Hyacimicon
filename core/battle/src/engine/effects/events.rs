@@ -114,13 +114,14 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    /// 首次命中前允许受击者解除状态，回调可能使该实例退场。
+    /// 每次攻击前回调结束时复查受击者和共生主体，旧命中在生命切换处停止。
     pub(in crate::engine) fn before_being_attacked(
         &mut self,
         attacker: Source,
         recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
     ) -> Result<bool, String> {
+        let life = self.damage_life(recipient);
         // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
         let first_in_group = self
             .attack
@@ -129,6 +130,8 @@ impl<F: DamageFormula> State<'_, F> {
             .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
             && self.attack.owner.is_some_and(|owner| owner != recipient);
         if first_in_group {
+            // 前次尝试可能在登记命中前取消。重试时按本次受击前的盾层取快照。
+            self.attack.hit_shields.retain(|&(i, _, _)| i != recipient);
             self.attack.hit_shields.extend(
                 self.units[recipient.index()]
                     .shields
@@ -160,7 +163,7 @@ impl<F: DamageFormula> State<'_, F> {
                 None,
                 context,
             )?;
-            if !self.units[recipient.index()].alive() {
+            if !life.is_current(self) {
                 return Ok(false);
             }
         }
@@ -192,8 +195,9 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if !friendly && self.listeners.observes(first) {
             self.dispatch_event(first, Some(attacker), Some(action), None, context)?;
-            if !self.units[recipient.index()].alive() || !self.listeners.observes(event) {
-                return Ok(self.units[recipient.index()].alive());
+            let current = life.is_current(self);
+            if !current || !self.listeners.observes(event) {
+                return Ok(current);
             }
         }
         trace!(
@@ -206,7 +210,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
         );
         self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
-        Ok(self.units[recipient.index()].alive())
+        Ok(life.is_current(self))
     }
 
     /// 本人受击响应和旁观者共用同一份逐目标名单。
