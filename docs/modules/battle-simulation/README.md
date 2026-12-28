@@ -40,6 +40,10 @@
 
 见[好活抵挡测试](../../../core/battle/tests/effects/elation.rs)。
 
+### 共享时刻收尾
+
+`BattleEvent::AhaMomentEnd` 每次共享时刻触发一次。跨波续放时先完成剩余欢愉技与压轴，再发放好活、结清本次笑点并补入下一轮笑点。常规时刻和额外时刻都派发这个全场事件。通过 `RequestElation` 单独施放欢愉技时，监听者按普通动作事件响应。见[跨波与单次施放测试](../../../core/battle/tests/effects/elation/moment.rs)。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。

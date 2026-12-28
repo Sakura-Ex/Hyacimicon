@@ -1,4 +1,6 @@
 //! 合成参演者、共享好活和临时资源。
+mod moment;
+
 use crate::common::*;
 use battle_core::{
     engine::{simulate, BattleSession},
