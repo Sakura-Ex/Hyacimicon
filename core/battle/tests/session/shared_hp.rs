@@ -375,6 +375,42 @@ fn field_group() -> Scenario {
 }
 
 #[test]
+fn joining_a_health_pool_cancels_only_hits_bound_to_the_previous_pool() {
+    for revives in [false, true] {
+        let mut s = field_group();
+        s.mechanics.triggers[0].event = BattleEvent::BeforeDamage;
+        s.waves[0][0].initial_hp = 800.;
+        if revives {
+            s.waves[0][0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        s.allies[0].actions[0].effects = vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Slot {
+                    row: BattleRow::Front,
+                    slot: 1,
+                },
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![
+                damage(100., Target::ContextTarget),
+                damage(100., Target::ContextTarget),
+            ],
+        }];
+        // 首击回调切换生命池。次击回调再次绑定同一主体，本击正常扣血。
+        let r = simulate(&s, 1).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            close(state(&r, id).hp, 700.);
+        }
+        close(state(&r, UnitId(1)).accumulated_hp_loss, 100.);
+        close(state(&r, UnitId(2)).accumulated_hp_loss, 0.);
+    }
+}
+
+#[test]
 fn field_members_keep_slots_and_axes_and_take_each_hit_on_the_same_pool() {
     let mut s = field_group();
     s.waves[0].push(unit(UnitId(3), 25.));

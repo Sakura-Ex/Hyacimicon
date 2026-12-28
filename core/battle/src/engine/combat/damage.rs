@@ -140,7 +140,8 @@ impl state::CombatUnit<'_> {
 pub(in crate::engine) struct DamageLife {
     victim: UnitId,
     target: (u32, u8),
-    pool: (u32, u8),
+    pool: UnitId,
+    pool_life: (u32, u8),
 }
 
 impl DamageLife {
@@ -151,16 +152,18 @@ impl DamageLife {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 记录受击单位及其生命池的阶段和剩余复活次数。
+    /// 同时记录生命池主体。新旧主体的阶段和剩余复活次数可能恰好相同。
     pub(in crate::engine) fn damage_life(&self, victim: UnitId) -> DamageLife {
         let life = |id: UnitId| {
             let unit = &self.units[id.index()];
             (unit.phase, unit.revivals_left)
         };
+        let pool = self.hp_recipient(victim);
         DamageLife {
             victim,
             target: life(victim),
-            pool: life(self.hp_recipient(victim)),
+            pool,
+            pool_life: life(pool),
         }
     }
 

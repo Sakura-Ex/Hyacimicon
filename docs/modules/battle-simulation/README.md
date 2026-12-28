@@ -326,7 +326,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 战斗中召唤敌方单位
 
-在场敌人可通过 `Effect::ShareHp` 将同伴的生命归入自己的血条。选择 `AllAllies` 可整组绑定，选择 `ContextTarget` 可配合 `WithTargets` 逐个筛选。加入时直接采用主体的当前生命、上限和可恢复上限，保留各自的站位、速度、韧性、状态和护盾。群攻击中多个成员时，每个命中各扣一次主体生命。转阶段、复活和最终退场沿用召唤部位的处理。跨阵营、嵌套组和具有独立阶段的成员会在绑定前报错。见[共享生命回归](../../../core/battle/tests/session/shared_hp.rs)。
+在场敌人可通过 `Effect::ShareHp` 将同伴的生命归入自己的血条。选择 `AllAllies` 可整组绑定，选择 `ContextTarget` 可配合 `WithTargets` 逐个筛选。加入时直接采用主体的当前生命、上限和可恢复上限，保留各自的站位、速度、韧性、状态和护盾。群攻击中多个成员时，每个命中各扣一次主体生命。命中前回调若改绑到另一生命池，旧池上尚未结算的命中取消，下一击使用新池。重复绑定同一主体时命中照常结算。转阶段、复活和最终退场沿用召唤部位的处理。跨阵营、嵌套组和具有独立阶段的成员会在绑定前报错。见[共享生命回归](../../../core/battle/tests/session/shared_hp.rs)。
 
 每波先排列正常敌人，再排列召唤预留单位。`replace_planned_enemies` 保留被替换的预留位置，清除旧单位的共享生命规则。`enemy_reserves` 将预留编号关联到同波召唤者，预留单位不参与开波、队列补位和全灭判定。`CanSummonEnemy` 同时检查在场人数、队列容量与空闲声明。
 
