@@ -832,14 +832,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    // 满血回能可触发选人。先同步移除或替换后的速度和依赖速度的生命上限。
-    fn refund_removed_modifier(
+    /// 同一持有者本次移除的实例共用满血判定，各自按原值回能。
+    fn refund_removed_modifiers(
         &mut self,
         recipient: UnitId,
-        old: RemovedModifier,
+        changes: &[RemovedModifier],
     ) -> Result<(), String> {
-        if old.energy > 0 {
-            self.sync_speeds()?;
+        for old in changes.iter().filter(|old| old.energy > 0) {
             self.grant_full_hp_energy(recipient, old.key, old.energy)?;
         }
         Ok(())
@@ -852,7 +851,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         displaced: Option<RemovedModifier>,
     ) -> Result<(), String> {
         let Some(old) = displaced else { return Ok(()) };
-        self.refund_removed_modifier(recipient, old)?;
+        if old.energy > 0 {
+            self.sync_speeds()?;
+            if self.full_hp_at_removal(recipient) {
+                self.grant_full_hp_energy(recipient, old.key, old.energy)?;
+            }
+        }
         if summon.is_none() {
             self.notify_modifier_removed(recipient, old.key, old.source)?;
         }
@@ -960,9 +964,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !deferred && tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
-            if !deferred && !grouped {
-                for &old in &changes {
-                    self.refund_removed_modifier(recipient, old)?;
+            let refund = !deferred && changes.iter().any(|old| old.energy > 0);
+            if refund && !grouped {
+                // 显式移除逐个目标结算，生命上限可能依赖移除后的速度。
+                self.sync_speeds()?;
+                if self.full_hp_at_removal(recipient) {
+                    self.refund_removed_modifiers(recipient, changes.as_slice())?;
                 }
             }
             #[cfg(feature = "diagnostics")]
@@ -986,17 +993,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if grouped {
-                pending.push((recipient, changes));
+                pending.push((recipient, changes, refund));
             } else if report {
                 for old in &changes {
                     self.notify_modifier_removed(recipient, old.key, old.source)?;
                 }
             }
         }
-        for (recipient, changes) in pending {
+        // 整组保护撤下后再判定满血，防止前一人的回能或移除回调改写后一人的资格。
+        if pending.iter().any(|&(_, _, refund)| refund) {
+            self.sync_speeds()?;
+            for (recipient, _, refund) in &mut pending {
+                *refund = *refund && self.full_hp_at_removal(*recipient);
+            }
+        }
+        for (recipient, changes, refund) in pending {
             // 同一持有者可能有多个独立实例。沿用先结清该持有者回能、再逐个通知的顺序。
-            for &old in &changes {
-                self.refund_removed_modifier(recipient, old)?;
+            if refund {
+                self.refund_removed_modifiers(recipient, changes.as_slice())?;
             }
             if report {
                 for old in &changes {

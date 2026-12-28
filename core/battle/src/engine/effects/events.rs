@@ -624,6 +624,8 @@ impl<F: DamageFormula> State<'_, F> {
                         });
                 }
             }
+            // 首次回能就可能改变同批到期的其他实例所对应的生命或上限。
+            energy.retain(|&(owner, _, _)| self.full_hp_at_removal(owner));
             for (owner, id, amount) in energy {
                 self.grant_full_hp_energy(owner, id, amount)?;
             }

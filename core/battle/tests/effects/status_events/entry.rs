@@ -287,26 +287,31 @@ fn grouped_control_scene() -> Scenario {
     s
 }
 
+fn protected_pair(first: UnitId, next: UnitId) -> Scenario {
+    let mut s = grouped_control_scene();
+    // 两只忆灵持有同一来源的保护，主人允许敌人换掉自己的原件。
+    s.mechanics.triggers[0].effects = vec![
+        Effect::SummonMemosprite { id: first },
+        Effect::SummonMemosprite { id: next },
+        Effect::AddModifier {
+            id: GUARD.into(),
+            target: Target::AllAllies,
+            stacks: Expression::Constant { value: 1. },
+        },
+        Effect::RemoveModifier {
+            id: GUARD.into(),
+            target: Target::SelfUnit,
+            from_any_source: false,
+        },
+    ];
+    s
+}
+
 #[test]
 fn group_guard_refunds_both_rejected_mirrors_in_either_entry_order() {
     let second = UnitId(3);
     let refunds = [[SPRITE, second], [second, SPRITE]].map(|[first, next]| {
-        let mut s = grouped_control_scene();
-        // 两只忆灵持有同一来源的保护，主人允许敌人换掉自己的原件。
-        s.mechanics.triggers[0].effects = vec![
-            Effect::SummonMemosprite { id: first },
-            Effect::SummonMemosprite { id: next },
-            Effect::AddModifier {
-                id: GUARD.into(),
-                target: Target::AllAllies,
-                stacks: Expression::Constant { value: 1. },
-            },
-            Effect::RemoveModifier {
-                id: GUARD.into(),
-                target: Target::SelfUnit,
-                from_any_source: false,
-            },
-        ];
+        let s = protected_pair(first, next);
         let r = simulate(&s, 1).unwrap();
         assert_eq!(state(&r, OWNER).modifiers[0].source, ENEMY.into());
         [SPRITE, second].map(|id| {
@@ -317,6 +322,37 @@ fn group_guard_refunds_both_rejected_mirrors_in_either_entry_order() {
         })
     });
     assert_eq!(refunds, [[7., 7.]; 2]);
+}
+
+#[test]
+fn group_guard_refunds_use_hp_before_the_first_holders_callbacks() {
+    let second = UnitId(3);
+    let results = [
+        (BattleEvent::EnergyGained, 1000., own_control(1.)),
+        (
+            BattleEvent::ModifierRemoved,
+            800.,
+            Effect::SetHpFraction {
+                fraction: 1.,
+                target: Target::AllAllies,
+            },
+        ),
+    ]
+    .map(|(event, hp, reaction)| {
+        let mut s = protected_pair(SPRITE, second);
+        s.mechanics.memosprites[1].unit.initial_hp = hp;
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(SPRITE.into()),
+            uses: 1,
+            ..Trigger::new(OWNER, event, vec![reaction])
+        });
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, SPRITE).energy, 7.);
+        let next = state(&r, second);
+        (next.hp, next.max_hp, next.energy)
+    });
+    // 撤镜时分别为 1000/1000 和 800/1000。重施上限或补满生命都发生在撤镜后。
+    assert_eq!(results, [(1000., 1001., 7.), (1000., 1000., 0.)]);
 }
 
 #[test]

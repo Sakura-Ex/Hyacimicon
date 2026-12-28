@@ -645,15 +645,20 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 在状态耗尽、到期或被驱散后按持有者当前生命判定固定回能。
+    /// 同批状态移除并更新上限后，在首个回调前判定持有者的满血资格。
+    pub(super) fn full_hp_at_removal(&self, recipient: UnitId) -> bool {
+        let unit = &self.units[recipient.index()];
+        unit.alive() && unit.hp >= unit.health.max_hp
+    }
+
+    /// 按移除时的资格发放固定能量。前序回调可能已让持有者死亡或退场。
     pub(super) fn grant_full_hp_energy(
         &mut self,
         recipient: UnitId,
         id: ModifierId,
         amount: u8,
     ) -> Result<(), String> {
-        let unit = &self.units[recipient.index()];
-        if unit.alive() && unit.hp >= unit.health.max_hp {
+        if self.units[recipient.index()].alive() {
             self.change_energy(
                 recipient,
                 recipient,

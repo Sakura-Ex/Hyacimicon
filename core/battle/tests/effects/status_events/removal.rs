@@ -286,6 +286,62 @@ fn replacing_global_healing_refunds_each_displaced_source_and_keeps_reapplicatio
 }
 
 #[test]
+fn simultaneous_removals_use_the_same_hp_for_each_refund() {
+    let hero = UnitId(0);
+    let refunds = [false, true].map(|expire| {
+        let mut s = scene();
+        // 跨过首个回合结束，等待一回合的状态到期。
+        s.max_actions = 2;
+        s.max_av = 150.;
+        let buff = timed_status(
+            &mut s,
+            "regen",
+            StatusKind::Buff,
+            1,
+            &[Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 5,
+            }],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let id = "cw/status/regen";
+        s.mechanics
+            .modifier_definitions
+            .get_mut(id)
+            .unwrap()
+            .stack_mode = StackMode::Independent;
+        let mut effects = vec![buff.clone(), buff];
+        if !expire {
+            effects.push(Effect::RemoveModifier {
+                id: id.into(),
+                from_any_source: false,
+                target: Target::SelfUnit,
+            });
+        }
+        s.allies[0].actions = vec![action("apply", effects)];
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                hero,
+                BattleEvent::EnergyGained,
+                vec![Effect::SetHpFraction {
+                    fraction: 0.5,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        let holder = state(&r, hero);
+        assert!(holder.modifiers.is_empty());
+        close(holder.hp, 500.);
+        holder.energy
+    });
+    assert_eq!(refunds, [10., 10.]);
+}
+
+#[test]
 fn source_expiration_removes_the_entire_batch_before_reactions() {
     let mut s = scenario(
         vec![unit(UnitId(0), 1.), unit(UnitId(1), 1.)],
