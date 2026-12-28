@@ -1872,22 +1872,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if self.ensure_attack(actor, action)? {
                     let segment = self.begin_segment();
-                    self.hit_targets::<true>(actor, action, target, 1, |state, batch| {
-                        let victim = state
-                            .target_context
-                            .target
-                            .ok_or("missing DOT attack target")?;
-                        if !state.before_attack_damage(
-                            actor,
-                            victim,
-                            action,
-                            state.attack.guard_candidate,
-                            batch,
-                        )? {
-                            return Ok(());
-                        }
-                        let snapshot = state.capture_dot(actor, element, ratio)?;
-                        state.instant_dot(batch, victim, action, &snapshot, Some(target))
+                    // 最早的受击回调也按本段持续伤害判断追击别名。
+                    let context = state::DamageContext::new(Some(element), AttackType::Dot);
+                    self.with_damage_context(context, |state| {
+                        state.hit_targets::<true>(actor, action, target, 1, |state, batch| {
+                            let victim = state
+                                .target_context
+                                .target
+                                .ok_or("missing DOT attack target")?;
+                            if !state.before_attack_damage(
+                                actor,
+                                victim,
+                                action,
+                                state.attack.guard_candidate,
+                                batch,
+                            )? {
+                                return Ok(());
+                            }
+                            let snapshot = state.capture_dot(actor, element, ratio)?;
+                            state.instant_dot(batch, victim, action, &snapshot, Some(target))
+                        })
                     })?;
                     self.end_segment(actor, action, segment)?;
                 }

@@ -177,6 +177,46 @@ fn dot_hit_bonus_uses_the_alias_of_the_current_source_and_hit() {
 }
 
 #[test]
+fn active_dot_preserves_its_attack_type_through_all_hit_callbacks() {
+    for (original, expected) in [(AttackType::Dot, 63.), (AttackType::Direct, 0.)] {
+        let mut s = scene();
+        s.max_actions = 1;
+        s.allies[0].actions[0].effects = vec![Effect::WithAttackTypeAlias {
+            original,
+            regarded_as: AttackType::Insert,
+            effects: vec![Effect::DotAttack {
+                element: Fire,
+                ratio: 1.,
+                target: Target::AllEnemies,
+            }],
+        }];
+        for (event, amount) in [
+            (BattleEvent::BeforeGroupHit, 1.),
+            (BattleEvent::BeforeFirstHit, 2.),
+            (BattleEvent::BeforeBeingAttacked, 4.),
+            (BattleEvent::BeforeDamage, 8.),
+            (BattleEvent::BeforeDotHit, 16.),
+            (BattleEvent::DamageResolved, 32.),
+        ] {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(3),
+                event,
+                vec![Effect::Conditional {
+                    condition: Condition::IncomingFollowUp,
+                    then_effects: vec![Effect::Energy {
+                        amount,
+                        target: Target::SelfUnit,
+                    }],
+                    else_effects: vec![],
+                }],
+            ));
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(3)).energy, expected);
+    }
+}
+
+#[test]
 fn dot_listeners_apply_only_their_own_aliases() {
     for child in [
         Effect::InstantDot {
