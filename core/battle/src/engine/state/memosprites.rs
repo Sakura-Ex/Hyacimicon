@@ -433,12 +433,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.units[actor.index()].modifiers.speed_dirty {
             self.speed_targets.push(actor);
         }
-        if !m.memosprite_status_links.is_empty() {
-            self.bind_status_links(actor, owner)?;
-        }
-        if self.units[actor.index()].modifiers.speed_dirty {
-            self.sync_speeds()?;
-        }
+        // 链接回调可能收回并重召忆灵。先为本次实例固定入场面板，退场后仍可查询。
         self.formula.register_memosprite(
             actor,
             template,
@@ -446,6 +441,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &self.units,
             m.memosprite_inheritance.get(&id).map_or(&[], Vec::as_slice),
         )?;
+        if !m.memosprite_status_links.is_empty() {
+            self.bind_status_links(actor, owner)?;
+            if self.units[actor.index()].position.is_none() {
+                return Ok(());
+            }
+        }
+        if self.units[actor.index()].modifiers.speed_dirty {
+            self.sync_speeds()?;
+        }
         trace!(
             self,
             "memosprite_enter",

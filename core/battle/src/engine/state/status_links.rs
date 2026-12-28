@@ -1,6 +1,6 @@
 //! 忆灵状态传递按入场实例绑定，原状态由原持有者维护。
 use super::*;
-use crate::modifiers::ModifierDefinition;
+use crate::{entries::Entries, modifiers::ModifierDefinition};
 
 #[derive(Clone, Copy)]
 pub(super) struct ActiveLink<'a> {
@@ -42,19 +42,30 @@ impl<'a> ActiveLink<'a> {
         let (from, target) = self.endpoints();
         let rule = state.modifier_index[self.key].status;
         let mut changed = false;
-        // 免控会移除两侧的共享状态，先固定待传递实例，避免依赖移除前的下标。
-        let instances: Vec<_> = state.units[from.index()]
-            .modifiers
-            .instances
-            .iter()
-            .filter(|instance| {
-                instance.link.is_none()
-                    && instance.state.id == self.key
-                    && serial.is_none_or(|id| instance.serial == id)
-            })
-            .cloned()
-            .collect();
-        for instance in instances {
+        // 免控消耗保护时，回调可能撤销、重施或刷新后续原件。固定序号，轮到时再读快照。
+        let pending = match serial {
+            Some(id) => Entries::One(id),
+            None => state.units[from.index()]
+                .modifiers
+                .instances
+                .iter()
+                .filter(|m| m.link.is_none() && m.state.id == self.key)
+                .map(|m| m.serial)
+                .collect(),
+        };
+        for &serial in &pending {
+            if state.units[self.sprite.index()].position.is_none() {
+                break;
+            }
+            let Some(instance) = state.units[from.index()]
+                .modifiers
+                .instances
+                .iter()
+                .find(|m| m.serial == serial && m.link.is_none() && m.state.id == self.key)
+                .cloned()
+            else {
+                continue;
+            };
             if let Some(rule) = rule {
                 if state.block_incoming_status(instance.state.source, target, rule.kind)? {
                     continue;
@@ -118,6 +129,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 按声明顺序传递已有状态，原实例被收回时停止登记后续链接。
     pub(super) fn bind_status_links(
         &mut self,
         sprite: UnitId,
@@ -140,13 +152,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 definition,
             };
             self.status_links.push(link);
-            if rule.direction == StatusLinkDirection::OwnerToSprite && link.transfer(self, None)? {
-                hp |= definition.tracks_hp();
-                if definition.tracks_speed() {
-                    self.prepare_speed(sprite, definition.uses_base_speed())?;
-                }
+            if rule.direction != StatusLinkDirection::OwnerToSprite {
+                continue;
+            }
+            let changed = link.transfer(self, None)?;
+            hp |= changed && definition.tracks_hp();
+            if self.units[sprite.index()].position.is_none() {
+                break;
+            }
+            if changed && definition.tracks_speed() {
+                self.prepare_speed(sprite, definition.uses_base_speed())?;
             }
         }
+        // 退场会撤销共享状态，先前接收的复制状态仍影响历史实例的生命上限。
         if hp {
             self.refresh_modified_hp(sprite)?;
         }
@@ -191,7 +209,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         applied_serial: Option<u64>,
     ) -> Result<(), String> {
         // 免控消耗保护时，移除回调可能收回或重召忆灵。按原入场实例处理本次传递。
-        let links: crate::entries::Entries<_> = self
+        let links: Entries<_> = self
             .status_links
             .iter()
             .copied()
