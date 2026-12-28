@@ -13,6 +13,8 @@ pub(super) struct Phase {
     count: u32,
     threshold: u32,
     active: bool,
+    /// 仅在开关状态变化时递增，区分回调中的往返切换与同状态刷新。
+    revision: u64,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -66,6 +68,7 @@ impl<F: DamageFormula> State<'_, F> {
                 count: 0,
                 threshold: r.threshold,
                 active: false,
+                revision: 0,
             });
         }
         Ok(())
@@ -91,7 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 阶段保存的是总进度。累加型状态只补足差额，复活后残留的旧进度按当前阶段重置。
-    fn phase_mark(&mut self, u: UnitId, key: ModifierId, n: u32) -> Result<(), String> {
+    fn phase_mark(&mut self, i: usize, u: UnitId, key: ModifierId, n: u32) -> Result<(), String> {
         use crate::modifiers::StackMode;
         let entry = self.modifier_index[key];
         let mode = entry
@@ -115,9 +118,15 @@ impl<F: DamageFormula> State<'_, F> {
         let count = if old > n
             || (old > 0 && matches!(mode, StackMode::ExtendBySource | StackMode::Independent))
         {
+            let revision = self.independents.phases[i].revision;
             self.effect_step(true, |state| {
                 state.remove_modifier_from_targets(u, key, source, None, Targets::One(Some(u)))
             })?;
+            // 独立叠层等模式先移除再写入。移除回调可能切换阶段或清空进度。
+            let phase = &self.independents.phases[i];
+            if phase.revision != revision || (key == phase.progress && phase.count != n) {
+                return Ok(());
+            }
             n
         } else if mode.accumulates() {
             n - old
@@ -163,6 +172,8 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let threshold = phase.threshold;
+            let revision = phase.revision;
+            let is_current = |state: &Self| state.independents.phases[i].revision == revision;
             let (active, count, progress, mark) =
                 (phase.active, phase.count, phase.progress, phase.active_mark);
             if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive)
@@ -170,21 +181,25 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 // 入场与复活本身也可以是计数或退出事件。
                 let changed = self.sync_active_mark(i, u, active)?;
-                if active || event != rule.gain || count >= threshold {
-                    self.phase_mark(u, progress, count)?;
+                if is_current(self) && (active || event != rule.gain || count >= threshold) {
+                    self.phase_mark(i, u, progress, count)?;
                 }
-                if changed {
+                if changed && is_current(self) {
                     self.notify_member(i, u, active)?;
+                }
+                if !is_current(self) {
+                    continue;
                 }
             }
             if active {
                 if Some(event) == rule.exit
                     && members.contains(&u)
                     && self.sync_active_mark(i, u, false)?
+                    && is_current(self)
                 {
                     self.notify_member(i, u, false)?;
                 }
-                if self.independents.phases[i].active
+                if is_current(self)
                     && !members
                         .iter()
                         .any(|m| self.units[m.index()].modifiers.contains(mark))
@@ -195,10 +210,9 @@ impl<F: DamageFormula> State<'_, F> {
                 let count = count + 1;
                 self.independents.phases[i].count = count;
                 for m in members {
-                    self.phase_mark(m, progress, count)?;
+                    self.phase_mark(i, m, progress, count)?;
                     // 回调重设阶段或推进进度后，后续成员由新一轮同步负责。
-                    let current = &self.independents.phases[i];
-                    if current.active || current.count != count {
+                    if !is_current(self) || self.independents.phases[i].count != count {
                         break;
                     }
                 }
@@ -215,7 +229,10 @@ impl<F: DamageFormula> State<'_, F> {
     fn set_phase(&mut self, i: usize, active: bool) {
         let phase = &mut self.independents.phases[i];
         phase.count = 0;
-        phase.active = active;
+        if phase.active != active {
+            phase.active = active;
+            phase.revision += 1;
+        }
         if let Some(a) = phase.axis {
             self.axes[a].dormant = !active;
             self.axes[a].remaining = DISTANCE;
@@ -224,7 +241,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn sync_active_mark(&mut self, i: usize, u: UnitId, active: bool) -> Result<bool, String> {
         let mark = self.independents.phases[i].active_mark;
         let before = self.units[u.index()].modifiers.contains(mark);
-        self.phase_mark(u, mark, u32::from(active))?;
+        self.phase_mark(i, u, mark, u32::from(active))?;
         Ok(before != active && self.units[u.index()].modifiers.contains(mark) == active)
     }
     fn notify_member(&mut self, i: usize, u: UnitId, active: bool) -> Result<(), String> {
@@ -299,16 +316,27 @@ impl<F: DamageFormula> State<'_, F> {
         let progress = phase.progress;
         let active = active && !members.is_empty();
         self.set_phase(i, active);
+        let revision = self.independents.phases[i].revision;
+        let is_current = |state: &Self| state.independents.phases[i].revision == revision;
         // 先让全组状态一致，响应入口才可以观察队友。
         let mut changed = Vec::new();
         for u in members {
-            self.phase_mark(u, progress, 0)?;
+            self.phase_mark(i, u, progress, 0)?;
+            if !is_current(self) {
+                return Ok(());
+            }
             if self.sync_active_mark(i, u, active)? {
                 changed.push(u)
             }
+            if !is_current(self) {
+                return Ok(());
+            }
         }
         for u in changed {
-            self.notify_member(i, u, active)?
+            self.notify_member(i, u, active)?;
+            if !is_current(self) {
+                break;
+            }
         }
         Ok(())
     }

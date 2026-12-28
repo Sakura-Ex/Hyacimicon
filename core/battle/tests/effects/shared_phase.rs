@@ -467,6 +467,99 @@ fn changed_threshold_survives_phase_end_and_respects_progress_capacity() {
     }
 }
 
+fn phase_with_callback(member: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Scenario {
+    let mut s = scene();
+    s.max_av = 101.;
+    s.mechanics.status_rules.insert(
+        "active".into(),
+        StatusRule {
+            kind: StatusKind::Buff,
+            dispellable: false,
+            chance: None,
+        },
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(member.into()),
+        uses: 1,
+        ..Trigger::new(member, event, effects)
+    });
+    for id in [UnitId(1), UnitId(2)] {
+        observe(&mut s, id, BattleEvent::SharedPhaseEntered, "shared", 1.);
+    }
+    s
+}
+
+#[test]
+fn closing_during_sync_stops_marking_and_notifying_members() {
+    for (event, mode) in [
+        (BattleEvent::ModifierRemoved, StackMode::ReplaceGlobal),
+        (BattleEvent::ModifierRemoved, StackMode::Independent),
+        (BattleEvent::BuffApplied, StackMode::ReplaceGlobal),
+    ] {
+        let mut s = phase_with_callback(UnitId(1), event, vec![switch(false)]);
+        s.mechanics
+            .modifier_definitions
+            .get_mut("count")
+            .unwrap()
+            .stack_mode = mode;
+        let r = simulate(&s, 0).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let member = state(&r, id);
+            assert!(member.modifiers.is_empty(), "{event:?} {mode:?} {id:?}");
+            assert_eq!(member.energy, 0., "{event:?} {id:?}");
+        }
+    }
+}
+
+#[test]
+fn reentry_supersedes_pending_notifications_but_refresh_preserves_them() {
+    for (event, effects, first_entries) in [
+        (BattleEvent::BuffApplied, vec![switch(true)], 1.),
+        (
+            BattleEvent::BuffApplied,
+            vec![switch(false), switch(true)],
+            1.,
+        ),
+        (
+            BattleEvent::SharedPhaseEntered,
+            vec![switch(false), switch(true)],
+            2.,
+        ),
+    ] {
+        let s = phase_with_callback(UnitId(1), event, effects);
+        let r = simulate(&s, 0).unwrap();
+        assert_eq!(state(&r, UnitId(1)).energy, first_entries, "{event:?}");
+        assert_eq!(state(&r, UnitId(2)).energy, 1., "{event:?}");
+    }
+}
+
+#[test]
+fn new_member_receives_one_entry_when_its_buff_reopens_the_phase() {
+    let mut s = phase_with_callback(
+        UnitId(2),
+        BattleEvent::BuffApplied,
+        vec![switch(false), switch(true)],
+    );
+    s.max_av = 10.;
+    s.mechanics.enemy_reserves.insert(UnitId(2), UnitId(1));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![
+            switch(true),
+            Effect::SummonEnemyAt {
+                reserve: 0,
+                position: EnemyPlacement::AfterCaster,
+                inherit_hp: false,
+                delay_ratio: 1.,
+            },
+        ],
+    ));
+    let r = simulate(&s, 0).unwrap();
+    assert_eq!(state(&r, UnitId(1)).energy, 2.);
+    assert_eq!(state(&r, UnitId(2)).energy, 1.);
+}
+
 #[test]
 fn resetting_progress_in_a_buff_callback_clears_every_member() {
     let mut s = scene();
