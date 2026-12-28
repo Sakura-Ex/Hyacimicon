@@ -284,9 +284,14 @@ impl<F: DamageFormula> State<'_, F> {
                 let credit = tick
                     .attack_target
                     .map(|target| state.record_attack_recipient(source, victim, target));
-                state.split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
-                    Ok(calculate(state, target)?.amount)
-                })?;
+                state.split_hit::<false>(
+                    batch,
+                    source,
+                    victim,
+                    id,
+                    &mut hit,
+                    |state, target, _| Ok(calculate(state, target)?.amount),
+                )?;
                 state.direct_hit(batch, source.into(), victim, id, hit, credit)
             },
         )

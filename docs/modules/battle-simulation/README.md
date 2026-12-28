@@ -318,6 +318,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 攻击帧记录已经受击的目标。限定分摊只对本帧受击者生效，持续伤害跳过，分摊份额直接结算并携带 SharedDamage 标记。每段先分配份额，再按规则复查承接资格。目标归零只结算一次濒死，退场后的新命中重新选取承接者。需要整次攻击后消耗保护时，在状态的 AfterBeingAttacked 监听里移除状态并发放奖励。
 
+`AfterAttack` 追加的普通伤害和欢愉伤害在分摊时沿用所属攻击的编号和命中序号。每份分摊独立扣盾和扣血，`AllyHpLostOncePerAttack` 在同一次攻击内对每名实际损血的友方各通知一次。另起攻击时重新计数。见[分摊命中回归](../../../core/battle/tests/effects/damage_resolved/shared.rs)。
+
 依据 4.8 Monster_W2_Beast01_05_Ability 的 OnBeforeBeingAttacked、HitDamageSplit 和 OnAfterBeingAttacked。Mask_AliveOrLimbo 暂按引擎的 pending_zero 窗口处理。跨命中持续时间待实测。[分摊测试](../../../core/battle/tests/combat/attack_share.rs)覆盖双向群攻、攻击收尾移除、独立持续伤害与退场。
 
 ## 控制状态指定动作

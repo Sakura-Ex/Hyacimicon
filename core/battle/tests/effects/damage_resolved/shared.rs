@@ -116,3 +116,102 @@ fn each_original_hit_and_its_share_keep_their_own_follow_up_type() {
         }
     }
 }
+
+#[test]
+fn shared_after_attack_damage_notifies_each_ally_once() {
+    let (guard, ally, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(guard, 1.), unit(ally, 1.)],
+        vec![vec![unit(enemy, 200.)]],
+    );
+    s.max_actions = 1;
+    s.waves[0][0].actions = vec![action("sweep", vec![damage(10., Target::AllEnemies)])];
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Elation,
+        ..action("show", vec![])
+    });
+    s.mechanics.aha_moment = Some(AhaMoment {
+        speed: 1.,
+        base_damage: 100.,
+        performers: vec![AhaPerformer {
+            owner: guard,
+            number: 1,
+            action: "show".into(),
+            promoted_action: None,
+        }],
+        ..Default::default()
+    });
+    install_profiles(&mut s);
+    share(&mut s, guard);
+    s.mechanics.register_trigger(Trigger::new(
+        enemy,
+        BattleEvent::DamageResolved,
+        vec![flagged(
+            EventFlag::SharedDamage,
+            vec![
+                record("share", EventValue::AttackId),
+                record("share_hit", EventValue::HitIndex),
+            ],
+        )],
+    ));
+    for owner in [guard, ally] {
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::AllyHpLostOncePerAttack,
+            vec![flagged(EventFlag::TargetIsSelf, vec![reward(1.)])],
+        ));
+    }
+    s.mechanics.register_trigger(Trigger::new(
+        enemy,
+        BattleEvent::AttackCompleted,
+        vec![
+            reward(1.),
+            record("attack", EventValue::AttackId),
+            record("total", EventValue::AttackDamage),
+            record("hits", EventValue::HitIndex),
+        ],
+    ));
+    let elation = Effect::ElationDamageBy {
+        source: Target::EventSource,
+        target: Target::AllEnemies,
+        element: Element::Wind,
+        ratio: 1.,
+        additional: true,
+    };
+    for effect in [additional(100., false), elation] {
+        let mut trial = s.clone();
+        trial.mechanics.register_trigger(Trigger::new(
+            enemy,
+            BattleEvent::AfterAttack,
+            vec![effect],
+        ));
+        let r = simulate(&trial, 42).unwrap();
+        close(state(&r, guard).energy, 1.);
+        close(state(&r, ally).energy, 1.);
+        close(state(&r, guard).hp, 835.);
+        close(state(&r, ally).hp, 945.);
+        let attacker = state(&r, enemy);
+        close(attacker.energy, 1.);
+        close(attacker.dynamic_values[&"total".into()], 220.);
+        close(attacker.dynamic_values[&"hits".into()], 2.);
+        close(
+            attacker.dynamic_values[&"share".into()],
+            attacker.dynamic_values[&"attack".into()],
+        );
+        close(attacker.dynamic_values[&"share_hit".into()], 2.);
+
+        // 同一动作内另起一次攻击，两人各收到第二次通知。
+        trial.waves[0][0].actions[0].effects = vec![
+            Effect::AttackInstance {
+                effects: vec![damage(10., Target::AllEnemies)],
+            };
+            2
+        ];
+        let twice = simulate(&trial, 42).unwrap();
+        close(state(&twice, guard).energy, 2.);
+        close(state(&twice, ally).energy, 2.);
+        close(state(&twice, enemy).energy, 2.);
+        close(state(&twice, guard).hp, 670.);
+        close(state(&twice, ally).hp, 890.);
+    }
+}

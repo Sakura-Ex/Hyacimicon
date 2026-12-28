@@ -132,6 +132,7 @@ enum DamageOrigin {
     Shared {
         original: UnitId,
         recipient: Option<AttackShareRecipient>,
+        from_additional: bool,
     },
 }
 
@@ -631,7 +632,7 @@ impl<F: DamageFormula> State<'_, F> {
                     factor,
                     crit_rate: can_crit.then_some(attacker.crit_rate),
                 })?;
-                self.split_hit(
+                self.split_hit::<ADDITIONAL>(
                     batch,
                     actor,
                     victim,
@@ -763,7 +764,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 分摊产生独立扣盾与损血事件，保留原攻击来源，不增加命中和选中次数。
-    pub(in crate::engine) fn split_hit(
+    pub(in crate::engine) fn split_hit<const ADDITIONAL: bool>(
         &mut self,
         batch: &mut DamageBatch,
         source: UnitId,
@@ -803,6 +804,7 @@ impl<F: DamageFormula> State<'_, F> {
                     DamageOrigin::Shared {
                         original: victim,
                         recipient,
+                        from_additional: ADDITIONAL,
                     },
                 )?;
             }
@@ -1222,6 +1224,18 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let (mut report, broken) =
             self.apply_damage(HitKind::Attack(kind.original), actor, victim, action, hit)?;
+        // 收尾监听器处于更深的事件层。原附伤与分摊份额共用触发事件的父攻击，
+        // 监听器另起的攻击优先使用自己的攻击帧。
+        if matches!(
+            origin,
+            DamageOrigin::Additional { .. }
+                | DamageOrigin::Shared {
+                    from_additional: true,
+                    ..
+                }
+        ) {
+            report.attack = report.attack.or_else(|| self.event.attack_snapshot());
+        }
         match origin {
             DamageOrigin::Direct(_) => {}
             DamageOrigin::Shared { .. } => {
@@ -1229,8 +1243,6 @@ impl<F: DamageFormula> State<'_, F> {
                 report.counts_as_hit = false;
             }
             DamageOrigin::Additional { counts_as_hit } => {
-                // 收尾等监听器处于更深的事件层，父攻击由触发事件携带。
-                report.attack = report.attack.or_else(|| self.event.attack_snapshot());
                 report.additional = true;
                 report.counts_as_hit = counts_as_hit;
             }

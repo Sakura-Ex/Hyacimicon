@@ -101,7 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err("invalid formula damage".into());
             }
             let mut hit = DamageResult::plain(compute(self, victim, amount)?);
-            self.split_hit(
+            self.split_hit::<ADDITIONAL>(
                 &mut batch,
                 actor,
                 victim,
