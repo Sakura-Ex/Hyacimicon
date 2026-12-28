@@ -25,7 +25,9 @@ impl<F: DamageFormula> State<'_, F> {
         HitType {
             original,
             regarded_as: actor.and_then(|i| self.regarded_hit_attack_type(i, original)),
-            implicit_follow_up: actor.is_some_and(|i| self.implicit_follow_up(i)),
+            // 持续伤害在命中前仍可能处在追击动作中，只有默认直接命中继承动作类别。
+            implicit_follow_up: original == AttackType::Direct
+                && actor.is_some_and(|i| self.implicit_follow_up(i)),
         }
     }
 }

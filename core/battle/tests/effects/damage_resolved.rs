@@ -1117,6 +1117,57 @@ fn nested_hit_uses_its_own_element_and_category_then_restores_the_outer_attack()
 }
 
 #[test]
+fn instant_dot_inside_implicit_follow_up_keeps_its_own_hit_type() {
+    let mut s = scene(vec![Effect::Request {
+        kind: RequestKind::FollowUp,
+        action: Some("chase".into()),
+        target: Target::SelfUnit,
+    }]);
+    s.max_actions = 2;
+    install_profiles(&mut s);
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action(
+            "chase",
+            vec![
+                damage(5., Target::AllEnemies),
+                Effect::InstantDot {
+                    element: Element::Fire,
+                    ratio: 1.,
+                    target: Target::AllEnemies,
+                },
+            ],
+        )
+    });
+    for (event, amount) in [
+        (BattleEvent::BeforeDamage, 1.),
+        (BattleEvent::DamageResolved, 10.),
+    ] {
+        s.mechanics.register_trigger(listen(
+            event,
+            vec![Effect::Conditional {
+                condition: Condition::IncomingFollowUp,
+                then_effects: vec![reward(amount)],
+                else_effects: vec![Effect::Conditional {
+                    condition: Condition::HitAttackType {
+                        attack_type: AttackType::Dot,
+                    },
+                    then_effects: vec![Effect::Energy {
+                        target: Target::EventTarget,
+                        amount,
+                    }],
+                    else_effects: vec![],
+                }],
+            }],
+        ));
+    }
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 985.);
+    close(state(&r, UnitId(0)).energy, 11.);
+    close(state(&r, UnitId(1)).energy, 11.);
+}
+
+#[test]
 fn incoming_follow_up_uses_the_report_for_resolved_damage() {
     let plain = damage(7., Target::AllEnemies);
     let aliased = Effect::WithAttackTypeAlias {

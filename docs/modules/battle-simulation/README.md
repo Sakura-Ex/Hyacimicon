@@ -338,7 +338,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 逐命中条件
 
-独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)。
+独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。隐式追击中的即时持续伤害在命中前后均按持续伤害判定。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)。
 
 建场会校验每个命中表达式，包括短路分支。`SelfUnit` 是攻击者，`ContextTarget` 是本次受击者。条件可组合 All、Any、Not、Compare、Slowed、HasDot 和 HasModifierGroup。数值支持生命、能量、弱点数、速度、暴击伤害与命中字段。满能量需要同时检查上限大于零和当前值达到上限。参见 [条件组合与非法读取测试](../../../core/battle/tests/fields.rs) 和 [持续伤害测试](../../../core/battle/tests/combat/dots.rs)。
 
