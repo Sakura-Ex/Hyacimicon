@@ -27,6 +27,8 @@ pub(super) enum IndependentAction {
 #[derive(Clone, Default)]
 pub(super) struct Independents {
     entries: Vec<IndependentAction>,
+    /// 开场监听可以改写排期。轴位在召唤物和其他独立实体之后加入时间线，保留同刻顺序。
+    opening_axes: Vec<Axis>,
     phases: Vec<phase::Phase>,
     pub(super) punchlines: f64,
     pub(super) moment_speed: f64,
@@ -70,28 +72,42 @@ impl Independents {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn spawn_independents(&mut self) -> Result<(), String> {
-        self.spawn_starskiff()?;
-        self.spawn_moment()?;
-        self.spawn_phases()?;
+    /// 在开场扣血等效果派发事件前，登记可排期的独立事件。
+    pub(super) fn prepare_scheduled_events(&mut self) -> Result<(), String> {
         for (i, e) in self.input.mechanics.scheduled_events.iter().enumerate() {
             if e.id.is_empty()
-                || self
-                    .axes
-                    .iter()
-                    .any(|a| matches!(&a.id,EventId::Axis(n) if n==&e.id))
                 || e.speed <= 0.
                 || !e.speed.is_finite()
                 || !(DISTANCE / e.speed).is_finite()
             {
                 return Err(format!("invalid independent event {}", e.id));
             }
-            let (_, axis) = self.register_independent(
-                &e.id,
+            let id = self
+                .independents
+                .register(IndependentAction::Scheduled(i, e.enemy, None));
+            let mut axis = Axis::new(
+                EventId::Axis(e.id.clone()),
                 e.speed,
-                IndependentAction::Scheduled(i, e.enemy, None),
+                AxisKind::Independent(id),
             );
-            self.axes[axis].dormant = true;
+            axis.dormant = true;
+            self.independents.opening_axes.push(axis);
+        }
+        Ok(())
+    }
+
+    pub(super) fn spawn_independents(&mut self) -> Result<(), String> {
+        self.spawn_starskiff()?;
+        self.spawn_moment()?;
+        self.spawn_phases()?;
+        for axis in std::mem::take(&mut self.independents.opening_axes) {
+            if self.axes.iter().any(|a| a.id == axis.id) {
+                let EventId::Axis(name) = axis.id else {
+                    unreachable!("scheduled events have named axes")
+                };
+                return Err(format!("invalid independent event {name}"));
+            }
+            self.append_axis(axis);
         }
         Ok(())
     }
@@ -122,12 +138,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let axis = self
             .axes
             .iter_mut()
-            .find(|a| matches!(&a.id,EventId::Axis(n) if n==name))
+            .chain(&mut self.independents.opening_axes)
+            .find(|a| matches!(&a.id, EventId::Axis(n) if n == name))
             .ok_or_else(|| format!("unknown event {name}"))?;
         let AxisKind::Independent(id) = axis.kind else {
             return Err("expected independent axis".into());
         };
-        let IndependentAction::Scheduled(_, _, source) = self.independents.get_mut(id) else {
+        let IndependentAction::Scheduled(_, _, source) = &mut self.independents.entries[id.0]
+        else {
             return Err("expected scheduled event".into());
         };
         let distance = delay.unwrap_or(0.) * DISTANCE;
@@ -140,12 +158,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
     pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {
-        match &self.independents.entries[id.0] {
+        match self.independents.get_mut(id) {
             IndependentAction::Starskiff(_) => self.act_starskiff(id, axis),
-            IndependentAction::SharedPhase(i, _) => self.expire_phase(*i, axis),
+            IndependentAction::SharedPhase(i, _) => {
+                let phase = *i;
+                self.expire_phase(phase, axis)
+            }
             IndependentAction::Scheduled(i, _, actor) => {
+                // 先消费本次排期。开始、效果和结束回调写入的都是下一次排期。
                 self.axes[axis].dormant = true;
-                let Some(actor) = *actor else {
+                let Some(actor) = actor.take() else {
                     return Err("event has no source".into());
                 };
                 if !self.units[actor.index()].alive() {
@@ -159,10 +181,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.dispatch_source(BattleEvent::ActionStart, source, name.into())?;
                 self.dispatch_source(BattleEvent::BeforeSkillUse, source, name.into())?;
                 self.apply_effects(actor, name.into(), &event.effects)?;
-                self.dispatch_source(BattleEvent::ActionEnd, source, name.into())
+                return self.dispatch_source(BattleEvent::ActionEnd, source, name.into());
             }
             IndependentAction::Moment => self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
-        }
+        }?;
+        self.axes[axis].remaining = DISTANCE;
+        Ok(())
     }
 }

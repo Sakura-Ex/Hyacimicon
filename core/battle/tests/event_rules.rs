@@ -6,8 +6,15 @@ fn scene() -> Scenario {
         vec![vec![unit(UnitId(1), 50.)]],
     )
 }
-#[test]
-fn scheduled_action_uses_own_speed_and_does_not_join_the_party() {
+
+fn schedule_guest(delay: Option<f64>) -> Effect {
+    Effect::ScheduleEvent {
+        id: "guest".into(),
+        delay,
+    }
+}
+
+fn scheduled_damage(event: BattleEvent) -> Scenario {
     let mut s = scene();
     s.max_actions = 1;
     s.mechanics.scheduled_events.push(ScheduledEvent {
@@ -21,12 +28,15 @@ fn scheduled_action_uses_own_speed_and_does_not_join_the_party() {
     });
     s.mechanics.register_trigger(Trigger::new(
         UnitId(1),
-        BattleEvent::BattleStart,
-        vec![Effect::ScheduleEvent {
-            id: "guest".into(),
-            delay: Some(1.),
-        }],
+        event,
+        vec![schedule_guest(Some(1.))],
     ));
+    s
+}
+
+#[test]
+fn scheduled_action_uses_own_speed_and_does_not_join_the_party() {
+    let mut s = scheduled_damage(BattleEvent::BattleStart);
     // 隐藏独立轴不影响其到期执行。
     s.mechanics.axis_visibility.push(AxisDisplay {
         id: EventId::Axis("guest".into()),
@@ -37,6 +47,116 @@ fn scheduled_action_uses_own_speed_and_does_not_join_the_party() {
     close(state(&r, UnitId(1)).hp, 970.);
     assert_eq!(r.units.len(), 2);
 }
+
+fn guest_scene() -> Scenario {
+    let mut s = scene();
+    s.allies[0].stats.speed = 50.;
+    s.max_actions = 2;
+    s.mechanics.scheduled_events.push(ScheduledEvent {
+        id: "guest".into(),
+        speed: 100.,
+        enemy: false,
+        effects: vec![Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![schedule_guest(Some(0.5))],
+    ));
+    s
+}
+
+#[test]
+fn scheduled_event_preserves_its_own_new_delay() {
+    let mut s = guest_scene();
+    s.mechanics.scheduled_events[0]
+        .effects
+        .push(schedule_guest(Some(0.25)));
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 75.);
+    close(state(&r, UnitId(0)).energy, 2.);
+
+    // 结束监听仍可取消效果刚写入的下一次排期。
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(EventId::Axis("guest".into())),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::ActionEnd,
+            vec![schedule_guest(None)],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 200.);
+    close(state(&r, UnitId(0)).energy, 1.);
+}
+
+#[test]
+fn scheduled_event_callbacks_reschedule_for_the_next_source() {
+    for (event, delay, expected_av) in [
+        (BattleEvent::ActionStart, 0., 50.),
+        (BattleEvent::BeforeSkillUse, 0.25, 75.),
+        (BattleEvent::ActionEnd, 0.75, 125.),
+    ] {
+        let mut s = guest_scene();
+        s.mechanics.register_trigger(Trigger {
+            action: Some("guest".into()),
+            ..Trigger::new(UnitId(1), event, vec![schedule_guest(Some(delay))])
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(r.elapsed_av, expected_av);
+        close(state(&r, UnitId(0)).energy, 1.);
+        close(state(&r, UnitId(1)).energy, 1.);
+    }
+}
+
+#[test]
+fn scheduled_event_axis_matches_action_end_and_returns_to_standby() {
+    for subject in [None, Some(EventId::Axis("guest".into()))] {
+        let mut s = guest_scene();
+        s.mechanics.register_trigger(Trigger {
+            subject,
+            action: Some("guest".into()),
+            ..Trigger::new(
+                UnitId(0),
+                BattleEvent::ActionEnd,
+                vec![Effect::Energy {
+                    amount: 7.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(0)).energy, 8.);
+        close(r.elapsed_av, 200.);
+    }
+}
+
+#[test]
+fn scheduled_event_can_be_queued_by_opening_hp_loss() {
+    let mut s = scheduled_damage(BattleEvent::HpLost);
+    s.mechanics.opening_enemy_hp_loss_percent = 10;
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 50.);
+    close(state(&r, UnitId(1)).hp, 870.);
+
+    // 早期登记仍保留同刻召唤物优先，唯一一次行动由召唤物取得。
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "summon".into(),
+        owner: UnitId(0),
+        speed: 200.,
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..idle()
+        },
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 50.);
+    close(state(&r, UnitId(1)).hp, 900.);
+}
+
 fn mark(s: &mut Scenario, name: &str) {
     let mut effect = war_buff(s, name, &[]);
     if let Effect::AddModifier { target, .. } = &mut effect {

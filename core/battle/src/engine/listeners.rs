@@ -379,6 +379,7 @@ impl<'a, F> Registry<'a, F> {
                                     .opening_battle_event
                                     .as_ref()
                                     .is_some_and(|e| &e.id == name)
+                                || mechanics.scheduled_events.iter().any(|e| &e.id == name)
                                 || (mechanics.aha_moment.is_some() && name == MOMENT_AXIS)) => {}
                     _ => return Err(format!("unknown trigger participant {reference:?}")),
                 }

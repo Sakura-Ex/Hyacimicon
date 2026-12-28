@@ -686,6 +686,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             state.record_enemy_entry(enemy.id);
         }
         state.install_revival_countdown()?;
+        state.prepare_scheduled_events()?;
         state.apply_opening_effects()?;
         state.settle_enemy_phases()?;
         state.spawn_opening_summons()?;

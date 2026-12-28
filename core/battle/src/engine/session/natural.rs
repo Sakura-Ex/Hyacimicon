@@ -1,4 +1,4 @@
-//! 自然回合的开始、选招与收尾。独立行动只重置自己的行动轴。
+//! 自然回合的开始、选招与收尾。独立行动由各自的机制处理排期。
 use super::*;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
@@ -11,11 +11,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let (actor, summon) = match self.state.axes[axis].kind {
             AxisKind::Normal(unit) => (unit, None),
             AxisKind::Summon { owner, summon } => (owner, Some(summon)),
-            AxisKind::Independent(id) => {
-                self.state.act_independent(id, axis)?;
-                self.state.axes[axis].remaining = DISTANCE;
-                return Ok(());
-            }
+            AxisKind::Independent(id) => return self.state.act_independent(id, axis),
             AxisKind::Timer { .. } | AxisKind::Countdown => {
                 unreachable!("time boundary cannot take a turn")
             }
