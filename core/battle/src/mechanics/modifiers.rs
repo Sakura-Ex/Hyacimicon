@@ -85,6 +85,10 @@ use crate::{
 pub enum HitFilter {
     /// 包括持续伤害。
     Any,
+    /// 首次、附加、周期与超击破。击破类命中只读取逐击无视防御。
+    Break,
+    /// 仅限超击破。与 Break 分开登记时，两项无视防御相加。
+    SuperBreak,
     /// 命中任一选中类别即生效。原类别与别名同时匹配时仅计一次。
     Attacks {
         /// 施放者普攻的普通直接命中。
@@ -141,6 +145,8 @@ pub enum HitStat {
 /// ```
 pub enum Property {
     /// 筛选通过后，逐目标计算 PropertyChange.value，再乘当前实例层数。
+    /// 读取击破特攻时，击破命中包含该段 BreakDamage 的面板值和当前状态，
+    /// 其他命中只含当前属性。击破不会读取逐击增伤、暴击率和暴击伤害。
     HitBonus {
         /// 命中类别筛选。
         filter: HitFilter,
@@ -748,6 +754,7 @@ impl ModifierInstance<'_> {
 pub(crate) struct BreakTick {
     pub element: crate::elements::Element,
     pub per_stack: f64,
+    pub base_break_effect: f64,
     pub action: u32,
     pub ticked: bool,
     pub serial: u64,
@@ -1275,6 +1282,7 @@ impl<'a> ModifierBook<'a> {
         source: UnitId,
         element: crate::elements::Element,
         per_stack: f64,
+        base_break_effect: f64,
         action: u32,
     ) -> Result<(), String> {
         let instance = self
@@ -1287,6 +1295,7 @@ impl<'a> ModifierBook<'a> {
             element,
             per_stack,
             action,
+            base_break_effect,
             ticked: false,
             serial: self.next_serial,
         }));

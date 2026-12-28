@@ -417,3 +417,64 @@ fn fixed_reduction_ignores_efficiency_and_weakness_and_uses_source() {
     close(state(&r, UnitId(1)).toughness, 10.);
     close(state(&r, UnitId(1)).hp, 955.);
 }
+
+#[test]
+fn break_hit_filters_read_the_victim_and_include_the_segment_panel() {
+    use battle_core::{
+        mechanics::attributes::Read,
+        modifiers::{HitFilter, HitStat},
+    };
+    let mut s = scene();
+    let victim = UnitId(1);
+    s.waves[0][0].stats.defense = 210.;
+    let grant = buff(
+        &mut s,
+        "gate",
+        &[(Property::Bonus(Attribute::BreakEffect), 0.25)],
+    );
+    let changes = &mut s
+        .mechanics
+        .modifier_definitions
+        .get_mut("gate")
+        .unwrap()
+        .properties;
+    for (filter, value) in [
+        (
+            HitFilter::Any,
+            Expression::When {
+                condition: Box::new(Condition::ContextTargetHasWeakness {
+                    element: Element::Imaginary,
+                }),
+                value: Box::new(Expression::Constant { value: 0.05 }),
+            },
+        ),
+        (
+            HitFilter::Break,
+            Expression::Attribute {
+                stat: Attribute::BreakEffect,
+                read: Read::Total,
+            },
+        ),
+        (HitFilter::SuperBreak, Expression::Constant { value: 0.1 }),
+    ] {
+        changes.push(PropertyChange {
+            property: Property::HitBonus {
+                filter,
+                stat: HitStat::DefenseIgnore,
+            },
+            value,
+        });
+    }
+    let strike = &mut s.allies[0].actions[0].effects;
+    if let Effect::ElementalToughness { break_damage, .. } = &mut strike[0] {
+        break_damage.break_effect = 0.5;
+    }
+    strike.insert(0, grant);
+    // 同一削韧段，破韧前仅吃击破加成，已破韧时还计超击破加成。
+    for (gauge, ignored) in [(10., 0.80), (0., 0.90)] {
+        s.mechanics.toughness.insert(victim, gauge);
+        s.waves[0][0].stats.toughness_broken = gauge == 0.;
+        let hp = state(&simulate(&s, 1).unwrap(), victim).hp;
+        close(1000. - hp, 50. * 1.75 / (2. - ignored));
+    }
+}

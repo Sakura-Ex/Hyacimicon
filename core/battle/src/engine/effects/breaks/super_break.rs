@@ -8,6 +8,8 @@ pub(super) struct SuperBreakSnapshot {
     element: Element,
     /// 计入等级、削韧量、击破特攻及超击破增伤后的基础伤害。
     base: f64,
+    /// 命中门槛还会读取此刻的动态加成。
+    base_break_effect: f64,
     /// 本段开始时玩法提供的击破伤害乘数。
     factor: f64,
     /// 技能自身的转化倍率，先于状态提供的倍率结算。
@@ -73,6 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
         )?;
         Ok(Some(SuperBreakSnapshot {
             element,
+            base_break_effect: profile.break_effect,
             base,
             factor,
             skill: super_break,
@@ -99,7 +102,15 @@ impl<F: DamageFormula> State<'_, F> {
                     break;
                 }
                 if base > 0. {
-                    self.deal_super_break(actor, victim, action, item.element, base, 1.)?;
+                    self.deal_super_break(
+                        actor,
+                        victim,
+                        action,
+                        item.element,
+                        base,
+                        1.,
+                        item.base_break_effect,
+                    )?;
                 }
             }
         }
@@ -126,6 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && item.lives == lives
                     && item.phase == phase
                     && item.element == element
+                    && item.base_break_effect == snapshot.base_break_effect
             }) {
                 entry
             } else {
@@ -136,6 +148,7 @@ impl<F: DamageFormula> State<'_, F> {
                     phase,
                     element,
                     skill: 0.,
+                    base_break_effect: snapshot.base_break_effect,
                     trace: 0.,
                     team: Vec::new(),
                 });
@@ -172,6 +185,7 @@ impl<F: DamageFormula> State<'_, F> {
                 snapshot.element,
                 finite(snapshot.base * ratio, "super break damage")?,
                 snapshot.factor,
+                snapshot.base_break_effect,
             )?;
         }
         Ok(())
@@ -186,6 +200,7 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         base: f64,
         factor: f64,
+        base_break_effect: f64,
     ) -> Result<(), String> {
         if !self.before_damage_roll(actor, victim, action, None, false)? {
             return Ok(());
@@ -197,6 +212,7 @@ impl<F: DamageFormula> State<'_, F> {
             element,
             base,
             BreakPhase::Super(factor),
+            base_break_effect,
         )?;
         let (report, broken) = self.apply_damage(
             HitKind::SuperBreak,

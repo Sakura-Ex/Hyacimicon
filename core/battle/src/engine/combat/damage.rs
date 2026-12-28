@@ -404,10 +404,11 @@ impl<F: DamageFormula> State<'_, F> {
                 let bonus = self.hit_bonuses(
                     actor,
                     victim,
-                    attack_type,
+                    HitKind::Attack(attack_type),
                     direct_action,
                     regarded,
                     self.damage_element,
+                    0.,
                 )?;
                 attacker.defense_ignore += bonus.defense_ignore;
                 attacker.damage_bonus += bonus.damage;
@@ -1037,6 +1038,7 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         base: f64,
         phase: super::BreakPhase,
+        base_break_effect: f64,
     ) -> Result<f64, String> {
         use super::BreakPhase;
         let unit = &self.units[victim.index()];
@@ -1079,12 +1081,17 @@ impl<F: DamageFormula> State<'_, F> {
                 + self.units[actor.index()]
                     .modifiers
                     .delta(Property::BreakDefenseIgnore)?
-                + if periodic {
-                    self.hit_bonuses(actor, victim, AttackType::Dot, None, None, Some(element))?
-                        .defense_ignore
-                } else {
-                    0.
-                },
+                + self
+                    .hit_bonuses(
+                        actor,
+                        victim,
+                        if periodic { HitKind::BreakDot } else { kind },
+                        None,
+                        None,
+                        Some(element),
+                        base_break_effect,
+                    )?
+                    .defense_ignore,
             resistance: self.resistance(victim, resistance, Some(element))?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: if matches!(phase, BreakPhase::Super(_)) {

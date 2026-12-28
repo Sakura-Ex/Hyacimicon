@@ -84,6 +84,7 @@ pub(super) struct GroupSuperBreak {
     pub(super) lives: u8,
     pub(super) phase: u32,
     pub(super) element: Element,
+    pub(super) base_break_effect: f64,
     pub(super) skill: f64,
     pub(super) trace: f64,
     pub(super) team: Vec<(UnitId, f64)>,

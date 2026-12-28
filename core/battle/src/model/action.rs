@@ -1439,7 +1439,7 @@ pub enum Condition {
         /// 判断时目标须具备的弱点属性。
         element: crate::elements::Element,
     },
-    /// 检查逐目标作用域中当前目标的有效弱点。
+    /// 检查逐目标作用域中当前目标的有效弱点。命中加成始终检查本击受击者。
     ContextTargetHasWeakness {
         /// 判断时目标须具备的弱点属性。
         element: crate::elements::Element,
