@@ -175,6 +175,27 @@ impl<F: DamageFormula> State<'_, F> {
             .is_some()
     }
 
+    /// 群攻命中当前技能阵列的所有可选敌人。主目标的来源标记和嘲讽不限制群攻范围。
+    pub(in crate::engine) fn action_opponents(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> impl Iterator<Item = UnitId> + '_ {
+        let unit = &self.units[actor.index()];
+        self.target_query(actor, Some(unit.spec.actions.get(id).kind))
+            .candidates(!unit.ally)
+    }
+
+    /// 选招预检与施放入口按同一动作的目的阵列和主目标规则检查强制嘲讽。
+    pub(in crate::engine) fn forced_action_primary(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> Option<UnitId> {
+        let kind = self.units[actor.index()].spec.actions.get(id).kind;
+        self.target_query(actor, Some(kind)).forced_primary(id)
+    }
+
     /// Return selectable runtime instances for an already validated operation.
     pub(in crate::engine) fn primary_candidates(
         &self,

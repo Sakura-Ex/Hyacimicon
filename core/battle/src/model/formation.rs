@@ -41,7 +41,7 @@ pub enum SingleAttackScoring {
 pub enum AutoHeal {
     /// 最低生命比例达到阈值或更低时施放。
     AtMost(f64),
-    /// 以最低生命比例在折线各点间插值，与普通单攻的最高分比较。
+    /// 以可选队友的最低生命比例在折线各点间插值。得分须为正，指定普攻可用时还须高于普攻最高分。
     CompareAttack {
         curve: Vec<(f64, f64)>,
         attack: String,

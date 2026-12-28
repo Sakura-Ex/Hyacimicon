@@ -118,7 +118,7 @@ pub struct EnemyScore {
     pub ranges: Vec<[f64; 4]>,
 }
 
-/// 自动战技将最佳扩散目标得分与战技点加分相加，再与普攻最高分比较。
+/// 自动战技将最佳扩散目标得分与战技点加分相加。指定普攻可用时，战技总分须高于普攻最高分。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -129,7 +129,7 @@ pub struct AutoBlastAttack {
     pub by_sp: Vec<f64>,
 }
 
-/// 自动选招时，用当前战技点和带标记的敌人数给群攻评分，再与最佳单攻比较。
+/// 按当前战技点和范围内带标记的敌人数给群攻评分。指定普攻可用时，群攻得分须高于普攻最高分。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

@@ -591,7 +591,7 @@ impl<F: DamageFormula> State<'_, F> {
         pending: Option<ActionKind>,
     ) -> Result<Option<UnitId>, String> {
         Ok(self
-            .best_blast(actor, scoring, pending)?
+            .best_blast(actor, scoring, pending, None)?
             .map(|(target, _)| target))
     }
 
@@ -602,6 +602,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         scoring: BlastScoring,
         pending: Option<ActionKind>,
+        forced: Option<UnitId>,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let BlastScoring {
             single: source,
@@ -623,14 +624,20 @@ impl<F: DamageFormula> State<'_, F> {
             pending,
         )?;
         let ids = pool.as_mut_slice();
-        let lowest = self.lowest_current_hp(ids, prefer_lowest_hp);
+        // 嘲讽只限定中心。两侧可命中的邻位仍由完整阵列计算。
+        let centers: &[UnitId] = if forced.is_some() {
+            forced.as_slice()
+        } else {
+            ids
+        };
+        let lowest = self.lowest_current_hp(centers, prefer_lowest_hp);
         if weights == [0; 3] {
-            let target = lowest.or_else(|| ids.first().copied());
+            let target = lowest.or_else(|| centers.first().copied());
             return Ok(target.map(|i| (i, 100. + f64::from(u8::from(lowest == Some(i))))));
         }
         let mut best = None;
         let mut best_score = f64::NEG_INFINITY;
-        for &i in ids.iter() {
+        for &i in centers {
             let unit = &self.units[i.index()];
             let neighbors = if neighbor > 0. || source == SingleAttackScoring::ImplantBlast {
                 ids.iter()

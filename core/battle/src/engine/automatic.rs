@@ -3,6 +3,21 @@
 use super::*;
 use crate::model::ChargeAdvance;
 
+impl action::Selection<'_> {
+    /// 只认显式登记的单攻动作，普通治疗阈值不参与招式比较。
+    fn compared_attack(&self) -> Option<&str> {
+        if let Some((rule, ..)) = self.blast {
+            Some(&rule.attack)
+        } else if let Some((rule, ..)) = self.marked {
+            Some(&rule.attack)
+        } else if let Some(AutoHeal::CompareAttack { attack, .. }) = self.heal {
+            Some(attack)
+        } else {
+            None
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn automatic_operation(
         &self,
@@ -16,17 +31,63 @@ impl<F: DamageFormula> State<'_, F> {
             }
             return self.automatic_form_action(i, point).map(Some);
         }
-        let choice = if whole_battle {
-            self.legal_operations(point, actor).find(|op| {
-                self.accepts_enhancement(actor, point, op) && self.automatic_choice(actor, op)
-            })
-        } else {
-            actor.and_then(|i| {
-                self.turn_candidates(i, point)
-                    .find(|op| self.automatic_choice(actor, op))
-            })
-        };
-        Ok(choice)
+        if let Some(i) = actor {
+            if let Some(choice) = self.automatic_turn(i, point) {
+                return Ok(Some(choice));
+            }
+        }
+        // 回合候选已处理完，整场自动模式继续检查当前窗口的终结技。
+        if !whole_battle {
+            return Ok(None);
+        }
+        Ok(self
+            .legal_operations(point, None)
+            .find(|op| self.automatic_choice(actor, op)))
+    }
+
+    /// 保留动作表顺序。先遇到普攻时，允许明确与它比较的战技凭更高分取代它。
+    fn automatic_turn(&self, actor: UnitId, point: DecisionPoint) -> Option<BoundOperation> {
+        let table = &self.units[actor.index()].spec.actions;
+        let mut candidates = self.turn_candidates(actor, point);
+        if !table
+            .choices
+            .selections
+            .iter()
+            .any(|s| s.compared_attack().is_some())
+        {
+            return candidates.find(|op| self.automatic_choice(Some(actor), op));
+        }
+        // 交权动作排在本人的招式之前。本人招式按当前窗口过滤一次，保留当档可用的普攻。
+        let mut available = vec![false; table.choices.selections.len()];
+        for op in candidates.filter(|op| self.automatic_candidate(Some(actor), op)) {
+            if op.actor != actor || table.choices.assist == Some(op.action) {
+                if self.passes_precheck(&op, &[]) {
+                    return Some(op);
+                }
+                continue;
+            }
+            available[op.action.0] = true;
+        }
+
+        let mut basic = None;
+        for (action, definition) in table.entries().filter(|(id, _)| available[id.0]) {
+            let op = BoundOperation { actor, action };
+            let selection = self.selection(actor, action);
+            if let Some((_, name)) = basic {
+                if definition.kind != ActionKind::Skill || selection.compared_attack() != Some(name)
+                {
+                    continue;
+                }
+            }
+            if !self.passes_precheck(&op, &available) {
+                continue;
+            }
+            if definition.kind != ActionKind::Basic {
+                return Some(op);
+            }
+            basic = Some((op, definition.id.as_str()));
+        }
+        basic.map(|(op, _)| op)
     }
 
     /// 变身优先表自行判断使用时机。切换强化档位时仍需确保下一档有愿意使用的普攻。
@@ -58,7 +119,12 @@ impl<F: DamageFormula> State<'_, F> {
             .any(|next| self.automatic_choice(Some(i), &next))
     }
 
+    /// 单独检查插入和强化候选时，当前窗口没有与它竞争的普攻。
     pub(super) fn automatic_choice(&self, user: Option<UnitId>, op: &BoundOperation) -> bool {
+        self.automatic_candidate(user, op) && self.passes_precheck(op, &[])
+    }
+
+    fn automatic_candidate(&self, user: Option<UnitId>, op: &BoundOperation) -> bool {
         let actor = op.actor;
         let unit = &self.units[actor.index()];
         let action = unit.spec.actions.get(op.action);
@@ -83,32 +149,11 @@ impl<F: DamageFormula> State<'_, F> {
             return false;
         }
 
-        if let Some((rule, basic_score, skill_score)) = selection.blast {
-            let points = usize::from(self.sp[self.side(actor)]);
-            let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
-            // 选招发生在施放前，普攻和战技可以各自指向不同阵列。
-            let Some(attack) = unit.spec.actions.find(&rule.attack, |_| true) else {
-                return false;
-            };
-            let basic = self
-                .action_candidates(actor, attack, !unit.ally)
-                .map(|i| self.common_attack_score(i, basic_score).0)
-                .fold(f64::NEG_INFINITY, f64::max);
-            let Ok(Some((_, skill))) = self.best_blast(actor, skill_score, Some(action.kind))
-            else {
-                return false;
-            };
-            if skill + bonus < basic {
-                return false;
-            }
-        }
-        if let Some((rule, scoring, key)) = selection.marked {
-            if !self.prefer_marked_attack(actor, rule, scoring, key) {
-                return false;
-            }
-        }
-        if let Some(rule) = selection.heal {
-            if !self.should_heal(actor, rule, selection.heal_attack) {
+        if let Some(AutoHeal::AtMost(limit)) = selection.heal {
+            if !self
+                .lowest_ally_hp(actor, None)
+                .is_some_and(|hp| hp <= *limit)
+            {
                 return false;
             }
         }
@@ -134,57 +179,94 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// 只统计可选敌人，在一次遍历中同时求出单攻最高分。平分沿用动作登记顺序。
-    fn prefer_marked_attack(
-        &self,
-        actor: UnitId,
-        rule: &AutoMarkedAttack,
-        scoring: BlastScoring,
-        key: ModifierId,
-    ) -> bool {
-        let unit = &self.units[actor.index()];
-        let mut marked = 0;
-        let mut best = f64::NEG_INFINITY;
-        for target in self.candidates(actor, !unit.ally) {
-            if self.units[target.index()].modifiers.contains(key) {
-                marked += 1;
+    /// 仅与本窗口可用的普攻比较。战技仍需满足自身的目标和分数要求。
+    fn passes_precheck(&self, op: &BoundOperation, available: &[bool]) -> bool {
+        let actor = op.actor;
+        let selection = self.selection(actor, op.action);
+        let prefers_skill = |score: f64, attack: &str, scoring: BlastScoring| {
+            let unit = &self.units[actor.index()];
+            let Some(basic) = unit.spec.actions.find(attack, |_| true) else {
+                return false;
+            };
+            if available.get(basic.0) != Some(&true) {
+                return true;
             }
-            best = best.max(self.common_attack_score(target, scoring).0);
+            let beats = |i| score > self.common_attack_score(i, scoring).0;
+            if let Some(target) = self.forced_action_primary(actor, basic) {
+                return beats(target);
+            }
+            self.action_candidates(actor, basic, !unit.ally).all(beats)
+        };
+        if let Some((rule, basic_score, skill_score)) = selection.blast {
+            let points = usize::from(self.sp[self.side(actor)]);
+            let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
+            let action = self.units[actor.index()].spec.actions.get(op.action);
+            let forced = self.forced_action_primary(actor, op.action);
+            let Ok(Some((_, skill))) =
+                self.best_blast(actor, skill_score, Some(action.kind), forced)
+            else {
+                return false;
+            };
+            if !prefers_skill(skill + bonus, &rule.attack, basic_score) {
+                return false;
+            }
         }
-        let points = usize::from(self.sp[self.side(actor)]);
-        let base = rule.by_sp.get(points).or_else(|| rule.by_sp.last());
-        let bonus = rule.by_count.get(marked).or_else(|| rule.by_count.last());
-        matches!((base, bonus), (Some(a), Some(b)) if best.is_finite() && a + b >= best)
+        if let Some((rule, scoring, key)) = selection.marked {
+            let Some(score) = self.marked_attack_score(op, rule, key) else {
+                return false;
+            };
+            if !prefers_skill(score, &rule.attack, scoring) {
+                return false;
+            }
+        }
+        if let Some(AutoHeal::CompareAttack { curve, attack }) = selection.heal {
+            let Some(hp) = self.lowest_ally_hp(actor, Some(op.action)) else {
+                return false;
+            };
+            let Some(score) = curve.windows(2).find_map(|pair| {
+                let (x, y) = pair[0];
+                let (end, value) = pair[1];
+                (x <= hp && hp <= end && x < end).then(|| y + (value - y) * (hp - x) / (end - x))
+            }) else {
+                return false;
+            };
+            return score > 0.
+                && selection
+                    .heal_attack
+                    .is_some_and(|scoring| prefers_skill(score, attack, scoring));
+        }
+        true
     }
 
-    /// 与实际选人使用同一批候选，按当前生命比较治疗与普攻。平分沿用动作注册顺序。
-    fn should_heal(&self, actor: UnitId, rule: &AutoHeal, scoring: Option<BlastScoring>) -> bool {
-        let unit = &self.units[actor.index()];
-        let Some(i) = self.lowest_hp_target(actor, unit.ally) else {
-            return false;
-        };
-        let patient = &self.units[i.index()];
-        let hp = patient.hp / patient.health.max_hp;
-        match rule {
-            AutoHeal::AtMost(limit) => hp <= *limit,
-            AutoHeal::CompareAttack { curve, .. } => {
-                let Some(score) = curve.windows(2).find_map(|pair| {
-                    let (x, y) = pair[0];
-                    let (end, value) = pair[1];
-                    (x <= hp && hp <= end && x < end)
-                        .then(|| y + (value - y) * (hp - x) / (end - x))
-                }) else {
-                    return false;
-                };
-                let Some(scoring) = scoring else {
-                    return false;
-                };
-                score > 0.
-                    && self
-                        .candidates(actor, !unit.ally)
-                        .all(|target| self.common_attack_score(target, scoring).0 <= score)
+    /// 群攻统计本次可命中的所有标记敌人，嘲讽仅限制单攻的主目标。
+    fn marked_attack_score(
+        &self,
+        op: &BoundOperation,
+        rule: &AutoMarkedAttack,
+        key: ModifierId,
+    ) -> Option<f64> {
+        let actor = op.actor;
+        let mut enemies = self.action_opponents(actor, op.action).peekable();
+        enemies.peek()?;
+        let marked = enemies
+            .filter(|i| self.units[i.index()].modifiers.contains(key))
+            .count();
+        let points = usize::from(self.sp[self.side(actor)]);
+        let base = rule.by_sp.get(points).or_else(|| rule.by_sp.last())?;
+        let bonus = rule.by_count.get(marked).or_else(|| rule.by_count.last())?;
+        Some(base + bonus)
+    }
+
+    /// 指定队友的治疗曲线沿用自动选友资格。全队生命阈值仍读取己方可选单位。
+    fn lowest_ally_hp(&self, actor: UnitId, action: Option<ActionId>) -> Option<f64> {
+        let i = match action {
+            Some(id) if self.targets_allies(actor, id) => {
+                self.lowest_hp_among(self.automatic_allies(actor, id))
             }
-        }
+            _ => self.lowest_hp_target(actor, self.units[actor.index()].ally),
+        }?;
+        let patient = &self.units[i.index()];
+        Some(patient.hp / patient.health.max_hp)
     }
 
     /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。

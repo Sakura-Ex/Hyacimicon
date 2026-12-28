@@ -1,6 +1,10 @@
 //! 副阵列共用时间线，但占位和对敌目标按阵列筛选。
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{
+    decision::{DecisionPoint, Operation},
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
 
 #[test]
 fn manual_choice_and_automatic_primary_use_the_same_group() {
@@ -17,27 +21,28 @@ fn manual_choice_and_automatic_primary_use_the_same_group() {
         check_choice(&s, target);
     }
 }
-fn check_choice(s: &Scenario, target: UnitId) {
-    use battle_core::{
-        decision::DecisionPoint,
-        engine::{BattleSession, BattleStep},
-    };
-    let auto = simulate(s, 1).unwrap();
-    close(state(&auto, target).hp, 920.);
-    let mut battle = BattleSession::new(s, 1).unwrap();
+
+fn normal_turn(battle: &mut BattleSession<'_>) -> (u64, Vec<Operation>) {
     loop {
         let BattleStep::Decision(d) = battle.advance().unwrap() else {
             panic!("missing action")
         };
         let seq = d.id;
         if d.point == DecisionPoint::NormalTurn {
-            let op = d.legal[0].clone();
-            assert_eq!(battle.legal_primary_targets(seq, &op).unwrap(), [target]);
-            battle.submit_targeted(seq, op, target).unwrap();
-            break;
+            return (seq, d.legal.clone());
         }
         battle.submit(seq, None).unwrap();
     }
+}
+
+fn check_choice(s: &Scenario, target: UnitId) {
+    let auto = simulate(s, 1).unwrap();
+    close(state(&auto, target).hp, 920.);
+    let mut battle = BattleSession::new(s, 1).unwrap();
+    let (seq, ops) = normal_turn(&mut battle);
+    let op = ops.into_iter().next().unwrap();
+    assert_eq!(battle.legal_primary_targets(seq, &op).unwrap(), [target]);
+    battle.submit_targeted(seq, op, target).unwrap();
     let BattleStep::Finished(result) = battle.advance().unwrap() else {
         panic!("action did not finish")
     };
@@ -52,21 +57,7 @@ fn a_taunt_on_the_main_line_does_not_hide_a_redirected_skill_target() {
     let mut hit = action("redirect", vec![damage(80., Target::AbilityTarget)]);
     hit.kind = ActionKind::Skill;
     s.allies[1].actions = vec![hit];
-    let taunt = timed_status(
-        &mut s,
-        "taunt",
-        StatusKind::Debuff,
-        2,
-        &[battle_core::modifiers::Property::ForcedTaunt],
-        None,
-        Target::EnemyAuraRecipients,
-    )
-    .unwrap();
-    s.mechanics.register_trigger(Trigger::new(
-        UnitId(2),
-        BattleEvent::BattleStart,
-        vec![taunt],
-    ));
+    taunt_party(&mut s, UnitId(2));
     check_choice(&s, UnitId(3));
 }
 
@@ -217,48 +208,355 @@ fn controlled_holder_and_own_basic_hit_the_redirected_formation() {
     }
 }
 
-#[test]
-fn automatic_blast_scores_each_attack_in_its_own_formation() {
-    let score = |weight| BlastScoring {
+fn health_score(weights: [u8; 3]) -> BlastScoring {
+    BlastScoring {
         element: battle_core::elements::Element::Ice,
         single: SingleAttackScoring::Health,
-        weights: [weight, 0, 0],
+        weights,
         prefer_lowest_hp: false,
+    }
+}
+
+fn scored_turn(redirect: ActionKind, basic_weight: u8, effect: Effect) -> Scenario {
+    let mut s = redirected_turn(redirect);
+    s.waves[0][1].initial_hp = 200.;
+    let mut skill = action("skill", vec![effect]);
+    skill.kind = ActionKind::Skill;
+    s.allies[1].actions = vec![
+        skill,
+        action("normal", vec![damage(10., Target::AbilityTarget)]),
+    ];
+    s.mechanics.break_blast_targets.insert(
+        UnitId(1),
+        [("normal".into(), health_score([basic_weight, 0, 0]))].into(),
+    );
+    s
+}
+
+fn blast_turn(redirect: ActionKind, basic: u8, skill: [u8; 3], bonus: f64) -> Scenario {
+    let mut s = scored_turn(redirect, basic, damage(80., Target::AbilityTarget));
+    s.mechanics
+        .break_blast_targets
+        .get_mut(&UnitId(1))
+        .unwrap()
+        .insert("skill".into(), health_score(skill));
+    let rule = AutoBlastAttack {
+        attack: "normal".into(),
+        by_sp: vec![bonus],
     };
+    s.mechanics
+        .auto_blast_attacks
+        .insert(UnitId(1), [("skill".into(), rule)].into());
+    s
+}
+
+#[test]
+fn automatic_blast_scores_each_attack_in_its_own_formation() {
     // 副阵列两成生命得 125 分，主阵列满血得 1.25 分。零权重固定得 100 分。
     for (redirect, basic_weight, bonus, main, side) in [
         (ActionKind::Skill, 0, 0., 1000., 120.),
-        (ActionKind::Skill, 0, -25., 1000., 120.),
+        (ActionKind::Skill, 0, -24., 1000., 120.),
+        (ActionKind::Skill, 0, -25., 990., 200.),
         (ActionKind::Skill, 0, -26., 990., 200.),
         (ActionKind::Basic, 100, 0., 1000., 190.),
     ] {
-        let mut s = redirected_turn(redirect);
-        s.waves[0][1].initial_hp = 200.;
-        let mut skill = action("blast", vec![damage(80., Target::AbilityTarget)]);
-        skill.kind = ActionKind::Skill;
-        s.allies[1].actions = vec![
-            skill,
-            action("normal", vec![damage(10., Target::AbilityTarget)]),
-        ];
-        s.mechanics.break_blast_targets.insert(
-            UnitId(1),
-            [
-                ("blast".into(), score(100)),
-                ("normal".into(), score(basic_weight)),
-            ]
-            .into(),
-        );
-        let rule = AutoBlastAttack {
-            attack: "normal".into(),
-            by_sp: vec![bonus],
-        };
-        s.mechanics
-            .auto_blast_attacks
-            .insert(UnitId(1), [("blast".into(), rule)].into());
+        let s = blast_turn(redirect, basic_weight, [100, 0, 0], bonus);
         let r = simulate(&s, 1).unwrap();
         close(state(&r, UnitId(3)).hp, side);
         close(state(&r, UnitId(2)).hp, main);
     }
+}
+
+fn append_detached_enemy(s: &mut Scenario, id: UnitId) {
+    s.mechanics.queue_capacity = None;
+    let reserve = s.mechanics.enemy_reserves.len();
+    s.waves[0].push(unit(id, 1.));
+    s.mechanics.enemy_reserves.insert(id, UnitId(2));
+    s.mechanics
+        .detached_formations
+        .get_mut(&UnitId(2))
+        .unwrap()
+        .members
+        .insert(id);
+    s.mechanics.triggers[0].effects.push(Effect::SummonEnemyAt {
+        reserve,
+        position: EnemyPlacement::Last,
+        inherit_hp: false,
+        delay_ratio: 1.,
+    });
+}
+
+fn add_detached_taunt(s: &mut Scenario) {
+    append_detached_enemy(s, UnitId(4));
+    taunt_party(s, UnitId(4));
+}
+
+fn taunt_party(s: &mut Scenario, source: UnitId) {
+    let taunt = timed_status(
+        s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[battle_core::modifiers::Property::ForcedTaunt],
+        None,
+        Target::EnemyAuraRecipients,
+    )
+    .unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(source, BattleEvent::BattleStart, vec![taunt]));
+}
+
+fn check_taunted_blast(mut s: Scenario, skill: UnitId, basic: UnitId, main_hp: f64) {
+    add_detached_taunt(&mut s);
+    for basic_first in [false, true] {
+        let targets = if basic_first {
+            s.allies[1].actions.swap(0, 1);
+            [basic, skill]
+        } else {
+            [skill, basic]
+        };
+        let mut battle = BattleSession::new(&s, 1).unwrap();
+        let (id, ops) = normal_turn(&mut battle);
+        assert_eq!(ops.len(), 2);
+        for (index, op) in ops.iter().enumerate() {
+            assert_eq!(op.action, index);
+            assert_eq!(
+                battle.legal_primary_targets(id, op).unwrap(),
+                [targets[index]]
+            );
+        }
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(2)).hp, main_hp);
+        close(state(&r, UnitId(3)).hp, 200.);
+        close(state(&r, UnitId(4)).hp, 1000.);
+    }
+}
+
+#[test]
+fn blast_compares_only_the_taunted_basic_target() {
+    let s = blast_turn(ActionKind::Basic, 100, [0; 3], 0.);
+    check_taunted_blast(s, UnitId(2), UnitId(4), 920.);
+}
+
+#[test]
+fn blast_scores_only_the_taunted_skill_target() {
+    let s = blast_turn(ActionKind::Skill, 0, [100, 0, 0], 0.);
+    check_taunted_blast(s, UnitId(4), UnitId(2), 990.);
+}
+
+#[test]
+fn taunted_blast_still_scores_both_neighbors() {
+    // 中间的嘲讽者有两个邻位，得 100 分。若漏算邻位则只有 10 分。
+    let mut s = blast_turn(ActionKind::Skill, 0, [0, 0, 100], 1.);
+    add_detached_taunt(&mut s);
+    append_detached_enemy(&mut s, UnitId(5));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(4)).hp, 920.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+}
+
+fn marked_turn(redirect: ActionKind, base: f64, marked: UnitId) -> Scenario {
+    let mut s = scored_turn(redirect, 100, damage(80., Target::AllEnemies));
+    let mark = war_buff(&mut s, "tag", &[]);
+    s.mechanics
+        .register_trigger(Trigger::new(marked, BattleEvent::BattleStart, vec![mark]));
+    let rule = AutoMarkedAttack {
+        attack: "normal".into(),
+        modifier: "tag".into(),
+        by_sp: vec![base],
+        by_count: vec![0., 200.],
+    };
+    s.mechanics
+        .auto_marked_attacks
+        .insert(UnitId(1), [("skill".into(), rule)].into());
+    s
+}
+
+#[test]
+fn marked_attack_compares_the_redirected_basic_and_its_taunt() {
+    let mut s = marked_turn(ActionKind::Basic, 100., UnitId(3));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 190.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+    add_detached_taunt(&mut s);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 920.);
+    close(state(&r, UnitId(4)).hp, 1000.);
+}
+
+#[test]
+fn marked_attack_counts_the_whole_destination_formation_only() {
+    for (marked, main, side, taunt) in [
+        (UnitId(2), 990., 200., 1000.),
+        (UnitId(3), 1000., 120., 920.),
+    ] {
+        let mut s = marked_turn(ActionKind::Skill, 0., marked);
+        add_detached_taunt(&mut s);
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(2)).hp, main);
+        close(state(&r, UnitId(3)).hp, side);
+        close(state(&r, UnitId(4)).hp, taunt);
+    }
+}
+
+fn healing_turn([empty, full]: [f64; 2]) -> Scenario {
+    let heal = Effect::Heal {
+        scale: Scale::Attack,
+        ratio: 0.,
+        flat: 50.,
+        target: Target::AbilityTarget,
+    };
+    let mut s = scored_turn(ActionKind::Basic, 100, heal);
+    s.allies[1].initial_hp = 700.;
+    s.mechanics
+        .ally_target_actions
+        .insert(UnitId(1), ["skill".into()].into());
+    let rule = AutoHeal::CompareAttack {
+        attack: "normal".into(),
+        curve: vec![(0., empty), (1., full)],
+    };
+    s.mechanics
+        .auto_healing
+        .insert(UnitId(1), [("skill".into(), rule)].into());
+    s
+}
+
+#[test]
+fn healing_compares_the_redirected_basic_and_its_taunt() {
+    let mut s = healing_turn([100.; 2]);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 190.);
+    close(state(&r, UnitId(1)).hp, 700.);
+    add_detached_taunt(&mut s);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 750.);
+    close(state(&r, UnitId(4)).hp, 1000.);
+}
+
+#[test]
+fn marked_area_counts_hits_outside_the_required_primary_mark() {
+    // 首次普攻给 3 号挂上主目标要求的 aim，4 号的 tag 仍为全体伤害加分。
+    let mut s = marked_turn(ActionKind::Skill, 0., UnitId(4));
+    append_detached_enemy(&mut s, UnitId(4));
+    s.mechanics
+        .detached_formations
+        .get_mut(&UnitId(2))
+        .unwrap()
+        .redirect
+        .push(ActionKind::Basic);
+    s.max_actions = 2;
+    let mut aim = war_buff(&mut s, "aim", &[]);
+    if let Effect::AddModifier { target, .. } = &mut aim {
+        *target = Target::AbilityTarget;
+    }
+    s.allies[1].actions[1].effects.push(aim);
+    s.allies[1].actions[0]
+        .effects
+        .push(damage(1., Target::AbilityTarget));
+    s.mechanics
+        .required_enemy_marks
+        .insert(UnitId(1), [("skill".into(), "aim".into())].into());
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 109.);
+    close(state(&r, UnitId(4)).hp, 920.);
+}
+
+#[test]
+fn targeted_healing_scores_only_eligible_allies() {
+    // 本人七成生命可得 150 分，唯一能选的队友满血得零分，普攻 125 分。
+    let mut s = healing_turn([500., 0.]);
+    let rule = AllyActionRule {
+        other_character: true,
+        ..Default::default()
+    };
+    s.mechanics
+        .ally_action_rules
+        .insert(UnitId(1), [("skill".into(), rule)].into());
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 190.);
+}
+
+#[test]
+fn a_hidden_detached_enemy_cannot_supply_a_basic_or_area_score() {
+    for (redirect, main_hp) in [(ActionKind::Basic, 920.), (ActionKind::Skill, 990.)] {
+        let mut s = marked_turn(redirect, 100., UnitId(3));
+        let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(3),
+            BattleEvent::BattleStart,
+            vec![hide],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(2)).hp, main_hp);
+        close(state(&r, UnitId(3)).hp, 200.);
+    }
+}
+
+#[test]
+fn skill_prechecks_require_a_strict_win_against_a_legal_basic() {
+    // 副阵列普攻为 125 分。只差一个浮点步长时仍按实际大小比较。
+    let basic = 125_f64;
+    for (score, available, use_skill) in [
+        (f64::from_bits(basic.to_bits() - 1), true, false),
+        (basic, true, false),
+        (f64::from_bits(basic.to_bits() + 1), true, true),
+        (basic, false, true),
+    ] {
+        for mut s in [
+            blast_turn(ActionKind::Basic, 100, [0; 3], score - 100.),
+            marked_turn(ActionKind::Basic, score, UnitId(3)),
+            healing_turn([score; 2]),
+        ] {
+            if !available {
+                s.allies[1].actions[1].energy_cost = 1.;
+            }
+            s.allies[1].actions[0].energy_gain = 1.;
+            for basic_first in [false, true] {
+                if basic_first {
+                    s.allies[1].actions.swap(0, 1);
+                }
+                let r = simulate(&s, 1).unwrap();
+                close(state(&r, UnitId(3)).hp, if use_skill { 200. } else { 190. });
+                close(state(&r, UnitId(1)).energy, if use_skill { 1. } else { 0. });
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unregistered_or_unavailable_skill_keeps_the_first_basic() {
+    let mut s = blast_turn(ActionKind::Basic, 100, [0; 3], 50.);
+    s.allies[1].actions.swap(0, 1);
+    s.allies[1].actions[1].energy_cost = 1.;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 190.);
+    s.allies[1].actions[1].energy_cost = 0.;
+    s.mechanics.auto_blast_attacks.clear();
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 190.);
+    s.allies[1].actions.swap(0, 1);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 920.);
+}
+
+#[test]
+fn a_dispelled_taunt_stops_restricting_the_next_precheck() {
+    let mut s = blast_turn(ActionKind::Basic, 100, [0; 3], 0.);
+    add_detached_taunt(&mut s);
+    s.max_actions = 2;
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::TurnEnd,
+        vec![Effect::Dispel {
+            kind: StatusKind::Debuff,
+            count: None,
+            target: Target::SelfUnit,
+        }],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 920.);
+    close(state(&r, UnitId(3)).hp, 190.);
+    close(state(&r, UnitId(4)).hp, 1000.);
 }
 
 #[test]
