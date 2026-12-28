@@ -98,7 +98,7 @@ impl Action {
         matches!(
             self.kind,
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-        ) && !reselects_enemy(self)
+        ) && next_turn_selection(&self.effects).is_none()
             && !self
                 .effects
                 .iter()
@@ -107,9 +107,9 @@ impl Action {
     }
 }
 
-/// 回合动作顶层的选敌点要暂停施放，等待手动提交或自动选敌。
-fn reselects_enemy(action: &Action) -> bool {
-    action.effects.iter().any(|effect| {
+/// 返回回合动作下一次暂停选人的位置。此前的效果沿用本段主目标。
+fn next_turn_selection(effects: &[Effect]) -> Option<usize> {
+    effects.iter().position(|effect| {
         matches!(
             effect,
             Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
@@ -1351,7 +1351,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
         let breath = self.breath_sequence(actor, action);
-        if breath.is_none() && !reselects_enemy(skill) {
+        if breath.is_none() && next_turn_selection(&skill.effects).is_none() {
             return self.act(actor, action, mode, primary);
         }
         let point = if matches!(mode, CastMode::ExtraTurn(_)) {
@@ -1401,12 +1401,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor.index()].spec.actions.get(segment.action);
         let mut from = from;
-        while let Some(next) = skill.effects[from..].iter().position(|e| {
-            matches!(
-                e,
-                Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
-            )
-        }) {
+        while let Some(next) = next_turn_selection(&skill.effects[from..]) {
             let offset = from + next;
             let (prefix, following) = skill.effects[from..].split_at(next);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;

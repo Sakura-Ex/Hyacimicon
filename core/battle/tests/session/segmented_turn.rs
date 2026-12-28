@@ -162,11 +162,15 @@ fn scene(effects: Vec<Effect>) -> Scenario {
 }
 
 fn segment(session: &mut BattleSession<'_>) -> (u64, Operation) {
+    choice_at(session, DecisionPoint::SegmentTarget)
+}
+
+fn choice_at(session: &mut BattleSession<'_>, point: DecisionPoint) -> (u64, Operation) {
     loop {
         let BattleStep::Decision(d) = session.advance().unwrap() else {
-            panic!("missing segment");
+            panic!("missing {point:?} choice");
         };
-        if d.point == DecisionPoint::SegmentTarget {
+        if d.point == point {
             return (d.id, d.legal[0].clone());
         }
         let id = d.id;
@@ -206,19 +210,9 @@ fn enemy_segment_drops_initial_ally_weights_and_rejects_a_friendly_hit() {
         close(state(&auto, UnitId(1)).hp, 800.);
         let mut session = BattleSession::new(&s, 42).unwrap();
         if !preselected {
-            loop {
-                let BattleStep::Decision(d) = session.advance().unwrap() else {
-                    panic!("missing action");
-                };
-                let id = d.id;
-                if d.point == DecisionPoint::NormalTurn {
-                    let op = d.legal[0].clone();
-                    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [UnitId(0)]);
-                    session.submit_targeted(id, op, UnitId(0)).unwrap();
-                    break;
-                }
-                session.submit(id, None).unwrap();
-            }
+            let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+            assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [UnitId(0)]);
+            session.submit_targeted(id, op, UnitId(0)).unwrap();
         }
         let (id, op) = segment(&mut session);
         assert_eq!(
@@ -235,6 +229,28 @@ fn enemy_segment_drops_initial_ally_weights_and_rejects_a_friendly_hit() {
         close(state(&result, UnitId(0)).energy, 20.);
         close(state(&result, UnitId(2)).hp, 900.);
     }
+}
+
+#[test]
+fn manual_opening_and_next_segment_accept_independent_enemies() {
+    let mut s = scene(vec![
+        damage(10., Target::AbilityTarget),
+        select(),
+        damage(1., Target::AbilityTarget),
+    ]);
+    s.mechanics.triggers.clear();
+    let mut session = BattleSession::new(&s, 1).unwrap();
+    let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+    assert_eq!(
+        session.legal_primary_targets(id, &op).unwrap(),
+        [UnitId(1), UnitId(2)]
+    );
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
+    let (id, op) = segment(&mut session);
+    session.submit_targeted(id, op, UnitId(1)).unwrap();
+    let result = done(session);
+    close(state(&result, UnitId(1)).hp, 899.);
+    close(state(&result, UnitId(2)).hp, 990.);
 }
 
 #[test]

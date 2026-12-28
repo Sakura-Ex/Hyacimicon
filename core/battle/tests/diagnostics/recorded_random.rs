@@ -52,6 +52,55 @@ fn input_with_allies(effects: Vec<Effect>, teammates: Vec<Unit>) -> Scenario {
     input
 }
 
+fn controlled_strike(effects: Vec<Effect>) -> Scenario {
+    let mut s = input(effects);
+    let control = common::timed_status(
+        &mut s,
+        "control",
+        StatusKind::Control,
+        1,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.mechanics
+        .control_basics
+        .insert("cw/status/control".into());
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![control],
+    ));
+    s
+}
+
+#[test]
+fn controlled_split_replays_only_the_draws_used_by_each_segment() {
+    let mut s = controlled_strike(vec![
+        damage(10., Target::AbilityTarget),
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1., Target::AbilityTarget),
+    ]);
+    let script = |outcomes: Vec<Value>| json!({"schema_version":1,"steps":[skip()],"random_outcomes":outcomes});
+    let opening = draw(
+        Some(0),
+        "strike",
+        json!({"kind":"uniform_enemy","target":2}),
+    );
+    let report = run(&s, script(vec![opening]), 0).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(2), 10., false), (UnitId(1), 1., false)]
+    );
+
+    s.allies[0].actions[0].effects.remove(0);
+    let report = run(&s, script(vec![]), 0).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(1), 1., false)]);
+}
+
 #[test]
 fn control_chance_replay_checks_target_and_skips_certain_rolls() {
     let gate = |rate| Effect::Chance {

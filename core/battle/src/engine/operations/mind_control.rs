@@ -364,7 +364,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if candidates.as_mut_slice().is_empty() {
             return Ok(());
         }
-        let primary = if reselects_enemy(action) {
+        // 分段普攻在首次选人前用到主目标时，首击与普通受控普攻共用一次抽取。
+        let primary = if next_turn_selection(&action.effects)
+            .is_some_and(|end| !targets::has_bound_enemy_hit(&action.effects[..end], 0))
+        {
             None
         } else {
             Some(self.draw_target(

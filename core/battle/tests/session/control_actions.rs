@@ -243,6 +243,41 @@ fn control_without_legal_basic_spends_turn_and_conflicts_fail_at_binding() {
 }
 
 #[test]
+fn controlled_basic_draws_for_the_opening_hit_before_reselecting() {
+    let mut s = own_basic_scene();
+    s.waves[0][0].initial_hp = 500.;
+    s.allies[0].actions[2].effects = vec![
+        damage(10., Target::AbilityTarget),
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1., Target::AbilityTarget),
+    ];
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, CASTER).hp, 499.);
+    close(state(&result, UnitId(3)).hp, 990.);
+}
+
+#[test]
+fn controlled_basic_without_an_opening_target_keeps_the_first_draw_for_the_segment() {
+    let mut s = own_basic_scene();
+    s.allies[0].actions[2].effects = vec![
+        Effect::Energy {
+            amount: 5.,
+            target: Target::SelfUnit,
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyRandomUniform,
+        },
+        damage(10., Target::AbilityTarget),
+    ];
+    let result = simulate(&s, 3).unwrap();
+    close(state(&result, ACTOR).energy, 27.);
+    close(state(&result, CASTER).hp, 1000.);
+    close(state(&result, UnitId(3)).hp, 990.);
+}
+
+#[test]
 fn controlled_segments_stay_automatic_after_dispel() {
     let mut s = own_basic_scene();
     let next = Effect::SelectNextEnemy {
