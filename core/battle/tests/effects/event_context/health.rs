@@ -273,3 +273,130 @@ fn negative_amounts_and_floor_are_rejected() {
             .contains("negative"));
     }
 }
+
+fn other_healing(s: &mut Scenario, amount: f64) -> Effect {
+    use battle_core::modifiers::{Property, PropertyChange};
+    let rule = war_buff(s, "incoming", &[]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("incoming")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::IncomingHealingFromOthers,
+            value: Expression::Constant { value: amount },
+        });
+    rule
+}
+
+#[test]
+fn incoming_from_others_applies_before_effective_healing_and_overflow() {
+    for (penalty, expected) in [(0.7, 30.), (0.9, 10.)] {
+        for (source, raw) in [(UnitId(0), 100.), (UnitId(1), expected)] {
+            let mut s = scene(vec![reward(0.)]);
+            let mark = other_healing(&mut s, -penalty);
+            s.allies[0].initial_hp = 995.;
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                BattleEvent::BattleStart,
+                vec![mark],
+            ));
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(UnitId(0).into()),
+                ..hook(
+                    source,
+                    BattleEvent::ActionStart,
+                    vec![heal(100., Target::EventSource)],
+                )
+            });
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(source.into()),
+                ..hook(
+                    UnitId(0),
+                    BattleEvent::Heal,
+                    vec![
+                        record("raw", EventValue::Healing),
+                        record("actual", EventValue::EffectiveHealing),
+                        record("extra", EventValue::Overhealing),
+                        reward(1.),
+                    ],
+                )
+            });
+            let r = simulate(&s, 42).unwrap();
+            let u = state(&r, UnitId(0));
+            close(u.hp, 1000.);
+            close(u.energy, 1.);
+            close(u.dynamic_values[&"raw".into()], raw);
+            close(u.dynamic_values[&"actual".into()], 5.);
+            close(u.dynamic_values[&"extra".into()], raw - 5.);
+        }
+    }
+}
+
+#[test]
+fn incoming_from_others_uses_the_selected_healers_owner_without_changing_the_heal_source() {
+    let sprite = UnitId(3);
+    let mut s = scene(vec![
+        Effect::SummonMemosprite { id: sprite },
+        Effect::HealBy {
+            healer: Target::OwnedMemosprite,
+            amount: Expression::Constant { value: 100. },
+            target: Target::AllAllies,
+        },
+    ]);
+    s.mechanics.memosprites.push(Memosprite {
+        owner: UnitId(0),
+        unit: unit(sprite, 1.),
+        position: BattlePosition::Beyond,
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    let mark = other_healing(&mut s, -0.7);
+    for u in &mut s.allies {
+        u.initial_hp = 500.;
+        s.mechanics.triggers.push(Trigger::new(
+            u.id,
+            BattleEvent::BattleStart,
+            vec![mark.clone()],
+        ));
+    }
+    s.mechanics.triggers.push(Trigger {
+        subject: Some(sprite.into()),
+        ..hook(UnitId(0), BattleEvent::Heal, vec![reward(1.)])
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).hp, 600.);
+    close(state(&r, UnitId(1)).hp, 530.);
+    close(state(&r, UnitId(0)).energy, 2.);
+}
+
+#[test]
+fn incoming_from_others_checks_current_reception_when_periodic_healing_ticks() {
+    use battle_core::modifiers::{Lifetime, Property, PropertyChange, TickUnit};
+    let mut s = scene(vec![reward(0.)]);
+    s.allies[0].initial_hp = 500.;
+    s.allies[0].stats.incoming_healing_bonus = 0.1;
+    s.allies[1].stats.healing_bonus = 0.2;
+    let mark = other_healing(&mut s, -0.7);
+    let mut hot = war_buff(&mut s, "regen", &[]);
+    let Effect::AddModifier { target, .. } = &mut hot else {
+        unreachable!()
+    };
+    *target = Target::AllyLowestHp;
+    let def = s.mechanics.modifier_definitions.get_mut("regen").unwrap();
+    def.properties.push(PropertyChange {
+        property: Property::PeriodicHealing,
+        value: Expression::Constant { value: 100. },
+    });
+    def.lifetime = Some(Lifetime {
+        event: BattleEvent::NormalTurnStartEnd,
+        unit: TickUnit::Owner,
+        ticks: 1,
+    });
+    s.mechanics.triggers = vec![
+        Trigger::new(UnitId(1), BattleEvent::BattleStart, vec![hot]),
+        Trigger::new(UnitId(0), BattleEvent::BattleStart, vec![mark]),
+    ];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).hp, 560.);
+}

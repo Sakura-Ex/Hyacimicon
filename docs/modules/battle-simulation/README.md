@@ -32,6 +32,8 @@
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。
 
+`Property::IncomingHealingFromOthers` 按本次来源修正受治疗量。自疗、忆灵或临时形态治疗自己的主人时沿用原受治疗量。其他来源的修正与通用受治疗量加成相加，持续治疗在每一跳读取。`HealBy` 使用指定的治疗者判断，事件仍指向该治疗者。见[来源、有效治疗及溢出测试](../../../core/battle/tests/effects/event_context/health.rs)。
+
 `Permission::ReceiveHealing` 受限时，统一治疗结算跳过本次回复、溢出转换和治疗事件。直接接收者和共享生命的实际持有者都要允许治疗。移除限制后，仍在生效的持续治疗从下一跳正常结算。
 
 状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换先安装并同步新实例，再结算旧实例的满血回能。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。
@@ -41,6 +43,8 @@
 ### 阵容身份与队伍资源
 
 [战斗身份](../../../core/battle/src/model/profiles.rs)通过 `Mechanics::battle_profiles` 按单位登记。建场时按每套动作表绑定强化普攻和施放目标，运行时直接读取动作槽中的分类。召唤物和心控另存无槽动作的分类。施放目标先查显式覆盖，再看友方单体绑定、直接攻击、团队支援与自身效果。复合技能和强化普攻由组装者补充明确的动作名。按命途统计参战角色时排除召唤物，按属性结算伤害时优先使用该实体自己的属性，未单独设置的忆灵可沿用主人的属性。
+
+`Effect::SkillPoints` 修改执行者一侧的战技点，`Effect::TeamSkillPoints` 可用 `TargetSide::Opposing` 修改对方余额。事件保留执行者为主体和来源。监听器用 `EventResourceInTeam` 判断变动的能量或战技点是否属于本方，用 `EventSourceInTeam` 判断执行者阵营。参战角色的回合消费只计入角色自己从本方余额实际支付的点数。见[资源事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
@@ -321,6 +325,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 
 ### 战斗中召唤敌方单位
+
+在场敌人可通过 `Effect::ShareHp` 将同伴的生命归入自己的血条。选择 `AllAllies` 可整组绑定，选择 `ContextTarget` 可配合 `WithTargets` 逐个筛选。加入时直接采用主体的当前生命、上限和可恢复上限，保留各自的站位、速度、韧性、状态和护盾。群攻击中多个成员时，每个命中各扣一次主体生命。转阶段、复活和最终退场沿用召唤部位的处理。跨阵营、嵌套组和具有独立阶段的成员会在绑定前报错。见[共享生命回归](../../../core/battle/tests/session/shared_hp.rs)。
 
 每波先排列正常敌人，再排列召唤预留单位。`replace_planned_enemies` 保留被替换的预留位置，清除旧单位的共享生命规则。`enemy_reserves` 将预留编号关联到同波召唤者，预留单位不参与开波、队列补位和全灭判定。`CanSummonEnemy` 同时检查在场人数、队列容量与空闲声明。
 

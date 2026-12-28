@@ -422,6 +422,10 @@ pub enum Effect {
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。
     Linked { event: LinkSignal },
+    /// 以执行者为主体，让选中的在场敌方同伴共用其生命，保留各自的阵位、行动轴和韧性。
+    /// 本人和已加入同组的成员可重复选中。跨阵营、嵌套组及有独立阶段的成员会报错。
+    /// 召唤时直接共享生命的部位可用 [`Mechanics::shared_hp_reserves`] 登记。
+    ShareHp { target: Target },
     /// 激活施放者空闲的敌人声明，距离为标准距离乘 delay_ratio。继承生命时同时复制当前值与上限。
     SummonEnemy {
         /// 选取离召唤者较近的一端，居中时靠后。关闭时总在末尾入场。
@@ -839,6 +843,14 @@ pub enum Effect {
     SetEnemyFormation { present: bool },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
+        amount: crate::expression::Expression,
+    },
+    /// 指定战技点余额所属的阵营。按该侧上限和余额截断，事件主体和来源仍为执行者。
+    /// 修改对方余额时，扣点不计入参战角色的回合消费。
+    TeamSkillPoints {
+        /// 相对于执行者的阵营。`Friendly` 与 [`Self::SkillPoints`] 相同。
+        side: TargetSide,
+        /// 在执行者上下文中求值，正整数恢复，负整数扣除，零跳过。
         amount: crate::expression::Expression,
     },
     /// 设置来源对共享战技点上限的非负整数加值。零表示撤销，同组只取最大值。
@@ -1396,6 +1408,8 @@ pub enum Condition {
         /// 最低实付点数，代付和免耗部分不计入。
         amount: u32,
     },
+    /// 当前能量或战技点事件涉及监听者所在阵营的资源，包括对方引起的变动。
+    EventResourceInTeam,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。

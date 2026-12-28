@@ -628,3 +628,110 @@ fn spending_from_an_empty_pool_overwrites_a_previous_result() {
     let r = simulate(&s, 1).unwrap();
     close(state(&r, UnitId(0)).dynamic_values[&"paid".into()], 0.);
 }
+
+#[test]
+fn opposing_points_keep_the_source_and_report_the_affected_team_and_actual_amount() {
+    let actor = UnitId(2);
+    for (initial, change, after, actual) in [
+        (3, 2., 5, 2.),
+        (4, 2., 5, 1.),
+        (5, 2., 5, 0.),
+        (3, -1., 2, 1.),
+        (0, -1., 0, 0.),
+    ] {
+        let mut s = scene(vec![reward(0.)]);
+        s.ally_skill_points.initial = initial;
+        s.enemy_skill_points.initial = 2;
+        let enemy = &mut s.waves[0][0];
+        enemy.stats.speed = 200.;
+        enemy.actions = vec![action(
+            "change",
+            vec![
+                Effect::TeamSkillPoints {
+                    side: TargetSide::Opposing,
+                    amount: num(change),
+                },
+                Effect::Conditional {
+                    condition: Condition::TurnRosterSpentAtLeast { amount: 1 },
+                    then_effects: vec![reward(10.)],
+                    else_effects: vec![],
+                },
+            ],
+        )];
+        let event = if change > 0. {
+            BattleEvent::SkillPointsGained
+        } else {
+            BattleEvent::SkillPointsSpent
+        };
+        s.mechanics.triggers = vec![
+            Trigger {
+                subject: Some(actor.into()),
+                ..hook(
+                    UnitId(0),
+                    event,
+                    vec![Effect::Conditional {
+                        condition: Condition::EventResourceInTeam,
+                        then_effects: vec![
+                            Effect::DynamicEnergy {
+                                target: Target::EventSource,
+                                amount: E::Event {
+                                    field: EventValue::ResourceAmount,
+                                },
+                            },
+                            reward(1.),
+                        ],
+                        else_effects: vec![],
+                    }],
+                )
+            },
+            hook(
+                actor,
+                event,
+                vec![Effect::Conditional {
+                    condition: Condition::EventResourceInTeam,
+                    then_effects: vec![reward(20.)],
+                    else_effects: vec![],
+                }],
+            ),
+            hook(
+                UnitId(1),
+                BattleEvent::SkillPointsRestored,
+                vec![record("requested", EventValue::ResourceAmount)],
+            ),
+        ];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!((r.ally_skill_points, r.enemy_skill_points), (after, 2));
+        close(state(&r, actor).energy, actual);
+        close(state(&r, UnitId(0)).energy, f64::from(actual > 0.));
+        let saved = &state(&r, UnitId(1)).dynamic_values;
+        assert_eq!(
+            saved.get(&"requested".into()).copied(),
+            (change > 0.).then_some(change)
+        );
+    }
+}
+
+#[test]
+fn draining_the_other_side_cannot_pay_for_a_roster_spend_condition() {
+    for (side, points, energy) in [
+        (TargetSide::Friendly, (2, 2), 1.),
+        (TargetSide::Opposing, (3, 1), 0.),
+    ] {
+        let mut s = scene(vec![
+            Effect::TeamSkillPoints {
+                side,
+                amount: num(-1.),
+            },
+            Effect::Conditional {
+                condition: Condition::TurnRosterSpentAtLeast { amount: 1 },
+                then_effects: vec![reward(1.)],
+                else_effects: vec![],
+            },
+        ]);
+        s.ally_skill_points.initial = 3;
+        s.enemy_skill_points.initial = 2;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!((r.ally_skill_points, r.enemy_skill_points), points);
+        close(state(&r, UnitId(0)).energy, energy);
+    }
+}

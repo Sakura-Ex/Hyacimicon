@@ -1679,6 +1679,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 actor,
                 (&action.id).into(),
                 f64::from(action.sp_gain),
+                TargetSide::Friendly,
                 resources::ResourceOrigin::Action,
             )?;
             if action.energy_gain != 0.0 && self.units[actor.index()].alive() {

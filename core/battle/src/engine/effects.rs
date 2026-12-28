@@ -813,6 +813,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 self.summon_enemy(actor, None, position, inherit_hp, delay_ratio)?;
             }
+            Effect::ShareHp { target } => {
+                let mut members = self.targets(actor, action, target)?;
+                self.share_hp(actor, members.as_mut_slice())?;
+            }
             Effect::SummonEnemyAt {
                 reserve,
                 position,
@@ -1709,12 +1713,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::SkillPointCapacity { group, ref amount } => {
                 self.set_capacity_bonus(actor, group, self.evaluate(actor, amount)?)?
             }
-            Effect::SkillPoints { ref amount } => {
+            Effect::SkillPoints { ref amount } | Effect::TeamSkillPoints { ref amount, .. } => {
+                let side = match *effect {
+                    Effect::TeamSkillPoints { side, .. } => side,
+                    _ => TargetSide::Friendly,
+                };
                 let points = self.evaluate(actor, amount)?;
                 self.change_points(
                     actor,
                     action,
                     points,
+                    side,
                     resources::ResourceOrigin::FixedEffect,
                 )?;
             }
