@@ -462,15 +462,16 @@ impl<F: DamageFormula> State<'_, F> {
                 .bound_target
                 .ok_or_else(|| "missing ability target".into()),
             Target::ContextTarget => self
-                .context_target
+                .target_context
+                .target
                 .ok_or_else(|| "missing context target".into()),
             _ => Err(format!("unsupported expression target {target:?}")),
         }
     }
 
     fn target_context_value(&self, field: TargetContextField) -> Result<f64, String> {
-        let target = self.context_target.ok_or("missing context target")?;
-        let frame = self.target_frame.ok_or("missing target context")?;
+        let target = self.target_context.target.ok_or("missing context target")?;
+        let frame = self.target_context.frame.ok_or("missing target context")?;
         Ok(match field {
             TargetContextField::TargetIndex => frame.target_index as f64,
             TargetContextField::HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,

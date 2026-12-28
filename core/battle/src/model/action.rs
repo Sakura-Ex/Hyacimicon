@@ -1239,7 +1239,7 @@ pub enum Effect {
         target: Target,
         /// 由组装方按技能限制列出的免拉条实例，连同其召唤物一起跳过。
         excluded: Vec<UnitId>,
-        /// 拉条成功后给主目标附加一层指定状态。
+        /// 拉条成功后给主目标附加一层指定状态。重选时按本次名单编号，直接引用 ContextTarget 时保留原序号。
         after: Option<String>,
     },
     /// 按角色选择一组行动条，立即调整剩余距离。

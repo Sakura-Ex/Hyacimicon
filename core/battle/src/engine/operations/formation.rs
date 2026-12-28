@@ -237,11 +237,12 @@ impl<F: DamageFormula> State<'_, F> {
             A::EventSplash => self.target_scope(self.event.target.filter(opposing), 1),
             A::ContextBlast | A::ContextSplash => {
                 let center = self
-                    .context_target
+                    .target_context
+                    .target
                     .filter(opposing)
                     .ok_or("context blast or splash requires an opposing context target")?;
                 let mut frame = self.target_scope(Some(center), 1);
-                if let Some(outer) = self.target_frame {
+                if let Some(outer) = self.target_context.frame {
                     if let Some(bounce) = outer.bounce.filter(|b| b.landing == center) {
                         frame.anchor = bounce.anchor;
                     } else if outer.primary == Some(center) {
@@ -259,7 +260,8 @@ impl<F: DamageFormula> State<'_, F> {
             }
             A::ContextAllyBlast => {
                 let center = self
-                    .context_target
+                    .target_context
+                    .target
                     .filter(|i| !opposing(i))
                     .ok_or("context ally blast requires a friendly context target")?;
                 self.target_scope(Some(center), 1)

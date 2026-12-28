@@ -67,15 +67,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (None, Some(i)) => self.ordered_target(i, None)?,
             (target, _) => target,
         };
-        let previous = std::mem::replace(&mut self.bound_target, primary);
         self.pending.active_effect = Some((actor, action));
-        let result = (|| {
-            if !self.inserted_effect_ready(actor, action, watched, primary)? {
+        let result = self.with_bound_target(primary, |state| {
+            if !state.inserted_effect_ready(actor, action, watched, primary)? {
                 return Ok(BattleEvent::InsertEffectsAbort);
             }
             let start = BattleEvent::InsertEffectsStart;
             trace!(
-                self,
+                state,
                 "insert_effect_start",
                 actor,
                 primary,
@@ -83,26 +82,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None,
                 None
             );
-            if self.listeners.observes(start) {
-                self.pending.starting_target = primary;
-                let notified = self.notify_insert_effect(start, actor, &skill.id, primary);
-                self.pending.starting_target = None;
+            if state.listeners.observes(start) {
+                state.pending.starting_target = primary;
+                let notified = state.notify_insert_effect(start, actor, &skill.id, primary);
+                state.pending.starting_target = None;
                 notified?;
-                if self.pending.active_effect != Some((actor, action))
-                    || !self.inserted_effect_ready(actor, action, watched, primary)?
+                if state.pending.active_effect != Some((actor, action))
+                    || !state.inserted_effect_ready(actor, action, watched, primary)?
                 {
                     return Ok(BattleEvent::InsertEffectsAbort);
                 }
             }
             if let Some(index) = watched {
-                self.record_resolution(Some(actor), &skill.id)?;
-                self.listeners.persistent[index].running = true;
+                state.record_resolution(Some(actor), &skill.id)?;
+                state.listeners.persistent[index].running = true;
             }
-            self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
+            state.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
             Ok::<_, String>(BattleEvent::InsertEffectsFinish)
-        })();
+        });
         self.pending.active_effect = None;
-        self.bound_target = previous;
         if let Some(index) = watched {
             self.listeners.persistent[index].running = false;
         }

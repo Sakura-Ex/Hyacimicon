@@ -45,13 +45,9 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         target: Option<UnitId>,
         effect: Effect,
     ) -> Result<(), String> {
-        let saved = self.bound_target;
-        if target.is_some() {
-            self.bound_target = target;
-        }
-        let result = self.apply_effects(actor, id.into(), &[effect]);
-        self.bound_target = saved;
-        result
+        self.with_bound_target(target.or(self.bound_target), |state| {
+            state.apply_effects(actor, id.into(), &[effect])
+        })
     }
     fn first(&mut self, actor: UnitId, id: &str, target: Target) -> Result<Option<UnitId>, String> {
         Ok(self.targets(actor, id.into(), target)?.next())

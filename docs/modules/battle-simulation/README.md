@@ -370,6 +370,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 行动条变更来源
 
+`AdvanceWithSummons` 在拉条成功后给各主人施加 `after` 状态。直接选用 `ContextTarget` 时保留当前目标的序号和中心。重新选择多人时，`TargetIndex` 按新名单从 1 开始，返回外层后恢复之前的目标和序号。见[选人和拉条回归](../../../core/battle/tests/effects/target_parameters.rs)。
+
 `Permission::ExternalAdvance` 拒绝其他单位发起的行动提前与立即就绪，保留本人提前。`ReceiveDelay` 拒绝行动延后。两者可以组合，解除后按当前距离继续结算。自然计时由原有时间轴权限控制。
 
 ### 终结技资源上限

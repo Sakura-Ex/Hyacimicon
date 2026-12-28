@@ -253,10 +253,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.draw_target(owner, id.into(), candidates, rng::TargetDraw::UniformEnemy)?
             }
         };
-        let previous = self.bound_target.replace(target);
-        let result = self.apply_control_status(owner, key);
-        self.bound_target = previous;
-        result?;
+        self.with_bound_target(Some(target), |state| state.apply_control_status(owner, key))?;
         if mutual
             && self.controlled_by(target, owner, mutual_id)
             && self.allows_advance(owner, Some(target))
@@ -287,10 +284,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             return Ok(());
         };
-        let previous = self.bound_target.replace(actor);
-        let result = self.apply_effects(owner, id.into(), &c.action.effects);
-        self.bound_target = previous;
-        result
+        self.with_bound_target(Some(actor), |state| {
+            state.apply_effects(owner, id.into(), &c.action.effects)
+        })
     }
 
     /// 互妨借用控制者面板，命中来源为受控怪。魅惑技能最后一段才引爆。

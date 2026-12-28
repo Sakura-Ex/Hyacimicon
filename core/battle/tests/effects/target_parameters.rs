@@ -314,3 +314,59 @@ fn nested_aoe_numbers_its_own_targets_then_restores_the_outer_slot() {
     close(state(&r, UnitId(2)).hp, 980.);
     close(state(&r, UnitId(2)).energy, 1.);
 }
+
+#[test]
+fn advance_marks_use_the_new_selection_then_return_to_the_outer_target() {
+    use battle_core::modifiers::{Property, PropertyChange};
+    let advance = Effect::AdvanceWithSummons {
+        target: Target::AllEnemies,
+        excluded: vec![],
+        after: Some("advanced".into()),
+    };
+    for nested in [true, false] {
+        let mut s = scene(vec![
+            if nested {
+                Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::Slot {
+                            row: BattleRow::Front,
+                            slot: 1,
+                        },
+                        ..TargetSelection::new(TargetSide::Opposing)
+                    },
+                    effects: vec![
+                        advance.clone(),
+                        Effect::DynamicEnergy {
+                            amount: context(C::TargetIndex),
+                            target: Target::ContextTarget,
+                        },
+                    ],
+                }
+            } else {
+                advance.clone()
+            },
+            damage(100., Target::AllEnemies),
+        ]);
+        s.mechanics.modifier_definitions.insert(
+            "advanced".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::Vulnerability,
+                    value: times(context(C::TargetIndex), 0.1),
+                }],
+            },
+        );
+        let result = simulate(&s, 42).unwrap();
+        // 新名单依次附加 10%、20%、30% 易伤。外层仅选中第二个敌人，序号为 1。
+        for (i, hp) in [(1, 390.), (2, 880.), (3, 670.)] {
+            close(state(&result, UnitId(i)).hp, hp);
+        }
+        close(
+            state(&result, UnitId(2)).energy,
+            if nested { 1. } else { 0. },
+        );
+    }
+}

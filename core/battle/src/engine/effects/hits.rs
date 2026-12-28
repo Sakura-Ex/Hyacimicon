@@ -214,7 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             &format!("damage_element_{}", element.name()),
             actor,
-            self.context_target,
+            self.target_context.target,
             Some(action.label()),
             None,
             None,

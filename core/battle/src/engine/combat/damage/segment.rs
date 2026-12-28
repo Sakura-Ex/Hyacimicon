@@ -2,19 +2,13 @@
 use super::{DamageOrigin, *};
 use crate::model::UnitId;
 
-#[derive(Clone, Copy)]
-struct HitScope {
-    target: Option<UnitId>,
-    frame: Option<state::TargetFrame>,
-}
-
 struct PlannedHit {
     actor: Source,
     victim: UnitId,
     hit: DamageResult,
     origin: DamageOrigin,
     dot_lives: Option<(UnitId, u8, u8)>,
-    scope: HitScope,
+    scope: state::TargetContext,
     damage: state::DamageContext,
     attack: Option<state::AttackSnapshot>,
 }
@@ -24,7 +18,7 @@ struct AppliedHit {
     context: EventContext,
     broken: Vec<shield::Layer>,
     zero: bool,
-    scope: HitScope,
+    scope: state::TargetContext,
 }
 
 #[derive(Default)]
@@ -49,18 +43,6 @@ impl<F: DamageFormula> State<'_, F> {
             shared,
             hits: Vec::new(),
         }
-    }
-
-    fn hit_scope(&self) -> HitScope {
-        HitScope {
-            target: self.context_target,
-            frame: self.target_frame,
-        }
-    }
-
-    fn restore_hit_scope(&mut self, scope: HitScope) {
-        self.context_target = scope.target;
-        self.target_frame = scope.frame;
     }
 
     pub(in crate::engine) fn direct_hit(
@@ -129,7 +111,7 @@ impl<F: DamageFormula> State<'_, F> {
             victim,
             hit,
             origin,
-            scope: self.hit_scope(),
+            scope: self.target_context,
             damage: self.damage_context,
             attack: self.attack_snapshot(),
         });
@@ -144,10 +126,10 @@ impl<F: DamageFormula> State<'_, F> {
         if batch.hits.is_empty() {
             return Ok(());
         }
-        let scope = self.hit_scope();
+        let scope = self.target_context;
         let damage = self.damage_context;
         let result = self.apply_planned_hits(action, batch.hits);
-        self.restore_hit_scope(scope);
+        self.target_context = scope;
         self.damage_context = damage;
         result
     }
@@ -187,7 +169,7 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
             }
-            self.restore_hit_scope(plan.scope);
+            self.target_context = plan.scope;
             self.damage_context = plan.damage;
             let (mut context, broken) =
                 self.apply_hit(plan.actor, plan.victim, action, plan.hit, plan.origin)?;
@@ -213,13 +195,13 @@ impl<F: DamageFormula> State<'_, F> {
 
         self.damage_context = Default::default();
         for hit in &applied {
-            self.restore_hit_scope(hit.scope);
+            self.target_context = hit.scope;
             self.notify_loss(hit.victim, hit.context, action, &hit.broken, hit.zero)?;
         }
         // 同段已扣至零的目标仍可收到后续直接命中的 Hit，但只判一次濒死。
         let lethal = || applied.iter().filter(|hit| hit.zero);
         for hit in lethal() {
-            self.restore_hit_scope(hit.scope);
+            self.target_context = hit.scope;
             self.intercept_loss(
                 hit.victim,
                 EventContext {
@@ -230,12 +212,12 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
         }
         for hit in lethal() {
-            self.restore_hit_scope(hit.scope);
+            self.target_context = hit.scope;
             self.guard_loss(hit.victim, action)?;
         }
         self.finish_guard_window();
         for hit in lethal() {
-            self.restore_hit_scope(hit.scope);
+            self.target_context = hit.scope;
             self.finish_loss(
                 hit.victim,
                 EventContext {

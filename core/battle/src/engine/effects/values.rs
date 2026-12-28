@@ -126,7 +126,8 @@ impl<F: DamageFormula> State<'_, F> {
             Target::ActionCaster => self.action_caster(),
             Target::AbilityTarget => self.bound_target,
             Target::ContextTarget => Some(
-                self.context_target
+                self.target_context
+                    .target
                     .ok_or("context target check used outside a target scope")?,
             ),
             Target::EventSource => self.event.source.and_then(Source::unit),
@@ -151,7 +152,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let context = if *target == Target::ContextTarget {
             Some(
-                self.context_target
+                self.target_context
+                    .target
                     .ok_or("context target modifier check used outside a target scope")?,
             )
         } else {
@@ -423,7 +425,7 @@ impl<F: DamageFormula> State<'_, F> {
                 })
             }
             Condition::ContextTargetIsCharacter => self
-                .context_target
+                .target_context.target
                 .is_some_and(|i| self.is_participating_character(i)),
             Condition::EventTargetIsCharacter => self
                 .event
@@ -459,7 +461,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .target
                 .is_some_and(|i| self.units[i.index()].on_row(*row)),
             Condition::ContextTargetIsEventSource => {
-                let target = self.context_target.ok_or("missing scoped target")?;
+                let target = self.target_context.target.ok_or("missing scoped target")?;
                 self.event.source.and_then(Source::unit) == Some(target)
             }
             Condition::FrontHpAtMost { fraction } | Condition::LivingFrontHpAtMost { fraction } => {
@@ -604,7 +606,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Condition::ContextTargetHasWeakness { element } => {
                 let target = self
-                    .context_target
+                    .target_context.target
                     .ok_or("context target weakness used outside a target scope")?;
                 self.target_has_weakness(Some(target), *element, "context")?
             }

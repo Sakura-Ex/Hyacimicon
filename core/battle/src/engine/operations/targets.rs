@@ -265,7 +265,8 @@ impl<F: DamageFormula> State<'_, F> {
                 .filter(|&i| self.units[i.index()].alive()),
             Target::ContextTarget => {
                 let index = self
-                    .context_target
+                    .target_context
+                    .target
                     .ok_or("context target used outside a retarget scope")?;
                 self.units[index.index()].alive().then_some(index)
             }

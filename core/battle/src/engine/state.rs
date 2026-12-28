@@ -8,7 +8,7 @@ mod memosprites;
 mod scheduler;
 mod scope;
 pub(super) use scheduler::{Ability, PendingQueue};
-pub(super) use scope::DamageContext;
+pub(super) use scope::{DamageContext, TargetContext};
 mod status_links;
 use super::*;
 use field::FieldIndex;
@@ -935,9 +935,7 @@ pub(super) struct State<'a, F> {
     pub(super) segment: Option<operations::Segment>,
     /// Action 入口绑定的技能目标。
     pub(super) bound_target: Option<UnitId>,
-    /// 临时重选作用域中的目标。
-    pub(super) context_target: Option<UnitId>,
-    pub(super) target_frame: Option<TargetFrame>,
+    pub(super) target_context: TargetContext,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
     /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
@@ -1490,8 +1488,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             exhausted: false,
             segment: None,
             bound_target: None,
-            context_target: None,
-            target_frame: None,
+            target_context: Default::default(),
             attack_serial: 0,
             action_targets: Vec::new(),
             joint_damage: None,

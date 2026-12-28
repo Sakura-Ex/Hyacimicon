@@ -288,21 +288,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(super) fn with_target_scope<T>(
-        &mut self,
-        target: UnitId,
-        frame: state::TargetFrame,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let saved = self.context_target.replace(target);
-        let previous = self.target_frame.replace(frame);
-        let result = run(self);
-        self.target_frame = previous;
-        self.context_target = saved;
-        result
+    /// 显式引用当前目标时沿用选人序号和中心。重新选人时独立编号。
+    fn selected_frame(
+        &self,
+        selector: Target,
+        primary: Option<UnitId>,
+        target_index: usize,
+    ) -> state::TargetFrame {
+        let mut frame = self
+            .target_context
+            .frame
+            .filter(|_| selector == Target::ContextTarget)
+            .unwrap_or_else(|| self.target_scope(primary, target_index));
+        frame.from_primary |= selector == Target::AbilityTarget;
+        frame
     }
 
-    /// 显式引用当前目标时沿用选人序号和中心。重新选人时独立编号。
     pub(super) fn with_hit_context(
         &mut self,
         selector: Target,
@@ -312,11 +313,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         hit_index: usize,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        let mut frame = self
-            .target_frame
-            .filter(|_| selector == Target::ContextTarget)
-            .unwrap_or_else(|| self.target_scope(primary, target_index));
-        frame.from_primary |= selector == Target::AbilityTarget;
+        let mut frame = self.selected_frame(selector, primary, target_index);
         frame.hit_index = Some(hit_index);
         self.with_target_scope(target, frame, run)
     }
@@ -534,7 +531,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Target::SelfUnit => actor,
             Target::ActionCaster => self.action_caster()?,
             Target::EventTarget => self.event.target?,
-            Target::ContextTarget => self.context_target?,
+            Target::ContextTarget => self.target_context.target?,
             _ => return None,
         };
         (selected == recipient && self.units[recipient.index()].pending_zero).then_some(recipient)
@@ -1134,7 +1131,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 counts_as_hit,
             } => {
                 let actor = if from_context {
-                    self.context_target
+                    self.target_context
+                        .target
                         .ok_or("additional damage requires context target")?
                 } else {
                     actor
@@ -1836,7 +1834,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .as_deref()
                     .map(|name| self.modifier_index.required(name))
                     .transpose()?;
-                for recipient in self.targets(actor, action, target)? {
+                for (index, recipient) in self.targets(actor, action, target)?.enumerate() {
                     if excluded
                         .iter()
                         .any(|&id| id == self.units[recipient.index()].spec.rule_id)
@@ -1854,16 +1852,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }) else {
                         continue;
                     };
-                    let saved = self.context_target.replace(recipient);
-                    let result = self.add_modifier(
-                        actor,
-                        action,
-                        id,
-                        &crate::expression::Expression::Constant { value: 1. },
-                        Target::ContextTarget,
-                    );
-                    self.context_target = saved;
-                    result?;
+                    let frame = self.selected_frame(target, self.bound_target, index + 1);
+                    self.with_target_scope(recipient, frame, |state| {
+                        state.add_modifier(
+                            actor,
+                            action,
+                            id,
+                            &crate::expression::Expression::Constant { value: 1. },
+                            Target::ContextTarget,
+                        )
+                    })?;
                 }
             }
             Effect::AdvanceAxes {
@@ -1934,7 +1932,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if self.ensure_attack(actor, action)? {
                     let segment = self.begin_segment();
                     self.hit_targets::<true>(actor, action, target, 1, |state, batch| {
-                        let victim = state.context_target.ok_or("missing DOT attack target")?;
+                        let victim = state
+                            .target_context
+                            .target
+                            .ok_or("missing DOT attack target")?;
                         if !state.before_being_attacked(actor.into(), victim, action)? {
                             return Ok(());
                         }
@@ -2034,7 +2035,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 for (index, id) in targets.into_iter().enumerate() {
                     let frame = self
-                        .target_frame
+                        .target_context
+                        .frame
                         .filter(|_| target == Target::ContextTarget)
                         .unwrap_or_else(|| self.target_scope(self.bound_target, index));
                     self.with_target_scope(id, frame, |s| match effect {
@@ -2090,7 +2092,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
-                    let victim = state.context_target.ok_or("missing break damage target")?;
+                    let victim = state
+                        .target_context
+                        .target
+                        .ok_or("missing break damage target")?;
                     let ratio = state.evaluate(actor, ratio)?;
                     state.additional_break_damage(
                         actor,

@@ -284,22 +284,25 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         key: ModifierId,
     ) -> Result<(), String> {
-        let previous_target = self.context_target.replace(victim);
-        let previous_frame = self.target_frame.take();
-        let result = self.dispatch_event(
-            event,
-            Some(victim.into()),
-            Some(self.modifier_index[key].name.into()),
-            None,
-            EventContext {
-                source: Some(source.into()),
+        self.with_target_context(
+            state::TargetContext {
                 target: Some(victim),
-                change: EventResult::None,
+                frame: None,
             },
-        );
-        self.context_target = previous_target;
-        self.target_frame = previous_frame;
-        result
+            |state| {
+                state.dispatch_event(
+                    event,
+                    Some(victim.into()),
+                    Some(state.modifier_index[key].name.into()),
+                    None,
+                    EventContext {
+                        source: Some(source.into()),
+                        target: Some(victim),
+                        change: EventResult::None,
+                    },
+                )
+            },
+        )
     }
 
     fn resolve_dot_selection(
