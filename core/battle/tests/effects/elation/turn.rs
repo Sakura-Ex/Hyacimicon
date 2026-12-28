@@ -153,6 +153,99 @@ fn only_the_latest_request_from_the_same_source_keeps_its_credit() {
 }
 
 #[test]
+fn guard_spends_the_temporary_balance_before_stored_banger() {
+    // 20 点常驻加 20 点临时。分别消耗 12 点和 24 点，随后另获 4 点常驻。
+    for (amount, remaining, stored) in [(60., 28., 24.), (120., 16., 20.)] {
+        let mut s = turn();
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            BattleEvent::BattleStart,
+            vec![request(grant())],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            FOE,
+            BattleEvent::ExtraTurnStart,
+            vec![damage(amount, Target::AllEnemies)],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            BattleEvent::ExtraTurnEnd,
+            vec![
+                record(
+                    "closing",
+                    Expression::Field {
+                        field: FieldValue::Banger,
+                    },
+                ),
+                Effect::GainBanger { amount: 4. },
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, HOLDER).hp, 1000. - amount / 2.);
+        close(state(&r, ALLY).hp, 1000. - amount / 2.);
+        close(read(&r, "closing"), remaining);
+        close(read(&r, "banger"), stored);
+    }
+}
+
+#[test]
+fn revival_during_the_extra_turn_keeps_only_ordinary_resources() {
+    let mut s = turn();
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::BattleStart,
+        vec![request(grant())],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::ExtraTurnStart,
+        vec![
+            record(
+                "lent",
+                Expression::Field {
+                    field: FieldValue::Banger,
+                },
+            ),
+            Effect::GainPunchlines { amount: 2. },
+            Effect::SetHpFraction {
+                fraction: 0.,
+                target: Target::SelfUnit,
+            },
+        ],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::Revive,
+        vec![
+            record(
+                "on_revive",
+                Expression::Field {
+                    field: FieldValue::Banger,
+                },
+            ),
+            record(
+                "team",
+                Expression::Field {
+                    field: FieldValue::Punchlines,
+                },
+            ),
+        ],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, HOLDER).hp, 500.);
+    close(read(&r, "lent"), 40.);
+    close(read(&r, "on_revive"), 20.);
+    close(read(&r, "team"), 3.);
+    close(read(&r, "banger"), 20.);
+    close(read(&r, "points"), 3.);
+}
+
+#[test]
 fn invalid_credit_is_rejected_before_queueing() {
     let mut s = turn();
     s.mechanics.register_trigger(Trigger::new(

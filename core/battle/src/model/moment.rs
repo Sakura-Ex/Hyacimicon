@@ -5,6 +5,10 @@ pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
 pub(crate) const OPENING_BANGER: f64 = 20.;
 
 /// 将持有者的好活换算为全队共享的伤害抵挡量，按受击顺序扣除实际消耗。
+///
+/// 在 [Mechanics::banger_guards] 按友方实例登记。建场时要求已配置 [AhaMoment]，
+/// 两种上限和每点抵挡量均为有限正数，升格上限至少等于常态上限，抵挡比例在 0 到 1 之间。
+/// 多个提供者按编号递增，依次抵挡剩余伤害。临时好活的扣除顺序见 [ElationTurnBonus]。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -23,7 +27,43 @@ pub struct BangerGuard {
     pub scale_with_shield: bool,
 }
 
-/// 额外回合开始时借给队伍和行动者的资源，结算时优先扣除临时余额。
+/// [`RequestElationTurn`](crate::model::Effect::RequestElationTurn) 在额外回合开始前发放的临时资源。
+///
+/// 额度须为有限非负数，保留比例在 0 到 1 之间，默认均为零。消耗时先扣最近发放的临时额度。
+/// 若申请者在发放时已升格，结束监听完成后，队伍保留笑点，行动者保留好活。
+/// 各自保留量为实际授予量乘保留比例再减去已用量，最低为零。
+/// 行动者死亡或同一来源再次为其申请时，原额度立即撤销。
+///
+/// # 示例
+///
+/// 下例登记防护和收尾效果。建场还需配置 [AhaMoment] 与参演者。
+/// 每次整段时刻结束后，持有者申请一次带临时好活的额外回合。
+///
+/// ```
+/// use battle_core::model::{
+///     BangerGuard, BattleEvent, Effect, ElationTurnBonus, InsertActionPriority,
+///     Mechanics, Target, Trigger, UnitId,
+/// };
+///
+/// let mut rules = Mechanics::default();
+/// let owner = UnitId(0);
+/// rules.banger_guards.insert(owner, BangerGuard {
+///     max_banger: 40.,
+///     promoted_max_banger: 80.,
+///     value_per_banger: 5.,
+///     damage_ratio: 0.5,
+///     front_only: true,
+///     scale_with_shield: false,
+/// });
+/// let grant = Effect::RequestElationTurn {
+///     target: Target::SelfUnit,
+///     priority: InsertActionPriority::Normal,
+///     bonus: ElationTurnBonus { banger: 10., ..Default::default() },
+/// };
+/// rules.register_trigger(Trigger::new(owner, BattleEvent::AhaMomentEnd, vec![grant]));
+/// assert!(rules.banger_guards[&owner].front_only);
+/// assert_eq!(rules.triggers[0].event, BattleEvent::AhaMomentEnd);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
