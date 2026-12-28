@@ -571,6 +571,8 @@ impl<F: DamageFormula> State<'_, F> {
                     })
                 })
             }
+            Condition::EventResourceInTeam => matches!(self.event.change,
+                EventResult::Resource { side, .. } if side == self.side(actor)),
             Condition::EventSourceInTeam => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     !self.is_opening_event(i)

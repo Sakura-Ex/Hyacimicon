@@ -42,6 +42,8 @@
 
 [战斗身份](../../../core/battle/src/model/profiles.rs)通过 `Mechanics::battle_profiles` 按单位登记。建场时按每套动作表绑定强化普攻和施放目标，运行时直接读取动作槽中的分类。召唤物和心控另存无槽动作的分类。施放目标先查显式覆盖，再看友方单体绑定、直接攻击、团队支援与自身效果。复合技能和强化普攻由组装者补充明确的动作名。按命途统计参战角色时排除召唤物，按属性结算伤害时优先使用该实体自己的属性，未单独设置的忆灵可沿用主人的属性。
 
+`Effect::SkillPoints` 修改执行者一侧的战技点，`Effect::TeamSkillPoints` 可用 `TargetSide::Opposing` 修改对方余额。事件保留执行者为主体和来源。监听器用 `EventResourceInTeam` 判断变动的能量或战技点是否属于本方，用 `EventSourceInTeam` 判断执行者阵营。参战角色的回合消费只计入角色自己从本方余额实际支付的点数。见[资源事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
+
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
 按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。

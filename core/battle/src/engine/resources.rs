@@ -43,10 +43,33 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
+        self.resource_event_on(
+            event,
+            actor,
+            recipient,
+            action,
+            amount,
+            self.side(recipient),
+        )
+    }
+
+    /// 跨阵营效果将余额侧与事件主体分开。扣除对手余额不属于角色付款。
+    fn resource_event_on(
+        &mut self,
+        event: BattleEvent,
+        actor: UnitId,
+        recipient: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        amount: f64,
+        side: usize,
+    ) -> Result<(), String> {
         if amount == 0.0 {
             return Ok(());
         }
-        if event == BattleEvent::SkillPointsSpent && self.is_participating_character(actor) {
+        if event == BattleEvent::SkillPointsSpent
+            && side == self.side(actor)
+            && self.is_participating_character(actor)
+        {
             // 两种扣点入口均从 u8 余额取得实付整数。
             let spent = amount as u32;
             if let Some(turn) = self.extra_turns.last_mut() {
@@ -66,7 +89,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                change: EventResult::Resource(amount),
+                change: EventResult::Resource { amount, side },
             },
         )
     }
@@ -284,6 +307,7 @@ impl<F: DamageFormula> State<'_, F> {
             actor,
             action,
             f64::from(amount),
+            TargetSide::Friendly,
             ResourceOrigin::FixedEffect,
         )?;
         if overflow > 0 {
@@ -311,7 +335,13 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             self.write_dynamic_value(actor, actor, reserve, f64::from(saved - 1))?;
-            self.change_points(actor, action, 1., ResourceOrigin::FixedEffect)?;
+            self.change_points(
+                actor,
+                action,
+                1.,
+                TargetSide::Friendly,
+                ResourceOrigin::FixedEffect,
+            )?;
         }
         Ok(())
     }
@@ -321,6 +351,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         points: f64,
+        team: TargetSide,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
         if points == 0.0 {
@@ -329,7 +360,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !points.is_finite() || points.fract() != 0.0 {
             return Err("skill point change must be an integer".into());
         }
-        let side = self.side(actor);
+        let side = match team {
+            TargetSide::Friendly => self.side(actor),
+            TargetSide::Opposing => self.side(actor) ^ 1,
+        };
         let before = self.sp[side];
         self.sp[side] = (f64::from(before) + points).clamp(0.0, f64::from(self.sp_max(side))) as u8;
         let actual = f64::from(self.sp[side]) - f64::from(before);
@@ -349,14 +383,15 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             BattleEvent::SkillPointsSpent
         };
-        self.resource_event(event, actor, actor, action, actual.abs())?;
+        self.resource_event_on(event, actor, actor, action, actual.abs(), side)?;
         if points > 0. {
-            self.resource_event(
+            self.resource_event_on(
                 BattleEvent::SkillPointsRestored,
                 actor,
                 actor,
                 action,
                 points,
+                side,
             )?;
         }
         Ok(())

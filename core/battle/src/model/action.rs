@@ -844,6 +844,14 @@ pub enum Effect {
     SkillPoints {
         amount: crate::expression::Expression,
     },
+    /// 指定战技点余额所属的阵营。按该侧上限和余额截断，事件主体和来源仍为执行者。
+    /// 修改对方余额时，扣点不计入参战角色的回合消费。
+    TeamSkillPoints {
+        /// 相对于执行者的阵营。`Friendly` 与 [`Self::SkillPoints`] 相同。
+        side: TargetSide,
+        /// 在执行者上下文中求值，正整数恢复，负整数扣除，零跳过。
+        amount: crate::expression::Expression,
+    },
     /// 设置来源对共享战技点上限的非负整数加值。零表示撤销，同组只取最大值。
     SkillPointCapacity {
         group: u32,
@@ -1399,6 +1407,8 @@ pub enum Condition {
         /// 最低实付点数，代付和免耗部分不计入。
         amount: u32,
     },
+    /// 当前能量或战技点事件涉及监听者所在阵营的资源，包括对方引起的变动。
+    EventResourceInTeam,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。

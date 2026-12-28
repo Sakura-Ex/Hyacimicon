@@ -71,7 +71,10 @@ pub(in crate::engine) enum EventResult {
         defense_down: bool,
     },
     RemovedModifier(ModifierId),
-    Resource(f64),
+    Resource {
+        amount: f64,
+        side: usize,
+    },
     Punchlines {
         amount: f64,
         total: f64,
@@ -148,7 +151,7 @@ impl EventContext {
             (ToughnessLoss, _) => Ok(self.attack()?.toughness_loss),
             (
                 ResourceAmount,
-                EventResult::Resource(amount) | EventResult::Punchlines { amount, .. },
+                EventResult::Resource { amount, .. } | EventResult::Punchlines { amount, .. },
             ) => Ok(amount),
             (PunchlineTotal, EventResult::Punchlines { total, .. }) => Ok(total),
             (PunchlineTotal, _) => Err("event value requires punchline gain".into()),
