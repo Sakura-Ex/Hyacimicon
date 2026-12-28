@@ -26,6 +26,13 @@ impl ShieldBook {
         self.layers.iter().filter_map(|s| Some((s.source?, s.key?)))
     }
 
+    /// 逐层检查施加者，包含无编号的普通盾，不含无来源的开场盾。
+    pub(super) fn has_source(&self, source: UnitId) -> bool {
+        self.layers
+            .iter()
+            .any(|layer| layer.source == Some(source) && layer.amount > 0.)
+    }
+
     pub(super) fn has(&self, source: UnitId, key: u32) -> bool {
         self.keyed_layers().any(|pair| pair == (source, key))
     }

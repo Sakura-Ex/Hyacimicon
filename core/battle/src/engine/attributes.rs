@@ -707,6 +707,13 @@ impl<F: DamageFormula> State<'_, F> {
                         }
                         Property::ZeroDefense if value > 0. => return Ok(0.),
                         Property::DefenseAddedRatio => defense_ratio += value * stacks,
+                        Property::CritDamageWhileShieldedBySource => {
+                            let source = instance.state.source;
+                            if self.units[source.index()].alive() && unit.shields.has_source(source)
+                            {
+                                delta += value * stacks;
+                            }
+                        }
                         Property::OverflowCritDamage => {
                             if read == Read::Basic {
                                 continue;

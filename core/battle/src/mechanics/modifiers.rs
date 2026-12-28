@@ -327,6 +327,8 @@ pub enum Property {
     },
     /// 对暴击伤害加成作加法贡献。
     CritDamage,
+    /// 施加者在场且持有者仍有其护盾时提高暴击伤害。同源多层护盾只判定一次。
+    CritDamageWhileShieldedBySource,
     /// 暴击命中持有者时，与攻击者的暴击伤害加算。
     CritDamageTaken,
     /// 追加攻击命中时额外计入暴击伤害。
@@ -535,7 +537,9 @@ impl Property {
             }
             Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
-            Self::CritDamage | Self::OverflowCritDamage => Some(Attribute::CritDamage),
+            Self::CritDamage | Self::OverflowCritDamage | Self::CritDamageWhileShieldedBySource => {
+                Some(Attribute::CritDamage)
+            }
             _ => None,
         }
     }

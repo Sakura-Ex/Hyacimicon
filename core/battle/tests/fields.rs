@@ -337,3 +337,72 @@ fn banger_field_reads_the_current_owner_after_each_gain() {
     let result = simulate(&s, 1).unwrap();
     close(state(&result, a).energy, 15.);
 }
+
+#[test]
+fn shield_bonus_follows_the_last_layer_from_the_same_live_provider() {
+    use battle_core::mechanics::attributes::Read;
+    let (a, b, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(a, 1.), unit(b, 100.)],
+        vec![vec![unit(enemy, 1.)]],
+    );
+    s.max_actions = 3;
+    s.mechanics.modifier_definitions.insert(
+        "ward".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::CritDamageWhileShieldedBySource,
+                value: constant(0.4),
+            }],
+        },
+    );
+    let layer = |duration_turns| Effect::LayeredShield {
+        key: 7,
+        mode: ShieldMode::Replace,
+        amount: constant(12.),
+        max_total: constant(40.),
+        duration_turns,
+        target: Target::AllAllies,
+    };
+    let provider = vec![
+        Effect::AddModifier {
+            id: "ward".into(),
+            target: Target::AllAllies,
+            stacks: constant(1.),
+        },
+        layer(2),
+        Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 10.,
+            max_total: 100.,
+            duration_turns: 3,
+            target: Target::AllAllies,
+        },
+    ];
+    s.allies[1].actions[0].effects = vec![Effect::DynamicEnergy {
+        amount: X::Attribute {
+            stat: Attribute::CritDamage,
+            read: Read::Total,
+        },
+        target: Target::SelfUnit,
+    }];
+    for absent in [false, true] {
+        let mut effects = provider.clone();
+        if absent {
+            effects.push(Effect::ForceDefeatSelf);
+        }
+        s.mechanics.triggers = vec![
+            Trigger::new(a, BattleEvent::BattleStart, effects),
+            Trigger::new(b, BattleEvent::BattleStart, vec![layer(0)]),
+        ];
+        let result = simulate(&s, 1).unwrap();
+        let recipient = state(&result, b);
+        // Two layers, one unkeyed layer, then just the other provider's layer.
+        close(recipient.energy, if absent { 3. } else { 1.4 + 1.4 + 1. });
+        close(recipient.shield, 12.);
+    }
+}
