@@ -345,6 +345,49 @@ fn replacement_uses_the_vacated_slot_and_each_defeat_gets_a_new_identity() {
     );
 }
 
+#[cfg(feature = "diagnostics")]
+#[test]
+fn vacated_replacements_leave_only_the_current_life_in_formation() {
+    use battle_core::engine::{BattleSession, BattleStep};
+
+    for capacity in [Some(2), None] {
+        let mut s = reserve_scene();
+        s.mechanics.queue_capacity = capacity;
+        s.mechanics.enemy_phases.clear();
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(UnitId(2).into()),
+            ..Trigger::new(
+                UnitId(1),
+                BattleEvent::EnemyDefeated,
+                vec![deploy(0, EnemyPlacement::Vacated)],
+            )
+        });
+        s.max_av = 310.;
+        let mut session = BattleSession::new_player(&s, 7).unwrap();
+        for current in 2..=4 {
+            let BattleStep::Decision(d) = session.advance().unwrap() else {
+                panic!("expected a decision after enemy {current} entered");
+            };
+            let units = &d.observation.units;
+            assert_eq!(units.len(), current + 1);
+            for (id, unit) in units.iter().enumerate().skip(2) {
+                assert_eq!(unit.id, UnitId(id));
+                let slot = (id == current).then_some(BattlePosition::Line {
+                    row: BattleRow::Front,
+                    slot: 1,
+                });
+                assert_eq!(unit.alive, id == current);
+                assert_eq!(
+                    d.observation.unit_details[id].position, slot,
+                    "capacity {capacity:?}, enemy {id}"
+                );
+            }
+            let (id, choice) = (d.id, d.legal.first().cloned());
+            session.submit(id, choice).unwrap();
+        }
+    }
+}
+
 #[test]
 fn vacated_position_requires_a_departing_enemy() {
     let s = mixed_reserves(vec![deploy(0, EnemyPlacement::Vacated)]);

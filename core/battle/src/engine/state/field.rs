@@ -747,22 +747,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
     pub(in crate::engine) fn retire_enemies(&mut self) {
-        self.field.members.retain(|&i| {
-            let unit = &mut self.units[i.index()];
-            if unit.ally || unit.alive() {
-                return true;
+        let mut retired = false;
+        for &id in self.field.side(false) {
+            if !self.holds_enemy_instance(id) {
+                self.units[id.index()].position = None;
+                retired = true;
             }
-            unit.position = None;
-            false
-        });
-        self.field
-            .ultimates
-            .retain(|op| self.units[op.actor.index()].position.is_some());
-        self.field.axes.retain(|&i| {
-            let axis = &self.axes[i];
-            // 休眠轴仍属于场上的主人，补位后可以在原位置重新启用。
-            !axis.is_enemy(&self.units) || axis.owner_present(&self.units)
-        });
+        }
+        if !retired {
+            return;
+        }
+
+        let present = |id: UnitId| {
+            let unit = &self.units[id.index()];
+            unit.ally || unit.position.is_some()
+        };
+        self.field.members.retain(|&id| present(id));
+        self.field.ultimates.retain(|op| present(op.actor));
+        // 同刻就绪组也能直接参与调度。保留仍在场的休眠轴，清掉退场者的所有轴。
+        let keep_axis = |&i: &usize| match self.axes[i].kind {
+            AxisKind::Normal(id)
+            | AxisKind::Summon { owner: id, .. }
+            | AxisKind::Timer { owner: id, .. } => present(id),
+            AxisKind::Independent(_) | AxisKind::Countdown => true,
+        };
+        self.field.axes.retain(keep_axis);
+        self.ready_group.retain(keep_axis);
     }
 
     /// 使用装载时固定的实例区间。前一个回调即使打倒后续敌人，也不能抹去其入场事实。
@@ -777,19 +787,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 每次只补一批。补位事件可能再次击倒单位，调用方须先处理转阶段、亡语和全灭。
     pub(in crate::engine) fn refill_queue(&mut self) -> Result<bool, String> {
+        // 死亡回调可在原位召唤，旧实例可能已从队列槽消失。先按在场名单清退。
+        self.retire_enemies();
         if self.input.mechanics.queue_capacity.is_none() {
             return Ok(false);
         }
-        let mut retired = false;
         let previous = self.field.queue_next;
         let queue = self.input.regular_wave(0);
         for slot in 0..self.field.queue_slots.len() {
-            if self.field.queue_slots[slot].is_some_and(|i| self.units[i.index()].alive()) {
+            if self.field.queue_slots[slot].is_some_and(|i| self.occupies_enemy_slot(i)) {
                 continue;
-            }
-            if !retired && self.field.queue_slots[slot].is_some() {
-                self.retire_enemies();
-                retired = true;
             }
             self.field.queue_slots[slot] = None;
             if self.field.queue_next == queue.len() {
@@ -918,8 +925,12 @@ mod tests {
             [UnitId(0), UnitId(1), UnitId(4)]
         );
 
+        state.axes[3].remaining = 0.;
+        state.axes[4].remaining = 0.;
+        state.ready_group = vec![3, 4];
         state.units[2].hp = 0.;
         state.retire_enemies();
+        assert_eq!(state.ready_group, [4]);
         assert_eq!(state.spawn_enemy(enemy, 0).unwrap(), UnitId(3));
         assert_eq!(
             state.field.members(),
