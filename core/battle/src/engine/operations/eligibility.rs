@@ -61,12 +61,13 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         {
             return None;
         }
-        self.taunt_source()
+        self.taunt_sources().next()
     }
 
-    fn taunt_source(&self) -> Option<UnitId> {
+    /// 按状态顺序从后向前列出当前阵列可选的嘲讽来源。
+    fn taunt_sources(&self) -> impl Iterator<Item = UnitId> + '_ {
         let actor = &self.state.units[self.actor.index()];
-        actor.modifiers.instances.iter().rev().find_map(|m| {
+        actor.modifiers.instances.iter().rev().filter_map(move |m| {
             let source = m.state.source;
             (m.values
                 .iter()
@@ -85,12 +86,12 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             action.kind,
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
         ) || state.targets_allies(actor, id)
+            || !state.selection(actor, id).targets.taunt
         {
             return None;
         }
-        let source = self.taunt_source()?;
-        (state.primary_rule_matches(actor, id, source) && state.selection(actor, id).targets.taunt)
-            .then_some(source)
+        self.taunt_sources()
+            .find(|&source| state.primary_rule_matches(actor, id, source))
     }
 }
 

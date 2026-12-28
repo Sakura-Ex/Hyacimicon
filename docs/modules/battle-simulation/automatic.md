@@ -42,7 +42,7 @@
 
 条件可读取施放者的局部变量、目标韧性、有效弱点、击破状态与同排可选邻位数。`Unlocked` 同时检查个人锁韧和队伍锁韧。`OwnMark` 按 `enemy_target_modifiers` 指定的状态检查施放者来源。启用加分后，该标记由条件读取，所有合法中心都参与评分。独立的 `enemy_scores` 和 `strong_enemy_targets` 与这套加分互斥。
 
-强制嘲讽和手动绑定先确定合法目标。条件加分用于省略目标时的正式评分，选招预检继续使用原有基础评分。见[选敌合成测试](../../../core/battle/tests/session/automatic/enemy.rs)。
+手动和自动选择主目标时，按状态顺序从后向前检查强制嘲讽，选取当前动作可选的首个来源。动作要求 `required_enemy_marks` 时，跳过缺少施放者本人标记的来源。条件加分用于省略目标时的正式评分，选招预检继续使用原有基础评分。见[选敌合成测试](../../../core/battle/tests/session/automatic/enemy.rs)。
 
 ## 分段选敌
 

@@ -188,6 +188,60 @@ fn neighbor_bonus_uses_current_selectable_slots_and_yields_to_taunt() {
 }
 
 #[test]
+fn forced_taunt_uses_the_latest_source_eligible_for_each_action() {
+    let mut s = precheck::paired();
+    s.mechanics.break_blast_targets.clear();
+    s.waves[0].push(unit(UnitId(3), 1.));
+    s.mechanics
+        .required_enemy_marks
+        .insert(UnitId(0), [("strike".into(), "aim".into())].into());
+    let aim = damage_mark(&mut s, "aim", 0.);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                count: Some(2),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![aim],
+        }],
+    ));
+    let taunt = timed_status(
+        &mut s,
+        "force",
+        StatusKind::Debuff,
+        2,
+        &[Property::ForcedTaunt],
+        None,
+        Target::EnemyAuraRecipients,
+    )
+    .unwrap();
+    for source in [UnitId(2), UnitId(3)] {
+        s.mechanics.register_trigger(Trigger::new(
+            source,
+            BattleEvent::BattleStart,
+            vec![taunt.clone()],
+        ));
+    }
+
+    // 1、2 号有施放者的标记。3 号的嘲讽只对无需标记的战技生效。
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, ops) = turn(&mut session);
+    assert_eq!(
+        session.legal_primary_targets(id, &ops[0]).unwrap(),
+        [UnitId(2)]
+    );
+    assert_eq!(
+        session.legal_primary_targets(id, &ops[1]).unwrap(),
+        [UnitId(3)]
+    );
+    check_victim(&s, UnitId(2));
+    s.allies[0].actions.reverse();
+    check_victim(&s, UnitId(3));
+}
+
+#[test]
 fn automatic_bonus_checks_bindings_before_combat() {
     for (check, message) in [
         (OwnMark, "missing automatic target mark"),
