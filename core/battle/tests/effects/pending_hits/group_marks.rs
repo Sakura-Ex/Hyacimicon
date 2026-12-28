@@ -247,3 +247,29 @@ fn third_target_cannot_transfer_its_follow_up_to_another_sources_mark() {
         close(state(&r, OWNER).energy, 1.);
     }
 }
+
+#[test]
+fn active_dot_uses_its_own_alias_for_group_marks() {
+    for (original, energy) in [(AttackType::Dot, 11.), (AttackType::Direct, 1.)] {
+        let mut s = sharing_attack(false, FinalFormulaType::Default);
+        for profile in s.mechanics.element_profiles.values_mut() {
+            profile.damage_bonus.insert(Element::Wind, 0.);
+            profile.resistance.insert(Element::Wind, 0.);
+        }
+        s.allies[0].actions[0].effects = vec![Effect::WithAttackTypeAlias {
+            original,
+            regarded_as: AttackType::Insert,
+            effects: vec![Effect::DotAttack {
+                element: Element::Wind,
+                ratio: 1.,
+                target: Target::AllEnemies,
+            }],
+        }];
+        watch_marks(&mut s, OWNER, "share");
+        reward_follow_up(&mut s);
+        let r = simulate(&s, 42).unwrap();
+        // 普攻命中标记，持续伤害别名另计 10 点。整次攻击的追击奖励仍排除主动持续伤害。
+        close(state(&r, OWNER).energy, energy);
+        close(state(&r, HERO).energy, 12.);
+    }
+}

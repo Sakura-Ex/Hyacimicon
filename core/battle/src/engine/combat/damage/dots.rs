@@ -277,12 +277,13 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
-        let credit = tick
-            .attack_target
-            .map(|target| self.record_attack_recipient(source, victim, target));
         self.with_damage_context(
             state::DamageContext::new(Some(dot.element), AttackType::Dot),
             |state| {
+                // 分组标记按本次持续伤害的类别和别名登记，随后随原命中一起确认。
+                let credit = tick
+                    .attack_target
+                    .map(|target| state.record_attack_recipient(source, victim, target));
                 state.split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
                     Ok(calculate(state, target)?.amount)
                 })?;
