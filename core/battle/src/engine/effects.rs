@@ -555,11 +555,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             continue;
                         }
                         let source = self.attack_source(actor);
-                        if !self.before_being_attacked(source, victim, action, None)? {
+                        if !self.before_being_attacked(source, victim, action, None)?
+                            || !self.offer_guard_and_recheck(actor, victim, action, guard, None)?
+                        {
                             continue;
-                        }
-                        if guard == Some(victim) {
-                            self.offer_attack_guard(actor, action, victim)?;
                         }
                         let amount = if matches!(effect, Effect::FixedDamage { .. }) {
                             self.units[victim.index()].hp

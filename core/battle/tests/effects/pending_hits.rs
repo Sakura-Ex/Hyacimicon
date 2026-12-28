@@ -153,6 +153,79 @@ fn pre_hit_revival_stops_later_callbacks_until_the_next_hit() {
     }
 }
 
+fn check_true_damage_guard(hit: Effect, first_hp: f64) {
+    let (first, guarded, attacker) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut enemy = unit(attacker, 200.);
+    enemy.actions = vec![action("sweep", vec![hit])];
+    let mut s = scenario(vec![unit(first, 1.), unit(guarded, 1.)], vec![vec![enemy]]);
+    s.max_actions = 1;
+    s.mechanics.ally_positions = [0, 1]
+        .map(|slot| BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        })
+        .into();
+    // 第二人血量最低，护卫回调应能看到第一人已结算的命中。
+    s.allies[1].initial_hp = 60.;
+    s.mechanics.register_trigger(Trigger::new(
+        guarded,
+        BattleEvent::BeforeFrontCharacterDamage,
+        vec![record("prior_hits", EventValue::HitIndex)],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        attacker,
+        BattleEvent::AttackCompleted,
+        vec![
+            record("hits", EventValue::HitIndex),
+            record("targets", EventValue::TargetCount),
+        ],
+    ));
+    for (revive, hp, hits) in [(false, 0., 2.), (true, 500., 1.)] {
+        if revive {
+            s.allies[1].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+            s.mechanics.register_trigger(Trigger::new(
+                guarded,
+                BattleEvent::BeforeFrontCharacterDamage,
+                vec![Effect::ForceDefeatSelf],
+            ));
+        }
+        let r = simulate(&s, 42).unwrap();
+        let target = state(&r, guarded);
+        let values = &state(&r, attacker).dynamic_values;
+        close(state(&r, first).hp, first_hp);
+        close(target.dynamic_values[&"prior_hits".into()], 1.);
+        assert_eq!(target.revivals_left, 0);
+        close(target.hp, hp);
+        close(values[&"hits".into()], hits);
+        close(values[&"targets".into()], hits);
+    }
+}
+
+#[test]
+fn max_hp_true_damage_skips_the_life_revived_during_guard() {
+    check_true_damage_guard(
+        Effect::MaxHpTrueDamage {
+            ratio: 0.1,
+            target: Target::AllEnemies,
+        },
+        900.,
+    );
+}
+
+#[test]
+fn fixed_damage_skips_the_life_revived_during_guard() {
+    check_true_damage_guard(
+        Effect::FixedDamage {
+            target: Target::AllEnemies,
+        },
+        0.,
+    );
+}
+
 fn formula_hit(final_formula: FinalFormulaType, attack_type: AttackType, target: Target) -> Effect {
     Effect::FormulaDamage {
         scale: Scale::Attack,

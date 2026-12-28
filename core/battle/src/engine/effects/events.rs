@@ -127,15 +127,27 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.before_being_attacked(actor.into(), victim, action, Some(batch))? {
             return Ok(false);
         }
-        if guard == Some(victim) {
-            let life = self.damage_life(victim);
-            self.offer_attack_guard(actor, action, victim)?;
-            self.recheck_damage_batch(batch);
-            return Ok(
-                life.is_current(self) && (!self.is_linked_actor(actor) || self.can_act(actor))
-            );
+        self.offer_guard_and_recheck(actor, victim, action, guard, Some(batch))
+    }
+
+    /// 护卫回调后复查受击者和共生主体的生命。逐人结算的真伤没有待结算批次。
+    pub(super) fn offer_guard_and_recheck(
+        &mut self,
+        actor: UnitId,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        guard: Option<UnitId>,
+        batch: Option<&mut combat::DamageBatch>,
+    ) -> Result<bool, String> {
+        if guard != Some(victim) {
+            return Ok(true);
         }
-        Ok(true)
+        let life = self.damage_life(victim);
+        self.offer_attack_guard(actor, action, victim)?;
+        if let Some(batch) = batch {
+            self.recheck_damage_batch(batch);
+        }
+        Ok(life.is_current(self) && (!self.is_linked_actor(actor) || self.can_act(actor)))
     }
 
     /// 每次攻击前回调结束时复查受击者和共生主体，旧命中在生命切换处停止。
