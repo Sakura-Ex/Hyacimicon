@@ -470,6 +470,8 @@ impl<F: DamageFormula> State<'_, F> {
             self.attack.hit_shields.clear();
             self.attack.segment_targets = Some(segment);
         }
+        // 组末监听可以追加计作命中的伤害。把它归入整次攻击，并在下一组开始前取走。
+        self.attack.any_insert_hit |= std::mem::take(&mut self.attack.insert_hit);
         self.attack.blocked_targets.clear();
         Ok(())
     }

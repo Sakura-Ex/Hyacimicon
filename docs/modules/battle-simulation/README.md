@@ -445,7 +445,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 攻击收尾与触发次数
 
-`AttackIncludesFollowUp` 在整次攻击中累计已结算的追击。4.8 模拟中，三种直伤公式都按命中前回调结束时的攻击类别和别名判断。后续段取消仍保留前段的追击。主动持续伤害、分摊份额和未计作命中的附伤均不增加追击记录。见[追击收尾合成测试](../../../core/battle/tests/effects/pending_hits.rs)，实机时序待验证。
+`AttackIncludesFollowUp` 在整次攻击中累计已结算的追击。4.8 模拟中，三种直伤公式都按命中前回调结束时的攻击类别和别名判断。后续段取消仍保留前段的追击。在 `AfterAttack` 中结算且计作命中的附加追击伤害也计入本次 `AttackCompleted`，下一组独立判断。主动持续伤害、分摊份额和未计作命中的附伤均不增加追击记录。见[追击收尾合成测试](../../../core/battle/tests/effects/pending_hits.rs)，实机时序待验证。
 
 `GroupHitOwnedModifier` 在 `AfterAttack` 按状态、施加者和命中类别查询本组标记。同一击可以同时满足普通和追击条件。每次原命中按登记时的状态与别名分别判定，实际结算后才计入本组。主动持续伤害按 `Dot` 的别名登记分组标记，独立于整次攻击的追击奖励。复活或改绑生命池取消待结算的命中时，先前已结算的标记保留。见[分组标记合成测试](../../../core/battle/tests/effects/pending_hits/group_marks.rs)。
 

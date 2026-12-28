@@ -864,3 +864,44 @@ fn dot_attack_cancellation_drops_the_attack_registration() {
         assert_attack(&r, 0., 0.);
     }
 }
+
+#[test]
+fn counted_follow_up_damage_from_after_attack_reaches_attack_completed() {
+    for counts_as_hit in [false, true] {
+        for split in [false, true] {
+            let mut s = scene(false, vec![damage(5., Target::AllEnemies)]);
+            for id in [HERO, OWNER, PART] {
+                s.mechanics.element_profiles.insert(
+                    id,
+                    ElementProfile {
+                        damage_bonus: [(Element::Ice, 0.)].into(),
+                        resistance: [(Element::Ice, 0.)].into(),
+                    },
+                );
+            }
+            if split {
+                war_buff(&mut s, "share", &[]);
+                s.mechanics.damage_shares.insert("share".into(), 0.5);
+                s.mechanics.register_trigger(Trigger::new(
+                    OWNER,
+                    BattleEvent::BattleStart,
+                    vec![Effect::AddModifier {
+                        id: "share".into(),
+                        stacks: Expression::Constant { value: 1. },
+                        target: Target::AllAllies,
+                    }],
+                ));
+            }
+            s.mechanics.register_trigger(Trigger::new(
+                HERO,
+                BattleEvent::AfterAttack,
+                vec![additional_insert(counts_as_hit)],
+            ));
+            reward_follow_up(&mut s);
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, HERO).energy, if counts_as_hit { 50. } else { 0. });
+            close(state(&r, PART).hp, if split { 992.5 } else { 985. });
+            close(state(&r, OWNER).hp, if split { 977.5 } else { 985. });
+        }
+    }
+}
