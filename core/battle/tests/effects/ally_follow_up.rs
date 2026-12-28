@@ -604,25 +604,32 @@ mod recorded {
     }
 
     #[test]
-    fn a_single_chase_can_retarget_a_new_wave_or_a_refilled_slot() {
-        for queued in [false, true] {
-            let mut s = scene(vec![damage(1000., Target::AbilityTarget)]);
-            s.max_actions = 4;
-            if queued {
-                s.mechanics.queue_capacity = Some(2);
-            } else {
-                let next = s.waves[0].split_off(1);
-                s.waves.push(next);
-            }
-            // 首波末敌或首格敌人 A 阵亡。严格回放要求追击出队时重选新入场的 C。
-            let r = play(&s, Some(UnitId(2)), None, Some(UnitId(4)), 3).unwrap();
-            assert_eq!(r.actions, 2);
-            assert_eq!(r.waves_cleared, usize::from(!queued));
-            close(state(&r, UnitId(2)).hp, 0.);
-            close(state(&r, UnitId(3)).hp, 1000.);
-            close(state(&r, UnitId(4)).hp, 900.);
-            close(state(&r, UnitId(1)).energy, 30.);
-        }
+    fn a_refilled_slot_can_receive_a_queued_chase() {
+        let mut s = scene(vec![damage(1000., Target::AbilityTarget)]);
+        s.max_actions = 4;
+        s.mechanics.queue_capacity = Some(2);
+        let r = play(&s, Some(UnitId(2)), None, Some(UnitId(4)), 3).unwrap();
+        assert_eq!((r.actions, r.waves_cleared), (2, 0));
+        close(state(&r, UnitId(2)).hp, 0.);
+        close(state(&r, UnitId(3)).hp, 1000.);
+        close(state(&r, UnitId(4)).hp, 900.);
+        close(state(&r, UnitId(1)).energy, 30.);
+    }
+
+    #[test]
+    fn wave_change_cancels_the_chase_before_retargeting_or_payment() {
+        let mut s = scene(vec![damage(1000., Target::AbilityTarget)]);
+        s.max_actions = 4;
+        let next = s.waves[0].split_off(1);
+        s.waves.push(next);
+        let err = play(&s, Some(UnitId(2)), None, Some(UnitId(4)), 3).unwrap_err();
+        assert!(err.contains("unused random outcome"), "{err}");
+        let r = play(&s, Some(UnitId(2)), None, None, 2).unwrap();
+        assert_eq!((r.actions, r.waves_cleared), (1, 1));
+        close(state(&r, UnitId(2)).hp, 0.);
+        close(state(&r, UnitId(3)).hp, 1000.);
+        close(state(&r, UnitId(4)).hp, 1000.);
+        close(state(&r, UnitId(1)).energy, 50.);
     }
 
     #[test]

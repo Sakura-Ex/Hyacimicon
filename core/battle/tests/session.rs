@@ -20,6 +20,7 @@ mod segmented_turn;
 mod shared_hp;
 #[cfg(feature = "diagnostics")]
 mod stepping;
+mod wave_queue;
 
 #[cfg(feature = "diagnostics")]
 mod player;

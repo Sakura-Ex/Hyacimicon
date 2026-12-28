@@ -1500,10 +1500,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.phase = Phase::Boundary(window);
         let input = self.state.input;
         if status == FieldStatus::WaveCleared {
-            if self.state.wave == 0 {
-                self.state.expire_opening_battle_event();
-            }
             self.state.retire_enemies();
+            self.state.pending.clear_wave();
             self.state.wave += 1;
             let wave = input.regular_wave(self.state.wave);
             for (slot, u) in wave.iter().enumerate() {

@@ -1796,13 +1796,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.public_order.len()
     }
 
-    /// 首波结束时清除尚未执行的开场请求，保留其他已登记动作。
-    pub(super) fn expire_opening_battle_event(&mut self) {
-        if let Some((actor, _)) = &self.public_ids.opening {
-            self.pending.remove_actor(*actor);
-        }
-    }
-
     /// 开场事件的单次预登记请求仅能在首波执行。
     pub(super) fn can_execute_request(&self, actor: UnitId) -> bool {
         if self.is_opening_event(actor) {

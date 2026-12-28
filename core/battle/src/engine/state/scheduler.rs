@@ -146,6 +146,12 @@ impl PendingQueue {
         self.retain_units(|p| p.actor != actor || p.summon.is_some() || p.action.is_none());
     }
 
+    /// 换波时撤销旧波次尚未执行的插入行动和插入能力。新波次的入场请求从空队列开始。
+    pub(in crate::engine) fn clear_wave(&mut self) {
+        self.turns.clear();
+        self.abilities.clear();
+    }
+
     pub(in crate::engine) fn remove_actor(&mut self, actor: UnitId) {
         self.clear_inserts(actor);
         self.turns.retain(|(_, p)| p.actor != actor);

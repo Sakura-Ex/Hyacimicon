@@ -979,3 +979,25 @@ fn only_pending_resumptions_coalesce_and_immediate_commands_still_stack() {
         close(state(&r, UnitId(1)).hp, 880.);
     }
 }
+
+#[test]
+fn wave_change_clears_summon_commands_but_keeps_the_natural_axis() {
+    let mut s = opening_summon();
+    s.waves.push(vec![unit(UnitId(2), 1.)]);
+    s.mechanics.controlled_summons.insert("summon".into(), true);
+    s.allies[0].actions = vec![action(
+        "command",
+        vec![
+            Effect::ControlSummon {
+                id: "summon".into(),
+                active: true,
+                immediate: true,
+            },
+            Effect::ResumeSummon,
+            damage(1200., Target::AllEnemies),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!((r.actions, r.waves_cleared), (2, 1));
+    close(state(&r, UnitId(2)).hp, 960.);
+}
