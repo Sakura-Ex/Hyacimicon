@@ -102,6 +102,208 @@ fn recall_before_damage_cancels_the_pending_linked_hit_and_break() {
     }
 }
 
+fn fire_dot(target: Target) -> Effect {
+    Effect::DotAttack {
+        element: Element::Fire,
+        ratio: 1.,
+        target,
+    }
+}
+
+fn observe_dot_attack(s: &mut Scenario) {
+    use BattleEvent::{AttackCompleted, BattleStart, BeforeDotHit, DamageResolved};
+
+    let owner = UnitId(0);
+    let sprite = s.mechanics.memosprites[0].unit.id;
+    for id in (0..=sprite.index()).map(UnitId) {
+        s.mechanics.element_profiles.insert(
+            id,
+            ElementProfile {
+                damage_bonus: [(Element::Fire, 0.)].into(),
+                resistance: [(Element::Fire, 0.)].into(),
+            },
+        );
+    }
+    for enemy in &s.waves[0] {
+        s.mechanics
+            .natural_weaknesses
+            .insert(enemy.id, vec![Element::Ice]);
+    }
+    let hidden = Effect::SetHiddenWeakness {
+        element: Some(Element::Fire),
+        target: Target::AllEnemies,
+    };
+    let record = |key: &str, field| Effect::SetDynamicValue {
+        key: key.into(),
+        target: Target::SelfUnit,
+        value: Expression::Event { field },
+    };
+    let totals = vec![
+        record("hits", EventValue::HitIndex),
+        record("targets", EventValue::TargetCount),
+    ];
+    // 每次命中前回调给目标 1 点能量，每份实际伤害给主人 1 点能量。
+    s.mechanics.triggers.extend([
+        hook(owner, BattleStart, None, vec![hidden]),
+        hook(
+            owner,
+            BeforeDotHit,
+            None,
+            vec![energy(1., Target::EventTarget)],
+        ),
+        hook(
+            owner,
+            DamageResolved,
+            None,
+            vec![energy(1., Target::SelfUnit)],
+        ),
+        hook(owner, AttackCompleted, Some(sprite), totals),
+    ]);
+}
+
+fn assert_dot_totals(r: &BattleResult, hits: f64, resolved: f64) {
+    let owner = state(r, UnitId(0));
+    close(owner.energy, resolved);
+    close(owner.dynamic_values[&"hits".into()], hits);
+    close(owner.dynamic_values[&"targets".into()], hits);
+}
+
+#[test]
+fn recall_cancels_linked_dot_before_the_next_callback_or_damage() {
+    use BattleEvent::{AfterBeingAttacked, BeforeDamage, BeforeDotHit};
+    for (event, callbacks) in [(BeforeDamage, 0.), (BeforeDotHit, 1.)] {
+        for replace in [false, true] {
+            let mut s = joint(vec![linked(vec![fire_dot(Target::AbilityTarget)])]);
+            observe_dot_attack(&mut s);
+            let mut effects = vec![Effect::DismissMemosprite { id: UnitId(2) }];
+            if replace {
+                effects.push(summon());
+            }
+            let owner = UnitId(0);
+            s.mechanics.triggers.extend([
+                hook(owner, event, None, effects),
+                hook(
+                    owner,
+                    AfterBeingAttacked,
+                    None,
+                    vec![energy(1., Target::SelfUnit)],
+                ),
+            ]);
+            let r = simulate(&s, 42).unwrap();
+            assert!(!state(&r, UnitId(2)).alive);
+            assert_eq!(r.units.len(), if replace { 4 } else { 3 });
+            if replace {
+                assert!(state(&r, UnitId(3)).alive);
+            }
+            let enemy = state(&r, UnitId(1));
+            close(enemy.hp, 1000.);
+            close(enemy.energy, callbacks);
+            assert_eq!(
+                enemy.weaknesses.as_ref().unwrap().all,
+                [Element::Ice].into()
+            );
+            assert_dot_totals(&r, 0., 0.);
+        }
+    }
+}
+
+#[test]
+fn linked_dot_recall_keeps_only_prior_hits_and_their_shares() {
+    let sprite = UnitId(3);
+    let guard = UnitId(2);
+    let strike = linked_to(sprite, vec![fire_dot(Target::AllEnemies)]);
+    let mut s = joint_with_sprite(sprite, vec![strike]);
+    s.waves[0].push(unit(guard, 1.));
+    observe_dot_attack(&mut s);
+    war_buff(&mut s, "share", &[]);
+    s.mechanics.damage_shares.insert("share".into(), 0.5);
+    let share = Effect::AddModifier {
+        id: "share".into(),
+        target: Target::AllAllies,
+        stacks: Expression::Constant { value: 1. },
+    };
+    s.mechanics
+        .triggers
+        .push(hook(guard, BattleEvent::BattleStart, None, vec![share]));
+
+    // 首个目标的 10 点由两人均摊，第二个目标受击前召回时保留这两份伤害。
+    for (interrupted, hp, hits) in [(UnitId(1), 1000., 0.), (guard, 995., 1.)] {
+        let mut s = s.clone();
+        s.mechanics.triggers.push(hook(
+            UnitId(0),
+            BattleEvent::BeforeDotHit,
+            Some(interrupted),
+            vec![
+                Effect::DismissMemosprite { id: sprite },
+                Effect::SummonMemosprite { id: sprite },
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, sprite).alive);
+        assert!(state(&r, UnitId(4)).alive);
+        for id in [UnitId(1), guard] {
+            let enemy = state(&r, id);
+            close(enemy.hp, hp);
+            let visible = &enemy.weaknesses.as_ref().unwrap().all;
+            assert_eq!(
+                visible.contains(&Element::Fire),
+                id == UnitId(1) && interrupted == guard
+            );
+        }
+        close(state(&r, guard).energy, hits);
+        assert_dot_totals(&r, hits, 2. * hits);
+    }
+}
+
+#[test]
+fn a_new_linked_dot_uses_the_replacement_after_recall() {
+    let strike = linked(vec![fire_dot(Target::AbilityTarget)]);
+    let mut s = joint(vec![strike.clone(), strike]);
+    observe_dot_attack(&mut s);
+    let replace = vec![Effect::DismissMemosprite { id: UnitId(2) }, summon()];
+    s.mechanics.triggers.push(Trigger {
+        uses: 1,
+        ..hook(UnitId(0), BattleEvent::BeforeDamage, None, replace)
+    });
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::DamageResolved,
+        None,
+        vec![energy(1., Target::EventSource)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, UnitId(2)).alive);
+    close(state(&r, UnitId(3)).energy, 1.);
+    close(state(&r, UnitId(1)).hp, 990.);
+    close(state(&r, UnitId(1)).energy, 1.);
+    close(state(&r, UnitId(0)).energy, 1.);
+}
+
+#[test]
+fn the_sprites_own_dot_action_keeps_its_hit_after_recall() {
+    for event in [BattleEvent::BeforeDamage, BattleEvent::BeforeDotHit] {
+        let mut s = joint(vec![]);
+        s.max_actions = 1;
+        s.allies[0].stats.speed = 1.;
+        let sprite = &mut s.mechanics.memosprites[0].unit;
+        sprite.stats.speed = 200.;
+        sprite.actions = vec![action("own", vec![fire_dot(Target::AbilityTarget)])];
+        observe_dot_attack(&mut s);
+        let recall = Effect::DismissMemosprite { id: UnitId(2) };
+        s.mechanics
+            .triggers
+            .push(hook(UnitId(0), event, None, vec![recall]));
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, UnitId(2)).alive);
+        let enemy = state(&r, UnitId(1));
+        close(enemy.hp, 990.);
+        let visible = &enemy.weaknesses.as_ref().unwrap().all;
+        assert!(visible.contains(&Element::Fire));
+        close(enemy.energy, 1.);
+        assert_dot_totals(&r, 1., 1.);
+    }
+}
+
 #[test]
 fn recall_in_the_first_hit_does_not_pass_remaining_segments_to_a_replacement() {
     let mut fixed = damage(10., Target::AbilityTarget);

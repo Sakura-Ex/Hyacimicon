@@ -187,6 +187,11 @@ impl<F: DamageFormula> State<'_, F> {
         self.finish_damage_batch(action, batch)
     }
 
+    /// 主动持续伤害按联动出手的原实例复查行动权限，状态跳伤和引爆沿用来源快照。
+    fn linked_dot_interrupted(&self, source: UnitId, attack_target: Option<Target>) -> bool {
+        attack_target.is_some() && self.is_linked_actor(source) && !self.can_act(source)
+    }
+
     fn stage_instant_dot(
         &mut self,
         batch: &mut DamageBatch,
@@ -203,7 +208,8 @@ impl<F: DamageFormula> State<'_, F> {
             Some(AttackType::Dot),
             false,
             attack_target.is_some(),
-        )? {
+        )? || self.linked_dot_interrupted(source, attack_target)
+        {
             return Ok(());
         }
         self.stage_dot(
@@ -260,8 +266,10 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut hit = calculate(self, victim)?;
         hit.burn = tick.burn;
-        // 分摊前确认前置事件没有结束当前生命，避免旧伤害流入新生命或分摊者。
-        if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))? {
+        // 登记命中和分摊前再次确认目标生命与联动出手者。
+        if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))?
+            || self.linked_dot_interrupted(source, tick.attack_target)
+        {
             return Ok(());
         }
         let credit = tick

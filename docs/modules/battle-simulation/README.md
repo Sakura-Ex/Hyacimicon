@@ -168,6 +168,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 同一效果列表中相邻的 AttackInstance 与 LinkedAttackInstance 自动组成联合攻击。其他带联合标签的攻击可用 `Effect::JointAttack` 包住各次出手。伤害事件的 `EventFlag::JointAttack` 在范围内成立，逐目标累计跨出手者保留，嵌套监听独立。攻击编号、来源、每次攻击的收尾和整场实际伤害保持各自原有语义。参见[联合攻击用例](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)和[亡语用例](../../../core/battle/tests/effects/death_rattle.rs)。
 
+联动忆灵使用 `DotAttack` 时，引擎在 `BeforeDamage` 和 `BeforeDotHit` 回调结束后分别复查原实例的行动权限。若忆灵被召回或失去行动权限，跳过本击余下的回调、命中登记、伤害和分摊，目标的隐藏弱点保持原状。先前有效的命中和分摊保留。重召的忆灵可参与下一次联动攻击。见[联动中断测试](../../../core/battle/tests/timeline/memosprites/joint_attack/interruptions.rs)。
+
 ### 亡语与同阵营受击
 
 在本人 `DeathRattle` 中用 `RequestDeathRattle` 对仍可选中的击杀者反击。自爆等自行选择作用范围的动作使用 `RequestUntargetedDeathRattle`，引擎跳过主目标绑定，同阵营击杀也能触发。两种请求共用免费追击校验、亡语队列、行动额度和补位时序。
