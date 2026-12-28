@@ -185,12 +185,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.apply_effects(actor, name.into(), &event.effects)?;
                 return self.dispatch_source(BattleEvent::ActionEnd, source, name.into());
             }
-            IndependentAction::Moment => self.act_moment(axis),
+            IndependentAction::Moment => return self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
         }?;
-        // 本次拉条的优先级随独立轴重排结束，下次自然同刻按登记顺序行动。
+        self.reset_independent_axis(axis);
+        Ok(())
+    }
+
+    /// 全部施放及结束通知结清后才重排行动轴，下次自然同刻按登记顺序行动。
+    pub(super) fn reset_independent_axis(&mut self, axis: usize) {
         self.ready_group.retain(|&i| i != axis);
         self.axes[axis].remaining = DISTANCE;
-        Ok(())
     }
 }

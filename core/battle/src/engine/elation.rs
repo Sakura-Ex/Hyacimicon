@@ -257,6 +257,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(total),
             None
         );
+        if extra.is_none() {
+            self.reset_independent_axis(axis);
+        }
         Ok(())
     }
 

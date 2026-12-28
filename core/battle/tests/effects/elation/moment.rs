@@ -154,3 +154,45 @@ fn promoted_cast_keeps_its_finale_but_drops_the_next_request_on_wave_change() {
     close(state(&r, UnitId(3)).hp, 750.);
     assert_eq!(r.actions, 2);
 }
+
+#[test]
+fn resuming_a_moment_does_not_start_its_next_countdown_early() {
+    for extra in [false, true] {
+        for on_end in [false, true] {
+            let mut s = stage();
+            s.max_av = 80.;
+            s.max_actions = 5;
+            s.waves[0][0].stats.speed = 1.;
+            s.mechanics.aha_moment.as_mut().unwrap().speed = 200.;
+            s.allies[0].actions[1].effects = vec![damage(10., Target::AllEnemies)];
+            let advance = Effect::AdvanceMoment { fraction: 0.5 };
+            let mut second = vec![damage(10., Target::AllEnemies)];
+            if on_end {
+                s.mechanics.register_trigger(Trigger::new(
+                    HOLDER,
+                    BattleEvent::AhaMomentEnd,
+                    vec![advance],
+                ));
+            } else {
+                second.push(advance);
+            }
+            register_performer(&mut s, ALLY, second);
+            if extra {
+                s.mechanics.register_trigger(Trigger::new(
+                    HOLDER,
+                    BattleEvent::BattleStart,
+                    vec![Effect::ExtraMoment { punchlines: 8. }],
+                ));
+            }
+            // 常规时刻在 50 AV 行动。额外时刻提前常规轴，两次行动分别落在 25、75 AV。
+            let player = BattleSession::new_player(&s, 42)
+                .unwrap()
+                .run_with_choices(&mut || false, &mut |_, _| None)
+                .unwrap();
+            for r in [simulate(&s, 42).unwrap(), player] {
+                assert_eq!(r.actions, if extra { 3 } else { 1 });
+                close(state(&r, FOE).hp, if extra { 940. } else { 980. });
+            }
+        }
+    }
+}
