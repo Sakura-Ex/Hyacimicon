@@ -76,6 +76,87 @@ fn continuous_player_can_cancel_before_resuming_a_prepared_turn() {
     }
 }
 
+#[test]
+fn automatic_ultimates_obey_the_preparation_panel() {
+    use InputPermission::{Exclusive, HideCustom, Open};
+    for point in [DecisionPoint::NormalTurn, DecisionPoint::ExtraTurn] {
+        for (panel, hp, energy) in [
+            (Open, 900., 0.),
+            (Exclusive, 960., 100.),
+            (
+                HideCustom {
+                    registrant: Some(UnitId(0)),
+                },
+                960.,
+                100.,
+            ),
+        ] {
+            let mut s = preparation(point, panel);
+            s.max_actions = 1;
+            let mut ally = table().allies.remove(1);
+            ally.initial_energy = 0.;
+            s.allies.push(ally);
+            number_enemies(&mut s);
+            s.mechanics.automatic_allies.insert(UnitId(1));
+            s.allies[0].actions[0].effects.push(Effect::Energy {
+                target: Target::AllAllies,
+                amount: 100.,
+            });
+            let mut player = BattleSession::new_player(&s, 42).unwrap();
+            let turn = decision(&mut player, point);
+            player.submit(turn.id, Some(turn.legal[0].clone())).unwrap();
+            let r = finish(player);
+            assert_eq!((r.actions, r.ally_skill_points), (1, 0));
+            close(state(&r, UnitId(2)).hp, hp);
+            close(state(&r, UnitId(1)).energy, energy);
+        }
+    }
+}
+
+#[test]
+fn an_ultimate_only_window_keeps_the_prepared_turn() {
+    for permission in [InputPermission::Exclusive, InputPermission::Open] {
+        check_prepared_recharge(permission);
+    }
+}
+
+fn check_prepared_recharge(permission: InputPermission) {
+    let panel = InputPermission::HideCustom {
+        registrant: Some(UnitId(1)),
+    };
+    let mut s = preparation(DecisionPoint::NormalTurn, panel);
+    s.max_actions = 2;
+    s.allies.extend(table().allies.into_iter().skip(1));
+    number_enemies(&mut s);
+    s.allies[0].actions[1].kind = ActionKind::Skill;
+    s.allies[0].actions[1].sp_cost = 1;
+    s.allies[1].actions[1].sp_gain = 1;
+    s.mechanics
+        .action_input_permissions
+        .entry(UnitId(1))
+        .or_default()
+        .insert("ult".into(), permission);
+    let mut player = BattleSession::new_player(&s, 42).unwrap();
+    leave_insert(&mut player);
+    let turn = decision(&mut player, DecisionPoint::NormalTurn);
+    player.submit(turn.id, Some(turn.legal[0].clone())).unwrap();
+    leave_insert(&mut player);
+    let recharge = decision(&mut player, DecisionPoint::Insert);
+    assert_eq!(actor_ids(&recharge), [1]);
+    player
+        .submit_targeted(recharge.id, recharge.legal[0].clone(), UnitId(3))
+        .unwrap();
+    let resumed = decision(&mut player, DecisionPoint::NormalTurn);
+    assert_eq!(actor_ids(&resumed), [0]);
+    close(resumed.observation.units[3].hp, 900.);
+    let r = finish(player);
+    assert_eq!((r.actions, r.ally_skill_points), (2, 0));
+    close(state(&r, UnitId(0)).energy, 7.);
+    close(state(&r, UnitId(1)).energy, 0.);
+    close(state(&r, UnitId(2)).energy, 100.);
+    close(state(&r, UnitId(3)).hp, 860.);
+}
+
 fn assist_scene(point: DecisionPoint, panel: InputPermission, skill: InputPermission) -> Scenario {
     let mut s = preparation(point, panel);
     s.ally_skill_points.initial = 2;

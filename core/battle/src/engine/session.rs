@@ -1089,7 +1089,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             _ => None,
         };
         let mut permission = InputPermission::Open;
-        let mut preparation = InputPermission::Open;
+        let mut preparation = match &self.selected_action {
+            // 受控者选定动作时，自然回合已转入结算阶段。
+            Some(ResumeAction::Controlled(_, actor, _)) => {
+                self.state.preparation_permission(*actor)
+            }
+            _ => self.state.selection_permission(),
+        };
         let mut reserved = None;
         if let Some((actor, id)) = selected {
             let spec = &self.state.units[actor.index()].spec;
@@ -1097,15 +1103,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let selection = self.state.selection(actor, id);
             permission = selection.input_permission;
             // 新的准备输入可切换面板。最终施放时，助战也须遵守交出行动者的准备权限。
-            if matches!(
-                self.selected_action,
-                Some(ResumeAction::Turn(..) | ResumeAction::Controlled(..))
-            ) && (selection.preparation.is_none() || permission == InputPermission::Open)
-            {
-                let user = self
-                    .selecting_unit
-                    .ok_or("turn choice without a turn owner")?;
-                preparation = self.state.preparation_permission(user);
+            if selection.preparation.is_some() && permission != InputPermission::Open {
+                preparation = InputPermission::Open;
             }
             if kind == ActionKind::Ultimate {
                 reserved = Some(actor);
@@ -1118,16 +1117,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             let owner = self.state.units[actor.index()].spec.rule_id;
             permission = self.state.input.mechanics.input_permission(owner, action);
-            preparation = self.state.preparation_permission(*actor);
         }
         self.buffers
             .legal
-            .extend(self.state.player_ultimates().filter(|op| {
+            .extend(self.state.player_ultimates(preparation).filter(|op| {
                 let actor = self.state.runtime_actor_index(op.actor);
                 let registrant = self.state.units[actor.index()].spec.rule_id;
-                reserved != Some(actor)
-                    && permission.allows_registration(registrant)
-                    && preparation.allows_registration(registrant)
+                reserved != Some(actor) && permission.allows_registration(registrant)
             }));
         if self.buffers.legal.is_empty() {
             return Ok(false);
@@ -1183,9 +1179,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.enqueue_ultimate(op, target)?;
             if point == DecisionPoint::ExtraTurn
                 || (point == DecisionPoint::NormalTurn
-                    && self.selecting_unit.is_some_and(|i| {
-                        self.state.preparation_permission(i) != InputPermission::Open
-                    }))
+                    && self.state.selection_permission() != InputPermission::Open)
             {
                 return self.decide_or_pause(point, self.selecting_unit, false);
             }

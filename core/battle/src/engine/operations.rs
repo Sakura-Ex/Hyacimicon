@@ -1135,14 +1135,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let turns = actor
             .into_iter()
             .flat_map(move |i| self.turn_actions(i, point));
-        let ultimates = if point == DecisionPoint::ExtraTurn {
-            &[][..]
-        } else {
-            self.field.ultimates()
-        };
-        turns.chain(ultimates.iter().filter_map(move |op| {
+        let ultimates = (point != DecisionPoint::ExtraTurn)
+            .then(|| self.legal_ultimates(self.selection_permission()));
+        turns.chain(ultimates.into_iter().flatten())
+    }
+
+    /// 先按面板筛选，再分配自动和手动操作权。放弃插入后重查自动项也沿用此顺序。
+    fn legal_ultimates(
+        &self,
+        permission: InputPermission,
+    ) -> impl Iterator<Item = BoundOperation> + '_ {
+        self.field.ultimates().iter().filter_map(move |op| {
             let i = op.actor;
-            if !self.affordable(i, op.action, CastMode::Normal)
+            if !permission.allows_registration(self.units[i.index()].spec.rule_id)
+                || !self.affordable(i, op.action, CastMode::Normal)
                 || !self.can_act(i)
                 || self.pending.has_ultimate(i)
             {
@@ -1152,7 +1158,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 actor: i,
                 action: op.action,
             })
-        }))
+        })
     }
 
     pub(super) fn player_control(&self) -> bool {
@@ -1241,18 +1247,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         if point == DecisionPoint::ExtraTurn && self.player_control() && !legal.is_empty() {
-            legal.extend(self.player_ultimates());
-        }
-        if let Some(owner) = actor.filter(|_| self.player_control()) {
-            let permission = self.preparation_permission(owner);
-            if permission != InputPermission::Open {
-                legal.retain(|op| {
-                    let candidate = self.bound_operation(op.clone());
-                    let spec = &self.units[candidate.actor.index()].spec;
-                    spec.actions.get(candidate.action).kind != ActionKind::Ultimate
-                        || permission.allows_registration(spec.rule_id)
-                });
-            }
+            legal.extend(self.player_ultimates(self.selection_permission()));
         }
         // 通用会话保留空插入观测，玩家会话直接越过只能放弃的窗口。
         if legal.is_empty() && (self.player_control() || skipped || point != DecisionPoint::Insert)
@@ -1276,8 +1271,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    pub(super) fn player_ultimates(&self) -> impl Iterator<Item = Operation> + '_ {
-        self.legal_operations(DecisionPoint::Insert, None)
+    /// 只剩终结技时，公开窗口变为 Insert，选招权仍归原回合。嵌套回合单独使用自己的准备记录。
+    pub(super) fn selection_permission(&self) -> InputPermission {
+        if !self.player_control() || self.closing_extra_turn.is_some() {
+            return InputPermission::Open;
+        }
+        if let Some(turn) = self.extra_turns.last() {
+            return self.preparation_permission(turn.owner);
+        }
+        match self.turn {
+            Some(state::NaturalTurn::Selecting(axis)) => {
+                self.preparation_permission(self.axes[axis].unit())
+            }
+            _ => InputPermission::Open,
+        }
+    }
+
+    pub(super) fn player_ultimates(
+        &self,
+        permission: InputPermission,
+    ) -> impl Iterator<Item = Operation> + '_ {
+        self.legal_ultimates(permission)
             .filter(|op| !self.is_forced_operation(op))
             .map(|op| self.public_operation(op))
     }
