@@ -1720,12 +1720,36 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(false)
     }
 
+    /// 施放成功后允许登记。续放沿用已经消耗的时刻额度。
+    fn continue_moment(
+        &mut self,
+        paused: elation::PausedMoment,
+        automatic: bool,
+    ) -> Result<(), String> {
+        if paused.registration_pending
+            && self.state.can_start_action()
+            && self.pause_before_action(ResumeAction::Moment(paused.clone()), automatic)?
+        {
+            return Ok(());
+        }
+        self.state.resume_moment(paused)
+    }
+
     /// 行动后的公共边界。亡语、全灭检查、换波、回合收尾和插入按此顺序衔接。
     fn advance_boundary(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
         automatic: bool,
     ) -> Result<(), String> {
+        // 纯登记仍在同一次时刻内，亡语和空槽补位留到下一次战场结算。
+        if let Some(paused) = self
+            .state
+            .independents
+            .paused_moment
+            .take_if(|paused| !paused.field_update)
+        {
+            return self.continue_moment(paused, automatic);
+        }
         let before = self.state.actions;
         let status = self.settle_field(cancel)?;
         if status == FieldStatus::Finished {
@@ -1765,13 +1789,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         // 转阶段、换波和补位已经完成。续放属于已开始的行动，即使只剩最后一次额度也要结清。
         if let Some(paused) = self.state.independents.paused_moment.take() {
-            if paused.registration_pending
-                && self.state.can_start_action()
-                && self.pause_before_action(ResumeAction::Moment(paused.clone()), automatic)?
-            {
-                return Ok(());
-            }
-            return self.state.resume_moment(paused);
+            return self.continue_moment(paused, automatic);
         }
         if self.state.apply_ready_effects()?
             || self.notify_follow_up_recovery()?

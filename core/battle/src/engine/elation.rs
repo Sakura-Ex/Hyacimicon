@@ -25,7 +25,8 @@ pub(super) struct PausedMoment {
     next: usize,
     damage: f64,
     extra: Option<f64>,
-    field_update: bool,
+    /// 转阶段或清场后先更新战场，纯登记沿用当前在场单位。
+    pub(super) field_update: bool,
     pub(super) registration_pending: bool,
 }
 

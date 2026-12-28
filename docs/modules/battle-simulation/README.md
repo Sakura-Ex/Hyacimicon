@@ -44,6 +44,8 @@
 
 `BattleEvent::AhaMomentEnd` 每次共享时刻触发一次。跨波续放时先完成剩余欢愉技与压轴，再发放好活、结清本次笑点并补入下一轮笑点。常规时刻和额外时刻都派发这个全场事件。常规时刻在结束通知后重排行动轴。中途登记、分叉和换波续放沿用本次排期，额外时刻期间的提前仍可作用于常规轴。通过 `RequestElation` 单独施放欢愉技时，监听者按普通动作事件响应。见[跨波与单次施放测试](../../../core/battle/tests/effects/elation/moment.rs)。
 
+两次欢愉技之间若有敌人存活且无需转阶段，下一位参演者或压轴先出手，亡语和空槽补位留到下一次战场结算。玩家登记终结技、放弃登记和分叉都沿用这一顺序。需要转阶段或清场后仍有后备或下一波时，先结算战场再续放。
+
 ### 额外回合的临时笑点与好活
 
 `Effect::RequestElationTurn` 为选中的队友申请一次额外回合。可用笑点和好活在 `ExtraTurnStart` 前入账，直到 `ExtraTurnEnd` 监听结束。用 `FieldValue::Punchlines` 读取队伍余额，用 `FieldValue::Banger` 或 `Expression::TargetBanger` 读取本人或指定队友的余额。实际获得的好活受持有者上限约束。

@@ -1,5 +1,6 @@
 //! 共享时刻只在最后一次施放、好活发放和下一轮笑点入账后收尾。
 use super::*;
+use battle_core::{decision::DecisionPoint, engine::BattleStep};
 
 fn observe_end(s: &mut Scenario) {
     s.mechanics.register_trigger(Trigger::new(
@@ -51,6 +52,172 @@ fn resuming_on_the_next_wave_settles_a_single_moment() {
         // 常规时刻消耗 2 + 5 点，额外时刻保留余额。两者都为下一轮补入 2 点。
         close(read(&result, "available"), if extra { 9. } else { 2. });
         close(read(&result, "earned"), if extra { 32. } else { 27. });
+    }
+}
+
+fn opening_cast() -> Scenario {
+    let mut s = stage();
+    s.max_av = 60.;
+    s.max_actions = 5;
+    s.mechanics.aha_moment.as_mut().unwrap().speed = 200.;
+    s.waves[0][0].stats.speed = 1.;
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0].push(unit(UnitId(3), 1.));
+    s.allies[0].actions[1].effects = vec![damage(10., Target::AllEnemies)];
+    s
+}
+
+fn two_casts() -> Scenario {
+    let mut s = opening_cast();
+    register_performer(&mut s, ALLY, vec![damage(70., Target::AllEnemies)]);
+    s
+}
+
+fn without_ultimates(s: &Scenario) -> [BattleResult; 3] {
+    let normal = BattleSession::new(s, 42)
+        .unwrap()
+        .run_with_choices(&mut || false, &mut |point, legal| {
+            assert_eq!(point, DecisionPoint::Insert);
+            assert!(legal.is_empty());
+            None
+        })
+        .unwrap();
+    let mut player = BattleSession::new_player(s, 42).unwrap();
+    assert!(matches!(player.advance().unwrap(), BattleStep::Finished(_)));
+    [
+        simulate(s, 42).unwrap(),
+        normal,
+        player.into_result().unwrap(),
+    ]
+}
+
+#[test]
+fn only_a_cleared_field_needs_reinforcements_between_performers() {
+    let mut s = two_casts();
+    s.mechanics.queue_capacity = Some(2);
+    s.waves[0].push(unit(UnitId(4), 1.));
+    for (hp, reserve_hp) in [(5., 930.), (1000., 1000.)] {
+        s.waves[0][1].initial_hp = hp;
+        for result in without_ultimates(&s) {
+            assert_eq!(result.actions, 1);
+            close(state(&result, UnitId(4)).hp, reserve_hp);
+        }
+    }
+}
+
+#[test]
+fn phase_and_wave_changes_supply_targets_before_the_next_performer() {
+    for phase in [true, false] {
+        let mut s = two_casts();
+        let target = if phase {
+            s.mechanics.enemy_phases.insert(
+                FOE,
+                vec![EnemyPhase {
+                    max_hp: 1000.,
+                    ..Default::default()
+                }],
+            );
+            FOE
+        } else {
+            let next = s.waves[0].pop().unwrap();
+            s.waves.push(vec![next]);
+            UnitId(3)
+        };
+        for result in without_ultimates(&s) {
+            assert_eq!(result.actions, 1);
+            close(state(&result, target).hp, 930.);
+        }
+    }
+}
+
+#[test]
+fn death_rattles_wait_for_the_next_performer_while_an_enemy_survives() {
+    let mut s = two_casts();
+    s.allies[1].initial_hp = 5.;
+    s.waves[0][0].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("rattle", vec![damage(10., Target::AllEnemies)])
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(FOE.into()),
+        uses: 1,
+        ..Trigger::new(
+            FOE,
+            BattleEvent::DeathRattle,
+            vec![Effect::RequestUntargetedDeathRattle {
+                action: "rattle".into(),
+            }],
+        )
+    });
+    for result in without_ultimates(&s) {
+        assert_eq!(result.actions, 2);
+        close(state(&result, ALLY).hp, 0.);
+        close(state(&result, UnitId(3)).hp, 920.);
+    }
+}
+
+#[test]
+fn registration_before_the_finale_preserves_the_field_in_forks() {
+    let mut s = opening_cast();
+    promotion(&mut s);
+    s.allies[1].actions[1].effects = vec![damage(70., Target::AllEnemies)];
+    let middle = UnitId(2);
+    s.allies.push(unit(middle, 1.));
+    register_performer(
+        &mut s,
+        middle,
+        vec![
+            damage(10., Target::AllEnemies),
+            Effect::Energy {
+                amount: 100.,
+                target: Target::AllAllies,
+            },
+        ],
+    );
+    for ally in &mut s.allies[..2] {
+        ally.actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("ult", vec![damage(1., Target::AllEnemies)])
+        });
+    }
+    // 中间一击击倒首个敌人并开放两人的登记。后备应在压轴结束后才入场。
+    s.waves[0][0].initial_hp = 15.;
+    s.mechanics.queue_capacity = Some(2);
+    s.waves[0].push(unit(UnitId(5), 1.));
+    number_enemies(&mut s);
+    let mut player = BattleSession::new_player(&s, 42).unwrap();
+    let BattleStep::Decision(d) = player.advance().unwrap() else {
+        panic!("expected registration before the finale");
+    };
+    assert_eq!(d.point, DecisionPoint::Insert);
+    assert_eq!(d.legal.len(), 2);
+    let (id, first) = (d.id, d.legal[0].clone());
+    let mut declined = player.fork().unwrap();
+    declined.submit(id, None).unwrap();
+    player.submit(id, Some(first)).unwrap();
+    let BattleStep::Decision(next) = player.advance().unwrap() else {
+        panic!("expected the second registration");
+    };
+    assert_eq!(next.point, DecisionPoint::Insert);
+    assert_eq!(next.legal.len(), 1);
+    let mut cancelled = player.fork().unwrap();
+    let BattleStep::Finished(snapshot) = cancelled.advance_cancellable(&mut || true).unwrap()
+    else {
+        panic!("expected cancellation before the finale");
+    };
+    assert_eq!(snapshot.termination, Termination::Cancelled);
+    close(state(snapshot, UnitId(4)).hp, 980.);
+    assert!(snapshot.units.iter().all(|u| u.id != UnitId(5)));
+    for (session, actions, survivor_hp, reserve_hp) in
+        [(player, 2, 909., 999.), (declined, 1, 910., 1000.)]
+    {
+        let result = session
+            .run_with_choices(&mut || false, &mut |_, _| None)
+            .unwrap();
+        assert_eq!(result.actions, actions);
+        close(state(&result, UnitId(4)).hp, survivor_hp);
+        close(state(&result, UnitId(5)).hp, reserve_hp);
     }
 }
 
