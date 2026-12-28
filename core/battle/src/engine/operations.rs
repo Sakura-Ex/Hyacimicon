@@ -1592,6 +1592,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let offset = from + next;
             let (prefix, following) = skill.effects[from..].split_at(next);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
+            // 选人点即使因无人可选而跳过，也已离开受控首段。
+            self.controlled_opening_pending = false;
             let available = if let Effect::SelectNextEnemy { target } = skill.effects[offset] {
                 target.validate_segment_selector()?;
                 self.has_segment_target(actor)
@@ -1810,9 +1812,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
-        let segmented = action.next_target_segment(0).is_some()
+        let defer_primary = self.controlled_opening_pending
+            || action.next_target_segment(0).is_some()
             || slot.is_some_and(|id| self.charge_sequence(actor, id).is_some());
-        let primary_target = if segmented || mode == CastMode::UntargetedDeathRattle {
+        let primary_target = if defer_primary || mode == CastMode::UntargetedDeathRattle {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
             slot.and_then(|id| self.forced_action_primary(actor, id))
@@ -1841,7 +1844,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             definition: action,
         };
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
-        self.bound_target = if segmented
+        self.bound_target = if defer_primary
             || mode == CastMode::UntargetedDeathRattle
             || (mode.is_extra_skill() && primary_target.is_none())
             || (assist

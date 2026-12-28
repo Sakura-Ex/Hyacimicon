@@ -304,6 +304,15 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
+        if self.controlled_opening_pending
+            && self.event_depth == 0
+            && matches!(
+                target,
+                Target::AbilityTarget | Target::AbilityTargetMemosprite
+            )
+        {
+            self.bind_controlled_primary(actor, action)?;
+        }
         let side = self.units[actor.index()].ally;
         let selected = match target {
             Target::ParticipantRoster => {
@@ -468,15 +477,23 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
 
 /// 受控首击只检查正在执行的节点。子效果通过条件和概率检查后各自进入执行器。
 pub(super) fn uses_primary_now(effect: &Effect) -> bool {
-    // 显式攻击在执行子效果前预告可确定的落点。选人点以后的命中另行绑定。
-    let effects = match effect {
+    // 攻击开始时只预告首个子效果已确定的主目标。前置效果可能选敌或改变嘲讽。
+    let current = match effect {
         Effect::AttackInstance { effects } | Effect::AttackSegment { effects } => {
-            &effects[..super::next_turn_selection(effects).unwrap_or(effects.len())]
+            let Some(first) = effects.first() else {
+                return false;
+            };
+            first
         }
-        _ => std::slice::from_ref(effect),
+        _ => effect,
     };
     let mut targets = EnemyTargets::default();
-    targets.visit(effects, Aim::Other, 0, Analysis::CurrentEffect);
+    targets.visit(
+        std::slice::from_ref(current),
+        Aim::Other,
+        0,
+        Analysis::CurrentEffect,
+    );
     targets.primary
 }
 

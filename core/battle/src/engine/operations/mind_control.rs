@@ -376,65 +376,59 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn force_basic(&mut self, actor: UnitId, id: ActionId, mode: CastMode) -> Result<(), String> {
-        let action = self.units[actor.index()].spec.actions.get(id);
-        let opening = next_turn_selection(&action.effects).map(|end| &action.effects[..end]);
-        if let Some(prefix) = opening.filter(|p| !p.first().is_some_and(targets::uses_primary_now))
+        // 施放时检查对手是否存在。回调和首段效果仍可能改变嘲讽与可选资格。
+        if self
+            .action_candidates(actor, id, !self.units[actor.index()].ally)
+            .next()
+            .is_none()
         {
-            // 首段的条件、次数和概率由效果执行器判定。即使没有首击也须有合法对手。
-            if self
-                .action_candidates(actor, id, !self.units[actor.index()].ally)
-                .next()
-                .is_none()
-            {
-                return Ok(());
-            }
-            let forced = self.forced_action_primary(actor, id);
-            self.controlled_opening_remaining = if forced.is_none() { prefix.len() } else { 0 };
-            let result = self.act_turn(actor, id, mode, forced);
-            self.controlled_opening_remaining = 0;
-            return result;
-        }
-        let Some(target) = self.forced_or_random_enemy(actor, id)? else {
             return Ok(());
-        };
-        self.act_turn(actor, id, mode, Some(target))
+        }
+        self.controlled_opening_pending = true;
+        let result = self.act_turn(actor, id, mode, None);
+        self.controlled_opening_pending = false;
+        result
     }
 
-    /// 分支已经确定，在首个实际使用主目标的效果开始前绑定一次，后续命中共用。
-    pub(in crate::engine) fn apply_controlled_opening(
+    /// 嵌套分支里的选人点结束首段。攻击开始前先绑定已经确定的落点。
+    pub(in crate::engine) fn bind_controlled_opening(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         effect: &Effect,
+    ) -> Result<(), String> {
+        if matches!(
+            effect,
+            Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
+        ) && self.action_caster() == Some(actor)
+        {
+            self.controlled_opening_pending = false;
+        } else if targets::uses_primary_now(effect) {
+            self.bind_controlled_primary(actor, action)?;
+        }
+        Ok(())
+    }
+
+    /// 攻击预告与效果取目标共用一次绑定。监听器已经选敌时沿用它的选择。
+    pub(super) fn bind_controlled_primary(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         let Some(id) = self
             .current_action
             .filter(|a| a.actor == actor && action.action() == Some(a.definition.id.as_str()))
             .and_then(|a| a.slot)
         else {
-            return self.apply_effect_inner(actor, action, effect);
+            return Ok(());
         };
-        if matches!(
-            effect,
-            Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
-        ) {
-            self.controlled_opening_remaining = 0;
-        } else if targets::uses_primary_now(effect) {
-            self.controlled_opening_remaining = 0;
+        self.controlled_opening_pending = false;
+        if self.bound_target.is_none() {
             // 只有当前分支使用主目标时，整招的静态嘲讽标记可能为假。
-            self.bound_target = match self
-                .active_targets(actor)
-                .active_taunt_source()
-                .filter(|&i| self.primary_rule_matches(actor, id, i))
-            {
+            self.bound_target = match self.active_targets(actor).eligible_taunt_source(id) {
                 Some(source) => Some(source),
                 None => self.draw_action_enemy(actor, id)?,
             };
-        }
-        self.apply_effect_inner(actor, action, effect)?;
-        // 无人可选时执行器会跳过选人点，仍须在最后一个顶层效果返回时结束首段。
-        if self.effect_depth == 1 && self.controlled_opening_remaining > 0 {
-            self.controlled_opening_remaining -= 1;
         }
         Ok(())
     }

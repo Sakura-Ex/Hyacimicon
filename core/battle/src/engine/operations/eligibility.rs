@@ -90,8 +90,13 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         {
             return None;
         }
+        self.eligible_taunt_source(id)
+    }
+
+    /// 施放与受控首击都按当前动作的资格逐个检查嘲讽来源。
+    pub(super) fn eligible_taunt_source(&self, id: ActionId) -> Option<UnitId> {
         self.taunt_sources()
-            .find(|&source| state.primary_rule_matches(actor, id, source))
+            .find(|&source| self.state.primary_rule_matches(self.actor, id, source))
     }
 }
 

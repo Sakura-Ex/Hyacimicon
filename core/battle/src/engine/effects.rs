@@ -361,8 +361,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::WithDynamicScope { .. }
         );
         self.effect_step(affects_speed, |state| {
-            if state.controlled_opening_remaining > 0 && state.event_depth == 0 {
-                return state.apply_controlled_opening(actor, action, effect);
+            if state.controlled_opening_pending && state.event_depth == 0 {
+                state.bind_controlled_opening(actor, action, effect)?;
             }
             // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
             if state.attack.depth != state.event_depth

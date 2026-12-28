@@ -222,6 +222,10 @@ impl<F: DamageFormula> State<'_, F> {
             } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
                 targets::direct_attack_target(effect)
             {
+                // 预告只读取已绑定的主目标。分支内选敌后由实际命中通知。
+                if target == Target::AbilityTarget && self.bound_target.is_none() {
+                    continue;
+                }
                 self.targets(actor, action, target)?
             } else {
                 continue;
