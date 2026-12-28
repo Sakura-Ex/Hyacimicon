@@ -391,3 +391,77 @@ fn revival_penalty_rechecks_the_deadline_before_each_cast() {
         }
     }
 }
+
+#[test]
+fn a_copy_can_continue_the_turn_after_it_disables_the_original_skill() {
+    for request in [None, Some(None), Some(Some("setup"))] {
+        for (resume, limit, expected) in [(false, 3, 1), (true, 1, 1), (true, 3, 2)] {
+            let mut s = scenario(vec![unit(ACTOR, 100.)], vec![vec![unit(FIRST, 1.)]]);
+            s.max_av = if request.is_some() { 50. } else { 110. };
+            s.max_actions = limit;
+            s.ally_skill_points.initial = 1;
+            let stance = crate::common::war_buff(&mut s, "stance", &[]);
+            let mut mark = crate::common::war_buff(&mut s, "focus", &[]);
+            if let Effect::AddModifier { target, .. } = &mut mark {
+                *target = Target::AbilityTarget;
+            }
+            let mut setup = action("setup", vec![mark, stance]);
+            setup.kind = ActionKind::Skill;
+            setup.sp_cost = 1;
+            if resume {
+                setup.effects.push(Effect::ContinueTurn);
+            }
+            let mut hit = action("finish", vec![damage(10., Target::AbilityTarget)]);
+            hit.energy_gain = 30.;
+            s.allies[0].actions = vec![setup, hit];
+            let mut profile = BattleProfile::new(1, None, battle_core::elements::Element::Physical);
+            profile
+                .audiences
+                .insert("setup".into(), SkillAudience::Opponent);
+            s.mechanics.battle_profiles.insert(ACTOR, profile);
+            s.mechanics.action_modifier_requirements.insert(
+                ACTOR,
+                [
+                    ("setup".into(), ("stance".into(), false)),
+                    ("finish".into(), ("stance".into(), true)),
+                ]
+                .into(),
+            );
+            s.mechanics.register_trigger(Trigger {
+                action: Some("setup".into()),
+                uses: 1,
+                ..Trigger::new(
+                    ACTOR,
+                    BattleEvent::BeforeActionCopy,
+                    vec![Effect::CopyAction],
+                )
+            });
+            if let Some(name) = request {
+                s.mechanics.register_trigger(Trigger::new(
+                    ACTOR,
+                    BattleEvent::BattleStart,
+                    vec![Effect::Request {
+                        kind: RequestKind::ExtraTurn,
+                        action: name.map(str::to_owned),
+                        target: Target::SelfUnit,
+                    }],
+                ));
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(
+                r.actions, expected,
+                "{request:?}, resume={resume}, limit={limit}"
+            );
+            assert_eq!(r.ally_skill_points, 1);
+            assert!(state(&r, ACTOR).modifiers.iter().any(|m| m.id == "stance"));
+            close(
+                state(&r, ACTOR).energy,
+                if expected == 2 { 30. } else { 0. },
+            );
+            close(
+                state(&r, FIRST).hp,
+                if expected == 2 { 990. } else { 1000. },
+            );
+        }
+    }
+}

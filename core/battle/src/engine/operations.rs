@@ -1864,8 +1864,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.start_cast(copy, None, locked)?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
-                // 副本要求的续选不能越过原动作的取消边界。
-                self.continue_turn = false;
+                // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
+                self.continue_turn &= matches!(mode, CastMode::Normal | CastMode::ExtraTurn(_));
                 trace_target = locked;
             }
             if !self.revalidate_enemy_cast(&active, id, locked)? {
