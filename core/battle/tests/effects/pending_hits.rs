@@ -293,6 +293,68 @@ fn reviving_the_original_target_also_cancels_its_independent_guards_share() {
     assert!(ice_visible(&r, OWNER));
 }
 
+fn additional_insert(counts_as_hit: bool) -> Effect {
+    Effect::AdditionalDamage {
+        from_context: false,
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 10. },
+        element: DamageElement::Fixed {
+            element: Element::Ice,
+        },
+        attack_type: AttackType::Insert,
+        can_crit: false,
+        target: Target::AllEnemies,
+        counts_as_hit,
+    }
+}
+
+#[test]
+fn follow_up_reward_requires_a_surviving_counted_hit() {
+    for counts_as_hit in [true, false] {
+        for (shared, revive, prior_insert, hp, energy) in [
+            (true, true, false, 500., 11.),
+            (true, true, true, 500., 11.),
+            (true, false, false, 976., 23.),
+            (false, true, false, 500., 12.),
+        ] {
+            let mut s = sharing_attack(shared, FinalFormulaType::Default);
+            let mut first = strike_part(vec![damage(4., Target::ContextTarget)]);
+            if prior_insert {
+                first = Effect::WithAttackTypeAlias {
+                    original: AttackType::Direct,
+                    regarded_as: AttackType::Insert,
+                    effects: vec![first],
+                };
+            }
+            s.allies[0].actions[0].effects = vec![first, additional_insert(counts_as_hit)];
+            if revive {
+                revive_owner(&mut s);
+            }
+            s.mechanics.register_trigger(Trigger::new(
+                HERO,
+                BattleEvent::AttackCompleted,
+                vec![Effect::Conditional {
+                    condition: Condition::AttackIncludesFollowUp,
+                    then_effects: vec![reward(50.)],
+                    else_effects: vec![],
+                }],
+            ));
+            let r = simulate(&s, 0).unwrap();
+            assert_attack(&r, 1., 1.);
+            close(state(&r, OWNER).hp, hp);
+            // 共生主体复活时整段取消。独立部位仍然承担自己的 5 点伤害。
+            let valid = !shared || !revive;
+            let bonus = if prior_insert || (valid && counts_as_hit) {
+                50.
+            } else {
+                0.
+            };
+            close(state(&r, HERO).energy, energy + bonus);
+        }
+    }
+}
+
 fn add_other(s: &mut Scenario, position: EnemyPlacement) -> UnitId {
     let other = UnitId(3);
     s.waves[0].push(unit(other, 1.));

@@ -57,7 +57,6 @@ struct HitPrefix {
     hit_index: u32,
     targets: usize,
     group_targets: usize,
-    insert_hit: bool,
     original_hit: bool,
     group_primary_hit: Option<UnitId>,
     hit_modifiers: usize,
@@ -79,7 +78,6 @@ impl<F: DamageFormula> State<'_, F> {
             hit_index: snapshot.hit_index,
             targets: self.attack.targets.len(),
             group_targets: self.attack.segment_targets.as_ref().map_or(0, Vec::len),
-            insert_hit: self.attack.insert_hit,
             original_hit: self.attack.original_hit,
             group_primary_hit: self.attack.group_primary_hit,
             hit_modifiers: self.attack.hit_modifiers.len(),
@@ -309,9 +307,6 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if !self.attack.group_primary_hit.is_some_and(received) {
             self.attack.group_primary_hit = prefix.group_primary_hit;
-        }
-        if hits.is_empty() {
-            self.attack.insert_hit = prefix.insert_hit;
         }
         // 分摊份额在原命中之前入队。两者共用命中序号和原目标，承接者不增加计数。
         snapshot.hit_index = prefix.hit_index;

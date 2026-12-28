@@ -30,6 +30,8 @@ pub(in crate::engine) struct DamageResult {
     pub lucky_multiplier: Option<f64>,
     /// 本次命中是否携带灼烧标记，分摊时传给每个接收者。
     pub burn: bool,
+    /// 按本击计算时的类别和来源判断，等原命中实际结算时记入本组追击。
+    pub insert_hit: bool,
 }
 
 impl DamageResult {
@@ -39,6 +41,7 @@ impl DamageResult {
             critical: false,
             lucky_multiplier: None,
             burn: false,
+            insert_hit: false,
         }
     }
 }
@@ -107,10 +110,8 @@ impl DamageFormula for StandardDamage {
             "mode damage",
         )?;
         Ok(DamageResult {
-            amount,
             critical,
-            lucky_multiplier: None,
-            burn: false,
+            ..DamageResult::plain(amount)
         })
     }
 }

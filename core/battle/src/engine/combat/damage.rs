@@ -560,10 +560,6 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
                 if insert {
-                    // 直接伤害本身算命中，附加伤害按 counts_as_hit 判定。
-                    if (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor) {
-                        self.attack.insert_hit = true;
-                    }
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
                 }
@@ -652,6 +648,9 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
+                // 分摊份额不贡献追击。保留本击的别名判定，后续目标的回调可能改变来源状态。
+                result.insert_hit =
+                    insert && (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor);
                 if let Some(original) = &mut credit {
                     original.companion = record;
                 }
@@ -1187,6 +1186,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
         // 分摊段可能在后续目标的回调中取消旧命中。只在原命中实际结算时公开。
         if !matches!(origin, DamageOrigin::Shared { .. }) {
+            self.attack.insert_hit |= hit.insert_hit;
             if let Some(element) = self.damage_context.element {
                 self.reveal_weakness(victim, element);
             }
