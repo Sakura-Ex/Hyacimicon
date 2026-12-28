@@ -457,6 +457,18 @@ impl<F: DamageFormula> State<'_, F> {
 /// 选招与攻击预告共用能直接确定落点的攻击类型。
 pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     match effect {
+        Effect::ElationDamageBy {
+            target,
+            additional: false,
+            ..
+        } => Some(*target),
+        _ => unconditional_attack_target(effect),
+    }
+}
+
+// 借用面板的攻击要等到确认面板提供者仍在场后才取主目标。
+fn unconditional_attack_target(effect: &Effect) -> Option<Target> {
+    match effect {
         Effect::PerformerArea { .. } => Some(Target::AllEnemies),
         Effect::Damage {
             hits: 1.., target, ..
@@ -470,11 +482,6 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
         | Effect::FormulaDamage { target, .. }
         | Effect::ElementalDamage { target, .. }
         | Effect::ElationDamage { target, .. }
-        | Effect::ElationDamageBy {
-            target,
-            additional: false,
-            ..
-        }
         | Effect::TraitDamage { target, .. }
         | Effect::FixedDamage { target }
         | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
@@ -499,31 +506,25 @@ pub(super) fn uses_primary_now(effect: &Effect) -> bool {
         }
         _ => effect,
     };
-    // 来源或数值检查可能跳过取目标。选招仍分析这些效果，执行时等到实际读取。
-    if matches!(
-        current,
-        Effect::DerivedDamage { .. }
-            | Effect::ElationDamageBy { .. }
-            | Effect::TrueDamage { .. }
-            | Effect::Detonate { ratio: 0., .. }
-    ) {
-        return false;
+    // 预告、选区中心和弹射起点直接读取绑定。其他效果按执行顺序在首次取值时选敌。
+    match current {
+        Effect::WithTargets { selection, .. } => {
+            selection.side != TargetSide::Friendly
+                && matches!(selection.area, TargetArea::Blast | TargetArea::Splash)
+        }
+        Effect::DynamicBounce { selection, .. } => matches!(
+            selection,
+            BounceSelection::BoundFirst | BounceSelection::PreferUnhit
+        ),
+        Effect::DotAttack { target, .. } => *target == Target::AbilityTarget,
+        _ => unconditional_attack_target(current) == Some(Target::AbilityTarget),
     }
-    let mut targets = EnemyTargets::default();
-    targets.visit(
-        std::slice::from_ref(current),
-        Aim::Other,
-        0,
-        Analysis::CurrentEffect,
-    );
-    targets.primary
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Analysis {
     Action,
     Preparation,
-    CurrentEffect,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -624,9 +625,7 @@ impl EnemyTargets {
                 continue;
             }
             let visit = |targets: &mut Self, child: &[Effect], aim| {
-                if mode != Analysis::CurrentEffect {
-                    targets.visit(child, aim, depth + 1, mode);
-                }
+                targets.visit(child, aim, depth + 1, mode);
             };
             let nested = match effect {
                 Effect::Conditional {

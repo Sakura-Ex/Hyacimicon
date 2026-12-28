@@ -1109,6 +1109,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (ratio, flat) = self
                     .effect_values(caster, action)
                     .damage_coefficients(actor, ratio, flat)?;
+                if from_context {
+                    self.bind_effect_primary(caster, action, target)?;
+                }
                 let snapshot = if from_context {
                     self.modifier_snapshot.take()
                 } else {

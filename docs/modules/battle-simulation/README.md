@@ -341,7 +341,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 按 4.8 模拟约定，受控普攻首次使用 `AbilityTarget` 时，按当前状态从新到旧检查强制嘲讽来源。优先选择仍符合本招要求的来源，没有合格来源时从合法对手中均匀抽取一名。绑定前的效果和回调可以改变这次选择，同段后续命中沿用已绑定的目标。
 
-条件、数值表达式和效果来源也可以首次读取主目标。按实际求值顺序选人，短路跳过的条件和未执行的效果保留随机记录。按接收者计算变量时，仍由施放者的动作槽确定主目标。事件回调和选招检查只读取已有绑定。参见[受控普攻取值测试](../../../core/battle/tests/diagnostics/recorded_random/controlled_reads.rs)。
+选招时分析整招可能使用的目标。执行时只为直接攻击预告、主目标选区中心和弹射起点提前绑定。条件、数值表达式和效果来源也可以首次读取主目标。按实际求值顺序选人，短路跳过的条件和未执行的效果保留随机记录。按接收者计算变量时，仍由施放者的动作槽确定主目标。事件回调和选招检查只读取已有绑定。参见[受控普攻取值测试](../../../core/battle/tests/diagnostics/recorded_random/controlled_reads.rs)。
 
 `DerivedDamage` 先找存活来源，再计算基础量。来源缺席或基础量为零时跳过受击者选择。`ElationDamageBy` 的面板提供者退场、`TrueDamage` 的伤害量为零或 `Detonate` 的倍率为零时也跳过这次选人。来源或表达式本身读取主目标时，仍按原施放者的动作槽绑定。参见[搭档先手与来源召回测试](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)。
 
