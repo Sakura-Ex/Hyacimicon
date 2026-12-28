@@ -229,3 +229,154 @@ fn an_allied_guard_uses_the_same_registered_window() {
         close(state(&r, UnitId(2)).energy, shares);
     }
 }
+
+#[test]
+fn a_pending_provider_can_spend_its_own_charge_to_rescue_another_recipient() {
+    use battle_core::expression::Expression;
+    let mut s = sharing_scene(
+        AttackShareRecipient::AliveOrPendingZero,
+        vec![damage(100., Target::AllEnemies)],
+        true,
+    );
+    let (first, provider) = (UnitId(0), UnitId(1));
+    s.mechanics.damage_shares.insert("guard".into(), 0.5);
+    s.allies[0].initial_hp = 50.;
+    s.allies[1].initial_hp = 40.;
+    for (owner, key) in [(first, "ordinary"), (provider, "spent")] {
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [(key.into(), 0.)].into());
+    }
+    let write = |key: &str, target| Effect::SetDynamicValue {
+        key: key.into(),
+        target,
+        value: Expression::Constant { value: 1. },
+    };
+    // 两人都已扣到零。提供者可以响应濒死事件，其他受击回调继续按存活条件过滤。
+    for (event, effects) in [
+        (
+            BattleEvent::UnitHpLost,
+            vec![write("ordinary", Target::EventTarget)],
+        ),
+        (
+            BattleEvent::BeforeIncapacitation,
+            vec![
+                write("spent", Target::SelfUnit),
+                Effect::RestoreEventHp { fraction: 0.25 },
+            ],
+        ),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(first.into()),
+            ..Trigger::new(provider, event, effects)
+        });
+    }
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, first).hp, 250.);
+    assert!(!state(&r, provider).alive);
+    close(state(&r, provider).dynamic_values[&"spent".into()], 1.);
+    close(state(&r, first).dynamic_values[&"ordinary".into()], 0.);
+}
+
+#[test]
+fn a_pending_provider_can_remove_its_own_status_during_rescue() {
+    let mut s = sharing_scene(
+        AttackShareRecipient::AliveOrPendingZero,
+        vec![damage(100., Target::AllEnemies)],
+        true,
+    );
+    let (first, provider) = (UnitId(0), UnitId(1));
+    s.mechanics.damage_shares.insert("guard".into(), 0.5);
+    s.allies[0].initial_hp = 50.;
+    s.allies[1].initial_hp = 40.;
+    s.mechanics
+        .modifier_definitions
+        .get_mut("guard")
+        .unwrap()
+        .stack_mode = battle_core::modifiers::StackMode::ReplaceGroup(7);
+    let rescue = Effect::RestoreEventHp { fraction: 0.25 };
+    // 施救者在本人获救前消耗状态，队友身上的同名状态仍在。
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(first.into()),
+        ..Trigger::new(
+            provider,
+            BattleEvent::BeforeIncapacitation,
+            vec![
+                Effect::Conditional {
+                    condition: Condition::HasModifierGroup {
+                        group: 7,
+                        target: Target::SelfUnit,
+                    },
+                    then_effects: vec![Effect::RemoveModifier {
+                        id: "guard".into(),
+                        target: Target::SelfUnit,
+                        from_any_source: true,
+                    }],
+                    else_effects: vec![],
+                },
+                rescue.clone(),
+            ],
+        )
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(provider.into()),
+        ..Trigger::new(first, BattleEvent::BeforeIncapacitation, vec![rescue])
+    });
+    let r = simulate(&s, 42).unwrap();
+    for id in [first, provider] {
+        close(state(&r, id).hp, 250.);
+        assert_eq!(
+            state(&r, id)
+                .modifiers
+                .iter()
+                .any(|m| m.id.as_str() == "guard"),
+            id == first
+        );
+    }
+}
+
+#[test]
+fn a_guard_can_check_a_survivor_while_pending_but_not_after_death() {
+    let (guard, recipient) = (UnitId(0), UnitId(1));
+    for (initial_hp, expected) in [(50., 3.), (1000., 16.)] {
+        let mut s = sharing_scene(
+            AttackShareRecipient::AliveOrPendingZero,
+            vec![
+                damage(100., Target::AllEnemies),
+                damage(100., Target::AllEnemies),
+            ],
+            true,
+        );
+        s.mechanics.damage_shares.insert("guard".into(), 0.5);
+        s.allies[0].initial_hp = initial_hp;
+        let report = |amount| Effect::Energy {
+            amount,
+            target: Target::EventTarget,
+        };
+        for (event, effects) in [
+            (BattleEvent::UnitHpLost, vec![report(5.)]),
+            (
+                BattleEvent::HpGuardCheck,
+                vec![
+                    Effect::Conditional {
+                        condition: Condition::EventFlag {
+                            flag: EventFlag::TargetIsSelf,
+                        },
+                        then_effects: vec![report(50.)],
+                        else_effects: vec![report(1.)],
+                    },
+                    report(2.),
+                ],
+            ),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(recipient.into()),
+                ..Trigger::new(guard, event, effects)
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, guard).alive, initial_hp > 50.);
+        // 存活时两段均响应普通与防护事件。归零时仅第一段的防护事件可响应。
+        close(state(&r, recipient).energy, expected);
+    }
+}

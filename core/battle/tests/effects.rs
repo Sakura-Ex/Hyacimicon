@@ -1,3 +1,4 @@
+mod action_copy;
 mod ally_follow_up;
 mod attack_reactions;
 mod attributes;
@@ -10,6 +11,7 @@ mod death_rattle;
 mod dynamic_scopes;
 #[cfg(feature = "diagnostics")]
 mod dynamic_values;
+mod elation_guard;
 mod enemy_timeline_suspension;
 mod event_context;
 #[cfg(feature = "diagnostics")]

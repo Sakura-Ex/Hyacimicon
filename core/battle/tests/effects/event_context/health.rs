@@ -273,3 +273,84 @@ fn negative_amounts_and_floor_are_rejected() {
             .contains("negative"));
     }
 }
+
+#[test]
+fn only_the_hp_change_out_of_zero_marks_recovery() {
+    let (hero, ally) = (UnitId(0), UnitId(1));
+    for save in [
+        Some(Effect::RestoreEventHp { fraction: 0.5 }),
+        Some(Effect::PreventDeathHeal { fraction: 0.5 }),
+        None,
+    ] {
+        let mut s = scene(vec![
+            heal(100., Target::SelfUnit),
+            spend(HpCost::Current { ratio: 1. }, 0., Target::SelfUnit),
+        ]);
+        s.allies[0].initial_hp = 600.;
+        let recovered = |amount| when(EventFlag::RecoveredFromZero, reward(amount));
+        s.mechanics.triggers.push(hook(
+            ally,
+            BattleEvent::HpChanged,
+            vec![reward(1.), recovered(10.)],
+        ));
+        s.mechanics
+            .triggers
+            .push(hook(ally, BattleEvent::Heal, vec![recovered(50.)]));
+        if let Some(effect) = save {
+            // 嵌套恢复结束后，外层仍然是濒死事件。
+            s.mechanics.triggers.push(hook(
+                ally,
+                BattleEvent::BeforeIncapacitation,
+                vec![effect, recovered(50.)],
+            ));
+        } else {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, hero).hp, 500.);
+        // 普通治疗、扣到零、恢复各通知一次。仅最后一次命中标记。
+        close(state(&result, ally).energy, 13.);
+    }
+}
+
+#[test]
+fn a_guard_checks_surviving_losses_and_recoveries_but_not_ordinary_heals() {
+    let ally = UnitId(1);
+    for save in [
+        Some(Effect::RestoreEventHp { fraction: 0.5 }),
+        Some(Effect::PreventDeathHeal { fraction: 0.5 }),
+        None,
+    ] {
+        let mut s = scene(vec![
+            spend(HpCost::Current { ratio: 0.5 }, 0., Target::SelfUnit),
+            heal(50., Target::SelfUnit),
+            spend(HpCost::Current { ratio: 1. }, 0., Target::SelfUnit),
+        ]);
+        s.mechanics.register_trigger(hook(
+            ally,
+            BattleEvent::HpGuardCheck,
+            vec![reward(1.), when(EventFlag::RecoveredFromZero, reward(10.))],
+        ));
+        if let Some(effect) = save {
+            s.mechanics.register_trigger(hook(
+                ally,
+                BattleEvent::BeforeIncapacitation,
+                vec![effect],
+            ));
+        } else {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, UnitId(0)).hp, 500.);
+        // 第一次扣血和从零恢复各检查一次。普通治疗和仍为零血的目标均跳过。
+        close(state(&result, ally).energy, 12.);
+    }
+}

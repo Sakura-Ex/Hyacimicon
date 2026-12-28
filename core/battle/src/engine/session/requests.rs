@@ -3,11 +3,20 @@ use super::*;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
     /// 先登记回合持有人，开始监听内触发的动作也能读取本回合归属。
-    fn open_extra_turn(&mut self, actor: UnitId) -> Result<(), String> {
+    fn open_extra_turn(
+        &mut self,
+        actor: UnitId,
+        policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         self.state.extra_turns.push(state::ExtraTurn {
             owner: actor,
             roster_spent: 0,
+            preparations: Vec::new(),
+            elation: None,
         });
+        if let state::TargetPolicy::ElationTurn { source, bonus } = policy {
+            self.state.start_elation_turn(source, actor, bonus)?;
+        }
         self.state
             .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)
     }
@@ -23,7 +32,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             None,
             None
         );
-        self.open_extra_turn(actor)?;
+        self.open_extra_turn(actor, state::TargetPolicy::Normal)?;
         // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
         if !self.can_start_action()
             || self.state.has_ready_request()
@@ -56,6 +65,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     fn begin_extra_turn(
         &mut self,
         actor: UnitId,
+        policy: state::TargetPolicy,
         selected: Option<(ActionId, &Action, Option<UnitId>)>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
@@ -71,7 +81,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        self.open_extra_turn(actor)?;
+        self.open_extra_turn(actor, policy)?;
         let active = self.settle_turn_start(actor, cancel)?;
         if matches!(self.phase, Phase::Finished(..)) {
             return Ok(false);
@@ -96,7 +106,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(true);
         }
         if selected.is_some() {
-            // 成功的预选沿用付款后的余额。作废时记录未付款的余额。
             trace!(
                 self.state,
                 "extra_turn_start",
@@ -127,6 +136,16 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if request.kind == RequestKind::InsertEffects {
             return self.state.execute_insert_effects(request);
         }
+        if let state::TargetPolicy::SaveTurn(key) = request.target_policy {
+            if self.state.units[actor.index()].alive()
+                && (!self.state.can_execute_request(actor)
+                    || !self.state.has_selectable_enemy(actor))
+            {
+                return self
+                    .state
+                    .apply_bound_modifier(actor, key, Target::SelfUnit);
+            }
+        }
         if !self.state.can_execute_request(actor) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
@@ -136,7 +155,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             if request.kind != RequestKind::ExtraTurn {
                 return Err("request has no preselected action".into());
             }
-            if !self.begin_extra_turn(actor, None, cancel)? {
+            if !self.begin_extra_turn(actor, request.target_policy, None, cancel)? {
                 return Ok(());
             }
             if request.target_policy == state::TargetPolicy::AssistTurn {
@@ -187,11 +206,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         }
         let mut mode = match request.kind {
-            RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
-                CastMode::Normal
-            }
+            RequestKind::Ultimate | RequestKind::FollowUp => CastMode::Normal,
+            RequestKind::ExtraTurn => CastMode::ExtraTurn(None),
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
-            RequestKind::ExtraSkill => CastMode::ExtraSkill,
+            RequestKind::ExtraSkill => CastMode::ExtraSkill {
+                copy_can_repeat: request.target_policy == state::TargetPolicy::EnemyOrRandom,
+            },
             RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
         };
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
@@ -201,12 +221,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             .state
             .basic_enhancement(actor)
             .is_some_and(|rule| rule.contains(&action))
+            || self.state.selection(actor, action).preparation.is_some()
         {
             return Err("a selection control cannot be a requested action".into());
         }
         let reselect = matches!(
             request.target_policy,
             state::TargetPolicy::EnemyOrRandom
+                | state::TargetPolicy::ExtraSkillFromCopy
                 | state::TargetPolicy::AllyCounter {
                     on_invalid: CounterFallback::RandomEnemy,
                     ..
@@ -236,7 +258,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if request.kind == RequestKind::ExtraTurn {
-            if !self.begin_extra_turn(actor, Some((action, skill, primary)), cancel)? {
+            if !self.begin_extra_turn(
+                actor,
+                request.target_policy,
+                Some((action, skill, primary)),
+                cancel,
+            )? {
                 return Ok(());
             }
         } else if !self.state.affordable(actor, action, mode) {
@@ -280,13 +307,10 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn
         );
         if inserted {
-            if mode != CastMode::FreeUltimate {
-                let paid = self.state.pay(actor, skill, mode);
-                mode = if request.kind == RequestKind::ExtraTurn {
-                    CastMode::ExtraTurn(Some(paid))
-                } else {
-                    CastMode::Prepaid(paid)
-                };
+            if request.kind == RequestKind::Ultimate
+                && !matches!(skill.kind, ActionKind::Basic | ActionKind::Skill)
+            {
+                mode = CastMode::Prepaid(self.state.pay(actor, skill, mode));
             }
             trace!(
                 self.state,

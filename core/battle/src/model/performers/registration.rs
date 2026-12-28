@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     mechanics::attributes::Attribute,
-    model::{ActionKind, DynamicValueRule, StatusKind},
+    model::{ActionKind, BattleRow, DynamicValueRule, StatusKind},
 };
 
 /// 基础欢愉技用于校验参演身份，也是无动作来源时的默认动作。
@@ -85,6 +85,8 @@ pub trait SpecialAttack: Sync {
 #[derive(Clone, Copy)]
 pub enum Scope {
     Allies,
+    /// 指定排以外的友方。后援和界外单位没有所在排，仍在范围内。
+    AlliesExceptRow(BattleRow),
     Personal,
     Enemies,
 }
@@ -124,6 +126,8 @@ pub enum Rule<'a> {
     DefenseIgnore(f64),
     ExtraMultiplier(f64),
     TeamMerrymaking(f64),
+    /// 每次计算欢愉伤害时，按施放者当前位置和加成来源的存活状态应用增笑。
+    ScopedMerrymaking(Scope, f64),
     BasicBorrow(f64),
     Weakness(fn(f64) -> f64),
     /// 每条写入规则的资源编号对应本次登记的 [`Registration::counters`] 中的一个槽。

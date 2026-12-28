@@ -51,7 +51,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|rule| action == rule.breath)
     }
 
-    /// 手动可用普攻结束，自动选择当前可用的战技。子动作复用外层吐息的攻击帧。
+    /// 普攻可用时，所有敌人都触发战技的低生命乘零条件才停止吐息。
+    pub(in crate::engine) fn auto_end_breath(&self, actor: UnitId, rule: BoundBreath<'a>) -> bool {
+        rule.config.stop_at_enemy_hp > 0
+            && self.can_end_breath(actor, rule)
+            && self
+                .candidates(actor, false)
+                .all(|i| self.units[i.index()].hp <= f64::from(rule.config.stop_at_enemy_hp))
+    }
+
+    /// 每一段都可手动选择，自动按当前生命重算。子动作复用外层吐息的攻击帧。
     pub(super) fn advance_breath(
         &mut self,
         mut segment: Segment,
@@ -62,6 +71,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let skill = self.units[actor.index()].spec.actions.get(segment.action);
         let selected = match choice {
             Some(id) => id,
+            None if self.auto_end_breath(actor, rule) => rule.claw,
             None => self.breath_skill(actor, rule),
         };
         let child = self.units[actor.index()].spec.actions.get(selected);
@@ -150,7 +160,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, Some(action), None, mode, None)?;
+        if !self.begin_action(actor, skill, Some(action), None, mode, None)? {
+            return Ok(());
+        }
         self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_sequence(Segment {
             actor,
@@ -253,7 +265,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rule: BoundCombo<'a>,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, Some(action), None, mode, primary)?;
+        if !self.begin_action(actor, skill, Some(action), None, mode, primary)? {
+            return Ok(());
+        }
         self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
         self.advance_combo(
             Segment {

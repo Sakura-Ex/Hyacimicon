@@ -1,0 +1,26 @@
+//! 本体行迹和星魂的固定参数。角色按养成条件读取。
+pub(super) const ATTACK_STEP: f64 = 100.0;
+pub(super) const ATTACK_THRESHOLD: f64 = 2000.0;
+pub(super) const ELATION_CAP: f64 = 0.8;
+pub(super) const ELATION_PER_STEP: f64 = 0.05;
+pub(super) const PUNCHLINES_ONE: f64 = 2.0;
+pub(super) const PUNCHLINES_THREE_PLUS: f64 = 8.0;
+pub(super) const PUNCHLINES_TWO: f64 = 4.0;
+pub(super) const THRILL_ONE: f64 = 1.0;
+pub(super) const THRILL_THREE_PLUS: f64 = 4.0;
+pub(super) const THRILL_TWO: f64 = 1.0;
+pub(super) const CRIT_DAMAGE_CAP: f64 = 0.8;
+pub(super) const CRIT_DAMAGE_PER_PUNCHLINE: f64 = 0.08;
+pub(super) const E1_PEN_CAP: f64 = 0.15;
+pub(super) const E1_PEN_PER_PUNCHLINE: f64 = 0.015;
+pub(super) const E1_PUNCHLINES: f64 = 5.0;
+pub(super) const E2_CRIT_DAMAGE: f64 = 0.1;
+pub(super) const E2_CRIT_STACKS: f64 = 4.0;
+pub(super) const E2_CRIT_TURNS: f64 = 2.0;
+pub(super) const E2_THRILL: f64 = 2.0;
+pub(super) const E4_ELATION: f64 = 0.36;
+pub(super) const E4_PUNCHLINES: f64 = 5.0;
+pub(super) const E4_TURNS: f64 = 3.0;
+pub(super) const E6_HIT_CAP: f64 = 40.0;
+pub(super) const E6_PEN: f64 = 0.2;
+pub(super) const E6_PUNCHLINES_PER_HIT: f64 = 1.0;

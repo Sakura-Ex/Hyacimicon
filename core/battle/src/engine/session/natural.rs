@@ -23,6 +23,10 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state.ready_group.retain(|&i| i != axis);
         self.state.turn = Some(NaturalTurn::Resolving(axis));
         self.state.natural_roster_spent = 0;
+        self.state.natural_preparations.clear();
+        if summon.is_none() && self.state.units[actor.index()].ally {
+            self.state.light_turns_started = (self.state.light_turns_started + 1).min(2);
+        }
         trace!(
             self.state,
             "normal_turn_start",

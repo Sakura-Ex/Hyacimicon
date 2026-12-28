@@ -309,6 +309,8 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[owner.index()].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
+                TargetValue::Punchlines => Ok(self.punchlines()),
+                TargetValue::Banger => Ok(self.banger(owner)),
                 TargetValue::Instance(target) => {
                     Ok((self.expression_target(owner, target)?.index() + 1) as f64)
                 }
@@ -410,6 +412,9 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.ultimate_resource
                         .map(|balance| balance.amount(unit))
                         .ok_or_else(|| "target has no ultimate resource".to_owned())
+                }
+                TargetValue::TargetBanger(target) => {
+                    Ok(self.banger(self.expression_target(owner, target)?))
                 }
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?.index()].energy)

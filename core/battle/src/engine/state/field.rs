@@ -141,6 +141,36 @@ impl FieldIndex {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 只在有终结技切换优先级时重排副本。状态消失后自动沿用初始顺序。
+    pub(in crate::engine) fn ordered_ultimates(
+        &self,
+        extra_turn: bool,
+    ) -> impl Iterator<Item = (UnitId, ActionId)> + '_ {
+        let base = if extra_turn {
+            &[][..]
+        } else {
+            self.field.ultimates()
+        };
+        let mut list = std::borrow::Cow::Borrowed(base);
+        for (index, op) in base.iter().enumerate() {
+            let unit = &self.units[op.actor.index()];
+            if let Some((key, priority)) = unit.spec.actions.choices.ultimate_override {
+                if unit.modifiers.contains(key) {
+                    let n = i64::from(priority);
+                    list.to_mut()[index].priority = if self.input.mechanics.larger_priority_first {
+                        -n
+                    } else {
+                        n
+                    };
+                }
+            }
+        }
+        if let std::borrow::Cow::Owned(ref mut entries) = list {
+            entries.sort_unstable();
+        }
+        (0..list.len()).map(move |i| (list[i].actor, list[i].action))
+    }
+
     /// 当前仍有敌方单位或本波有限队列中的替补。
     pub(in crate::engine) fn enemies_present(&self) -> bool {
         let queued = self.input.mechanics.queue_capacity.is_some()

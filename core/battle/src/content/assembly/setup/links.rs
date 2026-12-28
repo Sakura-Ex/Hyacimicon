@@ -1,0 +1,232 @@
+use crate::content::characters::remembrance::cyrene::blessings;
+use crate::content::currency_wars::{soulglad, twin_dragons};
+use crate::content::prelude::*;
+
+impl Scenario {
+    pub(in crate::content::assembly) fn apply_soulglad_promotion(
+        &mut self,
+        lineup: &mut [CharacterBuild],
+        seed: u64,
+    ) -> Result<(), String> {
+        let m = &mut self.mechanics;
+        if lineup.len() != self.allies.len()
+            || (!m.ally_positions.is_empty() && m.ally_positions.len() != lineup.len())
+            || lineup
+                .iter()
+                .zip(&self.allies)
+                .enumerate()
+                .any(|(i, (b, a))| b.owner != a.id || a.id != UnitId(i))
+            || (!m.currency_wars.is_empty() && m.currency_wars.len() != lineup.len())
+        {
+            return Err("expected matching allies and panels for star promotion".into());
+        }
+        let Some(promotion) =
+            soulglad::promotion(lineup, seed, |i| m.lineup_row(i, Some(&lineup[i])))
+        else {
+            return Ok(());
+        };
+        let i = promotion.index;
+        let ally = &mut self.allies[i];
+        let initial_hp = ally.initial_hp * promotion.hp_factor;
+        let max_hp = ally.stats.max_hp * promotion.hp_factor;
+        let speed = ally.stats.speed * promotion.speed_factor;
+        if !initial_hp.is_finite() || !max_hp.is_finite() || !speed.is_finite() {
+            return Err("non-finite Soulglad promotion stats".into());
+        }
+        ally.initial_hp = initial_hp;
+        ally.stats.max_hp = max_hp;
+        ally.stats.speed = speed;
+        if m.currency_wars.is_empty() {
+            m.currency_wars = lineup
+                .iter()
+                .enumerate()
+                .map(|(j, build)| m.lineup_panel(j, Some(build)))
+                .collect();
+        }
+        let panel = &mut m.currency_wars[i];
+        panel.front.base = promotion.front_base;
+        if let Some(base) = promotion.back_base {
+            panel.back.base = base;
+        }
+        lineup[i].stars += 1;
+        m.characters.soulglad_applied = true;
+        Ok(())
+    }
+
+    pub(in crate::content::assembly) fn team_link_setup(
+        &mut self,
+        team: &Team,
+    ) -> TeamLinkSetup<'_> {
+        // 队员可沿用手写模板的隐式站位，身份仍以本次装配的注册结果为准。
+        let front_phainon = self.allies.iter().enumerate().find_map(|(i, unit)| {
+            let &id = team.base_ids().get(&unit.id)?;
+            blessings::is_front_phainon(id, self.mechanics.line_row(i)).then_some(unit.id)
+        });
+        TeamLinkSetup {
+            allies: &self.allies,
+            mechanics: &mut self.mechanics,
+            front_phainon,
+        }
+    }
+}
+
+impl CharacterSetup<'_> {
+    /// 每名实际前台受击者执行自己的扣血监听，效果中的响指请求另行指向克拉拉。
+    pub(crate) fn add_front_hp_lost_triggers(&mut self, effects: Vec<Effect>) {
+        for (i, unit) in self.allies.iter().enumerate() {
+            if self.mechanics.line_row(i) == Some(BattleRow::Front) {
+                self.mechanics.register_trigger(listener(
+                    unit.id,
+                    BattleEvent::HpLost,
+                    unit.id,
+                    effects.clone(),
+                ));
+            }
+        }
+    }
+}
+
+fn listener(
+    executor: UnitId,
+    event: BattleEvent,
+    subject: UnitId,
+    effects: Vec<Effect>,
+) -> Trigger {
+    Trigger {
+        subject: Some(subject.into()),
+        ..Trigger::new(executor, event, effects)
+    }
+}
+
+/// 装配端在全队完成后创建，供联动追加规则和补齐缺省值。
+pub(crate) struct TeamLinkSetup<'a> {
+    allies: &'a [Unit],
+    mechanics: &'a mut Mechanics,
+    front_phainon: Option<UnitId>,
+}
+
+impl TeamLinkSetup<'_> {
+    /// 显式输入和角色自行确定的白值优先，多个速度光环可以共用同一份补全结果。
+    pub(super) fn fill_ally_speeds(&mut self) {
+        for (i, unit) in self.allies.iter().enumerate() {
+            if !self.mechanics.roster_only.contains(&i) && unit.stats.speed > 0. {
+                self.mechanics
+                    .base_speed
+                    .entry(unit.id)
+                    .or_insert(unit.stats.speed);
+            }
+        }
+    }
+
+    pub(crate) fn has_modifier(&self, id: &str) -> bool {
+        self.mechanics.modifier_definitions.contains_key(id)
+    }
+
+    /// 仅为本次参战的前台白厄追加祝福，手写变身也可能声明同名变量。
+    pub(crate) fn on_transformation_with_value(
+        &mut self,
+        key: &str,
+        effect: impl FnOnce() -> Effect,
+    ) {
+        let Some(owner) = self.front_phainon else {
+            return;
+        };
+        let m = &mut self.mechanics;
+        if m.dynamic_values
+            .get(&owner)
+            .is_some_and(|values| values.contains_key(&key.into()))
+        {
+            if let Some(rule) = m.transformations.get_mut(&owner) {
+                rule.enter_effects.push(effect());
+            }
+        }
+    }
+
+    pub(crate) fn link_memosprites(
+        &mut self,
+        shared: &[&str],
+        mut link: impl FnMut(MemospriteLink<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let m = &mut self.mechanics;
+        for i in 0..m.memosprites.len() {
+            let sprite = &m.memosprites[i];
+            for &modifier in shared {
+                if m.memosprite_status_links.iter().any(|other| {
+                    other.memosprite == sprite.unit.id
+                        && other.modifier == modifier
+                        && other.direction == StatusLinkDirection::OwnerToSprite
+                }) {
+                    return Err(format!(
+                        "duplicate memosprite status link for {} and {modifier}",
+                        sprite.unit.id
+                    ));
+                }
+                m.memosprite_status_links.push(MemospriteStatusLink {
+                    memosprite: sprite.unit.id,
+                    modifier: modifier.into(),
+                    direction: StatusLinkDirection::OwnerToSprite,
+                    mode: StatusLinkMode::Shared,
+                });
+            }
+            link(MemospriteLink {
+                index: i,
+                mechanics: m,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// 装配端从参战队员中取执行者和主体。饮月移到羁绊位后，腾荒仍持有充能。
+    pub(in crate::content::assembly) fn bind_twin_dragons(
+        &mut self,
+        lineup: &[CharacterBuild],
+        pair: &TwinDragonsBuild,
+        paths: &[ImbibitorLunaePath],
+    ) -> Result<(), String> {
+        let effects = twin_dragons::charge_effects(lineup, pair, paths)?;
+        let m = &mut self.mechanics;
+        // 充能初值随腾荒的私有变量登记。此处核对双方后再安装行动监听。
+        for (subject, effects) in [pair.imbibitor, pair.companion].into_iter().zip(effects) {
+            m.register_trigger(listener(
+                pair.companion,
+                BattleEvent::ActionEnd,
+                subject,
+                effects,
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 主人执行效果，监听主体限于这对主人和忆灵。
+pub(crate) struct MemospriteLink<'a> {
+    index: usize,
+    mechanics: &'a mut Mechanics,
+}
+
+impl MemospriteLink<'_> {
+    /// 仅有衣匠的主人登记织者联动，沿用装配时核对过的主人身份。
+    pub(crate) fn is_weaver(&self) -> bool {
+        matches!(
+            self.mechanics.characters.links.get(&self.ids().0),
+            Some(LinkBuild::Weaver(..))
+        )
+    }
+
+    fn ids(&self) -> (UnitId, UnitId) {
+        let sprite = &self.mechanics.memosprites[self.index];
+        (sprite.owner, sprite.unit.id)
+    }
+
+    pub(crate) fn on_owner(&mut self, event: BattleEvent, effects: Vec<Effect>) {
+        let (owner, _) = self.ids();
+        self.mechanics
+            .register_trigger(listener(owner, event, owner, effects));
+    }
+
+    pub(crate) fn on_sprite(&mut self, event: BattleEvent, effects: Vec<Effect>) {
+        let (owner, id) = self.ids();
+        self.mechanics
+            .register_trigger(listener(owner, event, id, effects));
+    }
+}

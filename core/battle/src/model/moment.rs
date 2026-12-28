@@ -4,6 +4,55 @@ use std::collections::BTreeMap;
 pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
 pub(crate) const OPENING_BANGER: f64 = 20.;
 
+/// 将持有者的好活换算为全队共享的伤害抵挡量，按受击顺序扣除实际消耗。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BangerGuard {
+    /// 常态下持有者可保存的好活上限。
+    pub max_banger: f64,
+    /// 持有者升格后的好活上限。
+    pub promoted_max_banger: f64,
+    /// 每点好活可抵挡的伤害量。
+    pub value_per_banger: f64,
+    /// 从每次伤害中抵挡的比例，余额不足时扣至零。
+    pub damage_ratio: f64,
+    /// 启用时仅保护前台队员。
+    pub front_only: bool,
+    /// 启用时按持有者的护盾量加成换算每点好活。
+    pub scale_with_shield: bool,
+}
+
+/// 额外回合开始时借给队伍和行动者的资源，结算时优先扣除临时余额。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ElationTurnBonus {
+    /// 全队共享的临时笑点。
+    pub punchlines: f64,
+    /// 行动者在本回合内持有的临时好活。
+    pub banger: f64,
+    /// 申请者升格时，回合结束可保留的笑点占授予量的比例。
+    pub promoted_punchline_retention: f64,
+    /// 申请者升格时，回合结束可保留的好活占授予量的比例。
+    pub promoted_banger_retention: f64,
+}
+
+impl ElationTurnBonus {
+    pub(crate) fn validate(self) -> Result<(), String> {
+        if !self.punchlines.is_finite()
+            || self.punchlines < 0.
+            || !self.banger.is_finite()
+            || self.banger < 0.
+            || !(0.0..=1.0).contains(&self.promoted_punchline_retention)
+            || !(0.0..=1.0).contains(&self.promoted_banger_retention)
+        {
+            return Err("invalid extra turn elation bonus".into());
+        }
+        Ok(())
+    }
+}
+
 /// 羁绊阿哈在施放时提供的增量。所有比例均用小数，零值表示没有贡献。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(
@@ -180,7 +229,7 @@ pub struct DesignationRules {
     pub status: String,
     /// 已有存活持有者时，自动再次指定所需的最低战技点。
     pub refresh_sp: u8,
-    /// 按队员实例编号登记的自动选择权重。未登记者权重为零。
+    /// 按实例登记的最终抽样权重。只计可选队员的正权重，全零时从候选中等概率选取。
     pub weights: BTreeMap<UnitId, f64>,
     /// 按队员实例编号登记的代行伤害属性。
     pub elements: BTreeMap<UnitId, crate::elements::Element>,
@@ -190,19 +239,6 @@ pub struct DesignationRules {
     pub elation: f64,
     /// 指定增益生效期间增加的暴击伤害。
     pub crit_damage: f64,
-}
-
-impl DesignationRules {
-    /// 每次选人时只比较当前可选队员，同分优先取编队下标较小者。
-    pub(crate) fn choose_ally(
-        &self,
-        candidates: impl Iterator<Item = (UnitId, UnitId)>,
-    ) -> Option<UnitId> {
-        let weight = |id: UnitId| self.weights.get(&id).copied().unwrap_or_default();
-        candidates
-            .max_by(|(a, left), (b, right)| weight(*left).total_cmp(&weight(*right)).then(b.cmp(a)))
-            .map(|(i, _)| i)
-    }
 }
 
 /// 增加笑点并达到门槛时，由压轴施放者按登记顺序执行奖励效果。
@@ -331,6 +367,22 @@ impl AhaMoment {
             let (i, _) = ally(source)?;
             if i >= m.currency_wars.len() {
                 return Err("missing Aha bonus source panel".into());
+            }
+        }
+        for (&owner, guard) in &m.banger_guards {
+            ally(owner)?;
+            if [
+                guard.max_banger,
+                guard.promoted_max_banger,
+                guard.value_per_banger,
+            ]
+            .into_iter()
+            .any(|v| !v.is_finite() || v <= 0.)
+                || guard.promoted_max_banger < guard.max_banger
+                || !(guard.promoted_max_banger * guard.value_per_banger).is_finite()
+                || !(0.0..=1.0).contains(&guard.damage_ratio)
+            {
+                return Err(format!("invalid banger guard for {owner}"));
             }
         }
         for (&owner, rules) in &m.elation_skills {

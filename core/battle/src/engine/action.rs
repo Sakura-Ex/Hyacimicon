@@ -1,11 +1,12 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
 use super::{modifier_index::ModifierIndex, ModifierId};
-use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Mechanics};
+use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Effect, Mechanics};
 use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
 
 use super::declarations::{Declaration, Requests};
+use super::operations::EnemyTargets;
 use crate::entries::Entries;
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
@@ -36,16 +37,29 @@ pub(in crate::engine) struct BoundBreath<'a> {
     pub claw: ActionId,
     pub finish: ActionId,
 }
+#[derive(Clone, Copy)]
+pub(super) struct Preparation {
+    pub max_uses_per_turn: u8,
+    pub count_free_sp: bool,
+    pub needs_enemy: bool,
+}
+
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
     pub profile: super::operations::ActionProfile,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
+    pub check_points: bool,
+    pub priority_attack: bool,
+    pub stance_basic: Option<(ModifierId, BlastScoring)>,
+    pub stance_skill: Option<BlastScoring>,
     pub friendly: bool,
+    pub targets: EnemyTargets,
     pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
     pub preference: Option<&'a AllyPreference>,
     pub bonuses: Vec<(ModifierId, f64, f64)>,
     pub enemy: Option<&'a EnemyScore>,
+    pub enemy_bonuses: &'a [crate::model::AutoTargetBonus],
     pub scoring: Option<BlastScoring>,
     pub strong: bool,
     pub mark: Option<ModifierId>,
@@ -53,6 +67,7 @@ pub(super) struct Selection<'a> {
     pub required_enemy_mark: Option<ModifierId>,
     pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
+    pub preparation: Option<Preparation>,
     pub event_name: Option<EventNameId>,
     pub requirement: Option<(ModifierId, bool)>,
     pub skip: Option<(ModifierId, Option<u8>)>,
@@ -73,6 +88,8 @@ pub(super) struct Choices<'a> {
     pub combo: Option<BoundCombo<'a>>,
     pub charge: Option<BoundCharge<'a>>,
     pub breath: Option<BoundBreath<'a>>,
+    pub auto_profile: Option<&'a crate::model::AutoProfile>,
+    pub ultimate_override: Option<(ModifierId, i32)>,
     pub free_skill: Option<ModifierId>,
     pub substitute: Option<ModifierId>,
     pub assist: Option<ActionId>,
@@ -125,6 +142,13 @@ impl<'a> ActionTable<'a> {
         };
         let mut choices = Choices {
             selections: Vec::with_capacity(self.definitions.len()),
+            auto_profile: m.auto_profiles.get(&owner),
+            ultimate_override: m
+                .auto_profiles
+                .get(&owner)
+                .and_then(|p| p.ultimate_override.as_ref())
+                .map(|(id, n)| modifier(id).map(|key| (key, *n)))
+                .transpose()?,
             free_skill: m
                 .free_skill_modifiers
                 .get(&owner)
@@ -217,7 +241,68 @@ impl<'a> ActionTable<'a> {
             })
         });
         let scores = m.break_blast_targets.get(&owner);
-        for a in self.iter() {
+        let stance = if let Some((skill, basic, key, enhanced)) =
+            choices.auto_profile.and_then(|p| p.health_stance.as_ref())
+        {
+            unique(skill, ActionKind::Skill)?;
+            unique(basic, ActionKind::Basic)?;
+            let normal = scores
+                .and_then(|s| s.get(basic))
+                .copied()
+                .ok_or_else(|| format!("missing stance attack {owner:?}/{basic}"))?;
+            Some((skill, basic, modifier(key)?, *enhanced, normal))
+        } else {
+            None
+        };
+        for (slot, a) in self.entries() {
+            let friendly = m
+                .ally_target_actions
+                .get(&owner)
+                .is_some_and(|ids| ids.contains(&a.id));
+            let mut targets = EnemyTargets::analyze(&a.effects);
+            let preparation = match a.effects.first() {
+                Some(Effect::PrepareSkill {
+                    max_uses_per_turn,
+                    count_free_sp,
+                }) => {
+                    if *max_uses_per_turn == 0
+                        || a.kind != ActionKind::Skill
+                        || a.energy_gain != 0.
+                        || a.sp_gain != 0
+                        || choices.assist == Some(slot)
+                        || choices.enhancement.is_some_and(|pair| pair.contains(&slot))
+                        || choices
+                            .breath
+                            .is_some_and(|r| r.breath == slot || r.finish == slot)
+                        || m.request_only_actions
+                            .get(&owner)
+                            .is_some_and(|ids| ids.contains(&a.id))
+                        || a.effects[1..].iter().any(|e| {
+                            matches!(
+                                e,
+                                Effect::PrepareSkill { .. }
+                                    | Effect::ContinueTurn
+                                    | Effect::SelectNextEnemy { .. }
+                            )
+                        })
+                    {
+                        return Err(format!("invalid skill preparation {owner:?}/{}", a.id));
+                    }
+                    Some(Preparation {
+                        max_uses_per_turn: *max_uses_per_turn,
+                        count_free_sp: *count_free_sp,
+                        needs_enemy: !friendly && targets.primary,
+                    })
+                }
+                _ if a
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::PrepareSkill { .. })) =>
+                {
+                    return Err(format!("misplaced skill preparation {owner:?}/{}", a.id));
+                }
+                _ => None,
+            };
             let blast = m
                 .auto_blast_attacks
                 .get(&owner)
@@ -229,7 +314,10 @@ impl<'a> ActionTable<'a> {
                             .copied()
                             .ok_or_else(|| format!("missing blast score {owner:?}/{id}"))
                     };
-                    Ok::<_, String>((rule, score(&rule.attack)?, score(&a.id)?))
+                    let [basic, skill] = rule
+                        .precheck
+                        .unwrap_or([score(&rule.attack)?, score(&a.id)?]);
+                    Ok::<_, String>((rule, basic, skill))
                 })
                 .transpose()?;
             let marked = m
@@ -283,10 +371,12 @@ impl<'a> ActionTable<'a> {
                 .or_else(|| m.enemy_target_modifiers.get(&owner)?.get(&a.id))
                 .and_then(|id| modifiers.resolve(id));
             let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
-            let friendly = m
-                .ally_target_actions
-                .get(&owner)
-                .is_some_and(|r| r.contains(&a.id));
+            targets.cast &= preparation.is_none()
+                && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                && !m
+                    .self_target_actions
+                    .get(&owner)
+                    .is_some_and(|actions| actions.contains(&a.id));
             choices.selections.push(Selection {
                 profile: super::operations::ActionProfile::bind(
                     a,
@@ -294,6 +384,18 @@ impl<'a> ActionTable<'a> {
                     friendly,
                     ids.next().unwrap(),
                 ),
+                preparation,
+                stance_basic: stance.and_then(|(_, basic, key, enhanced, _)| {
+                    (basic == &a.id).then_some((key, enhanced))
+                }),
+                stance_skill: stance
+                    .and_then(|(skill, _, _, _, normal)| (skill == &a.id).then_some(normal)),
+                priority_attack: choices
+                    .auto_profile
+                    .is_some_and(|p| p.priority_attacks.contains(&a.id)),
+                check_points: choices
+                    .auto_profile
+                    .is_some_and(|p| p.checked_skills.contains(&a.id)),
                 ally,
                 bonuses,
                 mark,
@@ -304,10 +406,15 @@ impl<'a> ActionTable<'a> {
                     .map(modifier)
                     .transpose()?,
                 strong: strong.is_some(),
+                targets,
                 friendly,
                 weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
                 preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
                 enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),
+                enemy_bonuses: choices
+                    .auto_profile
+                    .and_then(|p| p.enemy_bonuses.get(&a.id))
+                    .map_or(&[], Vec::as_slice),
                 designation: m
                     .finale
                     .as_ref()
@@ -316,9 +423,11 @@ impl<'a> ActionTable<'a> {
                     .filter(|r| r.action == a.id),
                 scoring: scores.and_then(|r| r.get(&a.id)).copied(),
                 heal_attack: match heal {
-                    Some(AutoHeal::CompareAttack { attack, .. }) => {
-                        scores.and_then(|r| r.get(attack)).copied()
-                    }
+                    Some(
+                        AutoHeal::CompareAttack { attack, .. }
+                        | AutoHeal::SummonOrCleanse { attack }
+                        | AutoHeal::SummonOrRestore { attack, .. },
+                    ) => scores.and_then(|r| r.get(attack)).copied(),
                     _ => None,
                 },
                 event_name: events.lookup(&a.id),

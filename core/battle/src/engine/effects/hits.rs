@@ -136,7 +136,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<(), String> {
         self.elation_hit_at(
-            actor,
+            actor.into(),
             action,
             element,
             (ratio, self.elation_points(actor)),
@@ -145,10 +145,54 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    pub(super) fn elation_hit_by(
+        &mut self,
+        source: combat::DamageSource,
+        action: crate::engine::EffectOrigin<'_>,
+        element: Element,
+        ratio: f64,
+        sequence: DamageSequence,
+        target: Target,
+    ) -> Result<(), String> {
+        let amount = (ratio, self.elation_points(source.panel));
+        // 收尾附伤沿用原命中顺序。动作中的全体伤害仍按当时的敌方阵容选人。
+        let recipients = match (sequence, target) {
+            (DamageSequence::Additional { .. }, Target::AllEnemies) => {
+                self.finished_attack_recipients(source.actor)
+            }
+            _ => None,
+        };
+        let Some(hits) = recipients else {
+            return self.elation_hit_at(source, action, element, amount, sequence, target);
+        };
+        let side = self.units[source.actor.index()].ally;
+        let victims: Targets = hits
+            .iter()
+            .copied()
+            .filter(|i| self.units[i.index()].ally != side)
+            .collect();
+        for (index, victim) in victims.enumerate() {
+            if self.units[victim.index()].alive() {
+                let frame = self.target_scope(self.bound_target, index + 1);
+                self.with_target_scope(victim, frame, |state| {
+                    state.elation_hit_at(
+                        source,
+                        action,
+                        element,
+                        amount,
+                        sequence,
+                        Target::ContextTarget,
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     /// 固定本段使用的笑点或好活当赏，面板及目标防御仍在命中时读取。
     pub(super) fn elation_hit_at(
         &mut self,
-        actor: UnitId,
+        source: combat::DamageSource,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
         (ratio, points): (f64, f64),
@@ -164,18 +208,18 @@ impl<F: DamageFormula> State<'_, F> {
         let base = finite(
             moment.hit_base(
                 ratio,
-                self.elation_multiplier(actor, points),
-                self.extra_moment_multiplier(actor, sequence),
-                self.total(actor, Attribute::Elation)?,
+                self.elation_multiplier(source.panel, points),
+                self.extra_moment_multiplier(source.actor, sequence),
+                self.total(source.panel, Attribute::Elation)?,
             ),
             "elation damage",
         )?;
         self.with_damage_element(
-            actor,
+            source.actor,
             action,
             DamageElement::Fixed { element },
             AttackType::Elation,
-            |state| state.damage_hits(actor, action, base, sequence, true, target),
+            |state| state.damage_hits(source, action, base, sequence, true, target),
         )
     }
 

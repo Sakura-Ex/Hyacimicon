@@ -647,6 +647,11 @@ impl<'a> CombatUnit<'a> {
         self.entry.is_some() && self.hp > 0.0 && !self.absent
     }
 
+    /// 本段已经扣至零，尚未结算死亡或退场。仅供保命和同段防护检查。
+    pub(super) fn pending_zero_on_field(&self) -> bool {
+        self.pending_zero && self.entry.is_some() && !self.absent
+    }
+
     pub(super) fn on_row(&self, row: BattleRow) -> bool {
         matches!(self.position, Some(BattlePosition::Line { row: current, .. }) if current == row)
     }
@@ -688,9 +693,14 @@ impl<'a> CombatUnit<'a> {
     }
 }
 /// 选敌规则与动作的支付方式相互独立。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum TargetPolicy {
     Normal,
+    SaveTurn(ModifierId),
+    ElationTurn {
+        source: UnitId,
+        bonus: ElationTurnBonus,
+    },
     /// 复用终结技原主目标，目标失效时重新选取。
     ReplayUltimate,
     /// 交权者获得的可插入额外回合，恢复选招时保留来源。
@@ -708,6 +718,7 @@ pub(super) enum TargetPolicy {
     },
     /// 优先使用原主目标，缺失或失效时从当前可选敌人中等概率重选。
     EnemyOrRandom,
+    ExtraSkillFromCopy,
 }
 
 #[derive(Clone)]
@@ -740,10 +751,12 @@ impl NaturalTurn {
 }
 
 /// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
-#[derive(Clone, Copy)]
-pub(super) struct ExtraTurn {
+#[derive(Clone)]
+pub(super) struct ExtraTurn<'a> {
     pub(super) owner: UnitId,
     pub(super) roster_spent: u32,
+    pub(super) preparations: Vec<(&'a Action, u8)>,
+    pub(super) elation: Option<elation::TurnCredit>,
 }
 
 /// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
@@ -757,6 +770,7 @@ pub(super) struct PendingDeathRattle {
 /// Runtime participants of the current instance-owned reaction.
 #[derive(Clone)]
 pub(super) enum Reaction {
+    BeforeActionCopy,
     Guard,
     HpLoss {
         recipient: UnitId,
@@ -892,6 +906,9 @@ pub(super) struct State<'a, F> {
     pub(super) turn: Option<NaturalTurn>,
     /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
     pub(super) natural_roster_spent: u32,
+    pub(super) natural_preparations: Vec<(&'a Action, u8)>,
+    /// 首回合自动终结技预检用的我方自然回合计数，区分 0、1 和后续回合。
+    pub(super) light_turns_started: u8,
     // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
     pub(super) normal_tier: u8,
     pub(super) extra_tier: u8,
@@ -901,7 +918,7 @@ pub(super) struct State<'a, F> {
     pub(super) continuations: Vec<(DecisionPoint, UnitId, u8, bool)>,
     /// 从额外回合开始监听到结束监听，最内层回合持有人优先于被打断的自然回合。
     /// 终结技和追击插入时保留原回合归属。
-    pub(super) extra_turns: Vec<ExtraTurn>,
+    pub(super) extra_turns: Vec<ExtraTurn<'a>>,
     /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
     pub(super) closing_extra_turn: Option<UnitId>,
     /// Turn owner during its opening effects, before selection or action.
@@ -1471,6 +1488,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             pending_phases: Vec::new(),
             turn: None,
             natural_roster_spent: 0,
+            natural_preparations: Vec::new(),
+            light_turns_started: 0,
             normal_tier: 0,
             extra_tier: 0,
             continue_turn: false,
@@ -1794,6 +1813,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    /// 插入攻击期间仍由最内层额外回合或原自然回合持有行动权。
+    pub(super) fn turn_owner(&self) -> Option<UnitId> {
+        self.extra_turns
+            .last()
+            .map(|turn| turn.owner)
+            .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
+    }
+
     /// 临时形态沿用原主的身份与队伍配置。
     pub(super) fn owner_id(&self, actor: UnitId) -> UnitId {
         let unit = &self.units[actor.index()];
@@ -2070,9 +2097,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn affordable(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
         let unit = &self.units[actor.index()];
         let action = unit.spec.actions.get(id);
+        if let Some(input) = self.selection(actor, id).preparation {
+            let uses = self
+                .extra_turns
+                .last()
+                .map_or(&self.natural_preparations, |turn| &turn.preparations);
+            if uses.iter().any(|&(skill, used)| {
+                std::ptr::eq(skill, action) && used >= input.max_uses_per_turn
+            }) || (input.needs_enemy && !self.has_selectable_enemy(actor))
+            {
+                return false;
+            }
+        }
         let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
-        let can_pay = free
-            || action.energy_cost <= unit.energy
+        let can_pay =
+            free || matches!(
+                mode,
+                CastMode::Copy | CastMode::Prepaid(_) | CastMode::ExtraTurn(Some(_))
+            ) || action.energy_cost <= unit.energy
                 && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
         can_pay
             && unit

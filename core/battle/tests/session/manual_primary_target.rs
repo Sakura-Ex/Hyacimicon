@@ -790,3 +790,71 @@ fn choosing_by_list_position_maps_to_the_corresponding_instance() {
         assert_eq!([state(&r, UnitId(1)).hp, state(&r, UnitId(2)).hp], expected);
     }
 }
+
+#[test]
+fn automatic_ally_score_reads_current_speed_or_front_power() {
+    for (source, chosen) in [
+        (AllyScoreAttribute::Speed, UnitId(2)),
+        (AllyScoreAttribute::FrontPower, UnitId(1)),
+    ] {
+        let mut s = friendly_scene();
+        s.mechanics.ally_positions.clear();
+        s.allies[2].stats.speed = 4.;
+        s.mechanics.currency_wars = vec![CurrencyWarsPanel::default(); 4];
+        s.mechanics.currency_wars[1].front.base = 200.;
+        s.mechanics.currency_wars[2].front.base = 100.;
+        s.mechanics
+            .ally_action_rules
+            .entry(UnitId(0))
+            .or_default()
+            .insert(
+                "aid".into(),
+                AllyActionRule {
+                    score_attribute: Some(source),
+                    ..Default::default()
+                },
+            );
+        s.mechanics
+            .ally_target_weights
+            .entry(UnitId(0))
+            .or_default()
+            .insert("aid".into(), [(UnitId(1), 1.), (UnitId(2), 1.)].into());
+        let result = battle_core::engine::simulate(&s, 42).unwrap();
+        assert_eq!(state(&result, chosen).energy, 10.);
+    }
+}
+
+#[test]
+fn automatic_ally_ties_follow_current_slots_even_against_attack_and_entry_order() {
+    for (slots, chosen) in [([0, 1, 2, 3], 2), ([0, 2, 1, 3], 1)] {
+        let mut s = friendly_scene();
+        s.mechanics.ally_positions = slots
+            .into_iter()
+            .map(|slot| BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            })
+            .collect();
+        s.allies[3 - chosen].stats.attack = 1000.;
+        s.mechanics
+            .ally_target_weights
+            .entry(UnitId(0))
+            .or_default()
+            .insert("aid".into(), [(UnitId(1), 400.), (UnitId(2), 400.)].into());
+        let r = battle_core::engine::simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, UnitId(chosen)).energy, 10.);
+    }
+}
+
+#[test]
+fn equal_enemy_health_prefers_the_replacement_in_the_first_slot() {
+    let mut hero = unit(UnitId(0), 100.);
+    hero.actions = vec![action("strike", vec![damage(100., Target::AbilityTarget)])];
+    let mut s = two_enemies(hero);
+    s.waves[0].push(unit(UnitId(3), 1.));
+    s.mechanics.queue_capacity = Some(2);
+    s.max_actions = 2;
+    let result = battle_core::engine::simulate(&s, 42).unwrap();
+    assert_eq!(state(&result, UnitId(2)).hp, 1000.);
+    assert_eq!(state(&result, UnitId(3)).hp, 900.);
+}

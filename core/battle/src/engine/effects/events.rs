@@ -91,16 +91,17 @@ impl<F: DamageFormula> State<'_, F> {
             BattleEvent::EnemyEntered
             | BattleEvent::BreakEnded
             | BattleEvent::ToughnessRecovered => subject,
-            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
-                self.bound_target
-            }
+            BattleEvent::BeforeActionCopy
+            | BattleEvent::ActionStart
+            | BattleEvent::BeforeSkillUse
+            | BattleEvent::ActionEnd => self.bound_target,
             _ => None,
         };
         self.dispatch_event(
             event,
             source,
             action,
-            None,
+            (event == BattleEvent::BeforeActionCopy).then_some(Reaction::BeforeActionCopy),
             EventContext {
                 source,
                 target,
@@ -562,6 +563,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             if any_expired {
+                self.sync_banger_caps();
                 self.sync_inherited_hp()?;
             }
             self.sync_speeds()?;
@@ -693,7 +695,8 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 HookOwner::Summon(_) => continue,
             };
-            if self.units[owner.index()].absent {
+            let listener = &self.units[owner.index()];
+            if listener.absent {
                 continue;
             }
             if event == BattleEvent::BeforeIncapacitation
@@ -701,24 +704,21 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 return Ok(());
             }
-            if event == BattleEvent::HpLost
-                && !self.units[owner.index()].alive()
-                && !self.units[owner.index()].pending_zero
-            {
-                continue;
-            }
-            // 生命暂时归零时，允许本人执行保命监听器。
-            if !self.units[owner.index()].alive()
-                && !(matches!(
-                    event,
-                    BattleEvent::Death
-                        | BattleEvent::DeathRattle
-                        | BattleEvent::MemospriteExit
-                        | BattleEvent::HpLost
-                        | BattleEvent::BeforeIncapacitation
-                ) && subject == Some(owner))
-            {
-                continue;
+            if !listener.alive() {
+                let can_respond = match event {
+                    // 同段承伤的防护者在死亡结算前仍能保护队友。
+                    BattleEvent::BeforeIncapacitation | BattleEvent::HpGuardCheck => {
+                        listener.pending_zero_on_field()
+                    }
+                    BattleEvent::HpLost => listener.pending_zero && subject == Some(owner),
+                    BattleEvent::Death | BattleEvent::DeathRattle | BattleEvent::MemospriteExit => {
+                        subject == Some(owner)
+                    }
+                    _ => false,
+                };
+                if !can_respond {
+                    continue;
+                }
             }
             let t = &mut self.listeners.hooks[index];
             let clock = t.clock_for(owner);
@@ -939,7 +939,8 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
         }
         if loss > 0. {
-            self.notify_hp_change(target, context.source, action)?;
+            self.notify_hp_guard(target, action, context)?;
+            self.notify_hp_change(target, context.source, action, false)?;
         }
         if matches!(context.change, EventResult::Consumption { .. }) && loss > 0.0 {
             self.dispatch_event(
@@ -1052,12 +1053,12 @@ impl<F: DamageFormula> State<'_, F> {
         if !(r.hp_fraction > 0.0 && r.hp_fraction <= 1.0) {
             return Err("revival HP fraction must be in (0, 1]".into());
         }
-        self.units[target.index()].revivals_left -= 1;
-        self.units[target.index()].hp = finite(
-            self.units[target.index()].health.max_hp * r.hp_fraction,
-            "revival hp",
-        )?
-        .min(self.units[target.index()].health.recoverable_hp_cap);
+        let unit = &mut self.units[target.index()];
+        unit.revivals_left -= 1;
+        let hp = finite(unit.health.max_hp * r.hp_fraction, "revival hp")?
+            .min(unit.health.recoverable_hp_cap);
+        let recovered_from_zero = unit.hp == 0. && hp > 0.;
+        unit.hp = hp;
         self.sync_restored_hp(target)?;
         trace!(
             self,
@@ -1068,7 +1069,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[target.index()].hp),
             None,
         );
-        self.notify_hp_change(target, Some(target.into()), _action)
+        self.notify_hp_change(target, Some(target.into()), _action, recovered_from_zero)
     }
 
     /// 对应 ForceKill 的静默死亡并允许复活。直接归零，保留复活次数消耗和召唤物清理。
@@ -1117,6 +1118,10 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.cancel_inserts_on_death(target);
+        if self.units[target.index()].ally && self.input.mechanics.aha_moment.is_some() {
+            self.revoke_elation_bonus(target, None);
+            self.sync_banger_caps();
+        }
         if notify_death {
             self.dispatch_event(
                 BattleEvent::Death,

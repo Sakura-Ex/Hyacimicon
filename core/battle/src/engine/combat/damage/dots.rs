@@ -96,8 +96,13 @@ impl<F: DamageFormula> State<'_, F> {
         attacker: &Stats,
         base: f64,
     ) -> Result<(math::DamageInput, f64), String> {
-        let (mut input, retention) =
-            self.hit_input(Some(dot.source), victim, base, attacker, Some(dot.element))?;
+        let (mut input, retention) = self.hit_input(
+            Some(dot.source.into()),
+            victim,
+            base,
+            attacker,
+            Some(dot.element),
+        )?;
         let extra = self.hit_bonuses(
             dot.source,
             victim,
@@ -177,7 +182,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let (input, retention) = state.dot_input(victim, dot, attacker, base)?;
             state.calculate_damage(HitContext {
-                actor: dot.source,
+                source: dot.source.into(),
                 victim,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),

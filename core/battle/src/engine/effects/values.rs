@@ -1,4 +1,5 @@
 //! 写入动态变量，读取表达式与运行时条件。
+use crate::engine::operations::Targets;
 use crate::engine::*;
 use crate::expression::{ContextRead, Expression, HitValue, TargetHealthField, TargetValue};
 use crate::variables::VariableId;
@@ -48,7 +49,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut targets = if target == Target::EnemyField {
             self.enemy_field(actor, true)
         } else {
-            self.state_targets(actor, action, target)?
+            self.variable_targets(actor, action, target)?
         };
         let recipients: &[UnitId] = targets.as_mut_slice();
         match value {
@@ -78,12 +79,25 @@ impl<F: DamageFormula> State<'_, F> {
         id: VariableId,
         value: &Expression,
     ) -> Result<(), String> {
-        for owner in self.state_targets(actor, action, Target::SelfUnit)? {
+        for owner in self.variable_targets(actor, action, Target::SelfUnit)? {
             let amount = self.evaluate(owner, value)?;
             let slot = self.units[owner.index()].dynamic_values.local_slot(id)?;
             self.write_slot(actor, owner, slot, amount)?;
         }
         Ok(())
+    }
+
+    /// 解析变量的写入对象。保命者在同段暂时归零时仍可扣除自己的救援次数。
+    fn variable_targets(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        if target == Target::SelfUnit && self.pending_responder(actor) {
+            return Ok(Targets::One(Some(actor)));
+        }
+        self.state_targets(actor, action, target)
     }
 
     fn source_character_or_sprite(&self) -> Option<UnitId> {
@@ -143,10 +157,11 @@ impl<F: DamageFormula> State<'_, F> {
         target: &Target,
         matches: impl Fn(&state::CombatUnit<'_>) -> bool,
     ) -> Result<bool, String> {
-        // 濒死回调内本人仍持有状态，和 state_targets 对零血实例的写入范围一致。
+        // 同段救援时，施救者仍能查询即将消耗的自身状态。
         if *target == Target::SelfUnit
-            && self.units[actor.index()].pending_zero
-            && self.event.target == Some(actor)
+            && (self.away_during_form(actor)
+                || self.pending_responder(actor)
+                || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
         {
             return Ok(matches(&self.units[actor.index()]));
         }
@@ -532,10 +547,7 @@ impl<F: DamageFormula> State<'_, F> {
                 })
             }
             Condition::CurrentActorInTeam => self
-                .extra_turns
-                .last()
-                .map(|turn| turn.owner)
-                .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
+                .turn_owner()
                 .is_some_and(|i| self.units[i.index()].ally == self.units[actor.index()].ally),
             Condition::TurnRosterSpentAtLeast { amount } => self
                 .extra_turns
@@ -696,11 +708,11 @@ impl<F: DamageFormula> State<'_, F> {
                 let id=self.expression_target(actor,*target)?;
                 self.units[id.index()].modifiers.instances.iter().any(|m|m.state.source==actor && m.dot_element().is_some())
             }
-            Condition::AssistSkill=>self.casting_assist(),
-            Condition::CanSummonEnemy{capacity}=>self.enemy_reserve(actor,*capacity).is_some(), Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
-            Condition::ExtraSkill => self
-                .current_action
-                .is_some_and(|a| a.mode == CastMode::ExtraSkill),
+            Condition::AssistSkill => self.casting_assist(),
+            Condition::CanSummonEnemy { capacity } => self.enemy_reserve(actor, *capacity).is_some(),
+            Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::CopiedAction => self.current_action.is_some_and(|a| a.is_copy()),
+            Condition::ExtraSkill => self.current_action.is_some_and(|a| a.mode.is_extra_skill()),
             Condition::HasShield { target, key } => {
                 self.any_status_target(actor, target, |unit| unit.shields.has(actor, *key))?
             }

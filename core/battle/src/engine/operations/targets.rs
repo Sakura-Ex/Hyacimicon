@@ -119,6 +119,19 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(Some(i));
             }
         }
+        if manual {
+            if let Some(score) = self.units[actor.index()]
+                .spec
+                .actions
+                .choices
+                .auto_profile
+                .and_then(|p| p.segment_score)
+            {
+                return Ok(self
+                    .blast_with_stacks(actor, score, None, Some(key), false)?
+                    .map(|(target, _)| target));
+            }
+        }
         let mut best = None;
         let mut tied = Vec::new();
         for i in self.candidates(actor, !self.units[actor.index()].ally) {
@@ -170,7 +183,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.units[actor.index()].ally && self.selection(actor, id).friendly
     }
 
-    fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
+    pub(in crate::engine) fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
         self.units[actor.index()]
             .modifiers
             .instances
@@ -193,11 +206,11 @@ impl<F: DamageFormula> State<'_, F> {
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
         ) && !self.targets_allies(actor, id)
             && self.accepts_primary(actor, id, source)
-            && bound_enemy_hit(&action.effects, 0, false))
-        .then_some(source)
+            && self.selection(actor, id).targets.taunt)
+            .then_some(source)
     }
 
-    fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
+    pub(super) fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
         let active = self.current_action?;
         if self.event_depth != 0
             || self.current_summon.is_some()
@@ -236,7 +249,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
         let friendly = !selecting_segment && self.targets_allies(actor, id);
-        if !selecting_segment && !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
+        if !selecting_segment && !friendly && !combo && !self.selection(actor, id).targets.primary {
             return Err(NoPrimary::Unbound);
         }
         let forced = if selecting_segment {
@@ -263,20 +276,29 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
-        self.lowest_hp_among(self.candidates(actor, ally))
+        self.lowest_hp_among(self.candidates(actor, ally), false)
     }
 
-    /// 从已筛选的候选中选择生命比例最低者，平局保留迭代顺序。
+    /// 从已筛选的候选中选择生命比例最低者。自动选敌在生命比例相同时按格号排序，无评分选友与技能效果保留原顺序。
     pub(in crate::engine) fn lowest_hp_among(
         &self,
         candidates: impl Iterator<Item = UnitId>,
+        by_enemy_slot: bool,
     ) -> Option<UnitId> {
-        // 阵营列表保持入场顺序，比例相同时保留先入场者。
         let ratio = |i: UnitId| {
             let unit = &self.units[i.index()];
             unit.hp / unit.health.max_hp
         };
-        candidates.min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
+        candidates.min_by(|&a, &b| {
+            ratio(a).total_cmp(&ratio(b)).then_with(|| {
+                if by_enemy_slot {
+                    self.auto_target_order(a, false)
+                        .cmp(&self.auto_target_order(b, false))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+        })
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
@@ -390,6 +412,11 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
         | Effect::FormulaDamage { target, .. }
         | Effect::ElementalDamage { target, .. }
         | Effect::ElationDamage { target, .. }
+        | Effect::ElationDamageBy {
+            target,
+            additional: false,
+            ..
+        }
         | Effect::TraitDamage { target, .. }
         | Effect::FixedDamage { target }
         | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
@@ -397,127 +424,190 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     }
 }
 
-/// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
-pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
-    bound_enemy_hit(effects, depth, true)
+#[derive(Clone, Copy, Default)]
+pub(in crate::engine) struct EnemyTargets {
+    pub primary: bool,
+    pub taunt: bool,
+    pub cast: bool,
+    pub area: bool,
 }
 
-fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
-    depth < 64
-        && effects.iter().any(|effect| match effect {
-            Effect::WithScoredEnemy { manual: true, .. } => true,
-            Effect::DynamicBounce {
-                selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,
-                ..
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Aim {
+    Other,
+    Primary,
+    Opposing,
+    AllEnemies,
+}
+
+impl Aim {
+    fn resolve(self, target: Target) -> Self {
+        match target {
+            Target::AbilityTarget => Self::Primary,
+            Target::ContextTarget => self,
+            Target::AllEnemies => Self::AllEnemies,
+            Target::EnemyLowestHp | Target::EnemyRandomTaunt | Target::EnemyRandomUniform => {
+                Self::Opposing
             }
-            | Effect::WithTargets {
-                selection:
-                    TargetSelection {
-                        area: TargetArea::Blast | TargetArea::Splash,
-                        ..
-                    },
-                ..
-            } => include_area,
-            Effect::AddModifier {
-                target: Target::AbilityTarget,
-                ..
+            _ => Self::Other,
+        }
+    }
+}
+
+fn offensive_target(effect: &Effect) -> Option<Target> {
+    match effect {
+        Effect::SplitElationDamage { .. } | Effect::SplitMomentDamage { .. } => {
+            Some(Target::AllEnemies)
+        }
+        Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
+        Effect::AddModifier { target, .. }
+        | Effect::AdditionalDamage { target, .. }
+        | Effect::DerivedDamage { target, .. }
+        | Effect::TrueDamage { target, .. }
+        | Effect::ElationAdditionalDamage { target, .. }
+        | Effect::ElationDamageBy {
+            target,
+            additional: true,
+            ..
+        }
+        | Effect::AdditionalBreakDamage { target, .. }
+        | Effect::Toughness { target, .. }
+        | Effect::DynamicToughness { target, .. }
+        | Effect::DynamicElementalToughness {
+            hits: 1.., target, ..
+        }
+        | Effect::FixedElementalToughness { target, .. }
+        | Effect::ElementalToughness { target, .. }
+        | Effect::ImaginaryToughness { target, .. }
+        | Effect::TriggerBreak { target, .. }
+        | Effect::ReduceToughnessRatio { target, .. }
+        | Effect::DotAttack { target, .. }
+        | Effect::DynamicInstantDot { target, .. }
+        | Effect::InstantDot { target, .. }
+        | Effect::ExtendDot { target, .. }
+        | Effect::Detonate { target, .. }
+        | Effect::DetonateRandom { target, .. } => Some(*target),
+        _ => direct_attack_target(effect),
+    }
+}
+
+impl EnemyTargets {
+    pub(in crate::engine) fn analyze(effects: &[Effect]) -> Self {
+        let mut result = Self::default();
+        let preparing = matches!(effects.first(), Some(Effect::PrepareSkill { .. }));
+        result.visit(effects, Aim::Other, 0, preparing);
+        result
+    }
+
+    fn visit(&mut self, effects: &[Effect], context: Aim, depth: usize, preparing: bool) {
+        if depth >= 64 {
+            return;
+        }
+        for effect in effects {
+            if let Some(target) = offensive_target(effect) {
+                let aim = context.resolve(target);
+                self.cast |= aim != Aim::Other;
+                self.primary |= aim == Aim::Primary;
+                self.taunt |= aim == Aim::Primary;
+                self.area |= aim == Aim::AllEnemies
+                    && (direct_attack_target(effect).is_some()
+                        || matches!(
+                            effect,
+                            Effect::AdditionalDamage { .. } | Effect::DerivedDamage { .. }
+                        ));
+                continue;
             }
-            | Effect::Chance {
-                target: Target::AbilityTarget,
-                ..
+            let visit = |targets: &mut Self, child: &[Effect], aim| {
+                targets.visit(child, aim, depth + 1, preparing);
+            };
+            let nested = match effect {
+                Effect::Conditional {
+                    then_effects,
+                    else_effects,
+                    ..
+                } if !preparing => {
+                    // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
+                    let mut yes = Self::default();
+                    let mut no = Self::default();
+                    visit(&mut yes, then_effects, context);
+                    visit(&mut no, else_effects, context);
+                    self.primary |= yes.primary && no.primary;
+                    self.taunt |= yes.taunt && no.taunt;
+                    self.cast |= yes.cast || no.cast;
+                    self.area |= yes.area || no.area;
+                    continue;
+                }
+                Effect::WithTargets { selection, .. } => {
+                    match (selection.side, selection.area, selection.count) {
+                        (TargetSide::Friendly, _, _) => Aim::Other,
+                        (_, TargetArea::All, None) => Aim::AllEnemies,
+                        (_, TargetArea::Blast | TargetArea::Splash, _) => {
+                            self.primary = true;
+                            Aim::Opposing
+                        }
+                        _ => Aim::Opposing,
+                    }
+                }
+                Effect::WithEnemyTargets { selection, .. } => match selection {
+                    EnemyTargetSelection::All => Aim::AllEnemies,
+                    EnemyTargetSelection::RandomUniform => Aim::Opposing,
+                },
+                Effect::WithScoredEnemy { manual, .. } => {
+                    let segment = *manual && depth == 0 && !preparing;
+                    self.primary |= segment;
+                    self.taunt |= segment;
+                    Aim::Opposing
+                }
+                Effect::DynamicBounce { selection, .. } => {
+                    self.primary |= matches!(
+                        selection,
+                        BounceSelection::BoundFirst | BounceSelection::PreferUnhit
+                    );
+                    Aim::Opposing
+                }
+                Effect::Chance { target, .. } => {
+                    let aim = context.resolve(*target);
+                    self.primary |= aim == Aim::Primary;
+                    self.taunt |= aim == Aim::Primary;
+                    aim
+                }
+                Effect::PreselectedVolley {
+                    count,
+                    opening,
+                    effects,
+                } => {
+                    visit(self, opening, context);
+                    if !matches!(count, crate::expression::Expression::Constant { value: 0. }) {
+                        visit(self, effects, Aim::Opposing);
+                    }
+                    continue;
+                }
+                Effect::ForEachAttackTarget { .. } => Aim::Other,
+                Effect::RetargetAttackRandom {
+                    effects,
+                    empty_effects,
+                } => {
+                    visit(self, effects, Aim::Other);
+                    visit(self, empty_effects, context);
+                    continue;
+                }
+                Effect::ExitBreakState { target }
+                | Effect::ResetToughness { target, .. }
+                | Effect::ResetToughnessBars { target } => {
+                    let primary = context.resolve(*target) == Aim::Primary;
+                    self.primary |= primary;
+                    self.taunt |= primary;
+                    continue;
+                }
+                Effect::Repeat {
+                    count: crate::expression::Expression::Constant { value: 0. },
+                    ..
+                } => continue,
+                _ => context,
+            };
+            for child in effect.nested_effects() {
+                visit(self, child, nested);
             }
-            | Effect::ExitBreakState {
-                target: Target::AbilityTarget,
-            }
-            | Effect::ResetToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ResetToughnessBars {
-                target: Target::AbilityTarget,
-            }
-            | Effect::ReduceToughnessRatio {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::TriggerBreak {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::AdditionalBreakDamage {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicElementalToughness {
-                hits: 1..,
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DotAttack {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicInstantDot {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::InstantDot {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ExtendDot {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::Detonate {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DetonateRandom {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::FixedElementalToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ElementalToughness {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DerivedDamage {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::AdditionalDamage {
-                target: Target::AbilityTarget,
-                ..
-            } => true,
-            effect if direct_attack_target(effect) == Some(Target::AbilityTarget) => true,
-            Effect::Conditional {
-                then_effects,
-                else_effects,
-                ..
-            } => {
-                bound_enemy_hit(then_effects, depth + 1, include_area)
-                    && bound_enemy_hit(else_effects, depth + 1, include_area)
-            }
-            Effect::PreselectedVolley {
-                opening: effects, ..
-            }
-            | Effect::Limited { effects, .. }
-            | Effect::WithDynamicScope { effects, .. }
-            | Effect::JointAttack { effects }
-            | Effect::AttackInstance { effects }
-            | Effect::LinkedAttackInstance { effects, .. }
-            | Effect::AttackSegment { effects }
-            | Effect::WithAttackTypeAlias { effects, .. } => {
-                bound_enemy_hit(effects, depth + 1, include_area)
-            }
-            _ => false,
-        })
+        }
+    }
 }

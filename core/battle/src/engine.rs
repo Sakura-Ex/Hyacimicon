@@ -57,7 +57,7 @@ mod action;
 use action::{ActionId, ActionTable, BoundOperation, EventNameId, EventNames};
 mod assist;
 mod attributes;
-mod automatic;
+pub(crate) mod automatic;
 mod combat;
 mod companions;
 mod currency_wars;

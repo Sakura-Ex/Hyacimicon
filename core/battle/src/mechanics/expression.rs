@@ -106,6 +106,11 @@ pub enum Expression {
         /// 资源所属的绑定单位。
         target: Target,
     },
+    /// 读取已绑定队员的好活余额，包含当前额外回合可用的临时份额。
+    TargetBanger {
+        /// 本次读取的队员。
+        target: Target,
+    },
     /// 读取已绑定单位当前的普通能量。
     TargetEnergy {
         /// 普通能量所属的绑定单位。
@@ -123,6 +128,10 @@ pub enum Expression {
         /// 承受状态的绑定单位。
         target: Target,
     },
+    /// 全队当前可用的笑点余额。
+    Punchlines,
+    /// 求值单位当前持有的好活总量。
+    Banger,
     /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
     LuckyHitRate,
     /// 读取求值方当前的在场单位数，跳过独立战斗事件。
@@ -378,8 +387,11 @@ pub(crate) enum TargetValue<'a> {
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
     UltimateResource(Target),
+    TargetBanger(Target),
     Energy(Target),
     MaxEnergy(Target),
+    Punchlines,
+    Banger,
     Instance(Target),
     Field(FieldValue),
     LuckyHitRate,
@@ -612,6 +624,8 @@ impl Expression {
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
             }
+            Self::Punchlines => target_value(TargetValue::Punchlines)?,
+            Self::Banger => target_value(TargetValue::Banger)?,
             Self::Test {
                 left,
                 comparison,
@@ -633,6 +647,7 @@ impl Expression {
             Self::TargetUltimateResource { target } => {
                 target_value(TargetValue::UltimateResource(*target))?
             }
+            Self::TargetBanger { target } => target_value(TargetValue::TargetBanger(*target))?,
             Self::TargetEnergy { target } => target_value(TargetValue::Energy(*target))?,
             Self::TargetMaxEnergy { target } => target_value(TargetValue::MaxEnergy(*target))?,
             Self::ModifierStacks { id, target } => {

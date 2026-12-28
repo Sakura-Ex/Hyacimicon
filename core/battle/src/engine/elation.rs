@@ -3,6 +3,10 @@
 use crate::engine::*;
 use crate::model::moment;
 
+mod guard;
+mod turn;
+pub(super) use turn::TurnCredit;
+
 /// 单独欢愉技在动作边界执行。联动压轴携带前一动作的伤害快照，可跨波延续。
 #[derive(Clone, Copy)]
 pub(super) struct RequestedElation {
@@ -55,6 +59,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         } else if self.input.mechanics.finale.is_some()
             || !self.input.mechanics.elation_skills.is_empty()
+            || !self.input.mechanics.banger_guards.is_empty()
         {
             return Err("missing moment for elation skills".into());
         }
@@ -103,7 +108,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Source::Axis(axis),
             None,
             None,
-            Some(extra.unwrap_or(self.independents.punchlines)),
+            Some(extra.unwrap_or_else(|| self.punchlines())),
             None
         );
         self.play_moment(axis, extra, 0, 0.)
@@ -168,7 +173,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.axes[axis].speed = self.independents.moment_speed;
         }
         // 额外时刻按指定点数发好活，保留原余额和期间获得的笑点。
-        let consumed = extra.unwrap_or_else(|| std::mem::take(&mut self.independents.punchlines));
+        let consumed = extra.unwrap_or_else(|| self.take_punchlines());
         // 只给实际施放者发放。最后一人结束前，前面参演者仍持有原来的点数。
         for i in 0..self.independents.performers.len() {
             self.gain_banger(self.independents.performers[i], consumed)?;
@@ -225,6 +230,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.seed_punchlines(config)?;
+        if self.listeners.observes(BattleEvent::AhaMomentEnd) {
+            self.dispatch(BattleEvent::AhaMomentEnd, None, Some(MOMENT_AXIS.into()))?;
+        }
         trace!(
             self,
             "aha_moment_end",
@@ -243,14 +251,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: crate::engine::EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
+        self.credit_punchlines(provider, action, amount, None)
+    }
+
+    fn credit_punchlines(
+        &mut self,
+        provider: Option<UnitId>,
+        action: EffectOrigin<'_>,
+        amount: f64,
+        retention: Option<f64>,
+    ) -> Result<(), String> {
         if !amount.is_finite() || amount < 0. {
             return Err("invalid punchline gain".into());
         }
         if amount == 0. {
             return Ok(());
         }
-        let total = finite(self.independents.punchlines + amount, "punchlines")?;
-        self.independents.punchlines = total;
+        let total = finite(self.punchlines() + amount, "punchlines")?;
+        if let Some(ratio) = retention {
+            let Some(credit) = self.current_credit() else {
+                return Ok(());
+            };
+            credit.punchlines.grant(amount, ratio);
+        } else {
+            self.independents.punchlines += amount;
+        }
         self.unit_event(Some(action), super::performers::Punchlines(amount), None)?;
         if self.listeners.observes(BattleEvent::PunchlinesGained) {
             self.dispatch_event(
@@ -440,16 +465,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn banger(&self, actor: UnitId) -> f64 {
-        self.independents
+    fn banger_balances(&self) -> impl Iterator<Item = (UnitId, f64)> + '_ {
+        let ordinary = self
+            .independents
             .bangers
             .iter()
-            .filter(|(id, _, _)| *id == actor)
-            .map(|(_, points, _)| *points)
+            .map(|&(id, points, _)| (id, points));
+        let temporary = self
+            .extra_turns
+            .iter()
+            .filter_map(|turn| Some((turn.owner, turn.elation.as_ref()?.banger.remaining)));
+        ordinary.chain(temporary)
+    }
+
+    pub(super) fn banger(&self, actor: UnitId) -> f64 {
+        self.banger_balances()
+            .filter(|(id, _)| *id == actor)
+            .map(|(_, points)| points)
             .sum()
     }
 
     pub(super) fn gain_banger(&mut self, actor: UnitId, amount: f64) -> Result<(), String> {
+        self.credit_banger(actor, amount, None)
+    }
+
+    fn credit_banger(
+        &mut self,
+        actor: UnitId,
+        amount: f64,
+        retention: Option<f64>,
+    ) -> Result<(), String> {
         if !amount.is_finite() || amount < 0. || self.input.mechanics.aha_moment.is_none() {
             return Err("invalid banger gain or missing moment".into());
         }
@@ -484,11 +529,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
+        let before = self.banger(actor);
+        if let Some(guard) = self.input.mechanics.banger_guards.get(&actor) {
+            amount = amount.min((self.banger_cap(actor, guard) - before).max(0.));
+        }
         if amount == 0. {
             return Ok(());
         }
-        let _total = finite(self.banger(actor) + amount, "banger")?;
-        let turns = self.elation_rules(actor).banger_turns();
+        let _total = finite(before + amount, "banger")?;
+        if let Some(ratio) = retention {
+            let Some(credit) = self.current_credit() else {
+                return Ok(());
+            };
+            credit.banger.grant(amount, ratio);
+        } else {
+            self.store_banger(actor, amount);
+        }
+        trace!(self, "banger", actor, None, None, Some(_total), None);
+        self.unit_event(None, super::performers::Banger(amount), Some(actor))?;
+        Ok(())
+    }
+
+    fn store_banger(&mut self, actor: UnitId, amount: f64) {
+        let turns = (!self.input.mechanics.banger_guards.contains_key(&actor))
+            .then(|| self.elation_rules(actor).banger_turns());
         // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
         if let Some((_, points, _)) = self
             .independents
@@ -500,9 +564,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.independents.bangers.push((actor, amount, turns));
         }
-        trace!(self, "banger", actor, None, None, Some(_total), None);
-        self.unit_event(None, super::performers::Banger(amount), Some(actor))?;
-        Ok(())
     }
 
     fn record_moment_damage(
@@ -530,11 +591,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) -> Result<(), String> {
         let mut expired = 0.;
         self.independents.bangers.retain_mut(|(id, amount, left)| {
-            if *id == actor {
-                *left -= 1;
-                if *left == 0 {
-                    expired += *amount;
-                }
+            let Some(left) = left.as_mut().filter(|_| *id == actor) else {
+                return true;
+            };
+            *left -= 1;
+            if *left == 0 {
+                expired += *amount;
             }
             *left > 0
         });
@@ -561,7 +623,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let points = if self.independents.moment_damage.is_some() {
             self.independents
                 .extra_points
-                .unwrap_or(self.independents.punchlines)
+                .unwrap_or_else(|| self.punchlines())
         } else if own_moment() {
             self.independents
                 .active_elation
@@ -590,11 +652,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let echo = if s.ally_banger_ratio > 0.
                     && s.owner == self.units[actor.index()].spec.rule_id
                 {
-                    self.independents
-                        .bangers
-                        .iter()
-                        .filter(|(i, _, _)| *i != actor && self.units[i.index()].alive())
-                        .map(|(_, amount, _)| *amount)
+                    self.banger_balances()
+                        .filter(|(i, _)| *i != actor && self.units[i.index()].alive())
+                        .map(|(_, amount)| amount)
                         .sum::<f64>()
                         * s.ally_banger_ratio
                 } else {
@@ -603,8 +663,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (s.team_merrymaking, echo)
             });
         let extra = self
-            .living_support(&self.listeners.performers.extra)
-            .fold(0., |sum, x| sum + x);
+            .listeners
+            .performers
+            .extra
+            .iter()
+            .filter(|&&(owner, scope, _)| match scope {
+                Some(scope) => self.performer_applies(actor, owner, scope),
+                None => self.units[owner.index()].alive(),
+            })
+            .fold(0., |sum, &(_, _, value)| sum + value);
         let personal = self
             .listeners
             .performers

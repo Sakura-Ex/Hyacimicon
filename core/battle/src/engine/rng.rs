@@ -229,6 +229,20 @@ impl<F: DamageFormula> State<'_, F> {
             .mechanics
             .target_scores
             .get(&self.units[actor.index()].spec.rule_id);
+        self.draw_weighted_target(actor, action, ids, scores)
+    }
+
+    /// 候选按当次可选实例排列，权重以对应的场景单位为键。只有多选时消耗随机数。
+    pub(super) fn draw_weighted_target(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        ids: &mut [UnitId],
+        scores: Option<&std::collections::BTreeMap<UnitId, f64>>,
+    ) -> Result<UnitId, String> {
+        if ids.is_empty() {
+            return Err("missing selectable target for weighted draw".into());
+        }
         let mut total = 0.;
         let mut count = 0;
         let score = |i: UnitId| {
@@ -264,6 +278,72 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(ids[count - 1])
+    }
+
+    /// 在每人基础分上独立加随机分。先排除上界也无法胜出的候选。
+    /// 回放记录一次最终人选，只有真实可获选的实例能通过核对。
+    pub(super) fn draw_bonus_target(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        ids: &mut [UnitId],
+        scores: &std::collections::BTreeMap<UnitId, f64>,
+        bonus: crate::model::AutoScoreBonus,
+    ) -> Result<Option<UnitId>, String> {
+        let range = |i: UnitId| {
+            let base = scores
+                .get(&self.units[i.index()].spec.rule_id)
+                .copied()
+                .unwrap_or_default();
+            (base, if i == actor { bonus.own } else { bonus.other })
+        };
+        let Some(floor) = ids.iter().map(|&i| range(i).0).reduce(f64::max) else {
+            return Ok(None);
+        };
+        let mut n = 0;
+        let fixed_top = ids.iter().all(|&i| {
+            let (base, width) = range(i);
+            base != floor || width == 0.
+        });
+        for index in 0..ids.len() {
+            let i = ids[index];
+            let (base, width) = range(i);
+            let upper = finite(base + width, "automatic score bound")?;
+            if (base == floor && (fixed_top || width > 0.)) || upper > floor {
+                ids[n] = i;
+                n += 1;
+            }
+        }
+        let choices = &ids[..n];
+        if n == 1 {
+            return Ok(Some(choices[0]));
+        }
+        // 分布相同时，最高分等概率落在任意候选上。
+        if choices.iter().all(|&i| range(i) == range(choices[0])) {
+            return self
+                .draw_target(actor, action, choices, TargetDraw::Formation)
+                .map(Some);
+        }
+        #[cfg(feature = "diagnostics")]
+        if self.recorded_random.is_some() {
+            return self
+                .recorded_target(actor, action, choices, TargetDraw::Formation)
+                .map(Some);
+        }
+        let mut best = None;
+        for &i in choices {
+            let (base, width) = range(i);
+            let sample = if width > 0. {
+                uniform(&mut self.targets) * width
+            } else {
+                0.
+            };
+            let score = finite(base + sample, "automatic target score")?;
+            if best.is_none_or(|(_, previous)| score > previous) {
+                best = Some((i, score));
+            }
+        }
+        Ok(best.map(|(i, _)| i))
     }
 
     /// 按严格记录或固定种子从当前候选实例中选出目标。

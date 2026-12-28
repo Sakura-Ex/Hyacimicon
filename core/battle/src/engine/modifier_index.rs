@@ -31,6 +31,7 @@ pub(super) struct ModifierIndex<'a> {
     pub(super) promotion: Option<ModifierId>,
     pub(super) designation: Option<ModifierId>,
     pub(super) emanator: Option<ModifierId>,
+    pub(super) auto_priorities: Arc<[(ModifierId, crate::model::AutoTargetPriority)]>,
     breaks: [ModifierId; 7],
     bound: Arc<HashMap<Declaration<'a>, Option<ModifierId>>>,
     entries: Arc<[Entry<'a>]>,
@@ -71,6 +72,11 @@ impl<'a> ModifierIndex<'a> {
         Self {
             bound: Arc::default(),
             implants: Arc::default(),
+            auto_priorities: rules
+                .auto_target_priorities
+                .iter()
+                .filter_map(|(name, &priority)| lookup(name).map(|key| (key, priority)))
+                .collect(),
             promotion: star
                 .and_then(|s| s.promotion.as_ref())
                 .and_then(|r| lookup(&r.status)),

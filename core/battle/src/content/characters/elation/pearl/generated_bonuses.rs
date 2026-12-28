@@ -1,0 +1,21 @@
+//! 本体行迹和星魂的固定参数。角色按养成条件读取。
+pub(super) const BASE_ELATION: f64 = 0.32;
+pub(super) const DEFENSE_STEP: f64 = 100.0;
+pub(super) const DEFENSE_THRESHOLD: f64 = 2400.0;
+pub(super) const ELATION_PER_STEP: f64 = 0.03;
+pub(super) const EXCESS_DEFENSE_CAP: f64 = 3600.0;
+pub(super) const HEALING_PER_ELATION: f64 = 0.2;
+pub(super) const EFFECT_RESISTANCE: f64 = 0.5;
+pub(super) const TURN_BANGER: f64 = 5.0;
+pub(super) const TURN_BANGER_CAP: f64 = 50.0;
+pub(super) const ENERGY_REFUND: f64 = 90.0;
+pub(super) const E1_ELATION_FOUR_PLUS: f64 = 0.6;
+pub(super) const E1_ELATION_THREE: f64 = 0.2;
+pub(super) const E1_ELATION_TWO: f64 = 0.1;
+pub(super) const E1_RESCUE_HP_RATIO: f64 = 0.5;
+pub(super) const E1_RESCUES: f64 = 2.0;
+pub(super) const E2_EXTRA_TURN_BONUS: f64 = 1.0;
+pub(super) const E2_MERRYMAKING: f64 = 0.15;
+pub(super) const E4_ELATION_MULTIPLIER_BONUS: f64 = 1.0;
+pub(super) const E6_MODEL_ELATION: f64 = 2.4;
+pub(super) const E6_PEN: f64 = 0.2;

@@ -434,11 +434,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 心控已经绑定定义，沿用单个效果的执行预算、监听刷新和速度同步。
-    pub(super) fn apply_control_status(
+    pub(super) fn apply_bound_modifier(
         &mut self,
         owner: UnitId,
         key: ModifierId,
+        target: Target,
     ) -> Result<(), String> {
         self.effect_step(true, |state| {
             state.add_modifier(
@@ -446,7 +446,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.modifier_index[key].name.into(),
                 key,
                 &crate::expression::Expression::Constant { value: 1. },
-                Target::AbilityTarget,
+                target,
             )
         })
     }
@@ -488,6 +488,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.units[actor.index()].pending_zero
             && self.event.target == Some(actor)
         {
+            return Ok(Targets::One(Some(actor)));
+        }
+        self.targets_with_away_self(actor, action, target)
+    }
+
+    /// 判断暂时归零的单位能否在自身损血或濒死救援中结算自己的次数和状态。
+    fn pending_responder(&self, actor: UnitId) -> bool {
+        self.units[actor.index()].pending_zero_on_field()
+            && match self.reaction {
+                Some(Reaction::HpLoss { recipient }) => recipient == actor,
+                Some(Reaction::Prevention { .. }) => true,
+                _ => false,
+            }
+    }
+
+    fn targets_with_away_self(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        if target == Target::SelfUnit && self.away_during_form(actor) {
             return Ok(Targets::One(Some(actor)));
         }
         self.targets(actor, action, target)
@@ -702,8 +724,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_punchlines(Some(actor), action, gain)?;
             }
             Effect::SpendPunchlines { amount, ref result } => {
-                let paid = self.independents.punchlines.floor().min(f64::from(amount));
-                self.independents.punchlines -= paid;
+                let paid = self.punchlines().floor().min(f64::from(amount));
+                self.spend_punchlines(paid);
                 self.write_dynamic_value(actor, actor, result, paid)?;
             }
             Effect::ExtraMoment { punchlines } => {
@@ -731,6 +753,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.request_elation(actor, i, punchlines, promoted_multiplier, promoted_share)
                 })?;
             }
+            Effect::CopyAction => self.request_action_copy()?,
             Effect::ReplayUltimateOrExtraTurn => self.replay_ultimate_or_extra_turn()?,
             Effect::ElationAdditionalDamage {
                 element,
@@ -747,7 +770,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.banger(actor)
                 };
                 self.elation_hit_at(
-                    actor,
+                    actor.into(),
                     action,
                     element,
                     (ratio, points),
@@ -847,6 +870,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         target,
                     )?;
                 }
+            }
+            Effect::ElationDamageBy {
+                source,
+                element,
+                ratio,
+                target,
+                additional,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation ratio".into());
+                }
+                let panel = self.expression_target(actor, source)?;
+                if !self.units[panel.index()].alive() {
+                    return Ok(());
+                }
+                let sequence = if additional {
+                    DamageSequence::Additional {
+                        counts_as_hit: false,
+                    }
+                } else if self.ensure_attack(actor, action)? {
+                    DamageSequence::Attack(1)
+                } else {
+                    return Ok(());
+                };
+                let attacker = if additional && source == Target::EventSource {
+                    panel
+                } else {
+                    actor
+                };
+                self.elation_hit_by(
+                    combat::DamageSource {
+                        actor: attacker,
+                        panel,
+                    },
+                    action,
+                    element,
+                    ratio,
+                    sequence,
+                    target,
+                )?;
             }
             Effect::SplitMomentDamage { ratio } => {
                 let (total, ratio) = if let Some(cast) = self.independents.active_elation {
@@ -1431,7 +1494,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if let Some(key) = self.modifier_index.resolve(id) {
                     let summon = self.modifier_summon(target);
-                    for recipient in self.targets(actor, action, target)? {
+                    for recipient in self.targets_with_away_self(actor, action, target)? {
                         let changed = self
                             .effect_modifiers(recipient, summon)
                             .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
@@ -2100,19 +2163,57 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Reduction::Imaginary(break_damage),
                 )?;
             }
+            Effect::PrepareSkill { .. } => {
+                return Err("prepare_skill must be the first effect of a turn skill".into());
+            }
             Effect::ContinueTurn => {
                 if self.action_caster() != Some(actor) {
                     return Err("continue_turn requires the acting unit".into());
                 }
                 self.continue_turn = true;
             }
-            Effect::RequestExtraTurn { priority } => {
+            Effect::RequestElationTurn {
+                target,
+                priority,
+                bonus,
+            } => {
+                bonus.validate()?;
+                if self.input.mechanics.aha_moment.is_none()
+                    || !self.units[actor.index()].ally
+                    || self.self_summon(Target::SelfUnit).is_some()
+                {
+                    return Err("elation turn requires an ally and a moment".into());
+                }
+                self.for_each_effect_target(actor, action, target, |state, recipient| {
+                    if !state.units[recipient.index()].ally {
+                        return Err("elation turn requires an ally target".into());
+                    }
+                    state.revoke_elation_bonus(recipient, Some(actor));
+                    let policy = state::TargetPolicy::ElationTurn {
+                        source: actor,
+                        bonus,
+                    };
+                    state.request_turn_with_policy(recipient, priority, policy)
+                })?;
+            }
+            Effect::RequestExtraTurn { priority }
+            | Effect::RequestExtraTurnOrSave { priority, .. } => {
                 if self.self_summon(Target::SelfUnit).is_some() {
                     return Err("traditional summons cannot request selectable turns".into());
                 }
-                self.request_extra_turn(actor, priority)?;
+                if let Effect::RequestExtraTurnOrSave { modifier, .. } = effect {
+                    let key = self.modifier_index.required(modifier)?;
+                    self.request_turn_with_policy(
+                        actor,
+                        priority,
+                        state::TargetPolicy::SaveTurn(key),
+                    )?;
+                } else {
+                    self.request_extra_turn(actor, priority)?;
+                }
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
+            Effect::RequestExtraSkillFromCopy => self.request_extra_skill_from_copy(actor)?,
             Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,
             Effect::RequestOrdered {
                 action: ref id,

@@ -668,6 +668,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients = if target == Target::EnemyAuraRecipients {
             self.enemy_field(actor, true)
+        } else if target == Target::SelfUnit && self.pending_responder(actor) {
+            Targets::One(Some(actor))
         } else if target == Target::EventTarget
             && self
                 .event
@@ -688,7 +690,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|(_, unit)| unit.id)
                 .collect::<Targets>()
         } else {
-            self.targets(actor, action, target)?
+            self.targets_with_away_self(actor, action, target)?
         };
         let Some(key) = key else {
             return Ok(());
@@ -752,8 +754,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let book = self.effect_modifiers(recipient, summon);
-            let (removed, tracks_hp) = match removal {
-                Removal::LocalSerial(serial) => book.remove_local(serial),
+            let ((removed, tracks_hp), energy) = match removal {
+                Removal::LocalSerial(serial) => (book.remove_local(serial), Vec::new()),
                 Removal::BySource(source) => {
                     let energy: Vec<_> = book
                         .instances
@@ -762,13 +764,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .map(|m| m.full_hp_energy())
                         .filter(|&amount| amount > 0)
                         .collect();
-                    let result = book.remove(key, source);
-                    for amount in energy {
-                        self.grant_full_hp_energy(recipient, key, amount)?;
-                    }
-                    result
+                    (book.remove(key, source), energy)
                 }
             };
+            if removed != 0 && Some(key) == self.modifier_index.promotion {
+                self.sync_banger_caps();
+            }
+            for amount in energy {
+                self.grant_full_hp_energy(recipient, key, amount)?;
+            }
             if self.has_status_links() && removed != 0 && summon.is_none() {
                 self.update_status_links(recipient, key, None)?;
             }

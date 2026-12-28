@@ -11,8 +11,31 @@ pub enum SingleAttackScoring {
     Toughness,
     /// 植入弱点的扩散攻击。综合敌人强度、弱点、锁韧、击破状态和可选邻位数。
     ImplantBlast,
+    /// BasePp_Common_Weak，仅比较弱点属性。
+    WeaknessOnly,
+    /// 按可选邻位数量、弱点是否可击破及强度档位选择扩散中心。
+    NeighborWeaknessStrength,
+    /// 按可选邻位、强敌档位和弱点击破选敌。
+    NeighborStrengthBreak,
     /// BasePp_Common_SingleAttack 按当前生命比例及敌人强度评分。
     Health,
+    /// 固定 30 分，加单攻、弱点击破与敌方 DPT 相对值的十分之一。
+    HealthWithEnemyDpt,
+    /// 固定底分与单攻、弱点击破独立加权，不用权重余量补齐。
+    HealthWithBase { fixed: u8 },
+    /// 以单攻与弱点为底分，按邻位数和联动状态指定的敌人独立加分。
+    HealthWithLinkedTarget {
+        /// 固定底分，取代按权重计算的余量。
+        fixed: u8,
+        /// 零、一、两个可选邻位的加分。
+        neighbors: [u8; 3],
+        /// 对当前联动标记目标的加分。
+        marked: u16,
+        /// 标记命中时提升至 Player_Specified 组，先于常规目标分比较。
+        player_priority: bool,
+    },
+    /// 单攻评分叠加当前动作登记的目标状态分，再与其他自动优先级合并。
+    HealthWithMark { points: u16 },
     /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。
     HealthWithDotBonus,
     /// 目标弱点种类数达到下限时，给普通单攻评分加分。
@@ -22,12 +45,45 @@ pub enum SingleAttackScoring {
         /// 达到下限后增加的固定分值。
         bonus: u8,
     },
+    /// 强度项按档位线性加分。裂伤、灼烧、触电、风化各自最多加一次。
+    StrengthWithDotTypes {
+        /// 与敌人状态无关的基础分。
+        fixed: u8,
+        /// 每种持续伤害的加分。
+        per_type: u16,
+    },
+    /// 叠加敌人负面状态数与本人的九层标记。
+    HealthWithDebuffs,
+    /// 七成生命曲线叠加首层 50、九层 500 的标记分。
+    MidHealthWithStacks,
+    /// 匹配弱点且尚未击破时额外加 200 分。
+    HealthWithIntactWeakness,
+    /// 终结技按七成生命曲线、未击破和强敌等级加分。
+    MidHealthWithIntactBonus,
+    /// 终结技七成生命曲线乘二，强敌等级每档加 200 分。
+    MidHealthStrong,
+    /// 七成生命曲线与弱点击破同比缩放，强敌等级每档另加一百分。
+    MidHealthStrongPriority,
+    /// 七成生命曲线与强度分合计后再叠加目标标记分。
+    MidHealthStrongMark { points: u16 },
+    /// 终结技七成生命曲线按原始千分制计分。
+    MidHealthRaw,
+    /// 终结技按七成生命曲线原始千分制计分，强度每档另加一百分。
+    MidHealthRawStrong,
     /// 生命比例越高分值越高，再乘敌人强度系数。
     HighHealth,
     /// 普通单攻评分另加一成强敌优先分。
     HealthWithStrength,
+    /// 普通单攻评分另加五成强敌优先分。
+    HealthWithStrongPriority,
+    /// 强敌每档加 100 分，未带指定状态时加 30 分。
+    StrengthWithoutMark,
+    /// 按敌方增益数量和强度选敌，同分优先当前生命较高者。
+    EnemyBuffs,
     /// 七成生命时得分最高，适用于终结技的单攻项。
     MidHealth,
+    /// 强化普攻预检的七成生命曲线乘强度倍率，不叠加强敌分。
+    MidHealthScaled,
     /// 七成生命时得分最高，乘强度系数后另加两成强敌优先分。
     MidHealthWithStrength,
     /// 单攻和弱点按百分比计，邻位直接乘第三项。强敌每档额外增加指定分值。
@@ -41,9 +97,37 @@ pub enum SingleAttackScoring {
 pub enum AutoHeal {
     /// 最低生命比例达到阈值或更低时施放。
     AtMost(f64),
+    /// 指定排有可选队友的生命比例不高于阈值时施放。该排无人可选时跳过治疗。
+    AtMostOnRow {
+        /// 按当前阵位筛选，包含该排可选的忆灵。
+        row: BattleRow,
+        /// 闭区间 0 到 1 内的生命比例。
+        limit: f64,
+    },
+    /// 有人缺指定护盾时优先补盾。全员有盾时按战技点和星魂决定是否加固。
+    ReinforceShield {
+        key: u32,
+        mute: bool,
+        row: Option<BattleRow>,
+    },
+    /// 根据持续治疗剩余回合和队友生命判断刷新，按主目标与其邻位的缺血量选人。
+    Adjacent { turns: crate::variables::VariableId },
+    /// 召唤物即将耗尽、队友至多半血或战技点充足时刷新。
+    RefreshSummon {
+        remaining: crate::variables::VariableId,
+    },
+    /// 群体治疗按召唤状态、控制、全队最低生命比例和剩余战技点与普攻比较。
+    SummonOrCleanse { attack: String },
     /// 以最低生命比例在折线各点间插值，与普通单攻的最高分比较。
     CompareAttack {
         curve: Vec<(f64, f64)>,
+        attack: String,
+    },
+    /// 无在场忆灵时优先召唤，有忆灵时只比较它的治疗分和普攻最高分。
+    SummonOrRestore {
+        /// 生命比例到战技预检总分的折线。
+        curve: Vec<(f64, f64)>,
+        /// 比较用的普通攻击。
         attack: String,
     },
 }
@@ -157,6 +241,8 @@ pub enum TargetOrder {
     LowestHp,
     /// 当前生命占上限的比例从低到高，适合比较不同生命上限的队员。
     LowestHpRatio,
+    /// Base_GridFight_SingleHeal 按生命比例分段计分，另加零至 0.1 的随机分。
+    SingleHeal,
     /// 优先选无盾且生命值最低者，否则选总护盾最低者。平局时随机取一人。
     LowestShield,
     /// 按当前生命值的绝对点数从高到低排列。
@@ -184,6 +270,8 @@ pub enum TargetOrder {
     /// 从施放者登记的目标分数中取最高分，平分时等概率抽一人。
     /// 无人有分数时按阵位取首人。
     HighestScore,
+    /// 以实时前台强度乘目标分数，取最高分，平分时等概率抽一人。
+    HighestFrontPowerScore,
     /// 按非负目标分数抽取一人，全部为零时等概率选择。
     WeightedScore,
 }
@@ -253,11 +341,13 @@ impl TargetSelection {
     pub(crate) fn validate(self) -> Result<(), String> {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
+            || (self.order == TargetOrder::SingleHeal && (!friendly || self.count != Some(1)))
             || (matches!(self.order, TargetOrder::BreakBlast { .. })
                 && (friendly || self.area != TargetArea::All || self.count != Some(1)))
             || (matches!(
                 self.order,
                 TargetOrder::HighestScore
+                    | TargetOrder::HighestFrontPowerScore
                     | TargetOrder::WeightedScore
                     | TargetOrder::LowestShield
                     | TargetOrder::StrongestRandom
@@ -316,6 +406,9 @@ impl Scenario {
 impl EnemyScore {
     /// 分段允许留空、留间隔或共用端点。按下界检查交叠，保留输入的声明顺序。
     fn validate_scores(&self) -> Result<(), &'static str> {
+        if self.unmarked_percent.is_some_and(|n| n > 100) {
+            return Err("invalid unmarked percentage");
+        }
         let mut ranges = self.ranges.clone();
         ranges.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
         let mut previous = f64::NEG_INFINITY;
@@ -413,6 +506,10 @@ impl Mechanics {
         if id.is_empty()
             || actions.next().is_some()
             || self
+                .self_target_actions
+                .get(&owner)
+                .is_some_and(|ids| ids.contains(id))
+            || self
                 .ally_target_actions
                 .get(&owner)
                 .is_some_and(|ids| ids.contains(id))
@@ -427,6 +524,27 @@ impl Mechanics {
 
     /// 诊断文件读入和直接建场共用选敌规则检查。
     pub(crate) fn validate_enemy_selection(&self, allies: &[Unit]) -> Result<(), String> {
+        for (&owner, ids) in &self.self_target_actions {
+            let actions = match self.transformations.values().find(|f| f.entity_id == owner) {
+                Some(form) => &form.entity_actions,
+                None => &self.target_owner(allies, owner)?.actions,
+            };
+            for id in ids {
+                let mut matching = actions.iter().filter(|a| a.id == *id);
+                if id.trim().is_empty()
+                    || !matching
+                        .next()
+                        .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                    || matching.next().is_some()
+                    || self
+                        .ally_target_actions
+                        .get(&owner)
+                        .is_some_and(|names| names.contains(id))
+                {
+                    return Err(format!("invalid self target action {owner:?}/{id:?}"));
+                }
+            }
+        }
         for (owner, bindings) in &self.required_enemy_marks {
             let unit = self.target_owner(allies, *owner)?;
             for (id, mark) in bindings {
@@ -566,6 +684,129 @@ impl Mechanics {
                 }
             }
         }
+        for (owner, actions) in &self.auto_healing {
+            let unit = resolve(*owner)?;
+            for (id, rule) in actions {
+                if let AutoHeal::Adjacent { turns } | AutoHeal::RefreshSummon { remaining: turns } =
+                    rule
+                {
+                    turns.registered_key(self.variable_keys.get(owner))?;
+                }
+                let (attack, curve) = match rule {
+                    AutoHeal::AtMostOnRow { limit, .. } if !(0.0..=1.0).contains(limit) => {
+                        return Err(format!("invalid automatic heal threshold {owner:?}/{id:?}"));
+                    }
+                    AutoHeal::SummonOrCleanse { attack } => (attack, None),
+                    AutoHeal::SummonOrRestore { attack, curve } => (attack, Some(curve)),
+                    _ => continue,
+                };
+                if !self.memosprites.iter().any(|s| s.owner == *owner)
+                    || !unit
+                        .actions
+                        .iter()
+                        .any(|a| a.id == *id && a.kind == ActionKind::Skill)
+                    || !unit
+                        .actions
+                        .iter()
+                        .any(|a| a.id == *attack && a.kind == ActionKind::Basic)
+                    || curve.is_some_and(|curve| {
+                        curve.first().map(|p| p.0) != Some(0.)
+                            || curve.last().map(|p| p.0) != Some(1.)
+                            || curve.iter().any(|(x, y)| !x.is_finite() || !y.is_finite())
+                            || curve.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+                    })
+                {
+                    return Err(format!(
+                        "invalid automatic memosprite heal {owner:?}/{id:?}"
+                    ));
+                }
+            }
+        }
+        // 变身实体有独立动作表。自动策略与正式评分均按施放者校验。
+        let attacks = |owner| {
+            if let Some(form) = self.transformations.values().find(|f| f.entity_id == owner) {
+                Ok(form.entity_actions.as_slice())
+            } else {
+                resolve(owner).map(|unit| unit.actions.as_slice())
+            }
+        };
+        if self
+            .enemy_dpt_ratio
+            .values()
+            .any(|x| !(0.0..=1.0).contains(x))
+        {
+            return Err("invalid enemy DPT ratio".into());
+        }
+        for (owner, profile) in &self.auto_profiles {
+            let available = attacks(*owner)?;
+            if profile.energy_carry.values().any(|x| !x.is_finite()) {
+                return Err(format!("invalid energy carry weight {owner:?}"));
+            }
+            if let Some(turns) = profile.reserve_expiry {
+                turns.registered_key(self.variable_keys.get(owner))?;
+            }
+            for (id, bonuses) in &profile.enemy_bonuses {
+                if !self
+                    .break_blast_targets
+                    .get(owner)
+                    .is_some_and(|m| m.contains_key(id))
+                    || self
+                        .enemy_scores
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                {
+                    return Err(format!("invalid automatic target bonus {owner:?}/{id:?}"));
+                }
+                let mark = self
+                    .enemy_target_modifiers
+                    .get(owner)
+                    .and_then(|m| m.get(id));
+                for check in bonuses.iter().flat_map(|b| &b.conditions) {
+                    match check {
+                        AutoTargetCheck::ActorBelow(key, _)
+                        | AutoTargetCheck::ActorAtLeast(key, _) => {
+                            key.registered_key(self.variable_keys.get(owner))?;
+                        }
+                        AutoTargetCheck::OwnMark if mark.is_none() => {
+                            return Err(format!("missing automatic target mark {owner:?}/{id:?}"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(bonus) = profile.ally_score_bonus {
+                if [bonus.own, bonus.other]
+                    .iter()
+                    .any(|&x| !x.is_finite() || x < 0.)
+                {
+                    return Err(format!("invalid automatic score bonus {owner:?}"));
+                }
+            }
+            for id in profile
+                .priority_attacks
+                .iter()
+                .chain(&profile.advance_enemies)
+            {
+                if available.iter().filter(|a| a.id == *id).count() != 1 {
+                    return Err(format!(
+                        "invalid automatic priority attack {owner:?}/{id:?}"
+                    ));
+                }
+            }
+            for id in &profile.checked_skills {
+                let mut actions = available.iter().filter(|a| a.id == *id);
+                if !actions.next().is_some_and(|a| a.kind == ActionKind::Skill)
+                    || actions.next().is_some()
+                {
+                    return Err(format!("invalid automatic skill precheck {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for key in self.auto_target_priorities.keys() {
+            if !self.modifier_definitions.contains_key(key) {
+                return Err(format!("unknown automatic target priority modifier {key}"));
+            }
+        }
         for (owner, thresholds) in &self.auto_skip_below_sp {
             let unit = resolve(*owner)?;
             for id in thresholds.keys() {
@@ -581,9 +822,9 @@ impl Mechanics {
             }
         }
         let validate_blast = |owner: UnitId, id: &str| -> Result<(), String> {
-            let unit = resolve(owner)?;
+            let available = attacks(owner)?;
             if id.is_empty()
-                || unit.actions.iter().filter(|a| a.id == id).count() != 1
+                || available.iter().filter(|a| a.id == id).count() != 1
                 || self
                     .ally_target_actions
                     .get(&owner)
