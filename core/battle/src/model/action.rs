@@ -420,6 +420,22 @@ pub enum Effect {
         ratio: f64,
         target: Target,
     },
+    /// 使用绑定单位的欢愉度、好活、装备与暴击面板，攻击和来源标记仍归施放者。
+    ///
+    /// 附伤以 [Target::EventSource] 为面板时，出手也归事件来源。攻击收尾时，
+    /// [Target::AllEnemies] 附伤按本次直接命中名单逐人结算。
+    ElationDamageBy {
+        /// 已绑定的面板提供者。退场后跳过本次效果。
+        source: Target,
+        /// 本段伤害的属性。
+        element: crate::elements::Element,
+        /// 相对于欢愉基础伤害的倍率。
+        ratio: f64,
+        /// 承受伤害的单位。
+        target: Target,
+        /// 启用时作为附加伤害结算。
+        additional: bool,
+    },
     /// 快照本时刻我方非真实伤害，向存活敌人均分。
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。

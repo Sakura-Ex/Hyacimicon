@@ -54,6 +54,12 @@
 
 `Scope::AlliesExceptRow(row)` 以受益者当前阵位判断。指定排以外的友方可获得加成，包括没有所在排的单位。参演者的属性加成与 `Rule::ScopedMerrymaking` 共用这项判断。团队加成要求来源存活，个人常驻项跟随本人。原有的 `TeamMerrymaking` 保留全场判定。见[参演者规则和换位测试](../../../core/battle/src/engine/performers.rs)。
 
+### 指定欢愉伤害面板
+
+`Effect::ElationDamageBy` 用已绑定的单位提供欢愉度、点数、暴击和装备面板。直接命中按实际攻击者登记，来源标记、随机流和伤害事件随攻击者。目标在命中预览中复活或换阶段时，旧生命的命中取消。各分摊接收者分别结算防御、减伤与易伤。
+
+附加伤害使用 `Target::EventSource` 提供面板时，实际出手者也是事件来源。攻击收尾时，目标为 `AllEnemies` 的附伤按本次已命中的敌人名单逐人结算，重复命中同一人只追加一次。整份名单共用一个分摊批次，首位护卫受到致命伤时仍承担同段后续份额。见[借用面板与收尾测试](../../../core/battle/tests/effects/elation/damage.rs)。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。

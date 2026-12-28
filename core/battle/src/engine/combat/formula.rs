@@ -12,7 +12,7 @@ pub(in crate::engine) enum HitKind {
 }
 
 pub(in crate::engine) struct HitContext<'a> {
-    pub actor: UnitId,
+    pub source: super::DamageSource,
     pub victim: UnitId,
     pub action: crate::engine::EffectOrigin<'a>,
     pub kind: HitKind,
@@ -102,7 +102,7 @@ impl DamageFormula for StandardDamage {
         _units: &[CombatUnit<'_>],
     ) -> Result<DamageResult, String> {
         let critical = match hit.crit_rate {
-            Some(rate) => rng.roll_critical(hit.actor, hit.action, hit.victim, rate)?,
+            Some(rate) => rng.roll_critical(hit.source.actor, hit.action, hit.victim, rate)?,
             None => false,
         };
         let amount = finite(
@@ -129,13 +129,14 @@ impl<F: DamageFormula> State<'_, F> {
         {
             hit.crit_rate = Some(0.);
         }
-        // 装备按攻击来源实时读取。忆灵沿用主人件数，实际增幅取自出手者身上的光环。
-        let modifiers = &self.units[hit.actor.index()].modifiers;
+        // 装备增幅取自面板提供者。忆灵沿用主人件数。
+        let panel = hit.source.panel;
+        let modifiers = &self.units[panel.index()].modifiers;
         if modifiers.tracks_equipment_damage {
-            let owner = if self.is_participating_character(hit.actor) {
-                self.owner_id(hit.actor)
+            let owner = if self.is_participating_character(panel) {
+                self.owner_id(panel)
             } else {
-                self.memosprite_owner(hit.actor).unwrap_or(hit.actor)
+                self.memosprite_owner(panel).unwrap_or(panel)
             };
             if let Some(&count) = self.units[owner.index()]
                 .dynamic_values
@@ -160,7 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
             trace!(
                 self,
                 "lucky_hit",
-                hit.actor,
+                hit.source.actor,
                 Some(hit.victim),
                 Some(hit.action.label()),
                 Some(multiplier),

@@ -1,4 +1,5 @@
 //! 合成参演者、共享好活和临时资源。
+mod damage;
 mod moment;
 mod turn;
 

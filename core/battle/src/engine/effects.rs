@@ -695,7 +695,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.banger(actor)
                 };
                 self.elation_hit_at(
-                    actor,
+                    actor.into(),
                     action,
                     element,
                     (ratio, points),
@@ -797,6 +797,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         target,
                     )?;
                 }
+            }
+            Effect::ElationDamageBy {
+                source,
+                element,
+                ratio,
+                target,
+                additional,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation ratio".into());
+                }
+                let panel = self.expression_target(actor, source)?;
+                if !self.units[panel.index()].alive() {
+                    return Ok(());
+                }
+                let sequence = if additional {
+                    DamageSequence::Additional {
+                        counts_as_hit: false,
+                    }
+                } else if self.ensure_attack(actor, action)? {
+                    DamageSequence::Attack(1)
+                } else {
+                    return Ok(());
+                };
+                let attacker = if additional && source == Target::EventSource {
+                    panel
+                } else {
+                    actor
+                };
+                self.elation_hit_by(
+                    combat::DamageSource {
+                        actor: attacker,
+                        panel,
+                    },
+                    action,
+                    element,
+                    ratio,
+                    sequence,
+                    target,
+                )?;
             }
             Effect::SplitMomentDamage { ratio } => {
                 let (total, ratio) = if let Some(cast) = self.independents.active_elation {
@@ -1208,7 +1248,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         state.hit_targets::<true>(actor, action, target, hit, |state, batch| {
                             let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
                             let base = state.scaled_damage_base(actor, scale, ratio, flat)?;
-                            state.dynamic_hit_in_batch(actor, action, base, can_crit, batch)
+                            state.hit_in_batch::<false>(actor.into(), action, base, can_crit, batch)
                         })
                     };
                     if let Some((element, kind)) = elemental {

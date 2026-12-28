@@ -402,6 +402,11 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
         | Effect::FormulaDamage { target, .. }
         | Effect::ElementalDamage { target, .. }
         | Effect::ElationDamage { target, .. }
+        | Effect::ElationDamageBy {
+            target,
+            additional: false,
+            ..
+        }
         | Effect::TraitDamage { target, .. }
         | Effect::FixedDamage { target }
         | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
@@ -455,6 +460,11 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
+        | Effect::ElationDamageBy {
+            target,
+            additional: true,
+            ..
+        }
         | Effect::AdditionalBreakDamage { target, .. }
         | Effect::Toughness { target, .. }
         | Effect::DynamicToughness { target, .. }
