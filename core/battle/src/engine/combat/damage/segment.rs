@@ -15,9 +15,9 @@ struct PlannedHit {
     attack: Option<state::AttackSnapshot>,
 }
 
-/// 三种直伤公式在计算分摊资格前登记受击者。保留登记时可见的标记与区间事件。
+/// 分摊前登记受击者和命中过的状态。分组标记随原命中的 HitCredit 确认。
 struct HitRegistration {
-    marks: Vec<(UnitId, ModifierId)>,
+    modifiers: Vec<ModifierId>,
     #[cfg(feature = "diagnostics")]
     target_event: Option<u32>,
 }
@@ -60,7 +60,6 @@ struct HitPrefix {
     original_hit: bool,
     group_primary_hit: Option<UnitId>,
     hit_modifiers: usize,
-    group_marks: usize,
 }
 
 /// 前段已经结算。本段追加的记录仅保留仍有对应命中的部分。
@@ -81,7 +80,6 @@ impl<F: DamageFormula> State<'_, F> {
             original_hit: self.attack.original_hit,
             group_primary_hit: self.attack.group_primary_hit,
             hit_modifiers: self.attack.hit_modifiers.len(),
-            group_marks: self.attack.group_marks.len(),
         })
     }
 
@@ -195,20 +193,18 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn hit_registration(&self, prefix: &HitPrefix, victim: UnitId) -> HitRegistration {
         // 同名标记可能由多个目标共同贡献。后续回调可以移除它，也可以重新施加。
-        let marks = if self.attack.hit_modifiers.len() > prefix.hit_modifiers
-            || self.attack.group_marks.len() > prefix.group_marks
-        {
+        let modifiers = if self.attack.hit_modifiers.len() > prefix.hit_modifiers {
             self.units[victim.index()]
                 .modifiers
                 .instances
                 .iter()
-                .map(|m| (m.state.source, m.state.id))
+                .map(|m| m.state.id)
                 .collect()
         } else {
             Vec::new()
         };
         HitRegistration {
-            marks,
+            modifiers,
             // 登记到入队之间只计算本击和各份额。按事件序号撤销，保留嵌套攻击命中同一目标的记录。
             #[cfg(feature = "diagnostics")]
             target_event: if self.interval_trace
@@ -289,19 +285,11 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(group) = &mut self.attack.segment_targets {
             retain_appended(group, prefix.group_targets, |&(id, _)| received(id));
         }
-        let marks = || {
+        retain_appended(&mut self.attack.hit_modifiers, prefix.hit_modifiers, |id| {
             hits.iter()
                 .filter_map(|hit| hit.registration.as_ref())
-                .flat_map(|r| &r.marks)
-        };
-        retain_appended(&mut self.attack.hit_modifiers, prefix.hit_modifiers, |id| {
-            marks().any(|(_, key)| key == id)
+                .any(|r| r.modifiers.contains(id))
         });
-        retain_appended(
-            &mut self.attack.group_marks,
-            prefix.group_marks,
-            |&(source, id, _)| marks().any(|&mark| mark == (source, id)),
-        );
         if !self.attack.original_target.is_some_and(received) {
             self.attack.original_hit = prefix.original_hit;
         }

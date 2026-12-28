@@ -23,6 +23,8 @@ impl AttackType {
 pub(in crate::engine) struct HitCredit {
     entanglement: Option<u64>,
     companion: Option<usize>,
+    /// 普通与追击可以同时成立。保留本击看见的施加者和类别，等原命中结算后再去重。
+    group_marks: Vec<(UnitId, ModifierId, bool)>,
 }
 
 impl HitCredit {
@@ -32,6 +34,11 @@ impl HitCredit {
         victim: UnitId,
         amount: f64,
     ) {
+        for &mark in &self.group_marks {
+            if !state.attack.group_marks.contains(&mark) {
+                state.attack.group_marks.push(mark);
+            }
+        }
         if let Some(serial) = self.entanglement {
             // 同段回调可能驱散或重挂纠缠，只增加原实例的层数。
             if let Some(status) = state.units[victim.index()]
@@ -902,9 +909,8 @@ impl<F: DamageFormula> State<'_, F> {
                                 )
                             }));
                     for (matches, is_follow_up) in [(regular, false), (follow_up, true)] {
-                        let mark = (m.state.source, id, is_follow_up);
-                        if matches && !self.attack.group_marks.contains(&mark) {
-                            self.attack.group_marks.push(mark);
+                        if matches {
+                            credit.group_marks.push((m.state.source, id, is_follow_up));
                         }
                     }
                 }
