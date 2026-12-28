@@ -333,6 +333,16 @@ fn incoming_from_others_applies_before_effective_healing_and_overflow() {
     }
 }
 
+fn healing_sprite(owner: UnitId, id: UnitId) -> Memosprite {
+    Memosprite {
+        owner,
+        unit: unit(id, 1.),
+        position: BattlePosition::Beyond,
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    }
+}
+
 #[test]
 fn incoming_from_others_uses_the_selected_healers_owner_without_changing_the_heal_source() {
     let sprite = UnitId(3);
@@ -344,13 +354,9 @@ fn incoming_from_others_uses_the_selected_healers_owner_without_changing_the_hea
             target: Target::AllAllies,
         },
     ]);
-    s.mechanics.memosprites.push(Memosprite {
-        owner: UnitId(0),
-        unit: unit(sprite, 1.),
-        position: BattlePosition::Beyond,
-        dismiss_on_owner_death: true,
-        currency_wars: None,
-    });
+    s.mechanics
+        .memosprites
+        .push(healing_sprite(UnitId(0), sprite));
     let mark = other_healing(&mut s, -0.7);
     for u in &mut s.allies {
         u.initial_hp = 500.;
@@ -368,6 +374,119 @@ fn incoming_from_others_uses_the_selected_healers_owner_without_changing_the_hea
     close(state(&r, UnitId(0)).hp, 600.);
     close(state(&r, UnitId(1)).hp, 530.);
     close(state(&r, UnitId(0)).energy, 2.);
+}
+
+fn rescue_scene(healer: UnitId, sprite_owner: UnitId, effects: Vec<Effect>) -> Scenario {
+    let patient = UnitId(0);
+    let sprite = UnitId(3);
+    let mut s = scene(vec![reward(0.)]);
+    s.allies[0].initial_hp = 500.;
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(600., Target::EnemyLowestHp)])];
+    s.mechanics
+        .memosprites
+        .push(healing_sprite(sprite_owner, sprite));
+    let mark = other_healing(&mut s, -1.);
+    s.mechanics.triggers = vec![
+        Trigger::new(patient, BattleEvent::BattleStart, vec![mark]),
+        Trigger::new(
+            sprite_owner,
+            BattleEvent::BattleStart,
+            vec![Effect::SummonMemosprite { id: sprite }],
+        ),
+        Trigger {
+            subject: Some(patient.into()),
+            ..hook(healer, BattleEvent::BeforeIncapacitation, effects)
+        },
+        Trigger {
+            subject: Some(healer.into()),
+            ..hook(
+                UnitId(1),
+                BattleEvent::Heal,
+                vec![
+                    reward(1.),
+                    record("raw", EventValue::Healing),
+                    record("actual", EventValue::EffectiveHealing),
+                ],
+            )
+        },
+    ];
+    s
+}
+
+fn rescue() -> Effect {
+    Effect::PreventDeathByHealer {
+        ratio: 0.,
+        flat: 100.,
+    }
+}
+
+#[test]
+fn incoming_from_others_uses_the_declared_owner_during_rescue() {
+    let patient = UnitId(0);
+    let ally = UnitId(1);
+    let sprite = UnitId(3);
+    for (healer, sprite_owner, expected, sprite_alive) in [
+        (sprite, patient, 100., true),
+        (sprite, ally, 0., true),
+        (patient, patient, 100., true),
+        (ally, patient, 0., false),
+    ] {
+        let s = rescue_scene(healer, sprite_owner, vec![rescue()]);
+        let r = simulate(&s, 42).unwrap();
+        let observer = state(&r, ally);
+        close(observer.energy, 1.);
+        close(observer.dynamic_values[&"raw".into()], expected);
+        close(observer.dynamic_values[&"actual".into()], expected);
+        close(state(&r, patient).hp, expected);
+        assert_eq!(state(&r, sprite).alive, sprite_alive);
+    }
+}
+
+#[test]
+fn pending_owner_stays_out_of_regular_healing_targets() {
+    let s = rescue_scene(
+        UnitId(3),
+        UnitId(0),
+        vec![heal(100., Target::MemospriteOwner)],
+    );
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, UnitId(0)).alive);
+    close(state(&r, UnitId(1)).energy, 0.);
+}
+
+#[test]
+fn dismissed_memosprite_cannot_finish_rescuing_its_owner() {
+    let owner = UnitId(0);
+    let sprite = UnitId(3);
+    let dismiss = Effect::DismissMemosprite { id: sprite };
+    let before = rescue_scene(sprite, owner, vec![dismiss.clone(), rescue()]);
+    let mut during = rescue_scene(sprite, owner, vec![rescue()]);
+    let debuff = timed_status(
+        &mut during,
+        "debuff",
+        StatusKind::Debuff,
+        1,
+        &[],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    during
+        .mechanics
+        .register_trigger(Trigger::new(owner, BattleEvent::BattleStart, vec![debuff]));
+    during.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        ..hook(sprite, BattleEvent::ModifierRemoved, vec![dismiss])
+    });
+    for mut s in [before, during] {
+        // 退场必须由召回触发，避免主人阵亡时的自动退场掩盖遗漏的回调。
+        s.mechanics.memosprites[0].dismiss_on_owner_death = false;
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, sprite).alive);
+        assert!(!state(&r, owner).alive);
+        close(state(&r, UnitId(1)).energy, 0.);
+    }
 }
 
 #[test]

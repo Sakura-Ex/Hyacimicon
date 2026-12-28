@@ -399,8 +399,16 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
             return Err("rescue requires before_incapacitation".into());
         };
-        if self.units[recipient.index()].pending_zero {
-            self.dispel_on_revival(recipient)?;
+        let can_rescue = |state: &Self| {
+            state.units[recipient.index()].pending_zero
+                && (actor == recipient || state.units[actor.index()].alive())
+        };
+        if !can_rescue(self) {
+            return Ok(());
+        }
+        self.dispel_on_revival(recipient)?;
+        // 驱散回调可能已救起目标，或让本次出手的忆灵退场。
+        if can_rescue(self) {
             let base = self.scale(actor, Scale::MaxHp)? * ratio + flat;
             self.heal_one(actor, action, recipient, base)?;
         }
@@ -651,7 +659,7 @@ impl<F: DamageFormula> State<'_, F> {
         let source = &self.units[actor.index()];
         if actor != recipient
             && source.form_owner != Some(recipient)
-            && self.memosprite_owner(actor) != Some(recipient)
+            && self.declared_memosprite_owner(actor) != Some(recipient)
         {
             incoming += self.units[recipient.index()]
                 .modifiers

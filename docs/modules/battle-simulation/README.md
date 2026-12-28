@@ -32,7 +32,9 @@
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。
 
-`Property::IncomingHealingFromOthers` 按本次来源修正受治疗量。自疗、忆灵或临时形态治疗自己的主人时沿用原受治疗量。其他来源的修正与通用受治疗量加成相加，持续治疗在每一跳读取。`HealBy` 使用指定的治疗者判断，事件仍指向该治疗者。见[来源、有效治疗及溢出测试](../../../core/battle/tests/effects/event_context/health.rs)。
+`Property::IncomingHealingFromOthers` 按实际治疗者和直接受疗者判断。自疗、忆灵或临时形态治疗自己的主人时沿用原受治疗量。其他来源的修正与通用受治疗量加成相加，持续治疗在每一跳读取。`HealBy` 以指定的治疗者判定归属，治疗事件仍指向该治疗者。
+
+按 4.8 的模拟约定，主人生命归零、等待救援时，忆灵仍按声明判定主人归属。普通选人要求主人存活。`PreventDeathByHealer` 在驱散前后核对救援者和目标，已退场的忆灵不能继续救援。见[治疗来源、救援及溢出测试](../../../core/battle/tests/effects/event_context/health.rs)。救援归属已用合成场景验证，游戏内表现待实测。
 
 `Permission::ReceiveHealing` 受限时，统一治疗结算跳过本次回复、溢出转换和治疗事件。直接接收者和共享生命的实际持有者都要允许治疗。移除限制后，仍在生效的持续治疗从下一跳正常结算。
 

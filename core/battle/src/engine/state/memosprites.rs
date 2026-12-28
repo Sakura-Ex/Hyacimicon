@@ -323,17 +323,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .find(|&i| self.units[i.index()].alive())
     }
 
-    pub(in crate::engine) fn memosprite_owner(&self, actor: UnitId) -> Option<UnitId> {
+    /// 按出手实例的声明查主人。治疗归属在主人零血待救援时仍然有效。
+    pub(in crate::engine) fn declared_memosprite_owner(&self, actor: UnitId) -> Option<UnitId> {
         let id = self.units[actor.index()].spec.rule_id;
-        let sprite = self
-            .input
+        self.input
             .mechanics
             .memosprites
             .iter()
-            .find(|s| s.unit.id == id)?;
-        self.units[sprite.owner.index()]
-            .alive()
-            .then_some(sprite.owner)
+            .find(|s| s.unit.id == id)
+            .map(|s| s.owner)
+    }
+
+    /// 普通选人和联动要求主人当前存活。
+    pub(in crate::engine) fn memosprite_owner(&self, actor: UnitId) -> Option<UnitId> {
+        self.declared_memosprite_owner(actor)
+            .filter(|owner| self.units[owner.index()].alive())
     }
 
     pub(in crate::engine) fn summon_memosprite(
