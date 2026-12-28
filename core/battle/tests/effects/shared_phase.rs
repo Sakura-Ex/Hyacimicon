@@ -758,3 +758,40 @@ fn resetting_progress_in_a_buff_callback_clears_every_member() {
         assert!(state(&r, id).modifiers.is_empty(), "{id:?}");
     }
 }
+
+#[test]
+fn next_qualifying_attack_can_request_a_phase_again_after_wave_change() {
+    for n in [1, 2] {
+        for trigger_again in [false, true] {
+            // 第一波清场的一击恰好集满进度。下一波开场时仍应停留在进度状态。
+            let mut s = scene();
+            let phase = s.mechanics.shared_phases.get_mut("shared").unwrap();
+            phase.enemy = false;
+            phase.threshold = n;
+            phase.speed = None;
+            let lead = UnitId(0);
+            s.mechanics.phase_members.clear();
+            s.mechanics
+                .phase_members
+                .insert(lead, vec!["shared".into()]);
+            s.allies[0].stats.speed = 200.;
+            s.allies[0].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
+            s.waves = vec![vec![unit(UnitId(1), 1.)], vec![unit(UnitId(2), 1.)]];
+            s.waves[0][0].initial_hp = f64::from(n);
+            s.max_av = f64::from(n) * 50. + if trigger_again { 51. } else { 1. };
+            let r = simulate(&s, 42).unwrap();
+            let marks = &state(&r, lead).modifiers;
+            assert_eq!(
+                state(&r, UnitId(2)).hp,
+                if trigger_again { 999. } else { 1000. }
+            );
+            assert_eq!(marks.len(), 1);
+            if trigger_again {
+                assert_eq!(marks[0].id, "active");
+            } else {
+                assert_eq!(marks[0].id, "count");
+                assert_eq!(marks[0].stacks, n);
+            }
+        }
+    }
+}

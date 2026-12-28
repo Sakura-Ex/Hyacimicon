@@ -225,14 +225,17 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     self.pending.queue_phase(i, rule.priority)?;
                 }
-            } else if event == rule.gain && phase.count < phase.threshold {
-                let count = phase.count + 1;
-                self.independents.phases[i].count = count;
-                for m in members {
-                    self.phase_mark(i, m, progress, count)?;
-                    // 回调重设阶段或推进进度后，后续成员由新一轮同步负责。
-                    if !is_current(self) || self.independents.phases[i].count != count {
-                        break;
+            } else if event == rule.gain {
+                // 换波会撤销已经排队的切换。保留进度，新波次再次触发时可重新申请。
+                if phase.count < phase.threshold {
+                    let count = phase.count + 1;
+                    self.independents.phases[i].count = count;
+                    for m in members {
+                        self.phase_mark(i, m, progress, count)?;
+                        // 回调重设阶段或推进进度后，后续成员由新一轮同步负责。
+                        if !is_current(self) || self.independents.phases[i].count != count {
+                            break;
+                        }
                     }
                 }
                 // 写入进度触发的 BuffApplied 回调可能改变门槛或切换阶段。
