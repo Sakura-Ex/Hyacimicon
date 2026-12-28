@@ -1200,7 +1200,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
-                let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
+                let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
                     state.formula_hit::<false>(actor, action, base, formula, can_crit, target)
                 })?;
@@ -1241,8 +1241,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let run = |state: &mut Self| {
                         state.hit_targets::<true>(actor, action, target, hit, |state, batch| {
                             let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
-                            let base =
-                                finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
+                            let base = state.scaled_damage_base(actor, scale, ratio, flat)?;
                             state.dynamic_hit_in_batch(actor, action, base, can_crit, batch)
                         })
                     };
@@ -1537,7 +1536,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if hits != 0 && !self.ensure_attack(actor, action)? {
                     return Ok(());
                 }
-                let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
+                let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
                 self.damage_hits(
                     actor,
                     action,

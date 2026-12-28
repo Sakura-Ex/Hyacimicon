@@ -613,6 +613,16 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
+    /// 百分比攻击加成共享同一白值。未单独提供时沿用单位模板。
+    pub(super) fn base_attack_stat(&self, actor: UnitId) -> f64 {
+        self.input
+            .mechanics
+            .base_attack
+            .get(&self.owner_id(actor))
+            .copied()
+            .unwrap_or(self.units[actor.index()].spec.stats.attack)
+    }
+
     #[inline]
     fn modified_attribute<const INHERITING: bool>(
         &self,
@@ -662,14 +672,6 @@ impl<F: DamageFormula> State<'_, F> {
             }
             None => 0.0,
         };
-        let base_attack = || {
-            self.input
-                .mechanics
-                .base_attack
-                .get(&self.owner_id(actor))
-                .copied()
-                .unwrap_or(unit.spec.stats.attack)
-        };
         let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
             if !instance.touches(stat) {
@@ -689,7 +691,9 @@ impl<F: DamageFormula> State<'_, F> {
                     && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
                     match property {
-                        Property::AttackAddedRatio => delta += base_attack() * value * stacks,
+                        Property::AttackAddedRatio | Property::HitAttackAddedRatio => {
+                            delta += self.base_attack_stat(actor) * value * stacks;
+                        }
                         Property::VulnerabilityOnce => delta += value,
                         Property::VulnerabilityPerGroup { size } => {
                             delta += value * f64::from(instance.state.stacks / size);
@@ -702,7 +706,7 @@ impl<F: DamageFormula> State<'_, F> {
                                 Some(&path),
                             )?;
                             if hit >= f64::from(threshold_percent) / 100. {
-                                delta += base_attack() * value * stacks;
+                                delta += self.base_attack_stat(actor) * value * stacks;
                             }
                         }
                         Property::ZeroDefense if value > 0. => return Ok(0.),

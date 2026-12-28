@@ -3,7 +3,7 @@ mod damage;
 mod formula;
 mod toughness;
 
-pub(super) use damage::DamageBatch;
+pub(super) use damage::{DamageBase, DamageBatch};
 
 #[derive(Clone, Copy)]
 pub(super) enum DamageSequence {

@@ -163,6 +163,9 @@ pub enum Property {
     EffectHit,
     /// 按持有者攻击白值加算的比例。
     AttackAddedRatio,
+    /// 按攻击白值计入面板。以攻击力为标尺的直接伤害在命中前事件后复查此项。
+    /// 同一段内的每个目标都读取当时的加成，固定量和附伤快照保持原值。
+    HitAttackAddedRatio,
     /// 持有者实时效果命中达到指定百分比时，按其攻击白值增加攻击。
     AttackBonusIfEffectHit {
         /// 效果命中门槛，50 表示 50%。
@@ -530,7 +533,9 @@ impl Property {
             Self::TauntRatio => Some(Attribute::Taunt),
             Self::DefenseAddedRatio | Self::ZeroDefense => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
-            Self::AttackAddedRatio | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
+            Self::AttackAddedRatio
+            | Self::HitAttackAddedRatio
+            | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
             Self::EffectRes => Some(Attribute::EffectRes),
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
@@ -871,6 +876,7 @@ enum PropertyGroup {
     Restrictions,
     Immunity,
     Turn,
+    HitAttack,
     ConditionalDamage,
     DefensePerWeakness,
     DebuffCrit,
@@ -907,6 +913,7 @@ impl PropertyGroup {
         match property {
             Restrict(_) => Self::Restrictions,
             Immunity(_) => Self::Immunity,
+            HitAttackAddedRatio => Self::HitAttack,
             AutomaticTurn => Self::Turn,
             DamageBonusAgainstDot(_)
             | DamageBonusAtWeaknessCount { .. }

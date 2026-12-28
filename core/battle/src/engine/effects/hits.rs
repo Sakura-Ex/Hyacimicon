@@ -21,16 +21,17 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        amount: f64,
+        base: impl Into<combat::DamageBase>,
         formula: FinalFormulaType,
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
+        let base = base.into();
         if formula == FinalFormulaType::Default {
             return self.damage_hits(
                 actor,
                 action,
-                amount,
+                base,
                 if ADDITIONAL {
                     DamageSequence::Additional {
                         counts_as_hit: false,
@@ -42,10 +43,10 @@ impl<F: DamageFormula> State<'_, F> {
                 target,
             );
         }
-        if !amount.is_finite() || amount < 0. {
+        if !base.amount.is_finite() || base.amount < 0. {
             return Err("invalid formula damage".into());
         }
-        let compute = |state: &Self, victim| {
+        let compute = |state: &Self, victim, amount| {
             if formula == FinalFormulaType::ByBaseDamage {
                 return Ok(amount);
             }
@@ -102,14 +103,18 @@ impl<F: DamageFormula> State<'_, F> {
             if !ADDITIONAL {
                 self.record_attack_recipient(actor, victim, target);
             }
-            let mut hit = DamageResult::plain(compute(self, victim)?);
+            let amount = self.base_at_hit(actor, base)?;
+            if amount < 0. {
+                return Err("invalid formula damage".into());
+            }
+            let mut hit = DamageResult::plain(compute(self, victim, amount)?);
             self.split_hit(
                 &mut batch,
                 actor,
                 victim,
                 action,
                 &mut hit,
-                |state, target, _| compute(state, target),
+                |state, target, _| compute(state, target, amount),
             )?;
             if ADDITIONAL {
                 self.derived_hit(&mut batch, actor, victim, action, hit)?;
