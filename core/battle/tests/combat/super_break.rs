@@ -10,6 +10,10 @@ use battle_core::{
 };
 
 fn hit(element: Element, ratio: Option<f64>) -> Effect {
+    hit_on(element, ratio, Target::AllEnemies)
+}
+
+fn hit_on(element: Element, ratio: Option<f64>, target: Target) -> Effect {
     Effect::ElementalToughness {
         element,
         amount: 10.,
@@ -21,7 +25,7 @@ fn hit(element: Element, ratio: Option<f64>) -> Effect {
             stance_unit: 10.,
             break_effect: 0.,
         },
-        target: Target::AllEnemies,
+        target,
     }
 }
 
@@ -266,6 +270,144 @@ fn recovery_restores_the_normal_gauge_path() {
     let r = simulate(&s, 1).unwrap();
     close(state(&r, UnitId(1)).hp, 950.);
     close(state(&r, UnitId(1)).toughness, 10.);
+}
+
+/// 主体可复活一次，首位的共生部位以空韧性入场。
+pub(super) fn shared_hp_part(hp: f64, speed: f64) -> Scenario {
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    let mut body = unit(owner, 1.);
+    body.initial_hp = hp;
+    body.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![body, unit(part, speed)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.toughness.insert(part, 0.);
+    s.mechanics.max_toughness.insert(part, 90.);
+    s.mechanics.enemy_reserves.insert(part, owner);
+    s.mechanics.shared_hp_reserves.insert(part);
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::BattleStart,
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::BeforeCaster,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    ));
+    s
+}
+
+fn part_attack(hp: f64, grants: &[(Property, f64)], effects: Vec<Effect>) -> Scenario {
+    let mut s = shared_hp_part(hp, 1.);
+    let grant = buff(&mut s, "grant", grants);
+    s.allies[0].actions[0].effects = vec![
+        grant,
+        Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Slot {
+                    row: BattleRow::Front,
+                    slot: 0,
+                },
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects,
+        },
+    ];
+    // 部位记录命中前通知，出手者记录完成的伤害，便于区分撤销和跳过。
+    for (event, target) in [
+        (BattleEvent::BeforeDamage, Target::EventTarget),
+        (BattleEvent::DamageResolved, Target::SelfUnit),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Energy { amount: 1., target }],
+        ));
+    }
+    s
+}
+
+fn check_part_attack(s: &Scenario, hp: f64, before: f64, resolved: f64) {
+    let r = simulate(s, 0).unwrap();
+    let part = state(&r, UnitId(2));
+    close(part.hp, hp);
+    close(state(&r, UnitId(1)).hp, hp);
+    close(part.energy, before);
+    close(state(&r, UnitId(0)).energy, resolved);
+}
+
+#[test]
+fn shared_hp_segment_stops_after_owner_revival() {
+    for (hp, expected, hits) in [(1000., 850., 2.), (40., 500., 1.)] {
+        let s = part_attack(
+            hp,
+            &[(Property::SuperBreak, 1.)],
+            vec![hit_on(Element::Fire, Some(0.5), Target::ContextTarget)],
+        );
+        check_part_attack(&s, expected, hits, hits);
+    }
+}
+
+#[test]
+fn shared_hp_group_only_converts_segments_from_the_current_life() {
+    // 直伤开启攻击组。首段的 50 点触发复活后，新段仍可转化 50 + 100 点。
+    for (hp, segments, expected, hits) in [
+        (1000., 1, 849., 3.),
+        (1000., 2, 699., 4.),
+        (40., 1, 500., 2.),
+        (40., 2, 350., 4.),
+    ] {
+        let target = Target::ContextTarget;
+        let mut effects = vec![damage(1., target)];
+        effects.extend(vec![hit_on(Element::Fire, Some(0.5), target); segments]);
+        let s = part_attack(hp, &[(Property::SkillSuperBreak, 1.)], effects);
+        check_part_attack(&s, expected, hits, hits);
+    }
+}
+
+#[test]
+fn shared_hp_group_rechecks_owner_between_sources() {
+    let target = Target::ContextTarget;
+    let grants = [
+        (Property::SkillSuperBreak, 1.),
+        (Property::AttackSuperBreak, 0.5),
+        (Property::TeamSuperBreak, 0.5),
+    ];
+    let effects = vec![damage(1., target), hit_on(Element::Fire, None, target)];
+    let control = part_attack(1000., &grants, effects);
+    check_part_attack(&control, 799., 4., 4.);
+
+    // 命中前复活会撤销首笔超击破，结算后复活会保留它。两者都停止后续行迹和队友转化。
+    for (event, resolved) in [
+        (BattleEvent::BeforeDamage, 1.),
+        (BattleEvent::DamageResolved, 2.),
+    ] {
+        let mut s = control.clone();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Conditional {
+                condition: Condition::EventFlag {
+                    flag: EventFlag::BreakDamage,
+                },
+                then_effects: vec![Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio: 1. },
+                    minimum_hp: 0.,
+                    target: Target::EventTarget,
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        check_part_attack(&s, 500., 2., resolved);
+    }
 }
 
 #[test]

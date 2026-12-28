@@ -461,6 +461,52 @@ fn break_ended_can_immediately_reapply_break_before_natural_refill() {
 }
 
 #[test]
+fn shared_hp_recovery_stops_on_owner_revival_during_break_ended() {
+    // 同样剩余 500 生命，普通损血继续回填，耗尽后复活则保留退出时的空条。
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    for (ratio, charges, bars, gauge, recoveries) in [(0.5, 1, 3, 90., 1.), (1., 0, 0, 0., 0.)] {
+        let mut s = super::super_break::shared_hp_part(1000., 200.);
+        s.mechanics.toughness_bars.insert(part, 3);
+        s.mechanics.toughness_recovery.insert(part);
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(part.into()),
+            uses: 1,
+            ..Trigger::new(
+                owner,
+                BattleEvent::BreakEnded,
+                vec![Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio },
+                    minimum_hp: 0.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(part.into()),
+            ..Trigger::new(
+                part,
+                BattleEvent::ToughnessRecovered,
+                vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let r = simulate(&s, 0).unwrap();
+        assert_eq!(state(&r, owner).revivals_left, charges);
+        close(state(&r, owner).hp, 500.);
+        let part = state(&r, part);
+        close(part.hp, 500.);
+        assert!(!part.toughness_broken);
+        assert_eq!(
+            (part.toughness_bars, part.toughness, part.energy),
+            (bars, gauge, recoveries)
+        );
+    }
+}
+
+#[test]
 fn count_and_value_are_independent_and_context_target_is_bound() {
     let mut s = opening(
         false,

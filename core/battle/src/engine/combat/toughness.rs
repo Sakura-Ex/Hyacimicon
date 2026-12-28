@@ -175,10 +175,9 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
-        let life = (unit.phase, unit.revivals_left);
+        let life = self.damage_life(actor);
         self.exit_break_state(actor)?;
-        let unit = &self.units[actor.index()];
-        if !unit.alive() || unit.toughness_broken || life != (unit.phase, unit.revivals_left) {
+        if !life.is_current(self) || self.units[actor.index()].toughness_broken {
             return Ok(());
         }
         self.reset_toughness_bars(actor)?;

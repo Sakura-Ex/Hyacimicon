@@ -79,12 +79,11 @@ pub(super) enum AttackBoundary {
     Manual,
 }
 
-/// 同一目标本次生命内的攻击组超击破。两项基础伤害均已计入各段的来源乘数。
+/// 按受击者和生命池的本次生命累计超击破，各段伤害已计入来源乘数。
 #[derive(Clone)]
 pub(super) struct GroupSuperBreak {
     pub(super) victim: UnitId,
-    pub(super) lives: u8,
-    pub(super) phase: u32,
+    pub(super) life: combat::DamageLife,
     pub(super) element: Element,
     pub(super) skill: f64,
     pub(super) trace: f64,

@@ -94,8 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .into_iter()
                 .chain(item.team.into_iter().map(|(_, amount)| amount))
             {
-                let unit = &self.units[victim.index()];
-                if !unit.alive() || unit.revivals_left != item.lives || unit.phase != item.phase {
+                if !item.life.is_current(self) {
                     break;
                 }
                 if base > 0. {
@@ -106,7 +105,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 按技能、各状态的顺序逐笔结算。目标死亡或复活后停止本段剩余伤害。
+    /// 先登记攻击组转化，再逐笔结算技能和状态。受击者或主体死亡、复活或转阶段时停止本段剩余转化。
     pub(super) fn apply_super_break(
         &mut self,
         actor: UnitId,
@@ -114,26 +113,20 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         snapshot: SuperBreakSnapshot,
     ) -> Result<(), String> {
-        let lives = self.units[victim.index()].revivals_left;
-        let phase = self.units[victim.index()].phase;
+        let life = self.damage_life(victim);
         if snapshot.grouped {
             let (base, factor, element) = (snapshot.base, snapshot.factor, snapshot.element);
-            let lives = self.units[victim.index()].revivals_left;
-            let phase = self.units[victim.index()].phase;
             let pending = &mut self.attack.group_super_breaks;
-            let entry = if let Some(entry) = pending.iter_mut().find(|item| {
-                item.victim == victim
-                    && item.lives == lives
-                    && item.phase == phase
-                    && item.element == element
-            }) {
+            let entry = if let Some(entry) = pending
+                .iter_mut()
+                .find(|item| item.life == life && item.element == element)
+            {
                 entry
             } else {
                 let index = pending.len();
                 pending.push(GroupSuperBreak {
                     victim,
-                    lives,
-                    phase,
+                    life,
                     element,
                     skill: 0.,
                     trace: 0.,
@@ -161,8 +154,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         for ratio in snapshot.skill.into_iter().chain(snapshot.grants.segment) {
-            let unit = &self.units[victim.index()];
-            if !unit.alive() || unit.revivals_left != lives || unit.phase != phase {
+            if !life.is_current(self) {
                 break;
             }
             self.deal_super_break(
