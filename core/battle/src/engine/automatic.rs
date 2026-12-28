@@ -3,6 +3,8 @@
 use super::*;
 use crate::model::ChargeAdvance;
 
+mod bonus;
+
 impl action::Selection<'_> {
     /// 同分裁决只影响自动取出的结果，手动候选和随机抽取始终沿用原顺序。
     fn formation_ties(&self) -> bool {
@@ -215,7 +217,7 @@ impl<F: DamageFormula> State<'_, F> {
             None
         };
         Ok(self
-            .best_blast(actor, scoring, Some(kind), forced, preferred)?
+            .best_blast(actor, scoring, Some(kind), forced, preferred, None)?
             .map(|(_, score)| score))
     }
 
@@ -390,7 +392,9 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(preferred);
             }
             if let Some(rule) = selection.scoring {
-                return self.break_blast_target(actor, rule, Some(action.kind));
+                return Ok(self
+                    .best_blast(actor, rule, Some(action.kind), None, None, Some(selection))?
+                    .map(|(target, _)| target));
             }
         }
         Ok(self.companion_target(actor, action).or_else(|| {
@@ -586,6 +590,13 @@ impl<F: DamageFormula> State<'_, F> {
         let selection = self.selection(actor, action);
         if let Some(rule) = selection.enemy {
             return self.scored_primary(actor, action, rule);
+        }
+        // 登记加分时，标记是逐候选条件，不能在评分前锁定目标。
+        if selection
+            .automatic
+            .is_some_and(|r| !r.enemy_bonuses.is_empty())
+        {
+            return Ok(None);
         }
         if selection.scoring.is_some_and(|rule| {
             !matches!(

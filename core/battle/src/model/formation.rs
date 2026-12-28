@@ -16,6 +16,8 @@ pub enum SingleAttackScoring {
     ImplantBlast,
     /// BasePp_Common_SingleAttack 按当前生命比例及敌人强度评分。
     Health,
+    /// 沿用生命曲线，直接采用指定底分，适合与独立加分组合。
+    HealthWithBase { fixed: u8 },
     /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。
     HealthWithDotBonus,
     /// 目标弱点种类数达到下限时，给普通单攻评分加分。
@@ -31,6 +33,8 @@ pub enum SingleAttackScoring {
     HealthWithStrength,
     /// 七成生命时得分最高，适用于终结技的单攻项。
     MidHealth,
+    /// 七成生命曲线按敌人强度缩放，省去独立强敌项。
+    MidHealthScaled,
     /// 七成生命时得分最高，乘强度系数后另加两成强敌优先分。
     MidHealthWithStrength,
     /// 单攻和弱点按百分比计，邻位直接乘第三项。强敌每档额外增加指定分值。

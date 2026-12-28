@@ -492,7 +492,10 @@ impl<F: DamageFormula> State<'_, F> {
             .get(&unit.spec.rule_id);
         let matches = self.matches_weakness(i, rule.element, natural.map_or(&[], Vec::as_slice));
         let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
-        let fixed = 100. - rule.weights.into_iter().map(f64::from).sum::<f64>();
+        let fixed = match rule.single {
+            SingleAttackScoring::HealthWithBase { fixed } => f64::from(fixed),
+            _ => 100. - rule.weights.into_iter().map(f64::from).sum::<f64>(),
+        };
         let mut score = fixed.max(0.) + weak * 50. * f64::from(breaks);
         if (single > 0.
             || matches!(
@@ -542,8 +545,11 @@ impl<F: DamageFormula> State<'_, F> {
                 weight * self.single_health_score(i) + f64::from(strength) * level
             }
             MidHealth => weight * middle,
+            MidHealthScaled => weight * middle * multiplier,
             MidHealthWithStrength => weight * middle * multiplier + 20. * level,
-            Health | HealthWithDotBonus => weight * self.single_health_score(i),
+            Health | HealthWithBase { .. } | HealthWithDotBonus => {
+                weight * self.single_health_score(i)
+            }
             HealthWithWeaknessBonus { minimum, bonus } => {
                 let qualified = self.weakness_count(i) >= u32::from(minimum);
                 weight * self.single_health_score(i) + if qualified { f64::from(bonus) } else { 0. }
@@ -612,7 +618,7 @@ impl<F: DamageFormula> State<'_, F> {
         pending: Option<ActionKind>,
     ) -> Result<Option<UnitId>, String> {
         Ok(self
-            .best_blast(actor, scoring, pending, None, None)?
+            .best_blast(actor, scoring, pending, None, None, None)?
             .map(|(target, _)| target))
     }
 
@@ -625,6 +631,7 @@ impl<F: DamageFormula> State<'_, F> {
         pending: Option<ActionKind>,
         forced: Option<UnitId>,
         preferred: Option<UnitId>,
+        selection: Option<&action::Selection<'_>>,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let BlastScoring {
             single: source,
@@ -658,12 +665,21 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             legal
         };
-        // 权重全零时固定分为 100，仍要逐个中心计算独立的强度、持续伤害和最低生命加分。
+        let bonuses = selection
+            .and_then(|s| s.automatic)
+            .map_or(&[][..], |r| r.enemy_bonuses.as_slice());
+        let count_neighbors = neighbor > 0.
+            || source == SingleAttackScoring::ImplantBlast
+            || bonuses
+                .iter()
+                .flat_map(|b| &b.conditions)
+                .any(|c| matches!(c, AutoTargetCheck::Neighbors(_)));
+        // 权重全零时仍要逐个中心计算独立加分。
         let mut best = None;
         let mut best_score = f64::NEG_INFINITY;
         for &i in centers {
             let unit = &self.units[i.index()];
-            let neighbors = if neighbor > 0. || source == SingleAttackScoring::ImplantBlast {
+            let neighbors = if count_neighbors {
                 ids.iter()
                     .filter(|&&j| {
                         self.units[j.index()]
@@ -711,6 +727,16 @@ impl<F: DamageFormula> State<'_, F> {
                     .any(|m| m.dot_element().is_some())
             {
                 base_score += 50.;
+            }
+            if !bonuses.is_empty() {
+                base_score += self.enemy_target_bonus(
+                    actor,
+                    i,
+                    bonuses,
+                    selection.and_then(|s| s.mark),
+                    matches,
+                    neighbors,
+                )?;
             }
             let bonus = if lowest == Some(i) { 1. } else { 0. };
             let score = base_score + bonus;

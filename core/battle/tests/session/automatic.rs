@@ -1,4 +1,5 @@
 //! 自动选招、目标评分与手动操作共用同一个合成场景。
+mod enemy;
 use crate::common::*;
 use battle_core::{
     decision::{DecisionPoint, Operation},
