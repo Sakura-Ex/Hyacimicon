@@ -143,6 +143,110 @@ fn action_permission_filters_only_the_registration_before_execution() {
     }
 }
 
+fn controlled_table() -> Scenario {
+    let mut s = table();
+    s.allies[0].initial_hp = 900.;
+    s.waves[0][0].initial_hp = 500.;
+    war_buff(&mut s, "confused", &[]);
+    s.mechanics.status_rules.insert(
+        "confused".into(),
+        StatusRule {
+            kind: StatusKind::Control,
+            dispellable: true,
+            chance: None,
+        },
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(3),
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "confused".into(),
+            target: Target::EnemyLowestHp,
+            stacks: battle_core::expression::Expression::Constant { value: 1. },
+        }],
+    ));
+    s
+}
+
+#[test]
+fn controlled_basic_keeps_the_selected_action_permission_and_target_draw() {
+    let only_second = InputPermission::HideCustom {
+        registrant: Some(UnitId(2)),
+    };
+    for (permission, expected) in [
+        (InputPermission::Open, &[1, 2][..]),
+        (InputPermission::Exclusive, &[]),
+        (only_second, &[2]),
+    ] {
+        let mut s = controlled_table();
+        s.mechanics.control_basics.insert("confused".into());
+        s.allies[0].actions.push(action(
+            "active",
+            vec![
+                damage(10., Target::AbilityTarget),
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyLowestHp,
+                },
+                damage(1., Target::AbilityTarget),
+            ],
+        ));
+        s.mechanics
+            .action_replacements
+            .insert("confused".into(), vec!["active".into()]);
+        s.mechanics
+            .action_input_permissions
+            .entry(UnitId(0))
+            .or_default()
+            .insert("active".into(), permission);
+        let mut player = BattleSession::new_player(&s, 1).unwrap();
+        leave_insert(&mut player);
+        if !expected.is_empty() {
+            let before = decision(&mut player, DecisionPoint::Insert);
+            assert_eq!(actor_ids(&before), expected);
+            close(before.observation.units[3].hp, 500.);
+            close(before.observation.units[4].hp, 1000.);
+            let mut fork = player.fork().unwrap();
+            fork.submit_targeted(before.id, before.legal.last().unwrap().clone(), UnitId(4))
+                .unwrap();
+            let r = finish(fork);
+            assert_eq!(r.actions, 2);
+            close(state(&r, UnitId(3)).hp, 499.);
+            close(state(&r, UnitId(4)).hp, 740.);
+            player.submit(before.id, None).unwrap();
+        }
+        let after = decision(&mut player, DecisionPoint::Insert);
+        assert_eq!(actor_ids(&after), [1, 2]);
+        close(after.observation.units[3].hp, 499.);
+        close(after.observation.units[4].hp, 990.);
+        let r = finish(player);
+        assert_eq!(r.actions, 1);
+        close(state(&r, UnitId(1)).energy, 100.);
+        close(state(&r, UnitId(2)).energy, 100.);
+    }
+}
+
+#[test]
+fn fixed_control_uses_the_holders_action_permission() {
+    let mut s = controlled_table();
+    s.mechanics.control_actions.insert(
+        "confused".into(),
+        action("forced", vec![damage(15., Target::AbilityTarget)]),
+    );
+    s.mechanics
+        .action_input_permissions
+        .entry(UnitId(0))
+        .or_default()
+        .insert("forced".into(), InputPermission::Exclusive);
+    let mut player = BattleSession::new_player(&s, 1).unwrap();
+    leave_insert(&mut player);
+    let after = decision(&mut player, DecisionPoint::Insert);
+    assert_eq!(actor_ids(&after), [1, 2]);
+    close(
+        after.observation.units[1].hp + after.observation.units[2].hp,
+        1985.,
+    );
+}
+
 fn opening_request(s: &mut Scenario, kind: RequestKind, action: Option<&str>) {
     s.mechanics.triggers.push(Trigger {
         owner: UnitId(0).into(),

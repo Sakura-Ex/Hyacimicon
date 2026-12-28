@@ -600,14 +600,22 @@ enum Capture {
     Interval,
 }
 
+/// 受控者先确定动作，恢复施放时才按原有规则抽取目标。
+#[derive(Clone, Copy)]
+pub(super) enum ControlledAction<'a> {
+    Basic(ActionId, CastMode),
+    Fixed(UnitId, &'a Action),
+    Mutual(UnitId, &'a Action),
+}
+
 #[derive(Clone)]
-enum ResumeAction {
+enum ResumeAction<'a> {
     Turn(DecisionPoint, BoundOperation, Option<UnitId>),
     Summon(SummonId),
     Independent(usize),
     Moment(elation::PausedMoment),
     Request(Pending, ActionId, CastMode, Option<UnitId>, Option<usize>),
-    Controlled(DecisionPoint, UnitId),
+    Controlled(DecisionPoint, UnitId, ControlledAction<'a>),
 }
 
 struct SessionCore<'input, F> {
@@ -620,7 +628,7 @@ struct SessionCore<'input, F> {
     selecting_unit: Option<UnitId>,
     assist_turn: bool,
     pending_assist: Option<assist::AssistCast<'input>>,
-    selected_action: Option<ResumeAction>,
+    selected_action: Option<ResumeAction<'input>>,
     /// 本次插入窗口已放弃的具体操作。收尾监听仍可解锁其他终结技。
     declined_inserts: Vec<(UnitId, &'input Action)>,
     /// 当前互斥推进阶段。
@@ -1044,7 +1052,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 暂存已选行动，在执行前接受终结技登记。等待期间保留原目标和行动顺序。
     fn pause_before_action(
         &mut self,
-        resume: ResumeAction,
+        resume: ResumeAction<'input>,
         automatic: bool,
     ) -> Result<bool, String> {
         if automatic || !self.state.player_control() {
@@ -1075,6 +1083,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let selected = match &self.selected_action {
             Some(ResumeAction::Turn(_, op, _)) => Some((op.actor, op.action)),
             Some(ResumeAction::Request(p, action, ..)) => Some((p.actor, *action)),
+            Some(ResumeAction::Controlled(_, actor, ControlledAction::Basic(id, _))) => {
+                Some((*actor, *id))
+            }
             _ => None,
         };
         let mut permission = InputPermission::Open;
@@ -1086,8 +1097,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let selection = self.state.selection(actor, id);
             permission = selection.input_permission;
             // 新的准备输入可切换面板。最终施放时，助战也须遵守交出行动者的准备权限。
-            if matches!(self.selected_action, Some(ResumeAction::Turn(..)))
-                && (selection.preparation.is_none() || permission == InputPermission::Open)
+            if matches!(
+                self.selected_action,
+                Some(ResumeAction::Turn(..) | ResumeAction::Controlled(..))
+            ) && (selection.preparation.is_none() || permission == InputPermission::Open)
             {
                 let user = self
                     .selecting_unit
@@ -1097,6 +1110,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if kind == ActionKind::Ultimate {
                 reserved = Some(actor);
             }
+        } else if let Some(ResumeAction::Controlled(
+            _,
+            actor,
+            ControlledAction::Fixed(_, action) | ControlledAction::Mutual(_, action),
+        )) = &self.selected_action
+        {
+            let owner = self.state.units[actor.index()].spec.rule_id;
+            permission = self.state.input.mechanics.input_permission(owner, action);
+            preparation = self.state.preparation_permission(*actor);
         }
         self.buffers
             .legal
@@ -1114,7 +1136,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(true)
     }
 
-    fn resume_action(&mut self, resume: ResumeAction) -> Result<(), String> {
+    fn resume_action(&mut self, resume: ResumeAction<'input>) -> Result<(), String> {
         self.phase = Phase::Boundary(InsertWindow::Open);
         match resume {
             ResumeAction::Turn(point, op, target) => self.execute_choice(point, Some(op), target),
@@ -1129,8 +1151,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             ResumeAction::Request(request, action, mode, primary, watched) => {
                 self.cast_request(request, action, mode, primary, watched)
             }
-            ResumeAction::Controlled(point, actor) => {
-                self.state.force_control_action(actor, point)?;
+            ResumeAction::Controlled(point, actor, action) => {
+                self.state.force_control_action(actor, action)?;
                 self.finish_turn_action(point, actor);
                 // 即使首段解除控制，余下的分段也属于同一次强制施放。
                 while self.state.segment.is_some() {
@@ -1400,7 +1422,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 if point == DecisionPoint::NormalTurn {
                     self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
                 }
-                let resume = ResumeAction::Controlled(point, i);
+                let Some(action) = self.state.select_control_action(i, point) else {
+                    self.finish_turn_action(point, i);
+                    return Ok(());
+                };
+                let resume = ResumeAction::Controlled(point, i, action);
                 if !self.pause_before_action(resume.clone(), automatic)? {
                     return self.resume_action(resume);
                 }

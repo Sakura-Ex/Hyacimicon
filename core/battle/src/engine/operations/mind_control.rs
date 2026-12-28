@@ -1,5 +1,6 @@
 //! 心控沿用状态寿命、选敌随机流和完整动作入口。补控只在调度边界尝试一次。
 use super::*;
+use crate::engine::session::ControlledAction;
 
 enum ControlledTurn<'a> {
     Basic,
@@ -342,7 +343,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn force_basic(&mut self, actor: UnitId, point: DecisionPoint) -> Result<(), String> {
+    /// 选招与施放共用同一动作槽。登记终结技和会话分叉均保留这次选择。
+    pub(in crate::engine) fn select_control_action(
+        &self,
+        actor: UnitId,
+        point: DecisionPoint,
+    ) -> Option<ControlledAction<'a>> {
+        match self.status_control(actor) {
+            Some(ControlledTurn::Fixed(owner, action)) => {
+                return Some(ControlledAction::Fixed(owner, action));
+            }
+            None => {
+                let (owner, c) = self.control?;
+                return Some(ControlledAction::Mutual(owner, c.action));
+            }
+            Some(ControlledTurn::Basic) => {}
+        }
         let mode = if point == DecisionPoint::ExtraTurn {
             CastMode::ExtraTurn(None)
         } else {
@@ -356,9 +372,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })
                 && self.action_available(actor, *id, mode)
         });
-        let Some((id, action)) = basic else {
-            return Ok(());
-        };
+        basic.map(|(id, _)| ControlledAction::Basic(id, mode))
+    }
+
+    fn force_basic(&mut self, actor: UnitId, id: ActionId, mode: CastMode) -> Result<(), String> {
+        let action = self.units[actor.index()].spec.actions.get(id);
         let opening = next_turn_selection(&action.effects).map(|end| &action.effects[..end]);
         if let Some(prefix) = opening.filter(|p| !p.first().is_some_and(targets::uses_primary_now))
         {
@@ -424,12 +442,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn force_control_action(
         &mut self,
         actor: UnitId,
-        point: DecisionPoint,
+        choice: ControlledAction<'a>,
     ) -> Result<(), String> {
-        if let Some(turn) = self.status_control(actor) {
-            let ControlledTurn::Fixed(owner, action) = turn else {
-                return self.force_basic(actor, point);
-            };
+        let (owner, action) = match choice {
+            ControlledAction::Basic(id, mode) => return self.force_basic(actor, id, mode),
+            ControlledAction::Fixed(owner, action) | ControlledAction::Mutual(owner, action) => {
+                (owner, action)
+            }
+        };
+        let target = if matches!(choice, ControlledAction::Fixed(..)) {
             let attacking_opponent = owner == actor;
             let selection = TargetSelection {
                 order: TargetOrder::Random,
@@ -441,26 +462,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     TargetSide::Friendly
                 })
             };
-            let target = self
-                .select_group_for(actor, (&action.id).into(), selection, Some(action.kind))?
+            self.select_group_for(actor, (&action.id).into(), selection, Some(action.kind))?
                 .0
                 .next()
-                .unwrap_or(actor);
-            return self.execute_action(
-                actor,
-                action,
-                None,
-                None,
-                CastMode::Controlled(owner),
-                Some(target),
-            );
-        }
-        let (owner, c) = self.control.ok_or("missing mind control")?;
-        // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
-        let target = self.charm_target(owner, actor).unwrap_or(actor);
+                .unwrap_or(actor)
+        } else {
+            // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
+            self.charm_target(owner, actor).unwrap_or(actor)
+        };
         self.execute_action(
             actor,
-            c.action,
+            action,
             None,
             None,
             CastMode::Controlled(owner),
