@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn support_target(effect: &Effect) -> Option<Target> {
     match effect {
+        Effect::TeamShield { .. } => Some(Target::AllAllies),
         Effect::Heal { target, .. }
         | Effect::DynamicHeal { target, .. }
         | Effect::HealBy { target, .. }

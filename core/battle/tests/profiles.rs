@@ -86,6 +86,73 @@ fn capacity_replaces_per_source_takes_group_maximum_and_clamps_on_withdrawal() {
 }
 
 #[test]
+fn shared_shield_targets_the_team_and_counts_each_shielded_character_once() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 50.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "team",
+        vec![Effect::TeamShield {
+            key: 1,
+            amount: num(100.),
+        }],
+    )];
+    let actor = UnitId(0);
+    let listener = UnitId(1);
+    for (event, effects) in [
+        (
+            BattleEvent::BeforeSkillUse,
+            vec![
+                check(
+                    Condition::Audience {
+                        audience: SkillAudience::Team,
+                    },
+                    10.,
+                ),
+                check(Condition::SkillTargetsSelf, 20.),
+            ],
+        ),
+        (
+            BattleEvent::ActionEnd,
+            vec![
+                energy(X::Field {
+                    field: FieldValue::ShieldedCharacters,
+                }),
+                energy(X::ShieldedAllyCount {
+                    exclude_self: false,
+                    front_only: false,
+                }),
+            ],
+        ),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(actor.into()),
+            ..Trigger::new(listener, event, effects)
+        });
+    }
+    for personal in [false, true] {
+        if personal {
+            s.mechanics.register_trigger(Trigger::new(
+                actor,
+                BattleEvent::BattleStart,
+                vec![Effect::Shield {
+                    scale: Scale::Attack,
+                    ratio: 0.,
+                    flat: 10.,
+                    max_total: 10.,
+                    duration_turns: 0,
+                    target: Target::SelfUnit,
+                }],
+            ));
+        }
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, listener).energy, 10. + 20. + 2. + 2.);
+    }
+}
+
+#[test]
 fn identity_and_audience_queries_distinguish_friend_from_enemy_and_self() {
     let (a, b) = (UnitId(0), UnitId(1));
     let mut s = scenario(

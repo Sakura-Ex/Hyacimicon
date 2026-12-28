@@ -232,7 +232,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .filter(|&&i| {
                         self.roster_position(i).is_some()
                             && self.units[i.index()].alive()
-                            && self.units[i.index()].shields.total() > 0.
+                            && self.shield_total(&self.units[i.index()]) > 0.
                     })
                     .count() as f64)
             }
