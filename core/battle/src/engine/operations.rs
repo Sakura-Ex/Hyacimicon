@@ -1376,16 +1376,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn advance_turn_segments(&mut self, mut segment: Segment, from: usize) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.units[actor.index()].spec.actions.get(segment.action);
-        let remaining = &skill.effects[from..];
-        if let Some(next) = remaining.iter().position(|e| {
+        let mut from = from;
+        while let Some(next) = skill.effects[from..].iter().position(|e| {
             matches!(
                 e,
                 Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
             )
         }) {
-            let (prefix, following) = remaining.split_at(next);
+            let offset = from + next;
+            let (prefix, following) = skill.effects[from..].split_at(next);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
-            let available = if let Effect::SelectNextEnemy { target } = remaining[next] {
+            let available = if let Effect::SelectNextEnemy { target } = skill.effects[offset] {
                 target.validate_segment_selector()?;
                 self.has_segment_target(actor)
             } else {
@@ -1393,15 +1394,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .any(|i| self.is_participating_character(i))
             };
             if self.units[actor.index()].alive() && available {
-                segment.offset = from + next;
+                segment.offset = offset;
                 self.segment = Some(segment);
                 return Ok(());
             }
-            // 无可选目标时仍执行尾段的资源和状态清理。
-            self.apply_attack_effects(actor, (&skill.id).into(), &remaining[next..])?;
-        } else {
-            self.apply_attack_effects(actor, (&skill.id).into(), remaining)?;
+            // 只跳过当前选择。后续效果可能解除禁选或让其他目标入场。
+            if !self.units[actor.index()].alive() {
+                from = offset;
+                break;
+            }
+            if matches!(skill.effects[offset], Effect::SelectNextEnemy { .. }) {
+                self.bound_target = None;
+            }
+            from = offset + 1;
+            segment.index += 1;
         }
+        self.apply_attack_effects(actor, (&skill.id).into(), &skill.effects[from..])?;
         self.finish_action(actor, skill, None)
     }
 

@@ -68,6 +68,62 @@ fn opposing_turn_offers_party_choice_without_replaying_the_prefix() {
     close(state(&result, UnitId(2)).energy, 10.);
 }
 
+#[test]
+fn skipped_party_selection_does_not_automate_a_later_choice() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 10.), unit(UnitId(1), 10.)],
+        vec![vec![unit(UnitId(2), 200.)]],
+    );
+    s.max_actions = 1;
+    let lock = restrict_turn(
+        &mut s,
+        "hidden",
+        Permission::Target,
+        Target::AllEnemies,
+        None,
+    );
+    let pick = Effect::ChoosePartyMember {
+        effects: vec![gain(Target::ContextTarget, 15.)],
+    };
+    s.waves[0][0].actions = vec![action(
+        "invite",
+        vec![
+            lock,
+            pick.clone(),
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::AllIncludingUnselectable,
+                    ..TargetSelection::new(TargetSide::Opposing)
+                },
+                effects: vec![Effect::Dispel {
+                    kind: StatusKind::Control,
+                    count: None,
+                    target: Target::ContextTarget,
+                }],
+            },
+            gain(Target::SelfUnit, 7.),
+            pick,
+        ],
+    )];
+    let mut player = BattleSession::new_player(&s, 42).unwrap();
+    let (id, op) = segment(&mut player);
+    let BattleStep::Decision(d) = player.advance().unwrap() else {
+        panic!()
+    };
+    assert_eq!(d.observation.segment_index, Some(3));
+    assert_eq!(
+        player.legal_primary_targets(id, &op).unwrap(),
+        [UnitId(0), UnitId(1)]
+    );
+    for (i, mut branch) in [player.fork().unwrap(), player].into_iter().enumerate() {
+        branch.submit_targeted(id, op.clone(), UnitId(i)).unwrap();
+        let r = done(branch);
+        close(state(&r, UnitId(i)).energy, 15.);
+        close(state(&r, UnitId(1 - i)).energy, 0.);
+        close(state(&r, UnitId(2)).energy, 7.);
+    }
+}
+
 fn select() -> Effect {
     Effect::SelectNextEnemy {
         target: Target::EnemyLowestHp,
