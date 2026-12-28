@@ -1199,17 +1199,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             max_spawn_distance = max_spawn_distance.max(distance);
         }
-        if !spawn_delays.is_empty() {
-            for enemy in s.waves.iter().flatten() {
-                if enemy.stats.speed == 0. && s.mechanics.inactive_turns.contains(&enemy.id) {
-                    continue;
-                }
-                if !has_finite_wait(max_spawn_distance, enemy.stats.speed) {
-                    return Err(format!(
-                        "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
-                        enemy.id
-                    ));
-                }
+        for enemy in s.waves.iter().flatten() {
+            if enemy.stats.speed == 0. && s.mechanics.inactive_turns.contains(&enemy.id) {
+                continue;
+            }
+            if !has_finite_wait(max_spawn_distance, enemy.stats.speed) {
+                return Err(format!(
+                    "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
+                    enemy.id
+                ));
             }
         }
 

@@ -52,6 +52,45 @@ fn invalid_spawn_delay_ratios_fail_before_opening() {
 }
 
 #[test]
+fn enemy_speed_checks_also_apply_without_spawn_delays() {
+    for delay in [vec![], vec![0.]] {
+        for speed in [0., -1., f64::NAN, f64::INFINITY, 1e-306] {
+            let mut input = scenario(
+                vec![unit(UnitId(0), 100.)],
+                vec![vec![unit(UnitId(1), speed)]],
+            );
+            input.mechanics.enemy_spawn_delay_ratios = delay.clone();
+            let rejected = |scene: &Scenario| {
+                let err = BattleSession::new(scene, 31)
+                    .err()
+                    .expect("invalid active enemy speed");
+                assert!(
+                    err.contains("positive speed and finite waiting AV"),
+                    "{err}"
+                );
+            };
+            rejected(&input);
+            if speed == 0. {
+                input.mechanics.inactive_turns.insert(UnitId(1));
+                assert!(BattleSession::new(&input, 31).is_ok());
+                input.mechanics.inactive_turns.clear();
+            }
+
+            input.waves[0][0].stats.speed = 100.;
+            input.mechanics.register_trigger(Trigger::new(
+                UnitId(1),
+                BattleEvent::BattleStart,
+                vec![Effect::Speed {
+                    value: speed,
+                    target: Target::SelfUnit,
+                }],
+            ));
+            rejected(&input);
+        }
+    }
+}
+
+#[test]
 fn finite_spawn_distance_that_overflows_waiting_av_is_rejected_for_every_seed() {
     let mut input = scenario(
         vec![unit(UnitId(0), 100.0)],

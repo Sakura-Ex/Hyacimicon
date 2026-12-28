@@ -217,7 +217,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let unit = &self.units[actor.index()];
         if !unit.ally
-            && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
             && !(speed == 0.
                 && unit.spec.stats.speed == 0.
                 && self
