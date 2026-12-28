@@ -37,6 +37,7 @@ impl<'a> OrderedWatch<'a> {
                 TargetOrder::Random
                     | TargetOrder::WeightedScore
                     | TargetOrder::HighestScore
+                    | TargetOrder::HighestFrontPowerScore
                     | TargetOrder::LowestShield
             ) {
                 return Err("ordered fallback must be deterministic".into());

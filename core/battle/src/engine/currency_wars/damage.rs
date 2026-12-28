@@ -318,16 +318,15 @@ impl CurrencyWarsDamage<'_> {
 }
 
 impl DamageFormula for CurrencyWarsDamage<'_> {
-    fn unconverted_strength(
+    fn strength_panel(
         &self,
         actor: UnitId,
         units: &[CombatUnit<'_>],
-    ) -> Result<Option<f64>, String> {
+    ) -> Result<Option<CurrencyWarsPanel>, String> {
         let Some(Some(entry)) = self.factors.get(actor.index()) else {
             return Ok(None);
         };
-        let panel = Self::unconverted_panel(entry, actor, units)?;
-        finite(panel.strength(), "unconverted currency wars strength").map(Some)
+        Self::unconverted_panel(entry, actor, units).map(Some)
     }
 
     fn register_form(&mut self, entity: UnitId, owner: UnitId) -> Result<(), String> {

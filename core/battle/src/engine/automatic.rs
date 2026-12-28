@@ -4,6 +4,11 @@ use super::*;
 use crate::model::ChargeAdvance;
 
 impl action::Selection<'_> {
+    /// 同分裁决只影响自动取出的结果，手动候选和随机抽取始终沿用原顺序。
+    fn formation_ties(&self) -> bool {
+        self.automatic.is_some_and(|r| r.formation_ties)
+    }
+
     /// 只认显式登记的单攻动作，普通治疗阈值不参与招式比较。
     fn compared_attack(&self) -> Option<&str> {
         if let Some((rule, ..)) = self.blast {
@@ -130,6 +135,14 @@ impl<F: DamageFormula> State<'_, F> {
         let action = unit.spec.actions.get(op.action);
         let selection = &unit.spec.actions.choices.selections[op.action.0];
         let rules = &self.input.mechanics;
+        if let Some(minimum) = selection.automatic.and_then(|r| r.minimum_score) {
+            if !self.automatic_allies(actor, op.action).any(|i| {
+                let base = self.ally_weight(selection, i);
+                self.adjust_ally_score(actor, i, selection, base) >= f64::from(minimum)
+            }) {
+                return false;
+            }
+        }
         if let Some(rule) = selection.ally {
             if let Some((id, minimum)) = selection.ally_status {
                 if self.sp[self.side(actor)] < minimum || !unit.modifiers.contains(id) {
@@ -380,9 +393,12 @@ impl<F: DamageFormula> State<'_, F> {
                 return self.break_blast_target(actor, rule, Some(action.kind));
             }
         }
-        Ok(self
-            .companion_target(actor, action)
-            .or_else(|| self.lowest_hp_target(actor, !ally)))
+        Ok(self.companion_target(actor, action).or_else(|| {
+            self.lowest_hp_by_formation(
+                self.candidates(actor, !ally),
+                ally && selection.formation_ties(),
+            )
+        }))
     }
 
     /// 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
@@ -450,6 +466,50 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    fn ally_weight(&self, selection: &action::Selection<'_>, i: UnitId) -> f64 {
+        selection
+            .weights
+            .or_else(|| selection.preference.map(|p| &p.weights))
+            .and_then(|weights| weights.get(&self.units[i.index()].spec.rule_id))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn adjust_ally_score(
+        &self,
+        actor: UnitId,
+        i: UnitId,
+        selection: &action::Selection<'_>,
+        mut weight: f64,
+    ) -> f64 {
+        for &(key, add, multiply) in &selection.bonuses {
+            if self.units[i.index()].modifiers.has_source(key, actor) {
+                weight = (weight + add) * multiply;
+            }
+        }
+        weight
+    }
+
+    /// 施放时重读目标的速度或货币战争面板，包含当前状态修正。
+    pub(super) fn ally_score_factor(
+        &self,
+        i: UnitId,
+        source: Option<AllyScoreAttribute>,
+    ) -> Result<f64, String> {
+        match source {
+            None => Ok(1.),
+            Some(AllyScoreAttribute::Speed) => Ok(self.total(i, Attribute::Speed)?.max(0.)),
+            Some(AllyScoreAttribute::FrontPower) => {
+                let mut panel = self
+                    .formula
+                    .strength_panel(i, &self.units)?
+                    .ok_or("front power score requires a currency wars panel")?;
+                panel.row = BattleRow::Front;
+                Ok(finite(panel.strength(), "front power score")?.max(0.))
+            }
+        }
+    }
+
     fn preferred_ally(&mut self, actor: UnitId, id: ActionId) -> Result<Option<UnitId>, String> {
         let action = self.units[actor.index()].spec.actions.get(id);
         let selection = self.selection(actor, id);
@@ -471,17 +531,12 @@ impl<F: DamageFormula> State<'_, F> {
             None
         };
         let selection = self.selection(actor, id);
-        let weights = selection.weights.or_else(|| preference.map(|p| &p.weights));
-        if weights.is_none() && rule.is_none() {
+        if selection.weights.is_none() && preference.is_none() && rule.is_none() {
             return Ok(None);
         }
         let mode = rule.and_then(|r| r.charge_advance);
-        let weight_for = |i: UnitId| {
-            weights
-                .and_then(|w| w.get(&self.units[i.index()].spec.rule_id))
-                .copied()
-                .unwrap_or_default()
-        };
+        let attribute = selection.automatic.and_then(|r| r.score_attribute);
+        let weight_for = |i| self.ally_weight(selection, i);
         let team_power = if matches!(mode, Some(ChargeAdvance::TeamPower)) {
             finite(
                 self.living_participants()
@@ -494,28 +549,30 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut best = None;
         for i in self.automatic_allies(actor, id) {
-            let weight = weight_for(i);
+            let weight = weight_for(i) * self.ally_score_factor(i, attribute)?;
             let promotion = promoted
                 .filter(|(owner, _)| *owner == self.units[i.index()].spec.rule_id)
                 .map_or(0., |(_, bonus)| *bonus);
             let draw = random
                 .filter(|(target, _)| *target == i)
                 .map_or(0., |(_, bonus)| bonus);
-            let (preferred, mut weight) = match mode {
+            let (preferred, weight) = match mode {
                 Some(mode) => {
                     self.charge_advance_score(i, mode, weight, team_power, promotion + draw)
                 }
                 None => (true, weight + promotion + draw),
             };
-            for &(key, add, multiply) in &selection.bonuses {
-                if self.units[i.index()].modifiers.has_source(key, actor) {
-                    weight = (weight + add) * multiply;
-                }
-            }
+            let weight = self.adjust_ally_score(actor, i, selection, weight);
+            let by_slot = selection.formation_ties();
             let score = (
                 preferred,
                 finite(weight, "ally score")?,
-                self.total(i, Attribute::Attack)?,
+                if by_slot {
+                    0.
+                } else {
+                    self.total(i, Attribute::Attack)?
+                },
+                by_slot.then(|| std::cmp::Reverse(self.auto_target_order(i, true))),
             );
             if best.is_none_or(|(previous, _)| score > previous) {
                 best = Some((score, i));
@@ -541,6 +598,11 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(None);
         }
         let mut candidates = self.action_candidates(actor, action, false);
+        let order = |i| {
+            selection
+                .formation_ties()
+                .then(|| self.auto_target_order(i, false))
+        };
         if selection.strong {
             return Ok(candidates.min_by_key(|&i| {
                 let enemy = self.units[i.index()].spec.rule_id;
@@ -550,11 +612,19 @@ impl<F: DamageFormula> State<'_, F> {
                     !selection
                         .mark
                         .is_some_and(|key| self.units[i.index()].modifiers.contains(key)),
+                    order(i),
                 )
             }));
         }
-        Ok(selection
-            .mark
-            .and_then(|id| candidates.find(|&i| self.units[i.index()].modifiers.contains(id))))
+        Ok(selection.mark.and_then(|id| {
+            let marked = |&i: &UnitId| self.units[i.index()].modifiers.contains(id);
+            if selection.formation_ties() {
+                candidates
+                    .filter(marked)
+                    .min_by_key(|&i| self.auto_target_order(i, false))
+            } else {
+                candidates.find(marked)
+            }
+        }))
     }
 }

@@ -47,13 +47,24 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
-    /// 读取结算时的有效强度，避免把队友转入的部分再次用于跨场成长。
-    fn unconverted_strength(
+    /// 读取当前转换前面板，保留忆灵继承与临时状态，供战果和选友共用。
+    fn strength_panel(
         &self,
         _actor: UnitId,
         _units: &[CombatUnit<'_>],
-    ) -> Result<Option<f64>, String> {
+    ) -> Result<Option<CurrencyWarsPanel>, String> {
         Ok(None)
+    }
+
+    /// 读取结算时的有效强度，避免把队友转入的部分再次用于跨场成长。
+    fn unconverted_strength(
+        &self,
+        actor: UnitId,
+        units: &[CombatUnit<'_>],
+    ) -> Result<Option<f64>, String> {
+        self.strength_panel(actor, units)?
+            .map(|panel| finite(panel.strength(), "unconverted currency wars strength"))
+            .transpose()
     }
 
     fn register_form(&mut self, _entity: UnitId, _owner: UnitId) -> Result<(), String> {

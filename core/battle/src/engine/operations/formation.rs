@@ -51,6 +51,19 @@ impl Candidate {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 自动同分时先比较所在排，友方按格号降序、敌方按格号升序，同格保留入场顺序。
+    pub(in crate::engine) fn auto_target_order(
+        &self,
+        i: UnitId,
+        friendly: bool,
+    ) -> (u8, usize, usize) {
+        let position = self.units[i.index()]
+            .position
+            .unwrap_or(BattlePosition::Beyond);
+        let (row, slot, entry) = formation_key(position, self.observed_actor_index(i));
+        (row, if friendly { usize::MAX - slot } else { slot }, entry)
+    }
+
     /// 复用普通、精英、首领三档强度，供状态重排和自动选敌使用。
     pub(in crate::engine) fn enemy_rank(&self, i: UnitId) -> usize {
         let id = self.units[i.index()].spec.rule_id;
@@ -116,6 +129,7 @@ impl<F: DamageFormula> State<'_, F> {
                     q.order,
                     TargetOrder::Random
                         | TargetOrder::HighestScore
+                        | TargetOrder::HighestFrontPowerScore
                         | TargetOrder::WeightedScore
                         | TargetOrder::LowestShield
                 )
@@ -312,7 +326,7 @@ impl<F: DamageFormula> State<'_, F> {
             )?)
         } else if matches!(
             q.order,
-            O::HighestScore | O::LowestShield | O::StrongestRandom
+            O::HighestScore | O::HighestFrontPowerScore | O::LowestShield | O::StrongestRandom
         ) {
             // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
             let all = TargetSelection {
@@ -341,6 +355,16 @@ impl<F: DamageFormula> State<'_, F> {
                     let Some(&score) = scores.and_then(|scores| scores.get(&unit.spec.rule_id))
                     else {
                         continue;
+                    };
+                    let score = if q.order == O::HighestFrontPowerScore {
+                        finite(
+                            score
+                                * self
+                                    .ally_score_factor(i, Some(AllyScoreAttribute::FrontPower))?,
+                            "front power target score",
+                        )?
+                    } else {
+                        score
                     };
                     (score, 0.)
                 };
@@ -921,6 +945,7 @@ impl<F: DamageFormula> State<'_, F> {
             O::Formation
             | O::Random
             | O::HighestScore
+            | O::HighestFrontPowerScore
             | O::StrongestRandom
             | O::WeightedScore
             | O::LowestShield

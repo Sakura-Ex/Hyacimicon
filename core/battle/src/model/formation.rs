@@ -198,6 +198,8 @@ pub enum TargetOrder {
     /// 从施放者登记的目标分数中取最高分，平分时等概率抽一人。
     /// 无人有分数时按阵位取首人。
     HighestScore,
+    /// 按当前前台强度乘登记分数选一名队友，平分时等概率抽取。需要目标的货币战争面板。
+    HighestFrontPowerScore,
     /// 按非负目标分数抽取一人，全部为零时等概率选择。
     WeightedScore,
 }
@@ -267,11 +269,13 @@ impl TargetSelection {
     pub(crate) fn validate(self) -> Result<(), String> {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
+            || (self.order == TargetOrder::HighestFrontPowerScore && !friendly)
             || (matches!(self.order, TargetOrder::BreakBlast { .. })
                 && (friendly || self.area != TargetArea::All || self.count != Some(1)))
             || (matches!(
                 self.order,
                 TargetOrder::HighestScore
+                    | TargetOrder::HighestFrontPowerScore
                     | TargetOrder::WeightedScore
                     | TargetOrder::LowestShield
                     | TargetOrder::StrongestRandom

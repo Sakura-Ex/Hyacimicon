@@ -8,6 +8,16 @@
 
 排位门槛用于决定是否施放。需要限定治疗对象时，用 `ally_action_rules` 设置单体资格，或用 `TargetArea::Row` 指定群体效果的范围。
 
+## 选友与同分顺序
+
+为 `ally_target_actions` 的动作登记 `ally_target_weights` 或 `ally_preferences` 后，可在 `automatic_actions` 设置以下选项。
+
+- `minimum_score` 用于自动选招。先按手动资格、能量缺口与来源锁筛选。至少一人的基础权重按来源状态依次加分、乘倍率后达到门槛才施放。预检跳过随机加分、属性和拉条项。
+- `score_attribute` 用于实际选友。`Speed` 乘当前速度，`FrontPower` 乘当前前台基础强度及其增幅。前台强度需要目标的货币战争面板。群体选人用 `TargetOrder::HighestFrontPowerScore` 对 `target_scores` 做同样的加权，同分沿用等概率抽取。
+- `formation_ties` 让自动评分同分的队友按前排、后排、后援依次比较，同排优先较大格号。用于默认选敌时，同生命比例或同等偏好的敌人优先较小格号。同格保留入场顺序。手动列表和随机抽取顺序保持不变。
+
+省略选项时，选友评分同分仍优先高攻击力，无评分的最低生命比例选友同分仍优先先入场者。
+
 ## 分段选敌
 
 在 [`automatic_actions`](../../../core/battle/src/model/formation/automatic.rs) 中为普攻或战技设置 `segment_target`，并在 `break_blast_targets` 或 `enemy_scores` 登记本动作的评分。顶层 `SelectNextEnemy` 省略目标时，`Rescore` 按当前阵列重新选敌，`Retain` 优先沿用上段仍可选的敌人，失效后重新评分。两种模式都先检查当前合法的强制嘲讽来源。

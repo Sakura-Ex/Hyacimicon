@@ -270,12 +270,29 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         candidates: impl Iterator<Item = UnitId>,
     ) -> Option<UnitId> {
-        // 阵营列表保持入场顺序，比例相同时保留先入场者。
+        self.lowest_hp_by_formation(candidates, false)
+    }
+
+    /// 只有显式登记的自动选敌才按当前格号裁决同分。
+    pub(in crate::engine) fn lowest_hp_by_formation(
+        &self,
+        candidates: impl Iterator<Item = UnitId>,
+        by_slot: bool,
+    ) -> Option<UnitId> {
         let ratio = |i: UnitId| {
             let unit = &self.units[i.index()];
             unit.hp / unit.health.max_hp
         };
-        candidates.min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
+        candidates.min_by(|&a, &b| {
+            ratio(a).total_cmp(&ratio(b)).then_with(|| {
+                if by_slot {
+                    self.auto_target_order(a, false)
+                        .cmp(&self.auto_target_order(b, false))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+        })
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
