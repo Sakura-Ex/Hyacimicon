@@ -22,7 +22,7 @@ pub(super) struct HitRuleInput {
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn hit_bonuses(
         &self,
-        actor: UnitId,
+        source: super::DamageSource,
         victim: UnitId,
         input: HitRuleInput,
     ) -> Result<HitBonuses, String> {
@@ -33,16 +33,16 @@ impl<F: DamageFormula> State<'_, F> {
             element,
             base_break_effect,
         } = input;
-        let source = &self.units[actor.index()];
+        let modifiers = &self.units[source.panel.index()].modifiers;
         let mut result = HitBonuses::default();
-        if !source.modifiers.tracks_hit_bonus {
+        if !modifiers.tracks_hit_bonus {
             return Ok(result);
         }
         let attack = match kind {
             HitKind::Attack(ty) => Some(ty),
             _ => None,
         };
-        for instance in &source.modifiers.instances {
+        for instance in &modifiers.instances {
             for change in &instance.definition.properties {
                 let Property::HitBonus { filter, stat } = change.property else {
                     continue;
@@ -77,7 +77,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let stacks = instance.state.stacks;
                 let value =
-                    self.hit_value(actor, victim, stacks, base_break_effect, &change.value)?
+                    self.hit_value(source, victim, stacks, base_break_effect, &change.value)?
                         * f64::from(stacks);
                 match stat {
                     HitStat::DefenseIgnore => result.defense_ignore += value,

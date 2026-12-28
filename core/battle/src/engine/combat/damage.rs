@@ -547,7 +547,7 @@ impl<F: DamageFormula> State<'_, F> {
                                 ignore * f64::from(state.weakness_count(victim));
                         }
                         state.hit_bonuses(
-                            panel,
+                            source,
                             victim,
                             hit::HitRuleInput {
                                 kind: HitKind::Attack(attack_type),
@@ -1278,7 +1278,7 @@ impl<F: DamageFormula> State<'_, F> {
         let hit_ignore = self
             .with_hit_weakness(victim, Some(element), |state| {
                 state.hit_bonuses(
-                    actor,
+                    actor.into(),
                     victim,
                     hit::HitRuleInput {
                         kind: if periodic { HitKind::BreakDot } else { kind },

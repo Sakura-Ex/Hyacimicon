@@ -7,7 +7,7 @@ use crate::variables::VariableId;
 /// 逐击绑定，不借用外层事件、动作主目标或临时选人结果。
 #[derive(Clone, Copy)]
 struct HitContext {
-    actor: UnitId,
+    source: combat::DamageSource,
     victim: UnitId,
     stacks: u32,
     base_break_effect: f64,
@@ -16,7 +16,7 @@ struct HitContext {
 impl HitContext {
     fn unit(self, target: Target) -> Result<UnitId, String> {
         match target {
-            Target::SelfUnit => Ok(self.actor),
+            Target::SelfUnit => Ok(self.source.actor),
             Target::ContextTarget => Ok(self.victim),
             _ => Err(format!("unsupported hit target {target:?}")),
         }
@@ -201,7 +201,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn hit_value(
         &self,
-        actor: UnitId,
+        source: combat::DamageSource,
         victim: UnitId,
         stacks: u32,
         base_break_effect: f64,
@@ -209,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<f64, String> {
         self.evaluate_hit(
             HitContext {
-                actor,
+                source,
                 victim,
                 stacks,
                 base_break_effect,
@@ -219,14 +219,15 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn evaluate_hit(&self, hit: HitContext, value: &Expression) -> Result<f64, String> {
+        let combat::DamageSource { actor, panel } = hit.source;
         let statuses = &self.units[hit.victim.index()].modifiers;
         // 属性转化走普通表达式入口，不能回读命中加成。沿用属性自身的循环检查。
         let attribute = |stat, read| match stat {
             Attribute::Speed | Attribute::CritDamage => {
-                self.evaluate(hit.actor, &Expression::Attribute { stat, read })
+                self.evaluate(panel, &Expression::Attribute { stat, read })
             }
             Attribute::BreakEffect => Ok(hit.base_break_effect
-                + self.evaluate(hit.actor, &Expression::Attribute { stat, read })?),
+                + self.evaluate(panel, &Expression::Attribute { stat, read })?),
             _ => Err(format!("unsupported hit attribute {stat:?}")),
         };
         value.evaluate_bound(
@@ -237,7 +238,7 @@ impl<F: DamageFormula> State<'_, F> {
             &|read| match read {
                 ContextRead::Event(_) => Err("events unavailable in hit bonus".into()),
                 ContextRead::Condition(c) => {
-                    Ok(f64::from(self.condition_in(hit.actor, c, Some(hit))?))
+                    Ok(f64::from(self.condition_in(actor, c, Some(hit))?))
                 }
                 ContextRead::Hit(field) => Ok(match field {
                     HitValue::Stacks => f64::from(hit.stacks),
@@ -254,11 +255,11 @@ impl<F: DamageFormula> State<'_, F> {
                     HitValue::MarkedByAttacker(group) => f64::from(
                         statuses
                             .group(group)
-                            .is_some_and(|m| m.state.source == hit.actor),
+                            .is_some_and(|m| m.state.source == actor),
                     ),
                     HitValue::WeaknessByAttacker => f64::from(
                         statuses
-                            .instances_from(Some(hit.actor))
+                            .instances_from(Some(actor))
                             .any(|m| !self.modifier_index[m.state.id].weaknesses.is_empty()),
                     ),
                 }),

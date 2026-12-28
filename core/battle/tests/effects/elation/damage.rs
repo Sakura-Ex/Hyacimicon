@@ -1,6 +1,8 @@
 //! 借用面板时，直接命中和收尾附伤沿用同一条运行时命中流程。
 use super::*;
 use battle_core::elements::{Element, ElementProfile};
+use battle_core::expression::HitValue;
+use battle_core::modifiers::{HitFilter, HitStat, Property, PropertyChange, StackMode};
 
 fn borrowed(source: Target, additional: bool) -> Effect {
     Effect::ElationDamageBy {
@@ -12,7 +14,7 @@ fn borrowed(source: Target, additional: bool) -> Effect {
     }
 }
 
-fn attack() -> Scenario {
+fn attack(additional: bool) -> Scenario {
     let mut s = stage();
     s.waves[0][0].stats.speed = 1.;
     s.allies[1].stats.speed = 200.;
@@ -51,7 +53,7 @@ fn attack() -> Scenario {
                 },
                 ..TargetSelection::new(TargetSide::Friendly)
             },
-            effects: vec![borrowed(Target::ContextTarget, false)],
+            effects: vec![borrowed(Target::ContextTarget, additional)],
         }],
     );
     for owner in [HOLDER, ALLY] {
@@ -75,7 +77,7 @@ fn attack() -> Scenario {
 
 #[test]
 fn direct_hit_uses_the_lender_panel_but_credits_the_caster() {
-    let s = attack();
+    let s = attack(false);
     let r = simulate(&s, 41).unwrap();
     // 100 × (1 + 5 × 20 / 260) × 1.3 × 2 = 360。
     close(state(&r, FOE).hp, 640.);
@@ -85,7 +87,7 @@ fn direct_hit_uses_the_lender_panel_but_credits_the_caster() {
 
 #[test]
 fn revival_during_preview_cancels_the_borrowed_hit() {
-    let mut s = attack();
+    let mut s = attack(false);
     s.waves[0][0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 0.5,
@@ -113,8 +115,8 @@ fn revival_during_preview_cancels_the_borrowed_hit() {
     close(state(&r, ALLY).energy, 0.);
 }
 
-fn two_enemies() -> Scenario {
-    let mut s = attack();
+fn two_enemies(additional: bool) -> Scenario {
+    let mut s = attack(additional);
     let mut other = s.waves[0][0].clone();
     other.id = UnitId(3);
     s.waves[0].push(other);
@@ -143,13 +145,74 @@ fn share_with_first(s: &mut Scenario) {
 
 #[test]
 fn borrowed_critical_hit_uses_each_recipients_vulnerability() {
-    let mut s = two_enemies();
+    let mut s = two_enemies(false);
     share_with_first(&mut s);
     s.waves[0][1].stats.vulnerability = 0.5;
     let r = simulate(&s, 41).unwrap();
     // 护卫承受自己受到的 360 和另一人的 180。另一人只在自己的份额上结算 50% 易伤。
     close(state(&r, FOE).hp, 460.);
     close(state(&r, UnitId(3)).hp, 730.);
+}
+
+fn borrowed_crit(s: &mut Scenario, value: Expression) {
+    s.allies[0].stats.crit_rate = 0.;
+    let bonus = war_buff(s, "bonus", &[]);
+    let definition = s.mechanics.modifier_definitions.get_mut("bonus").unwrap();
+    definition.properties.push(PropertyChange {
+        property: Property::HitBonus {
+            filter: HitFilter::Elation,
+            stat: HitStat::CritRate,
+        },
+        value,
+    });
+    s.mechanics
+        .register_trigger(Trigger::new(HOLDER, BattleEvent::BattleStart, vec![bonus]));
+}
+
+#[test]
+fn borrowed_hit_bonus_checks_the_actual_attackers_mark_and_weakness() {
+    for additional in [false, true] {
+        for field in [HitValue::MarkedByAttacker(17), HitValue::WeaknessByAttacker] {
+            let mut s = two_enemies(additional);
+            share_with_first(&mut s);
+            borrowed_crit(&mut s, Expression::Hit { field });
+            let mark = timed_status(
+                &mut s,
+                "mark",
+                StatusKind::Debuff,
+                1,
+                &[],
+                None,
+                Target::AllEnemies,
+            )
+            .unwrap();
+            if let HitValue::MarkedByAttacker(group) = field {
+                s.mechanics
+                    .modifier_definitions
+                    .get_mut("cw/status/mark")
+                    .unwrap()
+                    .stack_mode = StackMode::ReplaceGroup(group);
+            } else {
+                s.mechanics
+                    .modifier_weaknesses
+                    .insert("cw/status/mark".into(), vec![Element::Fire]);
+            }
+            // 只有施放者的标记或弱点使 180 点伤害暴击。首人再分摊第二人的一半。
+            for (source, first, second) in [(ALLY, 460., 820.), (HOLDER, 730., 910.)] {
+                let mut trial = s.clone();
+                trial.mechanics.register_trigger(Trigger::new(
+                    source,
+                    BattleEvent::BattleStart,
+                    vec![mark.clone()],
+                ));
+                let r = simulate(&trial, 41).unwrap();
+                close(state(&r, FOE).hp, first);
+                close(state(&r, UnitId(3)).hp, second);
+                close(state(&r, ALLY).energy, 3.);
+                close(state(&r, HOLDER).energy, 0.);
+            }
+        }
+    }
 }
 
 fn add_follow_up(s: &mut Scenario) {
@@ -165,7 +228,7 @@ fn add_follow_up(s: &mut Scenario) {
 
 #[test]
 fn the_frozen_addition_shares_one_damage_batch() {
-    let mut s = two_enemies();
+    let mut s = two_enemies(false);
     share_with_first(&mut s);
     s.waves[0][0].initial_hp = 50.;
     s.allies[1].actions[0] = action("sweep", vec![damage(5., Target::AllEnemies)]);
@@ -178,7 +241,7 @@ fn the_frozen_addition_shares_one_damage_batch() {
 
 #[test]
 fn an_event_source_addition_uses_the_frozen_hit_list_only_once() {
-    let mut s = two_enemies();
+    let mut s = two_enemies(false);
     s.waves[0][0].initial_hp = 900.;
     s.allies[1].actions[0] = action("two", vec![damage(5., Target::EnemyLowestHp); 2]);
     add_follow_up(&mut s);

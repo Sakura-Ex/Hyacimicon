@@ -148,7 +148,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(dot.element),
         )?;
         let extra = self.hit_bonuses(
-            dot.source,
+            dot.source.into(),
             victim,
             super::hit::HitRuleInput {
                 kind: HitKind::Attack(AttackType::Dot),
