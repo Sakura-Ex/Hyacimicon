@@ -92,6 +92,9 @@ impl<F: DamageFormula> State<'_, F> {
                     self.offer_attack_guard(actor, action, victim)?;
                 }
             }
+            if let Some(element) = self.damage_context.element {
+                self.reveal_weakness(victim, element);
+            }
             if !self.before_damage_roll(
                 actor,
                 victim,

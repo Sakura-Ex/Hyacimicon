@@ -1058,6 +1058,10 @@ impl<F: DamageFormula> State<'_, F> {
         phase: super::BreakPhase,
     ) -> Result<f64, String> {
         use super::BreakPhase;
+        // 初次击破已在削韧前揭示弱点，独立击破和后续伤害按本次元素判断。
+        if !matches!(phase, BreakPhase::Initial) {
+            self.reveal_weakness(victim, element);
+        }
         let unit = &self.units[victim.index()];
         let (kind, broken, retention) = match phase {
             BreakPhase::Initial => (HitKind::Break, true, 1.),

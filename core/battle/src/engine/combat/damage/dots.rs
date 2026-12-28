@@ -188,6 +188,7 @@ impl<F: DamageFormula> State<'_, F> {
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
+        self.reveal_weakness(victim, dot.element);
         if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
             return Ok(());
         }
@@ -369,14 +370,11 @@ impl<F: DamageFormula> State<'_, F> {
             let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial) else {
                 continue;
             };
+            let element = dot.element;
+            let source = dot.source;
             let mut batch = self.damage_batch(&[victim]);
-            if !self.before_damage_roll(
-                dot.source,
-                victim,
-                id.into(),
-                Some(AttackType::Dot),
-                false,
-            )? {
+            self.reveal_weakness(victim, element);
+            if !self.before_damage_roll(source, victim, id.into(), Some(AttackType::Dot), false)? {
                 return Ok(());
             }
             // 回调可给同一实例叠层或换成新实例。只结算原序号，按最新层数计算。

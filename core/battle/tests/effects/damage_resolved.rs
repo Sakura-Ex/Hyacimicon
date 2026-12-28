@@ -628,6 +628,99 @@ fn ice_profiles(s: &mut Scenario) {
 }
 
 #[test]
+fn matching_element_reveals_hidden_weakness_across_damage_formulas_and_dots() {
+    let target = Target::AllEnemies;
+    let element = Element::Fire;
+    let formula = |final_formula| Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 10. },
+        element: DamageElement::Fixed { element },
+        attack_type: AttackType::Direct,
+        final_formula,
+        can_crit: false,
+        target,
+    };
+    for hit in [
+        Effect::InstantDot {
+            element,
+            ratio: 1.,
+            target,
+        },
+        Effect::Detonate {
+            ratio: 1.,
+            element: Some(element),
+            target,
+        },
+        formula(FinalFormulaType::Default),
+        formula(FinalFormulaType::ByBaseDamage),
+        formula(FinalFormulaType::ByPureDamage),
+        Effect::AdditionalBreakDamage {
+            element,
+            ratio: Expression::Constant { value: 1. },
+            break_damage: BreakDamage {
+                level_multiplier: 5.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target,
+        },
+    ] {
+        let mut s = scene(vec![]);
+        install_profiles(&mut s);
+        s.mechanics
+            .natural_weaknesses
+            .insert(UnitId(1), vec![Element::Ice]);
+        s.mechanics.max_toughness.insert(UnitId(1), 20.);
+        if matches!(hit, Effect::Detonate { .. }) {
+            use battle_core::modifiers::{
+                Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit,
+            };
+            s.mechanics.modifier_definitions.insert(
+                "burn".into(),
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: Some(Lifetime {
+                        event: BattleEvent::NormalTurnStartEnd,
+                        unit: TickUnit::Owner,
+                        ticks: 2,
+                    }),
+                    properties: vec![PropertyChange {
+                        property: Property::Dot(element),
+                        value: Expression::Constant { value: 1. },
+                    }],
+                },
+            );
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                BattleEvent::BattleStart,
+                vec![Effect::AddModifier {
+                    id: "burn".into(),
+                    stacks: Expression::Constant { value: 1. },
+                    target,
+                }],
+            ));
+        }
+        for hidden in [element, Element::Wind] {
+            s.allies[0].actions[0].effects = vec![
+                Effect::SetHiddenWeakness {
+                    element: Some(hidden),
+                    target,
+                },
+                hit.clone(),
+            ];
+            let r = simulate(&s, 1).unwrap();
+            let enemy = state(&r, UnitId(1));
+            close(enemy.hp, 990.);
+            let weaknesses = enemy.weaknesses.as_ref().unwrap();
+            assert_eq!(weaknesses.all.contains(&hidden), hidden == element);
+            assert!(weaknesses.natural.contains(&Element::Ice));
+        }
+    }
+}
+
+#[test]
 fn cone_before_damage_runs_once_for_each_direct_formula() {
     for final_formula in [
         FinalFormulaType::Default,
