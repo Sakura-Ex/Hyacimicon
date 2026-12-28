@@ -385,6 +385,191 @@ fn each_counter_uses_its_own_attacker_and_the_original_queued_follow_up_still_wa
     close(state(&r, UnitId(1)).hp, 940.);
 }
 
+fn controlled_joint(effects: Vec<Effect>) -> Scenario {
+    let mut s = joint_with_sprite(UnitId(3), effects);
+    s.max_actions = 1;
+    s.allies[0].initial_hp = 800.;
+    s.waves[0][0].initial_hp = 500.;
+    s.waves[0].push(unit(UnitId(2), 1.));
+    let control = timed_status(
+        &mut s,
+        "control",
+        StatusKind::Control,
+        1,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.mechanics
+        .control_basics
+        .insert("cw/status/control".into());
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        None,
+        vec![control],
+    ));
+    s
+}
+
+#[test]
+fn controlled_partner_opens_before_the_random_hit() {
+    let s = controlled_joint(vec![
+        linked_to(UnitId(3), vec![damage(10., Target::AbilityTarget)]),
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    let r = simulate(&s, 3).unwrap();
+    assert_eq!(
+        [state(&r, UnitId(1)).hp, state(&r, UnitId(2)).hp],
+        [400., 990.]
+    );
+}
+
+#[test]
+fn controlled_partner_only_attack_uses_the_casters_taunt() {
+    let mut s = controlled_joint(vec![linked_to(
+        UnitId(3),
+        vec![damage(10., Target::AbilityTarget)],
+    )]);
+    // 前一槽费用不足，搭档自己的动作表也没有施放者选中的槽。
+    s.allies[0].actions.insert(
+        0,
+        Action {
+            energy_cost: 1.,
+            ..idle()
+        },
+    );
+    let taunt = timed_status(
+        &mut s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[Property::ForcedTaunt],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.mechanics
+        .triggers
+        .push(hook(UnitId(2), BattleEvent::BattleStart, None, vec![taunt]));
+    // 攻击开始应已绑定 2 号。嘲讽保留种子 3 的第一次抽取，监听器也选到 2 号。
+    s.mechanics.triggers.push(hook(
+        UnitId(3),
+        BattleEvent::AttackStart,
+        Some(UnitId(3)),
+        vec![
+            energy(1., Target::EventTarget),
+            energy(2., Target::EnemyRandomUniform),
+        ],
+    ));
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, UnitId(1)).hp, 500.);
+    close(state(&r, UnitId(2)).hp, 990.);
+    close(state(&r, UnitId(2)).energy, 3.);
+}
+
+#[test]
+fn controlled_partner_cannot_reach_the_casters_redirected_target() {
+    let mut s = controlled_joint(vec![
+        linked_to(UnitId(3), vec![damage(10., Target::AbilityTarget)]),
+        damage(20., Target::AbilityTarget),
+    ]);
+    s.mechanics.queue_capacity = Some(1);
+    s.mechanics.enemy_reserves.insert(UnitId(2), UnitId(1));
+    damage_mark(&mut s, "duel", 0.);
+    s.mechanics.detached_formations.insert(
+        UnitId(1),
+        DetachedFormation {
+            members: [UnitId(2)].into(),
+            participant_status: "duel".into(),
+            redirect: vec![ActionKind::Basic],
+        },
+    );
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        None,
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::Last,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    ));
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::AttackStart,
+        Some(UnitId(3)),
+        vec![energy(1., Target::SelfUnit)],
+    ));
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, UnitId(0)).energy, 0.);
+    close(state(&r, UnitId(1)).hp, 500.);
+    close(state(&r, UnitId(2)).hp, 980.);
+}
+
+#[test]
+fn controlled_partner_cannot_consume_a_draw_while_blocked() {
+    let mut s = controlled_joint(vec![
+        linked_to(UnitId(3), vec![damage(10., Target::AbilityTarget)]),
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    let lock = restrict_turn(&mut s, "lock", Permission::Action, Target::SelfUnit, None);
+    s.mechanics.triggers.push(hook(
+        UnitId(3),
+        BattleEvent::MemospriteEnter,
+        Some(UnitId(3)),
+        vec![lock],
+    ));
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, UnitId(1)).hp, 500.);
+    close(state(&r, UnitId(2)).hp, 900.);
+}
+
+#[test]
+fn controlled_partner_draws_only_inside_the_triggered_branch() {
+    for (chance, expected) in [(0., [500., 900.]), (1., [400., 990.])] {
+        let s = controlled_joint(vec![
+            linked_to(
+                UnitId(3),
+                vec![Effect::Chance {
+                    chance: Chance::Fixed(chance),
+                    target: Target::SelfUnit,
+                    effects: vec![damage(10., Target::AbilityTarget)],
+                }],
+            ),
+            damage(100., Target::EnemyRandomUniform),
+        ]);
+        let r = simulate(&s, 3).unwrap();
+        assert_eq!([state(&r, UnitId(1)).hp, state(&r, UnitId(2)).hp], expected);
+    }
+}
+
+#[test]
+fn controlled_partner_reuses_the_primary_or_cancels_if_it_died() {
+    for (initial, remaining, gain) in [(1000., 970., 5.), (10., 0., 0.)] {
+        let mut s = controlled_joint(vec![
+            Effect::AttackInstance {
+                effects: vec![damage(10., Target::AbilityTarget)],
+            },
+            linked_to(
+                UnitId(3),
+                vec![
+                    energy(5., Target::ActionCaster),
+                    damage(20., Target::AbilityTarget),
+                ],
+            ),
+            damage(100., Target::EnemyRandomUniform),
+        ]);
+        s.waves[0][1].initial_hp = initial;
+        let r = simulate(&s, 3).unwrap();
+        close(state(&r, UnitId(0)).energy, gain);
+        close(state(&r, UnitId(1)).hp, 400.);
+        close(state(&r, UnitId(2)).hp, remaining);
+    }
+}
+
 #[cfg(feature = "diagnostics")]
 #[test]
 fn a_partner_only_skill_binds_the_manual_target_but_a_listener_attack_has_no_primary() {

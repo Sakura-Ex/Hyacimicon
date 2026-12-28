@@ -1261,7 +1261,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref memosprite,
                 ref effects,
             } => {
-                if let Some(partner) = self.linked_attacker(actor, *memosprite, effects)? {
+                if let Some(partner) = self.linked_attacker(actor, action, *memosprite, effects)? {
                     self.attack_scope(partner, action, attack::Scope::Linked(effects))?;
                 }
             }

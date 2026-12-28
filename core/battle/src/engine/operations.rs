@@ -872,8 +872,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 只允许施放者自己的效果树调用。监听器与嵌套搭档不能借用外层施放者。
     pub(super) fn linked_attacker(
-        &self,
+        &mut self,
         actor: UnitId,
+        action: EffectOrigin<'_>,
         memosprite: UnitId,
         effects: &[Effect],
     ) -> Result<Option<UnitId>, String> {
@@ -887,12 +888,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(executor) = self.active_partner(actor, partner) else {
             return Ok(None);
         };
-        if !self.can_act(executor)
-            || (!self
-                .bound_target
-                .is_some_and(|i| self.selectable(executor, i))
-                && targets::has_bound_enemy_hit(effects, 0))
+        if !self.can_act(executor) {
+            return Ok(None);
+        }
+        // 搭档能出手后才为确定的首击选敌。条件和概率分支留到执行时绑定。
+        if self.controlled_opening_pending && effects.first().is_some_and(targets::uses_primary_now)
         {
+            self.bind_controlled_primary(actor, action)?;
+        }
+        let can_target = match self.bound_target {
+            Some(target) => self.selectable(executor, target),
+            None => self.controlled_opening_pending,
+        };
+        if !can_target && targets::has_bound_enemy_hit(effects, 0) {
             return Ok(None);
         }
         Ok(Some(executor))

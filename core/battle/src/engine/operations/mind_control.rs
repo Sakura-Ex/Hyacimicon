@@ -415,19 +415,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let Some(id) = self
+        // 联动分支首次读取主目标时，选敌仍使用原施放者的动作槽与嘲讽。
+        let Some((caster, id)) = self
             .current_action
-            .filter(|a| a.actor == actor && action.action() == Some(a.definition.id.as_str()))
-            .and_then(|a| a.slot)
+            .filter(|a| {
+                (a.actor == actor || self.is_linked_actor(actor))
+                    && action.action() == Some(a.definition.id.as_str())
+            })
+            .and_then(|a| a.slot.map(|id| (a.actor, id)))
         else {
             return Ok(());
         };
         self.controlled_opening_pending = false;
         if self.bound_target.is_none() {
             // 只有当前分支使用主目标时，整招的静态嘲讽标记可能为假。
-            self.bound_target = match self.active_targets(actor).eligible_taunt_source(id) {
+            self.bound_target = match self.active_targets(caster).eligible_taunt_source(id) {
                 Some(source) => Some(source),
-                None => self.draw_action_enemy(actor, id)?,
+                None => self.draw_action_enemy(caster, id)?,
             };
         }
         Ok(())
