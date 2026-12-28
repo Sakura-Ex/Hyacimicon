@@ -177,8 +177,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let replay = request.target_policy == state::TargetPolicy::ReplayUltimate;
         if replay {
             primary = primary.filter(|&i| {
-                self.state.selectable_for(actor, i, Some(skill.kind))
-                    && self.state.accepts_primary(actor, action, i)
+                self.state.selectable_for_action(actor, action, i)
+                    && self.state.primary_rule_matches(actor, action, i)
             });
         }
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
@@ -218,12 +218,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             .selection(actor, action)
             .required_enemy_mark
             .is_some();
-        if !reselect
-            && primary.is_some_and(|i| {
-                !self.state.selectable_for(actor, i, Some(skill.kind))
-                    || (marked && !self.state.accepts_primary(actor, action, i))
-            })
-        {
+        if !reselect && primary.is_some_and(|i| !self.state.queued_target_valid(actor, action, i)) {
             trace!(
                 self.state,
                 "request_target_invalid",
@@ -251,17 +246,15 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if reselect
             && !primary.is_some_and(|i| {
                 self.state.units[actor.index()].ally != self.state.units[i.index()].ally
-                    && self.state.selectable_for(actor, i, Some(skill.kind))
-                    && (!marked || self.state.accepts_primary(actor, action, i))
+                    && self.state.queued_target_valid(actor, action, i)
             })
         {
             // 额外战技需要在施放前补齐绑定，否则空目标会按无主目标群攻处理。
             primary = if marked {
                 self.state.marked_enemy(actor, action)
             } else {
-                self.state
-                    .targets(actor, (&skill.id).into(), Target::EnemyRandomUniform)?
-                    .next()
+                // 当前动作尚未入场，按待施放技能的阵列重选，保留原随机流。
+                self.state.random_action_enemy(actor, action)?
             };
             if primary.is_none() {
                 trace!(

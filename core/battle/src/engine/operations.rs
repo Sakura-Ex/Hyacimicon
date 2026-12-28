@@ -1,4 +1,5 @@
 //! 合法操作、操作权与动作入口的资源结算。
+mod eligibility;
 mod formation;
 mod inserts;
 mod mind_control;
@@ -1518,8 +1519,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let primary_target = if segmented || mode == CastMode::UntargetedDeathRattle {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
-            slot.and_then(|id| self.forced_primary(actor, id))
-                .or(primary_target)
+            slot.and_then(|id| {
+                self.target_query(actor, Some(action.kind))
+                    .forced_primary(id)
+            })
+            .or(primary_target)
         } else {
             primary_target
         };

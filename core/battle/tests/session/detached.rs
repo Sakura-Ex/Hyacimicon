@@ -4,10 +4,6 @@ use battle_core::{engine::simulate, model::*};
 
 #[test]
 fn manual_choice_and_automatic_primary_use_the_same_group() {
-    use battle_core::{
-        decision::DecisionPoint,
-        engine::{BattleSession, BattleStep},
-    };
     for redirected in [false, true] {
         let mut s = scene();
         s.allies[0].stats.speed = 10.;
@@ -18,28 +14,62 @@ fn manual_choice_and_automatic_primary_use_the_same_group() {
         s.allies[1].actions = vec![hit];
         s.max_actions = 1;
         let target = if redirected { UnitId(3) } else { UnitId(2) };
-        let auto = simulate(&s, 1).unwrap();
-        close(state(&auto, target).hp, 920.);
-        let mut battle = BattleSession::new(&s, 1).unwrap();
-        loop {
-            let BattleStep::Decision(d) = battle.advance().unwrap() else {
-                panic!("missing action")
-            };
-            let seq = d.id;
-            if d.point == DecisionPoint::NormalTurn {
-                let op = d.legal[0].clone();
-                assert_eq!(battle.legal_primary_targets(seq, &op).unwrap(), [target]);
-                battle.submit_targeted(seq, op, target).unwrap();
-                break;
-            }
-            battle.submit(seq, None).unwrap();
-        }
-        let BattleStep::Finished(result) = battle.advance().unwrap() else {
-            panic!("action did not finish")
-        };
-        close(state(result, target).hp, 920.);
+        check_choice(&s, target);
     }
 }
+fn check_choice(s: &Scenario, target: UnitId) {
+    use battle_core::{
+        decision::DecisionPoint,
+        engine::{BattleSession, BattleStep},
+    };
+    let auto = simulate(s, 1).unwrap();
+    close(state(&auto, target).hp, 920.);
+    let mut battle = BattleSession::new(s, 1).unwrap();
+    loop {
+        let BattleStep::Decision(d) = battle.advance().unwrap() else {
+            panic!("missing action")
+        };
+        let seq = d.id;
+        if d.point == DecisionPoint::NormalTurn {
+            let op = d.legal[0].clone();
+            assert_eq!(battle.legal_primary_targets(seq, &op).unwrap(), [target]);
+            battle.submit_targeted(seq, op, target).unwrap();
+            break;
+        }
+        battle.submit(seq, None).unwrap();
+    }
+    let BattleStep::Finished(result) = battle.advance().unwrap() else {
+        panic!("action did not finish")
+    };
+    close(state(result, target).hp, 920.);
+}
+
+#[test]
+fn a_taunt_on_the_main_line_does_not_hide_a_redirected_skill_target() {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.allies[0].stats.speed = 10.;
+    let mut hit = action("redirect", vec![damage(80., Target::AbilityTarget)]);
+    hit.kind = ActionKind::Skill;
+    s.allies[1].actions = vec![hit];
+    let taunt = timed_status(
+        &mut s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[battle_core::modifiers::Property::ForcedTaunt],
+        None,
+        Target::EnemyAuraRecipients,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![taunt],
+    ));
+    check_choice(&s, UnitId(3));
+}
+
 #[test]
 fn falling_back_to_the_primary_line_after_last_detached_enemy_dies() {
     let mut s = scene();
@@ -184,4 +214,72 @@ fn controlled_basic_can_hit_a_marked_enemy_in_the_redirected_formation() {
     let r = simulate(&s, 1).unwrap();
     close(state(&r, UnitId(3)).hp, 920.);
     close(state(&r, UnitId(2)).hp, 1000.);
+}
+
+#[test]
+fn queued_skill_reselects_in_its_own_formation_after_a_basic_attack() {
+    let mut s = scene();
+    s.allies[0].stats.speed = 10.;
+    let mut basic = action(
+        "basic",
+        vec![
+            damage(10., Target::AbilityTarget),
+            Effect::Request {
+                kind: RequestKind::ExtraSkill,
+                action: Some("extra".into()),
+                target: Target::SelfUnit,
+            },
+        ],
+    );
+    basic.sp_gain = 1;
+    let mut extra = action("extra", vec![damage(80., Target::AbilityTarget)]);
+    extra.kind = ActionKind::Skill;
+    extra.sp_cost = 1;
+    s.allies[1].actions = vec![extra, basic];
+    s.max_av = 80.;
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, UnitId(2)).hp, 990.);
+    close(state(&r, UnitId(3)).hp, 920.);
+}
+
+#[test]
+fn an_eligible_taunt_still_restricts_manual_and_automatic_choices() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 2.)]],
+    );
+    s.max_actions = 1;
+    s.waves[0][0].initial_hp = 100.;
+    s.allies[0].actions = vec![action("hit", vec![damage(80., Target::AbilityTarget)])];
+    let taunt = timed_status(
+        &mut s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[battle_core::modifiers::Property::ForcedTaunt],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![taunt],
+    ));
+    check_choice(&s, UnitId(2));
+}
+
+#[test]
+fn a_later_effect_rechecks_the_formation_after_the_last_detached_target_dies() {
+    let mut s = scene();
+    s.allies[0].stats.speed = 10.;
+    s.max_actions = 1;
+    s.waves[0][1].initial_hp = 50.;
+    let hit = &mut s.allies[1].actions[0];
+    hit.kind = ActionKind::Skill;
+    hit.effects.push(damage(80., Target::AllEnemies));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 0.);
+    close(state(&r, UnitId(2)).hp, 920.);
 }

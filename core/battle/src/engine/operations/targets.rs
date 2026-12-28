@@ -115,7 +115,7 @@ impl<F: DamageFormula> State<'_, F> {
         manual: bool,
     ) -> Result<Option<UnitId>, String> {
         if manual && self.event_depth == 0 && self.action_caster() == Some(actor) {
-            if let Some(i) = self.active_taunt_source(actor) {
+            if let Some(i) = self.active_targets(actor).active_taunt_source() {
                 return Ok(Some(i));
             }
         }
@@ -154,10 +154,9 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 条件表达式和解控后的追击复查使用相同的主目标范围。
     pub(in crate::engine) fn has_selectable_enemy(&self, actor: UnitId) -> bool {
-        self.field
-            .side(!self.units[actor.index()].ally)
-            .iter()
-            .any(|&i| self.is_primary_enemy(actor, i))
+        self.candidates(actor, !self.units[actor.index()].ally)
+            .next()
+            .is_some()
     }
 
     /// Only living regular opponents may be selected as primary enemies.
@@ -168,49 +167,6 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn targets_allies(&self, actor: UnitId, id: ActionId) -> bool {
         self.units[actor.index()].ally && self.selection(actor, id).friendly
-    }
-
-    fn taunt_source(&self, actor: UnitId) -> Option<UnitId> {
-        self.units[actor.index()]
-            .modifiers
-            .instances
-            .iter()
-            .rev()
-            .find_map(|m| {
-                (m.values
-                    .iter()
-                    .any(|&(p, v)| p == Property::ForcedTaunt && v > 0.0)
-                    && self.is_primary_enemy(actor, m.state.source))
-                .then_some(m.state.source)
-            })
-    }
-
-    pub(super) fn forced_primary(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
-        let action = self.units[actor.index()].spec.actions.get(id);
-        let source = self.taunt_source(actor)?;
-        (matches!(
-            action.kind,
-            ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-        ) && !self.targets_allies(actor, id)
-            && self.accepts_primary(actor, id, source)
-            && bound_enemy_hit(&action.effects, 0, false))
-        .then_some(source)
-    }
-
-    fn active_taunt_source(&self, actor: UnitId) -> Option<UnitId> {
-        let active = self.current_action?;
-        if self.event_depth != 0
-            || self.current_summon.is_some()
-            || active.actor != actor
-            || matches!(active.mode, CastMode::Controlled(_))
-            || !matches!(
-                active.kind,
-                ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-            )
-        {
-            return None;
-        }
-        self.taunt_source(actor)
     }
 
     pub(super) fn has_segment_target(&self, actor: UnitId) -> bool {
@@ -240,22 +196,19 @@ impl<F: DamageFormula> State<'_, F> {
             return Err(NoPrimary::Unbound);
         }
         let party = selecting_segment && self.choosing_party_member();
+        let query = self.target_query(actor, Some(action.kind));
         let forced = if party {
             None
         } else if selecting_segment {
-            self.active_taunt_source(actor)
+            query.active_taunt_source()
         } else {
-            self.forced_primary(actor, id)
+            query.forced_primary(id)
         };
-        Ok(self
-            .field
-            .side(party || friendly == self.units[actor.index()].ally)
-            .iter()
-            .copied()
-            .filter(move |&i| self.selectable_for(actor, i, Some(action.kind)))
+        Ok(query
+            .candidates(party || friendly == self.units[actor.index()].ally)
             .filter(move |&i| !party || self.is_participating_character(i))
             .filter(move |&i| forced.is_none_or(|source| source == i))
-            .filter(move |&i| selecting_segment || self.accepts_primary(actor, id, i)))
+            .filter(move |&i| selecting_segment || self.primary_rule_matches(actor, id, i)))
     }
 
     pub(in crate::engine) fn candidates(
@@ -263,11 +216,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         ally: bool,
     ) -> impl Iterator<Item = UnitId> + '_ {
-        self.field
-            .side(ally)
-            .iter()
-            .copied()
-            .filter(move |&i| self.selectable(actor, i))
+        self.active_targets(actor).candidates(ally)
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
@@ -332,13 +281,14 @@ impl<F: DamageFormula> State<'_, F> {
             Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
             Target::EnemyLowestHp => self
-                .active_taunt_source(actor)
+                .active_targets(actor)
+                .active_taunt_source()
                 .or_else(|| self.lowest_hp_target(actor, !side)),
             Target::AllAllies | Target::AllEnemies => {
                 return Ok(self.all_targets(actor, target));
             }
             Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
-                match self.active_taunt_source(actor) {
+                match self.active_targets(actor).active_taunt_source() {
                     Some(source) => Some(source),
                     None => self.random_enemy(actor, action, target)?,
                 }
@@ -361,23 +311,51 @@ impl<F: DamageFormula> State<'_, F> {
         targets
     }
 
+    pub(in crate::engine) fn random_action_enemy(
+        &mut self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> Result<Option<UnitId>, String> {
+        let action = self.units[actor.index()].spec.actions.get(id);
+        let pool = self
+            .action_candidates(actor, id, !self.units[actor.index()].ally)
+            .collect();
+        self.draw_enemy(
+            actor,
+            (&action.id).into(),
+            pool,
+            rng::TargetDraw::UniformEnemy,
+        )
+    }
+
     pub(in crate::engine) fn random_enemy(
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
     ) -> Result<Option<UnitId>, String> {
-        let side = self.units[actor.index()].ally;
-        let mut candidates: Targets = self.candidates(actor, !side).collect();
-        let candidates = candidates.as_mut_slice();
-        if candidates.is_empty() {
-            return Ok(None);
-        }
+        let pool = self
+            .candidates(actor, !self.units[actor.index()].ally)
+            .collect();
         let draw = if target == Target::EnemyRandomUniform {
             rng::TargetDraw::UniformEnemy
         } else {
             rng::TargetDraw::TauntEnemy
         };
+        self.draw_enemy(actor, action, pool, draw)
+    }
+
+    fn draw_enemy(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        mut pool: Targets,
+        draw: rng::TargetDraw,
+    ) -> Result<Option<UnitId>, String> {
+        let candidates = pool.as_mut_slice();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
         self.draw_target(actor, action, candidates, draw).map(Some)
     }
 }
@@ -410,7 +388,7 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     bound_enemy_hit(effects, depth, true)
 }
 
-fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
+pub(super) fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::WithScoredEnemy { manual: true, .. } => true,

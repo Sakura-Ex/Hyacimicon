@@ -46,52 +46,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn selection(&self, actor: UnitId, id: ActionId) -> &action::Selection<'a> {
         &self.units[actor.index()].spec.actions.choices.selections[id.0]
     }
-    fn front_only(&self, actor: UnitId, id: ActionId) -> bool {
-        let selection = self.selection(actor, id);
-        selection.ally.is_some_and(|rule| rule.front_only)
-            || (selection.friendly
-                && self.units[actor.index()].position == Some(BattlePosition::Beyond)
-                && self.memosprite_owner(actor).is_some())
-    }
-
-    pub(super) fn accepts_primary(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
-        let selection = self.selection(actor, id);
-        if let Some(mark) = selection.required_enemy_mark {
-            let caster = &self.units[actor.index()];
-            return caster.ally != self.units[target.index()].ally
-                && self.selectable_for(actor, target, Some(caster.spec.actions.get(id).kind))
-                && self.units[target.index()].modifiers.has_source(mark, actor);
-        }
-        let front_only = self.front_only(actor, id);
-        if front_only && !self.units[target.index()].on_row(BattleRow::Front) {
-            return false;
-        }
-        if selection.designation.is_some()
-            || selection.ally.is_some_and(|rule| rule.other_character)
-        {
-            return self.other_ally(actor, target);
-        }
-        if selection.ally.is_some_and(|rule| rule.merge_memosprite)
-            && self.memosprite_owner(target).is_some_and(|owner| {
-                self.selectable(actor, owner)
-                    && (!front_only || self.units[owner.index()].on_row(BattleRow::Front))
-            })
-        {
-            return false;
-        }
-        if front_only {
-            return self.units[target.index()].ally
-                && (self.units[actor.index()].position != Some(BattlePosition::Beyond)
-                    || self.is_participating_character(target))
-                && self.selectable(actor, target);
-        }
-        true
-    }
-
-    fn other_ally(&self, actor: UnitId, target: UnitId) -> bool {
-        target != actor && self.is_participating_character(target) && self.selectable(actor, target)
-    }
-
     /// 按参战顺序列出其余可选队员，排除召唤物和独立事件。
     pub(super) fn teammates(&self, actor: UnitId) -> impl Iterator<Item = (UnitId, UnitId)> + '_ {
         self.living_participants()
@@ -166,15 +120,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<Option<ActionId>, String> {
         let index = self.performance_index(actor, index)?;
         Ok(self.action_modifier_allows(actor, index).then_some(index))
-    }
-
-    /// 返回当前动作可选的首个已标记敌人，手动和自动选人共用资格判断。
-    pub(super) fn marked_enemy(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
-        self.field
-            .side(!self.units[actor.index()].ally)
-            .iter()
-            .copied()
-            .find(|&i| self.accepts_primary(actor, id, i))
     }
 
     pub(super) fn bind_primary(

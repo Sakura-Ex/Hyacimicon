@@ -260,12 +260,9 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let friendly = self.targets_allies(actor, id);
         if friendly {
-            return Ok(self.preferred_ally(actor, id)?.or_else(|| {
-                self.lowest_hp_among(
-                    self.candidates(actor, true)
-                        .filter(|&i| self.accepts_primary(actor, id, i)),
-                )
-            }));
+            return Ok(self
+                .preferred_ally(actor, id)?
+                .or_else(|| self.lowest_hp_among(self.action_candidates(actor, id, true))));
         }
         let preferred = if self.units[actor.index()].ally {
             if let Some(rule) = selection.enemy {
@@ -301,9 +298,8 @@ impl<F: DamageFormula> State<'_, F> {
         let selection = self.selection(actor, id);
         let needs_energy = selection.ally.is_some_and(|rule| rule.needs_energy);
         let lock = selection.auto_target_lock;
-        self.candidates(actor, true).filter(move |&i| {
-            self.accepts_primary(actor, id, i)
-                && (!needs_energy || self.can_restore_ally_energy(actor, i))
+        self.action_candidates(actor, id, true).filter(move |&i| {
+            (!needs_energy || self.can_restore_ally_energy(actor, i))
                 && !lock.is_some_and(|key| self.units[i.index()].modifiers.has_source(key, actor))
         })
     }

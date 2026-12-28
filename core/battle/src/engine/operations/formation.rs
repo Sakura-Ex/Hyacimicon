@@ -61,121 +61,6 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn selectable(&self, actor: UnitId, i: UnitId) -> bool {
-        let kind = self
-            .current_action
-            .filter(|a| a.actor == actor)
-            .map(|a| a.kind);
-        self.selectable_for(actor, i, kind)
-    }
-
-    pub(in crate::engine) fn selectable_for(
-        &self,
-        actor: UnitId,
-        i: UnitId,
-        kind: Option<ActionKind>,
-    ) -> bool {
-        self.target_in_play(actor, i, kind)
-            && !self.units[i.index()]
-                .modifiers
-                .restricted(Permission::Target)
-    }
-
-    fn formation_of(&self, i: UnitId) -> Option<UnitId> {
-        let u = &self.units[i.index()];
-        if !u.ally {
-            return self.reserve_formation(u.spec.rule_id);
-        }
-        let participant = self.memosprite_owner(i).unwrap_or(i);
-        let unit = &self.units[participant.index()];
-        self.input
-            .mechanics
-            .detached_formations
-            .iter()
-            .find_map(|(&owner, rule)| {
-                let key = self.modifier_index.resolve(&rule.participant_status)?;
-                (unit.modifiers.has_source(key, owner)
-                    || unit
-                        .form_owner
-                        .is_some_and(|id| self.units[id.index()].modifiers.has_source(key, owner)))
-                .then_some(owner)
-            })
-    }
-
-    fn formation_allows(&self, actor: UnitId, i: UnitId, kind: Option<ActionKind>) -> bool {
-        let groups = &self.input.mechanics.detached_formations;
-        if groups.is_empty() || self.units[actor.index()].ally == self.units[i.index()].ally {
-            return true;
-        }
-        let origin = self.formation_of(actor);
-        let target = self.formation_of(i);
-        if self.units[actor.index()].ally {
-            if let Some(kind) = kind {
-                let active = |owner| {
-                    self.field.side(false).iter().any(|&u| {
-                        let unit = &self.units[u.index()];
-                        unit.alive()
-                            && matches!(unit.position, Some(BattlePosition::Line { .. }))
-                            && self.formation_of(u) == Some(owner)
-                    })
-                };
-                if let Some((&owner, _)) = groups
-                    .iter()
-                    .find(|(owner, g)| g.redirect.contains(&kind) && active(**owner))
-                {
-                    return target == Some(owner);
-                }
-            }
-        }
-        origin == target
-    }
-
-    fn target_in_play(&self, actor: UnitId, i: UnitId, kind: Option<ActionKind>) -> bool {
-        let u = &self.units[i.index()];
-        u.alive()
-            && self.formation_allows(actor, i, kind)
-            && match u.position {
-                Some(BattlePosition::Beyond) => false,
-                Some(BattlePosition::Support) => u.ally == self.units[actor.index()].ally,
-                _ => true,
-            }
-    }
-
-    /// 仅允许正在结算的插入能力继续使用已绑定的主目标。
-    /// 等待期间的目标限制不影响该次施放时，其他技能、群选、邻位仍要正常选人。
-    pub(in crate::engine) fn can_use_bound_target(
-        &self,
-        actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        i: UnitId,
-    ) -> bool {
-        if self.selectable(actor, i) {
-            return true;
-        }
-        let Some((owner, id)) = self.pending.active_effect else {
-            return false;
-        };
-        if actor != owner
-            || self.bound_target != Some(i)
-            || !self.target_in_play(
-                actor,
-                i,
-                self.current_action
-                    .filter(|a| a.actor == actor)
-                    .map(|a| a.kind),
-            )
-        {
-            return false;
-        }
-        let caster = &self.units[actor.index()].spec;
-        let Some(action) = action.action() else {
-            return false;
-        };
-        self.selection(actor, id).ability.is_some_and(|rule| {
-            rule.keep_unselectable_target && caster.actions.get(id).id == action
-        })
-    }
-
     /// 持续条件和逐目标效果共用同一个阵容与阵位判断。
     pub(in crate::engine) fn roster_on_row(&self, i: UnitId, row: BattleRow) -> bool {
         self.is_participating_character(i)
@@ -877,10 +762,11 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         use BattlePosition as P;
         use TargetArea as A;
+        let query = self.active_targets(actor);
         // NextAction 还需检查普通行动轴，统一走下方的资格筛选。
         if q.area == A::All && !q.exclude_self && q.order != TargetOrder::NextAction {
             for &i in indices {
-                if self.selectable(actor, i) {
+                if query.selectable(i) {
                     if let Some(pos) = self.units[i.index()].position {
                         visit(self.rank_candidate(q.order, i, pos, false)?);
                     }
@@ -890,7 +776,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let center = frame.primary;
         let ally_blast = matches!(q.area, A::AllyBlast(_) | A::ContextAllyBlast);
-        if ally_blast && !center.is_some_and(|i| self.selectable(actor, i)) {
+        if ally_blast && !center.is_some_and(|i| query.selectable(i)) {
             return Ok(());
         }
         let anchor = frame.anchor;
@@ -950,7 +836,7 @@ impl<F: DamageFormula> State<'_, F> {
                     | A::RowIncludingUnselectable(_)
                     | A::RosterRowIncludingUnselectable(_)
             );
-            if !selected || (!indirect && !self.selectable(actor, i)) {
+            if !selected || (!indirect && !query.selectable(i)) {
                 continue;
             }
             if q.order == TargetOrder::NextAction

@@ -363,12 +363,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         // 强制普攻尚未进入施放上下文，显式使用普攻的阵列重定向规则。
         let mut candidates: Targets = self
-            .field
-            .side(!self.units[actor.index()].ally)
-            .iter()
-            .copied()
-            .filter(|&i| self.selectable_for(actor, i, Some(action.kind)))
-            .filter(|&i| self.accepts_primary(actor, id, i))
+            .action_candidates(actor, id, !self.units[actor.index()].ally)
             .collect();
         if candidates.as_mut_slice().is_empty() {
             return Ok(());
