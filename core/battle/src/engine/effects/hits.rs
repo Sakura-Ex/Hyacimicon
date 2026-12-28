@@ -17,6 +17,51 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 主动真伤在受击前、标记登记和扣血时使用同一类别。省略倍率时按当前生命结算。
+    pub(super) fn true_damage_attack(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+        max_hp_ratio: Option<f64>,
+    ) -> Result<(), String> {
+        if max_hp_ratio.is_some_and(|ratio| !ratio.is_finite() || ratio < 0.) {
+            return Err("invalid max HP damage ratio".into());
+        }
+        if !self.ensure_attack(actor, action)? {
+            return Ok(());
+        }
+        let opened = self.begin_segment();
+        let context = state::DamageContext::new(None, AttackType::TrueDamage);
+        self.with_damage_context(context, |state| {
+            let mut victims = state.targets(actor, action, target)?;
+            state.before_attack_hits(actor, action, victims.as_mut_slice())?;
+            let guard = state.guard_candidate(actor, target, victims.as_mut_slice());
+            for victim in victims {
+                if !state.units[victim.index()].alive() {
+                    continue;
+                }
+                let source = state.attack_source(actor);
+                if !state.before_being_attacked(source, victim, action, None)?
+                    || !state.offer_guard_and_recheck(actor, victim, action, guard, None)?
+                {
+                    continue;
+                }
+                let unit = &state.units[victim.index()];
+                let amount = match max_hp_ratio {
+                    Some(ratio) => finite(unit.health.max_hp * ratio, "true damage")?,
+                    None => unit.hp,
+                };
+                state
+                    .record_attack_recipient(actor, victim, target)
+                    .confirm(state, victim, amount);
+                state.resolve_hit(source, victim, action, DamageResult::plain(amount))?;
+            }
+            Ok(())
+        })?;
+        self.end_segment(actor, action, opened)
+    }
+
     pub(super) fn formula_hit<const ADDITIONAL: bool>(
         &mut self,
         actor: UnitId,

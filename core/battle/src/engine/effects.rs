@@ -537,43 +537,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
-            Effect::MaxHpTrueDamage { target, .. } | Effect::FixedDamage { target } => {
-                let ratio = match *effect {
-                    Effect::MaxHpTrueDamage { ratio, .. } => ratio,
-                    _ => 0.,
-                };
-                if !ratio.is_finite() || ratio < 0. {
-                    return Err("invalid max HP damage ratio".into());
-                }
-                if self.ensure_attack(actor, action)? {
-                    let opened = self.begin_segment();
-                    let mut victims = self.targets(actor, action, target)?;
-                    self.before_attack_hits(actor, action, victims.as_mut_slice())?;
-                    let guard = self.guard_candidate(actor, target, victims.as_mut_slice());
-                    for victim in victims {
-                        if !self.units[victim.index()].alive() {
-                            continue;
-                        }
-                        let source = self.attack_source(actor);
-                        if !self.before_being_attacked(source, victim, action, None)?
-                            || !self.offer_guard_and_recheck(actor, victim, action, guard, None)?
-                        {
-                            continue;
-                        }
-                        let amount = if matches!(effect, Effect::FixedDamage { .. }) {
-                            self.units[victim.index()].hp
-                        } else {
-                            finite(
-                                self.units[victim.index()].health.max_hp * ratio,
-                                "true damage",
-                            )?
-                        };
-                        self.record_attack_recipient(actor, victim, target)
-                            .confirm(self, victim, amount);
-                        self.resolve_true_damage(source, victim, action, amount)?;
-                    }
-                    self.end_segment(actor, action, opened)?;
-                }
+            Effect::MaxHpTrueDamage { target, ratio } => {
+                self.true_damage_attack(actor, action, target, Some(ratio))?;
+            }
+            Effect::FixedDamage { target } => {
+                self.true_damage_attack(actor, action, target, None)?;
             }
             Effect::DeploySingleUseSummon {
                 action: ref id,

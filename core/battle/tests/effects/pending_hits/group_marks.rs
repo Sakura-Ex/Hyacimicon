@@ -273,3 +273,57 @@ fn active_dot_uses_its_own_alias_for_group_marks() {
         close(state(&r, HERO).energy, 12.);
     }
 }
+
+#[test]
+fn true_damage_uses_one_alias_for_hit_callbacks_and_group_marks() {
+    let target = Target::AllEnemies;
+    for (hit, hp) in [
+        (Effect::MaxHpTrueDamage { ratio: 0.1, target }, 910.),
+        (Effect::FixedDamage { target }, 10.),
+    ] {
+        for (original, energy) in [(AttackType::Direct, 1.), (AttackType::TrueDamage, 15.)] {
+            let mut s = scenario(vec![unit(HERO, 200.)], vec![vec![unit(OWNER, 1.)]]);
+            s.max_actions = 1;
+            s.allies[0].actions = vec![action(
+                "strike",
+                vec![Effect::WithAttackTypeAlias {
+                    original,
+                    regarded_as: AttackType::Insert,
+                    effects: vec![hit.clone()],
+                }],
+            )];
+            // 留 10 点护盾，让按当前生命扣血的目标也能检查收尾标记。
+            let mark = war_buff(&mut s, "mark", &[]);
+            let shield = Effect::TeamShield {
+                key: 7,
+                amount: Expression::Constant { value: 10. },
+            };
+            s.mechanics.register_trigger(Trigger::new(
+                OWNER,
+                BattleEvent::BattleStart,
+                vec![mark, shield],
+            ));
+            watch_marks(&mut s, OWNER, "mark");
+            for event in [
+                BattleEvent::BeforeGroupHit,
+                BattleEvent::BeforeFirstHit,
+                BattleEvent::BeforeBeingAttacked,
+                BattleEvent::DamageResolved,
+            ] {
+                s.mechanics.register_trigger(Trigger::new(
+                    OWNER,
+                    event,
+                    vec![Effect::Conditional {
+                        condition: Condition::IncomingFollowUp,
+                        then_effects: vec![reward(1.)],
+                        else_effects: vec![],
+                    }],
+                ));
+            }
+            let r = simulate(&s, 42).unwrap();
+            // 普攻标记 1 点，真伤视作追击时另有 4 个回调和 10 点追击标记。
+            close(state(&r, OWNER).hp, hp);
+            close(state(&r, OWNER).energy, energy);
+        }
+    }
+}
