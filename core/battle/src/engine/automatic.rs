@@ -179,32 +179,43 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 预检沿用默认选敌的优先目标。嘲讽先限定合法中心，邻位仍看完整阵列。
+    fn action_blast_score(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+        scoring: BlastScoring,
+    ) -> Result<Option<f64>, String> {
+        let kind = self.units[actor.index()].spec.actions.get(id).kind;
+        let forced = self.forced_action_primary(actor, id);
+        let preferred = if forced.is_none() {
+            self.preferred_enemy(actor, id)?
+        } else {
+            None
+        };
+        Ok(self
+            .best_blast(actor, scoring, Some(kind), forced, preferred)?
+            .map(|(_, score)| score))
+    }
+
     /// 仅与本窗口可用的普攻比较。战技仍需满足自身的目标和分数要求。
     fn passes_precheck(&self, op: &BoundOperation, available: &[bool]) -> bool {
         let actor = op.actor;
         let selection = self.selection(actor, op.action);
         let prefers_skill = |score: f64, attack: &str, scoring: BlastScoring| {
-            let unit = &self.units[actor.index()];
-            let Some(basic) = unit.spec.actions.find(attack, |_| true) else {
-                return false;
-            };
-            if available.get(basic.0) != Some(&true) {
+            let actions = &self.units[actor.index()].spec.actions;
+            let Some((basic, _)) = actions.named(attack).find(|(id, action)| {
+                action.kind == ActionKind::Basic && available.get(id.0) == Some(&true)
+            }) else {
                 return true;
-            }
-            let beats = |i| score > self.common_attack_score(i, scoring).0;
-            if let Some(target) = self.forced_action_primary(actor, basic) {
-                return beats(target);
-            }
-            self.action_candidates(actor, basic, !unit.ally).all(beats)
+            };
+            self.action_blast_score(actor, basic, scoring)
+                .is_ok_and(|basic| basic.is_none_or(|value| score > value))
         };
         if let Some((rule, basic_score, skill_score)) = selection.blast {
             let points = usize::from(self.sp[self.side(actor)]);
             let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
-            let action = self.units[actor.index()].spec.actions.get(op.action);
-            let forced = self.forced_action_primary(actor, op.action);
-            let Ok(Some((_, skill))) =
-                self.best_blast(actor, skill_score, Some(action.kind), forced)
-            else {
+            let Ok(Some(skill)) = self.action_blast_score(actor, op.action, skill_score) else {
                 return false;
             };
             if !prefers_skill(skill + bonus, &rule.attack, basic_score) {
@@ -351,28 +362,19 @@ impl<F: DamageFormula> State<'_, F> {
                 .preferred_ally(actor, id)?
                 .or_else(|| self.lowest_hp_among(self.action_candidates(actor, id, true))));
         }
-        let preferred = if self.units[actor.index()].ally {
-            if let Some(rule) = selection.enemy {
-                return self.scored_primary(actor, rule);
+        let ally = self.units[actor.index()].ally;
+        if ally {
+            let preferred = self.preferred_enemy(actor, id)?;
+            if preferred.is_some() || selection.enemy.is_some() {
+                return Ok(preferred);
             }
             if let Some(rule) = selection.scoring {
-                if matches!(
-                    rule.single,
-                    SingleAttackScoring::Health
-                        | SingleAttackScoring::HealthWithNeighborFactor { .. }
-                ) {
-                    if let Some(marked) = self.preferred_enemy(actor, id) {
-                        return Ok(Some(marked));
-                    }
-                }
                 return self.break_blast_target(actor, rule, Some(action.kind));
             }
-            self.preferred_enemy(actor, id)
-        } else {
-            None
-        };
-        let preferred = preferred.or_else(|| self.companion_target(actor, action));
-        Ok(preferred.or_else(|| self.lowest_hp_target(actor, !self.units[actor.index()].ally)))
+        }
+        Ok(self
+            .companion_target(actor, action)
+            .or_else(|| self.lowest_hp_target(actor, !ally)))
     }
 
     /// 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
@@ -514,10 +516,23 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(best.map(|(_, i)| i))
     }
 
-    fn preferred_enemy(&self, actor: UnitId, action: ActionId) -> Option<UnitId> {
+    /// 选招和施放都按候选动作的阵列查找优先目标。
+    fn preferred_enemy(&self, actor: UnitId, action: ActionId) -> Result<Option<UnitId>, String> {
         let selection = self.selection(actor, action);
+        if let Some(rule) = selection.enemy {
+            return self.scored_primary(actor, action, rule);
+        }
+        if selection.scoring.is_some_and(|rule| {
+            !matches!(
+                rule.single,
+                SingleAttackScoring::Health | SingleAttackScoring::HealthWithNeighborFactor { .. }
+            )
+        }) {
+            return Ok(None);
+        }
+        let mut candidates = self.action_candidates(actor, action, false);
         if selection.strong {
-            return self.candidates(actor, false).min_by_key(|&i| {
+            return Ok(candidates.min_by_key(|&i| {
                 let enemy = self.units[i.index()].spec.rule_id;
                 (
                     !self.is_boss(enemy),
@@ -526,10 +541,10 @@ impl<F: DamageFormula> State<'_, F> {
                         .mark
                         .is_some_and(|key| self.units[i.index()].modifiers.contains(key)),
                 )
-            });
+            }));
         }
-        let id = selection.mark?;
-        self.candidates(actor, false)
-            .find(|&i| self.units[i.index()].modifiers.contains(id))
+        Ok(selection
+            .mark
+            .and_then(|id| candidates.find(|&i| self.units[i.index()].modifiers.contains(id))))
     }
 }

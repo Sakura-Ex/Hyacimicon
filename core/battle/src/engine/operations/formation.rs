@@ -406,6 +406,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn scored_primary(
         &self,
         actor: UnitId,
+        action: ActionId,
         rule: &crate::model::EnemyScore,
     ) -> Result<Option<UnitId>, String> {
         let pool = self.ordered_group(
@@ -413,7 +414,7 @@ impl<F: DamageFormula> State<'_, F> {
             TargetSelection::new(TargetSide::Opposing),
             self.field.side(!self.units[actor.index()].ally),
             &self.target_scope(None, 1),
-            None,
+            Some(self.units[actor.index()].spec.actions.get(action).kind),
         )?;
         let ids: Vec<_> = pool.collect();
         let lowest = self.lowest_current_hp(&ids, rule.prefer_lowest_hp);
@@ -456,12 +457,8 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(best)
     }
 
-    /// 普通单攻的选招与选敌共用血量、敌人强度和弱点击破评分。
-    pub(in crate::engine) fn common_attack_score(
-        &self,
-        i: UnitId,
-        rule: BlastScoring,
-    ) -> (f64, bool) {
+    /// 计算生命、强度和弱点击破的基础分，完整分值由 best_blast 汇总。
+    fn base_attack_score(&self, i: UnitId, rule: BlastScoring) -> (f64, bool) {
         let unit = &self.units[i.index()];
         let [single, weak, _] = rule.weights.map(|weight| f64::from(weight) / 100.);
         let natural = self
@@ -591,7 +588,7 @@ impl<F: DamageFormula> State<'_, F> {
         pending: Option<ActionKind>,
     ) -> Result<Option<UnitId>, String> {
         Ok(self
-            .best_blast(actor, scoring, pending, None)?
+            .best_blast(actor, scoring, pending, None, None)?
             .map(|(target, _)| target))
     }
 
@@ -603,6 +600,7 @@ impl<F: DamageFormula> State<'_, F> {
         scoring: BlastScoring,
         pending: Option<ActionKind>,
         forced: Option<UnitId>,
+        preferred: Option<UnitId>,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let BlastScoring {
             single: source,
@@ -624,15 +622,20 @@ impl<F: DamageFormula> State<'_, F> {
             pending,
         )?;
         let ids = pool.as_mut_slice();
-        // 嘲讽只限定中心。两侧可命中的邻位仍由完整阵列计算。
-        let centers: &[UnitId] = if forced.is_some() {
+        // 嘲讽限定合法中心，选敌偏好保留原有的最低生命人选。邻位始终按完整阵列计算。
+        let legal: &[UnitId] = if forced.is_some() {
             forced.as_slice()
         } else {
             ids
         };
-        let lowest = self.lowest_current_hp(centers, prefer_lowest_hp);
+        let lowest = self.lowest_current_hp(legal, prefer_lowest_hp);
+        let centers = if preferred.is_some() {
+            preferred.as_slice()
+        } else {
+            legal
+        };
         if weights == [0; 3] {
-            let target = lowest.or_else(|| centers.first().copied());
+            let target = preferred.or(lowest).or_else(|| centers.first().copied());
             return Ok(target.map(|i| (i, 100. + f64::from(u8::from(lowest == Some(i))))));
         }
         let mut best = None;
@@ -650,7 +653,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 0
             };
-            let (mut base_score, matches) = self.common_attack_score(i, scoring);
+            let (mut base_score, matches) = self.base_attack_score(i, scoring);
             base_score += neighbor * if neighbors == 2 { 100. } else { 10. };
             if single > 0. && source == SingleAttackScoring::ImplantBlast {
                 base_score += single * self.implant_blast_score(i, matches, neighbors)?;

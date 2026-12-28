@@ -1,4 +1,6 @@
 //! 副阵列共用时间线，但占位和对敌目标按阵列筛选。
+mod scoring;
+
 use crate::common::*;
 use battle_core::{
     decision::{DecisionPoint, Operation},
