@@ -81,6 +81,66 @@ fn independent_scores_compare_legal_actions_without_binding_the_final_target() {
 }
 
 #[test]
+fn zero_weight_bonuses_decide_blast_comparisons_in_both_orders() {
+    use SingleAttackScoring::*;
+    let health = score(Health, [0; 3]);
+    let weakness = |minimum| score(HealthWithWeaknessBonus { minimum, bonus: 30 }, [0; 3]);
+    // 普通敌人只有一种弱点。最后一组两招的底分都为零。
+    for (basic, skill, bonus) in [
+        (score(HealthWithStrength, [0; 3]), health, 10.),
+        // 只有邻位权重时，底分 90，邻位 1，强度 10。
+        (score(HealthWithStrength, [0, 0, 10]), health, 1.),
+        (score(MidHealthWithStrength, [0; 3]), health, 20.),
+        (weakness(1), health, 30.),
+        (weakness(2), health, 0.),
+        (fixed(0), fixed(0), 0.),
+    ] {
+        for (delta, expected) in [(-1., (990., 1)), (0., (990., 1)), (1., (920., 0))] {
+            let mut s = paired();
+            s.waves[0].truncate(1);
+            s.ally_skill_points.initial = 1;
+            s.allies[0].actions[1].sp_cost = 1;
+            s.mechanics
+                .natural_weaknesses
+                .insert(UnitId(1), vec![Element::Fire]);
+            let rule = AutoBlastAttack {
+                attack: "strike".into(),
+                by_sp: vec![bonus + delta],
+            };
+            s.mechanics
+                .auto_blast_attacks
+                .insert(UnitId(0), [("skill".into(), rule)].into());
+            for explicit in [false, true] {
+                let default = if explicit { fixed(1) } else { basic };
+                s.mechanics.break_blast_targets.insert(
+                    UnitId(0),
+                    [("strike".into(), default), ("skill".into(), skill)].into(),
+                );
+                automatic(&mut s, "skill").blast_precheck =
+                    explicit.then_some(BlastPrecheck { basic, skill });
+                for _ in 0..2 {
+                    let mut battle = BattleSession::new(&s, 42).unwrap();
+                    let (id, ops) = turn(&mut battle);
+                    assert_eq!(ops.len(), 2);
+                    for (index, op) in ops.iter().enumerate() {
+                        assert_eq!(op.action, index);
+                        assert_eq!(battle.legal_primary_targets(id, op).unwrap(), [UnitId(1)]);
+                    }
+                    let r = simulate(&s, 42).unwrap();
+                    assert_eq!(
+                        (state(&r, UnitId(1)).hp, r.ally_skill_points),
+                        expected,
+                        "{basic:?}, delta={delta}, explicit={explicit}, first={}",
+                        s.allies[0].actions[0].id
+                    );
+                    s.allies[0].actions.reverse();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn precheck_ignores_the_preferred_mark_but_honors_forced_taunt() {
     let mut s = paired();
     add_blast(&mut s);

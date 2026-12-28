@@ -511,19 +511,10 @@ impl<F: DamageFormula> State<'_, F> {
             SingleAttackScoring::HealthWithBase { fixed } => f64::from(fixed),
             _ => 100. - rule.weights.into_iter().map(f64::from).sum::<f64>(),
         };
-        let mut score = fixed.max(0.) + weak * 50. * f64::from(breaks);
-        if (single > 0.
-            || matches!(
-                rule.single,
-                SingleAttackScoring::HealthWithNeighborFactor { .. }
-            ))
-            && !matches!(
-                rule.single,
-                SingleAttackScoring::Toughness | SingleAttackScoring::ImplantBlast
-            )
-        {
-            score += self.weighted_health_score(i, rule.single, single);
-        }
+        // 单攻权重只缩放生命曲线，强度和弱点种类加分由各自的公式决定。
+        let score = fixed.max(0.)
+            + weak * 50. * f64::from(breaks)
+            + self.weighted_health_score(i, rule.single, single);
         (score, matches)
     }
 

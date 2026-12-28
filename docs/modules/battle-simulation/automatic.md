@@ -36,6 +36,8 @@
 
 ## 选敌加分
 
+单攻权重为零时，`HealthWithStrength` 和 `MidHealthWithStrength` 仍按敌人强度每档分别加 10 分和 20 分。`HealthWithWeaknessBonus` 在天然和临时弱点去重后达到 `minimum` 种时加 `bonus` 分。默认比较、显式 `blast_precheck` 和正式选敌都按各自配置计算这些分值。
+
 在 `break_blast_targets` 登记动作评分后，可通过 `automatic_actions` 的 `enemy_bonuses` 给正式选敌增加条件。每条规则的 `conditions` 全部满足时，按普通、精英、首领顺序从 `by_rank` 取分。空条件直接加分，多条命中逐项累加。三项权重全零时仍计入独立加分。`HealthWithBase` 可指定底分，`MidHealthScaled` 将七成生命曲线乘以敌人强度倍率。
 
 条件可读取施放者的局部变量、目标韧性、有效弱点、击破状态与同排可选邻位数。`Unlocked` 同时检查个人锁韧和队伍锁韧。`OwnMark` 按 `enemy_target_modifiers` 指定的状态检查施放者来源。启用加分后，该标记由条件读取，所有合法中心都参与评分。独立的 `enemy_scores` 和 `strong_enemy_targets` 与这套加分互斥。

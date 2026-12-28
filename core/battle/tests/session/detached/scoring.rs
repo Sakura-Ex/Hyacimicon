@@ -172,11 +172,23 @@ fn zero_weight_blast_uses_the_bonus_of_the_actual_center() {
     for (single, bonus) in [
         (HealthWithNeighborFactor { strength: 20 }, 60.),
         (HealthWithDotBonus, 50.),
+        (HealthWithStrength, 30.),
+        (MidHealthWithStrength, 60.),
+        (
+            HealthWithWeaknessBonus {
+                minimum: 1,
+                bonus: 30,
+            },
+            30.,
+        ),
     ] {
         for (adjustment, main, side) in [(-bonus, 990., 1000.), (0.5 - bonus, 1000., 920.)] {
             let mut s = blast_turn(ActionKind::Skill, 0, [0; 3], adjustment);
             append_detached_enemy(&mut s, UnitId(4));
             s.mechanics.elite_enemies.insert(UnitId(4));
+            s.mechanics
+                .natural_weaknesses
+                .insert(UnitId(4), vec![Element::Fire]);
             add_dot(&mut s, UnitId(4), Target::SelfUnit);
             let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
             let skill = scores.get_mut("skill").unwrap();
