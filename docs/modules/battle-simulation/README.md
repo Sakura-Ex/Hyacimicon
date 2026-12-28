@@ -250,7 +250,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 按 4.8 模拟约定，单攻、弱点击破和邻位权重全为零时，基础分为 100。`HealthWithNeighborFactor` 按目标强度档位另加 `strength × 档位` 分，`HealthWithDotBonus` 给带持续伤害的目标另加 50 分，多个来源和层数只加一次。启用 `prefer_lowest_hp` 时，可选主目标中当前生命最低的首个单位再加 1 分。
 
-标记群攻按覆盖范围统计标记，指定队友的治疗按合法人选计算最低生命比例。随机目标在动作执行时抽取。见[阵列与操作顺序测试](../../../core/battle/tests/session/detached.rs)和[自动评分测试](../../../core/battle/tests/session/detached/scoring.rs)。
+标记群攻按覆盖范围统计标记，指定队友的治疗按合法人选计算最低生命比例。随机目标在动作执行时抽取。见[自动选招与目标配置](automatic.md)、[阵列与操作顺序测试](../../../core/battle/tests/session/detached.rs)和[自动评分测试](../../../core/battle/tests/session/detached/scoring.rs)。
 
 4.8.0 的黑塔实测记录（内容分支提交 `40a7d075`）中，面对单个约剩 10% 生命的精英且有 2 战技点时，自动选择普攻。按项目模型两招均为 90 分。同分选普攻是据此采用的模拟约定，客户端内部比较顺序和其他角色的同分行为仍待实测。
 

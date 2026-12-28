@@ -157,6 +157,14 @@ impl<F: DamageFormula> State<'_, F> {
                 return false;
             }
         }
+        if let Some(AutoHeal::AtMostOnRow { row, limit }) = selection.heal {
+            if !self.candidates(actor, unit.ally).any(|i| {
+                let ally = &self.units[i.index()];
+                ally.on_row(*row) && ally.hp / ally.health.max_hp <= *limit
+            }) {
+                return false;
+            }
+        }
         if self
             .basic_enhancement(actor)
             .is_some_and(|[_, cancel]| op.action == cancel)

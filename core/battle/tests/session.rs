@@ -1,4 +1,5 @@
 mod assist;
+mod automatic;
 mod boundary_cases;
 mod charge_sequence;
 mod control_actions;

@@ -41,6 +41,13 @@ pub enum SingleAttackScoring {
 pub enum AutoHeal {
     /// 最低生命比例达到阈值或更低时施放。
     AtMost(f64),
+    /// 指定排有可选单位的生命比例不高于阈值时施放。按当前格位判断，包含该排可选的忆灵。
+    AtMostOnRow {
+        /// 需要治疗的排。
+        row: BattleRow,
+        /// 闭区间 0 到 1 内的生命比例。
+        limit: f64,
+    },
     /// 以可选队友的最低生命比例在折线各点间插值。得分须为正，指定普攻可用时还须高于普攻最高分。
     CompareAttack {
         curve: Vec<(f64, f64)>,
@@ -512,6 +519,15 @@ impl Mechanics {
     pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
         self.validate_enemy_selection(allies)?;
         let resolve = |owner: UnitId| self.target_owner(allies, owner);
+        for (owner, actions) in &self.auto_healing {
+            for (id, rule) in actions {
+                if let AutoHeal::AtMostOnRow { limit, .. } = rule {
+                    if !(0.0..=1.0).contains(limit) {
+                        return Err(format!("invalid automatic heal threshold {owner:?}/{id:?}"));
+                    }
+                }
+            }
+        }
         for (owner, rule) in &self.assist_skills {
             let unit = resolve(*owner)?;
             let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
