@@ -1078,15 +1078,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             _ => None,
         };
         let mut permission = InputPermission::Open;
+        let mut preparation = InputPermission::Open;
         let mut reserved = None;
         if let Some((actor, id)) = selected {
             let spec = &self.state.units[actor.index()].spec;
             let kind = spec.actions.get(id).kind;
-            permission = self.state.selection(actor, id).input_permission;
+            let selection = self.state.selection(actor, id);
+            permission = selection.input_permission;
+            // 新的准备输入可切换面板。最终施放时，助战也须遵守交出行动者的准备权限。
             if matches!(self.selected_action, Some(ResumeAction::Turn(..)))
-                && permission == InputPermission::Open
+                && (selection.preparation.is_none() || permission == InputPermission::Open)
             {
-                permission = self.state.preparation_permission(actor);
+                let user = self
+                    .selecting_unit
+                    .ok_or("turn choice without a turn owner")?;
+                preparation = self.state.preparation_permission(user);
             }
             if kind == ActionKind::Ultimate {
                 reserved = Some(actor);
@@ -1096,8 +1102,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .legal
             .extend(self.state.player_ultimates().filter(|op| {
                 let actor = self.state.runtime_actor_index(op.actor);
+                let registrant = self.state.units[actor.index()].spec.rule_id;
                 reserved != Some(actor)
-                    && permission.allows_registration(self.state.units[actor.index()].spec.rule_id)
+                    && permission.allows_registration(registrant)
+                    && preparation.allows_registration(registrant)
             }));
         if self.buffers.legal.is_empty() {
             return Ok(false);
