@@ -303,3 +303,5 @@ fn local_variable_writes_stay_in_the_selected_fork() {
         1.
     );
 }
+
+mod enemy_chain;
