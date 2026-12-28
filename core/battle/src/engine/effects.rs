@@ -1,4 +1,5 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
+mod advance;
 mod attack;
 mod breaks;
 pub(super) use breaks::status_id as break_status_id;
@@ -105,122 +106,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || target.is_some_and(|i| owner == self.memosprite_owner(i).unwrap_or(i))
     }
 
-    /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
-    fn make_unit_ready(&mut self, unit: UnitId) -> Result<(), String> {
-        if !self.accepts_advance(unit) {
-            return Ok(());
-        }
-        if let Some(axis) = self.units[unit.index()].axis {
-            self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
-            self.axes[axis].remaining = 0.;
-        }
-        Ok(())
-    }
-
-    /// 先绑定施放时的有效轴，再直接归零。时间线和观测共用本次同刻优先顺序。
-    fn advance_with_summons(&mut self, actor: UnitId, owner: UnitId) -> Result<(), String> {
-        let current = self.turn.map(state::NaturalTurn::axis);
-        let sprite = self
-            .owned_memosprite(owner)
-            .and_then(|i| self.units[i.index()].axis);
-        let group = self.units[owner.index()]
-            .axis
-            .into_iter()
-            .chain(
-                self.summons
-                    .iter()
-                    .filter_map(|s| (self.axes[s.axis].unit() == owner).then_some(s.axis)),
-            )
-            .chain(sprite)
-            .filter(|&i| {
-                Some(i) != current
-                    && self.allows_advance(actor, Some(self.axes[i].unit()))
-                    && self.axes[i].active(&self.units)
-            })
-            .collect::<Vec<_>>();
-        for &i in &group {
-            self.check_enemy_spawn_axis(self.axes[i].unit(), 0., self.axes[i].speed)?;
-            self.axes[i].remaining = 0.;
-        }
-        self.ready_group.retain(|i| !group.contains(i));
-        self.ready_group.splice(..0, group);
-        Ok(())
-    }
-
     /// 休眠模板再次启用时使用原速度，独立于前一次召唤的加速和同刻排期。
     fn retire_summon_bonuses(&mut self, index: usize) {
         let summon = &mut self.summons[index];
         summon.speed_links.clear();
         self.axes[summon.axis].speed = summon.base_speed;
         self.ready_group.retain(|&i| i != summon.axis);
-    }
-
-    fn shift_axis(
-        &mut self,
-        _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
-        axis: usize,
-        fraction: f64,
-        next: bool,
-        _summon: Option<SummonId>,
-    ) -> Result<(), String> {
-        if fraction < 0.
-            && self.units[self.axes[axis].unit().index()]
-                .modifiers
-                .restricted(Permission::ReceiveDelay)
-        {
-            return Ok(());
-        }
-        if fraction > 0. && !self.allows_advance(_actor, Some(self.axes[axis].unit())) {
-            return Ok(());
-        }
-        if self.axes[axis].dormant && self.axes[axis].speed == 0. {
-            return Ok(());
-        }
-        if next {
-            self.axes[axis].next_shift += DISTANCE * fraction;
-        } else if !self.is_turn_axis(axis) {
-            let bar = &self.axes[axis];
-            let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
-            self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
-            self.axes[axis].remaining = distance;
-            // 推离行动点就撤销原有顺序，此后普通拉条到零也无法恢复这次优先权。
-            if distance > 0. {
-                self.ready_group.retain(|&i| i != axis);
-                if let AxisKind::Normal(unit) = self.axes[axis].kind {
-                    let remove: Vec<_> = self.units[unit.index()]
-                        .modifiers
-                        .instances
-                        .iter()
-                        .filter(|m| {
-                            m.values
-                                .iter()
-                                .any(|&(p, v)| p == Property::RemoveOnDelay && v > 0.)
-                        })
-                        .map(|m| (m.state.id, m.state.source))
-                        .collect();
-                    for (key, source) in remove {
-                        self.remove_modifier_from_targets(
-                            _actor,
-                            key,
-                            Some(source),
-                            None,
-                            Targets::One(Some(unit)),
-                        )?;
-                    }
-                }
-            }
-        }
-        #[cfg(feature = "diagnostics")]
-        self.emit(
-            "advance",
-            self.trace_actor(_actor, _summon),
-            Some(TraceAxis(axis)),
-            Some(_action.label()),
-            Some(self.axes[axis].remaining),
-            None,
-        );
-        Ok(())
     }
 
     fn self_summon(&self, target: Target) -> Option<SummonId> {
@@ -397,6 +288,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mut frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
+        let advance = advance::selected_advance(effects);
+        let mut batch = Vec::new();
         let saved = self.attack.guard_candidate;
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
@@ -404,13 +297,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if state.units[target.index()].alive() {
                 frame.target_index = index + 1;
                 state.with_target_scope(target, frame, |state| {
-                    state.apply_effects(actor, action, effects)
+                    if let Some(effect) = advance {
+                        state.effect_step(false, |s| {
+                            s.advance_recipient(actor, action, effect, target, &mut batch)
+                                .map(|_| ())
+                        })
+                    } else {
+                        state.apply_effects(actor, action, effects)
+                    }
                 })?;
             }
             Ok(())
         });
         self.attack.guard_candidate = saved;
-        result
+        result?;
+        self.prioritize_advanced(batch);
+        Ok(())
     }
 
     /// 为新选中的目标建立独立序号。
@@ -1580,13 +1482,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let speed = self.evaluate(actor, speed)?;
                 self.set_timer_speed(actor, key, speed)?;
             }
-            Effect::ActImmediately => self.make_unit_ready(actor)?,
-            Effect::MakeTargetReady { target } => {
-                for recipient in self.targets(actor, action, target)? {
-                    if self.allows_advance(actor, Some(recipient)) {
-                        self.make_unit_ready(recipient)?;
-                    }
-                }
+            Effect::ActImmediately => {
+                let ready = self.make_unit_ready(actor)?;
+                self.prioritize_advanced(ready.into_iter().collect());
             }
             Effect::SetLocalVariable { id, ref value } => {
                 self.set_local_variable(actor, action, id, value)?
@@ -1818,84 +1716,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     resources::ResourceOrigin::FixedEffect,
                 )?;
             }
-            Effect::Advance { fraction, target }
-            | Effect::AdvanceNext { fraction, target }
-            | Effect::AdvanceByTurn { fraction, target } => {
-                for recipient in self.targets(actor, action, target)? {
-                    let Some(axis) = self.effect_axis(recipient, target) else {
-                        continue;
-                    };
-                    self.shift_axis(
-                        actor,
-                        action,
-                        axis,
-                        fraction,
-                        matches!(effect, Effect::AdvanceNext { .. })
-                            || (matches!(effect, Effect::AdvanceByTurn { .. })
-                                && self.is_turn_axis(axis)),
-                        self.self_summon(target),
-                    )?;
-                }
-            }
-            Effect::AdvanceWithSummons {
-                target,
-                ref excluded,
-                ref after,
-            } => {
-                let after = after
-                    .as_deref()
-                    .map(|name| self.modifier_index.required(name))
-                    .transpose()?;
-                for (index, recipient) in self.targets(actor, action, target)?.enumerate() {
-                    if excluded
-                        .iter()
-                        .any(|&id| id == self.units[recipient.index()].spec.rule_id)
-                    {
-                        continue;
-                    }
-                    if !self.allows_advance(actor, Some(recipient)) {
-                        continue;
-                    }
-                    self.advance_with_summons(actor, recipient)?;
-                    let Some(id) = after.filter(|_| {
-                        self.units[recipient.index()]
-                            .axis
-                            .is_some_and(|axis| self.ready_group.contains(&axis))
-                    }) else {
-                        continue;
-                    };
-                    let frame = self.selected_frame(target, self.bound_target, index + 1);
-                    self.with_target_scope(recipient, frame, |state| {
-                        state.add_modifier(
-                            actor,
-                            action,
-                            id,
-                            &crate::expression::Expression::Constant { value: 1. },
-                            Target::ContextTarget,
-                        )
-                    })?;
-                }
-            }
-            Effect::AdvanceAxes {
-                fraction,
-                target,
-                scope,
-            } => {
-                for recipient in self.targets(actor, action, target)? {
-                    if scope != AxisScope::Summons {
-                        if let Some(axis) = self.units[recipient.index()].axis {
-                            self.shift_axis(actor, action, axis, fraction, false, None)?;
-                        }
-                    }
-                    if scope != AxisScope::Primary {
-                        for i in 0..self.summons.len() {
-                            let axis = self.summons[i].axis;
-                            if self.axes[axis].unit() == recipient && !self.axes[axis].dormant {
-                                self.shift_axis(actor, action, axis, fraction, false, None)?;
-                            }
-                        }
-                    }
-                }
+            Effect::MakeTargetReady { target }
+            | Effect::Advance { target, .. }
+            | Effect::AdvanceNext { target, .. }
+            | Effect::AdvanceByTurn { target, .. }
+            | Effect::AdvanceAxes { target, .. }
+            | Effect::AdvanceWithSummons { target, .. } => {
+                self.advance_targets(actor, action, effect, target)?;
             }
             Effect::Speed { value, target } => {
                 for recipient in self.targets(actor, action, target)? {

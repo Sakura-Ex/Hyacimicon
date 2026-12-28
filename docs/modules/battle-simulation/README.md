@@ -366,7 +366,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 按玩家提供的实测，零速单位显示 999 AV，时间推进与拉条均不改变其位置。999 只用于显示排序，实际等待超过 999 的单位仍排在其后。自然回合由 `inactive_turns` 控制，正速休眠单位仍可改变距离，禁止接受拉条另用 `Permission::ReceiveAdvance`。零速轴同时禁止拉条，两种限制在客户端是否独立配置尚待验证。
 
-证据来自 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。显示策略和同刻排序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
+证据来自 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。同一次群体拉条中，到零的单位按拉条前的预计行动顺序排队。原本同刻时先沿用就绪组顺序，再看行动轴登记顺序。先选人再对整份名单执行单项拉条也按一批处理。后一次拉到零的单位排到前一批之前，重复拉同一单位只保留一个位置。未到零的单位按新的等待时间排序。主人与召唤物联动时按组排列，主人先行动。见[群体拉条回归](../../../core/battle/tests/timeline/advance_order.rs)。
+
+显示策略、同刻排序和群体拉条的批次顺序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
 
 ### 行动条变更来源
 
