@@ -439,16 +439,8 @@ impl<F: DamageFormula> State<'_, F> {
                 if !factor.is_finite() || factor < 0.0 {
                     return Err("ally_damage_factor must be finite and non-negative".into());
                 }
-                if !ADDITIONAL {
-                    if !self.before_being_attacked(actor.into(), victim, action)? {
-                        continue;
-                    }
-                    if LINKED && !self.can_act(actor) {
-                        break;
-                    }
-                    if guard == Some(victim) {
-                        self.offer_attack_guard(actor, action, victim)?;
-                    }
+                if !ADDITIONAL && !self.before_attack_damage(actor, victim, action, guard, batch)? {
+                    continue;
                 }
                 let attack_type = self.hit_attack_type(actor);
                 if !self.before_damage_roll(actor, victim, action, Some(attack_type), ADDITIONAL)? {

@@ -512,7 +512,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             continue;
                         }
                         let source = self.attack_source(actor);
-                        if !self.before_being_attacked(source, victim, action)? {
+                        if !self.before_being_attacked(source, victim, action, None)? {
                             continue;
                         }
                         if guard == Some(victim) {
@@ -1786,11 +1786,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             .target_context
                             .target
                             .ok_or("missing DOT attack target")?;
-                        if !state.before_being_attacked(actor.into(), victim, action)? {
+                        if !state.before_attack_damage(
+                            actor,
+                            victim,
+                            action,
+                            state.attack.guard_candidate,
+                            batch,
+                        )? {
                             return Ok(());
-                        }
-                        if state.attack.guard_candidate == Some(victim) {
-                            state.offer_attack_guard(actor, action, victim)?;
                         }
                         let snapshot = state.capture_dot(actor, element, ratio)?;
                         state.instant_dot(batch, victim, action, &snapshot, Some(target))

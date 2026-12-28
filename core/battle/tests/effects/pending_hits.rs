@@ -303,6 +303,123 @@ fn add_other(s: &mut Scenario, position: EnemyPlacement) -> UnitId {
     other
 }
 
+fn record_damage_preview(s: &mut Scenario) {
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::BeforeDamage,
+        vec![
+            record("preview_hit", EventValue::HitIndex),
+            record("preview_targets", EventValue::TargetCount),
+            Effect::DynamicEnergy {
+                amount: Expression::Event {
+                    field: EventValue::HitIndex,
+                },
+                target: Target::SelfUnit,
+            },
+        ],
+    ));
+}
+
+fn assert_preview(r: &BattleResult, hits: f64) {
+    let values = &state(r, HERO).dynamic_values;
+    close(values[&"preview_hit".into()], hits);
+    close(values[&"preview_targets".into()], hits);
+    close(values[&"resolved".into()], hits);
+    assert_attack(r, hits, hits);
+}
+
+#[test]
+fn rebinding_the_previous_target_updates_the_next_damage_preview() {
+    use FinalFormulaType::*;
+    for formula in [Some(Default), Some(ByBaseDamage), Some(ByPureDamage), None] {
+        for prebound in [true, false] {
+            let mut s = sharing_attack(false, formula.unwrap_or(Default));
+            s.waves[0][0].revival = None;
+            if formula.is_none() {
+                for profile in s.mechanics.element_profiles.values_mut() {
+                    profile.damage_bonus.insert(Element::Wind, 0.);
+                    profile.resistance.insert(Element::Wind, 0.);
+                }
+                s.allies[0].actions[0].effects = vec![Effect::DotAttack {
+                    element: Element::Wind,
+                    ratio: 1.,
+                    target: Target::AllEnemies,
+                }];
+            }
+            let bind = Effect::ShareHp {
+                target: Target::AllAllies,
+            };
+            if prebound {
+                s.mechanics.register_trigger(Trigger::new(
+                    OWNER,
+                    BattleEvent::BattleStart,
+                    vec![bind.clone()],
+                ));
+            }
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(OWNER.into()),
+                ..Trigger::new(OWNER, BattleEvent::BeforeBeingAttacked, vec![bind])
+            });
+            record_damage_preview(&mut s);
+
+            let r = simulate(&s, 0).unwrap();
+            // 已经共生时重复绑定保留首击。首次改绑会让首击及分摊一起失效。
+            let hits = if prebound { 2. } else { 1. };
+            assert_preview(&r, hits);
+            close(state(&r, OWNER).hp, 1000. - hits * 10.);
+            close(state(&r, PART).hp, state(&r, OWNER).hp);
+            // 两次预览按各自的序号回能，另加原命中和分摊的结算奖励。
+            close(state(&r, HERO).energy, if prebound { 15. } else { 3. });
+        }
+    }
+}
+
+#[test]
+fn pre_hit_revival_of_a_previous_target_updates_the_current_preview() {
+    for event in [BattleEvent::BeforeGroupHit, BattleEvent::BeforeFirstHit] {
+        let mut s = sharing_attack(false, FinalFormulaType::Default);
+        s.waves[0][1].revival = s.waves[0][0].revival.clone();
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(HERO.into()),
+            ..Trigger::new(
+                PART,
+                event,
+                vec![Effect::Conditional {
+                    condition: Condition::EventFlag {
+                        flag: EventFlag::TargetIsSelf,
+                    },
+                    then_effects: vec![],
+                    else_effects: vec![Effect::ForceDefeatSelf],
+                }],
+            )
+        });
+        // 本人受击响应只看到已命中的目标。固定回能 1 点用于确认回调确实触发。
+        let prior = |field| Effect::DynamicEnergy {
+            target: Target::SelfUnit,
+            amount: Expression::Event { field },
+        };
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(OWNER.into()),
+            ..Trigger::new(
+                OWNER,
+                BattleEvent::BeforeBeingAttacked,
+                vec![
+                    reward(1.),
+                    prior(EventValue::HitIndex),
+                    prior(EventValue::TargetCount),
+                ],
+            )
+        });
+        record_damage_preview(&mut s);
+        let r = simulate(&s, 0).unwrap();
+        close(state(&r, OWNER).energy, 1.);
+        assert_preview(&r, 1.);
+        close(state(&r, PART).hp, 500.);
+        close(state(&r, OWNER).hp, 990.);
+        close(state(&r, HERO).energy, 3.);
+    }
+}
+
 #[test]
 fn later_damage_previews_skip_cancelled_hits_and_targets() {
     use FinalFormulaType::*;
@@ -311,21 +428,10 @@ fn later_damage_previews_skip_cancelled_hits_and_targets() {
         let other = add_other(&mut s, EnemyPlacement::Last);
         s.mechanics.shared_hp_reserves.insert(other);
         revive_owner(&mut s);
-        s.mechanics.register_trigger(Trigger::new(
-            HERO,
-            BattleEvent::BeforeDamage,
-            vec![
-                record("preview_hit", EventValue::HitIndex),
-                record("preview_targets", EventValue::TargetCount),
-            ],
-        ));
+        record_damage_preview(&mut s);
         let r = simulate(&s, 0).unwrap();
         // 第二个目标复活使首击失效，第三个目标在预览和实际结算时都应是第一击。
-        let values = &state(&r, HERO).dynamic_values;
-        close(values[&"preview_hit".into()], 1.);
-        close(values[&"preview_targets".into()], 1.);
-        close(values[&"resolved".into()], 1.);
-        assert_attack(&r, 1., 1.);
+        assert_preview(&r, 1.);
     }
 }
 

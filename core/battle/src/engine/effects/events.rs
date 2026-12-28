@@ -114,14 +114,56 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    /// 直伤和主动持续伤害在预览本击前，先完成受击响应与护卫。
+    pub(in crate::engine) fn before_attack_damage(
+        &mut self,
+        actor: UnitId,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        guard: Option<UnitId>,
+        batch: &mut combat::DamageBatch,
+    ) -> Result<bool, String> {
+        if !self.before_being_attacked(actor.into(), victim, action, Some(batch))? {
+            return Ok(false);
+        }
+        if guard == Some(victim) {
+            let life = self.damage_life(victim);
+            self.offer_attack_guard(actor, action, victim)?;
+            self.recheck_damage_batch(batch);
+            return Ok(
+                life.is_current(self) && (!self.is_linked_actor(actor) || self.can_act(actor))
+            );
+        }
+        Ok(true)
+    }
+
     /// 每次攻击前回调结束时复查受击者和共生主体，旧命中在生命切换处停止。
     pub(in crate::engine) fn before_being_attacked(
         &mut self,
         attacker: Source,
         recipient: UnitId,
         action: crate::engine::EffectOrigin<'_>,
+        mut batch: Option<&mut combat::DamageBatch>,
     ) -> Result<bool, String> {
         let life = self.damage_life(recipient);
+        // 回调也可能改变先前目标的生命池。下一事件的快照需要从有效命中重新读取。
+        let mut dispatch = |state: &mut Self, event, subject| -> Result<bool, String> {
+            let context = EventContext {
+                source: Some(attacker),
+                target: Some(recipient),
+                change: state
+                    .attack_snapshot()
+                    .map_or(EventResult::None, EventResult::Attack),
+            };
+            state.dispatch_event(event, Some(subject), Some(action), None, context)?;
+            if let Some(batch) = batch.as_deref_mut() {
+                state.recheck_damage_batch(batch);
+            }
+            Ok(life.is_current(state)
+                && !attacker
+                    .unit()
+                    .is_some_and(|actor| state.is_linked_actor(actor) && !state.can_act(actor)))
+        };
         // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
         let first_in_group = self
             .attack
@@ -148,24 +190,9 @@ impl<F: DamageFormula> State<'_, F> {
             && self.attack.owner.is_some_and(|owner| {
                 self.units[owner.index()].ally != self.units[recipient.index()].ally
             })
+            && !dispatch(self, BattleEvent::BeforeGroupHit, attacker)?
         {
-            let context = EventContext {
-                source: Some(attacker),
-                target: Some(recipient),
-                change: self
-                    .attack_snapshot()
-                    .map_or(EventResult::None, EventResult::Attack),
-            };
-            self.dispatch_event(
-                BattleEvent::BeforeGroupHit,
-                Some(attacker),
-                Some(action),
-                None,
-                context,
-            )?;
-            if !life.is_current(self) {
-                return Ok(false);
-            }
+            return Ok(false);
         }
         let event = BattleEvent::BeforeBeingAttacked;
         let first = BattleEvent::BeforeFirstHit;
@@ -180,13 +207,6 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(true);
             }
         }
-        let context = EventContext {
-            source: Some(attacker),
-            target: Some(recipient),
-            change: self
-                .attack_snapshot()
-                .map_or(EventResult::None, EventResult::Attack),
-        };
         let friendly = attacker
             .unit()
             .is_some_and(|i| self.units[i.index()].ally == self.units[recipient.index()].ally);
@@ -194,8 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(true);
         }
         if !friendly && self.listeners.observes(first) {
-            self.dispatch_event(first, Some(attacker), Some(action), None, context)?;
-            let current = life.is_current(self);
+            let current = dispatch(self, first, attacker)?;
             if !current || !self.listeners.observes(event) {
                 return Ok(current);
             }
@@ -209,8 +228,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None,
         );
-        self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
-        Ok(life.is_current(self))
+        dispatch(self, event, recipient.into())
     }
 
     /// 本人受击响应和旁观者共用同一份逐目标名单。

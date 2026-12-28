@@ -181,7 +181,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             // 火伤和后续分摊真伤属于同一次星槎攻击。
-            if !self.before_being_attacked(source, victim, ACTION.into())? {
+            if !self.before_being_attacked(source, victim, ACTION.into(), None)? {
                 continue;
             }
             let (input, retention) =
