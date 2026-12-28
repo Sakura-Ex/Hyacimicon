@@ -361,6 +361,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::WithDynamicScope { .. }
         );
         self.effect_step(affects_speed, |state| {
+            if state.controlled_opening_remaining > 0 && state.event_depth == 0 {
+                return state.apply_controlled_opening(actor, action, effect);
+            }
             state.apply_effect_inner(actor, action, effect)
         })
     }

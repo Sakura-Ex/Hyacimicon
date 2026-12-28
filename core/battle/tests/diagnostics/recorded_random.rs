@@ -109,6 +109,205 @@ fn controlled_split_replays_only_the_draws_used_by_each_segment() {
     assert_eq!(damage_events(&report), [(UnitId(1), 1., false)]);
 }
 
+fn conditional_opening(condition: Condition) -> Effect {
+    Effect::Conditional {
+        condition,
+        then_effects: vec![damage(10., Target::AbilityTarget)],
+        else_effects: vec![],
+    }
+}
+
+#[test]
+fn controlled_conditional_opening_draws_only_for_the_executed_branch() {
+    for mode in [
+        None,
+        Some(AutoSegmentTarget::Rescore),
+        Some(AutoSegmentTarget::Retain),
+    ] {
+        let mut s = controlled_strike(vec![
+            conditional_opening(Condition::HasSelectableEnemy),
+            Effect::SelectNextEnemy {
+                target: Target::EnemyLowestHp,
+            },
+            damage(1., Target::AbilityTarget),
+            damage(100., Target::EnemyRandomUniform),
+        ]);
+        if let Some(mode) = mode {
+            let score = BlastScoring {
+                element: battle_core::elements::Element::Fire,
+                single: SingleAttackScoring::Health,
+                weights: [100, 0, 0],
+                prefer_lowest_hp: false,
+            };
+            s.mechanics
+                .break_blast_targets
+                .insert(UnitId(0), [("strike".into(), score)].into());
+            s.mechanics
+                .automatic_actions
+                .entry(UnitId(0))
+                .or_default()
+                .entry("strike".into())
+                .or_default()
+                .segment_target = Some(mode);
+        }
+        let next = if mode == Some(AutoSegmentTarget::Retain) {
+            UnitId(2)
+        } else {
+            UnitId(1)
+        };
+        let report = run(&s, controlled_script(&[UnitId(2), UnitId(1)]), 1).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [
+                (UnitId(2), 10., false),
+                (next, 1., false),
+                (UnitId(1), 100., false)
+            ]
+        );
+        s.allies[0].actions[0].effects[0] = conditional_opening(Condition::AfterFirstWave);
+        let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [(UnitId(1), 1., false), (UnitId(2), 100., false)]
+        );
+    }
+}
+
+#[test]
+fn controlled_opening_rolls_chance_once_before_binding_both_hits() {
+    let s = controlled_strike(vec![
+        Effect::Chance {
+            target: Target::SelfUnit,
+            chance: Chance::Fixed(0.5),
+            effects: vec![
+                conditional_opening(Condition::InAction),
+                conditional_opening(Condition::HasSelectableEnemy),
+            ],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1., Target::AbilityTarget),
+    ]);
+    for success in [false, true] {
+        let mut script = controlled_script(if success { &[UnitId(2)] } else { &[] });
+        script["random_outcomes"].as_array_mut().unwrap().insert(
+            0,
+            draw(
+                Some(0),
+                "strike",
+                json!({"kind":"effect_chance","target":0,"success":success}),
+            ),
+        );
+        let report = run(&s, script, 1).unwrap();
+        let mut expected = vec![(UnitId(2), 10., false); 2 * usize::from(success)];
+        expected.push((UnitId(1), 1., false));
+        assert_eq!(damage_events(&report), expected);
+    }
+}
+
+#[test]
+fn controlled_opening_keeps_the_enemy_selected_inside_the_branch() {
+    let s = controlled_strike(vec![
+        Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![],
+            else_effects: vec![
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyRandomUniform,
+                },
+                damage(10., Target::AbilityTarget),
+            ],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1., Target::AbilityTarget),
+    ]);
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(2), 10., false), (UnitId(1), 1., false)]
+    );
+}
+
+#[test]
+fn controlled_opening_ends_even_when_no_enemy_can_be_selected() {
+    let mut s = controlled_strike(vec![]);
+    let hide = common::restrict_turn(&mut s, "hide", Permission::Target, Target::AllEnemies, None);
+    s.allies[0].actions[0].effects = vec![
+        conditional_opening(Condition::AfterFirstWave),
+        hide,
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::AllIncludingUnselectable,
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![Effect::Dispel {
+                kind: StatusKind::Control,
+                count: None,
+                target: Target::ContextTarget,
+            }],
+        },
+        damage(10., Target::AbilityTarget),
+        damage(100., Target::EnemyRandomUniform),
+    ];
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(2), 100., false)]);
+}
+
+#[test]
+fn controlled_opening_announces_only_the_target_of_the_explicit_attack() {
+    let mut s = controlled_strike(vec![
+        Effect::AttackInstance {
+            effects: vec![damage(10., Target::AbilityTarget)],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+    ]);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BeforeAttackHit,
+        vec![damage(1., Target::EventTarget)],
+    ));
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(2), 1., false), (UnitId(2), 10., false)]
+    );
+}
+
+#[test]
+fn controlled_conditional_opening_respects_taunt_without_a_later_primary_hit() {
+    let mut s = controlled_strike(vec![
+        conditional_opening(Condition::HasSelectableEnemy),
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+    ]);
+    let taunt = common::timed_status(
+        &mut s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[battle_core::modifiers::Property::ForcedTaunt],
+        None,
+        Target::EnemyAuraRecipients,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![taunt],
+    ));
+    let report = run(&s, controlled_script(&[]), 1).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+}
+
 #[test]
 fn controlled_taunt_keeps_the_first_draw_for_a_segment_after_dispel() {
     let mut s = controlled_strike(vec![damage(10., Target::AbilityTarget)]);

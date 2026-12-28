@@ -975,6 +975,8 @@ pub(super) struct State<'a, F> {
     pub(super) segment: Option<operations::Segment>,
     /// Action 入口绑定的技能目标。
     pub(super) bound_target: Option<UnitId>,
+    /// 受控普攻首段尚待执行的顶层效果数。绑定主目标或到达选人点后归零。
+    pub(super) controlled_opening_remaining: usize,
     pub(super) target_context: TargetContext,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
@@ -1533,6 +1535,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             exhausted: false,
             segment: None,
             bound_target: None,
+            controlled_opening_remaining: 0,
             target_context: Default::default(),
             attack_serial: 0,
             action_targets: Vec::new(),

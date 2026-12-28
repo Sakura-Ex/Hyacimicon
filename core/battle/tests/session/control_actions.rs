@@ -259,6 +259,28 @@ fn controlled_basic_draws_for_the_opening_hit_before_reselecting() {
 }
 
 #[test]
+fn controlled_basic_draws_for_a_conditional_opening_hit() {
+    let mut s = own_basic_scene();
+    s.waves[0][0].initial_hp = 500.;
+    s.allies[0].actions[2].effects = vec![
+        Effect::Conditional {
+            condition: Condition::HasSelectableEnemy,
+            then_effects: vec![damage(10., Target::AbilityTarget)],
+            else_effects: vec![],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1., Target::AbilityTarget),
+    ];
+    let result = simulate(&s, 1).unwrap();
+    assert_eq!(
+        [state(&result, CASTER).hp, state(&result, UnitId(3)).hp],
+        [499., 990.]
+    );
+}
+
+#[test]
 fn controlled_basic_without_an_opening_target_keeps_the_first_draw_for_the_segment() {
     let mut s = own_basic_scene();
     s.allies[0].actions[2].effects = vec![

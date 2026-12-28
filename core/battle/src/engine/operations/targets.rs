@@ -380,6 +380,15 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(source) = self.forced_action_primary(actor, id) {
             return Ok(Some(source));
         }
+        self.draw_action_enemy(actor, id)
+    }
+
+    /// 已排除强制目标后，从该动作的合法对手中均匀抽取一名。
+    pub(super) fn draw_action_enemy(
+        &mut self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> Result<Option<UnitId>, String> {
         let action = self.units[actor.index()].spec.actions.get(id);
         let pool = self
             .action_candidates(actor, id, !self.units[actor.index()].ally)
@@ -452,9 +461,30 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     }
 }
 
-/// 部分受控动作和联动按效果片段检查主目标，完整动作从绑定槽读取。
+/// 联动按效果片段检查主目标，完整动作从绑定槽读取。
 pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     EnemyTargets::analyze(effects, depth).primary
+}
+
+/// 受控首击只检查正在执行的节点。子效果通过条件和概率检查后各自进入执行器。
+pub(super) fn uses_primary_now(effect: &Effect) -> bool {
+    // 显式攻击在执行子效果前预告可确定的落点。选人点以后的命中另行绑定。
+    let effects = match effect {
+        Effect::AttackInstance { effects } | Effect::AttackSegment { effects } => {
+            &effects[..super::next_turn_selection(effects).unwrap_or(effects.len())]
+        }
+        _ => std::slice::from_ref(effect),
+    };
+    let mut targets = EnemyTargets::default();
+    targets.visit(effects, Aim::Other, 0, Analysis::CurrentEffect);
+    targets.primary
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Analysis {
+    Action,
+    Preparation,
+    CurrentEffect,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -527,12 +557,16 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
 impl EnemyTargets {
     pub(in crate::engine) fn analyze(effects: &[Effect], depth: usize) -> Self {
         let mut result = Self::default();
-        let preparing = matches!(effects.first(), Some(Effect::PrepareSkill { .. }));
-        result.visit(effects, Aim::Other, depth, preparing);
+        let mode = if matches!(effects.first(), Some(Effect::PrepareSkill { .. })) {
+            Analysis::Preparation
+        } else {
+            Analysis::Action
+        };
+        result.visit(effects, Aim::Other, depth, mode);
         result
     }
 
-    fn visit(&mut self, effects: &[Effect], context: Aim, depth: usize, preparing: bool) {
+    fn visit(&mut self, effects: &[Effect], context: Aim, depth: usize, mode: Analysis) {
         if depth >= 64 {
             return;
         }
@@ -551,14 +585,16 @@ impl EnemyTargets {
                 continue;
             }
             let visit = |targets: &mut Self, child: &[Effect], aim| {
-                targets.visit(child, aim, depth + 1, preparing);
+                if mode != Analysis::CurrentEffect {
+                    targets.visit(child, aim, depth + 1, mode);
+                }
             };
             let nested = match effect {
                 Effect::Conditional {
                     then_effects,
                     else_effects,
                     ..
-                } if !preparing => {
+                } if mode == Analysis::Action => {
                     // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
                     let mut yes = Self::default();
                     let mut no = Self::default();
@@ -586,7 +622,7 @@ impl EnemyTargets {
                     EnemyTargetSelection::RandomUniform => Aim::Opposing,
                 },
                 Effect::WithScoredEnemy { manual, .. } => {
-                    let segment = *manual && depth == 0 && !preparing;
+                    let segment = *manual && depth == 0 && mode == Analysis::Action;
                     self.primary |= segment;
                     self.taunt |= segment;
                     Aim::Opposing

@@ -359,10 +359,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some((id, action)) = basic else {
             return Ok(());
         };
-        let primary = if next_turn_selection(&action.effects)
-            .is_some_and(|end| !targets::has_bound_enemy_hit(&action.effects[..end], 0))
+        let opening = next_turn_selection(&action.effects).map(|end| &action.effects[..end]);
+        if let Some(prefix) = opening.filter(|p| !p.first().is_some_and(targets::uses_primary_now))
         {
-            // 首段未引用主目标，仍须有合法对手才能发动受控普攻。
+            // 首段的条件、次数和概率由效果执行器判定。即使没有首击也须有合法对手。
             if self
                 .action_candidates(actor, id, !self.units[actor.index()].ally)
                 .next()
@@ -370,14 +370,55 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return Ok(());
             }
-            None
-        } else {
-            let Some(target) = self.forced_or_random_enemy(actor, id)? else {
-                return Ok(());
-            };
-            Some(target)
+            let forced = self.forced_action_primary(actor, id);
+            self.controlled_opening_remaining = if forced.is_none() { prefix.len() } else { 0 };
+            let result = self.act_turn(actor, id, mode, forced);
+            self.controlled_opening_remaining = 0;
+            return result;
+        }
+        let Some(target) = self.forced_or_random_enemy(actor, id)? else {
+            return Ok(());
         };
-        self.act_turn(actor, id, mode, primary)
+        self.act_turn(actor, id, mode, Some(target))
+    }
+
+    /// 分支已经确定，在首个实际使用主目标的效果开始前绑定一次，后续命中共用。
+    pub(in crate::engine) fn apply_controlled_opening(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+    ) -> Result<(), String> {
+        let Some(id) = self
+            .current_action
+            .filter(|a| a.actor == actor && action.action() == Some(a.definition.id.as_str()))
+            .and_then(|a| a.slot)
+        else {
+            return self.apply_effect_inner(actor, action, effect);
+        };
+        if matches!(
+            effect,
+            Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
+        ) {
+            self.controlled_opening_remaining = 0;
+        } else if targets::uses_primary_now(effect) {
+            self.controlled_opening_remaining = 0;
+            // 只有当前分支使用主目标时，整招的静态嘲讽标记可能为假。
+            self.bound_target = match self
+                .active_targets(actor)
+                .active_taunt_source()
+                .filter(|&i| self.primary_rule_matches(actor, id, i))
+            {
+                Some(source) => Some(source),
+                None => self.draw_action_enemy(actor, id)?,
+            };
+        }
+        self.apply_effect_inner(actor, action, effect)?;
+        // 无人可选时执行器会跳过选人点，仍须在最后一个顶层效果返回时结束首段。
+        if self.effect_depth == 1 && self.controlled_opening_remaining > 0 {
+            self.controlled_opening_remaining -= 1;
+        }
+        Ok(())
     }
 
     pub(in crate::engine) fn force_control_action(
