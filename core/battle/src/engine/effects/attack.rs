@@ -114,7 +114,11 @@ impl<F: DamageFormula> State<'_, F> {
         if self.is_linked_actor(actor) {
             return self.for_each_linked(actor, items, step);
         }
-        items.into_iter().try_for_each(|item| step(self, item))
+        let run = |state: &mut Self| items.into_iter().try_for_each(|item| step(state, item));
+        if self.attack.depth != self.event_depth {
+            return self.with_listener_aliases(run);
+        }
+        run(self)
     }
 
     #[cold]
@@ -508,13 +512,16 @@ impl<F: DamageFormula> State<'_, F> {
             ..Default::default()
         };
         let mut parent = std::mem::replace(&mut self.attack, frame);
-        let result = self.with_damage_context(Default::default(), |state| match mode {
-            Scope::Explicit(effects) | Scope::Linked(effects) => state
-                .start_attack(actor, action, Some(effects))
-                .and_then(|()| state.apply_effects(actor, action, effects))
-                .and_then(|()| state.finish_attack(actor, action)),
-            // 当前效果已经过递归和步数检查。
-            Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
+        let result = self.with_damage_context(Default::default(), |state| {
+            state.damage_context.begin_attack();
+            match mode {
+                Scope::Explicit(effects) | Scope::Linked(effects) => state
+                    .start_attack(actor, action, Some(effects))
+                    .and_then(|()| state.apply_effects(actor, action, effects))
+                    .and_then(|()| state.finish_attack(actor, action)),
+                // 当前效果已经过递归和步数检查。
+                Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
+            }
         });
         // 攻击者可从收尾回调追加命中的目标中随机选人。
         if matches!(mode, Scope::Listener(_))

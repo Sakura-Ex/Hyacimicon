@@ -5,6 +5,15 @@ use super::*;
 pub(in crate::engine) struct DamageContext {
     pub(in crate::engine) element: Option<Element>,
     pub(in crate::engine) attack_type: Option<AttackType>,
+    aliases: AliasScope,
+}
+
+/// 监听器仍能读取正在结算的攻击，另起攻击时才隔离进入监听前的别名。
+#[derive(Clone, Copy, Default)]
+struct AliasScope {
+    depth: u32,
+    listener_start: usize,
+    attack_start: usize,
 }
 
 impl DamageContext {
@@ -12,7 +21,16 @@ impl DamageContext {
         Self {
             element,
             attack_type: Some(attack_type),
+            ..Default::default()
         }
+    }
+
+    pub(in crate::engine) fn begin_attack(&mut self) {
+        self.aliases.attack_start = self.aliases.listener_start;
+    }
+
+    pub(super) fn alias_start(&self) -> usize {
+        self.aliases.attack_start
     }
 }
 
@@ -62,11 +80,29 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    pub(in crate::engine) fn with_damage_context<T>(
+    /// 同一事件内嵌套的效果列表共用入口，保留监听器自己声明的别名。
+    pub(in crate::engine) fn with_listener_aliases<T>(
         &mut self,
-        context: DamageContext,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
+        let outer = self.damage_context.aliases;
+        if outer.depth == self.event_depth {
+            return run(self);
+        }
+        self.damage_context.aliases.depth = self.event_depth;
+        self.damage_context.aliases.listener_start = self.attack_type_aliases.len();
+        let result = run(self);
+        self.damage_context.aliases = outer;
+        result
+    }
+
+    pub(in crate::engine) fn with_damage_context<T>(
+        &mut self,
+        mut context: DamageContext,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        // 单次命中切换元素和类别时沿用当前攻击的别名范围。
+        context.aliases = self.damage_context.aliases;
         let previous = std::mem::replace(&mut self.damage_context, context);
         let result = run(self);
         self.damage_context = previous;

@@ -75,6 +75,114 @@ fn on_match(condition: Condition, key: &str) -> Effect {
     }
 }
 
+fn aliased_direct(regarded_as: AttackType, effects: Vec<Effect>) -> Effect {
+    Effect::WithAttackTypeAlias {
+        original: AttackType::Direct,
+        regarded_as,
+        effects,
+    }
+}
+
+fn alias_scene(outer: Effect, response: Vec<Effect>) -> Scenario {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 200.)],
+        vec![vec![unit(UnitId(1), 10.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "hit",
+        vec![aliased_direct(AttackType::Insert, vec![outer])],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(UnitId(0), BattleEvent::BeforeDamage, response)
+    });
+    s
+}
+
+#[test]
+fn same_source_listener_attack_starts_without_the_outer_alias() {
+    let hit = damage(3., Target::AllEnemies);
+    for child in [
+        Effect::AttackInstance {
+            effects: vec![hit.clone()],
+        },
+        hit,
+    ] {
+        let mut s = alias_scene(
+            damage(10., Target::AllEnemies),
+            vec![
+                child,
+                on_match(
+                    Condition::HitAttackType {
+                        attack_type: AttackType::Insert,
+                    },
+                    "pending",
+                ),
+            ],
+        );
+        // 分组前还没有逐击快照，监听仍按被观察攻击的类别判断。
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeGroupHit,
+            vec![on_match(Condition::IncomingFollowUp, "group")],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::DamageResolved,
+            vec![Effect::Conditional {
+                condition: Condition::IncomingFollowUp,
+                then_effects: vec![Effect::DynamicEnergy {
+                    amount: Expression::Event {
+                        field: EventValue::Damage,
+                    },
+                    target: Target::SelfUnit,
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        let r = simulate(&s, 1, true).unwrap();
+        let hero = state(&r, UnitId(0));
+        close(state(&r, UnitId(1)).hp, 987.);
+        close(hero.dynamic_values[&"group".into()], 1.);
+        close(hero.dynamic_values[&"pending".into()], 1.);
+        close(hero.energy, 10.);
+    }
+}
+
+#[test]
+fn listener_alias_applies_to_its_own_nested_attacks_and_restores_the_outer_alias() {
+    let attack = |amount| Effect::AttackInstance {
+        effects: vec![damage(amount, Target::AllEnemies)],
+    };
+    let s = alias_scene(
+        attack(10.),
+        vec![
+            aliased_direct(
+                AttackType::Ultimate,
+                vec![attack(3.), damage(4., Target::AllEnemies)],
+            ),
+            attack(5.),
+        ],
+    );
+    let r = simulate(&s, 1, true).unwrap();
+    let hits: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "damage")
+        .map(|e| (e.amount.unwrap(), e.regarded_attack_type))
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            (3., Some(AttackType::Ultimate)),
+            (4., Some(AttackType::Ultimate)),
+            (5., None),
+            (10., Some(AttackType::Insert)),
+        ]
+    );
+}
+
 #[test]
 fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
     use battle_core::engine::{BattleSession, BattleStep};

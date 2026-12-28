@@ -1856,13 +1856,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 优先使用当前来源最内层的显式别名，再检查持有者的终结技状态。
+    /// 在本次攻击可见的别名中优先使用当前来源最内层的声明，再检查持有者的终结技状态。
     pub(super) fn regarded_hit_attack_type(
         &self,
         actor: UnitId,
         original: AttackType,
     ) -> Option<AttackType> {
-        self.attack_type_aliases
+        self.attack_type_aliases[self.damage_context.alias_start()..]
             .iter()
             .rev()
             .find_map(|&(source, from, to)| (source == actor && from == original).then_some(to))
