@@ -286,6 +286,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[id.index()].return_slot.is_none() && self.holds_enemy_instance(id)
     }
     fn holds_enemy_instance(&self, id: UnitId) -> bool {
+        // 共生部位随主体等待死亡判定、转阶段或复活，部位自身的复活次数不保留空位。
+        let id = self.hp_recipient(id);
         let u = &self.units[id.index()];
         // Death 回调先于复活扣次，仍有次数的实例继续占位。
         u.alive() || u.pending_zero || u.revivals_left > 0 || self.pending_phases.contains(&id)
@@ -478,8 +480,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         if self.input.mechanics.shared_hp_reserves.contains(&spec.id) {
             unit.hp_owner = Some(actor);
-        }
-        if inherit || unit.hp_owner.is_some() {
+        } else if inherit {
             unit.hp_basis = owner.health.max_hp;
             unit.health.initial_max_hp = owner.health.max_hp;
             unit.hp = owner.hp;
@@ -489,6 +490,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.initialize_occupation(rule)?;
         }
         let id = self.enter_unit(unit);
+        if self.units[id.index()].hp_owner.is_some() {
+            self.sync_shared_hp(actor);
+        }
         let axis = self.primary(id);
         self.axes[axis].remaining = distance;
         lineup.insert(slot, id);

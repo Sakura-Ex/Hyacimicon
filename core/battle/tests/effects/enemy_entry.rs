@@ -389,9 +389,16 @@ fn vacated_replacements_leave_only_the_current_life_in_formation() {
 }
 
 #[test]
-fn vacated_position_requires_a_departing_enemy() {
-    let s = mixed_reserves(vec![deploy(0, EnemyPlacement::Vacated)]);
+fn vacated_position_is_checked_only_for_available_reserves() {
+    let mut s = mixed_reserves(vec![deploy(0, EnemyPlacement::Vacated)]);
     assert!(simulate(&s, 7)
         .unwrap_err()
         .contains("vacated enemy position"));
+
+    s.mechanics.queue_capacity = Some(2);
+    assert_eq!(simulate(&s, 7).unwrap().units.len(), 3);
+    s.waves[0][0].actions[0].effects = vec![deploy(3, EnemyPlacement::Vacated)];
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("unknown enemy reserve"));
 }

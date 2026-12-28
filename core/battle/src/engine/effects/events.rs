@@ -1175,6 +1175,8 @@ impl<F: DamageFormula> State<'_, F> {
             self.dismiss_summons(target);
         }
         if !self.units[target.index()].alive() {
+            // 部位独自退场后，后续回调中的主体生命变化也不能写回该历史实例。
+            self.units[target.index()].hp_owner = None;
             self.queue_reporter_photo(target)?;
             if !self.units[target.index()].ally {
                 self.defeated_enemies += 1;
