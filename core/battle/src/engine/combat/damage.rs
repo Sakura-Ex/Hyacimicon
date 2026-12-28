@@ -193,6 +193,24 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    /// 监听器另起攻击时优先使用自己的帧。附伤可沿用触发事件中同一攻击的快照。
+    fn damage_attack_snapshot(&self, additional: bool) -> Option<state::AttackSnapshot> {
+        self.attack_snapshot().or_else(|| {
+            if !additional {
+                return None;
+            }
+            let frame = self.attack.snapshot?;
+            self.event.attack_snapshot().filter(|a| a.id == frame.id)
+        })
+    }
+
+    fn attack_guards(&self, source: Source, victim: UnitId, additional: bool) -> bool {
+        self.attack.guarded_target == Some(victim)
+            && self.attack.owner == source.unit()
+            && !self.attack.completed
+            && self.damage_attack_snapshot(additional).is_some()
+    }
+
     /// 独立于选敌通知，保留每段与每个目标。嵌套结算切换生命后放弃原命中。
     pub(in crate::engine) fn before_damage_roll(
         &mut self,
@@ -223,7 +241,7 @@ impl<F: DamageFormula> State<'_, F> {
         let life = self.damage_life(victim);
         let source = Some(actor.into());
         // 命中前事件预览本击序号与目标数，实际记录等嵌套结算通过后再写入。
-        let mut snapshot = self.attack_snapshot();
+        let mut snapshot = self.damage_attack_snapshot(additional);
         if counted && self.attack.owner == Some(actor) {
             if let Some(next) = &mut snapshot {
                 next.hit_index += 1;
@@ -686,6 +704,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         attacker: UnitId,
         victim: UnitId,
+        additional: bool,
     ) -> Vec<(UnitId, f64, Option<AttackShareRecipient>)> {
         let rules = &self.input.mechanics;
         if rules.damage_shares.is_empty() && rules.team_damage_shares.is_empty() {
@@ -697,14 +716,16 @@ impl<F: DamageFormula> State<'_, F> {
             let rule = &self.modifier_index[id];
             let guard = &self.units[source.index()];
             if let Some(ratio) = rule.share {
-                // 受击名单由攻击帧维护。嵌套攻击使用自己的名单，持续伤害不继承外层资格。
+                // 收尾回调里另起的攻击可临时追加选人，限定分摊只看本次攻击原有的名单。
+                let targets = &self.attack.targets;
+                let count = self.attack.finished_len.unwrap_or(targets.len());
                 let eligible = rule.attack_share.is_none()
                     || (self.damage_context.attack_type != Some(AttackType::Dot)
-                        && self.attack.is_current(attacker, self.event_depth)
-                        && self.attack.snapshot.is_some()
+                        && self.attack.owner == Some(attacker)
+                        && self.damage_attack_snapshot(additional).is_some()
                         && !self.attack.completed
                         && attacker != victim
-                        && self.attack.targets.contains(&victim));
+                        && targets[..count].contains(&victim));
                 if victim != source && eligible && guard.can_receive_share(rule.attack_share) {
                     return vec![(source, ratio, rule.attack_share)];
                 }
@@ -776,16 +797,13 @@ impl<F: DamageFormula> State<'_, F> {
         // 后续目标的回调可能改变攻击者的别名。分配第一份伤害前固定整次命中的分类。
         let kind = self.hit_attack_type(source);
         hit.attack_type = Some(self.classify_hit(source.into(), kind));
-        if self.attack.guarded_target == Some(victim)
-            && self.attack_snapshot().is_some()
-            && self.attack.owner == Some(source)
-        {
+        if self.attack_guards(source.into(), victim, ADDITIONAL) {
             return Ok(());
         }
         if self.barrier_blocks(victim, HitKind::Attack(kind))? {
             return Ok(());
         }
-        let mut shares = self.damage_distribution(source, victim);
+        let mut shares = self.damage_distribution(source, victim, ADDITIONAL);
         let mut remaining = 1.0_f64;
         for (target, ratio, _) in &mut shares {
             remaining -= *ratio;
@@ -1222,20 +1240,22 @@ impl<F: DamageFormula> State<'_, F> {
         if let DamageOrigin::Direct(Some(credit)) = &origin {
             credit.confirm(self, victim, hit.amount);
         }
-        let (mut report, broken) =
-            self.apply_damage(HitKind::Attack(kind.original), actor, victim, action, hit)?;
-        // 收尾监听器处于更深的事件层。原附伤与分摊份额共用触发事件的父攻击，
-        // 监听器另起的攻击优先使用自己的攻击帧。
-        if matches!(
+        let additional = matches!(
             origin,
             DamageOrigin::Additional { .. }
                 | DamageOrigin::Shared {
                     from_additional: true,
                     ..
                 }
-        ) {
-            report.attack = report.attack.or_else(|| self.event.attack_snapshot());
-        }
+        );
+        let (mut report, broken) = self.apply_damage_in_attack(
+            HitKind::Attack(kind.original),
+            actor,
+            victim,
+            action,
+            hit,
+            additional,
+        )?;
         match origin {
             DamageOrigin::Direct(_) => {}
             DamageOrigin::Shared { .. } => {
@@ -1382,6 +1402,18 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<(DamageReport, Vec<shield::Layer>), String> {
+        self.apply_damage_in_attack(kind, actor, victim, action, hit, false)
+    }
+
+    fn apply_damage_in_attack(
+        &mut self,
+        kind: HitKind,
+        actor: Source,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        hit: DamageResult,
+        additional: bool,
+    ) -> Result<(DamageReport, Vec<shield::Layer>), String> {
         let mut amount = hit.amount;
         if let Source::Unit(actor) = actor {
             // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
@@ -1417,10 +1449,7 @@ impl<F: DamageFormula> State<'_, F> {
                 real,
             })?;
         }
-        if self.attack.guarded_target == Some(victim)
-            && self.attack_snapshot().is_some()
-            && actor.unit() == self.attack.owner
-        {
+        if self.attack_guards(actor, victim, additional) {
             amount = 0.;
         }
         if amount > 0. && self.barrier_blocks(victim, kind)? {
@@ -1560,7 +1589,7 @@ impl<F: DamageFormula> State<'_, F> {
             DamageReport {
                 target_total,
                 joint,
-                attack: self.attack_snapshot(),
+                attack: self.damage_attack_snapshot(additional),
                 additional: false,
                 shared: false,
                 burn: hit.burn,

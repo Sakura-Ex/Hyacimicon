@@ -143,8 +143,7 @@ fn each_original_hit_and_its_share_keep_their_own_follow_up_type() {
     }
 }
 
-#[test]
-fn shared_after_attack_damage_notifies_each_ally_once() {
+fn sweep() -> Scenario {
     let (guard, ally, enemy) = (UnitId(0), UnitId(1), UnitId(2));
     let mut s = scenario(
         vec![unit(guard, 1.), unit(ally, 1.)],
@@ -168,6 +167,33 @@ fn shared_after_attack_damage_notifies_each_ally_once() {
         ..Default::default()
     });
     install_profiles(&mut s);
+    s.mechanics.register_trigger(Trigger::new(
+        enemy,
+        BattleEvent::AttackCompleted,
+        vec![
+            reward(1.),
+            record("attack", EventValue::AttackId),
+            record("total", EventValue::AttackDamage),
+            record("hits", EventValue::HitIndex),
+        ],
+    ));
+    s
+}
+
+fn elation_addition(source: Target) -> Effect {
+    Effect::ElationDamageBy {
+        source,
+        target: Target::AllEnemies,
+        element: Element::Wind,
+        ratio: 1.,
+        additional: true,
+    }
+}
+
+#[test]
+fn shared_after_attack_damage_notifies_each_ally_once() {
+    let (guard, ally, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = sweep();
     share(&mut s, guard);
     s.mechanics.register_trigger(Trigger::new(
         enemy,
@@ -187,23 +213,7 @@ fn shared_after_attack_damage_notifies_each_ally_once() {
             vec![flagged(EventFlag::TargetIsSelf, vec![reward(1.)])],
         ));
     }
-    s.mechanics.register_trigger(Trigger::new(
-        enemy,
-        BattleEvent::AttackCompleted,
-        vec![
-            reward(1.),
-            record("attack", EventValue::AttackId),
-            record("total", EventValue::AttackDamage),
-            record("hits", EventValue::HitIndex),
-        ],
-    ));
-    let elation = Effect::ElationDamageBy {
-        source: Target::EventSource,
-        target: Target::AllEnemies,
-        element: Element::Wind,
-        ratio: 1.,
-        additional: true,
-    };
+    let elation = elation_addition(Target::EventSource);
     for effect in [additional(100., false), elation] {
         let mut trial = s.clone();
         trial.mechanics.register_trigger(Trigger::new(
@@ -240,4 +250,167 @@ fn shared_after_attack_damage_notifies_each_ally_once() {
         close(state(&twice, guard).hp, 670.);
         close(state(&twice, ally).hp, 890.);
     }
+}
+
+fn sweeps_with_additions(after_attack: bool) -> [Scenario; 2] {
+    let source = if after_attack {
+        Target::EventSource
+    } else {
+        Target::SelfUnit
+    };
+    [additional(100., true), elation_addition(source)].map(|effect| {
+        let mut s = sweep();
+        s.allies[1].initial_hp = 60.;
+        if after_attack {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(2),
+                BattleEvent::AfterAttack,
+                vec![effect],
+            ));
+        } else {
+            s.waves[0][0].actions[0].effects.push(effect);
+        }
+        s
+    })
+}
+
+fn share_attack_hits(s: &mut Scenario) {
+    share(s, UnitId(0));
+    s.mechanics
+        .attack_damage_shares
+        .insert("cw/status/guard".into(), AttackShareRecipient::Alive);
+}
+
+#[test]
+fn attack_only_sharing_covers_additions_during_and_after_the_attack() {
+    for mut s in [false, true].into_iter().flat_map(sweeps_with_additions) {
+        share_attack_hits(&mut s);
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::DamageResolved,
+            vec![flagged(EventFlag::SharedDamage, vec![reward(1.)])],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(0)).energy, 2.);
+        close(state(&r, UnitId(0)).hp, 835.);
+        close(state(&r, UnitId(1)).hp, 5.);
+        assert!(state(&r, UnitId(1)).alive);
+        let values = &state(&r, UnitId(2)).dynamic_values;
+        close(values[&"total".into()], 220.);
+        close(values[&"hits".into()], 2.);
+    }
+}
+
+fn guard_once(s: &mut Scenario) {
+    s.mechanics.ally_positions = [0, 1]
+        .map(|slot| BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        })
+        .into();
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeFrontCharacterDamage,
+            vec![reward(1.), Effect::GuardAttackTarget],
+        )
+    });
+}
+
+#[test]
+fn attack_guard_blocks_additions_before_sharing_and_before_hp_loss() {
+    for mut s in [false, true].into_iter().flat_map(sweeps_with_additions) {
+        guard_once(&mut s);
+        for split in [false, true] {
+            if split {
+                share(&mut s, UnitId(0));
+            }
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, UnitId(0)).energy, 1.);
+            close(state(&r, UnitId(0)).hp, 890.);
+            close(state(&r, UnitId(1)).hp, 60.);
+            close(state(&r, UnitId(2)).dynamic_values[&"total".into()], 110.);
+        }
+    }
+}
+
+#[test]
+fn additions_preview_the_same_attack_and_hit_as_the_resolution() {
+    for mut s in [false, true].into_iter().flat_map(sweeps_with_additions) {
+        for (event, id, hit) in [
+            (BattleEvent::BeforeDamage, "preview", "preview_hit"),
+            (BattleEvent::DamageResolved, "resolved", "resolved_hit"),
+        ] {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(2),
+                event,
+                vec![flagged(
+                    EventFlag::AdditionalDamage,
+                    vec![
+                        record(id, EventValue::AttackId),
+                        record(hit, EventValue::HitIndex),
+                    ],
+                )],
+            ));
+        }
+        let r = simulate(&s, 42).unwrap();
+        let values = &state(&r, UnitId(2)).dynamic_values;
+        for key in ["preview", "resolved"] {
+            close(values[&key.into()], 1.);
+        }
+        for key in ["preview_hit", "resolved_hit"] {
+            close(values[&key.into()], 2.);
+        }
+    }
+}
+
+#[test]
+fn nested_attack_uses_its_own_guard_and_hit_list_before_restoring_the_parent() {
+    let mut s = sweep();
+    s.allies[1].initial_hp = 200.;
+    share_attack_hits(&mut s);
+    guard_once(&mut s);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            UnitId(2),
+            BattleEvent::AfterAttack,
+            vec![
+                Effect::AttackInstance {
+                    effects: vec![damage(10., Target::EnemyLowestHp), additional(100., true)],
+                },
+                read("child", "attack"),
+                read("child_hits", "hits"),
+                elation_addition(Target::EventSource),
+            ],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    // 父攻击两笔都被抵挡。子攻击独立分摊 5 和 50，另一人还承受两次全体附伤。
+    close(state(&r, UnitId(1)).hp, 145.);
+    close(state(&r, UnitId(0)).hp, 735.);
+    let values = &state(&r, UnitId(2)).dynamic_values;
+    close(values[&"child".into()], 2.);
+    close(values[&"child_hits".into()], 1.);
+    close(values[&"attack".into()], 1.);
+    close(values[&"hits".into()], 2.);
+    close(values[&"total".into()], 110.);
+}
+
+#[test]
+fn listener_hits_do_not_extend_the_parent_share_list() {
+    let mut s = sweep();
+    s.allies[0].initial_hp = 900.;
+    s.waves[0][0].actions[0].effects = vec![damage(10., Target::EnemyLowestHp)];
+    share_attack_hits(&mut s);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::AfterAttack,
+        vec![damage(10., Target::AllEnemies), additional(100., true)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    // 只有监听器另起的群攻命中过第二人，分摊 5。父攻击的附伤由第二人全额承受。
+    close(state(&r, UnitId(0)).hp, 775.);
+    close(state(&r, UnitId(1)).hp, 895.);
 }
