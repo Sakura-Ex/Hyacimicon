@@ -27,6 +27,7 @@ macro_rules! unit_rule_fields {
             reporter_photos,
             natural_weaknesses,
             element_profiles,
+            base_hp,
             base_attack,
             base_speed,
             base_defense,

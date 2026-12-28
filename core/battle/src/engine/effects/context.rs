@@ -66,7 +66,10 @@ pub(in crate::engine) enum EventResult {
         additional: bool,
     },
     Damage(DamageReport),
-    AppliedModifier(ModifierId),
+    AppliedModifier {
+        key: ModifierId,
+        defense_down: bool,
+    },
     RemovedModifier(ModifierId),
     Resource(f64),
     Punchlines {
@@ -196,6 +199,15 @@ impl EventContext {
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),
+            EventFlag::DefenseDownApplied => {
+                matches!(
+                    self.change,
+                    EventResult::AppliedModifier {
+                        defense_down: true,
+                        ..
+                    }
+                )
+            }
             EventFlag::HpConsumption => matches!(self.change, EventResult::Consumption { .. }),
             EventFlag::Critical => self.damage().is_some_and(|d| d.critical),
             EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),

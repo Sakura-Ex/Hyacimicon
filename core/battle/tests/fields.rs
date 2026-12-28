@@ -255,3 +255,193 @@ fn complete_steps_clamp_below_base_and_above_cap() {
         close(steps.evaluate(&|_| None).unwrap(), expected);
     }
 }
+
+#[test]
+fn imprisonment_reads_the_current_victim_and_ends_on_dispel() {
+    let mut s = hit_scene(X::Hit {
+        field: HitValue::Imprisoned,
+    });
+    let prison = crate::common::timed_status(
+        &mut s,
+        "restraint",
+        StatusKind::Control,
+        2,
+        &[Property::Imprisonment],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    let effects = &mut s.allies[0].actions[0].effects;
+    effects.insert(1, prison);
+    effects.insert(
+        3,
+        Effect::Dispel {
+            kind: StatusKind::Control,
+            count: None,
+            target: Target::AllEnemies,
+        },
+    );
+    let result = simulate(&s, 7).unwrap();
+    // 低血目标仅首击获得两层命中加成，另一目标的两击均无加成。
+    close(state(&result, UnitId(1)).hp, 800.);
+    close(state(&result, UnitId(2)).hp, 100.);
+    s.mechanics
+        .status_rules
+        .get_mut("cw/status/restraint")
+        .unwrap()
+        .kind = StatusKind::Debuff;
+    let error = simulate(&s, 7).unwrap_err();
+    assert!(
+        error.contains("imprisonment requires a control status"),
+        "{error}"
+    );
+}
+
+#[test]
+fn banger_field_reads_the_current_owner_after_each_gain() {
+    let (a, b, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(a, 120.), unit(b, 80.)],
+        vec![vec![unit(enemy, 1.)]],
+    );
+    s.max_actions = 1;
+    s.allies[1].actions.push(Action {
+        kind: ActionKind::Elation,
+        ..action("moment", vec![])
+    });
+    s.mechanics.aha_moment = Some(AhaMoment {
+        speed: 1.,
+        base_damage: 100.,
+        performers: vec![AhaPerformer {
+            owner: b,
+            number: 1,
+            action: "moment".into(),
+            promoted_action: None,
+        }],
+        ..Default::default()
+    });
+    let read = Effect::DynamicEnergy {
+        amount: X::Field {
+            field: FieldValue::Banger,
+        },
+        target: Target::SelfUnit,
+    };
+    // Only b receives the opening grant. The three reads for a must be 0, 4 and 11.
+    s.allies[0].actions[0].effects = vec![
+        read.clone(),
+        Effect::GainBanger { amount: 4. },
+        read.clone(),
+        Effect::GainBanger { amount: 7. },
+        read,
+    ];
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, a).energy, 15.);
+}
+
+#[test]
+fn shield_bonus_follows_the_last_layer_from_the_same_live_provider() {
+    use battle_core::mechanics::attributes::Read;
+    let (a, b, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(a, 1.), unit(b, 100.)],
+        vec![vec![unit(enemy, 1.)]],
+    );
+    s.max_actions = 3;
+    s.mechanics.modifier_definitions.insert(
+        "ward".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::CritDamageWhileShieldedBySource,
+                value: constant(0.4),
+            }],
+        },
+    );
+    let layer = |duration_turns| Effect::LayeredShield {
+        key: 7,
+        mode: ShieldMode::Replace,
+        amount: constant(12.),
+        max_total: constant(40.),
+        duration_turns,
+        target: Target::AllAllies,
+    };
+    let provider = vec![
+        Effect::AddModifier {
+            id: "ward".into(),
+            target: Target::AllAllies,
+            stacks: constant(1.),
+        },
+        layer(2),
+        Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 10.,
+            max_total: 100.,
+            duration_turns: 3,
+            target: Target::AllAllies,
+        },
+    ];
+    s.allies[1].actions[0].effects = vec![Effect::DynamicEnergy {
+        amount: X::Attribute {
+            stat: Attribute::CritDamage,
+            read: Read::Total,
+        },
+        target: Target::SelfUnit,
+    }];
+    for absent in [false, true] {
+        let mut effects = provider.clone();
+        if absent {
+            effects.push(Effect::ForceDefeatSelf);
+        }
+        s.mechanics.triggers = vec![
+            Trigger::new(a, BattleEvent::BattleStart, effects),
+            Trigger::new(b, BattleEvent::BattleStart, vec![layer(0)]),
+        ];
+        let result = simulate(&s, 1).unwrap();
+        let recipient = state(&result, b);
+        // Two layers, one unkeyed layer, then just the other provider's layer.
+        close(recipient.energy, if absent { 3. } else { 1.4 + 1.4 + 1. });
+        close(recipient.shield, 12.);
+    }
+}
+
+#[test]
+fn base_hp_ratio_keeps_entry_health_and_white_health_separate() {
+    let hero = UnitId(0);
+    let mut s = scenario(vec![unit(hero, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.modifier_definitions.insert(
+        "health".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![
+                PropertyChange {
+                    property: Property::BaseHpRatio,
+                    value: constant(0.2),
+                },
+                PropertyChange {
+                    property: Property::MaxHpRatio,
+                    value: constant(0.1),
+                },
+            ],
+        },
+    );
+    s.allies[0].actions[0].effects = vec![Effect::AddModifier {
+        id: "health".into(),
+        target: Target::SelfUnit,
+        stacks: constant(1.),
+    }];
+    assert!(simulate(&s, 1).unwrap_err().contains("base_hp"));
+    for invalid in [-1., f64::NAN, f64::INFINITY] {
+        s.mechanics.base_hp.insert(hero, invalid);
+        assert!(simulate(&s, 1).unwrap_err().contains("base_hp"));
+    }
+    s.mechanics.base_hp.insert(hero, 400.);
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, hero).max_hp, 1000. * 1.1 + 400. * 0.2);
+    close(state(&result, hero).hp, 1000.);
+}

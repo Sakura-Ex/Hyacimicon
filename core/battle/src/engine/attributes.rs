@@ -182,6 +182,36 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    pub(super) fn track_attribute_peak(
+        &mut self,
+        owner: UnitId,
+        stat: Attribute,
+    ) -> Result<(), String> {
+        if self
+            .attribute_peaks
+            .iter()
+            .any(|&(unit, attr, _)| unit == owner && attr == stat)
+        {
+            return Ok(());
+        }
+        let value = self.expression_attribute(owner, stat, Read::Total, None)?;
+        self.attribute_peaks
+            .push((owner, stat, finite(value, "initial attribute peak")?));
+        Ok(())
+    }
+
+    /// 只观察已登记的实例与属性。一个父效果内的多次增减也会分别采样。
+    pub(super) fn sync_attribute_peaks(&mut self) -> Result<(), String> {
+        for i in 0..self.attribute_peaks.len() {
+            let (owner, stat, peak) = self.attribute_peaks[i];
+            if self.units[owner.index()].alive() {
+                let value = self.expression_attribute(owner, stat, Read::Total, None)?;
+                self.attribute_peaks[i].2 = peak.max(finite(value, "attribute peak")?);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn total(&self, actor: UnitId, stat: Attribute) -> Result<f64, String> {
         self.attribute::<false>(actor, stat, Read::Total, None)
     }
@@ -237,10 +267,19 @@ impl<F: DamageFormula> State<'_, F> {
                     .count() as f64)
             }
             SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
+            Banger => return Ok(self.banger(owner)),
             Punchlines => return Ok(self.independents.punchlines),
             ActionIdentity => return Ok(self.current_action_identity()),
             InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
             PathCount(path) => return Ok(self.path_count(owner, path) as f64),
+            AttributePeak(stat) => {
+                return self
+                    .attribute_peaks
+                    .iter()
+                    .find(|&&(unit, attr, _)| unit == owner && attr == stat)
+                    .map(|&(_, _, peak)| peak)
+                    .ok_or_else(|| format!("attribute peak not tracked for {owner} {stat:?}"))
+            }
             BaseAttack => &mechanics.base_attack,
             BaseDefense => &mechanics.base_defense,
             BaseSpeed => &mechanics.base_speed,
@@ -640,6 +679,16 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
+    /// 百分比攻击加成共享同一白值。未单独提供时沿用单位模板。
+    pub(super) fn base_attack_stat(&self, actor: UnitId) -> f64 {
+        self.input
+            .mechanics
+            .base_attack
+            .get(&self.owner_id(actor))
+            .copied()
+            .unwrap_or(self.units[actor.index()].spec.stats.attack)
+    }
+
     #[inline]
     fn modified_attribute<const INHERITING: bool>(
         &self,
@@ -689,14 +738,6 @@ impl<F: DamageFormula> State<'_, F> {
             }
             None => 0.0,
         };
-        let base_attack = || {
-            self.input
-                .mechanics
-                .base_attack
-                .get(&self.owner_id(actor))
-                .copied()
-                .unwrap_or(unit.spec.stats.attack)
-        };
         let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
             if !instance.touches(stat) {
@@ -716,7 +757,9 @@ impl<F: DamageFormula> State<'_, F> {
                     && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
                     match property {
-                        Property::AttackAddedRatio => delta += base_attack() * value * stacks,
+                        Property::AttackAddedRatio | Property::HitAttackAddedRatio => {
+                            delta += self.base_attack_stat(actor) * value * stacks;
+                        }
                         Property::VulnerabilityOnce => delta += value,
                         Property::VulnerabilityPerGroup { size } => {
                             delta += value * f64::from(instance.state.stacks / size);
@@ -729,11 +772,18 @@ impl<F: DamageFormula> State<'_, F> {
                                 Some(&path),
                             )?;
                             if hit >= f64::from(threshold_percent) / 100. {
-                                delta += base_attack() * value * stacks;
+                                delta += self.base_attack_stat(actor) * value * stacks;
                             }
                         }
                         Property::ZeroDefense if value > 0. => return Ok(0.),
                         Property::DefenseAddedRatio => defense_ratio += value * stacks,
+                        Property::CritDamageWhileShieldedBySource => {
+                            let source = instance.state.source;
+                            if self.units[source.index()].alive() && unit.shields.has_source(source)
+                            {
+                                delta += value * stacks;
+                            }
+                        }
                         Property::OverflowCritDamage => {
                             if read == Read::Basic {
                                 continue;

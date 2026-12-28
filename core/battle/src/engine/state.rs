@@ -79,15 +79,22 @@ pub(super) enum AttackBoundary {
     Manual,
 }
 
-/// 按受击者和生命池的本次生命累计超击破，各段伤害已计入来源乘数。
+/// 同一面板下可合并求值的超击破基础伤害。攻击组来源倍率已计入基础值。
+#[derive(Clone, Copy)]
+pub(super) struct SuperBreakPart {
+    pub(super) base: f64,
+    pub(super) base_break_effect: f64,
+}
+
+/// 按受击者和生命池的本次生命累计攻击组超击破。每个来源独立扣血一次。
 #[derive(Clone)]
 pub(super) struct GroupSuperBreak {
     pub(super) victim: UnitId,
     pub(super) life: combat::DamageLife,
     pub(super) element: Element,
-    pub(super) skill: f64,
-    pub(super) trace: f64,
-    pub(super) team: Vec<(UnitId, f64)>,
+    pub(super) skill: Vec<SuperBreakPart>,
+    pub(super) trace: Vec<SuperBreakPart>,
+    pub(super) team: Vec<(UnitId, Vec<SuperBreakPart>)>,
 }
 
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
@@ -367,6 +374,7 @@ pub(super) struct CombatUnit<'a> {
     /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
     pub(super) hp_owner: Option<UnitId>,
     hp_basis: f64,
+    base_hp: Option<f64>,
     converted_hp: f64,
     /// 当前阶段已占据的生命上限比例，按运行实例保存。
     pub(super) occupied_hp: f64,
@@ -532,6 +540,7 @@ impl<'a> CombatUnit<'a> {
         Self {
             form_owner: None,
             hp_owner: None,
+            base_hp: mechanics.base_hp.get(&spec.rule_id).copied(),
             hp_basis: spec.stats.max_hp,
             converted_hp: 0.,
             phase: 1,
@@ -617,6 +626,15 @@ impl<'a> CombatUnit<'a> {
             initial * (1.0 + ratio) + flat
         } else {
             base + initial * ratio + flat
+        };
+        let base_ratio = self.modifiers.delta(Property::BaseHpRatio)?;
+        let maximum = if base_ratio == 0. {
+            maximum
+        } else {
+            let white = self
+                .base_hp
+                .ok_or_else(|| format!("missing base_hp for {:?}", self.spec.rule_id))?;
+            maximum + white * base_ratio
         };
         let maximum = maximum * (1. + self.modifiers.delta(Property::MaxHpMultiplier)?);
         let maximum = finite(maximum, "modified max HP")?;
@@ -912,6 +930,8 @@ pub(super) struct State<'a, F> {
     pub(super) effect_depth: u32,
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
+    /// 仅登记需要追踪峰值的运行时实例和属性。
+    pub(super) attribute_peaks: Vec<(UnitId, Attribute, f64)>,
     pub(super) speed_targets: Vec<UnitId>,
     /// 场上动态继承主人生命上限的忆灵。
     has_team_hp_conversion: bool,
@@ -1142,6 +1162,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if let Some(chance) = rule.chance {
                 chance.validate()?;
+            }
+        }
+        for (id, hp) in &s.mechanics.base_hp {
+            if !hp.is_finite() || *hp < 0. {
+                return Err(format!("base_hp for {id:?} must be finite and nonnegative"));
             }
         }
         for (id, attack) in &s.mechanics.base_attack {
@@ -1471,6 +1496,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             event_depth: 0,
             independents: Independents::default(),
             effect_depth: 0,
+            attribute_peaks: Vec::new(),
             speed_targets: Vec::new(),
             has_team_hp_conversion,
             hp_inheritance: Vec::new(),

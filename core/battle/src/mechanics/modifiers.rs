@@ -85,6 +85,10 @@ use crate::{
 pub enum HitFilter {
     /// 包括持续伤害。
     Any,
+    /// 首次、附加、周期与超击破。击破类命中只读取逐击无视防御。
+    Break,
+    /// 仅限超击破。与 Break 分开登记时，两项无视防御相加。
+    SuperBreak,
     /// 命中任一选中类别即生效。原类别与别名同时匹配时仅计一次。
     Attacks {
         /// 施放者普攻的普通直接命中。
@@ -141,6 +145,8 @@ pub enum HitStat {
 /// ```
 pub enum Property {
     /// 筛选通过后，逐目标计算 PropertyChange.value，再乘当前实例层数。
+    /// 读取击破特攻时，击破命中包含该段 BreakDamage 的面板值和当前状态，
+    /// 其他命中只含当前属性。击破不会读取逐击增伤、暴击率和暴击伤害。
     HitBonus {
         /// 命中类别筛选。
         filter: HitFilter,
@@ -151,10 +157,15 @@ pub enum Property {
     Restrict(crate::model::Permission),
     /// 免疫指定类别覆盖的状态，标记值填 1。
     Immunity(crate::model::StatusKind),
+    /// 禁锢标记，控制状态填 1。推迟行动和减速由各自的属性单独声明。
+    Imprisonment,
     /// 按层增加效果命中。
     EffectHit,
     /// 按持有者攻击白值加算的比例。
     AttackAddedRatio,
+    /// 按攻击白值计入面板。以攻击力为标尺的直接伤害在命中前事件后复查此项。
+    /// 同一段内的每个目标都读取当时的加成，固定量和附伤快照保持原值。
+    HitAttackAddedRatio,
     /// 持有者实时效果命中达到指定百分比时，按其攻击白值增加攻击。
     AttackBonusIfEffectHit {
         /// 效果命中门槛，50 表示 50%。
@@ -251,6 +262,9 @@ pub enum Property {
     BlockDamageExcludeDot,
     /// 持有者造成的超击破伤害提高，同类加算。
     SuperBreakBonus,
+    /// 仅按持有者的生命白值加算，要求显式提供 Mechanics.base_hp。
+    /// 继承部分跟随各自的快照或动态继承规则，不能再次计入白值。
+    BaseHpRatio,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
     /// 对加算后的生命上限整体放大，同类比例相加，随其他生命增益实时更新。
@@ -333,6 +347,8 @@ pub enum Property {
     },
     /// 对暴击伤害加成作加法贡献。
     CritDamage,
+    /// 施加者在场且持有者仍有其护盾时提高暴击伤害。同源多层护盾只判定一次。
+    CritDamageWhileShieldedBySource,
     /// 暴击命中持有者时，与攻击者的暴击伤害加算。
     CritDamageTaken,
     /// 追加攻击命中时额外计入暴击伤害。
@@ -557,7 +573,9 @@ impl Property {
             Self::TauntRatio => Some(Attribute::Taunt),
             Self::DefenseAddedRatio | Self::ZeroDefense => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
-            Self::AttackAddedRatio | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
+            Self::AttackAddedRatio
+            | Self::HitAttackAddedRatio
+            | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
             Self::EffectRes => Some(Attribute::EffectRes),
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
@@ -567,7 +585,9 @@ impl Property {
             }
             Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
-            Self::CritDamage | Self::OverflowCritDamage => Some(Attribute::CritDamage),
+            Self::CritDamage | Self::OverflowCritDamage | Self::CritDamageWhileShieldedBySource => {
+                Some(Attribute::CritDamage)
+            }
             _ => None,
         }
     }
@@ -626,6 +646,7 @@ impl ModifierDefinition {
             matches!(
                 p.property,
                 Property::MaxHpRatio
+                    | Property::BaseHpRatio
                     | Property::MaxHpMultiplier
                     | Property::MaxHpRatioAboveSpeed { .. }
                     | Property::MaxHpFlat
@@ -726,6 +747,22 @@ impl ModifierInstance<'_> {
             .saturating_add(amount)
             .min(self.definition.max_stacks);
     }
+    pub(crate) fn defense_down(&self) -> bool {
+        self.values
+            .iter()
+            .any(|&(p, v)| p == Property::DefenseReductionTaken && v > 0.)
+    }
+
+    pub(crate) fn imprisoned(&self) -> bool {
+        self.break_tick
+            .as_ref()
+            .is_some_and(|tick| tick.element == crate::elements::Element::Imaginary)
+            || self
+                .values
+                .iter()
+                .any(|&(p, _)| p == Property::Imprisonment)
+    }
+
     /// 击破状态中仅持续伤害参与属性查询、延期和引爆。
     pub(crate) fn dot_element(&self) -> Option<crate::elements::Element> {
         self.dot
@@ -784,6 +821,7 @@ impl ModifierInstance<'_> {
 pub(crate) struct BreakTick {
     pub element: crate::elements::Element,
     pub per_stack: f64,
+    pub base_break_effect: f64,
     pub action: u32,
     pub ticked: bool,
     pub serial: u64,
@@ -883,6 +921,7 @@ enum PropertyGroup {
     Restrictions,
     Immunity,
     Turn,
+    HitAttack,
     ConditionalDamage,
     DefensePerWeakness,
     DebuffCrit,
@@ -921,6 +960,7 @@ impl PropertyGroup {
             DamageHpFloor => Self::HpFloor,
             Restrict(_) => Self::Restrictions,
             Immunity(_) => Self::Immunity,
+            HitAttackAddedRatio => Self::HitAttack,
             AutomaticTurn => Self::Turn,
             DamageBonusAgainstDot(_)
             | DamageBonusAtWeaknessCount { .. }
@@ -964,6 +1004,7 @@ impl PropertyGroup {
                 Self::BreakDamage
             }
             MaxHpRatio
+            | BaseHpRatio
             | MaxHpRatioAboveSpeed { .. }
             | MaxHpMultiplier
             | MaxHpFlat
@@ -1011,11 +1052,7 @@ pub(crate) struct ModifierBook<'a> {
 
 impl<'a> ModifierBook<'a> {
     pub(crate) fn defense_down(&self) -> bool {
-        self.instances.iter().any(|m| {
-            m.values
-                .iter()
-                .any(|&(p, v)| p == Property::DefenseReductionTaken && v > 0.)
-        })
+        self.instances.iter().any(ModifierInstance::defense_down)
     }
 
     pub(crate) fn slowed(&self) -> bool {
@@ -1325,6 +1362,7 @@ impl<'a> ModifierBook<'a> {
         source: UnitId,
         element: crate::elements::Element,
         per_stack: f64,
+        base_break_effect: f64,
         action: u32,
     ) -> Result<(), String> {
         let instance = self
@@ -1337,6 +1375,7 @@ impl<'a> ModifierBook<'a> {
             element,
             per_stack,
             action,
+            base_break_effect,
             ticked: false,
             serial: self.next_serial,
         }));

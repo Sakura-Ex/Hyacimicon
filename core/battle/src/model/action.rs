@@ -794,6 +794,13 @@ pub enum Effect {
         /// 选择要立即行动的单位，跳过没有自然行动轴的目标。
         target: Target,
     },
+    /// 记录执行者当前实例的属性总值峰值。第一次登记立即取值，再登记保留历史。
+    /// 每个效果结束、事件派发前及状态到期后更新存活实例，直至本场结束。
+    /// 用 [crate::expression::FieldValue::AttributePeak] 在该实例的表达式中读取。
+    TrackAttributePeak {
+        /// 使用与属性表达式 Read::Total 相同的单位和统计范围。
+        stat: crate::mechanics::attributes::Attribute,
+    },
     /// 以执行者自身为目标，在本人的变量环境中求值并写入已登记的局部槽位。
     /// 与按共享键写入自身一样，暂离时跳过，零血待结算且本人是事件目标时仍可写入。
     SetLocalVariable {
@@ -1537,7 +1544,7 @@ pub enum Condition {
         /// 判断时目标须具备的弱点属性。
         element: crate::elements::Element,
     },
-    /// 检查逐目标作用域中当前目标的有效弱点。
+    /// 检查逐目标作用域中当前目标的有效弱点。命中加成始终检查本击受击者。
     ContextTargetHasWeakness {
         /// 判断时目标须具备的弱点属性。
         element: crate::elements::Element,

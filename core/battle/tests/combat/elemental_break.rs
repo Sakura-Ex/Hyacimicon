@@ -709,3 +709,44 @@ fn ice_resistance_changes_only_ice_damage_even_without_dot() {
     close(loss(Wind, -0.2), loss(Wind, 0.));
     assert!(loss(Ice, -0.2) > loss(Ice, 0.));
 }
+
+#[test]
+fn hit_reads_distinguish_break_dots_from_imprisonment_and_entanglement() {
+    use battle_core::{
+        expression::HitValue,
+        modifiers::{HitFilter, HitStat, ModifierDefinition, StackMode},
+    };
+    for (element, field, initial, next) in [
+        (Imaginary, HitValue::Imprisoned, 50., 20.),
+        (Quantum, HitValue::Imprisoned, 50., 10.),
+        (Imaginary, HitValue::DotCount, 50., 10.),
+        (Fire, HitValue::DotCount, 200., 20.),
+    ] {
+        let mut s = scene(element);
+        s.mechanics.modifier_definitions.insert(
+            "probe".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceBySource,
+                lifetime: None,
+                max_stacks: 1,
+                properties: vec![PropertyChange {
+                    property: Property::HitBonus {
+                        filter: HitFilter::Any,
+                        stat: HitStat::Damage,
+                    },
+                    value: Expression::Hit { field },
+                }],
+            },
+        );
+        s.allies[0].actions[0].effects.extend([
+            Effect::AddModifier {
+                id: "probe".into(),
+                target: Target::SelfUnit,
+                stacks: Expression::Constant { value: 1. },
+            },
+            damage(10., Target::AllEnemies),
+        ]);
+        let result = simulate(&s, 5).unwrap();
+        close(state(&result, UnitId(1)).hp, 1000. - initial - next);
+    }
+}

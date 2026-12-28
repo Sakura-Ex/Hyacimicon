@@ -12,6 +12,22 @@
 
 [表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。
 
+命中条件中的 `ContextTargetHasWeakness` 读取本击受击者的有效弱点。逐击无视防御可以覆盖全部命中，也可以用 `HitFilter::Break` 限定击破，或用 `HitFilter::SuperBreak` 只选超击破。超击破同时满足两种筛选。击破持续伤害按每个匹配项各计一次。命中表达式读取的击破特攻包含当前加成与该削韧段传入的面板值。同一攻击组内，面板不同的削韧段分别计算无视防御，仍按原目标和来源合计为一次扣血。
+
+命中表达式按实际受击单位逐次读取状态。`HitValue::DotCount` 统计持续伤害实例，包含可引爆的击破持续伤害，同一实例的层数与多种属性别名只计一次。`HitValue::Imprisoned` 识别虚数击破的禁锢和带 `Property::Imprisonment` 标记的控制。后者的标记值须为 1，减速与推迟行动由调用方另行声明。
+
+状态是否已经存在与刚刚施加的状态种类分别查询。`HitValue::DefenseDown` 检查目标是否有正值 `DefenseReductionTaken` 贡献。`EventFlag::DefenseDownApplied` 只检查当前 `DebuffApplied` 回调对应实例的贡献快照。同一次回调可用 `AppliedModifier` 或 `AppliedModifierGroup` 识别状态或互斥组。成功刷新会通知，抵抗和免疫跳过通知，目标已有减防时新增其他负面状态不会携带此标记。
+
+`FieldValue::Banger` 读取表达式所属单位当前持有的好活当赏。它与队伍共享的笑点分别计数。
+
+`Property::CritDamageWhileShieldedBySource` 在读取暴伤时检查提供者和剩余盾层。同一来源有任意一层护盾仍有效即可，无来源的初始护盾和其他角色的盾单独处理。
+
+使用 `Property::BaseHpRatio` 前，按最终单位编号填写 `Mechanics::base_hp`。穿戴者取生命白值，忆灵取自身独立白值，完全继承的忆灵填零。继承份额由原有继承规则决定，未使用该属性时可省略这张表。
+
+`Property::HitAttackAddedRatio` 按基础攻击比例计入面板。以攻击力为标尺的直接伤害在命中前回调后补入该项相对快照的变化。固定值、其他标尺和附加伤害仍使用原有结算时点。
+
+`Effect::TrackAttributePeak` 从登记时开始记录当前实例的属性总值。用 `FieldValue::AttributePeak` 读取峰值。登记前读取会返回错误，重复登记保留历史。采样覆盖子效果结束和状态到期，单个效果内部没有事件或子效果边界的中间值不计入峰值。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。

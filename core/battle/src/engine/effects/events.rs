@@ -365,6 +365,7 @@ impl<F: DamageFormula> State<'_, F> {
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
+        self.sync_attribute_peaks()?;
         self.refresh_ordered()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
@@ -579,6 +580,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.sync_inherited_hp()?;
             }
             self.sync_speeds()?;
+            self.sync_attribute_peaks()?;
             for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
                     s.modifiers

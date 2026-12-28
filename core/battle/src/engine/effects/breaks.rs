@@ -75,6 +75,7 @@ impl BreakDamage {
 struct Snapshot {
     element: Element,
     immediate: f64,
+    base_break_effect: f64,
     per_stack: f64,
     stacks: u32,
     extra_delay: f64,
@@ -403,6 +404,7 @@ impl<F: DamageFormula> State<'_, F> {
                         element,
                         snapshot.immediate,
                         BreakPhase::Initial,
+                        p.break_effect,
                     )?;
                     Some((amount, snapshot))
                 } else {
@@ -508,6 +510,7 @@ impl<F: DamageFormula> State<'_, F> {
             element,
             finite(snapshot.immediate * ratio, "additional break damage")?,
             BreakPhase::Additional,
+            profile.break_effect,
         )?;
         let (report, broken) = self.apply_damage(
             HitKind::Break,
@@ -647,6 +650,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(Snapshot {
             element,
             immediate: finite(coef * base * multiplier, "break damage")?,
+            base_break_effect: p.break_effect,
             per_stack: finite(tick * multiplier, "break tick")?,
             stacks,
             extra_delay: delay * multiplier,
@@ -711,7 +715,14 @@ impl<F: DamageFormula> State<'_, F> {
         let book = &mut self.units[victim.index()].modifiers;
         let instance = book.apply(key, actor, s.stacks, definition(element), values, None);
         let _stacks = instance.state.stacks;
-        book.attach_break_tick(key, actor, element, s.per_stack, self.actions)?;
+        book.attach_break_tick(
+            key,
+            actor,
+            element,
+            s.per_stack,
+            s.base_break_effect,
+            self.actions,
+        )?;
         self.has_normal_turn_start_end = true;
         self.listeners
             .register(listeners::Subscription::ModifierClock(
@@ -729,7 +740,14 @@ impl<F: DamageFormula> State<'_, F> {
             Some(f64::from(_stacks)),
             None
         );
-        self.dispatch_status(BattleEvent::DebuffApplied, actor, action, victim, key)?;
+        self.dispatch_status(
+            BattleEvent::DebuffApplied,
+            actor,
+            action,
+            victim,
+            key,
+            false,
+        )?;
         if kind == StatusKind::Control {
             self.control_applied(actor, victim, action)?;
         }
@@ -796,6 +814,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let element = tick.element;
             let per_stack = tick.per_stack;
+            let base_break_effect = tick.base_break_effect;
             if element == Element::Imaginary {
                 continue;
             }
@@ -822,6 +841,7 @@ impl<F: DamageFormula> State<'_, F> {
                 element,
                 base,
                 BreakPhase::Periodic,
+                base_break_effect,
             )?;
             if element.supports_dot()
                 && !self.before_dot_hit(actor.into(), victim, id.into(), None)?

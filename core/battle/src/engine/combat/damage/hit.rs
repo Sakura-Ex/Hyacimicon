@@ -1,4 +1,4 @@
-//! 逐目标计算命中属性。定时持续伤害和引爆只取增伤，保留施加时的攻击面板。
+//! 逐目标计算命中属性。持续伤害保留施加时的攻击面板，击破只取无视防御。
 use crate::engine::*;
 use crate::modifiers::{HitFilter, HitStat};
 
@@ -15,22 +15,30 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: UnitId,
         victim: UnitId,
-        kind: AttackType,
+        kind: HitKind,
         action: Option<ActionKind>,
         alias: Option<AttackType>,
         element: Option<Element>,
+        base_break_effect: f64,
     ) -> Result<HitBonuses, String> {
         let source = &self.units[actor.index()];
         let mut result = HitBonuses::default();
         if !source.modifiers.tracks_hit_bonus {
             return Ok(result);
         }
+        let attack = match kind {
+            HitKind::Attack(ty) => Some(ty),
+            _ => None,
+        };
         for instance in &source.modifiers.instances {
             for change in &instance.definition.properties {
                 let Property::HitBonus { filter, stat } = change.property else {
                     continue;
                 };
-                let is = |ty| kind.matches_attack_type(alias, ty);
+                if attack.is_none() && stat != HitStat::DefenseIgnore {
+                    continue;
+                }
+                let is = |ty| attack.is_some_and(|a| a.matches_attack_type(alias, ty));
                 let matches = match filter {
                     HitFilter::Attacks {
                         basic,
@@ -40,11 +48,13 @@ impl<F: DamageFormula> State<'_, F> {
                     } => {
                         (ultimate && is(AttackType::Ultimate))
                             || (insert && is(AttackType::Insert))
-                            || (kind == AttackType::Direct
+                            || (attack == Some(AttackType::Direct)
                                 && ((basic && action == Some(ActionKind::Basic))
                                     || (skill && action == Some(ActionKind::Skill))))
                     }
-                    HitFilter::Dot => is(AttackType::Dot),
+                    HitFilter::Break => attack.is_none(),
+                    HitFilter::SuperBreak => matches!(kind, HitKind::SuperBreak),
+                    HitFilter::Dot => matches!(kind, HitKind::BreakDot) || is(AttackType::Dot),
                     HitFilter::Elation => is(AttackType::Elation),
                     HitFilter::Element(required) => element == Some(required),
                     HitFilter::Assist => action.is_some() && self.casting_assist(),
@@ -55,7 +65,8 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let stacks = instance.state.stacks;
                 let value =
-                    self.hit_value(actor, victim, stacks, &change.value)? * f64::from(stacks);
+                    self.hit_value(actor, victim, stacks, base_break_effect, &change.value)?
+                        * f64::from(stacks);
                 match stat {
                     HitStat::DefenseIgnore => result.defense_ignore += value,
                     HitStat::Damage => result.damage += value,
