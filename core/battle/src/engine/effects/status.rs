@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     dynamic_scope::DynamicScope,
+    entries::Entries,
     expression::Expression,
     modifiers::{ModifierDefinition, ModifierInstance, RemovedModifier},
 };
@@ -11,7 +12,7 @@ enum Removal {
     BySource(ModifierId, Option<UnitId>),
     Protection(ModifierId),
     Dots,
-    /// 转移已排除治疗实例，互斥替换由调用方在写入后结算回能。
+    /// 替换和转移只摘下本地实例。调用方装好新件后一起更新链接、上限和回调。
     LocalSerial(u64),
 }
 
@@ -320,8 +321,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
-            let displaced =
-                self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
                 std::mem::take(&mut values)
@@ -399,8 +398,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
-            #[cfg(feature = "diagnostics")]
-            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let damage_snapshot = entry
                 .snapshot_element
                 .map(|element| {
@@ -408,6 +405,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .map(|stats| std::sync::Arc::new((element, stats)))
                 })
                 .transpose()?;
+            let displaced =
+                self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
+            #[cfg(feature = "diagnostics")]
+            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let (instance, global) = self.effect_modifiers(recipient, summon).apply(
                 key,
                 actor,
@@ -424,6 +425,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             });
             let serial = instance.serial;
             let _count = instance.state.stacks;
+            // 延后可能移除其他状态并触发回调，先让同组替换的原件和镜像一起生效。
+            if let Some(old) = displaced.filter(|_| summon.is_none()) {
+                self.sync_replacement(recipient, key, serial, Some(old), None)?;
+            }
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
                     self.shift_axis(
@@ -436,11 +441,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )?;
                 }
             }
-            if self.has_status_links() && summon.is_none() {
-                self.transfer_status_links(recipient, key, serial)?;
-            }
-            if tracks_hp {
-                self.refresh_modified_hp(recipient)?;
+            if displaced.is_none() {
+                if self.has_status_links() && summon.is_none() {
+                    self.transfer_status_links(recipient, key, serial, None)?;
+                }
+                if tracks_hp {
+                    self.refresh_modified_hp(recipient)?;
+                }
             }
             #[cfg(feature = "diagnostics")]
             {
@@ -659,12 +666,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
         let (serial, _) = self.units[to.index()].modifiers.install(None, instance);
-        if self.has_status_links() {
-            self.transfer_status_links(to, key, serial)?;
-        }
-        if definition.tracks_hp() {
-            self.refresh_modified_hp(to)?;
-        }
+        self.sync_replacement(to, key, serial, displaced, Some(from))?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(
             "modifier_applied",
@@ -775,6 +777,53 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some(displaced))
     }
 
+    /// 先撤下失效的镜像，再传递新件。原持有者可能通过反向链接重新获得同一项加成。
+    /// 待更新名单属于本次写入，嵌套回调按各自写入后的状态结算。
+    fn sync_replacement(
+        &mut self,
+        recipient: UnitId,
+        key: ModifierId,
+        serial: u64,
+        displaced: Option<RemovedModifier>,
+        from: Option<UnitId>,
+    ) -> Result<(), String> {
+        let mut hp = Entries::Empty;
+        let old = from
+            .map(|holder| (holder, key))
+            .into_iter()
+            .chain(displaced.map(|m| (recipient, m.key)));
+        for (holder, id) in old {
+            if self.modifier_index[id]
+                .definition
+                .is_some_and(ModifierDefinition::tracks_hp)
+            {
+                hp.push(holder);
+            }
+            self.update_shared_links(holder, id, &[], &mut hp);
+        }
+        if self.has_status_links() {
+            self.transfer_status_links(recipient, key, serial, Some(&mut hp))?;
+        }
+        if self.modifier_index.promotion.is_some() {
+            self.sync_banger_caps();
+        }
+        if self.modifier_index[key]
+            .definition
+            .is_some_and(ModifierDefinition::tracks_hp)
+            && !hp.as_slice().contains(&recipient)
+        {
+            hp.push(recipient);
+        }
+        if !hp.as_slice().is_empty() {
+            self.sync_speeds()?;
+            for &holder in &hp {
+                self.refresh_expired_hp(holder)?;
+            }
+            self.sync_inherited_hp()?;
+        }
+        Ok(())
+    }
+
     // 满血回能可触发选人。先同步移除或替换后的速度和依赖速度的生命上限。
     fn refund_removed_modifier(
         &mut self,
@@ -859,13 +908,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<(), String> {
-        // 互斥替换和转移由调用方在新实例安装后回能、派发通知。
+        // 互斥替换和转移由 sync_replacement 在新实例安装后处理链接和上限。
         let deferred = matches!(removal, Removal::LocalSerial(_));
         let grouped = matches!(removal, Removal::Protection(_));
         let mut pending = Vec::new();
         let report =
             !deferred && summon.is_none() && self.listeners.observes(BattleEvent::ModifierRemoved);
-        let links = summon.is_none() && self.has_status_links();
+        let links = !deferred && summon.is_none() && self.has_status_links();
         let record_ids = report || links;
         #[cfg(feature = "diagnostics")]
         let record_ids = record_ids || self.trace;
@@ -897,10 +946,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             // 压轴持有者可能只持有共享镜像。先完成撤销，再让回能和移除监听读取好活。
-            if summon.is_none() && self.modifier_index.promotion.is_some() {
+            if !deferred && summon.is_none() && self.modifier_index.promotion.is_some() {
                 self.sync_banger_caps();
             }
-            if tracks_hp {
+            if !deferred && tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
             if !deferred && !grouped {

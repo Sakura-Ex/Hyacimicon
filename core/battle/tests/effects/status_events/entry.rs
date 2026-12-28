@@ -271,6 +271,37 @@ fn replacing_global_control_notifies_only_for_the_original_even_when_a_mirror_re
 }
 
 #[test]
+fn rejected_group_mirror_updates_hp_before_the_guard_refund_and_recast() {
+    let mut s = global_control_scene(OWNER);
+    let control = s.mechanics.modifier_definitions.get_mut(CONTROL).unwrap();
+    control.stack_mode = StackMode::ReplaceGroup(7);
+    let guard = s.mechanics.modifier_definitions.get_mut(GUARD).unwrap();
+    guard
+        .properties
+        .push(battle_core::modifiers::PropertyChange {
+            property: Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 7,
+            },
+            value: Expression::Constant { value: 1. },
+        });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        uses: 1,
+        ..Trigger::new(OWNER, BattleEvent::EnergyGained, vec![own_control(1.)])
+    });
+    let r = simulate(&s, 1).unwrap();
+    // 拒收时从 1000/1001 回到满血，回能引发重施。外层传递应保留重施的来源。
+    close(state(&r, SPRITE).energy, 7.);
+    for id in [OWNER, SPRITE, UnitId(3)] {
+        let unit = state(&r, id);
+        close(unit.max_hp, 1001.);
+        assert_eq!(unit.modifiers.len(), 1);
+        assert_eq!(unit.modifiers[0].source, OWNER.into());
+    }
+}
+
+#[test]
 fn resisted_source_change_withdraws_the_shared_control_but_keeps_the_copy() {
     for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
         let mut s = global_control_scene(OWNER);

@@ -90,6 +90,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         recipient: UnitId,
         trigger: ProtectionTrigger,
+        before_removal: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<bool, String> {
         let death = matches!(trigger, ProtectionTrigger::Death);
         let Some((id, source, ratio)) = self.units[recipient.index()]
@@ -112,6 +113,7 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(false);
         };
+        before_removal(self)?;
         let mut holders: Targets = self
             .entrants()
             .filter_map(|(i, unit)| {
@@ -155,6 +157,17 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         kind: StatusKind,
     ) -> Result<bool, String> {
+        self.block_status_before_resist(actor, recipient, kind, |_| Ok(()))
+    }
+
+    /// 只有即将消耗免控保护时才调用 before_removal。链接可在保护回能前结清已拒收的镜像。
+    pub(in crate::engine) fn block_status_before_resist(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        kind: StatusKind,
+        before_removal: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<bool, String> {
         if (kind == StatusKind::Control && self.resisted_controls.contains(&(actor, recipient)))
             || self.block_status(recipient, kind)
         {
@@ -166,7 +179,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(false);
         }
-        self.consume_protection(recipient, ProtectionTrigger::Control(actor))
+        self.consume_protection(recipient, ProtectionTrigger::Control(actor), before_removal)
     }
 
     pub(super) fn shared_death_guard(
@@ -178,7 +191,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         if !self.protected_allies.iter().any(|&(i, _)| i == recipient)
-            && !self.consume_protection(recipient, ProtectionTrigger::Death)?
+            && !self.consume_protection(recipient, ProtectionTrigger::Death, |_| Ok(()))?
         {
             return Ok(());
         }

@@ -40,6 +40,7 @@ impl<'a> ActiveLink<'a> {
         self,
         state: &mut State<'a, F>,
         serial: Option<u64>,
+        deferred_hp: Option<&mut Entries<UnitId>>,
     ) -> Result<bool, String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
@@ -71,7 +72,21 @@ impl<'a> ActiveLink<'a> {
                 continue;
             };
             if let Some(rule) = rule {
-                if state.block_incoming_status(instance.state.source, target, rule.kind)? {
+                if state.block_status_before_resist(
+                    instance.state.source,
+                    target,
+                    rule.kind,
+                    |s| {
+                        // 已确定本次拒收，保护的满血回能和移除回调应读取撤销旧镜像后的生命。
+                        if deferred_hp
+                            .as_ref()
+                            .is_some_and(|hp| hp.as_slice().contains(&target))
+                        {
+                            s.refresh_modified_hp(target)?;
+                        }
+                        Ok(())
+                    },
+                )? {
                     if self.withdraw_stale_mirror(&mut state.units) {
                         changed = true;
                         if state.modifier_index.promotion == Some(self.key) {
@@ -98,6 +113,10 @@ impl<'a> ActiveLink<'a> {
                 // 回能按换源后的上限判定，主人与继承其生命的忆灵都已写入新状态。
                 state.refresh_expired_hp(self.sprite)?;
                 state.refresh_modified_hp(self.owner)?;
+            } else if let Some(hp) = deferred_hp {
+                if !hp.as_slice().contains(&target) {
+                    hp.push(target);
+                }
             } else if serial.is_some() {
                 // 入场时由 bind_status_links 在接收完全部状态后统一更新。
                 state.refresh_expired_hp(target)?;
@@ -205,7 +224,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if rule.direction != StatusLinkDirection::OwnerToSprite {
                 continue;
             }
-            let changed = link.transfer(self, None)?;
+            let changed = link.transfer(self, None, None)?;
             hp |= changed && definition.tracks_hp();
             if self.units[sprite.index()].position.is_none() {
                 break;
@@ -259,6 +278,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         holder: UnitId,
         id: ModifierId,
         serial: u64,
+        mut deferred_hp: Option<&mut Entries<UnitId>>,
     ) -> Result<(), String> {
         // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
         let links: Entries<_> = self
@@ -271,7 +291,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.units[link.sprite.index()].position.is_none() {
                 continue;
             }
-            link.transfer(self, Some(serial))?;
+            link.transfer(self, Some(serial), deferred_hp.as_deref_mut())?;
         }
         Ok(())
     }
@@ -283,19 +303,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ModifierId,
         gains: &[StackGain],
     ) -> Result<(), String> {
-        for index in 0..self.status_links.len() {
-            let link = self.status_links[index];
+        let mut hp = Entries::Empty;
+        self.update_shared_links(holder, id, gains, &mut hp);
+        for &target in &hp {
+            self.refresh_expired_hp(target)?;
+        }
+        Ok(())
+    }
+
+    /// 同组替换或转移时先更新镜像，等新链接生效后再统一截断生命。
+    pub(in crate::engine) fn update_shared_links(
+        &mut self,
+        holder: UnitId,
+        id: ModifierId,
+        gains: &[StackGain],
+        hp: &mut Entries<UnitId>,
+    ) {
+        for &link in &self.status_links {
             if link.key == id
                 && link.endpoints().0 == holder
                 && link.rule.mode == StatusLinkMode::Shared
                 && self.units[link.sprite.index()].position.is_some()
                 && link.sync(&mut self.units, gains)
                 && link.definition.tracks_hp()
+                && !hp.as_slice().contains(&link.endpoints().1)
             {
-                self.refresh_expired_hp(link.endpoints().1)?;
+                hp.push(link.endpoints().1);
             }
         }
-        Ok(())
     }
 
     pub(in crate::engine) fn sync_status_clocks(

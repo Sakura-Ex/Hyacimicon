@@ -159,6 +159,58 @@ fn replacing_a_copy_notifies_its_old_source_and_refunds_the_full_holder_once() {
 }
 
 #[test]
+fn group_replacement_limits_both_holders_and_refunds_at_the_final_hp_cap() {
+    let (owner, enemy, sprite) = (UnitId(0), UnitId(1), UnitId(2));
+    for (bonus, hp, max_hp, energy) in [
+        (200., 1200., 1200., 8.),
+        (100., 1100., 1100., 8.),
+        (300., 1200., 1300., 1.),
+    ] {
+        let (mut s, _) = linked_regen(Shared, StackMode::ReplaceGroup(11));
+        s.allies[0].stats.attack = 200.;
+        s.waves[0][0].stats.attack = bonus;
+        // 忆灵的生命高于主人，敌人始终选中主人换源。
+        s.mechanics.memosprites[0].unit.stats.max_hp = 2000.;
+        let mark = s.mechanics.modifier_definitions.get_mut(REGEN).unwrap();
+        mark.properties.push(PropertyChange {
+            property: Property::MaxHpFlat,
+            value: Expression::Attribute {
+                stat: Attribute::Attack,
+                read: Read::Total,
+            },
+        });
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::BattleStart,
+            vec![Effect::SetHpFraction {
+                fraction: 1.,
+                target: Target::AllAllies,
+            }],
+        ));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(owner.into()),
+            ..Trigger::new(
+                owner,
+                BattleEvent::ModifierRemoved,
+                vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::EventSource,
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        for (id, base, reward) in [(owner, 0., energy), (sprite, 1000., 0.)] {
+            let unit = state(&r, id);
+            assert_eq!(unit.modifiers.len(), 1);
+            assert_eq!(unit.modifiers[0].source, enemy.into());
+            close(unit.hp, hp + base);
+            close(unit.max_hp, max_hp + base);
+            close(unit.energy, reward);
+        }
+    }
+}
+
+#[test]
 fn copy_replacement_preserves_a_recast_during_the_removal_callback() {
     let (mut s, first) = linked_regen(Copy, StackMode::ReplaceGlobal);
     s.mechanics.register_trigger(Trigger {

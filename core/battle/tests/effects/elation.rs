@@ -188,9 +188,13 @@ fn check_guard(s: &Scenario, after: Option<f64>, hp: f64) -> BattleResult {
 }
 
 fn sprite_promotion(mode: StatusLinkMode) -> Scenario {
+    linked_promotion(mode, Target::OwnedMemosprite)
+}
+
+fn linked_promotion(mode: StatusLinkMode, target: Target) -> Scenario {
     let mut s = guarded_stage(vec![
         Effect::SummonMemosprite { id: SPRITE },
-        promote(Target::OwnedMemosprite, 1),
+        promote(target, 1),
     ]);
     s.mechanics.memosprites.push(Memosprite {
         owner: ALLY,
@@ -224,6 +228,144 @@ fn shared_promotion_removal_clamps_before_the_callback_and_hit() {
     ));
     let r = check_guard(&s, Some(40.), 500.);
     assert!(state(&r, ALLY).modifiers.is_empty());
+}
+
+fn check_group_promotion_change(mut s: Scenario, source: UnitId, target: Target) {
+    use battle_core::modifiers::StackMode;
+    let mark = s.mechanics.modifier_definitions.get_mut(PROMOTION).unwrap();
+    mark.stack_mode = StackMode::ReplaceGroup(8);
+    s.mechanics.register_trigger(Trigger::new(
+        source,
+        BattleEvent::BattleStart,
+        vec![promote(target, 1)],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::ModifierRemoved,
+        vec![Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: PROMOTION.into(),
+                target: Target::EventTarget,
+            },
+            then_effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::EventSource,
+            }],
+            else_effects: vec![],
+        }],
+    ));
+    let r = check_guard(&s, Some(80.), 600.);
+    let star = state(&r, ALLY);
+    assert_eq!(star.modifiers.len(), 1);
+    assert_eq!(star.modifiers[0].source, source.into());
+    close(star.energy, 1.);
+}
+
+#[test]
+fn local_group_promotion_keeps_the_balance_across_sources() {
+    let s = guarded_stage(vec![promote(Target::SelfUnit, 1)]);
+    check_group_promotion_change(s, HOLDER, Target::AllAllies);
+}
+
+#[test]
+fn shared_group_promotion_keeps_the_balance_across_sources() {
+    let s = sprite_promotion(StatusLinkMode::Shared);
+    check_group_promotion_change(s, SPRITE, Target::SelfUnit);
+}
+
+#[test]
+fn group_promotion_is_shared_before_delay_triggers_a_nested_removal() {
+    use battle_core::modifiers::{Property, PropertyChange, StackMode};
+    let mut s = sprite_promotion(StatusLinkMode::Shared);
+    let mark = s.mechanics.modifier_definitions.get_mut(PROMOTION).unwrap();
+    mark.stack_mode = StackMode::ReplaceGroup(8);
+    mark.properties.push(PropertyChange {
+        property: Property::DelayOnApplication,
+        value: Expression::Constant { value: 0.1 },
+    });
+    let token = timed_status(
+        &mut s,
+        "token",
+        StatusKind::Buff,
+        2,
+        &[Property::RemoveOnDelay],
+        None,
+        Target::OwnedMemosprite,
+    )
+    .unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(ALLY, BattleEvent::BattleStart, vec![token]));
+    s.mechanics.register_trigger(Trigger::new(
+        SPRITE,
+        BattleEvent::BattleStart,
+        vec![promote(Target::SelfUnit, 1)],
+    ));
+    // 延后先移除 token，随后才通知换源。第一次回调就应能读到新镜像。
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            ALLY,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: PROMOTION.into(),
+                    target: Target::SelfUnit,
+                },
+                then_effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+                else_effects: vec![],
+            }],
+        )
+    });
+    let r = check_guard(&s, Some(80.), 600.);
+    assert_eq!(state(&r, SPRITE).modifiers.len(), 1);
+    close(state(&r, ALLY).energy, 1.);
+}
+
+#[test]
+fn group_promotion_transfer_checks_the_original_holder_after_linking() {
+    use battle_core::modifiers::{Property, PropertyChange, StackMode};
+    for (shared, balance, hp, cap) in [(true, 80., 600., 1200.), (false, 40., 500., 1000.)] {
+        let mut s = linked_promotion(StatusLinkMode::Shared, Target::SelfUnit);
+        if !shared {
+            s.mechanics.memosprite_status_links.clear();
+        }
+        let mark = s.mechanics.modifier_definitions.get_mut(PROMOTION).unwrap();
+        mark.stack_mode = StackMode::ReplaceGroup(8);
+        mark.properties.push(PropertyChange {
+            property: Property::MaxHpFlat,
+            value: Expression::Constant { value: 200. },
+        });
+        s.mechanics.register_trigger(Trigger::new(
+            ALLY,
+            BattleEvent::BattleStart,
+            vec![
+                Effect::SetHpFraction {
+                    fraction: 1.,
+                    target: Target::SelfUnit,
+                },
+                Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                },
+            ],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            ALLY,
+            BattleEvent::EnergyGained,
+            vec![Effect::TransferModifier {
+                id: PROMOTION.into(),
+                target: Target::OwnedMemosprite,
+            }],
+        ));
+        let r = check_guard(&s, Some(balance), hp);
+        let star = state(&r, ALLY);
+        close(star.hp, cap);
+        close(star.max_hp, cap);
+        close(state(&r, SPRITE).max_hp, 1200.);
+    }
 }
 
 #[test]
