@@ -316,8 +316,7 @@ fn resisted_refresh_keeps_accepted_stacks_when_clocks_sync() {
     }
 }
 
-#[test]
-fn revoking_another_source_during_resistance_keeps_the_accepted_stack() {
+fn by_source_control_scene() -> Scenario {
     let mut s = global_control_scene(ENEMY);
     s.mechanics
         .modifier_definitions
@@ -328,6 +327,181 @@ fn revoking_another_source_during_resistance_keeps_the_accepted_stack() {
         -1,
         Trigger::new(OWNER, BattleEvent::BattleStart, vec![own_control(1.)]),
     );
+    s
+}
+
+fn gain_control_stacks(from_any_source: bool, amount: u32) -> Effect {
+    Effect::AddModifierStacks {
+        id: CONTROL.into(),
+        amount,
+        target: Target::SelfUnit,
+        from_any_source,
+    }
+}
+
+fn after_enemy_control(s: &mut Scenario, effects: Vec<Effect>) {
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(OWNER.into()),
+        action: Some("control".into()),
+        ..Trigger::new(OWNER, BattleEvent::DebuffApplied, effects)
+    });
+}
+
+fn check_control_stacks(result: &BattleResult, id: UnitId, owner: &[u32], enemy: &[u32]) {
+    let holder = state(result, id);
+    for (source, expected) in [(OWNER, owner), (ENEMY, enemy)] {
+        let stacks: Vec<_> = holder
+            .modifiers
+            .iter()
+            .filter(|m| m.id == CONTROL && m.source == EventId::Unit(source))
+            .map(|m| m.stacks)
+            .collect();
+        assert_eq!(stacks, expected, "holder {id:?}, source {source:?}");
+    }
+    let total: u32 = owner.iter().chain(enemy).sum();
+    close(holder.max_hp, 1000. + f64::from(total));
+}
+
+#[test]
+fn adding_own_stacks_preserves_resistance_to_another_source() {
+    for gain in [false, true] {
+        let mut s = by_source_control_scene();
+        if gain {
+            after_enemy_control(&mut s, vec![gain_control_stacks(false, 1)]);
+        }
+        let result = simulate(&s, 1).unwrap();
+        let own = if gain { 2 } else { 1 };
+        check_control_stacks(&result, OWNER, &[own], &[2]);
+        check_control_stacks(&result, SPRITE, &[own], &[1]);
+        check_control_stacks(&result, UnitId(3), &[own], &[2]);
+    }
+}
+
+#[test]
+fn adding_all_sources_shares_only_the_gain_below_each_cap() {
+    for cap in [2, 3] {
+        let mut s = by_source_control_scene();
+        s.mechanics
+            .modifier_definitions
+            .get_mut(CONTROL)
+            .unwrap()
+            .max_stacks = cap;
+        after_enemy_control(&mut s, vec![gain_control_stacks(true, u32::MAX)]);
+        let result = simulate(&s, 1).unwrap();
+        check_control_stacks(&result, OWNER, &[cap], &[cap]);
+        check_control_stacks(&result, SPRITE, &[cap], &[cap - 1]);
+        check_control_stacks(&result, UnitId(3), &[cap], &[cap]);
+    }
+}
+
+#[test]
+fn removing_own_stacks_keeps_the_resisted_gap_until_the_next_accepted_refresh() {
+    let mut s = by_source_control_scene();
+    s.mechanics
+        .modifier_definitions
+        .get_mut(CONTROL)
+        .unwrap()
+        .max_stacks = 3;
+    after_enemy_control(
+        &mut s,
+        vec![
+            gain_control_stacks(true, 1),
+            Effect::RemoveModifier {
+                id: CONTROL.into(),
+                target: Target::SelfUnit,
+                from_any_source: false,
+            },
+        ],
+    );
+    s.allies[0].stats.speed = 80.;
+    s.max_actions = 3;
+    // 主人回合结束时同步寿命。敌人下一次成功刷新时，第一只忆灵才接收完整层数。
+    for (limit, protected, ticks) in [(150., 2, 1), (225., 3, 2)] {
+        s.max_av = limit;
+        let result = simulate(&s, 1).unwrap();
+        for (id, stacks) in [(OWNER, 3), (SPRITE, protected), (UnitId(3), 3)] {
+            check_control_stacks(&result, id, &[], &[stacks]);
+            assert_eq!(state(&result, id).modifiers[0].remaining_ticks, Some(ticks));
+        }
+    }
+}
+
+#[test]
+fn direct_gain_skips_a_resisted_replacement_from_the_same_source() {
+    let mut s = global_control_scene(ENEMY);
+    s.mechanics
+        .modifier_definitions
+        .get_mut(CONTROL)
+        .unwrap()
+        .stack_mode = StackMode::ReplaceBySource;
+    after_enemy_control(&mut s, vec![gain_control_stacks(true, 1)]);
+    let result = simulate(&s, 1).unwrap();
+    check_control_stacks(&result, OWNER, &[], &[2]);
+    check_control_stacks(&result, SPRITE, &[], &[1]);
+    check_control_stacks(&result, UnitId(3), &[], &[2]);
+}
+
+#[test]
+fn independent_stacks_follow_each_accepted_original() {
+    let mut s = global_control_scene(ENEMY);
+    let control = s.mechanics.modifier_definitions.get_mut(CONTROL).unwrap();
+    control.stack_mode = StackMode::Independent;
+    control.max_stacks = 3;
+    // 先接收同源的两个实例，第二个已满层。第一只忆灵抵抗行动中新施加的第三个实例。
+    let full = Effect::AddModifier {
+        id: CONTROL.into(),
+        stacks: Expression::Constant { value: 3. },
+        target: Target::EnemyLowestHp,
+    };
+    s.mechanics.register_trigger_at(
+        -1,
+        Trigger::new(ENEMY, BattleEvent::BattleStart, vec![full]),
+    );
+    after_enemy_control(&mut s, vec![gain_control_stacks(true, 1)]);
+    let result = simulate(&s, 1).unwrap();
+    check_control_stacks(&result, OWNER, &[], &[2, 3, 2]);
+    check_control_stacks(&result, SPRITE, &[], &[2, 3]);
+    check_control_stacks(&result, UnitId(3), &[], &[2, 3, 2]);
+}
+
+#[test]
+fn sprite_gain_updates_its_own_link_without_relaying_the_owners_mirror() {
+    let mut s = by_source_control_scene();
+    s.mechanics
+        .memosprite_status_links
+        .push(MemospriteStatusLink {
+            memosprite: SPRITE,
+            modifier: CONTROL.into(),
+            direction: StatusLinkDirection::SpriteToOwner,
+            mode: StatusLinkMode::Shared,
+        });
+    // 忆灵本地和主人共享给它的状态同名同源。只有本地实例能加层并反向共享。
+    let target = Target::OwnedMemosprite;
+    after_enemy_control(
+        &mut s,
+        vec![
+            Effect::AddModifier {
+                id: CONTROL.into(),
+                target,
+                stacks: Expression::Constant { value: 1. },
+            },
+            Effect::AddModifierStacks {
+                id: CONTROL.into(),
+                amount: 1,
+                target,
+                from_any_source: false,
+            },
+        ],
+    );
+    let result = simulate(&s, 1).unwrap();
+    check_control_stacks(&result, OWNER, &[1, 2], &[2]);
+    check_control_stacks(&result, SPRITE, &[1, 2], &[1]);
+    check_control_stacks(&result, UnitId(3), &[1], &[2]);
+}
+
+#[test]
+fn revoking_another_source_during_resistance_keeps_the_accepted_stack() {
+    let mut s = by_source_control_scene();
     s.mechanics.register_trigger(Trigger {
         subject: Some(SPRITE.into()),
         ..Trigger::new(
@@ -452,12 +626,7 @@ fn entry_skips_removed_original_and_keeps_its_replacement() {
 
 #[test]
 fn entry_reads_stack_changes_on_a_surviving_original() {
-    let s = on_guard_removed(vec![Effect::AddModifierStacks {
-        id: CONTROL.into(),
-        amount: 1,
-        target: Target::SelfUnit,
-        from_any_source: false,
-    }]);
+    let s = on_guard_removed(vec![gain_control_stacks(false, 1)]);
     let r = simulate(&s, 1).unwrap();
     let received = &state(&r, SPRITE).modifiers;
     assert_eq!(received.len(), 1);

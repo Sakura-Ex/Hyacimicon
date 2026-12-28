@@ -708,6 +708,13 @@ pub(crate) struct ActiveModifier {
     pub(crate) remaining_ticks: Option<u32>,
 }
 
+/// 单次直接加层中，原持有者的一个实例在上限内实际增加的层数。
+#[derive(Clone, Copy)]
+pub(crate) struct StackGain {
+    serial: u64,
+    amount: u32,
+}
+
 /// 常见的单属性快照随实例保存，多属性快照按原声明顺序扩展。
 pub(crate) type ModifierValues = crate::entries::Entries<(Property, f64)>;
 
@@ -716,7 +723,7 @@ pub(crate) type ModifierValues = crate::entries::Entries<(Property, f64)>;
 pub(crate) struct ModifierInstance<'a> {
     /// 持有者内的安装序号，避免嵌套事件移除后重加的同名状态接收旧事件。
     pub(crate) serial: u64,
-    /// 传递状态用原持有者的实例号同步寿命，区分同源独立实例。
+    /// 接收时的原件序号，用于同步加层和区分同源独立实例的寿命。
     linked_serial: u64,
     /// 所属对象的当前运行状态。
     pub state: ActiveModifier,
@@ -1296,8 +1303,8 @@ impl<'a> ModifierBook<'a> {
         key: ModifierId,
         source: Option<UnitId>,
         amount: u32,
-    ) -> bool {
-        let mut changed = false;
+    ) -> crate::entries::Entries<StackGain> {
+        let mut gains = crate::entries::Entries::Empty;
         for mark in &mut self.instances {
             if mark.shared()
                 || mark.state.id != key
@@ -1308,22 +1315,25 @@ impl<'a> ModifierBook<'a> {
             let old = mark.state.stacks;
             mark.add_stacks(amount);
             if old != mark.state.stacks {
-                changed = true;
+                gains.push(StackGain {
+                    serial: mark.serial,
+                    amount: mark.state.stacks - old,
+                });
                 self.speed_dirty |= mark.definition.tracks_speed();
                 if mark.has_currency_wars() {
                     self.currency_wars_revision += 1;
                 }
             }
         }
-        changed
+        gains
     }
 
-    /// 共享状态随原件计时和撤销。仅显式加层时同步层数，避免计时补回被抵抗的刷新。
+    /// 共享状态随原件计时和撤销。按已接收的实例号同步实际增量，保留抵抗刷新造成的层数差。
     pub(crate) fn sync_shared(
         &mut self,
         rule: &MemospriteStatusLink,
         source: Option<&Self>,
-        sync_stacks: bool,
+        gains: &[StackGain],
     ) -> bool {
         let before = self.instances.len();
         let mut stacks_changed = false;
@@ -1340,8 +1350,8 @@ impl<'a> ModifierBook<'a> {
                         && other.state.source == m.state.source
                 })
             }) {
-                if sync_stacks && m.state.stacks != original.state.stacks {
-                    m.state.stacks = original.state.stacks;
+                if let Some(gain) = gains.iter().find(|gain| gain.serial == m.linked_serial) {
+                    m.add_stacks(gain.amount);
                     stacks_changed = true;
                     self.speed_dirty |= m.definition.tracks_speed();
                     if m.has_currency_wars() {

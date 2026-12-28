@@ -1390,11 +1390,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(key) = self.modifier_index.resolve(id) {
                     let summon = self.modifier_summon(target);
                     self.for_each_effect_target(actor, action, target, |state, recipient| {
-                        let changed = state
+                        let gains = state
                             .effect_modifiers(recipient, summon)
                             .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
-                        if changed && summon.is_none() {
-                            state.update_status_links(recipient, key, None)?;
+                        if !gains.as_slice().is_empty() && summon.is_none() {
+                            state.sync_shared_links(recipient, key, gains.as_slice())?;
                             state.refresh_modified_hp(recipient)?;
                             if state.modifier_index[key]
                                 .status

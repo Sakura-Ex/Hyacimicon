@@ -319,7 +319,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     *ticks = ticks.saturating_add(1);
                     if buff {
                         if self.has_status_links() {
-                            self.sync_shared_links(recipient, key, false)?;
+                            self.sync_shared_links(recipient, key, &[])?;
                         }
                         self.dispatch_status(
                             BattleEvent::BuffApplied,
@@ -455,7 +455,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if self.has_status_links() && summon.is_none() {
-                self.update_status_links(recipient, key, Some(serial))?;
+                self.transfer_status_links(recipient, key, serial)?;
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
@@ -668,7 +668,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let stacks = instance.state.stacks;
         let serial = self.units[to.index()].modifiers.install(None, instance);
         if self.has_status_links() {
-            self.update_status_links(to, key, Some(serial))?;
+            self.transfer_status_links(to, key, serial)?;
         }
         if definition.tracks_hp() {
             self.refresh_modified_hp(to)?;
@@ -895,7 +895,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if links {
                 for group in changes.as_slice().chunk_by(|a, b| a.key == b.key) {
-                    self.sync_shared_links(recipient, group[0].key, false)?;
+                    self.sync_shared_links(recipient, group[0].key, &[])?;
                 }
             }
             if tracks_hp {
