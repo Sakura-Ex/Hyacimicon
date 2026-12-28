@@ -357,25 +357,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some((id, action)) = basic else {
             return Ok(());
         };
-        // 强制普攻尚未进入施放上下文，显式使用普攻的阵列重定向规则。
-        let mut candidates: Targets = self
-            .action_candidates(actor, id, !self.units[actor.index()].ally)
-            .collect();
-        if candidates.as_mut_slice().is_empty() {
-            return Ok(());
-        }
-        // 分段普攻在首次选人前用到主目标时，首击与普通受控普攻共用一次抽取。
         let primary = if next_turn_selection(&action.effects)
             .is_some_and(|end| !targets::has_bound_enemy_hit(&action.effects[..end], 0))
         {
+            // 首段未引用主目标，仍须有合法对手才能发动受控普攻。
+            if self
+                .action_candidates(actor, id, !self.units[actor.index()].ally)
+                .next()
+                .is_none()
+            {
+                return Ok(());
+            }
             None
         } else {
-            Some(self.draw_target(
-                actor,
-                (&action.id).into(),
-                candidates.as_mut_slice(),
-                rng::TargetDraw::UniformEnemy,
-            )?)
+            let Some(target) = self.forced_or_random_enemy(actor, id)? else {
+                return Ok(());
+            };
+            Some(target)
         };
         self.act_turn(actor, id, mode, primary)
     }

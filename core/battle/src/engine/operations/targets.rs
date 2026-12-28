@@ -333,11 +333,15 @@ impl<F: DamageFormula> State<'_, F> {
         targets
     }
 
-    pub(in crate::engine) fn random_action_enemy(
+    /// 施放前按待执行动作的阵列检查强制嘲讽。没有合法强制目标时才均匀抽取对手。
+    pub(in crate::engine) fn forced_or_random_enemy(
         &mut self,
         actor: UnitId,
         id: ActionId,
     ) -> Result<Option<UnitId>, String> {
+        if let Some(source) = self.forced_action_primary(actor, id) {
+            return Ok(Some(source));
+        }
         let action = self.units[actor.index()].spec.actions.get(id);
         let pool = self
             .action_candidates(actor, id, !self.units[actor.index()].ally)

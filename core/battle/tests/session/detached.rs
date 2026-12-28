@@ -607,8 +607,7 @@ fn controlled_basic_can_hit_a_marked_enemy_in_the_redirected_formation() {
     close(state(&r, UnitId(2)).hp, 1000.);
 }
 
-#[test]
-fn queued_skill_reselects_in_its_own_formation_after_a_basic_attack() {
+fn queued_skill_scene() -> Scenario {
     let mut s = scene();
     s.allies[0].stats.speed = 10.;
     let mut basic = action(
@@ -628,10 +627,68 @@ fn queued_skill_reselects_in_its_own_formation_after_a_basic_attack() {
     extra.sp_cost = 1;
     s.allies[1].actions = vec![extra, basic];
     s.max_av = 80.;
+    s
+}
+
+#[test]
+fn queued_skill_reselects_in_its_own_formation_after_a_basic_attack() {
+    let s = queued_skill_scene();
     let r = simulate(&s, 1).unwrap();
     assert_eq!(r.actions, 2);
     close(state(&r, UnitId(2)).hp, 990.);
     close(state(&r, UnitId(3)).hp, 920.);
+}
+
+#[test]
+fn queued_skill_taunt_preserves_the_next_draw_after_dispel() {
+    let mut s = queued_skill_scene();
+    append_detached_enemy(&mut s, UnitId(4));
+    taunt_party(&mut s, UnitId(3));
+    s.allies[1].actions[0].effects.extend([
+        Effect::Dispel {
+            kind: StatusKind::Debuff,
+            count: None,
+            target: Target::SelfUnit,
+        },
+        damage(10., Target::EnemyRandomUniform),
+    ]);
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, UnitId(2)).hp, 990.);
+    close(state(&r, UnitId(3)).hp, 920.);
+    close(state(&r, UnitId(4)).hp, 990.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn redirected_skill_replays_a_draw_only_for_a_taunt_outside_its_formation() {
+    use battle_core::diagnostics::{
+        replay::{replay, ReplayScript},
+        ScenarioFile,
+    };
+    use serde_json::json;
+
+    let skip = json!({"point":"insert","choice":{"kind":"skip"}});
+    let turn = json!({"point":"normal_turn","choice":{"kind":"action","actor":1,"action":"basic"}});
+    let draw =
+        json!({"step":2,"actor":1,"action":"extra","result":{"kind":"uniform_enemy","target":4}});
+    for (source, draws, hp) in [
+        (UnitId(3), vec![], [920., 1000.]),
+        (UnitId(2), vec![draw], [1000., 920.]),
+    ] {
+        let mut s = queued_skill_scene();
+        append_detached_enemy(&mut s, UnitId(4));
+        taunt_party(&mut s, source);
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let script: ReplayScript = serde_json::from_value(json!({
+            "schema_version":1, "steps":[skip, turn, skip], "random_outcomes":draws
+        }))
+        .unwrap();
+        let report = replay(&file, 0, &script).unwrap();
+        let result = report.battle_result();
+        close(state(result, UnitId(2)).hp, 990.);
+        close(state(result, UnitId(3)).hp, hp[0]);
+        close(state(result, UnitId(4)).hp, hp[1]);
+    }
 }
 
 #[test]

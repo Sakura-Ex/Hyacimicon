@@ -253,8 +253,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             primary = if marked {
                 self.state.marked_enemy(actor, action)
             } else {
-                // 当前动作尚未入场，按待施放技能的阵列重选，保留原随机流。
-                self.state.random_action_enemy(actor, action)?
+                self.state.forced_or_random_enemy(actor, action)?
             };
             if primary.is_none() {
                 trace!(

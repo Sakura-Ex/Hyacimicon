@@ -75,6 +75,20 @@ fn controlled_strike(effects: Vec<Effect>) -> Scenario {
     s
 }
 
+fn controlled_script(targets: &[UnitId]) -> Value {
+    let draws: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            draw(
+                Some(0),
+                "strike",
+                json!({"kind":"uniform_enemy","target":target}),
+            )
+        })
+        .collect();
+    json!({"schema_version":1,"steps":[skip()],"random_outcomes":draws})
+}
+
 #[test]
 fn controlled_split_replays_only_the_draws_used_by_each_segment() {
     let mut s = controlled_strike(vec![
@@ -84,21 +98,56 @@ fn controlled_split_replays_only_the_draws_used_by_each_segment() {
         },
         damage(1., Target::AbilityTarget),
     ]);
-    let script = |outcomes: Vec<Value>| json!({"schema_version":1,"steps":[skip()],"random_outcomes":outcomes});
-    let opening = draw(
-        Some(0),
-        "strike",
-        json!({"kind":"uniform_enemy","target":2}),
-    );
-    let report = run(&s, script(vec![opening]), 0).unwrap();
+    let report = run(&s, controlled_script(&[UnitId(2)]), 0).unwrap();
     assert_eq!(
         damage_events(&report),
         [(UnitId(2), 10., false), (UnitId(1), 1., false)]
     );
 
     s.allies[0].actions[0].effects.remove(0);
-    let report = run(&s, script(vec![]), 0).unwrap();
+    let report = run(&s, controlled_script(&[]), 0).unwrap();
     assert_eq!(damage_events(&report), [(UnitId(1), 1., false)]);
+}
+
+#[test]
+fn controlled_taunt_keeps_the_first_draw_for_a_segment_after_dispel() {
+    let mut s = controlled_strike(vec![damage(10., Target::AbilityTarget)]);
+    let taunt = common::timed_status(
+        &mut s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[battle_core::modifiers::Property::ForcedTaunt],
+        None,
+        Target::EnemyAuraRecipients,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![taunt],
+    ));
+    let report = run(&s, controlled_script(&[]), 1).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(1), 10., false)]);
+    let error = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap_err();
+    assert!(error.contains("unused random outcome 0"), "{error}");
+
+    s.allies[0].actions[0].effects.extend([
+        Effect::Dispel {
+            kind: StatusKind::Debuff,
+            count: None,
+            target: Target::SelfUnit,
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyRandomUniform,
+        },
+        damage(1., Target::AbilityTarget),
+    ]);
+    let report = run(&s, controlled_script(&[UnitId(2)]), 0).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(1), 10., false), (UnitId(2), 1., false)]
+    );
 }
 
 #[test]
