@@ -266,6 +266,14 @@ fn borrowed_panel_element_uses_the_casters_primary() {
     s.mechanics
         .battle_profiles
         .insert(UnitId(2), BattleProfile::new(2, None, Element::Fire));
+    neutral_elements(&mut s);
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(report["units"][0]["hp"], 998.);
+    assert_eq!(report["units"][1]["hp"], 500.);
+    assert_eq!(report["units"][2]["hp"], 990.);
+}
+
+fn neutral_elements(s: &mut Scenario) {
     for id in [UnitId(0), UnitId(1), UnitId(2)] {
         s.mechanics.element_profiles.insert(
             id,
@@ -275,8 +283,28 @@ fn borrowed_panel_element_uses_the_casters_primary() {
             },
         );
     }
-    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
-    assert_eq!(report["units"][0]["hp"], 998.);
-    assert_eq!(report["units"][1]["hp"], 500.);
-    assert_eq!(report["units"][2]["hp"], 990.);
+}
+
+#[test]
+fn additional_damage_binds_before_random_element() {
+    let mut s = controlled_strike(vec![Effect::AdditionalDamage {
+        from_context: false,
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 1. },
+        element: DamageElement::RandomAll,
+        attack_type: AttackType::Pursued,
+        can_crit: false,
+        target: Target::AbilityTarget,
+        counts_as_hit: false,
+    }]);
+    neutral_elements(&mut s);
+    let mut script = controlled_script(&[UnitId(2)]);
+    script["random_outcomes"].as_array_mut().unwrap().push(draw(
+        Some(0),
+        "strike",
+        json!({"kind":"damage_element","element":"fire"}),
+    ));
+    let report = run(&s, script, 1).unwrap();
+    assert_eq!(report["units"][2]["hp"], 999.);
 }
