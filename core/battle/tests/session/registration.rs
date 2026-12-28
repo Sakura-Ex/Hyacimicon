@@ -294,6 +294,48 @@ fn registration_during_an_extra_turn_keeps_the_owner_and_the_queued_casts() {
 }
 
 #[test]
+fn cancellation_between_registrations_stops_before_the_next_choice() {
+    let mut s = table();
+    s.ally_skill_points.initial = 1;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        sp_cost: 1,
+        ..action("counter", vec![damage(30., Target::AllEnemies)])
+    });
+    opening_request(&mut s, RequestKind::FollowUp, Some("counter"));
+    let mut player = BattleSession::new_player(&s, 42).unwrap();
+    leave_insert(&mut player);
+    let first = decision(&mut player, DecisionPoint::Insert);
+    assert_eq!(actor_ids(&first), [1, 2]);
+    let fork = player.fork().unwrap();
+    player
+        .submit(first.id, Some(first.legal[0].clone()))
+        .unwrap();
+    let BattleStep::Finished(stepped) = player.advance_cancellable(&mut || true).unwrap() else {
+        panic!("asked for a second registration after cancellation");
+    };
+
+    let cancel = std::cell::Cell::new(false);
+    let mut calls = 0;
+    let continuous = fork
+        .run_with_choices(&mut || cancel.get(), &mut |point, ops| {
+            assert_eq!(point, DecisionPoint::Insert);
+            calls += 1;
+            cancel.set(true);
+            Some(ops[0].clone())
+        })
+        .unwrap();
+    assert_eq!(calls, 1);
+    for r in [stepped, &continuous] {
+        assert_eq!(r.termination, Termination::Cancelled);
+        assert_eq!((r.actions, r.ally_skill_points), (0, 1));
+        close(state(r, UnitId(1)).energy, 100.);
+        close(state(r, UnitId(2)).energy, 100.);
+        close(state(r, UnitId(3)).hp, 1000.);
+    }
+}
+
+#[test]
 fn follow_up_runs_before_registered_ultimate_and_cancel_preserves_payment() {
     let mut s = table();
     s.max_av = 50.;

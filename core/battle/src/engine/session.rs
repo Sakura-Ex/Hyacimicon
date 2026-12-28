@@ -455,7 +455,8 @@ impl<'input> BattleSession<'input> {
     /// 适用于按操作顺序回放或仅依赖可选动作的策略，跳过中间面板及行动轴快照。
     /// 需要逐步观测时可用 [`Self::advance`] 或 [`super::simulate_with_policy`]。
     ///
-    /// 取消在调度边界检查。非法选择或执行错误会结束会话并返回原因。
+    /// 在调度边界和每次提交后恢复推进时检查取消，包括连续两次登记之间。
+    /// 非法选择或执行错误会结束会话并返回原因。
     pub fn run_with_choices(
         self,
         cancel: &mut impl FnMut() -> bool,
@@ -790,7 +791,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
-        self.check_resume(cancel);
         self.advance_continuous(cancel)
     }
 
@@ -819,7 +819,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         cancel: &mut impl FnMut() -> bool,
         choose: &mut impl FnMut(DecisionPoint, &[Operation]) -> Option<Operation>,
     ) -> Result<BattleResult, String> {
-        self.check_resume(cancel);
         self.drive_options(cancel, |_, point, legal| Ok(choose(point, legal)))?;
         self.into_result()
     }
@@ -2030,6 +2029,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         cancel: &mut impl FnMut() -> bool,
         automatic: bool,
     ) -> Result<(), String> {
+        // 提交可直接产生下一次登记窗口。分步和连续推进都在进入循环前检查这次恢复。
+        self.check_resume(cancel);
         loop {
             match self.phase {
                 Phase::Boundary(_) | Phase::EndInsertedTurn(_) => {
