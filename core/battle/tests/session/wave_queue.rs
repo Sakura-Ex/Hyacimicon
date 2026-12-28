@@ -94,7 +94,6 @@ fn old_requests_expire_before_new_wave_entries_in_both_sessions() {
             let s = scene(kind, phase);
             for mut session in [
                 BattleSession::new(&s, 42).unwrap(),
-                #[cfg(feature = "diagnostics")]
                 BattleSession::new_player(&s, 42).unwrap(),
             ] {
                 while let BattleStep::Decision(d) = session.advance().unwrap() {

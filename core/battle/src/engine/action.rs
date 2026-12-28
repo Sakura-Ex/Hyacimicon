@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::Arc};
 use super::declarations::{Declaration, Requests};
 use super::operations::EnemyTargets;
 use crate::entries::Entries;
-use crate::model::SkillAudience;
+use crate::model::{InputPermission, SkillAudience};
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 
@@ -47,6 +47,8 @@ pub(super) struct Preparation {
 
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
+    /// 动作执行期间可登记终结技的队员范围。
+    pub input_permission: InputPermission,
     pub profile: super::operations::ActionProfile,
     pub automatic: Option<&'a crate::model::AutoActionRule>,
     pub ally: Option<&'a AllyActionRule>,
@@ -366,6 +368,7 @@ impl<'a> ActionTable<'a> {
                     .automatic_actions
                     .get(&owner)
                     .and_then(|rules| rules.get(&a.id)),
+                input_permission: m.input_permission(owner, a),
                 profile: super::operations::ActionProfile::bind(
                     a,
                     profile,

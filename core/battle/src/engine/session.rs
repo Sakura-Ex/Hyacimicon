@@ -115,6 +115,7 @@ impl<'input> PreparedBattle<'input> {
         BattleSession::start(
             self.inner.clone(),
             seed,
+            false,
             #[cfg(feature = "diagnostics")]
             Capture::Off,
             #[cfg(feature = "diagnostics")]
@@ -123,12 +124,15 @@ impl<'input> PreparedBattle<'input> {
     }
 
     /// 复用已校验的布阵，启动敌方自动选招的玩家会话。
-    #[cfg(feature = "diagnostics")]
+    /// 登记时机与提交方式见 [BattleSession::new_player]。开战失败后可以复用当前布阵重试。
     pub fn start_player(&self, seed: u64) -> Result<BattleSession<'input>, String> {
         BattleSession::start(
             self.inner.clone(),
             seed,
-            Capture::Interval { player: true },
+            true,
+            #[cfg(feature = "diagnostics")]
+            Capture::Interval,
+            #[cfg(feature = "diagnostics")]
             None,
         )
     }
@@ -136,12 +140,7 @@ impl<'input> PreparedBattle<'input> {
     /// 启动双方手动选招的会话，按决策分段记录事件。
     #[cfg(feature = "diagnostics")]
     pub fn start_with_interval_events(&self, seed: u64) -> Result<BattleSession<'input>, String> {
-        BattleSession::start(
-            self.inner.clone(),
-            seed,
-            Capture::Interval { player: false },
-            None,
-        )
+        BattleSession::start(self.inner.clone(), seed, false, Capture::Interval, None)
     }
 
     /// 按内置自动策略运行一场，返回完整战果或本场执行错误。
@@ -228,6 +227,7 @@ impl<'input> BattleSession<'input> {
         Self::create(
             input,
             seed,
+            false,
             #[cfg(feature = "diagnostics")]
             Capture::Off,
             #[cfg(feature = "diagnostics")]
@@ -256,17 +256,58 @@ impl<'input> BattleSession<'input> {
         Ok(Self { inner })
     }
 
-    /// 建立玩家原型会话，敌方沿用引擎自动选招，空插入窗口直接推进。
-    /// 每次推进后用 [Self::interval_events] 读取本段诊断事件。
-    #[cfg(feature = "diagnostics")]
+    /// 创建玩家会话。敌方自动选招，己方可在选招、动作执行前和结算后逐次登记终结技。
+    /// 纯登记窗口没有可选操作时自动推进。启用 `diagnostics` 后可用 `interval_events` 读取本段事件。
+    ///
+    /// 每次登记后调用 [Self::advance] 获取新的决策。选定的动作和主目标在登记期间保持不变。
+    /// 纯登记窗口提交 `None` 可结束本次登记。换波时撤销未执行的请求，已消耗的资源保留。
+    /// 初始配置或开战效果无效时返回错误，修正场景后重新创建会话。
+    /// 反复使用同一布阵时可调用 [PreparedBattle::start_player]。
+    ///
+    /// # 示例
+    ///
+    /// 以下示例用 `diagnostics` 读取场景。直接传入 [Scenario] 时可以使用默认配置。
+    ///
+    /// ```
+    /// # #[cfg(feature = "diagnostics")]
+    /// # {
+    /// use battle_core::{
+    ///     decision::DecisionPoint,
+    ///     diagnostics::ScenarioFile,
+    ///     engine::{BattleSession, BattleStep},
+    /// };
+    /// let scene = ScenarioFile::from_slice(include_bytes!(concat!(
+    ///     env!("CARGO_MANIFEST_DIR"), "/examples/team-waves.json"
+    /// )))?;
+    /// let mut session = BattleSession::new_player(&scene.battle, 42)?;
+    /// while let BattleStep::Decision(d) = session.advance()? {
+    ///     let id = d.id;
+    ///     let choice = match d.point {
+    ///         DecisionPoint::Insert => None,
+    ///         _ => d.legal.first().cloned(),
+    ///     };
+    ///     session.submit(id, choice)?;
+    /// }
+    /// assert!(session.into_result()?.actions > 0);
+    /// # }
+    /// # Ok::<(), String>(())
+    /// ```
     pub fn new_player(input: &'input Scenario, seed: u64) -> Result<Self, String> {
-        Self::create(input, seed, Capture::Interval { player: true }, None)
+        Self::create(
+            input,
+            seed,
+            true,
+            #[cfg(feature = "diagnostics")]
+            Capture::Interval,
+            #[cfg(feature = "diagnostics")]
+            None,
+        )
     }
 
     /// 创建双方手动选招、按决策分段记录事件的会话。读取方式见 [Self::interval_events]。
     #[cfg(feature = "diagnostics")]
     pub fn with_interval_events(input: &'input Scenario, seed: u64) -> Result<Self, String> {
-        Self::create(input, seed, Capture::Interval { player: false }, None)
+        Self::create(input, seed, false, Capture::Interval, None)
     }
 
     /// 读取开局或上次成功提交以来的事件。仅分段会话在等待决策或终局时可读。
@@ -293,6 +334,7 @@ impl<'input> BattleSession<'input> {
         Self::create(
             input,
             seed,
+            false,
             if trace { Capture::Trace } else { Capture::Off },
             None,
         )
@@ -304,12 +346,13 @@ impl<'input> BattleSession<'input> {
         seed: u64,
         draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
-        Self::create(input, seed, Capture::Trace, draws)
+        Self::create(input, seed, false, Capture::Trace, draws)
     }
 
     fn create(
         input: &'input Scenario,
         seed: u64,
+        player_control: bool,
         #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
@@ -317,6 +360,7 @@ impl<'input> BattleSession<'input> {
         Self::start(
             PreparedBattle::new(input)?.inner,
             seed,
+            player_control,
             #[cfg(feature = "diagnostics")]
             capture,
             #[cfg(feature = "diagnostics")]
@@ -327,6 +371,7 @@ impl<'input> BattleSession<'input> {
     fn start(
         opening: PreparedMode<'input>,
         seed: u64,
+        player_control: bool,
         #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
@@ -334,6 +379,7 @@ impl<'input> BattleSession<'input> {
             PreparedMode::Standard(initial) => Mode::Standard(SessionCore::create(
                 initial,
                 seed,
+                player_control,
                 #[cfg(feature = "diagnostics")]
                 capture,
                 #[cfg(feature = "diagnostics")]
@@ -342,6 +388,7 @@ impl<'input> BattleSession<'input> {
             PreparedMode::CurrencyWars(initial) => Mode::CurrencyWars(SessionCore::create(
                 initial,
                 seed,
+                player_control,
                 #[cfg(feature = "diagnostics")]
                 capture,
                 #[cfg(feature = "diagnostics")]
@@ -444,8 +491,8 @@ impl<'input> BattleSession<'input> {
 
     /// 提交当前决策的选择。非法、过期和重复提交在修改状态前返回错误。
     ///
-    /// 普攻或战技执行一个完整动作。选招期间或插入窗口选择终结技时先排队，
-    /// 下一次推进在其实际入Turn时支付能量。`None`仅用于放弃插入机会。
+    /// 提交当前选择。玩家会话会在动作执行前检查是否开放登记窗口。
+    /// 终结技在实际开始时支付费用。`None` 仅用于结束本次插入选择。
     /// 逐段选敌的终结技在启动后才选择目标，每段可用 `submit_targeted` 指定敌人。
     /// 锁定目标的连击在启动时选敌，后续每段从合法子动作中选招。执行错误会终止会话。
     pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
@@ -550,7 +597,17 @@ impl BoundaryBudget {
 enum Capture {
     Off,
     Trace,
-    Interval { player: bool },
+    Interval,
+}
+
+#[derive(Clone)]
+enum ResumeAction {
+    Turn(DecisionPoint, BoundOperation, Option<UnitId>),
+    Summon(SummonId),
+    Independent(usize),
+    Moment(elation::PausedMoment),
+    Request(Pending, ActionId, CastMode, Option<UnitId>, Option<usize>),
+    Controlled(DecisionPoint, UnitId),
 }
 
 struct SessionCore<'input, F> {
@@ -563,6 +620,7 @@ struct SessionCore<'input, F> {
     selecting_unit: Option<UnitId>,
     assist_turn: bool,
     pending_assist: Option<assist::AssistCast<'input>>,
+    selected_action: Option<ResumeAction>,
     /// 本次插入窗口已放弃的具体操作。收尾监听仍可解锁其他终结技。
     declined_inserts: Vec<(UnitId, &'input Action)>,
     /// 当前互斥推进阶段。
@@ -592,6 +650,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             selecting_unit: self.selecting_unit,
             assist_turn: self.assist_turn,
             pending_assist: self.pending_assist,
+            selected_action: self.selected_action.clone(),
             declined_inserts: self.declined_inserts.clone(),
             phase: Phase::Awaiting(decision.clone()),
             buffers: DecisionBuffers::default(),
@@ -652,6 +711,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn create(
         initial: state::Opening<'input, F>,
         seed: u64,
+        player_control: bool,
         #[cfg(feature = "diagnostics")] capture: Capture,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
@@ -661,13 +721,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             #[cfg(feature = "diagnostics")]
             !matches!(capture, Capture::Off),
         );
+        state.player_control = player_control;
         let input = state.input;
         #[cfg(feature = "diagnostics")]
         {
-            if let Capture::Interval { player } = capture {
-                state.interval_trace = true;
-                state.player_control = player;
-            }
+            state.interval_trace = matches!(capture, Capture::Interval);
             if let Some(draws) = draws {
                 state.recorded_random = Some(super::recorded_rng::RecordedRandom::new(
                     draws,
@@ -709,6 +767,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             selecting_unit: None,
             assist_turn: false,
             pending_assist: None,
+            selected_action: None,
             declined_inserts: Vec::new(),
             phase: Phase::Boundary(InsertWindow::Open),
             buffers: DecisionBuffers::default(),
@@ -737,7 +796,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && self.state.continuations.is_empty()
             && !self.state.has_ready_request();
         if !finishing_turn
-            && matches!(self.phase, Phase::Awaiting(_) | Phase::AfterInsert(_))
+            && matches!(
+                self.phase,
+                Phase::Awaiting(_) | Phase::Options(..) | Phase::AfterInsert(_)
+            )
             && cancel()
         {
             self.interrupt(Termination::Cancelled);
@@ -964,15 +1026,189 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.state.trace_truncated = false;
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
-        let choice = choice
-            .map(|op| self.state.bound_operation(op))
-            .or_else(|| self.state.forced_insert());
-        let result = self.execute_choice(point, choice, primary_target);
+        let choice = choice.map(|op| self.state.bound_operation(op));
+        let result = if self.state.player_control() && point != DecisionPoint::SegmentTarget {
+            self.submit_player(point, choice, primary_target)
+        } else {
+            let choice = choice.or_else(|| self.state.forced_insert());
+            self.execute_choice(point, choice, primary_target)
+        };
         if let Err(error) = result {
             self.discard_extra_turns();
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
+        Ok(())
+    }
+
+    /// 暂存已选行动，在执行前接受终结技登记。等待期间保留原目标和行动顺序。
+    fn pause_before_action(
+        &mut self,
+        resume: ResumeAction,
+        automatic: bool,
+    ) -> Result<bool, String> {
+        if automatic || !self.state.player_control() {
+            return Ok(false);
+        }
+        self.selected_action = Some(resume);
+        if self.registration_window()? {
+            return Ok(true);
+        }
+        self.selected_action = None;
+        Ok(false)
+    }
+
+    /// 准备动作锁定操作面板时，先完成后续选招，再取出登记的终结技。
+    fn protected_continuation(&self) -> bool {
+        self.state.player_control()
+            && self
+                .state
+                .continuations
+                .last()
+                .is_some_and(|&(_, actor, ..)| {
+                    self.state.preparation_permission(actor) != InputPermission::Open
+                })
+    }
+
+    fn registration_window(&mut self) -> Result<bool, String> {
+        self.buffers.legal.clear();
+        let selected = match &self.selected_action {
+            Some(ResumeAction::Turn(_, op, _)) => Some((op.actor, op.action)),
+            Some(ResumeAction::Request(p, action, ..)) => Some((p.actor, *action)),
+            _ => None,
+        };
+        let mut permission = InputPermission::Open;
+        let mut reserved = None;
+        if let Some((actor, id)) = selected {
+            let spec = &self.state.units[actor.index()].spec;
+            let kind = spec.actions.get(id).kind;
+            permission = self.state.selection(actor, id).input_permission;
+            if matches!(self.selected_action, Some(ResumeAction::Turn(..)))
+                && permission == InputPermission::Open
+            {
+                permission = self.state.preparation_permission(actor);
+            }
+            if kind == ActionKind::Ultimate {
+                reserved = Some(actor);
+            }
+        }
+        self.buffers
+            .legal
+            .extend(self.state.player_ultimates().filter(|op| {
+                let actor = self.state.runtime_actor_index(op.actor);
+                reserved != Some(actor)
+                    && permission.allows_registration(self.state.units[actor.index()].spec.rule_id)
+            }));
+        if self.buffers.legal.is_empty() {
+            return Ok(false);
+        }
+        self.phase = self.new_decision(DecisionPoint::Insert)?;
+        Ok(true)
+    }
+
+    fn resume_action(&mut self, resume: ResumeAction) -> Result<(), String> {
+        self.phase = Phase::Boundary(InsertWindow::Open);
+        match resume {
+            ResumeAction::Turn(point, op, target) => self.execute_choice(point, Some(op), target),
+            ResumeAction::Moment(paused) => self.state.resume_moment(paused),
+            ResumeAction::Summon(i) => self.state.act_summon(i),
+            ResumeAction::Independent(axis) => {
+                let AxisKind::Independent(id) = self.state.axes[axis].kind else {
+                    return Err("missing independent axis".into());
+                };
+                self.state.act_independent(id, axis)
+            }
+            ResumeAction::Request(request, action, mode, primary, watched) => {
+                self.cast_request(request, action, mode, primary, watched)
+            }
+            ResumeAction::Controlled(point, actor) => {
+                self.state.force_control_action(actor, point)?;
+                self.finish_turn_action(point, actor);
+                // 即使首段解除控制，余下的分段也属于同一次强制施放。
+                while self.state.segment.is_some() {
+                    self.budget.check(&self.state)?;
+                    self.continue_segment(None, None)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn submit_player(
+        &mut self,
+        point: DecisionPoint,
+        choice: Option<BoundOperation>,
+        target: Option<UnitId>,
+    ) -> Result<(), String> {
+        if let Some(op) = choice {
+            if self.state.units[op.actor.index()]
+                .spec
+                .actions
+                .get(op.action)
+                .kind
+                != ActionKind::Ultimate
+            {
+                return self.choose_turn_action(point, op, target, false);
+            }
+            self.enqueue_ultimate(op, target)?;
+            if point == DecisionPoint::ExtraTurn
+                || (point == DecisionPoint::NormalTurn
+                    && self.selecting_unit.is_some_and(|i| {
+                        self.state.preparation_permission(i) != InputPermission::Open
+                    }))
+            {
+                return self.decide_or_pause(point, self.selecting_unit, false);
+            }
+            if self.selected_action.is_none() {
+                self.selecting_unit = None;
+            }
+            if self.registration_window()? {
+                return Ok(());
+            }
+            if self.selected_action.is_none() {
+                self.phase = Phase::AfterInsert(InsertWindow::Answered);
+                return Ok(());
+            }
+        }
+        if let Some(resume) = self.selected_action.take() {
+            return self.resume_action(resume);
+        }
+        let forced = self.state.forced_insert();
+        self.execute_choice(point, forced, None)
+    }
+
+    fn choose_turn_action(
+        &mut self,
+        point: DecisionPoint,
+        op: BoundOperation,
+        target: Option<UnitId>,
+        automatic: bool,
+    ) -> Result<(), String> {
+        if point != DecisionPoint::Insert
+            && !self
+                .state
+                .basic_enhancement(op.actor)
+                .is_some_and(|r| r.contains(&op.action))
+            && self.pause_before_action(ResumeAction::Turn(point, op, target), automatic)?
+        {
+            return Ok(());
+        }
+        self.execute_choice(point, Some(op), target)
+    }
+
+    fn enqueue_ultimate(
+        &mut self,
+        op: BoundOperation,
+        primary_target: Option<UnitId>,
+    ) -> Result<(), String> {
+        self.state.enqueue(Pending {
+            summon: None,
+            actor: op.actor,
+            kind: RequestKind::Ultimate,
+            action: Some(op.action),
+            primary_target,
+            target_policy: state::TargetPolicy::Normal,
+        })?;
         Ok(())
     }
 
@@ -1006,14 +1242,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             });
         if point == DecisionPoint::Insert || interrupt {
             if let Some(op) = choice {
-                self.state.enqueue(Pending {
-                    summon: None,
-                    actor: op.actor,
-                    kind: RequestKind::Ultimate,
-                    action: Some(op.action),
-                    primary_target,
-                    target_policy: state::TargetPolicy::Normal,
-                })?;
+                self.enqueue_ultimate(op, primary_target)?;
             } else if let Some(actor) = self.selecting_unit {
                 // 普通回合只剩可选的终结技。放弃后本次选招结束，施放后仍可回来重查资源。
                 self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(actor)));
@@ -1163,12 +1392,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 if point == DecisionPoint::NormalTurn {
                     self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
                 }
-                self.state.force_control_action(i, point)?;
-                self.finish_turn_action(point, i);
-                // 控制在首段解除时，本次动作剩余选敌仍按同一次自动施放处理。
-                while self.state.segment.is_some() {
-                    self.budget.check(&self.state)?;
-                    self.continue_segment(None, None)?;
+                let resume = ResumeAction::Controlled(point, i);
+                if !self.pause_before_action(resume.clone(), automatic)? {
+                    return self.resume_action(resume);
                 }
                 return Ok(());
             }
@@ -1187,7 +1413,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         });
         let (point, actor) = if automatic || automatic_turn {
             if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
-                return self.execute_choice(point, Some(choice), None);
+                return self.choose_turn_action(point, choice, None, automatic);
             }
             if automatic || point != DecisionPoint::NormalTurn || !self.has_unanswered_insert(false)
             {
@@ -1516,6 +1742,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         // 转阶段、换波和补位已经完成。续放属于已开始的行动，即使只剩最后一次额度也要结清。
         if let Some(paused) = self.state.independents.paused_moment.take() {
+            if paused.registration_pending
+                && self.can_start_action()
+                && self.pause_before_action(ResumeAction::Moment(paused.clone()), automatic)?
+            {
+                return Ok(());
+            }
             return self.state.resume_moment(paused);
         }
         if self.state.apply_ready_effects()?
@@ -1621,6 +1853,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
+        if self.protected_continuation() {
+            self.phase = Phase::AfterInsert(window);
+            return Ok(());
+        }
         if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());
@@ -1702,7 +1938,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary(window);
             return Ok(());
         }
-        if can_insert {
+        if can_insert && !self.protected_continuation() {
             if let Some(request) = self.state.pop_ready_request() {
                 // 作废和纯效果沿用已回答的窗口。执行请求真正取得行动权时再开新窗口。
                 self.phase = Phase::Boundary(window);
@@ -1747,7 +1983,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.end_cycle(cancel)?;
         } else {
             match self.state.advance_to_next_axis()? {
-                axis::Next::Act(axis) => self.start_axis(axis, cancel)?,
+                axis::Next::Act(axis) => self.start_axis(axis, automatic, cancel)?,
                 axis::Next::Boundary => {}
                 axis::Next::Continue => self.phase = Phase::Boundary(InsertWindow::Answered),
             }

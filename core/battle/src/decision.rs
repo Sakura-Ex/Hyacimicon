@@ -20,7 +20,7 @@ pub enum DecisionPoint {
     Insert,
     /// 自然回合选招。普攻、战技之后列出可插入的终结技。
     NormalTurn,
-    /// 未指定动作的额外回合取得执行权后选招。
+    /// 未指定动作的额外回合选招。玩家可先登记合法终结技，继续为当前角色选招。
     ExtraTurn,
     /// 当前动作独占的分段选敌或选招窗口。
     SegmentTarget,

@@ -900,6 +900,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub ally_action_rules: BTreeMap<UnitId, BTreeMap<String, AllyActionRule>>,
+    /// 玩家会话按单位和动作标识限制施放期间的终结技登记。未配置时沿用装配规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub action_input_permissions: BTreeMap<UnitId, BTreeMap<String, InputPermission>>,
     /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
     #[cfg_attr(
         feature = "diagnostics",
@@ -956,7 +962,7 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub trigger_only_ultimates: std::collections::BTreeSet<UnitId>,
-    /// 这些单位取得额外回合时，先执行请求再开放终结技插入窗口。
+    /// 这些单位的额外回合优先取得操作权。已指定动作时，先执行排在它之前的终结技。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
@@ -1113,6 +1119,14 @@ pub struct Mechanics {
 }
 
 impl Mechanics {
+    pub(crate) fn input_permission(&self, owner: UnitId, action: &Action) -> InputPermission {
+        self.action_input_permissions
+            .get(&owner)
+            .and_then(|actions| actions.get(&action.id))
+            .copied()
+            .unwrap_or_else(|| self.characters.input_permission(owner, action.kind))
+    }
+
     /// 用指定的基础抗性补齐单位缺少的七元素抗性，保留已有抗性和增伤。
     ///
     /// 当配装约定各元素共用普通抗性时，在完成静态面板后传入
@@ -1505,6 +1519,7 @@ impl Default for Mechanics {
             ally_target_weights: Default::default(),
             ally_preferences: Default::default(),
             ally_action_rules: Default::default(),
+            action_input_permissions: Default::default(),
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
             enemy_scores: Default::default(),

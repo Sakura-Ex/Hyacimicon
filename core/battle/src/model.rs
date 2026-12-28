@@ -55,6 +55,11 @@ pub use unit::*;
 
 /// 建场时从已装配的场景恢复规则。运行中的可变状态归各个战斗分支所有。
 pub(crate) trait Bindings {
+    /// 按场景中的单位和动作类型绑定施放期间的面板权限。
+    fn input_permission(&self, _actor: UnitId, _kind: ActionKind) -> InputPermission {
+        InputPermission::Open
+    }
+
     /// 按登记顺序提供每名参演者的规则。
     fn listeners(
         &self,

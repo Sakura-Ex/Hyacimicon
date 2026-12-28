@@ -1001,3 +1001,46 @@ fn wave_change_clears_summon_commands_but_keeps_the_natural_axis() {
     assert_eq!((r.actions, r.waves_cleared), (2, 1));
     close(state(&r, UnitId(2)).hp, 960.);
 }
+
+#[test]
+fn player_can_register_during_summon_or_enemy_without_overtaking_the_action() {
+    for enemy in [false, true] {
+        let mut s = opening_summon();
+        s.allies[0].stats.speed = 10.;
+        if enemy {
+            s.mechanics.traditional_summons.clear();
+            s.waves[0][0].stats.speed = 80.;
+            s.waves[0][0].actions = vec![action("hit", vec![damage(40., Target::AllEnemies)])];
+        }
+        let mut ult = action("finish", vec![damage(1100., Target::AllEnemies)]);
+        ult.kind = ActionKind::Ultimate;
+        ult.energy_cost = 100.;
+        s.allies[0].initial_energy = 100.;
+        s.allies[0].actions.push(ult);
+        let mut player = BattleSession::new_player(&s, 42).unwrap();
+        let BattleStep::Decision(d) = player.advance().unwrap() else {
+            panic!()
+        };
+        let id = d.id;
+        player.submit(id, None).unwrap();
+        let BattleStep::Decision(d) = player.advance().unwrap() else {
+            panic!()
+        };
+        assert_eq!(d.point, DecisionPoint::Insert);
+        close(d.observation.now, 125.);
+        for unit in &d.observation.units {
+            close(unit.hp, 1000.);
+        }
+        let (id, op) = (d.id, d.legal[0].clone());
+        let mut branch = player.fork().unwrap();
+        for session in [&mut player, &mut branch] {
+            session.submit(id, Some(op.clone())).unwrap();
+            let BattleStep::Finished(r) = session.advance().unwrap() else {
+                panic!()
+            };
+            close(state(r, UnitId(0)).hp, if enemy { 960. } else { 1000. });
+            assert_eq!(r.actions, 2);
+            assert_eq!(r.outcome, Outcome::Victory);
+        }
+    }
+}

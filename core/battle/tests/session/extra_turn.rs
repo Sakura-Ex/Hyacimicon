@@ -1269,3 +1269,72 @@ fn form_exit_notifies_the_returning_owner_after_writing_back_values() {
         close(returned.energy, 7.);
     }
 }
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn wave_cancels_registered_ultimate_but_phase_preserves_it() {
+    for phase in [false, true] {
+        let mut allies = vec![unit(UnitId(0), 100.), unit(UnitId(1), 90.)];
+        for (a, name) in allies.iter_mut().zip(["first", "second"]) {
+            a.initial_energy = 100.;
+            let mut ult = action(name, vec![damage(1200., Target::AllEnemies)]);
+            ult.kind = ActionKind::Ultimate;
+            ult.energy_cost = 100.;
+            a.actions.push(ult);
+        }
+        let mut s = scenario(allies, vec![vec![unit(UnitId(2), 1.)]]);
+        if phase {
+            s.mechanics.enemy_phases.insert(
+                UnitId(2),
+                vec![EnemyPhase {
+                    max_hp: 5000.,
+                    ..Default::default()
+                }],
+            );
+        } else {
+            s.waves.push(vec![unit(UnitId(3), 1.)]);
+        }
+        let mut session = BattleSession::new_player(&s, 42).unwrap();
+        for actor in [0, 1] {
+            let BattleStep::Decision(d) = session.advance().unwrap() else {
+                panic!()
+            };
+            let d = d.clone();
+            assert_eq!(d.point, DecisionPoint::Insert);
+            assert_eq!(d.legal.len(), 2 - actor);
+            assert!(session
+                .interval_events()
+                .unwrap()
+                .iter()
+                .all(|e| e.kind != "action"));
+            let op = d.legal.iter().find(|o| o.actor == actor).unwrap().clone();
+            session.submit(d.id, Some(op)).unwrap();
+        }
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!()
+        };
+        let d = d.clone();
+        let second = d
+            .observation
+            .units
+            .iter()
+            .find(|u| u.id == UnitId(1))
+            .unwrap();
+        let actions: Vec<_> = session
+            .interval_events()
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "action")
+            .filter_map(|e| e.action.as_deref())
+            .collect();
+        if phase {
+            assert_eq!(actions, ["first", "second"]);
+            close(second.energy, 0.);
+        } else {
+            assert_eq!(actions, ["first"]);
+            close(second.energy, 100.);
+            assert_eq!(d.point, DecisionPoint::Insert);
+            assert!(d.legal.iter().any(|o| o.actor == 1));
+        }
+    }
+}

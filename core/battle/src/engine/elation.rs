@@ -25,6 +25,8 @@ pub(super) struct PausedMoment {
     next: usize,
     damage: f64,
     extra: Option<f64>,
+    field_update: bool,
+    pub(super) registration_pending: bool,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -116,15 +118,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 续放沿用原来的轴行动。已消耗的动作预算、开场通知和笑点覆盖值均不重置。
     pub(super) fn resume_moment(&mut self, paused: PausedMoment) -> Result<(), String> {
-        trace!(
-            self,
-            "aha_moment_resume",
-            Source::Axis(paused.axis),
-            None,
-            None,
-            Some(paused.next as f64),
-            None
-        );
+        if paused.field_update {
+            trace!(
+                self,
+                "aha_moment_resume",
+                Source::Axis(paused.axis),
+                None,
+                None,
+                Some(paused.next as f64),
+                None
+            );
+        }
         self.play_moment(paused.axis, paused.extra, paused.next, paused.damage)
     }
 
@@ -143,7 +147,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or("missing moment configuration")?;
         self.independents.moment_damage = Some(damage);
         self.independents.extra_points = extra;
-        let result = moment::perform(self, config, self.input.mechanics.finale.as_ref(), next);
+        let star = self.input.mechanics.finale.as_ref();
+        let mut step = MomentStep {
+            state: self,
+            cast: false,
+        };
+        let result = moment::perform(&mut step, config, star, next);
+        let cast = step.cast;
         let total = self
             .independents
             .moment_damage
@@ -151,21 +161,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or("missing moment damage")?;
         self.independents.extra_points = None;
         if let Some(next) = result? {
+            let field_update = self.moment_needs_field_update();
             self.independents.paused_moment = Some(PausedMoment {
                 axis,
                 next,
                 damage: total,
                 extra,
+                field_update,
+                registration_pending: cast,
             });
-            trace!(
-                self,
-                "aha_moment_pause",
-                Source::Axis(axis),
-                None,
-                None,
-                Some(next as f64),
-                None
-            );
+            if field_update {
+                trace!(
+                    self,
+                    "aha_moment_pause",
+                    Source::Axis(axis),
+                    None,
+                    None,
+                    Some(next as f64),
+                    None
+                );
+            }
             return Ok(());
         }
         self.settle_enemy_phases()?;
@@ -905,12 +920,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 }
 
-impl<F: DamageFormula> moment::MomentTurn for State<'_, F> {
-    fn cast(&mut self, owner: UnitId) -> Result<(), String> {
-        self.perform_skill(owner)
-    }
-
-    fn needs_field_update(&self) -> bool {
+impl<F: DamageFormula> State<'_, F> {
+    fn moment_needs_field_update(&self) -> bool {
         !self.pending_phases.is_empty()
             || (!self
                 .field
@@ -918,5 +929,24 @@ impl<F: DamageFormula> moment::MomentTurn for State<'_, F> {
                 .iter()
                 .any(|&i| self.units[i.index()].alive())
                 && (self.wave + 1 < self.input.waves.len() || self.enemies_present()))
+    }
+}
+
+struct MomentStep<'s, 'a, F: DamageFormula> {
+    state: &'s mut State<'a, F>,
+    cast: bool,
+}
+
+impl<F: DamageFormula> moment::MomentTurn for MomentStep<'_, '_, F> {
+    fn cast(&mut self, owner: UnitId) -> Result<(), String> {
+        let before = self.state.independents.performers.len();
+        self.state.perform_skill(owner)?;
+        self.cast = self.state.independents.performers.len() > before;
+        Ok(())
+    }
+
+    fn needs_field_update(&self) -> bool {
+        self.state.moment_needs_field_update()
+            || (self.cast && self.state.player_control() && self.state.enemies_present())
     }
 }

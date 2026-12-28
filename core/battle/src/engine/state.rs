@@ -995,7 +995,6 @@ pub(super) struct State<'a, F> {
     pub(super) sp: [u8; 2],
     capacity_bonus: [Vec<(u32, UnitId, u8)>; 2],
     capacity: [u8; 2],
-    #[cfg(feature = "diagnostics")]
     pub(super) player_control: bool,
     #[cfg(feature = "diagnostics")]
     pub(super) interval_trace: bool,
@@ -1553,7 +1552,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             capacity: [s.ally_skill_points.maximum, s.enemy_skill_points.maximum],
             #[cfg(feature = "diagnostics")]
             trace,
-            #[cfg(feature = "diagnostics")]
             player_control: false,
             #[cfg(feature = "diagnostics")]
             interval_trace: false,

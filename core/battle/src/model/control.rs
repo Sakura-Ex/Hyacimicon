@@ -1,4 +1,33 @@
 //! 状态类别、权限和概率参数。
+use super::UnitId;
+
+/// 施放期间队伍面板允许登记终结技的范围。登记后的动作等待当前施放结束。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InputPermission {
+    /// 允许所有满足施放条件的单位登记。
+    Open,
+    /// 当前技能占用操作面板。
+    Exclusive,
+    /// 隐藏其他队友面板，保留指定队友的登记权限。
+    HideCustom {
+        /// 可登记的队友。该队友未参战时为空。
+        registrant: Option<UnitId>,
+    },
+}
+
+impl InputPermission {
+    /// 按组装时绑定的参战者身份筛选可登记者。资源和行动权限由引擎另行检查。
+    pub fn allows_registration(self, actor: UnitId) -> bool {
+        match self {
+            Self::Open => true,
+            Self::Exclusive => false,
+            Self::HideCustom { registrant } => registrant == Some(actor),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]

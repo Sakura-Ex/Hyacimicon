@@ -1152,11 +1152,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }))
     }
 
-    fn player_control(&self) -> bool {
-        #[cfg(feature = "diagnostics")]
-        return self.player_control;
-        #[cfg(not(feature = "diagnostics"))]
-        false
+    pub(super) fn player_control(&self) -> bool {
+        self.player_control
     }
 
     pub(super) fn is_automatic_actor(&self, actor: UnitId) -> bool {
@@ -1240,6 +1237,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
+        if point == DecisionPoint::ExtraTurn && self.player_control() && !legal.is_empty() {
+            legal.extend(self.player_ultimates());
+        }
+        if let Some(owner) = actor.filter(|_| self.player_control()) {
+            let permission = self.preparation_permission(owner);
+            if permission != InputPermission::Open {
+                legal.retain(|op| {
+                    let candidate = self.bound_operation(op.clone());
+                    let spec = &self.units[candidate.actor.index()].spec;
+                    spec.actions.get(candidate.action).kind != ActionKind::Ultimate
+                        || permission.allows_registration(spec.rule_id)
+                });
+            }
+        }
         // 通用会话保留空插入观测，玩家会话直接越过只能放弃的窗口。
         if legal.is_empty() && (self.player_control() || skipped || point != DecisionPoint::Insert)
         {
@@ -1247,6 +1258,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             ManualWindow::Await
         }
+    }
+
+    /// 回合内准备动作生效后，后续选招沿用它的面板限制，直到本次行动完成。
+    pub(super) fn preparation_permission(&self, actor: UnitId) -> InputPermission {
+        let uses = self
+            .extra_turns
+            .last()
+            .map_or(&self.natural_preparations, |turn| &turn.preparations);
+        uses.last().map_or(InputPermission::Open, |(action, _)| {
+            self.input
+                .mechanics
+                .input_permission(self.units[actor.index()].spec.rule_id, action)
+        })
+    }
+
+    pub(super) fn player_ultimates(&self) -> impl Iterator<Item = Operation> + '_ {
+        self.legal_operations(DecisionPoint::Insert, None)
+            .filter(|op| !self.is_forced_operation(op))
+            .map(|op| self.public_operation(op))
     }
 
     pub(super) fn forced_insert(&self) -> Option<BoundOperation> {
@@ -1441,14 +1471,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map_or(&mut self.natural_preparations, |turn| {
                 &mut turn.preparations
             });
-        if let Some((_, used)) = uses
-            .iter_mut()
-            .find(|(skill, _)| std::ptr::eq(*skill, action))
-        {
-            *used += 1;
-        } else {
-            uses.push((action, 1));
-        }
+        // 次数上限按动作独立计，面板沿用最近一次准备输入的权限。
+        let used = uses
+            .iter()
+            .position(|(skill, _)| std::ptr::eq(*skill, action))
+            .map_or(0, |index| uses.swap_remove(index).1);
+        uses.push((action, used + 1));
         self.with_bound_target(target, |state| {
             let paid = state.pay(actor, action, mode)?;
             let spent = if preparation.count_free_sp {

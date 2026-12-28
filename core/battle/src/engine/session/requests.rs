@@ -173,6 +173,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if let Some(i) = request.summon {
             debug_assert_eq!(action, ActionId(0));
             self.phase = Phase::Boundary(InsertWindow::Open);
+            if self.pause_before_action(ResumeAction::Summon(i), automatic)? {
+                return Ok(());
+            }
             return self.state.act_summon(i);
         }
         let skill = self.state.units[actor.index()].spec.actions.get(action);
@@ -207,7 +210,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         }
-        let mut mode = match request.kind {
+        let mode = match request.kind {
             RequestKind::Ultimate | RequestKind::FollowUp => CastMode::Normal,
             RequestKind::ExtraTurn => CastMode::ExtraTurn(None),
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
@@ -297,6 +300,28 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         }
         self.phase = Phase::Boundary(InsertWindow::Open);
+        if !automatic
+            && self.state.player_control()
+            && self.pause_before_action(
+                ResumeAction::Request(request.clone(), action, mode, primary, watched),
+                automatic,
+            )?
+        {
+            return Ok(());
+        }
+        self.cast_request(request, action, mode, primary, watched)
+    }
+
+    pub(super) fn cast_request(
+        &mut self,
+        request: Pending,
+        action: ActionId,
+        mut mode: CastMode,
+        primary: Option<UnitId>,
+        watched: Option<usize>,
+    ) -> Result<(), String> {
+        let actor = request.actor;
+        let skill = self.state.units[actor.index()].spec.actions.get(action);
         let inserted = matches!(
             request.kind,
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn

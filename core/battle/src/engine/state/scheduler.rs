@@ -347,11 +347,23 @@ impl<F: DamageFormula> State<'_, F> {
         if ids.is_empty() {
             return None;
         }
-        self.pending.turns.iter().position(|(_, p)| {
+        let turns = &self.pending.turns;
+        let index = turns.iter().position(|(_, p)| {
             p.kind == RequestKind::ExtraTurn
                 && ids.contains(&self.units[p.actor.index()].spec.rule_id)
                 && (self.units[p.actor.index()].ally || !self.enemy_timeline_suspension.active())
-        })
+        })?;
+        // 选人必须先完成。已指定动作的额外回合仍可打断自然选招，但保留排在它之前的终结技。
+        if turns[index].1.action.is_some() {
+            if let Some(earlier) = turns.iter().take(index).position(|(_, p)| {
+                matches!(p.kind, RequestKind::Ultimate | RequestKind::FreeUltimate)
+                    && (self.units[p.actor.index()].ally
+                        || !self.enemy_timeline_suspension.active())
+            }) {
+                return Some(earlier);
+            }
+        }
+        Some(index)
     }
 
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。

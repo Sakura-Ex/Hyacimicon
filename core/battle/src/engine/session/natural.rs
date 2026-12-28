@@ -6,12 +6,18 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     pub(super) fn start_axis(
         &mut self,
         axis: usize,
+        automatic: bool,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let (actor, summon) = match self.state.axes[axis].kind {
             AxisKind::Normal(unit) => (unit, None),
             AxisKind::Summon { owner, summon } => (owner, Some(summon)),
-            AxisKind::Independent(id) => return self.state.act_independent(id, axis),
+            AxisKind::Independent(_) => {
+                if self.pause_before_action(ResumeAction::Independent(axis), automatic)? {
+                    return Ok(());
+                }
+                return self.resume_action(ResumeAction::Independent(axis));
+            }
             AxisKind::Timer { .. } | AxisKind::Countdown => {
                 unreachable!("time boundary cannot take a turn")
             }
@@ -57,6 +63,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(());
         }
         if let Some(i) = summon {
+            if self.pause_before_action(ResumeAction::Summon(i), automatic)? {
+                return Ok(());
+            }
             return self.state.act_summon(i);
         }
         self.state.recover_toughness(actor)?;
