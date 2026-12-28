@@ -45,6 +45,7 @@ impl<'a> ActiveLink<'a> {
         let (from, target) = self.endpoints();
         let rule = state.modifier_index[self.key].status;
         let mut changed = false;
+        let mut displaced = None;
         // 免控消耗保护时，回调可能撤销、重施或刷新后续原件。固定序号，轮到时再读快照。
         let pending = match serial {
             Some(id) => Entries::One(id),
@@ -80,12 +81,30 @@ impl<'a> ActiveLink<'a> {
                     continue;
                 }
             }
-            state.units[target.index()]
+            // 只有 ReplaceGlobal 会换掉独立副本，每条链接至多有一个这样的原件。
+            displaced = state.units[target.index()]
                 .modifiers
                 .receive(self.rule, &instance);
             changed = true;
         }
-        Ok(changed)
+        if !changed {
+            return Ok(false);
+        }
+        if self.definition.tracks_speed() && state.units[self.sprite.index()].position.is_some() {
+            state.prepare_speed(target, self.definition.uses_base_speed())?;
+        }
+        if self.definition.tracks_hp() {
+            if displaced.is_some() {
+                // 回能按换源后的上限判定，主人与继承其生命的忆灵都已写入新状态。
+                state.refresh_expired_hp(self.sprite)?;
+                state.refresh_modified_hp(self.owner)?;
+            } else if serial.is_some() {
+                // 入场时由 bind_status_links 在接收完全部状态后统一更新。
+                state.refresh_expired_hp(target)?;
+            }
+        }
+        state.finish_replacement(target, None, displaced)?;
+        Ok(true)
     }
 
     /// 免控回调可能重施或重召。按当前原件核对旧链接，拒收同源刷新时保留已接收的层数。
@@ -191,9 +210,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.units[sprite.index()].position.is_none() {
                 break;
             }
-            if changed && definition.tracks_speed() {
-                self.prepare_speed(sprite, definition.uses_base_speed())?;
-            }
         }
         // 退场会撤销共享状态，先前接收的复制状态仍影响历史实例的生命上限。
         if hp {
@@ -244,7 +260,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ModifierId,
         serial: u64,
     ) -> Result<(), String> {
-        // 免控消耗保护时，移除回调可能收回或重召忆灵。按原入场实例处理本次传递。
+        // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
         let links: Entries<_> = self
             .status_links
             .iter()
@@ -255,16 +271,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.units[link.sprite.index()].position.is_none() {
                 continue;
             }
-            let (_, to) = link.endpoints();
-            if !link.transfer(self, Some(serial))? {
-                continue;
-            }
-            if link.definition.tracks_speed() {
-                self.prepare_speed(to, link.definition.uses_base_speed())?;
-            }
-            if link.definition.tracks_hp() {
-                self.refresh_expired_hp(to)?;
-            }
+            link.transfer(self, Some(serial))?;
         }
         Ok(())
     }

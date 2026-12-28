@@ -658,7 +658,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let displaced = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
-        let serial = self.units[to.index()].modifiers.install(None, instance);
+        let (serial, _) = self.units[to.index()].modifiers.install(None, instance);
         if self.has_status_links() {
             self.transfer_status_links(to, key, serial)?;
         }
@@ -788,7 +788,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn finish_replacement(
+    pub(in crate::engine) fn finish_replacement(
         &mut self,
         recipient: UnitId,
         summon: Option<SummonId>,

@@ -1174,13 +1174,6 @@ impl<'a> ModifierBook<'a> {
                 && m.link.is_none()
                 && (definition.stack_mode.global() || m.state.source == source)
         });
-        // 原位替换保留状态顺序和生命上限。全局叠层换源仍按加层处理。
-        let displaced = position
-            .map(|i| &self.instances[i])
-            .filter(|m| {
-                definition.stack_mode == StackMode::ReplaceGlobal && m.state.source != source
-            })
-            .map(RemovedModifier::of);
         let stacks = position
             .filter(|_| definition.stack_mode.accumulates())
             .map_or(stacks, |i| {
@@ -1224,15 +1217,25 @@ impl<'a> ModifierBook<'a> {
             break_tick: None,
         };
         let index = position.unwrap_or(self.instances.len());
-        self.install(position, instance);
+        let (_, displaced) = self.install(position, instance);
         (&mut self.instances[index], displaced)
     }
 
+    /// 原位安装时保留顺序，返回新序号及需要按旧来源结算的独立实例。
     pub(crate) fn install(
         &mut self,
         position: Option<usize>,
         mut instance: ModifierInstance<'a>,
-    ) -> u64 {
+    ) -> (u64, Option<RemovedModifier>) {
+        // 共享镜像随原件结算，全局叠层换源仍按加层处理。
+        let displaced = position
+            .map(|i| &self.instances[i])
+            .filter(|m| {
+                instance.definition.stack_mode == StackMode::ReplaceGlobal
+                    && m.state.source != instance.state.source
+                    && !m.shared()
+            })
+            .map(RemovedModifier::of);
         // 同源叠层和满层刷新沿用原实例，当前事件尚未执行的响应仍然有效。
         // 移除重加、转入和替换都要取得新序号。
         instance.serial = match position {
@@ -1289,21 +1292,21 @@ impl<'a> ModifierBook<'a> {
         } else {
             self.instances.push(instance);
         }
-        serial
+        (serial, displaced)
     }
 
-    /// 直接接收源实例的已结算层数和剩余时间，避免重复叠层或重新求值。
+    /// 接收原件的层数和剩余时间，返回换源时被替换的独立副本。
     pub(crate) fn receive(
         &mut self,
         rule: &'a MemospriteStatusLink,
         source: &ModifierInstance<'a>,
-    ) {
+    ) -> Option<RemovedModifier> {
         let position = self.instances.iter().position(|m| {
             source.definition.stack_mode != StackMode::Independent
                 && m.link.is_some_and(|link| std::ptr::eq(link, rule))
                 && (source.definition.stack_mode.global() || m.state.source == source.state.source)
         });
-        self.install(
+        let (_, displaced) = self.install(
             position,
             ModifierInstance {
                 serial: 0,
@@ -1320,6 +1323,7 @@ impl<'a> ModifierBook<'a> {
                 break_tick: None,
             },
         );
+        displaced
     }
 
     /// 仅改变已有实例的层数，保留快照和时钟，并让依赖层数的属性重新计算。

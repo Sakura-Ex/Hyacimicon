@@ -78,6 +78,150 @@ fn original_removal_only_withdraws_shared_effect() {
     }
 }
 
+const REGEN: &str = "cw/status/regen";
+
+fn linked_regen(mode: StatusLinkMode, stack_mode: StackMode) -> (Scenario, Effect) {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.allies[0].initial_hp = 50.;
+    s.waves[0][0].stats.speed = 300.;
+    let first = timed_status(
+        &mut s,
+        "regen",
+        StatusKind::Buff,
+        3,
+        &[Property::LimitedHealingOnHit {
+            hits: 1,
+            full_hp_energy: 7,
+        }],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    let mark = s.mechanics.modifier_definitions.get_mut(REGEN).unwrap();
+    mark.stack_mode = stack_mode;
+    s.mechanics
+        .memosprite_status_links
+        .push(MemospriteStatusLink {
+            modifier: REGEN.into(),
+            ..link(OwnerToSprite, mode)
+        });
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![summon(), first.clone(), first.clone()],
+    ));
+    s.waves[0][0].actions = vec![action(
+        "switch",
+        vec![Effect::AddModifier {
+            id: REGEN.into(),
+            target: Target::EnemyLowestHp,
+            stacks: Expression::Constant { value: 1. },
+        }],
+    )];
+    // 只在忆灵已经收到新实例时奖励旧施加者。
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(2).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: REGEN.into(),
+                    target: Target::EventTarget,
+                },
+                then_effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::EventSource,
+                }],
+                else_effects: vec![],
+            }],
+        )
+    });
+    (s, first)
+}
+
+#[test]
+fn replacing_a_copy_notifies_its_old_source_and_refunds_the_full_holder_once() {
+    for (mode, stack_mode, expected) in [
+        (Shared, StackMode::ReplaceGlobal, (0., 0.)),
+        (Copy, StackMode::AddGlobal, (0., 0.)),
+        (Copy, StackMode::ReplaceGlobal, (1., 7.)),
+    ] {
+        let (s, _) = linked_regen(mode, stack_mode);
+        let r = simulate(&s, 42).unwrap();
+        let sprite = state(&r, UnitId(2));
+        assert_eq!(sprite.modifiers.len(), 1);
+        assert_eq!(sprite.modifiers[0].source, UnitId(1).into());
+        assert_eq!((state(&r, UnitId(0)).energy, sprite.energy), expected);
+        close(state(&r, UnitId(1)).energy, 0.);
+    }
+}
+
+#[test]
+fn copy_replacement_preserves_a_recast_during_the_removal_callback() {
+    let (mut s, first) = linked_regen(Copy, StackMode::ReplaceGlobal);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(2).into()),
+        uses: 1,
+        ..Trigger::new(UnitId(0), BattleEvent::ModifierRemoved, vec![first])
+    });
+    let r = simulate(&s, 42).unwrap();
+    for id in [UnitId(0), UnitId(2)] {
+        let marks = &state(&r, id).modifiers;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].source, UnitId(0).into());
+    }
+    // 两次换源，旧施加者各得一次奖励，满血忆灵回能两次。
+    close(state(&r, UnitId(0)).energy, 1.);
+    close(state(&r, UnitId(1)).energy, 1.);
+    close(state(&r, UnitId(2)).energy, 14.);
+}
+
+#[test]
+fn removing_the_original_from_a_copy_callback_stops_the_pending_transfer() {
+    let (mut s, _) = linked_regen(Copy, StackMode::ReplaceGlobal);
+    let id = UnitId(3);
+    s.mechanics.memosprites.push(Memosprite {
+        owner: UnitId(0),
+        unit: unit(id, 1.),
+        position: BattlePosition::Beyond,
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    s.mechanics
+        .memosprite_status_links
+        .push(MemospriteStatusLink {
+            memosprite: id,
+            modifier: REGEN.into(),
+            direction: OwnerToSprite,
+            mode: Copy,
+        });
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![Effect::SummonMemosprite { id }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(2).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::ModifierRemoved,
+            vec![Effect::RemoveModifier {
+                id: REGEN.into(),
+                target: Target::SelfUnit,
+                from_any_source: true,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert!(state(&r, UnitId(0)).modifiers.is_empty());
+    assert_eq!(state(&r, UnitId(2)).modifiers[0].source, UnitId(1).into());
+    // 第二只忆灵轮到时原件已失效，保留之前的独立副本。
+    assert_eq!(state(&r, id).modifiers[0].source, UnitId(0).into());
+    close(state(&r, id).energy, 0.);
+}
+
 #[test]
 fn opposite_directions_keep_local_instances_and_do_not_relay() {
     let (mut s, power) = linked(Shared);
