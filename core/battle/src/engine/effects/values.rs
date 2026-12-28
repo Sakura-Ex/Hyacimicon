@@ -103,13 +103,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn source_character_or_sprite(&self) -> Option<UnitId> {
-        match self.event.source? {
-            Source::Unit(i) => Some(i),
-            Source::Axis(i) => match self.axes[i].kind {
-                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => Some(unit),
-                _ => None,
-            },
-        }
+        self.source_actor(self.event.source?)
     }
 
     fn team_damage_to_enemy(&self, actor: UnitId) -> bool {
@@ -685,14 +679,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .is_some_and(|i| self.has_status_kind(i, *kind)),
             Condition::IncomingFollowUp if matches!(self.event.change, EventResult::PendingDamage { .. } | EventResult::Damage(_)) =>
                 self.event.hit_type().is_some_and(|kind| kind.is_follow_up()),
-            // BeforeGroupHit 早于逐命中事件，此时使用正在计算的攻击。
+            // 受击前还没有命中记录，按本击的来源和类别判断。
             Condition::IncomingFollowUp => self.event.source.is_some_and(|source| {
-                let original = self.source_attack_type(source);
-                original == AttackType::Insert
-                    || self.source_character_or_sprite().is_some_and(|i| {
-                        self.implicit_follow_up(i)
-                            || self.regarded_hit_attack_type(i, original) == Some(AttackType::Insert)
-                    })
+                self.classify_hit(source, self.source_attack_type(source)).is_follow_up()
             }),
             Condition::OtherAlliedSummonAction => self.action_caster().is_some_and(|caster| {
                 self.units[caster.index()].ally == self.units[actor.index()].ally

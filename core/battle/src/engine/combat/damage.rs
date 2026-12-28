@@ -917,13 +917,9 @@ impl<F: DamageFormula> State<'_, F> {
             for m in &self.units[victim.index()].modifiers.instances {
                 let id = m.state.id;
                 if self.tracked_group_marks.contains(&id) {
-                    let kind = self.hit_attack_type(actor);
-                    let alias = self.regarded_hit_attack_type(actor, kind);
-                    let follow_up = kind == AttackType::Insert
-                        || alias == Some(AttackType::Insert)
-                        || self.implicit_follow_up(actor);
-                    let regular = kind == AttackType::Ultimate
-                        || alias == Some(AttackType::Ultimate)
+                    let kind = self.classify_hit(actor.into(), self.hit_attack_type(actor));
+                    let follow_up = kind.is_follow_up();
+                    let regular = kind.matches(AttackType::Ultimate)
                         || (self.acting_unit() == Some(actor)
                             && self.current_action.is_some_and(|a| {
                                 matches!(

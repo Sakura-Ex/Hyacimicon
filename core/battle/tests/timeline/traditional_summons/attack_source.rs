@@ -158,6 +158,69 @@ fn single_use_summon_keeps_an_independent_attack_source() {
 }
 
 #[test]
+fn single_use_summon_keeps_the_hit_alias_and_the_independent_source() {
+    for (original, energy) in [(AttackType::Direct, 0.), (AttackType::TrueDamage, 11.)] {
+        let mut s = opening_summon();
+        let (owner, enemy) = (UnitId(0), UnitId(1));
+        s.max_actions = 2;
+        s.allies[0].actions = vec![action(
+            "deploy",
+            vec![Effect::DeploySingleUseSummon {
+                action: "summon_strike".into(),
+                immediate: true,
+            }],
+        )];
+        let hit = Effect::MaxHpTrueDamage {
+            ratio: 0.1,
+            target: Target::AllEnemies,
+        };
+        s.mechanics.traditional_summons[0].action.effects = vec![
+            Effect::WithAttackTypeAlias {
+                original,
+                regarded_as: AttackType::Insert,
+                effects: vec![hit.clone()],
+            },
+            hit,
+            Effect::DismissSummon,
+        ];
+
+        let reward = |condition, amount| Effect::Conditional {
+            condition,
+            then_effects: vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+            else_effects: vec![],
+        };
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(EventId::Axis("summon".into())),
+            ..Trigger::new(
+                enemy,
+                BattleEvent::DamageResolved,
+                vec![
+                    reward(Condition::IncomingFollowUp, 1.),
+                    reward(
+                        Condition::HitAttackType {
+                            attack_type: AttackType::Insert,
+                        },
+                        10.,
+                    ),
+                    Effect::Energy {
+                        amount: 20.,
+                        target: Target::EventSource,
+                    },
+                ],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        // 仅第一击能取到本招声明的真伤别名。独立召唤轴仍没有可选的来源单位。
+        close(state(&r, enemy).hp, 800.);
+        close(state(&r, enemy).energy, energy);
+        close(state(&r, owner).energy, 0.);
+    }
+}
+
+#[test]
 fn active_attack_keeps_the_unit_source_and_matches_only_its_own_subject() {
     let (owner, ally, enemy, sprite) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
     for actor in [ally, sprite] {

@@ -20,8 +20,19 @@ impl HitType {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 查询属性和命中别名时，传统召唤轴使用当前主人。事件来源仍保留轴身份。
+    pub(super) fn source_actor(&self, source: Source) -> Option<UnitId> {
+        match source {
+            Source::Unit(i) => Some(i),
+            Source::Axis(i) => match self.axes[i].kind {
+                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => Some(unit),
+                _ => None,
+            },
+        }
+    }
+
     pub(in crate::engine) fn classify_hit(&self, source: Source, original: AttackType) -> HitType {
-        let actor = source.unit();
+        let actor = self.source_actor(source);
         HitType {
             original,
             regarded_as: actor.and_then(|i| self.regarded_hit_attack_type(i, original)),

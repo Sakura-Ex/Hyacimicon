@@ -244,7 +244,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 在 `AttackCompleted` 上判断监听者是否被其他单位命中时，组合使用 `AttackHitSelf` 和 `AttackFromOtherUnit`。前者检查命中名单，后者按本次攻击记录的出手单位排除自身。[传统召唤物](../../../core/battle/tests/timeline/traditional_summons.rs)按本次攻击的主人判断，受控召唤物的事件主体仍是召唤轴。
 
-可控召唤物自然行动或收到立即行动指令时，`AttackStart`、`BeforeAttackHit`、`AttackSegmentEnd`、`AfterAttack` 和 `AttackCompleted` 都按轴名匹配监听。事件的单位来源取本次出手时的主人，和伤害结算一致。`Target::EventSource` 可以选到主人，同阵营、队友、敌方和自身判定也使用该单位。按主人 ID 筛选事件主体的监听不会重复触发。一次性召唤物保留独立轴来源，忆灵用自身单位身份。见[攻击来源回归](../../../core/battle/tests/timeline/traditional_summons/attack_source.rs)。
+可控召唤物自然行动或收到立即行动指令时，`AttackStart`、`BeforeAttackHit`、`AttackSegmentEnd`、`AfterAttack` 和 `AttackCompleted` 都按轴名匹配监听。事件的单位来源取本次出手时的主人，和伤害结算一致。`Target::EventSource` 可以选到主人，同阵营、队友、敌方和自身判定也使用该单位。按主人 ID 筛选事件主体的监听不会重复触发。一次性召唤物保留独立轴来源。招式内声明的命中别名按本次出手的主人读取，受击前、分组标记、伤害结算和回放都采用这份分类。忆灵用自身单位身份。见[攻击来源回归](../../../core/battle/tests/timeline/traditional_summons/attack_source.rs)。
 
 ### 屏障
 
