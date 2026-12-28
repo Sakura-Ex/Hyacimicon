@@ -102,6 +102,32 @@ fn each_original_hit_and_its_share_keep_their_own_follow_up_type() {
                     else_effects: follow_up_rewards(Target::EventTarget),
                 }],
             ));
+            #[cfg(feature = "diagnostics")]
+            let r = {
+                let result = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
+                let hits: Vec<_> = result
+                    .events
+                    .iter()
+                    .filter(|e| e.kind == "damage")
+                    .map(|e| (e.attack_type, e.regarded_attack_type))
+                    .collect();
+                let expected = |alias: bool| {
+                    (
+                        Some(AttackType::Ultimate),
+                        alias.then_some(AttackType::Insert),
+                    )
+                };
+                assert_eq!(
+                    hits,
+                    [
+                        expected(first_is_follow_up),
+                        expected(first_is_follow_up),
+                        expected(!first_is_follow_up)
+                    ]
+                );
+                result
+            };
+            #[cfg(not(feature = "diagnostics"))]
             let r = simulate(&s, 42).unwrap();
             let (a, b) = if first_is_follow_up {
                 (11., 0.)

@@ -1487,7 +1487,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(victim),
             Some(action.label()),
             Some(amount),
-            Some(hit.critical)
+            Some(&hit)
         );
         trace!(
             self,

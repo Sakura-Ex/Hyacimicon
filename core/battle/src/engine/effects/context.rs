@@ -5,7 +5,7 @@ use crate::engine::*;
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct HitType {
     pub(in crate::engine) original: AttackType,
-    regarded_as: Option<AttackType>,
+    pub(super) regarded_as: Option<AttackType>,
     implicit_follow_up: bool,
 }
 

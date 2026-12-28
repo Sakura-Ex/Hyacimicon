@@ -799,9 +799,9 @@ impl<F: DamageFormula> State<'_, F> {
         target: Option<Source>,
         action: Option<&str>,
         amount: Option<f64>,
-        critical: Option<bool>,
+        hit: Option<&combat::DamageResult>,
     ) {
-        self.emit_source(kind, (actor.into(), None), target, action, amount, critical);
+        self.emit_source(kind, (actor.into(), None), target, action, amount, hit);
     }
 
     #[cfg(feature = "diagnostics")]
@@ -812,7 +812,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: Option<Source>,
         action: Option<&str>,
         amount: Option<f64>,
-        critical: Option<bool>,
+        hit: Option<&combat::DamageResult>,
     ) {
         if !self.trace {
             return;
@@ -840,7 +840,8 @@ impl<F: DamageFormula> State<'_, F> {
             Source::Unit(i) => self.public_ids.source(i),
             TraceAxis(i) => self.public_ids.axis(&self.axes[i].id),
         };
-        let attack_type = (kind == "damage").then(|| self.source_attack_type(actor));
+        // 与 DamageResolved 共用本击的分类，后续目标的回调可能已改变别名。
+        let attack = hit.and_then(|h| h.attack_type);
         self.events.push(crate::diagnostics::Event {
             index: self.events.len() as u32,
             av: self.timeline.now(),
@@ -852,13 +853,9 @@ impl<F: DamageFormula> State<'_, F> {
             target: target.map(identity),
             action: action.map(str::to_owned),
             amount,
-            critical,
-            attack_type,
-            regarded_attack_type: attack_type.and_then(|original| {
-                actor
-                    .unit()
-                    .and_then(|i| self.regarded_hit_attack_type(i, original))
-            }),
+            critical: hit.map(|h| h.critical),
+            attack_type: attack.map(|a| a.original),
+            regarded_attack_type: attack.and_then(|a| a.regarded_as),
         });
     }
 
