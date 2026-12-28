@@ -12,7 +12,7 @@
 
 [表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。
 
-命中条件中的 `ContextTargetHasWeakness` 读取本击受击者的有效弱点。逐击无视防御可以覆盖全部命中，也可以用 `HitFilter::Break` 限定击破，或用 `HitFilter::SuperBreak` 只选超击破。超击破同时满足两种筛选。击破持续伤害按每个匹配项各计一次。命中表达式读取的击破特攻包含当前加成与该削韧段传入的面板值。
+命中条件中的 `ContextTargetHasWeakness` 读取本击受击者的有效弱点。逐击无视防御可以覆盖全部命中，也可以用 `HitFilter::Break` 限定击破，或用 `HitFilter::SuperBreak` 只选超击破。超击破同时满足两种筛选。击破持续伤害按每个匹配项各计一次。命中表达式读取的击破特攻包含当前加成与该削韧段传入的面板值。同一攻击组内，面板不同的削韧段分别计算无视防御，仍按原目标和来源合计为一次扣血。
 
 命中表达式按实际受击单位逐次读取状态。`HitValue::DotCount` 统计持续伤害实例，包含可引爆的击破持续伤害，同一实例的层数与多种属性别名只计一次。`HitValue::Imprisoned` 识别虚数击破的禁锢和带 `Property::Imprisonment` 标记的控制。后者的标记值须为 1，减速与推迟行动由调用方另行声明。
 

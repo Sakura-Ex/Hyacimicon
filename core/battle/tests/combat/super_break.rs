@@ -478,3 +478,61 @@ fn break_hit_filters_read_the_victim_and_include_the_segment_panel() {
         close(1000. - hp, 50. * 1.75 / (2. - ignored));
     }
 }
+
+#[test]
+fn grouped_super_break_keeps_one_hp_loss_across_different_panel_values() {
+    use battle_core::{
+        mechanics::attributes::Read,
+        modifiers::{HitFilter, HitStat},
+    };
+    for with_gate in [false, true] {
+        let mut s = scene();
+        let victim = UnitId(1);
+        let grant = buff(&mut s, "group", &[(Property::SkillSuperBreak, 1.)]);
+        let expose = buff(&mut s, "expose", &[(Property::Vulnerability, 1.)]);
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(victim.into()),
+            uses: 1,
+            ..Trigger::new(victim, BattleEvent::HpLost, vec![expose])
+        });
+        if with_gate {
+            s.waves[0][0].stats.defense = 210.;
+            s.mechanics
+                .modifier_definitions
+                .get_mut("group")
+                .unwrap()
+                .properties
+                .push(PropertyChange {
+                    property: Property::HitBonus {
+                        filter: HitFilter::SuperBreak,
+                        stat: HitStat::DefenseIgnore,
+                    },
+                    value: Expression::Attribute {
+                        stat: Attribute::BreakEffect,
+                        read: Read::Total,
+                    },
+                });
+        }
+        let first = hit(Element::Imaginary, None);
+        let mut second = first.clone();
+        if let Effect::ElementalToughness { break_damage, .. } = &mut second {
+            break_damage.break_effect = 0.5;
+        }
+        s.allies[0].actions[0].effects = vec![
+            grant,
+            Effect::AttackInstance {
+                effects: vec![first, second],
+            },
+        ];
+        // 两段按各自面板计防御，合并扣血后才触发易伤。
+        let hp = state(&simulate(&s, 1).unwrap(), victim).hp;
+        close(
+            hp,
+            if with_gate {
+                1000. - 100. / 2. - 150. / 1.5
+            } else {
+                750.
+            },
+        );
+    }
+}
