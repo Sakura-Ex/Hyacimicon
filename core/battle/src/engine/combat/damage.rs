@@ -648,9 +648,7 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
-                // 分摊份额不贡献追击。保留本击的别名判定，后续目标的回调可能改变来源状态。
-                result.insert_hit =
-                    insert && (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor);
+                result.insert_hit = insert;
                 if let Some(original) = &mut credit {
                     original.companion = record;
                 }
@@ -1186,7 +1184,16 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
         // 分摊段可能在后续目标的回调中取消旧命中。只在原命中实际结算时公开。
         if !matches!(origin, DamageOrigin::Shared { .. }) {
-            self.attack.insert_hit |= hit.insert_hit;
+            // 只累计本次攻击来源实际结算的直伤和计作命中的附伤。
+            self.attack.insert_hit |= hit.insert_hit
+                && self.attack.owner.map(Source::Unit) == Some(actor)
+                && matches!(
+                    origin,
+                    DamageOrigin::Direct(Some(_))
+                        | DamageOrigin::Additional {
+                            counts_as_hit: true
+                        }
+                );
             if let Some(element) = self.damage_context.element {
                 self.reveal_weakness(victim, element);
             }

@@ -88,13 +88,8 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
-            if !self.before_damage_roll(
-                actor,
-                victim,
-                action,
-                Some(self.hit_attack_type(actor)),
-                ADDITIONAL,
-            )? {
+            let attack_type = self.hit_attack_type(actor);
+            if !self.before_damage_roll(actor, victim, action, Some(attack_type), ADDITIONAL)? {
                 continue;
             }
             if linked && !self.can_act(actor) {
@@ -117,6 +112,9 @@ impl<F: DamageFormula> State<'_, F> {
             if ADDITIONAL {
                 self.derived_hit(&mut batch, actor, victim, action, hit)?;
             } else {
+                hit.insert_hit = self
+                    .classify_hit(actor.into(), attack_type)
+                    .matches(AttackType::Insert);
                 self.direct_hit(&mut batch, actor.into(), victim, action, hit, credit)?;
             }
         }

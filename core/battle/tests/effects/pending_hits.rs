@@ -151,6 +151,21 @@ fn pre_hit_revival_stops_later_callbacks_until_the_next_hit() {
     }
 }
 
+fn formula_hit(final_formula: FinalFormulaType, attack_type: AttackType, target: Target) -> Effect {
+    Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 10. },
+        element: DamageElement::Fixed {
+            element: Element::Ice,
+        },
+        attack_type,
+        final_formula,
+        can_crit: false,
+        target,
+    }
+}
+
 fn sharing_attack(shared: bool, final_formula: FinalFormulaType) -> Scenario {
     let mut s = scene(
         shared,
@@ -159,18 +174,7 @@ fn sharing_attack(shared: bool, final_formula: FinalFormulaType) -> Scenario {
                 target: Target::AllEnemies,
                 element: Some(Element::Ice),
             },
-            Effect::FormulaDamage {
-                scale: Scale::Attack,
-                ratio: Expression::Constant { value: 0. },
-                flat: Expression::Constant { value: 10. },
-                element: DamageElement::Fixed {
-                    element: Element::Ice,
-                },
-                attack_type: AttackType::Pursued,
-                final_formula,
-                can_crit: false,
-                target: Target::AllEnemies,
-            },
+            formula_hit(final_formula, AttackType::Pursued, Target::AllEnemies),
         ],
     );
     for id in [HERO, OWNER, PART] {
@@ -309,6 +313,95 @@ fn additional_insert(counts_as_hit: bool) -> Effect {
     }
 }
 
+fn reward_follow_up(s: &mut Scenario) {
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::AttackCompleted,
+        vec![Effect::Conditional {
+            condition: Condition::AttackIncludesFollowUp,
+            then_effects: vec![reward(50.)],
+            else_effects: vec![],
+        }],
+    ));
+}
+
+#[test]
+fn formula_follow_up_counts_on_its_own_and_after_a_cancelled_additional_hit() {
+    use FinalFormulaType::*;
+    for formula in [Default, ByBaseDamage, ByPureDamage] {
+        for first in [
+            formula_hit(formula, AttackType::Insert, Target::ContextTarget),
+            Effect::WithAttackTypeAlias {
+                original: AttackType::Direct,
+                regarded_as: AttackType::Insert,
+                effects: vec![formula_hit(
+                    formula,
+                    AttackType::Direct,
+                    Target::ContextTarget,
+                )],
+            },
+        ] {
+            let mut s = sharing_attack(true, formula);
+            s.allies[0].actions[0].effects = vec![strike_part(vec![first])];
+            reward_follow_up(&mut s);
+            let single = simulate(&s, 0).unwrap();
+            assert_attack(&single, 1., 1.);
+            close(state(&single, OWNER).hp, 990.);
+            // 原命中和分摊分别回能 1、10，整次攻击的追击奖励只发一次。
+            close(state(&single, HERO).energy, 61.);
+
+            s.allies[0].actions[0].effects.push(additional_insert(true));
+            revive_owner(&mut s);
+            let cancelled = simulate(&s, 0).unwrap();
+            assert_attack(&cancelled, 1., 1.);
+            close(state(&cancelled, OWNER).hp, 500.);
+            close(state(&cancelled, HERO).energy, 61.);
+        }
+    }
+}
+
+#[test]
+fn dot_and_derived_damage_aliases_do_not_grant_the_attack_follow_up_reward() {
+    use FinalFormulaType::*;
+    for final_formula in [Default, ByBaseDamage, ByPureDamage] {
+        let mut s = sharing_attack(true, final_formula);
+        s.mechanics
+            .battle_profiles
+            .insert(HERO, BattleProfile::new(1, None, Element::Ice));
+        for profile in s.mechanics.element_profiles.values_mut() {
+            profile.damage_bonus.insert(Element::Wind, 0.);
+            profile.resistance.insert(Element::Wind, 0.);
+        }
+        s.allies[0].actions[0].effects = vec![strike_part(vec![
+            Effect::WithAttackTypeAlias {
+                original: AttackType::Dot,
+                regarded_as: AttackType::Insert,
+                effects: vec![Effect::DotAttack {
+                    element: Element::Wind,
+                    ratio: 1.,
+                    target: Target::ContextTarget,
+                }],
+            },
+            Effect::WithAttackTypeAlias {
+                original: AttackType::Pursued,
+                regarded_as: AttackType::Insert,
+                effects: vec![Effect::DerivedDamage {
+                    source: Target::SelfUnit,
+                    amount: Expression::Constant { value: 10. },
+                    final_formula,
+                    target: Target::ContextTarget,
+                }],
+            },
+        ])];
+        reward_follow_up(&mut s);
+        let r = simulate(&s, 0).unwrap();
+        // 主动持续伤害登记一次命中。两笔伤害均分摊，但都不贡献整次攻击的追击奖励。
+        assert_attack(&r, 1., 1.);
+        close(state(&r, OWNER).hp, 980.);
+        close(state(&r, HERO).energy, 22.);
+    }
+}
+
 #[test]
 fn follow_up_reward_requires_a_surviving_counted_hit() {
     for counts_as_hit in [true, false] {
@@ -331,15 +424,7 @@ fn follow_up_reward_requires_a_surviving_counted_hit() {
             if revive {
                 revive_owner(&mut s);
             }
-            s.mechanics.register_trigger(Trigger::new(
-                HERO,
-                BattleEvent::AttackCompleted,
-                vec![Effect::Conditional {
-                    condition: Condition::AttackIncludesFollowUp,
-                    then_effects: vec![reward(50.)],
-                    else_effects: vec![],
-                }],
-            ));
+            reward_follow_up(&mut s);
             let r = simulate(&s, 0).unwrap();
             assert_attack(&r, 1., 1.);
             close(state(&r, OWNER).hp, hp);

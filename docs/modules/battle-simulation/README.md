@@ -388,6 +388,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 攻击收尾与触发次数
 
+`AttackIncludesFollowUp` 在整次攻击中累计已结算的追击。4.8 模拟中，三种直伤公式都按命中前回调结束时的攻击类别和别名判断。后续段取消仍保留前段的追击。主动持续伤害、分摊份额和未计作命中的附伤均不增加追击记录。见[追击收尾合成测试](../../../core/battle/tests/effects/pending_hits.rs)，实机时序待验证。
+
 `AttackCompleted` 监听可通过 `AttackHitBrokenEnemy` 和 `AttackHitDefenseDownEnemy` 查询整次攻击实际命中的敌人。收尾时检查当前击破状态和正值减防，同一次攻击命中多个符合条件的敌人时条件成立一次。
 
 `Effect::Limited` 按来源和键共享额度。`UntilTurnEnd` 在任意自然回合结束后清零，`OwnerTurn` 在来源自己的自然回合开始时清零。两者均覆盖开场和回合外动作。依据 TurnBasedGameData 4.8.0 dde48a738，合成测试见 `core/battle/tests/effects/event_context.rs`，实机时序待验证。

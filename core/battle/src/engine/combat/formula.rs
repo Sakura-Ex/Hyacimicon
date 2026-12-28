@@ -30,7 +30,7 @@ pub(in crate::engine) struct DamageResult {
     pub lucky_multiplier: Option<f64>,
     /// 本次命中是否携带灼烧标记，分摊时传给每个接收者。
     pub burn: bool,
-    /// 按本击计算时的类别和来源判断，等原命中实际结算时记入本组追击。
+    /// 直伤公式计算时的显式追击类别或别名。后续目标的回调可能改变来源状态。
     pub insert_hit: bool,
 }
 
