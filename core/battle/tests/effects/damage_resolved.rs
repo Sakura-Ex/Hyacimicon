@@ -1,4 +1,6 @@
 //! 每次实际伤害结算共享同一份事件读数。
+mod shared;
+
 use crate::common::*;
 use battle_core::{
     elements::{DamageElement, Element, ElementProfile},

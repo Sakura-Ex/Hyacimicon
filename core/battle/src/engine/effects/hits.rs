@@ -112,9 +112,6 @@ impl<F: DamageFormula> State<'_, F> {
             if ADDITIONAL {
                 self.derived_hit(&mut batch, actor, victim, action, hit)?;
             } else {
-                hit.insert_hit = self
-                    .classify_hit(actor.into(), attack_type)
-                    .matches(AttackType::Insert);
                 self.direct_hit(&mut batch, actor.into(), victim, action, hit, credit)?;
             }
         }

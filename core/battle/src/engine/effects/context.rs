@@ -4,7 +4,7 @@ use crate::engine::*;
 /// 结算后的监听读取命中时的类别，此时外层攻击或提供别名的状态可能已结束。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct HitType {
-    original: AttackType,
+    pub(in crate::engine) original: AttackType,
     regarded_as: Option<AttackType>,
     implicit_follow_up: bool,
 }

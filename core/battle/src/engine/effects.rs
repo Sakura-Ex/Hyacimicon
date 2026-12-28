@@ -10,7 +10,7 @@ pub(super) use control::DeathProtection;
 mod health;
 mod hits;
 mod status;
-pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
+pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult, HitType};
 mod events;
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;

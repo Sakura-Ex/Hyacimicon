@@ -659,7 +659,6 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
-                result.insert_hit = insert;
                 if let Some(original) = &mut credit {
                     original.companion = record;
                 }
@@ -773,16 +772,16 @@ impl<F: DamageFormula> State<'_, F> {
         hit: &mut DamageResult,
         mut recalculate: impl FnMut(&mut Self, UnitId, &DamageResult) -> Result<f64, String>,
     ) -> Result<(), String> {
+        // 后续目标的回调可能改变攻击者的别名。分配第一份伤害前固定整次命中的分类。
+        let kind = self.hit_attack_type(source);
+        hit.attack_type = Some(self.classify_hit(source.into(), kind));
         if self.attack.guarded_target == Some(victim)
             && self.attack_snapshot().is_some()
             && self.attack.owner == Some(source)
         {
             return Ok(());
         }
-        if self.barrier_blocks(
-            victim,
-            HitKind::Attack(self.source_attack_type(source.into())),
-        )? {
+        if self.barrier_blocks(victim, HitKind::Attack(kind))? {
             return Ok(());
         }
         let mut shares = self.damage_distribution(source, victim);
@@ -1194,13 +1193,18 @@ impl<F: DamageFormula> State<'_, F> {
         actor: Source,
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        hit: DamageResult,
+        mut hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
+        // 独立伤害和真实伤害直接结算，在此处取得本击的类别。
+        let kind = *hit
+            .attack_type
+            .get_or_insert_with(|| self.classify_hit(actor, self.source_attack_type(actor)));
         // 分摊段可能在后续目标的回调中取消旧命中。只在原命中实际结算时公开。
         if !matches!(origin, DamageOrigin::Shared { .. }) {
             // 只累计本次攻击来源实际结算的直伤和计作命中的附伤。
-            self.attack.insert_hit |= hit.insert_hit
+            self.attack.insert_hit |= kind.original != AttackType::Dot
+                && kind.matches(AttackType::Insert)
                 && self.attack.owner.map(Source::Unit) == Some(actor)
                 && matches!(
                     origin,
@@ -1216,9 +1220,8 @@ impl<F: DamageFormula> State<'_, F> {
         if let DamageOrigin::Direct(Some(credit)) = &origin {
             credit.confirm(self, victim, hit.amount);
         }
-        let kind = self.source_attack_type(actor);
         let (mut report, broken) =
-            self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
+            self.apply_damage(HitKind::Attack(kind.original), actor, victim, action, hit)?;
         match origin {
             DamageOrigin::Direct(_) => {}
             DamageOrigin::Shared { .. } => {
@@ -1541,10 +1544,6 @@ impl<F: DamageFormula> State<'_, F> {
             false
         };
         self.mark_reporter_hit(actor, victim, action)?;
-        let attack_type = match kind {
-            HitKind::Attack(kind) => Some(self.classify_hit(actor, kind)),
-            HitKind::Break | HitKind::BreakDot | HitKind::SuperBreak => None,
-        };
         Ok((
             DamageReport {
                 target_total,
@@ -1568,7 +1567,7 @@ impl<F: DamageFormula> State<'_, F> {
                 lethal: died,
                 critical: hit.critical,
                 lucky: hit.lucky_multiplier.is_some(),
-                attack_type,
+                attack_type: hit.attack_type,
             },
             broken,
         ))
