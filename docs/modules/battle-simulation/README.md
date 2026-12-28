@@ -338,7 +338,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 逐命中条件
 
-独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。监听器能读取触发命中的别名。即使攻击者相同，监听器另起攻击时也只沿用监听器内部声明的 `WithAttackTypeAlias`。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。隐式追击中的即时持续伤害在命中前后均按持续伤害判定。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)。
+独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。监听器能读取触发命中的别名。即使攻击者相同，监听器另起攻击时也只沿用监听器内部声明的 `WithAttackTypeAlias`。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。即时持续伤害在 `BeforeDotHit`、`BeforeDamage` 与 `DamageResolved` 均按持续伤害和本击显式别名判定。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)。
 
 建场会校验每个命中表达式，包括短路分支。`SelfUnit` 是攻击者，`ContextTarget` 是本次受击者。条件可组合 All、Any、Not、Compare、Slowed、HasDot 和 HasModifierGroup。数值支持生命、能量、弱点数、速度、暴击伤害与命中字段。满能量需要同时检查上限大于零和当前值达到上限。参见 [条件组合与非法读取测试](../../../core/battle/tests/fields.rs) 和 [持续伤害测试](../../../core/battle/tests/combat/dots.rs)。
 
@@ -386,7 +386,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 单属性抗性、隐藏弱点与韧性上限
 
-4.8 TurnBasedGameData（dde48a73）中，IceResistanceDelta 对应 `Property::ElementResistanceDelta(Element::Ice)`，随通用抗性叠加。SecretList 可用 `Effect::SetHiddenWeakness` 设置单个隐藏属性。指定 `Target::AbilityTarget` 时，即使动作只设置隐藏弱点，也可以手动选择主目标。目标受到相应属性伤害或相应属性削韧时向观测公开，原有自然弱点和植入弱点继续保留。直接伤害的三种公式、即时持续伤害、引爆和独立击破均按本次命中的属性判断。传入 None 或换阶段时清除。
+4.8 TurnBasedGameData（dde48a73）中，IceResistanceDelta 对应 `Property::ElementResistanceDelta(Element::Ice)`，随通用抗性叠加。SecretList 可用 `Effect::SetHiddenWeakness` 设置单个隐藏属性。指定 `Target::AbilityTarget` 时，即使动作只设置隐藏弱点，也可以手动选择主目标。目标受到相应属性伤害或相应属性削韧时向观测公开，原有自然弱点和植入弱点继续保留。直接伤害的三种公式、即时持续伤害、引爆和独立击破均按本次命中的属性判断。本击计算时计入匹配的隐藏弱点，实际命中或有效削韧才公开。回调取消的命中保留隐藏状态。传入 None 或换阶段时清除。
 
 MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高上限保留当前值，降低时截断。需要同时补韧时另用 `ResetToughness`，由重置操作发送恢复事件。合成面板测试见 `tests/combat/elemental_break.rs`。
 

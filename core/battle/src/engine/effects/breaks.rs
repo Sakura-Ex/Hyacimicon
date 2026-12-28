@@ -234,9 +234,6 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[recipient.index()].alive() {
                 continue;
             }
-            if let Some((element, _)) = profile {
-                self.reveal_weakness(recipient, element);
-            }
             let before = self.units[recipient.index()].toughness;
             let maximum = if let Some((element, _)) = profile {
                 self.checked_gauge(recipient, before, element.name())?
@@ -251,7 +248,9 @@ impl<F: DamageFormula> State<'_, F> {
             let reduction = if forced {
                 before
             } else {
-                self.effective_reduction(actor, recipient, amount, mode, broken)?
+                self.with_hit_weakness(recipient, profile.map(|(element, _)| element), |state| {
+                    state.effective_reduction(actor, recipient, amount, mode, broken)
+                })?
             };
             // 转化取本段可削韧量。锁韧与剩余韧性只限制实际扣除量，击破当段也仅转化一次。
             let conversion = if broken || before > 0. {
@@ -289,6 +288,9 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.units[actor.index()].ally != unit.ally
                     && self.attack.is_current(actor, self.event_depth);
                 let record_loss = |state: &mut Self| -> Result<(), String> {
+                    if let Some((element, _)) = profile {
+                        state.reveal_weakness(recipient, element);
+                    }
                     if count_loss {
                         let total = if let Some(snapshot) = &mut state.attack.snapshot {
                             &mut snapshot.toughness_loss
@@ -821,9 +823,12 @@ impl<F: DamageFormula> State<'_, F> {
                 base,
                 BreakPhase::Periodic,
             )?;
-            if element.supports_dot() && !self.before_dot_hit(actor.into(), victim, id.into())? {
+            if element.supports_dot()
+                && !self.before_dot_hit(actor.into(), victim, id.into(), None)?
+            {
                 break;
             }
+            self.reveal_weakness(victim, element);
             let (mut report, broken) = self.apply_damage(
                 if element.supports_dot() {
                     HitKind::BreakDot

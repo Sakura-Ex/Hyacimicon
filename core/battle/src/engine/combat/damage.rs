@@ -66,6 +66,24 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    /// 本击的加成与削韧判定计入匹配的隐藏弱点。只读计算结束后恢复可见性，
+    /// 让后续回调和同段其他目标看到已经结算的命中。
+    pub(in crate::engine) fn with_hit_weakness<T>(
+        &mut self,
+        victim: UnitId,
+        element: Option<Element>,
+        read: impl FnOnce(&Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let Some(element) = element else {
+            return read(self);
+        };
+        let previous = self.units[victim.index()].secret_weakness;
+        self.reveal_weakness(victim, element);
+        let result = read(self);
+        self.units[victim.index()].secret_weakness = previous;
+        result
+    }
+
     /// 独立于选敌通知，保留每段与每个目标。嵌套结算切换生命后放弃原命中。
     pub(in crate::engine) fn before_damage_roll(
         &mut self,
@@ -318,9 +336,6 @@ impl<F: DamageFormula> State<'_, F> {
                         self.offer_attack_guard(actor, action, victim)?;
                     }
                 }
-                if let Some(element) = self.damage_context.element {
-                    self.reveal_weakness(victim, element);
-                }
                 let attack_type = self.hit_attack_type(actor);
                 if !self.before_damage_roll(actor, victim, action, Some(attack_type), ADDITIONAL)? {
                     continue;
@@ -387,30 +402,44 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let ultimate = attack_type.matches_attack_type(regarded, AttackType::Ultimate);
                 let insert = attack_type.matches_attack_type(regarded, AttackType::Insert);
-                attacker.damage_bonus +=
-                    modifiers.conditional_damage_bonus(|property| match property {
-                        Property::DamageBonusAgainstDot(element) => {
-                            self.units[victim.index()].modifiers.has_dot(element)
+                let bonus =
+                    self.with_hit_weakness(victim, self.damage_context.element, |state| {
+                        let modifiers = &state.units[actor.index()].modifiers;
+                        attacker.damage_bonus +=
+                            modifiers.conditional_damage_bonus(|property| match property {
+                                Property::DamageBonusAgainstDot(element) => {
+                                    state.units[victim.index()].modifiers.has_dot(element)
+                                }
+                                Property::DamageBonusAtWeaknessCount { minimum } => {
+                                    state.weakness_count(victim) >= u32::from(minimum)
+                                }
+                                Property::DamageBonusAgainstWeakness(element) => {
+                                    let natural = state
+                                        .input
+                                        .mechanics
+                                        .natural_weaknesses
+                                        .get(&victim_id)
+                                        .map_or(&[][..], Vec::as_slice);
+                                    state.weakness_override(victim).is_some()
+                                        || state.matches_weakness(victim, element, natural)
+                                }
+                                _ => false,
+                            })?;
+                        let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
+                        if ignore != 0. {
+                            attacker.defense_ignore +=
+                                ignore * f64::from(state.weakness_count(victim));
                         }
-                        Property::DamageBonusAtWeaknessCount { minimum } => {
-                            self.weakness_count(victim) >= u32::from(minimum)
-                        }
-                        Property::DamageBonusAgainstWeakness(element) => {
-                            let natural = self
-                                .input
-                                .mechanics
-                                .natural_weaknesses
-                                .get(&victim_id)
-                                .map_or(&[][..], Vec::as_slice);
-                            self.weakness_override(victim).is_some()
-                                || self.matches_weakness(victim, element, natural)
-                        }
-                        _ => false,
+                        state.hit_bonuses(
+                            actor,
+                            victim,
+                            attack_type,
+                            direct_action,
+                            regarded,
+                            state.damage_context.element,
+                        )
                     })?;
-                let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
-                if ignore != 0. {
-                    attacker.defense_ignore += ignore * f64::from(self.weakness_count(victim));
-                }
+                let modifiers = &self.units[actor.index()].modifiers;
                 if can_crit {
                     let bonus = modifiers.delta(Property::CritRateAgainstDebuffed)?;
                     if bonus != 0. && self.debuff_count(victim) > 0 {
@@ -430,14 +459,6 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
                 }
-                let bonus = self.hit_bonuses(
-                    actor,
-                    victim,
-                    attack_type,
-                    direct_action,
-                    regarded,
-                    self.damage_context.element,
-                )?;
                 attacker.defense_ignore += bonus.defense_ignore;
                 attacker.damage_bonus += bonus.damage;
                 if can_crit {
@@ -1020,6 +1041,7 @@ impl<F: DamageFormula> State<'_, F> {
         source: Source,
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
+        kind: Option<AttackType>,
     ) -> Result<bool, String> {
         let event = BattleEvent::BeforeDotHit;
         if !self.listeners.observes(event) {
@@ -1034,7 +1056,12 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(source),
                 target: Some(victim),
-                change: EventResult::None,
+                // 技能持续伤害保留原类别及别名，击破持续伤害沿用击破分类。
+                change: EventResult::PendingDamage {
+                    snapshot: None,
+                    kind: kind.map(|k| self.classify_hit(source, k)),
+                    additional: false,
+                },
             },
         )?;
         Ok(life.is_current(self))
@@ -1048,6 +1075,12 @@ impl<F: DamageFormula> State<'_, F> {
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(EventContext, Vec<shield::Layer>), String> {
+        // 分摊段可能在后续目标的回调中取消旧命中。只在原命中实际结算时公开。
+        if !matches!(origin, DamageOrigin::Shared { .. }) {
+            if let Some(element) = self.damage_context.element {
+                self.reveal_weakness(victim, element);
+            }
+        }
         let kind = self.source_attack_type(actor);
         let (mut report, broken) =
             self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
@@ -1083,10 +1116,19 @@ impl<F: DamageFormula> State<'_, F> {
         phase: super::BreakPhase,
     ) -> Result<f64, String> {
         use super::BreakPhase;
-        // 初次击破已在削韧前揭示弱点，独立击破和后续伤害按本次元素判断。
-        if !matches!(phase, BreakPhase::Initial) {
+        // 初次击破随实际削韧公开，击破持续伤害还要等扣血前的回调通过。
+        if matches!(phase, BreakPhase::Additional | BreakPhase::Super(_)) {
             self.reveal_weakness(victim, element);
         }
+        let periodic = matches!(phase, BreakPhase::Periodic) && element.supports_dot();
+        let dot_ignore = if periodic {
+            self.with_hit_weakness(victim, Some(element), |state| {
+                state.hit_bonuses(actor, victim, AttackType::Dot, None, None, Some(element))
+            })?
+            .defense_ignore
+        } else {
+            0.
+        };
         let unit = &self.units[victim.index()];
         let (kind, broken, retention) = match phase {
             BreakPhase::Initial => (HitKind::Break, true, 1.),
@@ -1111,7 +1153,6 @@ impl<F: DamageFormula> State<'_, F> {
                 .source_delta(Property::BreakVulnerabilityFromSource, actor)
             + pair_bonus
             + self.total(actor, Attribute::OutgoingVulnerability)?;
-        let periodic = matches!(phase, BreakPhase::Periodic) && element.supports_dot();
         if periodic {
             vulnerability += self.dot_vulnerability(victim)?;
         }
@@ -1127,12 +1168,7 @@ impl<F: DamageFormula> State<'_, F> {
                 + self.units[actor.index()]
                     .modifiers
                     .delta(Property::BreakDefenseIgnore)?
-                + if periodic {
-                    self.hit_bonuses(actor, victim, AttackType::Dot, None, None, Some(element))?
-                        .defense_ignore
-                } else {
-                    0.
-                },
+                + dot_ignore,
             resistance: self.resistance(victim, resistance, Some(element))?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: if matches!(phase, BreakPhase::Super(_)) {

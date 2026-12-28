@@ -188,7 +188,6 @@ impl<F: DamageFormula> State<'_, F> {
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.reveal_weakness(victim, dot.element);
         if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
             return Ok(());
         }
@@ -218,14 +217,16 @@ impl<F: DamageFormula> State<'_, F> {
             }
         };
         let base = finite(base, "stacked DOT damage")?;
-        let calculate = |state: &mut Self, victim| {
+        let calculate = |state: &mut Self, target| {
             let Some(attacker) = &dot.attacker else {
                 return Ok(DamageResult::plain(base));
             };
-            let (input, retention) = state.dot_input(victim, dot, attacker, base)?;
+            let (input, retention) = state.with_hit_weakness(victim, Some(dot.element), |s| {
+                s.dot_input(target, dot, attacker, base)
+            })?;
             state.calculate_damage(HitContext {
                 actor: dot.source,
-                victim,
+                victim: target,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),
                 direct_action: None,
@@ -238,7 +239,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut hit = calculate(self, victim)?;
         hit.burn = tick.burn;
         // 分摊前确认前置事件没有结束当前生命，避免旧伤害流入新生命或分摊者。
-        if !self.before_dot_hit(source.into(), victim, id)? {
+        if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))? {
             return Ok(());
         }
         self.with_damage_context(
@@ -366,10 +367,8 @@ impl<F: DamageFormula> State<'_, F> {
             let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial) else {
                 continue;
             };
-            let element = dot.element;
             let source = dot.source;
             let mut batch = self.damage_batch(&[victim]);
-            self.reveal_weakness(victim, element);
             if !self.before_damage_roll(source, victim, id.into(), Some(AttackType::Dot), false)? {
                 return Ok(());
             }

@@ -627,6 +627,22 @@ fn ice_profiles(s: &mut Scenario) {
     }
 }
 
+fn hide_weakness(target: Target, element: Element) -> Effect {
+    Effect::SetHiddenWeakness {
+        target,
+        element: Some(element),
+    }
+}
+
+fn visible_weakness(result: &BattleResult, id: UnitId, element: Element) -> bool {
+    state(result, id)
+        .weaknesses
+        .as_ref()
+        .unwrap()
+        .all
+        .contains(&element)
+}
+
 #[test]
 fn matching_element_reveals_hidden_weakness_across_damage_formulas_and_dots() {
     let target = Target::AllEnemies;
@@ -702,22 +718,137 @@ fn matching_element_reveals_hidden_weakness_across_damage_formulas_and_dots() {
                 }],
             ));
         }
-        for hidden in [element, Element::Wind] {
-            s.allies[0].actions[0].effects = vec![
-                Effect::SetHiddenWeakness {
-                    element: Some(hidden),
-                    target,
-                },
-                hit.clone(),
-            ];
+        for (hidden, cancel) in [(element, false), (Element::Wind, false), (element, true)] {
+            let mut s = s.clone();
+            if cancel {
+                s.waves[0][0].revival = Some(Revival {
+                    charges: 1,
+                    hp_fraction: 0.5,
+                    av_penalty: 0.,
+                });
+                s.mechanics.register_trigger(Trigger {
+                    uses: 1,
+                    ..listen(BattleEvent::BeforeDamage, vec![empty_target_hp()])
+                });
+            }
+            s.allies[0].actions[0].effects = vec![hide_weakness(target, hidden), hit.clone()];
             let r = simulate(&s, 1).unwrap();
             let enemy = state(&r, UnitId(1));
-            close(enemy.hp, 990.);
+            close(enemy.hp, if cancel { 500. } else { 990. });
             let weaknesses = enemy.weaknesses.as_ref().unwrap();
-            assert_eq!(weaknesses.all.contains(&hidden), hidden == element);
+            assert_eq!(
+                weaknesses.all.contains(&hidden),
+                !cancel && hidden == element,
+                "{hit:?}"
+            );
             assert!(weaknesses.natural.contains(&Element::Ice));
         }
     }
+}
+
+#[test]
+fn removed_dot_reveals_hidden_weakness_only_if_a_nested_hit_lands() {
+    use battle_core::modifiers::Property;
+
+    let target = Target::AllEnemies;
+    let element = Element::Fire;
+    let mut s = scene(vec![]);
+    install_profiles(&mut s);
+    s.mechanics
+        .natural_weaknesses
+        .insert(UnitId(1), vec![Element::Ice]);
+    let dot = timed_status(
+        &mut s,
+        "fire",
+        StatusKind::Debuff,
+        2,
+        &[Property::BaseDamageDot(element)],
+        None,
+        target,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/fire")
+        .unwrap()
+        .lifetime
+        .as_mut()
+        .unwrap()
+        .event = BattleEvent::NormalTurnStartEnd;
+    s.allies[0].actions[0].effects = vec![
+        dot,
+        hide_weakness(target, element),
+        Effect::Detonate {
+            target,
+            element: None,
+            ratio: 1.,
+        },
+    ];
+    for nested in [false, true] {
+        let mut scene = s.clone();
+        let mut effects = vec![Effect::RemoveDots { target }];
+        if nested {
+            effects.push(Effect::InstantDot {
+                element,
+                ratio: 1.,
+                target,
+            });
+        }
+        scene.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..listen(BattleEvent::BeforeDamage, effects)
+        });
+        let r = simulate(&scene, 1).unwrap();
+        let enemy = state(&r, UnitId(1));
+        assert!(enemy.modifiers.is_empty());
+        close(enemy.hp, if nested { 990. } else { 1000. });
+        assert_eq!(visible_weakness(&r, UnitId(1), element), nested);
+    }
+}
+
+#[test]
+fn revealing_hit_uses_the_weakness_and_publishes_it_before_damage_resolved() {
+    use battle_core::modifiers::Property;
+
+    let hide = hide_weakness(Target::AllEnemies, Element::Ice);
+    let mut s = scene(vec![]);
+    ice_profiles(&mut s);
+    s.mechanics
+        .natural_weaknesses
+        .insert(UnitId(1), vec![Element::Fire]);
+    let bonus = timed_status(
+        &mut s,
+        "weak",
+        StatusKind::Buff,
+        2,
+        &[Property::DamageBonusAgainstWeakness(Element::Ice)],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.allies[0].actions[0].effects = vec![bonus, hide.clone(), ice_follow_up()];
+    for (event, amount) in [
+        (BattleEvent::BeforeDamage, 1.),
+        (BattleEvent::DamageResolved, 2.),
+    ] {
+        s.mechanics.register_trigger(listen(
+            event,
+            vec![Effect::Conditional {
+                condition: Condition::MatchesSourceWeakness {
+                    target: Target::EventTarget,
+                },
+                then_effects: vec![reward(amount)],
+                else_effects: vec![],
+            }],
+        ));
+    }
+    // 结算回调重新隐藏同属性，外层命中结束时应保留这次写入。
+    s.mechanics
+        .register_trigger(listen(BattleEvent::DamageResolved, vec![hide]));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).energy, 2.);
+    close(state(&r, UnitId(1)).hp, 920.);
+    assert!(!visible_weakness(&r, UnitId(1), Element::Ice));
 }
 
 #[test]
@@ -907,6 +1038,7 @@ fn owner_revival_cancels_pending_super_break_or_burn_on_the_part() {
     let target = Target::ContextTarget;
     let part = UnitId(2);
     let mut s = strike_part(vec![
+        hide_weakness(target, Element::Fire),
         Effect::ElementalToughness {
             amount: 10.,
             element: Element::Fire,
@@ -931,7 +1063,7 @@ fn owner_revival_cancels_pending_super_break_or_burn_on_the_part() {
     s.mechanics.max_toughness.insert(part, 10.);
     s.mechanics
         .natural_weaknesses
-        .insert(part, vec![Element::Fire]);
+        .insert(part, vec![Element::Ice]);
     let early = timed_status(
         &mut s,
         "early",
@@ -948,12 +1080,25 @@ fn owner_revival_cancels_pending_super_break_or_burn_on_the_part() {
         vec![early],
     ));
 
+    // 仅在击破成功并开始引爆时重新隐藏，分别检查首次削韧和后续灼烧。
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BeforeBurnDamage,
+        vec![hide_weakness(Target::EventTarget, Element::Fire)],
+    ));
+
     // 无中断时，击破 150、提前转化 100、引爆灼烧 100。引爆前复活保留前两笔结算。
-    close(state(&simulate(&s, 0).unwrap(), part).hp, 650.);
+    let control = simulate(&s, 0).unwrap();
+    close(state(&control, part).hp, 650.);
+    assert!(visible_weakness(&control, part, Element::Fire));
     let cancelled = revive_on_part_hit(s.clone(), BattleEvent::BeforeDamage, 0.);
     close(state(&cancelled, part).toughness, 10.);
-    let burned = revive_on_part_hit(s, BattleEvent::BeforeBurnDamage, 2.);
-    close(state(&burned, part).toughness, 0.);
+    assert!(!visible_weakness(&cancelled, part, Element::Fire));
+    for event in [BattleEvent::BeforeBurnDamage, BattleEvent::BeforeDotHit] {
+        let burned = revive_on_part_hit(s.clone(), event, 2.);
+        close(state(&burned, part).toughness, 0.);
+        assert!(!visible_weakness(&burned, part, Element::Fire));
+    }
 }
 
 #[test]
@@ -965,6 +1110,12 @@ fn later_before_damage_cancels_staged_part_dot_and_its_share_on_owner_revival() 
         ratio: 1.,
         target: Target::AllEnemies,
     });
+    s.mechanics
+        .natural_weaknesses
+        .insert(part, vec![Element::Ice]);
+    s.allies[0].actions[0]
+        .effects
+        .insert(0, hide_weakness(Target::AllEnemies, Element::Fire));
     war_buff(&mut s, "share", &[]);
     s.mechanics.damage_shares.insert("share".into(), 0.5);
     s.mechanics.register_trigger(Trigger::new(
@@ -994,6 +1145,7 @@ fn later_before_damage_cancels_staged_part_dot_and_its_share_on_owner_revival() 
     let control = simulate(&s, 0).unwrap();
     close(state(&control, owner).hp, 980.);
     close(state(&control, UnitId(0)).energy, 1.);
+    assert!(visible_weakness(&control, part, Element::Fire));
     s.mechanics.register_trigger(Trigger {
         owner: owner.into(),
         ..listen(
@@ -1007,6 +1159,7 @@ fn later_before_damage_cancels_staged_part_dot_and_its_share_on_owner_revival() 
     assert_eq!(state(&r, owner).revivals_left, 0);
     close(state(&r, owner).hp, 500.);
     close(state(&r, part).hp, 500.);
+    assert!(!visible_weakness(&r, part, Element::Fire));
 }
 
 #[test]
@@ -1125,25 +1278,22 @@ fn instant_dot_inside_implicit_follow_up_keeps_its_own_hit_type() {
     }]);
     s.max_actions = 2;
     install_profiles(&mut s);
+    let dot = Effect::InstantDot {
+        element: Element::Fire,
+        ratio: 1.,
+        target: Target::AllEnemies,
+    };
     s.allies[0].actions.push(Action {
         kind: ActionKind::FollowUp,
-        ..action(
-            "chase",
-            vec![
-                damage(5., Target::AllEnemies),
-                Effect::InstantDot {
-                    element: Element::Fire,
-                    ratio: 1.,
-                    target: Target::AllEnemies,
-                },
-            ],
-        )
+        ..action("chase", vec![damage(5., Target::AllEnemies), dot.clone()])
     });
     for (event, amount) in [
         (BattleEvent::BeforeDamage, 1.),
-        (BattleEvent::DamageResolved, 10.),
+        (BattleEvent::BeforeDotHit, 2.),
+        (BattleEvent::DamageResolved, 4.),
     ] {
-        s.mechanics.register_trigger(listen(
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
             event,
             vec![Effect::Conditional {
                 condition: Condition::IncomingFollowUp,
@@ -1163,8 +1313,23 @@ fn instant_dot_inside_implicit_follow_up_keeps_its_own_hit_type() {
     }
     let r = simulate(&s, 1).unwrap();
     close(state(&r, UnitId(1)).hp, 985.);
-    close(state(&r, UnitId(0)).energy, 11.);
-    close(state(&r, UnitId(1)).energy, 11.);
+    close(state(&r, UnitId(0)).energy, 5.);
+    close(state(&r, UnitId(1)).energy, 7.);
+
+    // 普通动作中显式指定的别名也应在三个事件中生效，作用域结束后恢复原类别。
+    s.allies[0].actions[0].effects = vec![
+        Effect::WithAttackTypeAlias {
+            original: AttackType::Dot,
+            regarded_as: AttackType::Insert,
+            effects: vec![dot.clone()],
+        },
+        dot,
+    ];
+    s.max_actions = 1;
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 980.);
+    close(state(&r, UnitId(0)).energy, 7.);
+    close(state(&r, UnitId(1)).energy, 7.);
 }
 
 #[test]
