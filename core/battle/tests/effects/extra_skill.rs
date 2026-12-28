@@ -336,3 +336,159 @@ fn draws_after_refill_and_rejects_a_dead_or_locked_recorded_target() {
         close(state(&r, UnitId(0)).energy, 60.);
     }
 }
+
+#[test]
+fn extra_skill_copies_keep_both_flags_and_terminate_without_consuming_the_budget() {
+    for limit in [14, 40] {
+        let mut s = scene(1);
+        s.max_actions = limit;
+        s.mechanics.dynamic_values.insert(
+            UnitId(0),
+            ["copies", "extra", "payments", "both"]
+                .map(|key| (key.into(), 0.))
+                .into(),
+        );
+        s.mechanics.triggers.extend([
+            hook(BattleEvent::BeforeActionCopy, vec![Effect::CopyAction]),
+            hook(BattleEvent::SkillPointsSpent, vec![count("payments")]),
+            hook(
+                BattleEvent::ActionEnd,
+                vec![
+                    count_if(Condition::CopiedAction, "copies"),
+                    count_if(Condition::ExtraSkill, "extra"),
+                    count_if(
+                        Condition::All {
+                            conditions: vec![Condition::ExtraSkill, Condition::CopiedAction],
+                        },
+                        "both",
+                    ),
+                ],
+            ),
+        ]);
+        let r = simulate(&s, 42).unwrap();
+        // 普通战技和它的副本各请求一次额外战技，额外战技本身仍能被复制。
+        assert_eq!(r.actions, 6);
+        assert_eq!(r.termination, Termination::AvBudgetExhausted);
+        assert_eq!(r.ally_skill_points, 0);
+        close(state(&r, UnitId(1)).hp, 958.);
+        let v = &state(&r, UnitId(0)).dynamic_values;
+        for (key, n) in [
+            ("copies", 3.),
+            ("extra", 4.),
+            ("payments", 1.),
+            ("both", 2.),
+        ] {
+            close(v[&key.into()], n);
+        }
+    }
+}
+
+#[test]
+fn an_opted_in_extra_skill_copy_can_schedule_exactly_one_more_generation() {
+    for (points, expected, copied_extras, hp) in [(0, 5, 2., 962.), (1, 10, 4., 930.)] {
+        let mut s = scene(points);
+        s.max_actions = 50;
+        s.mechanics
+            .dynamic_values
+            .insert(UnitId(0), [("copied_extras".into(), 0.)].into());
+        s.mechanics.triggers.extend([
+            Trigger {
+                action: Some("skill".into()),
+                ..hook(BattleEvent::BeforeActionCopy, vec![Effect::CopyAction])
+            },
+            hook(
+                BattleEvent::BeforeSkillUse,
+                vec![
+                    Effect::RequestExtraSkillFromCopy,
+                    Effect::RequestExtraSkillFromCopy,
+                ],
+            ),
+            hook(
+                BattleEvent::ActionEnd,
+                vec![count_if(
+                    Condition::All {
+                        conditions: vec![Condition::ExtraSkill, Condition::CopiedAction],
+                    },
+                    "copied_extras",
+                )],
+            ),
+        ]);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, expected);
+        assert_eq!(r.termination, Termination::AvBudgetExhausted);
+        assert_eq!(r.ally_skill_points, 0);
+        close(state(&r, UnitId(1)).hp, hp);
+        close(
+            state(&r, UnitId(0)).dynamic_values[&"copied_extras".into()],
+            copied_extras,
+        );
+    }
+}
+
+#[test]
+fn a_party_choice_queues_one_extra_skill_on_the_selected_ally() {
+    use battle_core::{
+        decision::DecisionPoint,
+        engine::{BattleSession, BattleStep},
+    };
+    let user = UnitId(0);
+    let recipient = UnitId(1);
+    let mut s = scenario(
+        vec![unit(user, 100.), unit(recipient, 1.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_av = 105.;
+    s.max_actions = 5;
+    s.ally_skill_points.initial = 0;
+    let repeat = request(Some("aid"), Target::ContextTarget);
+    s.allies[0].actions = vec![
+        action(
+            "assign",
+            vec![Effect::ChoosePartyMember {
+                effects: vec![repeat.clone()],
+            }],
+        ),
+        Action {
+            kind: ActionKind::Skill,
+            sp_cost: 1,
+            ..action(
+                "aid",
+                vec![
+                    Effect::Energy {
+                        target: Target::AbilityTarget,
+                        amount: 7.,
+                    },
+                    Effect::WithTargets {
+                        selection: TargetSelection::new(TargetSide::Friendly),
+                        effects: vec![repeat],
+                    },
+                ],
+            )
+        },
+    ];
+    s.mechanics
+        .ally_target_actions
+        .insert(user, ["aid".into()].into());
+    let mut b = BattleSession::new(&s, 42).unwrap();
+    let mut selections = 0;
+    while let BattleStep::Decision(d) = b.advance().unwrap() {
+        let id = d.id;
+        match d.point {
+            DecisionPoint::Insert => b.submit(id, None).unwrap(),
+            DecisionPoint::NormalTurn => {
+                let op = d.legal[0].clone();
+                b.submit(id, Some(op)).unwrap();
+            }
+            DecisionPoint::SegmentTarget => {
+                selections += 1;
+                let op = d.legal[0].clone();
+                b.submit_targeted(id, op, recipient).unwrap();
+            }
+            DecisionPoint::ExtraTurn => panic!("extra skill opened an extra turn"),
+        }
+    }
+    let r = b.into_result().unwrap();
+    assert_eq!((selections, r.actions, r.ally_skill_points), (1, 2, 0));
+    close(state(&r, user).energy, 0.);
+    close(state(&r, recipient).energy, 7.);
+}

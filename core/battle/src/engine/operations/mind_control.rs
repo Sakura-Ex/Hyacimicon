@@ -253,7 +253,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.draw_target(owner, id.into(), candidates, rng::TargetDraw::UniformEnemy)?
             }
         };
-        self.with_bound_target(Some(target), |state| state.apply_control_status(owner, key))?;
+        self.with_bound_target(Some(target), |state| {
+            state.apply_bound_modifier(owner, key, Target::AbilityTarget)
+        })?;
         if mutual
             && self.controlled_by(target, owner, mutual_id)
             && self.allows_advance(owner, Some(target))

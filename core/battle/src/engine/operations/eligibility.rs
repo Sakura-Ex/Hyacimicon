@@ -89,9 +89,8 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             return None;
         }
         let source = self.taunt_source()?;
-        (state.primary_rule_matches(actor, id, source)
-            && targets::bound_enemy_hit(&action.effects, 0, false))
-        .then_some(source)
+        (state.primary_rule_matches(actor, id, source) && state.selection(actor, id).targets.taunt)
+            .then_some(source)
     }
 }
 
@@ -100,7 +99,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let kind = self
             .current_action
             .filter(|a| a.actor == actor)
-            .map(|a| a.kind);
+            .map(|a| a.kind)
+            .or_else(|| (self.preparing == Some(actor)).then_some(ActionKind::Skill));
         self.target_query(actor, kind)
     }
 

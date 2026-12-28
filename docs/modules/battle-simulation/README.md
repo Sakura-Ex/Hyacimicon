@@ -172,6 +172,16 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 绑定表随战斗分支共享。引擎按借用切片的地址与长度定位不可变声明，表内保存动作或修饰器编号。地址仅在借用期内使用，不参与排序、序列化和回放。运行期间新建或复制的声明仍按名称解析。
 
+### 预备输入、动作复制和额外战技
+
+在普通战技的效果列表首位填写 `PrepareSkill`，设置每回合上限 `max_uses_per_turn`。每次选择按当前战技阵列绑定目标、付费并执行剩余效果，然后回到同一回合选招。免耗和返还也计一次。自然回合、嵌套的额外回合和分支分别保存次数。动作自身回能和回点填零，收益由效果声明。`count_free_sp` 开启时，免耗仍按标价通知消耗监听，`TurnRosterSpentAtLeast` 始终使用本方实付额。准备输入不占行动次数，动作开始与复制窗口留给最终施放。见[预备输入测试](../../../core/battle/tests/session/preparation.rs)。
+
+对敌普攻和战技在绑定目标后派发 `BeforeActionCopy`。在该事件中使用 `CopyAction`，多个请求合并为一个先行副本。`BattleProfile::audiences` 显式指定自身、队友或全队时，附带的对敌伤害也沿用该分类。没有身份配置时可用 `Mechanics::self_target_actions` 声明自身指向的动作。副本和原动作各占一次行动，各自结算收益，只有原动作付费。副本按效果中的选择器完成后续分段，原动作保留手动和自动选人窗口。两次施放前分别复查行动额度、权限、动作表和当前阵列，原动作还要能支付费用。见[复制与重选测试](../../../core/battle/tests/effects/action_copy.rs)。
+
+`Condition::CopiedAction` 和 `Condition::ExtraSkill` 可以同时成立。对敌额外战技的副本可用 `RequestExtraSkillFromCopy` 再申请一次同名战技，派生战技的副本到此为止。指定队友的战技通过 `RequestKind::ExtraSkill` 和 `Target::ContextTarget` 绑定当前选中的队友。见[额外战技测试](../../../core/battle/tests/effects/extra_skill.rs)。
+
+`RequestExtraTurnOrSave` 按指定优先级排队。出队时本人存活但无法行动或没有可选敌人，改为叠加一层指定状态。变身期间，暂离者可通过自身效果更新状态和能量。归队并回写资源后，以原持有者为主体派发 `FormExit`。见[额外回合与归队测试](../../../core/battle/tests/session/extra_turn.rs)。以上行为由合成场景验证，具体游戏版本的触发条件由装配方提供。
+
 ### 状态监听单位事件
 
 `BuffApplied` 和 `DebuffApplied` 以接收者为事件主体和目标，以本次施加者为来源。`AppliedModifier` 和 `AppliedModifierGroup` 可以匹配本次写入的状态。按 Buff 登记的状态每次成功施加或刷新派发一次 `BuffApplied`，包括 `ExtendBySource` 续期。回调按更新后的速度选人。逐个施加全队增益时跳过先前回调已收回的忆灵。`AddModifierStacks` 直接加层时，每个确实增加层数的目标派发一次。满层、状态缺失和同步副本跳过。参见[状态事件测试](../../../core/battle/tests/effects/status_events.rs)。

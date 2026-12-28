@@ -8,7 +8,7 @@ mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
-pub(super) use targets::Targets;
+pub(super) use targets::{EnemyTargets, Targets};
 
 use super::observation::DecisionBuffers;
 use super::*;
@@ -24,25 +24,41 @@ pub(super) enum CastMode {
     UntargetedDeathRattle,
     ExtraTurn(Option<u8>),
     FreeUltimate,
-    ExtraSkill,
+    ExtraSkill {
+        copy_can_repeat: bool,
+    },
+    Copy,
 }
 
 impl CastMode {
+    pub(super) fn is_extra_skill(self) -> bool {
+        matches!(self, Self::ExtraSkill { .. })
+    }
+
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
             Self::UntargetedDeathRattle
             | Self::FreeUltimate
-            | Self::ExtraSkill
+            | Self::Copy
+            | Self::ExtraSkill { .. }
             | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyState {
+    Original,
+    Requested,
+    Copied,
+}
+
 /// 嵌套攻击和监听器可以改变攻击来源，完整动作仍归原施放者。
 #[derive(Clone, Copy)]
 pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
+    copy: CopyState,
     actor: UnitId,
     by_summon: bool,
     profile: profiles::ActionProfile,
@@ -51,6 +67,20 @@ pub(super) struct ActiveAction<'a> {
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
     pub(super) definition: &'a Action,
+}
+
+impl ActiveAction<'_> {
+    pub(super) fn is_copy(&self) -> bool {
+        self.copy == CopyState::Copied
+    }
+
+    fn payment_mode(&self) -> CastMode {
+        if self.is_copy() {
+            CastMode::Copy
+        } else {
+            self.mode
+        }
+    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -115,69 +145,6 @@ fn next_turn_selection(effects: &[Effect]) -> Option<usize> {
             Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
         )
     })
-}
-
-/// 群攻可以直接命中全体，也可以先选中全体再逐个结算。
-fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
-    use Target::AllEnemies;
-    depth < 64
-        && effects.iter().any(|effect| match effect {
-            Effect::Damage {
-                target: AllEnemies, ..
-            }
-            | Effect::FormulaDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::TraitDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::ElementalDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::DynamicDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::DynamicElementalDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::DerivedDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::AdditionalDamage {
-                target: AllEnemies, ..
-            }
-            | Effect::WithEnemyTargets {
-                selection: EnemyTargetSelection::All,
-                ..
-            }
-            | Effect::WithTargets {
-                selection:
-                    TargetSelection {
-                        side: TargetSide::Opposing,
-                        area: TargetArea::All,
-                        count: None,
-                        ..
-                    },
-                ..
-            } => true,
-            Effect::ChoosePartyMember { effects }
-            | Effect::WithScoredEnemy { effects, .. }
-            | Effect::Repeat { effects, .. }
-            | Effect::Limited { effects, .. }
-            | Effect::WithDynamicScope { effects, .. }
-            | Effect::JointAttack { effects }
-            | Effect::AttackInstance { effects }
-            | Effect::AttackSegment { effects }
-            | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
-            Effect::Conditional {
-                then_effects,
-                else_effects,
-                ..
-            } => {
-                has_area_attack(then_effects, depth + 1) || has_area_attack(else_effects, depth + 1)
-            }
-            _ => false,
-        })
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -378,6 +345,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         priority: InsertActionPriority,
     ) -> Result<(), String> {
+        self.request_turn_with_policy(actor, priority, state::TargetPolicy::Normal)
+    }
+
+    pub(super) fn request_turn_with_policy(
+        &mut self,
+        actor: UnitId,
+        priority: InsertActionPriority,
+        target_policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         self.enqueue_if_new(
             Pending {
                 actor,
@@ -385,7 +361,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 summon: None,
                 action: None,
                 primary_target: None,
-                target_policy: state::TargetPolicy::Normal,
+                target_policy,
             },
             Some(priority),
         )
@@ -505,25 +481,60 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 只允许本人在普攻或战技中登记。保留原目标实例，出队时再检查能否选中。
+    /// 对敌额外战技继承本人当前主目标，指定队友的战技沿用本次选人结果。
     pub(super) fn request_extra_skill(
         &mut self,
         actor: UnitId,
         requested: Option<&str>,
         target: Target,
     ) -> Result<(), String> {
+        if self.current_action.is_some_and(|a| {
+            a.mode.is_extra_skill() && (a.actor == actor || target == Target::ContextTarget)
+        }) {
+            return Ok(());
+        }
         let actions = &self.units[actor.index()].spec.actions;
+        if target == Target::ContextTarget && self.current_summon.is_none() {
+            let primary = self
+                .target_context
+                .target
+                .ok_or("missing ally skill context")?;
+            let name = requested
+                .filter(|id| !id.trim().is_empty())
+                .ok_or("missing ally skill action")?;
+            let mut candidates = actions.named(name);
+            let (index, skill) = candidates.next().ok_or("unknown ally skill")?;
+            if candidates.count() != 0
+                || skill.kind != ActionKind::Skill
+                || skill.energy_cost != 0.
+                || !self.targets_allies(actor, index)
+                || !self.units[primary.index()].ally
+                || !self.selectable_for_action(actor, index, primary)
+                || !self.accepts_primary(actor, index, primary)
+            {
+                return Err(format!(
+                    "expected a unique ally skill and valid target for {name:?}"
+                ));
+            }
+            if !self.units[actor.index()].alive() {
+                return Ok(());
+            }
+            return self.enqueue(Pending {
+                actor,
+                kind: RequestKind::ExtraSkill,
+                summon: None,
+                action: Some(index),
+                primary_target: Some(primary),
+                target_policy: state::TargetPolicy::Normal,
+            });
+        }
         if let Some(index) = actions.choices.assist.filter(|&slot| {
             requested.is_some_and(|name| actions.named(name).any(|(id, _)| id == slot))
         }) {
             if target != Target::SelfUnit {
                 return Err("assist requires self_unit".into());
             }
-            if !self.units[actor.index()].alive()
-                || self
-                    .current_action
-                    .is_some_and(|a| a.actor == actor && a.mode == CastMode::ExtraSkill)
-            {
+            if !self.units[actor.index()].alive() {
                 return Ok(());
             }
 
@@ -539,17 +550,54 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if target != Target::SelfUnit || self.current_summon.is_some() {
             return Err("extra_skill requires a unit's self_unit request".into());
         }
-        let active = self
-            .current_action
-            .filter(|a| a.actor == actor && matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
-            .ok_or("extra_skill requires the caster's own basic attack or skill")?;
-        if active.mode == CastMode::ExtraSkill || !self.units[actor.index()].alive() {
+        if !self.current_action.is_some_and(|a| {
+            a.actor == actor && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+        }) {
+            return Err("extra_skill requires the caster's own basic attack or skill".into());
+        }
+        if !self.units[actor.index()].alive() {
             return Ok(());
         }
         let id = requested
             .filter(|id| !id.is_empty())
             .ok_or("extra_skill requires an action ID")?;
         let index = self.unique_enemy_action(actor, id, ActionKind::Skill, "extra_skill")?;
+        self.enqueue_enemy_skill(actor, index, state::TargetPolicy::EnemyOrRandom)
+    }
+
+    pub(super) fn request_extra_skill_from_copy(&mut self, actor: UnitId) -> Result<(), String> {
+        let Some(active) = self.current_action.as_mut() else {
+            return Ok(());
+        };
+        if active.actor != actor
+            || !active.is_copy()
+            || self.current_summon.is_some()
+            || self.bound_target.is_none()
+        {
+            return Ok(());
+        }
+        let (CastMode::ExtraSkill { copy_can_repeat }, Some(slot)) =
+            (&mut active.mode, active.slot)
+        else {
+            return Ok(());
+        };
+        let unit = &self.units[actor.index()];
+        if !*copy_can_repeat
+            || !unit.alive()
+            || !unit.spec.actions.still_binds(slot, active.definition)
+        {
+            return Ok(());
+        }
+        *copy_can_repeat = false;
+        self.enqueue_enemy_skill(actor, slot, state::TargetPolicy::ExtraSkillFromCopy)
+    }
+
+    fn enqueue_enemy_skill(
+        &mut self,
+        actor: UnitId,
+        index: ActionId,
+        target_policy: state::TargetPolicy,
+    ) -> Result<(), String> {
         let Some(primary) = self.bound_target else {
             return Ok(());
         };
@@ -562,7 +610,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(primary),
-            target_policy: state::TargetPolicy::EnemyOrRandom,
+            target_policy,
         })
     }
 
@@ -573,7 +621,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         if let Some(active) = self.current_action {
-            if active.mode == CastMode::ExtraSkill {
+            if active.mode.is_extra_skill() {
                 return Ok(());
             }
             // 紧急触发的召唤物效果也可能由主人以追击执行。
@@ -591,8 +639,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || skill.kind != ActionKind::Skill
             || skill.energy_cost != 0.
             || self.targets_allies(actor, index)
-            || targets::has_bound_enemy_hit(&skill.effects, 0)
-            || !(has_area_attack(&skill.effects, 0)
+            || self.selection(actor, index).targets.primary
+            || !(self.selection(actor, index).targets.area
                 || skill.effects.iter().any(|effect| {
                     matches!(
                         effect,
@@ -772,7 +820,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || matches.next().is_some()
             || skill.kind != kind
             || self.targets_allies(actor, index)
-            || !targets::has_bound_enemy_hit(&skill.effects, 0)
+            || !self.selection(actor, index).targets.primary
         {
             return Err(format!(
                 "{request} requires a unique enemy-targeted {label} {id:?}"
@@ -1267,7 +1315,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
-        if mode == CastMode::ExtraSkill {
+        if mode.is_extra_skill() {
             if let Some(rule) = self.assist_rule(actor, index) {
                 self.mark_assist(actor, actor, rule)?;
             }
@@ -1310,7 +1358,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
-        self.begin_action(actor, action, slot, summon, mode, primary_target)?;
+        if !self.begin_action(actor, action, slot, summon, mode, primary_target)? {
+            return Ok(());
+        }
         match mode {
             CastMode::Controlled(_) if primary_target == Some(actor) => {}
             CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
@@ -1328,7 +1378,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         first: usize,
     ) -> Result<(), String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        self.begin_action(actor, skill, Some(action), None, mode, None)?;
+        if !self.begin_action(actor, skill, Some(action), None, mode, None)? {
+            return Ok(());
+        }
         self.advance_segments(
             Segment {
                 actor,
@@ -1341,8 +1393,85 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
+    /// 回合选招先处理准备输入，完整施放沿用分段和连续选招入口。
     pub(super) fn act_turn(
+        &mut self,
+        actor: UnitId,
+        id: ActionId,
+        mode: CastMode,
+        primary: Option<UnitId>,
+    ) -> Result<(), String> {
+        let Some(preparation) = self.selection(actor, id).preparation else {
+            return self.cast_turn(actor, id, mode, primary);
+        };
+        if !matches!(mode, CastMode::Normal | CastMode::ExtraTurn(None))
+            || !self.affordable(actor, id, mode)
+        {
+            return Err("skill preparation requires an available turn choice".into());
+        }
+        self.preparing = Some(actor);
+        let result = self.prepare_skill(actor, id, mode, primary, preparation);
+        self.preparing = None;
+        result?;
+        self.continue_turn = true;
+        self.settle_enemy_phases()
+    }
+
+    /// 按本次输入的目标付费并执行效果，原回合继续持有选招权。
+    fn prepare_skill(
+        &mut self,
+        actor: UnitId,
+        id: ActionId,
+        mode: CastMode,
+        primary: Option<UnitId>,
+        preparation: action::Preparation,
+    ) -> Result<(), String> {
+        let action = self.units[actor.index()].spec.actions.get(id);
+        let selection = self.selection(actor, id);
+        let target = if preparation.needs_enemy || selection.friendly {
+            let selected = self.forced_action_primary(actor, id).or(primary);
+            self.bind_primary(actor, id, selected)?
+        } else {
+            None
+        };
+        self.record_resolution(Some(actor), &action.id)?;
+        let uses = self
+            .extra_turns
+            .last_mut()
+            .map_or(&mut self.natural_preparations, |turn| {
+                &mut turn.preparations
+            });
+        if let Some((_, used)) = uses
+            .iter_mut()
+            .find(|(skill, _)| std::ptr::eq(*skill, action))
+        {
+            *used += 1;
+        } else {
+            uses.push((action, 1));
+        }
+        self.with_bound_target(target, |state| {
+            let paid = state.pay(actor, action, mode)?;
+            let spent = if preparation.count_free_sp {
+                action.sp_cost
+            } else {
+                paid
+            };
+            trace!(
+                state,
+                "prepare_skill",
+                actor,
+                target,
+                Some(&action.id),
+                Some(f64::from(paid)),
+                None
+            );
+            state.notify_payment(actor, action, mode, paid, spent, true)?;
+            state.apply_effects(actor, (&action.id).into(), &action.effects[1..])
+        })
+    }
+
+    /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
+    fn cast_turn(
         &mut self,
         actor: UnitId,
         action: ActionId,
@@ -1359,7 +1488,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             DecisionPoint::NormalTurn
         };
-        self.begin_action(actor, skill, Some(action), None, mode, primary)?;
+        if !self.begin_action(actor, skill, Some(action), None, mode, primary)? {
+            return Ok(());
+        }
         if let Some(rule) = breath {
             let segment = Segment {
                 actor,
@@ -1505,6 +1636,78 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.finish_action(actor, skill, None)
     }
 
+    /// 登记一个复制请求。离开当前动作的复制窗口后调用会返回错误。
+    pub(super) fn request_action_copy(&mut self) -> Result<(), String> {
+        let (Some(Reaction::BeforeActionCopy), Some(active)) =
+            (&self.reaction, &mut self.current_action)
+        else {
+            return Err("copy_action requires before_action_copy".into());
+        };
+        active.copy = CopyState::Requested;
+        Ok(())
+    }
+
+    /// 预选回合和施放入口共用复制资格，避免在副本之前消费原动作费用。
+    pub(super) fn can_copy_action(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
+        self.listeners.observes(BattleEvent::BeforeActionCopy)
+            && matches!(
+                mode,
+                CastMode::Normal
+                    | CastMode::Prepaid(_)
+                    | CastMode::ExtraTurn(_)
+                    | CastMode::ExtraSkill { .. }
+            )
+            && self.selection(actor, id).targets.cast
+            && !self.targets_allies(actor, id)
+            && !self.is_opening_event(actor)
+            && !self.mutual_controlled(actor)
+            && self.assist_rule(actor, id).is_none()
+            && self.action_opponents(actor, id).next().is_some()
+    }
+
+    fn revalidate_enemy_cast(
+        &mut self,
+        active: &ActiveAction<'a>,
+        id: ActionId,
+        locked: Option<UnitId>,
+    ) -> Result<bool, String> {
+        let actor = active.actor;
+        let action = active.definition;
+        self.bound_target = None;
+        self.current_action = None;
+        if self.actions >= self.input.max_actions
+            || !self.can_act(actor)
+            || !self.units[actor.index()]
+                .spec
+                .actions
+                .still_binds(id, action)
+            || self.action_opponents(actor, id).next().is_none()
+            || !self.affordable(actor, id, active.payment_mode())
+        {
+            return Ok(false);
+        }
+        // 当前动作决定默认选敌、效果目标和随机重选所在的阵列。
+        self.current_action = Some(*active);
+        let Some(target) = locked else {
+            return Ok(true);
+        };
+        self.bound_target = if let Some(forced) = self.forced_action_primary(actor, id) {
+            Some(forced)
+        } else if self.is_primary_enemy(actor, target) && self.accepts_primary(actor, id, target) {
+            Some(target)
+        } else if active.mode.is_extra_skill()
+            && self.selection(actor, id).required_enemy_mark.is_none()
+        {
+            self.random_enemy(actor, (&action.id).into(), Target::EnemyRandomUniform)?
+        } else {
+            self.bind_primary(actor, id, None)?
+        };
+        if self.bound_target.is_none() {
+            self.current_action = None;
+        }
+        Ok(self.bound_target.is_some())
+    }
+
     fn begin_action(
         &mut self,
         actor: UnitId,
@@ -1513,8 +1716,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
         mode: CastMode,
         primary_target: Option<UnitId>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let table = &self.units[actor.index()].spec.actions;
+        if slot.is_some_and(|id| table.choices.selections[id.0].preparation.is_some()) {
+            return Err("skill preparation cannot be cast".into());
+        }
         if action.kind == ActionKind::FollowUp
             && (table
                 .choices
@@ -1559,8 +1765,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon.map(|id| self.summons[id.0].declaration),
         );
         // The event uses the follow-up queue without becoming a character follow-up.
-        self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
+        let active = ActiveAction {
             spent_sp: false,
+            copy: CopyState::Original,
             actor,
             by_summon: summon.is_some(),
             profile,
@@ -1569,14 +1776,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: action.kind,
             mode,
             definition: action,
-        });
+        };
+        self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.bound_target = if segmented
             || mode == CastMode::UntargetedDeathRattle
-            || (mode == CastMode::ExtraSkill && primary_target.is_none())
+            || (mode.is_extra_skill() && primary_target.is_none())
             || (assist
-                && !slot.is_some_and(|id| self.targets_allies(actor, id))
-                && !targets::has_bound_enemy_hit(&action.effects, 0))
-        {
+                && !slot.is_some_and(|id| {
+                    self.targets_allies(actor, id) || self.selection(actor, id).targets.primary
+                })) {
             None
         } else if assist && primary_target.is_some() {
             // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
@@ -1593,11 +1801,113 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .or_else(|| self.companion_target(actor, action))
                 .or_else(|| self.lowest_hp_target(actor, !self.units[actor.index()].ally))
         };
+        let mut trace_target = primary_target;
+        if let Some(id) = slot.filter(|&id| {
+            summon.is_none()
+                && self.can_copy_action(actor, id, mode)
+                && self
+                    .bound_target
+                    .is_none_or(|i| self.is_primary_enemy(actor, i))
+        }) {
+            let mut locked = self.bound_target;
+            let result = self.dispatch(
+                BattleEvent::BeforeActionCopy,
+                Some(actor),
+                Some((&action.id).into()),
+            );
+            let window = self.current_action.take();
+            result?;
+            if window.is_some_and(|a| a.copy == CopyState::Requested) {
+                let copy = ActiveAction {
+                    copy: CopyState::Copied,
+                    ..active
+                };
+                if !self.revalidate_enemy_cast(&copy, id, locked)? {
+                    return Ok(false);
+                }
+                locked = self.bound_target;
+                self.start_cast(copy, None, locked)?;
+                self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
+                self.finish_action(actor, action, None)?;
+                // 副本要求的续选不能越过原动作的取消边界。
+                self.continue_turn = false;
+                trace_target = locked;
+            }
+            if !self.revalidate_enemy_cast(&active, id, locked)? {
+                return Ok(false);
+            }
+            if self.bound_target != locked {
+                trace_target = self.bound_target;
+            }
+        }
+        self.start_cast(active, summon, trace_target)?;
+        Ok(true)
+    }
+
+    fn notify_payment(
+        &mut self,
+        actor: UnitId,
+        action: &'a Action,
+        mode: CastMode,
+        paid: u8,
+        spent: u8,
+        acting_unit: bool,
+    ) -> Result<(), String> {
+        if paid == spent {
+            self.resource_event(
+                BattleEvent::SkillPointsSpent,
+                actor,
+                actor,
+                (&action.id).into(),
+                f64::from(spent),
+            )?;
+        } else {
+            self.notify_resource(
+                BattleEvent::SkillPointsSpent,
+                actor,
+                actor,
+                (&action.id).into(),
+                f64::from(spent),
+                self.side(actor),
+            )?;
+        }
+        if spent > 0 && acting_unit && self.units[actor.index()].ally {
+            self.unit_event(
+                Some((&action.id).into()),
+                super::performers::Spent(spent),
+                Some(actor),
+            )?;
+        }
+        if !matches!(mode, CastMode::FreeUltimate | CastMode::Copy) {
+            self.resource_event(
+                BattleEvent::EnergySpent,
+                actor,
+                actor,
+                (&action.id).into(),
+                action.energy_cost,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn start_cast(
+        &mut self,
+        active: ActiveAction<'a>,
+        summon: Option<SummonId>,
+        _primary_target: Option<UnitId>,
+    ) -> Result<(), String> {
+        let ActiveAction {
+            actor,
+            definition: action,
+            ..
+        } = active;
+        let mode = active.payment_mode();
         self.continue_turn = false;
+        self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.attack.owner = Some(actor);
         let spent = match mode {
             CastMode::Prepaid(points) | CastMode::ExtraTurn(Some(points)) => points,
-            CastMode::FreeUltimate | CastMode::Controlled(_) => 0,
+            CastMode::FreeUltimate | CastMode::Copy | CastMode::Controlled(_) => 0,
             _ => self.pay(actor, action, mode)?,
         };
         if let Some(active) = &mut self.current_action {
@@ -1615,30 +1925,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(actor),
             Some((&action.id).into()),
         )?;
-        // 普通动作和插入动作在同一个动作边界通知已支付的费用。
-        self.resource_event(
-            BattleEvent::SkillPointsSpent,
-            actor,
-            actor,
-            (&action.id).into(),
-            f64::from(spent),
-        )?;
-        if spent > 0 && acting_unit.is_some() && self.units[actor.index()].ally {
-            self.unit_event(
-                Some((&action.id).into()),
-                super::performers::Spent(spent),
-                Some(actor),
-            )?;
-        }
-        if mode != CastMode::FreeUltimate {
-            self.resource_event(
-                BattleEvent::EnergySpent,
-                actor,
-                actor,
-                (&action.id).into(),
-                action.energy_cost,
-            )?;
-        }
+        self.notify_payment(actor, action, mode, spent, spent, acting_unit.is_some())?;
         self.dispatch(
             BattleEvent::BeforeSkillUse,
             Some(actor),
@@ -1648,7 +1935,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.emit_source(
             "action",
             (self.trace_actor(actor, summon), Some((actor, action.kind))),
-            primary_target.map(Source::Unit),
+            _primary_target.map(Source::Unit),
             Some(&action.id),
             None,
             None,

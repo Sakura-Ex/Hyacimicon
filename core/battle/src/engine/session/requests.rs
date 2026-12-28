@@ -7,6 +7,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state.extra_turns.push(state::ExtraTurn {
             owner: actor,
             roster_spent: 0,
+            preparations: Vec::new(),
         });
         self.state
             .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)
@@ -96,7 +97,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(true);
         }
         if selected.is_some() {
-            // 成功的预选沿用付款后的余额。作废时记录未付款的余额。
+            // 作废时记录未付款的余额。
             trace!(
                 self.state,
                 "extra_turn_start",
@@ -126,6 +127,16 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let actor = request.actor;
         if request.kind == RequestKind::InsertEffects {
             return self.state.execute_insert_effects(request);
+        }
+        if let state::TargetPolicy::SaveTurn(key) = request.target_policy {
+            if self.state.units[actor.index()].alive()
+                && (!self.state.can_execute_request(actor)
+                    || !self.state.has_selectable_enemy(actor))
+            {
+                return self
+                    .state
+                    .apply_bound_modifier(actor, key, Target::SelfUnit);
+            }
         }
         if !self.state.can_execute_request(actor) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
@@ -188,11 +199,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         }
         let mut mode = match request.kind {
-            RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
-                CastMode::Normal
-            }
+            RequestKind::Ultimate | RequestKind::FollowUp => CastMode::Normal,
+            RequestKind::ExtraTurn => CastMode::ExtraTurn(None),
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
-            RequestKind::ExtraSkill => CastMode::ExtraSkill,
+            RequestKind::ExtraSkill => CastMode::ExtraSkill {
+                copy_can_repeat: request.target_policy == state::TargetPolicy::EnemyOrRandom,
+            },
             RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
         };
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
@@ -202,12 +214,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             .state
             .basic_enhancement(actor)
             .is_some_and(|rule| rule.contains(&action))
+            || self.state.selection(actor, action).preparation.is_some()
         {
             return Err("a selection control cannot be a requested action".into());
         }
         let reselect = matches!(
             request.target_policy,
             state::TargetPolicy::EnemyOrRandom
+                | state::TargetPolicy::ExtraSkillFromCopy
                 | state::TargetPolicy::AllyCounter {
                     on_invalid: CounterFallback::RandomEnemy,
                     ..
@@ -274,7 +288,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn
         );
         if inserted {
-            if mode != CastMode::FreeUltimate {
+            // 有复制窗口的预选动作等副本结束后再付费。其余预选沿用既有扣费和记录顺序。
+            if mode != CastMode::FreeUltimate && !self.state.can_copy_action(actor, action, mode) {
                 let paid = self.state.pay(actor, skill, mode)?;
                 mode = if request.kind == RequestKind::ExtraTurn {
                     CastMode::ExtraTurn(Some(paid))

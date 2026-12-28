@@ -392,6 +392,8 @@ pub enum Effect {
     },
     /// 重放当前施放者的终结技。无法重放时改为请求额外回合。
     ReplayUltimateOrExtraTurn,
+    /// 在 `BeforeActionCopy` 窗口请求复制当前动作。多个请求合并为一次，副本不再开启复制窗口。
+    CopyAction,
     /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
     ElationAdditionalDamage {
         element: crate::elements::Element,
@@ -1171,6 +1173,15 @@ pub enum Effect {
         /// 本次削韧的目标选择器。
         target: Target,
     },
+    /// 将战技声明为当前回合内的准备输入。放在效果列表首位，按次选择目标、付款并执行后续效果。
+    /// 结算后在原回合继续选招。准备输入不占行动次数，也不派发施放或动作复制事件。
+    /// 这类战技的回能和回点由效果给出，动作自身的两项收益均填零。
+    PrepareSkill {
+        /// 每个自然或额外回合可以选择本输入的次数，至少一次。免耗和返还战技点均占用次数。
+        max_uses_per_turn: u8,
+        /// 为真时，战技免耗也按原价通知战技点消耗监听。实际余额仍按实付值扣除。
+        count_free_sp: bool,
+    },
     /// 完成本次动作和插队后，在当前自然或额外回合重新选招。
     ContinueTurn,
     /// 登记后续终结技、额外回合、额外战技、追击或插入效果。
@@ -1183,9 +1194,20 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 本人施放对敌额外战技的副本时，再申请一次同一战技，优先攻击当前主目标。
+    /// 每个副本限一次。再次申请的战技仍可被复制，其副本不能继续申请。
+    RequestExtraSkillFromCopy,
     /// 申请本人一个到时再选招的额外回合。优先级仅属于这次请求。
     /// 同一角色从连击、交权等来源取得的其他回合各自排队。
     RequestExtraTurn { priority: InsertActionPriority },
+    /// 申请本人可选招的额外回合。出队时若施放者仍存活但无法行动或没有可选敌人，
+    /// 改为给本人叠加一层指定状态。后续何时消耗状态并补发回合由内容层决定。
+    RequestExtraTurnOrSave {
+        /// 本次申请使用的插队优先级。
+        priority: InsertActionPriority,
+        /// 已登记的待补回合状态，叠层上限由其定义控制。
+        modifier: String,
+    },
     /// 将目标按实际结算顺序登记到本人指定的有序监听。省略目标时直接申请复查。
     RequestOrdered {
         action: String,
@@ -1618,6 +1640,8 @@ pub enum Condition {
     },
     /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
     ExtraSkill,
+    /// 当前正在执行复制得到的动作。用于区分副本和随后执行的原动作。
+    CopiedAction,
     /// 对单个条件取反。
     Not {
         /// 决定执行分支的条件。
@@ -1786,6 +1810,48 @@ impl Action {
 }
 
 impl Effect {
+    pub(crate) fn nested_effects(&self) -> impl Iterator<Item = &[Self]> {
+        use Effect::*;
+        let (first, second): (&[Self], &[Self]) = match self {
+            WithTargets { effects, .. }
+            | ChoosePartyMember { effects }
+            | DynamicChance { effects, .. }
+            | Chance { effects, .. }
+            | Limited { effects, .. }
+            | WithDynamicScope { effects, .. }
+            | AttackSegment { effects }
+            | JointAttack { effects }
+            | AttackInstance { effects }
+            | LinkedAttackInstance { effects, .. }
+            | WithAttackTypeAlias { effects, .. }
+            | ForEachAttackTarget { effects }
+            | WithScoredEnemy { effects, .. }
+            | WithEnemyTargets { effects, .. }
+            | DynamicBounce { effects, .. }
+            | Repeat { effects, .. }
+            | RequestCounterOnAllyAttacked {
+                on_queued: effects, ..
+            }
+            | RequestFrontCounterOnAllyAttacked {
+                on_queued: effects, ..
+            } => (effects, &[]),
+            PreselectedVolley {
+                opening, effects, ..
+            } => (opening, effects),
+            RetargetAttackRandom {
+                effects,
+                empty_effects,
+            } => (effects, empty_effects),
+            Conditional {
+                then_effects,
+                else_effects,
+                ..
+            } => (then_effects, else_effects),
+            _ => (&[], &[]),
+        };
+        [first, second].into_iter().filter(|list| !list.is_empty())
+    }
+
     /// 构造以执行者本人为主目标的纯效果请求。
     ///
     /// `action` 填写本人动作表中 [`Action::insert_effects`] 创建的能力标识。

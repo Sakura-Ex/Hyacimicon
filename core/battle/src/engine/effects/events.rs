@@ -96,16 +96,17 @@ impl<F: DamageFormula> State<'_, F> {
             | BattleEvent::SharedPhaseExited
             | BattleEvent::BreakEnded
             | BattleEvent::ToughnessRecovered => subject,
-            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
-                self.bound_target
-            }
+            BattleEvent::BeforeActionCopy
+            | BattleEvent::ActionStart
+            | BattleEvent::BeforeSkillUse
+            | BattleEvent::ActionEnd => self.bound_target,
             _ => None,
         };
         self.dispatch_event(
             event,
             source,
             action,
-            None,
+            (event == BattleEvent::BeforeActionCopy).then_some(Reaction::BeforeActionCopy),
             EventContext {
                 source,
                 target,

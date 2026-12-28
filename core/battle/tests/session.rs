@@ -14,6 +14,7 @@ mod full_battle;
 mod identifiers;
 #[cfg(feature = "diagnostics")]
 mod manual_primary_target;
+mod preparation;
 #[cfg(feature = "diagnostics")]
 mod runtime_control;
 mod segmented_turn;

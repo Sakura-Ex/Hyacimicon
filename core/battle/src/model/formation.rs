@@ -417,6 +417,10 @@ impl Mechanics {
         if id.is_empty()
             || actions.next().is_some()
             || self
+                .self_target_actions
+                .get(&owner)
+                .is_some_and(|ids| ids.contains(id))
+            || self
                 .ally_target_actions
                 .get(&owner)
                 .is_some_and(|ids| ids.contains(id))
@@ -431,6 +435,27 @@ impl Mechanics {
 
     /// 诊断文件读入和直接建场共用选敌规则检查。
     pub(crate) fn validate_enemy_selection(&self, allies: &[Unit]) -> Result<(), String> {
+        for (&owner, ids) in &self.self_target_actions {
+            let actions = match self.transformations.values().find(|f| f.entity_id == owner) {
+                Some(form) => &form.entity_actions,
+                None => &self.target_owner(allies, owner)?.actions,
+            };
+            for id in ids {
+                let mut matching = actions.iter().filter(|a| a.id == *id);
+                if id.trim().is_empty()
+                    || !matching
+                        .next()
+                        .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                    || matching.next().is_some()
+                    || self
+                        .ally_target_actions
+                        .get(&owner)
+                        .is_some_and(|names| names.contains(id))
+                {
+                    return Err(format!("invalid self target action {owner:?}/{id:?}"));
+                }
+            }
+        }
         for (owner, bindings) in &self.required_enemy_marks {
             let unit = self.target_owner(allies, *owner)?;
             for (id, mark) in bindings {

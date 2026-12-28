@@ -365,11 +365,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 心控已经绑定定义，沿用单个效果的执行预算、监听刷新和速度同步。
-    pub(super) fn apply_control_status(
+    /// 已绑定的控制或额外回合状态同样触发监听和速度同步。
+    pub(super) fn apply_bound_modifier(
         &mut self,
         owner: UnitId,
         key: ModifierId,
+        target: Target,
     ) -> Result<(), String> {
         self.effect_step(true, |state| {
             state.add_modifier(
@@ -377,7 +378,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.modifier_index[key].name.into(),
                 key,
                 &crate::expression::Expression::Constant { value: 1. },
-                Target::AbilityTarget,
+                target,
             )
         })
     }
@@ -419,6 +420,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.units[actor.index()].pending_zero
             && self.event.target == Some(actor)
         {
+            return Ok(Targets::One(Some(actor)));
+        }
+        self.targets_with_away_self(actor, action, target)
+    }
+
+    fn targets_with_away_self(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        if target == Target::SelfUnit && self.away_during_form(actor) {
             return Ok(Targets::One(Some(actor)));
         }
         self.targets(actor, action, target)
@@ -665,6 +678,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.request_elation(actor, i, punchlines, promoted_multiplier, promoted_share)
                 })?;
             }
+            Effect::CopyAction => self.request_action_copy()?,
             Effect::ReplayUltimateOrExtraTurn => self.replay_ultimate_or_extra_turn()?,
             Effect::ElationAdditionalDamage {
                 element,
@@ -1403,7 +1417,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if let Some(key) = self.modifier_index.resolve(id) {
                     let summon = self.modifier_summon(target);
-                    self.for_each_effect_target(actor, action, target, |state, recipient| {
+                    let add = |state: &mut Self, recipient| {
                         let gains = state
                             .effect_modifiers(recipient, summon)
                             .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
@@ -1425,7 +1439,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             }
                         }
                         Ok(())
-                    })?;
+                    };
+                    if target == Target::SelfUnit && self.away_during_form(actor) {
+                        add(self, actor)?;
+                    } else {
+                        self.for_each_effect_target(actor, action, target, add)?;
+                    }
                 }
             }
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
@@ -2053,19 +2072,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Reduction::Imaginary(break_damage),
                 )?;
             }
+            Effect::PrepareSkill { .. } => {
+                return Err("prepare_skill must be the first effect of a turn skill".into());
+            }
             Effect::ContinueTurn => {
                 if self.action_caster() != Some(actor) {
                     return Err("continue_turn requires the acting unit".into());
                 }
                 self.continue_turn = true;
             }
-            Effect::RequestExtraTurn { priority } => {
+            Effect::RequestExtraTurn { priority }
+            | Effect::RequestExtraTurnOrSave { priority, .. } => {
                 if self.self_summon(Target::SelfUnit).is_some() {
                     return Err("traditional summons cannot request selectable turns".into());
                 }
-                self.request_extra_turn(actor, priority)?;
+                if let Effect::RequestExtraTurnOrSave { modifier, .. } = effect {
+                    let key = self.modifier_index.required(modifier)?;
+                    self.request_turn_with_policy(
+                        actor,
+                        priority,
+                        state::TargetPolicy::SaveTurn(key),
+                    )?;
+                } else {
+                    self.request_extra_turn(actor, priority)?;
+                }
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
+            Effect::RequestExtraSkillFromCopy => self.request_extra_skill_from_copy(actor)?,
             Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,
             Effect::RequestOrdered {
                 action: ref id,

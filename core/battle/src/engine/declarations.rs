@@ -313,16 +313,9 @@ impl<'a, 'i> References<'a, 'i> {
                 | RequestReactiveFollowUp { action, .. }
                 | RequestCounter { action }
                 | RequestDeathRattle { action }
-                | RequestUntargetedDeathRattle { action } => self.request(action),
-                RequestCounterOnAllyAttacked {
-                    action, on_queued, ..
-                }
-                | RequestFrontCounterOnAllyAttacked {
-                    action, on_queued, ..
-                } => {
-                    self.request(action);
-                    self.effects(on_queued);
-                }
+                | RequestUntargetedDeathRattle { action }
+                | RequestCounterOnAllyAttacked { action, .. }
+                | RequestFrontCounterOnAllyAttacked { action, .. } => self.request(action),
                 ImplantRandomWeakness {
                     modifiers,
                     missing_weight,
@@ -333,6 +326,7 @@ impl<'a, 'i> References<'a, 'i> {
                         .push((modifiers, *missing_weight, *attached_weight));
                 }
                 AddModifier { id, .. }
+                | RequestExtraTurnOrSave { modifier: id, .. }
                 | RedistributeModifier { id, .. }
                 | AdvanceWithSummons {
                     after: Some(id), ..
@@ -341,35 +335,13 @@ impl<'a, 'i> References<'a, 'i> {
                 | RevokeModifier { id }
                 | RemoveModifier { id, .. }
                 | TransferModifier { id, .. } => self.modifiers.push((id, false)),
+                _ => {}
+            }
+            match e {
                 LinkedAttackInstance { effects, .. } => {
                     let before = self.local.len();
                     self.effects(effects);
                     self.local.truncate(before);
-                }
-                WithTargets { effects, .. }
-                | DynamicChance { effects, .. }
-                | Chance { effects, .. }
-                | Limited { effects, .. }
-                | WithDynamicScope { effects, .. }
-                | AttackSegment { effects }
-                | JointAttack { effects }
-                | AttackInstance { effects }
-                | WithAttackTypeAlias { effects, .. }
-                | ForEachAttackTarget { effects }
-                | ChoosePartyMember { effects }
-                | WithScoredEnemy { effects, .. }
-                | WithEnemyTargets { effects, .. }
-                | DynamicBounce { effects, .. }
-                | Repeat { effects, .. } => self.effects(effects),
-                PreselectedVolley {
-                    opening, effects, ..
-                }
-                | RetargetAttackRandom {
-                    effects: opening,
-                    empty_effects: effects,
-                } => {
-                    self.effects(opening);
-                    self.effects(effects);
                 }
                 Conditional {
                     condition,
@@ -384,7 +356,11 @@ impl<'a, 'i> References<'a, 'i> {
                     }
                     self.effects(else_effects);
                 }
-                _ => {}
+                _ => {
+                    for nested in e.nested_effects() {
+                        self.effects(nested);
+                    }
+                }
             }
         }
     }

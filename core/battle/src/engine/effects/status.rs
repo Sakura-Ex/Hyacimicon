@@ -737,7 +737,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|(_, unit)| unit.id)
                 .collect::<Targets>()
         } else {
-            self.targets(actor, action, target)?
+            self.targets_with_away_self(actor, action, target)?
         };
         let Some(key) = key else {
             return Ok(());

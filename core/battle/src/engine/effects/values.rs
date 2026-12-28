@@ -161,6 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 同段分摊的施救者可以在本人获救前查询待消费的状态。
         if *target == Target::SelfUnit
             && (self.pending_responder(actor)
+                || self.away_during_form(actor)
                 || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
         {
             return Ok(matches(&self.units[actor.index()]));
@@ -725,9 +726,8 @@ impl<F: DamageFormula> State<'_, F> {
                 self.enemy_reserve(actor, *capacity, Some(*reserve))?.is_some()
             }
             Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
-            Condition::ExtraSkill => self
-                .current_action
-                .is_some_and(|a| a.mode == CastMode::ExtraSkill),
+            Condition::CopiedAction => self.current_action.is_some_and(|a| a.is_copy()),
+            Condition::ExtraSkill => self.current_action.is_some_and(|a| a.mode.is_extra_skill()),
             Condition::HasShield { target, key } => {
                 self.any_status_target(actor, target, |unit| unit.shields.has(actor, *key) || (unit.alive() && self.team_shields[usize::from(unit.ally)].has(actor,*key)))?
             }

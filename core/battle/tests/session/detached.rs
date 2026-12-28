@@ -731,3 +731,51 @@ fn a_later_effect_rechecks_the_formation_after_the_last_detached_target_dies() {
     close(state(&r, UnitId(3)).hp, 0.);
     close(state(&r, UnitId(2)).hp, 920.);
 }
+
+#[test]
+fn preparation_and_copies_recheck_the_skill_formation_on_each_cast() {
+    let mut s = scene();
+    s.allies[0].stats.speed = 10.;
+    s.waves[0][1].initial_hp = 10.;
+    s.ally_skill_points.initial = 1;
+    s.allies[1].actions = vec![
+        Action {
+            kind: ActionKind::Skill,
+            ..action(
+                "setup",
+                vec![
+                    Effect::PrepareSkill {
+                        max_uses_per_turn: 1,
+                        count_free_sp: false,
+                    },
+                    damage(3., Target::AbilityTarget),
+                ],
+            )
+        },
+        Action {
+            kind: ActionKind::Skill,
+            sp_cost: 1,
+            ..action("strike", vec![damage(7., Target::AbilityTarget)])
+        },
+    ];
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BeforeActionCopy,
+        vec![Effect::CopyAction],
+    ));
+    let mut battle = BattleSession::new(&s, 1).unwrap();
+    for slot in [0, 1] {
+        let (seq, ops) = normal_turn(&mut battle);
+        let op = ops.into_iter().find(|op| op.action == slot).unwrap();
+        assert_eq!(battle.legal_primary_targets(seq, &op).unwrap(), [UnitId(3)]);
+        battle.submit_targeted(seq, op, UnitId(3)).unwrap();
+    }
+    let BattleStep::Finished(manual) = battle.advance().unwrap() else {
+        panic!("copy and original did not finish")
+    };
+    for r in [manual, &simulate(&s, 1).unwrap()] {
+        assert_eq!((r.actions, r.ally_skill_points), (2, 0));
+        close(state(r, UnitId(3)).hp, 0.);
+        close(state(r, UnitId(2)).hp, 993.);
+    }
+}

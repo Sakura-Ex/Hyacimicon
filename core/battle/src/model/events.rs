@@ -57,6 +57,10 @@ pub enum BattleEvent {
     TurnEnd,
     /// 完整动作付费后开始执行时分派。
     ActionStart,
+    /// 对敌普攻或战技已确定目标，原动作尚未开始。监听器可用 `Effect::CopyAction` 请求先执行一次副本。
+    BeforeActionCopy,
+    /// 临时形态退出，原队员返回并完成资源回写后，以原持有者为事件主体分派。
+    FormExit,
     /// 开始执行技能效果列表前分派。
     BeforeSkillUse,
     /// 显式攻击实例开始，或动作首次执行攻击段。
@@ -350,7 +354,7 @@ pub enum RequestKind {
     FreeUltimate,
     /// 额外回合，可预选动作或在取得执行权后选招。
     ExtraTurn,
-    /// 复用本人的对敌战技与原主目标，免战技点，在动作边界直接执行。
+    /// 在动作边界免战技点施放本人战技。对敌战技继承主目标，指定队友时用 [`Target::ContextTarget`](crate::model::Target::ContextTarget) 绑定队友。
     ExtraSkill,
     /// 在行动边界执行指定动作的效果，不计行动次数，不派发施放和行动结束事件。
     InsertEffects,

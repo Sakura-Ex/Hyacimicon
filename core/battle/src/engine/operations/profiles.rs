@@ -100,17 +100,18 @@ enum Audience {
 }
 
 impl ActionProfile {
+    fn unbound(action: &Action, profile: Option<&BattleProfile>, identity: u32) -> Self {
+        let audience = profile.and_then(|p| p.audiences.get(&action.id)).copied();
+        Self::bind(action, profile, audience, identity)
+    }
+
     pub(in crate::engine) fn bind(
         action: &Action,
         profile: Option<&BattleProfile>,
-        friendly: bool,
+        audience: Option<SkillAudience>,
         identity: u32,
     ) -> Self {
-        let audience = match profile.and_then(|p| p.audiences.get(&action.id)) {
-            Some(&value) => Audience::Fixed(value),
-            None if friendly => Audience::Fixed(SkillAudience::SingleAlly),
-            None => Audience::infer(&action.effects),
-        };
+        let audience = audience.map_or_else(|| Audience::infer(&action.effects), Audience::Fixed);
         Self {
             identity,
             audience,
@@ -199,10 +200,9 @@ impl ActionProfiles {
                     .iter()
                     .map(|unit| {
                         (
-                            ActionProfile::bind(
+                            ActionProfile::unbound(
                                 action,
                                 rules.battle_profiles.get(&unit.spec.rule_id),
-                                false,
                                 ids.next().unwrap(),
                             ),
                             event_name,
@@ -217,13 +217,13 @@ impl ActionProfiles {
             let action = &summon.action;
             let identity = ids.next().unwrap();
             let original =
-                ActionProfile::bind(action, rules.battle_profiles.get(&owner), false, identity);
+                ActionProfile::unbound(action, rules.battle_profiles.get(&owner), identity);
             let transformed = rules
                 .transformations
                 .get(&owner)
                 .and_then(|form| rules.battle_profiles.get(&form.entity_id))
                 .map_or(original, |profile| {
-                    ActionProfile::bind(action, Some(profile), false, identity)
+                    ActionProfile::unbound(action, Some(profile), identity)
                 });
             result.summons.push(SummonProfile {
                 owner,

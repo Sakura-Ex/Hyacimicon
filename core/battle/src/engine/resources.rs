@@ -78,6 +78,19 @@ impl<F: DamageFormula> State<'_, F> {
                 self.natural_roster_spent += spent;
             }
         }
+        self.notify_resource(event, actor, recipient, action, amount, side)
+    }
+
+    /// 预备输入免耗时可以单独通知名义费用，回合累计只记录实际扣款。
+    pub(super) fn notify_resource(
+        &mut self,
+        event: BattleEvent,
+        actor: UnitId,
+        recipient: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        amount: f64,
+        side: usize,
+    ) -> Result<(), String> {
         if !self.observes_resource(event) {
             return Ok(());
         }
@@ -102,6 +115,9 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
+        if target == Target::SelfUnit && self.away_during_form(actor) {
+            return self.change_energy(actor, actor, action, amount, origin);
+        }
         self.for_each_effect_target(actor, action, target, |state, i| {
             state.change_energy(actor, i, action, amount, origin)
         })

@@ -52,27 +52,10 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::ImaginaryToughness { .. }
         // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。
         | Effect::WithScoredEnemy { .. } => true,
-        Effect::ChoosePartyMember { effects } | Effect::Chance { effects, .. }
-        | Effect::DynamicChance { effects, .. }
-        | Effect::Limited { effects, .. }
-        | Effect::WithDynamicScope { effects, .. }
-        | Effect::WithAttackTypeAlias { effects, .. }
-        | Effect::ForEachAttackTarget { effects }
-        | Effect::WithTargets { effects, .. }
-        | Effect::WithEnemyTargets { effects, .. }
-        | Effect::Repeat { effects, .. } => nested(effects),
-        Effect::RetargetAttackRandom {
-            effects,
-            empty_effects,
-        } => nested(effects) || nested(empty_effects),
-        Effect::Conditional {
-            then_effects,
-            else_effects,
-            ..
-        } => nested(then_effects) || nested(else_effects),
-        Effect::RequestCounterOnAllyAttacked { on_queued, .. }
-        | Effect::RequestFrontCounterOnAllyAttacked { on_queued, .. } => nested(on_queued),
-        _ => false,
+        Effect::AttackInstance { .. }
+        | Effect::LinkedAttackInstance { .. }
+        | Effect::JointAttack { .. } => false,
+        _ => effect.nested_effects().any(nested),
     }
 }
 

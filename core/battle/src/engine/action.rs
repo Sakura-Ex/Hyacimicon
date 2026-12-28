@@ -1,12 +1,14 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
 use super::{modifier_index::ModifierIndex, ModifierId};
-use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Mechanics};
+use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Effect, Mechanics};
 use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
 use std::{collections::HashMap, sync::Arc};
 
 use super::declarations::{Declaration, Requests};
+use super::operations::EnemyTargets;
 use crate::entries::Entries;
+use crate::model::SkillAudience;
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 
@@ -36,12 +38,21 @@ pub(in crate::engine) struct BoundBreath<'a> {
     pub claw: ActionId,
     pub finish: ActionId,
 }
+#[derive(Clone, Copy)]
+pub(super) struct Preparation {
+    pub max_uses_per_turn: u8,
+    pub count_free_sp: bool,
+    pub needs_enemy: bool,
+}
+
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
     pub profile: super::operations::ActionProfile,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub friendly: bool,
+    pub targets: EnemyTargets,
+    pub preparation: Option<Preparation>,
     pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
     pub preference: Option<&'a AllyPreference>,
     pub bonuses: Vec<(ModifierId, f64, f64)>,
@@ -217,7 +228,7 @@ impl<'a> ActionTable<'a> {
             })
         });
         let scores = m.break_blast_targets.get(&owner);
-        for a in self.iter() {
+        for (slot, a) in self.entries() {
             let blast = m
                 .auto_blast_attacks
                 .get(&owner)
@@ -287,11 +298,73 @@ impl<'a> ActionTable<'a> {
                 .ally_target_actions
                 .get(&owner)
                 .is_some_and(|r| r.contains(&a.id));
+            let request_only = m
+                .request_only_actions
+                .get(&owner)
+                .is_some_and(|ids| ids.contains(&a.id));
+            let mut targets = EnemyTargets::analyze(&a.effects, 0);
+            let preparation = match a.effects.first() {
+                Some(Effect::PrepareSkill {
+                    max_uses_per_turn,
+                    count_free_sp,
+                }) => {
+                    if *max_uses_per_turn == 0
+                        || a.kind != ActionKind::Skill
+                        || a.energy_gain != 0.
+                        || a.sp_gain != 0
+                        || choices.assist == Some(slot)
+                        || choices.enhancement.is_some_and(|pair| pair.contains(&slot))
+                        || choices
+                            .breath
+                            .is_some_and(|r| r.breath == slot || r.finish == slot)
+                        || request_only
+                        || a.effects[1..].iter().any(|e| {
+                            matches!(
+                                e,
+                                Effect::PrepareSkill { .. }
+                                    | Effect::ContinueTurn
+                                    | Effect::SelectNextEnemy { .. }
+                                    | Effect::ChoosePartyMember { .. }
+                            )
+                        })
+                    {
+                        return Err(format!("invalid skill preparation {owner:?}/{}", a.id));
+                    }
+                    Some(Preparation {
+                        max_uses_per_turn: *max_uses_per_turn,
+                        count_free_sp: *count_free_sp,
+                        needs_enemy: !friendly && targets.primary,
+                    })
+                }
+                _ if a
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::PrepareSkill { .. })) =>
+                {
+                    return Err(format!("misplaced skill preparation {owner:?}/{}", a.id));
+                }
+                _ => None,
+            };
+            let self_target = m
+                .self_target_actions
+                .get(&owner)
+                .is_some_and(|actions| actions.contains(&a.id));
+            let audience = profile
+                .and_then(|p| p.audiences.get(&a.id))
+                .copied()
+                .or(friendly.then_some(SkillAudience::SingleAlly))
+                .or(self_target.then_some(SkillAudience::Caster));
+            targets.cast &= preparation.is_none()
+                && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                && !self_target
+                && audience.is_none_or(|v| v == SkillAudience::Opponent);
             choices.selections.push(Selection {
+                targets,
+                preparation,
                 profile: super::operations::ActionProfile::bind(
                     a,
                     profile,
-                    friendly,
+                    audience,
                     ids.next().unwrap(),
                 ),
                 ally,
@@ -339,10 +412,7 @@ impl<'a> ActionTable<'a> {
                     .flatten()
                     .filter(|r| r.action == a.id)
                     .collect(),
-                request_only: m
-                    .request_only_actions
-                    .get(&owner)
-                    .is_some_and(|ids| ids.contains(&a.id)),
+                request_only,
                 blast,
                 marked,
                 heal,
