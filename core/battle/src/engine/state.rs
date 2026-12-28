@@ -1691,7 +1691,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         let id = event.id.as_str();
+        // 开场事件也通过 EventId::Axis 公开，监听器必须能唯一定位来源。
         if id.is_empty()
+            || self
+                .axes
+                .iter()
+                .any(|axis| matches!(&axis.id, EventId::Axis(name) if name == id))
             || self
                 .input
                 .mechanics

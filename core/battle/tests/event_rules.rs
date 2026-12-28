@@ -35,6 +35,23 @@ fn scheduled_damage(event: BattleEvent) -> Scenario {
 }
 
 #[test]
+fn opening_event_and_scheduled_event_need_distinct_axis_names() {
+    let mut s = scheduled_damage(BattleEvent::BattleStart);
+    s.mechanics.opening_battle_event = Some(OpeningBattleEvent {
+        id: "guest".into(),
+        stats: s.allies[0].stats.clone(),
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..action("startup", vec![damage(10., Target::AllEnemies)])
+        },
+    });
+    let err = simulate(&s, 1).unwrap_err();
+    assert!(err.contains("duplicate opening battle event ID"), "{err}");
+    s.mechanics.opening_battle_event.as_mut().unwrap().id = "arrival".into();
+    simulate(&s, 1).unwrap();
+}
+
+#[test]
 fn scheduled_action_uses_own_speed_and_does_not_join_the_party() {
     let mut s = scheduled_damage(BattleEvent::BattleStart);
     // 隐藏独立轴不影响其到期执行。
