@@ -357,8 +357,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    /// 插入终结技也能触发这类请求，先执行再恢复原选招。
-    pub(in crate::engine) fn uninterrupted_turn(&self) -> Option<usize> {
+    /// 优先额外回合及排在它之前的终结技共用队列，返回本次实际轮到的请求。
+    pub(in crate::engine) fn priority_request(&self) -> Option<usize> {
         let ids = &self.input.mechanics.uninterruptible_extra_turns;
         if ids.is_empty() {
             return None;
@@ -384,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
     fn ready_request(&self) -> Option<ReadyRequest> {
-        if let Some(i) = self.uninterrupted_turn() {
+        if let Some(i) = self.priority_request() {
             return Some(ReadyRequest::Turn(i));
         }
         let turns = &self.pending.turns;
@@ -440,10 +440,21 @@ impl<F: DamageFormula> State<'_, F> {
         Some(actor)
     }
 
-    pub(in crate::engine) fn pop_ready_request(&mut self) -> Option<Ability> {
+    /// 续选期间只有优先额外回合能打断受保护的选招。排在它前面的终结技仍须等原回合让出操作权。
+    pub(in crate::engine) fn pop_ready_request(
+        &mut self,
+        protect_selection: bool,
+    ) -> Option<Ability> {
         match self.ready_request()? {
-            ReadyRequest::Turn(i) => self.pending.turns.remove(i).map(|(_, p)| Ability::Unit(p)),
-            ReadyRequest::Ability(i) => self.pending.abilities.remove(i).map(|(_, p)| p),
+            ReadyRequest::Turn(i)
+                if !protect_selection || self.pending.turns[i].1.kind == RequestKind::ExtraTurn =>
+            {
+                self.pending.turns.remove(i).map(|(_, p)| Ability::Unit(p))
+            }
+            ReadyRequest::Ability(i) if !protect_selection => {
+                self.pending.abilities.remove(i).map(|(_, p)| p)
+            }
+            _ => None,
         }
     }
 

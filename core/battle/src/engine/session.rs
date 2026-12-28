@@ -1067,15 +1067,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 准备动作锁定面板时，先检查原回合能否继续选招。
     fn protected_continuation(&self) -> bool {
-        self.state.player_control()
-            && self.state.closing_extra_turn.is_none()
-            && self
-                .state
-                .continuations
-                .last()
-                .is_some_and(|&(_, actor, ..)| {
-                    self.state.preparation_permission(actor) != InputPermission::Open
-                })
+        !self.state.continuations.is_empty()
+            && self.state.selection_permission() != InputPermission::Open
     }
 
     fn registration_window(&mut self) -> Result<bool, String> {
@@ -1889,7 +1882,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
-        if self.protected_continuation() || self.state.uninterrupted_turn().is_some() {
+        if self.protected_continuation() || self.state.priority_request().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());
             }
@@ -1972,8 +1965,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         // 优先额外回合可以打断选招，收尾后再恢复原回合的准备记录。
         let protected = can_insert && self.protected_continuation();
-        if can_insert && (!protected || self.state.uninterrupted_turn().is_some()) {
-            if let Some(request) = self.state.pop_ready_request() {
+        if can_insert {
+            if let Some(request) = self.state.pop_ready_request(protected) {
                 // 作废和纯效果沿用已回答的窗口。执行请求真正取得行动权时再开新窗口。
                 self.phase = Phase::Boundary(window);
                 self.execute_request(request, automatic, cancel)?;
@@ -2002,7 +1995,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 if self.state.turn_actions(actor, point).next().is_none() {
                     // 保留本层续选和面板，插入结算后再按实际资源判断能否继续。
-                    if let Some(request) = self.state.pop_ready_request() {
+                    if let Some(request) = self.state.pop_ready_request(false) {
                         self.phase = Phase::Boundary(window);
                         return self.execute_request(request, automatic, cancel);
                     }

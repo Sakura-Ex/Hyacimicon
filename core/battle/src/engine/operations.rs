@@ -1286,20 +1286,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .input_permission(self.units[actor.index()].spec.rule_id, action)
     }
 
-    /// 只剩终结技时，公开窗口变为 Insert，选招权仍归原回合。嵌套回合单独使用自己的准备记录。
+    /// 额外回合开始后使用本层面板。自然回合从准备结算到恢复选招之间，由续选记录保留面板。
     pub(super) fn selection_permission(&self) -> InputPermission {
         if !self.player_control() || self.closing_extra_turn.is_some() {
             return InputPermission::Open;
         }
-        if let Some(turn) = self.extra_turns.last() {
-            return self.preparation_permission(turn.owner);
-        }
-        match self.turn {
-            Some(state::NaturalTurn::Selecting(axis)) => {
-                self.preparation_permission(self.axes[axis].unit())
-            }
-            _ => InputPermission::Open,
-        }
+        let owner = match (
+            self.extra_turns.last(),
+            self.continuations.last(),
+            self.turn,
+        ) {
+            (Some(turn), _, _) => turn.owner,
+            (_, Some(&(_, actor, ..)), _) => actor,
+            (_, _, Some(state::NaturalTurn::Selecting(axis))) => self.axes[axis].unit(),
+            _ => return InputPermission::Open,
+        };
+        self.preparation_permission(owner)
     }
 
     pub(super) fn player_ultimates(
