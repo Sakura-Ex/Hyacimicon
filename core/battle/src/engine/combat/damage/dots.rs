@@ -137,6 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         victim: UnitId,
         dot: &DotSnapshot,
+        alias: Option<AttackType>,
         attacker: &Stats,
         base: f64,
     ) -> Result<(math::DamageInput, f64), String> {
@@ -153,7 +154,7 @@ impl<F: DamageFormula> State<'_, F> {
             super::hit::HitRuleInput {
                 kind: HitKind::Attack(AttackType::Dot),
                 action: None,
-                alias: None,
+                alias,
                 element: Some(dot.element),
                 base_break_effect: 0.,
             },
@@ -250,12 +251,14 @@ impl<F: DamageFormula> State<'_, F> {
             }
         };
         let base = finite(base, "stacked DOT damage")?;
+        // 原命中和分摊共用实际出手者的别名。引爆队友的状态时，来源仍是施加者。
+        let alias = self.regarded_hit_attack_type(source, AttackType::Dot);
         let calculate = |state: &mut Self, target| {
             let Some(attacker) = &dot.attacker else {
                 return Ok(DamageResult::plain(base));
             };
             let (input, retention) = state.with_hit_weakness(victim, Some(dot.element), |s| {
-                s.dot_input(target, dot, attacker, base)
+                s.dot_input(target, dot, alias, attacker, base)
             })?;
             state.calculate_damage(HitContext {
                 source: dot.source.into(),

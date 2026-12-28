@@ -437,7 +437,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 逐命中条件
 
-独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。监听器能读取触发命中的别名。即使攻击者相同，监听器另起攻击时也只沿用监听器内部声明的 `WithAttackTypeAlias`。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。每个目标的命中前回调结束后，引擎固定本击的类别和别名。原命中及其分摊份额共用这份记录，后续目标的回调只影响后续命中。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。即时持续伤害在 `BeforeDotHit`、`BeforeDamage` 与 `DamageResolved` 均按持续伤害和本击显式别名判定。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)和[分摊命中回归](../../../core/battle/tests/effects/damage_resolved/shared.rs)。
+独立攻击和监听器发起的普通攻击按自身效果选择元素与命中类别。监听器能读取触发命中的别名。即使攻击者相同，监听器另起攻击时也只沿用监听器内部声明的 `WithAttackTypeAlias`。子攻击结束后恢复外层攻击。`BeforeDamage` 和 `DamageResolved` 分别读取本次待结算和已结算的命中记录。每个目标的命中前回调结束后，引擎固定本击的类别和别名。原命中及其分摊份额共用这份记录，后续目标的回调只影响后续命中。`IncomingFollowUp` 包括显式追击、视作追击的命中和隐式追击，`HitAttackType` 按原类别及别名匹配。持续伤害的逐击加成和 `BeforeDotHit`、`BeforeDamage`、`DamageResolved` 按持续伤害和本击显式别名判定。引爆按各状态的施加者分别检查别名，见[持续伤害测试](../../../core/battle/tests/combat/dots.rs)。参见[嵌套伤害回归](../../../core/battle/tests/effects/damage_resolved.rs)和[分摊命中回归](../../../core/battle/tests/effects/damage_resolved/shared.rs)。
 
 建场会校验每个命中表达式，包括短路分支。`SelfUnit` 是攻击者，`ContextTarget` 是本次受击者。条件可组合 All、Any、Not、Compare、Slowed、HasDot 和 HasModifierGroup。数值支持生命、能量、弱点数、速度、暴击伤害与命中字段。满能量需要同时检查上限大于零和当前值达到上限。参见 [条件组合与非法读取测试](../../../core/battle/tests/fields.rs) 和 [持续伤害测试](../../../core/battle/tests/combat/dots.rs)。
 

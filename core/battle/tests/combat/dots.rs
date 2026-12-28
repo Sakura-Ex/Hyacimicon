@@ -103,6 +103,116 @@ fn global_dot_uses_last_source_even_when_already_capped() {
     assert_eq!(mark.source, UnitId(1).into());
 }
 
+fn pursuit_bonus_scene() -> (Scenario, Effect) {
+    use battle_core::modifiers::{HitFilter, HitStat};
+
+    let mut base = scene();
+    let bonus = war_buff(&mut base, "pursuit", &[]);
+    base.mechanics
+        .modifier_definitions
+        .get_mut("pursuit")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::HitBonus {
+                filter: HitFilter::Attacks {
+                    basic: false,
+                    skill: false,
+                    ultimate: false,
+                    insert: true,
+                },
+                stat: HitStat::Damage,
+            },
+            value: Expression::Constant { value: 0.5 },
+        });
+
+    (base, bonus)
+}
+
+fn as_pursuit(hit: Effect) -> Effect {
+    Effect::WithAttackTypeAlias {
+        original: AttackType::Dot,
+        regarded_as: AttackType::Insert,
+        effects: vec![hit],
+    }
+}
+
+#[test]
+fn dot_hit_bonus_uses_the_alias_of_the_current_source_and_hit() {
+    let (mut base, bonus) = pursuit_bonus_scene();
+    for hit in [
+        Effect::DotAttack {
+            element: Fire,
+            ratio: 1.,
+            target: Target::AbilityTarget,
+        },
+        Effect::InstantDot {
+            element: Fire,
+            ratio: 1.,
+            target: Target::AllEnemies,
+        },
+        Effect::DynamicInstantDot {
+            element: Fire,
+            ratio: Expression::Constant { value: 1. },
+            target: Target::AllEnemies,
+        },
+        detonate(1., Some(Fire)),
+    ] {
+        let mut s = base.clone();
+        s.max_actions = 1;
+        // 显式别名只覆盖第一击。紧接的同类伤害按原类别计算。
+        s.allies[0].actions[0].effects =
+            vec![bonus.clone(), apply("fire"), as_pursuit(hit.clone()), hit];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(3)).hp, 1000. - 15. - 10.);
+    }
+
+    // 同时引爆两名来源的燃烧。两人都带增伤，仅第二位施加者声明了别名。
+    base.max_actions = 2;
+    base.allies[0].actions[0].effects = vec![bonus.clone(), apply("fire")];
+    base.allies[1].actions[0].effects =
+        vec![bonus, apply("fire"), as_pursuit(detonate(1., Some(Fire)))];
+    let r = simulate(&base, 1).unwrap();
+    close(state(&r, UnitId(3)).hp, 1000. - 10. - 30.);
+}
+
+#[test]
+fn dot_listeners_apply_only_their_own_aliases() {
+    for child in [
+        Effect::InstantDot {
+            element: Fire,
+            ratio: 1.,
+            target: Target::AllEnemies,
+        },
+        detonate(1., Some(Fire)),
+    ] {
+        for explicit in [false, true] {
+            let (mut s, bonus) = pursuit_bonus_scene();
+            s.max_actions = 1;
+            s.allies[0].actions[0].effects = vec![
+                bonus,
+                apply("fire"),
+                as_pursuit(Effect::DotAttack {
+                    element: Fire,
+                    ratio: 1.,
+                    target: Target::AbilityTarget,
+                }),
+            ];
+            let response = if explicit {
+                as_pursuit(child.clone())
+            } else {
+                child.clone()
+            };
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                ..Trigger::new(UnitId(0), BattleEvent::BeforeDamage, vec![response])
+            });
+            let r = simulate(&s, 1).unwrap();
+            close(state(&r, UnitId(3)).hp, if explicit { 970. } else { 975. });
+        }
+    }
+}
+
 #[test]
 fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
     for (owner, expected) in [(UnitId(1), 23.2), (UnitId(3), 20.)] {

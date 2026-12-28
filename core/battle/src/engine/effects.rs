@@ -364,6 +364,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if state.controlled_opening_remaining > 0 && state.event_depth == 0 {
                 return state.apply_controlled_opening(actor, action, effect);
             }
+            // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
+            if state.attack.depth != state.event_depth
+                && matches!(
+                    effect,
+                    Effect::InstantDot { .. }
+                        | Effect::DynamicInstantDot { .. }
+                        | Effect::Detonate { .. }
+                        | Effect::DetonateRandom { .. }
+                )
+            {
+                return state.with_damage_context(Default::default(), |state| {
+                    state.damage_context.begin_attack();
+                    state.apply_effect_inner(actor, action, effect)
+                });
+            }
             state.apply_effect_inner(actor, action, effect)
         })
     }
