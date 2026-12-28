@@ -428,7 +428,10 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let can_rescue = |state: &Self| {
             state.units[recipient.index()].pending_zero
-                && (actor == recipient || state.units[actor.index()].alive())
+                // 同一段分摊中暂时归零的防护者仍能施救。离场或已结算死亡会失去资格。
+                && (actor == recipient
+                    || state.units[actor.index()].alive()
+                    || state.pending_responder(actor))
         };
         if !can_rescue(self) {
             return Ok(());
