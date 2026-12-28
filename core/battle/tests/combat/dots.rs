@@ -362,6 +362,61 @@ fn break_scene(element: Element) -> Scenario {
 }
 
 #[test]
+fn mixed_detonation_stops_when_a_skill_dot_ends_the_boss_phase() {
+    let mut s = break_scene(Fire);
+    s.max_actions = 1;
+    s.waves[0][0].initial_hp = 205.;
+    s.allies[0].actions[0].effects[2] = detonate(1.25, None);
+    s.mechanics.enemy_phases.insert(
+        UnitId(1),
+        vec![EnemyPhase {
+            max_hp: 500.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    let r = simulate(&s, 1).unwrap();
+    let boss = state(&r, UnitId(1));
+    // 首次击破后余 5 点生命。技能灼烧打空旧血条，击破灼烧留到下次结算。
+    assert_eq!(boss.phase, 2);
+    close(boss.hp, 500.);
+    assert_eq!(boss.modifiers.len(), 2);
+}
+
+#[test]
+fn break_wind_shear_counts_stacks_added_before_detonation_and_natural_damage() {
+    let mut s = break_scene(Wind);
+    s.allies[0].actions[0].effects[2] = detonate(1.25, None);
+    s.mechanics.register_trigger(Trigger {
+        action: Some("break/wind_shear".into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDamage,
+            vec![Effect::AddModifierStacks {
+                id: "break/wind_shear".into(),
+                amount: 1,
+                from_any_source: false,
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    // 初次击破 150，技能灼烧每跳 10。击破风化引爆时两层，首次自然跳伤时三层。
+    for (av, stacks, ticks, hp) in [
+        (75., 2, 2, 1000. - 150. - 1.25 * (10. + 200.)),
+        (126., 3, 1, 1000. - 150. - 1.25 * (10. + 200.) - 10. - 300.),
+    ] {
+        s.max_av = av;
+        let result = simulate(&s, 1).unwrap();
+        let enemy = state(&result, UnitId(1));
+        let shear = &enemy.modifiers[1];
+        assert_eq!(shear.stacks, stacks);
+        assert_eq!(shear.remaining_ticks, Some(ticks));
+        close(enemy.hp, hp);
+    }
+}
+
+#[test]
 fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
     let mut s = break_scene(Fire);
     let r = simulate(&s, 1).unwrap();
@@ -859,4 +914,40 @@ fn total_cap_uses_live_target_hp_and_applies_per_source() {
     s.max_actions = 3;
     let result = simulate(&s, 1).unwrap();
     close(before - state(&result, UnitId(3)).hp, 100_000. + 50_012.5);
+}
+
+#[test]
+fn reentrant_detonation_reads_stacks_after_before_damage_and_keeps_each_source_cap() {
+    let mut s = total_capped_bleed();
+    s.max_actions = 3;
+    s.allies[0].actions = vec![action(
+        "first",
+        vec![
+            apply("bleed"),
+            Effect::AddModifier {
+                id: "increase".into(),
+                target: Target::SelfUnit,
+                stacks: Expression::Constant { value: 1. },
+            },
+        ],
+    )];
+    s.allies[1].stats.max_hp = 1_500.;
+    s.allies[1].actions = vec![action("second", vec![apply("bleed"); 4])];
+    s.allies[2].actions = vec![action("burst", vec![detonate(1.25, None)])];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDamage,
+            vec![apply("bleed"), apply("bleed"), detonate(0.5, None)],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let target = state(&r, UnitId(3));
+    // 施加时来源生命上限分别为 1000、1500。内外两次引爆都按 3 层和 4 层截断。
+    assert_eq!(target.modifiers.len(), 2);
+    assert_eq!(target.modifiers[0].stacks, 3);
+    assert_eq!(target.modifiers[1].stacks, 4);
+    close(target.hp, 2_000_000. - (100_000. + 150_000.) * (0.5 + 1.25));
 }

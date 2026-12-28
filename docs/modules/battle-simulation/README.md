@@ -392,7 +392,7 @@ MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高�
 
 ### 按来源生命上限限制裂伤总量
 
-`Property::TotalCappedBleed { source_hp_percent }` 的属性值是每层的目标生命上限比例。每次自然跳伤和引爆先按当前目标生命上限乘比例与层数，再用来源首次施加时的生命上限快照乘 `source_hp_percent / 100` 截断。引爆倍率和伤害乘区最后应用。同来源叠层保留快照，移除后重施重新取值。`CappedBleed` 继续按攻击力限制单层。
+`Property::TotalCappedBleed { source_hp_percent }` 的属性值是每层的目标生命上限比例。每次自然跳伤和引爆先按当前目标生命上限乘比例与层数，再用来源首次施加时的生命上限快照乘 `source_hp_percent / 100` 截断。引爆倍率和伤害乘区最后应用。同来源叠层保留快照，移除后重施重新取值。技能和击破持续伤害在 `BeforeDamage` 回调后按原实例号复查状态并读取最新层数。旧实例被移除后跳过本次结算，重施的实例从下次开始参与。见[嵌套引爆与击破风化测试](../../../core/battle/tests/combat/dots.rs)。`CappedBleed` 继续按攻击力限制单层。
 
 4.8 敌人组装需求见敌人分支记录 `145bb137` 的 `Monster_W2_Beast01_03_Bleed`。合成用例覆盖自然结算、引爆、来源上限变化和多来源，实机数值待核对。
 

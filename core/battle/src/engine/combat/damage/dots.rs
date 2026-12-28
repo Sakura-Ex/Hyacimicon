@@ -164,14 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.stage_dot(
-            batch,
-            dot.source,
-            victim,
-            action,
-            dot,
-            DotTick::instant(dot),
-        )
+        self.stage_instant_dot(batch, dot.source, victim, action, dot)
     }
 
     /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
@@ -182,22 +175,26 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.deal_dot(source, victim, action, dot, DotTick::instant(dot))
+        let mut batch = self.damage_batch(&[victim]);
+        self.stage_instant_dot(&mut batch, source, victim, action, dot)?;
+        self.finish_damage_batch(action, batch)
     }
 
-    fn deal_dot(
+    fn stage_instant_dot(
         &mut self,
+        batch: &mut DamageBatch,
         source: UnitId,
         victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
-        tick: DotTick,
     ) -> Result<(), String> {
-        let mut batch = self.damage_batch(&[victim]);
-        self.stage_dot(&mut batch, source, victim, id, dot, tick)?;
-        self.finish_damage_batch(id, batch)
+        if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
+            return Ok(());
+        }
+        self.stage_dot(batch, source, victim, id, dot, DotTick::instant(dot))
     }
 
+    /// 调用方已派发 BeforeDamage，并取得回调结束后生效的层数和快照。
     fn stage_dot(
         &mut self,
         batch: &mut DamageBatch,
@@ -207,9 +204,6 @@ impl<F: DamageFormula> State<'_, F> {
         dot: &DotSnapshot,
         tick: DotTick,
     ) -> Result<(), String> {
-        if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
-            return Ok(());
-        }
         let stacks = f64::from(tick.stacks);
         let factor = tick.multiplier * stacks;
         let base = match dot.base {
@@ -372,6 +366,20 @@ impl<F: DamageFormula> State<'_, F> {
                     return Ok(());
                 }
             }
+            let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial) else {
+                continue;
+            };
+            let mut batch = self.damage_batch(&[victim]);
+            if !self.before_damage_roll(
+                dot.source,
+                victim,
+                id.into(),
+                Some(AttackType::Dot),
+                false,
+            )? {
+                return Ok(());
+            }
+            // 回调可给同一实例叠层或换成新实例。只结算原序号，按最新层数计算。
             let Some((position, stacks, dot)) =
                 self.units[victim.index()].modifiers.active_dot(serial)
             else {
@@ -384,7 +392,8 @@ impl<F: DamageFormula> State<'_, F> {
                     dot.ticked = true;
                 }
             }
-            self.deal_dot(
+            self.stage_dot(
+                &mut batch,
                 dot.source,
                 victim,
                 id.into(),
@@ -396,6 +405,7 @@ impl<F: DamageFormula> State<'_, F> {
                         .matches_dot(Element::Fire),
                 },
             )?;
+            self.finish_damage_batch(id.into(), batch)?;
         }
         if !breaks.is_empty()
             && self.units[victim.index()].alive()

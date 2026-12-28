@@ -797,14 +797,26 @@ impl<F: DamageFormula> State<'_, F> {
                 tick.ticked = true;
             }
             let element = tick.element;
-            let base = tick.per_stack * f64::from(stacks) * detonation.unwrap_or(1.);
+            let per_stack = tick.per_stack;
             if element == Element::Imaginary {
                 continue;
             }
             let id = self.modifier_index[key].name;
+            let recheck =
+                element.supports_dot() && self.listeners.observes(BattleEvent::BeforeDamage);
             if !self.before_damage_roll(actor, victim, id.into(), None, false)? {
                 break;
             }
+            // 击破持续伤害与技能持续伤害一样，在命中前回调后读取原实例的层数。
+            if recheck {
+                let Some((updated, _)) =
+                    active_tick(&mut self.units[victim.index()].modifiers, serial)
+                else {
+                    continue;
+                };
+                stacks = updated.stacks;
+            }
+            let base = per_stack * f64::from(stacks) * detonation.unwrap_or(1.);
             let amount = self.break_amount(
                 actor,
                 victim,
