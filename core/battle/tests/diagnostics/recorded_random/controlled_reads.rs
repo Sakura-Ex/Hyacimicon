@@ -1,0 +1,256 @@
+//! 受控普攻首次读取主目标的时点与随机记录。
+use super::*;
+use battle_core::{
+    elements::{DamageElement, Element, ElementProfile},
+    expression::TargetHealthField,
+};
+
+fn gate(condition: Condition) -> Effect {
+    Effect::Conditional {
+        condition,
+        then_effects: vec![damage(10., Target::AbilityTarget)],
+        else_effects: vec![damage(1., Target::AbilityTarget)],
+    }
+}
+
+fn energy_from_hp(target: Target) -> Effect {
+    Effect::DynamicEnergy {
+        target: Target::SelfUnit,
+        amount: Expression::Multiply {
+            left: Box::new(Expression::TargetHealth {
+                target,
+                field: TargetHealthField::Hp,
+            }),
+            right: Box::new(Expression::Constant { value: 0.05 }),
+        },
+    }
+}
+
+#[test]
+fn health_expression_reads_the_taunt_before_damage() {
+    let mut s = controlled_strike(vec![
+        energy_from_hp(Target::AbilityTarget),
+        damage(10., Target::AbilityTarget),
+    ]);
+    force_taunt(&mut s, UnitId(2));
+    let report = run(&s, controlled_script(&[]), 1).unwrap();
+    assert_eq!(report["units"][0]["energy"], 50.);
+    assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+}
+
+#[test]
+fn weakness_condition_reads_the_primary_before_choosing_a_branch() {
+    let mut s = controlled_strike(vec![gate(Condition::AbilityTargetHasWeakness {
+        element: Element::Fire,
+    })]);
+    s.mechanics.natural_weaknesses = [
+        (UnitId(1), vec![Element::Wind]),
+        (UnitId(2), vec![Element::Fire]),
+    ]
+    .into();
+    force_taunt(&mut s, UnitId(2));
+    let report = run(&s, controlled_script(&[]), 1).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+}
+
+#[test]
+fn explicit_attack_reads_toughness_after_attack_start() {
+    let mut s = controlled_strike(vec![
+        Effect::AttackInstance {
+            effects: vec![gate(Condition::ToughnessBroken {
+                target: Target::AbilityTarget,
+            })],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(2., Target::AbilityTarget),
+    ]);
+    force_taunt(&mut s, UnitId(2));
+    let report = run(&s, controlled_script(&[]), 1).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(2), 10., false), (UnitId(2), 2., false)]
+    );
+}
+
+#[test]
+fn nested_comparison_and_later_hits_share_one_draw() {
+    let s = controlled_strike(vec![
+        gate(Condition::All {
+            conditions: vec![
+                Condition::HasSelectableEnemy,
+                Condition::Not {
+                    condition: Box::new(Condition::Compare {
+                        left: Expression::TargetHealth {
+                            target: Target::AbilityTarget,
+                            field: TargetHealthField::Hp,
+                        },
+                        comparison: Comparison::Less,
+                        right: Expression::Constant { value: 750. },
+                    }),
+                },
+            ],
+        }),
+        energy_from_hp(Target::AbilityTarget),
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    let report = run(&s, controlled_script(&[UnitId(2), UnitId(1)]), 1).unwrap();
+    assert_eq!(report["units"][0]["energy"], 49.5);
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(2), 10., false), (UnitId(1), 100., false)]
+    );
+}
+
+#[test]
+fn skipped_reads_and_self_values_leave_the_first_draw_for_reselection() {
+    let s = controlled_strike(vec![
+        Effect::Conditional {
+            condition: Condition::Any {
+                conditions: vec![
+                    Condition::HasSelectableEnemy,
+                    Condition::ToughnessBroken {
+                        target: Target::AbilityTarget,
+                    },
+                ],
+            },
+            then_effects: vec![energy_from_hp(Target::SelfUnit)],
+            else_effects: vec![energy_from_hp(Target::AbilityTarget)],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyRandomUniform,
+        },
+        damage(10., Target::AbilityTarget),
+    ]);
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(report["units"][0]["energy"], 50.);
+    assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+}
+
+#[test]
+fn healer_reference_uses_the_same_draw_as_the_hit() {
+    let mut s = controlled_strike(vec![
+        Effect::HealBy {
+            healer: Target::AbilityTarget,
+            amount: Expression::Constant { value: 20. },
+            target: Target::SelfUnit,
+        },
+        damage(10., Target::AbilityTarget),
+    ]);
+    s.allies[0].initial_hp = 800.;
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(report["units"][0]["hp"], 820.);
+    assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+}
+
+#[test]
+fn listener_and_short_circuited_operand_leave_selection_to_the_branch() {
+    let mut s = controlled_strike(vec![
+        Effect::AttackInstance {
+            effects: vec![Effect::Conditional {
+                condition: Condition::SameUnit {
+                    left: Target::OwnedMemosprite,
+                    right: Target::AbilityTarget,
+                },
+                then_effects: vec![],
+                else_effects: vec![
+                    Effect::SelectNextEnemy {
+                        target: Target::EnemyLowestHp,
+                    },
+                    energy_from_hp(Target::AbilityTarget),
+                    damage(10., Target::AbilityTarget),
+                ],
+            }],
+        },
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    s.mechanics.register_trigger(trigger(
+        BattleEvent::AttackStart,
+        vec![Effect::Conditional {
+            condition: Condition::IsNormalEnemy {
+                target: Target::AbilityTarget,
+            },
+            then_effects: vec![energy_from_hp(Target::AbilityTarget)],
+            else_effects: vec![],
+        }],
+    ));
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(report["units"][0]["energy"], 25.);
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(1), 10., false), (UnitId(2), 100., false)]
+    );
+}
+
+#[test]
+fn recipient_expression_draws_for_the_casters_action_slot() {
+    let mut s = controlled_strike(vec![
+        Effect::SetDynamicValue {
+            key: "primary".into(),
+            target: Target::AllEnemies,
+            value: Expression::Instance {
+                target: Target::AbilityTarget,
+            },
+        },
+        Effect::DynamicEnergy {
+            target: Target::SelfUnit,
+            amount: Expression::TargetVariable {
+                target: Target::AbilityTarget,
+                key: "primary".into(),
+                default: 0.,
+            },
+        },
+        damage(10., Target::AbilityTarget),
+    ]);
+    s.allies[0].actions.insert(
+        0,
+        Action {
+            sp_cost: 1,
+            ..action("unavailable", vec![damage(100., Target::AbilityTarget)])
+        },
+    );
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    // 实例编号从 1 开始，命中 2 号应读到 3。
+    assert_eq!(report["units"][0]["energy"], 3.);
+    assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+}
+
+#[test]
+fn borrowed_panel_element_uses_the_casters_primary() {
+    let mut s = controlled_strike(vec![
+        Effect::WithEnemyTargets {
+            selection: EnemyTargetSelection::All,
+            effects: vec![Effect::AdditionalDamage {
+                from_context: true,
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 0. },
+                flat: Expression::Constant { value: 1. },
+                element: DamageElement::Unit {
+                    target: Target::AbilityTarget,
+                },
+                attack_type: AttackType::Pursued,
+                can_crit: false,
+                target: Target::ActionCaster,
+                counts_as_hit: false,
+            }],
+        },
+        damage(10., Target::AbilityTarget),
+    ]);
+    s.mechanics
+        .battle_profiles
+        .insert(UnitId(2), BattleProfile::new(2, None, Element::Fire));
+    for id in [UnitId(0), UnitId(1), UnitId(2)] {
+        s.mechanics.element_profiles.insert(
+            id,
+            ElementProfile {
+                damage_bonus: Element::ALL.map(|element| (element, 0.)).into(),
+                resistance: Element::ALL.map(|element| (element, 0.)).into(),
+            },
+        );
+    }
+    let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+    assert_eq!(report["units"][0]["hp"], 998.);
+    assert_eq!(report["units"][1]["hp"], 500.);
+    assert_eq!(report["units"][2]["hp"], 990.);
+}

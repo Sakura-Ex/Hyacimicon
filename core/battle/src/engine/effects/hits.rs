@@ -279,9 +279,11 @@ impl<F: DamageFormula> State<'_, F> {
             |state| state.damage_hits(source, action, base, sequence, true, target),
         )
     }
+}
 
+impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
     pub(super) fn damage_coefficients(
-        &self,
+        &mut self,
         actor: UnitId,
         ratio: &Expression,
         flat: &Expression,
@@ -294,7 +296,9 @@ impl<F: DamageFormula> State<'_, F> {
 
         Ok((ratio, flat))
     }
+}
 
+impl<F: DamageFormula> State<'_, F> {
     /// 同一段的全部目标共用一次元素抽取，出错也恢复原攻击类别。
     pub(super) fn with_damage_element(
         &mut self,
@@ -304,10 +308,26 @@ impl<F: DamageFormula> State<'_, F> {
         attack_type: AttackType,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.with_element_for(actor, actor, action, element, attack_type, run)
+    }
+
+    /// 附伤可由选中的单位出手。元素取值按出手单位解析自身，按施放者的动作槽绑定主目标。
+    pub(super) fn with_element_for(
+        &mut self,
+        caster: UnitId,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        element: DamageElement,
+        attack_type: AttackType,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
         let element = match element {
             DamageElement::Fixed { element } => element,
             DamageElement::Unit { target } => {
-                self.profile_element(self.expression_target(actor, target)?)?
+                let owner = self
+                    .effect_values(caster, action)
+                    .expression_target(actor, target)?;
+                self.profile_element(owner)?
             }
             DamageElement::RandomAll => self.draw_damage_element(actor, action)?,
         };

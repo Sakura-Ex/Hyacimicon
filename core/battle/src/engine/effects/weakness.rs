@@ -40,7 +40,9 @@ impl<F: DamageFormula> State<'_, F> {
         missing_weight: u32,
         attached_weight: u32,
     ) -> Result<(), String> {
-        let owner = self.expression_target(actor, target)?;
+        let owner = self
+            .effect_values(actor, action)
+            .expression_target(actor, target)?;
         if !self.units[owner.index()].alive() {
             return Ok(());
         }

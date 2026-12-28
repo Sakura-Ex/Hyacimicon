@@ -9,6 +9,8 @@ pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
 pub(super) use targets::{EnemyTargets, Targets};
+mod values;
+pub(super) use values::ValueContext;
 
 use super::observation::DecisionBuffers;
 use super::*;

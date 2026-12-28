@@ -383,13 +383,15 @@ pub enum TargetContextField {
     Distance,
 }
 
-/// 持久变量在当前求值单位内的寻址方式。
+/// 变量在当前求值单位内的寻址方式。
 #[derive(Clone, Copy)]
 pub(crate) enum VariableRef<'a> {
     /// 按装配时分配的编号直接访问槽位。
     Local(VariableId),
     /// 借用节点中的数字键访问变量或资源。
     Key(&'a ValueKey),
+    /// 按临时作用域和帧内槽号读取。
+    Scoped(DynamicScope, VariableId),
 }
 
 pub(crate) enum TargetValue<'a> {
@@ -572,38 +574,39 @@ impl Expression {
         scoped: &impl Fn(DynamicScope, VariableId) -> Option<f64>,
     ) -> Result<f64, String> {
         self.evaluate_in(
-            &|variable| match variable {
+            &mut (),
+            &|_, variable| match variable {
+                VariableRef::Scoped(scope, id) => Ok(scoped(scope, id)),
                 VariableRef::Key(key) => Ok(lookup(key)),
                 VariableRef::Local(id) => Err(format!(
                     "local variable {} requires owner context",
                     id.index()
                 )),
             },
-            scoped,
-            &|_, _| Err("attribute requires combat context".into()),
+            &|_, _, _| Err("attribute requires combat context".into()),
             None,
-            &|_| Err("event value requires damage context".into()),
-            &|_| Err("target expression requires combat context".into()),
+            &|_, _| Err("event value requires damage context".into()),
+            &|_, _| Err("target expression requires combat context".into()),
         )
     }
 
     /// 子表达式沿用同一持有者。查询失败直接返回错误，只有成功查询到空值时才允许取默认值。
-    pub(crate) fn evaluate_in(
+    pub(crate) fn evaluate_in<C>(
         &self,
-        lookup: &impl Fn(VariableRef<'_>) -> Result<Option<f64>, String>,
-        scoped: &impl Fn(DynamicScope, VariableId) -> Option<f64>,
-        attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
+        state: &mut C,
+        lookup: &impl Fn(&C, VariableRef<'_>) -> Result<Option<f64>, String>,
+        attribute: &impl Fn(&C, Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
-        event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
-        target_value: &impl Fn(TargetValue<'_>) -> Result<f64, String>,
+        event: &impl Fn(&C, crate::model::EventValue) -> Result<f64, String>,
+        target_value: &impl Fn(&mut C, TargetValue<'_>) -> Result<f64, String>,
     ) -> Result<f64, String> {
         self.evaluate_bound(
+            state,
             lookup,
-            scoped,
             attribute,
             health,
-            &|read| match read {
-                ContextRead::Event(field) => event(field),
+            &|state, read| match read {
+                ContextRead::Event(field) => event(state, field),
                 ContextRead::Hit(_) | ContextRead::Condition(_) => {
                     Err("hit expression requires hit context".into())
                 }
@@ -612,22 +615,24 @@ impl Expression {
         )
     }
 
-    pub(crate) fn evaluate_bound(
+    /// 递归时逐节点借用同一上下文。目标读取可以完成本次动作的首次绑定。
+    pub(crate) fn evaluate_bound<C>(
         &self,
-        lookup: &impl Fn(VariableRef<'_>) -> Result<Option<f64>, String>,
-        scoped: &impl Fn(DynamicScope, VariableId) -> Option<f64>,
-        attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
+        state: &mut C,
+        lookup: &impl Fn(&C, VariableRef<'_>) -> Result<Option<f64>, String>,
+        attribute: &impl Fn(&C, Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
-        context: &impl Fn(ContextRead<'_>) -> Result<f64, String>,
-        target_value: &impl Fn(TargetValue<'_>) -> Result<f64, String>,
+        context: &impl Fn(&C, ContextRead<'_>) -> Result<f64, String>,
+        target_value: &impl Fn(&mut C, TargetValue<'_>) -> Result<f64, String>,
     ) -> Result<f64, String> {
-        let eval = |child: &Self| {
-            child.evaluate_bound(lookup, scoped, attribute, health, context, target_value)
+        let eval = |state: &mut C, child: &Self| {
+            child.evaluate_bound(state, lookup, attribute, health, context, target_value)
         };
+        let mut target_value = |read| target_value(state, read);
         let hp = || health.ok_or("health value requires combat context");
         let value = match self {
             Self::Constant { value } => *value,
-            Self::Attribute { stat, read } => attribute(*stat, *read)?,
+            Self::Attribute { stat, read } => attribute(state, *stat, *read)?,
             Self::TargetAttribute { target, stat, read } => {
                 target_value(TargetValue::Attribute(*target, *stat, *read))?
             }
@@ -638,7 +643,7 @@ impl Expression {
                 left,
                 comparison,
                 right,
-            } => f64::from(comparison.test(eval(left)?, eval(right)?)),
+            } => f64::from(comparison.test(eval(state, left)?, eval(state, right)?)),
             Self::Instance { target } => target_value(TargetValue::Instance(*target))?,
             Self::Field { field } => target_value(TargetValue::Field(*field))?,
             Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
@@ -687,41 +692,41 @@ impl Expression {
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
             Self::AccumulatedHpLoss => hp()?.accumulated_hp_loss,
-            Self::Event { field } => context(ContextRead::Event(*field))?,
-            Self::Hit { field } => context(ContextRead::Hit(*field))?,
+            Self::Event { field } => context(state, ContextRead::Event(*field))?,
+            Self::Hit { field } => context(state, ContextRead::Hit(*field))?,
             Self::When { condition, value } => {
-                if context(ContextRead::Condition(condition))? != 0. {
-                    eval(value)?
+                if context(state, ContextRead::Condition(condition))? != 0. {
+                    eval(state, value)?
                 } else {
                     0.
                 }
             }
-            Self::LocalVariable { id } => lookup(VariableRef::Local(*id))?
+            Self::LocalVariable { id } => lookup(state, VariableRef::Local(*id))?
                 .ok_or_else(|| format!("unresolved local variable {}", id.index()))?,
             Self::LocalVariableOrDefault { id, default } => {
-                lookup(VariableRef::Local(*id))?.unwrap_or(*default)
+                lookup(state, VariableRef::Local(*id))?.unwrap_or(*default)
             }
-            Self::Variable { key } => lookup(VariableRef::Key(key))?
+            Self::Variable { key } => lookup(state, VariableRef::Key(key))?
                 .ok_or_else(|| format!("unresolved dynamic key {key}"))?,
             Self::VariableOrDefault { key, default } => {
-                lookup(VariableRef::Key(key))?.unwrap_or(*default)
+                lookup(state, VariableRef::Key(key))?.unwrap_or(*default)
             }
-            Self::ScopedVariable { scope, id } => scoped(*scope, *id)
+            Self::ScopedVariable { scope, id } => lookup(state, VariableRef::Scoped(*scope, *id))?
                 .ok_or_else(|| format!("unresolved {scope:?} dynamic slot {}", id.index()))?,
-            Self::Add { left, right } => eval(left)? + eval(right)?,
-            Self::Subtract { left, right } => eval(left)? - eval(right)?,
-            Self::Multiply { left, right } => eval(left)? * eval(right)?,
+            Self::Add { left, right } => eval(state, left)? + eval(state, right)?,
+            Self::Subtract { left, right } => eval(state, left)? - eval(state, right)?,
+            Self::Multiply { left, right } => eval(state, left)? * eval(state, right)?,
             Self::Divide { left, right } => {
-                let denominator = eval(right)?;
+                let denominator = eval(state, right)?;
                 if denominator == 0.0 {
                     return Err("dynamic division by zero".into());
                 }
-                eval(left)? / denominator
+                eval(state, left)? / denominator
             }
-            Self::Negate { value } => -eval(value)?,
-            Self::Floor { value } => eval(value)?.floor(),
-            Self::Minimum { left, right } => eval(left)?.min(eval(right)?),
-            Self::Maximum { left, right } => eval(left)?.max(eval(right)?),
+            Self::Negate { value } => -eval(state, value)?,
+            Self::Floor { value } => eval(state, value)?.floor(),
+            Self::Minimum { left, right } => eval(state, left)?.min(eval(state, right)?),
+            Self::Maximum { left, right } => eval(state, left)?.max(eval(state, right)?),
         };
         if !value.is_finite() {
             return Err("nonfinite dynamic expression result".into());

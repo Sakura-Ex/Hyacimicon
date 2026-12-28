@@ -1,4 +1,5 @@
 //! Replay recorded choices against independently calculated fixture results.
+mod controlled_reads;
 mod elements;
 mod instances;
 

@@ -1,5 +1,5 @@
 //! 写入动态变量，读取表达式与运行时条件。
-use crate::engine::operations::Targets;
+use crate::engine::operations::{Targets, ValueContext};
 use crate::engine::*;
 use crate::expression::{ContextRead, Expression, HitValue, TargetHealthField, TargetValue};
 use crate::variables::VariableId;
@@ -40,7 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .target
                 .filter(|&i| !self.units[i.index()].alive())
             {
-                let amount = self.evaluate(i, value)?;
+                let amount = self.effect_values(actor, action).evaluate(i, value)?;
                 self.write_dynamic_value(actor, i, key, amount)?;
                 return Ok(());
             }
@@ -55,7 +55,7 @@ impl<F: DamageFormula> State<'_, F> {
         match value {
             Expression::Constant { .. } | Expression::Event { .. } => {
                 if let Some(&first) = recipients.first() {
-                    let amount = self.evaluate(first, value)?;
+                    let amount = self.effect_values(actor, action).evaluate(first, value)?;
                     for &recipient in recipients {
                         self.write_dynamic_value(actor, recipient, key, amount)?;
                     }
@@ -63,7 +63,9 @@ impl<F: DamageFormula> State<'_, F> {
             }
             _ => {
                 for &recipient in recipients {
-                    let amount = self.evaluate(recipient, value)?;
+                    let amount = self
+                        .effect_values(actor, action)
+                        .evaluate(recipient, value)?;
                     self.write_dynamic_value(actor, recipient, key, amount)?;
                 }
             }
@@ -80,7 +82,7 @@ impl<F: DamageFormula> State<'_, F> {
         value: &Expression,
     ) -> Result<(), String> {
         for owner in self.variable_targets(actor, action, Target::SelfUnit)? {
-            let amount = self.evaluate(owner, value)?;
+            let amount = self.effect_values(actor, action).evaluate(owner, value)?;
             let slot = self.units[owner.index()].dynamic_values.local_slot(id)?;
             self.write_slot(actor, owner, slot, amount)?;
         }
@@ -124,9 +126,20 @@ impl<F: DamageFormula> State<'_, F> {
             && self.units[target.index()].ally != team
     }
 
-    /// 在条件求值时读取已绑定的存活单位，不重新选人。
-    pub(super) fn condition_unit(
+    /// 查询和逐击加成只使用已绑定的主目标。
+    pub(in crate::engine) fn condition(
         &self,
+        actor: UnitId,
+        condition: &Condition,
+    ) -> Result<bool, String> {
+        ValueContext::Query(self).condition(actor, condition)
+    }
+}
+
+impl<F: DamageFormula> ValueContext<'_, '_, F> {
+    /// 在当前条件实际读取目标时解析存活单位。
+    pub(super) fn condition_unit(
+        &mut self,
         actor: UnitId,
         target: &Target,
         check: &str,
@@ -134,12 +147,12 @@ impl<F: DamageFormula> State<'_, F> {
         let index = match target {
             Target::SelfUnit => Some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
-            Target::AbilityTargetMemosprite => {
-                self.bound_target.and_then(|t| self.owned_memosprite(t))
-            }
+            Target::AbilityTargetMemosprite => self
+                .ability_target()?
+                .and_then(|t| self.owned_memosprite(t)),
             Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::ActionCaster => self.action_caster(),
-            Target::AbilityTarget => self.bound_target,
+            Target::AbilityTarget => self.ability_target()?,
             Target::ContextTarget => Some(
                 self.target_context
                     .target
@@ -153,10 +166,10 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn any_status_target(
-        &self,
+        &mut self,
         actor: UnitId,
         target: &Target,
-        matches: impl Fn(&state::CombatUnit<'_>) -> bool,
+        matches: impl Fn(&Self, &state::CombatUnit<'_>) -> bool,
     ) -> Result<bool, String> {
         // 同段分摊的施救者可以在本人获救前查询待消费的状态。
         if *target == Target::SelfUnit
@@ -164,7 +177,7 @@ impl<F: DamageFormula> State<'_, F> {
                 || self.away_during_form(actor)
                 || self.units[actor.index()].pending_zero && self.event.target == Some(actor))
         {
-            return Ok(matches(&self.units[actor.index()]));
+            return Ok(matches(self, &self.units[actor.index()]));
         }
         let context = if *target == Target::ContextTarget {
             Some(
@@ -175,19 +188,22 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             None
         };
+        let primary = match target {
+            Target::AbilityTarget | Target::AbilityTargetMemosprite => {
+                self.condition_unit(actor, target, "modifier")?
+            }
+            _ => None,
+        };
         Ok(self.field.members().iter().any(|&i| {
             let u = &self.units[i.index()];
             let selected = match target {
                 Target::SelfUnit => i == actor,
                 Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
-                Target::AbilityTargetMemosprite => {
-                    Some(i) == self.bound_target.and_then(|t| self.owned_memosprite(t))
-                }
+                Target::AbilityTarget | Target::AbilityTargetMemosprite => Some(i) == primary,
                 Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
                 Target::ActionCaster => Some(i) == self.action_caster(),
                 Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
                 Target::EventTarget => Some(i) == self.event.target,
-                Target::AbilityTarget => Some(i) == self.bound_target,
                 Target::ContextTarget => Some(i) == context,
                 // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
                 Target::AllAllies => u.ally == self.units[actor.index()].ally,
@@ -195,10 +211,12 @@ impl<F: DamageFormula> State<'_, F> {
                 Target::EnemyAuraRecipients => u.ally != self.units[actor.index()].ally,
                 _ => false,
             };
-            selected && u.alive() && matches(u)
+            selected && u.alive() && matches(self, u)
         }))
     }
+}
 
+impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn hit_value(
         &self,
         source: combat::DamageSource,
@@ -222,7 +240,7 @@ impl<F: DamageFormula> State<'_, F> {
         let combat::DamageSource { actor, panel } = hit.source;
         let statuses = &self.units[hit.victim.index()].modifiers;
         // 属性转化走普通表达式入口，不能回读命中加成。沿用属性自身的循环检查。
-        let attribute = |stat, read| match stat {
+        let attribute = |_: &(), stat, read| match stat {
             Attribute::Speed | Attribute::CritDamage => {
                 self.evaluate(panel, &Expression::Attribute { stat, read })
             }
@@ -231,15 +249,18 @@ impl<F: DamageFormula> State<'_, F> {
             _ => Err(format!("unsupported hit attribute {stat:?}")),
         };
         value.evaluate_bound(
-            &|_| Err("variables unavailable in hit bonus".into()),
-            &|_, _| None,
+            &mut (),
+            &|_, variable| match variable {
+                crate::expression::VariableRef::Scoped(..) => Ok(None),
+                _ => Err("variables unavailable in hit bonus".into()),
+            },
             &attribute,
             None,
-            &|read| match read {
+            &|_, read| match read {
                 ContextRead::Event(_) => Err("events unavailable in hit bonus".into()),
-                ContextRead::Condition(c) => {
-                    Ok(f64::from(self.condition_in(actor, c, Some(hit))?))
-                }
+                ContextRead::Condition(c) => Ok(f64::from(
+                    ValueContext::Query(self).condition_in(actor, c, Some(hit))?,
+                )),
                 ContextRead::Hit(field) => Ok(match field {
                     HitValue::Stacks => f64::from(hit.stacks),
                     HitValue::DebuffCount => self.debuff_count(hit.victim) as f64,
@@ -264,7 +285,7 @@ impl<F: DamageFormula> State<'_, F> {
                     ),
                 }),
             },
-            &|read| match read {
+            &|_, read| match read {
                 TargetValue::Health(target, field) => {
                     let unit = &self.units[hit.unit(target)?.index()];
                     Ok(match field {
@@ -284,9 +305,11 @@ impl<F: DamageFormula> State<'_, F> {
             },
         )
     }
+}
 
+impl<F: DamageFormula> ValueContext<'_, '_, F> {
     fn status_matches(
-        &self,
+        &mut self,
         actor: UnitId,
         hit: Option<HitContext>,
         target: &Target,
@@ -294,13 +317,13 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<bool, String> {
         match hit {
             Some(hit) => Ok(matches(&self.units[hit.unit(*target)?.index()])),
-            None => self.any_status_target(actor, target, matches),
+            None => self.any_status_target(actor, target, |_, unit| matches(unit)),
         }
     }
 
     /// 读取当前动作和命中上下文，短路计算条件树。
-    pub(in crate::engine) fn condition(
-        &self,
+    pub(super) fn condition(
+        &mut self,
         actor: UnitId,
         condition: &Condition,
     ) -> Result<bool, String> {
@@ -308,7 +331,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn condition_in(
-        &self,
+        &mut self,
         actor: UnitId,
         condition: &Condition,
         hit: Option<HitContext>,
@@ -328,7 +351,7 @@ impl<F: DamageFormula> State<'_, F> {
                 comparison,
                 right,
             } => {
-                let eval = |value: &Expression| match hit {
+                let mut eval = |value: &Expression| match hit {
                     Some(hit) => self.evaluate_hit(hit, value),
                     None => self.evaluate(actor, value),
                 };
@@ -369,12 +392,18 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::CharacterIs{target,character}=>self.condition_unit(actor,target,"character id")?.and_then(|i|self.profile(i)).is_some_and(|p|p.character==*character),
             Condition::SharesPath{target}=>self.condition_unit(actor,target,"path")?.is_some_and(|i|self.is_participating_character(i) && self.profile(i).and_then(|p|p.path).is_some_and(|p|self.path_count(i,p)>=2)),
             Condition::IsOpener{target}=>self.condition_unit(actor,target,"opener")?.and_then(|i|self.profile(i)).is_some_and(|p|p.opener),
-            Condition::CombatElement{target,element}=>self.profile_element(self.expression_target(actor,*target)?)?==*element,
-            Condition::MatchesSourceWeakness{target}=>self.target_has_weakness(self.condition_unit(actor,target,"weakness")?,self.profile_element(actor)?,"source")?,
+            Condition::CombatElement { target, element } => {
+                let unit = self.expression_target(actor, *target)?;
+                self.profile_element(unit)? == *element
+            }
+            Condition::MatchesSourceWeakness { target } => {
+                let unit = self.condition_unit(actor, target, "weakness")?;
+                self.target_has_weakness(unit, self.profile_element(actor)?, "source")?
+            }
             Condition::Audience{audience}=>self.current_audience()==Some(*audience),
             Condition::EnhancedBasic=>self.current_enhanced_basic(),
             Condition::SkillTargetsSelf => self.skill_targets_ally(actor)?,
-            Condition::AbilityTargetIsMemosprite => self.bound_target.is_some_and(|i| {
+            Condition::AbilityTargetIsMemosprite => self.ability_target()?.is_some_and(|i| {
                 self.units[i.index()].alive() && self.memosprite_owner(i).is_some()
             }),
             Condition::HasSummon { target } => {
@@ -475,14 +504,14 @@ impl<F: DamageFormula> State<'_, F> {
             }),
             Condition::InAction => self.current_action.is_some(),
             Condition::IsNormalEnemy { target } => {
-                self.any_status_target(actor, target, |unit| {
-                    !unit.ally && !self.elite_or_boss(unit.spec.rule_id)
+                self.any_status_target(actor, target, |state, unit| {
+                    !unit.ally && !state.elite_or_boss(unit.spec.rule_id)
                 })?
             }
             Condition::HasDispellableDebuff { target } => {
-                self.any_status_target(actor, target, |unit| {
+                self.any_status_target(actor, target, |state, unit| {
                     unit.modifiers.instances.iter().any(|m| {
-                        super::control::dispellable(m, StatusKind::Debuff, &self.modifier_index)
+                        super::control::dispellable(m, StatusKind::Debuff, &state.modifier_index)
                     })
                 })?
             }
@@ -571,7 +600,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if matches!(target, Target::AllEnemies | Target::EnemyAuraRecipients) =>
             {
                 let key = self.modifier_index.resolve(id);
-                self.any_status_target(actor, target, |unit| {
+                self.any_status_target(actor, target, |_, unit| {
                     key.is_some_and(|key| unit.modifiers.has_source(key, actor))
                 })?
             }
@@ -607,14 +636,14 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::HasAhaMoment => self.input.mechanics.aha_moment.is_some(),
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
-            Condition::AbilityTargetIsSelf => self.bound_target == Some(actor),
+            Condition::AbilityTargetIsSelf => self.ability_target()? == Some(actor),
             Condition::CanFundFollowUp {
                 action,
                 available,
                 cost,
             } => {
                 let spec = &self.units[actor.index()].spec;
-                let id = Self::follow_up_index(
+                let id = State::<F>::follow_up_index(
                     &spec.actions,
                     spec.rule_id,
                     action,
@@ -630,15 +659,16 @@ impl<F: DamageFormula> State<'_, F> {
                 .action_caster()
                 .is_some_and(|i| self.pending.has_pending_replay(i)),
             Condition::HasElationSkill { target } => {
-                self.any_status_target(actor, target, |u| {
-                    self.elation_skill(u.spec.rule_id).is_some()
+                self.any_status_target(actor, target, |state, u| {
+                    state.elation_skill(u.spec.rule_id).is_some()
                 })?
             }
             Condition::IsFreeUltimate => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::FreeUltimate),
             Condition::AbilityTargetHasWeakness { element } => {
-                self.target_has_weakness(self.bound_target, *element, "ability")?
+                let target = self.ability_target()?;
+                self.target_has_weakness(target, *element, "ability")?
             }
             Condition::ToughnessBroken { target } => self
                 .condition_unit(actor, target, "toughness_broken")?
@@ -711,7 +741,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Condition::HasModifier { id, target } => {
                 let key = self.modifier_index.resolve(id);
-                self.any_status_target(actor, target, |unit| {
+                self.any_status_target(actor, target, |_, unit| {
                     key.is_some_and(|id| unit.modifiers.contains(id))
                 })?
             }
@@ -730,7 +760,10 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::CopiedAction => self.current_action.is_some_and(|a| a.is_copy()),
             Condition::ExtraSkill => self.current_action.is_some_and(|a| a.mode.is_extra_skill()),
             Condition::HasShield { target, key } => {
-                self.any_status_target(actor, target, |unit| unit.shields.has(actor, *key) || (unit.alive() && self.team_shields[usize::from(unit.ally)].has(actor,*key)))?
+                self.any_status_target(actor, target, |state, unit| {
+                    unit.shields.has(actor, *key)
+                        || (unit.alive() && state.team_shields[usize::from(unit.ally)].has(actor, *key))
+                })?
             }
             Condition::AttackedWithShield { key } => {
                 matches!(self.event.change, EventResult::Received(_, _))
@@ -780,7 +813,9 @@ impl<F: DamageFormula> State<'_, F> {
                 self.event.hit_type().is_some_and(|kind| kind.matches(*attack_type)),
         })
     }
+}
 
+impl<F: DamageFormula> State<'_, F> {
     /// 属性削韧和显式弱点条件要求提供自然弱点，覆盖全部弱点时可直接判定。
     pub(super) fn target_has_weakness(
         &self,

@@ -90,8 +90,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 实时转化在读取属性时求值，持续伤害在目标首次获得该来源的实例时取快照。
     fn modifier_values(
-        &self,
+        &mut self,
         actor: UnitId,
+        action: EffectOrigin<'_>,
         id: &str,
         definition: &ModifierDefinition,
     ) -> Result<crate::modifiers::ModifierValues, String> {
@@ -107,7 +108,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ) && p.property.periodic_element().is_none()
             })
             .map(|property| {
-                let value = self.evaluate(actor, &property.value)?;
+                let value = self.effect_value(actor, action, &property.value)?;
                 if matches!(
                     property.property,
                     Property::Restrict(_) | Property::Immunity(_)
@@ -193,7 +194,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        let count = self.evaluate(actor, stacks)?;
+        let count = self.effect_value(actor, action, stacks)?;
         if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
             return Err("modifier stacks must be an integer in 1..10000".into());
         }
@@ -203,7 +204,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if tracks_hp && summon.is_some() {
             return Err("summon axis cannot own HP limits".into());
         }
-        let mut values = self.modifier_values(actor, id, definition)?;
+        let mut values = self.modifier_values(actor, action, id, definition)?;
         use crate::modifiers::{HealingTrigger, StackMode};
         let mut healing = None;
         let mut delay = None;
@@ -351,7 +352,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(match prior {
                     Some(snapshot) if !refresh || snapshot.attacker.is_none() => snapshot,
                     _ if matches!(change.property, Property::BaseDamageDot(_)) => {
-                        let value = self.evaluate(actor, &change.value)?;
+                        let value = self.effect_value(actor, action, &change.value)?;
                         if !value.is_finite() || value < 0. {
                             return Err("invalid base DOT damage".into());
                         }
@@ -367,18 +368,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             snapshot.base = Self::dot_base(
                                 element,
                                 attacker,
-                                self.evaluate(actor, &change.value)?,
+                                self.effect_value(actor, action, &change.value)?,
                                 change.property,
                             )?;
                         }
                         snapshot
                     }
-                    None => self.capture_status_dot(
-                        actor,
-                        element,
-                        self.evaluate(actor, &change.value)?,
-                        change.property,
-                    )?,
+                    None => {
+                        let ratio = self.effect_value(actor, action, &change.value)?;
+                        self.capture_status_dot(actor, element, ratio, change.property)?
+                    }
                 })
             } else {
                 None

@@ -100,6 +100,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn reset_toughness(
         &mut self,
         actor: UnitId,
+        action: Option<EffectOrigin<'_>>,
         id: UnitId,
         value: &ToughnessReset,
         forbid_when_empty: bool,
@@ -115,12 +116,16 @@ impl<F: DamageFormula> State<'_, F> {
         let amount = match value {
             ToughnessReset::Full => max,
             ToughnessReset::Set(v) | ToughnessReset::Add(v) => {
-                let amount = self.evaluate(actor, v)?;
+                let current = unit.toughness;
+                let amount = match action {
+                    Some(action) => self.effect_value(actor, action, v)?,
+                    None => self.evaluate(actor, v)?,
+                };
                 if !amount.is_finite() || amount < 0. {
                     return Err("invalid toughness reset amount".into());
                 }
                 if matches!(value, ToughnessReset::Add(_)) {
-                    amount + unit.toughness
+                    amount + current
                 } else {
                     amount
                 }
@@ -181,6 +186,6 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         self.reset_toughness_bars(actor)?;
-        self.reset_toughness(actor, actor, &ToughnessReset::Full, false, true)
+        self.reset_toughness(actor, None, actor, &ToughnessReset::Full, false, true)
     }
 }

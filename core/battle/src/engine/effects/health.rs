@@ -121,7 +121,7 @@ impl<F: DamageFormula> State<'_, F> {
         nonnegative(minimum_hp, "minimum HP")?;
         let factor = match cost {
             HpCost::Current { ratio } | HpCost::Max { ratio } => *ratio,
-            HpCost::Amount { value } => self.evaluate(actor, value)?,
+            HpCost::Amount { value } => self.effect_value(actor, action, value)?,
         };
         nonnegative(factor, "HP cost")?;
         self.for_each_effect_target(actor, action, target, |state, recipient| {

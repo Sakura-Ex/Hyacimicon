@@ -516,7 +516,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::TrueDamage { ref amount, .. }
             | Effect::EventSourceTrueDamage { ref amount } => {
-                let amount = finite(self.evaluate(actor, amount)?, "true damage")?;
+                let amount = finite(self.effect_value(actor, action, amount)?, "true damage")?;
                 if amount < 0. {
                     return Err("negative true damage".into());
                 }
@@ -630,7 +630,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_punchlines(Some(actor), action, amount)?
             }
             Effect::GainDynamicPunchlines { ref amount } => {
-                let gain = self.evaluate(actor, amount)?;
+                let gain = self.effect_value(actor, action, amount)?;
                 self.gain_punchlines(Some(actor), action, gain)?;
             }
             Effect::SpendPunchlines { amount, ref result } => {
@@ -793,7 +793,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid elation ratio".into());
                 }
-                let panel = self.expression_target(actor, source)?;
+                let panel = self
+                    .effect_values(actor, action)
+                    .expression_target(actor, source)?;
                 if !self.units[panel.index()].alive() {
                     return Ok(());
                 }
@@ -898,7 +900,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref probability,
                 ref effects,
             } => {
-                let rate = self.evaluate(actor, probability)?.clamp(0., 1.);
+                let rate = self.effect_value(actor, action, probability)?.clamp(0., 1.);
                 if self.check_chance(actor, action, actor, Chance::Fixed(rate), false)? {
                     self.apply_effects(actor, action, effects)?;
                 }
@@ -1004,7 +1006,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 id,
                 ref value,
             } => {
-                let amount = self.evaluate(actor, value)?;
+                let amount = self.effect_value(actor, action, value)?;
                 self.dynamic_scopes.set(actor, scope, id, amount)?;
                 #[cfg(feature = "diagnostics")]
                 if self.trace {
@@ -1046,10 +1048,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 final_formula,
                 target,
             } => {
-                if let Some(source) =
-                    self.condition_unit(actor, &source, "derived damage source")?
-                {
-                    let base = finite(self.evaluate(actor, amount)?, "derived damage")?;
+                if let Some(source) = self.effect_values(actor, action).condition_unit(
+                    actor,
+                    &source,
+                    "derived damage source",
+                )? {
+                    let base = finite(self.effect_value(actor, action, amount)?, "derived damage")?;
                     if base < 0. {
                         return Err("negative derived damage".into());
                     }
@@ -1091,6 +1095,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 counts_as_hit,
             } => {
+                let caster = actor;
                 let actor = if from_context {
                     self.target_context
                         .target
@@ -1099,7 +1104,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     actor
                 };
                 hits::validate_elemental_attack(attack_type)?;
-                let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                let (ratio, flat) = self
+                    .effect_values(caster, action)
+                    .damage_coefficients(actor, ratio, flat)?;
                 let snapshot = if from_context {
                     self.modifier_snapshot.take()
                 } else {
@@ -1110,7 +1117,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.current_summon = None;
                 }
                 let result =
-                    self.with_damage_element(actor, action, element, attack_type, |state| {
+                    self.with_element_for(caster, actor, action, element, attack_type, |state| {
                         let base = {
                             let value = match state.modifier_snapshot.as_deref() {
                                 Some((e, stats))
@@ -1191,7 +1198,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !self.ensure_attack(actor, action)? {
                     return Ok(());
                 }
-                let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                let (ratio, flat) = self
+                    .effect_values(actor, action)
+                    .damage_coefficients(actor, ratio, flat)?;
                 let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
                     state.formula_hit::<false>(actor, action, base, formula, can_crit, target)
@@ -1232,7 +1241,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let segment = state.begin_segment();
                     let run = |state: &mut Self| {
                         state.hit_targets::<true>(actor, action, target, hit, |state, batch| {
-                            let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
+                            let (ratio, flat) = state
+                                .effect_values(actor, action)
+                                .damage_coefficients(actor, ratio, flat)?;
                             let base = state.scaled_damage_base(actor, scale, ratio, flat)?;
                             state.hit_in_batch::<false>(actor.into(), action, base, can_crit, batch)
                         })
@@ -1349,7 +1360,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref opening,
                 ref effects,
             } => {
-                let count = self.evaluate(actor, count)?;
+                let count = self.effect_value(actor, action, count)?;
                 if !(0.0..=f64::from(u8::MAX)).contains(&count) || count.fract() != 0.0 {
                     return Err("volley count must be an integer in 0..=255".into());
                 }
@@ -1375,7 +1386,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 repeat_factor,
                 ref effects,
             } => {
-                let count = self.evaluate(actor, hits)?;
+                let count = self.effect_value(actor, action, hits)?;
                 if !(1.0..=f64::from(u8::MAX)).contains(&count) || count.fract() != 0.0 {
                     return Err("dynamic bounce hits must be an integer in 1..=255".into());
                 }
@@ -1513,7 +1524,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref then_effects,
                 ref else_effects,
             } => {
-                let branch = if self.condition(actor, condition)? {
+                let branch = if self
+                    .effect_values(actor, action)
+                    .condition(actor, condition)?
+                {
                     then_effects
                 } else {
                     else_effects
@@ -1525,7 +1539,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
             } => {
                 // Evaluate once at loop entry; the body may mutate the source value.
-                let count = self.evaluate(actor, count)?;
+                let count = self.effect_value(actor, action, count)?;
                 if count < 0.0 || count > 10_000.0 || count.fract() != 0.0 {
                     return Err("repeat count must be an integer in 0..10000".into());
                 }
@@ -1539,11 +1553,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 speed,
                 ref remaining_av,
             } => {
-                let av = self.evaluate(actor, remaining_av)?;
+                let av = self.effect_value(actor, action, remaining_av)?;
                 self.set_timer(actor, key, speed, av, None)?;
             }
             Effect::SetTimerSpeed { ref key, ref speed } => {
-                let speed = self.evaluate(actor, speed)?;
+                let speed = self.effect_value(actor, action, speed)?;
                 self.set_timer_speed(actor, key, speed)?;
             }
             Effect::ActImmediately => {
@@ -1560,7 +1574,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => self.set_dynamic_value(actor, action, key, value, target)?,
             Effect::DynamicEnergy { ref amount, target } => {
-                let value = self.evaluate(actor, amount)?;
+                let value = self.effect_value(actor, action, amount)?;
                 self.apply_effect(
                     actor,
                     action,
@@ -1643,15 +1657,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.heal_targets(actor, actor, action, target, base)?;
             }
             Effect::SetMemospriteHp { ref amount, target } => {
-                let points = self.evaluate(actor, amount)?;
+                let points = self.effect_value(actor, action, amount)?;
                 self.set_memosprite_hp(actor, action, target, points)?;
             }
             Effect::SupplyMemospriteHp { ref amount, target } => {
-                let points = self.evaluate(actor, amount)?;
+                let points = self.effect_value(actor, action, amount)?;
                 self.supply_memosprite_hp(actor, action, target, points)?;
             }
             Effect::DynamicHeal { ref amount, target } => {
-                let base = self.evaluate(actor, amount)?;
+                let base = self.effect_value(actor, action, amount)?;
                 self.heal_targets(actor, actor, action, target, base)?;
             }
             Effect::HealBy {
@@ -1659,8 +1673,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref amount,
                 target,
             } => {
-                let healer = self.expression_target(actor, healer)?;
-                let base = self.evaluate(actor, amount)?;
+                let healer = self
+                    .effect_values(actor, action)
+                    .expression_target(actor, healer)?;
+                let base = self.effect_value(actor, action, amount)?;
                 self.heal_targets(actor, healer, action, target, base)?;
             }
             Effect::ForceDefeatSelf => self.force_defeat_self(actor, action)?,
@@ -1697,7 +1713,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             Effect::TeamShield { key, ref amount } => {
-                let base = self.evaluate(actor, amount)?;
+                let base = self.effect_value(actor, action, amount)?;
                 self.grant_team_shield(actor, action, key, base)?;
             }
             Effect::LayeredShield {
@@ -1708,8 +1724,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 duration_turns,
                 target,
             } => {
-                let amount = self.evaluate(actor, amount)?;
-                let max_total = self.evaluate(actor, max_total)?;
+                let amount = self.effect_value(actor, action, amount)?;
+                let max_total = self.effect_value(actor, action, max_total)?;
                 self.grant_shield(
                     action,
                     target,
@@ -1733,7 +1749,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             Effect::RegenerateEnergy { ref amount, target } => {
-                let base = self.evaluate(actor, amount)?;
+                let base = self.effect_value(actor, action, amount)?;
                 if base < 0.0 {
                     return Err("negative regular energy gain".into());
                 }
@@ -1746,7 +1762,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             Effect::UltimateResource { ref amount, target } => {
-                let amount = self.evaluate(actor, amount)?;
+                let amount = self.effect_value(actor, action, amount)?;
                 self.change_ultimate_resource(actor, action, target, amount)?;
             }
             Effect::SetEnemyFormation { present } => self.set_enemy_formation(actor, present)?,
@@ -1770,14 +1786,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::SkillPointCapacity { group, ref amount } => {
-                self.set_capacity_bonus(actor, group, self.evaluate(actor, amount)?)?
+                let amount = self.effect_value(actor, action, amount)?;
+                self.set_capacity_bonus(actor, group, amount)?
             }
             Effect::SkillPoints { ref amount } | Effect::TeamSkillPoints { ref amount, .. } => {
                 let side = match *effect {
                     Effect::TeamSkillPoints { side, .. } => side,
                     _ => TargetSide::Friendly,
                 };
-                let points = self.evaluate(actor, amount)?;
+                let points = self.effect_value(actor, action, amount)?;
                 self.change_points(
                     actor,
                     action,
@@ -1869,7 +1886,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref ratio,
                 target,
             } => {
-                let ratio = self.evaluate(actor, ratio)?;
+                let ratio = self.effect_value(actor, action, ratio)?;
                 self.apply_effect_inner(
                     actor,
                     action,
@@ -1966,11 +1983,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             forbid_when_empty,
                             skip_team_lock,
                             ..
-                        } => {
-                            s.reset_toughness(actor, id, value, *forbid_when_empty, *skip_team_lock)
-                        }
+                        } => s.reset_toughness(
+                            actor,
+                            Some(action),
+                            id,
+                            value,
+                            *forbid_when_empty,
+                            *skip_team_lock,
+                        ),
                         Effect::ReduceToughnessRatio { ratio, .. } => {
-                            s.reduce_toughness_ratio(id, s.evaluate(actor, ratio)?)
+                            let ratio = s.effect_value(actor, action, ratio)?;
+                            s.reduce_toughness_ratio(id, ratio)
                         }
                         _ => unreachable!(),
                     })?;
@@ -1990,7 +2013,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::DynamicToughness { ref amount, target } => {
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
-                    let amount = state.evaluate(actor, amount)?;
+                    let amount = state.effect_value(actor, action, amount)?;
                     state.reduce_toughness(
                         actor,
                         action,
@@ -2011,7 +2034,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .target_context
                         .target
                         .ok_or("missing break damage target")?;
-                    let ratio = state.evaluate(actor, ratio)?;
+                    let ratio = state.effect_value(actor, action, ratio)?;
                     state.additional_break_damage(
                         actor,
                         victim,
@@ -2030,11 +2053,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 break_damage,
                 target,
             } => {
-                let source = self.expression_target(actor, source)?;
+                let source = self
+                    .effect_values(actor, action)
+                    .expression_target(actor, source)?;
                 let mode =
                     Reduction::elemental(element, ignore_weakness, None, None, break_damage)?;
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
-                    let amount = state.evaluate(source, amount)?;
+                    let amount = state
+                        .effect_values(actor, action)
+                        .evaluate(source, amount)?;
                     state.reduce_toughness(source, action, amount, Target::ContextTarget, mode)
                 })?;
             }
@@ -2057,7 +2084,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
                     state.hit_targets::<false>(actor, action, target, hit, |state, _| {
-                        let amount = state.evaluate(actor, amount)?;
+                        let amount = state.effect_value(actor, action, amount)?;
                         state.reduce_toughness(actor, action, amount, Target::ContextTarget, mode)
                     })
                 })?;
