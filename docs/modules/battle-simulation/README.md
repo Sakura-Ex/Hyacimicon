@@ -176,7 +176,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 实例号与操作位置
 
-[UnitId](../../../core/battle/src/model/unit.rs) 标识本场战斗中的一个具体实例。手写场景按友方、全部波次的敌人、忆灵、按主人排序的变身实体从零连续编号。移动、暂离、复活和首领原地转阶段沿用原编号。同模板敌人和退场后重召的忆灵各有独立编号。[替换计划敌人](../../../core/battle/src/model/identity.rs)时，位置编号和计分权重保留，原敌人的专属规则及关联监听被移除。
+[UnitId](../../../core/battle/src/model/unit.rs) 标识本场战斗中的一个具体实例。手写场景按友方、全部波次的敌人、忆灵、按主人排序的变身实体从零连续编号。移动、暂离、复活和首领原地转阶段沿用原编号。同模板敌人和退场后重召的忆灵各有独立编号。[替换计划敌人](../../../core/battle/src/model/identity.rs)时，位置编号和计分权重保留，移除原敌人的专属规则、动作面板权限和关联监听。自定义登记权限中的单位须在场景中声明，被替换的登记者按未参战处理。
 
 例如一名队员对两波各一名敌人，三者编号依次为 0、1、2。队员的忆灵预留 3 号。若第一波就召唤，公开单位列表依次为 0、1、3，此时 `Operation.actor == 2` 对应 `observation.units[2].id == UnitId(3)`。第二波出场后 2 号追加在列表末尾。按实例号查询战果时用 `result.units.iter().find(|unit| unit.id == id)`。
 

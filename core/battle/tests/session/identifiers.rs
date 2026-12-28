@@ -359,6 +359,7 @@ fn invalid_instance_cannot_create_an_inert_rule_or_owner() {
         "base_speed",
         "dynamic_values",
         "automatic_allies",
+        "action_input_permissions",
         "controlled_summons",
     ] {
         let mut scene = s.clone();
@@ -374,6 +375,12 @@ fn invalid_instance_cannot_create_an_inert_rule_or_owner() {
             }
             "automatic_allies" => {
                 scene.mechanics.automatic_allies.insert(invalid);
+            }
+            "action_input_permissions" => {
+                scene.mechanics.action_input_permissions.insert(
+                    invalid,
+                    [("wait".into(), InputPermission::Exclusive)].into(),
+                );
             }
             "controlled_summons" => {
                 scene
@@ -494,6 +501,8 @@ fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_
     let m = &mut s.mechanics;
     m.challenge_weights.extend([(first, 5), (second, 17)]);
     for id in [first, second] {
+        m.action_input_permissions
+            .insert(id, [("wait".into(), InputPermission::Exclusive)].into());
         m.boss_enemies.insert(id);
         m.toughness_bars.insert(id, 3);
         m.register_variable_key(id, VariableKey::new(0, "original"))
@@ -520,6 +529,12 @@ fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_
         owner: EventId::Axis("2".into()),
         ..opening(ally, vec![])
     });
+    m.action_input_permissions.entry(ally).or_default().insert(
+        "wait".into(),
+        InputPermission::HideCustom {
+            registrant: Some(second),
+        },
+    );
     let mut visited = Vec::new();
     s.replace_planned_enemies(|index, original| {
         visited.push((index, original.id));
@@ -533,6 +548,15 @@ fn planned_enemy_replacement_keeps_slot_weight_and_releases_only_that_instances_
     close(s.waves[1][0].stats.speed, 120.);
     let m = &mut s.mechanics;
     assert_eq!(m.toughness_bars, [(first, 3)].into());
+    assert_eq!(
+        m.action_input_permissions[&first]["wait"],
+        InputPermission::Exclusive
+    );
+    assert!(!m.action_input_permissions.contains_key(&second));
+    assert_eq!(
+        m.action_input_permissions[&ally]["wait"],
+        InputPermission::HideCustom { registrant: None }
+    );
     assert_eq!(m.challenge_weights[&first], 5);
     assert_eq!(m.challenge_weights[&second], 17);
     assert_eq!(m.boss_enemies.iter().copied().collect::<Vec<_>>(), [first]);
@@ -756,5 +780,24 @@ fn nested_writes_require_configured_modifiers_even_for_builtin_break_ids() {
             matches!(BattleSession::new(&s,42),Err(e) if e.contains(name)),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_custom_registrant_belongs_to_the_declared_lineup() {
+    let owner = UnitId(0);
+    let enemy = UnitId(1);
+    let mut s = scenario(vec![unit(owner, 100.)], vec![vec![unit(enemy, 1.)]]);
+    let permission = |registrant| InputPermission::HideCustom { registrant };
+    for registrant in [None, Some(owner), Some(UnitId(2))] {
+        s.mechanics
+            .action_input_permissions
+            .insert(enemy, [("wait".into(), permission(registrant))].into());
+        let result = BattleSession::new_player(&s, 42);
+        if registrant == Some(UnitId(2)) {
+            assert!(matches!(result, Err(e) if e.contains("action_input_permissions")));
+        } else {
+            result.unwrap();
+        }
     }
 }

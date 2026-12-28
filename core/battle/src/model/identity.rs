@@ -40,6 +40,7 @@ macro_rules! unit_rule_fields {
             request_only_actions,
             ally_preferences,
             ally_action_rules,
+            action_input_permissions,
             ally_target_weights,
             target_scores,
             strong_enemy_targets,
@@ -285,6 +286,15 @@ impl Mechanics {
         for weights in self.target_scores.values_mut() {
             weights.remove(&id);
         }
+        for rules in self.action_input_permissions.values_mut() {
+            for permission in rules.values_mut() {
+                if let InputPermission::HideCustom { registrant } = permission {
+                    if *registrant == Some(id) {
+                        *registrant = None;
+                    }
+                }
+            }
+        }
         for skills in self.ally_target_weights.values_mut() {
             for weights in skills.values_mut() {
                 weights.remove(&id);
@@ -345,6 +355,16 @@ impl Mechanics {
                     return Err(format!(
                         "invalid target_scores weight for {owner} -> {target}"
                     ));
+                }
+            }
+        }
+        for rules in self.action_input_permissions.values() {
+            for permission in rules.values() {
+                if let InputPermission::HideCustom {
+                    registrant: Some(actor),
+                } = permission
+                {
+                    check("action_input_permissions", *actor)?;
                 }
             }
         }
