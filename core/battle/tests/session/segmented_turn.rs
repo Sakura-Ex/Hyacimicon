@@ -19,6 +19,20 @@ fn hook(event: BattleEvent, effect: Effect) -> Trigger {
     }
 }
 
+fn opposing_segment(session: &mut BattleSession<'_>) -> (u64, Operation) {
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing choice")
+        };
+        let seq = d.id;
+        if d.point == DecisionPoint::SegmentTarget {
+            return (seq, d.legal[0].clone());
+        }
+        let choice = (d.point == DecisionPoint::NormalTurn).then(|| d.legal[0].clone());
+        session.submit(seq, choice).unwrap();
+    }
+}
+
 #[test]
 fn opposing_turn_offers_party_choice_without_replaying_the_prefix() {
     let mut enemy = unit(UnitId(2), 200.);
@@ -43,17 +57,7 @@ fn opposing_turn_offers_party_choice_without_replaying_the_prefix() {
     let auto = simulate(&s, 42).unwrap();
     close(state(&auto, UnitId(1)).energy, 15.);
     let mut session = BattleSession::new(&s, 42).unwrap();
-    let (id, op) = loop {
-        let BattleStep::Decision(d) = session.advance().unwrap() else {
-            panic!("missing choice")
-        };
-        let seq = d.id;
-        if d.point == DecisionPoint::SegmentTarget {
-            break (seq, d.legal[0].clone());
-        }
-        let choice = (d.point == DecisionPoint::NormalTurn).then(|| d.legal[0].clone());
-        session.submit(seq, choice).unwrap();
-    };
+    let (id, op) = opposing_segment(&mut session);
     assert_eq!(
         session.legal_primary_targets(id, &op).unwrap(),
         [UnitId(0), UnitId(1)]
@@ -105,17 +109,22 @@ fn skipped_party_selection_does_not_automate_a_later_choice() {
             pick,
         ],
     )];
-    let mut player = BattleSession::new_player(&s, 42).unwrap();
-    let (id, op) = segment(&mut player);
-    let BattleStep::Decision(d) = player.advance().unwrap() else {
+    check_resumed_choice(BattleSession::new(&s, 42).unwrap());
+    #[cfg(feature = "diagnostics")]
+    check_resumed_choice(BattleSession::new_player(&s, 42).unwrap());
+}
+
+fn check_resumed_choice(mut session: BattleSession<'_>) {
+    let (id, op) = opposing_segment(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
         panic!()
     };
     assert_eq!(d.observation.segment_index, Some(3));
     assert_eq!(
-        player.legal_primary_targets(id, &op).unwrap(),
+        session.legal_primary_targets(id, &op).unwrap(),
         [UnitId(0), UnitId(1)]
     );
-    for (i, mut branch) in [player.fork().unwrap(), player].into_iter().enumerate() {
+    for (i, mut branch) in [session.fork().unwrap(), session].into_iter().enumerate() {
         branch.submit_targeted(id, op.clone(), UnitId(i)).unwrap();
         let r = done(branch);
         close(state(&r, UnitId(i)).energy, 15.);
