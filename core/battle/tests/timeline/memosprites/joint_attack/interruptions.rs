@@ -170,8 +170,18 @@ fn assert_dot_totals(r: &BattleResult, hits: f64, resolved: f64) {
 
 #[test]
 fn recall_cancels_linked_dot_before_the_next_callback_or_damage() {
-    use BattleEvent::{AfterBeingAttacked, BeforeDamage, BeforeDotHit};
-    for (event, callbacks) in [(BeforeDamage, 0.), (BeforeDotHit, 1.)] {
+    use BattleEvent::{
+        AfterBeingAttacked, BeforeBeingAttacked, BeforeDamage, BeforeDotHit, BeforeFirstHit,
+        BeforeGroupHit,
+    };
+    // BeforeDamage 记 10 点，BeforeDotHit 记 1 点。召回后不再进入下一项回调。
+    for (event, callbacks) in [
+        (BeforeGroupHit, 0.),
+        (BeforeFirstHit, 0.),
+        (BeforeBeingAttacked, 2.),
+        (BeforeDamage, 10.),
+        (BeforeDotHit, 11.),
+    ] {
         for replace in [false, true] {
             let mut s = joint(vec![linked(vec![fire_dot(Target::AbilityTarget)])]);
             observe_dot_attack(&mut s);
@@ -180,17 +190,36 @@ fn recall_cancels_linked_dot_before_the_next_callback_or_damage() {
                 effects.push(summon());
             }
             let owner = UnitId(0);
+            let enemy = UnitId(1);
+            // 受击响应由敌人本人触发。主人在敌人回能事件里召回自己的忆灵。
+            let recall = if event == BeforeBeingAttacked {
+                s.mechanics.triggers.push(hook(
+                    enemy,
+                    event,
+                    None,
+                    vec![energy(2., Target::SelfUnit)],
+                ));
+                hook(owner, BattleEvent::EnergyGained, Some(enemy), effects)
+            } else {
+                hook(owner, event, None, effects)
+            };
             s.mechanics.triggers.extend([
-                hook(owner, event, None, effects),
                 hook(
                     owner,
+                    BeforeDamage,
+                    None,
+                    vec![energy(10., Target::EventTarget)],
+                ),
+                recall,
+                hook(
+                    enemy,
                     AfterBeingAttacked,
                     None,
-                    vec![energy(1., Target::SelfUnit)],
+                    vec![energy(20., Target::SelfUnit)],
                 ),
             ]);
             let r = simulate(&s, 42).unwrap();
-            assert!(!state(&r, UnitId(2)).alive);
+            assert!(!state(&r, UnitId(2)).alive, "{event:?} replace={replace}");
             assert_eq!(r.units.len(), if replace { 4 } else { 3 });
             if replace {
                 assert!(state(&r, UnitId(3)).alive);
