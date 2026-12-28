@@ -15,6 +15,10 @@ fn borrowed(source: Target, additional: bool) -> Effect {
 }
 
 fn attack(additional: bool) -> Scenario {
+    attack_with(borrowed(Target::ContextTarget, additional))
+}
+
+fn attack_with(hit: Effect) -> Scenario {
     let mut s = stage();
     s.waves[0][0].stats.speed = 1.;
     s.allies[1].stats.speed = 200.;
@@ -53,7 +57,7 @@ fn attack(additional: bool) -> Scenario {
                 },
                 ..TargetSelection::new(TargetSide::Friendly)
             },
-            effects: vec![borrowed(Target::ContextTarget, additional)],
+            effects: vec![hit],
         }],
     );
     for owner in [HOLDER, ALLY] {
@@ -83,6 +87,37 @@ fn direct_hit_uses_the_lender_panel_but_credits_the_caster() {
     close(state(&r, FOE).hp, 640.);
     close(state(&r, ALLY).energy, 1.);
     close(state(&r, HOLDER).energy, 0.);
+}
+
+#[test]
+fn lender_leaving_at_attack_start_cancels_the_borrowed_hit() {
+    for explicit in [true, false] {
+        let mut hit = borrowed(Target::ContextTarget, false);
+        if explicit {
+            hit = Effect::AttackInstance { effects: vec![hit] };
+        }
+        let mut s = attack_with(hit);
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            BattleEvent::AttackStart,
+            vec![Effect::ForceDefeatSelf],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            ALLY,
+            BattleEvent::AttackCompleted,
+            vec![record(
+                "hits",
+                Expression::Event {
+                    field: EventValue::HitIndex,
+                },
+            )],
+        ));
+        let r = simulate(&s, 41).unwrap();
+        assert!(!state(&r, HOLDER).alive);
+        close(state(&r, FOE).hp, 1000.);
+        close(state(&r, ALLY).dynamic_values[&"hits".into()], 0.);
+        close(state(&r, ALLY).energy, 0.);
+    }
 }
 
 #[test]

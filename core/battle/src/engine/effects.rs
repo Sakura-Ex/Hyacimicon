@@ -830,11 +830,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !self.units[panel.index()].alive() {
                     return Ok(());
                 }
+                // 隐式攻击在此派发 AttackStart，回调可使已绑定的面板提供者退场。
                 let sequence = if additional {
                     DamageSequence::Additional {
                         counts_as_hit: false,
                     }
-                } else if self.ensure_attack(actor, action)? {
+                } else if self.ensure_attack(actor, action)? && self.units[panel.index()].alive() {
                     DamageSequence::Attack(1)
                 } else {
                     return Ok(());
