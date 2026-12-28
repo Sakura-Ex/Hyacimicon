@@ -32,6 +32,11 @@ pub fn suite(filter: Option<&str>, mut measure: impl FnMut(&str, u32, &mut dyn F
         case("-prepared", count, &mut |n| {
             repeat(n, |seed| prepared.simulate(seed).unwrap())
         });
+        case("-player", count, &mut |n| {
+            repeat(n, |seed| {
+                run_player(prepared.start_player(seed).unwrap(), None)
+            })
+        });
         if name == "team-waves-128-idle" {
             continue;
         }
@@ -86,5 +91,52 @@ pub fn suite(filter: Option<&str>, mut measure: impl FnMut(&str, u32, &mut dyn F
 fn repeat<T>(count: u32, mut run: impl FnMut(u64) -> T) {
     for seed in 0..u64::from(count) {
         black_box(run(seed));
+    }
+}
+
+/// 按候选顺序查询名称和主目标，选取第一项操作及其最后一个目标。
+/// 计时和跨版本检查走同一路径，只有检查时序列化观测、事件和候选。
+pub fn run_player(
+    mut session: BattleSession<'_>,
+    mut digest: Option<&mut sha2::Sha256>,
+) -> battle_core::model::BattleResult {
+    use sha2::Digest;
+    loop {
+        let step = match session.advance().unwrap() {
+            BattleStep::Decision(d) => {
+                if let Some(hash) = &mut digest {
+                    hash.update(serde_json::to_vec(d).unwrap());
+                }
+                Some((d.id, d.legal.clone()))
+            }
+            BattleStep::Finished(_) => None,
+        };
+        let events = session.interval_events().unwrap();
+        if let Some(hash) = &mut digest {
+            hash.update(serde_json::to_vec(events).unwrap());
+        }
+        black_box(events);
+        let Some((id, legal)) = step else {
+            return session.into_result().unwrap();
+        };
+        let mut chosen = None;
+        for op in legal {
+            let name = session.legal_operation_names(id, &op).unwrap();
+            let targets = session.optional_primary_targets(id, &op).unwrap();
+            if let Some(hash) = &mut digest {
+                hash.update(serde_json::to_vec(&(name, &targets)).unwrap());
+            }
+            black_box(name);
+            if chosen.is_none() {
+                chosen = Some((op, targets.last().copied()));
+            }
+            black_box(targets);
+        }
+        let (op, target) = chosen.expect("player decisions have candidates");
+        if let Some(target) = target {
+            session.submit_targeted(id, op, target).unwrap();
+        } else {
+            session.submit(id, Some(op)).unwrap();
+        }
     }
 }

@@ -15,6 +15,10 @@ fn main() {
         verify();
         return;
     }
+    if filter.as_deref() == Some("--verify-player") {
+        verify_player();
+        return;
+    }
     if filter.as_deref() == Some("--parallel") {
         let mut args = std::env::args().skip(2);
         let trials = args.next().map_or(512, |s| s.parse().unwrap());
@@ -189,4 +193,18 @@ fn stress_exercises_active_units_and_persistent_modifiers() {
     assert!(result.units[8..]
         .iter()
         .all(|unit| unit.hp < 1_000_000. && unit.hp > 0.));
+}
+
+/// 每一段观测、可选技能名及目标、事件和最终结果共同确定玩家轨迹。
+fn verify_player() {
+    for (name, input, _) in benchmark::scenes::scenes() {
+        let prepared = battle_core::engine::PreparedBattle::new(&input).unwrap();
+        let mut digest = Sha256::new();
+        for seed in [0, 1, 42, 49, u64::MAX] {
+            let result =
+                benchmark::run_player(prepared.start_player(seed).unwrap(), Some(&mut digest));
+            digest.update(serde_json::to_vec(&result).unwrap());
+        }
+        println!("{name} {:x}", digest.finalize());
+    }
 }

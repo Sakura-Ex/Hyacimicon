@@ -5,6 +5,7 @@
 ```powershell
 cargo build --locked -p battle-core --release --features diagnostics --example benchmark_auto --example benchmark_allocations
 .\target\release\examples\benchmark_auto.exe --verify
+.\target\release\examples\benchmark_auto.exe --verify-player
 .\target\release\examples\benchmark_auto.exe
 .\target\release\examples\benchmark_allocations.exe
 ```
@@ -26,6 +27,7 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 | `-batch` | 串行批次的总耗时除以场数，含种子派生、汇总和诊断摘要 |
 | `-policy` | 通过完整观测接口选取第一项合法操作并跑完整场，选招可能与内置策略不同 |
 | `-choices` | 同样选择第一项合法操作，跳过中间观测，仍然取得完整战果 |
+| `-player` | 从已准备的场景启动玩家会话，读取各段事件，逐项查询技能名和主目标，选首项操作及其最后一个可选目标，直到终局 |
 | `-trace` | 内置自动战斗，保留顺序事件 |
 | `-fork` | 从种子 42 的首个决策复制并释放一个会话分支 |
 | `-fork-step` | 根会话放弃开场插入，在首个回合决策分叉，提交首项并推进到下一决策或终局 |
@@ -34,7 +36,7 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 
 [分配统计](../../../core/battle/examples/benchmark_allocations.rs)单独运行。每次申请、清零申请或重新分配计一次，字节数累计每次请求的完整大小。均值包含操作期间释放的临时分配，不能用作峰值内存。该示例也接受单项名称。
 
-关闭追踪时，事件名和追踪参数按需跳过构造。单动作表直接比对名称，多动作表按名称索引，保留同名动作的声明顺序。目标列表可直接容纳八个下标，属性快照可直接容纳一项贡献。超出容量时动态扩展，目标数和属性数仍按场景决定。同名动作和属性快照在出现第二项时改用 `Vec`。观测复用行动轴的输出空间和名称容量，按等待时间稳定排序。
+关闭追踪时，事件名和追踪参数按需跳过构造。单动作表直接比对名称，多动作表按名称索引，保留同名动作的声明顺序。目标列表可直接容纳八个下标，属性快照可直接容纳一项贡献。超出容量时动态扩展，目标数和属性数仍按场景决定。同名动作和属性快照在出现第二项时改用 `Vec`。观测复用行动轴的输出空间和名称容量，按显示 AV 稳定排序，实际排期由 `waiting_av` 表示。
 
 属性查询先检查本场登记的角色、护盾和场地加成范围，再检查单位曾安装过的状态类别。某类状态从未出现时可跳过遍历。命中后按实例筛选，属性范围来自状态定义，其他查询组来自实际写入的快照。状态刷新、转移和移除后，仍按当前实例、层数、速度与目标条件计算，保留贡献顺序。角色联动可查询任意属性，启用联动时保留完整检查。
 
@@ -57,6 +59,8 @@ cargo build --locked -p battle-core --release --features diagnostics --example b
 [场景定义](../../../core/battle/examples/benchmark/scenes.rs)给出每轮场数。单挑检查短战开销，多波战斗检查换波，额外的 128 个监听器订阅未发生的事件，Anaxa 使用公开近似输入。合成场景 `stress` 有 4 名前台、4 名后台、5 名敌人、2 条召唤轴，覆盖三段群攻、幸运一击、开场增益和攻击后叠层。合成参数用于稳定负载。
 
 `--verify` 对每个场景输出一个 SHA-256 摘要。输入包括种子 0、1、42、49、`u64::MAX` 的完整事件和战果、逐步决策与观测、首选策略战果，以及主种子 42 的 32 场批次结果。1、2、4 线程的批次逐场对照串行结果。另将仅按合法操作选招的每个窗口、候选顺序和最终战果与完整观测路径逐项比对。比较优化前后的输出，出现差异时按场景和种子检查事件和操作记录。规则正确性另由战斗测试验证。
+
+`--verify-player` 使用相同的五个种子，另外记录分段事件、含技能详情的观测、全部候选名称和目标顺序以及最终战果。没有可指定目标的操作沿用默认提交。跨版本分别对比两组摘要，避免只验证自动策略。
 
 ### 玩家分步会话
 
