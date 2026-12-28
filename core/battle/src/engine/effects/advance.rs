@@ -183,12 +183,7 @@ impl<F: DamageFormula> State<'_, F> {
                 target,
                 ..
             } => {
-                if excluded.contains(&self.units[recipient.index()].spec.rule_id)
-                    || !self.allows_advance(actor, Some(recipient))
-                {
-                    return Ok(());
-                }
-                let advanced = self.advance_with_summons(actor, recipient, batch)?;
+                let advanced = self.advance_with_summons(actor, recipient, excluded, batch)?;
                 if advanced && batch.after.is_some() {
                     let frame = self.selected_frame(target, self.bound_target, target_index);
                     batch.marks.push((recipient, frame));
@@ -218,24 +213,38 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: UnitId,
         owner: UnitId,
+        excluded: &[UnitId],
         batch: &mut AdvanceBatch<'_>,
     ) -> Result<bool, String> {
+        // 直接选中的忆灵也受主人排除项约束。权限则由每个直接目标独立判断。
+        let id = self.units[owner.index()].spec.rule_id;
+        let sprites = &self.input.mechanics.memosprites;
+        if excluded.contains(&id)
+            || (!excluded.is_empty()
+                && sprites
+                    .iter()
+                    .any(|s| s.unit.id == id && excluded.contains(&s.owner)))
+            || !self.allows_advance(actor, Some(owner))
+        {
+            return Ok(false);
+        }
         let primary = self.units[owner.index()].axis;
         let summons = self
             .summons
             .iter()
             .filter_map(|s| (self.axes[s.axis].unit() == owner).then_some(s.axis));
-        let sprite = self
-            .owned_memosprite(owner)
-            .and_then(|i| self.units[i.index()].axis);
+        let sprites = self
+            .owned_memosprites(owner)
+            .filter(|i| !excluded.contains(&self.units[i.index()].spec.rule_id))
+            .filter_map(|i| self.units[i.index()].axis);
         let mut leader = None;
         let mut includes_owner = false;
-        for axis in primary.into_iter().chain(summons).chain(sprite) {
+        for axis in primary.into_iter().chain(summons).chain(sprites) {
             let Some(position) = self.ready_position(axis) else {
                 continue;
             };
             let unit = self.axes[axis].unit();
-            if !self.allows_advance(actor, Some(unit)) {
+            if unit != owner && !self.allows_advance(actor, Some(unit)) {
                 continue;
             }
             self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;

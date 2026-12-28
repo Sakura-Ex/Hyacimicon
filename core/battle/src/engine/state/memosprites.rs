@@ -313,14 +313,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn owned_memosprite(&self, actor: UnitId) -> Option<UnitId> {
+        self.owned_memosprites(actor).next()
+    }
+
+    /// 按声明顺序查找每只存活忆灵当前在场的实例，重召后沿用原声明的位置。
+    pub(in crate::engine) fn owned_memosprites(
+        &self,
+        actor: UnitId,
+    ) -> impl Iterator<Item = UnitId> + '_ {
         let owner = self.units[actor.index()].spec.rule_id;
         self.input
             .mechanics
             .memosprites
             .iter()
-            .filter(|s| s.owner == owner)
+            .filter(move |s| s.owner == owner)
             .filter_map(|s| self.sprite_on_field(s.unit.id))
-            .find(|&i| self.units[i.index()].alive())
+            .filter(|&i| self.units[i.index()].alive())
     }
 
     /// 按出手实例的声明查主人。治疗归属在主人零血待救援时仍然有效。
