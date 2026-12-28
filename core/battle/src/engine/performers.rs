@@ -28,7 +28,7 @@ pub(super) struct Index<'a> {
     pub(super) team_speed: bool,
     pub(super) defense: Vec<(UnitId, f64)>,
     pub(super) multiplier: Vec<(UnitId, f64)>,
-    pub(super) extra: Vec<(UnitId, f64)>,
+    pub(super) extra: Vec<(UnitId, Option<Scope>, f64)>,
     pub(super) borrow: BTreeMap<UnitId, f64>,
     pub(super) weakness: Option<fn(f64) -> f64>,
     pub(super) allows: BTreeMap<UnitId, Permission>,
@@ -163,7 +163,8 @@ pub(super) fn bind<'a>(
                 Rule::TeamSpeed => index.team_speed = true,
                 Rule::DefenseIgnore(n) => index.defense.push((owner, n)),
                 Rule::ExtraMultiplier(n) => index.multiplier.push((owner, n)),
-                Rule::TeamMerrymaking(n) => index.extra.push((owner, n)),
+                Rule::TeamMerrymaking(n) => index.extra.push((owner, None, n)),
+                Rule::ScopedMerrymaking(scope, n) => index.extra.push((owner, Some(scope), n)),
                 Rule::BasicBorrow(n) => {
                     index.borrow.insert(owner, n);
                 }
@@ -334,6 +335,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    /// 个人常驻项跟随本人。团队项要求来源存活，并按本次结算时的阵位筛选受益者。
+    pub(super) fn performer_applies(&self, actor: UnitId, owner: UnitId, scope: Scope) -> bool {
+        let target = &self.units[actor.index()];
+        let matches = match scope {
+            Scope::Personal => return actor == owner,
+            Scope::Enemies => !target.ally,
+            Scope::Allies => target.ally,
+            Scope::AlliesExceptRow(row) => target.ally && !target.on_row(row),
+        };
+        matches && self.units[owner.index()].alive()
+    }
+
     /// 只读取该属性的来源。自身常驻项保留退场后的面板语义。
     pub(super) fn performer_attribute(
         &self,
@@ -343,16 +356,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> f64 {
         if let Some(entries) = self.listeners.performers.attributes.get(&stat) {
             for &(owner, scope, rule) in entries {
-                let applies = match scope {
-                    Scope::Personal => actor == owner,
-                    Scope::Enemies => {
-                        !self.units[actor.index()].ally && self.units[owner.index()].alive()
-                    }
-                    Scope::Allies => {
-                        self.units[actor.index()].ally && self.units[owner.index()].alive()
-                    }
-                };
-                if applies {
+                if self.performer_applies(actor, owner, scope) {
                     bonus += rule.bonus(
                         stat,
                         self.performer_panel(actor, owner),
@@ -440,5 +444,76 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+
+    struct ReadPoints;
+
+    impl Bonus for ReadPoints {
+        fn bonus(&self, _: Attribute, panel: Panel, _: &dyn Values) -> f64 {
+            panel.punchlines
+        }
+    }
+
+    #[test]
+    fn attribute_and_merrymaking_follow_current_row_and_provider_life() {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let (owner, ally, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+        let mut other = scene.allies[0].clone();
+        other.id = ally;
+        scene.allies.push(other);
+        scene.waves[0][0].id = enemy;
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        let scope = Scope::AlliesExceptRow(BattleRow::Back);
+        let mut index = Index::default();
+        index
+            .attributes
+            .insert(Attribute::Elation, vec![(owner, scope, &ReadPoints)]);
+        index
+            .extra
+            .extend([(owner, None, 0.25), (owner, Some(scope), 0.5)]);
+        state.listeners.performers = std::sync::Arc::new(index);
+        state.independents.punchlines = 3.;
+        for (position, eligible) in [
+            (
+                BattlePosition::Line {
+                    row: BattleRow::Front,
+                    slot: 1,
+                },
+                true,
+            ),
+            (
+                BattlePosition::Line {
+                    row: BattleRow::Back,
+                    slot: 0,
+                },
+                false,
+            ),
+            (BattlePosition::Beyond, true),
+        ] {
+            state.units[ally.index()].position = Some(position);
+            assert_eq!(
+                state.performer_attribute(ally, Attribute::Elation, 0.),
+                if eligible { 3. } else { 0. }
+            );
+            assert_eq!(
+                state.elation_multiplier(ally, 0.),
+                if eligible { 1.75 } else { 1.25 }
+            );
+        }
+        assert_eq!(state.performer_attribute(enemy, Attribute::Elation, 0.), 0.);
+        assert_eq!(state.elation_multiplier(enemy, 0.), 1.25);
+        state.units[owner.index()].hp = 0.;
+        assert_eq!(state.performer_attribute(ally, Attribute::Elation, 0.), 0.);
+        assert_eq!(state.elation_multiplier(ally, 0.), 1.);
+        assert!(state.performer_applies(owner, owner, Scope::Personal));
     }
 }

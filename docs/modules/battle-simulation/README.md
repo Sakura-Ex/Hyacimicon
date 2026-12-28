@@ -50,6 +50,10 @@
 
 消耗先从最近的临时额度扣除。申请者在发放时已升格，结算时可保留实际授予量乘保留比例再减去已使用量，最低为零。另行获得的资源按通常规则保存。同一来源重复为同一人申请时，仅最新一轮附带额度。行动者死亡时撤销其临时额度。见[临时资源测试](../../../core/battle/tests/effects/elation/turn.rs)。
 
+### 参演者加成范围
+
+`Scope::AlliesExceptRow(row)` 以受益者当前阵位判断。指定排以外的友方可获得加成，包括没有所在排的单位。参演者的属性加成与 `Rule::ScopedMerrymaking` 共用这项判断。团队加成要求来源存活，个人常驻项跟随本人。原有的 `TeamMerrymaking` 保留全场判定。见[参演者规则和换位测试](../../../core/battle/src/engine/performers.rs)。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。
