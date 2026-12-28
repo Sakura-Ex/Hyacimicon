@@ -1587,20 +1587,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .has_insert_choice(automatic, &self.declined_inserts)
     }
 
-    /// 插入行动和零收支效果共用同一轮的截止时点，包括复活罚时造成的同刻到期。
-    fn cycle_allows_insert(&self) -> bool {
-        !self.state.exhausted
-            && (self.state.cycle_av() > 0. || self.state.input.mechanics.unit_before_cycle)
-    }
-
-    /// 每次独立施放共用动作数和同刻优先级。已经开始的分段施放沿用原额度。
-    fn can_start_action(&self) -> bool {
-        self.state.actions < self.state.input.max_actions && self.cycle_allows_insert()
-    }
-
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
     fn zero_time_due(&self) -> bool {
-        self.can_start_action()
+        self.state.can_start_action()
             && (self.state.closing_extra_turn.is_some()
                 || self.state.turn.is_some()
                 || self
@@ -1661,7 +1650,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 continue;
             }
             // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
-            return Ok(self.can_start_action());
+            return Ok(self.state.can_start_action());
         }
     }
 
@@ -1743,7 +1732,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         // 转阶段、换波和补位已经完成。续放属于已开始的行动，即使只剩最后一次额度也要结清。
         if let Some(paused) = self.state.independents.paused_moment.take() {
             if paused.registration_pending
-                && self.can_start_action()
+                && self.state.can_start_action()
                 && self.pause_before_action(ResumeAction::Moment(paused.clone()), automatic)?
             {
                 return Ok(());
@@ -1766,7 +1755,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let expired = self.state.cycle_av() == 0.;
         let closing = self.state.closing_extra_turn.is_some();
-        let can_start = self.can_start_action();
+        let can_start = self.state.can_start_action();
         if closing
             && (!can_start
                 || (expired
@@ -1824,7 +1813,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.state.resume_unit_actions()?;
         // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
         if !can_start {
-            if self.cycle_allows_insert() {
+            if self.state.cycle_allows_insert() {
                 if let Some(request) = self.state.pop_finishing_effect() {
                     if cancel() {
                         self.interrupt(Termination::Cancelled);
@@ -1922,7 +1911,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<(), String> {
         self.phase = Phase::Boundary(InsertWindow::Open);
         // 能继续行动时，已插入的终结技可以补回回合资源。
-        let can_insert = self.can_start_action();
+        let can_insert = self.state.can_start_action();
         let ending = if can_insert {
             self.state.take_ending_extra_turn()
         } else {

@@ -334,3 +334,60 @@ fn explicit_skill_audience_overrides_enemy_damage_for_copy_eligibility() {
         assert_eq!(r.ally_skill_points, 0);
     }
 }
+
+#[test]
+fn revival_penalty_rechecks_the_deadline_before_each_cast() {
+    for unit_first in [false, true] {
+        // 自然回合、临场选招的额外回合、预选战技的额外回合。
+        for request in [None, Some(None), Some(Some("strike"))] {
+            let mut s = scene();
+            s.waves[0].truncate(1);
+            s.waves[0][0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: 50.,
+            });
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+            s.mechanics.unit_before_cycle = unit_first;
+            s.max_av = if request.is_some() { 50. } else { 150. };
+            s.allies[0].actions[0].effects = vec![damage(1000., Target::AllEnemies)];
+            let end = if let Some(name) = request {
+                s.mechanics.register_trigger(Trigger::new(
+                    ACTOR,
+                    BattleEvent::BattleStart,
+                    vec![Effect::Request {
+                        kind: RequestKind::ExtraTurn,
+                        action: name.map(str::to_owned),
+                        target: Target::SelfUnit,
+                    }],
+                ));
+                BattleEvent::ExtraTurnEnd
+            } else {
+                BattleEvent::TurnEnd
+            };
+            s.mechanics.register_trigger(Trigger::new(
+                ACTOR,
+                end,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 7.,
+                }],
+            ));
+            let r = simulate(&s, 42).unwrap();
+            close(r.penalty_av, 50.);
+            if unit_first {
+                assert_eq!(r.termination, Termination::EnemiesDefeated);
+                assert_eq!(r.actions, 2);
+                assert_eq!(r.ally_skill_points, 0);
+                close(state(&r, FIRST).hp, 0.);
+            } else {
+                assert_eq!(r.termination, Termination::AvBudgetExhausted);
+                assert_eq!(r.actions, 1);
+                assert_eq!(r.ally_skill_points, 1);
+                close(state(&r, FIRST).hp, 1000.);
+                // 保留副本回能，随后结清回合结束事件。
+                close(state(&r, ACTOR).energy, 17.);
+            }
+        }
+    }
+}

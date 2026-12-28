@@ -1710,7 +1710,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = active.definition;
         self.bound_target = None;
         self.current_action = None;
-        if self.actions >= self.input.max_actions
+        if !self.can_start_action()
             || !self.can_act(actor)
             || !self.units[actor.index()]
                 .spec

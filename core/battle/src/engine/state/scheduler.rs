@@ -282,6 +282,16 @@ impl PendingQueue {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 插入行动和零收支效果共用同一轮的截止时点，包括复活罚时造成的同刻到期。
+    pub(in crate::engine) fn cycle_allows_insert(&self) -> bool {
+        !self.exhausted && (self.cycle_av() > 0. || self.input.mechanics.unit_before_cycle)
+    }
+
+    /// 每次独立施放共用动作数和同刻优先级。已经开始的分段施放沿用原额度。
+    pub(in crate::engine) fn can_start_action(&self) -> bool {
+        self.actions < self.input.max_actions && self.cycle_allows_insert()
+    }
+
     /// 亡语结清后撤销旧波次所有尚未开始的请求，新波次的入场监听从空队列开始。
     pub(in crate::engine) fn clear_wave_requests(&mut self) {
         self.pending.turns.clear();
