@@ -92,13 +92,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Property::HitBonus { .. }
                         | Property::Conversion { .. }
                         | Property::HolderConversion(_)
-                        | Property::Dot(_)
-                        | Property::UnscaledDot(_)
-                        | Property::FormulaDot(_)
-                        | Property::BaseDamageDot(_)
-                        | Property::MaxHpBleed
-                        | Property::CappedBleed { .. }
-                )
+                ) && p.property.periodic_element().is_none()
             })
             .map(|property| {
                 let value = self.evaluate(actor, &property.value)?;
@@ -322,25 +316,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         crate::modifiers::DotSnapshot {
                             source: actor,
                             element,
-                            base_per_stack: crate::modifiers::DotBase::Fixed(value),
+                            base: crate::modifiers::DotBase::Fixed(value),
                             attacker: None,
                         }
                     }
-                    prior if matches!(change.property, Property::FormulaDot(_)) => {
-                        let value = self.evaluate(actor, &change.value)?;
-                        let mut snapshot = match prior {
-                            Some(snapshot) => snapshot,
-                            None => self.capture_dot(actor, element, 0.)?,
-                        };
-                        snapshot.base_per_stack =
-                            Self::dot_base_per_stack(element, value, 1., change.property)?;
-                        snapshot
-                    }
                     Some(mut snapshot) => {
                         if let Some(attacker) = &snapshot.attacker {
-                            snapshot.base_per_stack = Self::dot_base_per_stack(
+                            snapshot.base = Self::dot_base(
                                 element,
-                                attacker.attack,
+                                attacker,
                                 self.evaluate(actor, &change.value)?,
                                 change.property,
                             )?;

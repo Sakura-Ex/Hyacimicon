@@ -781,3 +781,73 @@ fn threshold_is_rechecked_for_each_hit_and_target() {
     close(state(&result, UnitId(1)).hp, 400.);
     close(state(&result, UnitId(2)).hp, 300.);
 }
+
+fn total_capped_bleed() -> Scenario {
+    let mut s = scene();
+    s.max_av = 101.;
+    // 让来源第二次行动晚于受击者的自然跳伤。
+    s.allies[0].stats.speed = 190.;
+    let victim = &mut s.waves[0][0];
+    victim.stats.max_hp = 2_000_000.;
+    victim.initial_hp = victim.stats.max_hp;
+    let bleed = s.mechanics.modifier_definitions.get_mut("bleed").unwrap();
+    bleed.max_stacks = 4;
+    bleed.properties[0] = PropertyChange {
+        property: Property::TotalCappedBleed {
+            source_hp_percent: 10_000,
+        },
+        value: Expression::Constant { value: 0.025 },
+    };
+    s.mechanics.modifier_definitions.insert(
+        "increase".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::MaxHpFlat,
+                value: Expression::Constant { value: 500. },
+            }],
+        },
+    );
+    s.allies[2].actions = vec![idle()];
+    s
+}
+
+#[test]
+fn bleed_caps_total_before_detonation_and_bonuses_and_keeps_source_hp() {
+    for (before, expected) in [(false, 100_000.), (true, 150_000.)] {
+        let mut s = total_capped_bleed();
+        let increase = Effect::AddModifier {
+            id: "increase".into(),
+            target: Target::SelfUnit,
+            stacks: Expression::Constant { value: 1. },
+        };
+        let mut effects = vec![apply("bleed"); 4];
+        effects.insert(if before { 0 } else { 1 }, increase);
+        s.allies[0].actions = vec![action("apply", effects)];
+        s.allies[0].stats.damage_bonus = 0.2;
+        s.allies[1].actions = vec![action("burst", vec![detonate(1.25, Some(Physical))])];
+        for (actions, multiplier) in [(2, 1.25), (4, 2.25)] {
+            s.max_actions = actions;
+            let r = simulate(&s, 1).unwrap();
+            close(
+                2_000_000. - state(&r, UnitId(3)).hp,
+                expected * multiplier * 1.2,
+            );
+        }
+    }
+}
+
+#[test]
+fn total_cap_uses_live_target_hp_and_applies_per_source() {
+    let mut s = total_capped_bleed();
+    s.allies[0].actions = vec![action("first", vec![apply("bleed"); 4])];
+    s.allies[1].actions = vec![action("second", vec![apply("bleed"), apply("increase")])];
+    s.allies[2].actions = vec![action("burst", vec![detonate(1., None)])];
+    s.max_actions = 2;
+    let before = state(&simulate(&s, 1).unwrap(), UnitId(3)).hp;
+    s.max_actions = 3;
+    let result = simulate(&s, 1).unwrap();
+    close(before - state(&result, UnitId(3)).hp, 100_000. + 50_012.5);
+}

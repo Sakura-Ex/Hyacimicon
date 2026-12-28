@@ -175,6 +175,12 @@ pub enum Property {
         /// 目标生命上限百分数，10 表示 10%。
         max_hp_percent: u16,
     },
+    /// 裂伤每层使用目标当前生命上限乘以属性值。合计后以首次施加时来源的生命上限封顶。
+    /// 引爆倍率和伤害乘区在截断后计算。每个来源的快照跟随其状态实例。
+    TotalCappedBleed {
+        /// 来源生命上限的百分数，100 表示一倍，10_000 表示一百倍。
+        source_hp_percent: u32,
+    },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
     /// 表达式给出逐层基础伤害，保留普通持续伤害的面板快照与结算乘区。
@@ -527,6 +533,20 @@ pub struct ModifierDefinition {
 }
 
 impl Property {
+    /// 技能持续伤害单独取快照，跳过普通属性贡献计算。
+    pub(crate) fn periodic_element(self) -> Option<crate::elements::Element> {
+        match self {
+            Self::Dot(element)
+            | Self::UnscaledDot(element)
+            | Self::FormulaDot(element)
+            | Self::BaseDamageDot(element) => Some(element),
+            Self::MaxHpBleed | Self::CappedBleed { .. } | Self::TotalCappedBleed { .. } => {
+                Some(crate::elements::Element::Physical)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn attribute(self) -> Option<Attribute> {
         match self {
             Self::Bonus(target)
@@ -576,15 +596,8 @@ impl ModifierDefinition {
     ) -> Result<Option<(crate::elements::Element, &PropertyChange)>, String> {
         let mut dot = None;
         for change in &self.properties {
-            let element = match change.property {
-                Property::Dot(element)
-                | Property::UnscaledDot(element)
-                | Property::FormulaDot(element)
-                | Property::BaseDamageDot(element) => element,
-                Property::MaxHpBleed | Property::CappedBleed { .. } => {
-                    crate::elements::Element::Physical
-                }
-                _ => continue,
+            let Some(element) = change.property.periodic_element() else {
+                continue;
             };
             if !matches!(change.property, Property::BaseDamageDot(_)) {
                 element.validate_dot()?;
@@ -832,6 +845,7 @@ pub(crate) enum DotBase {
     Fixed(f64),
     MaxHp(f64),
     Capped { fraction: f64, cap: f64 },
+    TotalCapped { fraction: f64, cap: f64 },
 }
 
 #[derive(Clone)]
@@ -839,8 +853,8 @@ pub(crate) enum DotBase {
 pub(crate) struct DotSnapshot {
     /// 施加者在本场战斗的下标，施加者阵亡后仍保留。
     pub source: UnitId,
-    /// 每层基础伤害。以任务临时变量传入的倍率在同源刷新时重算，攻击力沿用首次快照。
-    pub base_per_stack: DotBase,
+    /// 同源刷新重算任务临时变量传入的倍率，来源面板沿用首次快照。
+    pub base: DotBase,
     pub element: crate::elements::Element,
     /// 常规公式保存来源面板，ByBaseDamage 直接使用每层基础伤害。
     pub attacker: Option<Stats>,

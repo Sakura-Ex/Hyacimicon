@@ -385,3 +385,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 4.8 TurnBasedGameData（dde48a73）中，IceResistanceDelta 对应 `Property::ElementResistanceDelta(Element::Ice)`，随通用抗性叠加。SecretList 可用 `Effect::SetHiddenWeakness` 设置单个隐藏属性，目标受到相应属性伤害或相应属性削韧时向观测公开，原有自然弱点和植入弱点继续保留。传入 None 或换阶段时清除。
 
 MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高上限保留当前值，降低时截断。需要同时补韧时另用 `ResetToughness`，由重置操作发送恢复事件。合成面板测试见 `tests/combat/elemental_break.rs`。
+
+### 按来源生命上限限制裂伤总量
+
+`Property::TotalCappedBleed { source_hp_percent }` 的属性值是每层的目标生命上限比例。每次自然跳伤和引爆先按当前目标生命上限乘比例与层数，再用来源首次施加时的生命上限快照乘 `source_hp_percent / 100` 截断。引爆倍率和伤害乘区最后应用。同来源叠层保留快照，移除后重施重新取值。`CappedBleed` 继续按攻击力限制单层。
+
+4.8 敌人组装需求见敌人分支记录 `145bb137` 的 `Monster_W2_Beast01_03_Bleed`。合成用例覆盖自然结算、引爆、来源上限变化和多来源，实机数值待核对。

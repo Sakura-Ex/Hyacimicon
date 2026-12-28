@@ -5,6 +5,7 @@ use crate::modifiers::{DotBase, DotSnapshot};
 
 /// 单次结算的倍率和灼烧标记。伤害属性保留在持续伤害快照中。
 struct DotTick {
+    stacks: u32,
     multiplier: f64,
     burn: bool,
 }
@@ -12,6 +13,7 @@ struct DotTick {
 impl DotTick {
     fn instant(dot: &DotSnapshot) -> Self {
         Self {
+            stacks: 1,
             multiplier: 1.,
             burn: dot.element == Element::Fire,
         }
@@ -31,13 +33,20 @@ impl<F: DamageFormula> State<'_, F> {
             })
     }
 
-    /// 保存每层的固定伤害或生命比例，裂伤可以额外限制来源攻击力上限。
-    pub(in crate::engine) fn dot_base_per_stack(
+    /// 只快照来源侧。两种裂伤上限分别在逐层和合计后生效。
+    pub(in crate::engine) fn dot_base(
         element: Element,
-        attack: f64,
+        source: &Stats,
         ratio: f64,
         property: Property,
     ) -> Result<DotBase, String> {
+        if matches!(property, Property::FormulaDot(_)) {
+            let amount = finite(ratio, "base DOT damage per stack")?;
+            if amount < 0. {
+                return Err("base DOT damage per stack must be non-negative".into());
+            }
+            return Ok(DotBase::Fixed(amount));
+        }
         if !ratio.is_finite() || ratio < 0. {
             return Err(if element == Element::Fire {
                 "Burn ratio must be non-negative"
@@ -49,7 +58,16 @@ impl<F: DamageFormula> State<'_, F> {
         if property == Property::MaxHpBleed {
             return Ok(DotBase::MaxHp(ratio));
         }
-        let base_per_stack = finite(attack * ratio, "base DOT damage per stack")?;
+        if let Property::TotalCappedBleed { source_hp_percent } = property {
+            return Ok(DotBase::TotalCapped {
+                fraction: ratio,
+                cap: finite(
+                    source.max_hp * (f64::from(source_hp_percent) / 100.),
+                    "total bleed cap",
+                )?,
+            });
+        }
+        let base_per_stack = finite(source.attack * ratio, "base DOT damage per stack")?;
         if base_per_stack < 0. {
             return Err("base DOT damage per stack must be non-negative".into());
         }
@@ -80,7 +98,10 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<DotSnapshot, String> {
         element.validate_dot()?;
         let mut attacker = self.snapshot_attack(actor, element)?;
-        let base_per_stack = Self::dot_base_per_stack(element, attacker.attack, ratio, property)?;
+        if matches!(property, Property::TotalCappedBleed { .. }) {
+            attacker.max_hp = self.scale(actor, Scale::MaxHp)?;
+        }
+        let base = Self::dot_base(element, &attacker, ratio, property)?;
         attacker.damage_bonus += self.units[actor.index()]
             .modifiers
             .delta(Property::DotDamageBonus)?;
@@ -88,7 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(DotSnapshot {
             source: actor,
             element,
-            base_per_stack,
+            base,
             attacker: Some(attacker),
         })
     }
@@ -189,14 +210,19 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
             return Ok(());
         }
-        let per_stack = match dot.base_per_stack {
-            DotBase::Fixed(amount) => amount,
-            DotBase::MaxHp(fraction) => self.scale(victim, Scale::MaxHp)? * fraction,
+        let stacks = f64::from(tick.stacks);
+        let factor = tick.multiplier * stacks;
+        let base = match dot.base {
+            DotBase::Fixed(amount) => amount * factor,
+            DotBase::MaxHp(fraction) => self.scale(victim, Scale::MaxHp)? * fraction * factor,
             DotBase::Capped { fraction, cap } => {
-                (self.scale(victim, Scale::MaxHp)? * fraction).min(cap)
+                (self.scale(victim, Scale::MaxHp)? * fraction).min(cap) * factor
+            }
+            DotBase::TotalCapped { fraction, cap } => {
+                (self.scale(victim, Scale::MaxHp)? * fraction * stacks).min(cap) * tick.multiplier
             }
         };
-        let base = finite(per_stack * tick.multiplier, "stacked DOT damage")?;
+        let base = finite(base, "stacked DOT damage")?;
         let calculate = |state: &mut Self, victim| {
             let Some(attacker) = &dot.attacker else {
                 return Ok(DamageResult::plain(base));
@@ -362,7 +388,8 @@ impl<F: DamageFormula> State<'_, F> {
                 id.into(),
                 &dot,
                 DotTick {
-                    multiplier: ratio * f64::from(stacks),
+                    stacks,
+                    multiplier: ratio,
                     burn: self.units[victim.index()].modifiers.instances[position]
                         .matches_dot(Element::Fire),
                 },
