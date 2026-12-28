@@ -598,6 +598,76 @@ fn planned_enemy_replacement_keeps_the_reserve_slot_but_drops_shared_hp() {
     assert_eq!(s.mechanics.shared_hp_reserves, [other].into());
 }
 
+fn detached_reserves() -> Scenario {
+    let (owner, first, second) = (UnitId(1), UnitId(2), UnitId(3));
+    let mut hero = unit(UnitId(0), 200.);
+    hero.actions = vec![action("sweep", vec![damage(100., Target::AllEnemies)])];
+    let mut s = scenario(
+        vec![hero],
+        vec![vec![unit(owner, 10.), unit(first, 10.), unit(second, 10.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.enemy_reserves = [(first, owner), (second, owner)].into();
+    let _ = damage_mark(&mut s, "duel", 0.);
+    s.mechanics.detached_formations.insert(
+        owner,
+        DetachedFormation {
+            members: [first, second].into(),
+            participant_status: "duel".into(),
+            redirect: vec![ActionKind::Skill],
+        },
+    );
+    BattleSession::new(&s, 1).unwrap();
+    s
+}
+
+#[test]
+fn replacing_an_enemy_discards_its_detached_formation_before_new_rules_are_installed() {
+    let (owner, first) = (UnitId(1), UnitId(2));
+    for shared in [false, true] {
+        let mut s = detached_reserves();
+        s.replace_planned_enemies(|_, old| (old.id == owner).then(|| unit(UnitId(9), 20.)))
+            .unwrap();
+        if shared {
+            s.mechanics.shared_hp_reserves.insert(first);
+        }
+        s.mechanics.triggers.push(opening(
+            owner,
+            vec![Effect::SummonEnemy {
+                nearest_end: false,
+                inherit_hp: false,
+                delay_ratio: 1.,
+            }],
+        ));
+        let result = simulate(&s, 1).unwrap();
+        let hp = if shared { 800. } else { 900. };
+        close(state(&result, owner).hp, hp);
+        close(state(&result, first).hp, hp);
+        assert!(s.mechanics.detached_formations.is_empty());
+    }
+}
+
+#[test]
+fn replacing_a_detached_reserve_keeps_other_members_and_releases_the_last_empty_group() {
+    let (owner, first, second) = (UnitId(1), UnitId(2), UnitId(3));
+    let mut s = detached_reserves();
+    for id in [first, second] {
+        s.replace_planned_enemies(|_, old| (old.id == id).then(|| unit(UnitId(9), 20.)))
+            .unwrap();
+        assert_eq!(s.mechanics.enemy_reserves[&id], owner);
+        if id == first {
+            assert_eq!(
+                s.mechanics.detached_formations[&owner].members,
+                [second].into()
+            );
+        } else {
+            assert!(s.mechanics.detached_formations.is_empty());
+        }
+        s.mechanics.shared_hp_reserves.insert(id);
+        BattleSession::new(&s, 1).unwrap();
+    }
+}
+
 #[test]
 fn planned_enemy_replacement_validates_before_consuming_rolls() {
     let mut s = scenario(

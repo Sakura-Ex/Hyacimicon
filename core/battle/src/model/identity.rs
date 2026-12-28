@@ -16,6 +16,7 @@ macro_rules! unit_rule_fields {
             skill_point_substitutes,
             free_skill_modifiers,
             enemy_phases,
+            detached_formations,
             mind_control_hits,
             support_costs,
             shield_bonuses,
@@ -180,6 +181,7 @@ impl Scenario {
 
     /// 组装队伍前按波次顺序替换预定敌人。回调接收从零开始的跨波次序号和原敌人。
     /// 返回 `Some` 时沿用该位置的编号与挑战权重，移除原敌人的实例规则和关联监听。
+    /// 召唤预留位沿用原召唤者编号。替换召唤者时清除其副阵列，替换成员时移除该成员。
     /// 返回 `None` 时保留原敌人。场景编号校验通过后才会调用回调。
     pub fn replace_planned_enemies(
         &mut self,
@@ -247,6 +249,15 @@ impl Mechanics {
             ($kind:ident, $($field:ident,)+) => {$( self.$field.remove(&id); )+};
         }
         self::unit_rule_fields!(clear);
+        // 预留位置属于关卡，副阵列成员资格属于被替换的实例。
+        if let Some(owner) = self.enemy_reserves.get(&id) {
+            if let Some(group) = self.detached_formations.get_mut(owner) {
+                group.members.remove(&id);
+                if group.members.is_empty() {
+                    self.detached_formations.remove(owner);
+                }
+            }
+        }
         if let Some(weight) = weight {
             self.challenge_weights.insert(id, weight);
         }
