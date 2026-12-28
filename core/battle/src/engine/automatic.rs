@@ -86,11 +86,16 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some((rule, basic_score, skill_score)) = selection.blast {
             let points = usize::from(self.sp[self.side(actor)]);
             let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
+            // 选招发生在施放前，普攻和战技可以各自指向不同阵列。
+            let Some(attack) = unit.spec.actions.find(&rule.attack, |_| true) else {
+                return false;
+            };
             let basic = self
-                .candidates(actor, !unit.ally)
+                .action_candidates(actor, attack, !unit.ally)
                 .map(|i| self.common_attack_score(i, basic_score).0)
                 .fold(f64::NEG_INFINITY, f64::max);
-            let Ok(Some((_, skill))) = self.best_blast(actor, skill_score) else {
+            let Ok(Some((_, skill))) = self.best_blast(actor, skill_score, Some(action.kind))
+            else {
                 return false;
             };
             if skill + bonus < basic {
@@ -278,7 +283,7 @@ impl<F: DamageFormula> State<'_, F> {
                         return Ok(Some(marked));
                     }
                 }
-                return self.break_blast_target(actor, rule);
+                return self.break_blast_target(actor, rule, Some(action.kind));
             }
             self.preferred_enemy(actor, id)
         } else {

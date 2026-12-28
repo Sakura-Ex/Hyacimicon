@@ -398,7 +398,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })
             };
             let target = self
-                .select_group(actor, (&action.id).into(), selection)?
+                .select_group_for(actor, (&action.id).into(), selection, Some(action.kind))?
                 .0
                 .next()
                 .unwrap_or(actor);

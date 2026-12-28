@@ -170,6 +170,97 @@ fn redirected_skill_checks_marks_in_the_destination_formation() {
     close(state(&r, UnitId(2)).hp, 1000.);
 }
 
+fn redirected_turn(kind: ActionKind) -> Scenario {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.allies[0].stats.speed = 10.;
+    s.mechanics
+        .detached_formations
+        .get_mut(&UnitId(2))
+        .unwrap()
+        .redirect = vec![kind];
+    s
+}
+
+#[test]
+fn controlled_holder_and_own_basic_hit_the_redirected_formation() {
+    for own_basic in [true, false] {
+        let mut s = redirected_turn(ActionKind::Basic);
+        s.allies[1].initial_hp = 900.;
+        let control = timed_status(
+            &mut s,
+            "confused",
+            StatusKind::Control,
+            2,
+            &[],
+            None,
+            Target::EnemyLowestHp,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(2),
+            BattleEvent::BattleStart,
+            vec![control],
+        ));
+        let key = "cw/status/confused";
+        let hit = action("forced", vec![damage(50., Target::AbilityTarget)]);
+        if own_basic {
+            s.mechanics.control_basics.insert(key.into());
+            s.allies[1].actions = vec![hit];
+        } else {
+            s.mechanics.control_actions.insert(key.into(), hit);
+            s.mechanics.control_by_holder.insert(key.into());
+        }
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(3)).hp, 950.);
+        close(state(&r, UnitId(2)).hp, 1000.);
+    }
+}
+
+#[test]
+fn automatic_blast_scores_each_attack_in_its_own_formation() {
+    let score = |weight| BlastScoring {
+        element: battle_core::elements::Element::Ice,
+        single: SingleAttackScoring::Health,
+        weights: [weight, 0, 0],
+        prefer_lowest_hp: false,
+    };
+    // 副阵列两成生命得 125 分，主阵列满血得 1.25 分。零权重固定得 100 分。
+    for (redirect, basic_weight, bonus, main, side) in [
+        (ActionKind::Skill, 0, 0., 1000., 120.),
+        (ActionKind::Skill, 0, -25., 1000., 120.),
+        (ActionKind::Skill, 0, -26., 990., 200.),
+        (ActionKind::Basic, 100, 0., 1000., 190.),
+    ] {
+        let mut s = redirected_turn(redirect);
+        s.waves[0][1].initial_hp = 200.;
+        let mut skill = action("blast", vec![damage(80., Target::AbilityTarget)]);
+        skill.kind = ActionKind::Skill;
+        s.allies[1].actions = vec![
+            skill,
+            action("normal", vec![damage(10., Target::AbilityTarget)]),
+        ];
+        s.mechanics.break_blast_targets.insert(
+            UnitId(1),
+            [
+                ("blast".into(), score(100)),
+                ("normal".into(), score(basic_weight)),
+            ]
+            .into(),
+        );
+        let rule = AutoBlastAttack {
+            attack: "normal".into(),
+            by_sp: vec![bonus],
+        };
+        s.mechanics
+            .auto_blast_attacks
+            .insert(UnitId(1), [("blast".into(), rule)].into());
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(3)).hp, side);
+        close(state(&r, UnitId(2)).hp, main);
+    }
+}
+
 #[test]
 fn controlled_basic_can_hit_a_marked_enemy_in_the_redirected_formation() {
     let mut s = scene();

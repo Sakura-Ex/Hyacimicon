@@ -147,7 +147,7 @@ impl<F: DamageFormula> State<'_, F> {
             let frame = self.target_scope(center, 1);
             let side = self.field.side(self.units[caster.index()].ally);
             if self
-                .ordered_group(caster, *q, side, &frame)?
+                .ordered_group(caster, *q, side, &frame, None)?
                 .any(|i| i == recipient)
             {
                 return Ok(true);
@@ -223,6 +223,17 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         q: TargetSelection,
     ) -> Result<(Targets, state::TargetFrame), String> {
+        self.select_group_for(actor, action, q, None)
+    }
+
+    /// 施放前按候选动作类别判断对方阵列，效果结算时沿用当前动作。
+    pub(super) fn select_group_for(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        q: TargetSelection,
+        pending: Option<ActionKind>,
+    ) -> Result<(Targets, state::TargetFrame), String> {
         use TargetArea as A;
         use TargetOrder as O;
         q.validate()?;
@@ -297,6 +308,7 @@ impl<F: DamageFormula> State<'_, F> {
                     weights: BlastScoring::BREAK,
                     prefer_lowest_hp,
                 },
+                pending,
             )?)
         } else if matches!(
             q.order,
@@ -308,7 +320,7 @@ impl<F: DamageFormula> State<'_, F> {
                 order: O::Formation,
                 ..q
             };
-            let mut pool = self.ordered_group(actor, all, indices, &frame)?;
+            let mut pool = self.ordered_group(actor, all, indices, &frame, pending)?;
             let ids = pool.as_mut_slice();
             let scores = self
                 .input
@@ -354,7 +366,7 @@ impl<F: DamageFormula> State<'_, F> {
                 ))
         {
             let mut best = None;
-            self.visit_candidates(actor, q, indices, &frame, |candidate| {
+            self.visit_candidates(actor, q, indices, &frame, pending, |candidate| {
                 if best
                     .as_ref()
                     .is_none_or(|current| candidate.compare(current).is_lt())
@@ -364,16 +376,16 @@ impl<F: DamageFormula> State<'_, F> {
             })?;
             Targets::One(best.map(|c| c.id))
         } else if matches!(q.order, O::Random | O::WeightedScore) {
-            let mut targets = self.ordered_group(actor, q, indices, &frame)?;
+            let mut targets = self.ordered_group(actor, q, indices, &frame, pending)?;
             self.draw_group(actor, action, q, targets.as_mut_slice())?
         } else if let Some(limit) = q
             .count
             .map(usize::from)
             .filter(|&n| indices.len() > INLINE_CANDIDATES && n <= INLINE_CANDIDATES)
         {
-            self.ranked_prefix(actor, q, indices, &frame, limit)?
+            self.ranked_prefix(actor, q, indices, &frame, limit, pending)?
         } else {
-            self.ordered_group(actor, q, indices, &frame)?
+            self.ordered_group(actor, q, indices, &frame, pending)?
         };
         Ok((targets, frame))
     }
@@ -401,6 +413,7 @@ impl<F: DamageFormula> State<'_, F> {
             TargetSelection::new(TargetSide::Opposing),
             self.field.side(!self.units[actor.index()].ally),
             &self.target_scope(None, 1),
+            None,
         )?;
         let ids: Vec<_> = pool.collect();
         let lowest = self.lowest_current_hp(&ids, rule.prefer_lowest_hp);
@@ -575,15 +588,20 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: UnitId,
         scoring: BlastScoring,
+        pending: Option<ActionKind>,
     ) -> Result<Option<UnitId>, String> {
-        Ok(self.best_blast(actor, scoring)?.map(|(target, _)| target))
+        Ok(self
+            .best_blast(actor, scoring, pending)?
+            .map(|(target, _)| target))
     }
 
     /// 自动选招与实际选敌共用候选、邻位判定和分值，平分时保留首个阵位。
+    /// 选招时传入候选动作类别，施放中沿用当前动作。
     pub(in crate::engine) fn best_blast(
         &self,
         actor: UnitId,
         scoring: BlastScoring,
+        pending: Option<ActionKind>,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let BlastScoring {
             single: source,
@@ -602,6 +620,7 @@ impl<F: DamageFormula> State<'_, F> {
             TargetSelection::new(TargetSide::Opposing),
             self.field.side(!self.units[actor.index()].ally),
             &self.target_scope(None, 1),
+            pending,
         )?;
         let ids = pool.as_mut_slice();
         let lowest = self.lowest_current_hp(ids, prefer_lowest_hp);
@@ -680,10 +699,11 @@ impl<F: DamageFormula> State<'_, F> {
         indices: &[UnitId],
         frame: &state::TargetFrame,
         limit: usize,
+        pending: Option<ActionKind>,
     ) -> Result<Targets, String> {
         let mut small = Candidate::buffer(actor);
         let mut used = 0;
-        self.visit_candidates(actor, q, indices, frame, |candidate| {
+        self.visit_candidates(actor, q, indices, frame, pending, |candidate| {
             let mut at = used;
             if used == limit {
                 at -= 1;
@@ -708,12 +728,13 @@ impl<F: DamageFormula> State<'_, F> {
         q: TargetSelection,
         indices: &[UnitId],
         frame: &state::TargetFrame,
+        pending: Option<ActionKind>,
     ) -> Result<Targets, String> {
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
         let mut small = Candidate::buffer(actor);
         let mut used = 0;
         let mut large = Vec::new();
-        self.visit_candidates(actor, q, indices, frame, |candidate| {
+        self.visit_candidates(actor, q, indices, frame, pending, |candidate| {
             if used < small.len() {
                 small[used] = candidate;
                 used += 1;
@@ -760,11 +781,15 @@ impl<F: DamageFormula> State<'_, F> {
         q: TargetSelection,
         indices: &[UnitId],
         frame: &state::TargetFrame,
+        pending: Option<ActionKind>,
         mut visit: impl FnMut(Candidate),
     ) -> Result<(), String> {
         use BattlePosition as P;
         use TargetArea as A;
-        let query = self.active_targets(actor);
+        let query = match pending {
+            Some(kind) => self.target_query(actor, Some(kind)),
+            None => self.active_targets(actor),
+        };
         // NextAction 还需检查普通行动轴，统一走下方的资格筛选。
         if q.area == A::All && !q.exclude_self && q.order != TargetOrder::NextAction {
             for &i in indices {
