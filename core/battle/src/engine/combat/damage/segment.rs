@@ -114,8 +114,16 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
+        credit: Option<HitCredit>,
     ) -> Result<(), String> {
-        self.stage_hit(batch, actor, victim, action, hit, DamageOrigin::Direct)
+        self.stage_hit(
+            batch,
+            actor,
+            victim,
+            action,
+            hit,
+            DamageOrigin::Direct(credit),
+        )
     }
 
     pub(in crate::engine) fn derived_hit(
@@ -168,8 +176,7 @@ impl<F: DamageFormula> State<'_, F> {
             .prefix
             .as_ref()
             .filter(|prefix| {
-                matches!(origin, DamageOrigin::Direct)
-                    && self.damage_context.attack_type != Some(AttackType::Dot)
+                matches!(origin, DamageOrigin::Direct(Some(_)))
                     && attack.is_some_and(|a| a.hit_index > prefix.hit_index)
             })
             .map(|prefix| self.hit_registration(prefix, victim));

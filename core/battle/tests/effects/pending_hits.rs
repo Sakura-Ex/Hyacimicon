@@ -493,3 +493,119 @@ fn retry_reads_shields_from_the_new_life() {
     close(state(&r, PART).hp, 490.);
     close(state(&r, OWNER).energy, 2.);
 }
+
+// 50 AV 量子击破部位，100 AV 群攻先选部位再选主体，145 AV 纠缠结算。
+fn entangled_part() -> Scenario {
+    let mut s = scene(true, vec![damage(10., Target::AllEnemies)]);
+    war_buff(&mut s, "share", &[]);
+    s.mechanics.damage_shares.insert("share".into(), 0.5);
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "share".into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::AllAllies,
+        }],
+    ));
+    let part = &mut s.waves[0][1];
+    part.stats.speed = 100.;
+    part.stats.toughness_broken = false;
+    s.mechanics
+        .natural_weaknesses
+        .insert(PART, vec![Element::Quantum]);
+    s.mechanics.toughness.insert(PART, 10.);
+    s.mechanics.max_toughness.insert(PART, 20.);
+    let mut skill = action(
+        "break",
+        vec![strike_part(vec![Effect::ElementalToughness {
+            amount: 10.,
+            element: Element::Quantum,
+            ignore_weakness: 0.,
+            efficiency: 0.,
+            super_break: None,
+            break_damage: BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target: Target::ContextTarget,
+        }])],
+    );
+    skill.kind = ActionKind::Skill;
+    skill.sp_cost = 1;
+    let hero = &mut s.allies[0];
+    hero.stats.speed = 200.;
+    hero.actions.insert(0, skill);
+    s.ally_skill_points.initial = 1;
+    s.max_actions = 3;
+    s.max_av = 101.;
+    revive_owner(&mut s);
+    s
+}
+
+// 每层纠缠在部位回合开始时扣除共生主体 60 点生命。
+fn assert_entanglement(mut s: Scenario, hits: f64, hp: f64, stacks: u32, after_tick: f64) {
+    let r = simulate(&s, 0).unwrap();
+    assert_attack(&r, hits, hits);
+    close(state(&r, PART).energy, hits);
+    close(state(&r, OWNER).hp, hp);
+    let actual = state(&r, PART)
+        .modifiers
+        .iter()
+        .find(|m| m.id == "break/entanglement")
+        .expect("部位应保留上次行动施加的纠缠")
+        .stacks;
+
+    s.max_av = 146.;
+    let end = simulate(&s, 0).unwrap();
+    let remaining = state(&end, OWNER).hp;
+    assert_eq!(actual, stacks, "纠缠结算后主体剩余 {remaining} 点生命");
+    close(remaining, after_tick);
+}
+
+#[test]
+fn cancelled_part_hit_keeps_the_original_entanglement_stack() {
+    assert_entanglement(entangled_part(), 0., 500., 1, 440.);
+}
+
+#[test]
+fn retry_on_the_new_life_adds_one_entanglement_stack() {
+    let mut s = entangled_part();
+    s.allies[0].actions[1]
+        .effects
+        .push(strike_part(vec![damage(10., Target::ContextTarget)]));
+    assert_entanglement(s, 1., 490., 2, 370.);
+}
+
+#[test]
+fn dot_attack_cancellation_drops_the_attack_registration() {
+    for event in [BattleEvent::BeforeDamage, BattleEvent::BeforeDotHit] {
+        let mut s = sharing_attack(true, FinalFormulaType::Default);
+        for profile in s.mechanics.element_profiles.values_mut() {
+            profile.damage_bonus.insert(Element::Wind, 0.);
+            profile.resistance.insert(Element::Wind, 0.);
+        }
+        s.allies[0].actions[0].effects = vec![strike_part(vec![Effect::DotAttack {
+            element: Element::Wind,
+            ratio: 0.1,
+            target: Target::ContextTarget,
+        }])];
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::BeforeDamage,
+            vec![record("preview_hit", EventValue::HitIndex)],
+        ));
+        let valid = simulate(&s, 0).unwrap();
+        assert_attack(&valid, 1., 1.);
+        close(
+            state(&valid, HERO).dynamic_values[&"preview_hit".into()],
+            1.,
+        );
+        s.mechanics
+            .register_trigger(Trigger::new(OWNER, event, vec![empty_hp()]));
+        let r = simulate(&s, 0).unwrap();
+        close(state(&r, OWNER).hp, 500.);
+        assert_attack(&r, 0., 0.);
+    }
+}

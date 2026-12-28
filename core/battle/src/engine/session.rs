@@ -1,5 +1,7 @@
 //! 可暂停的战斗推进：引擎产生决策，调用方选招，再单独提交执行。
 mod natural;
+#[cfg(all(test, feature = "diagnostics"))]
+mod pending_links;
 mod requests;
 
 use super::*;

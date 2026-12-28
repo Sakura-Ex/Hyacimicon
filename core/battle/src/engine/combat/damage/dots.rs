@@ -8,14 +8,17 @@ struct DotTick {
     stacks: u32,
     multiplier: f64,
     burn: bool,
+    // 主动持续伤害在所有命中前回调通过后登记攻击目标。
+    attack_target: Option<Target>,
 }
 
 impl DotTick {
-    fn instant(dot: &DotSnapshot) -> Self {
+    fn instant(dot: &DotSnapshot, attack_target: Option<Target>) -> Self {
         Self {
             stacks: 1,
             multiplier: 1.,
             burn: dot.element == Element::Fire,
+            attack_target,
         }
     }
 }
@@ -164,8 +167,9 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
+        attack_target: Option<Target>,
     ) -> Result<(), String> {
-        self.stage_instant_dot(batch, dot.source, victim, action, dot)
+        self.stage_instant_dot(batch, dot.source, victim, action, dot, attack_target)
     }
 
     /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
@@ -177,7 +181,7 @@ impl<F: DamageFormula> State<'_, F> {
         dot: &DotSnapshot,
     ) -> Result<(), String> {
         let mut batch = self.damage_batch(&[victim]);
-        self.stage_instant_dot(&mut batch, source, victim, action, dot)?;
+        self.stage_instant_dot(&mut batch, source, victim, action, dot, None)?;
         self.finish_damage_batch(action, batch)
     }
 
@@ -188,11 +192,26 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         id: crate::engine::EffectOrigin<'_>,
         dot: &DotSnapshot,
+        attack_target: Option<Target>,
     ) -> Result<(), String> {
-        if !self.before_damage_roll(source, victim, id, Some(AttackType::Dot), false)? {
+        if !self.before_damage_event(
+            source,
+            victim,
+            id,
+            Some(AttackType::Dot),
+            false,
+            attack_target.is_some(),
+        )? {
             return Ok(());
         }
-        self.stage_dot(batch, source, victim, id, dot, DotTick::instant(dot))
+        self.stage_dot(
+            batch,
+            source,
+            victim,
+            id,
+            dot,
+            DotTick::instant(dot, attack_target),
+        )
     }
 
     /// 调用方已派发 BeforeDamage，并取得回调结束后生效的层数和快照。
@@ -243,13 +262,16 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))? {
             return Ok(());
         }
+        let credit = tick
+            .attack_target
+            .map(|target| self.record_attack_recipient(source, victim, target));
         self.with_damage_context(
             state::DamageContext::new(Some(dot.element), AttackType::Dot),
             |state| {
                 state.split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
                     Ok(calculate(state, target)?.amount)
                 })?;
-                state.direct_hit(batch, source.into(), victim, id, hit)
+                state.direct_hit(batch, source.into(), victim, id, hit, credit)
             },
         )
     }
@@ -395,6 +417,7 @@ impl<F: DamageFormula> State<'_, F> {
                 DotTick {
                     stacks,
                     multiplier: ratio,
+                    attack_target: None,
                     burn: self.units[victim.index()].modifiers.instances[position]
                         .matches_dot(Element::Fire),
                 },

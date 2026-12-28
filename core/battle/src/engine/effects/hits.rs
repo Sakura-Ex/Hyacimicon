@@ -106,9 +106,7 @@ impl<F: DamageFormula> State<'_, F> {
             if linked && !self.can_act(actor) {
                 break;
             }
-            if !ADDITIONAL {
-                self.record_attack_recipient(actor, victim, target);
-            }
+            let credit = (!ADDITIONAL).then(|| self.record_attack_recipient(actor, victim, target));
             let amount = self.base_at_hit(actor, base)?;
             if amount < 0. {
                 return Err("invalid formula damage".into());
@@ -125,7 +123,7 @@ impl<F: DamageFormula> State<'_, F> {
             if ADDITIONAL {
                 self.derived_hit(&mut batch, actor, victim, action, hit)?;
             } else {
-                self.direct_hit(&mut batch, actor.into(), victim, action, hit)?;
+                self.direct_hit(&mut batch, actor.into(), victim, action, hit, credit)?;
             }
         }
         self.finish_damage_batch(action, batch)?;
@@ -383,6 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
             combat::DamageBatch::default()
         };
         let result = self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
+            state.recheck_damage_batch(&mut batch);
             if state.units[victim.index()].alive() {
                 state.with_hit_context(target, primary, victim, index + 1, hit_index, |state| {
                     run(state, &mut batch)

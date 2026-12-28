@@ -18,6 +18,41 @@ impl AttackType {
     }
 }
 
+/// 命中名单可供同段预览，纠缠和联动在确认原命中有效后才生效。
+#[derive(Default)]
+pub(in crate::engine) struct HitCredit {
+    entanglement: Option<u64>,
+    companion: Option<usize>,
+}
+
+impl HitCredit {
+    pub(in crate::engine) fn confirm<F: DamageFormula>(
+        &self,
+        state: &mut State<'_, F>,
+        victim: UnitId,
+        amount: f64,
+    ) {
+        if let Some(serial) = self.entanglement {
+            // 同段回调可能驱散或重挂纠缠，只增加原实例的层数。
+            if let Some(status) = state.units[victim.index()]
+                .modifiers
+                .instances
+                .iter_mut()
+                .find(|m| {
+                    m.break_tick
+                        .as_ref()
+                        .is_some_and(|tick| tick.serial == serial)
+                })
+            {
+                status.add_stacks(1);
+            }
+        }
+        if let Some(index) = self.companion {
+            state.character_record_hit(index, victim, amount);
+        }
+    }
+}
+
 /// 攻击倍率和固定值仍在原位置求值。仅逐击攻击加成跟随命中前的层数变化。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct DamageBase {
@@ -81,7 +116,8 @@ impl<F: DamageFormula> State<'_, F> {
 }
 
 enum DamageOrigin {
-    Direct,
+    /// 主动攻击携带待确认的命中登记，独立伤害与周期结算沿用直接扣血流程。
+    Direct(Option<HitCredit>),
     Additional {
         counts_as_hit: bool,
     },
@@ -155,6 +191,20 @@ impl<F: DamageFormula> State<'_, F> {
         kind: Option<AttackType>,
         additional: bool,
     ) -> Result<bool, String> {
+        let counted = !additional && kind.is_some_and(|k| k != AttackType::Dot);
+        self.before_damage_event(actor, victim, action, kind, additional, counted)
+    }
+
+    // 主动持续伤害与普通攻击都预览下一击，周期结算与引爆保持当前序号。
+    fn before_damage_event(
+        &mut self,
+        actor: UnitId,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        kind: Option<AttackType>,
+        additional: bool,
+        counted: bool,
+    ) -> Result<bool, String> {
         let event = BattleEvent::BeforeDamage;
         if !self.listeners.observes(event) {
             return Ok(true);
@@ -163,10 +213,7 @@ impl<F: DamageFormula> State<'_, F> {
         let source = Some(actor.into());
         // 命中前事件预览本击序号与目标数，实际记录等嵌套结算通过后再写入。
         let mut snapshot = self.attack_snapshot();
-        if !additional
-            && kind.is_some_and(|k| k != AttackType::Dot)
-            && self.attack.owner == Some(actor)
-        {
+        if counted && self.attack.owner == Some(actor) {
             if let Some(next) = &mut snapshot {
                 next.hit_index += 1;
                 next.target_count =
@@ -407,9 +454,8 @@ impl<F: DamageFormula> State<'_, F> {
                 if LINKED && !self.can_act(actor) {
                     break;
                 }
-                if !ADDITIONAL {
-                    self.record_attack_recipient(actor, victim, target);
-                }
+                let mut credit =
+                    (!ADDITIONAL).then(|| self.record_attack_recipient(actor, victim, target));
                 let snapshot = self
                     .modifier_snapshot
                     .as_deref()
@@ -609,9 +655,8 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
-                // 原目标分摊后的伤害在扣盾扣血、派发受击和死亡事件前入账。
-                if let Some(index) = record {
-                    self.character_record_hit(index, victim, result.amount);
+                if let Some(original) = &mut credit {
+                    original.companion = record;
                 }
                 self.stage_hit(
                     batch,
@@ -622,7 +667,7 @@ impl<F: DamageFormula> State<'_, F> {
                     if ADDITIONAL {
                         DamageOrigin::Additional { counts_as_hit }
                     } else {
-                        DamageOrigin::Direct
+                        DamageOrigin::Direct(credit)
                     },
                 )?;
             }
@@ -819,9 +864,10 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         victim: UnitId,
         selector: Target,
-    ) {
+    ) -> HitCredit {
+        let mut credit = HitCredit::default();
         if self.attack.owner != Some(actor) {
-            return;
+            return credit;
         }
         // 直接选中的对象就是本击的主目标。弹射、扩散等上下文保留选人时的中心，
         // 子效果重新选敌只改变后续 AbilityTarget 的绑定。
@@ -880,13 +926,13 @@ impl<F: DamageFormula> State<'_, F> {
             if self.interval_trace {
                 trace!(self, "hit_target", actor, Some(victim), None, None, None);
             }
-            for status in &mut self.units[victim.index()].modifiers.instances {
-                if status.break_tick.as_ref().is_some_and(|tick| {
-                    tick.element == Element::Quantum && tick.action != self.actions
-                }) {
-                    status.add_stacks(1);
-                }
-            }
+            credit.entanglement = self.units[victim.index()]
+                .modifiers
+                .instances
+                .iter()
+                .filter_map(|status| status.break_tick.as_deref())
+                .find(|tick| tick.element == Element::Quantum && tick.action != self.actions)
+                .map(|tick| tick.serial);
         }
         if let Some(attack) = &mut self.attack.snapshot {
             attack.hit_index += 1;
@@ -897,6 +943,7 @@ impl<F: DamageFormula> State<'_, F> {
                 segment.push((victim, 0.));
             }
         }
+        credit
     }
 
     /// 普通命中、持续伤害快照和击破均按本次伤害的实际元素读取穿透。
@@ -1062,7 +1109,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<f64, String> {
-        self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
+        self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct(None))
     }
 
     /// 真实伤害使用已确定的数值，嵌套命中不继承外层元素。
@@ -1147,11 +1194,14 @@ impl<F: DamageFormula> State<'_, F> {
                 self.reveal_weakness(victim, element);
             }
         }
+        if let DamageOrigin::Direct(Some(credit)) = &origin {
+            credit.confirm(self, victim, hit.amount);
+        }
         let kind = self.source_attack_type(actor);
         let (mut report, broken) =
             self.apply_damage(HitKind::Attack(kind), actor, victim, action, hit)?;
         match origin {
-            DamageOrigin::Direct => {}
+            DamageOrigin::Direct(_) => {}
             DamageOrigin::Shared { .. } => {
                 report.shared = true;
                 report.counts_as_hit = false;

@@ -526,7 +526,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 "true damage",
                             )?
                         };
-                        self.record_attack_recipient(actor, victim, target);
+                        self.record_attack_recipient(actor, victim, target)
+                            .confirm(self, victim, amount);
                         self.resolve_true_damage(source, victim, action, amount)?;
                     }
                     self.end_segment(actor, action, opened)?;
@@ -1782,9 +1783,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if state.attack.guard_candidate == Some(victim) {
                             state.offer_attack_guard(actor, action, victim)?;
                         }
-                        state.record_attack_recipient(actor, victim, target);
                         let snapshot = state.capture_dot(actor, element, ratio)?;
-                        state.instant_dot(batch, victim, action, &snapshot)
+                        state.instant_dot(batch, victim, action, &snapshot, Some(target))
                     })?;
                     self.end_segment(actor, action, segment)?;
                 }
@@ -1815,7 +1815,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let mut batch = self.damage_batch(victims.as_mut_slice());
                 self.for_each_active(actor, victims, |state, victim| {
                     if state.units[victim.index()].alive() {
-                        state.instant_dot(&mut batch, victim, action, &snapshot)?;
+                        state.instant_dot(&mut batch, victim, action, &snapshot, None)?;
                     }
                     Ok(())
                 })?;
