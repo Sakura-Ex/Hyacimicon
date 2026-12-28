@@ -20,7 +20,10 @@ impl action::Selection<'_> {
         } else if let Some(AutoHeal::CompareAttack { attack, .. }) = self.heal {
             Some(attack)
         } else {
-            None
+            self.automatic?
+                .compare_enemy_scores
+                .as_ref()
+                .map(|r| r.attack.as_str())
         }
     }
 }
@@ -229,6 +232,21 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|(_, score)| score))
     }
 
+    /// 层数评分按动作分别寻找最高分，普攻也可沿用扩散评分。
+    fn comparison_score(&self, actor: UnitId, id: ActionId) -> Result<Option<f64>, String> {
+        let selection = self.selection(actor, id);
+        if let Some(rule) = selection.enemy {
+            let forced = self.forced_action_primary(actor, id);
+            return Ok(self
+                .scored_primary(actor, id, rule, forced)?
+                .map(|(_, score)| score));
+        }
+        match selection.scoring {
+            Some(scoring) => self.action_blast_score(actor, id, scoring, false),
+            None => Ok(None),
+        }
+    }
+
     /// 仅与本窗口可用的普攻比较。战技仍需满足自身的目标和分数要求。
     fn passes_precheck(&self, op: &BoundOperation, available: &[bool]) -> bool {
         let actor = op.actor;
@@ -242,6 +260,23 @@ impl<F: DamageFormula> State<'_, F> {
                 })
                 .map(|(id, _)| id)
         };
+        if let Some(rule) = selection
+            .automatic
+            .and_then(|r| r.compare_enemy_scores.as_ref())
+        {
+            let Ok(Some(skill)) = self.comparison_score(actor, op.action) else {
+                return false;
+            };
+            if let Some(basic) = available_basic(&rule.attack) {
+                let points = usize::from(self.sp[self.side(actor)]);
+                let score = skill + rule.by_sp[points.min(rule.by_sp.len() - 1)];
+                return score.is_finite()
+                    && self
+                        .comparison_score(actor, basic)
+                        .is_ok_and(|basic| basic.is_none_or(|value| score > value));
+            }
+            return true;
+        }
         let prefers_skill = |score: f64, attack: &str, scoring: BlastScoring, independent: bool| {
             let Some(basic) = available_basic(attack) else {
                 return true;
@@ -626,7 +661,9 @@ impl<F: DamageFormula> State<'_, F> {
     fn preferred_enemy(&self, actor: UnitId, action: ActionId) -> Result<Option<UnitId>, String> {
         let selection = self.selection(actor, action);
         if let Some(rule) = selection.enemy {
-            return self.scored_primary(actor, action, rule);
+            return Ok(self
+                .scored_primary(actor, action, rule, None)?
+                .map(|(target, _)| target));
         }
         // 登记加分时，标记是逐候选条件，不能在评分前锁定目标。
         if selection

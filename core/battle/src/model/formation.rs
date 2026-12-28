@@ -337,7 +337,7 @@ impl Scenario {
 
 impl EnemyScore {
     /// 分段允许留空、留间隔或共用端点。按下界检查交叠，保留输入的声明顺序。
-    fn validate_scores(&self) -> Result<(), &'static str> {
+    fn validate_scores(&self, unmarked_percent: Option<u8>) -> Result<(), &'static str> {
         let mut ranges = self.ranges.clone();
         ranges.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
         let mut previous = f64::NEG_INFINITY;
@@ -355,7 +355,11 @@ impl EnemyScore {
             previous = hi;
         }
         // 校验各档强度和邻位组合，防止有限分值相加后溢出。
-        for strength in self.strength {
+        let scaled = unmarked_percent.into_iter().flat_map(|percent| {
+            self.strength
+                .map(|value| value * (f64::from(percent) / 100.))
+        });
+        for strength in self.strength.into_iter().chain(scaled) {
             for neighbors in self.neighbors {
                 let base = strength + neighbors;
                 if !base.is_finite()
@@ -520,16 +524,20 @@ impl Mechanics {
             let unit = self.target_owner(allies, *owner)?;
             for (id, rule) in actions {
                 self.validate_enemy_binding(unit, id, &rule.modifier)?;
-                rule.validate_scores()
+                let unmarked = self
+                    .automatic_actions
+                    .get(owner)
+                    .and_then(|m| m.get(id))
+                    .and_then(|r| r.unmarked_percent);
+                rule.validate_scores(unmarked)
                     .map_err(|error| format!("{error} for {owner:?}/{id:?}"))?;
             }
         }
-        Ok(())
+        self.validate_automatic_actions(allies)
     }
 
     pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
         self.validate_enemy_selection(allies)?;
-        self.validate_automatic_actions(allies)?;
         let resolve = |owner: UnitId| self.target_owner(allies, owner);
         for (owner, actions) in &self.auto_healing {
             for (id, rule) in actions {

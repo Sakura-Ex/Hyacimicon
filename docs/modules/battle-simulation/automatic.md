@@ -28,6 +28,12 @@
 
 各选项沿用既有动作名和基础评分绑定，见[选招对照测试](../../../core/battle/tests/session/automatic/enemy/precheck.rs)。
 
+## 层数评分
+
+对已经使用 `enemy_scores` 的动作，`unmarked_percent` 设定目标没有施放者本人标记时的强度比例，默认 100%。邻位、层数曲线和最低生命加分仍独立计算。
+
+战技可用 `compare_enemy_scores` 指定普攻名称 `attack` 和战技点加分表 `by_sp`。普攻可用 `enemy_scores` 或 `break_blast_targets`。两招各自找出本次可选中心的最高分，战技加上当前档位分数后比较，超出表长沿用末档。该选项与扩散、群攻和治疗比较互斥。见[层数与来源测试](../../../core/battle/tests/session/automatic/enemy/stacks.rs)。
+
 ## 选敌加分
 
 在 `break_blast_targets` 登记动作评分后，可通过 `automatic_actions` 的 `enemy_bonuses` 给正式选敌增加条件。每条规则的 `conditions` 全部满足时，按普通、精英、首领顺序从 `by_rank` 取分。空条件直接加分，多条命中逐项累加。三项权重全零时仍计入独立加分。`HealthWithBase` 可指定底分，`MidHealthScaled` 将七成生命曲线乘以敌人强度倍率。

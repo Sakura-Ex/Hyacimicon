@@ -36,6 +36,10 @@ pub struct AutoActionRule {
     pub blast_precheck: Option<BlastPrecheck>,
     /// 为 [群攻比较](Mechanics::auto_marked_attacks) 改用固定普攻分和未覆盖加分。
     pub marked_coverage: Option<MarkedCoverage>,
+    /// 使用 [层数评分](Mechanics::enemy_scores) 时，目标没有本人标记的强度项百分比。默认 100。
+    pub unmarked_percent: Option<u8>,
+    /// 层数评分战技要比较的普攻和战技点加分。普攻允许使用层数或扩散评分。
+    pub compare_enemy_scores: Option<AutoBlastAttack>,
 }
 
 /// 只在自动选招时比较两招的得分，正式选敌继续使用各自的目标配置。
@@ -141,6 +145,37 @@ impl Mechanics {
                     .iter()
                     .any(|a| a.id == name && a.kind == ActionKind::Basic)
         };
+        if let Some(pair) = &rule.compare_enemy_scores {
+            let scored = |name: &str| {
+                self.enemy_scores
+                    .get(&owner)
+                    .is_some_and(|m| m.contains_key(name))
+            };
+            let basic = unit
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Basic && a.id == pair.attack);
+            if !scored(id)
+                || !basic
+                || (!scored(&pair.attack) && !has_basic(&pair.attack))
+                || pair.by_sp.is_empty()
+                || pair.by_sp.iter().any(|n| !n.is_finite())
+                || self
+                    .auto_blast_attacks
+                    .get(&owner)
+                    .is_some_and(|m| m.contains_key(id))
+                || self
+                    .auto_marked_attacks
+                    .get(&owner)
+                    .is_some_and(|m| m.contains_key(id))
+                || self
+                    .auto_healing
+                    .get(&owner)
+                    .is_some_and(|m| m.contains_key(id))
+            {
+                return Err(format!("invalid enemy score comparison {owner:?}/{id:?}"));
+            }
+        }
         if rule.blast_precheck.is_some()
             && !self
                 .auto_blast_attacks
@@ -211,6 +246,7 @@ impl Mechanics {
                 if rule.minimum_skill_points.is_some()
                     || rule.blast_precheck.is_some()
                     || rule.marked_coverage.is_some()
+                    || rule.compare_enemy_scores.is_some()
                 {
                     self.validate_skill_prechecks(unit, action, rule)?;
                 }
@@ -239,6 +275,11 @@ impl Mechanics {
                     }
                 }
                 let enemy = self.enemy_scores.get(&owner).and_then(|m| m.get(id));
+                if rule.unmarked_percent.is_some() && enemy.is_none() {
+                    return Err(format!(
+                        "missing enemy scores for unmarked strength {owner:?}/{id:?}"
+                    ));
+                }
                 if !rule.enemy_bonuses.is_empty() {
                     if blast.is_none()
                         || enemy.is_some()

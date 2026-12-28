@@ -432,7 +432,8 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: ActionId,
         rule: &crate::model::EnemyScore,
-    ) -> Result<Option<UnitId>, String> {
+        forced: Option<UnitId>,
+    ) -> Result<Option<(UnitId, f64)>, String> {
         let pool = self.ordered_group(
             actor,
             TargetSelection::new(TargetSide::Opposing),
@@ -441,14 +442,24 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[actor.index()].spec.actions.get(action).kind),
         )?;
         let ids: Vec<_> = pool.collect();
-        let lowest = self.lowest_current_hp(&ids, rule.prefer_lowest_hp);
+        // 嘲讽只限制可选中心，邻位仍来自完整技能阵列。
+        let centers = if forced.is_some() {
+            forced.as_slice()
+        } else {
+            &ids
+        };
+        let lowest = self.lowest_current_hp(centers, rule.prefer_lowest_hp);
+        let unmarked = self
+            .selection(actor, action)
+            .automatic
+            .and_then(|r| r.unmarked_percent);
         let key = self
             .modifier_index
             .resolve(&rule.modifier)
             .ok_or_else(|| format!("unknown score modifier {}", rule.modifier))?;
         let mut best = None;
         let mut highest = f64::NEG_INFINITY;
-        for &i in &ids {
+        for &i in centers {
             let unit = &self.units[i.index()];
             let neighbors = ids
                 .iter()
@@ -464,7 +475,11 @@ impl<F: DamageFormula> State<'_, F> {
                 .iter()
                 .find(|m| m.state.id == key && m.state.source == actor && !m.shared())
                 .map_or(0., |m| f64::from(m.state.stacks));
-            let mut score = rule.strength[self.enemy_rank(i)] + rule.neighbors[neighbors.min(2)];
+            let mut strength = rule.strength[self.enemy_rank(i)];
+            if stacks == 0. {
+                strength *= f64::from(unmarked.unwrap_or(100)) / 100.;
+            }
+            let mut score = strength + rule.neighbors[neighbors.min(2)];
             if lowest == Some(i) {
                 score += 1.;
             }
@@ -478,7 +493,7 @@ impl<F: DamageFormula> State<'_, F> {
                 best = Some(i);
             }
         }
-        Ok(best)
+        Ok(best.map(|target| (target, highest)))
     }
 
     /// 计算生命、强度和弱点击破的基础分，完整分值由 best_blast 汇总。

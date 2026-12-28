@@ -1,11 +1,11 @@
 //! 自动比较只读取当前窗口可用的普攻。手动操作按原顺序暴露。
 use super::*;
 
-fn fixed(value: u8) -> BlastScoring {
+pub(super) fn fixed(value: u8) -> BlastScoring {
     score(SingleAttackScoring::HealthWithBase { fixed: value }, [0; 3])
 }
 
-fn paired() -> Scenario {
+pub(super) fn paired() -> Scenario {
     let mut s = attack_scene();
     s.allies[0].actions.push(Action {
         kind: ActionKind::Skill,
@@ -29,7 +29,7 @@ fn add_blast(s: &mut Scenario) {
         .insert("skill".into(), fixed(2));
 }
 
-fn check_hp(s: &Scenario, expected: [f64; 2]) {
+pub(super) fn check_hp(s: &Scenario, expected: [f64; 2]) {
     let result = simulate(s, 42).unwrap();
     for (id, hp) in [UnitId(1), UnitId(2)].into_iter().zip(expected) {
         close(state(&result, id).hp, hp);
