@@ -791,6 +791,224 @@ fn cone_cancelled_hit_does_not_count_after_revival() {
     close(values[&"targets".into()], 1.);
 }
 
+fn shared_hp_scene(hit: Effect) -> Scenario {
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    let mut s = scene(vec![hit]);
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.waves[0].push(unit(part, 1.));
+    install_profiles(&mut s);
+    s.mechanics.enemy_reserves.insert(part, owner);
+    s.mechanics.shared_hp_reserves.insert(part);
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::BattleStart,
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::BeforeCaster,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    ));
+    s
+}
+
+fn empty_target_hp() -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+        target: Target::EventTarget,
+    }
+}
+
+fn strike_part(effects: Vec<Effect>) -> Scenario {
+    shared_hp_scene(Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects,
+    })
+}
+
+fn revive_on_part_hit(mut s: Scenario, event: BattleEvent, resolved: f64) -> BattleResult {
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: None,
+        ..listen(
+            event,
+            vec![
+                Effect::Energy {
+                    target: Target::EventTarget,
+                    amount: 1.,
+                },
+                empty_target_hp(),
+            ],
+        )
+    });
+    s.mechanics
+        .register_trigger(listen(BattleEvent::DamageResolved, vec![reward(1.)]));
+    let r = simulate(&s, 0).unwrap();
+    let owner = state(&r, UnitId(1));
+    let part = state(&r, UnitId(2));
+    close(part.energy, 1.);
+    assert_eq!(owner.revivals_left, 0);
+    close(owner.hp, 500.);
+    close(part.hp, 500.);
+    close(state(&r, UnitId(0)).energy, resolved);
+    r
+}
+
+#[test]
+fn before_damage_cancels_part_hit_when_shared_hp_owner_revives() {
+    let target = Target::ContextTarget;
+    let dot = Effect::InstantDot {
+        element: Element::Fire,
+        ratio: 1.,
+        target,
+    };
+    for (event, hit) in [
+        (BattleEvent::BeforeDamage, damage(100., target)),
+        (BattleEvent::BeforeDamage, dot.clone()),
+        (BattleEvent::BeforeDotHit, dot),
+    ] {
+        revive_on_part_hit(strike_part(vec![hit]), event, 0.);
+    }
+}
+
+#[test]
+fn reviving_only_the_part_cancels_its_hit_without_spending_the_owners_charge() {
+    let mut s = strike_part(vec![damage(100., Target::ContextTarget)]);
+    s.waves[0][1].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        owner: UnitId(2).into(),
+        uses: 1,
+        ..listen(BattleEvent::BeforeDamage, vec![Effect::ForceDefeatSelf])
+    });
+    let r = simulate(&s, 0).unwrap();
+    assert_eq!(state(&r, UnitId(2)).revivals_left, 0);
+    assert_eq!(state(&r, UnitId(1)).revivals_left, 1);
+    close(state(&r, UnitId(1)).hp, 1000.);
+}
+
+#[test]
+fn owner_revival_cancels_pending_super_break_or_burn_on_the_part() {
+    let target = Target::ContextTarget;
+    let part = UnitId(2);
+    let mut s = strike_part(vec![
+        Effect::ElementalToughness {
+            amount: 10.,
+            element: Element::Fire,
+            ignore_weakness: 0.,
+            efficiency: 0.,
+            super_break: Some(1.),
+            break_damage: BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target,
+        },
+        Effect::Detonate {
+            ratio: 1.,
+            element: Some(Element::Fire),
+            target,
+        },
+    ]);
+    s.waves[0][1].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(part, 10.);
+    s.mechanics.max_toughness.insert(part, 10.);
+    s.mechanics
+        .natural_weaknesses
+        .insert(part, vec![Element::Fire]);
+    let early = timed_status(
+        &mut s,
+        "early",
+        StatusKind::Buff,
+        2,
+        &[battle_core::modifiers::Property::SuperBreakBeforeBreak],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BattleStart,
+        vec![early],
+    ));
+
+    // 无中断时，击破 150、提前转化 100、引爆灼烧 100。引爆前复活保留前两笔结算。
+    close(state(&simulate(&s, 0).unwrap(), part).hp, 650.);
+    let cancelled = revive_on_part_hit(s.clone(), BattleEvent::BeforeDamage, 0.);
+    close(state(&cancelled, part).toughness, 10.);
+    let burned = revive_on_part_hit(s, BattleEvent::BeforeBurnDamage, 2.);
+    close(state(&burned, part).toughness, 0.);
+}
+
+#[test]
+fn later_before_damage_cancels_staged_part_dot_and_its_share_on_owner_revival() {
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    let mut s = shared_hp_scene(Effect::InstantDot {
+        element: Element::Fire,
+        ratio: 1.,
+        target: Target::AllEnemies,
+    });
+    war_buff(&mut s, "share", &[]);
+    s.mechanics.damage_shares.insert("share".into(), 0.5);
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "share".into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::AllAllies,
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..listen(
+            BattleEvent::BeforeDamage,
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    s.mechanics.register_trigger(listen(
+        BattleEvent::DamageResolved,
+        vec![flagged(EventFlag::SharedDamage, vec![reward(1.)])],
+    ));
+    // 部位先命中，部位与主体各分到 5 点，随后主体还会直接受到 10 点。
+    let control = simulate(&s, 0).unwrap();
+    close(state(&control, owner).hp, 980.);
+    close(state(&control, UnitId(0)).energy, 1.);
+    s.mechanics.register_trigger(Trigger {
+        owner: owner.into(),
+        ..listen(
+            BattleEvent::BeforeDamage,
+            vec![flagged(EventFlag::TargetIsSelf, vec![empty_target_hp()])],
+        )
+    });
+    let r = simulate(&s, 0).unwrap();
+    close(state(&r, part).energy, 1.);
+    close(state(&r, UnitId(0)).energy, 0.);
+    assert_eq!(state(&r, owner).revivals_left, 0);
+    close(state(&r, owner).hp, 500.);
+    close(state(&r, part).hp, 500.);
+}
+
 #[test]
 fn cone_derived_damage_reads_the_same_running_total_without_other_listeners() {
     for extra in [false, true] {

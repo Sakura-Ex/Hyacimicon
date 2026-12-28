@@ -261,18 +261,13 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let locked = !matches!(mode, Reduction::Forced { ignore_lock: true })
                 && self.units[recipient.index()].toughness_locked()?;
-            let unit = &self.units[recipient.index()];
-            let lives = unit.revivals_left;
-            let phase = unit.phase;
-            let same_target = |state: &Self| {
-                let unit = &state.units[recipient.index()];
-                unit.alive() && unit.revivals_left == lives && unit.phase == phase
-            };
+            // 本段削韧及其提前转化都属于回调前的目标和生命池。
+            let life = self.damage_life(recipient);
             let mut left = if locked { 0. } else { reduction };
             // 强制击破也能处理退出击破后尚未回填的空条。
             let mut force_empty = forced && before == 0. && !locked;
             let mut committed = false;
-            while (left > 0. || force_empty) && same_target(self) {
+            while (left > 0. || force_empty) && life.is_current(self) {
                 force_empty = false;
                 let unit = &self.units[recipient.index()];
                 let extra = unit.toughness_broken && unit.toughness == 0.;
@@ -339,7 +334,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let same_break = |state: &Self, expected_exo: ExoToughness| {
                     let unit = &state.units[recipient.index()];
-                    same_target(state)
+                    life.is_current(state)
                         && unit.toughness_broken == prior_broken
                         && unit.exo == expected_exo
                         && unit.toughness == prior_gauge
@@ -375,7 +370,8 @@ impl<F: DamageFormula> State<'_, F> {
                             None,
                             context,
                         )?;
-                        if !same_target(self) || !self.units[recipient.index()].toughness_broken {
+                        if !life.is_current(self) || !self.units[recipient.index()].toughness_broken
+                        {
                             break;
                         }
                     }
@@ -436,7 +432,7 @@ impl<F: DamageFormula> State<'_, F> {
                     context,
                 )?;
                 // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
-                if let Some((amount, snapshot)) = damage.filter(|_| same_target(self)) {
+                if let Some((amount, snapshot)) = damage.filter(|_| life.is_current(self)) {
                     let (report, broken) = self.apply_damage(
                         HitKind::Break,
                         actor.into(),
@@ -448,7 +444,7 @@ impl<F: DamageFormula> State<'_, F> {
                     self.settle_hp_loss(recipient, context, action, &broken)?;
                     if !multi
                         && matches!(mode, Reduction::Elemental { .. })
-                        && same_target(self)
+                        && life.is_current(self)
                         && self.units[recipient.index()].toughness_broken
                     {
                         self.apply_break_status(actor, recipient, action, snapshot)?;
@@ -464,7 +460,7 @@ impl<F: DamageFormula> State<'_, F> {
                     break;
                 }
             }
-            if let Some(snapshot) = conversion.filter(|_| same_target(self)) {
+            if let Some(snapshot) = conversion.filter(|_| life.is_current(self)) {
                 self.apply_super_break(actor, recipient, action, snapshot)?;
             }
         }
@@ -766,12 +762,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
 
         let mut frozen = false;
-        let lives = self.units[victim.index()].revivals_left;
+        let life = self.damage_life(victim);
         for serial in scheduled {
-            let unit = &mut self.units[victim.index()];
-            if !unit.alive() || unit.revivals_left != lives {
+            if !life.is_current(self) {
                 break;
             }
+            let unit = &mut self.units[victim.index()];
             let Some((status, mut tick)) = active_tick(&mut unit.modifiers, serial) else {
                 continue;
             };
@@ -783,10 +779,10 @@ impl<F: DamageFormula> State<'_, F> {
             } = status;
             if tick.element == Element::Fire {
                 self.before_periodic_damage(BattleEvent::BeforeBurnDamage, actor, victim, key)?;
-                let unit = &mut self.units[victim.index()];
-                if !unit.alive() || unit.revivals_left != lives {
+                if !life.is_current(self) {
                     break;
                 }
+                let unit = &mut self.units[victim.index()];
                 let Some((updated, current)) = active_tick(&mut unit.modifiers, serial) else {
                     continue;
                 };
@@ -846,10 +842,7 @@ impl<F: DamageFormula> State<'_, F> {
                 change: EventResult::Damage(report),
             };
             self.settle_hp_loss(victim, context, id.into(), &broken)?;
-            if element == Element::Ice
-                && self.units[victim.index()].alive()
-                && self.units[victim.index()].revivals_left == lives
-            {
+            if element == Element::Ice && life.is_current(self) {
                 frozen = true;
                 self.shift_axis(actor, id.into(), self.primary(victim), 0.5, true, None)?;
             }

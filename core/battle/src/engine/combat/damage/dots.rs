@@ -306,7 +306,7 @@ impl<F: DamageFormula> State<'_, F> {
         detonation: Option<(f64, Option<Element>)>,
         sample: Option<(UnitId, crate::engine::EffectOrigin<'_>, u32)>,
     ) -> Result<(), String> {
-        let lives = self.units[victim.index()].revivals_left;
+        let life = self.damage_life(victim);
         let (ratio, filter) = detonation.unwrap_or((1., None));
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
@@ -341,9 +341,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for (key, serial) in scheduled {
             let id = self.modifier_index[key].name;
-            if !self.units[victim.index()].alive()
-                || self.units[victim.index()].revivals_left != lives
-            {
+            if !life.is_current(self) {
                 return Ok(());
             }
             for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
@@ -361,9 +359,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let source = dot.source;
                 self.before_periodic_damage(event, source, victim, key)?;
-                if !self.units[victim.index()].alive()
-                    || self.units[victim.index()].revivals_left != lives
-                {
+                if !life.is_current(self) {
                     return Ok(());
                 }
             }
@@ -405,10 +401,7 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
             self.finish_damage_batch(id.into(), batch)?;
         }
-        if !breaks.is_empty()
-            && self.units[victim.index()].alive()
-            && self.units[victim.index()].revivals_left == lives
-        {
+        if !breaks.is_empty() && life.is_current(self) {
             self.resolve_break_ticks(victim, breaks, Some(ratio))?;
         }
         Ok(())

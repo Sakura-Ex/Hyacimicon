@@ -37,7 +37,35 @@ impl state::CombatUnit<'_> {
     }
 }
 
+/// 共生部位独立受击，死亡、复活和转阶段还要核对实际扣血的主体。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) struct DamageLife {
+    victim: UnitId,
+    target: (u32, u8),
+    pool: (u32, u8),
+}
+
+impl DamageLife {
+    /// 回调结束后，受击者仍在场且两者仍处于命中前的生命时才继续结算。
+    pub(in crate::engine) fn is_current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        state.units[self.victim.index()].alive() && self == state.damage_life(self.victim)
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
+    /// 记录受击单位及其生命池的阶段和剩余复活次数。
+    pub(in crate::engine) fn damage_life(&self, victim: UnitId) -> DamageLife {
+        let life = |id: UnitId| {
+            let unit = &self.units[id.index()];
+            (unit.phase, unit.revivals_left)
+        };
+        DamageLife {
+            victim,
+            target: life(victim),
+            pool: life(self.hp_recipient(victim)),
+        }
+    }
+
     /// 独立于选敌通知，保留每段与每个目标。嵌套结算切换生命后放弃原命中。
     pub(in crate::engine) fn before_damage_roll(
         &mut self,
@@ -51,8 +79,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.listeners.observes(event) {
             return Ok(true);
         }
-        let target = &self.units[victim.index()];
-        let life = (target.phase, target.revivals_left);
+        let life = self.damage_life(victim);
         let source = Some(actor.into());
         // 命中前事件预览本击序号与目标数，实际记录等嵌套结算通过后再写入。
         let mut snapshot = self.attack_snapshot();
@@ -82,8 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
                 change,
             },
         )?;
-        let target = &self.units[victim.index()];
-        Ok(target.alive() && life == (target.phase, target.revivals_left))
+        Ok(life.is_current(self))
     }
 
     /// 按攻击者与受击者之间的状态来源，计算额外易伤和减伤后保留的比例。
@@ -999,7 +1025,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.listeners.observes(event) {
             return Ok(true);
         }
-        let lives = self.units[victim.index()].revivals_left;
+        let life = self.damage_life(victim);
         self.dispatch_event(
             event,
             Some(victim.into()),
@@ -1011,8 +1037,7 @@ impl<F: DamageFormula> State<'_, F> {
                 change: EventResult::None,
             },
         )?;
-        let target = &self.units[victim.index()];
-        Ok(target.alive() && target.revivals_left == lives)
+        Ok(life.is_current(self))
     }
 
     fn apply_hit(
