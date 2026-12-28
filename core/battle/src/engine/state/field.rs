@@ -425,6 +425,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !distance.is_finite() || delay < 0. {
             return Err("invalid summoned enemy distance".into());
         }
+        self.check_enemy_spawn_axis(spec.id, distance, spec.stats.speed)?;
         let owner = &self.units[actor.index()];
         let group = self.reserve_formation(spec.id);
         let mut lineup = self.enemy_lineup(group);

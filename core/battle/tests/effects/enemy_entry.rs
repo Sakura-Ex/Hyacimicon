@@ -222,6 +222,35 @@ fn mixed_reserves(effects: Vec<Effect>) -> Scenario {
 }
 
 #[test]
+fn explicit_reserve_distance_requires_finite_wait_before_entry() {
+    for summon in [
+        Effect::SummonEnemy {
+            nearest_end: false,
+            inherit_hp: false,
+            delay_ratio: 2.,
+        },
+        Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::Last,
+            inherit_hp: false,
+            delay_ratio: 2.,
+        },
+    ] {
+        let mut s = mixed_reserves(vec![summon]);
+        // 标准距离除以此速度仍为有限值，换成两倍距离才溢出。
+        s.waves[0][3].stats.speed = 1e-304;
+        let err = simulate(&s, 42).unwrap_err();
+        assert!(err.contains("finite waiting AV"), "{err}");
+
+        s.waves[0][3].stats.speed = 2e-304;
+        simulate(&s, 42).unwrap();
+        s.waves[0][3].stats.speed = 0.;
+        s.mechanics.inactive_turns.insert(UnitId(4));
+        simulate(&s, 42).unwrap();
+    }
+}
+
+#[test]
 fn adjacent_summons_fill_the_shorter_side_beside_their_owner() {
     use EnemyPlacement::*;
     // 起始站位 [1, 2]，补到队首后两边各一人。接下来两次依次插在 1 后和 1 前。
