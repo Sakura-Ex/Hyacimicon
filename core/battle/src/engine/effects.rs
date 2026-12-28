@@ -474,7 +474,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             self.sync_speeds()?;
         }
-        Ok(())
+        self.sync_attribute_peaks()
     }
 
     /// 损血归零到判定无法战斗之间，本人仍可记录本次损失和状态。
@@ -1506,6 +1506,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
+            Effect::TrackAttributePeak { stat } => self.track_attribute_peak(actor, stat)?,
             Effect::SetLocalVariable { id, ref value } => {
                 self.set_local_variable(actor, action, id, value)?
             }

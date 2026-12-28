@@ -908,6 +908,8 @@ pub(super) struct State<'a, F> {
     pub(super) effect_depth: u32,
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
+    /// 仅登记需要追踪峰值的运行时实例和属性。
+    pub(super) attribute_peaks: Vec<(UnitId, Attribute, f64)>,
     pub(super) speed_targets: Vec<UnitId>,
     /// 场上动态继承主人生命上限的忆灵。
     has_team_hp_conversion: bool,
@@ -1473,6 +1475,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             event_depth: 0,
             independents: Independents::default(),
             effect_depth: 0,
+            attribute_peaks: Vec::new(),
             speed_targets: Vec::new(),
             has_team_hp_conversion,
             hp_inheritance: Vec::new(),

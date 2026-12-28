@@ -529,3 +529,43 @@ fn hit_attack_bonus_removes_the_old_layers_before_evaluating_the_hit() {
         close(state(&result, UnitId(1)).hp, 1000. - 20.);
     }
 }
+
+#[test]
+fn tracked_peak_retains_an_intra_action_gain_after_removal_and_reregistration() {
+    use battle_core::expression::FieldValue;
+    let mut s = setup();
+    let track = Effect::TrackAttributePeak { stat: Attack };
+    let gain = apply(&mut s, "increase", Property::Bonus(Attack), num(7.));
+    let remove = Effect::RevokeModifier {
+        id: "increase".into(),
+    };
+    let read = Effect::DynamicDamage {
+        scale: Scale::Attack,
+        ratio: num(0.),
+        flat: E::Field {
+            field: FieldValue::AttributePeak(Attack),
+        },
+        hits: 1,
+        can_crit: false,
+        target: Target::AllEnemies,
+    };
+    s.allies[0].actions = vec![action("probe", vec![read.clone()])];
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("attribute peak not tracked"));
+    s.allies[0].actions = vec![action(
+        "probe",
+        vec![
+            track.clone(),
+            read.clone(),
+            Effect::Repeat {
+                count: num(1.),
+                effects: vec![gain, remove],
+            },
+            track,
+            read,
+        ],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, UnitId(1)).hp, 1000. - 10. - 17.);
+}

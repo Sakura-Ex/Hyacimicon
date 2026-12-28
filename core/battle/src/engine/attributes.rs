@@ -182,6 +182,36 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    pub(super) fn track_attribute_peak(
+        &mut self,
+        owner: UnitId,
+        stat: Attribute,
+    ) -> Result<(), String> {
+        if self
+            .attribute_peaks
+            .iter()
+            .any(|&(unit, attr, _)| unit == owner && attr == stat)
+        {
+            return Ok(());
+        }
+        let value = self.expression_attribute(owner, stat, Read::Total, None)?;
+        self.attribute_peaks
+            .push((owner, stat, finite(value, "initial attribute peak")?));
+        Ok(())
+    }
+
+    /// 只观察已登记的实例与属性。一个父效果内的多次增减也会分别采样。
+    pub(super) fn sync_attribute_peaks(&mut self) -> Result<(), String> {
+        for i in 0..self.attribute_peaks.len() {
+            let (owner, stat, peak) = self.attribute_peaks[i];
+            if self.units[owner.index()].alive() {
+                let value = self.expression_attribute(owner, stat, Read::Total, None)?;
+                self.attribute_peaks[i].2 = peak.max(finite(value, "attribute peak")?);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn total(&self, actor: UnitId, stat: Attribute) -> Result<f64, String> {
         self.attribute::<false>(actor, stat, Read::Total, None)
     }
@@ -242,6 +272,14 @@ impl<F: DamageFormula> State<'_, F> {
             ActionIdentity => return Ok(self.current_action_identity()),
             InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
             PathCount(path) => return Ok(self.path_count(owner, path) as f64),
+            AttributePeak(stat) => {
+                return self
+                    .attribute_peaks
+                    .iter()
+                    .find(|&&(unit, attr, _)| unit == owner && attr == stat)
+                    .map(|&(_, _, peak)| peak)
+                    .ok_or_else(|| format!("attribute peak not tracked for {owner} {stat:?}"))
+            }
             BaseAttack => &mechanics.base_attack,
             BaseDefense => &mechanics.base_defense,
             BaseSpeed => &mechanics.base_speed,

@@ -313,6 +313,9 @@ pub enum FieldValue {
     Punchlines,
     /// 求值单位尚未到期的好活当赏总量。未持有时返回零，与全队笑点分开。
     Banger,
+    /// 当前实例从 [crate::model::Effect::TrackAttributePeak] 登记起的最高属性总值。
+    /// 尚未登记就读取时返回错误。读取本身不更新记录。
+    AttributePeak(Attribute),
     /// 基础攻击力。
     BaseAttack,
     /// 基础防御力。
