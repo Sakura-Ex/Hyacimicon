@@ -15,8 +15,7 @@ struct PlannedHit {
     origin: DamageOrigin,
     dot_lives: Option<(UnitId, u8, u8)>,
     scope: HitScope,
-    element: Option<Element>,
-    attack_type: Option<AttackType>,
+    damage: state::DamageContext,
     attack: Option<state::AttackSnapshot>,
 }
 
@@ -113,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .resolve_damage(actor, victim, action, hit, origin)
                 .map(|_| ());
         }
-        let dot_lives = (self.damage_attack_type == Some(AttackType::Dot)).then(|| {
+        let dot_lives = (self.damage_context.attack_type == Some(AttackType::Dot)).then(|| {
             let original = match origin {
                 DamageOrigin::Shared { original, .. } => original,
                 _ => victim,
@@ -131,8 +130,7 @@ impl<F: DamageFormula> State<'_, F> {
             hit,
             origin,
             scope: self.hit_scope(),
-            element: self.damage_element,
-            attack_type: self.damage_attack_type,
+            damage: self.damage_context,
             attack: self.attack_snapshot(),
         });
         Ok(())
@@ -147,12 +145,10 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let scope = self.hit_scope();
-        let element = self.damage_element;
-        let attack_type = self.damage_attack_type;
+        let damage = self.damage_context;
         let result = self.apply_planned_hits(action, batch.hits);
         self.restore_hit_scope(scope);
-        self.damage_element = element;
-        self.damage_attack_type = attack_type;
+        self.damage_context = damage;
         result
     }
 
@@ -192,8 +188,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             self.restore_hit_scope(plan.scope);
-            self.damage_element = plan.element;
-            self.damage_attack_type = plan.attack_type;
+            self.damage_context = plan.damage;
             let (mut context, broken) =
                 self.apply_hit(plan.actor, plan.victim, action, plan.hit, plan.origin)?;
             // 总伤害取实际扣血时的累计值，命中序号取选中该目标时的值。
@@ -216,8 +211,7 @@ impl<F: DamageFormula> State<'_, F> {
             });
         }
 
-        self.damage_element = None;
-        self.damage_attack_type = None;
+        self.damage_context = Default::default();
         for hit in &applied {
             self.restore_hit_scope(hit.scope);
             self.notify_loss(hit.victim, hit.context, action, &hit.broken, hit.zero)?;

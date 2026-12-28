@@ -24,7 +24,10 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn source_attack_type(&self, source: Source) -> AttackType {
         match source {
             Source::Unit(i) => self.hit_attack_type(i),
-            Source::Axis(_) => self.damage_attack_type.unwrap_or(AttackType::Insert),
+            Source::Axis(_) => self
+                .damage_context
+                .attack_type
+                .unwrap_or(AttackType::Insert),
         }
     }
     pub(in crate::engine) fn dispatch_source(

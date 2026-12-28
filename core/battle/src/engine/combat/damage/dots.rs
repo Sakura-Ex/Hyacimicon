@@ -246,16 +246,15 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.before_dot_hit(source.into(), victim, id)? {
             return Ok(());
         }
-        let previous_type = self.damage_attack_type.replace(AttackType::Dot);
-        let previous_element = self.damage_element.replace(dot.element);
-        let result = self
-            .split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
-                Ok(calculate(state, target)?.amount)
-            })
-            .and_then(|()| self.direct_hit(batch, source.into(), victim, id, hit));
-        self.damage_element = previous_element;
-        self.damage_attack_type = previous_type;
-        result
+        self.with_damage_context(
+            state::DamageContext::new(Some(dot.element), AttackType::Dot),
+            |state| {
+                state.split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
+                    Ok(calculate(state, target)?.amount)
+                })?;
+                state.direct_hit(batch, source.into(), victim, id, hit)
+            },
+        )
     }
 
     /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。

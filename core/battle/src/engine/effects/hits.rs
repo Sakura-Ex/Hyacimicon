@@ -54,8 +54,13 @@ impl<F: DamageFormula> State<'_, F> {
             attacker.defense_ignore = 0.;
             attacker.resistance_penetration = 0.;
             attacker.independent_multiplier = 1.;
-            let (mut input, retention) =
-                state.hit_input(None, victim, amount, &attacker, state.damage_element)?;
+            let (mut input, retention) = state.hit_input(
+                None,
+                victim,
+                amount,
+                &attacker,
+                state.damage_context.element,
+            )?;
             input.damage_bonus = 0.;
             math::damage_with_retention(&input, false, retention)
         };
@@ -214,13 +219,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None,
         );
-        let saved = self.damage_element.replace(element);
-        let saved_attack_type = self.damage_attack_type.replace(attack_type);
-
-        let result = run(self);
-        self.damage_element = saved;
-        self.damage_attack_type = saved_attack_type;
-        result
+        self.with_damage_context(state::DamageContext::new(Some(element), attack_type), run)
     }
 
     /// 复用可选名单的存储，按原顺序把未选过的实例移到前缀。没有新目标时名单原样保留。

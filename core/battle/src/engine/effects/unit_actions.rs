@@ -219,15 +219,8 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         }) else {
             return Ok(());
         };
-        let previous = self
-            .state
-            .damage_attack_type
-            .replace(AttackType::TrueDamage);
-        let result =
-            self.state
-                .resolve_hit(i.into(), victim, self.action, DamageResult::plain(amount));
-        self.state.damage_attack_type = previous;
-        result.map(|_| ())
+        self.state
+            .resolve_true_damage(i.into(), victim, self.action, amount)
     }
 }
 

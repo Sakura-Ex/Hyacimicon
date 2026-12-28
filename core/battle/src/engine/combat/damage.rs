@@ -68,7 +68,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let change = EventResult::PendingDamage {
             snapshot,
-            kind: kind.map(|k| (k, self.regarded_hit_attack_type(actor, k))),
+            kind: kind.map(|k| self.classify_hit(actor.into(), k)),
             additional,
         };
         self.dispatch_event(
@@ -292,7 +292,7 @@ impl<F: DamageFormula> State<'_, F> {
                         self.offer_attack_guard(actor, action, victim)?;
                     }
                 }
-                if let Some(element) = self.damage_element {
+                if let Some(element) = self.damage_context.element {
                     self.reveal_weakness(victim, element);
                 }
                 let attack_type = self.hit_attack_type(actor);
@@ -308,11 +308,11 @@ impl<F: DamageFormula> State<'_, F> {
                 let snapshot = self
                     .modifier_snapshot
                     .as_deref()
-                    .filter(|(e, _)| ADDITIONAL && Some(*e) == self.damage_element);
+                    .filter(|(e, _)| ADDITIONAL && Some(*e) == self.damage_context.element);
                 let mut attacker = if let Some((_, stats)) = snapshot {
                     stats.clone()
                 } else {
-                    self.attack_stats(actor, self.damage_element)?
+                    self.attack_stats(actor, self.damage_context.element)?
                 };
                 let victim_id = self.units[victim.index()].spec.rule_id;
                 if !self.units[victim.index()].ally && self.elite_or_boss(victim_id) {
@@ -410,7 +410,7 @@ impl<F: DamageFormula> State<'_, F> {
                     attack_type,
                     direct_action,
                     regarded,
-                    self.damage_element,
+                    self.damage_context.element,
                 )?;
                 attacker.defense_ignore += bonus.defense_ignore;
                 attacker.damage_bonus += bonus.damage;
@@ -441,7 +441,7 @@ impl<F: DamageFormula> State<'_, F> {
                         target,
                         base,
                         &attacker,
-                        state.damage_element,
+                        state.damage_context.element,
                     )?;
                     let recipient = &state.units[target.index()].modifiers;
                     if attack_type == AttackType::Elation {
@@ -536,7 +536,7 @@ impl<F: DamageFormula> State<'_, F> {
             if let Some(ratio) = rule.share {
                 // 受击名单由攻击帧维护。嵌套攻击使用自己的名单，持续伤害不继承外层资格。
                 let eligible = rule.attack_share.is_none()
-                    || (self.damage_attack_type != Some(AttackType::Dot)
+                    || (self.damage_context.attack_type != Some(AttackType::Dot)
                         && self.attack.is_current(attacker, self.event_depth)
                         && self.attack.snapshot.is_some()
                         && !self.attack.completed
@@ -951,6 +951,24 @@ impl<F: DamageFormula> State<'_, F> {
         self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
     }
 
+    /// 真实伤害使用已确定的数值，嵌套命中不继承外层元素。
+    pub(in crate::engine) fn resolve_true_damage(
+        &mut self,
+        actor: Source,
+        victim: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        amount: f64,
+    ) -> Result<(), String> {
+        self.with_damage_context(
+            state::DamageContext::new(None, AttackType::TrueDamage),
+            |state| {
+                state
+                    .resolve_hit(actor, victim, action, DamageResult::plain(amount))
+                    .map(|_| ())
+            },
+        )
+    }
+
     fn resolve_damage(
         &mut self,
         actor: Source,
@@ -960,12 +978,9 @@ impl<F: DamageFormula> State<'_, F> {
         origin: DamageOrigin,
     ) -> Result<f64, String> {
         let (context, broken) = self.apply_hit(actor, victim, action, hit, origin)?;
-        let active_element = self.damage_element.take();
-        let active_attack_type = self.damage_attack_type.take();
-        let result = self.settle_hp_loss(victim, context, action, &broken);
-        self.damage_element = active_element;
-        self.damage_attack_type = active_attack_type;
-        result?;
+        self.with_damage_context(Default::default(), |state| {
+            state.settle_hp_loss(victim, context, action, &broken)
+        })?;
         Ok(context
             .damage()
             .ok_or("missing resolved damage report")?
@@ -1311,12 +1326,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         self.mark_reporter_hit(actor, victim, action)?;
         let attack_type = match kind {
-            HitKind::Attack(kind) => Some((
-                kind,
-                actor
-                    .unit()
-                    .and_then(|i| self.regarded_hit_attack_type(i, kind)),
-            )),
+            HitKind::Attack(kind) => Some(self.classify_hit(actor, kind)),
             HitKind::Break | HitKind::BreakDot | HitKind::SuperBreak => None,
         };
         Ok((
@@ -1331,9 +1341,9 @@ impl<F: DamageFormula> State<'_, F> {
                     kind,
                     HitKind::Break | HitKind::BreakDot | HitKind::SuperBreak
                 ),
-                counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),
+                counts_as_hit: matches!(kind, HitKind::Attack(k) if k != AttackType::Dot),
                 dot_element: match kind {
-                    HitKind::Attack(AttackType::Dot) => self.damage_element,
+                    HitKind::Attack(AttackType::Dot) => self.damage_context.element,
                     _ => None,
                 },
                 amount,

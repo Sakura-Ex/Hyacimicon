@@ -746,3 +746,93 @@ fn cone_derived_damage_reads_the_same_running_total_without_other_listeners() {
         close(state(&r, UnitId(1)).hp, 769.);
     }
 }
+
+fn ice_follow_up() -> Effect {
+    Effect::ElementalDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 40. },
+        element: DamageElement::Fixed {
+            element: Element::Ice,
+        },
+        attack_type: AttackType::Insert,
+        can_crit: false,
+        target: Target::AllEnemies,
+    }
+}
+
+#[test]
+fn nested_hit_uses_its_own_element_and_category_then_restores_the_outer_attack() {
+    for explicit in [false, true] {
+        let mut s = scene(vec![ice_follow_up()]);
+        ice_profiles(&mut s);
+        s.mechanics
+            .element_profiles
+            .get_mut(&UnitId(0))
+            .unwrap()
+            .damage_bonus
+            .insert(Element::Ice, 0.5);
+        let plain = damage(10., Target::EventTarget);
+        let child = if explicit {
+            Effect::AttackInstance {
+                effects: vec![plain],
+            }
+        } else {
+            plain
+        };
+        s.mechanics.triggers = vec![
+            Trigger {
+                uses: 1,
+                ..listen(BattleEvent::BeforeDamage, vec![child])
+            },
+            listen(
+                BattleEvent::DamageResolved,
+                vec![Effect::Conditional {
+                    condition: Condition::HitAttackType {
+                        attack_type: AttackType::Insert,
+                    },
+                    then_effects: vec![record("outer", EventValue::Damage)],
+                    else_effects: vec![record("inner", EventValue::Damage)],
+                }],
+            ),
+        ];
+        let r = simulate(&s, 42).unwrap();
+        // 冰属性追击享受 50% 加成，监听器发起的普通攻击按自身基础量结算。
+        close(state(&r, UnitId(1)).hp, 930.);
+        let values = &state(&r, UnitId(0)).dynamic_values;
+        close(values[&"inner".into()], 10.);
+        close(values[&"outer".into()], 60.);
+    }
+}
+
+#[test]
+fn incoming_follow_up_uses_the_report_for_resolved_damage() {
+    let plain = damage(7., Target::AllEnemies);
+    let aliased = Effect::WithAttackTypeAlias {
+        original: AttackType::Direct,
+        regarded_as: AttackType::Insert,
+        effects: vec![plain.clone()],
+    };
+    for first in [ice_follow_up(), aliased] {
+        let mut s = scene(vec![first, plain.clone()]);
+        ice_profiles(&mut s);
+        for (event, amount) in [
+            (BattleEvent::BeforeDamage, 1.),
+            (BattleEvent::DamageResolved, 10.),
+        ] {
+            s.mechanics.triggers.push(listen(
+                event,
+                vec![Effect::Conditional {
+                    condition: Condition::IncomingFollowUp,
+                    then_effects: vec![Effect::Energy {
+                        amount,
+                        target: Target::SelfUnit,
+                    }],
+                    else_effects: vec![],
+                }],
+            ));
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(0)).energy, 11.);
+    }
+}

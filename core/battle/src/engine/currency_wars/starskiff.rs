@@ -193,13 +193,11 @@ impl<F: DamageFormula> State<'_, F> {
         targets.retain(|&(i, _)| self.units[i.index()].alive());
         if split > 0.0 && !targets.is_empty() {
             let amount = split / targets.len() as f64;
-            self.damage_attack_type = Some(AttackType::TrueDamage);
             for &(victim, _) in &targets {
                 if self.units[victim.index()].alive() {
-                    self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
+                    self.resolve_true_damage(source, victim, ACTION.into(), amount)?;
                 }
             }
-            self.damage_attack_type = None;
         }
         self.dispatch_source(BattleEvent::AfterAttack, source, ACTION.into())?;
         if self.observes_received_attack() {

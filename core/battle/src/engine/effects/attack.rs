@@ -508,14 +508,14 @@ impl<F: DamageFormula> State<'_, F> {
             ..Default::default()
         };
         let mut parent = std::mem::replace(&mut self.attack, frame);
-        let result = match mode {
-            Scope::Explicit(effects) | Scope::Linked(effects) => self
+        let result = self.with_damage_context(Default::default(), |state| match mode {
+            Scope::Explicit(effects) | Scope::Linked(effects) => state
                 .start_attack(actor, action, Some(effects))
-                .and_then(|()| self.apply_effects(actor, action, effects))
-                .and_then(|()| self.finish_attack(actor, action)),
+                .and_then(|()| state.apply_effects(actor, action, effects))
+                .and_then(|()| state.finish_attack(actor, action)),
             // 当前效果已经过递归和步数检查。
-            Scope::Listener(effect) => self.apply_effect_inner(actor, action, effect),
-        };
+            Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
+        });
         // 攻击者可从收尾回调追加命中的目标中随机选人。
         if matches!(mode, Scope::Listener(_))
             && parent.finished_len.is_some()

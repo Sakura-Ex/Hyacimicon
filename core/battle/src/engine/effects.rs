@@ -591,11 +591,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if !self.units[victim.index()].alive() {
                             continue;
                         }
-                        let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
-                        let result =
-                            self.resolve_hit(source, victim, action, DamageResult::plain(amount));
-                        self.damage_attack_type = saved;
-                        result?;
+                        self.resolve_true_damage(source, victim, action, amount)?;
                     }
                 }
             }
@@ -632,11 +628,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             )?
                         };
                         self.record_attack_recipient(actor, victim, target);
-                        let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
-                        let result =
-                            self.resolve_hit(source, victim, action, DamageResult::plain(amount));
-                        self.damage_attack_type = saved;
-                        result?;
+                        self.resolve_true_damage(source, victim, action, amount)?;
                     }
                     self.end_segment(actor, action, opened)?;
                 }
@@ -896,20 +888,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let count = targets.as_mut_slice().len();
                 if let Some(share) = AhaMoment::split_damage(total, ratio, count) {
                     let amount = finite(share, "moment share")?;
-                    let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
-                    let result = targets.try_for_each(|victim| {
+                    for victim in targets {
                         if self.units[victim.index()].alive() {
-                            self.resolve_hit(
-                                actor.into(),
-                                victim,
-                                action,
-                                DamageResult::plain(amount),
-                            )?;
+                            self.resolve_true_damage(actor.into(), victim, action, amount)?;
                         }
-                        Ok::<_, String>(())
-                    });
-                    self.damage_attack_type = saved;
-                    result?;
+                    }
                 }
             }
             Effect::SetSharedPhaseThreshold { ref key, threshold } => {
@@ -1174,7 +1157,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 Some((e, stats))
                                     if !from_context
                                         && matches!(scale, Scale::Attack)
-                                        && Some(*e) == state.damage_element =>
+                                        && Some(*e) == state.damage_context.element =>
                                 {
                                     stats.attack
                                 }

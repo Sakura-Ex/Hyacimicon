@@ -621,6 +621,9 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::HasStatusKind { target, kind } => self
                 .condition_unit(actor, target, "has_status_kind")?
                 .is_some_and(|i| self.has_status_kind(i, *kind)),
+            Condition::IncomingFollowUp if matches!(self.event.change, EventResult::PendingDamage { .. } | EventResult::Damage(_)) =>
+                self.event.hit_type().is_some_and(|kind| kind.is_follow_up()),
+            // BeforeGroupHit 早于逐命中事件，此时使用正在计算的攻击。
             Condition::IncomingFollowUp => self.event.source.is_some_and(|source| {
                 let original = self.source_attack_type(source);
                 original == AttackType::Insert
@@ -742,13 +745,8 @@ impl<F: DamageFormula> State<'_, F> {
                 self.reaction,
                 Some(Reaction::Received { blocked: true, .. })
             ),
-            Condition::HitAttackType { attack_type } => {
-                self.event.hit_type().is_some_and(
-                    |(original, regarded_as)| {
-                        original.matches_attack_type(regarded_as, *attack_type)
-                    },
-                )
-            }
+            Condition::HitAttackType { attack_type } =>
+                self.event.hit_type().is_some_and(|kind| kind.matches(*attack_type)),
         })
     }
 

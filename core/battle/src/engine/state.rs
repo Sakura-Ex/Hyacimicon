@@ -6,7 +6,9 @@ use crate::model::performers::ResourceId;
 
 mod memosprites;
 mod scheduler;
+mod scope;
 pub(super) use scheduler::{Ability, PendingQueue};
+pub(super) use scope::DamageContext;
 mod status_links;
 use super::*;
 use field::FieldIndex;
@@ -982,11 +984,9 @@ pub(super) struct State<'a, F> {
     pub(super) elements: ChaCha8Rng,
     /// Seeded birth-delay draws are separate from action-time random streams.
     pub(super) enemy_spawn_delays: Option<ChaCha8Rng>,
-    /// 当前伤害的显式元素上下文。
-    pub(super) damage_element: Option<Element>,
+    /// 当前命中的显式元素和伤害类别，未指定时按动作推导。
+    pub(super) damage_context: DamageContext,
     pub(super) modifier_snapshot: Option<std::sync::Arc<(Element, crate::model::Stats)>>,
-    /// 正在计算的伤害类别。
-    pub(super) damage_attack_type: Option<AttackType>,
 
     /// Active aliases scoped to a runtime source, in order of entry.
     pub(super) attack_type_aliases: Vec<(UnitId, AttackType, AttackType)>,
@@ -1530,9 +1530,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             elements: stream(seed, b"elements"),
             enemy_spawn_delays: (s.mechanics.enemy_spawn_delay_ratios.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
-            damage_element: None,
+            damage_context: DamageContext::default(),
             modifier_snapshot: None,
-            damage_attack_type: None,
 
             attack_type_aliases: Vec::new(),
             has_normal_turn_start_end: observes(BattleEvent::NormalTurnStartEnd),
@@ -1834,7 +1833,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     // 仅供受击方追击效果及分组标记查询，保留原动作向其他监听器报告的命中类型。
     pub(super) fn implicit_follow_up(&self, actor: UnitId) -> bool {
-        self.damage_attack_type.is_none()
+        self.damage_context.attack_type.is_none()
             && self.attack.depth == 0
             && self.attack.owner == Some(actor)
             && self.action_caster() == Some(actor)
@@ -1845,7 +1844,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 返回显式命中类别或来源的默认类别。
     pub(super) fn hit_attack_type(&self, actor: UnitId) -> AttackType {
-        self.damage_attack_type.unwrap_or_else(|| {
+        self.damage_context.attack_type.unwrap_or_else(|| {
             if self.is_opening_event(actor) {
                 AttackType::Insert
             } else if self.event_depth == 0

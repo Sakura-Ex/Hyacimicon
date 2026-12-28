@@ -1,6 +1,35 @@
 //! 事件只携带本次结算的数据，嵌套派发结束后恢复外层。
 use crate::engine::*;
 
+/// 结算后的监听读取命中时的类别，此时外层攻击或提供别名的状态可能已结束。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct HitType {
+    original: AttackType,
+    regarded_as: Option<AttackType>,
+    implicit_follow_up: bool,
+}
+
+impl HitType {
+    pub(in crate::engine) fn matches(self, kind: AttackType) -> bool {
+        self.original.matches_attack_type(self.regarded_as, kind)
+    }
+
+    pub(in crate::engine) fn is_follow_up(self) -> bool {
+        self.implicit_follow_up || self.matches(AttackType::Insert)
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn classify_hit(&self, source: Source, original: AttackType) -> HitType {
+        let actor = source.unit();
+        HitType {
+            original,
+            regarded_as: actor.and_then(|i| self.regarded_hit_attack_type(i, original)),
+            implicit_follow_up: actor.is_some_and(|i| self.implicit_follow_up(i)),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct DamageReport {
     pub attack: Option<state::AttackSnapshot>,
@@ -19,7 +48,7 @@ pub(in crate::engine) struct DamageReport {
     pub break_damage: bool,
     pub counts_as_hit: bool,
     pub dot_element: Option<Element>,
-    pub attack_type: Option<(AttackType, Option<AttackType>)>,
+    pub attack_type: Option<HitType>,
 }
 
 /// 同一事件只携带本次结算对应的结果。
@@ -31,7 +60,7 @@ pub(in crate::engine) enum EventResult {
     Received(Option<state::AttackSnapshot>, f64),
     PendingDamage {
         snapshot: Option<state::AttackSnapshot>,
-        kind: Option<(AttackType, Option<AttackType>)>,
+        kind: Option<HitType>,
         additional: bool,
     },
     Damage(DamageReport),
@@ -144,7 +173,7 @@ impl EventContext {
         }
     }
 
-    pub(in crate::engine) fn hit_type(&self) -> Option<(AttackType, Option<AttackType>)> {
+    pub(in crate::engine) fn hit_type(&self) -> Option<HitType> {
         match self.change {
             EventResult::PendingDamage { kind, .. } => kind,
             _ => self.damage().and_then(|d| d.attack_type),
