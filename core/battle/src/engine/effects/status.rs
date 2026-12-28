@@ -891,6 +891,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if removed == 0 {
                 continue;
             }
+            // 先收紧因升格消失而降低的上限，再交给回能与移除监听读取。
+            if summon.is_none() && self.modifier_index.promotion.is_some() {
+                self.sync_banger_caps();
+            }
             if links {
                 for group in changes.as_slice().chunk_by(|a, b| a.key == b.key) {
                     self.sync_shared_links(recipient, group[0].key, &[])?;

@@ -3,6 +3,8 @@
 use crate::engine::*;
 use crate::model::moment;
 
+mod guard;
+
 /// 单独欢愉技在动作边界执行。联动压轴携带前一动作的伤害快照，可跨波延续。
 #[derive(Clone, Copy)]
 pub(super) struct RequestedElation {
@@ -55,6 +57,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         } else if self.input.mechanics.finale.is_some()
             || !self.input.mechanics.elation_skills.is_empty()
+            || !self.input.mechanics.banger_guards.is_empty()
         {
             return Err("missing moment for elation skills".into());
         }
@@ -484,11 +487,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
+        let before = self.banger(actor);
+        let guard = self.input.mechanics.banger_guards.get(&actor);
+        if let Some(guard) = guard {
+            amount = amount.min((self.banger_cap(actor, guard) - before).max(0.));
+        }
         if amount == 0. {
             return Ok(());
         }
-        let _total = finite(self.banger(actor) + amount, "banger")?;
-        let turns = self.elation_rules(actor).banger_turns();
+        let _total = finite(before + amount, "banger")?;
+        let turns = guard
+            .is_none()
+            .then(|| self.elation_rules(actor).banger_turns());
         // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
         if let Some((_, points, _)) = self
             .independents
@@ -530,11 +540,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) -> Result<(), String> {
         let mut expired = 0.;
         self.independents.bangers.retain_mut(|(id, amount, left)| {
-            if *id == actor {
-                *left -= 1;
-                if *left == 0 {
-                    expired += *amount;
-                }
+            let Some(left) = left.as_mut().filter(|_| *id == actor) else {
+                return true;
+            };
+            *left -= 1;
+            if *left == 0 {
+                expired += *amount;
             }
             *left > 0
         });

@@ -1414,6 +1414,9 @@ impl<F: DamageFormula> State<'_, F> {
                 self.attack.blocked_targets.push(victim);
             }
         }
+        if amount > 0. && !self.input.mechanics.banger_guards.is_empty() {
+            amount = self.apply_banger_guards(victim, action, amount)?;
+        }
         let (absorbed, broken) = self.absorb_shields(victim, amount);
         let incoming = amount - absorbed;
         let pool = self.hp_recipient(victim);

@@ -4,6 +4,25 @@ use std::collections::BTreeMap;
 pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
 pub(crate) const OPENING_BANGER: f64 = 20.;
 
+/// 将持有者的好活换算为全队共享的伤害抵挡量，按受击顺序扣除实际消耗。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BangerGuard {
+    /// 常态下持有者可保存的好活上限。
+    pub max_banger: f64,
+    /// 持有者升格后的好活上限。
+    pub promoted_max_banger: f64,
+    /// 每点好活可抵挡的伤害量。
+    pub value_per_banger: f64,
+    /// 从每次伤害中抵挡的比例，余额不足时扣至零。
+    pub damage_ratio: f64,
+    /// 启用时仅保护前台队员。
+    pub front_only: bool,
+    /// 启用时按持有者的护盾量加成换算每点好活。
+    pub scale_with_shield: bool,
+}
+
 /// 羁绊阿哈在施放时提供的增量。所有比例均用小数，零值表示没有贡献。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(
@@ -331,6 +350,22 @@ impl AhaMoment {
             let (i, _) = ally(source)?;
             if i >= m.currency_wars.len() {
                 return Err("missing Aha bonus source panel".into());
+            }
+        }
+        for (&owner, guard) in &m.banger_guards {
+            ally(owner)?;
+            if [
+                guard.max_banger,
+                guard.promoted_max_banger,
+                guard.value_per_banger,
+            ]
+            .into_iter()
+            .any(|v| !v.is_finite() || v <= 0.)
+                || guard.promoted_max_banger < guard.max_banger
+                || !(guard.promoted_max_banger * guard.value_per_banger).is_finite()
+                || !(0.0..=1.0).contains(&guard.damage_ratio)
+            {
+                return Err(format!("invalid banger guard for {owner}"));
             }
         }
         for (&owner, rules) in &m.elation_skills {

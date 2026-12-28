@@ -34,6 +34,12 @@
 
 `HpGuardCheck` 在损血回调结束后对存活者派发，也在生命从零恢复为正值时派发，早于对应的 `HpChanged`。同段暂时归零的防护者可以响应。用 `EventFlag::RecoveredFromZero` 区分恢复与普通损血，标记按本次写入生命的结果确定。普通治疗引起的生命变化只触发后者。见[分摊救援测试](../../../core/battle/tests/combat/attack_share.rs)和[生命变化测试](../../../core/battle/tests/effects/event_context/health.rs)。
 
+### 好活抵挡
+
+在 `Mechanics::banger_guards` 为提供者登记 `BangerGuard`，并配置共享时刻。提供者的好活按常态或升格上限存储，普通回合结束时保留余额。受击时先判断屏障，再按提供者编号依次消耗好活，剩余伤害交给护盾和生命池。抵挡量可按提供者的护盾量加成换算，支持小数余额。开启 `front_only` 时仅保护前台，同段归零的提供者在死亡判定前继续保护其他受击者。
+
+见[好活抵挡测试](../../../core/battle/tests/effects/elation.rs)。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。

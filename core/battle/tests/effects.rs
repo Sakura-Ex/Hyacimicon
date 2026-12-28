@@ -10,6 +10,7 @@ mod death_rattle;
 mod dynamic_scopes;
 #[cfg(feature = "diagnostics")]
 mod dynamic_values;
+mod elation;
 mod enemy_timeline_suspension;
 mod event_context;
 #[cfg(feature = "diagnostics")]
