@@ -962,6 +962,8 @@ pub(super) struct State<'a, F> {
     /// 同一场战斗及其所有分支共享状态名称和关联规则。
     pub(super) modifier_index: super::modifier_index::ModifierIndex<'a>,
     status_links: Vec<status_links::ActiveLink<'a>>,
+    /// 免控回调期间待投射的生命上限，按原持有者、原件序号和接收者登记。
+    pending_mirrors: Vec<(UnitId, u64, UnitId)>,
     /// 触发后保护同一行动内的持有者，按控制来源区分嵌套攻击。
     pub(super) resisted_controls: Vec<(UnitId, UnitId)>,
     /// 本行动受保护的单位。首次免死取走治疗比例，余下各段保留生命下限。
@@ -1527,6 +1529,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             tracked_group_marks,
             modifier_index,
             status_links: Vec::new(),
+            pending_mirrors: Vec::new(),
             effect_steps: 0,
             resisted_controls: Vec::new(),
             protected_allies: Vec::new(),

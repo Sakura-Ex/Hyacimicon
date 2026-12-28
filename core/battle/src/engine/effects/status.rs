@@ -801,12 +801,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.update_shared_links(holder, id, &[], &mut hp);
         }
-        if self.has_status_links() {
-            self.transfer_status_links(recipient, key, serial, Some(&mut hp))?;
-        }
-        if self.modifier_index.promotion.is_some() {
-            self.sync_banger_caps();
-        }
         if self.modifier_index[key]
             .definition
             .is_some_and(ModifierDefinition::tracks_hp)
@@ -814,9 +808,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             hp.push(recipient);
         }
-        if !hp.as_slice().is_empty() {
+        if self.has_status_links() {
+            self.transfer_status_links(recipient, key, serial, Some(&mut hp))?;
+        }
+        self.sync_replacement_limits(hp.as_slice())
+    }
+
+    /// 保护回调前结清原件和已确定接收结果的镜像。传递结束时再结清剩余持有者。
+    pub(in crate::engine) fn sync_replacement_limits(
+        &mut self,
+        hp: &[UnitId],
+    ) -> Result<(), String> {
+        // 压轴施放者是初始阵容成员。反向投射只有一个目标，后续待判定的目标只能是忆灵。
+        if self.modifier_index.promotion.is_some() {
+            self.sync_banger_caps();
+        }
+        if !hp.is_empty() {
             self.sync_speeds()?;
-            for &holder in &hp {
+            for &holder in hp {
                 self.refresh_expired_hp(holder)?;
             }
             self.sync_inherited_hp()?;

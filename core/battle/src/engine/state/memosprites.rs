@@ -81,6 +81,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn refresh_modified_hp(&mut self, actor: UnitId) -> Result<(), String> {
+        if self.awaiting_mirror(actor) {
+            return Ok(());
+        }
         if let Some(link) = self.hp_inheritance.iter().find(|link| link.sprite == actor) {
             return link.refresh(&mut self.units);
         }
@@ -89,7 +92,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.sync_inherited_hp();
         }
         for link in &self.hp_inheritance {
-            if link.owner == actor {
+            if link.owner == actor && !self.awaiting_mirror(link.sprite) {
                 link.refresh(&mut self.units)?;
             }
         }
@@ -115,7 +118,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 同次事件里主人和忆灵的状态可能一起到期。双方移除完成后再截断忆灵血量。
     pub(in crate::engine) fn refresh_expired_hp(&mut self, actor: UnitId) -> Result<(), String> {
-        if self.hp_inheritance.iter().any(|link| link.sprite == actor) {
+        if self.awaiting_mirror(actor)
+            || self.hp_inheritance.iter().any(|link| link.sprite == actor)
+        {
             return Ok(());
         }
         self.refresh_shared_limits(actor)
@@ -133,7 +138,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.sync_team_hp()?;
         }
         for link in &self.hp_inheritance {
-            link.refresh(&mut self.units)?;
+            if !self.awaiting_mirror(link.sprite) {
+                link.refresh(&mut self.units)?;
+            }
         }
         self.refresh_ordered()?;
         Ok(())

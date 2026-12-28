@@ -40,7 +40,8 @@ impl<'a> ActiveLink<'a> {
         self,
         state: &mut State<'a, F>,
         serial: Option<u64>,
-        deferred_hp: Option<&mut Entries<UnitId>>,
+        mut deferred_hp: Option<&mut Entries<UnitId>>,
+        remaining: &[Self],
     ) -> Result<bool, String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
@@ -72,21 +73,31 @@ impl<'a> ActiveLink<'a> {
                 continue;
             };
             if let Some(rule) = rule {
-                if state.block_status_before_resist(
+                let start = state.pending_mirrors.len();
+                let blocked = state.block_status_before_resist(
                     instance.state.source,
                     target,
                     rule.kind,
                     |s| {
-                        // 已确定本次拒收，保护的满血回能和移除回调应读取撤销旧镜像后的生命。
-                        if deferred_hp
-                            .as_ref()
-                            .is_some_and(|hp| hp.as_slice().contains(&target))
-                        {
-                            s.refresh_modified_hp(target)?;
+                        if let Some(hp) = deferred_hp.as_deref_mut() {
+                            // 回调也能改变主人的上限。尚未判定的镜像在整个回调期间延后截断。
+                            for link in remaining {
+                                let next = link.endpoints().1;
+                                if !hp.as_slice().contains(&next) {
+                                    if !link.definition.tracks_hp() {
+                                        continue;
+                                    }
+                                    hp.push(next);
+                                }
+                                s.pending_mirrors.push((from, serial, next));
+                            }
+                            s.sync_replacement_limits(hp.as_slice())?;
                         }
                         Ok(())
                     },
-                )? {
+                );
+                state.pending_mirrors.truncate(start);
+                if blocked? {
                     if self.withdraw_stale_mirror(&mut state.units) {
                         changed = true;
                         if state.modifier_index.promotion == Some(self.key) {
@@ -160,6 +171,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         !self.status_links.is_empty()
     }
 
+    /// 同源免控一经登记，整组接收者就已拒收。重入换掉原件时，旧投射也随之失效。
+    pub(super) fn awaiting_mirror(&self, target: UnitId) -> bool {
+        self.pending_mirrors.iter().any(|&(holder, serial, next)| {
+            next == target
+                && self.units[holder.index()]
+                    .modifiers
+                    .instances
+                    .iter()
+                    .any(|m| {
+                        m.serial == serial
+                            && !self.resisted_controls.contains(&(m.state.source, target))
+                    })
+        })
+    }
+
     pub(super) fn validate_status_links(m: &Mechanics) -> Result<(), String> {
         for (i, link) in m.memosprite_status_links.iter().enumerate() {
             if !m
@@ -224,7 +250,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if rule.direction != StatusLinkDirection::OwnerToSprite {
                 continue;
             }
-            let changed = link.transfer(self, None, None)?;
+            let changed = link.transfer(self, None, None, &[])?;
             hp |= changed && definition.tracks_hp();
             if self.units[sprite.index()].position.is_none() {
                 break;
@@ -287,11 +313,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .copied()
             .filter(|link| link.key == id && link.endpoints().0 == holder)
             .collect();
-        for &link in &links {
+        for (index, &link) in links.iter().enumerate() {
             if self.units[link.sprite.index()].position.is_none() {
                 continue;
             }
-            link.transfer(self, Some(serial), deferred_hp.as_deref_mut())?;
+            let remaining = &links.as_slice()[index + 1..];
+            link.transfer(self, Some(serial), deferred_hp.as_deref_mut(), remaining)?;
         }
         Ok(())
     }

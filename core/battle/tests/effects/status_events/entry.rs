@@ -270,8 +270,7 @@ fn replacing_global_control_notifies_only_for_the_original_even_when_a_mirror_re
     }
 }
 
-#[test]
-fn rejected_group_mirror_updates_hp_before_the_guard_refund_and_recast() {
+fn grouped_control_scene() -> Scenario {
     let mut s = global_control_scene(OWNER);
     let control = s.mechanics.modifier_definitions.get_mut(CONTROL).unwrap();
     control.stack_mode = StackMode::ReplaceGroup(7);
@@ -285,6 +284,131 @@ fn rejected_group_mirror_updates_hp_before_the_guard_refund_and_recast() {
             },
             value: Expression::Constant { value: 1. },
         });
+    s
+}
+
+#[test]
+fn group_guard_refunds_both_rejected_mirrors_in_either_entry_order() {
+    let second = UnitId(3);
+    let refunds = [[SPRITE, second], [second, SPRITE]].map(|[first, next]| {
+        let mut s = grouped_control_scene();
+        // 两只忆灵持有同一来源的保护，主人允许敌人换掉自己的原件。
+        s.mechanics.triggers[0].effects = vec![
+            Effect::SummonMemosprite { id: first },
+            Effect::SummonMemosprite { id: next },
+            Effect::AddModifier {
+                id: GUARD.into(),
+                target: Target::AllAllies,
+                stacks: Expression::Constant { value: 1. },
+            },
+            Effect::RemoveModifier {
+                id: GUARD.into(),
+                target: Target::SelfUnit,
+                from_any_source: false,
+            },
+        ];
+        let r = simulate(&s, 1).unwrap();
+        assert_eq!(state(&r, OWNER).modifiers[0].source, ENEMY.into());
+        [SPRITE, second].map(|id| {
+            let sprite = state(&r, id);
+            assert!(sprite.modifiers.is_empty());
+            assert_eq!((sprite.hp, sprite.max_hp), (1000., 1000.));
+            sprite.energy
+        })
+    });
+    assert_eq!(refunds, [[7., 7.]; 2]);
+}
+
+#[test]
+fn group_guard_refund_sees_the_new_owner_cap_and_preserves_the_next_mirror() {
+    let mut s = grouped_control_scene();
+    let second = UnitId(3);
+    let new = timed_status(
+        &mut s,
+        "new",
+        StatusKind::Control,
+        2,
+        &[Property::MaxHpFlat],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.waves[0][0].actions = vec![action("switch", vec![new])];
+    for (id, value) in [(CONTROL, 100.), ("cw/status/new", 200.)] {
+        let mark = s.mechanics.modifier_definitions.get_mut(id).unwrap();
+        mark.stack_mode = StackMode::ReplaceGroup(7);
+        mark.properties[0].value = Expression::Constant { value };
+    }
+    for mut link in s.mechanics.memosprite_status_links.clone() {
+        link.modifier = "cw/status/new".into();
+        s.mechanics.memosprite_status_links.push(link);
+    }
+    s.mechanics.memosprite_inheritance.insert(
+        second,
+        vec![MemospriteInheritance {
+            stat: InheritedStat::MaxHp,
+            mode: InheritanceMode::Dynamic,
+            ratio: 0.5,
+        }],
+    );
+    // 回能时主人临时改变上限，触发一次嵌套的生命继承刷新。
+    let pulse = timed_status(
+        &mut s,
+        "pulse",
+        StatusKind::Buff,
+        2,
+        &[Property::MaxHpFlat],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics.triggers[0].effects.extend([
+        Effect::SetHpFraction {
+            fraction: 1.,
+            target: Target::AllAllies,
+        },
+        Effect::SetHpFraction {
+            fraction: 0.5,
+            target: Target::SelfUnit,
+        },
+    ]);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::EnergyGained,
+            vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: "cw/status/new".into(),
+                    target: Target::SelfUnit,
+                },
+                then_effects: vec![
+                    Effect::SetHpFraction {
+                        fraction: 1.,
+                        target: Target::SelfUnit,
+                    },
+                    pulse,
+                    Effect::RevokeModifier {
+                        id: "cw/status/pulse".into(),
+                    },
+                ],
+                else_effects: vec![],
+            }],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let owner = state(&r, OWNER);
+    let accepted = state(&r, second);
+    close(state(&r, SPRITE).energy, 7.);
+    assert_eq!((owner.hp, owner.max_hp), (1200., 1200.));
+    // 第二只从 1000 + 550 + 100 换到 1000 + 600 + 200，保留原生命。
+    assert_eq!((accepted.hp, accepted.max_hp), (1650., 1800.));
+    assert_eq!(accepted.modifiers[0].source, ENEMY.into());
+}
+
+#[test]
+fn rejected_group_mirror_updates_hp_before_the_guard_refund_and_recast() {
+    let mut s = grouped_control_scene();
     s.mechanics.register_trigger(Trigger {
         subject: Some(SPRITE.into()),
         uses: 1,

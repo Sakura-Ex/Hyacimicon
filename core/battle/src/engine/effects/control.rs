@@ -113,7 +113,6 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(false);
         };
-        before_removal(self)?;
         let mut holders: Targets = self
             .entrants()
             .filter_map(|(i, unit)| {
@@ -141,6 +140,8 @@ impl<F: DamageFormula> State<'_, F> {
                     .extend(group.map(|i| (i, Some(protection))));
             }
         }
+        // 链接按本次行动已登记的抵抗结清整组持有者，再开始移除和回能。
+        before_removal(self)?;
         // 行动外的免死只属于本段。回调里的另一段伤害会独立结清自己的保护。
         let segment = (death && self.current_action.is_none())
             .then(|| std::mem::take(&mut self.protected_allies));
