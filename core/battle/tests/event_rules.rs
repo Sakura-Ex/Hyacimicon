@@ -27,6 +27,11 @@ fn scheduled_action_uses_own_speed_and_does_not_join_the_party() {
             delay: Some(1.),
         }],
     ));
+    // 隐藏独立轴不影响其到期执行。
+    s.mechanics.axis_visibility.push(AxisDisplay {
+        id: EventId::Axis("guest".into()),
+        visibility: AxisVisibility::Hidden,
+    });
     let r = simulate(&s, 1).unwrap();
     close(r.elapsed_av, 50.);
     close(state(&r, UnitId(1)).hp, 970.);

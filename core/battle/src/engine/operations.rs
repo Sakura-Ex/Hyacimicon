@@ -1301,15 +1301,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let extra: Vec<_> = old.collect();
         let mut names = inline.into_iter().flatten().chain(extra);
         axis.reserve(self.field.axes().len() - 1 + usize::from(visible_clock.is_some()));
-        for (index, u) in visible_clock.into_iter().chain(self.active_axes()) {
-            let waiting_av = u.remaining / u.speed
-                + if index == COUNTDOWN && u.remaining > 0. {
-                    self.cycle_suspension.remaining_av
-                } else if u.is_enemy(&self.units) {
-                    self.enemy_timeline_suspension.remaining_av
-                } else {
-                    0.0
-                };
+        let unit_first = self.input.mechanics.unit_before_cycle;
+        let ordered = visible_clock
+            .filter(|_| !unit_first)
+            .into_iter()
+            .chain(self.axes_in_tie_order())
+            .chain(visible_clock.filter(|_| unit_first));
+        for (index, u) in ordered {
+            let visibility = self.axis_visibility(&u.id);
+            if visibility == AxisVisibility::Hidden {
+                continue;
+            }
+            let waiting_av = self.axis_wait(index);
+            let display_av = match waiting_av {
+                Some(wait) => wait,
+                None if matches!(u.kind, AxisKind::Normal(_))
+                    && u.owner_present(&self.units)
+                    && (visibility == AxisVisibility::Persistent || u.speed == 0.) =>
+                {
+                    u.travel_av().unwrap_or(999.)
+                }
+                None => continue,
+            };
             let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
                 let timer = &self.timers[slot];
                 (timer.speed, timer.speed * u.remaining)
@@ -1332,10 +1345,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 remaining_distance,
                 speed,
                 waiting_av,
+                display_av,
             });
         }
         // 稳定排序保留同一时刻可行动对象的原始顺序。
-        axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
+        axis.sort_by(|a, b| a.display_av.total_cmp(&b.display_av));
         self.project_countdowns(&mut axis);
         Ok(Observation {
             segment_index: self.segment.map(|s| s.index),

@@ -954,10 +954,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             if q.order == TargetOrder::NextAction
-                && !u.axis.is_some_and(|axis| {
-                    let axis = &self.axes[axis];
-                    axis.active(&self.units) && axis.speed > 0.
-                })
+                && u.axis.and_then(|a| self.axis_wait(a)).is_none()
             {
                 continue;
             }
@@ -994,10 +991,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             O::HighestAttack => -self.total(i, Attribute::Attack)?,
-            O::NextAction => u.axis.map_or(f64::MAX, |axis| {
-                let axis = &self.axes[axis];
-                axis.remaining.max(0.) / axis.speed
-            }),
+            O::NextAction => u
+                .axis
+                .and_then(|a| self.axis_wait(a))
+                .ok_or("missing next action axis")?,
             O::Fastest => -u
                 .axis
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
@@ -1012,7 +1009,11 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(Candidate {
             key,
             secondary,
-            formation: formation_key(pos, self.observed_actor_index(i)),
+            formation: if order == O::NextAction {
+                (0, 0, self.axis_tie_rank(self.primary(i)))
+            } else {
+                formation_key(pos, self.observed_actor_index(i))
+            },
             id: i,
         })
     }

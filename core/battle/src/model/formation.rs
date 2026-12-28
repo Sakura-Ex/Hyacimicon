@@ -181,7 +181,7 @@ pub enum TargetOrder {
     OpenerOrHighestBreak,
     /// 速度由高到低。
     Fastest,
-    /// 按存活、可行动单位的普通行动轴剩余行动值从小到大排序。相同时沿用阵位顺序。
+    /// 按存活、可行动单位的普通行动轴剩余行动值从小到大排序。相同时沿用行动轴调度顺序。
     NextAction,
     /// 从候选中随机选择。是否允许同一人重复出现由 [`TargetSelection::repeat`] 指定。
     Random,

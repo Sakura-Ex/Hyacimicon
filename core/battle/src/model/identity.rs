@@ -252,6 +252,8 @@ impl Mechanics {
             EventId::Unit(owner) | EventId::Timer { owner, .. } => *owner == id,
             EventId::Axis(_) => false,
         };
+        self.axis_visibility
+            .retain(|rule| !belongs_to_enemy(&rule.id));
         for triggers in
             std::iter::once(&mut self.triggers).chain(self.priority_triggers.values_mut())
         {
@@ -303,6 +305,23 @@ impl Mechanics {
             )+};
         }
         self::unit_rule_fields!(validate);
+        for (index, rule) in self.axis_visibility.iter().enumerate() {
+            match &rule.id {
+                EventId::Unit(id) | EventId::Timer { owner: id, .. } => {
+                    check("axis_visibility", *id)?
+                }
+                EventId::Axis(name) if name.trim().is_empty() => {
+                    return Err("empty axis_visibility name".into())
+                }
+                _ => {}
+            }
+            if self.axis_visibility[..index]
+                .iter()
+                .any(|other| other.id == rule.id)
+            {
+                return Err(format!("duplicate axis_visibility: {:?}", rule.id));
+            }
+        }
         for (&owner, targets) in &self.target_scores {
             for (&target, &score) in targets {
                 check("target_scores", target)?;

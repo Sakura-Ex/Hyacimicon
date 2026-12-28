@@ -3,6 +3,37 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 行动轴观测策略。调度和技能选人独立判断行动资格。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum AxisVisibility {
+    /// 展示已激活的轴和仍在场的零速普通单位。
+    #[default]
+    Automatic,
+    /// 普通单位失去自然回合时仍展示位置。计时条、召唤物和事件仍以激活期为限。
+    Persistent,
+    /// 从行动条观测中隐藏，保留计时与技能选人资格。
+    Hidden,
+}
+
+/// 每条轴最多一条显示规则，后续实例沿用模板配置。
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub struct AxisDisplay {
+    /// 单位、具名轴或计时条。主人使用场景声明编号。
+    pub id: EventId,
+    /// 只影响可见行动条。
+    pub visibility: AxisVisibility,
+}
+
 /// 独立战斗事件。排期和行动计数独立，效果以本次排期的发起者为上下文。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
@@ -894,6 +925,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub inactive_turns: std::collections::BTreeSet<UnitId>,
+    /// 生成观测时读取。未配置时使用自动显示。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub axis_visibility: Vec<AxisDisplay>,
     /// 这些单位的终结技由效果请求施放，手动与自动选招均跳过。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1413,6 +1450,7 @@ impl Default for Mechanics {
             required_enemy_marks: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
+            axis_visibility: Vec::new(),
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_actor: Default::default(),

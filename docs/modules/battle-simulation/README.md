@@ -28,7 +28,7 @@
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
-按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的剩余距离与速度之比，默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
+按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
 
 ### 声明装配变量
 
@@ -347,6 +347,22 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `AttackCompleted` 监听可通过 `AttackHitBrokenEnemy` 和 `AttackHitDefenseDownEnemy` 查询整次攻击实际命中的敌人。收尾时检查当前击破状态和正值减防，同一次攻击命中多个符合条件的敌人时条件成立一次。
 
 `Effect::Limited` 按来源和键共享额度。`UntilTurnEnd` 在任意自然回合结束后清零，`OwnerTurn` 在来源自己的自然回合开始时清零。两者均覆盖开场和回合外动作。依据 TurnBasedGameData 4.8.0 dde48a738，合成测试见 `core/battle/tests/effects/event_context.rs`，实机时序待验证。
+
+### 行动条显示与排序
+
+场景通过 `Mechanics::axis_visibility` 逐条配置 `AxisDisplay`，使用单位声明编号、独立轴名或计时条主人和键。重召和补位沿用模板配置，观测返回本次实例的公开编号。
+
+| 策略 | 观测内容 |
+| --- | --- |
+| `Automatic`（默认） | 已激活的轴，以及在场的零速普通单位 |
+| `Persistent` | 额外显示暂停自然回合的正速普通单位，按冻结距离与当前速度计算位置 |
+| `Hidden` | 隐藏条目，仍可按原规则行动、到期或参与技能选人 |
+
+计时条和独立事件只在激活期间显示。`Observation::axis` 按 `display_av` 升序排列。`AxisPosition::waiting_av` 现为可选值，无自然排期时返回 `None`（诊断 JSON 为 `null`）。策略可用 `scheduled_axes()` 遍历有排期的可见条目。引擎选人使用包含隐藏轴的实际排期，`NextAction` 同刻按就绪组优先、其余按轴登记顺序处理。敌方和轮次暂停分别计入预计等待。
+
+按玩家提供的实测，零速单位显示 999 AV，时间推进与拉条均不改变其位置。999 只用于显示排序，实际等待超过 999 的单位仍排在其后。自然回合由 `inactive_turns` 控制，正速休眠单位仍可改变距离，禁止接受拉条另用 `Permission::ReceiveAdvance`。零速轴同时禁止拉条，两种限制在客户端是否独立配置尚待验证。
+
+证据来自 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。显示策略和同刻排序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
 
 ### 行动条变更来源
 

@@ -67,8 +67,14 @@ impl Axis {
             AxisKind::Countdown => false,
         }
     }
+    /// 未计入暂停的自然等待。无速度时没有可到达的行动点。
+    pub(in crate::engine) fn travel_av(&self) -> Option<f64> {
+        (self.speed > 0.).then(|| self.remaining.max(0.) / self.speed)
+    }
+
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        !self.dormant
+        self.speed > 0.
+            && !self.dormant
             && self.owner_present(units)
             && !matches!(self.kind, AxisKind::Normal(id)
                 if units[id.index()].modifiers.restricted(Permission::NaturalTurn))
@@ -116,7 +122,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .expect("scheduled unit has a primary axis")
     }
 
-    pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
+    pub(in crate::engine) fn axes_in_tie_order(&self) -> impl Iterator<Item = (usize, &Axis)> {
         let ready = &self.ready_group;
         ready
             .iter()
@@ -125,7 +131,53 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ready.is_empty() || self.axes[i].remaining != 0. || !ready.contains(&i)
             }))
             .map(|&i| (i, &self.axes[i]))
+    }
+
+    pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
+        self.axes_in_tie_order()
             .filter(|(_, axis)| axis.active(&self.units))
+    }
+
+    /// 观测按规则编号匹配，队列补位和重召使用各自的公开实例编号输出。
+    pub(in crate::engine) fn axis_visibility(&self, id: &EventId) -> AxisVisibility {
+        self.input
+            .mechanics
+            .axis_visibility
+            .iter()
+            .find(|rule| match (&rule.id, id) {
+                (EventId::Unit(a), EventId::Unit(b)) => *a == self.units[b.index()].spec.rule_id,
+                (EventId::Timer { owner: a, key: x }, EventId::Timer { owner: b, key: y }) => {
+                    *a == self.units[b.index()].spec.rule_id && x == y
+                }
+                _ => &rule.id == id,
+            })
+            .map_or(AxisVisibility::Automatic, |r| r.visibility)
+    }
+
+    /// 调度以暂停边界分步推进，选人和观测则直接读取包含暂停的预计等待。
+    pub(in crate::engine) fn axis_wait(&self, index: usize) -> Option<f64> {
+        let axis = &self.axes[index];
+        if !axis.active(&self.units) {
+            return None;
+        }
+        let delay = if index == COUNTDOWN && axis.remaining > 0. {
+            self.cycle_suspension.remaining_av
+        } else if axis.is_enemy(&self.units) {
+            self.enemy_timeline_suspension.remaining_av
+        } else {
+            0.
+        };
+        Some(axis.travel_av()? + delay)
+    }
+
+    /// 同刻优先组先于普通轴，其他轴沿用入场登记次序。
+    pub(in crate::engine) fn axis_tie_rank(&self, index: usize) -> usize {
+        if self.axes[index].remaining == 0. {
+            if let Some(rank) = self.ready_group.iter().position(|&i| i == index) {
+                return rank;
+            }
+        }
+        self.ready_group.len() + index
     }
 
     pub(in crate::engine) fn cycle_av(&self) -> f64 {
@@ -158,7 +210,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if enemy_locked && axis.is_enemy(&self.units) {
                 continue;
             }
-            let wait = axis.remaining / axis.speed;
+            let Some(wait) = axis.travel_av() else {
+                continue;
+            };
             if wait < delta || (unit_first && matches!(next, Next::Boundary) && wait == delta) {
                 delta = wait;
                 next = Next::Act(i);

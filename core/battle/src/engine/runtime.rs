@@ -256,10 +256,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn project_countdowns(&self, axis: &mut Vec<AxisPosition>) {
         if let Some(form) = &self.form {
+            let id = EventId::Timer {
+                owner: form.entity,
+                key: "countdown".into(),
+            };
+            if self.axis_visibility(&id) == AxisVisibility::Hidden {
+                return;
+            }
             let speed = self.form_speed(form);
             let waiting_av = form.distance / speed;
             // 倒计时在同一时刻的其他轴之后，等同于追加后稳定排序。
-            let slot = axis.partition_point(|a| a.waiting_av.total_cmp(&waiting_av).is_le());
+            let slot = axis.partition_point(|a| a.display_av.total_cmp(&waiting_av).is_le());
             axis.insert(
                 slot,
                 AxisPosition {
@@ -270,7 +277,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     summon_owner: Some(self.public_ids.unit(form.owner)),
                     remaining_distance: form.distance,
                     speed,
-                    waiting_av,
+                    waiting_av: Some(waiting_av),
+                    display_av: waiting_av,
                 },
             );
         }

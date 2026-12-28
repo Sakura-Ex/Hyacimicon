@@ -675,3 +675,91 @@ fn an_ultimate_can_restore_a_turn_with_no_affordable_skill() {
         close(r.elapsed_av, 100.);
     }
 }
+
+#[test]
+fn visible_axes_preserve_order_without_granting_turns() {
+    let (hero, paused, part, slow) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
+    let mut s = scenario(
+        vec![unit(hero, 100.), unit(paused, 50.)],
+        vec![vec![unit(part, 0.), unit(slow, 5.)]],
+    );
+    s.max_actions = 2;
+    s.mechanics.inactive_turns.extend([paused, part]);
+    s.mechanics.axis_visibility = vec![
+        AxisDisplay {
+            id: hero.into(),
+            visibility: AxisVisibility::Hidden,
+        },
+        AxisDisplay {
+            id: paused.into(),
+            visibility: AxisVisibility::Persistent,
+        },
+    ];
+    for id in [paused, part] {
+        s.mechanics.register_trigger(Trigger::new(
+            id,
+            BattleEvent::BattleStart,
+            vec![Effect::Advance {
+                fraction: 0.5,
+                target: Target::SelfUnit,
+            }],
+        ));
+    }
+    s.mechanics.register_trigger(Trigger::new(
+        part,
+        BattleEvent::BattleStart,
+        vec![Effect::ActImmediately],
+    ));
+    s.allies[0].actions = vec![action(
+        "pick",
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                order: TargetOrder::NextAction,
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(10., Target::ContextTarget)],
+        }],
+    )];
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let mut turns = 0;
+    while let BattleStep::Decision(d) = battle.advance().unwrap() {
+        let op = if d.point == DecisionPoint::NormalTurn {
+            turns += 1;
+            let bar = &d.observation.axis;
+            assert_eq!(
+                bar.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+                [paused, part, slow].map(EventId::Unit)
+            );
+            assert_eq!(
+                d.observation
+                    .scheduled_axes()
+                    .map(|a| &a.id)
+                    .collect::<Vec<_>>(),
+                [&EventId::Unit(slow)]
+            );
+            close(bar[0].display_av, 100.);
+            assert_eq!(bar[0].waiting_av, None);
+            close(bar[1].display_av, 999.);
+            close(bar[1].remaining_distance, 10000.);
+            assert_eq!(bar[1].waiting_av, None);
+            close(bar[2].waiting_av.unwrap(), 2000. - d.observation.now);
+            let op = d.legal[0].clone();
+            assert_eq!(op.actor, 0);
+            Some(op)
+        } else {
+            None
+        };
+        let id = d.id;
+        battle.submit(id, op).unwrap();
+    }
+    assert_eq!(turns, 2);
+    let r = battle.into_result().unwrap();
+    close(state(&r, part).hp, 1000.);
+    close(state(&r, slow).hp, 980.);
+    s.mechanics.axis_visibility.push(AxisDisplay {
+        id: hero.into(),
+        visibility: AxisVisibility::Automatic,
+    });
+    assert!(BattleSession::new(&s, 42).is_err());
+}

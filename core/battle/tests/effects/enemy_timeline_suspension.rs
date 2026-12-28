@@ -59,14 +59,14 @@ fn time_buffer_precedes_the_cycle_while_allies_keep_moving() {
                     .find(|a| a.id == EventId::Unit(UnitId(1)))
                     .unwrap();
                 close(enemy.remaining_distance, 10000.0);
-                close(enemy.waiting_av, 35.0);
+                close(enemy.waiting_av.unwrap(), 35.0);
                 let clock = o
                     .axis
                     .iter()
                     .find(|a| a.id == EventId::Axis("$countdown".into()))
                     .unwrap();
                 close(clock.remaining_distance, 60.);
-                close(clock.waiting_av, 75.);
+                close(clock.waiting_av.unwrap(), 75.);
             }
             if o.now == 30.0 {
                 close(o.cycle_remaining_av, 55.0);
@@ -193,7 +193,7 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
                 .find(|a| a.id == EventId::Axis("$countdown".into()))
                 .unwrap();
             close(clock.remaining_distance, 0.);
-            close(clock.waiting_av, 0.);
+            close(clock.waiting_av.unwrap(), 0.);
             break;
         }
         let id = d.id;

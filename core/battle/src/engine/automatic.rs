@@ -311,9 +311,8 @@ impl<F: DamageFormula> State<'_, F> {
     fn advance_delay(&self, target: UnitId) -> f64 {
         self.units[target.index()]
             .axis
-            .map(|index| &self.axes[index])
-            .filter(|axis| axis.active(&self.units) && axis.speed > 0.)
-            .map_or(0., |axis| axis.remaining / axis.speed)
+            .and_then(|index| self.axis_wait(index))
+            .unwrap_or(0.)
     }
 
     fn charge_advance_score(

@@ -409,17 +409,17 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
             .filter(|a| matches!(&a.id, EventId::Axis(name) if name == "$countdown"));
         let clock = clocks.next().unwrap();
         assert!(clock.summon_owner.is_none() && clocks.next().is_none());
-        close(clock.waiting_av, d.observation.cycle_remaining_av);
+        close(clock.waiting_av.unwrap(), d.observation.cycle_remaining_av);
         let id = d.id;
         if d.point == battle_core::decision::DecisionPoint::NormalTurn {
             let op = d.legal[0].clone();
             if op.actor == 0 {
                 close(d.observation.now, 100.);
-                close(clock.waiting_av, input.max_av - 100. - 30.);
+                close(clock.waiting_av.unwrap(), input.max_av - 100. - 30.);
                 break;
             }
             close(d.observation.now, 50.);
-            close(clock.waiting_av, input.max_av - 50.);
+            close(clock.waiting_av.unwrap(), input.max_av - 50.);
             session.submit(id, Some(op)).unwrap();
         } else {
             session.submit(id, None).unwrap();

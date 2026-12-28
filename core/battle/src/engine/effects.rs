@@ -78,9 +78,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn accepts_advance(&self, unit: UnitId) -> bool {
-        !self.units[unit.index()]
-            .modifiers
-            .restricted(Permission::ReceiveAdvance)
+        let holder = &self.units[unit.index()];
+        holder.axis.is_none_or(|i| self.axes[i].speed > 0.)
+            && !holder.modifiers.restricted(Permission::ReceiveAdvance)
     }
 
     pub(in crate::engine) fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {

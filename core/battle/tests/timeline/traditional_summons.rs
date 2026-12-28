@@ -56,7 +56,7 @@ fn reused_observations_keep_all_summon_names_and_stable_ties() {
             .filter_map(|position| {
                 if let EventId::Axis(name) = &position.id {
                     assert_eq!(position.summon_owner, Some(UnitId(0)));
-                    Some((name.as_str(), position.waiting_av))
+                    Some((name.as_str(), position.waiting_av.unwrap()))
                 } else {
                     None
                 }
@@ -326,7 +326,7 @@ fn opening_summon_runs_at_125_without_a_policy_choice() {
                 .find(|entry| entry.id == EventId::Axis("summon".into()))
                 .unwrap();
             assert_eq!(summon.summon_owner, Some(UnitId(0)));
-            close(summon.waiting_av, 125.0);
+            close(summon.waiting_av.unwrap(), 125.0);
         }
         if decision.point != DecisionPoint::Insert {
             manual_turns.push(decision.observation.now);

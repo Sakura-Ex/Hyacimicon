@@ -27,7 +27,7 @@ pub enum DecisionPoint {
 }
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-/// 当前可见的一个排期位置。列表按预计等待 AV 稳定排序。
+/// 当前可见的一个排期位置。列表按显示 AV 稳定排序。
 ///
 /// 普通角色到点取得行动权，召唤物执行自己的动作，独立单位按自身规则响应。
 /// 关联计时条按主人和局部键区分，轮次独立单位使用 `$countdown`。
@@ -49,7 +49,10 @@ pub struct AxisPosition {
     /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
     /// 预计等待 AV。敌方行动与轮次分别计入各自的暂停时间。
-    pub waiting_av: f64,
+    /// 无自然排期时为 None。请勿用显示值预测行动。
+    pub waiting_av: Option<f64>,
+    /// 行动条排序用值。零速单位固定显示 999，休眠的正速单位按冻结距离显示。
+    pub display_av: f64,
 }
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
@@ -85,7 +88,7 @@ pub struct Observation {
     pub ally_skill_points: u8,
     /// 敌方当前共享战技点。
     pub enemy_skill_points: u8,
-    /// 按等待 AV 排序的行动轴，包含独立单位与关联计时条。
+    /// 按显示 AV 排序的可见行动轴，包含独立单位与关联计时条。
     pub axis: Vec<AxisPosition>,
     /// 已经入场的单位，死亡记录保留。
     pub units: Vec<UnitResult>,
@@ -93,6 +96,15 @@ pub struct Observation {
     #[cfg(feature = "diagnostics")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unit_details: Vec<UnitDetails>,
+}
+
+impl Observation {
+    /// 按行动条顺序遍历有自然排期的可见条目，包括倒计时与召唤物。
+    /// 跳过没有真实等待时间的常驻条目。隐藏条目仍由引擎调度。
+    /// 这是当前时刻的预计顺序，技能插入、速度变化和暂停都可能改变后续顺序。
+    pub fn scheduled_axes(&self) -> impl Iterator<Item = &AxisPosition> {
+        self.axis.iter().filter(|p| p.waiting_av.is_some())
+    }
 }
 
 /// 开发观测中随形态或场上位置改变的单位信息。
