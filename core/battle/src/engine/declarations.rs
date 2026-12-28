@@ -48,7 +48,13 @@ impl<'a, 'i> References<'a, 'i> {
         let m = &s.mechanics;
         for definition in m.modifier_definitions.values() {
             for change in &definition.properties {
-                if matches!(change.property, crate::modifiers::Property::HitBonus { .. }) {
+                if let crate::modifiers::Property::HitBonus { filter, stat } = change.property {
+                    use crate::modifiers::{HitFilter, HitStat};
+                    if matches!(filter, HitFilter::Break | HitFilter::SuperBreak)
+                        && stat != HitStat::DefenseIgnore
+                    {
+                        return Err("break hits only support defense ignore".into());
+                    }
                     change.value.validate_hit()?;
                 } else {
                     refs.expression(&change.value);

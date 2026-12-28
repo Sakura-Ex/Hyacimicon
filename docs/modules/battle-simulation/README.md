@@ -58,6 +58,22 @@ scene.install_units(&[clara], TeamBuild::default(), UnitCatalog::default())?;
 
 [表达式](../../../core/battle/src/mechanics/expression.rs)中的 `Field` 读取当前阵营的敌方存活数、持盾角色数、笑点、战技点上限或求值者的基础面板。`Test` 与条件树使用同一套比较运算，输出 0 或 1。状态按来源使用 `Property::Conversion`，需要为每位接收者单独判断时使用 `Property::HolderConversion`，结果进入额外区。两条路径共用循环检测。
 
+命中条件中的 `ContextTargetHasWeakness` 读取本击受击者的有效弱点。逐击无视防御可以覆盖全部命中，也可以用 `HitFilter::Break` 限定击破，或用 `HitFilter::SuperBreak` 只选超击破。超击破同时满足两种筛选。击破持续伤害按每个匹配项各计一次。命中表达式读取的击破特攻包含当前加成与该削韧段传入的面板值。同一攻击组内，面板不同的削韧段分别计算无视防御，仍按原目标和来源合计为一次扣血。
+
+命中表达式按实际受击单位逐次读取状态。`HitValue::DotCount` 统计持续伤害实例，包含可引爆的击破持续伤害，同一实例的层数与多种属性别名只计一次。`HitValue::Imprisoned` 识别虚数击破的禁锢和带 `Property::Imprisonment` 标记的控制。后者的标记值须为 1，减速与推迟行动由调用方另行声明。
+
+状态是否已经存在与刚刚施加的状态种类分别查询。`HitValue::DefenseDown` 检查目标是否有正值 `DefenseReductionTaken` 贡献。`EventFlag::DefenseDownApplied` 只检查当前 `DebuffApplied` 回调对应实例的贡献快照。成功刷新会通知，抵抗和免疫跳过通知，目标已有减防时新增其他负面状态不会携带此标记。
+
+`FieldValue::Banger` 读取表达式所属单位当前持有的好活当赏。它与队伍共享的笑点分别计数。
+
+`Property::CritDamageWhileShieldedBySource` 在读取暴伤时检查提供者和剩余盾层。同一来源有任意一层护盾仍有效即可，无来源的初始护盾和其他角色的盾单独处理。
+
+使用 `Property::BaseHpRatio` 前，按最终单位编号填写 `Mechanics::base_hp`。穿戴者取生命白值，忆灵取自身独立白值，完全继承的忆灵填零。继承份额由原有继承规则决定，未使用该属性时可省略这张表。
+
+`Property::HitAttackAddedRatio` 按基础攻击比例计入面板。以攻击力为标尺的直接伤害在命中前回调后补入该项相对快照的变化。固定值、其他标尺和附加伤害仍使用原有结算时点。
+
+`Effect::TrackAttributePeak` 从登记时开始记录当前实例的属性总值。用 `FieldValue::AttributePeak` 读取峰值。登记前读取会返回错误，重复登记保留历史。采样覆盖子效果结束和状态到期，单个效果内部没有事件或子效果边界的中间值不计入峰值。
+
 ### 来源与状态分组
 
 状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换先安装并同步新实例，再结算旧实例的满血回能。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。

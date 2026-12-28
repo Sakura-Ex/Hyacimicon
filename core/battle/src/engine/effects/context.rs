@@ -27,6 +27,9 @@ pub(in crate::engine) struct DamageReport {
 pub(in crate::engine) enum EventResult {
     #[default]
     None,
+    Debuff {
+        defense_down: bool,
+    },
     Attack(state::AttackSnapshot),
     Received(Option<state::AttackSnapshot>, f64),
     PendingDamage {
@@ -165,6 +168,9 @@ impl EventContext {
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),
+            EventFlag::DefenseDownApplied => {
+                matches!(self.change, EventResult::Debuff { defense_down: true })
+            }
             EventFlag::HpConsumption => matches!(self.change, EventResult::Consumption { .. }),
             EventFlag::RecoveredFromZero => matches!(self.change, EventResult::RecoveredFromZero),
             EventFlag::Critical => self.damage().is_some_and(|d| d.critical),

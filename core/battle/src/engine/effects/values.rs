@@ -10,6 +10,7 @@ struct HitContext {
     actor: UnitId,
     victim: UnitId,
     stacks: u32,
+    base_break_effect: f64,
 }
 
 impl HitContext {
@@ -201,6 +202,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         victim: UnitId,
         stacks: u32,
+        base_break_effect: f64,
         value: &Expression,
     ) -> Result<f64, String> {
         self.evaluate_hit(
@@ -208,6 +210,7 @@ impl<F: DamageFormula> State<'_, F> {
                 actor,
                 victim,
                 stacks,
+                base_break_effect,
             },
             value,
         )
@@ -220,6 +223,8 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::Speed | Attribute::CritDamage => {
                 self.evaluate(hit.actor, &Expression::Attribute { stat, read })
             }
+            Attribute::BreakEffect => Ok(hit.base_break_effect
+                + self.evaluate(hit.actor, &Expression::Attribute { stat, read })?),
             _ => Err(format!("unsupported hit attribute {stat:?}")),
         };
         value.evaluate_bound(
@@ -235,6 +240,14 @@ impl<F: DamageFormula> State<'_, F> {
                 ContextRead::Hit(field) => Ok(match field {
                     HitValue::Stacks => f64::from(hit.stacks),
                     HitValue::DebuffCount => self.debuff_count(hit.victim) as f64,
+                    HitValue::DotCount => statuses
+                        .instances
+                        .iter()
+                        .filter(|m| m.dot_element().is_some())
+                        .count() as f64,
+                    HitValue::Imprisoned => {
+                        f64::from(statuses.instances.iter().any(|m| m.imprisoned()))
+                    }
                     HitValue::DefenseDown => f64::from(statuses.defense_down()),
                     HitValue::MarkedByAttacker(group) => f64::from(
                         statuses
@@ -338,6 +351,11 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                 }
                 yes
+            }
+            Condition::ContextTargetHasWeakness { element } => {
+                let target = hit.map(|h| h.victim).or(self.context_target)
+                    .ok_or("context target weakness used outside a target scope")?;
+                self.target_has_weakness(Some(target), *element, "context")?
             }
             // 其余条件依赖普通效果上下文，禁止命中规则隐式读取。
             _ if hit.is_some() => return Err("unsupported condition in hit bonus".into()),
@@ -613,12 +631,6 @@ impl<F: DamageFormula> State<'_, F> {
                 .is_some_and(|a| a.mode == CastMode::FreeUltimate),
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
-            }
-            Condition::ContextTargetHasWeakness { element } => {
-                let target = self
-                    .context_target
-                    .ok_or("context target weakness used outside a target scope")?;
-                self.target_has_weakness(Some(target), *element, "context")?
             }
             Condition::ToughnessBroken { target } => self
                 .condition_unit(actor, target, "toughness_broken")?

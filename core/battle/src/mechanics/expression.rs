@@ -42,7 +42,7 @@ use crate::{
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
     /// 命中加成中先判断条件，成立才计算每层数值，否则取零。
-    /// 支持 All、Any、Not、Compare、Slowed、HasDot 和 HasModifierGroup。
+    /// 支持 All、Any、Not、Compare、Slowed、HasDot、HasModifierGroup 和 ContextTargetHasWeakness。
     /// SelfUnit 指攻击者，ContextTarget 指本击目标。
     When {
         /// 条件中的比较沿用本击的数值读取范围。
@@ -283,6 +283,10 @@ pub enum HitValue {
     Stacks,
     /// 目标的负面状态数量。
     DebuffCount,
+    /// 目标当前的持续伤害实例数，含击破持续伤害。叠层和多种属性别名只计一次。
+    DotCount,
+    /// 目标是否仍有禁锢标记或虚数击破禁锢。仅减速或推迟行动不计。
+    Imprisoned,
     /// 目标是否处于减防状态。
     DefenseDown,
     /// 目标指定组的状态是否由攻击者施加。
@@ -316,6 +320,11 @@ pub enum FieldValue {
     SkillPointCap,
     /// 尚未消耗的笑点。
     Punchlines,
+    /// 求值单位尚未到期的好活当赏总量。未持有时返回零，与全队笑点分开。
+    Banger,
+    /// 当前实例从 [crate::model::Effect::TrackAttributePeak] 登记起的最高属性总值。
+    /// 尚未登记就读取时返回错误。读取本身不更新记录。
+    AttributePeak(Attribute),
     /// 基础攻击力。
     BaseAttack,
     /// 基础防御力。
@@ -430,6 +439,7 @@ impl Expression {
                     left.validate_hit()?;
                     right.validate_hit()
                 }
+                Condition::ContextTargetHasWeakness { .. } => Ok(()),
                 Condition::Slowed { target }
                 | Condition::HasDot { target, .. }
                 | Condition::HasModifierGroup { target, .. } => check_target(*target),
@@ -441,7 +451,7 @@ impl Expression {
             Self::Constant { value } if value.is_finite() => Ok(()),
             Self::Hit { .. }
             | Self::Attribute {
-                stat: Attribute::Speed | Attribute::CritDamage,
+                stat: Attribute::Speed | Attribute::CritDamage | Attribute::BreakEffect,
                 ..
             } => Ok(()),
             Self::TargetHealth {

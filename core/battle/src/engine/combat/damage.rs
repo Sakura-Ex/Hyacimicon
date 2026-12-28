@@ -18,6 +18,68 @@ impl AttackType {
     }
 }
 
+/// 攻击倍率和固定值仍在原位置求值。仅逐击攻击加成跟随命中前的层数变化。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct DamageBase {
+    pub(in crate::engine) amount: f64,
+    attack_ratio: f64,
+    initial_bonus: f64,
+}
+
+impl From<f64> for DamageBase {
+    fn from(amount: f64) -> Self {
+        Self {
+            amount,
+            attack_ratio: 0.,
+            initial_bonus: 0.,
+        }
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn scaled_damage_base(
+        &self,
+        actor: UnitId,
+        scale: Scale,
+        ratio: f64,
+        flat: f64,
+    ) -> Result<DamageBase, String> {
+        let amount = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
+        if !matches!(scale, Scale::Attack) || ratio == 0. {
+            return Ok(amount.into());
+        }
+        let initial_bonus = self.units[actor.index()]
+            .modifiers
+            .delta(Property::HitAttackAddedRatio)?;
+        Ok(DamageBase {
+            amount,
+            attack_ratio: ratio,
+            initial_bonus,
+        })
+    }
+
+    pub(in crate::engine) fn base_at_hit(
+        &self,
+        actor: UnitId,
+        base: DamageBase,
+    ) -> Result<f64, String> {
+        if base.attack_ratio == 0. {
+            return Ok(base.amount);
+        }
+        let bonus = self.units[actor.index()]
+            .modifiers
+            .delta(Property::HitAttackAddedRatio)?;
+        if bonus == base.initial_bonus {
+            return Ok(base.amount);
+        }
+        let white = self.base_attack_stat(actor);
+        finite(
+            base.amount + white * (bonus - base.initial_bonus) * base.attack_ratio,
+            "base damage at hit",
+        )
+    }
+}
+
 enum DamageOrigin {
     Direct,
     Additional {
@@ -157,11 +219,12 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         source: impl Into<DamageSource>,
         action: crate::engine::EffectOrigin<'_>,
-        base: f64,
+        base: impl Into<DamageBase>,
         sequence: DamageSequence,
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
+        let base = base.into();
         match sequence {
             DamageSequence::Attack(hits) => self.damage_sequence::<false>(
                 source.into(),
@@ -193,7 +256,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.damage_sequence::<true>(
             actor.into(),
             action,
-            base,
+            base.into(),
             (1, false, None),
             (true, Some(crit_damage)),
             Target::ContextTarget,
@@ -205,7 +268,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
-        base: f64,
+        base: DamageBase,
         can_crit: bool,
         batch: &mut DamageBatch,
     ) -> Result<(), String> {
@@ -224,7 +287,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         source: DamageSource,
         action: crate::engine::EffectOrigin<'_>,
-        base: f64,
+        base: DamageBase,
         hits: (u8, bool, Option<&mut DamageBatch>),
         critical: (bool, Option<f64>),
         target: Target,
@@ -240,7 +303,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         source: DamageSource,
         action: crate::engine::EffectOrigin<'_>,
-        base: f64,
+        base: DamageBase,
         (hits, counts_as_hit, mut outer): (u8, bool, Option<&mut DamageBatch>),
         (can_crit, fixed_crit_damage): (bool, Option<f64>),
         target: Target,
@@ -420,10 +483,11 @@ impl<F: DamageFormula> State<'_, F> {
                 let bonus = self.hit_bonuses(
                     actor,
                     victim,
-                    attack_type,
+                    HitKind::Attack(attack_type),
                     direct_action,
                     regarded,
                     self.damage_element,
+                    0.,
                 )?;
                 attacker.defense_ignore += bonus.defense_ignore;
                 attacker.damage_bonus += bonus.damage;
@@ -438,6 +502,7 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_rate = 1.;
                     attacker.crit_damage = damage;
                 }
+                let base = self.base_at_hit(actor, base)?;
                 let base = if ADDITIONAL
                     || matches!(attack_type, AttackType::Dot | AttackType::TrueDamage)
                 {
@@ -1058,6 +1123,7 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         base: f64,
         phase: super::BreakPhase,
+        base_break_effect: f64,
     ) -> Result<f64, String> {
         use super::BreakPhase;
         let unit = &self.units[victim.index()];
@@ -1100,12 +1166,17 @@ impl<F: DamageFormula> State<'_, F> {
                 + self.units[actor.index()]
                     .modifiers
                     .delta(Property::BreakDefenseIgnore)?
-                + if periodic {
-                    self.hit_bonuses(actor, victim, AttackType::Dot, None, None, Some(element))?
-                        .defense_ignore
-                } else {
-                    0.
-                },
+                + self
+                    .hit_bonuses(
+                        actor,
+                        victim,
+                        if periodic { HitKind::BreakDot } else { kind },
+                        None,
+                        None,
+                        Some(element),
+                        base_break_effect,
+                    )?
+                    .defense_ignore,
             resistance: self.resistance(victim, resistance, Some(element))?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: if matches!(phase, BreakPhase::Super(_)) {

@@ -44,6 +44,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         recipient: UnitId,
+        defense_down: bool,
     ) -> Result<(), String> {
         self.dispatch_event(
             BattleEvent::DebuffApplied,
@@ -53,7 +54,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                change: EventResult::None,
+                change: EventResult::Debuff { defense_down },
             },
         )
     }
@@ -200,6 +201,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut delay = None;
         for &(property, base) in &values {
             let trigger = match property {
+                Property::Imprisonment
+                    if base != 1.
+                        || !entry.status.is_some_and(|r| r.kind == StatusKind::Control) =>
+                {
+                    return Err(format!(
+                        "imprisonment requires a control status and 1 in {id}"
+                    ));
+                }
                 Property::DelayOnApplication => {
                     if !base.is_finite() || base < 0. || delay.replace(base).is_some() {
                         return Err(format!("invalid action delay for {id}"));
@@ -239,6 +248,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let dot = definition.dot_spec(id)?;
         let rule = entry.status;
+        let notify_debuff =
+            summon.is_none() && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind));
         #[cfg(feature = "diagnostics")]
         let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
         let mut recipients = if target == Target::EnemyAuraRecipients {
@@ -381,6 +392,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 contributions,
                 snapshot,
             );
+            // 后续回调可能替换或移除状态，先保留本次实际写入的属性。
+            let defense_down = notify_debuff && instance.defense_down();
             instance.damage_snapshot = damage_snapshot;
             instance.healing = healing.map(|(snapshot, trigger)| {
                 Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
@@ -438,10 +451,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     },
                 )?;
             }
-            if summon.is_none()
-                && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
-            {
-                self.dispatch_debuff(actor, action, recipient)?;
+            if notify_debuff {
+                self.dispatch_debuff(actor, action, recipient, defense_down)?;
                 if rule.is_some_and(|r| r.kind == StatusKind::Control) {
                     self.control_applied(actor, recipient, action)?;
                 }

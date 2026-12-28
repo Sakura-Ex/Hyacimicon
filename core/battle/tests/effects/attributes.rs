@@ -435,3 +435,137 @@ fn live_speed_uses_restored_hp_without_resetting_distance() {
         close(r.elapsed_av, at + (10000. - 110. * at) / speed);
     }
 }
+
+#[test]
+fn hit_attack_bonus_follows_each_target_and_preserves_the_other_snapshot_terms() {
+    let mut s = setup();
+    s.waves[0].push(unit(UnitId(2), 1.));
+    s.mechanics.base_attack.insert(UnitId(0), 8.);
+    let live = apply(&mut s, "live", Property::HitAttackAddedRatio, num(0.25));
+    let regular = apply(&mut s, "regular", Property::AttackAddedRatio, num(0.5));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BeforeDamage,
+        vec![live, regular],
+    ));
+    s.allies[0].actions = vec![action(
+        "area",
+        vec![
+            Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 2.,
+                flat: 3.,
+                hits: 1,
+                can_crit: false,
+                target: Target::AllEnemies,
+            },
+            Effect::Heal {
+                scale: Scale::Attack,
+                ratio: 1.,
+                flat: 0.,
+                target: Target::SelfUnit,
+            },
+        ],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    // 每个目标只新增 8 × 0.25 攻击。下一条效果从面板读到两类加成各两层。
+    close(state(&result, UnitId(1)).hp, 1000. - 27.);
+    close(state(&result, UnitId(2)).hp, 1000. - 31.);
+    close(state(&result, UnitId(0)).hp, 100. + 22.);
+}
+
+#[test]
+fn hit_attack_bonus_removes_the_old_layers_before_evaluating_the_hit() {
+    use battle_core::elements::{DamageElement, Element, ElementProfile};
+    let hit = |final_formula| Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: num(1.5),
+        flat: num(2.),
+        element: DamageElement::Fixed {
+            element: Element::Ice,
+        },
+        attack_type: AttackType::Direct,
+        final_formula,
+        can_crit: false,
+        target: Target::AllEnemies,
+    };
+    for effect in [
+        hit(FinalFormulaType::ByBaseDamage),
+        hit(FinalFormulaType::ByPureDamage),
+        hit(FinalFormulaType::Default),
+        Effect::DynamicDamage {
+            scale: Scale::Attack,
+            ratio: num(1.5),
+            flat: num(2.),
+            hits: 1,
+            can_crit: false,
+            target: Target::AllEnemies,
+        },
+    ] {
+        let mut s = setup();
+        s.mechanics.base_attack.insert(UnitId(0), 8.);
+        for id in [UnitId(0), UnitId(1)] {
+            s.mechanics.element_profiles.insert(
+                id,
+                ElementProfile {
+                    damage_bonus: [(Element::Ice, 0.)].into(),
+                    resistance: [(Element::Ice, 0.)].into(),
+                },
+            );
+        }
+        let bonus = apply(&mut s, "status", Property::HitAttackAddedRatio, num(0.25));
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeDamage,
+            vec![
+                Effect::RevokeModifier {
+                    id: "status".into(),
+                },
+                bonus.clone(),
+            ],
+        ));
+        s.allies[0].actions = vec![action("hit", vec![bonus.clone(), bonus, effect])];
+        let result = simulate(&s, 7).unwrap();
+        close(state(&result, UnitId(1)).hp, 1000. - 20.);
+    }
+}
+
+#[test]
+fn tracked_peak_retains_an_intra_action_gain_after_removal_and_reregistration() {
+    use battle_core::expression::FieldValue;
+    let mut s = setup();
+    let track = Effect::TrackAttributePeak { stat: Attack };
+    let gain = apply(&mut s, "increase", Property::Bonus(Attack), num(7.));
+    let remove = Effect::RevokeModifier {
+        id: "increase".into(),
+    };
+    let read = Effect::DynamicDamage {
+        scale: Scale::Attack,
+        ratio: num(0.),
+        flat: E::Field {
+            field: FieldValue::AttributePeak(Attack),
+        },
+        hits: 1,
+        can_crit: false,
+        target: Target::AllEnemies,
+    };
+    s.allies[0].actions = vec![action("probe", vec![read.clone()])];
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("attribute peak not tracked"));
+    s.allies[0].actions = vec![action(
+        "probe",
+        vec![
+            track.clone(),
+            read.clone(),
+            Effect::Repeat {
+                count: num(1.),
+                effects: vec![gain, remove],
+            },
+            track,
+            read,
+        ],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, UnitId(1)).hp, 1000. - 10. - 17.);
+}

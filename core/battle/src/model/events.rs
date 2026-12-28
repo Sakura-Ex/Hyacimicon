@@ -259,6 +259,9 @@ pub enum EventFlag {
     SourceIsSelf,
     /// 事件目标是监听者本人。
     TargetIsSelf,
+    /// 仅当本次 [BattleEvent::DebuffApplied] 的状态含正值减防贡献时成立。
+    /// 同一目标已有的其他状态不参与判断。
+    DefenseDownApplied,
     /// 本次伤害发生暴击。
     Critical,
     /// 本次伤害触发幸运一击。
