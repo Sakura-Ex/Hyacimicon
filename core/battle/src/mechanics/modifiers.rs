@@ -278,6 +278,9 @@ pub enum Property {
         /// 速度点数，恰好等于此值时不生效。
         threshold: u16,
     },
+    /// 由其他单位治疗时，按层加算到持有者的受治疗量。负值降低回复量。
+    /// 忆灵治疗自己的主人时按自疗判断，治疗事件仍保留实际施放者。
+    IncomingHealingFromOthers,
     /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
     HealingBonusBelowHalf,
     /// 受治疗者当前生命不超过上限的 30% 时，计入施加者的治疗加成。
@@ -1010,7 +1013,8 @@ impl PropertyGroup {
             | MaxHpFlat
             | RecoverableHpReduction
             | TeamMaxHpConversion => Self::Health,
-            HealingBonusBelowHalf
+            IncomingHealingFromOthers
+            | HealingBonusBelowHalf
             | HealingBonusBelowThirtyPercent
             | HealingBonusPerMissingHpRatio => Self::Healing,
             _ => Self::Other,

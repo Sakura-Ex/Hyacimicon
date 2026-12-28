@@ -646,7 +646,17 @@ impl<F: DamageFormula> State<'_, F> {
         if blocked(recipient) || (hp_owner != recipient && blocked(hp_owner)) {
             return Ok(());
         }
-        let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
+        let mut incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
+        // 按本次直接受疗者判断。实际治疗来源继续用于快照与事件，共享生命只改写血条归属。
+        let source = &self.units[actor.index()];
+        if actor != recipient
+            && source.form_owner != Some(recipient)
+            && self.memosprite_owner(actor) != Some(recipient)
+        {
+            incoming += self.units[recipient.index()]
+                .modifiers
+                .delta(Property::IncomingHealingFromOthers)?;
+        }
         let recipient = hp_owner;
         let unit = &self.units[recipient.index()];
         let missing = 1. - unit.hp / unit.health.max_hp;

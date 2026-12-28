@@ -32,6 +32,8 @@
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。
 
+`Property::IncomingHealingFromOthers` 按本次来源修正受治疗量。自疗、忆灵或临时形态治疗自己的主人时沿用原受治疗量。其他来源的修正与通用受治疗量加成相加，持续治疗在每一跳读取。`HealBy` 使用指定的治疗者判断，事件仍指向该治疗者。见[来源、有效治疗及溢出测试](../../../core/battle/tests/effects/event_context/health.rs)。
+
 `Permission::ReceiveHealing` 受限时，统一治疗结算跳过本次回复、溢出转换和治疗事件。直接接收者和共享生命的实际持有者都要允许治疗。移除限制后，仍在生效的持续治疗从下一跳正常结算。
 
 状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换先安装并同步新实例，再结算旧实例的满血回能。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。按攻击者查询的标记、持续伤害、弱点和负面状态数均保留来源。命中类别支持普攻或终结技、追加或终结技、助战技、持续伤害、欢愉伤害和元素筛选。命中前用 `BeforeDamage`，结算后用 `DamageResolved`，两处可用 `EventFlag::BreakDamage` 筛选击破伤害。
