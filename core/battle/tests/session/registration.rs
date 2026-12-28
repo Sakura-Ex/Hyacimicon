@@ -1,4 +1,6 @@
 //! 执行前登记保留已选动作。登记只占队列位置，轮到施放时再扣费。
+mod preparation;
+
 use crate::common::*;
 use battle_core::{
     decision::{Decision, DecisionPoint},

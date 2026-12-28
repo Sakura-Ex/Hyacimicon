@@ -202,7 +202,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 预备输入、动作复制和额外战技
 
-在普通战技的效果列表首位填写 `PrepareSkill`，设置每回合上限 `max_uses_per_turn`。每次选择按当前战技阵列绑定目标、付费并执行剩余效果，然后回到同一回合选招。免耗和返还也计一次。自然回合、嵌套的额外回合和分支分别保存次数。动作自身回能和回点填零，收益由效果声明。`count_free_sp` 开启时，免耗仍按标价通知消耗监听，`TurnRosterSpentAtLeast` 始终使用本方实付额。准备输入不占行动次数，动作开始与复制窗口留给最终施放。见[预备输入测试](../../../core/battle/tests/session/preparation.rs)。
+在普通战技的效果列表首位填写 `PrepareSkill`，设置每回合上限 `max_uses_per_turn`。每次选择按当前战技阵列绑定目标、付费并执行剩余效果，回到同一回合选招前检查取消。取消时保留本次费用和效果，后续动作尚未执行。免耗和返还也计一次。自然回合、嵌套的额外回合和分支分别保存次数。动作自身回能和回点填零，收益由效果声明。`count_free_sp` 开启时，免耗仍按标价通知消耗监听，`TurnRosterSpentAtLeast` 始终使用本方实付额。准备输入不占行动次数，动作开始与复制窗口留给最终施放。见[预备输入测试](../../../core/battle/tests/session/preparation.rs)。
 
 对敌普攻和战技在绑定目标后派发 `BeforeActionCopy`。在该事件中使用 `CopyAction`，多个请求合并为一个先行副本。`BattleProfile::audiences` 显式指定自身、队友或全队时，附带的对敌伤害也沿用该分类。没有身份配置时可用 `Mechanics::self_target_actions` 声明自身指向的动作。副本和原动作各占一次行动，各自结算收益，只有原动作付费。副本按效果中的选择器完成后续分段，原动作保留手动和自动选人窗口。两次施放前分别检查动作次数、本轮剩余行动值与同刻优先级、权限、动作表和当前阵列，原动作还要能支付费用。若副本改变了姿态，使原动作失效，副本明确请求的 `ContinueTurn` 仍可让行动者在同一自然回合或额外回合继续选招。原动作正常施放时，续选由原动作决定。副本触发的复活罚时耗尽本轮行动值时，若倒计时优先，直接结清当前回合，原动作不再施放和扣费。见[复制与重选测试](../../../core/battle/tests/effects/action_copy.rs)。
 

@@ -1844,11 +1844,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
-        if self.protected_continuation() {
-            self.phase = Phase::AfterInsert(window);
-            return Ok(());
-        }
-        if self.state.uninterrupted_turn().is_some() {
+        if self.protected_continuation() || self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());
             }
