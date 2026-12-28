@@ -46,8 +46,27 @@ fn with_summons(target: Target) -> Effect {
     }
 }
 
-fn check(s: &Scenario, ready: &[usize], turns: [usize; 3]) {
-    let mut session = BattleSession::new(s, 42).unwrap();
+fn check<const N: usize>(s: &Scenario, ready: &[usize], turns: [usize; N]) -> BattleResult {
+    check_seed(s, 42, ready, turns)
+}
+
+fn check_seed<const N: usize>(
+    s: &Scenario,
+    seed: u64,
+    ready: &[usize],
+    turns: [usize; N],
+) -> BattleResult {
+    let axes: Vec<_> = ready.iter().map(|&i| EventId::Unit(UnitId(i))).collect();
+    check_axes(s, seed, &axes, turns)
+}
+
+fn check_axes<const N: usize>(
+    s: &Scenario,
+    seed: u64,
+    ready: &[EventId],
+    turns: [usize; N],
+) -> BattleResult {
+    let mut session = BattleSession::new(s, seed).unwrap();
     let BattleStep::Decision(d) = session.advance().unwrap() else {
         panic!("missing opening window")
     };
@@ -58,13 +77,7 @@ fn check(s: &Scenario, ready: &[usize], turns: [usize; 3]) {
         .take_while(|a| a.waiting_av == Some(0.))
         .map(|a| a.id.clone())
         .collect();
-    assert_eq!(
-        order,
-        ready
-            .iter()
-            .map(|&i| EventId::Unit(UnitId(i)))
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(order, ready);
     let id = d.id;
     session.submit(id, None).unwrap();
     let mut actual = vec![];
@@ -81,26 +94,29 @@ fn check(s: &Scenario, ready: &[usize], turns: [usize; 3]) {
         session.submit(id, op).unwrap();
     }
     assert_eq!(actual, turns.map(UnitId));
+    session.into_result().unwrap()
+}
+
+fn full_advances(target: Target) -> [Effect; 5] {
+    [
+        pull(target, 1.),
+        Effect::AdvanceByTurn {
+            target,
+            fraction: 1.,
+        },
+        Effect::MakeTargetReady { target },
+        Effect::AdvanceAxes {
+            target,
+            fraction: 1.,
+            scope: AxisScope::Primary,
+        },
+        with_summons(target),
+    ]
 }
 
 #[test]
 fn simultaneous_advances_keep_the_previous_action_order() {
-    for effect in [
-        pull(Target::AllAllies, 1.),
-        Effect::AdvanceByTurn {
-            target: Target::AllAllies,
-            fraction: 1.,
-        },
-        Effect::MakeTargetReady {
-            target: Target::AllAllies,
-        },
-        Effect::AdvanceAxes {
-            target: Target::AllAllies,
-            fraction: 1.,
-            scope: AxisScope::Primary,
-        },
-        with_summons(Target::AllAllies),
-    ] {
+    for effect in full_advances(Target::AllAllies) {
         let mut s = team();
         start(&mut s, 0, effect);
         check(&s, &[1, 2, 0], [1, 2, 0]);
@@ -146,20 +162,24 @@ fn delayed_member_leaves_the_ready_group_and_the_next_pull_creates_a_new_one() {
     check(&s, &[2, 1, 0], [2, 1, 0]);
 }
 
+fn add_helper(s: &mut Scenario, owner: usize) {
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "helper".into(),
+        owner: UnitId(owner),
+        speed: 300.,
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..idle()
+        },
+    });
+}
+
 #[test]
 fn next_action_selection_and_owner_groups_use_pre_advance_ranks() {
     for together in [false, true] {
         let mut s = team();
         // 召唤物原本最快。只有按主人组提前才跟在主人的后面。
-        s.mechanics.traditional_summons.push(TraditionalSummon {
-            id: "helper".into(),
-            owner: UnitId(2),
-            speed: 300.,
-            action: Action {
-                kind: ActionKind::FollowUp,
-                ..idle()
-            },
-        });
+        add_helper(&mut s, 2);
         let advance = if together {
             with_summons(Target::AllAllies)
         } else {
@@ -221,22 +241,7 @@ fn ties_keep_the_prior_rank_and_a_later_batch_can_overtake_unselected_axes() {
 
 #[test]
 fn one_advance_applied_to_a_selection_is_one_batch() {
-    for effect in [
-        Effect::MakeTargetReady {
-            target: Target::ContextTarget,
-        },
-        pull(Target::ContextTarget, 1.),
-        Effect::AdvanceByTurn {
-            target: Target::ContextTarget,
-            fraction: 1.,
-        },
-        Effect::AdvanceAxes {
-            target: Target::ContextTarget,
-            fraction: 1.,
-            scope: AxisScope::Primary,
-        },
-        with_summons(Target::ContextTarget),
-    ] {
+    for effect in full_advances(Target::ContextTarget) {
         let mut s = team();
         start(
             &mut s,
@@ -250,5 +255,379 @@ fn one_advance_applied_to_a_selection_is_one_batch() {
             },
         );
         check(&s, &[1, 2], [1, 2, 1]);
+    }
+}
+
+fn selected(selection: TargetSelection, effect: Effect) -> Effect {
+    Effect::WithTargets {
+        selection,
+        effects: vec![effect],
+    }
+}
+
+fn draw(count: u16, effect: Effect) -> Effect {
+    selected(
+        TargetSelection {
+            order: TargetOrder::Random,
+            repeat: true,
+            count: Some(count),
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effect,
+    )
+}
+
+fn pair() -> Scenario {
+    let mut s = team();
+    s.allies.truncate(2);
+    number_enemies(&mut s);
+    s.max_actions = 2;
+    s
+}
+
+fn marked(target: Target) -> Effect {
+    Effect::AdvanceWithSummons {
+        target,
+        excluded: vec![],
+        after: Some("marker".into()),
+    }
+}
+
+#[test]
+fn advance_with_after_is_one_batch_for_direct_and_selected_targets() {
+    for preselected in [false, true] {
+        let mut s = team();
+        let _ = war_buff(&mut s, "marker", &[]);
+        let advance = if preselected {
+            selected(
+                TargetSelection::new(TargetSide::Friendly),
+                marked(Target::ContextTarget),
+            )
+        } else {
+            marked(Target::AllAllies)
+        };
+        start(&mut s, 0, advance);
+        let result = check(&s, &[1, 2, 0], [1, 2, 0]);
+        for i in 0..3 {
+            assert_eq!(state(&result, UnitId(i)).modifiers[0].stacks, 1);
+        }
+    }
+}
+
+#[test]
+fn later_selection_keeps_prior_ties_and_moves_ahead_of_unselected_ready_axes() {
+    let mut s = team();
+    // 2 号速度更快，1 号后被拉到零。排队时以本批开始前的 0、1、2 为准。
+    s.allies[2].stats.speed = 300.;
+    for i in [2, 1, 0] {
+        start(&mut s, i, Effect::ActImmediately);
+    }
+    let _ = war_buff(&mut s, "marker", &[]);
+    start(
+        &mut s,
+        0,
+        selected(
+            TargetSelection {
+                exclude_self: true,
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            marked(Target::ContextTarget),
+        ),
+    );
+    check(&s, &[1, 2, 0], [1, 2, 0]);
+}
+
+#[test]
+fn repeated_draws_schedule_each_axis_once_in_its_original_position() {
+    // 种子 3 依次选中 1、0、0。
+    for effect in full_advances(Target::ContextTarget) {
+        let mut s = pair();
+        start(&mut s, 0, draw(3, effect));
+        check_seed(&s, 3, &[1, 0], [1, 0]);
+    }
+}
+
+#[test]
+fn repeated_partial_advances_use_the_wait_before_the_first_draw() {
+    let mut s = pair();
+    s.allies[0].stats.speed = 80.;
+    s.allies[1].stats.speed = 100.;
+    // 1 号只剩 50 AV。0 号从 125 AV 缩短到 31.25 AV，第二次才归零。
+    start(&mut s, 1, pull(Target::SelfUnit, 0.5));
+    start(&mut s, 0, draw(3, pull(Target::ContextTarget, 0.75)));
+    check_seed(&s, 3, &[1, 0], [1, 0]);
+}
+
+#[test]
+fn repeated_half_advances_leave_delay_triggers_for_a_real_delay() {
+    let mut s = pair();
+    let held = timed_status(
+        &mut s,
+        "held",
+        StatusKind::Buff,
+        3,
+        &[battle_core::modifiers::Property::RemoveOnDelay],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    start(&mut s, 0, held);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        ..Trigger::new(
+            UnitId(1),
+            BattleEvent::ModifierRemoved,
+            vec![Effect::ActImmediately],
+        )
+    });
+    start(&mut s, 0, draw(3, pull(Target::ContextTarget, 0.5)));
+    // 0 号两次提前归零，1 号还剩 25 AV。只有延后 0 号才触发 1 号立即行动。
+    let r = check_seed(&s, 3, &[0], [0, 1]);
+    close(r.elapsed_av, 25.);
+    start(&mut s, 0, pull(Target::SelfUnit, -0.1));
+    let r = check_seed(&s, 3, &[1], [1, 0]);
+    close(r.elapsed_av, 20.);
+}
+
+fn sprite_team(sprite_slot: usize) -> Scenario {
+    let mut s = team();
+    s.max_actions = 4;
+    let front = |slot| BattlePosition::Line {
+        row: BattleRow::Front,
+        slot,
+    };
+    s.mechanics.ally_positions = (0..4)
+        .filter(|&slot| slot != sprite_slot)
+        .map(front)
+        .collect();
+    s.mechanics.memosprites.push(Memosprite {
+        owner: UnitId(2),
+        unit: unit(UnitId(4), 300.),
+        position: front(sprite_slot),
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    start(&mut s, 2, Effect::SummonMemosprite { id: UnitId(4) });
+    s
+}
+
+#[test]
+fn faster_sprite_selected_first_joins_its_owner_only_for_a_linked_advance() {
+    let next = TargetSelection {
+        order: TargetOrder::NextAction,
+        ..TargetSelection::new(TargetSide::Friendly)
+    };
+    for (slot, effect) in [
+        (0, with_summons(Target::AllAllies)),
+        (3, selected(next, with_summons(Target::ContextTarget))),
+    ] {
+        let mut s = sprite_team(slot);
+        start(&mut s, 0, effect);
+        check(&s, &[1, 2, 4, 0], [1, 2, 4, 0]);
+    }
+    let mut s = sprite_team(3);
+    start(&mut s, 0, selected(next, pull(Target::ContextTarget, 1.)));
+    check(&s, &[4, 1, 2, 0], [4, 1, 2, 0]);
+}
+
+#[test]
+fn only_explicitly_selected_axes_receive_marks_in_the_linked_group() {
+    for (target, index) in [(Target::SelfUnit, 0.), (Target::AllAllies, 4.)] {
+        let mut s = sprite_team(3);
+        indexed_marker(&mut s, None);
+        start(&mut s, 2, marked(target));
+        let r = if target == Target::SelfUnit {
+            s.max_actions = 2;
+            check(&s, &[2, 4], [2, 4])
+        } else {
+            check(&s, &[1, 2, 4, 0], [1, 2, 4, 0])
+        };
+        close(state(&r, UnitId(4)).max_hp, 1000. + index);
+    }
+}
+
+/// 每次施加都独立保存选人序号，生命上限直接显示各次序号之和。
+fn indexed_marker(s: &mut Scenario, chance: Option<Chance>) {
+    use battle_core::{
+        expression::{Expression, TargetContextField},
+        modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    };
+    s.mechanics.modifier_definitions.insert(
+        "marker".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::Independent,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::MaxHpFlat,
+                value: Expression::TargetContext {
+                    field: TargetContextField::TargetIndex,
+                },
+            }],
+        },
+    );
+    s.mechanics.status_rules.insert(
+        "marker".into(),
+        StatusRule {
+            kind: StatusKind::Buff,
+            dispellable: true,
+            chance,
+        },
+    );
+}
+
+#[test]
+fn repeated_marks_keep_each_draw_and_its_index() {
+    let mut s = pair();
+    indexed_marker(&mut s, None);
+    start(&mut s, 0, draw(3, marked(Target::ContextTarget)));
+    let r = check_seed(&s, 3, &[1, 0], [1, 0]);
+    let twice = state(&r, UnitId(0));
+    assert_eq!(twice.modifiers.len(), 2);
+    close(twice.max_hp, 1000. + 2. + 3.);
+    close(state(&r, UnitId(1)).max_hp, 1001.);
+}
+
+#[test]
+fn mark_callback_advances_in_a_new_batch_after_the_whole_selection() {
+    let mut s = team();
+    indexed_marker(&mut s, None);
+    start(
+        &mut s,
+        0,
+        selected(
+            TargetSelection::new(TargetSide::Friendly),
+            marked(Target::ContextTarget),
+        ),
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BuffApplied,
+            vec![Effect::ActImmediately],
+        )
+    });
+    check(&s, &[0, 1, 2], [0, 1, 2]);
+}
+
+#[test]
+fn rejected_owner_or_sprite_keeps_the_other_eligible_target_independent() {
+    for (target, ready) in [
+        (Target::SelfUnit, [4, 1, 0]),
+        (Target::OwnedMemosprite, [1, 2, 0]),
+    ] {
+        let mut s = sprite_team(3);
+        s.max_actions = 3;
+        let lock = restrict_turn(&mut s, "lock", Permission::ExternalAdvance, target, None);
+        start(&mut s, 2, lock);
+        indexed_marker(&mut s, None);
+        start(
+            &mut s,
+            0,
+            selected(
+                TargetSelection {
+                    order: TargetOrder::NextAction,
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                marked(Target::ContextTarget),
+            ),
+        );
+        let r = check(&s, &ready, ready);
+        // 选人时依次为 4、1、2、0。拒绝者保留原距离，其余人沿用各自的序号。
+        for (i, index) in [(4, 1.), (1, 2.), (2, 3.), (0, 4.)] {
+            let added = if ready.contains(&i) { index } else { 0. };
+            close(state(&r, UnitId(i)).max_hp, 1000. + added);
+        }
+    }
+}
+
+#[test]
+fn separate_effects_on_each_target_keep_their_own_registration_order() {
+    let mut s = team();
+    start(
+        &mut s,
+        0,
+        Effect::WithTargets {
+            selection: TargetSelection::new(TargetSide::Friendly),
+            effects: vec![
+                pull(Target::ContextTarget, 1.),
+                Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 1.,
+                },
+            ],
+        },
+    );
+    check(&s, &[2, 1, 0], [2, 1, 0]);
+}
+
+#[test]
+fn repeated_summon_axes_keep_their_own_order_unless_linked() {
+    let [slow, fast] = [0, 1].map(|i| EventId::Unit(UnitId(i)));
+    let helper = EventId::Axis("helper".into());
+    let all = |fraction| Effect::AdvanceAxes {
+        target: Target::ContextTarget,
+        fraction,
+        scope: AxisScope::All,
+    };
+    // 1 号抽到一次，0 号和它的召唤轴各提前两次。
+    for (effect, ready, turns) in [
+        (
+            all(1.),
+            vec![helper.clone(), fast.clone(), slow.clone()],
+            [1, 0],
+        ),
+        (all(0.5), vec![helper.clone(), slow.clone()], [0, 1]),
+        (
+            with_summons(Target::ContextTarget),
+            vec![fast, slow, helper],
+            [1, 0],
+        ),
+    ] {
+        let mut s = pair();
+        add_helper(&mut s, 0);
+        s.max_actions = 3;
+        start(&mut s, 0, draw(3, effect));
+        check_axes(&s, 3, &ready, turns);
+    }
+}
+
+#[test]
+fn repeated_marks_consume_one_probability_roll_per_draw() {
+    // 用相同种子逐次施加普通状态核对。种子 3 前三次均失败，第四次成功。
+    // 种子 8 前三次均成功，第四次失败。第四次选人分别选中 0 和 1。
+    for (seed, added, energy) in [(3, 0., 1.), (8, 3., 10.)] {
+        let mut s = pair();
+        indexed_marker(&mut s, Some(Chance::Fixed(0.5)));
+        start(&mut s, 0, draw(3, marked(Target::ContextTarget)));
+        start(
+            &mut s,
+            0,
+            draw(
+                1,
+                Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 10.,
+                },
+            ),
+        );
+        start(
+            &mut s,
+            1,
+            Effect::Chance {
+                chance: Chance::Fixed(0.5),
+                target: Target::SelfUnit,
+                effects: vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 1.,
+                }],
+            },
+        );
+        let r = check_seed(&s, seed, &[1, 0], [1, 0]);
+        for i in 0..2 {
+            close(state(&r, UnitId(i)).max_hp, 1000. + added);
+        }
+        close(state(&r, UnitId(1)).energy, energy);
     }
 }

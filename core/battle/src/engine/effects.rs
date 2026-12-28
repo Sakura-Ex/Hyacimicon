@@ -288,8 +288,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mut frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
-        let advance = advance::selected_advance(effects);
-        let mut batch = Vec::new();
+        let mut advance = advance::selected_advance(effects)
+            .map(|effect| self.advance_batch(effect))
+            .transpose()?;
         let saved = self.attack.guard_candidate;
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
@@ -297,10 +298,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if state.units[target.index()].alive() {
                 frame.target_index = index + 1;
                 state.with_target_scope(target, frame, |state| {
-                    if let Some(effect) = advance {
+                    if let Some(batch) = &mut advance {
                         state.effect_step(false, |s| {
-                            s.advance_recipient(actor, action, effect, target, &mut batch)
-                                .map(|_| ())
+                            s.advance_recipient(actor, action, target, frame.target_index, batch)
                         })
                     } else {
                         state.apply_effects(actor, action, effects)
@@ -309,10 +309,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Ok(())
         });
+        let result = result.and_then(|()| match advance {
+            Some(batch) => self.finish_advance_batch(actor, action, batch),
+            None => Ok(()),
+        });
         self.attack.guard_candidate = saved;
-        result?;
-        self.prioritize_advanced(batch);
-        Ok(())
+        result
     }
 
     /// 为新选中的目标建立独立序号。

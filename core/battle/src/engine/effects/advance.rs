@@ -9,6 +9,24 @@ pub(super) struct ReadyAxis {
     rank: usize,
 }
 
+/// 行动轴按第一次提前前的排期去重。状态按命中次数保留每次选人的上下文。
+pub(super) struct AdvanceBatch<'e> {
+    effect: &'e Effect,
+    axes: Vec<ReadyAxis>,
+    after: Option<ModifierId>,
+    marks: Vec<(UnitId, state::TargetFrame)>,
+}
+
+impl AdvanceBatch<'_> {
+    fn record(&mut self, position: Option<ReadyAxis>) {
+        if let Some(position) = position {
+            if !self.axes.iter().any(|p| p.axis == position.axis) {
+                self.axes.push(position);
+            }
+        }
+    }
+}
+
 /// 复合效果按原顺序逐个施放。一次选人仅执行一项拉条时，合并整份名单。
 pub(super) fn selected_advance(effects: &[Effect]) -> Option<&Effect> {
     let [effect] = effects else { return None };
@@ -17,11 +35,7 @@ pub(super) fn selected_advance(effects: &[Effect]) -> Option<&Effect> {
         | Effect::Advance { target, .. }
         | Effect::AdvanceByTurn { target, .. }
         | Effect::AdvanceAxes { target, .. }
-        | Effect::AdvanceWithSummons {
-            target,
-            after: None,
-            ..
-        } => *target,
+        | Effect::AdvanceWithSummons { target, .. } => *target,
         _ => return None,
     };
     (target == Target::ContextTarget).then_some(effect)
@@ -35,29 +49,47 @@ impl<F: DamageFormula> State<'_, F> {
         effect: &Effect,
         target: Target,
     ) -> Result<(), String> {
+        let mut batch = self.advance_batch(effect)?;
+        for (index, recipient) in self.targets(actor, action, target)?.enumerate() {
+            self.advance_recipient(actor, action, recipient, index + 1, &mut batch)?;
+        }
+        self.finish_advance_batch(actor, action, batch)
+    }
+
+    pub(super) fn advance_batch<'e>(&self, effect: &'e Effect) -> Result<AdvanceBatch<'e>, String> {
         let after = match effect {
             Effect::AdvanceWithSummons {
                 after: Some(name), ..
             } => Some(self.modifier_index.required(name)?),
             _ => None,
         };
-        let mut batch = Vec::new();
-        let mut marks = Vec::new();
-        for (index, recipient) in self.targets(actor, action, target)?.enumerate() {
-            if self.advance_recipient(actor, action, effect, recipient, &mut batch)? {
-                if let Some(id) = after {
-                    marks.push((index, recipient, id));
-                }
+        Ok(AdvanceBatch {
+            effect,
+            axes: Vec::new(),
+            after,
+            marks: Vec::new(),
+        })
+    }
+
+    /// 先登记整批顺序，再逐次施加状态。回调发起的拉条独立排在前面。
+    pub(super) fn finish_advance_batch(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        batch: AdvanceBatch<'_>,
+    ) -> Result<(), String> {
+        if matches!(batch.effect, Effect::AdvanceWithSummons { .. }) {
+            for entry in &batch.axes {
+                self.axes[entry.axis].remaining = 0.;
             }
         }
-        self.prioritize_advanced(batch);
-        // 先登记整批顺序，再按选人顺序施加状态。回调发起的下一次拉条可以排到前面。
-        for (index, recipient, id) in marks {
-            if !self.units[recipient.index()].alive() {
-                continue;
+        self.prioritize_advanced(batch.axes);
+        let Some(id) = batch.after else { return Ok(()) };
+        self.for_each_active(actor, batch.marks, |state, (recipient, frame)| {
+            if !state.units[recipient.index()].alive() {
+                return Ok(());
             }
-            let frame = self.selected_frame(target, self.bound_target, index + 1);
-            self.with_target_scope(recipient, frame, |state| {
+            state.with_target_scope(recipient, frame, |state| {
                 state.add_modifier(
                     actor,
                     action,
@@ -65,9 +97,8 @@ impl<F: DamageFormula> State<'_, F> {
                     &crate::expression::Expression::Constant { value: 1. },
                     Target::ContextTarget,
                 )
-            })?;
-        }
-        Ok(())
+            })
+        })
     }
 
     /// 记下拉条前的排期。同一时刻沿用原来的就绪组和登记顺序。
@@ -84,11 +115,9 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 后一次拉条整批插到队首。同一主人及其召唤物使用相同排序键。
     pub(super) fn prioritize_advanced(&mut self, mut batch: Vec<ReadyAxis>) {
+        batch.retain(|entry| self.axes[entry.axis].remaining == 0.);
         if batch.is_empty() {
             return;
-        }
-        for entry in &batch {
-            self.axes[entry.axis].remaining = 0.;
         }
         batch.sort_by(|a, b| a.wait.total_cmp(&b.wait).then(a.rank.cmp(&b.rank)));
         self.ready_group
@@ -102,14 +131,15 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        effect: &Effect,
         recipient: UnitId,
-        batch: &mut Vec<ReadyAxis>,
-    ) -> Result<bool, String> {
+        target_index: usize,
+        batch: &mut AdvanceBatch<'_>,
+    ) -> Result<(), String> {
+        let effect = batch.effect;
         match *effect {
             Effect::MakeTargetReady { .. } => {
                 if self.allows_advance(actor, Some(recipient)) {
-                    batch.extend(self.make_unit_ready(recipient)?);
+                    batch.record(self.make_unit_ready(recipient)?);
                 }
             }
             Effect::Advance { fraction, target }
@@ -119,7 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let next = matches!(effect, Effect::AdvanceNext { .. })
                         || (matches!(effect, Effect::AdvanceByTurn { .. })
                             && self.is_turn_axis(axis));
-                    batch.extend(self.shift_axis(
+                    batch.record(self.shift_axis(
                         actor,
                         action,
                         axis,
@@ -134,30 +164,39 @@ impl<F: DamageFormula> State<'_, F> {
             } => {
                 if scope != AxisScope::Summons {
                     if let Some(axis) = self.units[recipient.index()].axis {
-                        batch.extend(self.shift_axis(actor, action, axis, fraction, false, None)?);
+                        batch.record(self.shift_axis(actor, action, axis, fraction, false, None)?);
                     }
                 }
                 if scope != AxisScope::Primary {
                     for i in 0..self.summons.len() {
                         let axis = self.summons[i].axis;
                         if self.axes[axis].unit() == recipient && !self.axes[axis].dormant {
-                            batch.extend(
+                            batch.record(
                                 self.shift_axis(actor, action, axis, fraction, false, None)?,
                             );
                         }
                     }
                 }
             }
-            Effect::AdvanceWithSummons { ref excluded, .. } => {
-                if !excluded.contains(&self.units[recipient.index()].spec.rule_id)
-                    && self.allows_advance(actor, Some(recipient))
+            Effect::AdvanceWithSummons {
+                ref excluded,
+                target,
+                ..
+            } => {
+                if excluded.contains(&self.units[recipient.index()].spec.rule_id)
+                    || !self.allows_advance(actor, Some(recipient))
                 {
-                    return self.advance_with_summons(actor, recipient, batch);
+                    return Ok(());
+                }
+                let advanced = self.advance_with_summons(actor, recipient, batch)?;
+                if advanced && batch.after.is_some() {
+                    let frame = self.selected_frame(target, self.bound_target, target_index);
+                    batch.marks.push((recipient, frame));
                 }
             }
             _ => unreachable!("expected an action advance"),
         }
-        Ok(false)
+        Ok(())
     }
 
     /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
@@ -179,7 +218,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: UnitId,
         owner: UnitId,
-        batch: &mut Vec<ReadyAxis>,
+        batch: &mut AdvanceBatch<'_>,
     ) -> Result<bool, String> {
         let primary = self.units[owner.index()].axis;
         let summons = self
@@ -196,21 +235,24 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             };
             let unit = self.axes[axis].unit();
-            if !self.allows_advance(actor, Some(unit))
-                || batch.iter().any(|entry| entry.axis == axis)
-            {
+            if !self.allows_advance(actor, Some(unit)) {
                 continue;
             }
             self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
             includes_owner |= Some(axis) == primary;
-            batch.push(ReadyAxis {
-                axis,
-                ..*leader.get_or_insert(position)
-            });
+            if let Some(first) = leader {
+                // 忆灵可能已被单独选中。联动时改用领队排期，组内按主人、召唤物、忆灵排列。
+                batch.axes.retain(|entry| entry.axis != axis);
+                batch.axes.push(ReadyAxis { axis, ..first });
+            } else {
+                leader = Some(position);
+                batch.record(Some(position));
+            }
         }
         Ok(includes_owner)
     }
 
+    /// 每次命中都调整距离。正向提前返回本次调整前的排期，整批结束后再检查哪些轴到零。
     pub(super) fn shift_axis(
         &mut self,
         _actor: UnitId,
@@ -220,7 +262,7 @@ impl<F: DamageFormula> State<'_, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<Option<ReadyAxis>, String> {
-        let mut ready = None;
+        let mut position = None;
         if fraction < 0.
             && self.units[self.axes[axis].unit().index()]
                 .modifiers
@@ -239,13 +281,15 @@ impl<F: DamageFormula> State<'_, F> {
         } else if !self.is_turn_axis(axis) {
             let bar = &self.axes[axis];
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
+            let delayed = distance > bar.remaining;
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
-            if distance == 0. && fraction > 0. {
-                ready = self.ready_position(axis);
+            // 放回抽样可能多次提前才归零，第一次命中就要记下原排期。
+            if fraction > 0. {
+                position = self.ready_position(axis);
             }
             self.axes[axis].remaining = distance;
             // 被延后的单位离开就绪组，下次拉条时按新的排期排序。
-            if distance > 0. {
+            if delayed {
                 self.ready_group.retain(|&i| i != axis);
                 if let AxisKind::Normal(unit) = self.axes[axis].kind {
                     let remove: Vec<_> = self.units[unit.index()]
@@ -280,6 +324,6 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.axes[axis].remaining),
             None,
         );
-        Ok(ready)
+        Ok(position)
     }
 }

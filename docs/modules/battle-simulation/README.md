@@ -400,15 +400,17 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 按玩家提供的实测，零速单位显示 999 AV，时间推进与拉条均不改变其位置。999 只用于显示排序，实际等待超过 999 的单位仍排在其后。自然回合由 `inactive_turns` 控制，正速休眠单位仍可改变距离，禁止接受拉条另用 `Permission::ReceiveAdvance`。零速轴同时禁止拉条，两种限制在客户端是否独立配置尚待验证。
 
-证据来自 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。同一次群体拉条中，到零的单位按拉条前的预计行动顺序排队。原本同刻时先沿用就绪组顺序，再看行动轴登记顺序。先选人再对整份名单执行单项拉条也按一批处理。后一次拉到零的单位排到前一批之前，重复拉同一单位只保留一个位置。未到零的单位按新的等待时间排序。主人与召唤物联动时按组排列，主人先行动。见[群体拉条回归](../../../core/battle/tests/timeline/advance_order.rs)。
+行动条显示和选人依据 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。显示策略、同刻排序和群体拉条的批次顺序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
 
-显示策略、同刻排序和群体拉条的批次顺序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
+直接群拉和 `WithTargets` 选人后对 `ContextTarget` 执行单项拉条，都按一批处理。每条到零的行动轴只登记一次，按本批开始前的预计等待时间排列。同刻先沿用已有就绪组顺序，其余按行动轴登记顺序。放回抽样时每次命中都调整距离，未到零的轴按新的等待时间排序。后一次独立拉条到零的轴整批移到队首。见[群体拉条回归](../../../core/battle/tests/timeline/advance_order.rs)。
 
 ### 行动条变更来源
 
-`AdvanceWithSummons` 在拉条成功后给各主人施加 `after` 状态。直接选用 `ContextTarget` 时保留当前目标的序号和中心。重新选择多人时，`TargetIndex` 按新名单从 1 开始，返回外层后恢复之前的目标和序号。见[选人和拉条回归](../../../core/battle/tests/effects/target_parameters.rs)。
+`AdvanceWithSummons` 把同时归零的主人和召唤物排成一组，整组沿用主人的原排期。主人先行动，传统召唤物和忆灵依次跟随。先选中忆灵再选中主人也按此顺序处理。单独拉到零的忆灵按自己的排期入队。
 
-`Permission::ExternalAdvance` 拒绝其他单位发起的行动提前与立即就绪，保留本人提前。`ReceiveDelay` 拒绝行动延后。两者可以组合，解除后按当前距离继续结算。自然计时由原有时间轴权限控制。
+整批登记后，按选人顺序给每次成功拉到零的主目标施加 `after` 状态。随主人归零的忆灵在名单中也被直接选中时，按自己的选人序号获得状态。重复命中逐次判定状态概率，状态回调发起的拉条另算一批。直接引用 `ContextTarget` 时沿用当前目标的序号和中心。重新选人时，`TargetIndex` 按新名单从 1 开始，返回外层后恢复之前的目标和序号。见[选人和拉条回归](../../../core/battle/tests/effects/target_parameters.rs)。
+
+`Permission::ExternalAdvance` 拒绝其他单位发起的行动提前与立即就绪，保留本人提前。`ReceiveDelay` 拒绝行动延后。两者可以组合，解除后按当前距离继续结算。剩余距离实际增加时才移除带有 `RemoveOnDelay` 的状态。自然计时由原有时间轴权限控制。
 
 ### 终结技资源上限
 
