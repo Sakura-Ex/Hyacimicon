@@ -129,6 +129,32 @@ fn skipped_reads_and_self_values_leave_the_first_draw_for_reselection() {
 }
 
 #[test]
+fn skipped_damage_preserves_the_first_target_draw() {
+    let s = controlled_strike(vec![
+        Effect::AttackInstance {
+            effects: vec![Effect::DerivedDamage {
+                source: Target::SelfUnit,
+                amount: Expression::Constant { value: 0. },
+                final_formula: FinalFormulaType::ByBaseDamage,
+                target: Target::AbilityTarget,
+            }],
+        },
+        Effect::TrueDamage {
+            amount: Expression::Constant { value: 0. },
+            target: Target::AbilityTarget,
+        },
+        Effect::Detonate {
+            ratio: 0.,
+            element: None,
+            target: Target::AbilityTarget,
+        },
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    let report = run(&s, controlled_script(&[UnitId(2)]), 3).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(2), 100., false)]);
+}
+
+#[test]
 fn healer_reference_uses_the_same_draw_as_the_hit() {
     let mut s = controlled_strike(vec![
         Effect::HealBy {

@@ -413,6 +413,128 @@ fn controlled_joint(effects: Vec<Effect>) -> Scenario {
     s
 }
 
+fn controlled_derived_hit(partner: bool, source: Target, target: Target) -> Scenario {
+    let effects = vec![Effect::Conditional {
+        condition: Condition::Any {
+            conditions: vec![
+                Condition::HasSelectableEnemy,
+                Condition::IsNormalEnemy {
+                    target: Target::AbilityTarget,
+                },
+            ],
+        },
+        then_effects: vec![Effect::DerivedDamage {
+            source,
+            amount: Expression::Constant { value: 7. },
+            final_formula: FinalFormulaType::ByBaseDamage,
+            target,
+        }],
+        else_effects: vec![],
+    }];
+    let opening = if partner {
+        linked_to(UnitId(3), effects)
+    } else {
+        Effect::AttackInstance { effects }
+    };
+    let mut s = controlled_joint(vec![opening, damage(100., Target::EnemyRandomUniform)]);
+    // 槽 0 费用不足，只有施放者的动作表具备槽 1。
+    s.allies[0].actions.insert(
+        0,
+        Action {
+            sp_cost: 1,
+            ..action("locked", vec![damage(400., Target::AbilityTarget)])
+        },
+    );
+    s.mechanics
+        .battle_profiles
+        .insert(UnitId(3), BattleProfile::new(3, None, Element::Fire));
+    s
+}
+
+fn controlled_enemy_hp(s: &Scenario) -> [f64; 2] {
+    // 种子 3 的首次均匀抽取命中 2 号，第二次命中 1 号。
+    let r = simulate(s, 3).unwrap();
+    [state(&r, UnitId(1)).hp, state(&r, UnitId(2)).hp]
+}
+
+fn recall_at_attack_start(s: &mut Scenario) {
+    s.mechanics.triggers.push(Trigger {
+        uses: 1,
+        ..hook(
+            UnitId(0),
+            BattleEvent::AttackStart,
+            Some(UnitId(0)),
+            vec![Effect::DismissMemosprite { id: UnitId(3) }],
+        )
+    });
+}
+
+#[test]
+fn controlled_missing_derived_source_preserves_the_first_draw() {
+    let remaining = [false, true].map(|partner| {
+        let mut s = controlled_derived_hit(partner, Target::OwnedMemosprite, Target::AbilityTarget);
+        // 本人未召唤忆灵。搭档在场时，查的是搭档自己名下的忆灵。
+        if !partner {
+            s.mechanics
+                .triggers
+                .retain(|t| !matches!(t.effects.as_slice(), [Effect::SummonMemosprite { .. }]));
+        }
+        controlled_enemy_hp(&s)
+    });
+    assert_eq!(remaining, [[500., 900.]; 2]);
+}
+
+#[test]
+fn controlled_derived_hit_checks_the_source_after_attack_start() {
+    let mut s = controlled_derived_hit(false, Target::OwnedMemosprite, Target::AbilityTarget);
+    assert_eq!(controlled_enemy_hp(&s), [400., 993.]);
+    recall_at_attack_start(&mut s);
+    assert_eq!(controlled_enemy_hp(&s), [500., 900.]);
+}
+
+#[test]
+fn controlled_derived_source_can_read_the_primary_first() {
+    let mut s = controlled_derived_hit(true, Target::AbilityTarget, Target::ActionCaster);
+    s.mechanics
+        .battle_profiles
+        .insert(UnitId(2), BattleProfile::new(2, None, Element::Fire));
+    let r = simulate(&s, 3).unwrap();
+    close(state(&r, UnitId(0)).hp, 793.);
+    close(state(&r, UnitId(1)).hp, 400.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+}
+
+#[test]
+fn controlled_recalled_elation_panel_leaves_the_first_draw_for_the_next_hit() {
+    let mut s = controlled_joint(vec![
+        Effect::ElationDamageBy {
+            source: Target::OwnedMemosprite,
+            element: Element::Fire,
+            ratio: 1.,
+            target: Target::AbilityTarget,
+            additional: false,
+        },
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Elation,
+        ..action("show", vec![])
+    });
+    s.mechanics.aha_moment = Some(AhaMoment {
+        speed: 1.,
+        base_damage: 100.,
+        performers: vec![AhaPerformer {
+            owner: UnitId(0),
+            action: "show".into(),
+            promoted_action: None,
+            number: 1,
+        }],
+        ..Default::default()
+    });
+    recall_at_attack_start(&mut s);
+    assert_eq!(controlled_enemy_hp(&s), [500., 900.]);
+}
+
 #[test]
 fn controlled_partner_opens_before_the_random_hit() {
     let s = controlled_joint(vec![

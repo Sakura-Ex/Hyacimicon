@@ -809,6 +809,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     return Ok(());
                 };
+                self.bind_effect_primary(actor, action, target)?;
                 let attacker = if additional && source == Target::EventSource {
                     panel
                 } else {
@@ -1058,6 +1059,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         return Err("negative derived damage".into());
                     }
                     if base > 0. {
+                        self.bind_effect_primary(actor, action, target)?;
                         let snapshot = self.modifier_snapshot.take();
                         let summon = self.current_summon.take();
                         let result = self.with_damage_element(

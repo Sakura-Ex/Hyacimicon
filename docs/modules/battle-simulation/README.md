@@ -343,6 +343,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 条件、数值表达式和效果来源也可以首次读取主目标。按实际求值顺序选人，短路跳过的条件和未执行的效果保留随机记录。按接收者计算变量时，仍由施放者的动作槽确定主目标。事件回调和选招检查只读取已有绑定。参见[受控普攻取值测试](../../../core/battle/tests/diagnostics/recorded_random/controlled_reads.rs)。
 
+`DerivedDamage` 先找存活来源，再计算基础量。来源缺席或基础量为零时跳过受击者选择。`ElationDamageBy` 的面板提供者退场、`TrueDamage` 的伤害量为零或 `Detonate` 的倍率为零时也跳过这次选人。来源或表达式本身读取主目标时，仍按原施放者的动作槽绑定。参见[搭档先手与来源召回测试](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)。
+
 显式攻击以主目标命中开头时，攻击开始就能预告该目标。攻击组内先执行条件或概率效果时，按实际执行的分支选人。分支内已选敌时沿用该目标。跳过首击或首段只处理自身效果时，随机记录留给下一次实际抽取。顶层选人点按自身选择器自动结算，`Rescore` 重新评分，`Retain` 优先沿用仍合法的目标。固定种子和[严格回放测试](../../../core/battle/tests/diagnostics/recorded_random.rs)已用合成场景核对抽取顺序。
 
 `Mechanics::control_actions` 以控制状态 ID 登记一项无费用、无收益的普攻。状态由技能按现有命中、抵抗和驱散流程施加。选招前若持有者仍受异阵营存活来源控制，引擎为其随机选择一名其他同阵营目标。受控者占用动作与回合，施加者提供效果上下文，效果中可用 `ActionCaster` 读取受控者。独处时消耗行动并跳过攻击。控制消失后恢复常规选招。多项控制并存时先检查状态实例，再沿用原有主动补控的互妨规则。

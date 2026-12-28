@@ -295,15 +295,14 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
-    // 将单目标分支内联到效果循环，避免反复搬运短名单。多目标和抽取分别处理。
-    #[inline(always)]
-    pub(in crate::engine) fn targets(
+    /// 需要主目标时按当前动作选敌。借用其他伤害来源的效果在切换出手者前调用。
+    #[inline]
+    pub(in crate::engine) fn bind_effect_primary(
         &mut self,
         actor: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         target: Target,
-    ) -> Result<Targets, String> {
+    ) -> Result<(), String> {
         if self.controlled_opening_pending
             && self.event_depth == 0
             && matches!(
@@ -313,6 +312,19 @@ impl<F: DamageFormula> State<'_, F> {
         {
             self.bind_controlled_primary(actor, action)?;
         }
+        Ok(())
+    }
+
+    /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
+    // 将单目标分支内联到效果循环，避免反复搬运短名单。多目标和抽取分别处理。
+    #[inline(always)]
+    pub(in crate::engine) fn targets(
+        &mut self,
+        actor: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        self.bind_effect_primary(actor, action, target)?;
         let side = self.units[actor.index()].ally;
         let selected = match target {
             Target::ParticipantRoster => {
@@ -487,6 +499,16 @@ pub(super) fn uses_primary_now(effect: &Effect) -> bool {
         }
         _ => effect,
     };
+    // 来源或数值检查可能跳过取目标。选招仍分析这些效果，执行时等到实际读取。
+    if matches!(
+        current,
+        Effect::DerivedDamage { .. }
+            | Effect::ElationDamageBy { .. }
+            | Effect::TrueDamage { .. }
+            | Effect::Detonate { ratio: 0., .. }
+    ) {
+        return false;
+    }
     let mut targets = EnemyTargets::default();
     targets.visit(
         std::slice::from_ref(current),
