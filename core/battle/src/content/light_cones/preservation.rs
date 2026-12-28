@@ -1,0 +1,23 @@
+//! 存护光锥。
+use crate::light_cones::support::*;
+
+pub mod inherently_unjust_destiny;
+pub mod texture_of_memories;
+pub mod trend_of_the_universal_market;
+
+/// 织造命运之线。
+/// @cone 21039
+pub(in crate::light_cones) fn convert_defense_to_damage(
+    [_, defense_step, damage_per_step, damage_cap]: [f64; 4],
+) -> Option<Vec<ConeEffect>> {
+    Some(vec![passive(vec![live(
+        Attribute::DamageBonus,
+        cap(
+            scaled(
+                steps(total(Attribute::Defense), defense_step),
+                damage_per_step,
+            ),
+            damage_cap,
+        ),
+    )])])
+}

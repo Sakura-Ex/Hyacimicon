@@ -9,6 +9,8 @@ pub mod decision;
 pub mod diagnostics;
 pub mod engine;
 mod entries;
+#[path = "content/light_cones/mod.rs"]
+pub mod light_cones;
 pub mod mechanics;
 pub mod model;
 pub mod variables;

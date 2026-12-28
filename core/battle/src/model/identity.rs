@@ -8,6 +8,7 @@ macro_rules! unit_rule_fields {
         $visit!(
             map,
             battle_profiles,
+            equipped_light_cones,
             charge_sequences,
             combo_sequences,
             assist_skills,
