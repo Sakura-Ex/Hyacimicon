@@ -135,6 +135,164 @@ fn promotion(s: &mut Scenario) -> Effect {
     .unwrap()
 }
 
+const PROMOTION: &str = "cw/status/promoted";
+const SPRITE: UnitId = UnitId(3);
+
+fn promote(target: Target, stacks: u32) -> Effect {
+    Effect::AddModifier {
+        id: PROMOTION.into(),
+        target,
+        stacks: Expression::Constant {
+            value: f64::from(stacks),
+        },
+    }
+}
+
+fn guarded_stage(opening: Vec<Effect>) -> Scenario {
+    let mut s = stage();
+    s.allies[0].initial_hp = 900.;
+    s.mechanics.banger_guards.insert(HOLDER, guard());
+    promotion(&mut s);
+    s.mechanics
+        .register_trigger(Trigger::new(ALLY, BattleEvent::BattleStart, opening));
+    let balance = Expression::Field {
+        field: FieldValue::Banger,
+    };
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::BattleStart,
+        vec![
+            Effect::GainBanger { amount: 100. },
+            record("before", balance.clone()),
+        ],
+    ));
+    for event in [BattleEvent::ModifierRemoved, BattleEvent::MemospriteExit] {
+        s.mechanics.register_trigger(Trigger::new(
+            HOLDER,
+            event,
+            vec![record("after", balance.clone())],
+        ));
+    }
+    s.waves[0][0].actions = vec![action("hit", vec![damage(600., Target::EnemyLowestHp)])];
+    s
+}
+
+fn check_guard(s: &Scenario, after: Option<f64>, hp: f64) -> BattleResult {
+    let r = simulate(s, 42).unwrap();
+    close(read(&r, "before"), 80.);
+    let observed = state(&r, HOLDER).dynamic_values.get(&"after".into());
+    assert_eq!(observed.copied(), after);
+    // 40 点好活可抵挡 200。保留升格时可抵挡本次伤害的一半。
+    close(state(&r, HOLDER).hp, hp);
+    r
+}
+
+fn sprite_promotion(mode: StatusLinkMode) -> Scenario {
+    let mut s = guarded_stage(vec![
+        Effect::SummonMemosprite { id: SPRITE },
+        promote(Target::OwnedMemosprite, 1),
+    ]);
+    s.mechanics.memosprites.push(Memosprite {
+        owner: ALLY,
+        unit: unit(SPRITE, 1.),
+        position: BattlePosition::Beyond,
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    s.mechanics
+        .memosprite_status_links
+        .push(MemospriteStatusLink {
+            memosprite: SPRITE,
+            modifier: PROMOTION.into(),
+            direction: StatusLinkDirection::SpriteToOwner,
+            mode,
+        });
+    s
+}
+
+#[test]
+fn shared_promotion_removal_clamps_before_the_callback_and_hit() {
+    let mut s = sprite_promotion(StatusLinkMode::Shared);
+    s.mechanics.register_trigger(Trigger::new(
+        ALLY,
+        BattleEvent::BattleStart,
+        vec![Effect::RemoveModifier {
+            id: PROMOTION.into(),
+            target: Target::OwnedMemosprite,
+            from_any_source: true,
+        }],
+    ));
+    let r = check_guard(&s, Some(40.), 500.);
+    assert!(state(&r, ALLY).modifiers.is_empty());
+}
+
+#[test]
+fn rejected_promotion_source_change_withdraws_the_stale_mirror() {
+    use battle_core::modifiers::{Property, StackMode};
+    let mut s = sprite_promotion(StatusLinkMode::Shared);
+    let mark = s.mechanics.modifier_definitions.get_mut(PROMOTION).unwrap();
+    mark.stack_mode = StackMode::ReplaceGlobal;
+    let immunity = timed_status(
+        &mut s,
+        "immune",
+        StatusKind::Buff,
+        2,
+        &[Property::Immunity(StatusKind::Buff)],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(ALLY, BattleEvent::BattleStart, vec![immunity]));
+    // 忆灵以自己为新来源替换原件，主人拒绝新镜像。
+    s.mechanics.register_trigger(Trigger::new(
+        SPRITE,
+        BattleEvent::BattleStart,
+        vec![promote(Target::SelfUnit, 1)],
+    ));
+    let r = check_guard(&s, Some(40.), 500.);
+    assert_eq!(state(&r, SPRITE).modifiers[0].source, SPRITE.into());
+    assert!(state(&r, ALLY).modifiers.iter().all(|m| m.id != PROMOTION));
+}
+
+#[test]
+fn dismissing_the_sprite_withdraws_only_shared_promotion_before_exit() {
+    for (mode, balance, hp) in [
+        (StatusLinkMode::Shared, 40., 500.),
+        (StatusLinkMode::Copy, 80., 600.),
+    ] {
+        let mut s = sprite_promotion(mode);
+        s.mechanics.register_trigger(Trigger::new(
+            ALLY,
+            BattleEvent::BattleStart,
+            vec![Effect::DismissMemosprite { id: SPRITE }],
+        ));
+        let r = check_guard(&s, Some(balance), hp);
+        assert_eq!(
+            state(&r, ALLY).modifiers.is_empty(),
+            mode == StatusLinkMode::Shared
+        );
+    }
+}
+
+#[test]
+fn paying_with_the_last_promotion_stack_clamps_before_the_callback_and_hit() {
+    for (stacks, after, hp) in [(2, None, 600.), (1, Some(40.), 500.)] {
+        let mut s = guarded_stage(vec![promote(Target::SelfUnit, stacks)]);
+        s.max_actions = 2;
+        s.allies[1].stats.speed = 300.;
+        s.allies[1].actions[0].sp_cost = 1;
+        let mark = s.mechanics.modifier_definitions.get_mut(PROMOTION).unwrap();
+        mark.max_stacks = 2;
+        mark.lifetime.as_mut().unwrap().ticks = 3;
+        s.mechanics
+            .skill_point_substitutes
+            .insert(ALLY, PROMOTION.into());
+        let r = check_guard(&s, after, hp);
+        assert_eq!(state(&r, ALLY).modifiers.is_empty(), stacks == 1);
+    }
+}
+
 #[test]
 fn replacing_the_promotion_clamps_balances_before_the_removal_callback() {
     use battle_core::modifiers::StackMode;

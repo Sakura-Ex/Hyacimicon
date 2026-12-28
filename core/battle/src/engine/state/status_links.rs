@@ -71,7 +71,12 @@ impl<'a> ActiveLink<'a> {
             };
             if let Some(rule) = rule {
                 if state.block_incoming_status(instance.state.source, target, rule.kind)? {
-                    changed |= self.withdraw_stale_mirror(&mut state.units);
+                    if self.withdraw_stale_mirror(&mut state.units) {
+                        changed = true;
+                        if state.modifier_index.promotion == Some(self.key) {
+                            state.sync_banger_caps();
+                        }
+                    }
                     continue;
                 }
             }
@@ -200,6 +205,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn unbind_status_links(&mut self, sprite: UnitId) -> Result<(), String> {
         let mut refresh = None;
         let mut speed = false;
+        let mut promotion = false;
         self.status_links.retain(|link| {
             if link.sprite != sprite {
                 return true;
@@ -215,9 +221,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     refresh = Some(target);
                 }
                 speed |= link.definition.tracks_speed();
+                promotion |= self.modifier_index.promotion == Some(link.key);
             }
             false
         });
+        if promotion {
+            self.sync_banger_caps();
+        }
         if let Some(owner) = refresh {
             self.refresh_modified_hp(owner)?;
         }

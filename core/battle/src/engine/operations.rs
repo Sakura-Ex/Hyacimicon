@@ -267,6 +267,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
         if let Some(key) = exhausted {
+            if self.modifier_index.promotion == Some(key) {
+                self.sync_banger_caps();
+            }
             trace!(
                 self,
                 "modifier_removed",
