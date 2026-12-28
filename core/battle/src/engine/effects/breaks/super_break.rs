@@ -1,6 +1,6 @@
 //! 每段独立判断转化资格。普通来源逐段结算，攻击组来源保留到本组结束。
 use super::*;
-use crate::engine::state::{AttackBoundary, GroupSuperBreak, SuperBreakPart};
+use crate::engine::state::{AttackBoundary, GroupSuperBreak};
 
 /// 削韧段开始时的转化来源和攻击侧乘区。目标防御、易伤和破韧状态逐笔读取。
 pub(super) struct SuperBreakSnapshot {
@@ -22,11 +22,7 @@ pub(super) struct SuperBreakSnapshot {
 }
 
 // 面板影响逐击无视防御，但不是攻击组的分组键。
-fn accumulate(
-    parts: &mut Vec<SuperBreakPart>,
-    base_break_effect: f64,
-    base: f64,
-) -> Result<(), String> {
+fn accumulate(parts: &mut Vec<BreakPart>, base_break_effect: f64, base: f64) -> Result<(), String> {
     if base == 0. {
         return Ok(());
     }
@@ -36,7 +32,7 @@ fn accumulate(
     {
         part.base = finite(part.base + base, "group super break")?;
     } else {
-        parts.push(SuperBreakPart {
+        parts.push(BreakPart {
             base: finite(base, "group super break")?,
             base_break_effect,
         });
@@ -160,7 +156,7 @@ impl<F: DamageFormula> State<'_, F> {
                 });
                 &mut pending[index]
             };
-            let collect = |parts: &mut Vec<SuperBreakPart>, ratio| {
+            let collect = |parts: &mut Vec<BreakPart>, ratio| {
                 accumulate(parts, snapshot.base_break_effect, base * factor * ratio)
             };
             if snapshot.personal {
@@ -186,7 +182,7 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 action,
                 snapshot.element,
-                &[SuperBreakPart {
+                &[BreakPart {
                     base: finite(snapshot.base * ratio, "super break damage")?,
                     base_break_effect: snapshot.base_break_effect,
                 }],
@@ -203,7 +199,7 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
-        parts: &[SuperBreakPart],
+        parts: &[BreakPart],
         factor: f64,
     ) -> Result<(), String> {
         if !self.before_damage_roll(actor, victim, action, None, false)? {
@@ -217,9 +213,8 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 action,
                 element,
-                part.base,
+                *part,
                 BreakPhase::Super(factor),
-                part.base_break_effect,
             )?;
             amount = finite(amount + damage, "total super break damage")?;
         }

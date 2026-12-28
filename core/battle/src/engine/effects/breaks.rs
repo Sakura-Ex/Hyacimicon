@@ -2,7 +2,7 @@
 use super::*;
 use crate::engine::combat::BreakPhase;
 mod super_break;
-use crate::engine::state::ExoToughness;
+use crate::engine::state::{BreakPart, ExoToughness};
 use crate::modifiers::{
     ActiveModifier, BreakTick, Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit,
 };
@@ -402,9 +402,11 @@ impl<F: DamageFormula> State<'_, F> {
                         recipient,
                         action,
                         element,
-                        snapshot.immediate,
+                        BreakPart {
+                            base: snapshot.immediate,
+                            base_break_effect: p.break_effect,
+                        },
                         BreakPhase::Initial,
-                        p.break_effect,
                     )?;
                     Some((amount, snapshot))
                 } else {
@@ -508,9 +510,11 @@ impl<F: DamageFormula> State<'_, F> {
             victim,
             action,
             element,
-            finite(snapshot.immediate * ratio, "additional break damage")?,
+            BreakPart {
+                base: finite(snapshot.immediate * ratio, "additional break damage")?,
+                base_break_effect: profile.break_effect,
+            },
             BreakPhase::Additional,
-            profile.break_effect,
         )?;
         let (report, broken) = self.apply_damage(
             HitKind::Break,
@@ -839,9 +843,11 @@ impl<F: DamageFormula> State<'_, F> {
                 victim,
                 id.into(),
                 element,
-                base,
+                BreakPart {
+                    base,
+                    base_break_effect,
+                },
                 BreakPhase::Periodic,
-                base_break_effect,
             )?;
             if element.supports_dot()
                 && !self.before_dot_hit(actor.into(), victim, id.into(), None)?

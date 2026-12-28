@@ -10,17 +10,29 @@ pub(super) struct HitBonuses {
     pub defense_ignore: f64,
 }
 
+/// 当前一笔伤害匹配逐击加成时使用的类别和面板。
+pub(super) struct HitRuleInput {
+    pub kind: HitKind,
+    pub action: Option<ActionKind>,
+    pub alias: Option<AttackType>,
+    pub element: Option<Element>,
+    pub base_break_effect: f64,
+}
+
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn hit_bonuses(
         &self,
         actor: UnitId,
         victim: UnitId,
-        kind: HitKind,
-        action: Option<ActionKind>,
-        alias: Option<AttackType>,
-        element: Option<Element>,
-        base_break_effect: f64,
+        input: HitRuleInput,
     ) -> Result<HitBonuses, String> {
+        let HitRuleInput {
+            kind,
+            action,
+            alias,
+            element,
+            base_break_effect,
+        } = input;
         let source = &self.units[actor.index()];
         let mut result = HitBonuses::default();
         if !source.modifiers.tracks_hit_bonus {

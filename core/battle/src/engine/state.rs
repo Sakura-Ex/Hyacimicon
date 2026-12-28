@@ -79,9 +79,9 @@ pub(super) enum AttackBoundary {
     Manual,
 }
 
-/// 同一面板下可合并求值的超击破基础伤害。攻击组来源倍率已计入基础值。
+/// 同一面板下的击破基础伤害和击破特攻。攻击组超击破的来源倍率已计入基础值。
 #[derive(Clone, Copy)]
-pub(super) struct SuperBreakPart {
+pub(super) struct BreakPart {
     pub(super) base: f64,
     pub(super) base_break_effect: f64,
 }
@@ -92,9 +92,9 @@ pub(super) struct GroupSuperBreak {
     pub(super) victim: UnitId,
     pub(super) life: combat::DamageLife,
     pub(super) element: Element,
-    pub(super) skill: Vec<SuperBreakPart>,
-    pub(super) trace: Vec<SuperBreakPart>,
-    pub(super) team: Vec<(UnitId, Vec<SuperBreakPart>)>,
+    pub(super) skill: Vec<BreakPart>,
+    pub(super) trace: Vec<BreakPart>,
+    pub(super) team: Vec<(UnitId, Vec<BreakPart>)>,
 }
 
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。

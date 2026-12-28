@@ -543,11 +543,13 @@ impl<F: DamageFormula> State<'_, F> {
                         state.hit_bonuses(
                             actor,
                             victim,
-                            HitKind::Attack(attack_type),
-                            direct_action,
-                            regarded,
-                            state.damage_context.element,
-                            0.,
+                            hit::HitRuleInput {
+                                kind: HitKind::Attack(attack_type),
+                                action: direct_action,
+                                alias: regarded,
+                                element: state.damage_context.element,
+                                base_break_effect: 0.,
+                            },
                         )
                     })?;
                 let modifiers = &self.units[actor.index()].modifiers;
@@ -1228,11 +1230,14 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         action: crate::engine::EffectOrigin<'_>,
         element: Element,
-        base: f64,
+        input: state::BreakPart,
         phase: super::BreakPhase,
-        base_break_effect: f64,
     ) -> Result<f64, String> {
         use super::BreakPhase;
+        let state::BreakPart {
+            base,
+            base_break_effect,
+        } = input;
         // 初次击破随实际削韧公开，击破持续伤害还要等扣血前的回调通过。
         if matches!(phase, BreakPhase::Additional | BreakPhase::Super(_)) {
             self.reveal_weakness(victim, element);
@@ -1258,11 +1263,13 @@ impl<F: DamageFormula> State<'_, F> {
                 state.hit_bonuses(
                     actor,
                     victim,
-                    if periodic { HitKind::BreakDot } else { kind },
-                    None,
-                    None,
-                    Some(element),
-                    base_break_effect,
+                    hit::HitRuleInput {
+                        kind: if periodic { HitKind::BreakDot } else { kind },
+                        action: None,
+                        alias: None,
+                        element: Some(element),
+                        base_break_effect,
+                    },
                 )
             })?
             .defense_ignore;
