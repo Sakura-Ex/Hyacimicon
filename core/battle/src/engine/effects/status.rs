@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     dynamic_scope::DynamicScope,
     expression::Expression,
-    modifiers::{ModifierDefinition, ModifierInstance},
+    modifiers::{ModifierDefinition, ModifierInstance, RemovedModifier},
 };
 
 #[derive(Clone, Copy)]
@@ -13,24 +13,6 @@ enum Removal {
     Dots,
     /// 转移已排除治疗实例，互斥替换由调用方在写入后结算回能。
     LocalSerial(u64),
-}
-
-/// 在借用状态表期间记录来源。一次清理结束后才能派发会改写同一张表的回调。
-#[derive(Clone, Copy)]
-struct Removed {
-    key: ModifierId,
-    source: UnitId,
-    energy: u8,
-}
-
-impl Removed {
-    fn of(m: &ModifierInstance<'_>) -> Self {
-        Self {
-            key: m.state.id,
-            source: m.state.source,
-            energy: m.full_hp_energy(),
-        }
-    }
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -426,7 +408,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .map(|stats| std::sync::Arc::new((element, stats)))
                 })
                 .transpose()?;
-            let instance = self.effect_modifiers(recipient, summon).apply(
+            let (instance, global) = self.effect_modifiers(recipient, summon).apply(
                 key,
                 actor,
                 count as u32,
@@ -462,6 +444,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             #[cfg(feature = "diagnostics")]
             {
+                if global.is_some() {
+                    self.trace_modifier_change(
+                        "modifier_removed",
+                        actor,
+                        recipient,
+                        summon,
+                        id,
+                        None,
+                    );
+                }
                 self.trace_modifier_change(
                     "modifier_applied",
                     actor,
@@ -474,7 +466,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
-            self.finish_replacement(recipient, summon, displaced)?;
+            self.finish_replacement(recipient, summon, displaced.or(global))?;
             if summon.is_none()
                 && !entry.weaknesses.is_empty()
                 && self.listeners.observes(BattleEvent::WeaknessApplied)
@@ -760,7 +752,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: crate::modifiers::StackMode,
         recipient: UnitId,
         summon: Option<SummonId>,
-    ) -> Result<Option<Removed>, String> {
+    ) -> Result<Option<RemovedModifier>, String> {
         let crate::modifiers::StackMode::ReplaceGroup(group) = mode else {
             return Ok(None);
         };
@@ -771,7 +763,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(None);
         }
         let serial = old.serial;
-        let displaced = Removed::of(old);
+        let displaced = RemovedModifier::of(old);
         self.remove_instances(
             actor,
             Removal::LocalSerial(serial),
@@ -782,7 +774,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     // 满血回能可触发选人。先同步移除或替换后的速度和依赖速度的生命上限。
-    fn refund_removed_modifier(&mut self, recipient: UnitId, old: Removed) -> Result<(), String> {
+    fn refund_removed_modifier(
+        &mut self,
+        recipient: UnitId,
+        old: RemovedModifier,
+    ) -> Result<(), String> {
         if old.energy > 0 {
             self.sync_speeds()?;
             self.grant_full_hp_energy(recipient, old.key, old.energy)?;
@@ -790,11 +786,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn finish_replacement(
+    pub(super) fn finish_replacement(
         &mut self,
         recipient: UnitId,
         summon: Option<SummonId>,
-        displaced: Option<Removed>,
+        displaced: Option<RemovedModifier>,
     ) -> Result<(), String> {
         let Some(old) = displaced else { return Ok(()) };
         self.refund_removed_modifier(recipient, old)?;
@@ -878,7 +874,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .then(|| self.attached_mask(recipient));
             let mut changes = crate::entries::Entries::Empty;
             let record = |m: &ModifierInstance<'_>| {
-                let old = Removed::of(m);
+                let old = RemovedModifier::of(m);
                 if record_ids || (!deferred && old.energy > 0) {
                     changes.push(old);
                 }

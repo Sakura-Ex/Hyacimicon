@@ -44,6 +44,59 @@ fn scene(element: Element) -> Scenario {
     s
 }
 #[test]
+fn replacing_global_break_burn_reports_the_first_attacker_after_the_second_break() {
+    let (first, second, enemy) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = scenario(
+        vec![unit(first, 200.), unit(second, 180.)],
+        vec![vec![unit(enemy, 10.)]],
+    );
+    s.max_actions = 2;
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(enemy, 10.);
+    s.mechanics.max_toughness.insert(enemy, 10.);
+    s.mechanics.natural_weaknesses.insert(enemy, vec![Fire]);
+    s.allies[0].actions = vec![action("first", vec![hit(Fire, 0., 0.)])];
+    s.allies[1].actions = vec![action(
+        "again",
+        vec![
+            Effect::ExitBreakState {
+                target: Target::AllEnemies,
+            },
+            Effect::ResetToughness {
+                target: Target::AllEnemies,
+                value: ToughnessReset::Full,
+                forbid_when_empty: false,
+                skip_team_lock: false,
+            },
+            hit(Fire, 0., 0.),
+        ],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(enemy.into()),
+        ..Trigger::new(
+            first,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Conditional {
+                condition: Condition::RemovedModifier {
+                    id: "break/burn".into(),
+                },
+                then_effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::EventSource,
+                }],
+                else_effects: vec![],
+            }],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let statuses = &state(&r, enemy).modifiers;
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0].source, second.into());
+    close(state(&r, first).energy, 1.);
+    close(state(&r, second).energy, 0.);
+}
+
+#[test]
 fn before_damage_can_finish_or_prevent_the_pending_break() {
     let enemy = UnitId(1);
     for (effect, broken, gauge, breaks) in [

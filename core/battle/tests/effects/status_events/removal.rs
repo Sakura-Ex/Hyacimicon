@@ -162,6 +162,130 @@ fn replacing_group_observes_the_successor_and_refresh_skips_removal() {
 }
 
 #[test]
+fn replacing_global_source_reports_the_old_caster_once_and_exposes_the_new_status() {
+    let (hero, enemy) = (UnitId(0), UnitId(1));
+    for (mode, removals) in [
+        (StackMode::ReplaceGlobal, 1.),
+        (StackMode::ReplaceGroup(7), 1.),
+        (StackMode::AddGlobal, 0.),
+    ] {
+        let mut s = scene();
+        let first = timed_status(
+            &mut s,
+            "global",
+            StatusKind::Debuff,
+            2,
+            &[],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let id = "cw/status/global";
+        s.mechanics
+            .modifier_definitions
+            .get_mut(id)
+            .unwrap()
+            .stack_mode = mode;
+        s.mechanics.register_trigger(Trigger::new(
+            enemy,
+            BattleEvent::BattleStart,
+            vec![first.clone(), first],
+        ));
+        let change = Effect::AddModifier {
+            id: id.into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::AllEnemies,
+        };
+        s.allies[0].actions = vec![action("switch", vec![change.clone(), change])];
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(enemy.into()),
+            ..Trigger::new(
+                hero,
+                BattleEvent::ModifierRemoved,
+                vec![
+                    count(1.),
+                    Effect::Conditional {
+                        condition: Condition::HasModifier {
+                            id: id.into(),
+                            target: Target::EventTarget,
+                        },
+                        then_effects: vec![Effect::Energy {
+                            amount: 2.,
+                            target: Target::EventSource,
+                        }],
+                        else_effects: vec![],
+                    },
+                ],
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, hero).energy, removals);
+        let target = state(&r, enemy);
+        close(target.energy, 2. * removals);
+        assert_eq!(target.modifiers.len(), 1);
+        assert_eq!(target.modifiers[0].source, hero.into());
+    }
+}
+
+#[test]
+fn replacing_global_healing_refunds_each_displaced_source_and_keeps_reapplication() {
+    let (hero, enemy) = (UnitId(0), UnitId(1));
+    let mut s = scene();
+    s.waves[0][0].stats.speed = 200.;
+    let first = timed_status(
+        &mut s,
+        "regen",
+        StatusKind::Buff,
+        2,
+        &[Property::LimitedHealingOnHit {
+            hits: 1,
+            full_hp_energy: 5,
+        }],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    let id = "cw/status/regen";
+    s.mechanics
+        .modifier_definitions
+        .get_mut(id)
+        .unwrap()
+        .stack_mode = StackMode::ReplaceGlobal;
+    s.mechanics.register_trigger(Trigger::new(
+        hero,
+        BattleEvent::BattleStart,
+        vec![first.clone()],
+    ));
+    s.waves[0][0].actions = vec![action(
+        "switch",
+        vec![Effect::AddModifier {
+            id: id.into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::AllEnemies,
+        }],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(hero, BattleEvent::ModifierRemoved, vec![first])
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        hero,
+        BattleEvent::ModifierRemoved,
+        vec![Effect::Energy {
+            amount: 1.,
+            target: Target::EventSource,
+        }],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    let holder = state(&r, hero);
+    // 两次替换各给满血持有者 5 点，原施加者各收到一次移除通知。
+    close(holder.energy, 11.);
+    close(state(&r, enemy).energy, 1.);
+    assert_eq!(holder.modifiers.len(), 1);
+    assert_eq!(holder.modifiers[0].source, hero.into());
+}
+
+#[test]
 fn source_expiration_removes_the_entire_batch_before_reactions() {
     let mut s = scenario(
         vec![unit(UnitId(0), 1.), unit(UnitId(1), 1.)],

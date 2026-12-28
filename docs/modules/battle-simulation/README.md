@@ -438,7 +438,7 @@ MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高�
 
 `BattleEvent::ModifierRemoved` 每个实际移除的单位状态实例通知一次。主体和 `EventTarget` 是原持有者，`EventSource` 是原施加者。按原状态 ID 用 `Condition::RemovedModifier`，按互斥组用 `Condition::RemovedModifierGroup`。免疫、空移除、刷新和加层都跳过通知。独立召唤轴和跟随原件的共享镜像沿用各自的寿命处理。
 
-显式移除按目标和状态结算。普攻使用 `skill_point_substitutes` 抵扣战技点时，消耗最后一层会在结清费用后触发一次 `ModifierRemoved`。仍有剩余层数时保留实例。替换和转移先装好新实例，原持有者的移除回调可以立即读取新状态。自然到期先结清同一时点的状态、链接和监听寿命。换阶段清理时先更新同批面板。回调重新施加的状态有独立的实例号。消耗同源群体保护时，先登记受保护的持有者并清除本组旧实例，再按持有者顺序派发移除事件。回调重新施加的保护保留。
+显式移除按目标和状态结算。普攻使用 `skill_point_substitutes` 抵扣战技点时，消耗最后一层会在结清费用后触发一次 `ModifierRemoved`。仍有剩余层数时保留实例。替换和转移先装好新实例，原持有者的移除回调可以立即读取新状态。普通状态和击破状态使用 `ReplaceGlobal` 时，换来源会按旧来源通知一次，并按旧实例结算满血回能。同源刷新和 `AddGlobal` 换源叠层均跳过移除通知。见[状态替换测试](../../../core/battle/tests/effects/status_events/removal.rs)和[击破换源测试](../../../core/battle/tests/combat/elemental_break.rs)。自然到期先结清同一时点的状态、链接和监听寿命。换阶段清理时先更新同批面板。回调重新施加的状态有独立的实例号。消耗同源群体保护时，先登记受保护的持有者并清除本组旧实例，再按持有者顺序派发移除事件。回调重新施加的保护保留。
 
 接收者抵抗同源控制刷新后，计时同步保留已接收的层数。`AddModifierStacks` 按原件的实例号同步实际增加的层数。指定来源加层时，其他来源的层数保持不变。对所有来源加层时，各原件分别计算上限，满层的原件跳过。下次刷新成功时，接收者再取得原件的完整层数。见[共享控制加层测试](../../../core/battle/tests/effects/status_events/entry.rs)。
 

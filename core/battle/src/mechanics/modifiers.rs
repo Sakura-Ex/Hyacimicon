@@ -708,6 +708,24 @@ pub(crate) struct ActiveModifier {
     pub(crate) remaining_ticks: Option<u32>,
 }
 
+/// 在借用状态表期间记录来源。一次清理结束后才能派发会改写同一张表的回调。
+#[derive(Clone, Copy)]
+pub(crate) struct RemovedModifier {
+    pub(crate) key: ModifierId,
+    pub(crate) source: UnitId,
+    pub(crate) energy: u8,
+}
+
+impl RemovedModifier {
+    pub(crate) fn of(m: &ModifierInstance<'_>) -> Self {
+        Self {
+            key: m.state.id,
+            source: m.state.source,
+            energy: m.full_hp_energy(),
+        }
+    }
+}
+
 /// 单次直接加层中，原持有者的一个实例在上限内实际增加的层数。
 #[derive(Clone, Copy)]
 pub(crate) struct StackGain {
@@ -1140,7 +1158,7 @@ impl<'a> ModifierBook<'a> {
         }
     }
 
-    /// 按 ID、来源和叠层规则施加状态，返回本次写入的实例以绑定持续效果。
+    /// 返回写入的实例和被跨来源全局替换的旧状态。调用方在绑定快照、同步面板后通知监听器。
     pub fn apply(
         &mut self,
         id: ModifierId,
@@ -1149,13 +1167,20 @@ impl<'a> ModifierBook<'a> {
         definition: &'a ModifierDefinition,
         values: ModifierValues,
         dot: Option<DotSnapshot>,
-    ) -> &mut ModifierInstance<'a> {
+    ) -> (&mut ModifierInstance<'a>, Option<RemovedModifier>) {
         let position = self.instances.iter().position(|m| {
             definition.stack_mode != StackMode::Independent
                 && m.state.id == id
                 && m.link.is_none()
                 && (definition.stack_mode.global() || m.state.source == source)
         });
+        // 原位替换保留状态顺序和生命上限。全局叠层换源仍按加层处理。
+        let displaced = position
+            .map(|i| &self.instances[i])
+            .filter(|m| {
+                definition.stack_mode == StackMode::ReplaceGlobal && m.state.source != source
+            })
+            .map(RemovedModifier::of);
         let stacks = position
             .filter(|_| definition.stack_mode.accumulates())
             .map_or(stacks, |i| {
@@ -1200,7 +1225,7 @@ impl<'a> ModifierBook<'a> {
         };
         let index = position.unwrap_or(self.instances.len());
         self.install(position, instance);
-        &mut self.instances[index]
+        (&mut self.instances[index], displaced)
     }
 
     pub(crate) fn install(
@@ -1811,7 +1836,7 @@ mod tests {
         });
         let mut book = ModifierBook::default();
         let id = ModifierId(0);
-        let first = book.apply(
+        let (first, _) = book.apply(
             id,
             UnitId(0),
             2,
@@ -1821,7 +1846,7 @@ mod tests {
         );
         first.state.remaining_ticks = Some(1);
         let first_serial = first.serial;
-        let second = book.apply(
+        let (second, displaced) = book.apply(
             id,
             UnitId(1),
             2,
@@ -1829,6 +1854,7 @@ mod tests {
             ModifierValues::One((property, 0.5)),
             None,
         );
+        assert!(displaced.is_none());
         assert_eq!(second.state.source, UnitId(1));
         assert_eq!(second.state.stacks, 4);
         assert_eq!(second.state.remaining_ticks, Some(3));
@@ -1836,7 +1862,7 @@ mod tests {
         let second_serial = second.serial;
         assert_eq!(book.instances.len(), 1);
         assert_eq!(book.delta(property)?, 2.);
-        let third = book.apply(
+        let (third, _) = book.apply(
             id,
             UnitId(1),
             3,
@@ -1902,18 +1928,16 @@ mod tests {
         let other = definition(Property::InsertDamageBonus);
         let id = ModifierId(0);
         let mut from = ModifierBook::default();
-        let instance = from
-            .apply(
-                id,
-                UnitId(0),
-                2,
-                &bonus,
-                ModifierValues::One((property, 0.25)),
-                None,
-            )
-            .clone();
+        let (instance, _) = from.apply(
+            id,
+            UnitId(0),
+            2,
+            &bonus,
+            ModifierValues::One((property, 0.25)),
+            None,
+        );
         let mut to = ModifierBook::default();
-        to.install(None, instance);
+        to.install(None, instance.clone());
         to.apply(
             ModifierId(1),
             UnitId(1),

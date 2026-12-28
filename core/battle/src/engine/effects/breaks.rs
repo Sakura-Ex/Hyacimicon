@@ -717,7 +717,8 @@ impl<F: DamageFormula> State<'_, F> {
             self.prepare_speed(victim, false)?;
         }
         let book = &mut self.units[victim.index()].modifiers;
-        let instance = book.apply(key, actor, s.stacks, definition(element), values, None);
+        let (instance, displaced) =
+            book.apply(key, actor, s.stacks, definition(element), values, None);
         let _stacks = instance.state.stacks;
         book.attach_break_tick(
             key,
@@ -735,6 +736,18 @@ impl<F: DamageFormula> State<'_, F> {
         if element == Element::Imaginary {
             self.sync_speeds()?;
         }
+        #[cfg(feature = "diagnostics")]
+        if displaced.is_some() {
+            trace!(
+                self,
+                "modifier_removed",
+                actor,
+                Some(victim),
+                Some(id),
+                None,
+                None
+            );
+        }
         trace!(
             self,
             "break_status",
@@ -744,6 +757,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(f64::from(_stacks)),
             None
         );
+        self.finish_replacement(victim, None, displaced)?;
         self.dispatch_status(
             BattleEvent::DebuffApplied,
             actor,

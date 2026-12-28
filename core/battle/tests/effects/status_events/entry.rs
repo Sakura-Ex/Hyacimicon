@@ -239,6 +239,38 @@ fn global_control_scene(first_source: UnitId) -> Scenario {
 }
 
 #[test]
+fn replacing_global_control_notifies_only_for_the_original_even_when_a_mirror_resists() {
+    for (mode, expected) in [(StackMode::ReplaceGlobal, 1.), (StackMode::AddGlobal, 0.)] {
+        let mut s = global_control_scene(OWNER);
+        s.mechanics
+            .modifier_definitions
+            .get_mut(CONTROL)
+            .unwrap()
+            .stack_mode = mode;
+        s.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Conditional {
+                condition: Condition::RemovedModifier { id: CONTROL.into() },
+                then_effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::EventSource,
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        let result = simulate(&s, 1).unwrap();
+        close(state(&result, OWNER).energy, expected);
+        assert!(state(&result, SPRITE).modifiers.is_empty());
+        for id in [OWNER, UnitId(3)] {
+            let holder = state(&result, id);
+            assert_eq!(holder.modifiers.len(), 1);
+            assert_eq!(holder.modifiers[0].source, ENEMY.into());
+        }
+    }
+}
+
+#[test]
 fn resisted_source_change_withdraws_the_shared_control_but_keeps_the_copy() {
     for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
         let mut s = global_control_scene(OWNER);
