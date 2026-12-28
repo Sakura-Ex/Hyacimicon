@@ -247,6 +247,9 @@ pub enum Property {
     BlockDamageExcludeDot,
     /// 持有者造成的超击破伤害提高，同类加算。
     SuperBreakBonus,
+    /// 仅按持有者的生命白值加算，要求显式提供 Mechanics.base_hp。
+    /// 继承部分跟随各自的快照或动态继承规则，不能再次计入白值。
+    BaseHpRatio,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
     /// 对加算后的生命上限整体放大，同类比例相加，随其他生命增益实时更新。
@@ -603,6 +606,7 @@ impl ModifierDefinition {
             matches!(
                 p.property,
                 Property::MaxHpRatio
+                    | Property::BaseHpRatio
                     | Property::MaxHpMultiplier
                     | Property::MaxHpRatioAboveSpeed { .. }
                     | Property::MaxHpFlat
@@ -946,6 +950,7 @@ impl PropertyGroup {
                 Self::BreakDamage
             }
             MaxHpRatio
+            | BaseHpRatio
             | MaxHpRatioAboveSpeed { .. }
             | MaxHpMultiplier
             | MaxHpFlat

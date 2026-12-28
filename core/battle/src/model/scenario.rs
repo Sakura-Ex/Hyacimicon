@@ -689,6 +689,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub base_attack: std::collections::BTreeMap<UnitId, f64>,
+    /// 单位自身的生命白值。忆灵仅填独立部分，不含从主人继承的生命。
+    /// 只有 BaseHpRatio 需要此输入。纯继承的忆灵显式填零。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub base_hp: std::collections::BTreeMap<UnitId, f64>,
     /// 速度增幅的计算基数。入场速度仍使用 Stats.speed。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1318,6 +1325,7 @@ impl Default for Mechanics {
             death_guards: Default::default(),
             heal_first_death_guards: Default::default(),
             base_attack: Default::default(),
+            base_hp: Default::default(),
             base_speed: Default::default(),
             base_defense: Default::default(),
             target_scores: Default::default(),

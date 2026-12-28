@@ -358,6 +358,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) health: crate::expression::HealthValues,
     /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
     hp_basis: f64,
+    base_hp: Option<f64>,
     converted_hp: f64,
     /// 当前阶段已占据的生命上限比例，按运行实例保存。
     pub(super) occupied_hp: f64,
@@ -522,6 +523,7 @@ impl<'a> CombatUnit<'a> {
             .unwrap_or(0.);
         Self {
             form_owner: None,
+            base_hp: mechanics.base_hp.get(&spec.rule_id).copied(),
             hp_basis: spec.stats.max_hp,
             converted_hp: 0.,
             phase: 1,
@@ -603,6 +605,15 @@ impl<'a> CombatUnit<'a> {
             initial * (1.0 + ratio) + flat
         } else {
             base + initial * ratio + flat
+        };
+        let base_ratio = self.modifiers.delta(Property::BaseHpRatio)?;
+        let maximum = if base_ratio == 0. {
+            maximum
+        } else {
+            let white = self
+                .base_hp
+                .ok_or_else(|| format!("missing base_hp for {:?}", self.spec.rule_id))?;
+            maximum + white * base_ratio
         };
         let maximum = maximum * (1. + self.modifiers.delta(Property::MaxHpMultiplier)?);
         let maximum = finite(maximum, "modified max HP")?;
@@ -1131,6 +1142,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if let Some(chance) = rule.chance {
                 chance.validate()?;
+            }
+        }
+        for (id, hp) in &s.mechanics.base_hp {
+            if !hp.is_finite() || *hp < 0. {
+                return Err(format!("base_hp for {id:?} must be finite and nonnegative"));
             }
         }
         for (id, attack) in &s.mechanics.base_attack {

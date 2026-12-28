@@ -406,3 +406,42 @@ fn shield_bonus_follows_the_last_layer_from_the_same_live_provider() {
         close(recipient.shield, 12.);
     }
 }
+
+#[test]
+fn base_hp_ratio_keeps_entry_health_and_white_health_separate() {
+    let hero = UnitId(0);
+    let mut s = scenario(vec![unit(hero, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.modifier_definitions.insert(
+        "health".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![
+                PropertyChange {
+                    property: Property::BaseHpRatio,
+                    value: constant(0.2),
+                },
+                PropertyChange {
+                    property: Property::MaxHpRatio,
+                    value: constant(0.1),
+                },
+            ],
+        },
+    );
+    s.allies[0].actions[0].effects = vec![Effect::AddModifier {
+        id: "health".into(),
+        target: Target::SelfUnit,
+        stacks: constant(1.),
+    }];
+    assert!(simulate(&s, 1).unwrap_err().contains("base_hp"));
+    for invalid in [-1., f64::NAN, f64::INFINITY] {
+        s.mechanics.base_hp.insert(hero, invalid);
+        assert!(simulate(&s, 1).unwrap_err().contains("base_hp"));
+    }
+    s.mechanics.base_hp.insert(hero, 400.);
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, hero).max_hp, 1000. * 1.1 + 400. * 0.2);
+    close(state(&result, hero).hp, 1000.);
+}
