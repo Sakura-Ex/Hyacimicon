@@ -276,7 +276,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         );
         if inserted {
             if mode != CastMode::FreeUltimate {
-                let paid = self.state.pay(actor, skill, mode);
+                let paid = self.state.pay(actor, skill, mode)?;
                 mode = if request.kind == RequestKind::ExtraTurn {
                     CastMode::ExtraTurn(Some(paid))
                 } else {

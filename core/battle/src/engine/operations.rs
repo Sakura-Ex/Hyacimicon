@@ -235,14 +235,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 调用前已确认可支付。保留实付值供行动开始后的资源事件使用。
-    pub(super) fn pay(&mut self, actor: UnitId, action: &Action, mode: CastMode) -> u8 {
+    pub(super) fn pay(
+        &mut self,
+        actor: UnitId,
+        action: &Action,
+        mode: CastMode,
+    ) -> Result<u8, String> {
         let (spent, substitute) = self.sp_payment(actor, action, mode);
+        let mut exhausted = None;
         if let Some(index) = substitute {
-            let instances = &mut self.units[actor.index()].modifiers.instances;
+            let book = &mut self.units[actor.index()].modifiers;
+            let instances = &mut book.instances;
             let remaining = instances[index].state.stacks - u32::from(action.sp_cost - spent);
             instances[index].state.stacks = remaining;
             if remaining == 0 {
-                instances.remove(index);
+                // 建场时已排除属性、弱点和状态链接。独立叠层只消费选中的实例。
+                let marker = &instances[index];
+                exhausted = Some(marker.state.id);
+                let serial = marker.serial;
+                book.remove_local(serial, |_| {});
             }
             trace!(
                 self,
@@ -263,7 +274,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if action.kind == ActionKind::Ultimate {
             if let Some(balance) = &mut self.units[actor.index()].ultimate_resource {
                 let Some(_cost) = balance.spend() else {
-                    return spent;
+                    return Ok(spent);
                 };
                 trace!(
                     self,
@@ -274,7 +285,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(_cost),
                     None
                 );
-                return spent;
+                return Ok(spent);
             }
         }
         self.units[actor.index()].energy -= action.energy_cost;
@@ -287,7 +298,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(action.energy_cost),
             None,
         );
-        spent
+        // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
+        if let Some(key) = exhausted {
+            trace!(
+                self,
+                "modifier_removed",
+                actor,
+                Some(actor),
+                Some(self.modifier_index[key].name),
+                None,
+                None
+            );
+            self.notify_modifier_removed(actor, key, actor)?;
+        }
+        Ok(spent)
     }
 
     /// Queue an insertion, deduplicating ultimates and like-for-like counters.
@@ -1582,7 +1606,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let spent = match mode {
             CastMode::Prepaid(points) | CastMode::ExtraTurn(Some(points)) => points,
             CastMode::FreeUltimate | CastMode::Controlled(_) => 0,
-            _ => self.pay(actor, action, mode),
+            _ => self.pay(actor, action, mode)?,
         };
         if let Some(active) = &mut self.current_action {
             active.spent_sp = spent > 0;

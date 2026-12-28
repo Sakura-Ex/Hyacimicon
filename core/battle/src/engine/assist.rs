@@ -130,7 +130,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         // 交权者回能可触发扣费或消耗替代资源的监听。沿用确认助战时的费用和付款记录。
-        let paid = self.pay(owner, action, CastMode::Normal);
+        let paid = self.pay(owner, action, CastMode::Normal)?;
         if user != owner && rule.user_energy != 0. {
             self.change_energy(
                 owner,

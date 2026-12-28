@@ -17,6 +17,69 @@ fn prepared() -> Scenario {
 }
 
 #[test]
+fn spending_the_last_substitute_notifies_once_after_payment_and_preserves_reapplication() {
+    for stacks in [1, 2] {
+        let mut s = prepared();
+        let owner = UnitId(0);
+        s.allies[0].initial_energy = 100.;
+        s.allies[0].actions[0].energy_cost = 10.;
+        s.allies[0].actions[0].sp_cost = 1;
+        let token = timed_status(
+            &mut s,
+            "token",
+            StatusKind::Buff,
+            3,
+            &[],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let key = "cw/status/token";
+        let definition = s.mechanics.modifier_definitions.get_mut(key).unwrap();
+        definition.stack_mode = StackMode::ReplaceGroup(7);
+        definition.max_stacks = 2;
+        s.mechanics
+            .skill_point_substitutes
+            .insert(owner, key.into());
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: key.into(),
+                target: Target::SelfUnit,
+                stacks: Expression::Constant {
+                    value: f64::from(stacks),
+                },
+            }],
+        ));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(owner.into()),
+            ..Trigger::new(
+                owner,
+                BattleEvent::ModifierRemoved,
+                vec![Effect::Conditional {
+                    condition: Condition::RemovedModifierGroup { group: 7 },
+                    then_effects: vec![
+                        Effect::Energy {
+                            amount: 1.,
+                            target: Target::SelfUnit,
+                        },
+                        token,
+                    ],
+                    else_effects: vec![],
+                }],
+            )
+        });
+        let result = simulate(&s, 7).unwrap();
+        assert_eq!(result.outcome, Outcome::Victory);
+        let actor = state(&result, owner);
+        close(actor.energy, if stacks == 1 { 91. } else { 90. });
+        assert_eq!(actor.modifiers.len(), 1);
+        assert_eq!(actor.modifiers[0].stacks, 1);
+    }
+}
+
+#[test]
 fn prepared_input_executes_through_the_production_api() {
     let input = prepared();
     let result = simulate(&input, 7).unwrap();
