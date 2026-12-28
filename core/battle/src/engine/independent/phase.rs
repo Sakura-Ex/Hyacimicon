@@ -329,6 +329,20 @@ impl<F: DamageFormula> State<'_, F> {
         self.pending.cancel_phase(i);
         self.apply_phase(i, active)
     }
+    /// 换波撤销排队的切换。若最后一名成员已经退出，同步阶段开关并停表，
+    /// 保留已派发的退出通知，让新波次第一次计数生效。
+    pub(in crate::engine) fn discard_phase_request(&mut self, i: usize) {
+        let phase = &self.independents.phases[i];
+        if phase.active
+            && !self
+                .members(i, &self.input.mechanics.shared_phases[&phase.name])
+                .iter()
+                .any(|m| self.units[m.index()].modifiers.contains(phase.active_mark))
+        {
+            self.set_phase(i, false);
+        }
+    }
+
     pub(in crate::engine) fn switch_phase(&mut self, i: usize) -> Result<(), String> {
         self.apply_phase(i, !self.independents.phases[i].active)
     }

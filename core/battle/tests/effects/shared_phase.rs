@@ -795,3 +795,47 @@ fn next_qualifying_attack_can_request_a_phase_again_after_wave_change() {
         }
     }
 }
+
+#[test]
+fn all_members_exiting_on_clear_allows_the_first_gain_of_the_next_wave() {
+    let lead = UnitId(0);
+    for threshold in [1, 2] {
+        for av in [101., 201.] {
+            let mut s = scene();
+            let phase = s.mechanics.shared_phases.get_mut("shared").unwrap();
+            phase.enemy = false;
+            phase.threshold = threshold;
+            phase.gain = BattleEvent::AttackStart;
+            phase.speed = Some(20.);
+            phase.exit = Some(BattleEvent::AfterAttack);
+            s.mechanics.phase_members = [(lead, vec!["shared".into()])].into();
+            s.allies[0].stats.speed = 100.;
+            s.allies[0].actions = vec![action("hit", vec![damage(10., Target::AllEnemies)])];
+            s.waves = vec![vec![unit(UnitId(1), 1.)], vec![unit(UnitId(2), 1.)]];
+            s.waves[0][0].initial_hp = 5.;
+            s.max_av = av;
+            // 首次施放时仍在阶段内。清场前最后一名成员已收到退出通知。
+            s.mechanics.register_trigger(Trigger::new(
+                lead,
+                BattleEvent::BattleStart,
+                vec![switch(true)],
+            ));
+            observe(&mut s, lead, BattleEvent::SharedPhaseEntered, "shared", 1.);
+            observe(&mut s, lead, BattleEvent::SharedPhaseExited, "shared", 10.);
+            let r = simulate(&s, 42).unwrap();
+            let owner = state(&r, lead);
+            if av < 200. {
+                assert!(owner.modifiers.is_empty());
+                assert_eq!(owner.energy, 11.);
+            } else {
+                let entered = threshold == 1;
+                assert_eq!(owner.modifiers.len(), 1);
+                assert_eq!(
+                    owner.modifiers[0].id,
+                    if entered { "active" } else { "count" }
+                );
+                assert_eq!(owner.energy, if entered { 12. } else { 11. });
+            }
+        }
+    }
+}

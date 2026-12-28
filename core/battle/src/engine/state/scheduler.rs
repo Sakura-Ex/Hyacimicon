@@ -295,7 +295,11 @@ impl<F: DamageFormula> State<'_, F> {
     /// 亡语结清后撤销旧波次所有尚未开始的请求，新波次的入场监听从空队列开始。
     pub(in crate::engine) fn clear_wave_requests(&mut self) {
         self.pending.turns.clear();
-        self.pending.abilities.clear();
+        while let Some((_, ability)) = self.pending.abilities.pop_front() {
+            if let Ability::Phase(i) = ability {
+                self.discard_phase_request(i);
+            }
+        }
         self.independents.requested_elation.clear();
         self.independents.extra_moments.clear();
     }
