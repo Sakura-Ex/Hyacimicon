@@ -3,7 +3,8 @@ mod natural;
 mod requests;
 
 use super::*;
-use operations::{DecisionBuffers, ManualWindow};
+use observation::DecisionBuffers;
+use operations::ManualWindow;
 use result::BattleSummary;
 use state::NaturalTurn;
 use std::sync::Arc;
@@ -755,17 +756,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         cancel: &mut impl FnMut() -> bool,
         policy: &mut impl Policy,
     ) -> Result<BattleResult, String> {
-        let mut axis = Vec::new();
-        let mut units = Vec::new();
+        let mut previous = None;
         self.drive_options(cancel, |state, point, legal| {
-            let view = state.observation(std::mem::take(&mut axis), std::mem::take(&mut units))?;
+            let view = state.observation(previous.as_mut())?;
             let choice = policy.decide(point, &view, legal);
-            axis = view.axis;
-            units = view.units;
+            previous = Some(view);
             Ok(choice)
         })?;
         if let Phase::Finished(summary, None) = self.phase {
-            return self.state.finish(summary, units);
+            return self
+                .state
+                .finish(summary, previous.map_or_else(Vec::new, |v| v.units));
         }
         self.into_result()
     }

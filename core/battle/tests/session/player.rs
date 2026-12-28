@@ -128,3 +128,38 @@ fn interval_axes_report_their_unit_or_summon_owner() {
     }
     assert_eq!(seen, [true, true]);
 }
+
+#[test]
+fn player_observation_replaces_skill_tables_after_phase_change() {
+    use crate::common::*;
+    use battle_core::model::*;
+    let mut hero = unit(UnitId(0), 110.);
+    hero.actions = vec![action("change", vec![damage(1500., Target::AllEnemies)])];
+    let mut boss = unit(UnitId(1), 5.);
+    boss.actions = vec![idle(), action("old", vec![damage(10., Target::AllEnemies)])];
+    let mut scene = scenario(vec![hero], vec![vec![boss]]);
+    scene.mechanics.enemy_phases.insert(
+        UnitId(1),
+        vec![EnemyPhase {
+            max_hp: 500.,
+            actions: Some(vec![action(
+                "replacement",
+                vec![damage(20., Target::AllEnemies)],
+            )]),
+            ..Default::default()
+        }],
+    );
+    let mut session = BattleSession::new_player(&scene, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!()
+    };
+    assert_eq!(d.observation.unit_details[1].actions.len(), 2);
+    let (id, op) = (d.id, d.legal[0].clone());
+    session.submit(id, Some(op)).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!()
+    };
+    let actions = &d.observation.unit_details[1].actions;
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].id, "replacement");
+}

@@ -68,6 +68,7 @@ mod listeners;
 use independent::{IndependentAction, IndependentId, Independents};
 mod declarations;
 mod modifier_index;
+mod observation;
 mod operations;
 mod performers;
 mod resources;
