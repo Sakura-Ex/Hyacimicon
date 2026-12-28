@@ -379,11 +379,12 @@ pub enum Effect {
         result: crate::variables::ValueKey,
     },
     /// 当前动作结束后以指定笑点发动额外时刻，保留共享余额和常规轴进度。
+    /// 换波时撤销尚未开始的额外时刻。已经开始的时刻在新波次继续施放。
     ExtraMoment { punchlines: f64 },
     /// 将一批独立计时的好活当赏交给指定目标。
     GiveBanger { target: Target, amount: f64 },
     /// 以固定笑点插入目标的欢愉技。升格后指定星神时先强化施放者的欢愉技，
-    /// 再由星神按指定比例均分前一动作的伤害。
+    /// 再由星神按指定比例均分前一动作的伤害。换波时撤销未开始的请求，已施放前置技能的联动继续压轴。
     RequestElation {
         target: Target,
         punchlines: f64,

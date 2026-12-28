@@ -146,12 +146,6 @@ impl PendingQueue {
         self.retain_units(|p| p.actor != actor || p.summon.is_some() || p.action.is_none());
     }
 
-    /// 换波时撤销旧波次尚未执行的插入行动和插入能力。新波次的入场请求从空队列开始。
-    pub(in crate::engine) fn clear_wave(&mut self) {
-        self.turns.clear();
-        self.abilities.clear();
-    }
-
     pub(in crate::engine) fn remove_actor(&mut self, actor: UnitId) {
         self.clear_inserts(actor);
         self.turns.retain(|(_, p)| p.actor != actor);
@@ -288,6 +282,14 @@ impl PendingQueue {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 亡语结清后撤销旧波次所有尚未开始的请求，新波次的入场监听从空队列开始。
+    pub(in crate::engine) fn clear_wave_requests(&mut self) {
+        self.pending.turns.clear();
+        self.pending.abilities.clear();
+        self.independents.requested_elation.clear();
+        self.independents.extra_moments.clear();
+    }
+
     /// 动作下标绑定当前执行者的动作表。换阶段时先撤销旧请求，召唤轴不借用主人的动作下标。
     fn ability_priority(&self, request: &Pending) -> InsertAbilityPriority {
         let caster = &self.units[request.actor.index()];

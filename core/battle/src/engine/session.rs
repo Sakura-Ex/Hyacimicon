@@ -1727,7 +1727,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let input = self.state.input;
         if status == FieldStatus::WaveCleared {
             self.state.retire_enemies();
-            self.state.pending.clear_wave();
+            self.state.clear_wave_requests();
             self.state.wave += 1;
             let wave = input.regular_wave(self.state.wave);
             for (slot, u) in wave.iter().enumerate() {
@@ -1796,7 +1796,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
         if can_start {
-            if !self.state.independents.requested_elation.is_empty() {
+            if self.state.independents.paused_finale.is_some()
+                || !self.state.independents.requested_elation.is_empty()
+            {
                 if self.stop_before_action(cancel) {
                     return Ok(());
                 }

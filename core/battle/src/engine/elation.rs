@@ -812,8 +812,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn act_requested_elation(&mut self) -> Result<(), String> {
         let request = self
             .independents
-            .requested_elation
-            .pop_front()
+            .paused_finale
+            .take()
+            .or_else(|| self.independents.requested_elation.pop_front())
             .ok_or("missing requested elation")?;
         let actor = request.actor;
         if !self.can_act(actor) || !self.has_selectable_enemy(actor) {
@@ -838,16 +839,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or("missing elation context")?;
         result?;
         if let Some((star, share)) = done.finale {
-            self.independents
-                .requested_elation
-                .push_front(RequestedElation {
-                    actor: star,
-                    points: fixed_points,
-                    multiplier: 1.,
-                    damage: 0.,
-                    finale: None,
-                    split: Some((done.damage, share)),
-                });
+            self.independents.paused_finale = Some(RequestedElation {
+                actor: star,
+                points: fixed_points,
+                multiplier: 1.,
+                damage: 0.,
+                finale: None,
+                split: Some((done.damage, share)),
+            });
         }
         Ok(())
     }

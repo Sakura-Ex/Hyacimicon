@@ -80,3 +80,77 @@ fn separate_elation_cast_does_not_end_a_shared_moment() {
         .dynamic_values
         .contains_key(&"earned".into()));
 }
+
+fn request_performance(target: Target) -> Effect {
+    Effect::RequestElation {
+        target,
+        punchlines: 8.,
+        promoted_multiplier: 1.,
+        promoted_share: 0.25,
+    }
+}
+
+#[test]
+fn pending_elation_expires_on_wave_change_and_survives_phase_change() {
+    for pending in [
+        request_performance(Target::SelfUnit),
+        Effect::ExtraMoment { punchlines: 8. },
+    ] {
+        for phase in [true, false] {
+            let mut s = stage();
+            s.max_av = 40.;
+            s.max_actions = 10;
+            s.allies[0].actions[1].effects = vec![damage(31., Target::AllEnemies)];
+            if phase {
+                s.mechanics.enemy_phases.insert(
+                    FOE,
+                    vec![EnemyPhase {
+                        max_hp: 1000.,
+                        ..Default::default()
+                    }],
+                );
+            } else {
+                s.waves.push(vec![unit(UnitId(3), 1.)]);
+            }
+            s.mechanics.register_trigger(Trigger::new(
+                HOLDER,
+                BattleEvent::BattleStart,
+                vec![pending.clone(), damage(1200., Target::AllEnemies)],
+            ));
+            let r = simulate(&s, 42).unwrap();
+            if phase {
+                close(state(&r, FOE).hp, 969.);
+                assert_eq!(r.actions, 1);
+            } else {
+                close(state(&r, UnitId(3)).hp, 1000.);
+                assert_eq!(r.actions, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn promoted_cast_keeps_its_finale_but_drops_the_next_request_on_wave_change() {
+    let mut s = stage();
+    s.max_av = 40.;
+    s.max_actions = 10;
+    let promote = promotion(&mut s);
+    s.allies[0].actions[1].effects = vec![damage(1000., Target::AllEnemies)];
+    s.allies[1].actions[1].effects = vec![Effect::SplitMomentDamage { ratio: 0.9 }];
+    s.waves.push(vec![unit(UnitId(3), 1.)]);
+    s.mechanics
+        .register_trigger(Trigger::new(ALLY, BattleEvent::BattleStart, vec![promote]));
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::BuffApplied,
+        vec![
+            request_performance(Target::EventTarget),
+            request_performance(Target::SelfUnit),
+        ],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    // 前置欢愉技清场，压轴只分摊它的 25% 伤害。后续的独立请求随旧波次撤销。
+    close(state(&r, FOE).hp, 0.);
+    close(state(&r, UnitId(3)).hp, 750.);
+    assert_eq!(r.actions, 2);
+}

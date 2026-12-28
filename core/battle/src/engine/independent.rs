@@ -35,6 +35,8 @@ pub(super) struct Independents {
     pub(super) performers: Vec<UnitId>,
     pub(super) bangers: Vec<(UnitId, f64, Option<u8>)>,
     pub(super) requested_elation: std::collections::VecDeque<elation::RequestedElation>,
+    /// 前置欢愉技已经施放，结清场上变化后继续本次联动的压轴。
+    pub(super) paused_finale: Option<elation::RequestedElation>,
     pub(super) active_elation: Option<elation::RequestedElation>,
     pub(super) moment_damage: Option<f64>,
     pub(super) paused_moment: Option<elation::PausedMoment>,
