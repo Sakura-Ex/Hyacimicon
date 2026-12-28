@@ -229,3 +229,110 @@ fn an_allied_guard_uses_the_same_registered_window() {
         close(state(&r, UnitId(2)).energy, shares);
     }
 }
+
+#[test]
+fn both_zero_hp_recipients_can_spend_a_rescue_before_death() {
+    use battle_core::{expression::Expression, modifiers::StackMode, variables::VariableRegistrar};
+    let (recipient, provider) = (UnitId(0), UnitId(1));
+    let mut s = sharing_scene(
+        AttackShareRecipient::AliveOrPendingZero,
+        vec![damage(120., Target::AllEnemies)],
+        true,
+    );
+    s.mechanics.damage_shares.insert("guard".into(), 0.5);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("guard")
+        .unwrap()
+        .stack_mode = StackMode::ReplaceGroup(11);
+    s.allies[0].initial_hp = 45.;
+    s.allies[1].initial_hp = 35.;
+    let charge = s
+        .mechanics
+        .variables_for(provider)
+        .variable("charge", 1.)
+        .unwrap();
+    let spend = Effect::Conditional {
+        condition: Condition::HasModifierGroup {
+            group: 11,
+            target: Target::SelfUnit,
+        },
+        then_effects: vec![
+            Effect::SetLocalVariable {
+                id: charge,
+                value: Expression::Constant { value: 0. },
+            },
+            Effect::SetDynamicValue {
+                key: "spent".into(),
+                value: Expression::Constant { value: 1. },
+                target: Target::SelfUnit,
+            },
+            Effect::RemoveModifier {
+                id: "guard".into(),
+                target: Target::SelfUnit,
+                from_any_source: true,
+            },
+            Effect::PreventDeathByHealer {
+                ratio: 0.1,
+                flat: 25.,
+            },
+        ],
+        else_effects: vec![],
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(recipient.into()),
+        ..Trigger::new(provider, BattleEvent::BeforeIncapacitation, vec![spend])
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(provider.into()),
+        ..Trigger::new(
+            recipient,
+            BattleEvent::BeforeIncapacitation,
+            vec![Effect::RestoreEventHpPoints { amount: 80. }],
+        )
+    });
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, recipient).hp, 125.);
+    close(state(&result, provider).hp, 80.);
+    close(
+        state(&result, provider).dynamic_values[&"charge".into()],
+        0.,
+    );
+    close(state(&result, provider).dynamic_values[&"spent".into()], 1.);
+    assert!(state(&result, provider).modifiers.is_empty());
+    assert_eq!(state(&result, recipient).modifiers.len(), 1);
+}
+
+#[test]
+fn pending_guard_only_responds_to_protection_until_death() {
+    let (provider, survivor) = (UnitId(0), UnitId(1));
+    let mut s = sharing_scene(
+        AttackShareRecipient::AliveOrPendingZero,
+        vec![
+            damage(100., Target::AllEnemies),
+            damage(100., Target::AllEnemies),
+        ],
+        true,
+    );
+    s.mechanics.damage_shares.insert("guard".into(), 0.5);
+    s.allies[0].initial_hp = 30.;
+    for (event, amount) in [
+        (BattleEvent::HpGuardCheck, 3.),
+        (BattleEvent::UnitHpLost, 20.),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(survivor.into()),
+            ..Trigger::new(
+                provider,
+                event,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::EventTarget,
+                }],
+            )
+        });
+    }
+    let result = simulate(&s, 42).unwrap();
+    assert!(!state(&result, provider).alive);
+    close(state(&result, survivor).energy, 3.);
+}

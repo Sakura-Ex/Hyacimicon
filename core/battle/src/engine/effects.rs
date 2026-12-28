@@ -424,6 +424,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.targets(actor, action, target)
     }
 
+    /// 同段归零的响应者在自己损血或施救时仍可消耗自身次数和状态。
+    fn pending_responder(&self, actor: UnitId) -> bool {
+        self.units[actor.index()].pending_zero_on_field()
+            && match self.reaction {
+                Some(Reaction::HpLoss { recipient }) => recipient == actor,
+                Some(Reaction::Prevention { .. }) => true,
+                _ => false,
+            }
+    }
+
     /// 损血和保命回调可直接对本次待结算的零血单位做概率判定。
     fn pending_chance_target(&self, actor: UnitId, target: Target) -> Option<UnitId> {
         let Some(Reaction::HpLoss { recipient } | Reaction::Prevention { recipient, .. }) =

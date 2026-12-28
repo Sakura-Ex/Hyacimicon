@@ -85,6 +85,8 @@ pub(in crate::engine) enum EventResult {
         key: Option<u32>,
     },
     DirectLoss(f64),
+    /// 本次生命变化从零恢复到正值。具体治疗量由治疗事件携带。
+    RecoveredFromZero,
     Consumption {
         requested: f64,
         actual: f64,
@@ -202,6 +204,7 @@ impl EventContext {
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),
+            EventFlag::RecoveredFromZero => matches!(self.change, EventResult::RecoveredFromZero),
             EventFlag::DefenseDownApplied => {
                 matches!(
                     self.change,

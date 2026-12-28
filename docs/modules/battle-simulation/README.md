@@ -28,6 +28,12 @@
 
 `Effect::TrackAttributePeak` 从登记时开始记录当前实例的属性总值。用 `FieldValue::AttributePeak` 读取峰值。登记前读取会返回错误，重复登记保留历史。采样覆盖子效果结束和状态到期，单个效果内部没有事件或子效果边界的中间值不计入峰值。
 
+### 同段分摊与保命
+
+同一段先扣除各份伤害，再依次处理损血、保命和死亡。仍在场且等待死亡判定的单位可响应队友的 `BeforeIncapacitation`，用自己的变量和状态支付救援次数。本人损血时也可以消耗自身状态。普通损血监听仍要求旁观者存活。
+
+`HpGuardCheck` 在损血回调结束后对存活者派发，也在生命从零恢复为正值时派发，早于对应的 `HpChanged`。同段暂时归零的防护者可以响应。用 `EventFlag::RecoveredFromZero` 区分恢复与普通损血，标记按本次写入生命的结果确定。普通治疗引起的生命变化只触发后者。见[分摊救援测试](../../../core/battle/tests/combat/attack_share.rs)和[生命变化测试](../../../core/battle/tests/effects/event_context/health.rs)。
+
 ### 来源与状态分组
 
 监听 `DebuffApplied` 时，`AppliedModifier` 按本次写入的状态名匹配，`AppliedModifierGroup` 按定义的 `ReplaceGroup` 组号匹配。刷新同名状态仍通知监听者。读取事件时保留实际写入的编号，避免把目标身上已有的其他负面状态也计入。

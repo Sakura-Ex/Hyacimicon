@@ -10,13 +10,40 @@ fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 直接设置生命与治疗共用变化通知。不会把锁血、复活或过量治疗计成新的有效治疗。
+    /// 派发损血或从零恢复后的防护检查。前序回调可能再次扣血，按派发时的存活状态筛选目标。
+    pub(super) fn notify_hp_guard(
+        &mut self,
+        recipient: UnitId,
+        action: crate::engine::EffectOrigin<'_>,
+        context: EventContext,
+    ) -> Result<(), String> {
+        let event = BattleEvent::HpGuardCheck;
+        if self.listeners.observes(event) && self.units[recipient.index()].alive() {
+            self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
+        }
+        Ok(())
+    }
+
+    /// 通知本次生命变化。恢复标记取自写入生命的那一刻，嵌套治疗结束后仍指向本次变化。
     pub(super) fn notify_hp_change(
         &mut self,
         recipient: UnitId,
         source: Option<Source>,
         action: crate::engine::EffectOrigin<'_>,
+        recovered_from_zero: bool,
     ) -> Result<(), String> {
+        let context = EventContext {
+            source,
+            target: Some(recipient),
+            change: if recovered_from_zero {
+                EventResult::RecoveredFromZero
+            } else {
+                EventResult::None
+            },
+        };
+        if recovered_from_zero {
+            self.notify_hp_guard(recipient, action, context)?;
+        }
         if !self.listeners.observes(BattleEvent::HpChanged) {
             return Ok(());
         }
@@ -25,11 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(recipient.into()),
             Some(action),
             None,
-            EventContext {
-                source,
-                target: Some(recipient),
-                change: EventResult::None,
-            },
+            context,
         )
     }
 
@@ -61,6 +84,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let loss = unit.hp - hp;
                 self.pay_hp(actor, action, recipient, loss, hp)?;
             } else if hp > unit.hp {
+                let was_zero = unit.hp == 0.;
                 let _restored = hp - unit.hp;
                 unit.hp = hp;
                 unit.pending_zero = false;
@@ -74,7 +98,7 @@ impl<F: DamageFormula> State<'_, F> {
                     Some(_restored),
                     None
                 );
-                self.notify_hp_change(recipient, Some(actor.into()), action)?;
+                self.notify_hp_change(recipient, Some(actor.into()), action, was_zero)?;
             }
         }
         Ok(())
@@ -279,6 +303,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let hp = requested.min(unit.health.recoverable_hp_cap).max(unit.hp);
+        let was_zero = unit.hp == 0.;
         let _restored = hp - unit.hp;
         unit.hp = hp;
         unit.pending_zero = false;
@@ -293,7 +318,7 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         if _restored > 0. {
-            self.notify_hp_change(recipient, Some(_actor.into()), _action)?;
+            self.notify_hp_change(recipient, Some(_actor.into()), _action, was_zero)?;
         }
         Ok(())
     }
@@ -325,9 +350,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let hp = points.min(unit.health.recoverable_hp_cap);
             if hp != unit.hp {
+                let recovered_from_zero = unit.hp == 0. && hp > 0.;
                 unit.hp = hp;
                 state.sync_restored_hp(i)?;
-                state.notify_hp_change(i, Some(actor.into()), action)?;
+                state.notify_hp_change(i, Some(actor.into()), action, recovered_from_zero)?;
             }
             Ok(())
         })
@@ -357,6 +383,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let actual = points.min((unit.health.recoverable_hp_cap - unit.hp).max(0.));
             if actual > 0. {
+                let was_zero = unit.hp == 0.;
                 unit.hp += actual;
                 state.sync_restored_hp(i)?;
                 trace!(
@@ -368,7 +395,7 @@ impl<F: DamageFormula> State<'_, F> {
                     Some(actual),
                     None
                 );
-                state.notify_hp_change(i, Some(actor.into()), action)?;
+                state.notify_hp_change(i, Some(actor.into()), action, was_zero)?;
             }
             Ok(())
         })
@@ -681,6 +708,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let unit = &mut self.units[recipient.index()];
         let actual = raw.min((unit.health.recoverable_hp_cap - unit.hp).max(0.0));
+        let was_zero = unit.hp == 0.;
         unit.hp += actual;
         if actual > 0. {
             unit.pending_zero = false;
@@ -708,7 +736,7 @@ impl<F: DamageFormula> State<'_, F> {
             context,
         )?;
         if actual > 0. {
-            self.notify_hp_change(recipient, context.source, action)?;
+            self.notify_hp_change(recipient, context.source, action, was_zero)?;
         }
         Ok(())
     }

@@ -519,3 +519,50 @@ fn incoming_from_others_checks_current_reception_when_periodic_healing_ticks() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, UnitId(0)).hp, 560.);
 }
+
+#[test]
+fn guard_and_change_distinguish_recovery_from_ordinary_healing() {
+    let observer = UnitId(1);
+    for rescue in [
+        Some(Effect::RestoreEventHpPoints { amount: 300. }),
+        Some(Effect::PreventDeathHeal { fraction: 0.3 }),
+        None,
+    ] {
+        let mut s = scene(vec![
+            spend(HpCost::Current { ratio: 0.25 }, 0., Target::SelfUnit),
+            heal(10., Target::SelfUnit),
+            spend(HpCost::Current { ratio: 1. }, 0., Target::SelfUnit),
+        ]);
+        for (event, amount, recovery) in [
+            (BattleEvent::HpGuardCheck, 1., 10.),
+            (BattleEvent::HpChanged, 2., 20.),
+            (BattleEvent::Heal, 0., 50.),
+        ] {
+            s.mechanics.register_trigger(hook(
+                observer,
+                event,
+                vec![
+                    reward(amount),
+                    when(EventFlag::RecoveredFromZero, reward(recovery)),
+                ],
+            ));
+        }
+        if let Some(save) = rescue {
+            s.mechanics.register_trigger(hook(
+                observer,
+                BattleEvent::BeforeIncapacitation,
+                vec![save, when(EventFlag::RecoveredFromZero, reward(50.))],
+            ));
+        } else {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.3,
+                av_penalty: 0.,
+            });
+        }
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, UnitId(0)).hp, 300.);
+        // 四次生命变化，两次防护检查。两种事件各有一次零血恢复。
+        close(state(&result, observer).energy, 40.);
+    }
+}

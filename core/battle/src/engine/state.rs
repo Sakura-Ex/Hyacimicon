@@ -662,6 +662,11 @@ impl<'a> CombatUnit<'a> {
         self.entry.is_some() && self.hp > 0.0 && !self.absent
     }
 
+    /// 本段已经扣至零，尚未结算死亡或退场。仅供保命和同段防护检查。
+    pub(super) fn pending_zero_on_field(&self) -> bool {
+        self.pending_zero && self.entry.is_some() && !self.absent
+    }
+
     pub(super) fn on_row(&self, row: BattleRow) -> bool {
         matches!(self.position, Some(BattlePosition::Line { row: current, .. }) if current == row)
     }
