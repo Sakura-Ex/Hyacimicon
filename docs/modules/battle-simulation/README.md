@@ -219,7 +219,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 在 `Mechanics.shared_phases` 登记 [SharedPhase](../../../core/battle/src/model/scenario.rs)，用 `phase_members` 关联单位。至少有一名参与者存活时，同阵营的指定事件每次累计一点。建场时检查阈值在 1 到 10000 之间，且不超过进度状态的层数上限。进度层数显示当前累计值，累加型状态只补差额。入场或复活的成员按当前阶段同步状态，入场或复活本身也可计数。达到阈值后按插入能力优先级切换，进度状态替换为生效状态。成员可按指定事件提前退出，最后一名参与者退场时清空进度和待执行的切换。
 
-[运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。用 `Effect::SetSharedPhase { key, active }` 立即切换。重设会清空累计进度，取消已排队的切换。开启时让存活成员同步进入，并从头计时，关闭时停止计时。成员获得或失去生效标记时分别派发 `SharedPhaseEntered` 和 `SharedPhaseExited`，触发器按成员和阶段名匹配。刷新倒计时保留已在阶段中的成员，只有标记发生变化的成员收到通知。回调改变阶段开关时，旧切换停止写入和通知，即使回调关闭后立即重新开启也以新一轮为准。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
+[运行时](../../../core/battle/src/engine/independent/phase.rs)按场次保存进度。配置速度时，阶段开始会启动一条独立行动轴，到期后插入结束效果。轴的阵营跟随阶段，成员更替不改变剩余时间。用 `Effect::SetSharedPhase { key, active }` 立即切换。重设会清空累计进度，取消已排队的切换。开启时让存活成员同步进入，并从头计时，关闭时停止计时。成员获得或失去生效标记时分别派发 `SharedPhaseEntered` 和 `SharedPhaseExited`，触发器按成员和阶段名匹配。刷新倒计时保留已在阶段中的成员，只有标记发生变化的成员收到通知。回调改变阶段开关时，旧切换停止写入和通知，即使回调关闭后立即重新开启也以新一轮为准。主体复活时重新核对所有共生部位的阶段标记，每名变更成员各收到一次通知。退出回调重新积累的进度留给下一轮。参见[共享阶段测试](../../../core/battle/tests/effects/shared_phase.rs)。
 
 ## 攻击期间的伤害分摊
 

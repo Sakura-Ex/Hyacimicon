@@ -96,6 +96,10 @@ impl<F: DamageFormula> State<'_, F> {
     /// 阶段保存的是总进度。累加型状态只补足差额，复活后残留的旧进度按当前阶段重置。
     fn phase_mark(&mut self, i: usize, u: UnitId, key: ModifierId, n: u32) -> Result<(), String> {
         use crate::modifiers::StackMode;
+        // 先前成员的状态回调可能已让后续成员退场。
+        if !self.units[u.index()].alive() {
+            return Ok(());
+        }
         let entry = self.modifier_index[key];
         let mode = entry
             .definition
@@ -158,7 +162,7 @@ impl<F: DamageFormula> State<'_, F> {
         subject: Option<UnitId>,
     ) -> Result<(), String> {
         let Some(u) = subject else { return Ok(()) };
-        for i in 0..self.independents.phases.len() {
+        'phases: for i in 0..self.independents.phases.len() {
             let phase = &self.independents.phases[i];
             let rule = &self.input.mechanics.shared_phases[&phase.name];
             if self.units[u.index()].ally == rule.enemy {
@@ -171,26 +175,41 @@ impl<F: DamageFormula> State<'_, F> {
                 self.independents.phases[i].threshold = rule.threshold;
                 continue;
             }
-            let threshold = phase.threshold;
             let revision = phase.revision;
             let is_current = |state: &Self| state.independents.phases[i].revision == revision;
-            let (active, count, progress, mark) =
-                (phase.active, phase.count, phase.progress, phase.active_mark);
-            if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive)
-                && members.contains(&u)
-            {
-                // 入场与复活本身也可以是计数或退出事件。
-                let changed = self.sync_active_mark(i, u, active)?;
-                if is_current(self) && (active || event != rule.gain || count >= threshold) {
-                    self.phase_mark(i, u, progress, count)?;
+            let (active, progress, mark) = (phase.active, phase.progress, phase.active_mark);
+            if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive) {
+                // 部位随主体恢复在场状态。整组同步后再通知，复活事件本身仍只结算一次。
+                let mut changed = Vec::new();
+                for &member in &members {
+                    let revived_part = event == BattleEvent::Revive
+                        && self.units[member.index()].hp_owner == Some(u);
+                    if member != u && !revived_part {
+                        continue;
+                    }
+                    if self.sync_active_mark(i, member, active)? {
+                        changed.push(member);
+                    }
+                    if !is_current(self) {
+                        continue 'phases;
+                    }
+                    // 移除回调可能已累计进度。入场事件本身还会加层时，交给下方统一写入。
+                    let phase = &self.independents.phases[i];
+                    if active || event != rule.gain || phase.count >= phase.threshold {
+                        self.phase_mark(i, member, progress, phase.count)?;
+                        if !is_current(self) {
+                            continue 'phases;
+                        }
+                    }
                 }
-                if changed && is_current(self) {
-                    self.notify_member(i, u, active)?;
-                }
-                if !is_current(self) {
-                    continue;
+                for member in changed {
+                    self.notify_member(i, member, active)?;
+                    if !is_current(self) {
+                        continue 'phases;
+                    }
                 }
             }
+            let phase = &self.independents.phases[i];
             if active {
                 if Some(event) == rule.exit
                     && members.contains(&u)
@@ -206,8 +225,8 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     self.pending.queue_phase(i, rule.priority)?;
                 }
-            } else if event == rule.gain && count < threshold {
-                let count = count + 1;
+            } else if event == rule.gain && phase.count < phase.threshold {
+                let count = phase.count + 1;
                 self.independents.phases[i].count = count;
                 for m in members {
                     self.phase_mark(i, m, progress, count)?;
@@ -321,9 +340,12 @@ impl<F: DamageFormula> State<'_, F> {
         // 先让全组状态一致，响应入口才可以观察队友。
         let mut changed = Vec::new();
         for u in members {
-            self.phase_mark(i, u, progress, 0)?;
-            if !is_current(self) {
-                return Ok(());
+            // 移除回调可能已为全组写入下一轮进度。仍需移除其余生效标记并通知退出。
+            if self.independents.phases[i].count == 0 {
+                self.phase_mark(i, u, progress, 0)?;
+                if !is_current(self) {
+                    return Ok(());
+                }
             }
             if self.sync_active_mark(i, u, active)? {
                 changed.push(u)

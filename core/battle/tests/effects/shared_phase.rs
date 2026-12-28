@@ -560,6 +560,183 @@ fn new_member_receives_one_entry_when_its_buff_reopens_the_phase() {
     assert_eq!(state(&r, UnitId(2)).energy, 1.);
 }
 
+fn gain_on_removal(s: &mut Scenario, subject: UnitId) {
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(subject.into()),
+        uses: 1,
+        ..Trigger::new(
+            subject,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::ConsumeHp {
+                target: Target::SelfUnit,
+                cost: HpCost::Max { ratio: 0.1 },
+                minimum_hp: 1.,
+            }],
+        )
+    });
+}
+
+#[test]
+fn progress_gained_while_removing_active_marks_survives_the_exit() {
+    for subject in [UnitId(2), UnitId(1)] {
+        let mut s = scene();
+        s.max_av = 51.;
+        s.mechanics.shared_phases.get_mut("shared").unwrap().gain = BattleEvent::HpLost;
+        s.waves[0][0].actions = vec![action("toggle", vec![switch(true), switch(false)])];
+        gain_on_removal(&mut s, subject);
+        for id in [UnitId(1), UnitId(2)] {
+            observe(&mut s, id, BattleEvent::SharedPhaseExited, "shared", 1.);
+        }
+        let r = simulate(&s, 0).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let member = state(&r, id);
+            assert_eq!(member.energy, 1., "{subject:?} {id:?}");
+            assert_eq!(member.modifiers.len(), 1, "{subject:?} {id:?}");
+            assert_eq!(member.modifiers[0].id, "count");
+            assert_eq!(member.modifiers[0].stacks, 1);
+        }
+    }
+}
+
+fn shared_pool_scene(event: BattleEvent, owner_cost: f64) -> Scenario {
+    let mut s = scene();
+    s.max_av = 10.;
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    s.mechanics.enemy_reserves.insert(part, owner);
+    s.mechanics.shared_hp_reserves.insert(part);
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        event,
+        vec![
+            Effect::SummonEnemyAt {
+                reserve: 0,
+                position: EnemyPlacement::First,
+                inherit_hp: false,
+                delay_ratio: 1.,
+            },
+            switch(true),
+            Effect::ConsumeHp {
+                target: Target::SelfUnit,
+                cost: HpCost::Max { ratio: owner_cost },
+                minimum_hp: 0.,
+            },
+        ],
+    ));
+    for id in [owner, part] {
+        observe(&mut s, id, BattleEvent::SharedPhaseExited, "shared", 1.);
+    }
+    s
+}
+
+#[test]
+fn reviving_the_pool_removes_stale_phase_marks_from_each_member() {
+    for both in [true, false] {
+        let mut s = shared_pool_scene(BattleEvent::BattleStart, 1.);
+        if !both {
+            s.mechanics.phase_members.remove(&UnitId(1));
+        }
+        let r = simulate(&s, 1).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let member = state(&r, id);
+            assert_eq!(member.hp, 500.);
+            assert!(
+                member.modifiers.is_empty(),
+                "{both} {id:?} {:?}",
+                member.modifiers
+            );
+            assert_eq!(member.energy, if both || id == UnitId(2) { 1. } else { 0. });
+        }
+    }
+}
+
+#[test]
+fn reviving_the_pool_counts_one_event_and_keeps_progress_from_removal() {
+    for gain in [BattleEvent::Revive, BattleEvent::HpLost] {
+        let mut s = shared_pool_scene(BattleEvent::BattleStart, 1.);
+        s.mechanics.shared_phases.get_mut("shared").unwrap().gain = gain;
+        if gain == BattleEvent::HpLost {
+            gain_on_removal(&mut s, UnitId(1));
+        }
+        let r = simulate(&s, 1).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let member = state(&r, id);
+            assert_eq!(member.energy, 1.);
+            assert_eq!(member.modifiers.len(), 1, "{gain:?} {id:?}");
+            assert_eq!(member.modifiers[0].id, "count");
+            assert_eq!(member.modifiers[0].stacks, 1);
+        }
+    }
+}
+
+#[test]
+fn reopening_on_the_owners_exit_supersedes_the_parts_pending_exit() {
+    let mut s = shared_pool_scene(BattleEvent::BattleStart, 1.);
+    observe(
+        &mut s,
+        UnitId(2),
+        BattleEvent::SharedPhaseEntered,
+        "shared",
+        10.,
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        uses: 1,
+        ..Trigger::new(
+            UnitId(1),
+            BattleEvent::SharedPhaseExited,
+            vec![switch(true)],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, UnitId(1)).energy, 1.);
+    // 首次开启与再次进入各一次，旧的退出通知已撤销。
+    assert_eq!(state(&r, UnitId(2)).energy, 20.);
+    for id in [UnitId(1), UnitId(2)] {
+        let marks = &state(&r, id).modifiers;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].id, "active");
+    }
+}
+
+#[test]
+fn reviving_a_part_preserves_its_owners_early_exit() {
+    let owner = UnitId(1);
+    let part = UnitId(2);
+    // 等首批敌人的入场同步结束，再让主体提前退出。
+    let mut s = shared_pool_scene(BattleEvent::WaveStart, 0.1);
+    s.mechanics.shared_phases.get_mut("shared").unwrap().exit = Some(BattleEvent::HpLost);
+    s.waves[0][1].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        uses: 1,
+        ..Trigger::new(
+            part,
+            BattleEvent::SharedPhaseExited,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let owner = state(&r, owner);
+    let part = state(&r, part);
+    assert_eq!(owner.energy, 1.);
+    assert!(owner.modifiers.is_empty());
+    assert_eq!(part.revivals_left, 0);
+    assert_eq!(part.hp, 900.);
+    assert_eq!(part.energy, 0.);
+    assert_eq!(part.modifiers.len(), 1);
+    assert_eq!(part.modifiers[0].id, "active");
+}
+
 #[test]
 fn resetting_progress_in_a_buff_callback_clears_every_member() {
     let mut s = scene();
