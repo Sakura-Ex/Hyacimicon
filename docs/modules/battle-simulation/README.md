@@ -386,7 +386,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ### 单属性抗性、隐藏弱点与韧性上限
 
-4.8 TurnBasedGameData（dde48a73）中，IceResistanceDelta 对应 `Property::ElementResistanceDelta(Element::Ice)`，随通用抗性叠加。SecretList 可用 `Effect::SetHiddenWeakness` 设置单个隐藏属性，目标受到相应属性伤害或相应属性削韧时向观测公开，原有自然弱点和植入弱点继续保留。传入 None 或换阶段时清除。
+4.8 TurnBasedGameData（dde48a73）中，IceResistanceDelta 对应 `Property::ElementResistanceDelta(Element::Ice)`，随通用抗性叠加。SecretList 可用 `Effect::SetHiddenWeakness` 设置单个隐藏属性。指定 `Target::AbilityTarget` 时，即使动作只设置隐藏弱点，也可以手动选择主目标。目标受到相应属性伤害或相应属性削韧时向观测公开，原有自然弱点和植入弱点继续保留。传入 None 或换阶段时清除。
 
 MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高上限保留当前值，降低时截断。需要同时补韧时另用 `ResetToughness`，由重置操作发送恢复事件。合成面板测试见 `tests/combat/elemental_break.rs`。
 

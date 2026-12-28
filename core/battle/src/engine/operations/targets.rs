@@ -456,6 +456,10 @@ pub(super) fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bo
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::SetHiddenWeakness {
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::RemoveDots {
                 target: Target::AbilityTarget,
             }

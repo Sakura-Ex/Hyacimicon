@@ -48,6 +48,57 @@ fn finish_without_inserts(mut session: BattleSession<'_>) -> BattleResult {
 }
 
 #[test]
+fn hidden_weakness_can_bind_a_primary_target_without_dealing_damage() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 150.)],
+        vec![vec![unit(UnitId(1), 10.), unit(UnitId(2), 10.)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "secret",
+        vec![Effect::SetHiddenWeakness {
+            target: Target::AbilityTarget,
+            element: Some(Element::Fire),
+        }],
+    )];
+    for id in [UnitId(1), UnitId(2)] {
+        s.mechanics
+            .natural_weaknesses
+            .insert(id, vec![Element::Ice]);
+        s.mechanics.toughness.insert(id, 20.);
+        s.mechanics.max_toughness.insert(id, 20.);
+    }
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::ActionEnd,
+        vec![Effect::ElementalToughness {
+            amount: 5.,
+            element: Element::Fire,
+            ignore_weakness: 0.,
+            efficiency: 0.,
+            super_break: None,
+            break_damage: BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target: Target::AllEnemies,
+        }],
+    ));
+    let mut session = BattleSession::new_player(&s, 42).unwrap();
+    let d = next_turn(&mut session);
+    let op = d.legal[0].clone();
+    assert_eq!(
+        session.legal_primary_targets(d.id, &op).unwrap(),
+        [UnitId(1), UnitId(2)]
+    );
+    session.submit_targeted(d.id, op, UnitId(2)).unwrap();
+    let result = finish_without_inserts(session);
+    common::close(state(&result, UnitId(1)).toughness, 20.);
+    common::close(state(&result, UnitId(2)).toughness, 15.);
+}
+
+#[test]
 fn blast_binds_selected_enemy_and_preserves_slots_after_queue_replacement() {
     let mut hero = unit(UnitId(0), 100.0);
     hero.actions = vec![action(
