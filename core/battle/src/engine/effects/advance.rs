@@ -102,7 +102,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 记下拉条前的排期。同一时刻沿用原来的就绪组和登记顺序。
-    fn ready_position(&self, axis: usize) -> Option<ReadyAxis> {
+    pub(super) fn ready_position(&self, axis: usize) -> Option<ReadyAxis> {
         if self.is_turn_axis(axis) {
             return None;
         }

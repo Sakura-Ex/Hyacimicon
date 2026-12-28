@@ -710,16 +710,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !self.allows_advance(actor, None) {
                     return Ok(());
                 }
-                let (index, axis) = self
+                let index = self
                     .axes
-                    .iter_mut()
-                    .enumerate()
-                    .find(|(_, axis)| {
+                    .iter()
+                    .position(|axis| {
                         matches!(&axis.id, EventId::Axis(name) if name == MOMENT_AXIS)
                             && matches!(axis.kind, AxisKind::Independent(_))
                     })
                     .ok_or("missing moment axis")?;
-                axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
+                if fraction > 0. {
+                    let ready = self.ready_position(index);
+                    let axis = &mut self.axes[index];
+                    axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
+                    self.prioritize_advanced(ready.into_iter().collect());
+                }
                 #[cfg(feature = "diagnostics")]
                 self.emit(
                     "advance",
@@ -729,8 +733,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(self.axes[index].remaining),
                     None,
                 );
-                #[cfg(not(feature = "diagnostics"))]
-                let _ = index;
             }
             Effect::EmanatorDamage { ratio } => {
                 if !ratio.is_finite() || ratio < 0. {

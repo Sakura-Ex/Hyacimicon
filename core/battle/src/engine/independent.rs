@@ -186,6 +186,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             IndependentAction::Moment => self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
         }?;
+        // 本次拉条的优先级随独立轴重排结束，下次自然同刻按登记顺序行动。
+        self.ready_group.retain(|&i| i != axis);
         self.axes[axis].remaining = DISTANCE;
         Ok(())
     }
