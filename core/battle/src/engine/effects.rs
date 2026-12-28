@@ -813,6 +813,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 self.summon_enemy(actor, None, position, inherit_hp, delay_ratio)?;
             }
+            Effect::ShareHp { target } => {
+                let mut members = self.targets(actor, action, target)?;
+                self.share_hp(actor, members.as_mut_slice())?;
+            }
             Effect::SummonEnemyAt {
                 reserve,
                 position,

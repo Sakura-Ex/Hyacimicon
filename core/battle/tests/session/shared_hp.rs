@@ -1,4 +1,4 @@
-//! 召唤部位独立受击，损血归入当前召唤者。
+//! 召唤部位和场上成员分别受击，损血归入共享生命的主体。
 use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 
@@ -362,4 +362,145 @@ fn part_shield_ends_with_its_owner() {
         let r = simulate(&s, 1).unwrap();
         close(state(&r, UnitId(2)).hp, if dies { 900. } else { 1000. });
     }
+}
+
+fn field_group() -> Scenario {
+    let mut s = scene();
+    s.mechanics.enemy_reserves.clear();
+    s.mechanics.shared_hp_reserves.clear();
+    s.mechanics.triggers[0].effects = vec![Effect::ShareHp {
+        target: Target::AllAllies,
+    }];
+    s
+}
+
+#[test]
+fn field_members_keep_slots_and_axes_and_take_each_hit_on_the_same_pool() {
+    let mut s = field_group();
+    s.waves[0].push(unit(UnitId(3), 25.));
+    s.waves[0][0].initial_hp = 800.;
+    s.waves[0][1].initial_hp = 40.;
+    s.mechanics.queue_capacity = Some(3);
+    s.mechanics.max_toughness.insert(UnitId(2), 60.);
+    s.mechanics.toughness.insert(UnitId(2), 60.);
+    s.allies[0].actions[0].effects = vec![
+        damage(100., Target::AllEnemies),
+        Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Slot {
+                    row: BattleRow::Front,
+                    slot: 1,
+                },
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![
+                Effect::Toughness {
+                    amount: 10.,
+                    target: Target::ContextTarget,
+                },
+                Effect::Heal {
+                    scale: Scale::Attack,
+                    ratio: 0.,
+                    flat: 20.,
+                    target: Target::ContextTarget,
+                },
+            ],
+        },
+    ];
+    let r = simulate(&s, 1).unwrap();
+    for i in 1..=3 {
+        close(state(&r, UnitId(i)).hp, 520.);
+    }
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 300.);
+    close(state(&r, UnitId(2)).accumulated_hp_loss, 0.);
+    close(state(&r, UnitId(2)).toughness, 50.);
+    close(state(&r, UnitId(3)).speed, 25.);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [1, 2, 3].map(|id| Some(UnitId(id)))
+    );
+}
+
+#[test]
+fn field_member_follows_the_owner_through_phase_change_and_death() {
+    let mut s = field_group();
+    s.waves[0][0].initial_hp = 50.;
+    s.mechanics.enemy_phases.insert(
+        UnitId(1),
+        vec![EnemyPhase {
+            max_hp: 75.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    let Effect::WithTargets { selection, .. } = &mut s.allies[0].actions[0].effects[0] else {
+        unreachable!()
+    };
+    selection.area = TargetArea::Slot {
+        row: BattleRow::Front,
+        slot: 1,
+    };
+    for actions in 1..=2 {
+        s.max_actions = actions;
+        let r = simulate(&s, 1).unwrap();
+        for id in [UnitId(1), UnitId(2)] {
+            let u = state(&r, id);
+            close(u.max_hp, 75.);
+            close(u.hp, if actions == 1 { 75. } else { 0. });
+            assert_eq!(u.alive, actions == 1);
+        }
+    }
+}
+
+#[test]
+fn field_hp_rejects_foreign_units_cycles_and_members_with_independent_phases() {
+    let mut s = field_group();
+    s.mechanics.triggers[0].effects = vec![Effect::ShareHp {
+        target: Target::AllEnemies,
+    }];
+    assert!(simulate(&s, 1).unwrap_err().contains("shared HP"));
+    let mut s = field_group();
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![Effect::ShareHp {
+            target: Target::AllAllies,
+        }],
+    ));
+    assert!(simulate(&s, 1).unwrap_err().contains("shared HP"));
+    let mut s = field_group();
+    s.mechanics.enemy_phases.insert(
+        UnitId(2),
+        vec![EnemyPhase {
+            max_hp: 400.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    assert!(simulate(&s, 1).unwrap_err().contains("shared HP"));
+}
+
+#[test]
+fn a_shared_reserve_summoned_by_a_field_member_uses_the_original_pool() {
+    let mut s = field_group();
+    s.waves[0].push(unit(UnitId(3), 20.));
+    s.mechanics.enemy_reserves.insert(UnitId(3), UnitId(2));
+    s.mechanics.shared_hp_reserves.insert(UnitId(3));
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![Effect::SummonEnemyAt {
+            reserve: 0,
+            position: EnemyPlacement::First,
+            inherit_hp: false,
+            delay_ratio: 1.,
+        }],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    for i in 1..=3 {
+        close(state(&r, UnitId(i)).hp, 900.);
+    }
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 100.);
 }

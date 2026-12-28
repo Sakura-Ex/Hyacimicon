@@ -246,9 +246,53 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[id.index()].hp_owner.unwrap_or(id)
     }
 
+    /// 先检查整组，再绑定现有实例。生命归属始终直接指向主体，防止重复扣血和循环。
+    pub(in crate::engine) fn share_hp(
+        &mut self,
+        owner: UnitId,
+        members: &[UnitId],
+    ) -> Result<(), String> {
+        let field = self.field.side(false);
+        let main = &self.units[owner.index()];
+        if !main.alive() {
+            return Ok(());
+        }
+        if !field.contains(&owner) || main.hp_owner.is_some() {
+            return Err("shared HP requires an active enemy owner outside other groups".into());
+        }
+        for &id in members {
+            let unit = &self.units[id.index()];
+            if id == owner || unit.hp_owner == Some(owner) {
+                continue;
+            }
+            if !field.contains(&id)
+                || unit.hp_owner.is_some()
+                || self.reserve_formation(unit.spec.rule_id).is_some()
+                || self
+                    .input
+                    .mechanics
+                    .enemy_phases
+                    .contains_key(&unit.spec.rule_id)
+                || field
+                    .iter()
+                    .any(|i| self.units[i.index()].hp_owner == Some(id))
+            {
+                return Err(format!("invalid shared HP member {}", unit.spec.rule_id));
+            }
+        }
+        for &id in members {
+            if id != owner {
+                self.units[id.index()].hp_owner = Some(owner);
+            }
+        }
+        self.sync_shared_hp(owner);
+        self.refresh_ordered()?;
+        self.sync_speeds()
+    }
+
     /// 部位保存同一时点的读数，供原有生命表达式、选敌与战斗观测读取。
     pub(in crate::engine) fn sync_shared_hp(&mut self, id: UnitId) {
-        if self.input.mechanics.shared_hp_reserves.is_empty() || self.units[id.index()].ally {
+        if self.units[id.index()].ally {
             return;
         }
         let owner = &self.units[id.index()];
@@ -480,7 +524,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .clone(),
         );
         if self.input.mechanics.shared_hp_reserves.contains(&spec.id) {
-            unit.hp_owner = Some(actor);
+            unit.hp_owner = Some(self.hp_recipient(actor));
         } else if inherit {
             unit.hp_basis = owner.health.max_hp;
             unit.health.initial_max_hp = owner.health.max_hp;
@@ -491,8 +535,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.initialize_occupation(rule)?;
         }
         let id = self.enter_unit(unit);
-        if self.units[id.index()].hp_owner.is_some() {
-            self.sync_shared_hp(actor);
+        if let Some(pool) = self.units[id.index()].hp_owner {
+            self.sync_shared_hp(pool);
         }
         let axis = self.primary(id);
         self.axes[axis].remaining = distance;

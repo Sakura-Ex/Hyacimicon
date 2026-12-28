@@ -421,6 +421,10 @@ pub enum Effect {
     SplitMomentDamage { ratio: f64 },
     /// 向施放者登记的联动规则发送角色定义的事件。
     Linked { event: LinkSignal },
+    /// 以执行者为主体，让选中的在场敌方同伴共用其生命，保留各自的阵位、行动轴和韧性。
+    /// 本人和已加入同组的成员可重复选中。跨阵营、嵌套组及有独立阶段的成员会报错。
+    /// 召唤时直接共享生命的部位可用 [`Mechanics::shared_hp_reserves`] 登记。
+    ShareHp { target: Target },
     /// 激活施放者空闲的敌人声明，距离为标准距离乘 delay_ratio。继承生命时同时复制当前值与上限。
     SummonEnemy {
         /// 选取离召唤者较近的一端，居中时靠后。关闭时总在末尾入场。
