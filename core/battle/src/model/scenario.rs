@@ -1088,6 +1088,39 @@ pub struct Mechanics {
 }
 
 impl Mechanics {
+    /// 用指定的基础抗性补齐单位缺少的七元素抗性，保留已有抗性和增伤。
+    ///
+    /// 当配装约定各元素共用普通抗性时，在完成静态面板后传入
+    /// [`Stats::resistance`]。需要复制主人面板的忆灵应在此后装配。
+    /// 手写场景可按需调用，战斗结算仍逐元素检查面板。
+    ///
+    /// ```
+    /// use battle_core::{elements::Element, model::{Mechanics, UnitId}};
+    ///
+    /// let mut rules = Mechanics::default();
+    /// let id = UnitId(0);
+    /// rules.fill_missing_element_resistances(id, 0.1);
+    /// rules.fill_missing_element_resistances(id, 0.3);
+    /// let panel = &rules.element_profiles[&id];
+    /// assert_eq!(panel.resistance[&Element::Ice], 0.1);
+    /// assert_eq!(panel.resistance.len(), 7);
+    /// assert!(panel.damage_bonus.is_empty());
+    /// ```
+    pub fn fill_missing_element_resistances(&mut self, id: UnitId, base: f64) {
+        use crate::elements::{Element, ElementProfile};
+
+        let panel = self
+            .element_profiles
+            .entry(id)
+            .or_insert_with(|| ElementProfile {
+                damage_bonus: BTreeMap::new(),
+                resistance: BTreeMap::new(),
+            });
+        for element in Element::ALL {
+            panel.resistance.entry(element).or_insert(base);
+        }
+    }
+
     pub(crate) fn modifier_id_in_use(&self, id: &str) -> bool {
         self.modifier_definitions.contains_key(id) || self.status_rules.contains_key(id)
     }

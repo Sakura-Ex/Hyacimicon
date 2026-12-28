@@ -1,6 +1,7 @@
 mod attack_share;
 mod burn_ticks;
 mod dots;
+mod element_profiles;
 mod elemental_break;
 mod imaginary_break;
 #[cfg(feature = "diagnostics")]
