@@ -139,6 +139,154 @@ fn select() -> Effect {
     }
 }
 
+fn scored_segments(mode: AutoSegmentTarget) -> Scenario {
+    let mut s = scene(vec![
+        damage(10., Target::AbilityTarget),
+        select(),
+        damage(1., Target::AbilityTarget),
+    ]);
+    s.mechanics.triggers.clear();
+    let score = BlastScoring {
+        element: battle_core::elements::Element::Fire,
+        single: SingleAttackScoring::HighHealth,
+        weights: [100, 0, 0],
+        prefer_lowest_hp: false,
+    };
+    s.mechanics
+        .break_blast_targets
+        .insert(UnitId(0), [("split".into(), score)].into());
+    s.mechanics
+        .automatic_actions
+        .entry(UnitId(0))
+        .or_default()
+        .entry("split".into())
+        .or_default()
+        .segment_target = Some(mode);
+    s
+}
+
+#[test]
+fn omitted_segment_uses_current_scores_or_keeps_the_previous_manual_target() {
+    for (mode, hp) in [
+        (AutoSegmentTarget::Rescore, [890., 999.]),
+        (AutoSegmentTarget::Retain, [889., 1000.]),
+    ] {
+        let s = scored_segments(mode);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+        session.submit_targeted(id, op, UnitId(1)).unwrap();
+        let (id, op) = segment(&mut session);
+        assert_eq!(
+            session.legal_primary_targets(id, &op).unwrap(),
+            [UnitId(1), UnitId(2)]
+        );
+        let mut explicit = session.fork().unwrap();
+        explicit.submit_targeted(id, op.clone(), UnitId(2)).unwrap();
+        close(state(&done(explicit), UnitId(2)).hp, 999.);
+        session.submit(id, Some(op)).unwrap();
+        let result = done(session);
+        assert_eq!(
+            [state(&result, UnitId(1)).hp, state(&result, UnitId(2)).hp],
+            hp
+        );
+    }
+}
+
+#[test]
+fn segment_retention_falls_back_to_current_scores_and_leaves_default_selectors_alone() {
+    let mut s = scored_segments(AutoSegmentTarget::Retain);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(2)).hp, 989.);
+    let mut legacy = s.clone();
+    legacy.mechanics.automatic_actions.clear();
+    close(state(&simulate(&legacy, 42).unwrap(), UnitId(1)).hp, 899.);
+    s.waves[0].push(unit(UnitId(3), 1.));
+    let hide = restrict_turn(
+        &mut s,
+        "hide",
+        Permission::Target,
+        Target::AbilityTarget,
+        None,
+    );
+    s.allies[0].actions[0].effects.insert(1, hide);
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, UnitId(3)).hp, 999.);
+}
+
+#[test]
+fn new_taunt_restricts_manual_and_automatic_segments_before_retention_or_scoring() {
+    for mode in [AutoSegmentTarget::Retain, AutoSegmentTarget::Rescore] {
+        let mut s = scored_segments(mode);
+        let taunt = timed_status(
+            &mut s,
+            "taunt",
+            StatusKind::Debuff,
+            2,
+            &[battle_core::modifiers::Property::ForcedTaunt],
+            None,
+            Target::EnemyAuraRecipients,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(1),
+            BattleEvent::DamageResolved,
+            vec![taunt],
+        ));
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+        session.submit(id, Some(op)).unwrap();
+        let (id, op) = segment(&mut session);
+        assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [UnitId(1)]);
+        let error = session
+            .submit_targeted(id, op.clone(), UnitId(2))
+            .unwrap_err();
+        assert!(error.contains("enemy"), "{error}");
+        session.submit(id, Some(op)).unwrap();
+        for r in [done(session), simulate(&s, 42).unwrap()] {
+            close(state(&r, UnitId(1)).hp, 899.);
+            close(state(&r, UnitId(2)).hp, 990.);
+        }
+    }
+}
+
+#[test]
+fn deterministic_segment_leaves_the_first_random_draw_for_the_next_hit() {
+    for mode in [AutoSegmentTarget::Retain, AutoSegmentTarget::Rescore] {
+        let mut s = scored_segments(mode);
+        let effects = &mut s.allies[0].actions[0].effects;
+        effects[1] = Effect::SelectNextEnemy {
+            target: Target::EnemyRandomUniform,
+        };
+        effects.push(damage(50., Target::EnemyRandomUniform));
+        let mut control = s.clone();
+        control.allies[0].actions[0].effects.remove(1);
+        control.mechanics.automatic_actions.clear();
+        for seed in 0..16 {
+            let result = simulate(&s, seed).unwrap();
+            let reference = simulate(&control, seed).unwrap();
+            for target in [UnitId(1), UnitId(2)] {
+                assert_eq!(
+                    state(&result, target).hp,
+                    state(&reference, target).hp,
+                    "{mode:?} seed={seed}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn segment_rule_requires_scoring_and_an_enemy_selection_point() {
+    let mut s = scored_segments(AutoSegmentTarget::Retain);
+    let mut missing = s.clone();
+    missing.mechanics.break_blast_targets.clear();
+    s.allies[0].actions[0].effects.remove(1);
+    for invalid in [missing, s] {
+        let error = simulate(&invalid, 42).unwrap_err();
+        assert!(error.contains("invalid automatic segment"), "{error}");
+    }
+}
+
 fn gain(target: Target, amount: f64) -> Effect {
     Effect::Energy { target, amount }
 }

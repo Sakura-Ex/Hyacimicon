@@ -1,6 +1,9 @@
 //! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
 use super::*;
 
+mod automatic;
+pub use automatic::*;
+
 /// 4.8 自动选敌的单攻评分来源。旧场景沿用以削韧为主的评分。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -518,6 +521,7 @@ impl Mechanics {
 
     pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
         self.validate_enemy_selection(allies)?;
+        self.validate_automatic_actions(allies)?;
         let resolve = |owner: UnitId| self.target_owner(allies, owner);
         for (owner, actions) in &self.auto_healing {
             for (id, rule) in actions {

@@ -1580,6 +1580,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     self.bound_target = Some(i);
                 }
+            } else if let (Effect::SelectNextEnemy { .. }, Some(mode)) = (
+                &skill.effects[offset],
+                self.selection(actor, action)
+                    .automatic
+                    .and_then(|rule| rule.segment_target),
+            ) {
+                self.bound_target = self.automatic_segment_target(actor, action, mode)?;
             } else {
                 self.apply_effects(actor, (&skill.id).into(), &skill.effects[offset..=offset])?;
             }

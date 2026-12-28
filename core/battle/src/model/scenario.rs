@@ -1004,6 +1004,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub auto_healing: BTreeMap<UnitId, BTreeMap<String, AutoHeal>>,
+    /// 按施放者和动作名登记的自动选招与目标选项，建场时绑定到对应动作槽。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub automatic_actions: BTreeMap<UnitId, BTreeMap<String, AutoActionRule>>,
     /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1515,6 +1521,7 @@ impl Default for Mechanics {
             auto_marked_attacks: Default::default(),
             auto_blast_attacks: Default::default(),
             auto_healing: Default::default(),
+            automatic_actions: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),
             automatic_allies: Default::default(),

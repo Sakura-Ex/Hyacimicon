@@ -48,6 +48,7 @@ pub(super) struct Preparation {
 /// 每个动作槽只读取所属单位的选招规则。
 pub(super) struct Selection<'a> {
     pub profile: super::operations::ActionProfile,
+    pub automatic: Option<&'a crate::model::AutoActionRule>,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub friendly: bool,
@@ -361,6 +362,10 @@ impl<'a> ActionTable<'a> {
             choices.selections.push(Selection {
                 targets,
                 preparation,
+                automatic: m
+                    .automatic_actions
+                    .get(&owner)
+                    .and_then(|rules| rules.get(&a.id)),
                 profile: super::operations::ActionProfile::bind(
                     a,
                     profile,

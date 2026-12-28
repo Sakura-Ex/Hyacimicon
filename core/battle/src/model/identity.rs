@@ -52,6 +52,7 @@ macro_rules! unit_rule_fields {
             auto_marked_attacks,
             auto_blast_attacks,
             auto_healing,
+            automatic_actions,
             phase_members,
             action_modifier_requirements,
             insert_abilities,

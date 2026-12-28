@@ -175,6 +175,27 @@ impl<F: DamageFormula> State<'_, F> {
             .is_some()
     }
 
+    /// 与手动分段共用当前嘲讽和目的阵列。首段绑定可能已退场或失去可选资格。
+    pub(super) fn automatic_segment_target(
+        &mut self,
+        actor: UnitId,
+        action: ActionId,
+        mode: AutoSegmentTarget,
+    ) -> Result<Option<UnitId>, String> {
+        if let Some(source) = self.active_targets(actor).active_taunt_source() {
+            return Ok(Some(source));
+        }
+        if mode == AutoSegmentTarget::Retain {
+            if let Some(previous) = self
+                .bound_target
+                .filter(|&i| self.is_primary_enemy(actor, i))
+            {
+                return Ok(Some(previous));
+            }
+        }
+        self.default_primary(actor, action)
+    }
+
     /// 群攻命中当前技能阵列的所有可选敌人。主目标的来源标记和嘲讽不限制群攻范围。
     pub(in crate::engine) fn action_opponents(
         &self,
