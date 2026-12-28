@@ -1,19 +1,35 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::*;
-use crate::{dynamic_scope::DynamicScope, expression::Expression, modifiers::ModifierDefinition};
+use crate::{
+    dynamic_scope::DynamicScope,
+    expression::Expression,
+    modifiers::{ModifierDefinition, ModifierInstance},
+};
 
 #[derive(Clone, Copy)]
 enum Removal {
-    BySource(Option<UnitId>),
+    BySource(ModifierId, Option<UnitId>),
+    Dots,
     /// 转移已排除治疗实例，互斥替换由调用方在写入后结算回能。
     LocalSerial(u64),
 }
 
-/// 互斥替换完成后，按旧实例的来源派发移除并结算回能。
-struct Displaced {
+/// 在借用状态表期间记录来源。一次清理结束后才能派发会改写同一张表的回调。
+#[derive(Clone, Copy)]
+struct Removed {
     key: ModifierId,
     source: UnitId,
     energy: u8,
+}
+
+impl Removed {
+    fn of(m: &ModifierInstance<'_>) -> Self {
+        Self {
+            key: m.state.id,
+            source: m.state.source,
+            energy: m.full_hp_energy(),
+        }
+    }
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -590,7 +606,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.remove_instances(
             actor,
-            key,
             Removal::LocalSerial(instance.serial),
             None,
             Targets::One(Some(from)),
@@ -692,7 +707,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: crate::modifiers::StackMode,
         recipient: UnitId,
         summon: Option<SummonId>,
-    ) -> Result<Option<Displaced>, String> {
+    ) -> Result<Option<Removed>, String> {
         let crate::modifiers::StackMode::ReplaceGroup(group) = mode else {
             return Ok(None);
         };
@@ -702,15 +717,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if old.state.id == key && old.state.source == actor {
             return Ok(None);
         }
-        let (id, serial) = (old.state.id, old.serial);
-        let displaced = Displaced {
-            key: id,
-            source: old.state.source,
-            energy: old.full_hp_energy(),
-        };
+        let serial = old.serial;
+        let displaced = Removed::of(old);
         self.remove_instances(
             actor,
-            id,
             Removal::LocalSerial(serial),
             summon,
             Targets::One(Some(recipient)),
@@ -722,7 +732,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         recipient: UnitId,
         summon: Option<SummonId>,
-        displaced: Option<Displaced>,
+        displaced: Option<Removed>,
     ) -> Result<(), String> {
         let Some(old) = displaced else { return Ok(()) };
         if old.energy > 0 {
@@ -767,71 +777,88 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<(), String> {
-        self.remove_instances(actor, key, Removal::BySource(source), summon, recipients)
+        self.remove_instances(actor, Removal::BySource(key, source), summon, recipients)
+    }
+
+    pub(super) fn remove_dots(&mut self, actor: UnitId, recipient: UnitId) -> Result<(), String> {
+        self.remove_instances(actor, Removal::Dots, None, Targets::One(Some(recipient)))
     }
 
     fn remove_instances(
         &mut self,
         _actor: UnitId,
-        key: ModifierId,
         removal: Removal,
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<(), String> {
+        // 互斥替换和转移由调用方在新实例安装后回能、派发通知。
+        let deferred = matches!(removal, Removal::LocalSerial(_));
+        let report =
+            !deferred && summon.is_none() && self.listeners.observes(BattleEvent::ModifierRemoved);
+        let links = summon.is_none() && self.has_status_links();
+        let record_ids = report || links;
         #[cfg(feature = "diagnostics")]
-        let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
-        let report = summon.is_none() && self.listeners.observes(BattleEvent::ModifierRemoved);
-        let mut removed_sources = Vec::new();
+        let record_ids = record_ids || self.trace;
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
-            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let book = self.effect_modifiers(recipient, summon);
-            let (removed, tracks_hp) = match removal {
-                Removal::LocalSerial(serial) => book.remove_local(serial),
-                Removal::BySource(source) => {
-                    let mut energy = Vec::new();
-                    let result = book.remove(key, source, |m| {
-                        if report {
-                            removed_sources.push(m.state.source);
-                        }
-                        let amount = m.full_hp_energy();
-                        if amount > 0 {
-                            energy.push(amount);
-                        }
-                    });
-                    for amount in energy {
-                        self.grant_full_hp_energy(recipient, key, amount)?;
-                    }
-                    result
+            let weakness_before = (self.trace
+                && !self.input.mechanics.modifier_weaknesses.is_empty())
+            .then(|| self.attached_mask(recipient));
+            let mut changes = crate::entries::Entries::Empty;
+            let record = |m: &ModifierInstance<'_>| {
+                let old = Removed::of(m);
+                if record_ids || (!deferred && old.energy > 0) {
+                    changes.push(old);
                 }
             };
-            if self.has_status_links() && removed != 0 && summon.is_none() {
-                self.update_status_links(recipient, key, None)?;
+            let book = self.effect_modifiers(recipient, summon);
+            let (removed, tracks_hp) = match removal {
+                Removal::LocalSerial(serial) => book.remove_local(serial, record),
+                Removal::BySource(key, source) => book.remove(key, source, record),
+                Removal::Dots => book.remove_dots(record),
+            };
+            if removed == 0 {
+                continue;
+            }
+            if !deferred {
+                for old in &changes {
+                    if old.energy > 0 {
+                        self.grant_full_hp_energy(recipient, old.key, old.energy)?;
+                    }
+                }
+            }
+            if links {
+                for group in changes.as_slice().chunk_by(|a, b| a.key == b.key) {
+                    self.update_status_links(recipient, group[0].key, None)?;
+                }
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
             #[cfg(feature = "diagnostics")]
-            {
-                let id = self.modifier_index[key].name;
-                if self.trace {
-                    for _ in 0..removed {
-                        self.trace_modifier_change(
-                            "modifier_removed",
-                            _actor,
-                            recipient,
-                            summon,
-                            id,
-                            None,
-                        );
-                    }
+            if self.trace {
+                for old in &changes {
+                    self.trace_modifier_change(
+                        "modifier_removed",
+                        _actor,
+                        recipient,
+                        summon,
+                        self.modifier_index[old.key].name,
+                        None,
+                    );
                 }
                 if let Some(before) = weakness_before {
-                    self.record_weakness_change(recipient, before, Some(id.into()));
+                    let name = changes
+                        .iter()
+                        .find(|old| !self.modifier_index[old.key].weaknesses.is_empty())
+                        .map(|old| self.modifier_index[old.key].name.into());
+                    self.record_weakness_change(recipient, before, name);
                 }
             }
-            for source in removed_sources.drain(..) {
-                self.notify_modifier_removed(recipient, key, source)?;
+            if report {
+                for old in &changes {
+                    self.notify_modifier_removed(recipient, old.key, old.source)?;
+                }
             }
         }
         Ok(())

@@ -710,6 +710,9 @@ pub enum Effect {
         /// 撤销该来源下此 ID 的所有层数。
         id: String,
     },
+    /// 清除选中单位上所有来源的技能和击破持续伤害，保留其他状态。
+    /// 忽略常规驱散限制。先引爆再消耗时，在 Detonate 后使用同一绑定目标。
+    RemoveDots { target: Target },
     /// 按状态 ID 和来源范围移除状态。EventTarget 可以清理待转阶段的原事件目标。
     RemoveModifier {
         /// 所属对象的稳定标识。

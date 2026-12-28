@@ -315,14 +315,17 @@ fn reviving_cancels_remaining_sources() {
     s.allies[2].actions[0].effects = vec![detonate(1., None)];
     close(state(&simulate(&s, 1).unwrap(), UnitId(3)).hp, 500.);
 }
-#[test]
-fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
+mod removal;
+
+fn break_scene(element: Element) -> Scenario {
     let mut s = scene();
 
     s.waves[0][0].stats.toughness_broken = false;
     s.mechanics.toughness.insert(UnitId(1), 10.);
     s.mechanics.max_toughness.insert(UnitId(1), 20.);
-    s.mechanics.natural_weaknesses.insert(UnitId(1), vec![Fire]);
+    s.mechanics
+        .natural_weaknesses
+        .insert(UnitId(1), vec![element]);
     s.max_av = 235.;
     s.ally_skill_points.initial = 1;
     let mut skill = action(
@@ -331,7 +334,7 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
             apply("fire"),
             Effect::ElementalToughness {
                 amount: 10.,
-                element: Fire,
+                element,
                 ignore_weakness: 0.,
                 efficiency: 0.,
                 super_break: None,
@@ -355,6 +358,12 @@ fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
         .element_profiles
         .retain(|id, _| *id == UnitId(0));
     s.mechanics.element_profiles.insert(UnitId(1), enemy);
+    s
+}
+
+#[test]
+fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
+    let mut s = break_scene(Fire);
     let r = simulate(&s, 1).unwrap();
     // 只引爆击破灼烧，前置事件导致复活时取消本跳。
     let mut break_only = s.clone();

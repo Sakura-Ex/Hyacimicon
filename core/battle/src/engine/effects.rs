@@ -447,6 +447,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::RedistributeModifier { .. }
                 | Effect::AddModifierStacks { .. }
                 | Effect::RemoveModifier { .. }
+                | Effect::RemoveDots { .. }
                 | Effect::RevokeModifier { .. }
                 | Effect::SetHpFraction { .. }
                 | Effect::ResetHpLoss { .. }
@@ -1525,6 +1526,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
+            Effect::RemoveDots { target } => {
+                self.for_each_effect_target(actor, action, target, |state, victim| {
+                    state.remove_dots(actor, victim)
+                })?;
+            }
             Effect::RemoveModifier {
                 ref id,
                 from_any_source,

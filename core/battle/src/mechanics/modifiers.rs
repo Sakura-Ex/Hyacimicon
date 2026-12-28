@@ -1408,8 +1408,20 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 互斥替换只撤销选中的本地实例，保留同名同源的链接副本。
-    pub(crate) fn remove_local(&mut self, serial: u64) -> (usize, bool) {
-        self.remove_matching(|m| m.link.is_none() && m.serial == serial, |_| {})
+    pub(crate) fn remove_local(
+        &mut self,
+        serial: u64,
+        on_removed: impl FnMut(&ModifierInstance<'a>),
+    ) -> (usize, bool) {
+        self.remove_matching(|m| m.link.is_none() && m.serial == serial, on_removed)
+    }
+
+    /// 与全属性引爆共用实际周期伤害判定。清除整批实例后再由调用方通知。
+    pub(crate) fn remove_dots(
+        &mut self,
+        on_removed: impl FnMut(&ModifierInstance<'a>),
+    ) -> (usize, bool) {
+        self.remove_matching(|m| !m.shared() && m.dot_element().is_some(), on_removed)
     }
 
     fn remove_matching(
