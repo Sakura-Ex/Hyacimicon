@@ -1,0 +1,234 @@
+//! 状态写入和回调内选人使用同一份行动轴，前一个目标的回调能改变后续接收者。
+use super::*;
+use BattleEvent::{BattleStart, BuffApplied, EnergyGained, ModifierRemoved};
+use StatusKind::Buff;
+
+const FIRST: UnitId = UnitId(1);
+const SECOND: UnitId = UnitId(2);
+const HASTE: &str = "cw/status/haste";
+
+fn reward_first(order: TargetOrder, amount: f64) -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            order,
+            count: Some(1),
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effects: vec![Effect::Energy {
+            amount,
+            target: Target::ContextTarget,
+        }],
+    }
+}
+
+fn speed_scene(rival_speed: f64, properties: &[Property]) -> (Scenario, Effect) {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 300.)],
+        vec![vec![unit(FIRST, 100.), unit(SECOND, rival_speed)]],
+    );
+    s.max_actions = 1;
+    let haste = timed_status(&mut s, "haste", Buff, 2, properties, None, Target::SelfUnit).unwrap();
+    (s, haste)
+}
+
+#[test]
+fn buff_callback_and_next_effect_use_the_same_updated_speed() {
+    for order in [TargetOrder::NextAction, TargetOrder::Fastest] {
+        let (mut s, haste) = speed_scene(150., &[Property::SpeedAddedRatio]);
+        let effects = vec![haste, reward_first(order, 10.)];
+        s.mechanics
+            .register_trigger(Trigger::new(FIRST, BattleStart, effects));
+        s.mechanics.register_trigger(Trigger::new(
+            FIRST,
+            BuffApplied,
+            vec![reward_first(order, 1.)],
+        ));
+
+        let result = simulate(&s, 0).unwrap();
+        close(state(&result, FIRST).speed, 200.);
+        close(state(&result, FIRST).energy, 11.);
+        close(state(&result, SECOND).energy, 0.);
+    }
+}
+
+#[test]
+fn nested_stack_gain_updates_the_next_recipient() {
+    let (mut s, haste) = speed_scene(250., &[Property::SpeedAddedRatio]);
+    s.mechanics
+        .modifier_definitions
+        .get_mut(HASTE)
+        .unwrap()
+        .max_stacks = 2;
+    let gain = Effect::AddModifierStacks {
+        id: HASTE.into(),
+        amount: 1,
+        target: Target::SelfUnit,
+        from_any_source: false,
+    };
+    s.mechanics
+        .register_trigger(Trigger::new(FIRST, BattleStart, vec![haste]));
+    let effects = vec![reward_first(TargetOrder::NextAction, 1.), gain];
+    s.mechanics
+        .register_trigger(Trigger::new(FIRST, BuffApplied, effects));
+
+    // 初次施加时 200 落后于 250，内层加至 300 后反超，满层不再触发。
+    let result = simulate(&s, 0).unwrap();
+    close(state(&result, FIRST).speed, 300.);
+    close(state(&result, FIRST).energy, 1.);
+    close(state(&result, SECOND).energy, 1.);
+}
+
+#[test]
+fn removal_and_replacement_refresh_speed_before_full_hp_refund() {
+    let refund = Property::LimitedHealingOnHit {
+        hits: 1,
+        full_hp_energy: 5,
+    };
+    for replace in [false, true] {
+        let (mut s, haste) = speed_scene(150., &[Property::SpeedAddedRatio, refund]);
+        let target = Target::SelfUnit;
+        let clear = if replace {
+            let other = timed_status(&mut s, "other", Buff, 2, &[], None, target).unwrap();
+            for id in [HASTE, "cw/status/other"] {
+                let rule = s.mechanics.modifier_definitions.get_mut(id).unwrap();
+                rule.stack_mode = StackMode::ReplaceGroup(7);
+            }
+            other
+        } else {
+            Effect::RemoveModifier {
+                id: HASTE.into(),
+                from_any_source: false,
+                target,
+            }
+        };
+        s.mechanics
+            .register_trigger(Trigger::new(FIRST, BattleStart, vec![haste, clear]));
+        for (event, amount) in [(EnergyGained, 1.), (ModifierRemoved, 10.)] {
+            let reward = reward_first(TargetOrder::Fastest, amount);
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(FIRST.into()),
+                uses: 1,
+                ..Trigger::new(FIRST, event, vec![reward])
+            });
+        }
+        let result = simulate(&s, 0).unwrap();
+        close(state(&result, FIRST).speed, 100.);
+        close(state(&result, FIRST).energy, 5.);
+        close(state(&result, SECOND).energy, 11.);
+    }
+}
+
+const OWNER: UnitId = UnitId(0);
+const SPRITE: UnitId = UnitId(2);
+const BOOST: &str = "cw/status/boost";
+
+fn sprite_scene() -> Scenario {
+    let mut s = scene();
+    let position = |slot| BattlePosition::Line {
+        row: BattleRow::Front,
+        slot,
+    };
+    s.mechanics.ally_positions = vec![position(0)];
+    s.mechanics.memosprites.push(Memosprite {
+        owner: OWNER,
+        unit: unit(SPRITE, 10.),
+        position: position(1),
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    let summon = Effect::SummonMemosprite { id: SPRITE };
+    s.mechanics
+        .register_trigger(Trigger::new(OWNER, BattleStart, vec![summon]));
+    s
+}
+
+#[test]
+fn team_buff_skips_a_sprite_recalled_by_the_first_recipient() {
+    for stack in [false, true] {
+        let mut s = sprite_scene();
+        let target = Target::AllAllies;
+        let buff = timed_status(
+            &mut s,
+            "boost",
+            Buff,
+            2,
+            &[Property::MaxHpFlat],
+            None,
+            target,
+        )
+        .unwrap();
+        let cast = if stack {
+            s.mechanics
+                .modifier_definitions
+                .get_mut(BOOST)
+                .unwrap()
+                .max_stacks = 2;
+            s.mechanics
+                .register_trigger(Trigger::new(OWNER, BattleStart, vec![buff]));
+            Effect::AddModifierStacks {
+                id: BOOST.into(),
+                amount: 1,
+                target,
+                from_any_source: false,
+            }
+        } else {
+            buff
+        };
+        s.allies[0].actions = vec![action("cast", vec![cast])];
+        let recall = Effect::DismissMemosprite { id: SPRITE };
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(OWNER.into()),
+            action: Some("cast".into()),
+            ..Trigger::new(OWNER, BuffApplied, vec![recall])
+        });
+        s.mechanics.register_trigger(Trigger {
+            action: Some("cast".into()),
+            ..Trigger::new(OWNER, BuffApplied, vec![count(1.)])
+        });
+
+        let result = simulate(&s, 1).unwrap();
+        let retired = state(&result, SPRITE);
+        assert!(!retired.alive);
+        assert_eq!(retired.modifiers.len(), usize::from(stack));
+        let before = if stack { 1001. } else { 1000. };
+        close(retired.max_hp, before);
+        close(state(&result, OWNER).max_hp, before + 1.);
+        close(state(&result, OWNER).energy, 1.);
+    }
+}
+
+#[test]
+fn same_source_extension_adds_one_tick_and_one_buff_event() {
+    let mut s = sprite_scene();
+    s.max_av = 1.;
+    let target = Target::OwnedMemosprite;
+    let buff = timed_status(&mut s, "boost", Buff, 2, &[], None, target).unwrap();
+    let rule = s.mechanics.modifier_definitions.get_mut(BOOST).unwrap();
+    rule.stack_mode = StackMode::ExtendBySource;
+    s.mechanics
+        .memosprite_status_links
+        .push(MemospriteStatusLink {
+            memosprite: SPRITE,
+            modifier: BOOST.into(),
+            direction: StatusLinkDirection::SpriteToOwner,
+            mode: StatusLinkMode::Shared,
+        });
+    s.mechanics
+        .register_trigger(Trigger::new(OWNER, BattleStart, vec![buff.clone(), buff]));
+    let reward = Effect::Energy {
+        amount: 1.,
+        target: Target::EventSource,
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        ..Trigger::new(OWNER, BuffApplied, vec![reward])
+    });
+
+    let result = simulate(&s, 1).unwrap();
+    for id in [SPRITE, OWNER] {
+        let modifiers = &state(&result, id).modifiers;
+        assert_eq!(modifiers.len(), 1);
+        assert_eq!(modifiers[0].remaining_ticks, Some(3));
+    }
+    close(state(&result, OWNER).energy, 2.);
+}

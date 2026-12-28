@@ -70,6 +70,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         recipient: UnitId,
         key: ModifierId,
     ) -> Result<(), String> {
+        // 监听器可以立即按行动轴选人，外层效果结束时才同步会读到旧速度。
+        if self.listeners.observes(event) {
+            self.sync_speeds()?;
+        }
         self.dispatch_event(
             event,
             Some(recipient.into()),
@@ -275,9 +279,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let recipients = recipients.as_mut_slice();
         let linked = self.is_linked_actor(actor);
+        let buff = summon.is_none() && rule.is_some_and(|r| r.kind == StatusKind::Buff);
         for (index, &recipient) in recipients.iter().enumerate() {
             if linked && !self.can_act(actor) {
                 break;
+            }
+            // 前一名接收者的回调可能收回后续忆灵。名单光环仍覆盖倒下的参战角色。
+            let roster_member = matches!(
+                target,
+                Target::ParticipantRoster | Target::TeamAuraRecipients
+            ) && recipient.index() < self.input.allies.len();
+            if index > 0 && !roster_member && !self.units[recipient.index()].alive() {
+                continue;
             }
             if definition.stack_mode == StackMode::ExtendBySource {
                 let book = self.effect_modifiers(recipient, summon);
@@ -292,6 +305,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .as_mut()
                         .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
                     *ticks = ticks.saturating_add(1);
+                    if buff {
+                        if self.has_status_links() {
+                            self.update_status_links(recipient, key, None)?;
+                        }
+                        self.dispatch_status(
+                            BattleEvent::BuffApplied,
+                            actor,
+                            action,
+                            recipient,
+                            key,
+                        )?;
+                    }
                     continue;
                 }
             }
@@ -439,6 +464,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && !entry.weaknesses.is_empty()
                 && self.listeners.observes(BattleEvent::WeaknessApplied)
             {
+                self.sync_speeds()?;
                 self.dispatch_event(
                     BattleEvent::WeaknessApplied,
                     Some(recipient.into()),
@@ -458,7 +484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if rule.is_some_and(|r| r.kind == StatusKind::Control) {
                     self.control_applied(actor, recipient, action)?;
                 }
-            } else if summon.is_none() && rule.is_some_and(|r| r.kind == StatusKind::Buff) {
+            } else if buff {
                 self.dispatch_status(BattleEvent::BuffApplied, actor, action, recipient, key)?;
             }
         }
@@ -728,6 +754,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some(displaced))
     }
 
+    // 满血回能可触发选人。先同步移除或替换后的速度和依赖速度的生命上限。
+    fn refund_removed_modifier(&mut self, recipient: UnitId, old: Removed) -> Result<(), String> {
+        if old.energy > 0 {
+            self.sync_speeds()?;
+            self.grant_full_hp_energy(recipient, old.key, old.energy)?;
+        }
+        Ok(())
+    }
+
     fn finish_replacement(
         &mut self,
         recipient: UnitId,
@@ -735,9 +770,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         displaced: Option<Removed>,
     ) -> Result<(), String> {
         let Some(old) = displaced else { return Ok(()) };
-        if old.energy > 0 {
-            self.grant_full_hp_energy(recipient, old.key, old.energy)?;
-        }
+        self.refund_removed_modifier(recipient, old)?;
         if summon.is_none() {
             self.notify_modifier_removed(recipient, old.key, old.source)?;
         }
@@ -820,13 +853,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if removed == 0 {
                 continue;
             }
-            if !deferred {
-                for old in &changes {
-                    if old.energy > 0 {
-                        self.grant_full_hp_energy(recipient, old.key, old.energy)?;
-                    }
-                }
-            }
             if links {
                 for group in changes.as_slice().chunk_by(|a, b| a.key == b.key) {
                     self.update_status_links(recipient, group[0].key, None)?;
@@ -834,6 +860,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
+            }
+            if !deferred {
+                for &old in &changes {
+                    self.refund_removed_modifier(recipient, old)?;
+                }
             }
             #[cfg(feature = "diagnostics")]
             if self.trace {

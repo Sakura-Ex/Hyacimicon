@@ -1483,18 +1483,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if let Some(key) = self.modifier_index.resolve(id) {
                     let summon = self.modifier_summon(target);
-                    for recipient in self.targets(actor, action, target)? {
-                        let changed = self
+                    self.for_each_effect_target(actor, action, target, |state, recipient| {
+                        let changed = state
                             .effect_modifiers(recipient, summon)
                             .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
                         if changed && summon.is_none() {
-                            self.update_status_links(recipient, key, None)?;
-                            self.refresh_modified_hp(recipient)?;
-                            if self.modifier_index[key]
+                            state.update_status_links(recipient, key, None)?;
+                            state.refresh_modified_hp(recipient)?;
+                            if state.modifier_index[key]
                                 .status
                                 .is_some_and(|r| r.kind == StatusKind::Buff)
                             {
-                                self.dispatch_status(
+                                state.dispatch_status(
                                     BattleEvent::BuffApplied,
                                     actor,
                                     action,
@@ -1503,7 +1503,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 )?;
                             }
                         }
-                    }
+                        Ok(())
+                    })?;
                 }
             }
             Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
