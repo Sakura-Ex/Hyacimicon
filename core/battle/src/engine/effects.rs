@@ -442,7 +442,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[actor.index()].pending_zero_on_field()
             && match self.reaction {
                 Some(Reaction::HpLoss { recipient }) => recipient == actor,
-                Some(Reaction::Prevention { .. }) => true,
+                Some(Reaction::Prevention { .. } | Reaction::HpGuardCheck) => true,
                 _ => false,
             }
     }

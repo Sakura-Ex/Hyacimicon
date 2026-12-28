@@ -32,7 +32,7 @@
 
 同一段先扣除各份伤害，再依次处理损血、保命和死亡。仍在场且等待死亡判定的单位可响应队友的 `BeforeIncapacitation`，用自己的变量和状态支付救援次数。本人损血时也可以消耗自身状态。普通损血监听仍要求旁观者存活。
 
-`HpGuardCheck` 在损血回调结束后对存活者派发，也在生命从零恢复为正值时派发，早于对应的 `HpChanged`。同段暂时归零的防护者可以响应。用 `EventFlag::RecoveredFromZero` 区分恢复与普通损血，标记按本次写入生命的结果确定。普通治疗引起的生命变化只触发后者。见[分摊救援测试](../../../core/battle/tests/combat/attack_share.rs)和[生命变化测试](../../../core/battle/tests/effects/event_context/health.rs)。
+`HpGuardCheck` 在损血回调结束后对存活者派发，也在生命从零恢复为正值时派发，早于对应的 `HpChanged`。同段暂时归零的防护者可以响应这个检查，查询并消耗自己的防护状态和次数。用 `EventFlag::RecoveredFromZero` 区分恢复与普通损血，标记按本次写入生命的结果确定。普通治疗引起的生命变化只触发后者。见[分摊救援测试](../../../core/battle/tests/combat/attack_share.rs)和[生命变化测试](../../../core/battle/tests/effects/event_context/health.rs)。
 
 ### 好活抵挡
 

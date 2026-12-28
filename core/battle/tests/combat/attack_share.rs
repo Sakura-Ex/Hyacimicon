@@ -336,3 +336,65 @@ fn pending_guard_only_responds_to_protection_until_death() {
     assert!(!state(&result, provider).alive);
     close(state(&result, survivor).energy, 3.);
 }
+
+#[test]
+fn hp_guard_can_spend_its_own_charge_while_awaiting_a_death_check() {
+    use battle_core::{expression::Expression, variables::VariableRegistrar};
+    let (guard, survivor) = (UnitId(0), UnitId(1));
+    for pending in [false, true] {
+        let mut s = sharing_scene(
+            AttackShareRecipient::AliveOrPendingZero,
+            vec![damage(100., Target::AllEnemies)],
+            true,
+        );
+        s.mechanics.damage_shares.insert("guard".into(), 0.5);
+        if pending {
+            s.allies[0].initial_hp = 30.;
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        let charge = s
+            .mechanics
+            .variables_for(guard)
+            .variable("charge", 1.)
+            .unwrap();
+        let mark = war_buff(&mut s, "one_use", &[]);
+        s.mechanics
+            .register_trigger(Trigger::new(guard, BattleEvent::BattleStart, vec![mark]));
+        let protect = Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: "one_use".into(),
+                target: Target::SelfUnit,
+            },
+            then_effects: vec![
+                Effect::SetLocalVariable {
+                    id: charge,
+                    value: Expression::Constant { value: 0. },
+                },
+                Effect::RemoveModifier {
+                    id: "one_use".into(),
+                    from_any_source: false,
+                    target: Target::SelfUnit,
+                },
+                Effect::Energy {
+                    amount: 7.,
+                    target: Target::EventTarget,
+                },
+            ],
+            else_effects: vec![],
+        };
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(survivor.into()),
+            ..Trigger::new(guard, BattleEvent::HpGuardCheck, vec![protect])
+        });
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, survivor).energy, 7.);
+        let provider = state(&result, guard);
+        close(provider.hp, if pending { 500. } else { 850. });
+        close(provider.dynamic_values[&"charge".into()], 0.);
+        assert!(!provider.modifiers.iter().any(|m| m.id == "one_use"));
+    }
+}

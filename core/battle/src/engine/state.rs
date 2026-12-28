@@ -790,6 +790,7 @@ pub(super) struct PendingDeathRattle {
 pub(super) enum Reaction {
     BeforeActionCopy,
     Guard,
+    HpGuardCheck,
     HpLoss {
         recipient: UnitId,
     },

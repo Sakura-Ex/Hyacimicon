@@ -19,7 +19,13 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let event = BattleEvent::HpGuardCheck;
         if self.listeners.observes(event) && self.units[recipient.index()].alive() {
-            self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
+            self.dispatch_event(
+                event,
+                Some(recipient.into()),
+                Some(action),
+                Some(Reaction::HpGuardCheck),
+                context,
+            )?;
         }
         Ok(())
     }
