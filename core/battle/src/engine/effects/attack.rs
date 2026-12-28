@@ -84,12 +84,12 @@ pub(super) enum Scope<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 一次性召唤物和可控召唤物以自己的轴位报告攻击。
+    /// 可控召唤物沿用当前主人的单位身份，一次性召唤物独立提供伤害来源。
     pub(super) fn attack_source(&self, actor: UnitId) -> Source {
         if let Some(i) = self.current_summon {
             let summon = &self.summons[i.0];
-            if matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
-                || summon.controlled
+            if !summon.controlled
+                && matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
             {
                 return Source::Axis(summon.axis);
             }
@@ -220,7 +220,13 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.has_attack_listener(event) {
             return Ok(());
         }
-        let source = Some(self.attack_source(actor));
+        let source = self.attack_source(actor);
+        // 监听和计时按召唤轴匹配一次。阵营判断和 EventSource 选人使用出手单位。
+        let subject = self
+            .current_summon
+            .map(|id| &self.summons[id.0])
+            .filter(|summon| summon.controlled)
+            .map_or(source, |summon| Source::Axis(summon.axis));
         let front_hit = event == BattleEvent::AttackCompleted
             && !self.units[actor.index()].ally
             && self.attack.targets.iter().any(|&i| {
@@ -229,11 +235,11 @@ impl<F: DamageFormula> State<'_, F> {
             });
         self.dispatch_event(
             event,
-            source,
+            Some(subject),
             Some(action),
             front_hit.then_some(Reaction::FrontAttacked),
             EventContext {
-                source,
+                source: Some(source),
                 target,
                 change: self
                     .attack_snapshot()

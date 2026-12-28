@@ -1,3 +1,5 @@
+mod attack_source;
+
 use crate::common;
 
 use battle_core::{
