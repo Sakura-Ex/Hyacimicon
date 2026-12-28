@@ -525,7 +525,9 @@ impl<F: DamageFormula> State<'_, F> {
         if selection.scoring.is_some_and(|rule| {
             !matches!(
                 rule.single,
-                SingleAttackScoring::Health | SingleAttackScoring::HealthWithNeighborFactor { .. }
+                SingleAttackScoring::Health
+                    | SingleAttackScoring::HealthWithDotBonus
+                    | SingleAttackScoring::HealthWithNeighborFactor { .. }
             )
         }) {
             return Ok(None);

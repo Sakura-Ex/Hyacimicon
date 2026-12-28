@@ -257,6 +257,19 @@ fn comparison_preserves_target_draws_in_both_action_orders() {
     }
 }
 
+fn prefer_marked_enemy(s: &mut Scenario, action: &str) {
+    append_detached_enemy(s, UnitId(4));
+    let mark = war_buff(s, "focus", &[]);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(4),
+        BattleEvent::BattleStart,
+        vec![mark],
+    ));
+    s.mechanics
+        .enemy_target_modifiers
+        .insert(UnitId(1), [(action.into(), "focus".into())].into());
+}
+
 #[test]
 fn comparison_follows_the_preferred_target_in_the_redirected_formation() {
     // 3 号两成生命得 125 分，4 号满血得 1.25 分。主阵列的对照动作固定 100 分。
@@ -265,25 +278,70 @@ fn comparison_follows_the_preferred_target_in_the_redirected_formation() {
         (ActionKind::Skill, "skill", 0, [100, 0, 0], 990., 120.),
     ] {
         let mut s = blast_turn(redirect, basic, skill, 0.);
-        append_detached_enemy(&mut s, UnitId(4));
-        let mark = war_buff(&mut s, "focus", &[]);
-        s.mechanics.register_trigger(Trigger::new(
-            UnitId(4),
-            BattleEvent::BattleStart,
-            vec![mark],
-        ));
-        s.mechanics
-            .enemy_target_modifiers
-            .insert(UnitId(1), [(preferred.into(), "focus".into())].into());
-        let r = simulate(&s, 1).unwrap();
-        close(state(&r, UnitId(2)).hp, main);
-        close(state(&r, UnitId(3)).hp, 200.);
-        close(state(&r, UnitId(4)).hp, 1000.);
-
+        prefer_marked_enemy(&mut s, preferred);
+        check_blast_targets(&mut s, [main, 200., 1000.]);
         taunt_party(&mut s, UnitId(3));
-        let r = simulate(&s, 1).unwrap();
-        close(state(&r, UnitId(2)).hp, 1000.);
-        close(state(&r, UnitId(3)).hp, taunted);
+        check_blast_targets(&mut s, [1000., taunted, 1000.]);
+    }
+}
+
+#[test]
+fn dot_bonus_follows_the_preferred_mark_until_taunted() {
+    // 3 号生命最低且带持续伤害。优先选中的 4 号满血，比主阵列的对照动作低半分。
+    for (weights, full_hp_score) in [([0; 3], 100.), ([100, 0, 0], 1.25)] {
+        let offset = full_hp_score + 0.5 - 100.;
+        for (redirect, action, bonus, main, marked, taunted) in [
+            (ActionKind::Basic, "normal", offset, 920., 990., 190.),
+            (ActionKind::Skill, "skill", -offset, 990., 920., 120.),
+        ] {
+            let mut s = blast_turn(redirect, 0, [0; 3], bonus);
+            prefer_marked_enemy(&mut s, action);
+            add_dot(&mut s, UnitId(3), Target::SelfUnit);
+            let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
+            let rule = scores.get_mut(action).unwrap();
+            rule.single = SingleAttackScoring::HealthWithDotBonus;
+            rule.weights = weights;
+            rule.prefer_lowest_hp = true;
+            check_blast_targets(&mut s, [main, 200., 1000.]);
+
+            add_dot(&mut s, UnitId(4), Target::SelfUnit);
+            check_blast_targets(&mut s, [1000., 200., marked]);
+            taunt_party(&mut s, UnitId(3));
+            check_blast_targets(&mut s, [1000., taunted, 1000.]);
+        }
+    }
+}
+
+#[test]
+fn strong_enemy_preference_uses_the_elite_score_before_the_mark() {
+    // 强敌偏好先看强度，同档才看标记。3 号是精英，4 号有标记和持续伤害。
+    let skill = [920., 200., 1000.];
+    for (single, bonus, marked, strong) in [
+        (
+            SingleAttackScoring::HealthWithDotBonus,
+            1.,
+            [1000., 200., 990.],
+            skill,
+        ),
+        (
+            SingleAttackScoring::HealthWithNeighborFactor { strength: 20 },
+            21.,
+            skill,
+            [1000., 190., 1000.],
+        ),
+    ] {
+        let mut s = blast_turn(ActionKind::Basic, 0, [0; 3], bonus);
+        prefer_marked_enemy(&mut s, "normal");
+        add_dot(&mut s, UnitId(4), Target::SelfUnit);
+        s.mechanics.elite_enemies.insert(UnitId(3));
+        let scores = s.mechanics.break_blast_targets.get_mut(&UnitId(1)).unwrap();
+        scores.get_mut("normal").unwrap().single = single;
+        check_blast_targets(&mut s, marked);
+
+        s.mechanics
+            .strong_enemy_targets
+            .insert(UnitId(1), [("normal".into(), "focus".into())].into());
+        check_blast_targets(&mut s, strong);
     }
 }
 

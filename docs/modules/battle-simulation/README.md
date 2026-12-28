@@ -202,7 +202,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 扩散、标记群攻和治疗可显式指定对照普攻。两招在当前窗口都可用时，战技得分严格高于普攻才胜出，同分选普攻。调换两招的登记顺序，比较结果保持一致。手动列表保留声明顺序。
 
-普攻和扩散战技按各自阵列内的可选目标计算完整分值。嘲讽优先于选敌偏好，计算邻位分时保留两侧可命中的目标。选招和默认选敌共用同一套评分。
+普攻和扩散战技按各自阵列内的可选目标计算完整分值。`Health`、`HealthWithDotBonus` 和 `HealthWithNeighborFactor` 都按配置的标记或强敌偏好确定主目标，再用该目标的分值比较招式。嘲讽优先于选敌偏好，计算邻位分时保留两侧可命中的目标。选招和默认选敌共用同一套评分。
 
 按 4.8 模拟约定，单攻、弱点击破和邻位权重全为零时，基础分为 100。`HealthWithNeighborFactor` 按目标强度档位另加 `strength × 档位` 分，`HealthWithDotBonus` 给带持续伤害的目标另加 50 分，多个来源和层数只加一次。启用 `prefer_lowest_hp` 时，可选主目标中当前生命最低的首个单位再加 1 分。
 
