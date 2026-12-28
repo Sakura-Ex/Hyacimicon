@@ -30,6 +30,36 @@ pub struct AutoActionRule {
     pub formation_ties: bool,
     /// 正式选敌时对各个可选中心累加的分数。保持预检与手动候选独立。
     pub enemy_bonuses: Vec<AutoTargetBonus>,
+    /// 自动战技要求的当前战技点下限，独立于实际费用。
+    pub minimum_skill_points: Option<u8>,
+    /// 为 [扩散比较](Mechanics::auto_blast_attacks) 单独指定普攻和战技的预检评分。
+    pub blast_precheck: Option<BlastPrecheck>,
+    /// 为 [群攻比较](Mechanics::auto_marked_attacks) 改用固定普攻分和未覆盖加分。
+    pub marked_coverage: Option<MarkedCoverage>,
+}
+
+/// 只在自动选招时比较两招的得分，正式选敌继续使用各自的目标配置。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BlastPrecheck {
+    /// 普攻的候选目标评分。
+    pub basic: BlastScoring,
+    /// 战技的候选目标评分，另加 [当前战技点加分](AutoBlastAttack::by_sp)。
+    pub skill: BlastScoring,
+}
+
+/// 按群攻可命中的敌人检查覆盖情况。战技基础分沿用 [战技点档位](AutoMarkedAttack::by_sp)。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct MarkedCoverage {
+    /// 指定普攻本次可用时的固定得分。
+    pub basic: u16,
+    /// 获得未覆盖加分所需的最低战技点。
+    pub minimum_points: u8,
+    /// 至少一名敌人缺少标记且战技点足够时加一次。
+    pub missing_bonus: u16,
 }
 
 /// 当前候选满足所有条件时，按敌人强度叠加一次分值。
@@ -91,6 +121,53 @@ pub enum AutoSegmentTarget {
 }
 
 impl Mechanics {
+    fn validate_skill_prechecks(
+        &self,
+        unit: &Unit,
+        action: &Action,
+        rule: &AutoActionRule,
+    ) -> Result<(), String> {
+        let owner = unit.id;
+        let id = &action.id;
+        if action.kind != ActionKind::Skill {
+            return Err(format!("invalid automatic skill {owner:?}/{id:?}"));
+        }
+        let has_basic = |name: &str| {
+            self.break_blast_targets
+                .get(&owner)
+                .is_some_and(|m| m.contains_key(name))
+                && unit
+                    .actions
+                    .iter()
+                    .any(|a| a.id == name && a.kind == ActionKind::Basic)
+        };
+        if rule.blast_precheck.is_some()
+            && !self
+                .auto_blast_attacks
+                .get(&owner)
+                .and_then(|m| m.get(id))
+                .is_some_and(|r| has_basic(&r.attack))
+        {
+            return Err(format!("invalid blast precheck {owner:?}/{id:?}"));
+        }
+        if rule.marked_coverage.is_some() {
+            let Some(marked) = self
+                .auto_marked_attacks
+                .get(&owner)
+                .and_then(|m| m.get(id))
+                .filter(|r| {
+                    has_basic(&r.attack)
+                        && !r.by_sp.is_empty()
+                        && r.by_sp.iter().all(|v| v.is_finite())
+                })
+            else {
+                return Err(format!("invalid marked coverage {owner:?}/{id:?}"));
+            };
+            self.validate_enemy_binding(unit, id, &marked.modifier)?;
+        }
+        Ok(())
+    }
+
     fn validate_target_bonuses(
         &self,
         owner: UnitId,
@@ -131,6 +208,12 @@ impl Mechanics {
                     return Err(format!("invalid automatic action {owner:?}/{id:?}"));
                 };
                 let blast = self.break_blast_targets.get(&owner).and_then(|m| m.get(id));
+                if rule.minimum_skill_points.is_some()
+                    || rule.blast_precheck.is_some()
+                    || rule.marked_coverage.is_some()
+                {
+                    self.validate_skill_prechecks(unit, action, rule)?;
+                }
                 if rule.minimum_score.is_some() || rule.score_attribute.is_some() {
                     let friendly = self
                         .ally_target_actions

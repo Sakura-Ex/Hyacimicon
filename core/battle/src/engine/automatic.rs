@@ -137,6 +137,13 @@ impl<F: DamageFormula> State<'_, F> {
         let action = unit.spec.actions.get(op.action);
         let selection = &unit.spec.actions.choices.selections[op.action.0];
         let rules = &self.input.mechanics;
+        if selection
+            .automatic
+            .and_then(|r| r.minimum_skill_points)
+            .is_some_and(|minimum| self.sp[self.side(actor)] < minimum)
+        {
+            return false;
+        }
         if let Some(minimum) = selection.automatic.and_then(|r| r.minimum_score) {
             if !self.automatic_allies(actor, op.action).any(|i| {
                 let base = self.ally_weight(selection, i);
@@ -202,16 +209,17 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// 预检沿用默认选敌的优先目标。嘲讽先限定合法中心，邻位仍看完整阵列。
+    /// 独立预检跳过正式选敌偏好。嘲讽先限定合法中心，邻位仍看完整阵列。
     fn action_blast_score(
         &self,
         actor: UnitId,
         id: ActionId,
         scoring: BlastScoring,
+        independent: bool,
     ) -> Result<Option<f64>, String> {
         let kind = self.units[actor.index()].spec.actions.get(id).kind;
         let forced = self.forced_action_primary(actor, id);
-        let preferred = if forced.is_none() {
+        let preferred = if forced.is_none() && !independent {
             self.preferred_enemy(actor, id)?
         } else {
             None
@@ -225,31 +233,47 @@ impl<F: DamageFormula> State<'_, F> {
     fn passes_precheck(&self, op: &BoundOperation, available: &[bool]) -> bool {
         let actor = op.actor;
         let selection = self.selection(actor, op.action);
-        let prefers_skill = |score: f64, attack: &str, scoring: BlastScoring| {
+        let available_basic = |attack: &str| {
             let actions = &self.units[actor.index()].spec.actions;
-            let Some((basic, _)) = actions.named(attack).find(|(id, action)| {
-                action.kind == ActionKind::Basic && available.get(id.0) == Some(&true)
-            }) else {
+            actions
+                .named(attack)
+                .find(|(id, action)| {
+                    action.kind == ActionKind::Basic && available.get(id.0) == Some(&true)
+                })
+                .map(|(id, _)| id)
+        };
+        let prefers_skill = |score: f64, attack: &str, scoring: BlastScoring, independent: bool| {
+            let Some(basic) = available_basic(attack) else {
                 return true;
             };
-            self.action_blast_score(actor, basic, scoring)
+            self.action_blast_score(actor, basic, scoring, independent)
                 .is_ok_and(|basic| basic.is_none_or(|value| score > value))
         };
         if let Some((rule, basic_score, skill_score)) = selection.blast {
+            let precheck = selection.automatic.and_then(|r| r.blast_precheck);
+            let (basic_score, skill_score) =
+                precheck.map_or((basic_score, skill_score), |p| (p.basic, p.skill));
             let points = usize::from(self.sp[self.side(actor)]);
             let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
-            let Ok(Some(skill)) = self.action_blast_score(actor, op.action, skill_score) else {
+            let Ok(Some(skill)) =
+                self.action_blast_score(actor, op.action, skill_score, precheck.is_some())
+            else {
                 return false;
             };
-            if !prefers_skill(skill + bonus, &rule.attack, basic_score) {
+            if !prefers_skill(skill + bonus, &rule.attack, basic_score, precheck.is_some()) {
                 return false;
             }
         }
         if let Some((rule, scoring, key)) = selection.marked {
-            let Some(score) = self.marked_attack_score(op, rule, key) else {
+            let coverage = selection.automatic.and_then(|r| r.marked_coverage);
+            let Some(score) = self.marked_attack_score(op, rule, key, coverage) else {
                 return false;
             };
-            if !prefers_skill(score, &rule.attack, scoring) {
+            if let Some(check) = coverage {
+                if available_basic(&rule.attack).is_some() && score <= f64::from(check.basic) {
+                    return false;
+                }
+            } else if !prefers_skill(score, &rule.attack, scoring, false) {
                 return false;
             }
         }
@@ -267,7 +291,7 @@ impl<F: DamageFormula> State<'_, F> {
             return score > 0.
                 && selection
                     .heal_attack
-                    .is_some_and(|scoring| prefers_skill(score, attack, scoring));
+                    .is_some_and(|scoring| prefers_skill(score, attack, scoring, false));
         }
         true
     }
@@ -278,15 +302,28 @@ impl<F: DamageFormula> State<'_, F> {
         op: &BoundOperation,
         rule: &AutoMarkedAttack,
         key: ModifierId,
+        coverage: Option<MarkedCoverage>,
     ) -> Option<f64> {
         let actor = op.actor;
-        let mut enemies = self.action_opponents(actor, op.action).peekable();
-        enemies.peek()?;
-        let marked = enemies
-            .filter(|i| self.units[i.index()].modifiers.contains(key))
-            .count();
+        let mut marked = 0;
+        let mut total = 0;
+        for i in self.action_opponents(actor, op.action) {
+            total += 1;
+            marked += usize::from(self.units[i.index()].modifiers.contains(key));
+        }
+        if total == 0 {
+            return None;
+        }
         let points = usize::from(self.sp[self.side(actor)]);
         let base = rule.by_sp.get(points).or_else(|| rule.by_sp.last())?;
+        if let Some(check) = coverage {
+            let extra = if marked < total && points >= usize::from(check.minimum_points) {
+                f64::from(check.missing_bonus)
+            } else {
+                0.
+            };
+            return Some(base + extra);
+        }
         let bonus = rule.by_count.get(marked).or_else(|| rule.by_count.last())?;
         Some(base + bonus)
     }

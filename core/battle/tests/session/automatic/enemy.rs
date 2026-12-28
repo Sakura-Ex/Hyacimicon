@@ -1,4 +1,5 @@
 //! 选敌时按实际可选中心计算独立加分。
+mod precheck;
 use super::*;
 use battle_core::{
     elements::Element,

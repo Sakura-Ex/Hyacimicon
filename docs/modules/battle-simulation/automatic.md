@@ -18,6 +18,16 @@
 
 省略选项时，选友评分同分仍优先高攻击力，无评分的最低生命比例选友同分仍优先先入场者。
 
+## 战技预检
+
+在 `automatic_actions` 中为战技登记以下选项。自动决策先检查本窗口的可用动作。指定普攻可用时，战技需要严格高于它的分数。同分保留普攻。普攻被跳过或无法施放时，战技仍需满足自身的目标和门槛。
+
+- `minimum_skill_points` 要求当前战技点达到指定下限。手动操作沿用动作原有费用。
+- `blast_precheck` 通过 `basic` 和 `skill` 指定两招各自的预检评分，配合 `auto_blast_attacks` 的普攻名称和战技点加分使用。两招各自检查合法中心、强制嘲讽和邻位。正式选敌重新读取原动作的评分与偏好。
+- `marked_coverage` 配合 `auto_marked_attacks` 使用。群攻基础分取 `by_sp`，普攻分取 `basic`。战技点达到 `minimum_points` 且可命中的敌人中有人缺少标记时，群攻加一次 `missing_bonus`。省略该选项时按原有 `by_count` 统计标记数。
+
+各选项沿用既有动作名和基础评分绑定，见[选招对照测试](../../../core/battle/tests/session/automatic/enemy/precheck.rs)。
+
 ## 选敌加分
 
 在 `break_blast_targets` 登记动作评分后，可通过 `automatic_actions` 的 `enemy_bonuses` 给正式选敌增加条件。每条规则的 `conditions` 全部满足时，按普通、精英、首领顺序从 `by_rank` 取分。空条件直接加分，多条命中逐项累加。三项权重全零时仍计入独立加分。`HealthWithBase` 可指定底分，`MidHealthScaled` 将七成生命曲线乘以敌人强度倍率。
