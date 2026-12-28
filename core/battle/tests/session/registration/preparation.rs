@@ -120,11 +120,11 @@ fn an_ultimate_only_window_keeps_the_prepared_turn() {
     }
 }
 
-fn check_prepared_recharge(permission: InputPermission) {
+fn prepared_recharge(point: DecisionPoint, permission: InputPermission) -> Scenario {
     let panel = InputPermission::HideCustom {
         registrant: Some(UnitId(1)),
     };
-    let mut s = preparation(DecisionPoint::NormalTurn, panel);
+    let mut s = preparation(point, panel);
     s.max_actions = 2;
     s.allies.extend(table().allies.into_iter().skip(1));
     number_enemies(&mut s);
@@ -136,6 +136,11 @@ fn check_prepared_recharge(permission: InputPermission) {
         .entry(UnitId(1))
         .or_default()
         .insert("ult".into(), permission);
+    s
+}
+
+fn check_prepared_recharge(permission: InputPermission) {
+    let s = prepared_recharge(DecisionPoint::NormalTurn, permission);
     let mut player = BattleSession::new_player(&s, 42).unwrap();
     leave_insert(&mut player);
     let turn = decision(&mut player, DecisionPoint::NormalTurn);
@@ -155,6 +160,187 @@ fn check_prepared_recharge(permission: InputPermission) {
     close(state(&r, UnitId(1)).energy, 0.);
     close(state(&r, UnitId(2)).energy, 100.);
     close(state(&r, UnitId(3)).hp, 860.);
+}
+
+#[test]
+fn queued_recharge_keeps_the_preparation_panel_until_the_turn_resumes() {
+    for point in [DecisionPoint::NormalTurn, DecisionPoint::ExtraTurn] {
+        let mut s = prepared_recharge(point, InputPermission::Exclusive);
+        s.mechanics.automatic_allies.extend([UnitId(0), UnitId(2)]);
+        s.allies[2].initial_energy = 0.;
+        s.allies[0].actions[0].effects.push(Effect::Energy {
+            target: Target::AllAllies,
+            amount: 100.,
+        });
+        let mut player = BattleSession::new_player(&s, 42).unwrap();
+        leave_insert(&mut player);
+        let before = decision(&mut player, DecisionPoint::Insert);
+        assert_eq!(actor_ids(&before), [1]);
+        assert_eq!(before.observation.ally_skill_points, 1);
+        player
+            .submit_targeted(before.id, before.legal[0].clone(), UnitId(3))
+            .unwrap();
+        let r = finish(player);
+        assert_eq!((r.actions, r.ally_skill_points), (2, 0), "{point:?}");
+        close(state(&r, UnitId(1)).energy, 0.);
+        close(state(&r, UnitId(2)).energy, 100.);
+        close(state(&r, UnitId(3)).hp, 860.);
+    }
+}
+
+fn recharge_on_setup(point: DecisionPoint) -> Scenario {
+    let mut s = prepared_recharge(point, InputPermission::Open);
+    s.allies.pop();
+    number_enemies(&mut s);
+    s.allies[1].initial_energy = 0.;
+    s.allies[0].actions[0].effects.push(Effect::Energy {
+        target: Target::AllAllies,
+        amount: 100.,
+    });
+    s
+}
+
+#[test]
+fn registered_ultimate_waits_for_an_affordable_prepared_skill() {
+    for point in [DecisionPoint::NormalTurn, DecisionPoint::ExtraTurn] {
+        for automatic in [false, true] {
+            let mut s = recharge_on_setup(point);
+            s.max_actions = 1;
+            s.ally_skill_points.initial = 2;
+            if automatic {
+                s.mechanics.automatic_allies.insert(UnitId(1));
+            }
+            let mut player = BattleSession::new_player(&s, 42).unwrap();
+            let start = decision(&mut player, point);
+            player
+                .submit(start.id, Some(start.legal[0].clone()))
+                .unwrap();
+            if !automatic {
+                let register = decision(&mut player, point);
+                assert_eq!(actor_ids(&register), [0, 1]);
+                player
+                    .submit(register.id, Some(register.legal[1].clone()))
+                    .unwrap();
+            }
+            let turn = decision(&mut player, point);
+            assert_eq!(actor_ids(&turn), [0]);
+            close(turn.observation.units[2].hp, 1000.);
+            #[cfg(feature = "diagnostics")]
+            assert_eq!(
+                player
+                    .interval_events()
+                    .unwrap()
+                    .iter()
+                    .filter(|event| event.kind == "request_queued")
+                    .count(),
+                1
+            );
+            let r = finish(player);
+            assert_eq!((r.actions, r.ally_skill_points), (1, 0));
+            close(state(&r, UnitId(1)).energy, 100.);
+            close(state(&r, UnitId(2)).hp, 960.);
+        }
+    }
+}
+
+#[test]
+fn a_lone_automatic_recharge_rechecks_the_cost_after_preparation() {
+    for point in [DecisionPoint::NormalTurn, DecisionPoint::ExtraTurn] {
+        for (cost, actions, remaining, hp) in [(1, 2, 0, 860.), (2, 1, 1, 900.)] {
+            let mut s = recharge_on_setup(point);
+            s.allies[0].actions[1].sp_cost = cost;
+            s.mechanics.automatic_allies.insert(UnitId(1));
+            let r = finish(BattleSession::new_player(&s, 42).unwrap());
+            assert_eq!((r.actions, r.ally_skill_points), (actions, remaining));
+            close(state(&r, UnitId(1)).energy, 0.);
+            close(state(&r, UnitId(2)).hp, hp);
+        }
+    }
+}
+
+#[test]
+fn the_only_recharge_can_be_declined_or_cancelled_before_payment() {
+    for point in [DecisionPoint::NormalTurn, DecisionPoint::ExtraTurn] {
+        let mut s = recharge_on_setup(point);
+        if point == DecisionPoint::NormalTurn {
+            s.max_av = 100.;
+            s.mechanics.unit_before_cycle = true;
+        }
+        let mut player = BattleSession::new_player(&s, 42).unwrap();
+        let turn = decision(&mut player, point);
+        player.submit(turn.id, Some(turn.legal[0].clone())).unwrap();
+        let insert = decision(&mut player, DecisionPoint::Insert);
+        assert_eq!(actor_ids(&insert), [1]);
+        let mut fork = player.fork().unwrap();
+        player.submit(insert.id, None).unwrap();
+        let BattleStep::Finished(declined) = player.advance().unwrap() else {
+            panic!("repeated a declined recharge");
+        };
+        assert_eq!(declined.termination, Termination::AvBudgetExhausted);
+        fork.submit(insert.id, Some(insert.legal[0].clone()))
+            .unwrap();
+        let BattleStep::Finished(cancelled) = fork.advance_cancellable(&mut || true).unwrap()
+        else {
+            panic!("expected cancellation before recharge");
+        };
+        assert_eq!(cancelled.termination, Termination::Cancelled);
+        for r in [declined, cancelled] {
+            assert_eq!((r.actions, r.ally_skill_points), (0, 0));
+            close(state(r, UnitId(1)).energy, 100.);
+            close(state(r, UnitId(2)).hp, 1000.);
+        }
+    }
+}
+
+#[test]
+fn retargeted_recharge_keeps_the_turn_owner_across_an_extra_turn() {
+    use DecisionPoint::{ExtraTurn, Insert, NormalTurn};
+    for point in [NormalTurn, ExtraTurn] {
+        for interrupt in [false, true] {
+            let mut s = recharge_on_setup(point);
+            s.max_actions = 3;
+            s.waves[0].push(unit(UnitId(3), 1.));
+            s.allies[0].actions[0]
+                .effects
+                .push(damage(1000., Target::AbilityTarget));
+            s.allies[1].initial_energy = 100.;
+            s.allies[1].actions[1].effects.push(Effect::Request {
+                kind: RequestKind::ExtraTurn,
+                action: None,
+                target: Target::SelfUnit,
+            });
+            if interrupt {
+                s.mechanics.uninterruptible_extra_turns.insert(UnitId(1));
+            }
+            let mut player = BattleSession::new_player(&s, 42).unwrap();
+            leave_insert(&mut player);
+            let turn = decision(&mut player, point);
+            player
+                .submit_targeted(turn.id, turn.legal[0].clone(), UnitId(2))
+                .unwrap();
+            // 准备击倒首个目标，原登记作废后仍可在同一面板改选。
+            for target in [UnitId(2), UnitId(3)] {
+                let d = decision(&mut player, Insert);
+                assert_eq!(actor_ids(&d), [1]);
+                close(d.observation.units[1].energy, 100.);
+                player
+                    .submit_targeted(d.id, d.legal[0].clone(), target)
+                    .unwrap();
+            }
+            let mut turns = [(point, 0), (ExtraTurn, 1)];
+            if interrupt {
+                turns.reverse();
+            }
+            for (expected, actor) in turns {
+                let d = decision(&mut player, expected);
+                assert_eq!(actor_ids(&d), [actor], "{point:?} interrupt={interrupt}");
+                player.submit(d.id, Some(d.legal[0].clone())).unwrap();
+            }
+            let r = finish(player);
+            assert_eq!((r.actions, r.ally_skill_points), (3, 0));
+            close(state(&r, UnitId(3)).hp, 860.);
+        }
+    }
 }
 
 fn assist_scene(point: DecisionPoint, panel: InputPermission, skill: InputPermission) -> Scenario {

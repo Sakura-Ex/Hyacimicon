@@ -1065,9 +1065,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(false)
     }
 
-    /// 准备动作锁定操作面板时，先完成后续选招，再取出登记的终结技。
+    /// 准备动作锁定面板时，先检查原回合能否继续选招。
     fn protected_continuation(&self) -> bool {
         self.state.player_control()
+            && self.state.closing_extra_turn.is_none()
             && self
                 .state
                 .continuations
@@ -1969,7 +1970,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary(window);
             return Ok(());
         }
-        if can_insert && !self.protected_continuation() {
+        // 优先额外回合可以打断选招，收尾后再恢复原回合的准备记录。
+        let protected = can_insert && self.protected_continuation();
+        if can_insert && (!protected || self.state.uninterrupted_turn().is_some()) {
             if let Some(request) = self.state.pop_ready_request() {
                 // 作废和纯效果沿用已回答的窗口。执行请求真正取得行动权时再开新窗口。
                 self.phase = Phase::Boundary(window);
@@ -1977,19 +1980,44 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
         }
-        if let Some((point, actor, tier, assist)) = self.state.continuations.pop() {
+        if let Some((point, actor, tier, assist)) = self.state.continuations.last().copied() {
             self.assist_turn = assist;
-            if self.state.can_act(actor) {
-                if point == DecisionPoint::NormalTurn {
-                    self.state.turn = Some(NaturalTurn::Selecting(self.state.primary(actor)));
-                    self.state.normal_tier = tier;
-                } else {
-                    self.state.extra_tier = tier;
+            if !self.state.can_act(actor) {
+                self.state.continuations.pop();
+                if point == DecisionPoint::ExtraTurn {
+                    self.close_extra_turn(actor);
                 }
-                self.decide_or_pause(point, Some(actor), automatic)?;
-            } else if point == DecisionPoint::ExtraTurn {
-                self.close_extra_turn(actor);
+                return Ok(());
             }
+            if point == DecisionPoint::NormalTurn {
+                self.state.turn = Some(NaturalTurn::Selecting(self.state.primary(actor)));
+                self.state.normal_tier = tier;
+            } else {
+                self.state.extra_tier = tier;
+            }
+            if protected && !self.state.mutual_controlled(actor) {
+                // 自动登记同样只占队列位置。原回合仍有可选操作时，先完成选招和施放。
+                if let Some(op) = self.state.forced_insert() {
+                    self.enqueue_ultimate(op, None)?;
+                }
+                if self.state.turn_actions(actor, point).next().is_none() {
+                    // 保留本层续选和面板，插入结算后再按实际资源判断能否继续。
+                    if let Some(request) = self.state.pop_ready_request() {
+                        self.phase = Phase::Boundary(window);
+                        return self.execute_request(request, automatic, cancel);
+                    }
+                    if self.has_unanswered_insert(automatic) {
+                        return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
+                    }
+                    self.state.continuations.pop();
+                    self.skip_window(point, Some(actor));
+                    // 放弃最后一个插入选项后，收尾时沿用已回答的窗口。
+                    self.phase = Phase::Boundary(window);
+                    return Ok(());
+                }
+            }
+            self.state.continuations.pop();
+            self.decide_or_pause(point, Some(actor), automatic)?;
         } else if let Some(turn) = self.state.turn {
             match turn {
                 NaturalTurn::Selecting(axis) => self.decide_or_pause(
