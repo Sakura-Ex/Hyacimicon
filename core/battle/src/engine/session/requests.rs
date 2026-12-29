@@ -71,6 +71,26 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         Ok(())
     }
 
+    /// 已出队的请求失效后允许监听清理准备状态。保留原动作名，避免开始监听换表后误认新技能。
+    fn abort_insert_action(
+        &mut self,
+        actor: UnitId,
+        skill: Option<&Action>,
+        target: Option<UnitId>,
+    ) -> Result<(), String> {
+        let event = BattleEvent::InsertActionAbort;
+        if !self.state.listeners.observes(event) {
+            return Ok(());
+        }
+        match skill {
+            Some(action) => {
+                self.state
+                    .dispatch_action_event(event, actor.into(), (&action.id).into(), target)
+            }
+            None => self.state.dispatch(event, Some(actor), None),
+        }
+    }
+
     /// 预选和现场选招共用开始事件。开始后失去行动资格的回合仍需配对收尾。
     fn begin_extra_turn(
         &mut self,
@@ -106,6 +126,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.record_insert_start(actor, RequestKind::ExtraTurn, true);
             trace!(self.state, "request_invalid", actor, None);
         }
+        if self.state.can_start_action() && policy != TargetPolicy::ResumeTurn {
+            self.abort_insert_action(
+                actor,
+                selected.map(|(_, skill, _)| skill),
+                selected.and_then(|(_, _, target)| target),
+            )?;
+        }
         self.close_extra_turn(actor);
         Ok(false)
     }
@@ -139,7 +166,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         if !can_execute {
             trace!(self.state, "request_invalid", actor, None);
-            return Ok(());
+            if request.summon.is_some() || policy == TargetPolicy::ResumeTurn {
+                return Ok(());
+            }
+            let skill = request
+                .action
+                .map(|slot| self.state.action_table(actor).get(slot));
+            return self.abort_insert_action(actor, skill, request.primary_target);
         }
 
         let Some(action) = request.action else {
@@ -175,7 +208,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     None,
                     skill.id.as_str()
                 );
-                return Ok(());
+                return self.abort_insert_action(actor, Some(skill), request.primary_target);
             }
         }
         let mut primary = request.primary_target;
@@ -189,7 +222,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
             primary = self.state.ordered_target(i, primary)?;
             if primary.is_none() {
-                return Ok(());
+                return self.abort_insert_action(actor, Some(skill), request.primary_target);
             }
         }
         let mode = match kind {
@@ -225,7 +258,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let marked = selection.required_enemy_mark.is_some();
         if !reselect && primary.is_some_and(|i| !self.state.queued_target_valid(actor, action, i)) {
             trace!(self.state, "request_target_invalid", actor, primary);
-            return Ok(());
+            return self.abort_insert_action(actor, Some(skill), primary);
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if kind == RequestKind::ExtraTurn {
@@ -237,7 +270,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return self.state.request_replay_turn(actor);
             }
             trace!(self.state, "request_invalid", actor, None);
-            return Ok(());
+            return self.abort_insert_action(actor, Some(skill), primary);
         }
         // 先核对执行资格，作废的请求不推进随机流。
         if reselect
@@ -260,7 +293,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     request.primary_target,
                     skill.id.as_str()
                 );
-                return Ok(());
+                return self.abort_insert_action(actor, Some(skill), request.primary_target);
             }
         }
         self.phase = Phase::Boundary(InsertWindow::Open);
