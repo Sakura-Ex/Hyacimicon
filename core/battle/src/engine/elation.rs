@@ -528,7 +528,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) -> Result<(), String> {
+    fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) -> Option<listeners::TurnExpiry> {
         let mut expired = 0.;
         self.independents.bangers.retain_mut(|(id, amount, left)| {
             let Some(left) = left.as_mut().filter(|_| *id == actor) else {
@@ -540,10 +540,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             *left > 0
         });
-        if expired > 0. {
-            self.unit_event(None, BangerExpired(expired), Some(actor))?;
-        }
-        Ok(())
+        (expired > 0.).then_some(listeners::TurnExpiry::Banger(actor, BangerExpired(expired)))
     }
 
     /// 取仍在场的参战角色持有的最高好活当赏。多份状态先逐人合并，再取最高值。

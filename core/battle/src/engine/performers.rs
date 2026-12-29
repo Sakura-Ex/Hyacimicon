@@ -459,6 +459,79 @@ impl<'a, F: DamageFormula> State<'a, F> {
 mod tests {
     use super::*;
 
+    struct RewardExpiry;
+
+    impl OnUnit<BangerExpired> for RewardExpiry {
+        fn handle(
+            &self,
+            context: &mut dyn crate::model::performers::UnitContext,
+            event: BangerExpired,
+        ) -> Result<(), String> {
+            assert!(context.own() && event.0 > 0.);
+            context.effects(&[Effect::Energy {
+                amount: 5.,
+                target: Target::SelfUnit,
+            }])
+        }
+    }
+
+    #[test]
+    fn turn_clock_publishes_after_listener_expiry_even_without_turn_responses() {
+        let owner = UnitId(0);
+        let energy = [None, Some(2), Some(3)].map(|duration| {
+            let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+                "../../examples/duel.json"
+            ))
+            .unwrap()
+            .battle;
+            let actions = &mut scene.allies[0].actions;
+            actions.push(Action {
+                id: "show".into(),
+                kind: ActionKind::Elation,
+                ..actions[0].clone()
+            });
+            scene.mechanics.aha_moment = Some(AhaMoment {
+                speed: 1.,
+                base_damage: 1.,
+                performers: vec![AhaPerformer {
+                    owner,
+                    action: "show".into(),
+                    promoted_action: None,
+                    number: 1,
+                }],
+                ..Default::default()
+            });
+            if let Some(duration) = duration {
+                scene.mechanics.register_trigger(Trigger {
+                    uses: 1,
+                    expires_on: Some(BattleEvent::TurnEnd),
+                    duration,
+                    ..Trigger::new(
+                        owner,
+                        BattleEvent::EnergyGained,
+                        vec![Effect::Energy {
+                            amount: 20.,
+                            target: Target::SelfUnit,
+                        }],
+                    )
+                });
+            }
+            let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+            state.spawn_moment().unwrap();
+            let mut index = Index::default();
+            index.banger_expired.push((owner, "expiry", &RewardExpiry));
+            state.listeners.performers = std::sync::Arc::new(index);
+            // 开场好活在第二次本人回合结束时到期。
+            for _ in 0..2 {
+                state
+                    .dispatch(BattleEvent::TurnEnd, Some(owner), None)
+                    .unwrap();
+            }
+            state.units[owner].energy
+        });
+        assert_eq!(energy, [5., 5., 25.]);
+    }
+
     struct ReadPoints;
 
     impl Bonus for ReadPoints {

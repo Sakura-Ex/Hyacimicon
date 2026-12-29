@@ -12,7 +12,7 @@
 //! 直接效果结清后再尝试排队。名单更新、请求入队和执行时选人各有独立时点，
 //! 具体绑定规则见 [OrderedSource]。
 use super::*;
-use crate::variables::ValueKey;
+use crate::{entries::Entries, variables::ValueKey};
 use std::sync::Arc;
 mod ordered;
 use ordered::OrderedWatch;
@@ -23,9 +23,11 @@ pub(super) struct EventHooks {
     /// 本事件的首条响应在登记表中的下标。
     pub(super) first: usize,
     /// 以本事件计时的首条监听下标，先于响应链遍历。
-    pub(super) expiry: usize,
+    expiry: usize,
     /// 即使没有响应，也要检查状态寿命。
     pub(super) ticks_modifiers: bool,
+    /// 自然回合结束推进独立时钟。配置的本人动作结束还要折算持有者的回合寿命。
+    pub(super) ticks_turn: bool,
     pub(super) reacts_phases: bool,
     pub(super) reacts_modifiers: bool,
 }
@@ -33,8 +35,13 @@ pub(super) struct EventHooks {
 impl EventHooks {
     /// 判断此事件是否有分派工作，具体实例的剩余次数在遍历时检查。
     pub(super) fn active(self) -> bool {
-        self.first != usize::MAX
-            || self.expiry != usize::MAX
+        self.first != usize::MAX || self.has_other_work()
+    }
+
+    /// 具名筛选只能跳过场景响应，仍须处理所有按事件登记的任务。
+    fn has_other_work(self) -> bool {
+        self.expiry != usize::MAX
+            || self.ticks_turn
             || self.ticks_modifiers
             || self.reacts_phases
             || self.reacts_modifiers
@@ -64,25 +71,25 @@ pub(super) struct Hook<'a> {
     /// 同一响应事件的下一条登记。
     pub(super) next: usize,
     /// 同一寿命事件的下一条登记，顺序独立于响应链。
-    pub(super) next_expiry: usize,
+    next_expiry: usize,
     /// 同一实例在移动、复活或转阶段后继续使用该时钟。
-    pub(super) clock: HookClock,
+    clock: HookClock,
     /// 重召可嵌套在退场通知内。有限次数和寿命按事件中的实例保存。
     clocks: std::collections::BTreeMap<UnitId, HookClock>,
 }
 
 #[derive(Clone, Copy)]
 /// 一条监听的次数与期限。任一耗尽都会停用该监听。
-pub(super) struct HookClock {
+struct HookClock {
     /// 剩余触发次数，None 表示无限，Some(0) 表示停用。
-    pub(super) remaining: Option<u32>,
+    remaining: Option<u32>,
     /// 剩余或初始寿命事件计数。
-    pub(super) duration: u32,
+    duration: u32,
 }
 
 impl HookClock {
     /// 在匹配的寿命事件上扣减一次。调用方须保证启用中的监听具有正数期限。
-    pub(super) fn tick(&mut self) {
+    fn tick(&mut self) {
         if self.remaining != Some(0) {
             self.duration -= 1;
             if self.duration == 0 {
@@ -93,8 +100,23 @@ impl HookClock {
 }
 
 impl Hook<'_> {
+    /// 召唤轴只有一个时钟。单位规则的登记值是新实例的初值，次数在选定实例后检查。
+    pub(super) fn disabled(&self) -> bool {
+        self.clock.remaining == Some(0)
+    }
+
+    /// 确认实例、筛选和重入条件后才消耗次数。嵌套事件立刻看到新余额。
+    pub(super) fn consume(&mut self, owner: UnitId) -> bool {
+        match &mut self.clock_for(owner).remaining {
+            Some(0) => return false,
+            Some(left) => *left -= 1,
+            None => {}
+        }
+        true
+    }
+
     /// 传入本场单位下标，首次访问时复制初值。召唤轴和无限期不限次的规则直接使用登记值。
-    pub(super) fn clock_for(&mut self, actor: UnitId) -> &mut HookClock {
+    fn clock_for(&mut self, actor: UnitId) -> &mut HookClock {
         if matches!(self.owner, HookOwner::Unit(_))
             && (self.spec.uses > 0 || self.spec.expires_on.is_some())
         {
@@ -132,7 +154,12 @@ pub(super) struct CalculatedDamage<'e> {
 type DamageFn<F> = fn(&mut State<'_, F>, IndependentId, CalculatedDamage<'_>) -> Result<(), String>;
 type DeathFn<F> =
     fn(&mut State<'_, F>, IndependentId, UnitId, EffectOrigin<'_>) -> Result<bool, String>;
-type TickFn<F> = fn(&mut State<'_, F>, IndependentId, UnitId) -> Result<(), String>;
+/// 独立时钟先交出到期结果，待同刻的状态和监听寿命全部结清后再调用角色效果。
+#[derive(Clone, Copy)]
+pub(super) enum TurnExpiry {
+    Banger(UnitId, performers::BangerExpired),
+}
+type TickFn<F> = fn(&mut State<'_, F>, IndependentId, UnitId) -> Option<TurnExpiry>;
 
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
@@ -213,6 +240,7 @@ impl<'a, F> Registry<'a, F> {
             first: usize::MAX,
             expiry: usize::MAX,
             ticks_modifiers: false,
+            ticks_turn: false,
             reacts_phases: false,
             reacts_modifiers: false,
         }; BattleEvent::COUNT];
@@ -231,7 +259,7 @@ impl<'a, F> Registry<'a, F> {
             turn_clock: Vec::new(),
         };
         if !mechanics.turn_ticks_on_actor.is_empty() {
-            registry.register(Subscription::ModifierClock(BattleEvent::ActionEnd));
+            Arc::make_mut(&mut registry.by_event)[Action::END as usize].ticks_turn = true;
         }
         for (id, definition) in &mechanics.modifier_definitions {
             let Some(life) = &definition.lifetime else {
@@ -459,7 +487,10 @@ impl<'a, F> Registry<'a, F> {
             }
             Subscription::Damage(id, f) => self.damage.push((id, f)),
             Subscription::AfterDeath(id, f) => self.after_death.push((id, f)),
-            Subscription::TurnClock(id, f) => self.turn_clock.push((id, f)),
+            Subscription::TurnClock(id, f) => {
+                Arc::make_mut(&mut self.by_event)[BattleEvent::TurnEnd as usize].ticks_turn = true;
+                self.turn_clock.push((id, f));
+            }
             Subscription::Trigger(t, source_name, priority) => {
                 let index = self.hooks.len();
                 let events = Arc::make_mut(&mut self.by_event);
@@ -512,11 +543,7 @@ impl<'a, F> Registry<'a, F> {
     /// 已订阅其他类型的同一时点也跳过分派，避免提前刷新无关的选人名单。
     pub(super) fn observes_effect(&self, event: BattleEvent, kind: EffectKind) -> bool {
         let hooks = self.by_event[event as usize];
-        if hooks.expiry != usize::MAX
-            || hooks.ticks_modifiers
-            || hooks.reacts_phases
-            || hooks.reacts_modifiers
-        {
+        if hooks.has_other_work() {
             return true;
         }
         let mut next = hooks.first;
@@ -567,13 +594,52 @@ impl<F> State<'_, F> {
         Ok(false)
     }
 
-    /// 在单位自然回合结束或配置的本人动作结束时，按登记顺序传递本次计时单位的下标。
-    pub(super) fn notify_turn_clock(&mut self, actor: UnitId) -> Result<(), String> {
+    /// 额外折算的回合寿命仅属于状态，监听只消费实际派发的事件。
+    pub(super) fn advance_listener_clocks(&mut self, event: BattleEvent, source: Option<Source>) {
+        let global = event.is_global();
+        let subject = source.and_then(Source::unit);
+        let mut next = self.listeners.by_event[event as usize].expiry;
+        while let Some(t) = self.listeners.hooks.get_mut(next) {
+            next = t.next_expiry;
+            if t.disabled() {
+                continue;
+            }
+            match t.owner {
+                HookOwner::Summon(None) => {}
+                HookOwner::Summon(Some(i)) => {
+                    let axis = self.summons[i.0].axis;
+                    if (global || source == Some(Source::Axis(axis)))
+                        && self.axes[axis].active(&self.units)
+                    {
+                        t.clock.tick();
+                    }
+                }
+                HookOwner::Unit(id) if global => {
+                    let unit = &self.units[id];
+                    if unit.entry.is_some() && !unit.absent {
+                        t.clock_for(id).tick();
+                    }
+                }
+                HookOwner::Unit(_) => {
+                    if let Some(actor) = subject
+                        .filter(|i| t.spec.owner == EventId::Unit(self.units[*i].spec.rule_id))
+                    {
+                        t.clock_for(actor).tick();
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn advance_turn_clocks(&mut self, actor: UnitId) -> Entries<TurnExpiry> {
+        let mut expired = Entries::Empty;
         for i in 0..self.listeners.turn_clock.len() {
             let (owner, callback) = self.listeners.turn_clock[i];
-            callback(self, owner, actor)?;
+            if let Some(change) = callback(self, owner, actor) {
+                expired.push(change);
+            }
         }
-        Ok(())
+        expired
     }
 }
 

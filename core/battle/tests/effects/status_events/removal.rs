@@ -547,3 +547,46 @@ fn phase_change_reports_only_states_cleared_by_the_new_phase() {
         close(enemy.energy, if clear_modifiers { 1. } else { 0. });
     }
 }
+
+#[test]
+fn expiry_closes_listener_clocks_before_refunds_reenter_dispatch() {
+    let hero = UnitId(0);
+    for event in [BattleEvent::TurnEnd, BattleEvent::WaveStart] {
+        let results = [1, 2].map(|duration| {
+            let mut s = scene();
+            s.max_actions = 2;
+            s.max_av = 150.;
+            let buff = timed_status(
+                &mut s,
+                "refund",
+                StatusKind::Buff,
+                1,
+                &[Property::LimitedHealingOnHit {
+                    hits: 1,
+                    full_hp_energy: 5,
+                }],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            let id = "cw/status/refund";
+            let rule = s.mechanics.modifier_definitions.get_mut(id).unwrap();
+            rule.lifetime.as_mut().unwrap().event = event;
+            s.mechanics
+                .register_trigger(Trigger::new(hero, BattleEvent::BattleStart, vec![buff]));
+            s.mechanics.register_trigger(Trigger {
+                expires_on: Some(event),
+                duration,
+                action: Some(id.into()),
+                uses: 1,
+                ..Trigger::new(hero, BattleEvent::EnergyGained, vec![count(20.)])
+            });
+            let result = simulate(&s, 1).unwrap();
+            let unit = state(&result, hero);
+            assert!(unit.modifiers.is_empty());
+            unit.energy
+        });
+        // 一次寿命在本次回能前耗尽，两次寿命仍能响应这笔回能。
+        assert_eq!(results, [5., 25.], "{event:?}");
+    }
+}

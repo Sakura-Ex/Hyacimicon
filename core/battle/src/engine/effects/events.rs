@@ -421,18 +421,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
-        let unit = subject.and_then(Source::unit);
-        let rules = self.rules();
-        let tick_turn = event == BattleEvent::ActionEnd
-            && unit.is_some_and(|i| {
-                self.acting_unit() == Some(i)
-                    && rules.turn_ticks_on_actor.contains(&self.rule_id(i))
-            });
-        if event == BattleEvent::TurnEnd || tick_turn {
-            if let Some(actor) = unit {
-                self.notify_turn_clock(actor)?;
-            }
-        }
         if !self.listeners.observes(event) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
             self.limits.boundary(event, subject);
@@ -448,26 +436,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 触发命中的标记已保存在事件中。监听器发起的新伤害从无标记开始。
         let previous_tag = self.damage_context.tag.take();
         let previous_snapshot = self.modifier_snapshot.take();
-        let result = self
-            .run_listeners(event, subject, action, tick_turn)
-            .and_then(|()| {
-                // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
-                if let Some(Reaction::Prevention {
-                    recipient,
-                    form_heal: Some(ratio),
-                }) = self.reaction
-                {
-                    if self.units[recipient].pending_zero {
-                        self.restore_event_hp(
-                            recipient,
-                            action.ok_or("missing prevention action")?,
-                            |hp| Ok(hp * ratio),
-                        )?;
-                        self.form.as_mut().ok_or("missing protected form")?.lethal = true;
-                    }
+        let result = self.run_listeners(event, subject, action).and_then(|()| {
+            // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
+            if let Some(Reaction::Prevention {
+                recipient,
+                form_heal: Some(ratio),
+            }) = self.reaction
+            {
+                if self.units[recipient].pending_zero {
+                    self.restore_event_hp(
+                        recipient,
+                        action.ok_or("missing prevention action")?,
+                        |hp| Ok(hp * ratio),
+                    )?;
+                    self.form.as_mut().ok_or("missing protected form")?.lethal = true;
                 }
-                Ok(())
-            });
+            }
+            Ok(())
+        });
         if matches!(event, BattleEvent::ActionEnd | BattleEvent::TurnEnd) {
             self.limits.boundary(event, subject);
         }
@@ -583,7 +569,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: BattleEvent,
         source: Option<Source>,
         action: Option<EffectOrigin<'_>>,
-        tick_turn: bool,
     ) -> Result<(), String> {
         let subject = source.and_then(Source::unit);
         let subject_axis = match source {
@@ -615,138 +600,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             event,
             BattleEvent::MemospriteEnter | BattleEvent::MemospriteExit
         );
-        let global = event.is_global();
-        let mut removals = Vec::new();
-        if entry.ticks_modifiers {
-            let report = self.listeners.observes(BattleEvent::ModifierRemoved);
-            // Settle all expiry before callbacks. Future-wave units are absent here.
-            #[cfg(feature = "diagnostics")]
-            let mut expired = vec![];
-            let mut any_expired = false;
-            let mut deferred_hp = Vec::new();
-            let mut energy = Vec::new();
-            let turn_events = [BattleEvent::TurnStart, BattleEvent::TurnEnd];
-            for index in 0..self.public_order.len() {
-                let owner = self.public_order[index];
-                let unit = &mut self.units[owner];
-                if unit.absent && !(event == BattleEvent::TurnEnd && subject == Some(owner)) {
-                    continue;
-                }
-                let owner_is_subject = subject == Some(owner);
-                let before = unit.modifiers.instances.len();
-                let mut record = |_id: ModifierId, source: UnitId, amount: u8| {
-                    if report {
-                        removals.push((owner, _id, source));
-                    }
-                    if amount > 0 {
-                        energy.push((owner, _id, amount));
-                    }
-                    #[cfg(feature = "diagnostics")]
-                    if self.trace {
-                        expired.push((Source::Unit(owner), _id));
-                    }
-                };
-                unit.modifiers
-                    .tick(event, subject, owner_is_subject, &mut record);
-                if tick_turn && owner_is_subject {
-                    // 不派发自然回合事件，空主体使按施加者计时的状态保持原寿命。
-                    for boundary in turn_events {
-                        unit.modifiers.tick(boundary, None, true, &mut record);
-                    }
-                }
-                if unit.modifiers.instances.len() != before {
-                    any_expired = true;
-                    if self.has_status_links() {
-                        deferred_hp.push(owner);
-                    } else {
-                        self.refresh_expired_hp(owner)?;
-                    }
-                }
-            }
-            if self.has_status_links() {
-                self.sync_status_clocks(event, &mut deferred_hp);
-                if tick_turn {
-                    for boundary in turn_events {
-                        self.sync_status_clocks(boundary, &mut deferred_hp);
-                    }
-                }
-                for owner in deferred_hp {
-                    self.refresh_expired_hp(owner)?;
-                }
-            }
-            if any_expired {
-                self.sync_banger_caps();
-                self.sync_inherited_hp()?;
-            }
-            self.sync_speeds()?;
-            self.sync_attribute_peaks()?;
-            for s in &mut self.summons {
-                if self.axes[s.axis].active(&self.units) {
-                    s.modifiers
-                        .tick(event, subject, subject_axis == Some(s.axis), |_id, _, _| {
-                            #[cfg(feature = "diagnostics")]
-                            if self.trace {
-                                expired.push((TraceAxis(s.axis), _id));
-                            }
-                        });
-                }
-            }
-            // 首次回能就可能改变同批到期的其他实例所对应的生命或上限。
-            energy.retain(|&(owner, _, _)| self.full_hp_at_removal(owner));
-            for (owner, id, amount) in energy {
-                self.grant_full_hp_energy(owner, id, amount)?;
-            }
-            #[cfg(feature = "diagnostics")]
-            {
-                for (owner, id) in &expired {
-                    self.emit(
-                        "modifier_expired",
-                        *owner,
-                        Some(*owner),
-                        Some(self.modifier_index[*id].name),
-                        TraceData::Value(None),
-                    );
-                }
-                self.record_expired_weaknesses(&expired, action);
-            }
-        }
-        // Expire every applicable status before any listener can dispatch nested
-        // events. Global events have no unit subject; absent future-wave owners
-        // have not entered the battle and their lifetimes have not started.
-        let mut next = entry.expiry;
-        while let Some(t) = self.listeners.hooks.get_mut(next) {
-            next = t.next_expiry;
-            if t.clock.remaining == Some(0) {
-                continue;
-            }
-            match t.owner {
-                HookOwner::Summon(None) => {}
-                HookOwner::Summon(Some(i)) => {
-                    let axis = self.summons[i.0].axis;
-                    if (global || subject_axis == Some(axis)) && self.axes[axis].active(&self.units)
-                    {
-                        t.clock.tick();
-                    }
-                }
-                HookOwner::Unit(id) if global => {
-                    let unit = &self.units[id];
-                    if unit.entry.is_some() && !unit.absent {
-                        t.clock_for(id).tick();
-                    }
-                }
-                HookOwner::Unit(_) => {
-                    if let Some(actor) = subject
-                        .filter(|i| t.spec.owner == EventId::Unit(self.units[*i].spec.rule_id))
-                    {
-                        t.clock_for(actor).tick();
-                    }
-                }
-            }
-        }
-        // 先结清同一时点的状态、链接和监听寿命，再响应每个到期实例。
-        for (owner, key, source) in removals {
-            self.notify_modifier_removed(owner, key, source)?;
-        }
+        self.settle_event_clocks(event, source, action)?;
         if entry.reacts_phases {
             self.phase_event(event, subject)?;
         }
@@ -803,7 +657,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let Some(t) = hook else { break };
             let index = next;
             next = t.next;
-            if t.clock.remaining == Some(0)
+            if t.disabled()
                 || t.source_name.is_some_and(|id| Some(id) != source_name)
                 || t.spec.subject.as_ref().is_some_and(|id| match id {
                     EventId::Unit(first) => !subject.is_some_and(|i| self.rule_id(i) == *first),
@@ -873,12 +727,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let t = &mut self.listeners.hooks[index];
-            let clock = t.clock_for(owner);
-            if clock.remaining == Some(0) {
+            if !t.consume(owner) {
                 continue;
-            }
-            if let Some(left) = &mut clock.remaining {
-                *left -= 1;
             }
             let effects = &t.spec.effects;
             #[cfg(feature = "diagnostics")]

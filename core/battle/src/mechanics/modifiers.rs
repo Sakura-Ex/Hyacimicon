@@ -1609,12 +1609,12 @@ impl<'a> ModifierBook<'a> {
 
     fn remove_matching(
         &mut self,
-        matches: impl Fn(&ModifierInstance<'a>) -> bool,
+        mut matches: impl FnMut(&mut ModifierInstance<'a>) -> bool,
         mut on_removed: impl FnMut(&ModifierInstance<'a>),
     ) -> (usize, bool) {
         let before = self.instances.len();
         let mut tracks_hp = false;
-        self.instances.retain(|m| {
+        self.instances.retain_mut(|m| {
             if !matches(m) {
                 return true;
             }
@@ -1626,38 +1626,33 @@ impl<'a> ModifierBook<'a> {
         (before - self.instances.len(), tracks_hp)
     }
 
-    /// 按事件和主体扣减寿命，移除到期状态并按顺序报告其 ID、来源和回能量。
-    pub fn tick(
+    /// 只消费本次已实际结算的周期。到期与显式移除共用实例摘除和面板失效规则。
+    pub(crate) fn tick(
         &mut self,
         event: BattleEvent,
         subject: Option<UnitId>,
         owner_is_subject: bool,
-        mut on_expire: impl FnMut(ModifierId, UnitId, u8),
-    ) {
-        self.instances.retain_mut(|m| {
-            if !m.ticks_on(event, subject, owner_is_subject)
-                || m.dot
-                    .as_mut()
-                    .is_some_and(|dot| !std::mem::take(&mut dot.ticked))
-                || m.break_tick
-                    .as_mut()
-                    .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
-                || m.healing
-                    .as_mut()
-                    .is_some_and(|heal| match &mut heal.trigger {
-                        HealingTrigger::Turn { ticked } => !std::mem::take(ticked),
-                        HealingTrigger::Hit | HealingTrigger::LimitedHit { .. } => false,
-                    })
-            {
-                return true;
-            }
-            if !m.step_lifetime() {
-                return true;
-            }
-            m.invalidate_stats(&mut self.speed_dirty, &mut self.currency_wars_revision);
-            on_expire(m.state.id, m.state.source, m.full_hp_energy());
-            false
-        });
+        on_expire: impl FnMut(&ModifierInstance<'a>),
+    ) -> (usize, bool) {
+        self.remove_matching(
+            |m| {
+                m.ticks_on(event, subject, owner_is_subject)
+                    && m.dot
+                        .as_mut()
+                        .is_none_or(|dot| std::mem::take(&mut dot.ticked))
+                    && m.break_tick
+                        .as_mut()
+                        .is_none_or(|tick| std::mem::take(&mut tick.ticked))
+                    && m.healing
+                        .as_mut()
+                        .is_none_or(|heal| match &mut heal.trigger {
+                            HealingTrigger::Turn { ticked } => std::mem::take(ticked),
+                            HealingTrigger::Hit | HealingTrigger::LimitedHit { .. } => true,
+                        })
+                    && m.step_lifetime()
+            },
+            on_expire,
+        )
     }
 
     /// 统一覆盖驱散、自然到期与替换。暂时没有合法目标时继续等待。

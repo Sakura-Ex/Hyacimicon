@@ -1,5 +1,6 @@
 //! 忆灵状态传递按入场实例绑定，原状态由原持有者维护。
 use super::*;
+use crate::engine::resolution_batch::BatchEntries;
 use crate::{
     entries::Entries,
     modifiers::{ModifierDefinition, StackGain},
@@ -357,10 +358,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .is_some_and(|life| life.event == event)
                 && link.sync_and_check_hp(&mut self.units, &[])
             {
-                let target = link.endpoints().1;
-                if !deferred_hp.contains(&target) {
-                    deferred_hp.push(target);
-                }
+                deferred_hp.record_once(link.endpoints().1);
             }
         }
     }
