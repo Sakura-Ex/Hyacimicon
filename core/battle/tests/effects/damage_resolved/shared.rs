@@ -44,6 +44,7 @@ fn each_original_hit_and_its_share_keep_their_own_follow_up_type() {
     for final_formula in [Default, ByBaseDamage, ByPureDamage] {
         for first_is_follow_up in [true, false] {
             let mut s = scene(vec![Effect::FormulaDamage {
+                nonlethal: false,
                 scale: Scale::Attack,
                 ratio: Expression::Constant { value: 0. },
                 flat: Expression::Constant { value: 10. },

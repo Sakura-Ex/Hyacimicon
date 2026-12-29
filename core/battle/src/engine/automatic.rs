@@ -171,7 +171,14 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 None
             };
-            self.best_blast(query.opposing_formation(), scoring, forced, preferred, None)?
+            self.best_blast(
+                query.opposing_formation(),
+                scoring,
+                forced,
+                preferred,
+                Some(BoundOperation { actor, action: id }),
+                false,
+            )?
         } else {
             None
         };
@@ -373,16 +380,19 @@ impl<F: DamageFormula> State<'_, F> {
                 let pool = self.action_targets(actor, id).opposing_formation();
                 let op = BoundOperation { actor, action: id };
                 return Ok(self
-                    .best_blast(pool, rule, None, None, Some(op))?
+                    .best_blast(pool, rule, None, None, Some(op), true)?
                     .map(|(target, _)| target));
             }
         }
-        Ok(self.companion_target(actor, action).or_else(|| {
-            self.lowest_hp_by_formation(
-                self.candidates(actor, !ally),
-                ally && selection.formation_ties(),
-            )
-        }))
+        Ok(self
+            .companion_target(actor, action)
+            .filter(|&i| self.can_choose_primary(actor, id, i))
+            .or_else(|| {
+                self.lowest_hp_by_formation(
+                    self.action_candidates(actor, id, !ally),
+                    ally && selection.formation_ties(),
+                )
+            }))
     }
 
     fn automatic_allies(&self, actor: UnitId, id: ActionId) -> impl Iterator<Item = UnitId> + '_ {

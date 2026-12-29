@@ -531,6 +531,9 @@ pub enum Effect {
     },
     /// 依指定公式结算单段元素攻击。基础量为来源属性乘倍率加固定值。
     FormulaDamage {
+        /// 本次命中扣盾后保留至少 1 点生命。分摊份额沿用这一限制，独立回调命中自行决定。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        nonlethal: bool,
         /// 计算基础量时读取的来源属性。
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。

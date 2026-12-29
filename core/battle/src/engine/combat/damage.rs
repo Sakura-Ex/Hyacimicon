@@ -361,8 +361,10 @@ impl<F: DamageFormula> State<'_, F> {
                 ..
             }
         );
+        let nonlethal = matches!(sequence, DamageSequence::Nonlethal(_));
         let (target, hits) = match sequence {
             DamageSequence::Attack(target, hits) => (target, hits),
+            DamageSequence::Nonlethal(target) => (target, 1),
             DamageSequence::Additional { target, .. } => (target, 1),
             _ => (Target::ContextTarget, 1),
         };
@@ -455,7 +457,10 @@ impl<F: DamageFormula> State<'_, F> {
                         input.damage_bonus = 0.;
                         math::damage_with_retention(&input, false, retention)
                     };
-                    let hit = DamageResult::plain(compute(self, victim)?);
+                    let hit = DamageResult {
+                        nonlethal,
+                        ..DamageResult::plain(compute(self, victim)?)
+                    };
                     let plan = self.plan_hit(actor, victim, hit, origin);
                     self.split_hit(batch, action, plan, |state, target, _| {
                         compute(state, target)
@@ -621,7 +626,10 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 let primary =
                     recipient_context(self, victim, can_crit.then_some(attacker.crit_rate))?;
-                let result = self.calculate_damage(primary)?;
+                let result = DamageResult {
+                    nonlethal,
+                    ..self.calculate_damage(primary)?
+                };
                 if let DamageOrigin::Attack(credit) = &mut origin {
                     credit.companion = record;
                 }
@@ -1278,6 +1286,7 @@ impl<F: DamageFormula> State<'_, F> {
         let floor = unit
             .modifiers
             .damage_hp_floor(unit.health.max_hp)
+            .max(f64::from(hit.nonlethal))
             .min(unit.hp);
         let incoming = if floor > 0. {
             incoming.min(unit.hp - floor)

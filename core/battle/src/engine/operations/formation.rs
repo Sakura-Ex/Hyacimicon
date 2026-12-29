@@ -294,13 +294,17 @@ impl<F: DamageFormula> State<'_, F> {
                 prefer_lowest_hp,
             };
             let pool = self.target_query(actor, pending).opposing_formation();
-            let best = self.best_blast(pool, scoring, None, None, None)?;
+            let best = self.best_blast(pool, scoring, None, None, None, false)?;
             return Ok((Targets::One(best.map(|(i, _)| i)), frame));
         }
         // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
         let ranked = matches!(
             q.order,
-            O::HighestScore | O::HighestFrontPowerScore | O::LowestShield | O::StrongestRandom
+            O::HighestScore
+                | O::HighestFrontPowerScore
+                | O::LowestShield
+                | O::StrongestRandom
+                | O::HighestBuffCountRandom
         );
         if !ranked && !matches!(q.order, O::Random | O::WeightedScore) {
             return Ok((self.ordered_group(actor, q, &frame, pending)?, frame));
@@ -321,6 +325,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let unit = &self.units[i];
                 let score = match q.order {
                     O::StrongestRandom => (self.enemy_rank(i) as f64, unit.hp),
+                    O::HighestBuffCountRandom => (self.buff_count(i, usize::MAX) as f64, 0.),
                     O::LowestShield => {
                         let shield = self.shield_total(unit);
                         (-shield, if shield == 0. { -unit.hp } else { 0. })
@@ -361,16 +366,21 @@ impl<F: DamageFormula> State<'_, F> {
     fn best_center(
         &self,
         ids: &[UnitId],
+        operation: Option<BoundOperation>,
         forced: Option<UnitId>,
         preferred: Option<UnitId>,
         prefer_lowest_hp: bool,
         mut score: impl FnMut(UnitId, bool) -> Result<f64, String>,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let legal = forced.as_ref().map_or(ids, std::slice::from_ref);
+        let available = |&&i: &&UnitId| {
+            operation.is_none_or(|op| self.can_choose_primary(op.actor, op.action, i))
+        };
         // 后台默认攻击按当前生命值选一名加分对象，同血量沿用候选顺序。
         let lowest = if prefer_lowest_hp {
             legal
                 .iter()
+                .filter(available)
                 .copied()
                 .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp))
         } else {
@@ -378,13 +388,27 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let centers = preferred.as_ref().map_or(legal, std::slice::from_ref);
         let mut best = None;
-        for &i in centers {
+        for &i in centers.iter().filter(available) {
             let value = score(i, lowest == Some(i))?;
             if value > best.map_or(f64::NEG_INFINITY, |(_, score)| score) {
                 best = Some((i, value));
             }
         }
         Ok(best)
+    }
+
+    pub(in crate::engine) fn buff_count(&self, i: UnitId, limit: usize) -> usize {
+        let unit = &self.units[i];
+        unit.modifiers
+            .instances
+            .iter()
+            .filter(|m| {
+                self.modifier_index[m.state.id]
+                    .status
+                    .is_some_and(|s| s.kind == StatusKind::Buff)
+            })
+            .take(limit)
+            .count()
     }
 
     fn neighbor_count(&self, ids: &[UnitId], i: UnitId) -> usize {
@@ -413,29 +437,36 @@ impl<F: DamageFormula> State<'_, F> {
             .modifier_index
             .resolve(&rule.modifier)
             .ok_or_else(|| format!("unknown score modifier {}", rule.modifier))?;
-        self.best_center(ids, forced, None, rule.prefer_lowest_hp, |i, lowest| {
-            let unit = &self.units[i];
-            let neighbors = self.neighbor_count(ids, i);
-            let stacks = unit
-                .modifiers
-                .instances_from(Some(actor))
-                .find(|m| m.state.id == key && !m.shared())
-                .map_or(0., |m| f64::from(m.state.stacks));
-            let mut strength = rule.strength[self.enemy_rank(i)];
-            if stacks == 0. {
-                strength *= f64::from(unmarked.unwrap_or(100)) / 100.;
-            }
-            let mut score = strength + rule.neighbors[neighbors.min(2)];
-            if lowest {
-                score += 1.;
-            }
-            if let Some(&[lo, hi, start, end]) =
-                rule.ranges.iter().find(|r| stacks >= r[0] && stacks < r[1])
-            {
-                score += start + (end - start) * (stacks - lo) / (hi - lo);
-            }
-            Ok(score)
-        })
+        self.best_center(
+            ids,
+            Some(BoundOperation { actor, action }),
+            forced,
+            None,
+            rule.prefer_lowest_hp,
+            |i, lowest| {
+                let unit = &self.units[i];
+                let neighbors = self.neighbor_count(ids, i);
+                let stacks = unit
+                    .modifiers
+                    .instances_from(Some(actor))
+                    .find(|m| m.state.id == key && !m.shared())
+                    .map_or(0., |m| f64::from(m.state.stacks));
+                let mut strength = rule.strength[self.enemy_rank(i)];
+                if stacks == 0. {
+                    strength *= f64::from(unmarked.unwrap_or(100)) / 100.;
+                }
+                let mut score = strength + rule.neighbors[neighbors.min(2)];
+                if lowest {
+                    score += 1.;
+                }
+                if let Some(&[lo, hi, start, end]) =
+                    rule.ranges.iter().find(|r| stacks >= r[0] && stacks < r[1])
+                {
+                    score += start + (end - start) * (stacks - lo) / (hi - lo);
+                }
+                Ok(score)
+            },
+        )
     }
 
     /// 按单攻项的生命曲线和强度倍率评分。强敌优先项独立加权，强度每档计一百分。
@@ -522,7 +553,8 @@ impl<F: DamageFormula> State<'_, F> {
         scoring: BlastScoring,
         forced: Option<UnitId>,
         preferred: Option<UnitId>,
-        automatic: Option<BoundOperation>,
+        operation: Option<BoundOperation>,
+        apply_bonuses: bool,
     ) -> Result<Option<(UnitId, f64)>, String> {
         use SingleAttackScoring::*;
         let BlastScoring {
@@ -540,10 +572,11 @@ impl<F: DamageFormula> State<'_, F> {
             _ => (100. - weights.into_iter().map(f64::from).sum::<f64>()).max(0.),
         };
         let ids = pool.as_mut_slice();
-        let bonuses = automatic
+        let bonuses = operation
+            .filter(|_| apply_bonuses)
             .and_then(|op| self.selection(op.actor, op.action).automatic)
             .map_or(&[][..], |r| r.enemy_bonuses.as_slice());
-        let automatic = automatic.filter(|_| !bonuses.is_empty());
+        let automatic = operation.filter(|_| !bonuses.is_empty());
         let count_neighbors = neighbor > 0.
             || source == ImplantBlast
             || bonuses
@@ -552,57 +585,64 @@ impl<F: DamageFormula> State<'_, F> {
                 .any(|c| matches!(c, AutoTargetCheck::Neighbors(_)));
         let weaknesses = &self.rules().natural_weaknesses;
         // 权重全零时仍要逐个中心计算独立加分。
-        self.best_center(ids, forced, preferred, prefer_lowest_hp, |i, lowest| {
-            let unit = &self.units[i];
-            let neighbors = if count_neighbors {
-                self.neighbor_count(ids, i)
-            } else {
-                0
-            };
-            let rank = self.enemy_rank(i);
-            // 计算生命、强度和弱点击破的基础分，完整分值由 best_blast 汇总。
-            let natural = weaknesses
-                .get(&unit.spec.rule_id)
-                .map_or(&[][..], Vec::as_slice);
-            let matches = self.matches_weakness(i, element, natural);
-            let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
-            // 单攻权重只缩放生命曲线，强度和弱点种类加分由各自的公式决定。
-            let mut base_score = fixed
-                + weak * 50. * f64::from(breaks)
-                + self.weighted_health_score(i, rank, source, single)
-                + neighbor * if neighbors == 2 { 100. } else { 10. };
-            if single > 0. && source == ImplantBlast {
-                base_score += single * self.implant_blast_score(i, rank, matches, neighbors)?;
-            }
-            if single > 0. && source == Toughness {
-                let (base, extra) = if unit.toughness > 0. {
-                    (1000., 300.)
+        self.best_center(
+            ids,
+            operation,
+            forced,
+            preferred,
+            prefer_lowest_hp,
+            |i, lowest| {
+                let unit = &self.units[i];
+                let neighbors = if count_neighbors {
+                    self.neighbor_count(ids, i)
                 } else {
-                    (800., 399.)
+                    0
                 };
-                let weakness = match (unit.toughness_locked()?, matches) {
-                    (true, _) => 0.,
-                    (_, true) => 1.,
-                    _ => 0.1,
-                };
-                let strength = [1.4, 20., 30.][rank];
-                base_score += single * (base * weakness + extra + strength);
-            }
-            // STAT_DOT 只判断有无，多个来源和层数共用一次加分。
-            if source == HealthWithDotBonus
-                && unit
-                    .modifiers
-                    .instances
-                    .iter()
-                    .any(|m| m.dot_element().is_some())
-            {
-                base_score += 50.;
-            }
-            if let Some(op) = automatic {
-                base_score += self.enemy_target_bonus(op, i, bonuses, matches, neighbors)?;
-            }
-            Ok(base_score + if lowest { 1. } else { 0. })
-        })
+                let rank = self.enemy_rank(i);
+                // 计算生命、强度和弱点击破的基础分，完整分值由 best_blast 汇总。
+                let natural = weaknesses
+                    .get(&unit.spec.rule_id)
+                    .map_or(&[][..], Vec::as_slice);
+                let matches = self.matches_weakness(i, element, natural);
+                let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
+                // 单攻权重只缩放生命曲线，强度和弱点种类加分由各自的公式决定。
+                let mut base_score = fixed
+                    + weak * 50. * f64::from(breaks)
+                    + self.weighted_health_score(i, rank, source, single)
+                    + neighbor * if neighbors == 2 { 100. } else { 10. };
+                if single > 0. && source == ImplantBlast {
+                    base_score += single * self.implant_blast_score(i, rank, matches, neighbors)?;
+                }
+                if single > 0. && source == Toughness {
+                    let (base, extra) = if unit.toughness > 0. {
+                        (1000., 300.)
+                    } else {
+                        (800., 399.)
+                    };
+                    let weakness = match (unit.toughness_locked()?, matches) {
+                        (true, _) => 0.,
+                        (_, true) => 1.,
+                        _ => 0.1,
+                    };
+                    let strength = [1.4, 20., 30.][rank];
+                    base_score += single * (base * weakness + extra + strength);
+                }
+                // STAT_DOT 只判断有无，多个来源和层数共用一次加分。
+                if source == HealthWithDotBonus
+                    && unit
+                        .modifiers
+                        .instances
+                        .iter()
+                        .any(|m| m.dot_element().is_some())
+                {
+                    base_score += 50.;
+                }
+                if let Some(op) = automatic {
+                    base_score += self.enemy_target_bonus(op, i, bonuses, matches, neighbors)?;
+                }
+                Ok(base_score + if lowest { 1. } else { 0. })
+            },
+        )
     }
 
     fn ordered_group(

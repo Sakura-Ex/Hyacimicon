@@ -92,6 +92,10 @@
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
+敌方普攻、战技和终结技主动选人时，`Permission::PrimaryTarget` 会排除受限的敌人。手动指定、自动评分、嘲讽、排队复查和分段选人共用这一限制。扩散仍按完整阵列计算邻位，群攻与随机命中也能波及受限目标。需要禁止这些命中时使用 `Permission::Target`。见[主目标选取测试](../../../core/battle/tests/effects/primary_target.rs)。
+
+`TargetOrder::HighestBuffCountRandom` 从指定范围内选择增益实例最多的一人。独立实例分别计数，同一实例的层数只算一次。同分时使用战斗随机源等概率抽取。配合 `TargetArea::Participants` 可限定为参战角色。见[增益数量选人测试](../../../core/battle/tests/effects/buff_order.rs)。
+
 按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
 
 ### 声明装配变量
@@ -388,6 +392,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ## 最终伤害公式
 
 状态用 `Property::Restrict(Permission::ReceiveCritical)` 使持有者免受暴击。每次命中按受击前响应后的状态判断。依赖攻击者身份的规则可在 `BeforeBeingAttacked` 施加，在 `AfterBeingAttacked` 移除。同次群攻的其他目标正常判定。免暴将该次暴击率固定为零，保留货币战争的幸运一击判定。
+
+将 `Effect::FormulaDamage` 的 `nonlethal` 设为 `true` 时，本次命中及其分摊伤害先扣盾，再为各自的生命池至少保留 1 点生命。原有生命不足 1 点时保持原值。伤害事件保留结算量，生命损失按实际扣除量计算。回调触发的另一击与同一招的下一段各自判断能否致死。见[非致命命中测试](../../../core/battle/tests/effects/nonlethal.rs)。
 
 `Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
 

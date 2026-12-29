@@ -12,8 +12,8 @@ fn replay_joint(
     rolls: &[serde_json::Value],
 ) -> BattleResult {
     use battle_core::diagnostics::{
-        replay::{replay, ReplayScript},
         ScenarioFile,
+        replay::{replay, ReplayScript},
     };
     let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
     let script: ReplayScript = serde_json::from_value(json!({
@@ -52,6 +52,7 @@ fn recall_before_damage_cancels_the_pending_linked_hit_and_break() {
     };
     use BattleEvent::{BeforeBreak, BeforeDamage};
     let formula = |final_formula| Effect::FormulaDamage {
+        nonlethal: false,
         scale: Scale::Attack,
         ratio: Expression::Constant { value: 0. },
         flat: Expression::Constant { value: 10. },

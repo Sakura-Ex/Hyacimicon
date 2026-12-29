@@ -1,7 +1,7 @@
 //! 一次只读选人共用施放者与对方阵列。借用结束后才能结算效果、改变阵列或推进时间。
 use super::*;
 
-fn affected_by_taunt(kind: ActionKind) -> bool {
+fn chooses_primary(kind: ActionKind) -> bool {
     matches!(
         kind,
         ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
@@ -48,12 +48,12 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             A::Participants => self.state.is_participating_character(i),
             // 间接全体可越过暂时的选中限制，后援仍只接受友方全体效果。
             A::AllIncludingUnselectable => {
-                return unit.alive() && pos != P::Beyond && (pos != P::Support || friendly)
+                return unit.alive() && pos != P::Beyond && (pos != P::Support || friendly);
             }
             A::AttackTargets => !friendly,
             A::Ally(index) => unit.ally && i == index,
             A::AllyIncludingUnselectable(index) => {
-                return unit.alive() && unit.ally && i == index && pos != P::Beyond
+                return unit.alive() && unit.ally && i == index && pos != P::Beyond;
             }
             A::Support => pos == P::Support,
             A::Beyond => return unit.alive() && pos == P::Beyond,
@@ -102,7 +102,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             || self.state.current_summon.is_some()
             || active.actor != self.actor
             || matches!(active.mode, CastMode::Controlled(_))
-            || !affected_by_taunt(active.kind)
+            || !chooses_primary(active.kind)
         {
             return None;
         }
@@ -118,7 +118,10 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
                 .iter()
                 .any(|&(p, v)| p == Property::ForcedTaunt && v > 0.)
                 && self.state.units[source].ally != actor.ally
-                && self.selectable(source))
+                && self.selectable(source)
+                && !self.state.units[source]
+                    .modifiers
+                    .restricted(Permission::PrimaryTarget))
             .then_some(source)
         })
     }
@@ -128,7 +131,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         let selection = state.selection(self.actor, id);
         if !selection.targets.taunt
             || state.targets_allies(self.actor, id)
-            || !affected_by_taunt(state.action_table(self.actor).get(id).kind)
+            || !chooses_primary(state.action_table(self.actor).get(id).kind)
         {
             return None;
         }
@@ -230,6 +233,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ActionId,
         target: UnitId,
     ) -> bool {
+        if !self.can_choose_primary(actor, id, target) {
+            return false;
+        }
         let selection = self.selection(actor, id);
         if let Some(mark) = selection.required_enemy_mark {
             let unit = &self.units[target];
@@ -256,6 +262,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     || self.is_participating_character(target)))
     }
 
+    /// 仅主动选取敌方主目标时检查隐身，范围内的邻位和随机命中仍沿用可选阵列。
+    pub(in crate::engine) fn can_choose_primary(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+        target: UnitId,
+    ) -> bool {
+        self.units[actor].ally == self.units[target].ally
+            || !chooses_primary(self.action_table(actor).get(id).kind)
+            || !self.units[target]
+                .modifiers
+                .restricted(Permission::PrimaryTarget)
+    }
+
     /// 返回当前动作可选的首个已标记敌人，手动和自动选人共用资格判断。
     pub(in crate::engine) fn marked_enemy(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
         self.action_candidates(actor, id, !self.units[actor].ally)
@@ -270,8 +290,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: UnitId,
     ) -> bool {
         self.selectable_for_action(actor, id, target)
-            && (self.selection(actor, id).required_enemy_mark.is_none()
-                || self.primary_rule_matches(actor, id, target))
+            && if self.selection(actor, id).required_enemy_mark.is_some() {
+                self.primary_rule_matches(actor, id, target)
+            } else {
+                self.can_choose_primary(actor, id, target)
+            }
     }
 
     fn formation_of(&self, i: UnitId, redirect: Option<ActionKind>) -> Option<UnitId> {

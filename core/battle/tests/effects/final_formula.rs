@@ -34,6 +34,7 @@ fn formulas_separate_source_bonuses_and_target_mitigation() {
     let element = Element::Imaginary;
     let target = Target::AllEnemies;
     let hit = |final_formula| Effect::FormulaDamage {
+        nonlethal: false,
         scale: Scale::MaxHp,
         ratio: Constant { value: 0.1 },
         flat: Constant { value: 0. },

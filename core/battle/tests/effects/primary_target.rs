@@ -1,0 +1,163 @@
+use crate::common::{action, close, damage, idle, restrict_turn, scenario, state, unit};
+use battle_core::{
+    decision::{DecisionPoint, Operation},
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+
+const LOCK: &str = "primary_target";
+
+fn scene(enemies: usize) -> Scenario {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![(1..=enemies).map(|i| unit(UnitId(i), 1.)).collect()],
+    );
+    s.max_actions = 1;
+    s
+}
+
+fn restrict(s: &mut Scenario, enemy: UnitId) {
+    let lock = restrict_turn(s, LOCK, Permission::PrimaryTarget, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new(enemy, BattleEvent::BattleStart, vec![lock]));
+}
+
+fn choice(session: &mut BattleSession<'_>, point: DecisionPoint) -> (u64, Operation) {
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert
+            && (point != DecisionPoint::Insert || d.legal.is_empty())
+        {
+            session.submit(id, None).unwrap();
+            continue;
+        }
+        assert_eq!(d.point, point);
+        assert_eq!(d.legal.len(), 1, "{:?}", d.legal);
+        return (id, d.legal[0].clone());
+    }
+    panic!("expected {point:?}");
+}
+
+fn finish(mut session: BattleSession<'_>) -> BattleResult {
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        assert_eq!(d.point, DecisionPoint::Insert);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+    session.into_result().unwrap()
+}
+
+#[test]
+fn basic_skill_and_ultimate_skip_the_restricted_primary_in_manual_and_auto_play() {
+    for kind in [ActionKind::Basic, ActionKind::Skill, ActionKind::Ultimate] {
+        let mut s = scene(2);
+        let hero = &mut s.allies[0];
+        hero.actions = vec![Action {
+            kind,
+            ..action("strike", vec![damage(100., Target::AbilityTarget)])
+        }];
+        let point = if kind == ActionKind::Ultimate {
+            hero.initial_energy = 100.;
+            hero.actions[0].energy_cost = 100.;
+            hero.actions.push(idle());
+            DecisionPoint::Insert
+        } else {
+            DecisionPoint::NormalTurn
+        };
+
+        // 限制同一种子下原本会命中的目标，保证自动选敌确实需要改选。
+        let baseline = simulate(&s, 42).unwrap();
+        let (locked, open) = if state(&baseline, UnitId(1)).hp < 1000. {
+            (UnitId(1), UnitId(2))
+        } else {
+            (UnitId(2), UnitId(1))
+        };
+        close(state(&baseline, locked).hp, 900.);
+        close(state(&baseline, open).hp, 1000.);
+        restrict(&mut s, locked);
+        let auto = simulate(&s, 42).unwrap();
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice(&mut session, point);
+        assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [open]);
+        assert!(session.submit_targeted(id, op.clone(), locked).is_err());
+        session.submit_targeted(id, op, open).unwrap();
+        let manual = finish(session);
+        for result in [&auto, &manual] {
+            close(state(result, locked).hp, 1000.);
+            close(state(result, open).hp, 900.);
+        }
+    }
+}
+
+#[test]
+fn restricted_neighbor_takes_splash_and_can_be_selected_after_removal() {
+    let mut s = scene(3);
+    let [left, middle, right] = [UnitId(1), UnitId(2), UnitId(3)];
+    restrict(&mut s, middle);
+    s.max_actions = 2;
+    s.allies[0].actions = vec![Action {
+        kind: ActionKind::Skill,
+        ..action(
+            "blast",
+            vec![
+                damage(100., Target::AbilityTarget),
+                Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::Splash,
+                        ..TargetSelection::new(TargetSide::Opposing)
+                    },
+                    effects: vec![damage(30., Target::ContextTarget)],
+                },
+                Effect::RemoveModifier {
+                    id: format!("cw/status/{LOCK}"),
+                    target: Target::AllEnemies,
+                    from_any_source: true,
+                },
+            ],
+        )
+    }];
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = choice(&mut session, DecisionPoint::NormalTurn);
+    assert_eq!(
+        session.legal_primary_targets(id, &op).unwrap(),
+        [left, right]
+    );
+    session.submit_targeted(id, op, left).unwrap();
+
+    let (id, op) = choice(&mut session, DecisionPoint::NormalTurn);
+    assert_eq!(
+        session.legal_primary_targets(id, &op).unwrap(),
+        [left, middle, right]
+    );
+    session.submit_targeted(id, op, middle).unwrap();
+    let result = finish(session);
+    // 第一击从左侧扩散到中间，第二击从中间扩散到两侧。
+    close(state(&result, left).hp, 870.);
+    close(state(&result, middle).hp, 870.);
+    close(state(&result, right).hp, 970.);
+}
+
+#[test]
+fn area_and_random_hits_remain_available_when_the_only_enemy_cannot_be_primary() {
+    for target in [
+        Target::AllEnemies,
+        Target::EnemyRandomUniform,
+        Target::EnemyRandomTaunt,
+    ] {
+        let mut s = scene(1);
+        restrict(&mut s, UnitId(1));
+        s.allies[0].actions = vec![
+            action("direct", vec![damage(100., Target::AbilityTarget)]),
+            Action {
+                kind: ActionKind::Skill,
+                ..action("indirect", vec![damage(25., target)])
+            },
+        ];
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice(&mut session, DecisionPoint::NormalTurn);
+        assert_eq!(op.action, 1, "{target:?}");
+        session.submit(id, Some(op)).unwrap();
+        let result = finish(session);
+        close(state(&result, UnitId(1)).hp, 975.);
+    }
+}

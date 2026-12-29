@@ -26,6 +26,7 @@ pub(in crate::engine) struct HitContext<'a> {
 
 pub(in crate::engine) struct DamageResult {
     pub amount: f64,
+    pub nonlethal: bool,
     pub critical: bool,
     pub lucky_multiplier: Option<f64>,
     /// 本次命中是否携带灼烧标记，分摊时传给每个接收者。
@@ -38,6 +39,7 @@ impl DamageResult {
     pub(in crate::engine) fn plain(amount: f64) -> Self {
         Self {
             amount,
+            nonlethal: false,
             critical: false,
             lucky_multiplier: None,
             burn: false,

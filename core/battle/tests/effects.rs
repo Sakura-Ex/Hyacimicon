@@ -5,6 +5,7 @@ mod attributes;
 mod barrier;
 mod battle_cry;
 mod bounce;
+mod buff_order;
 mod damage_resolved;
 mod death_rattle;
 #[cfg(feature = "diagnostics")]
@@ -24,7 +25,9 @@ mod healer;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
 mod modifier_triggers;
+mod nonlethal;
 mod pending_hits;
+mod primary_target;
 #[cfg(feature = "diagnostics")]
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]

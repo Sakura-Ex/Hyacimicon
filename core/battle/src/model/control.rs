@@ -53,6 +53,8 @@ pub enum Permission {
     /// 禁止接受治疗。被阻止的治疗不产生治疗量、溢出或治疗事件。
     ReceiveHealing,
     Target,
+    /// 禁止敌方普攻、战技和终结技主动选为主目标。随机命中和范围波及仍然有效。
+    PrimaryTarget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
