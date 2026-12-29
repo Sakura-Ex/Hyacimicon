@@ -445,3 +445,47 @@ fn base_hp_ratio_keeps_entry_health_and_white_health_separate() {
     close(state(&result, hero).max_hp, 1000. * 1.1 + 400. * 0.2);
     close(state(&result, hero).hp, 1000.);
 }
+
+#[test]
+fn modifier_source_filter_binds_the_hit_pair_and_rejects_ambient_sources() {
+    use battle_core::model::{BattleEvent, StatusKind, Trigger};
+    let bonus = |source| X::When {
+        condition: Box::new(Condition::HasModifierFrom {
+            id: "cw/status/mark".into(),
+            target: Target::ContextTarget,
+            source,
+        }),
+        value: Box::new(constant(0.5)),
+    };
+    let mut s = hit_scene(bonus(Target::SelfUnit));
+    let mark = crate::common::timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.allies[0].actions[0].effects.insert(0, mark);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "cw/status/mark".into(),
+            stacks: constant(1.),
+            target: Target::SelfUnit,
+        }],
+    ));
+    // 两个目标都有标记，只有第二个目标的标记来自出手者。
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, UnitId(1)).hp, 1000. - 2. * 100.);
+    close(state(&result, UnitId(2)).hp, 500. - 2. * 200.);
+
+    let error = simulate(&hit_scene(bonus(Target::EventSource)), 1).unwrap_err();
+    assert!(
+        error.contains("unsupported hit target EventSource"),
+        "{error}"
+    );
+}

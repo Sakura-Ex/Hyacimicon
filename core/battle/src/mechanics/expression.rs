@@ -427,6 +427,10 @@ impl Expression {
                     right.validate_hit()
                 }
                 Condition::ContextTargetHasWeakness { .. } => Ok(()),
+                Condition::HasModifierFrom { target, source, .. } => {
+                    check_target(*target)?;
+                    check_target(*source)
+                }
                 Condition::Slowed { target }
                 | Condition::HasDot { target, .. }
                 | Condition::HasModifierGroup { target, .. } => check_target(*target),

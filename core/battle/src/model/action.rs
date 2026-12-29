@@ -1763,6 +1763,17 @@ pub enum Condition {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 检查目标上的非共享状态是否由指定单位施加。零层实例仍算持有。
+    /// 持有者沿用 [Self::HasModifier] 的选区。来源按原单位身份匹配，即使它已经倒下。
+    /// 事件或动作没有对应单位时返回假。来源需要选人或在逐目标作用域外读取当前目标时返回错误。
+    HasModifierFrom {
+        /// 要查找的状态标识。
+        id: String,
+        /// 状态持有者，直接查询所选单位自身。
+        target: Target,
+        /// 已绑定的单个施加者。逐击加成中可用实际攻击者或受击者。
+        source: Target,
+    },
     /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
     TriggeredBlockDamage,
     /// 检查当前事件所关联的命中类别。

@@ -80,11 +80,26 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         target: &Target,
         check: &str,
     ) -> Result<Option<UnitId>, String> {
+        Ok(self
+            .condition_binding(actor, target, check)?
+            .filter(|&i| self.units[i].alive()))
+    }
+
+    /// 来源身份可以在单位倒下后继续用于匹配。逐击时只读本次命中的两个单位。
+    fn condition_binding(
+        &mut self,
+        actor: UnitId,
+        target: &Target,
+        check: &str,
+    ) -> Result<Option<UnitId>, String> {
+        if let Self::Hit(_, hit) = *self {
+            return hit.unit(*target).map(Some);
+        }
         let unit = self.unit_binding(actor, *target, Some(check))?;
         if *target == Target::ContextTarget && unit.is_none() {
             return Err("context target check used outside a target scope".into());
         }
-        Ok(unit.filter(|&i| self.units[i].alive()))
+        Ok(unit)
     }
 
     fn any_status_target(
@@ -142,6 +157,13 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         Ok(match condition {
             Slowed { target } => {
                 self.any_status_target(actor, target, |_, unit| unit.modifiers.slowed())?
+            }
+            HasModifierFrom { id, target, source } => {
+                let source = self.condition_binding(actor, source, "modifier source")?;
+                let lookup = self.modifier_index.resolve(id).zip(source);
+                self.any_status_target(actor, target, |_, unit| {
+                    lookup.is_some_and(|(id, source)| unit.modifiers.has_source(id, source))
+                })?
             }
             HasModifierGroup { group, target } => {
                 self.any_status_target(actor, target, |_, unit| {

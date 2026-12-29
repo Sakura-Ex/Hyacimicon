@@ -381,3 +381,4 @@ fn shared_control_guard_removal_keeps_reapplication_from_new_source() {
 mod application;
 mod entry;
 mod removal;
+mod source_filter;
