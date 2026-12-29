@@ -626,6 +626,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 self.reaction,
                 Some(Reaction::Received { blocked: true, .. })
             ),
+            DamageTag { tag } => self.event.damage_tag() == Some(*tag),
             HitAttackType { attack_type } => self
                 .event
                 .hit_type()

@@ -273,6 +273,7 @@ impl<'a, 'i> References<'a, 'i> {
                 }
                 | DynamicToughness { amount: value, .. }
                 | AdditionalBreakDamage { ratio: value, .. }
+                | AdditionalBreakDamageBy { ratio: value, .. }
                 | DynamicElementalToughness { amount: value, .. }
                 | FixedElementalToughness { amount: value, .. }
                 | ConsumeHp {
@@ -306,6 +307,8 @@ impl<'a, 'i> References<'a, 'i> {
                 FormulaDamage { ratio, flat, .. }
                 | ElementalDamage { ratio, flat, .. }
                 | AdditionalDamage { ratio, flat, .. }
+                | ElementalDamageBy { ratio, flat, .. }
+                | AdditionalDamageBy { ratio, flat, .. }
                 | DynamicDamage { ratio, flat, .. }
                 | DynamicElementalDamage { ratio, flat, .. }
                 | LayeredShield {

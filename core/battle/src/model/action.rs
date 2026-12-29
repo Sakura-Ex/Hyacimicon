@@ -744,6 +744,20 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 施放者发动一次普通元素命中，借用单个存活单位的实时面板。
+    /// 攻击开始回调后复查面板提供者，已退场时跳过本击。倍率和固定值读取施放者变量。
+    /// 元素、来源标记、暴击抽取和命中事件沿用施放者，削韧由后续效果独立指定。
+    ElementalDamageBy {
+        /// 在施放者的作用域内解析，提供基础属性、增伤、暴击与逐击加成。
+        panel: Target,
+        scale: Scale,
+        ratio: Expression,
+        flat: Expression,
+        element: DamageElement,
+        attack_type: AttackType,
+        can_crit: bool,
+        target: Target,
+    },
     /// 对当前选中的目标结算必暴的攻击力附伤。固定暴伤取代攻击者面板，保留目标的暴伤易伤。
     CriticalAdditionalDamage {
         /// 伤害属性。
@@ -788,6 +802,25 @@ pub enum Effect {
         #[cfg_attr(feature = "diagnostics", serde(default))]
         counts_as_hit: bool,
     },
+    /// 指定附伤的出手者和实时面板。两个来源都在施放者的作用域内解析，
+    /// 任一来源未选到存活单位时跳过。倍率与固定值读取施放者变量。
+    /// 延续父攻击的编号、段号与命中名单，结算后恢复原状态的面板快照。
+    AdditionalDamageBy {
+        /// 决定阵营、来源标记、随机流和伤害事件归属。
+        attacker: Target,
+        /// 提供基础属性、增伤、暴击和逐击加成。
+        panel: Target,
+        scale: Scale,
+        ratio: Expression,
+        flat: Expression,
+        element: DamageElement,
+        attack_type: AttackType,
+        can_crit: bool,
+        target: Target,
+        /// 是否额外派发 Hit。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        counts_as_hit: bool,
+    },
     /// 标记本次攻击的伤害演出结束，后续动作效果仍可执行。
     AttackFinish,
     /// 同一段内逐目标结算伤害、削韧和状态。所有目标共用段号，结束时分派一次段结束事件。
@@ -808,6 +841,10 @@ pub enum Effect {
         memosprite: UnitId,
         effects: Vec<Effect>,
     },
+    /// 为子效果产生的伤害记录标记，供 [Condition::DamageTag] 精确匹配。
+    /// 同一场景内由装配方给同一名称分配相同编号。嵌套范围优先使用内层标记。
+    /// 监听器触发的新伤害独立声明标记，回到外层后继续使用原值。
+    WithDamageTag { tag: u32, effects: Vec<Effect> },
     /// 在子效果内为来源的指定命中类别添加一个别名。
     WithAttackTypeAlias {
         /// 原技能声明的命中类别。
@@ -1428,6 +1465,18 @@ pub enum Effect {
         break_damage: BreakDamage,
         target: Target,
     },
+    /// 由施放者选择目标并逐人读取倍率，按指定出手者和面板结算额外击破伤害。
+    /// 两个来源均须绑定存活单体。目标的韧性与击破状态保持原值。
+    AdditionalBreakDamageBy {
+        /// 伤害事件与来源限定的易伤按此单位判断。
+        attacker: Target,
+        /// 击破特攻、穿透、增伤和逐击加成取自此单位。
+        panel: Target,
+        element: Element,
+        ratio: Expression,
+        break_damage: BreakDamage,
+        target: Target,
+    },
     /// 每段按目标计算基础削韧量，再结算弱点、效率及击破。
     DynamicElementalToughness {
         amount: Expression,
@@ -1964,6 +2013,9 @@ pub enum Condition {
     },
     /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
     TriggeredBlockDamage,
+    /// 当前事件关联的待结算或已结算伤害带有 [Effect::WithDamageTag] 指定的编号。
+    /// 事件没有伤害记录或伤害没有标记时返回 false。
+    DamageTag { tag: u32 },
     /// 检查当前事件所关联的命中类别。
     HitAttackType {
         /// 本次命中类别。
@@ -2196,6 +2248,7 @@ impl Effect {
             | DeferDeathSettlement { effects }
             | AttackInstance { effects }
             | LinkedAttackInstance { effects, .. }
+            | WithDamageTag { effects, .. }
             | WithAttackTypeAlias { effects, .. }
             | ForEachAttackTarget { effects }
             | WithScoredEnemy { effects, .. }

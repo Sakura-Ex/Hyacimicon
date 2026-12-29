@@ -233,7 +233,7 @@ impl<F: DamageFormula> State<'_, F> {
             if linked && !self.can_act(actor) {
                 break;
             }
-        if !self.can_hit(recipient) {
+            if !self.can_hit(recipient) {
                 continue;
             }
             let before = self.units[recipient].toughness;
@@ -441,17 +441,17 @@ impl<F: DamageFormula> State<'_, F> {
     /// 独立的击破伤害沿用元素系数和最大韧性，只结算伤害与生命变化。
     pub(super) fn additional_break_damage(
         &mut self,
-        actor: UnitId,
+        source: combat::DamageSource,
         action: EffectOrigin<'_>,
         element: Element,
-        ratio: &crate::expression::Expression,
+        ratio: f64,
         profile: BreakDamage,
     ) -> Result<(), String> {
         let victim = self
             .target_context
             .target
             .ok_or("missing break damage target")?;
-        let ratio = self.effect_value(actor, action, ratio)?;
+        let actor = source.actor;
         check_nonnegative(
             ratio,
             "additional break damage ratio must be finite and non-negative",
@@ -474,9 +474,9 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
-        let snapshot = self.break_snapshot(actor, victim, element, max, profile)?;
+        let snapshot = self.break_snapshot(source.panel, victim, element, max, profile)?;
         let amount = self.break_amount(
-            actor,
+            source,
             victim,
             action,
             BreakPart {

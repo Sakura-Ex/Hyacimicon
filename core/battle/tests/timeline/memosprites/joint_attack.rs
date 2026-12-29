@@ -537,6 +537,25 @@ fn controlled_recalled_elation_panel_leaves_the_first_draw_for_the_next_hit() {
 }
 
 #[test]
+fn controlled_recalled_elemental_panel_preserves_the_first_target_draw() {
+    let mut s = controlled_joint(vec![
+        Effect::ElementalDamageBy {
+            panel: Target::OwnedMemosprite,
+            scale: Scale::Attack,
+            ratio: Expression::Constant { value: 1. },
+            flat: Expression::Constant { value: 0. },
+            element: DamageElement::RandomAll,
+            attack_type: AttackType::Direct,
+            can_crit: true,
+            target: Target::AbilityTarget,
+        },
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    recall_at_attack_start(&mut s);
+    assert_eq!(controlled_enemy_hp(&s), [500., 900.]);
+}
+
+#[test]
 fn controlled_partner_opens_before_the_random_hit() {
     let s = controlled_joint(vec![
         linked_to(UnitId(3), vec![damage(10., Target::AbilityTarget)]),

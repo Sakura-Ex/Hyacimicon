@@ -5,6 +5,7 @@ use super::*;
 pub(in crate::engine) struct DamageContext {
     pub(in crate::engine) element: Option<Element>,
     pub(in crate::engine) attack_type: Option<AttackType>,
+    pub(in crate::engine) tag: Option<u32>,
     aliases: AliasScope,
 }
 
@@ -101,7 +102,8 @@ impl<F: DamageFormula> State<'_, F> {
         mut context: DamageContext,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        // 单次命中切换元素和类别时沿用当前攻击的别名范围。
+        // 切换元素和类别时沿用当前效果声明的标记和别名范围。
+        context.tag = self.damage_context.tag;
         context.aliases = self.damage_context.aliases;
         let previous = std::mem::replace(&mut self.damage_context, context);
         let result = run(self);

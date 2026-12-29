@@ -202,6 +202,22 @@ impl<F: DamageFormula> State<'_, F> {
 }
 
 impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
+    /// 同一次效果的两个来源都相对于执行者绑定，保留受控动作的主目标槽。
+    pub(super) fn damage_source(
+        &mut self,
+        caster: UnitId,
+        attacker: Target,
+        panel: Target,
+    ) -> Result<Option<combat::DamageSource>, String> {
+        let Some(actor) = self.condition_unit(caster, &attacker, "damage attacker")? else {
+            return Ok(None);
+        };
+        let Some(panel) = self.condition_unit(caster, &panel, "damage panel")? else {
+            return Ok(None);
+        };
+        Ok(Some(combat::DamageSource { actor, panel }))
+    }
+
     pub(super) fn damage_coefficients(
         &mut self,
         actor: UnitId,
