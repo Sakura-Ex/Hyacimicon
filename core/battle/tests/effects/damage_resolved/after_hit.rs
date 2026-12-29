@@ -95,6 +95,66 @@ fn delayed_damage_targets_the_original_unit_and_keeps_its_damage_reading() {
     }
 }
 
+/// 两次抽中同一目标，监听者用每次命中的独立读数回能，第二次按最新余额限幅。
+#[test]
+fn repeated_hits_keep_their_ordinal_and_pay_a_third_party_against_its_live_cap() {
+    use battle_core::expression::TargetContextField;
+    let mut s = scene(vec![Effect::WithTargets {
+        selection: TargetSelection {
+            order: TargetOrder::Random,
+            repeat: true,
+            count: Some(2),
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![Effect::DynamicDamage {
+            scale: Scale::Attack,
+            ratio: Expression::TargetContext {
+                field: TargetContextField::TargetIndex,
+            },
+            flat: Expression::Constant { value: 0. },
+            hits: 1,
+            can_crit: false,
+            target: Target::ContextTarget,
+        }],
+    }]);
+    let mut listener = unit(UnitId(1), 1.);
+    listener.initial_energy = 85.;
+    s.allies.push(listener);
+    number_enemies(&mut s);
+    s.mechanics.register_trigger(Trigger {
+        owner: UnitId(1).into(),
+        ..listen(
+            BattleEvent::Hit,
+            vec![later(
+                true,
+                vec![Effect::DynamicEnergy {
+                    target: Target::SelfUnit,
+                    amount: Expression::Event {
+                        field: EventValue::Damage,
+                    },
+                }],
+            )],
+        )
+    });
+    for (event, key) in [
+        (BattleEvent::EnergyGained, "gain"),
+        (BattleEvent::EnergyOverflow, "overflow"),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            owner: UnitId(1).into(),
+            subject: Some(UnitId(1).into()),
+            ..listen(event, vec![record(key, EventValue::ResourceAmount)])
+        });
+    }
+    let result = simulate(&s, 6).unwrap();
+    close(state(&result, UnitId(2)).hp, 970.);
+    close(state(&result, UnitId(0)).energy, 0.);
+    let recipient = state(&result, UnitId(1));
+    close(recipient.energy, 100.);
+    close(recipient.dynamic_values[&"gain".into()], 5.);
+    close(recipient.dynamic_values[&"overflow".into()], 15.);
+}
+
 #[test]
 fn revived_pool_discards_the_old_parts_deferred_job() {
     let mut s = strike_part(vec![damage(1100., Target::ContextTarget)]);
