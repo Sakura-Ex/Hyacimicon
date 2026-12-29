@@ -16,7 +16,7 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 | 用自己的策略选招，比较不同操作 | [自动战斗与外部策略](#自动战斗与外部策略)和[分步示例](../../../core/battle/examples/step_battle.rs) |
 | 找到某个效果的写法 | 在 Rustdoc 搜索 `Effect`，按变体查参数。再看[动作和修饰器](#动作和修饰器)与[逐命中条件](#逐命中条件) |
 | 核对行动顺序或伤害 | [调度与场景输入](#调度与场景输入)、[最终伤害公式](#最终伤害公式) |
-| 复现一场失败 | 在 Rustdoc 首页查看批次复现示例。手动选招的场次另需保存[操作记录](../../../core/battle/examples/team-waves-operations.json) |
+| 复现一场失败 | 在 Rustdoc 首页查看批次复现示例。手动回放需保存[完整决策脚本](../../../core/battle/examples/team-waves-operations.json)，包括敌方选招和空插入窗口的跳过记录 |
 
 默认功能提供单场、分步和批量接口。上述命令也启用了 `diagnostics`，可查 JSON 加载、事件跟踪和回放接口。
 

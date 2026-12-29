@@ -6,8 +6,8 @@
 //! | --- | --- | --- |
 //! | 自动打完一场 | [engine::simulate] | 内置策略为双方选招，返回 [model::BattleResult] |
 //! | 在界面上让玩家操作 | [engine::BattleSession::new_player] | 玩家决策时暂停，敌方自动选招 |
-//! | 用模型控制双方 | [engine::simulate_with_policy] + [decision::Policy] | 每次选招收到窗口、可见战况和合法操作，策略可保留记忆 |
-//! | 等外部进程返回操作 | [engine::BattleSession::new] | 双方逐步决策，等待期间保留整场状态 |
+//! | 用模型选招 | [engine::simulate_with_policy] + [decision::Policy] | 策略在开放的决策窗口收到可见战况和合法操作，可保留记忆 |
+//! | 等外部进程返回操作 | [engine::BattleSession::new] | 双方需要外部选招时暂停，等待期间保留整场状态 |
 //! | 只按候选列表选招 | [engine::BattleSession::run_with_choices] | 回调选操作，引擎按默认规则选敌 |
 //! | 从同一局面试两种打法 | [engine::BattleSession::fork] | 复制等待提交的会话，分别推进状态、队列和随机流 |
 //! | 同一配置反复开局 | [engine::PreparedBattle::new] | 复用已校验的布阵，每次用新种子启动 |
@@ -19,7 +19,7 @@
 //! 调用方把账号配置和当前阵容组装成 [model::Scenario]。引擎借用场景，调用方根据战果处理节点收益和跨场资源。
 //!
 //! 1. 先看 [model::Outcome] 和 [model::Termination]。例如取消会得到 `Incomplete` 和 `Cancelled`。输入或执行错误通过 `Err` 返回。
-//! 2. 比较通关速度时一起看 `waves_cleared`、`elapsed_av`（消耗的行动值）和 `actions`（动作数）。
+//! 2. 比较通关速度时一起看 `waves_cleared`、`elapsed_av`（实际推进的行动值）和 `actions`（动作数）。复活罚时单列在 `penalty_av`，核对剩余预算时看 `remaining_av`。
 //! 3. 在 `units` 中按 [model::UnitId] 查找 [model::UnitResult]，核对存活、生命、护盾、能量、韧性和剩余状态。队伍战技点在战果顶层。
 //!
 //! # 怎样逐步选招
@@ -32,6 +32,8 @@
 //! 4. **继续或结束**。提交成功后重新推进。到达终局后调用 [engine::BattleSession::into_result] 取走战果。
 //!
 //! 做分支搜索时，在第 1 步拿到决策后、提交前调用 `fork`。原会话提交 A，副本提交 B。后续各自查询合法操作。外部策略若有记忆，调用方也要为每个分支保存一份。
+//!
+//! 外部策略只接收当前开放的决策。[model::Mechanics] 的 `automatic_allies` 中列出的队员仍会自动选招和插入终结技。
 //!
 //! 选择基线时注意，[decision::Automatic] 取合法列表首项。[engine::simulate] 的内置自动战斗还考虑角色偏好、助战条件和强化档位。
 //!
@@ -87,7 +89,7 @@ assert_eq!(result.actions, first.actions);
 
 - **查整场事件**。调用 [diagnostics::simulate] 并把 `trace` 设为 `true`。读取 `events` 前检查 `trace_truncated`，确认记录是否完整。
 - **逐步刷新界面**。用 [engine::BattleSession::with_interval_events] 建场，在决策间通过 [engine::BattleSession::interval_events] 读取本段事件。
-- **复查手动操作**。把场景、种子和操作记录交给 [diagnostics::replay::replay]。用 [diagnostics::replay::ReplayReport::decision_observations] 逐步核对当时可见的战况。
+- **复查手动操作**。把场景、种子和 [diagnostics::replay::ReplayScript] 交给 [diagnostics::replay::replay]。脚本需按顺序覆盖双方决策，包括敌方选招和空插入窗口的跳过记录。`new_player` 自动处理这些步骤，保存玩家操作时需另行补齐。用 [diagnostics::replay::ReplayReport::decision_observations] 逐步核对当时可见的战况。
 "#
 )]
 mod empty;
