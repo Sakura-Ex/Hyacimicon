@@ -2,7 +2,7 @@
 use super::*;
 use battle_core::{
     elements::{DamageElement, Element, ElementProfile},
-    expression::TargetHealthField,
+    expression::{TargetContextField, TargetHealthField},
 };
 
 fn gate(condition: Condition) -> Effect {
@@ -23,6 +23,74 @@ fn energy_from_hp(target: Target) -> Effect {
             }),
             right: Box::new(Expression::Constant { value: 0.05 }),
         },
+    }
+}
+
+#[test]
+fn filtered_effects_keep_the_explicit_or_lazily_bound_center() {
+    let filtered = |area, field| Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            area,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        condition: Condition::SameUnit {
+            left: Target::ContextTarget,
+            right: Target::AbilityTarget,
+        },
+        effects: vec![Effect::DynamicEnergy {
+            target: Target::SelfUnit,
+            amount: Expression::TargetContext { field },
+        }],
+        empty_effects: vec![],
+    };
+    for effect in [
+        filtered(TargetArea::All, TargetContextField::IsPrimary),
+        // 从第一人扩散到第二人时才选中第二人为动作主目标，距离仍从第一人计算。
+        Effect::WithTargets {
+            selection: TargetSelection::new(TargetSide::Opposing),
+            effects: vec![filtered(
+                TargetArea::ContextSplash,
+                TargetContextField::Distance,
+            )],
+        },
+    ] {
+        let s = controlled_strike(vec![effect]);
+        let report = run(&s, controlled_script(&[UnitId(2)]), 1).unwrap();
+        assert_eq!(report["units"][0]["energy"], 1.);
+    }
+}
+
+#[test]
+fn filter_and_children_measure_distance_from_the_first_draw() {
+    let distance = Expression::TargetContext {
+        field: TargetContextField::Distance,
+    };
+    let s = controlled_strike(vec![Effect::WithFilteredTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        condition: Condition::Any {
+            conditions: vec![
+                Condition::SameUnit {
+                    left: Target::ContextTarget,
+                    right: Target::AbilityTarget,
+                },
+                Condition::Compare {
+                    left: distance.clone(),
+                    comparison: Comparison::Equal,
+                    right: Expression::Constant { value: 1. },
+                },
+            ],
+        },
+        effects: vec![Effect::DynamicEnergy {
+            target: Target::ContextTarget,
+            amount: distance,
+        }],
+        empty_effects: vec![],
+    }]);
+    // 主目标在前时由下一位候选读距离，在后时由首位候选在同一条件内读距离。
+    for (primary, neighbor) in [(1, 2), (2, 1)] {
+        let report = run(&s, controlled_script(&[UnitId(primary)]), 1).unwrap();
+        assert_eq!(report["units"][primary]["energy"], 0.);
+        assert_eq!(report["units"][neighbor]["energy"], 1.);
     }
 }
 
