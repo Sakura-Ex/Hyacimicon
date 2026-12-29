@@ -253,6 +253,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 
+### 按脚本时间合并效果
+
+如果装配时已经知道每条轨道的等待时间，用 [`model::script::parallel`](../../../core/battle/src/model/script.rs) 排列效果或带来源位置的任务。每轨从零秒开始，`Step::WaitUntil` 等到指定时刻，`Step::Wait` 增加一段等待。到达同一时刻的任务按轨道登记顺序执行，同一轨内保持原顺序。此处只确定动作内的先后，战斗行动值和随机源保持不变。
+
+例如按 4.8 的并行攻击配置，先合并双方的命中和结束标记，再把已经绑定的效果交给动作。两次伤害之间的资源变化保留在原位。遇到依赖战斗状态的分支或回调，保留它的执行条件，避免提前执行所有子任务。同刻顺序是模拟约定。
+
 ### 联合攻击与受击累计
 
 伤害事件（含致命伤害的 DeathRattle）可用 `EventValue::TargetAttackDamage` 读取截至本击、该受击者本组的扣盾前伤害。普通攻击沿用逐目标统计，独立伤害取本击。UnitAttacked 保留原先的单组口径。各目标分别累计，包含溢出。场景声明读取该字段时才额外启用逐目标记录。

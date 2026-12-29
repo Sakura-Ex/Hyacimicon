@@ -42,6 +42,7 @@ mod profiles;
 pub use profiles::*;
 mod result;
 mod scenario;
+pub mod script;
 mod unit;
 
 pub use action::*;
