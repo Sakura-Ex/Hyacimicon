@@ -5,6 +5,7 @@ mod attributes;
 mod barrier;
 mod battle_cry;
 mod bounce;
+mod buff_order;
 mod damage_resolved;
 mod death_rattle;
 #[cfg(feature = "diagnostics")]

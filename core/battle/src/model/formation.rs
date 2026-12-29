@@ -202,6 +202,8 @@ pub enum TargetOrder {
     HighestHpRatio,
     /// 先取最高敌人等级，再取当前生命最高者。同分时等概率抽取一人。
     StrongestRandom,
+    /// 选择当前增益实例最多的单位，同分时等概率抽取一人。
+    HighestBuffCountRandom,
     /// 按生命上限从高到低排列，与已损失的生命无关。
     HighestMaxHp,
     /// 从可选敌人中选一个击破扩散中心。邻位占 0.8，属性削韧与敌人强度占 0.2。
@@ -304,6 +306,7 @@ impl TargetSelection {
                     | TargetOrder::WeightedScore
                     | TargetOrder::LowestShield
                     | TargetOrder::StrongestRandom
+                    | TargetOrder::HighestBuffCountRandom
             ) && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly

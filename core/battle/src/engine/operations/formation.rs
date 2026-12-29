@@ -310,7 +310,11 @@ impl<F: DamageFormula> State<'_, F> {
         // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
         let ranked = matches!(
             q.order,
-            O::HighestScore | O::HighestFrontPowerScore | O::LowestShield | O::StrongestRandom
+            O::HighestScore
+                | O::HighestFrontPowerScore
+                | O::LowestShield
+                | O::StrongestRandom
+                | O::HighestBuffCountRandom
         );
         if !ranked && !matches!(q.order, O::Random | O::WeightedScore) {
             return Ok((self.ordered_group(actor, q, &frame, pending)?, frame));
@@ -331,6 +335,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let unit = &self.units[i];
                 let score = match q.order {
                     O::StrongestRandom => (self.enemy_rank(i) as f64, unit.hp),
+                    O::HighestBuffCountRandom => (self.buff_count(i, usize::MAX) as f64, 0.),
                     O::LowestShield => {
                         let shield = self.shield_total(unit);
                         (-shield, if shield == 0. { -unit.hp } else { 0. })
@@ -395,6 +400,20 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(best)
+    }
+
+    pub(in crate::engine) fn buff_count(&self, i: UnitId, limit: usize) -> usize {
+        let unit = &self.units[i];
+        unit.modifiers
+            .instances
+            .iter()
+            .filter(|m| {
+                self.modifier_index[m.state.id]
+                    .status
+                    .is_some_and(|s| s.kind == StatusKind::Buff)
+            })
+            .take(limit)
+            .count()
     }
 
     fn neighbor_count(&self, ids: &[UnitId], i: UnitId) -> usize {
