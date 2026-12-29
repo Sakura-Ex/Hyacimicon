@@ -177,6 +177,7 @@ pub enum TeamPosition {
     Flanked,
 }
 
+/// 相对施放者选择阵营。固定按玩家方或敌方判断条件时用 [`Condition::OnBattleSide`]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -187,12 +188,17 @@ pub enum TargetSide {
     Opposing,
 }
 
-/// 技能声明的常用范围。阵营单独指定，同一范围可用于伤害、治疗和状态。
+/// 用技能主目标声明单体或扩散，或直接覆盖一侧的全部普通候选。
 ///
-/// 单体和扩散沿用本次施放的主目标。群体在执行时选取指定一侧的普通候选，
-/// 即使只剩一个候选也保留群体标记。限额抽取、弹射和指定行等使用各自的选人规则。
+/// 用 [`Self::with_effects`] 构造 [`Effect::WithTargets`]，子效果通过
+/// [`Target::ContextTarget`] 读取本次接收者。扩散中心和邻位都执行子效果，
+/// 边界外或空缺的格子跳过。可手动指定最左或最右的单位，见
+/// [`crate::engine::BattleSession::submit_targeted`]。
 ///
-/// # 以技能主目标为中心施加效果
+/// 要限制人数或调整顺序，先调用 [`Self::selection`]。用 [`TargetSelection::pattern`]
+/// 查询单个选区，用 [`Action::target_pattern`] 查询整招。群体只剩一个候选时仍为群体。
+///
+/// # 生成友方扩散选区
 ///
 /// ```
 /// use battle_core::model::{Effect, Target, TargetArea, TargetPattern, TargetSide};
@@ -210,7 +216,7 @@ pub enum TargetSide {
 pub enum TargetPattern {
     /// 仅技能主目标。
     Single,
-    /// 技能主目标及同排左右各一格。
+    /// 技能主目标及同排左右各一格。友方用 [`TargetArea::AbilityBlast`]，对方用 [`TargetArea::Blast`]。
     Blast,
     /// 指定阵营的全部普通候选。
     All,
@@ -231,8 +237,9 @@ impl TargetPattern {
         }
     }
 
-    /// 逐个选中目标执行子效果。用 [`Target::ContextTarget`] 指向当前目标，
-    /// 用 [`crate::expression::TargetContextField::IsPrimary`] 区分扩散中心和邻位。
+    /// 构造按选中顺序执行子效果的 [`Effect::WithTargets`]。
+    /// 用 [`Target::ContextTarget`] 指向当前目标，用 [`crate::expression::TargetContextField::IsPrimary`]
+    /// 区分扩散中心和邻位。单体和扩散会声明主目标的阵营，同一选人窗口声明两侧中心会使建场失败。
     pub fn with_effects(self, side: TargetSide, effects: Vec<Effect>) -> Effect {
         Effect::WithTargets {
             selection: self.selection(side),
@@ -241,6 +248,7 @@ impl TargetPattern {
     }
 }
 
+/// 排序和抽取前的候选范围。可按技能主目标、当前选中的单位、阵位或命中记录定位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -317,12 +325,13 @@ impl TargetArea {
     }
 }
 
+/// 候选通过筛选后使用的排序或抽取方式。用 [`TargetSelection::count`] 限制人数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 #[derive(Default)]
 pub enum TargetOrder {
-    /// 依阵位排序。配合数量限制时从排序结果的开头取人。
+    /// 依阵位排序。包含中心的扩散先取中心，再按阵位取邻位。人数有限时从排序结果的开头取人。
     #[default]
     Formation,
     /// 当前生命点数从低到高，适合比较绝对剩余生命。
@@ -370,8 +379,11 @@ pub enum TargetOrder {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-/// 指定一次选人的阵营、范围、顺序和数量。此处只描述选择规则，
-/// 执行效果时引擎才根据当时的在场状态产生目标。
+/// 指定一次选人的阵营、范围、顺序和数量。
+///
+/// 执行 [`Effect::WithTargets`] 时，先按 `side` 和 `area` 产生候选，再排序和抽取。
+/// [`Effect::WithFilteredTargets`] 在排序前逐人检查条件。最终名单保留重复项，
+/// 执行期间跳过失效位置，其余位置的序号和分摊份额保持不变。
 ///
 /// # 优先照顾生命比例最低的另一位队友
 ///
@@ -381,20 +393,81 @@ pub enum TargetOrder {
 /// heal.exclude_self = true;
 /// heal.order = TargetOrder::LowestHpRatio;
 /// heal.count = Some(1);
-/// assert!(!heal.repeat);
+/// assert_eq!(heal.pattern(), None); // 选出一人，目标由当时的生命比例决定。
 /// ```
 ///
 /// # 有放回的随机抽取
 ///
-/// `repeat` 需要随机顺序和正数次数。下例允许同一个敌人多次入选。
+/// `repeat` 要求 [`TargetOrder::Random`] 和正数次数。下面只有一名敌人，
+/// 两次都选中它。用 [`crate::expression::TargetContextField::TargetIndex`] 区分两次入选。
+/// 攻击力为 10，第一击造成 10 点伤害，第二击造成 20 点。
+/// 队友在每次命中结束时按本击伤害回能，第二笔只剩 5 点可用容量。
 ///
 /// ```
-/// use battle_core::model::{TargetArea, TargetOrder, TargetSelection, TargetSide};
-/// let mut hits = TargetSelection::new(TargetSide::Opposing);
-/// hits.order = TargetOrder::Random;
-/// hits.count = Some(3);
-/// hits.repeat = true;
-/// assert_eq!(hits.area, TargetArea::All);
+/// use battle_core::{
+///     engine::simulate,
+///     expression::{Expression, TargetContextField},
+///     model::*,
+/// };
+/// # let unit = |id, speed| Unit {
+/// #     id: UnitId(id), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// #     stats: Stats {
+/// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+/// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+/// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+/// #         damage_reduction: 0., independent_multiplier: 1., toughness_broken: true,
+/// #         healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+/// #     },
+/// #     actions: vec![Action {
+/// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+/// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+/// #     }],
+/// # };
+/// # let mut scene = Scenario {
+/// #     mechanics: Mechanics::default(), max_av: 500., max_actions: 1,
+/// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     allies: vec![unit(0, 100.), unit(1, 50.)],
+/// #     waves: vec![vec![unit(2, 50.)]],
+/// # };
+/// let hits = TargetSelection {
+///     order: TargetOrder::Random, count: Some(2), repeat: true,
+///     ..TargetSelection::new(TargetSide::Opposing)
+/// };
+/// scene.allies[0].actions[0].effects = vec![Effect::WithTargets {
+///     selection: hits,
+///     effects: vec![Effect::DynamicDamage {
+///         target: Target::ContextTarget, hits: 1, can_crit: false, scale: Scale::Attack,
+///         ratio: Expression::TargetContext { field: TargetContextField::TargetIndex },
+///         flat: Expression::Constant { value: 0. },
+///     }],
+/// }];
+///
+/// scene.allies[1].initial_energy = 85.;
+/// scene.mechanics.register_trigger(Trigger::new(UnitId(1), BattleEvent::Hit, vec![
+///     Effect::AtHitEnd {
+///         root: true,
+///         effects: vec![Effect::DynamicEnergy {
+///             target: Target::SelfUnit,
+///             amount: Expression::Event { field: EventValue::Damage },
+///         }],
+///     },
+/// ]));
+/// // 记录最近一笔回能实际增加的点数和溢出量。
+/// let record = |key: &str, field| Effect::SetDynamicValue {
+///     key: key.into(), target: Target::SelfUnit, value: Expression::Event { field },
+/// };
+/// scene.mechanics.register_trigger(Trigger::new(UnitId(1), BattleEvent::EnergyChanged, vec![
+///     record("delta", EventValue::EnergyDelta),
+///     record("overflow", EventValue::EnergyOverflowAmount),
+/// ]));
+/// let result = simulate(&scene, 6)?;
+/// let unit = |id| result.units.iter().find(|u| u.id == UnitId(id)).unwrap();
+/// assert_eq!(unit(2).hp, 970.);
+/// assert_eq!((unit(0).energy, unit(1).energy), (0., 100.));
+/// assert_eq!(unit(1).dynamic_values[&"delta".into()], 5.);
+/// assert_eq!(unit(1).dynamic_values[&"overflow".into()], 15.);
+/// # Ok::<(), String>(())
 /// ```
 pub struct TargetSelection {
     /// 相对施放者的阵营。
@@ -416,7 +489,11 @@ pub struct TargetSelection {
 }
 
 impl TargetSelection {
-    /// 查询选区声明的范围。限额抽取或特殊选区返回 `None`，不按实际命中人数推断。
+    /// 读取选区声明的范围。指定人数（含 `Some(1)`）或有放回抽取时返回 `None`。
+    ///
+    /// 固定队员和技能主目标算单体。含中心的扩散算扩散，只取邻位时返回 `None`。
+    /// 覆盖一侧全体的选区即使纳入不可选或待死亡判定的单位，仍算群体。
+    /// 排序和 `exclude_self` 保留范围。此查询不运行外层筛选条件，也不检查配置是否合法。
     pub fn pattern(self) -> Option<TargetPattern> {
         if self.repeat || self.count.is_some() {
             return None;

@@ -21,7 +21,11 @@ pub enum BattlePath {
     Elation,
 }
 
-/// 技能面向的主要对象。复合技能可按招式名显式声明。
+/// 技能面向的主要对象，供 [`super::Condition::Audience`] 等规则判断。
+///
+/// 复合技能可在 [`BattleProfile::audiences`] 按动作名指定。友方扩散以一名队友为中心，
+/// 默认归入 [`Self::SingleAlly`]，整招范围由 [`super::Action::target_pattern`] 查询。
+/// 需要改变实际候选时配置动作的选区或 [`super::Mechanics::ally_target_actions`]。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -31,7 +35,7 @@ pub enum BattlePath {
 pub enum SkillAudience {
     /// 仅自身。
     Caster,
-    /// 己方单体，实际施放对象由动作主目标确定。
+    /// 指定一名队友，允许同时影响邻位。
     SingleAlly,
     /// 全队。
     Team,

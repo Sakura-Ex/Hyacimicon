@@ -18,8 +18,11 @@
 //! ```
 //!
 //! 临时变量另用 [`Expression::evaluate_with_scopes`] 提供查询。涉及局部编号、属性、
-//! 生命、事件或目标时，把表达式交给战斗引擎。引擎按使用位置确定求值单位，
-//! 例如动态属性取施加者，逐目标赋值取当前接收者。
+//! 生命、事件或目标时，把表达式交给战斗引擎。使用位置决定求值单位和读取时机。
+//!
+//! - [`crate::model::Effect::SetDynamicValue`] 按接收者求值，直接传入的事件字段在本批首次写入前读取。
+//! - [`crate::model::Effect::DynamicDamage`] 逐段逐人求值。读取名单序号或弹射次数见 [`TargetContextField`]。
+//! - 状态在施加、查询属性和结算命中时使用不同的数值，见 [`crate::modifiers::PropertyChange`]。
 use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
@@ -455,16 +458,17 @@ pub enum TargetHealthField {
 pub enum TargetContextField {
     /// 当前目标是主目标时返回 1，否则返回 0。
     IsPrimary,
-    /// 当前目标在本次选人结果中的序号。
+    /// 筛选条件中为当前候选在选区中的序号，子效果中为排序和抽取后的序号。
+    /// 重复入选分别编号，跳过失效目标时保留其位置。
     TargetIndex,
     /// 本次选定的名单长度，含重复抽取。选人条件中尚无此值。
     /// 按名单分摊倍率见 [`Expression::split_in_targets`]。
     SelectionCount,
-    /// 当前命中的序号，要求已进入命中步骤。
+    /// 动态伤害或削韧效果中当前段的序号。整次攻击累计的命中数用 [`crate::model::EventValue::HitIndex`]。
     HitIndex,
     /// 本轮弹射的段号，从 1 开始。
     BounceIndex,
-    /// 本轮弹射此前选中当前目标实例的次数。
+    /// 本次弹射此前选中当前实例的次数。无放回抽取开始新一轮时继续累计，重召的实例单独计数。
     PreviousHits,
     /// repeat_factor 的 PreviousHits 次方，首次命中为 1。
     RepeatFactor,

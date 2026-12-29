@@ -10,7 +10,7 @@
 
 ## 选友与同分顺序
 
-为 `ally_target_actions` 的动作登记 `ally_target_weights` 或 `ally_preferences` 后，可在 `automatic_actions` 设置以下选项。
+友方单体和扩散选区会声明友方主目标，也可通过 `ally_target_actions` 按动作名指定。为这些动作登记 `ally_target_weights` 或 `ally_preferences` 后，可在 `automatic_actions` 设置以下选项。主目标与选区的关系见[动作与效果](effects.md#单体扩散和群体)。
 
 - `minimum_score` 用于自动选招。先按手动资格、能量缺口与来源锁筛选。至少一人的基础权重按来源状态依次加分、乘倍率后达到门槛才施放。预检跳过随机加分、属性和拉条项。
 - `score_attribute` 用于实际选友。`Speed` 乘当前速度，`FrontPower` 乘当前前台基础强度及其增幅。前台强度需要目标的货币战争面板。群体选人用 `TargetOrder::HighestFrontPowerScore` 对 `target_scores` 做同样的加权，同分沿用等概率抽取。

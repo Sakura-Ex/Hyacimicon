@@ -58,11 +58,14 @@ pub enum Scale {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
-/// 效果取得存活目标的规则及绑定时机。
+/// 效果选择接收者的规则。
 ///
-/// 同一动作内需要沿用主目标时选 [`Self::AbilityTarget`]。要让多个子效果依次作用于
-/// 同一名敌人，用 [`Effect::WithEnemyTargets`] 绑定 [`Self::ContextTarget`]。
-/// 将随机选择器分别交给两个效果会分别选人。
+/// [`Self::AbilityTarget`] 沿用技能主目标。[`Effect::WithTargets`] 依次把选区成员绑定到
+/// [`Self::ContextTarget`]，同一人的所有子效果共享该绑定。两个效果分别使用随机选择器时会各自选人。
+///
+/// 在队友命中的回调里，[`Self::EventSource`] 可指这次出手的队友，
+/// [`Self::EventTarget`] 指本击受击者，[`Self::SelfUnit`] 指执行回调的单位。
+/// 连携攻击期间，可用 [`Self::ActionCaster`] 引用发起完整动作的单位。
 ///
 /// # 示例
 ///
@@ -113,8 +116,8 @@ pub enum Target {
     /// 当前敌方预留单位在本波的存活召唤者。取直接召唤者，与共享生命或是否继承弱点无关。
     /// 普通敌人、我方单位和已失去召唤者的部下没有对应目标。
     EnemySummoner,
-    /// 事件的实际来源。可控召唤物攻击时取本次出手的主人，忆灵攻击时取忆灵自身。
-    /// 来源缺失或已倒下时，普通效果选不到目标。
+    /// 事件来源对应的单位。传统召唤物出手时取当前主人，忆灵出手时取忆灵自身。
+    /// 计时条和倒计时没有对应的战斗单位。来源缺失或已倒下时，普通效果选不到目标。
     EventSource,
     /// 事件实际影响的单位。普通效果要求目标存活，退场清理按状态效果的约定处理。
     EventTarget,
@@ -122,7 +125,8 @@ pub enum Target {
     ActionCaster,
     /// 逐目标执行时当前绑定的单位。离开选人范围后恢复外层绑定，普通效果缺少绑定时返回错误。
     ContextTarget,
-    /// 读取动作或插入请求绑定的主目标。目标失效时跳过，分段重选后读取新绑定。
+    /// 读取动作或插入请求绑定的主目标。分段重选后读取新的绑定。
+    /// 在扩散选区内仍指主目标，逐一作用于中心和邻位时用 [`Self::ContextTarget`]。
     AbilityTarget,
     /// 优先选择强制嘲讽来源，否则选择生命比例最低的可选敌人。
     EnemyLowestHp,
@@ -274,7 +278,8 @@ pub enum HpCost {
     Amount { value: Expression },
 }
 
-/// 弹射每段选取中心的规则。重复次数按本轮已选中的单位实例统计。
+/// 弹射每段选取中心的规则。[`crate::expression::TargetContextField::PreviousHits`]
+/// 记录当前单位在本次弹射中此前入选的次数，进入新一轮时继续累计。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -285,7 +290,8 @@ pub enum BounceSelection {
     Random,
     /// 每轮均匀无放回抽取，当前可选敌人均被选过后开始下一轮。
     RandomCycle,
-    /// 首段命中动作主目标，后续优先在本轮未选过的可选敌人中均匀抽取。
+    /// 首段命中动作主目标，后续优先在本次弹射中尚未选过的敌人中均匀抽取。
+    /// 当前候选均已选过时，从全部候选中均匀抽取。
     PreferUnhit,
 }
 
@@ -479,8 +485,11 @@ define_effects! {
 /// [`Self::Conditional`] 只执行选中的分支，[`Self::Repeat`] 在进入循环时确定次数。
 /// [`Self::Request`] 把后续工作交给调度器，当前列表继续执行。
 ///
-/// - 普通多段伤害用 [`Self::Damage`]，逐段重读面板用 [`Self::DynamicDamage`]。
-///   需要同段处理多个目标时使用 [`Self::AttackSegment`]，独立统计受击名单用 [`Self::AttackInstance`]。
+/// - 单体、扩散和群体用 [`TargetPattern::with_effects`]，需要筛选和空集处理时用 [`Self::WithFilteredTargets`]。
+/// - 多段共用基础量用 [`Self::Damage`]，逐段逐人求值用 [`Self::DynamicDamage`]。
+///   多项效果共用段号用 [`Self::AttackSegment`]，独立统计受击名单用 [`Self::AttackInstance`]。
+/// - 借用其他单位的属性用 [`Self::ElementalDamageBy`]。需要指定附伤的出手者和面板时用
+///   [`Self::AdditionalDamageBy`]，指定治疗者用 [`Self::HealBy`]。
 /// - [`Self::AddModifier`] 引用场景的状态定义。按目标移除用 [`Self::RemoveModifier`]，
 ///   按施加者清理所有持有者用 [`Self::RevokeModifier`]。
 /// - 按名字跨效果传值用 [`Self::SetDynamicValue`]，单次调用内共享临时值用 [`Self::WithDynamicScope`]。
@@ -945,7 +954,8 @@ pub enum Effect {
     },
     /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
     AdditionalDamage {
-        /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。
+        /// 设为 `true` 时，[`Target::ContextTarget`] 同时提供倍率和固定值所用的变量、伤害面板与出手身份。
+        /// 缺少上下文目标时返回错误。需要保留执行者的变量时用 [`Self::AdditionalDamageBy`]。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         from_context: bool,
         /// 伤害基数使用的属性。
@@ -966,9 +976,10 @@ pub enum Effect {
         #[cfg_attr(feature = "diagnostics", serde(default))]
         counts_as_hit: bool,
     },
-    /// 指定附伤的出手者和实时面板。两个来源都在施放者的作用域内解析，
-    /// 绑定及伤害预览后任一来源失效时跳过。倍率与固定值读取施放者变量。
-    /// 延续父攻击的编号、段号与命中名单，结算后恢复原状态的面板快照。
+    /// 分别指定附伤的出手者和实时面板。先在效果执行者的作用域内解析 `attacker`，
+    /// 有出手者时再在同一作用域内解析 `panel`。两者在结算和伤害预览后都须存活。
+    /// 倍率与固定值读取执行者变量。即使两者选中同一人，也按显式指定的单位结算，
+    /// 跳过外层的状态面板快照，保留父攻击的编号、段号和命中名单。
     AdditionalDamageBy {
         /// 决定阵营、来源标记、随机流和伤害事件归属。
         attacker: Target,
@@ -985,11 +996,14 @@ pub enum Effect {
         #[cfg_attr(feature = "diagnostics", serde(default))]
         counts_as_hit: bool,
     },
-    /// 标记本次攻击的伤害演出结束，后续动作效果仍可执行。
+    /// 标记当前攻击组结束，供 [`BattleEvent::AfterAttack`] 监听。
+    /// 后续附伤和削韧仍可计入整次攻击。[`BattleEvent::AttackCompleted`] 等到可能补充攻击的效果结束。
+    /// [`Self::AttackInstance`] 在子效果结束时自行收尾。
     AttackFinish,
-    /// 同一段内逐目标结算伤害、削韧和状态。所有目标共用段号，结束时分派一次段结束事件。
+    /// 让子效果共用一个攻击段。结束时分派一次段结束事件。要让整个选区共用段号，
+    /// 把 [`Self::WithTargets`] 放在段内。要让每位接收者各有一段，按相反顺序嵌套。
     AttackSegment { effects: Vec<Effect> },
-    /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
+    /// 独立统计命中和受击名单。进入时分派攻击开始，退出时自动收尾并恢复外层攻击。
     AttackInstance { effects: Vec<Effect> },
     /// 联合攻击范围。各攻击保留自己的出手者和事件，伤害事件按目标累计整个范围的伤害。
     /// 同一列表内紧邻的 AttackInstance 和 LinkedAttackInstance 自动形成一组。
@@ -1000,12 +1014,16 @@ pub enum Effect {
     /// 击败归属取实际把生命扣至零的那一击。独立监听和自身耗血保持各自的结算时机。
     /// 需要跨攻击者累计伤害时，用 [`Self::JointAttack`] 明确声明攻击组。
     DeferDeathSettlement { effects: Vec<Effect> },
-    /// 在命中结算和本次死亡判定之后，按登记顺序执行子效果。
+    /// 在当前命中（`root: false`）或最外层命中（`root: true`）结算完毕后执行子效果。
     ///
-    /// `root` 为真时等待最外层命中。分摊共用同一批次，整次受击已结束时立即执行。
-    /// 事件数值和临时变量沿用登记时的读数，常驻变量和面板取执行时的值。
-    /// 每项执行前分别复查执行者、事件来源和事件目标。任一单位换阶段、复活或更换生命池，
-    /// 或执行者已死亡时，跳过这一项。其他时点缺少命中边界会报错。
+    /// 同次分摊共用一个边界，任务按登记顺序执行。事件读数、选人上下文和临时变量随任务保存，
+    /// 持久变量和实时面板在执行时读取。参见 [`TargetSelection`] 中逐击为队友回能的示例。
+    ///
+    /// 执行前逐项核对执行者、事件来源单位和事件目标的生命及共享生命池。
+    /// 任一方复活、换阶段或改绑生命池时跳过该项。执行者还须存活，关联的召唤轴须仍有效。
+    /// 事件目标归零时仍可读取登记的事件数据，子效果按各自的目标资格执行。
+    ///
+    /// 整次受击通知已离开命中边界时立即执行。其他上下文缺少命中边界时返回错误。
     AtHitEnd { root: bool, effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
@@ -1027,7 +1045,7 @@ pub enum Effect {
     },
     /// 按首次命中顺序遍历不同目标，执行时跳过已退场者。队友在 AfterAttack 中读取收尾时的名单。
     /// [`Expression::split_in_targets`] 使用遍历前的完整名单长度。要先过滤，使用 [`Self::WithTargets`]
-    /// 和 [`TargetArea::AttackTargets`](crate::model::TargetArea::AttackTargets)。
+    /// 和 [`TargetArea::AttackTargets`]。
     ForEachAttackTarget {
         /// 通过 [`Target::ContextTarget`] 读取本次遍历的目标。
         effects: Vec<Effect>,
@@ -1057,8 +1075,9 @@ pub enum Effect {
         effects: Vec<Effect>,
         empty_effects: Vec<Effect>,
     },
-    /// 固定候选列表，按顺序绑定 [`Target::ContextTarget`] 并逐个执行。
-    /// 用 [`Expression::split_in_targets`] 将总倍率或总点数均分给这份名单。
+    /// 按 [`TargetSelection`] 固定名单，依次绑定 [`Target::ContextTarget`] 并执行子效果。
+    /// 重复入选会执行多次。跳过失效位置时，后续序号和 [`Expression::split_in_targets`] 使用的分母保持不变。
+    /// 嵌套选人结束后恢复外层绑定。需要逐段重新抽取时用 [`Self::DynamicBounce`]。
     WithTargets {
         selection: TargetSelection,
         effects: Vec<Effect>,
@@ -1142,12 +1161,14 @@ pub enum Effect {
         /// 每发以 ContextTarget 绑定原目标。
         effects: Vec<Effect>,
     },
-    /// 弹射在入口求值一次，段数须为 1 至 255 的整数。固定段数使用常量表达式。
+    /// 进入弹射时求值一次段数，须为 1 至 255 的整数。每段开始时按 [`BounceSelection`] 确定一个落点，
+    /// 所有子效果共用该 [`Target::ContextTarget`]。要求固定起手时，首段主目标失效会结束弹射。
+    /// 要在起手前抽完全部落点，使用 [`Self::PreselectedVolley`]。
     DynamicBounce {
         hits: Expression,
         selection: BounceSelection,
         /// 每次重复命中的系数，取值为 0 至 1。子效果通过
-        /// [`Expression::TargetContext`](crate::expression::Expression::TargetContext)
+        /// [`Expression::TargetContext`]
         /// 读取累乘结果，将 `field` 设为
         /// [`TargetContextField::RepeatFactor`](crate::expression::TargetContextField::RepeatFactor)。
         repeat_factor: f64,
@@ -1183,7 +1204,8 @@ pub enum Effect {
         /// 每个已由临时状态提供的属性的权重。
         attached_weight: u32,
     },
-    /// 按定义施加或刷新属性状态。
+    /// 按定义施加或刷新状态。一次施加的所有接收者共用施加前求得的普通属性值和治疗面板。
+    /// 按接收者重算时，用 [`Self::WithTargets`] 逐人执行本效果。取值时机见 [`crate::modifiers::PropertyChange`]。
     AddModifier {
         /// 所属对象的稳定标识。
         id: String,
@@ -1351,6 +1373,8 @@ pub enum Effect {
         value: Expression,
     },
     /// 按接收者的变量环境计算并按共享键写入持久变量。
+    /// 直接传入 [`Expression::Event`] 时，首位接收者写入前读取一次，整份名单共用该值。
+    /// 变量、属性和组合表达式逐人求值，后续接收者可读到前一次写入及其回调的结果。
     SetDynamicValue {
         /// 接收者的持久变量键。
         key: ValueKey,
@@ -1397,7 +1421,8 @@ pub enum Effect {
     FillUltimate { target: Target },
     /// 敌人本人暂离阵列或按原下标返回。保留生命、状态与行动轴，满员时返回报错。
     SetEnemyFormation { present: bool },
-    /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
+    /// 按执行者阵营增减共享战技点，表达式给出有符号整数。实际增减受上限和余额限制。
+    /// [`BattleEvent::SkillPointsGained`] 取实得量，[`BattleEvent::SkillPointsRestored`] 取含溢出的恢复请求量。
     SkillPoints { amount: Expression },
     /// 指定战技点余额所属的阵营。按该侧上限和余额截断，事件主体和来源仍为执行者。
     /// 修改对方余额时，扣点不计入参战角色的回合消费。
@@ -1423,7 +1448,8 @@ pub enum Effect {
         /// 扣减监听者名下的储备变量。
         reserve: ValueKey,
     },
-    /// 带来源标签的固定能量增减。标签随本次结算传给 [EventFlag::EnergyTag]。
+    /// 带来源标签的固定能量增减。标签随本次结算传给 [`EventFlag::EnergyTag`]。
+    /// 即使请求为零也派发 [`BattleEvent::EnergyChanged`]。读取实收与溢出见 [`Self::Energy`]。
     /// 按能量上限计算时，用 [Self::WithTargets] 逐人绑定 [Target::ContextTarget]。
     ///
     /// ```
@@ -1447,14 +1473,15 @@ pub enum Effect {
         /// 场景分配的能量来源标识。零也是有效标识。
         tag: u32,
     },
-    /// 按执行者表达式计算固定能量变化。
+    /// 在执行者的变量环境中求值一次，再按 [`Self::Energy`] 结算每位接收者的固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
         amount: Expression,
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
-    /// 每段按目标重读来源属性、倍率和固定加值。
+    /// 每段重新选人，逐目标读取来源属性、倍率和固定加值。
+    /// 使用 [`Target::ContextTarget`] 时沿用外层名单的序号与人数。
     DynamicDamage {
         scale: Scale,
         ratio: Expression,
@@ -1474,7 +1501,9 @@ pub enum Effect {
         can_crit: bool,
         target: Target,
     },
-    /// 使用固定基础量和命中次数执行直接伤害。
+    /// 各段共用初始基础量，每段按 `target` 选择受击者。按攻击力计算时，
+    /// [`crate::modifiers::Property::HitAttackAddedRatio`] 的变化仍在命中前回调结束后逐击计入。
+    /// 倍率和固定值也要逐目标读取时，用 [`Self::DynamicDamage`]。
     Damage {
         /// 首次结算前读取一次的来源属性，各段共用计算出的基础量。
         scale: Scale,
@@ -1499,9 +1528,11 @@ pub enum Effect {
     ResetHpLoss { target: Target },
     /// 本人直接进入无法战斗，跳过代偿、濒死保命和死亡触发，保留系统复活。
     ForceDefeatSelf,
-    /// 按生命上限比例设置生命。下降触发耗血，上升直接恢复。
+    /// 按生命上限的比例设置生命，`fraction` 范围为 `0..=1`，结果受可回复上限约束。
+    /// 下降按耗血处理，上升直接恢复。需要应用治疗加成时用 [`Self::Heal`]。
     SetHpFraction { fraction: f64, target: Target },
-    /// 绕过护盾和伤害倍率，最低保留 `minimum_hp` 点。设为零时允许归零。扣除量和保留值都须有限且非负。
+    /// 绕过护盾和伤害倍率主动耗血。扣除量和 `minimum_hp` 都须有限且非负。
+    /// 下限为零时允许归零，高于当前生命时保留原值。[`BattleEvent::HpConsumed`] 按实际扣除量通知。
     ConsumeHp {
         cost: HpCost,
         minimum_hp: f64,
@@ -1511,9 +1542,11 @@ pub enum Effect {
     SetMemospriteHp { amount: Expression, target: Target },
     /// 按点数为在场的补给型忆灵恢复生命，仅触发生命变化，跳过治疗加成和治疗事件。
     SupplyMemospriteHp { amount: Expression, target: Target },
-    /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
+    /// 在执行者的变量环境中求一次基础治疗量。逐人结算时重读治疗加成和受治疗量加成。
     DynamicHeal { amount: Expression, target: Target },
-    /// 指定治疗者的动态治疗。基础量与受疗目标仍由执行者解析。
+    /// 指定一名治疗者，由其提供治疗加成并作为 [`BattleEvent::Heal`] 的主体。
+    /// 执行者仍负责计算基础量和选择受疗者。共享生命时，受治疗量加成和自疗关系按直接目标判断，
+    /// 直接目标与生命池持有者都须允许治疗。回复量按生命池的缺口截断，治疗事件的目标为生命池持有者。
     HealBy {
         /// 用于治疗加成和治疗事件的单一绑定单位。
         healer: Target,
@@ -1522,7 +1555,8 @@ pub enum Effect {
         /// 接受治疗的单位。
         target: Target,
     },
-    /// 计算治疗并限制到接受者生命上限。
+    /// 按来源属性计算基础治疗量，再按接收者的可回复上限结算。
+    /// 正常治疗满血目标时仍派发 [`BattleEvent::Heal`]。
     Heal {
         /// 计算基础量时读取的来源属性。
         scale: Scale,
@@ -1541,7 +1575,7 @@ pub enum Effect {
         ratio: f64,
         /// 基础量的固定加值。
         flat: f64,
-        /// 按目标全部现有护盾计算剩余容量。已有盾量超过上限时，本次新增量为零。
+        /// 按目标现有个人盾总量计算剩余容量，包含开场盾和分层盾。已有盾量超过上限时，本次新增量为零。
         max_total: f64,
         /// 在持有者普通回合开始时递减，零表示不限回合。
         duration_turns: u16,
@@ -1551,7 +1585,7 @@ pub enum Effect {
     /// 按施加者与编号建立队伍共享盾层。全队在场成员优先消耗同一份容量，
     /// 剩余伤害再扣个人盾。新成员入场时继承现有容量。
     /// 同源同编号再次施放时覆盖，施加者死亡或永久离场时移除。
-    /// 获盾事件按施加者派发一次，破盾事件按最终耗尽盾层的受击者派发一次。
+    /// 盾量净增加时，以施加者为主体派发一次获盾事件。破盾事件按最终耗尽盾层的受击者派发一次。
     ///
     /// ```
     /// use battle_core::{expression::Expression, model::Effect};
@@ -1565,6 +1599,8 @@ pub enum Effect {
         amount: Expression,
     },
     /// 按施加者与编号独立计时和封顶，表达式给出加成前的盾量。
+    /// [`ShieldMode`] 决定合并后的余额与持续时间。仅盾量净增加时派发 [`BattleEvent::ShieldGained`]，
+    /// [`EventValue::ShieldAmount`] 给出增加量。盾量或上限为零时跳过本次施加。
     LayeredShield {
         /// 同一施加者名下区分盾层的编号。
         key: u32,
@@ -1576,7 +1612,11 @@ pub enum Effect {
         duration_turns: u16,
         target: Target,
     },
-    /// 增减目标能量并限制到合法资源范围。
+    /// 按固定点数增减能量，余额限制在零与目标的能量上限之间。
+    /// 非零请求即使没有改变余额也会派发 [`BattleEvent::EnergyChanged`]。
+    /// 用 [`EventValue::RequestedEnergy`]、[`EventValue::EnergyDelta`] 和 [`EventValue::EnergyOverflowAmount`]
+    /// 分别读取请求量、实际增减和上溢量。普通能量上限为零且使用专属资源时，保留请求量供监听转换，
+    /// 实际变化与上溢量均为零。需要按恢复效率回能时用 [`Self::RegenerateEnergy`]。
     Energy {
         /// 按所属效果解释的数值或变化量。
         amount: f64,
@@ -1818,7 +1858,11 @@ pub enum Effect {
     },
     /// 清空本人的指定有序监听及其等待请求，不影响其他动作。
     CancelOrdered { action: String },
-    /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
+    /// 申请免费追加本人的群体战技。传统召唤物使用主人的战技。
+    /// 动作名须唯一，战技能量费用为零，且无需绑定主目标。可用直接攻击、[`Self::AdditionalDamage`]、
+    /// [`Self::AdditionalDamageBy`] 或 [`Self::DerivedDamage`] 覆盖全部普通敌人。
+    /// 顶层给 [`Target::AllAllies`] 或 [`Target::TeamAuraRecipients`] 施加状态也符合范围要求。
+    /// 单凭 [`Action::target_pattern`] 返回群体无法确定资格，例如仅有全体 [`Self::TrueDamage`] 时会被拒绝。
     RequestAreaSkill { action: String },
     /// 本人同名追击最多保留一个待执行请求。
     RequestUniqueFollowUp {
@@ -1878,13 +1922,16 @@ pub enum Effect {
         /// 退场者动作表中的免费追击标识。
         action: String,
     },
-    /// 主人立即行动，当前召唤物按原顺序紧随其后。保留下回合的提前量。
+    /// 将主人和召唤物的行动距离置零，保留下回合的提前量。
+    /// 同组按主人、传统召唤物、忆灵排列。主人正在行动时，由首条可提前的召唤轴领队。
+    /// 直接选中且随主人就绪的忆灵只排一次。
     AdvanceWithSummons {
         /// 选择主人，单独选中忆灵时仅调整该忆灵。
         target: Target,
-        /// 由组装方按技能限制列出的免拉条实例，连同其召唤物一起跳过。
+        /// 按声明编号排除主人及其召唤物，也可以单独排除一只忆灵。
         excluded: Vec<UnitId>,
-        /// 拉条成功后给主目标附加一层指定状态。重选时按本次名单编号，直接引用 ContextTarget 时保留原序号。
+        /// 整批排定后，按选人顺序给直接选中且自然轴成功就绪的单位施加一层状态。
+        /// 重复入选逐次处理，沿用各次选人的序号。每次施加前复查接收者是否存活。
         after: Option<String>,
     },
     /// 按角色选择一组行动条，立即调整剩余距离。
@@ -1896,7 +1943,10 @@ pub enum Effect {
         /// 调整范围。
         scope: AxisScope,
     },
-    /// 立即调整当前剩余行动距离。同一次提前到零的行动轴保留原有行动顺序。
+    /// 立即调整当前剩余行动距离。直接群体提前，或在 [`Self::WithTargets`]、
+    /// [`Self::WithFilteredTargets`] 内对 [`Target::ContextTarget`] 单独执行本效果时，整份名单作为一批。
+    /// 重复入选每次都调整距离。到零的轴按首次调整前的排期排序，每条轴入队一次。
+    /// 选区内有多项子效果时，逐人按声明顺序执行。
     Advance {
         /// 以标准行动距离为基数的提前比例，负值表示延后。
         fraction: f64,
@@ -2451,6 +2501,10 @@ pub struct BreakDamage {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 一次技能的费用、有序效果和完成收益。
+///
+/// 用 [`Self::target_pattern`] 查询技能范围，用 [`SkillAudience`] 表示施放对象。
+/// 例如友方扩散的主目标是一名队友，子效果可同时作用于其邻位。
+/// 要查看当前操作可提交的主目标，使用 [`crate::engine::BattleSession::legal_primary_targets`]。
 pub struct Action {
     /// 执行者动作表中的标识。纯插入效果的标识须非空白，且与同表所有其他动作区分。
     pub id: String,

@@ -346,7 +346,7 @@ impl VariableDefinition {
 ///
 /// 类型名之前可写可见性，之后可写装配参数列表。每个字段写成
 /// `字段名 = 初值;` 或 `字段名 as "完整名称" = 初值;`。生成的同名结构体含公开的
-/// [`BoundVariable`](crate::variables::BoundVariable) 字段，字段上的文档会一并保留。
+/// [`BoundVariable`] 字段，字段上的文档会一并保留。
 /// 类型名在当前模块内、字段名在结构体内须唯一。为该类型扩展方法时，
 /// 请避开生成的 `bind`、`definitions`、`NAMES` 和固定初值版本的 `DEFINITIONS`。
 ///

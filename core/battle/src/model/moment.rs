@@ -264,7 +264,8 @@ pub struct PromotionRules {
     serde(deny_unknown_fields)
 )]
 pub struct DesignationRules {
-    /// 指定队友的动作编号。
+    /// 指定队友的战技名称，在施放者动作表中须唯一。
+    /// 用友方单体或扩散选区声明主目标，也可在 [`Mechanics::ally_target_actions`] 中登记。
     pub action: String,
     /// 唯一持有者的标记，重新指定前清理全体参战队员的旧标记。
     pub status: String,

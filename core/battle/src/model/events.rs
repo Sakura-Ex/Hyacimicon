@@ -418,7 +418,7 @@ pub enum RequestKind {
     FreeUltimate,
     /// 额外回合，可预选动作或在取得执行权后选招。
     ExtraTurn,
-    /// 在动作边界免战技点施放本人战技。对敌战技继承主目标，指定队友时用 [`Target::ContextTarget`](crate::model::Target::ContextTarget) 绑定队友。
+    /// 在动作边界免战技点施放本人战技。对敌战技继承主目标，指定队友时用 [`Target::ContextTarget`] 绑定队友。
     ExtraSkill,
     /// 在行动边界执行指定动作的效果，不计行动次数，不派发施放和行动结束事件。
     InsertEffects,

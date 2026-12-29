@@ -1,0 +1,118 @@
+# 动作与效果
+
+把 [`Effect`](../../../core/battle/src/model/action.rs) 按执行顺序放入 `Action::effects`。一次施放可以有多个选区、攻击和支援效果。每个效果使用哪个单位的变量和面板，取决于它的声明和执行时的绑定。
+
+## 单体、扩散和群体
+
+[`TargetPattern`](../../../core/battle/src/model/formation.rs) 声明范围，`TargetSide` 以执行者为参照选择友方或对方。用 `with_effects(side, effects)` 构造 `Effect::WithTargets`，子效果中的 `Target::ContextTarget` 依次指向每名接收者。
+
+| 范围 | 主目标 | 默认执行顺序 |
+| --- | --- | --- |
+| `Single` | 需要 | 作用于指定侧的主目标 |
+| `Blast` | 需要 | 先中心，再按阵位处理同排左右各一格的合法邻位。边界外和空格跳过 |
+| `All` | 选区本身无需指定 | 按阵位遍历该侧的全部普通候选 |
+
+例如给同排三名队友回能。指定最右侧为扩散中心，子效果给每人 4 点，再按 `TargetContextField::IsPrimary` 给中心多加 1 点。从左到右实得 0、4、5 点。如果子效果改用 `Target::AbilityTarget`，每次都会指向中心。完整示例见 [`BattleSession::submit_targeted`](../../../core/battle/src/engine/session.rs)。
+
+### 查询范围与施放对象
+
+| 要判断的内容 | 查询方式 |
+| --- | --- |
+| 一份选区声明的范围 | `TargetSelection::pattern()`。只剩一名敌人时群体仍返回 `Some(All)`。设置 `count`、有放回抽取或只取邻位时返回 `None` |
+| 整招的范围 | [`Action::target_pattern()`](../../../core/battle/src/model/action/semantics/targets.rs) 优先合并伤害、削韧等攻击效果的范围，再考虑支援。群攻附带自身回能仍是群体。混合攻击范围、弹射或无法归类时返回 `None` |
+| 技能主要面向谁 | `Condition::Audience` 检查 [`SkillAudience`](../../../core/battle/src/model/profiles.rs)。友方扩散默认面向一名队友。复合技可在 `BattleProfile::audiences` 按动作名指定 |
+| 当前能点选谁 | 在待提交的决策上查询候选实例号。扩散返回可选中心，邻位在效果执行时确定 |
+
+建场时沿效果声明检查主目标阵营。友方单体和友方扩散都可直接使用[自动选友配置](automatic.md#选友与同分顺序)。也可以用 `Mechanics::ally_target_actions` 显式绑定友方，此时对方的 `TargetArea::Primary` 选不到该队友。选友动作与 `self_target_actions`、`required_enemy_marks` 互斥。同一选人窗口声明两侧中心时建场失败。先选友、后选敌的回合动作可用顶层 `SelectNextEnemy` 开启下一段。
+
+`Conditional` 的两个分支都要求敌方主目标时，普通动作才会为这项条件预选敌人。准备战技以 `PrepareSkill` 开头，只要任一分支需要敌方主目标，就在准备时考虑该要求。静态分类保留分支可能的范围，实际执行只进入满足条件的分支。受控普攻的首次绑定见[控制状态指定动作](README.md#控制状态指定动作)。
+
+### 提交主目标
+
+1. 调用 `BattleSession::advance`，从当前决策的 `legal` 中选取操作。`Operation::actor` 是观测位置，主目标使用 [`UnitId`](README.md#实例号与操作位置)。
+2. 沿用默认选人规则时直接 `submit`。要手动点名，用 `legal_primary_targets` 查询当前决策和操作，再用 `submit_targeted` 提交其中一个实例号。误选目标时保留当前决策，可以重试。
+3. 遍历整份菜单时，启用 `diagnostics` 可用 `optional_primary_targets`。动作无需主目标或终结技启动后才选敌时，它返回空列表，`legal_primary_targets` 则返回错误。已锁定目标的连击进入子动作选择后，两者都返回空列表。过期决策和非法操作始终报错。
+4. 提交成功后重新推进。分段选人以新窗口的候选为准。执行中报错会终止会话，已写入的效果可能已生效，修正输入后从原场景重新建场。
+
+### 主目标与副阵列
+
+施放前按待执行的动作类别确定对方阵列。手动列举、自动选人、强制普攻和排队战技重选共用存活、阵位、可选性和来源标记检查。自动评分分别读取候选普攻和战技能攻击的阵列，受控者的固定普攻也按动作类别重定向。强制嘲讽只在该动作可到达的阵列中生效。
+
+排队战技在实际执行时复查原目标。主阵列普攻排队的战技转向副阵列时，先检查副阵列内合法的强制嘲讽来源，再按需重选。受控普攻和排队战技由嘲讽确定主目标时，严格回放中这次选敌没有随机记录。解除嘲讽后的随机效果使用下一条记录。参见[副阵列测试](../../../core/battle/tests/session/detached.rs)。
+
+敌方普攻、战技和终结技主动选人时，`Permission::PrimaryTarget` 会排除受限的敌人。手动指定、自动评分、嘲讽、排队复查和分段选人共用这一限制。扩散仍按完整阵列计算邻位，群攻与随机命中也能波及受限目标。需要禁止这些命中时使用 `Permission::Target`。见[主目标选取测试](../../../core/battle/tests/effects/primary_target.rs)。
+
+一次选人使用同一阵列。回调、命中或退场改变战场后，下一次选人重新读取当前状态。参见[单体、扩散与群体回归](../../../core/battle/tests/session/manual_primary_target/pattern.rs)。
+
+## 选区与重复入选
+
+用 `TargetPattern::selection` 生成可调整的选区，或用 `TargetSelection::new` 从一侧全体开始配置。`WithTargets` 直接排序和抽取。需要按条件筛选或指定无人入选的处理方式时，用 `WithFilteredTargets`。
+
+1. 先确定阵营、中心和候选。过滤条件中的 `ContextTarget` 是当前候选，`TargetIndex` 按候选遍历顺序从 1 开始，此时还没有 `SelectionCount`。
+2. 对通过者排序、限人数或抽取。`repeat: true` 要求 `TargetOrder::Random` 和正数 `count`。名单为空时，`empty_effects` 在外层目标和序号下执行一次。`BreakBlast` 中心评分不接受条件筛选。
+3. 固定名单后，按入选顺序重新从 1 编号。`SelectionCount` 包含重复项。轮到时跳过失效位置，后续序号和 `Expression::split_in_targets` 的分母保持不变。嵌套选人返回后恢复外层中心、序号和人数。
+
+例如对同一名敌人有放回抽取两次。每次都执行伤害效果，`TargetIndex` 依次为 1、2。若两击属于同一次攻击且均结算，`EventValue::HitIndex` 累计至 2，`EventValue::TargetCount` 为 1。`ForEachAttackTarget` 按首次命中顺序访问不同单位。参见 [`TargetSelection` 的逐击回能示例](../../../core/battle/src/model/formation.rs)和[重复命中回归](../../../core/battle/tests/effects/damage_resolved/after_hit.rs)。
+
+每段都需重新选择落点时，用 `DynamicBounce`。`RandomCycle` 在本轮候选都选过后开始下一轮，`PreferUnhit` 优先选本次弹射中从未选过的单位。`PreviousHits` 按实例累计，重新开轮后继续计数。需要先抽完所有落点、再执行起手效果时用 `PreselectedVolley`，失效的落点跳过。
+
+`TargetOrder::HighestBuffCountRandom` 从指定范围内选择增益实例最多的一人。独立实例分别计数，同一实例的层数只算一次。同分时使用战斗随机源等概率抽取。配合 `TargetArea::Participants` 可限定为参战角色。见[增益数量选人测试](../../../core/battle/tests/effects/buff_order.rs)。
+
+按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。
+
+用 `Condition::OnBattleSide { target, ally }` 核对场景中的固定阵营。玩家方填 `true`，敌方填 `false`，敌方执行动作时含义保持不变。缺少单位绑定和独立开场事件时，两侧均不匹配。相对施放者选人仍用 `TargetSide`。
+
+用 `Condition::HasModifierFrom { id, target, source }` 分别绑定状态持有者和施加者。例如筛选被事件来源标记的候选时，持有者填 `ContextTarget`，施加者填 `EventSource`。同名状态按施加者实例区分，零层仍算存在，共享镜像不参与匹配。逐击加成中，`SelfUnit` 指实际攻击者，`ContextTarget` 指本次受击者。对整个查询用 `Condition::Not` 取反，可筛出缺少该来源标记的目标。
+
+4.8.0 数据快照 `dde48a738` 中的 `Retarget` 配置可同时指定条件、随机、人数和失败分支。上述序号与空集上下文是模拟接口约定，见[选区回归](../../../core/battle/tests/effects/target_parameters.rs)和[随机回放](../../../core/battle/tests/diagnostics/recorded_random.rs)。
+
+## 执行者、出手者与面板
+
+`Target::SelfUnit` 指当前效果执行者，`Target::ActionCaster` 指发起完整动作的单位。监听器可通过 `EventSource` 和 `EventTarget` 读取事件来源与目标。传统召唤轴出手时，事件来源对应的单位是当前主人。忆灵出手时使用忆灵自身。计时条有持有者，本身没有战斗单位身份。
+
+| 效果 | 基础量或倍率由谁求值 | 面板与事件归属 |
+| --- | --- | --- |
+| `ElementalDamageBy` | 执行者计算倍率和固定值 | `panel` 提供属性，命中、来源标记和暴击抽取归执行者 |
+| `AdditionalDamage` 开启 `from_context` | 当前 `ContextTarget` | 同一目标提供面板并取得伤害归属 |
+| `AdditionalDamageBy`、`AdditionalBreakDamageBy` | 执行者 | `attacker` 出手，`panel` 提供属性。两者在执行者的作用域中依次解析 |
+| `DerivedDamage` | 执行者在原目标上下文计算基础量 | `source` 提供面板和伤害来源，按其阵营选取接收者 |
+| `HealBy` | 执行者计算基础治疗量并选人 | `healer` 提供治疗加成和治疗事件来源 |
+
+例如敌方部件以 `Target::EnemySummoner` 借用本波直接召唤者的面板，部件仍可用自己的变量计算倍率。普通借用在攻击开始和逐目标伤害预览后复查原面板提供者。显式指定出手者的附伤和额外击破同时复查出手者与面板提供者，任一方退场时跳过尚未结算的命中。参见[伤害来源回归](../../../core/battle/tests/effects/damage_resolved/sources.rs)和[欢愉伤害的面板与归属](README.md#指定欢愉伤害面板)。
+
+[共享生命](README.md#战斗中召唤敌方单位)的部位保留自己的站位、护盾和状态。治疗先检查直接目标和生命池持有者的受疗权限。受治疗量加成和自疗关系按直接目标判断，缺血比例、可回复上限和生命写入按生命池计算。忆灵或临时形态治疗原主按自疗处理，其他部位共用血条时仍按各自的身份判断。参见[治疗和救援](README.md#来源与状态分组)。
+
+## 单位、生命与状态实例
+
+- **单位**。`UnitId` 在移动、复活和原地转阶段时保持不变。忆灵和预留敌人重召时分配新编号。要跨回调锁定原实例，用[按名绑定](README.md#跨回调引用同一个单位)。需要当前的忆灵时用 `Target::OwnedMemosprite`。
+- **生命**。`Condition::TargetLife` 检查实例当前是存活、待死亡判定、倒下还是离场。保命和普通治疗延续本次生命。复活或转阶段后，即便编号相同，待结算命中仍须复查目标和共享生命池。已扣除的伤害保留。`AtHitEnd` 还会逐项核对事件来源和执行者，见[命中结束任务](README.md#在命中结束时执行子效果)。
+- **状态**。同源累加和续期沿用原实例。原位替换、转入或移除后重施会产生新实例。回调期间替换的状态不能接手旧实例尚未执行的响应。技能持续伤害另行保留同源刷新时的伤害快照。单位和独立召唤轴各自维护状态与计时。见[状态变量](README.md#状态实例变量)和[驱散计数](README.md#筛选驱散实例并读取结果)。
+
+## 数值何时确定
+
+同一个 [`Expression`](../../../core/battle/src/mechanics/expression.rs) 可以用于不同效果。按需要的求值单位和时机选择对应写法。
+
+| 需要的读数 | 写法和取值时机 |
+| --- | --- |
+| 动作内固定基础量或逐段重算 | `Damage` 共用初始基础量。`DynamicDamage` 每段选人后逐目标求值。逐击攻击力修正见[实时属性](README.md#实时属性与场上数据) |
+| 施加时的普通属性 | `Property::Snapshot` 等在一次施加前按来源求值，所有接收者共用。把 `AddModifier` 放进 `WithTargets` 可逐人重新施加 |
+| 当前面板或当前命中 | `Conversion` 在属性查询时读来源，`HolderConversion` 读持有者。`HitBonus` 在筛选通过后按本击计算 |
+| 技能持续伤害 | 各目标在成功获得状态时分别保存。独立实例各自取值。同源刷新对任务槽和固定基础量的处理见 [`PropertyChange`](../../../core/battle/src/mechanics/modifiers.rs) |
+| 持续治疗和受击治疗 | 保存施加时的基础量和治疗者面板。逐次读取受治疗量加成和生命缺口。回合治疗乘当前层数，受击治疗按实例触发 |
+| 持久变量 | `SetDynamicValue` 按接收者求值。直接传 `Expression::Event` 时，首次写入前读取一次并供整批使用。详见[接收者和字段检查](README.md#接收者和字段检查) |
+
+例如给两名单位同时施加状态，来源变量起初为 7，第一人成功后改为 11，整次施加结束后改为 13。普通属性快照都保存 7，按来源实时转化时都读到 13。若同一状态还用该变量声明 `BaseDamageDot`，两人首次取得的每层基础伤害分别是 7 和 11。见[取值时机回归](../../../core/battle/src/engine/attributes/binding_tests.rs)。
+
+## 同批结算与计数
+
+- **伤害**。`AttackSegment` 包住选区时各人共用段号，`AttackInstance` 各自统计命中，`JointAttack` 可跨出手者按目标累计伤害。同段存在分摊时，先登记份额，再复查存续的生命和共享池，扣盾扣血后派发结算通知。若独立分摊者在回调中复活，原目标仍承担自己的份额。见[攻击期间的伤害分摊](README.md#攻击期间的伤害分摊)。
+- **行动提前**。直接群体提前和选区内单独对 `ContextTarget` 执行 `Advance` 的效果按一批排序。每次入选都调整距离，同一条轴到零只排一次。`AdvanceWithSummons` 的 `after` 则按成功入选次数执行，见[行动条变更来源](README.md#行动条变更来源)。
+- **资源与护盾**。事件按一笔变化记录。能量请求 20 点、余额从 95 增至 100 时，`RequestedEnergy` 为 20，`EnergyDelta` 为 5，`EnergyOverflowAmount` 为 15。`ShieldGained` 按盾量净增加值通知。见[队伍资源](README.md#阵容身份与队伍资源)和[护盾](README.md#屏障)。
+
+## 开发说明
+
+建场时，[动作分析](../../../core/battle/src/model/action/semantics.rs)沿子效果追踪目标绑定，区分需要主目标、受嘲讽限制、对敌施放和可申请群体战技等条件。例如单独对全体施加 `TrueDamage` 时，范围是群体，`RequestAreaSkill` 仍要求符合群体战技的效果。执行时，[选人](../../../core/battle/src/engine/operations/targets.rs)在需要目标时读取阵列和随机源，[伤害与治疗](../../../core/battle/src/engine/effects/participants.rs)分别绑定执行者、出手者和面板。
+
+[数值读取](../../../core/battle/src/mechanics/binding.rs)按效果选择固定值、实时求值或在指定步骤保存结果。[批次结算](../../../core/battle/src/engine/resolution_batch.rs)区分逐次执行和按首次登记去重。[跨回调引用](../../../core/battle/src/engine/state/instance.rs)在当前分支按实例和版本复查，单位与召唤轴分别查找状态。结算失败时已完成的写入保留。
+
+以上行为按 4.8 模拟约定用合成场景验证。选人、命中与回调中的具体游戏时序仍待实测。

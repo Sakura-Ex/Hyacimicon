@@ -67,17 +67,27 @@ impl Action {
             )
     }
 
-    /// 从效果声明读取技能的单体、扩散或群体范围，场上人数和实际命中次数均不影响结果。
+    /// 从效果声明推断整招的单体、扩散或群体范围，供技能说明和分类使用。
     ///
-    /// 对敌效果优先于附带的支援效果。弹射、预选齐射、灵活选区、混合范围和没有目标的动作
-    /// 返回 `None`。施放对象的阵营与身份按 [`crate::model::SkillAudience`] 判定。
+    /// 优先合并伤害、削韧等攻击效果的范围，缺少攻击范围时再看支援效果。
+    /// 查询会遍历条件分支，跳过次数为常量零的重复体。场上人数和实际命中次数均不影响结果。
+    /// 弹射、混合攻击范围和缺少范围时返回 `None`。依赖筛选结果的攻击也返回 `None`，
+    /// 例如在 [`Effect::WithFilteredTargets`] 中攻击 [`Target::ContextTarget`]。
+    ///
+    /// 查看单个选区用 [`TargetSelection::pattern`]。要确定本次能否点名，
+    /// 请查询 [`crate::engine::BattleSession::legal_primary_targets`]。
     ///
     /// ```
     /// use battle_core::model::{Action, Effect, Target, TargetPattern};
-    /// let action = Action::insert_effects("area", vec![
+    ///
+    /// let mut action = Action::insert_effects("area", vec![
     ///     Effect::FixedDamage { target: Target::AllEnemies },
+    ///     Effect::Energy { target: Target::SelfUnit, amount: 5. },
     /// ]);
     /// assert_eq!(action.target_pattern(), Some(TargetPattern::All));
+    ///
+    /// action.effects.push(Effect::FixedDamage { target: Target::AbilityTarget });
+    /// assert_eq!(action.target_pattern(), None);
     /// ```
     pub fn target_pattern(&self) -> Option<TargetPattern> {
         let summary = ActionTargets::analyze(&self.effects);

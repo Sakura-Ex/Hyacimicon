@@ -4,15 +4,16 @@
 //!
 //! 1. 在 [`Scenario`] 中准备参战单位，把共用规则放进 [`Mechanics`]。
 //!    [`crate::engine::BattleSession`] 提供从零创建场景和分支试算的完整示例。
-//! 2. 用 [`crate::variables!`] 登记需要跨次保留的值，用
-//!    [`crate::expression::Expression`] 描述每次执行时重新计算的量。
-//! 3. 选择检查时机。一次命中对应 [`Trigger`] 和 [`BattleEvent`]；
-//!    等待资源或行动权限就绪时，参见 [`PersistentListener`]。
-//! 4. 用 [`TargetSelection`] 限定候选和顺序，再用 [`Effect`] 改变状态。
-//!    有持续时间或可撤销的属性加成见 [`crate::modifiers::ModifierDefinition`]。
+//! 2. 用 [`Action`] 声明费用和效果。用 [`TargetPattern`] 组织常用范围，
+//!    用 [`TargetSelection`] 设置排序和人数。[`Target`] 说明各个效果如何取得单位。
+//! 3. 逐击响应可在 [`BattleEvent::Hit`] 登记 [`Trigger`]。等待资源或行动权限就绪时，
+//!    参见 [`PersistentListener`]。
+//! 4. 用 [`crate::variables!`] 登记跨次保留的值。把 [`crate::expression::Expression`]
+//!    交给效果或 [`crate::modifiers::PropertyChange`]，由使用位置决定何时求值。
 //!
-//! 以队友受击后加攻为例，受击者、监听器持有者和加攻的受益人可以是三名不同单位。
-//! 先确定事件携带谁、条件按谁求值、效果施加给谁，再选取对应的目标与变量。
+//! 队友受击时，监听器可以给另一名队员加攻。[`Target::EventTarget`] 指受击者，
+//! [`Target::SelfUnit`] 指当前效果执行者，[`Target::ContextTarget`] 可指逐人选出的受益者。
+//! 跨回调查看单位身份和生命状态见 [`UnitId`] 与 [`UnitLifeState`]。
 mod action;
 pub mod links;
 pub use links::LinkSignal;

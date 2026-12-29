@@ -746,7 +746,10 @@ define_mechanics! {
         /// 不参战的成员保留原阵容下标和面板，仅贡献运营已计入的羁绊。
         #[serde(skip_serializing_if = "BTreeSet::is_empty")]
         pub roster_only: BTreeSet<usize>,
-        /// 按我方单位 ID 列出以友方为主目标的招式 ID。
+        /// 按我方单位 ID 显式指定以友方为主目标的动作。友方单体和扩散选区已声明友方中心，
+        /// 可直接配置 [`Self::ally_preferences`] 或 [`Self::ally_target_weights`]。
+        /// 显式指定友方后，[`Target::AbilityTarget`] 指该队友。对方的 [`TargetArea::Primary`]
+        /// 按阵营筛选，遇到友方中心时为空。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub ally_target_actions: BTreeMap<UnitId, BTreeSet<String>>,
         /// Basic and Skill actions reserved for explicit requests.
@@ -774,6 +777,7 @@ define_mechanics! {
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub enemy_scores: BTreeMap<UnitId, BTreeMap<String, EnemyScore>>,
         /// 按施放者和动作限制敌方主目标，要求目标持有施放者本人给予的状态。
+        /// 动作须在施放时绑定敌人。选友动作和启动后才分段选敌的动作无法使用这项限制。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub required_enemy_marks: BTreeMap<UnitId, BTreeMap<String, String>>,
         /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。

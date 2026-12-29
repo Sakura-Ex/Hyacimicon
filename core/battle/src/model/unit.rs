@@ -2,11 +2,15 @@
 use super::*;
 use std::fmt;
 
-/// 本场战斗中具体单位的稳定身份，取值为战斗状态单位表的下标。
+/// 本场战斗中一个单位实例的稳定编号。
 ///
-/// 同一实例在移动、暂离、复活和首领原地转阶段时保持身份；
-/// 退场或死亡的实例编号永不复用，同模板的多个实例各自拥有独立编号。
-/// 角色图鉴编号、阵容输入位置和公开观测位置与此类型分开表达。
+/// 移动、暂离、复活和首领原地转阶段保留编号。退场后重新召唤的忆灵或敌方部件取得新编号。
+/// 在观测和战果中按 `id` 查找实例。提交操作时，[`crate::decision::Operation::actor`]
+/// 是当前观测中的位置，手动指定主目标则传入本编号。
+///
+/// 用 [`Condition::TargetLife`] 查询当前的 [`UnitLifeState`]。
+/// 普通治疗和保命延续本次生命。实际复活或转阶段会开始新的生命，
+/// [`Effect::AtHitEnd`] 等待的旧命中任务会复查登记时的生命和共享生命池。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 #[cfg_attr(
@@ -17,12 +21,12 @@ use std::fmt;
 pub struct UnitId(pub usize);
 
 impl UnitId {
-    /// 由单位表下标构造身份。
+    /// 从战斗实例编号构造身份。构造时不检查实例是否在场。
     pub const fn new(index: usize) -> Self {
         Self(index)
     }
 
-    /// 返回该身份对应的单位表下标。
+    /// 返回实例编号的整数值。
     pub const fn index(self) -> usize {
         self.0
     }

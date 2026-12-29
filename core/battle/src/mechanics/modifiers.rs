@@ -3,6 +3,7 @@
 //! 把 [`ModifierDefinition`] 按状态 ID 登记到 [`crate::model::Mechanics::modifier_definitions`]，
 //! 用 [`crate::model::Effect::AddModifier`] 选择持有者。执行效果的单位是来源。
 //! 同一持有者上的同名状态按 [`StackMode`] 匹配，结算结果用 [`ModifierState`] 记录存续实例。
+//! 状态的数值何时固定、哪些值在命中或属性查询时读取，见 [`PropertyChange`]。
 //!
 //! # 刷新与撤销
 //!
@@ -286,18 +287,23 @@ pub enum Property {
         /// 速度点数，恰好等于此值时不生效。
         threshold: u16,
     },
-    /// 由其他单位治疗时，按层加算到持有者的受治疗量。负值降低回复量。
-    /// 忆灵治疗自己的主人时按自疗判断，治疗事件仍保留实际施放者。
+    /// 由其他单位治疗时，按层加算到直接受疗者的受治疗量。负值降低回复量。
+    /// 忆灵和临时形态治疗自己的主人时按自疗判断。共用生命池的其他部位仍算他人。
+    /// 治疗事件保留实际治疗者，见 [`crate::model::Effect::HealBy`]。
     IncomingHealingFromOthers,
     /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
     HealingBonusBelowHalf,
     /// 受治疗者当前生命不超过上限的 30% 时，计入施加者的治疗加成。
     HealingBonusBelowThirtyPercent,
-    /// 按施加时的表达式保存每层基础治疗，持有者自然回合开始时结算。
+    /// 保存施加时的每层基础治疗和治疗者面板，在持有者自然回合开始时按当前层数结算。
+    /// [`Lifetime`] 须指定 [`TickUnit::Owner`]、[`BattleEvent::NormalTurnStartEnd`] 和正数计数。
     PeriodicHealing,
-    /// 每次完整受击后按施加时的治疗面板回复一次，持续至状态移除。
+    /// 每次完整受击后，每个有效实例按保存的治疗面板回复一次。
+    /// 同一次攻击中的多段命中共用这一次受击治疗。
     HealingOnHit,
-    /// 有次数限制的受击治疗。状态移除时，满血持有者获得指定固定能量。
+    /// 有次数限制的受击治疗。每个实例先扣一次，再执行治疗和回调。
+    /// 最后一次回调结束时，仍然耗尽的原实例才会移除。回调期间移除并重施的实例从下次受击开始响应。
+    /// 移除时持有者满血可获得固定能量，见 [`StackMode`] 的独立实例示例。
     LimitedHealingOnHit {
         /// 可触发的受击治疗次数，至少一次。
         hits: u8,
@@ -474,13 +480,24 @@ pub enum CurrencyWarsProperty {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-/// 按表达式计算的一项每层属性贡献。
+/// 用表达式声明状态的一项属性贡献，取值时机由 [`Self::property`] 决定。
+///
+/// | 属性 | 何时读取 [`Self::value`] |
+/// | --- | --- |
+/// | 普通加成、[`Property::Snapshot`] | 施加或刷新前按来源求值一次，同一次施加的接收者共用结果 |
+/// | [`Property::Conversion`]、[`Property::HolderConversion`] | 查询属性时分别按来源或持有者求值 |
+/// | [`Property::HitBonus`] | 命中过滤通过后对本击求值，再乘实例层数 |
+/// | [`Property::PeriodicHealing`]、[`Property::HealingOnHit`]、[`Property::LimitedHealingOnHit`] | 施加时保存基础量和治疗者面板，每次结算重读受治疗量加成和生命缺口 |
+/// | 技能持续伤害 | 各目标成功获得状态时分别保存。同源刷新沿用首次快照，独立实例分别保存 |
+///
+/// 需要来源面板的持续伤害若直接以 [`crate::dynamic_scope::DynamicScope::TaskTemplate`] 的
+/// [`Expression::ScopedVariable`] 提供倍率或每层基础值，同源刷新会更新该数值，保留原面板。
+/// [`Property::BaseDamageDot`] 在同源刷新时保留首次基础值。
+/// 仅续期时见 [`StackMode::ExtendBySource`]。
 pub struct PropertyChange {
     /// 当前贡献修改的属性。
     pub property: Property,
-    /// 普通贡献在施加或刷新时按来源求值，实时转化按声明读取来源或持有者。
-    /// 持续伤害沿用同源实例的首次快照。需要来源面板时，直接传入的任务槽在刷新时
-    /// 重新提供倍率或逐层基础值，面板保持不变。独立实例各自捕获。
+    /// 按属性的单位填写。应用比例时 `0.1` 表示 10%，固定治疗量用生命点数。
     pub value: Expression,
 }
 
@@ -488,6 +505,64 @@ pub struct PropertyChange {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 同名状态按来源叠加或替换的方式。
+///
+/// # 同一来源的两份受击治疗
+///
+/// 一名队员在开战时给自己施加两份独立状态，分别保存 10 和 30 点治疗量。
+/// 敌方先手，造成 10 点伤害后，队员剩余 960 点生命。两个状态依次用尽并移除，
+/// 第二次治疗才回到满血，因此只获得一次满血奖励。
+///
+/// ```
+/// use battle_core::{engine::simulate, expression::Expression, model::*, modifiers::*};
+/// # let unit = |id, speed| Unit {
+/// #     id: UnitId(id), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// #     stats: Stats {
+/// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+/// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+/// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+/// #         damage_reduction: 0., independent_multiplier: 1., toughness_broken: true,
+/// #         healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+/// #     },
+/// #     actions: vec![Action {
+/// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+/// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+/// #     }],
+/// # };
+/// # let mut scene = Scenario {
+/// #     mechanics: Mechanics::default(), max_av: 500., max_actions: 1,
+/// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     allies: vec![unit(0, 100.)],
+/// #     waves: vec![vec![unit(1, 120.)]],
+/// # };
+/// scene.allies[0].initial_hp = 970.;
+/// scene.waves[0][0].actions[0].effects = vec![Effect::Damage {
+///     scale: Scale::Attack, ratio: 0., flat: 10., hits: 1,
+///     can_crit: false, target: Target::AbilityTarget,
+/// }];
+/// scene.mechanics.modifier_definitions.insert("aid".into(), ModifierDefinition {
+///     stack_mode: StackMode::Independent, max_stacks: 1, lifetime: None,
+///     properties: vec![PropertyChange {
+///         property: Property::LimitedHealingOnHit { hits: 1, full_hp_energy: 5 },
+///         value: Expression::Variable { key: "base".into() },
+///     }],
+/// });
+/// let set = |value| Effect::SetDynamicValue {
+///     key: "base".into(), value: Expression::Constant { value }, target: Target::SelfUnit,
+/// };
+/// let aid = Effect::AddModifier {
+///     id: "aid".into(), stacks: Expression::Constant { value: 1. }, target: Target::SelfUnit,
+/// };
+/// scene.mechanics.register_trigger(Trigger::new(UnitId(0), BattleEvent::BattleStart,
+///     vec![set(10.), aid.clone(), set(30.), aid],
+/// ));
+///
+/// let result = simulate(&scene, 7)?;
+/// let ally = result.units.iter().find(|u| u.id == UnitId(0)).unwrap();
+/// assert_eq!((ally.hp, ally.energy), (1000., 5.));
+/// assert!(ally.modifiers.is_empty());
+/// # Ok::<(), String>(())
+/// ```
 pub enum StackMode {
     /// 同 ID 同来源以新层数替换旧层数并重置寿命，不同来源共存。
     ReplaceBySource,
@@ -504,7 +579,7 @@ pub enum StackMode {
     AddGlobal,
     /// 对同一持有者，用成功施加的新状态替换同组本地实例。组号跨来源、跨状态 ID。
     ReplaceGroup(u32),
-    /// 每次施加新建实例，各自保存层数、快照和寿命。
+    /// 每次成功施加新建实例，即使来源相同，各实例也分别保存层数、快照、剩余次数和寿命。
     Independent,
 }
 
@@ -680,7 +755,8 @@ impl ModifierDefinition {
 
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-/// 活动属性状态的来源、层数与剩余寿命。
+/// 战果中的一条存续状态，记录来源、层数与剩余寿命。
+/// [`StackMode::Independent`] 允许同一持有者同时保留多条同名同源记录。统计实例时逐条计数。
 pub struct ModifierState {
     /// 状态定义的 ID。同一持有者可同时记录多个来源的同名状态。
     pub id: String,

@@ -452,7 +452,15 @@ impl BattleSession<'_> {
         dispatch!(&self.inner, legal_operation_names(decision_id, op))
     }
 
-    /// 按在场顺序返回当前操作可指定的主目标实例。
+    /// 按在场顺序返回当前操作可指定的主目标实例号。
+    ///
+    /// 传入当前决策编号和其中一项合法操作。单体返回候选对象，扩散返回可选中心，
+    /// 邻位在执行效果时确定。锁定目标的连击进入子动作选择后返回空列表。
+    ///
+    /// # 错误
+    ///
+    /// 决策过期、操作非法、动作不接受主目标或终结技须在启动后选敌时返回错误。
+    /// 查询保留当前决策和随机流。无需点名的操作直接用 [`Self::submit`] 提交。
     pub fn legal_primary_targets(
         &self,
         decision_id: u64,
@@ -464,7 +472,10 @@ impl BattleSession<'_> {
         )
     }
 
-    /// 查询候选的可选主目标。无需选敌或启动后才选敌时返回空列表。
+    /// 为当前决策中的一项合法操作列出可点选的主目标，适合逐项生成操作菜单。
+    ///
+    /// 与 [`Self::legal_primary_targets`] 使用相同的候选和顺序。动作不接受主目标或
+    /// 启动后才选敌时返回空列表。决策过期或操作非法仍返回错误，当前决策保持不变。
     #[cfg(feature = "diagnostics")]
     pub fn optional_primary_targets(
         &self,
@@ -477,9 +488,72 @@ impl BattleSession<'_> {
         )
     }
 
-    /// Submit a legal operation with a primary target identified by its unit ID.
-    /// Validation leaves the current decision intact on error. An inserted
-    /// ultimate retains the selected instance until it reaches the queue head.
+    /// 提交当前决策的一项合法操作，并用 [`UnitId`] 指定主目标。
+    ///
+    /// 从 [`Self::legal_primary_targets`] 中选一个实例。插入终结技保留所选实例，
+    /// 到达队首时复查。希望按动作规则自动选人时使用 [`Self::submit`]。
+    ///
+    /// # 示例
+    ///
+    /// 三名队友同排，0 号先手，场景限一次行动。将扩散中心放在最右的 2 号，
+    /// 中心获得 5 点能量，唯一的邻位获得 4 点。敌方 3 号无法作为友方中心。
+    ///
+    /// ```
+    /// use battle_core::{
+    ///     engine::{BattleSession, BattleStep},
+    ///     expression::{Expression, TargetContextField},
+    ///     model::*,
+    /// };
+    /// # let unit = |id, speed| Unit {
+    /// #     id: UnitId(id), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// #     stats: Stats {
+    /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+    /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+    /// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+    /// #         damage_reduction: 0., independent_multiplier: 1., toughness_broken: true,
+    /// #         healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// #     },
+    /// #     actions: vec![Action {
+    /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #     }],
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Mechanics::default(), max_av: 500., max_actions: 1,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![unit(0, 100.), unit(1, 50.), unit(2, 50.)],
+    /// #     waves: vec![vec![unit(3, 50.)]],
+    /// # };
+    /// let restore = Effect::DynamicEnergy {
+    ///     target: Target::ContextTarget,
+    ///     amount: Expression::Add {
+    ///         left: Expression::Constant { value: 4. }.into(),
+    ///         right: Expression::TargetContext { field: TargetContextField::IsPrimary }.into(),
+    ///     },
+    /// };
+    /// scene.allies[0].actions[0].effects = vec![
+    ///     TargetPattern::Blast.with_effects(TargetSide::Friendly, vec![restore]),
+    /// ];
+    ///
+    /// let mut session = BattleSession::new_player(&scene, 42)?;
+    /// let BattleStep::Decision(d) = session.advance()? else { panic!("应由 0 号选招") };
+    /// let (id, op) = (d.id, d.legal[0].clone());
+    /// assert!(session.submit_targeted(id, op.clone(), UnitId(3)).is_err());
+    /// let centers = session.legal_primary_targets(id, &op)?;
+    /// assert_eq!(centers, [UnitId(0), UnitId(1), UnitId(2)]);
+    /// session.submit_targeted(id, op, centers[2])?;
+    ///
+    /// let BattleStep::Finished(result) = session.advance()? else { panic!("应已结算") };
+    /// let energy = |id| result.units.iter().find(|u| u.id == UnitId(id)).unwrap().energy;
+    /// assert_eq!([energy(0), energy(1), energy(2)], [0., 4., 5.]);
+    /// # Ok::<(), String>(())
+    /// ```
+    ///
+    /// # 错误
+    ///
+    /// 决策、操作或主目标校验失败时，可在同一决策中重新选择。
+    /// 通过校验后若结算出错，会话终止，修正场景后重新建场。
     pub fn submit_targeted(
         &mut self,
         decision_id: u64,
