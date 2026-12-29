@@ -182,7 +182,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         recipient: UnitId,
         requested: f64,
-    ) -> Option<(UnitId, f64)> {
+    ) -> Option<(combat::DamageLife, f64)> {
         let unit = &self.units[recipient];
         let guards = &self.rules().memosprite_lethal_guards;
         if guards.is_empty()
@@ -203,19 +203,23 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     requested - unit.hp + 1.
                 };
-                Some((i, covered * ratio))
+                Some((self.damage_life(i), covered * ratio))
             })
     }
 
     /// 代偿直接消耗守护者的生命，避免多个守护者互相转移同一笔损失。
     pub(in crate::engine) fn pay_guard_cost(
         &mut self,
-        guard: UnitId,
+        guard: combat::DamageLife,
         action: EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
+        // 主动耗血先派发自身损血通知。期间离场或复活的代偿者不再支付旧费用。
+        if !guard.same_life(self) || !self.units[guard.victim].alive() {
+            return Ok(());
+        }
         finite(amount, "lethal guard HP cost")?;
-        self.apply_hp_cost(guard, action, guard, amount, 0.)
+        self.apply_hp_cost(guard.victim, action, guard.victim, amount, 0.)
     }
 
     fn pay_hp(
@@ -234,8 +238,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let floor = guard.map_or(minimum_hp, |_| minimum_hp.max(1.));
         self.apply_hp_cost(actor, action, recipient, requested, floor)?;
-        if let Some((i, amount)) = guard.filter(|&(i, _)| self.units[i].alive()) {
-            self.pay_guard_cost(i, action, amount)?;
+        if let Some((guard, amount)) = guard {
+            self.pay_guard_cost(guard, action, amount)?;
         }
         Ok(())
     }

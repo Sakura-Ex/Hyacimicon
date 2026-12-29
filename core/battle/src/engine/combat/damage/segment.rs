@@ -16,6 +16,7 @@ pub(super) struct PlannedHit {
 
 /// 分摊前登记受击者和命中过的状态。分组标记随原命中的 HitCredit 确认。
 struct HitRegistration {
+    primary: bool,
     modifiers: Vec<ModifierId>,
     #[cfg(feature = "diagnostics")]
     target_event: Option<u32>,
@@ -37,14 +38,6 @@ impl PlannedHit {
             self.life.is_current(state)
         }
     }
-}
-
-struct AppliedHit {
-    victim: UnitId,
-    context: EventContext,
-    broken: Vec<shield::Layer>,
-    zero: bool,
-    scope: state::TargetContext,
 }
 
 /// 有分摊时逐击暂存，首次启用分摊前已经立即结算的命中计入前缀。
@@ -91,7 +84,10 @@ impl<F: DamageFormula> State<'_, F> {
     /// 连分摊者本人也可能排在首位，选定整段名单时就检查所有目标。
     pub(in crate::engine) fn damage_batch(&self, victims: &[UnitId]) -> DamageBatch {
         let rules = self.rules();
-        if rules.damage_shares.is_empty() && rules.team_damage_shares.is_empty() {
+        if rules.damage_shares.is_empty()
+            && rules.team_damage_shares.is_empty()
+            && rules.front_lethal_guards.is_empty()
+        {
             return DamageBatch::default();
         }
         let shared = victims.iter().any(|&i| {
@@ -182,25 +178,57 @@ impl<F: DamageFormula> State<'_, F> {
         // 受击前回调也可能刚刚安装分摊。
         batch.shared |= matches!(plan.origin, DamageOrigin::Shared { .. });
         if !batch.shared {
-            self.resolve_hit(plan.actor, victim, action, plan.origin, plan.hit)?;
-            // 后续回调才开始分摊时，此前立即结算的命中也属于已完成的前缀。
-            if batch.prefix.is_some() {
-                batch.prefix = self.hit_prefix();
-            }
-            return Ok(());
+            return self.resolve_immediate_hit(
+                batch,
+                plan.actor.into(),
+                victim,
+                action,
+                plan.origin,
+                plan.hit,
+            );
         }
-        if matches!(plan.origin, DamageOrigin::Attack(_)) {
-            plan.registration = batch
-                .prefix
-                .as_ref()
-                .filter(|prefix| plan.attack.is_some_and(|a| a.hit_index > prefix.hit_index))
-                .map(|prefix| self.hit_registration(prefix, victim));
-        }
+        plan.registration = self.registration(batch, &plan.origin, victim);
         batch.hits.record(plan);
         Ok(())
     }
 
-    fn hit_registration(&self, prefix: &HitPrefix, victim: UnitId) -> HitRegistration {
+    /// 直接真伤也有命中预览，但沿用自己的来源和逐人结算顺序。
+    pub(in crate::engine) fn resolve_immediate_hit(
+        &mut self,
+        batch: &mut DamageBatch,
+        actor: Source,
+        victim: UnitId,
+        action: EffectOrigin<'_>,
+        origin: DamageOrigin,
+        hit: DamageResult,
+    ) -> Result<(), String> {
+        let registration = self.registration(batch, &origin, victim);
+        if self
+            .resolve_hit(actor, victim, action, origin, hit)?
+            .is_none()
+        {
+            self.cancel_registration(batch, registration, &mut []);
+        }
+        // 后续回调才开始分摊时，此前已完成的命中属于不可撤销的前缀。
+        if batch.prefix.is_some() {
+            batch.prefix = self.hit_prefix();
+        }
+        Ok(())
+    }
+
+    fn registration(
+        &self,
+        batch: &DamageBatch,
+        origin: &DamageOrigin,
+        victim: UnitId,
+    ) -> Option<HitRegistration> {
+        let prefix = batch.prefix.as_ref()?;
+        let DamageOrigin::Attack(credit) = origin else {
+            return None;
+        };
+        if self.attack_snapshot()?.hit_index <= prefix.hit_index {
+            return None;
+        }
         // 同名标记可能由多个目标共同贡献。后续回调可以移除它，也可以重新施加。
         let modifiers = if self.attack.hit_modifiers.len() > prefix.hit_modifiers {
             self.units[victim]
@@ -212,24 +240,30 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             Vec::new()
         };
-        HitRegistration {
+        Some(HitRegistration {
+            primary: credit.primary,
             modifiers,
-            // 登记到入队之间只计算本击和各份额。按事件序号撤销，保留嵌套攻击命中同一目标的记录。
+            // 重复命中同一人时，只撤销由本次登记写入的事件。
             #[cfg(feature = "diagnostics")]
-            target_event: if self.interval_trace
-                && !self.trace_truncated
-                && self.attack.targets.len() > prefix.targets
-                && self.attack.targets.last() == Some(&victim)
-            {
-                self.events
-                    .iter()
-                    .rfind(|e| e.kind == "hit_target")
-                    .filter(|e| e.target == Some(self.public_ids.source(victim)))
-                    .map(|e| e.index)
-            } else {
-                None
-            },
+            target_event: credit.target_event,
+        })
+    }
+
+    /// 仅撤销尚未扣血的原命中。分摊和独立伤害没有自己的命中序号。
+    fn cancel_registration(
+        &mut self,
+        batch: &mut DamageBatch,
+        registration: Option<HitRegistration>,
+        hits: &mut [PlannedHit],
+    ) {
+        let (Some(prefix), Some(_registration)) = (&batch.prefix, registration) else {
+            return;
+        };
+        #[cfg(feature = "diagnostics")]
+        if let Some(index) = _registration.target_event {
+            batch.cancelled_events.push(index);
         }
+        self.reconcile_batch_hits(prefix, hits);
     }
 
     /// 后续目标的回调可能使前一击失效。下一次预览和整段扣血前均可复查待结算名单。
@@ -261,6 +295,12 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         // 整段扣血前统一复查，避免本段前一份伤害影响同段其他已确定的份额。
         self.recheck_damage_batch(&mut batch);
+        let hits = std::mem::take(&mut batch.hits);
+        let result = hits.commit(self, |state, mut hits| {
+            state.with_hit_boundary(|s| {
+                s.apply_planned_hits(action, &mut batch, hits.as_mut_slice())
+            })
+        });
         #[cfg(feature = "diagnostics")]
         if !batch.cancelled_events.is_empty() {
             // 区间事件在下一决策点才对外可见。整批复查结束后一次性移除并重排序号。
@@ -274,9 +314,7 @@ impl<F: DamageFormula> State<'_, F> {
                 true
             });
         }
-        batch.hits.commit(self, |state, hits| {
-            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits))
-        })
+        result
     }
 
     /// 撤销已取消的直接命中，保留前段和嵌套结算的累计伤害。每组分摊沿用原命中的序号。
@@ -296,29 +334,37 @@ impl<F: DamageFormula> State<'_, F> {
                 .filter_map(|hit| hit.registration.as_ref())
                 .any(|r| r.modifiers.contains(id))
         });
-        if !self.attack.original_target.is_some_and(received) {
-            self.attack.original_hit = prefix.original_hit;
-        }
-        if !self.attack.group_primary_hit.is_some_and(received) {
-            self.attack.group_primary_hit = prefix.group_primary_hit;
-        }
+        self.attack.original_hit = prefix.original_hit;
+        self.attack.group_primary_hit = prefix.group_primary_hit;
         // 分摊份额在原命中之前入队。两者共用命中序号和原目标，承接者不增加计数。
         snapshot.hit_index = prefix.hit_index;
         snapshot.target_count = prefix.targets;
         self.attack.targets.truncate(prefix.targets);
         for plan in hits {
-            let original = match plan.origin {
-                DamageOrigin::Shared { original, .. } => original.victim,
-                _ => plan.life.victim,
+            // 已扣的分摊保留自己的事件快照，只有生效的原命中能加入收尾名单。
+            let target_count = match (&plan.origin, &plan.registration) {
+                (DamageOrigin::Shared { original, .. }, _) => {
+                    self.attack.targets.len()
+                        + usize::from(!self.attack.targets.contains(&original.victim))
+                }
+                (_, Some(registration)) => {
+                    let victim = plan.life.victim;
+                    if registration.primary {
+                        self.attack.group_primary_hit = Some(victim);
+                        self.attack.original_hit |= self.attack.original_target == Some(victim);
+                    }
+                    self.attack.targets.record_once(victim);
+                    self.attack.targets.len()
+                }
+                _ => continue,
             };
-            self.attack.targets.record_once(original);
-            snapshot.target_count = self.attack.targets.len();
             if let Some(report) = &mut plan.attack {
                 report.hit_index = snapshot.hit_index + 1;
-                report.target_count = snapshot.target_count;
+                report.target_count = target_count;
             }
             if plan.registration.is_some() {
                 snapshot.hit_index += 1;
+                snapshot.target_count = target_count;
             }
         }
         self.attack.snapshot = Some(snapshot);
@@ -329,10 +375,12 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_planned_hits(
         &mut self,
         action: EffectOrigin<'_>,
-        hits: impl ExactSizeIterator<Item = PlannedHit>,
+        batch: &mut DamageBatch,
+        hits: &mut [PlannedHit],
     ) -> Result<(), String> {
         let mut applied = Vec::with_capacity(hits.len());
-        for plan in hits {
+        for index in 0..hits.len() {
+            let plan = &mut hits[index];
             let victim = plan.life.victim;
             // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。
             if let DamageOrigin::Shared { recipient, .. } = plan.origin {
@@ -345,33 +393,33 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.target_context = plan.scope;
             self.damage_context = plan.damage;
-            let actor = plan.actor.into();
-            let (mut report, broken) =
-                self.apply_hit(actor, victim, action, plan.hit, plan.origin)?;
-            // 总伤害取实际扣血时的累计值，命中序号取选中该目标时的值。
-            if let (Some(snapshot), Some(current)) = (plan.attack, &mut report.attack) {
-                current.hit_index = snapshot.hit_index;
-                current.target_count = snapshot.target_count;
+            if let Some(hit) = self.apply_hit(
+                plan.actor.into(),
+                plan.life,
+                action,
+                &mut plan.hit,
+                &plan.origin,
+                plan.attack,
+            )? {
+                applied.push(hit);
+            } else {
+                let registration = hits[index].registration.take();
+                self.cancel_registration(batch, registration, hits);
             }
-            let context = EventContext::for_unit(actor, victim, EventResult::Damage(report));
-            let pool = self.hp_recipient(victim);
-            let zero = self.prepare_loss(pool, context)?;
-            applied.push(AppliedHit {
-                victim: pool,
-                context,
-                broken,
-                zero,
-                scope: plan.scope,
-            });
         }
 
         self.damage_context = Default::default();
         for hit in &mut applied {
+            // 付款回调可能改变先前已承伤者的生命。已扣的费用和命中记录仍然有效。
+            if !hit.life.in_segment(self) {
+                hit.zero = false;
+                continue;
+            }
             self.target_context = hit.scope;
-            self.notify_loss(hit.victim, hit.context, action, &hit.broken, hit.zero)?;
+            self.notify_loss(hit.pool, hit.context, action, &hit.broken, hit.zero)?;
             // 损血通知保留受击部位，后续救援和退场统一指向生命池主体。
-            hit.context.target = Some(hit.victim);
-            if hit.zero && self.defer_death(hit.victim, hit.context) {
+            hit.context.target = Some(hit.pool);
+            if hit.zero && (!hit.life.same_life(self) || self.defer_death(hit.pool, hit.context)) {
                 hit.zero = false;
             }
         }
@@ -379,7 +427,7 @@ impl<F: DamageFormula> State<'_, F> {
         let lethal = applied
             .iter()
             .filter(|hit| hit.zero)
-            .map(|hit| (hit.victim, hit.context, hit.scope));
+            .map(|hit| (hit.pool, hit.context, hit.scope));
         self.settle_deaths(action, lethal)
     }
 }
@@ -565,6 +613,71 @@ mod tests {
                     .count(),
                 usize::from(changed == guard)
             );
+        }
+    }
+
+    #[test]
+    fn a_late_cancellation_keeps_the_last_confirmed_primary_and_its_target_event() {
+        let mut scene = scene();
+        scene.allies[0].revival = Some(crate::model::Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        scene.mechanics.ally_positions = vec![crate::model::BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        }];
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(ACTOR, [("used".into(), 0.), ("meter".into(), 1.)].into());
+        scene.mechanics.front_lethal_guards.insert(
+            ACTOR,
+            crate::model::FrontLethalGuard {
+                resource: "meter".into(),
+                used: "used".into(),
+                cost: 1.,
+                after_payment: vec![Effect::ForceDefeatSelf],
+            },
+        );
+        let first = UnitId(1);
+        for repeated in [true, false] {
+            let mut state = attack(&scene);
+            state.attack.original_target = Some(ACTOR);
+            share(&mut state, UnitId(2));
+            let mut batch = state.damage_batch(&[first, ACTOR]);
+            stage(&mut state, &mut batch, first, 2.);
+            if repeated {
+                stage(&mut state, &mut batch, ACTOR, 1.);
+            }
+            // 最后一击变更主目标，付款时复活。此前同一批的命中已经结算。
+            let credit = state.record_attack_recipient(ACTOR, ACTOR, Target::AbilityTarget);
+            let plan = state.plan_hit(ACTOR, ACTOR, 100.0.into(), DamageOrigin::Attack(credit));
+            state
+                .split_hit(&mut batch, "basic".into(), plan, |_, _, hit| Ok(hit.amount))
+                .unwrap();
+            state.finish_damage_batch("basic".into(), batch).unwrap();
+
+            assert_eq!(state.units[ACTOR].hp, 50.);
+            assert_eq!(state.attack.original_hit, repeated);
+            assert_eq!(
+                state.attack.group_primary_hit,
+                Some(if repeated { ACTOR } else { first })
+            );
+            let targets: Vec<_> = state
+                .events
+                .iter()
+                .filter(|e| e.kind == "hit_target")
+                .map(|e| e.target.clone())
+                .collect();
+            let expected: Vec<_> = state
+                .attack
+                .targets
+                .iter()
+                .map(|&id| Some(EventId::Unit(id)))
+                .collect();
+            assert_eq!(targets, expected);
         }
     }
 

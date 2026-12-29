@@ -1,5 +1,6 @@
 //! 回调中复活时，待结算的命中和分摊仍属于先前的生命。
 mod group_marks;
+mod guard_payment;
 
 use crate::common::*;
 use battle_core::{

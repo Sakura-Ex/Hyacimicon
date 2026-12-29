@@ -77,7 +77,11 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 同段分摊与保命
 
-同一段先扣除各份伤害，再依次处理损血、保命和死亡。仍在场且等待死亡判定的单位可响应队友的 `BeforeIncapacitation`，用自己的变量和状态支付救援次数。本人损血时也可以消耗自身状态。普通损血监听仍要求旁观者存活。
+同一分摊段先逐份结算伤害和抵挡致命伤害的费用，再依次派发损血通知、处理濒死救援和死亡。仍在场且等待死亡判定的单位可响应队友的 `BeforeIncapacitation`，用自己的变量和状态支付救援次数。本人损血时也可以消耗自身状态。普通损血监听仍要求旁观者存活。
+
+[前台保命](../../../core/battle/tests/effects/pending_hits/guard_payment.rs)在抵扣护盾后、扣除生命前付款。使用标记通知、余额通知和 `after_payment` 全部执行后，重新核对受击者和生命池，分摊还要核对原目标和它的生命池。复活、转阶段、退场或改绑生命池会取消对应的待结算伤害。已付费用、实扣盾量和已结算的命中都保留。只替换付款者时，原受击者仍获得保护。
+
+[忆灵代偿](../../../core/battle/tests/timeline/memosprites.rs)先按保底生命结算受击者的实际损失，再消耗守护者的生命。代偿回调让受击者复活时，攻击仍保留这次命中及伤害总量，新的生命跳过旧命中尚未派发的损血、命中和破盾通知。主动耗血先完成本人的损血回调，代偿者在此期间复活或离场时跳过旧费用。这些时点是引擎约定，仍待实测。
 
 `HpGuardCheck` 在损血回调结束后对存活者派发，也在生命从零恢复为正值时派发，早于对应的 `HpChanged`。同段暂时归零的防护者可以响应这个检查，查询并消耗自己的防护状态和次数。用 `EventFlag::RecoveredFromZero` 区分恢复与普通损血，标记按本次写入生命的结果确定。普通治疗引起的生命变化只触发后者。见[分摊救援测试](../../../core/battle/tests/combat/attack_share.rs)和[生命变化测试](../../../core/battle/tests/effects/event_context/health.rs)。
 

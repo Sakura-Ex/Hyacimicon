@@ -85,6 +85,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut victims = state.impact_targets(actor, action, target)?;
             state.before_attack_hits(actor, action, victims.as_mut_slice())?;
             let guard = state.guard_candidate(actor, target, victims.as_mut_slice());
+            let mut batch = state.damage_batch(&[]);
             for victim in victims {
                 if !state.can_hit(victim) {
                     continue;
@@ -100,12 +101,17 @@ impl<F: DamageFormula> State<'_, F> {
                     Some(ratio) => finite(unit.health.max_hp * ratio, "true damage")?,
                     None => unit.hp,
                 };
-                state
-                    .record_attack_recipient(actor, victim, target)
-                    .confirm(state, victim, amount);
-                state.resolve_hit(source, victim, action, combat::DamageOrigin::Direct, amount)?;
+                let credit = state.record_attack_recipient(actor, victim, target);
+                state.resolve_immediate_hit(
+                    &mut batch,
+                    source,
+                    victim,
+                    action,
+                    combat::DamageOrigin::Attack(credit),
+                    amount.into(),
+                )?;
             }
-            Ok(())
+            state.finish_damage_batch(action, batch)
         })?;
         self.end_segment(actor, action, opened)
     }

@@ -569,6 +569,103 @@ fn guard_spends_five_times_only_the_part_below_one_hp() {
 }
 
 #[test]
+fn a_guard_cost_callback_can_revive_the_owner_after_damage_was_committed() {
+    let mut s = scene();
+    let owner = UnitId(0);
+    let enemy = UnitId(1);
+    let guard = UnitId(2);
+    s.max_actions = 2;
+    s.mechanics.memosprites[0].dismiss_on_owner_death = false;
+    s.mechanics.memosprite_lethal_guards.insert(guard, 5.);
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 80.;
+    foe.actions = vec![action("snipe", vec![damage(1000., Target::EnemyLowestHp)])];
+    let record = |key: &str, field| Effect::SetDynamicValue {
+        key: key.into(),
+        value: Expression::Event { field },
+        target: Target::SelfUnit,
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(guard.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::HpConsumed,
+            vec![record("paid", EventValue::HpLoss), Effect::ForceDefeatSelf],
+        )
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::HpLost,
+            vec![record("stale", EventValue::HpLoss)],
+        )
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        enemy,
+        BattleEvent::AttackCompleted,
+        vec![
+            record("hits", EventValue::HitIndex),
+            record("damage", EventValue::AttackDamage),
+        ],
+    ));
+
+    let r = simulate(&s, 42).unwrap();
+    let saved = state(&r, owner);
+    assert_eq!((saved.revivals_left, saved.hp), (0, 500.));
+    assert_eq!(state(&r, guard).hp, 95.);
+    assert_eq!(saved.dynamic_values[&"paid".into()], 5.);
+    assert!(!saved.dynamic_values.contains_key(&"stale".into()));
+    let recorded = &state(&r, enemy).dynamic_values;
+    assert_eq!(
+        (recorded[&"hits".into()], recorded[&"damage".into()]),
+        (1., 1000.)
+    );
+}
+
+#[test]
+fn the_revived_guard_does_not_pay_for_an_earlier_hp_cost() {
+    let mut s = scene();
+    let owner = UnitId(0);
+    let guard = UnitId(2);
+    s.max_actions = 1;
+    s.mechanics.memosprite_lethal_guards.insert(guard, 5.);
+    s.mechanics.memosprites[0].unit.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.allies[0].actions = vec![action(
+        "spend",
+        vec![
+            summon(),
+            Effect::ConsumeHp {
+                cost: HpCost::Current { ratio: 1. },
+                minimum_hp: 0.,
+                target: Target::SelfUnit,
+            },
+        ],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(owner.into()),
+        ..Trigger::new(
+            guard,
+            BattleEvent::HpConsumed,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, owner).hp, 1.);
+    let sprite = state(&r, guard);
+    assert_eq!((sprite.hp, sprite.revivals_left), (50., 0));
+}
+
+#[test]
 fn a_positive_hp_cost_floor_prevents_guard_payment_even_at_large_balances() {
     let hp = 2.0_f64.powi(54);
     for (floor, expected_guard) in [(1., 100.), (0., 95.)] {

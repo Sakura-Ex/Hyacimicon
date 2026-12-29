@@ -164,6 +164,7 @@ pub struct ChargeSequence {
 
 /// 由队员支付资源，为一名前台角色抵挡一次致命伤害。费用按扣血前余额判定。
 /// 使用标记和资源余额一起写入，依次发布标记和余额变更，最后执行 [Self::after_payment]。
+/// 付款回调使受击者或生命池主体复活、转阶段、退场或改绑时，保留已付费用，取消待结算的旧命中。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

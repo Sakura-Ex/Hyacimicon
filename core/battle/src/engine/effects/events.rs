@@ -878,6 +878,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let target = self.hp_recipient(target);
         let zero = self.prepare_loss(target, context)?;
+        self.finish_prepared_loss(target, context, action, broken, zero)
+    }
+
+    /// 实扣已登记。代偿期间可能触发其他损血，返回后沿用原生命池和归零判定。
+    pub(in crate::engine) fn finish_prepared_loss(
+        &mut self,
+        target: UnitId,
+        context: EventContext,
+        action: EffectOrigin<'_>,
+        broken: &[shield::Layer],
+        zero: bool,
+    ) -> Result<(), String> {
         self.notify_loss(target, context, action, broken, zero)?;
         if zero && !self.defer_death(target, context) {
             let context = EventContext {
