@@ -389,6 +389,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(source) => Some(source),
                 None => self.draw_action_enemy(caster, id)?,
             };
+            // 同一条件或表达式的后续项可以立即读取主目标。显式扩散中心沿用原格。
+            if let (Some(primary), Some(frame)) =
+                (self.bound_target, &mut self.target_context.frame)
+            {
+                if frame.primary.is_none() {
+                    frame.primary = Some(primary);
+                    frame.anchor = self.units[primary].position;
+                }
+            }
         }
         Ok(())
     }

@@ -334,7 +334,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     ..frame
                 };
                 if self.with_target_scope(id, candidate, |s| {
-                    s.effect_values(actor, action).condition(actor, condition)
+                    let keep = s.effect_values(actor, action).condition(actor, condition)?;
+                    // 首次绑定可能发生在落选者身上。退出候选上下文前为后续候选和子效果保留中心。
+                    if let Some(current) = s.target_context.frame {
+                        frame.primary = current.primary;
+                        frame.anchor = current.anchor;
+                    }
+                    Ok(keep)
                 })? {
                     kept.push((id, pos));
                 }
