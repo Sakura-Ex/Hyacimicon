@@ -364,43 +364,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 攻击预告与效果取目标共用一次绑定。监听器已经选敌时沿用它的选择。
-    pub(super) fn bind_controlled_primary(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-    ) -> Result<(), String> {
-        // 联动分支首次读取主目标时，选敌仍使用原施放者的动作槽与嘲讽。
-        let Some((caster, id)) = self
-            .current_action
-            .filter(|a| {
-                (a.actor == actor || self.is_linked_actor(actor))
-                    && action.action() == Some(a.definition.id.as_str())
-            })
-            .and_then(|a| a.source.slot().map(|id| (a.actor, id)))
-        else {
-            return Ok(());
-        };
-        self.controlled_opening_pending = false;
-        if self.bound_target.is_none() {
-            // 只有当前分支使用主目标时，整招的静态嘲讽标记可能为假。
-            self.bound_target = match self.active_targets(caster).eligible_taunt_source(id) {
-                Some(source) => Some(source),
-                None => self.draw_action_enemy(caster, id)?,
-            };
-            // 同一条件或表达式的后续项可以立即读取主目标。显式扩散中心沿用原格。
-            if let (Some(primary), Some(frame)) =
-                (self.bound_target, &mut self.target_context.frame)
-            {
-                if frame.primary.is_none() {
-                    frame.primary = Some(primary);
-                    frame.anchor = self.units[primary].position;
-                }
-            }
-        }
-        Ok(())
-    }
-
     pub(in crate::engine) fn force_control_action(
         &mut self,
         actor: UnitId,

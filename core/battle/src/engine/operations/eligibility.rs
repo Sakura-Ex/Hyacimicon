@@ -23,65 +23,13 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         self.state.units[i].alive() && self.allowed(i)
     }
 
-    fn allowed(&self, i: UnitId) -> bool {
+    pub(super) fn allowed(&self, i: UnitId) -> bool {
         self.in_formation(i) && !self.state.units[i].modifiers.restricted(Permission::Target)
     }
 
     /// 已确定的攻击落点可保留到死亡结算，新的随机或评分选人仍要求存活。
     pub(super) fn attack_target(&self, i: UnitId) -> bool {
         self.state.can_hit(i) && self.allowed(i)
-    }
-
-    /// 间接效果按声明范围检查存活，其余目标还要通过当前阵列和选中限制。
-    pub(super) fn in_area(
-        &self,
-        i: UnitId,
-        pos: BattlePosition,
-        area: TargetArea,
-        frame: &state::TargetFrame,
-    ) -> bool {
-        use super::formation::adjacent;
-        use BattlePosition as P;
-        use TargetArea as A;
-        let unit = &self.state.units[i];
-        let friendly = unit.ally == self.state.units[self.actor].ally;
-        let present = || {
-            unit.alive() || (area.includes_pending_death() && self.state.pending_target_on_field(i))
-        };
-        let included = match area {
-            A::All
-            | A::AllIncludingPendingDeath {
-                include_unselectable: false,
-            } => true,
-            A::Participants => self.state.is_participating_character(i),
-            // 间接全体可越过暂时的选中限制，后援仍只接受友方全体效果。
-            A::AllIncludingUnselectable
-            | A::AllIncludingPendingDeath {
-                include_unselectable: true,
-            } => {
-                return present() && pos != P::Beyond && (pos != P::Support || friendly);
-            }
-            A::AttackTargets | A::AttackTargetsIncludingPendingDeath => !friendly,
-            A::Ally(index) => unit.ally && i == index,
-            A::AllyIncludingUnselectable(index) => {
-                return unit.alive() && unit.ally && i == index && pos != P::Beyond;
-            }
-            A::Support => pos == P::Support,
-            A::Beyond => return unit.alive() && pos == P::Beyond,
-            A::Row(row) => unit.on_row(row),
-            A::RowIncludingUnselectable(row) => return unit.alive() && unit.on_row(row),
-            A::RosterRow(row) => unit.on_row(row) && self.state.is_participating_character(i),
-            A::RosterRowIncludingUnselectable(row) => return self.state.roster_on_row(i, row),
-            A::Slot { row, slot } => pos == P::Line { row, slot },
-            A::Blast | A::ContextBlast | A::AllyBlast(_) | A::ContextAllyBlast => {
-                return (frame.primary == Some(i) || adjacent(pos, frame.anchor))
-                    && self.attack_target(i);
-            }
-            A::Splash | A::ContextSplash | A::EventSplash | A::Neighbors | A::AbilitySplash => {
-                return adjacent(pos, frame.anchor) && self.attack_target(i);
-            }
-        };
-        included && present() && self.allowed(i)
     }
 
     pub(in crate::engine) fn candidates(self, ally: bool) -> impl Iterator<Item = UnitId> + 's {

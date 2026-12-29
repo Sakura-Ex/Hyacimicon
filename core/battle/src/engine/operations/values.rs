@@ -1,4 +1,5 @@
 //! 条件和表达式共享主目标。只有正在执行的受控首段能在读取时选敌。
+use super::TargetValidity;
 use crate::engine::*;
 use crate::expression::{Expression, HitValue, SkillProperty, SkillSelector};
 
@@ -118,6 +119,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    pub(super) fn effect_binding(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+        validity: TargetValidity,
+    ) -> Result<Option<UnitId>, String> {
+        self.effect_values(actor, action).resolve_binding(
+            actor,
+            target,
+            BindingUse::Effect(action, validity),
+        )
+    }
+
     /// 事件层只读已有绑定，避免监听器替尚未执行的动作抽取目标。
     pub(in crate::engine) fn effect_values<'s>(
         &'s mut self,
@@ -132,6 +147,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 }
 
+/// 条件可以读取已经失效的实例标识，实际效果须按落点用途复查资格。
+enum BindingUse<'a> {
+    Inspect(Option<&'a str>),
+    Effect(EffectOrigin<'a>, TargetValidity),
+}
+
 impl<F: DamageFormula> ValueContext<'_, '_, F> {
     /// 只在读取动作主目标或其忆灵时绑定。条件可指定检查名来拒绝非单体选择器。
     pub(in crate::engine) fn unit_binding(
@@ -140,32 +161,65 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         target: Target,
         check: Option<&str>,
     ) -> Result<Option<UnitId>, String> {
-        Ok(match target {
+        self.resolve_binding(owner, target, BindingUse::Inspect(check))
+    }
+
+    fn resolve_binding(
+        &mut self,
+        owner: UnitId,
+        target: Target,
+        usage: BindingUse<'_>,
+    ) -> Result<Option<UnitId>, String> {
+        let id = match target {
             Target::SelfUnit => Some(owner),
             Target::OwnedMemosprite => self.owned_memosprite(owner),
-            Target::AbilityTargetMemosprite => self
-                .ability_target()?
-                .and_then(|i| self.owned_memosprite(i)),
             Target::MemospriteOwner => self.memosprite_owner(owner),
             Target::EnemySummoner => self.enemy_summoner(owner),
             Target::ActionCaster => self.action_caster(),
-            Target::AbilityTarget => self.ability_target()?,
-            Target::ContextTarget => self.target_context.target,
+            Target::AbilityTarget | Target::AbilityTargetMemosprite => {
+                let bound = self.ability_target()?;
+                // 先核对技能选中的主人，再取其当前忆灵。
+                let primary = match usage {
+                    BindingUse::Inspect(_) => bound,
+                    BindingUse::Effect(action, validity) => {
+                        self.effect_primary(owner, action, validity)
+                    }
+                };
+                return Ok(if target == Target::AbilityTarget {
+                    primary
+                } else {
+                    primary.and_then(|i| self.owned_memosprite(i))
+                });
+            }
+            Target::ContextTarget => {
+                let context = self.target_context.target;
+                if let BindingUse::Effect(_, validity) = usage {
+                    let id = context.ok_or("context target used outside a retarget scope")?;
+                    return Ok(validity.accepts(self, id).then_some(id));
+                }
+                return Ok(context);
+            }
             Target::EventSource => self.event.source.and_then(Source::unit),
             Target::EventTarget => self.event.target,
-            _ => match check {
-                Some(check) => return Err(format!("unsupported {check} target {target:?}")),
-                None => None,
-            },
+            _ => {
+                let check = match usage {
+                    BindingUse::Inspect(None) => return Ok(None),
+                    BindingUse::Inspect(Some(name)) => name,
+                    BindingUse::Effect(..) => "effect",
+                };
+                return Err(format!("unsupported {check} target {target:?}"));
+            }
+        };
+        Ok(match usage {
+            BindingUse::Inspect(_) => id,
+            BindingUse::Effect(..) => id.filter(|&i| self.units[i].alive()),
         })
     }
 
     /// 同一表达式或短路条件树的后续读取复用第一次选择。
     pub(in crate::engine) fn ability_target(&mut self) -> Result<Option<UnitId>, String> {
         if let Self::Opening(state, actor, action) = self {
-            if state.controlled_opening_pending {
-                state.bind_controlled_primary(*actor, *action)?;
-            }
+            state.bind_controlled_primary(*actor, *action)?;
         }
         Ok(self.bound_target)
     }

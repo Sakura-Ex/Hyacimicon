@@ -1,4 +1,17 @@
-//! 按声明的选择器查找当前存活目标。
+//! 选人先根据声明构造 [TargetPlan]，在实际取值时解析绑定和候选。
+//! 固定名单保留每次入选的位置，执行前按用途复查实例。弹射则在每段开始时重新选人。
+mod bounce;
+mod occurrence;
+mod plan;
+mod primary;
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests;
+
+pub(in crate::engine) use bounce::BounceTargets;
+pub(in crate::engine) use occurrence::{TargetOccurrence, TargetValidity};
+pub(in crate::engine) use plan::TargetPlan;
+pub(in crate::engine) use primary::{PrimaryBinding, QueuedTarget};
+
 use crate::{engine::*, entries::Entries};
 
 /// 合法操作无需在当前窗口指定主目标。显式指定时保留具体拒绝原因。
@@ -39,7 +52,11 @@ impl Targets {
 
     /// 遍历前取得本批的分母。空名单没有可分配的份额。
     pub(in crate::engine) fn selection_count(&self) -> Option<std::num::NonZeroUsize> {
-        std::num::NonZeroUsize::new(self.ids.as_slice()[self.next..].len())
+        std::num::NonZeroUsize::new(self.as_slice().len())
+    }
+
+    pub(in crate::engine) fn as_slice(&self) -> &[UnitId] {
+        &self.ids.as_slice()[self.next..]
     }
 
     pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [UnitId] {
@@ -118,8 +135,7 @@ impl<F: DamageFormula> State<'_, F> {
         if manual || tied.len() < 2 {
             Ok(tied.first().copied())
         } else {
-            self.draw_target(actor, action, &tied, rng::TargetDraw::UniformEnemy)
-                .map(Some)
+            TargetPlan::draw_from(&tied, rng::TargetDraw::UniformEnemy).first(self, actor, action)
         }
     }
 
@@ -133,42 +149,16 @@ impl<F: DamageFormula> State<'_, F> {
         self.active_targets(actor).opponents().next().is_some()
     }
 
-    /// Only living regular opponents may be selected as primary enemies.
+    /// 敌方主目标须在当前阵列中存活且可选。
     pub(in crate::engine) fn is_primary_enemy(&self, actor: UnitId, index: UnitId) -> bool {
         self.units[index].ally != self.units[actor].ally && self.selectable(actor, index)
-    }
-
-    /// 弹射首段和齐射落点已确定，沿用直接命中的存活、阵位和禁选检查。
-    pub(in crate::engine) fn can_hit_bound_enemy(&self, actor: UnitId, target: UnitId) -> bool {
-        self.units[target].ally != self.units[actor].ally
-            && self.active_targets(actor).attack_target(target)
     }
 
     pub(in crate::engine) fn targets_allies(&self, actor: UnitId, id: ActionId) -> bool {
         self.units[actor].ally && self.selection(actor, id).friendly
     }
 
-    /// 与手动分段共用当前嘲讽和目的阵列。首段绑定可能已退场或失去可选资格。
-    pub(super) fn automatic_segment_target(
-        &mut self,
-        actor: UnitId,
-        action: ActionId,
-        mode: AutoSegmentTarget,
-    ) -> Result<Option<UnitId>, String> {
-        if let Some(source) = self.active_targets(actor).active_taunt_source() {
-            return Ok(Some(source));
-        }
-        if mode == AutoSegmentTarget::Retain
-            && self.bound_target.is_some_and(|i| {
-                self.is_primary_enemy(actor, i) && self.can_choose_primary(actor, action, i)
-            })
-        {
-            return Ok(self.bound_target);
-        }
-        self.default_primary(actor, action)
-    }
-
-    /// Return selectable runtime instances for an already validated operation.
+    /// 已通过操作校验的动作可手动指定的实例，含分段与嘲讽限制。
     pub(in crate::engine) fn primary_candidates(
         &self,
         actor: UnitId,
@@ -239,123 +229,35 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// 需要主目标时按当前动作选敌。借用其他伤害来源的效果在切换出手者前调用。
-    #[inline]
-    pub(in crate::engine) fn bind_effect_primary(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        target: Target,
-    ) -> Result<(), String> {
-        if self.controlled_opening_pending
-            && self.event_depth == 0
-            && matches!(
-                target,
-                Target::AbilityTarget | Target::AbilityTargetMemosprite
-            )
-        {
-            self.bind_controlled_primary(actor, action)?;
-        }
-        Ok(())
-    }
-
-    /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
-    #[inline(always)]
+    /// 普通效果要求存活，直接伤害的固定落点允许同一作用域内尚未结算的死亡。
     pub(in crate::engine) fn targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
-        self.resolve_targets(actor, action, target, false)
+        self.resolve_targets(actor, action, target, TargetValidity::Living)
     }
 
-    /// 直接命中和同段生命结算可以继续使用归零的落点，重新随机选择仍只抽存活者。
-    #[inline(always)]
     pub(in crate::engine) fn impact_targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
-        self.resolve_targets(actor, action, target, self.deferred_deaths.is_some())
+        self.resolve_targets(actor, action, target, TargetValidity::Impact)
     }
 
-    #[inline(always)]
     fn resolve_targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         target: Target,
-        allow_pending: bool,
+        validity: TargetValidity,
     ) -> Result<Targets, String> {
-        self.bind_effect_primary(actor, action, target)?;
-        let side = self.units[actor].ally;
-        let selected = match target {
-            Target::ParticipantRoster => {
-                return Err("participant_roster requires a modifier effect".into());
-            }
-            Target::EnemyField => return Err("enemy_field requires a dynamic value write".into()),
-            Target::TeamAuraRecipients | Target::EnemyAuraRecipients | Target::DefeatedSelf => {
-                return Err("target requires a compatible modifier effect".into());
-            }
-            Target::ContextTarget if self.target_context.target.is_none() => {
-                return Err("context target used outside a retarget scope".into())
-            }
-            Target::AbilityTarget | Target::AbilityTargetMemosprite => {
-                let bound = self.bound_target.filter(|&i| {
-                    (allow_pending || self.units[i].alive())
-                        && self.can_use_bound_target(actor, action, i)
-                });
-                if target == Target::AbilityTarget {
-                    bound
-                } else {
-                    bound.and_then(|i| self.owned_memosprite(i))
-                }
-            }
-            Target::AllyLowestHp => self.lowest_hp_target(actor, side),
-            Target::EnemyLowestHp | Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
-                let query = self.active_targets(actor);
-                match query.active_taunt_source() {
-                    Some(source) => Some(source),
-                    None if target == Target::EnemyLowestHp => {
-                        self.lowest_hp_among(query.opponents())
-                    }
-                    None => {
-                        let draw = if target == Target::EnemyRandomUniform {
-                            rng::TargetDraw::UniformEnemy
-                        } else {
-                            rng::TargetDraw::TauntEnemy
-                        };
-                        self.draw_enemy(actor, action, query.opponents().collect(), draw)?
-                    }
-                }
-            }
-            Target::AllAllies | Target::AllEnemies => {
-                let ally = side == (target == Target::AllAllies);
-                let query = self.active_targets(actor);
-                if allow_pending && target == Target::AllEnemies {
-                    return Ok(self.by_formation(
-                        self.field
-                            .side(ally)
-                            .iter()
-                            .copied()
-                            .filter(|&i| query.attack_target(i)),
-                    ));
-                }
-                return Ok(self.by_formation(query.candidates(ally)));
-            }
-            _ => super::ValueContext::Query(self)
-                .unit_binding(actor, target, Some("effect"))?
-                .filter(|&i| {
-                    if allow_pending && target == Target::ContextTarget {
-                        self.can_hit(i)
-                    } else {
-                        self.units[i].alive()
-                    }
-                }),
-        };
-        Ok(Targets::from_iter(selected))
+        TargetPlan::effect(target, validity)?
+            .select(self, actor, action)
+            .map(|(targets, _)| targets)
     }
 
     pub(super) fn by_formation(&self, candidates: impl Iterator<Item = UnitId>) -> Targets {
@@ -366,53 +268,13 @@ impl<F: DamageFormula> State<'_, F> {
         targets
     }
 
-    /// 施放前按待执行动作的阵列检查强制嘲讽。没有合法强制目标时才均匀抽取对手。
-    pub(in crate::engine) fn forced_or_random_enemy(
-        &mut self,
-        actor: UnitId,
-        id: ActionId,
-    ) -> Result<Option<UnitId>, String> {
-        if let Some(source) = self.action_targets(actor, id).forced_primary() {
-            return Ok(Some(source));
-        }
-        self.draw_action_enemy(actor, id)
-    }
-
-    /// 已排除强制目标后，从该动作的合法对手中均匀抽取一名。
-    pub(super) fn draw_action_enemy(
-        &mut self,
-        actor: UnitId,
-        id: ActionId,
-    ) -> Result<Option<UnitId>, String> {
-        let action = self.action_table(actor).get(id).id.as_str();
-        let pool = self
-            .action_candidates(actor, id, !self.units[actor].ally)
-            .collect();
-        self.draw_enemy(actor, action.into(), pool, rng::TargetDraw::UniformEnemy)
-    }
-
     pub(in crate::engine) fn random_enemy(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         draw: rng::TargetDraw,
     ) -> Result<Option<UnitId>, String> {
-        let pool = self.active_targets(actor).opponents().collect();
-        self.draw_enemy(actor, action, pool, draw)
-    }
-
-    fn draw_enemy(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        mut pool: Targets,
-        draw: rng::TargetDraw,
-    ) -> Result<Option<UnitId>, String> {
-        let candidates = pool.as_mut_slice();
-        if candidates.is_empty() {
-            return Ok(None);
-        }
-        self.draw_target(actor, action, candidates, draw).map(Some)
+        TargetPlan::random_enemy(draw).first(self, actor, action)
     }
 }
 

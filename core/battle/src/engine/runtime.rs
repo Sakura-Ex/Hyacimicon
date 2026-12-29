@@ -126,30 +126,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(self.action_modifier_allows(actor, index).then_some(index))
     }
 
-    pub(super) fn bind_primary(
-        &mut self,
-        actor: UnitId,
-        id: ActionId,
-        primary: Option<UnitId>,
-    ) -> Result<Option<UnitId>, String> {
-        if self.selection(actor, id).required_enemy_mark.is_some() {
-            return primary
-                .map_or_else(
-                    || self.marked_enemy(actor, id),
-                    |i| self.accepts_primary(actor, id, i).then_some(i),
-                )
-                .map(Some)
-                .ok_or_else(|| "missing selectable marked enemy".into());
-        }
-        if let Some(i) = primary {
-            if !self.accepts_primary(actor, id, i) {
-                return Err("invalid primary teammate".into());
-            }
-            return Ok(Some(i));
-        }
-        self.default_primary(actor, id)
-    }
-
     pub(super) fn character_cast(&mut self, actor: UnitId, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
             let origin = (&action.id).into();

@@ -8,7 +8,10 @@ mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
-pub(super) use targets::{direct_attack_target, EnemyTargets, Targets};
+pub(super) use targets::{
+    direct_attack_target, BounceTargets, EnemyTargets, PrimaryBinding, QueuedTarget, TargetPlan,
+    TargetValidity, Targets,
+};
 mod values;
 pub(super) use values::{HitValues, ValueContext};
 
@@ -1511,7 +1514,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .automatic
                     .and_then(|r| r.segment_target);
                 if let (Effect::SelectNextEnemy { .. }, Some(mode)) = (effect, mode) {
-                    self.bound_target = self.automatic_segment_target(actor, action, mode)?;
+                    self.bound_target =
+                        self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
                 } else {
                     self.apply_effects(actor, origin, std::slice::from_ref(effect))?;
                 }
@@ -1630,17 +1634,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(target) = locked else {
             return Ok(true);
         };
-        self.bound_target = if let Some(forced) = self.action_targets(actor, id).forced_primary() {
-            Some(forced)
-        } else if self.is_primary_enemy(actor, target) && self.accepts_primary(actor, id, target) {
-            Some(target)
-        } else if active.mode.is_extra_skill()
-            && self.selection(actor, id).required_enemy_mark.is_none()
-        {
-            self.draw_action_enemy(actor, id)?
-        } else {
-            self.bind_primary(actor, id, None)?
-        };
+        self.bound_target = self.select_primary(
+            actor,
+            id,
+            PrimaryBinding::Recast {
+                locked: target,
+                mode: active.mode,
+            },
+        )?;
         if self.bound_target.is_none() {
             self.current_action = None;
         }

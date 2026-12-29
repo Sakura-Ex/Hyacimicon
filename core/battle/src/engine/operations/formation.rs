@@ -1,6 +1,11 @@
-//! 选择时冻结名单，效果执行前再次检查存活。
+//! 把选区解析成实例和格位，再按条件、顺序与数量生成名单。排序和抽取共用候选，
+//! 预判只读已知中心。实际子效果通过 [targets::TargetOccurrence] 读取固定的序号和分母。
+mod area;
 use super::*;
 use crate::entries::Entries;
+use area::Area;
+pub(super) use area::GroupPlan;
+use targets::TargetOccurrence;
 const INLINE_CANDIDATES: usize = 8;
 
 /// 扩散评分与实际命中共用格距判定。空格或不可选单位不使两端靠拢。
@@ -198,28 +203,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             q.validate()?;
-            let center = match q.area {
+            match q.area {
                 TargetArea::Ally(i) | TargetArea::AllyIncludingUnselectable(i) => {
                     if i == recipient {
                         return Ok(true);
                     }
                     continue;
                 }
-                TargetArea::AllyBlast(i) => {
-                    if i.index() >= self.input.allies.len() {
-                        return Err("selected ally index outside roster".into());
-                    }
-                    Some(i)
-                }
                 // 施放前不能预判内层选人。实际展开时由外层 ContextTarget 定位。
                 TargetArea::ContextAllyBlast => continue,
-                TargetArea::Neighbors => Some(caster),
-                _ => self.bound_target,
-            };
-            let frame = self.target_scope(center, 1);
-            let candidates = self.area_candidates(caster, q, &frame, None)?;
+                _ => {}
+            }
+            let plan = GroupPlan::new(*q, None, None);
+            let area = self.resolve_area(caster, (&active.definition.id).into(), &plan)?;
+            let candidates = self.area_candidates(caster, &plan, &area)?;
             if self
-                .ordered_group(*q, &frame, candidates)?
+                .ordered_group(*q, &area, candidates)?
                 .any(|i| i == recipient)
             {
                 return Ok(true);
@@ -252,9 +251,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let mut victims = if let Effect::WithTargets { selection, effects } = effect {
                 if selection.side != TargetSide::Opposing
+                    || (selection.area == TargetArea::Primary && self.bound_target.is_none())
                     || !matches!(
                         selection.area,
-                        TargetArea::Blast
+                        TargetArea::Primary
+                            | TargetArea::Blast
                             | TargetArea::Splash
                             | TargetArea::All
                             | TargetArea::AllIncludingPendingDeath {
@@ -311,55 +312,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         pending: Option<ActionKind>,
         condition: Option<&Condition>,
     ) -> Result<(Targets, state::TargetFrame), String> {
-        use TargetArea as A;
+        TargetPlan::Group(GroupPlan::new(q, pending, condition)).select(self, actor, action)
+    }
+
+    /// 中心和格位只定位一次，筛选条件可以在候选上下文中首次读取动作主目标。
+    pub(super) fn select_area(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        plan: GroupPlan<'_>,
+    ) -> Result<(Targets, state::TargetFrame), String> {
         use TargetOrder as O;
+        let GroupPlan {
+            selection: q,
+            pending,
+            condition,
+            ..
+        } = plan;
         q.validate()?;
-        if let A::Ally(i) | A::AllyIncludingUnselectable(i) | A::AllyBlast(i) = q.area {
-            if !self.units[actor].ally || i.index() >= self.input.allies.len() {
-                return Err("selected ally index outside roster".into());
-            }
+        if q.area == TargetArea::Primary && q.side == TargetSide::Opposing {
+            self.bind_controlled_primary(actor, action)?;
         }
-        // 选人和子效果的 IsPrimary、Distance 共用一次定位。中心退场时仍按落点原格扩散。
-        let opposing = |&i: &UnitId| self.units[i].ally != self.units[actor].ally;
-        let mut frame = match q.area {
-            A::EventSplash => self.target_scope(self.event.target.filter(opposing), 1),
-            A::ContextBlast | A::ContextSplash => {
-                let center = self
-                    .target_context
-                    .target
-                    .filter(opposing)
-                    .ok_or("context blast or splash requires an opposing context target")?;
-                let mut frame = self.target_scope(Some(center), 1);
-                if let Some(outer) = self.target_context.frame {
-                    if let Some(bounce) = outer.bounce.filter(|b| b.landing == center) {
-                        frame.anchor = bounce.anchor;
-                    } else if outer.primary == Some(center) {
-                        frame.anchor = outer.anchor;
-                    }
-                    frame.bounce = outer.bounce;
-                    frame.from_primary = outer.from_primary && outer.primary == Some(center);
-                }
-                frame
-            }
-            A::Blast | A::Splash => {
-                let mut frame = self.target_scope(self.bound_target.filter(opposing), 1);
-                frame.from_primary = true;
-                frame
-            }
-            A::ContextAllyBlast => {
-                let center = self
-                    .target_context
-                    .target
-                    .filter(|i| !opposing(i))
-                    .ok_or("context ally blast requires a friendly context target")?;
-                self.target_scope(Some(center), 1)
-            }
-            A::AllyBlast(id) => self.target_scope(Some(id), 1),
-            A::Neighbors => self.target_scope(Some(actor), 1),
-            A::AbilitySplash => self.target_scope(self.bound_target.filter(|i| !opposing(i)), 1),
-            _ => self.target_scope(self.bound_target, 1),
-        };
-        frame.include_pending_death = q.area.includes_pending_death();
+        let mut area = self.resolve_area(actor, action, &plan)?;
         if let O::BreakBlast {
             element,
             prefer_lowest_hp,
@@ -377,7 +351,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let best = self
                 .target_query(actor, pending)
                 .best_blast(scoring, None, None, false)?;
-            return Ok((Targets::from_iter(best.map(|(i, _)| i)), frame));
+            return Ok((Targets::from_iter(best.map(|(i, _)| i)), area.frame));
         }
         // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
         let ranked = matches!(
@@ -401,32 +375,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut pool = if let Some(condition) = condition {
             // 条件可能首次绑定受控普攻的主目标。先结束对阵列的借用，再逐个进入候选上下文。
             let candidates: Entries<_, INLINE_CANDIDATES> =
-                self.area_candidates(actor, &q, &frame, pending)?.collect();
+                self.area_candidates(actor, &plan, &area)?.collect();
             let mut kept = Entries::<_, INLINE_CANDIDATES>::Empty;
             for (index, &(id, pos)) in candidates.iter().enumerate() {
-                let candidate = state::TargetFrame {
-                    target_index: index + 1,
-                    ..frame
-                };
-                if self.with_target_scope(id, candidate, |s| {
+                let candidate = TargetOccurrence::at(id, area.frame, index + 1);
+                if candidate.apply(self, |s| {
                     let keep = s.effect_values(actor, action).condition(actor, condition)?;
                     // 首次绑定可能发生在落选者身上。退出候选上下文前为后续候选和子效果保留中心。
                     if let Some(current) = s.target_context.frame {
-                        frame.primary = current.primary;
-                        frame.anchor = current.anchor;
+                        area.frame.primary = current.primary;
+                        area.frame.anchor = current.anchor;
                     }
                     Ok(keep)
                 })? {
                     kept.push((id, pos));
                 }
             }
-            self.ordered_group(order, &frame, kept.iter().copied())?
+            self.ordered_group(order, &area, kept.iter().copied())?
         } else {
-            let candidates = self.area_candidates(actor, &q, &frame, pending)?;
-            self.ordered_group(order, &frame, candidates)?
+            let candidates = self.area_candidates(actor, &plan, &area)?;
+            self.ordered_group(order, &area, candidates)?
         };
         if !draw {
-            return Ok((pool, frame));
+            return Ok((pool, area.frame));
         }
         let ids = pool.as_mut_slice();
         let ids = if ranked {
@@ -466,13 +437,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if tied == 0 {
-                return Ok((Targets::from_iter(ids.first().copied()), frame));
+                return Ok((Targets::from_iter(ids.first().copied()), area.frame));
             }
             &mut ids[..tied]
         } else {
             ids
         };
-        Ok((self.draw_group(actor, action, q, ids)?, frame))
+        Ok((self.draw_group(actor, action, q, ids)?, area.frame))
     }
 
     pub(in crate::engine) fn buff_count(&self, i: UnitId, limit: usize) -> usize {
@@ -567,53 +538,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok((strength * weakness + area + intact) * priority * lock)
     }
 
-    /// 保留选区的原始遍历顺序，统一处理阵列、站位和可选资格。
-    fn area_candidates<'s>(
-        &'s self,
-        actor: UnitId,
-        q: &'s TargetSelection,
-        frame: &'s state::TargetFrame,
-        pending: Option<ActionKind>,
-    ) -> Result<impl Iterator<Item = (UnitId, BattlePosition)> + use<'s, 'a, F>, String> {
-        use TargetArea as A;
-        let indices = match &q.area {
-            A::Ally(i) | A::AllyIncludingUnselectable(i) => std::slice::from_ref(i),
-            A::AttackTargets | A::AttackTargetsIncludingPendingDeath => self
-                .finished_attack_recipients(actor)
-                .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
-            _ => self
-                .field
-                .side(self.units[actor].ally == (q.side == TargetSide::Friendly)),
-        };
-        let query = self.target_query(actor, pending);
-        let center = frame.primary;
-        let ally_blast = matches!(q.area, A::AllyBlast(_) | A::ContextAllyBlast);
-        let indices = if ally_blast && !center.is_some_and(|i| query.selectable(i)) {
-            &[]
-        } else {
-            indices
-        };
-        Ok(indices.iter().copied().filter_map(move |i| {
-            let pos = self.units[i].position?;
-            (!(q.exclude_self && i == actor) && query.in_area(i, pos, q.area, frame))
-                .then_some((i, pos))
-        }))
-    }
-
     /// 排序和截断只查看已通过选区与条件筛选的候选。
     fn ordered_group(
         &self,
         q: TargetSelection,
-        frame: &state::TargetFrame,
+        area: &Area,
         candidates: impl Iterator<Item = (UnitId, BattlePosition)>,
     ) -> Result<Targets, String> {
-        use TargetArea as A;
-        let center = frame.primary;
-        let centered = matches!(
-            q.area,
-            A::AllyBlast(_) | A::ContextAllyBlast | A::Blast | A::ContextBlast
-        );
-        let direct = matches!(q.area, A::Slot { .. });
         // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
         let limit = q.count.map_or(usize::MAX, usize::from);
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
@@ -644,7 +575,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Candidate {
                     id: i,
                     key: self.target_sort_key(q.order, i)?,
-                    secondary: centered && center != Some(i),
+                    secondary: area.is_secondary(i),
                     formation: formation_key(pos, self.observed_actor_index(i)),
                 }
             };
@@ -664,7 +595,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 pool.push(candidate);
             }
-            if direct {
+            if area.is_slot() {
                 break;
             }
         }

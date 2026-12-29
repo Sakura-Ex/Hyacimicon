@@ -187,6 +187,60 @@ pub enum TargetSide {
     Opposing,
 }
 
+/// 技能声明的常用范围。阵营单独指定，同一范围可用于伤害、治疗和状态。
+///
+/// 单体和扩散沿用本次施放的主目标。群体在执行时选取指定一侧的普通候选，
+/// 即使只剩一个候选也保留群体标记。限额抽取、弹射和指定行等使用各自的选人规则。
+///
+/// # 以技能主目标为中心施加效果
+///
+/// ```
+/// use battle_core::model::{Effect, Target, TargetArea, TargetPattern, TargetSide};
+///
+/// let area = TargetPattern::Blast.selection(TargetSide::Friendly);
+/// assert_eq!(area.area, TargetArea::AbilityBlast);
+/// assert_eq!(area.pattern(), Some(TargetPattern::Blast));
+/// let restore = TargetPattern::Blast.with_effects(
+///     TargetSide::Friendly,
+///     vec![Effect::Energy { target: Target::ContextTarget, amount: 5. }],
+/// );
+/// assert!(matches!(restore, Effect::WithTargets { selection, .. } if selection == area));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetPattern {
+    /// 仅技能主目标。
+    Single,
+    /// 技能主目标及同排左右各一格。
+    Blast,
+    /// 指定阵营的全部普通候选。
+    All,
+}
+
+impl TargetPattern {
+    /// 生成可继续设置排序或交给 [`Effect::WithFilteredTargets`] 的选区。创建时不读取战场或使用随机数。
+    pub fn selection(self, side: TargetSide) -> TargetSelection {
+        let area = match (self, side) {
+            (Self::Single, _) => TargetArea::Primary,
+            (Self::Blast, TargetSide::Opposing) => TargetArea::Blast,
+            (Self::Blast, TargetSide::Friendly) => TargetArea::AbilityBlast,
+            (Self::All, _) => TargetArea::All,
+        };
+        TargetSelection {
+            area,
+            ..TargetSelection::new(side)
+        }
+    }
+
+    /// 逐个选中目标执行子效果。用 [`Target::ContextTarget`] 指向当前目标，
+    /// 用 [`crate::expression::TargetContextField::IsPrimary`] 区分扩散中心和邻位。
+    pub fn with_effects(self, side: TargetSide, effects: Vec<Effect>) -> Effect {
+        Effect::WithTargets {
+            selection: self.selection(side),
+            effects,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -195,6 +249,10 @@ pub enum TargetArea {
     /// 从该侧通常可选的目标中筛选。要覆盖暂时不可选的单位，显式选择包含它们的范围。
     #[default]
     All,
+    /// 技能在指定阵营中绑定的主目标。与按阵位取第一个候选区分。
+    Primary,
+    /// 本次技能绑定的友方主目标及其左右相邻格。仅选邻位用 [`Self::AbilitySplash`]。
+    AbilityBlast,
     /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
     AllIncludingUnselectable,
     /// 在全体选区中纳入仍在场且等待死亡判定的单位。临时不可选者由调用方另行指定。
@@ -358,6 +416,27 @@ pub struct TargetSelection {
 }
 
 impl TargetSelection {
+    /// 查询选区声明的范围。限额抽取或特殊选区返回 `None`，不按实际命中人数推断。
+    pub fn pattern(self) -> Option<TargetPattern> {
+        if self.repeat || self.count.is_some() {
+            return None;
+        }
+        match self.area {
+            TargetArea::Primary
+            | TargetArea::Ally(_)
+            | TargetArea::AllyIncludingUnselectable(_) => Some(TargetPattern::Single),
+            TargetArea::Blast
+            | TargetArea::AbilityBlast
+            | TargetArea::AllyBlast(_)
+            | TargetArea::ContextBlast
+            | TargetArea::ContextAllyBlast => Some(TargetPattern::Blast),
+            TargetArea::All
+            | TargetArea::AllIncludingUnselectable
+            | TargetArea::AllIncludingPendingDeath { .. } => Some(TargetPattern::All),
+            _ => None,
+        }
+    }
+
     /// 选择指定阵营的全部普通候选，按阵位排序。友方默认包含符合条件的自己。
     pub fn new(side: TargetSide) -> Self {
         Self {
@@ -409,6 +488,7 @@ impl TargetSelection {
                             | TargetArea::AllyBlast(_)
                             | TargetArea::ContextAllyBlast
                             | TargetArea::Neighbors
+                            | TargetArea::AbilityBlast
                             | TargetArea::AbilitySplash
                             | TargetArea::Support
                             | TargetArea::Beyond

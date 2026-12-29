@@ -1,6 +1,6 @@
 //! 处理已经出队的插入请求、额外回合收尾和亡语。请求的优先级由 State::ready_request 决定。
 use super::*;
-use operations::CastStart;
+use operations::{CastStart, PrimaryBinding, QueuedTarget};
 use state::TargetPolicy;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
@@ -213,8 +213,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         }
         let mut primary = request.primary_target;
-        let replay = policy == TargetPolicy::ReplayUltimate;
-        if replay {
+        let binding = QueuedTarget::from(policy);
+        if binding == QueuedTarget::Replay {
             primary = primary.filter(|&i| {
                 self.state.action_targets(actor, action).selectable(i)
                     && self.state.primary_rule_matches(actor, action, i)
@@ -247,17 +247,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         {
             return Err("a selection control cannot be a requested action".into());
         }
-        let reselect = matches!(
-            policy,
-            TargetPolicy::EnemyOrRandom
-                | TargetPolicy::ExtraSkillFromCopy
-                | TargetPolicy::AllyCounter {
-                    on_invalid: CounterFallback::RandomEnemy,
-                    ..
-                }
-        );
-        let marked = selection.required_enemy_mark.is_some();
-        if !reselect && primary.is_some_and(|i| !self.state.queued_target_valid(actor, action, i)) {
+        if binding != QueuedTarget::ReselectEnemy
+            && primary.is_some_and(|i| !self.state.queued_target_valid(actor, action, i))
+        {
             trace!(self.state, "request_target_invalid", actor, primary);
             return self.abort_insert_action(actor, Some(skill), primary);
         }
@@ -267,25 +259,17 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         } else if !self.state.affordable(actor, action, mode) {
-            if replay {
+            if binding == QueuedTarget::Replay {
                 return self.state.request_replay_turn(actor);
             }
             trace!(self.state, "request_invalid", actor, None);
             return self.abort_insert_action(actor, Some(skill), primary);
         }
         // 先核对执行资格，作废的请求不推进随机流。
-        if reselect
-            && !primary.is_some_and(|i| {
-                self.state.units[actor].ally != self.state.units[i].ally
-                    && self.state.queued_target_valid(actor, action, i)
-            })
-        {
-            // 额外战技需要在施放前补齐绑定，否则空目标会按无主目标群攻处理。
-            primary = if marked {
-                self.state.marked_enemy(actor, action)
-            } else {
-                self.state.forced_or_random_enemy(actor, action)?
-            };
+        if binding == QueuedTarget::ReselectEnemy {
+            primary =
+                self.state
+                    .select_primary(actor, action, PrimaryBinding::QueuedEnemy(primary))?;
             if primary.is_none() {
                 trace!(
                     self.state,

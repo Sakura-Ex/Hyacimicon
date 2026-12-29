@@ -1,6 +1,6 @@
 //! 动态段沿用固定效果的伤害和削韧流程。每段重新选人，每个目标只求值一次。
 use super::*;
-use crate::{entries::Entries, expression::Expression};
+use crate::expression::Expression;
 
 pub(super) enum ElationHit {
     Attack(f64),
@@ -367,32 +367,6 @@ impl<F: DamageFormula> State<'_, F> {
         self.with_damage_context(state::DamageContext::new(Some(element), attack_type), run)
     }
 
-    /// 复用可选名单的存储，按原顺序把未选过的实例移到前缀。没有新目标时名单原样保留。
-    fn prefer_unhit_target(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        seen: impl Fn(UnitId) -> bool,
-    ) -> Result<Option<(UnitId, bool)>, String> {
-        // 随机抽取沿用入场顺序，群体效果的阵位排序不改变同一随机种子的落点。
-        let mut candidates: Targets = self.active_targets(actor).opponents().collect();
-        let pool = candidates.as_mut_slice();
-        if pool.is_empty() {
-            return Ok(None);
-        }
-        let mut fresh = 0;
-        for at in 0..pool.len() {
-            let target = pool[at];
-            if !seen(target) {
-                pool[fresh] = target;
-                fresh += 1;
-            }
-        }
-        let choices = if fresh == 0 { pool } else { &pool[..fresh] };
-        self.draw_target(actor, action, choices, rng::TargetDraw::UniformEnemy)
-            .map(|target| Some((target, fresh == 0)))
-    }
-
     /// 固定首段检查动作绑定。随机段从当时的可选敌人中抽一次，整段共享落点。
     pub(super) fn bounce(
         &mut self,
@@ -406,78 +380,21 @@ impl<F: DamageFormula> State<'_, F> {
         if hits == 0 || !(0.0..=1.0).contains(&repeat_factor) {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
-        // 计数跟随实例，退场后补位的敌人从零开始。
-        let mut counts = Entries::<(UnitId, u8), 6>::Empty;
-        let mut cycle = Entries::<UnitId, 6>::Empty;
-        let bound = matches!(
-            selection,
-            BounceSelection::BoundFirst | BounceSelection::PreferUnhit
-        );
-        // 绑定起手时冻结原主目标与格号，换人后仍供直接表达式计算距离。
-        let mut frame = self.target_scope(self.bound_target, 1);
+        let mut targets = BounceTargets::new(selection, self.target_scope(self.bound_target, 1));
         let linked = self.is_linked_actor(actor);
         for index in 1..=hits {
             if linked && !self.can_act(actor) {
                 break;
             }
-            let selected = match selection {
-                _ if bound && index == 1 => self
-                    .bound_target
-                    .filter(|&i| self.can_hit_bound_enemy(actor, i)),
-                BounceSelection::Random | BounceSelection::BoundFirst => {
-                    self.random_enemy(actor, action, rng::TargetDraw::UniformEnemy)?
-                }
-                BounceSelection::RandomCycle => {
-                    let Some((target, reset)) =
-                        self.prefer_unhit_target(actor, action, |i| cycle.as_slice().contains(&i))?
-                    else {
-                        break;
-                    };
-                    if reset {
-                        cycle = Entries::Empty;
-                    }
-                    cycle.push(target);
-                    Some(target)
-                }
-                BounceSelection::PreferUnhit => self
-                    .prefer_unhit_target(actor, action, |i| {
-                        counts.iter().any(|&(target, _)| target == i)
-                    })?
-                    .map(|(target, _)| target),
+            let Some(occurrence) = targets.next(self, actor, action, index, repeat_factor)? else {
+                break;
             };
-            let Some(victim) = selected else { break };
-            let anchor = self.units[victim].position;
-            frame.from_primary = bound && index == 1;
-            if !bound {
-                frame.primary = Some(victim);
-                frame.anchor = anchor;
-            }
-            let previous_hits = if let Some((_, count)) = counts
-                .as_mut_slice()
-                .iter_mut()
-                .find(|(id, _)| *id == victim)
-            {
-                *count += 1;
-                *count - 1
-            } else {
-                counts.push((victim, 1));
-                0
-            };
-            frame.bounce = Some(state::BounceFrame {
-                landing: victim,
-                anchor,
-                index,
-                previous_hits,
-                repeat_factor: repeat_factor.powi(i32::from(previous_hits)),
-            });
             if index == 1 && !self.ensure_attack(actor, action)? {
                 break;
             }
             let segment = self.begin_segment();
-            self.with_target_scope(victim, frame, |state| {
-                state.apply_effects(actor, action, effects)
-            })?;
-            self.end_segment_at(actor, action, segment, Some(victim))?;
+            occurrence.apply(self, |state| state.apply_effects(actor, action, effects))?;
+            self.end_segment_at(actor, action, segment, Some(occurrence.target))?;
         }
         Ok(())
     }

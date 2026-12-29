@@ -24,7 +24,7 @@ mod weakness;
 pub(super) use events::Source;
 
 use super::combat::{DamageRoll, DamageSequence, DotTrigger};
-use super::operations::Targets;
+use super::operations::{BounceTargets, TargetPlan, TargetValidity, Targets};
 use super::*;
 use hits::ElationHit;
 
@@ -299,27 +299,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         mut targets: Targets,
-        mut frame: state::TargetFrame,
+        frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
         let mut advance = advance::selected_advance(effects)
             .map(|effect| self.advance_batch(effect))
             .transpose()?;
-        frame.selection_count = targets.selection_count();
+        let validity = if advance.is_some() {
+            TargetValidity::Living
+        } else if frame.include_pending_death {
+            TargetValidity::IncludingPending
+        } else {
+            TargetValidity::Impact
+        };
         let saved = self.attack.guard_candidate;
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
-        let result = self.for_each_active(actor, targets.enumerate(), |state, (index, target)| {
-            // 延后死亡期间仍可追击归零者，批量拉条始终要求目标存活。
-            let eligible = if advance.is_some() {
-                state.units[target].alive()
-            } else {
-                state.can_hit(target)
-                    || (frame.include_pending_death && state.pending_target_on_field(target))
-            };
-            if eligible {
-                frame.target_index = index + 1;
-                state.with_target_scope(target, frame, |state| {
+        let occurrences = targets.occurrences(frame);
+        let result = self.for_each_active(actor, occurrences, |state, occurrence| {
+            let target = occurrence.target;
+            if validity.accepts(state, target) {
+                let frame = occurrence.frame;
+                occurrence.apply(state, |state| {
                     if let Some(batch) = &mut advance {
                         state.script_step(actor, action, &effects[0], false, |s| {
                             s.advance_recipient(actor, action, target, frame.target_index, batch)
@@ -1449,19 +1450,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 result?;
             }
             ForEachAttackTarget { ref effects } | WithEnemyTargets { ref effects, .. } => {
-                let targets = if let WithEnemyTargets { selection, .. } = *effect {
+                let (targets, frame) = if let WithEnemyTargets { selection, .. } = *effect {
                     let selector = match selection {
                         EnemyTargetSelection::All => Target::AllEnemies,
                         EnemyTargetSelection::RandomUniform => Target::EnemyRandomUniform,
                     };
-                    self.impact_targets(actor, action, selector)?
+                    TargetPlan::effect(selector, TargetValidity::Impact)?
+                        .select(self, actor, action)?
                 } else {
-                    self.attack_recipients(actor, effect)?
+                    let targets = self
+                        .attack_recipients(actor, effect)?
                         .iter()
                         .copied()
-                        .collect()
+                        .collect();
+                    (targets, self.target_scope(self.bound_target, 1))
                 };
-                let frame = self.target_scope(self.bound_target, 1);
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
             WithTargets {
@@ -1512,9 +1515,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
                 ref empty_effects,
             } => {
-                let (mut targets, frame) =
+                let (targets, frame) =
                     self.select_group_for(actor, action, selection, None, Some(condition))?;
-                if targets.as_mut_slice().is_empty() {
+                if targets.as_slice().is_empty() {
                     self.apply_effects(actor, action, empty_effects)?;
                 } else {
                     self.apply_selected_targets(actor, action, targets, frame, effects)?;
@@ -1602,19 +1605,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
                 ref empty_effects,
             } => {
-                let mut choices: Targets = self
+                let choices: Targets = self
                     .attack_recipients(actor, effect)?
                     .iter()
                     .copied()
                     .filter(|&i| self.units[i].alive())
                     .collect();
-                let choices = choices.as_mut_slice();
-                if choices.is_empty() {
-                    self.apply_effects(actor, action, empty_effects)?;
-                } else {
-                    let selected =
-                        self.draw_target(actor, action, choices, rng::TargetDraw::HitRetarget)?;
+                let plan = TargetPlan::draw_from(choices.as_slice(), rng::TargetDraw::HitRetarget);
+                if let Some(selected) = plan.first(self, actor, action)? {
                     self.apply_to_context_target(actor, action, selected, 1, effects)?;
+                } else {
+                    self.apply_effects(actor, action, empty_effects)?;
                 }
             }
             ImplantRandomWeakness {
