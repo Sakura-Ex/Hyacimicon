@@ -312,6 +312,130 @@ fn fixed_energy_skips_regeneration_bonus_and_regular_energy_uses_recipient_rate(
 }
 
 #[test]
+fn dynamic_hit_energy_uses_each_recipient_rate_and_counts_the_caster_once_per_segment() {
+    use battle_core::{
+        elements::{DamageElement, Element},
+        expression::TargetHealthField,
+        variables::VariableDefinition,
+    };
+
+    let mut s = scene(vec![]);
+    boost_hero_regeneration(&mut s);
+    s.allies[0].initial_energy = 90.;
+    s.allies[1].stats.max_hp = 1600.;
+    s.allies[1].initial_hp = 1600.;
+    let caster = UnitId(2);
+    let weight = VariableDefinition {
+        name: "weight",
+        initial: 0.25,
+    }
+    .bind(&mut s.mechanics.variables_for(caster))
+    .unwrap();
+    let weighted = |base: E| E::Multiply {
+        left: base.into(),
+        right: weight.read().into(),
+    };
+    let target = Target::ContextTarget;
+    let hit = Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        effects: vec![
+            Effect::FormulaDamage {
+                target,
+                scale: Scale::Attack,
+                ratio: num(0.),
+                flat: weighted(E::Multiply {
+                    left: E::TargetHealth {
+                        target,
+                        field: TargetHealthField::MaxHp,
+                    }
+                    .into(),
+                    right: num(0.125).into(),
+                }),
+                element: DamageElement::Fixed {
+                    element: Element::Fire,
+                },
+                attack_type: AttackType::Direct,
+                final_formula: FinalFormulaType::ByBaseDamage,
+                can_crit: false,
+                nonlethal: false,
+            },
+            Effect::RegenerateEnergy {
+                target,
+                amount: weighted(num(8.)),
+            },
+        ],
+    };
+    // 合成动作另给施放者分段回能，每段只结算一次。
+    let caster_gain = Effect::RegenerateEnergy {
+        target: Target::ActionCaster,
+        amount: weighted(num(4.)),
+    };
+    let enemy = &mut s.waves[0][0];
+    enemy.stats.speed = 200.;
+    enemy.actions = vec![action(
+        "split",
+        vec![
+            hit.clone(),
+            caster_gain.clone(),
+            weight.set(num(0.75)),
+            hit,
+            caster_gain,
+        ],
+    )];
+
+    let snapshot = |key: &str, value| Effect::SetDynamicValue {
+        target: Target::SelfUnit,
+        key: key.into(),
+        value,
+    };
+    s.mechanics.triggers.push(Trigger {
+        subject: Some(UnitId(0).into()),
+        ..hook(
+            caster,
+            BattleEvent::EnergyChanged,
+            vec![
+                super::when(
+                    EventFlag::SourceIsSelf,
+                    record("request", EventValue::RequestedEnergy),
+                ),
+                snapshot(
+                    "caster_energy",
+                    E::TargetEnergy {
+                        target: Target::SelfUnit,
+                    },
+                ),
+                snapshot(
+                    "recipient_hp",
+                    E::TargetHealth {
+                        target: Target::EventTarget,
+                        field: TargetHealthField::Hp,
+                    },
+                ),
+                record("delta", EventValue::EnergyDelta),
+                record("overflow", EventValue::EnergyOverflowAmount),
+            ],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    let hero = state(&r, UnitId(0));
+    let ally = state(&r, UnitId(1));
+    let attacker = state(&r, caster);
+    close(hero.hp, 875.);
+    close(ally.hp, 1400.);
+    close(hero.energy, 100.);
+    close(ally.energy, 8.);
+    close(attacker.energy, 4.);
+    let last = &attacker.dynamic_values;
+    // 首击入账 3 点，第二击请求 9 点，剩余容量为 7 点。
+    close(last[&"request".into()], 9.);
+    close(last[&"delta".into()], 7.);
+    close(last[&"overflow".into()], 2.);
+    // 第二击已扣血，施放者此时只拿到第一段的回能。
+    close(last[&"recipient_hp".into()], 875.);
+    close(last[&"caster_energy".into()], 1.);
+}
+
+#[test]
 fn tagged_energy_uses_each_recipients_cap_and_separates_actual_gain_from_overflow() {
     let target = Target::ContextTarget;
     let fraction = |value| E::Multiply {

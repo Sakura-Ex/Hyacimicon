@@ -1185,7 +1185,33 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
-    /// 常规回能，基础量乘目标当前能量恢复效率。
+    /// 常规回能。在执行者上下文求值一次，再乘各接收者当前的能量恢复效率。
+    ///
+    /// 逐击回能用基础点数乘本击倍率作为 `amount`。按伤害后回能的模拟约定，
+    /// 将单段 [Self::FormulaDamage] 和本效果依次放入 [Self::WithTargets]，
+    /// 两者共用 [Target::ContextTarget]。每次执行都重读倍率，回能时重新检查目标存活。
+    /// 若命中回调可能改写倍率且两项需要共用同一值，
+    /// 可在 [Self::WithDynamicScope] 内用 [Self::SetScopedDynamicValue] 保存命中前的值。
+    /// 若施放者也按段回能，在逐目标循环外指定 [Target::ActionCaster]，
+    /// 并从 [Action::energy_gain] 中扣除已分配的份额。
+    ///
+    /// `amount` 是非负的基础点数。表达式求值失败或结果为负时，本次回能报错。
+    /// 接收者按当前上限入账。非零请求触发 [BattleEvent::EnergyChanged]，
+    /// 以接收者为主体，执行者为来源。
+    /// 固定点数用 [Self::DynamicEnergy]，带来源标签的固定点数用 [Self::TaggedEnergy]。
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression as E, model::{Effect, Target}};
+    ///
+    /// let key = battle_core::variables::ValueKey::from("weight");
+    /// let amount = E::Multiply {
+    ///     left: E::Constant { value: 8. }.into(),
+    ///     right: E::Variable { key: key.clone() }.into(),
+    /// };
+    /// assert_eq!(amount.evaluate(&|k| (k == &key).then_some(0.25))?, 2.);
+    /// let gain = Effect::RegenerateEnergy { amount, target: Target::ContextTarget };
+    /// # Ok::<(), String>(())
+    /// ```
     RegenerateEnergy { amount: Expression, target: Target },
     /// 按点数增减每个存活目标的专属余额，结果限制在零至当前上限之间。
     /// 每个存活目标都须配置资源。绑定动态变量时，按限幅后的实际变化更新面板并触发奖励。
