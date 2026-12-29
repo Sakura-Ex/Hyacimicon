@@ -234,27 +234,32 @@ impl ActionProfiles {
         }
         result
     }
-
-    pub(super) fn resolve(
+}
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn resolve_profile(
         &self,
+        actor: UnitId,
         action: &Action,
-        unit: &state::CombatUnit<'_>,
-        slot: Option<ActionId>,
-        summon: Option<usize>,
+        source: CastSource,
     ) -> (ActionProfile, Option<EventNameId>) {
-        if let Some(id) = slot {
-            let selected = &unit.spec.actions.choices.selections[id.0];
-            (selected.profile, selected.event_name)
-        } else if let Some(id) = summon {
-            let binding = &self.summons[id];
-            let profile = if binding.owner == unit.spec.rule_id {
-                binding.original
-            } else {
-                binding.transformed
-            };
-            (profile, binding.event_name)
-        } else {
-            self.controls[&action.id][unit.spec.rule_id.index()]
+        let unit = &self.units[actor.index()];
+        match source {
+            CastSource::Slot(id) => {
+                let selected = &unit.spec.actions.choices.selections[id.0];
+                (selected.profile, selected.event_name)
+            }
+            CastSource::Summon(id) => {
+                let binding = &self.action_profiles.summons[self.summons[id.0].declaration];
+                let profile = if binding.owner == unit.spec.rule_id {
+                    binding.original
+                } else {
+                    binding.transformed
+                };
+                (profile, binding.event_name)
+            }
+            CastSource::Controlled => {
+                self.action_profiles.controls[&action.id][unit.spec.rule_id.index()]
+            }
         }
     }
 }

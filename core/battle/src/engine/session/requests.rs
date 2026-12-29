@@ -51,13 +51,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let actor = form.entity;
         if form.remaining == 0 || form.lethal {
             self.state.finish_form()?;
-            self.close_extra_turn(actor);
         } else if self.state.can_execute_request(actor) {
             self.state.extra_tier = 0;
-            self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic)?;
-        } else {
-            self.close_extra_turn(actor);
+            return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         }
+        self.close_extra_turn(actor);
         Ok(())
     }
 
@@ -179,7 +177,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return self.state.act_summon(i);
         }
         let skill = self.state.units[actor.index()].spec.actions.get(action);
-        let watched = if let Some(index) = self.state.request_watch(&request) {
+        let watched = self.state.request_watch(&request);
+        if let Some(index) = watched {
             if !self.state.watch_can_cast(index)? {
                 trace!(
                     self.state,
@@ -192,10 +191,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 );
                 return Ok(());
             }
-            Some(index)
-        } else {
-            None
-        };
+        }
         let mut primary = request.primary_target;
         let replay = request.target_policy == state::TargetPolicy::ReplayUltimate;
         if replay {
@@ -356,20 +352,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
             return Ok(());
         }
-        if let Some(rule) = self.state.combo(actor, action).filter(|_| inserted) {
-            self.state.start_combo(actor, action, mode, primary, rule)?;
-            if self.state.segment.is_some() {
-                self.phase = Phase::Segment;
-                return Ok(());
-            }
-        } else if inserted && self.state.charge_sequence(actor, action).is_some() {
-            self.state.start_sequence(actor, action, mode)?;
-            if self.state.segment.is_some() {
-                self.phase = Phase::Segment;
-                return Ok(());
-            }
-        } else if let Some(first) = skill.next_target_segment(0).filter(|_| inserted) {
-            self.state.start_segments(actor, action, mode, first)?;
+        if inserted
+            && self
+                .state
+                .try_start_segments(actor, action, mode, primary)?
+        {
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
                 return Ok(());

@@ -422,7 +422,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (a.actor == actor || self.is_linked_actor(actor))
                     && action.action() == Some(a.definition.id.as_str())
             })
-            .and_then(|a| a.slot.map(|id| (a.actor, id)))
+            .and_then(|a| a.source.slot().map(|id| (a.actor, id)))
         else {
             return Ok(());
         };
@@ -471,8 +471,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.execute_action(
             actor,
             action,
-            None,
-            None,
+            CastSource::Controlled,
             CastMode::Controlled(owner),
             Some(target),
         )

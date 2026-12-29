@@ -56,15 +56,38 @@ enum CopyState {
     Copied,
 }
 
+/// 动作来自单位技能表、传统召唤轴或控制效果。控制效果提供的专用动作没有技能槽。
+#[derive(Clone, Copy)]
+enum CastSource {
+    Slot(ActionId),
+    Summon(SummonId),
+    Controlled,
+}
+
+impl CastSource {
+    fn slot(self) -> Option<ActionId> {
+        match self {
+            Self::Slot(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn summon(self) -> Option<SummonId> {
+        match self {
+            Self::Summon(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// 嵌套攻击和监听器可以改变攻击来源，完整动作仍归原施放者。
 #[derive(Clone, Copy)]
 pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
     copy: CopyState,
     actor: UnitId,
-    by_summon: bool,
+    source: CastSource,
     profile: profiles::ActionProfile,
-    slot: Option<ActionId>,
     pub(super) event_name: Option<EventNameId>,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
@@ -88,9 +111,9 @@ impl ActiveAction<'_> {
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn casting_assist(&self) -> bool {
         self.current_action.is_some_and(|a| {
-            !a.by_summon
-                && a.slot
-                    .is_some_and(|id| self.assist_rule(a.actor, id).is_some())
+            a.source
+                .slot()
+                .is_some_and(|id| self.assist_rule(a.actor, id).is_some())
         })
     }
 
@@ -107,15 +130,6 @@ pub(super) struct Segment {
     offset: usize,
     pub(super) index: usize,
     pub(super) turn: Option<DecisionPoint>,
-}
-
-impl Segment {
-    pub(super) fn operation(self, actor: UnitId) -> BoundOperation {
-        BoundOperation {
-            actor,
-            action: self.action,
-        }
-    }
 }
 
 pub(super) enum ManualWindow {
@@ -157,7 +171,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 传统召唤物借用主人索引派发事件，直到动作结束都要区分实际执行者。
     pub(super) fn acting_unit(&self) -> Option<UnitId> {
         self.current_action
-            .filter(|a| !a.by_summon)
+            .filter(|a| !matches!(a.source, CastSource::Summon(_)))
             .map(|a| a.actor)
     }
 
@@ -302,7 +316,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let index = active
-            .slot
+            .source
+            .slot()
             .filter(|&id| {
                 self.units[actor.index()]
                     .spec
@@ -581,8 +596,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        let (CastMode::ExtraSkill { copy_can_repeat }, Some(slot)) =
-            (&mut active.mode, active.slot)
+        let (CastMode::ExtraSkill { copy_can_repeat }, CastSource::Slot(slot)) =
+            (&mut active.mode, active.source)
         else {
             return Ok(());
         };
@@ -1330,27 +1345,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(segment) = self.segment {
             debug_assert_eq!(point, DecisionPoint::SegmentTarget);
             legal.clear();
-            if let Some(rule) = self.combo(segment.actor, segment.action) {
-                for id in [rule.broken, rule.intact] {
-                    legal.push(Operation {
-                        actor: self.observed_actor_index(segment.actor),
-                        action: id.0,
-                    });
+            let actor = segment.actor;
+            let mut push = |action: ActionId| {
+                legal.push(self.public_operation(BoundOperation { actor, action }))
+            };
+            if let Some(rule) = self.combo(actor, segment.action) {
+                push(rule.broken);
+                push(rule.intact);
+            } else if let Some(rule) = self.breath_sequence(actor, segment.action) {
+                push(self.breath_skill(actor, rule));
+                if self.can_end_breath(actor, rule) {
+                    push(rule.claw);
                 }
-            } else if let Some(rule) = self.breath_sequence(segment.actor, segment.action) {
-                let claw = self
-                    .can_end_breath(segment.actor, rule)
-                    .then_some(rule.claw);
-                for id in std::iter::once(self.breath_skill(segment.actor, rule)).chain(claw) {
-                    legal.push(Operation {
-                        actor: self.observed_actor_index(segment.actor),
-                        action: id.0,
-                    });
+            } else if let Some(rule) = self.charge_sequence(actor, segment.action) {
+                push(rule.charge);
+                if self.sequence_value(actor, rule.config.resource)? > 0. {
+                    push(rule.release);
                 }
-            } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
-                self.sequence_choices(segment, rule, legal)?;
             } else {
-                legal.push(self.public_operation(segment.operation(segment.actor)));
+                push(segment.action);
             }
         }
         // 回合操作排在终结技之前。只剩终结技时允许手动放弃插入。
@@ -1384,19 +1397,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.mark_assist(actor, actor, rule)?;
             }
         }
-        self.begin_elation_borrow(
-            actor,
-            mode,
-            self.units[actor.index()].spec.actions.get(index).kind,
-        )?;
-        let result = self.execute_action(
-            actor,
-            self.units[actor.index()].spec.actions.get(index),
-            Some(index),
-            None,
-            mode,
-            primary_target,
-        );
+        let skill = self.units[actor.index()].spec.actions.get(index);
+        self.begin_elation_borrow(actor, mode, skill.kind)?;
+        let result =
+            self.execute_action(actor, skill, CastSource::Slot(index), mode, primary_target);
         self.end_elation_borrow(actor);
         result
     }
@@ -1417,18 +1421,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        self.execute_action(owner, action, None, Some(i), CastMode::Normal, None)
+        self.execute_action(owner, action, CastSource::Summon(i), CastMode::Normal, None)
     }
     fn execute_action(
         &mut self,
         actor: UnitId,
         action: &'a Action,
-        slot: Option<ActionId>,
-        summon: Option<SummonId>,
+        source: CastSource,
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
-        if !self.begin_action(actor, action, slot, summon, mode, primary_target)? {
+        if !self.begin_action(actor, action, source, mode, primary_target)? {
             return Ok(());
         }
         match mode {
@@ -1436,31 +1439,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
             _ => self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?,
         }
-        self.finish_action(actor, action, summon)
-    }
-
-    /// 与普通施放共用一次付费、事件与攻击帧。续行只推进效果下标。
-    pub(super) fn start_segments(
-        &mut self,
-        actor: UnitId,
-        action: ActionId,
-        mode: CastMode,
-        first: usize,
-    ) -> Result<(), String> {
-        let skill = self.units[actor.index()].spec.actions.get(action);
-        if !self.begin_action(actor, skill, Some(action), None, mode, None)? {
-            return Ok(());
-        }
-        self.advance_segments(
-            Segment {
-                actor,
-                action,
-                offset: first,
-                index: 1,
-                turn: None,
-            },
-            0,
-        )
+        self.finish_action(actor, action, source.summon())
     }
 
     /// 回合选招先处理准备输入，完整施放沿用分段和连续选招入口。
@@ -1556,29 +1535,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             DecisionPoint::NormalTurn
         };
-        if !self.begin_action(actor, skill, Some(action), None, mode, primary)? {
+        if !self.begin_action(actor, skill, CastSource::Slot(action), mode, primary)? {
             return Ok(());
         }
+        let segment = Segment {
+            actor,
+            action,
+            offset: 0,
+            index: if breath.is_some() { 1 } else { 2 },
+            turn: Some(point),
+        };
         if let Some(rule) = breath {
-            let segment = Segment {
-                actor,
-                action,
-                offset: 0,
-                index: 1,
-                turn: Some(point),
-            };
-            return self.advance_breath(segment, rule, Some(action));
+            self.advance_breath(segment, rule, Some(action))
+        } else {
+            self.advance_turn_segments(segment, 0)
         }
-        self.advance_turn_segments(
-            Segment {
-                actor,
-                action,
-                offset: 0,
-                index: 2,
-                turn: Some(point),
-            },
-            0,
-        )
     }
 
     pub(super) fn choosing_party_member(&self) -> bool {
@@ -1634,16 +1605,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn resume_segment(&mut self, target: Option<UnitId>) -> Result<(), String> {
-        let segment = self.segment.take().ok_or("missing target segment")?;
+        let mut segment = self.segment.take().ok_or("missing target segment")?;
         let Segment {
             actor,
             action,
             offset,
-            index,
-            turn,
+            ..
         } = segment;
         let skill = self.units[actor.index()].spec.actions.get(action);
-        if turn.is_some() {
+        if segment.turn.is_some() {
             if let Some(i) = target {
                 if let Effect::ChoosePartyMember { effects } = &skill.effects[offset] {
                     self.apply_to_context_target(actor, (&skill.id).into(), i, 1, effects)?;
@@ -1660,13 +1630,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 self.apply_effects(actor, (&skill.id).into(), &skill.effects[offset..=offset])?;
             }
-            return self.advance_turn_segments(
-                Segment {
-                    index: index + 1,
-                    ..segment
-                },
-                offset + 1,
-            );
+            segment.index += 1;
+            return self.advance_turn_segments(segment, offset + 1);
         }
         let Effect::WithScoredEnemy { key, effects, .. } = &skill.effects[offset] else {
             return Err("invalid target segment".into());
@@ -1679,17 +1644,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.apply_to_context_target(actor, (&skill.id).into(), i, 1, effects)?;
         }
         let from = offset + 1;
-        let next = skill
+        segment.offset = skill
             .next_target_segment(from)
             .unwrap_or(skill.effects.len());
-        self.advance_segments(
-            Segment {
-                offset: next,
-                index: index + 1,
-                ..segment
-            },
-            from,
-        )
+        segment.index += 1;
+        self.advance_segments(segment, from)
     }
 
     fn advance_segments(&mut self, mut segment: Segment, mut from: usize) -> Result<(), String> {
@@ -1789,12 +1748,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: UnitId,
         action: &'a Action,
-        slot: Option<ActionId>,
-        summon: Option<SummonId>,
+        source: CastSource,
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<bool, String> {
         let table = &self.units[actor.index()].spec.actions;
+        let slot = source.slot();
         if slot.is_some_and(|id| table.choices.selections[id.0].preparation.is_some()) {
             return Err("skill preparation cannot be cast".into());
         }
@@ -1824,32 +1783,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
-        let defer_primary = self.controlled_opening_pending
+        let defer_primary = mode == CastMode::UntargetedDeathRattle
+            || self.controlled_opening_pending
             || action.next_target_segment(0).is_some()
             || slot.is_some_and(|id| self.charge_sequence(actor, id).is_some());
-        let primary_target = if defer_primary || mode == CastMode::UntargetedDeathRattle {
+        let primary_target = if defer_primary {
             None
-        } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
+        } else if !matches!(mode, CastMode::Controlled(_)) {
             slot.and_then(|id| self.forced_action_primary(actor, id))
                 .or(primary_target)
         } else {
             primary_target
         };
         let assist = slot.is_some_and(|id| table.choices.assist == Some(id));
-        let (profile, event_name) = self.action_profiles.resolve(
-            action,
-            &self.units[actor.index()],
-            slot,
-            summon.map(|id| self.summons[id.0].declaration),
-        );
-        // The event uses the follow-up queue without becoming a character follow-up.
+        let (profile, event_name) = self.resolve_profile(actor, action, source);
         let active = ActiveAction {
             spent_sp: false,
             copy: CopyState::Original,
             actor,
-            by_summon: summon.is_some(),
+            source,
             profile,
-            slot,
             event_name,
             kind: action.kind,
             mode,
@@ -1857,7 +1810,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.bound_target = if defer_primary
-            || mode == CastMode::UntargetedDeathRattle
             || (mode.is_extra_skill() && primary_target.is_none())
             || (assist
                 && !slot.is_some_and(|id| {
@@ -1869,7 +1821,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary_target
         } else if let Some(id) = slot {
             self.bind_primary(actor, id, primary_target)?
-        } else if let Some((_, rule)) = summon
+        } else if let Some((_, rule)) = source
+            .summon()
             .and_then(|id| self.summons[id.0].designation)
             .filter(|(owner, _)| *owner == self.units[actor.index()].spec.rule_id)
         {
@@ -1881,8 +1834,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let mut trace_target = primary_target;
         if let Some(id) = slot.filter(|&id| {
-            summon.is_none()
-                && self.can_copy_action(actor, id, mode)
+            self.can_copy_action(actor, id, mode)
                 && self
                     .bound_target
                     .is_none_or(|i| self.is_primary_enemy(actor, i))
@@ -1904,7 +1856,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(false);
                 }
                 locked = self.bound_target;
-                self.start_cast(copy, None, locked)?;
+                self.start_cast(copy, locked)?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
@@ -1918,7 +1870,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 trace_target = self.bound_target;
             }
         }
-        self.start_cast(active, summon, trace_target)?;
+        self.start_cast(active, trace_target)?;
         Ok(true)
     }
 
@@ -1971,7 +1923,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn start_cast(
         &mut self,
         active: ActiveAction<'a>,
-        summon: Option<SummonId>,
         _primary_target: Option<UnitId>,
     ) -> Result<(), String> {
         let ActiveAction {
@@ -1979,6 +1930,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             definition: action,
             ..
         } = active;
+        let summon = active.source.summon();
         let mode = active.payment_mode();
         self.continue_turn = false;
         self.current_action = (!self.is_opening_event(actor)).then_some(active);

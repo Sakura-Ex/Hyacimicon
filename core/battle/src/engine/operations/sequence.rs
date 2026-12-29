@@ -60,10 +60,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.units[actor.index()].spec.actions.get(segment.action);
-        let selected = match choice {
-            Some(id) => id,
-            None => self.breath_skill(actor, rule),
-        };
+        let selected = choice.unwrap_or_else(|| self.breath_skill(actor, rule));
         let child = self.units[actor.index()].spec.actions.get(selected);
         self.combo_segment(actor, &skill.id, &child.effects)?;
         if selected == segment.action
@@ -112,7 +109,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    fn sequence_value(
+    pub(super) fn sequence_value(
         &self,
         actor: UnitId,
         id: crate::variables::VariableId,
@@ -123,44 +120,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .unwrap_or_default())
     }
 
-    pub(super) fn sequence_choices(
-        &self,
-        segment: Segment,
-        rule: BoundCharge<'a>,
-        legal: &mut Vec<Operation>,
-    ) -> Result<(), String> {
-        let actor = self.observed_actor_index(segment.actor);
-        legal.push(Operation {
-            actor,
-            action: rule.charge.0,
-        });
-        if self.sequence_value(segment.actor, rule.config.resource)? > 0. {
-            legal.push(Operation {
-                actor,
-                action: rule.release.0,
-            });
-        }
-        Ok(())
-    }
-
-    pub(in crate::engine) fn start_sequence(
+    /// 返回是否已接管这次施放。开场被取消时同样结束请求，避免回退到普通施放。
+    pub(in crate::engine) fn try_start_segments(
         &mut self,
         actor: UnitId,
         action: ActionId,
         mode: CastMode,
-    ) -> Result<(), String> {
+        primary: Option<UnitId>,
+    ) -> Result<bool, String> {
         let skill = self.units[actor.index()].spec.actions.get(action);
-        if !self.begin_action(actor, skill, Some(action), None, mode, None)? {
-            return Ok(());
-        }
-        self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
-        self.advance_sequence(Segment {
+        let combo = self.combo(actor, action);
+        let sequence = combo.is_some() || self.charge_sequence(actor, action).is_some();
+        let mut segment = Segment {
             actor,
             action,
             offset: 0,
             index: 1,
             turn: None,
-        })
+        };
+        if !sequence {
+            let Some(first) = skill.next_target_segment(0) else {
+                return Ok(false);
+            };
+            segment.offset = first;
+        }
+        let target = if combo.is_some() { primary } else { None };
+        if self.begin_action(actor, skill, CastSource::Slot(action), mode, target)? {
+            if !sequence {
+                self.advance_segments(segment, 0)?;
+            } else {
+                self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
+                if let Some(rule) = combo {
+                    self.advance_combo(segment, rule)?;
+                } else {
+                    self.advance_sequence(segment)?;
+                }
+            }
+        }
+        Ok(true)
     }
 
     pub(in crate::engine) fn resume_sequence(
@@ -211,16 +208,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let remaining = self.sequence_value(actor, rule.config.remaining)?;
         let energy = self.sequence_value(actor, rule.config.resource)?;
-        let index = match choice {
-            Some(index) => index,
-            None => {
-                if energy > 0. && energy >= f64::from(rule.config.release_at) {
-                    rule.release
-                } else {
-                    rule.charge
-                }
-            }
-        };
+        let index = choice.unwrap_or(
+            if energy > 0. && energy >= f64::from(rule.config.release_at) {
+                rule.release
+            } else {
+                rule.charge
+            },
+        );
         let child = self.units[actor.index()].spec.actions.get(index);
         self.apply_effects(actor, (&rule.config.ultimate).into(), &child.effects)?;
         if !self.units[actor.index()].alive() {
@@ -243,32 +237,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err(format!("sequence action {} consumed no resource", child.id));
         }
         Ok(())
-    }
-
-    /// 施放时完成一次扣费与目标绑定，所有子动作共用外层动作和攻击帧。
-    pub(in crate::engine) fn start_combo(
-        &mut self,
-        actor: UnitId,
-        action: ActionId,
-        mode: CastMode,
-        primary: Option<UnitId>,
-        rule: BoundCombo<'a>,
-    ) -> Result<(), String> {
-        let skill = self.units[actor.index()].spec.actions.get(action);
-        if !self.begin_action(actor, skill, Some(action), None, mode, primary)? {
-            return Ok(());
-        }
-        self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
-        self.advance_combo(
-            Segment {
-                actor,
-                action,
-                offset: 0,
-                index: 1,
-                turn: None,
-            },
-            rule,
-        )
     }
 
     /// 同一段的多次命中与扩散共用段号，完整攻击在外层动作收尾时通知一次。
