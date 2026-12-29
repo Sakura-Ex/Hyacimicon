@@ -535,3 +535,177 @@ fn vacated_position_is_checked_only_for_available_reserves() {
         .unwrap_err()
         .contains("unknown enemy reserve"));
 }
+
+#[test]
+fn created_enemy_inherits_natural_weaknesses_and_restores_the_outer_target() {
+    use battle_core::{elements::Element, expression::Expression};
+    let mut s = mixed_reserves(vec![]);
+    let implant = war_buff(&mut s, "temporary", &[]);
+    s.mechanics
+        .modifier_weaknesses
+        .insert("temporary".into(), vec![Element::Fire]);
+    s.mechanics.natural_weaknesses.extend([
+        (UnitId(1), vec![Element::Ice]),
+        (UnitId(4), vec![Element::Fire]),
+    ]);
+    war_buff(&mut s, "mark", &[]);
+    let create = Effect::SummonEnemyWith {
+        reserve: Some(0),
+        position: EnemyPlacement::First,
+        inherit: EnemyInheritance {
+            hp: true,
+            natural_weaknesses: true,
+        },
+        delay_ratio: 0.5,
+        on_created: vec![
+            Effect::AddModifier {
+                id: "mark".into(),
+                stacks: Expression::Constant { value: 1. },
+                target: Target::ContextTarget,
+            },
+            Effect::Conditional {
+                condition: Condition::All {
+                    conditions: vec![
+                        Condition::ContextTargetHasWeakness {
+                            element: Element::Ice,
+                        },
+                        Condition::HasModifier {
+                            id: "mark".into(),
+                            target: Target::ContextTarget,
+                        },
+                    ],
+                },
+                then_effects: vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 9.,
+                }],
+                else_effects: vec![],
+            },
+            Effect::Energy {
+                target: Target::ContextTarget,
+                amount: 13.,
+            },
+        ],
+    };
+    let owner = &mut s.waves[0][0];
+    owner.initial_hp = 700.;
+    owner.stats.max_hp = 1250.;
+    owner.actions[0].effects = vec![
+        implant,
+        Effect::WithTargets {
+            selection: TargetSelection::new(TargetSide::Opposing),
+            effects: vec![
+                create.clone(),
+                create,
+                Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 7.,
+                },
+            ],
+        },
+    ];
+    let result = simulate(&s, 7).unwrap();
+    let child = state(&result, UnitId(4));
+    close(child.hp, 700.);
+    close(child.max_hp, 1250.);
+    close(child.energy, 13.);
+    close(state(&result, UnitId(0)).energy, 7.);
+    let owner = state(&result, UnitId(1));
+    close(owner.energy, 9.);
+    assert!(owner
+        .weaknesses
+        .as_ref()
+        .unwrap()
+        .attached
+        .contains(&Element::Fire));
+    let weaknesses = child.weaknesses.as_ref().unwrap();
+    assert_eq!(weaknesses.natural, [Element::Ice].into());
+    assert!(weaknesses.attached.is_empty());
+}
+
+#[test]
+fn weakness_inheritance_requires_a_known_table_only_for_an_available_reserve() {
+    let mut s = mixed_reserves(vec![Effect::SummonEnemyWith {
+        reserve: None,
+        position: EnemyPlacement::Last,
+        inherit: EnemyInheritance {
+            natural_weaknesses: true,
+            ..Default::default()
+        },
+        delay_ratio: 1.,
+        on_created: vec![Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 5.,
+        }],
+    }]);
+    s.mechanics.queue_capacity = Some(2);
+    let full = simulate(&s, 7).unwrap();
+    close(state(&full, UnitId(1)).energy, 0.);
+    s.mechanics.queue_capacity = Some(3);
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("missing natural weaknesses for summoner"));
+    s.mechanics.natural_weaknesses.insert(UnitId(1), vec![]);
+    let result = simulate(&s, 7).unwrap();
+    assert!(state(&result, UnitId(4))
+        .weaknesses
+        .as_ref()
+        .unwrap()
+        .natural
+        .is_empty());
+    close(state(&result, UnitId(1)).energy, 5.);
+}
+
+#[test]
+fn enemy_summon_relation_filters_out_the_other_owners_reserve() {
+    let mut s = mixed_reserves(vec![
+        deploy(0, EnemyPlacement::First),
+        Effect::WithFilteredTargets {
+            selection: TargetSelection::new(TargetSide::Friendly),
+            condition: Condition::EnemySummonedBy {
+                summoner: Target::SelfUnit,
+                summon: Target::ContextTarget,
+            },
+            effects: vec![Effect::Energy {
+                target: Target::ContextTarget,
+                amount: 17.,
+            }],
+            empty_effects: vec![],
+        },
+    ]);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(2),
+        BattleEvent::BattleStart,
+        vec![call()],
+    ));
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, UnitId(4)).energy, 17.);
+    for id in [1, 2, 3] {
+        close(state(&result, UnitId(id)).energy, 0.);
+    }
+}
+
+#[test]
+fn creation_callback_resolves_the_new_life_of_a_reused_reserve() {
+    let mut s = reserve_scene();
+    s.waves[0][0].actions[0].effects = vec![Effect::SummonEnemyWith {
+        reserve: Some(0),
+        position: EnemyPlacement::Last,
+        inherit: EnemyInheritance::default(),
+        delay_ratio: 0.4,
+        on_created: vec![Effect::Conditional {
+            condition: Condition::EnemySummonedBy {
+                summoner: Target::SelfUnit,
+                summon: Target::ContextTarget,
+            },
+            then_effects: vec![Effect::Energy {
+                target: Target::ContextTarget,
+                amount: 23.,
+            }],
+            else_effects: vec![],
+        }],
+    }];
+    let result = simulate(&s, 7).unwrap();
+    assert!(!state(&result, UnitId(2)).alive);
+    close(state(&result, UnitId(3)).energy, 23.);
+}

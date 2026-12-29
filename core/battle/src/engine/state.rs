@@ -386,6 +386,8 @@ pub(super) struct CombatUnit<'a> {
     pub(super) form_owner: Option<UnitId>,
     pub(super) phase: u32,
     pub(super) toughness_basis: Option<f64>,
+    /// 自然弱点在入场时绑定到本人或召唤者的规则表，其他规则仍按本人读取。
+    pub(super) natural_weakness_source: UnitId,
     pub(super) secret_weakness: Option<(Element, bool)>,
     pub(super) max_toughness: Option<f64>,
     /// 入场或直接设定的速度，不含活动状态。
@@ -586,6 +588,7 @@ impl<'a> CombatUnit<'a> {
             converted_hp: 0.,
             phase: 1,
             toughness_basis: max_toughness,
+            natural_weakness_source: id,
             secret_weakness: None,
             max_toughness,
             occupied_hp: 0.,

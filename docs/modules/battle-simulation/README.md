@@ -482,6 +482,10 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 召唤单位首次入场使用预留编号，重召沿用忆灵的独立实例分配与监听重新绑定。继承生命和设置阵位、行动距离后派发 EnemyEntered。显式距离比例直接乘标准距离，入场前用该距离和基础速度检查等待时间是否有限。召唤不额外抽取随机入场延迟。待判定死亡、待转阶段或待复活的敌人仍占用阵位。共用生命的部位在入场事件前同步主体的可回复生命上限，随主体保留或释放阵位。部位单独复活时，在生命变化通知前同步主体的当前生命。部位单独退场后停止同步。死亡回调中，复活次数耗尽且没有后续阶段的敌人才会释放阵位。重召从首阶段技能表开始。挑战总权重按声明计算，同一预留编号仅首次击败计分。
 
+用 `Effect::SummonEnemyWith` 在入场后处理新单位。`reserve` 传 `Some(编号)` 选定预留位，传 `None` 选首个空位。`EnemyInheritance` 默认沿用预留单位的配置。开启 `hp` 复制当前生命和上限，开启 `natural_weaknesses` 用召唤者的自然弱点替换新实例的自然弱点。召唤者的自然弱点表可以为空，缺表时返回错误。临时植入、隐藏弱点和抗性各自独立。
+
+`EnemyEntered` 监听结束后执行 `on_created`，用 `Target::ContextTarget` 指向新实例，`Target::SelfUnit` 指向召唤者。预留位被占用或队列已满时跳过回调。筛选在场部下时，使用 `WithFilteredTargets` 和 `Condition::EnemySummonedBy { summoner: Target::SelfUnit, summon: Target::ContextTarget }`。重召仍按同一预留声明判断归属。见[继承、回调和关系测试](../../../core/battle/tests/effects/enemy_entry.rs)。
+
 ## 独立事件与状态选招
 
 `Mechanics::scheduled_events` 声明事件速度、阵营和效果。`ScheduleEvent` 按标准行动距离排期，同名事件复用一个轴位。到点消耗一次行动，发出独立来源的施放事件，在排期者上下文中执行效果。开场扣血回调可以排期。触发器用 `EventId::Axis` 和独立事件名匹配施放者。开场战斗事件与独立事件、传统召唤或已登记的计时轴重名时，建场返回错误。开始执行时消耗当前排期，保留动作和回调写入的新排期。未重排时回到待命状态，失去排期者时跳过。用 `delay: None` 取消。独立事件不占参战位置。

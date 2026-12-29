@@ -19,7 +19,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn natural_weaknesses(&self, owner: UnitId) -> Option<&[Element]> {
         self.rules()
             .natural_weaknesses
-            .get(&self.rule_id(owner))
+            .get(&self.units[owner].natural_weakness_source)
             .map(Vec::as_slice)
     }
     fn natural_mask(&self, owner: UnitId) -> u8 {
