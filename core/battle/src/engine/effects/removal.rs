@@ -191,7 +191,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn remove_instances(
         &mut self,
         actor: UnitId,
-        removal: Removal,
+        removal: Removal<'_>,
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<usize, String> {
@@ -207,7 +207,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn remove_instances_in(
         &mut self,
         actor: UnitId,
-        removal: Removal,
+        removal: Removal<'_>,
         summon: Option<SummonId>,
         recipients: Targets,
         batch: &mut StatusBatch,
@@ -219,7 +219,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut pending = Vec::new();
         let update_unit = !deferred && summon.is_none();
         let dispelled = update_unit
-            && matches!(removal, Removal::Dispelled(_) | Removal::DispelledGroup(_))
+            && matches!(removal, Removal::Dispelled(_))
             && self.listeners.observes(ModifierMoment::Dispelled.event());
         let report =
             dispelled || (update_unit && self.listeners.observes(ModifierMoment::Removed.event()));
@@ -232,18 +232,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let weakness_before = (self.trace && !self.rules().modifier_weaknesses.is_empty())
                 .then(|| self.attached_mask(recipient));
             let mut group = Removals::new(recipient);
-            let record = |m: &ModifierInstance<'_>| group.record(m, record_ids);
+            let mut record = |m: &ModifierInstance<'_>| group.record(m, record_ids);
             let (removed, tracks_hp) = match removal {
-                // 本地替换和到期在原件上登记，驱散登记时已排除共享镜像。
                 Removal::Local(reference)
                 | Removal::Expired(reference)
-                | Removal::Consumed(reference)
-                | Removal::Dispelled(reference) => {
+                | Removal::Consumed(reference) => {
                     reference.remove_from(self, recipient, summon, record)
                 }
-                Removal::DispelledGroup(key) => self
-                    .effect_modifiers(recipient, summon)
-                    .remove(key, None, record),
+                Removal::Dispelled(references) => {
+                    let mut count = 0;
+                    let mut hp = false;
+                    for reference in references {
+                        let (n, tracks_hp) =
+                            reference.remove_from(self, recipient, summon, &mut record);
+                        count += n;
+                        hp |= tracks_hp;
+                    }
+                    (count, hp)
+                }
                 Removal::BySource(key, source) => self
                     .effect_modifiers(recipient, summon)
                     .remove(key, source, record),

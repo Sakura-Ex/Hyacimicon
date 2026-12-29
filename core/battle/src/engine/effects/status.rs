@@ -72,13 +72,13 @@ impl ModifierOptions {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Removal {
+#[derive(Clone, Copy)]
+pub(super) enum Removal<'r> {
     BySource(ModifierId, Option<UnitId>),
     /// 本次治疗耗尽一份独立状态，按常规移除通知。
     Consumed(state::ModifierRef),
-    Dispelled(state::ModifierRef),
-    DispelledGroup(ModifierId),
+    /// 按名称驱散时，同一名称选中的旧实例一起结算。按实例驱散每次只传一份。
+    Dispelled(&'r [state::ModifierRef]),
     /// 单次施加后的寿命归零，立即同步共享实例、上限和移除回调。
     Expired(state::ModifierRef),
     Protection(ModifierId),

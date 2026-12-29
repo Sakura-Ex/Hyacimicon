@@ -327,9 +327,17 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
         order: DispelOrder<'_>,
     ) -> Result<usize, String> {
-        let mut selected: Entries<_> = Entries::Empty;
         let summon = self.modifier_summon(target);
         let book = self.modifier_book(recipient, summon);
+        let remove = |state: &mut Self, references: &[state::ModifierRef]| {
+            state.remove_instances(
+                actor,
+                Removal::Dispelled(references),
+                summon,
+                Targets::one(recipient),
+            )
+        };
+        let mut removed = 0;
         match order {
             DispelOrder::Latest {
                 category,
@@ -356,31 +364,30 @@ impl<F: DamageFormula> State<'_, F> {
                     .as_mut_slice()
                     .sort_unstable_by_key(|r| std::cmp::Reverse(r.serial()));
                 for &reference in candidates.iter().take(limit) {
-                    selected.push(Removal::Dispelled(reference));
+                    removed += remove(self, &[reference])?;
                 }
             }
             DispelOrder::Oldest { kind, count } => {
+                // 名额按首次出现的状态名分配。即使名额已满，后面仍可能有入选名字的独立实例。
+                let mut groups: Vec<(ModifierId, Entries<state::ModifierRef>)> = Vec::new();
                 for m in book
                     .instances
                     .iter()
                     .filter(|m| dispellable(m, kind, &self.modifier_index))
                 {
-                    let key = Removal::DispelledGroup(m.state.id);
-                    if selected.as_slice().contains(&key) {
-                        continue;
+                    let reference = state::ModifierRef::capture(recipient, summon, m);
+                    if let Some((_, group)) = groups.iter_mut().find(|(key, _)| *key == m.state.id)
+                    {
+                        group.push(reference);
+                    } else if count.is_none_or(|n| groups.len() < usize::from(n)) {
+                        groups.push((m.state.id, Entries::One(reference)));
                     }
-                    selected.push(key);
-                    if count.is_some_and(|n| selected.as_slice().len() == usize::from(n)) {
-                        break;
-                    }
+                }
+                for (_, group) in groups {
+                    removed += remove(self, group.as_slice())?;
                 }
             }
         }
-        let mut removed = 0;
-        for &removal in &selected {
-            removed += self.remove_instances(actor, removal, summon, Targets::one(recipient))?;
-        }
-        self.sync_speeds()?;
         Ok(removed)
     }
 }

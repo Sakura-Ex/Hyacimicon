@@ -181,6 +181,75 @@ fn dispel_counts_each_target_once_per_instance_and_overwrites_a_previous_result_
 }
 
 #[test]
+fn oldest_dispel_counts_names_and_removes_only_the_selected_installations() {
+    for replace in [false, true] {
+        let mut s = scene();
+        let mut mark = |id| {
+            timed_status(
+                &mut s,
+                id,
+                StatusKind::Debuff,
+                2,
+                &[],
+                None,
+                Target::AllEnemies,
+            )
+            .unwrap()
+        };
+        let first = mark("first");
+        let next = mark("next");
+        let spare = mark("spare");
+        let id = "cw/status/next";
+        s.mechanics
+            .modifier_definitions
+            .get_mut(id)
+            .unwrap()
+            .stack_mode = StackMode::Independent;
+        let mut recast = vec![];
+        if replace {
+            recast.push(Effect::RemoveModifier {
+                id: id.into(),
+                from_any_source: true,
+                target: Target::EventTarget,
+            });
+        }
+        recast.push(next.clone());
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(UnitId(0), BattleEvent::ModifierDispelled, recast)
+        });
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::ModifierDispelled,
+            vec![count(1.)],
+        ));
+        // 第二个名字有两份旧实例，末尾那份仍在本次额度内。第三个名字和回调补的实例都保留。
+        s.allies[0].actions = vec![action(
+            "clean",
+            vec![
+                first,
+                next.clone(),
+                spare,
+                next,
+                Effect::Dispel {
+                    target: Target::AllEnemies,
+                    count: Some(2),
+                    kind: StatusKind::Debuff,
+                },
+            ],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let kept: Vec<_> = state(&r, UnitId(1))
+            .modifiers
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(kept, ["cw/status/spare", id]);
+        close(state(&r, UnitId(0)).energy, if replace { 1. } else { 3. });
+    }
+}
+
+#[test]
 fn dispel_skips_a_replaced_candidate_and_counts_only_its_own_removals() {
     let mut s = scene();
     let first = timed_status(
