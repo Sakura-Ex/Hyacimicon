@@ -296,3 +296,53 @@ fn a_reserve_borrows_its_summoners_stats_only_while_the_owner_lives() {
         close(state(&result, FOE).energy, if keep_owner { 1. } else { 0. });
     }
 }
+
+#[test]
+fn a_live_binding_lost_during_damage_preview_cancels_the_hit() {
+    let direct = Effect::ElementalDamageBy {
+        panel: Target::ContextTarget,
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 1. },
+        flat: Expression::Constant { value: 0. },
+        element: WIND,
+        attack_type: AttackType::Direct,
+        can_crit: true,
+        target: Target::AbilityTarget,
+    };
+    let extra = Effect::AdditionalBreakDamageBy {
+        attacker: Target::SelfUnit,
+        panel: Target::ContextTarget,
+        element: Element::Fire,
+        ratio: Expression::Constant { value: 1. },
+        break_damage: BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        },
+        target: Target::AllEnemies,
+    };
+    for (source, hit) in [
+        (CASTER, direct),
+        (CASTER, addition(Target::SelfUnit, Target::ContextTarget)),
+        (PARTNER, addition(Target::ContextTarget, Target::SelfUnit)),
+        (CASTER, extra),
+    ] {
+        let mut s = pair(vec![partner(vec![hit])]);
+        s.waves[0][0].stats.toughness_broken = false;
+        s.mechanics.toughness.insert(FOE, 20.);
+        s.mechanics.max_toughness.insert(FOE, 20.);
+        s.mechanics.triggers.push(Trigger {
+            subject: Some(source.into()),
+            uses: 1,
+            ..Trigger::new(
+                PARTNER,
+                BattleEvent::BeforeDamage,
+                vec![damage(1001., Target::SelfUnit)],
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, PARTNER).hp, 0.);
+        close(state(&r, FOE).hp, 1000.);
+        close(state(&r, CASTER).energy, 0.);
+    }
+}

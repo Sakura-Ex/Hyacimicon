@@ -456,7 +456,7 @@ impl<F: DamageFormula> State<'_, F> {
             ratio,
             "additional break damage ratio must be finite and non-negative",
         )?;
-        if ratio == 0. {
+        if ratio == 0. || !source.available(self) {
             return Ok(());
         }
         profile.validate(element.name())?;
@@ -470,6 +470,7 @@ impl<F: DamageFormula> State<'_, F> {
                 )
             })?;
         if !self.before_damage_roll(actor, victim, action, DamagePreview::Break)?
+            || !source.available(self)
             || (self.is_linked_actor(actor) && !self.can_act(actor))
         {
             return Ok(());

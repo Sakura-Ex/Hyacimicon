@@ -15,11 +15,30 @@ pub(super) enum DamagePreview {
     Break,
 }
 
+/// 只复查任务明确绑定的存活单位。普通伤害保留原有的亡语、反伤等出手资格。
+#[derive(Clone, Copy)]
+pub(super) enum LiveBinding {
+    Implicit,
+    Panel,
+    Both,
+}
+
 /// 攻击者决定命中、来源标记和随机流。借用面板时单独指定属性与装备的持有者。
 #[derive(Clone, Copy)]
 pub(super) struct DamageSource {
     pub(super) actor: super::UnitId,
     pub(super) panel: super::UnitId,
+    pub(super) binding: LiveBinding,
+}
+
+impl DamageSource {
+    pub(super) fn available<F: DamageFormula>(self, state: &super::State<'_, F>) -> bool {
+        match self.binding {
+            LiveBinding::Implicit => true,
+            LiveBinding::Panel => state.units[self.panel].alive(),
+            LiveBinding::Both => state.units[self.actor].alive() && state.units[self.panel].alive(),
+        }
+    }
 }
 
 impl From<super::UnitId> for DamageSource {
@@ -27,6 +46,7 @@ impl From<super::UnitId> for DamageSource {
         Self {
             actor,
             panel: actor,
+            binding: LiveBinding::Implicit,
         }
     }
 }

@@ -780,6 +780,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let source = combat::DamageSource {
                     actor: attacker,
                     panel,
+                    binding: combat::LiveBinding::Panel,
                 };
                 self.elation_hit(source, action, element, hit, target)?;
             }
@@ -1235,7 +1236,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     _ => (FinalFormulaType::Default, false),
                 };
                 hits::validate_elemental_attack(attack_type)?;
-                let panel = if let ElementalDamageBy { panel, .. } = *effect {
+                let source = if let ElementalDamageBy { panel, .. } = *effect {
                     let Some(unit) = self.effect_values(actor, action).condition_unit(
                         actor,
                         &panel,
@@ -1244,19 +1245,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     else {
                         return Ok(());
                     };
-                    unit
+                    combat::DamageSource {
+                        actor,
+                        panel: unit,
+                        binding: combat::LiveBinding::Panel,
+                    }
                 } else {
-                    actor
+                    actor.into()
                 };
-                if !self.ensure_attack(actor, action)?
-                    || (matches!(effect, ElementalDamageBy { .. }) && !self.units[panel].alive())
-                {
+                if !self.ensure_attack(actor, action)? || !source.available(self) {
                     return Ok(());
                 }
                 let (ratio, flat) = self
                     .effect_values(actor, action)
                     .damage_coefficients(actor, ratio, flat)?;
-                let base = self.scaled_damage_base(panel, scale, ratio, flat)?;
+                let base = self.scaled_damage_base(source.panel, scale, ratio, flat)?;
                 let element = self.resolve_hit_element(actor, actor, action, element)?;
                 let roll = DamageRoll::formula(formula, can_crit);
                 let sequence = if nonlethal {
@@ -1265,13 +1268,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     DamageSequence::Attack(target, 1)
                 };
                 self.with_damage_element(actor, action, element, attack_type, |state| {
-                    state.damage_hits(
-                        combat::DamageSource { actor, panel },
-                        action,
-                        base,
-                        roll,
-                        sequence,
-                    )
+                    state.damage_hits(source, action, base, roll, sequence)
                 })?;
             }
             DynamicDamage {

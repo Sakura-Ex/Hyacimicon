@@ -25,7 +25,7 @@ impl HitValues {
         state: &State<'_, F>,
         node: &Expression,
     ) -> Result<f64, String> {
-        let combat::DamageSource { actor, panel } = self.source;
+        let combat::DamageSource { actor, panel, .. } = self.source;
         match node {
             // 属性转化走普通表达式入口，不能回读命中加成。沿用属性自身的循环检查。
             Expression::Attribute { stat, .. } => match stat {

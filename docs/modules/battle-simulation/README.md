@@ -540,6 +540,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 4.8.0 的部件技能可在施放时借用召唤者面板。用 `Target::EnemySummoner` 取本波仍存活的直接召唤者。将它传给 `ElementalDamageBy.panel` 时，面板取自召唤者，倍率变量、命中和伤害归属仍跟随部件。召唤者已倒下时跳过这一击。附伤和额外击破可用 `AdditionalDamageBy`、`AdditionalBreakDamageBy` 分别指定出手者和面板。
 
+按当前模拟约定，逐个目标结算伤害时，`BeforeDamage` 回调可能使绑定的单位退场。普通借用与欢愉借用复查面板提供者，指定出手者的附伤与额外击破同时复查双方。失效时跳过该击，保留此前已结算的命中。参见[伤害来源测试](../../../core/battle/tests/effects/damage_resolved/sources.rs)。实机的取消时点待核。
+
 在复合条件内用 `Condition::ActionName` 匹配正在施放的完整动作。只想监听特定技能事件时用 `Trigger::action`。单段伤害的名字由场景分配编号，用 `WithDamageTag` 包住伤害，回调中用 `Condition::DamageTag` 识别本击。回调另发的伤害默认不继承该标记。见[面板和技能名测试](../../../core/battle/tests/effects/damage_resolved/sources.rs)与[命中标记测试](../../../core/battle/tests/effects/damage_resolved/tags.rs)。
 
 ## 独立事件与状态选招

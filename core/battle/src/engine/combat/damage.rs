@@ -364,7 +364,7 @@ impl<F: DamageFormula> State<'_, F> {
             DamageSequence::LinkedAdditional(_) => (Target::ContextTarget, 1, true),
         };
 
-        let DamageSource { actor, panel } = source;
+        let DamageSource { actor, panel, .. } = source;
         let linked = self.is_linked_actor(actor);
         let factor = if standard && self.units[actor].ally && !self.is_opening_event(actor) {
             self.rules().ally_damage_factor
@@ -396,7 +396,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             for victim in victims {
                 self.recheck_damage_batch(batch);
-                if linked && !self.can_act(actor) {
+                if (linked && !self.can_act(actor)) || !source.available(self) {
                     break;
                 }
                 // An earlier recipient's callbacks can remove a later AoE target.
@@ -415,10 +415,12 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     DamagePreview::Attack(attack_type)
                 };
-                if !self.before_damage_roll(actor, victim, action, preview)? {
+                if !source.available(self)
+                    || !self.before_damage_roll(actor, victim, action, preview)?
+                {
                     continue;
                 }
-                if linked && !self.can_act(actor) {
+                if (linked && !self.can_act(actor)) || !source.available(self) {
                     break;
                 }
                 let mut origin = if additional {
@@ -993,7 +995,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<f64, String> {
         use super::BreakPhase;
         let source = source.into();
-        let DamageSource { actor, panel } = source;
+        let DamageSource { actor, panel, .. } = source;
         let state::BreakPart {
             element,
             base,

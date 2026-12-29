@@ -158,6 +158,9 @@ impl<F: DamageFormula> State<'_, F> {
             AttackType::Elation,
             |state| {
                 for (index, victim) in victims.enumerate() {
+                    if !source.available(state) {
+                        break;
+                    }
                     if state.can_hit(victim) {
                         let frame = state.target_scope(state.bound_target, index + 1);
                         state.with_target_scope(victim, frame, |state| {
@@ -215,7 +218,11 @@ impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
         let Some(panel) = self.condition_unit(caster, &panel, "damage panel")? else {
             return Ok(None);
         };
-        Ok(Some(combat::DamageSource { actor, panel }))
+        Ok(Some(combat::DamageSource {
+            actor,
+            panel,
+            binding: combat::LiveBinding::Both,
+        }))
     }
 
     pub(super) fn damage_coefficients(
