@@ -131,6 +131,49 @@ fn phase_and_wave_changes_supply_targets_before_the_next_performer() {
 }
 
 #[test]
+fn wave_entry_waits_for_action_end_and_resumes_only_the_remaining_performer() {
+    let mut s = two_casts();
+    let next = s.waves[0].pop().unwrap();
+    s.waves.push(vec![next]);
+    // 首击清场。余段仍属于第一波，结算收益和动作结束监听后才换波。
+    let first = &mut s.allies[0].actions[1];
+    first.effects.push(damage(90., Target::AllEnemies));
+    first.energy_gain = 3.;
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(HOLDER.into()),
+        uses: 1,
+        ..Trigger::new(
+            HOLDER,
+            BattleEvent::ActionEnd,
+            vec![
+                Effect::Energy {
+                    amount: 5.,
+                    target: Target::SelfUnit,
+                },
+                request_performance(Target::SelfUnit),
+            ],
+        )
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::WaveStart,
+        vec![record(
+            "entry_energy",
+            Expression::TargetEnergy {
+                target: Target::SelfUnit,
+            },
+        )],
+    ));
+
+    for result in without_ultimates(&s) {
+        close(read(&result, "entry_energy"), 8.);
+        // 旧波次结尾申请的独立欢愉技已撤销。原时刻的下一人仍按原额度施放。
+        assert_eq!(result.actions, 1);
+        close(state(&result, UnitId(3)).hp, 930.);
+    }
+}
+
+#[test]
 fn death_rattles_wait_for_the_next_performer_while_an_enemy_survives() {
     let mut s = two_casts();
     s.allies[1].initial_hp = 5.;
