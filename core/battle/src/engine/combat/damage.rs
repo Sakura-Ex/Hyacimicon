@@ -377,7 +377,7 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             let segment = !additional && self.begin_segment();
-            let mut victims = self.targets(actor, action, target)?;
+            let mut victims = self.impact_targets(actor, action, target)?;
             let guard = if additional {
                 None
             } else {

@@ -567,7 +567,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             Target::EventTarget,
                         )
                     };
-                    let targets = self.targets(actor, action, target)?;
+                    let targets = self.impact_targets(actor, action, target)?;
                     self.resolve_true_damage_targets(source, action, targets, amount)?;
                 }
             }
@@ -680,7 +680,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             SplitElationDamage { element, ratio } => {
                 check_nonnegative(ratio, "invalid split elation ratio")?;
                 if self.ensure_attack(actor, action)? {
-                    let count = self.targets(actor, action, Target::AllEnemies)?.count();
+                    let count = self
+                        .impact_targets(actor, action, Target::AllEnemies)?
+                        .count();
                     if count > 0 {
                         let hit = ElationHit::Attack(ratio / count as f64);
                         self.elation_hit(actor, action, element, hit, Target::AllEnemies)?;
@@ -787,7 +789,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 };
                 check_nonnegative(ratio, "invalid moment share")?;
-                let mut targets = self.targets(actor, action, Target::AllEnemies)?;
+                let mut targets = self.impact_targets(actor, action, Target::AllEnemies)?;
                 let count = targets.as_mut_slice().len();
                 if let Some(share) = AhaMoment::split_damage(total, ratio, count) {
                     let amount = finite(share, "moment share")?;
@@ -917,6 +919,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err("dispel requires a positive count".into());
                 }
                 for recipient in self.targets(actor, action, target)? {
+                    if !self.units[recipient].alive() {
+                        continue;
+                    }
                     self.dispel(
                         actor,
                         recipient,
@@ -953,7 +958,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if limit > 0 {
                     let order = control::DispelOrder::Latest { limit, any_of };
                     for recipient in self.dispel_targets(actor, action, target, include_defeated)? {
-                        removed += self.dispel(actor, recipient, target, kind, order)?;
+                        if include_defeated || self.units[recipient].alive() {
+                            removed += self.dispel(actor, recipient, target, kind, order)?;
+                        }
                     }
                 }
                 if let Some(key) = count_key {
@@ -1364,7 +1371,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         EnemyTargetSelection::All => Target::AllEnemies,
                         EnemyTargetSelection::RandomUniform => Target::EnemyRandomUniform,
                     };
-                    self.targets(actor, action, selector)?
+                    self.impact_targets(actor, action, selector)?
                 } else {
                     self.attack_recipients(actor, effect)?
                         .iter()

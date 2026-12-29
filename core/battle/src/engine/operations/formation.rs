@@ -209,7 +209,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if target == Target::AbilityTarget && self.bound_target.is_none() {
                     continue;
                 }
-                self.targets(actor, action, target)?
+                self.impact_targets(actor, action, target)?
             } else {
                 continue;
             };

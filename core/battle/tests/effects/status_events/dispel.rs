@@ -395,3 +395,61 @@ fn latest_uses_instance_age_after_replacement_or_stack_gain() {
         assert_eq!(marks[0].id, kept);
     }
 }
+
+#[test]
+fn ordinary_status_effects_skip_pending_deaths_in_either_position() {
+    for hp in [[5., 1000.], [1000., 5.], [5., 5.]] {
+        let mut s = scene();
+        s.waves[0].push(unit(UnitId(2), 1.));
+        for (enemy, health) in s.waves[0].iter_mut().zip(hp) {
+            enemy.initial_hp = health;
+        }
+        let target = Target::AllEnemies;
+        let mark = timed_status(&mut s, "mark", StatusKind::Debuff, 2, &[], None, target).unwrap();
+        let reapply = Effect::ApplyModifier {
+            id: "cw/status/mark".into(),
+            target,
+            stacks: Expression::Constant { value: 1. },
+            options: Box::new(ModifierOptions {
+                on_success: vec![count(1.)],
+                on_failure: vec![count(10.)],
+                ..Default::default()
+            }),
+        };
+        s.allies[0].actions = vec![action(
+            "clean",
+            vec![
+                mark,
+                Effect::DeferDeathSettlement {
+                    effects: vec![damage(10., target), matching(target), reapply],
+                },
+            ],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let alive = hp.into_iter().filter(|&x| x > 10.).count() as f64;
+        close(removed(&r, UnitId(0)), alive);
+        close(state(&r, UnitId(0)).energy, alive);
+    }
+}
+
+#[test]
+fn dispel_rechecks_the_next_target_after_removal_listeners() {
+    let mut s = scene();
+    s.waves[0].push(unit(UnitId(2), 1.));
+    s.waves[0][1].initial_hp = 5.;
+    let target = Target::AllEnemies;
+    let mark = timed_status(&mut s, "mark", StatusKind::Debuff, 2, &[], None, target).unwrap();
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::ModifierRemoved,
+            vec![damage(10., Target::EnemyLowestHp)],
+        )
+    });
+    s.allies[0].actions = vec![action("clean", vec![mark, matching(target)])];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(2)).hp, 0.);
+    close(removed(&r, UnitId(0)), 1.);
+}

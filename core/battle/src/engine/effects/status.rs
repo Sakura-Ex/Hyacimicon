@@ -398,7 +398,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             // 前一名接收者的回调可能收回后续忆灵。名单光环仍覆盖倒下的参战角色。
             let roster_member = includes_roster && recipient.index() < self.input.allies.len();
-            if index > 0 && !roster_member && !self.units[recipient].alive() {
+            let keeps_self = target == Target::SelfUnit && self.keeps_self_state(caster);
+            if !roster_member && !keeps_self && !self.units[recipient].alive() {
                 continue;
             }
             let run = |state: &mut Self, effects: &[Effect]| {

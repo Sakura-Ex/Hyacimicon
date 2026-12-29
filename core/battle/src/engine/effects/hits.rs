@@ -35,7 +35,7 @@ impl<F: DamageFormula> State<'_, F> {
         nonlethal: bool,
         target: Target,
     ) -> Result<(), String> {
-        let mut victims = self.targets(actor, action, target)?;
+        let mut victims = self.impact_targets(actor, action, target)?;
         let mut batch = self.damage_batch(victims.as_mut_slice());
         self.for_each_active(actor, victims, |state, victim| {
             if state.can_hit(victim) {
@@ -72,7 +72,7 @@ impl<F: DamageFormula> State<'_, F> {
         let opened = self.begin_segment();
         let context = state::DamageContext::new(None, AttackType::TrueDamage);
         self.with_damage_context(context, |state| {
-            let mut victims = state.targets(actor, action, target)?;
+            let mut victims = state.impact_targets(actor, action, target)?;
             state.before_attack_hits(actor, action, victims.as_mut_slice())?;
             let guard = state.guard_candidate(actor, target, victims.as_mut_slice());
             for victim in victims {
@@ -418,7 +418,7 @@ impl<F: DamageFormula> State<'_, F> {
         hit_index: usize,
         run: impl Fn(&mut Self, &mut combat::DamageBatch) -> Result<(), String>,
     ) -> Result<(), String> {
-        let mut victims = self.targets(actor, action, target)?;
+        let mut victims = self.impact_targets(actor, action, target)?;
         // 命中前监听可重选后续效果的目标。本段的主目标与受击名单一起固定。
         let primary = self.bound_target;
         let saved = self.attack.guard_candidate;

@@ -64,7 +64,12 @@ impl<F: DamageFormula> State<'_, F> {
         if !(0.0..=1.0).contains(&fraction) {
             return Err("invalid HP fraction".into());
         }
-        for recipient in self.state_targets(actor, action, target)? {
+        let targets = if target == Target::SelfUnit {
+            self.state_targets(actor, action, target)?
+        } else {
+            self.impact_targets(actor, action, target)?
+        };
+        for recipient in targets {
             let recipient = self.hp_recipient(recipient);
             let unit = &self.units[recipient];
             let hp = (unit.health.max_hp * fraction).min(unit.health.recoverable_hp_cap);

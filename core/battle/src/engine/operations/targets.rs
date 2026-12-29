@@ -249,13 +249,34 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
-    // 将单目标分支内联到效果循环，避免反复搬运短名单。多目标和抽取分别处理。
     #[inline(always)]
     pub(in crate::engine) fn targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         target: Target,
+    ) -> Result<Targets, String> {
+        self.resolve_targets(actor, action, target, false)
+    }
+
+    /// 直接命中和同段生命结算可以继续使用归零的落点，重新随机选择仍只抽存活者。
+    #[inline(always)]
+    pub(in crate::engine) fn impact_targets(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<Targets, String> {
+        self.resolve_targets(actor, action, target, self.deferred_deaths.is_some())
+    }
+
+    #[inline(always)]
+    fn resolve_targets(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+        allow_pending: bool,
     ) -> Result<Targets, String> {
         self.bind_effect_primary(actor, action, target)?;
         let side = self.units[actor].ally;
@@ -271,9 +292,10 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err("context target used outside a retarget scope".into())
             }
             Target::AbilityTarget | Target::AbilityTargetMemosprite => {
-                let bound = self
-                    .bound_target
-                    .filter(|&i| self.can_use_bound_target(actor, action, i));
+                let bound = self.bound_target.filter(|&i| {
+                    (allow_pending || self.units[i].alive())
+                        && self.can_use_bound_target(actor, action, i)
+                });
                 if target == Target::AbilityTarget {
                     bound
                 } else {
@@ -301,7 +323,7 @@ impl<F: DamageFormula> State<'_, F> {
             Target::AllAllies | Target::AllEnemies => {
                 let ally = side == (target == Target::AllAllies);
                 let query = self.active_targets(actor);
-                if target == Target::AllEnemies && self.deferred_deaths.is_some() {
+                if allow_pending && target == Target::AllEnemies {
                     return Ok(self.by_formation(
                         self.field
                             .side(ally)
@@ -315,7 +337,7 @@ impl<F: DamageFormula> State<'_, F> {
             _ => super::ValueContext::Query(self)
                 .unit_binding(actor, target, Some("effect"))?
                 .filter(|&i| {
-                    if target == Target::ContextTarget {
+                    if allow_pending && target == Target::ContextTarget {
                         self.can_hit(i)
                     } else {
                         self.units[i].alive()
