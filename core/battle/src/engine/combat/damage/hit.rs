@@ -71,13 +71,15 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
                 let stacks = instance.state.stacks;
-                let value = self.hit_value(
+                let hit = operations::HitValues {
                     source,
                     victim,
                     stacks,
-                    input.base_break_effect,
-                    &change.value,
-                )? * f64::from(stacks);
+                    base_break_effect: input.base_break_effect,
+                };
+                let value = operations::ValueContext::Hit(self, hit)
+                    .evaluate(source.actor, &change.value)?
+                    * f64::from(stacks);
                 match stat {
                     HitStat::DefenseIgnore => result.defense_ignore += value,
                     HitStat::Damage => result.damage += value,

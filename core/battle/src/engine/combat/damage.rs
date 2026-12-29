@@ -477,7 +477,12 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let direct = !additional && self.event_depth == 0;
                 let record = action.action().filter(|_| direct).and_then(|id| {
-                    self.character_before_hit(actor, id, &mut attacker.damage_bonus)
+                    self.companions.before_hit(
+                        actor,
+                        id,
+                        || self.axes[self.primary(actor)].speed,
+                        &mut attacker.damage_bonus,
+                    )
                 });
                 if can_crit {
                     attacker.crit_rate = self.total(panel, Attribute::CritRate)?;

@@ -39,7 +39,7 @@ impl<F: DamageFormula> State<'_, F> {
         if matches!(source, Source::Axis(_)) {
             match event {
                 BattleEvent::ActionStart => self.companions.before(None, false),
-                BattleEvent::ActionEnd => self.character_end(None)?,
+                BattleEvent::ActionEnd => self.companions.after_action(),
                 _ => {}
             }
         }

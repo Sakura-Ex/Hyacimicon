@@ -10,7 +10,7 @@ mod sequence;
 mod targets;
 pub(super) use targets::{EnemyTargets, Targets};
 mod values;
-pub(super) use values::ValueContext;
+pub(super) use values::{HitValues, ValueContext};
 
 use super::observation::DecisionBuffers;
 use super::state::TargetPolicy;
@@ -1826,7 +1826,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.change_energy(actor, actor, origin, action.energy_gain, source)?;
             }
         }
-        self.character_end(Some((actor, action, summon.is_none())))?;
+        self.character_end(actor, action, summon.is_none())?;
         self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(origin))?;
         trace!(
             self,

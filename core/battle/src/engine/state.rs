@@ -890,7 +890,7 @@ pub(super) struct Opening<'a, F> {
     axes: Vec<Axis>,
     timeline: Timeline,
     control: Option<(UnitId, operations::ControlActions<'a>)>,
-    companions: super::companions::Links,
+    companions: Links,
     element_profiles: Cow<'a, ElementProfiles>,
     form_actions: super::runtime::FormActions,
     action_profiles: Arc<operations::ActionProfiles>,
@@ -913,7 +913,7 @@ pub(super) struct State<'a, F> {
     phase_actions: Option<PhaseActions<'a>>,
     pub(super) form_actions: super::runtime::FormActions,
     pub(super) defeated_enemies: u32,
-    pub(super) companions: super::companions::Links,
+    pub(super) companions: Links,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) builtin_keys: &'static crate::variables::BuiltinKeys,

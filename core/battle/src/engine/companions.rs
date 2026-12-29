@@ -1,7 +1,6 @@
 //! 只提供忆灵联动所需的战斗操作。联动状态随会话分支复制。
 use super::*;
-pub(super) use crate::model::links::Links;
-use crate::model::links::{Battle, Event};
+use crate::model::links::Battle;
 use crate::variables::ValueKey;
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
@@ -139,9 +138,6 @@ impl<F: DamageFormula> State<'_, F> {
             );
         }
     }
-    pub(super) fn linked_event(&mut self, actor: UnitId, event: LinkSignal) -> Result<(), String> {
-        Links::dispatch(self, Event::Signal(actor, event))
-    }
     pub(super) fn companion_target(&self, actor: UnitId, action: &Action) -> Option<UnitId> {
         self.companions
             .preferred(actor, &action.id)
@@ -152,60 +148,5 @@ impl<F: DamageFormula> State<'_, F> {
             let u = &self.units[i];
             (u.hp, u.health.max_hp)
         })
-    }
-    pub(super) fn character_sprite_enter(&mut self, owner: UnitId, actor: UnitId) {
-        Links::enter(self, owner, actor);
-    }
-    pub(super) fn character_sprite_exit(&mut self, actor: UnitId) -> Result<(), String> {
-        Links::dispatch(self, Event::Exit(actor))
-    }
-    pub(super) fn companion_cast(&mut self, actor: UnitId, a: &Action) -> Result<(), String> {
-        Links::dispatch(self, Event::Cast(actor, a))
-    }
-    pub(super) fn companion_attribute(&self, i: UnitId, stat: Attribute) -> f64 {
-        self.companions.attribute(
-            i,
-            stat,
-            |owner| self.units[owner].alive(),
-            |owner| self.base_speed(owner),
-            |actor| self.axes[self.primary(actor)].speed,
-        )
-    }
-    pub(super) fn character_attack_start(&mut self, actor: UnitId, action: &str) {
-        if self.event_depth == 0 {
-            self.companions
-                .attack_start(actor, action, self.bound_target);
-        }
-    }
-    pub(super) fn character_attack_group_end(
-        &mut self,
-        actor: UnitId,
-        action: &str,
-    ) -> Result<(), String> {
-        if self.event_depth != 0 {
-            return Ok(());
-        }
-        Links::dispatch(self, Event::GroupEnd(actor, action))
-    }
-    pub(super) fn character_before_hit(
-        &self,
-        actor: UnitId,
-        action: &str,
-        bonus: &mut f64,
-    ) -> Option<usize> {
-        self.companions.before_hit(
-            actor,
-            action,
-            || self.axes[self.primary(actor)].speed,
-            bonus,
-        )
-    }
-    pub(super) fn companion_end(
-        &mut self,
-        actor: UnitId,
-        a: &Action,
-        unit: bool,
-    ) -> Result<(), String> {
-        Links::dispatch(self, Event::End(actor, a, unit))
     }
 }

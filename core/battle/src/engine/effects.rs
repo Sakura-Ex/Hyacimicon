@@ -773,7 +773,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.set_phase_threshold(key, threshold)?
             }
             SetSharedPhase { ref key, active } => self.set_shared_phase(key, active)?,
-            Linked { event } => self.linked_event(actor, event)?,
+            Linked { event } => Links::dispatch(self, LinkEvent::Signal(actor, event))?,
             SummonEnemy {
                 nearest_end,
                 inherit_hp,

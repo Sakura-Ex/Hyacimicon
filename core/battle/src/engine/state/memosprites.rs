@@ -430,7 +430,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             });
         }
         self.sync_sprite_hp(owner);
-        self.character_sprite_enter(owner, actor);
+        Links::enter(self, owner, actor);
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);
         }
@@ -473,7 +473,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.status_links.is_empty() {
             self.unbind_status_links(actor)?;
         }
-        self.character_sprite_exit(actor)?;
+        Links::dispatch(self, LinkEvent::Exit(actor))?;
         self.dispatch_memosprite(BattleEvent::MemospriteExit, actor, owner_id)
     }
 

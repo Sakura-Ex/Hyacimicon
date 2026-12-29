@@ -9,7 +9,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut bonus = if self.companions.is_empty() {
             0.
         } else {
-            self.companion_attribute(actor, stat)
+            self.companions.attribute(
+                actor,
+                stat,
+                |owner| self.units[owner].alive(),
+                |owner| self.base_speed(owner),
+                |i| self.axes[self.primary(i)].speed,
+            )
         };
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
@@ -145,30 +151,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let origin = (&action.id).into();
             self.performer_event(actor, origin, Cast(action.kind))?;
             self.unit_event(Some(origin), Cast(action.kind), Some(actor))?;
-        }
-        if !self.companions.is_empty() && self.current_summon.is_none() {
-            self.companion_cast(actor, action)?;
+            if !self.companions.is_empty() {
+                Links::dispatch(self, LinkEvent::Cast(actor, action))?;
+            }
         }
         Ok(())
     }
 
     pub(super) fn character_end(
         &mut self,
-        cast: Option<(UnitId, &Action, bool)>,
+        actor: UnitId,
+        action: &Action,
+        unit: bool,
     ) -> Result<(), String> {
-        if let Some((actor, action, unit)) = cast {
-            if unit && action.kind == ActionKind::Ultimate {
-                self.enter_form(actor, &action.id)?;
+        if unit && action.kind == ActionKind::Ultimate {
+            self.enter_form(actor, &action.id)?;
+        }
+        Links::dispatch(self, LinkEvent::End(actor, action, unit))?;
+        if unit {
+            self.performer_event(actor, (&action.id).into(), ActionEnd(action.kind))?;
+            if !self.rules().currency_wars.is_empty() {
+                self.try_currency_wars_combo(actor, action)?;
             }
-            self.companion_end(actor, action, unit)?;
-            if unit {
-                self.performer_event(actor, (&action.id).into(), ActionEnd(action.kind))?;
-                if !self.rules().currency_wars.is_empty() {
-                    self.try_currency_wars_combo(actor, action)?;
-                }
-            }
-        } else {
-            self.companions.after_action();
         }
         Ok(())
     }

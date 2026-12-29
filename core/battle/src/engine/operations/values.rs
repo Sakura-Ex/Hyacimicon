@@ -4,14 +4,14 @@ use crate::expression::{Expression, HitValue};
 
 /// 逐击绑定，不借用外层事件、动作主目标或临时选人结果。
 #[derive(Clone, Copy)]
-pub(in crate::engine) struct HitContext {
-    source: combat::DamageSource,
+pub(in crate::engine) struct HitValues {
+    pub(in crate::engine) source: combat::DamageSource,
     pub(in crate::engine) victim: UnitId,
-    stacks: u32,
-    base_break_effect: f64,
+    pub(in crate::engine) stacks: u32,
+    pub(in crate::engine) base_break_effect: f64,
 }
 
-impl HitContext {
+impl HitValues {
     pub(in crate::engine) fn unit(self, target: Target) -> Result<UnitId, String> {
         match target {
             Target::SelfUnit => Ok(self.source.actor),
@@ -68,7 +68,7 @@ impl HitContext {
 pub(in crate::engine) enum ValueContext<'s, 'a, F> {
     Query(&'s State<'a, F>),
     Opening(&'s mut State<'a, F>, UnitId, EffectOrigin<'s>),
-    Hit(&'s State<'a, F>, HitContext),
+    Hit(&'s State<'a, F>, HitValues),
 }
 
 impl<'a, F> std::ops::Deref for ValueContext<'_, 'a, F> {
@@ -83,23 +83,6 @@ impl<'a, F> std::ops::Deref for ValueContext<'_, 'a, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn hit_value(
-        &self,
-        source: combat::DamageSource,
-        victim: UnitId,
-        stacks: u32,
-        base_break_effect: f64,
-        value: &Expression,
-    ) -> Result<f64, String> {
-        let hit = HitContext {
-            source,
-            victim,
-            stacks,
-            base_break_effect,
-        };
-        ValueContext::Hit(self, hit).evaluate(source.actor, value)
-    }
-
     /// 事件层只读已有绑定，避免监听器替尚未执行的动作抽取目标。
     pub(in crate::engine) fn effect_values<'s>(
         &'s mut self,

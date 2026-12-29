@@ -219,8 +219,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         self.attack_serial += 1;
         self.attack.original_target = self.bound_target;
-        if let Some(id) = action.action() {
-            self.character_attack_start(actor, id);
+        if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
+            self.companions.attack_start(actor, id, self.bound_target);
         }
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
@@ -409,8 +409,8 @@ impl<F: DamageFormula> State<'_, F> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
         self.finish_group_super_breaks(actor, action)?;
-        if let Some(id) = action.action() {
-            self.character_attack_group_end(actor, id)?;
+        if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
+            Links::dispatch(self, LinkEvent::GroupEnd(actor, id))?;
         }
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
         self.attack.any_insert_hit |= insert_hit;

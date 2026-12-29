@@ -4,6 +4,7 @@ use crate::{
     elements::{DamageElement, Element},
     engine::timeline::{Timeline, DISTANCE},
     math,
+    model::links::{Event as LinkEvent, Links},
     model::*,
     modifiers::{InheritedValue, ModifierBook, ModifierId, Property},
 };
