@@ -455,7 +455,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 一个脚本节点包住自己的同步子任务。内部切换攻击帧沿用本次执行。
-    fn script_step(
+    pub(super) fn script_step(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,

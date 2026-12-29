@@ -1436,8 +1436,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut segment = self.segment.take().ok_or("missing target segment")?;
         let actor = segment.actor;
         let offset = segment.offset;
+        let skill = self.action_table(actor).get(segment.action);
+        // 决策阶段只展示候选。提交后才进入选人节点，手动绑定与自动选择共用一次起止。
+        self.script_step(
+            actor,
+            (&skill.id).into(),
+            &skill.effects[offset],
+            false,
+            |state| state.apply_segment_choice(segment, skill, target),
+        )?;
+        segment.index += 1;
+        self.advance_segments(segment, offset + 1)
+    }
+
+    fn apply_segment_choice(
+        &mut self,
+        segment: Segment,
+        skill: &Action,
+        target: Option<UnitId>,
+    ) -> Result<(), String> {
+        let actor = segment.actor;
+        let offset = segment.offset;
         let action = segment.action;
-        let skill = self.action_table(actor).get(action);
         let origin = (&skill.id).into();
         match (segment.turn, &skill.effects[offset], target) {
             (None, Effect::WithScoredEnemy { key, effects, .. }, target) => {
@@ -1451,7 +1471,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             (None, ..) => return Err("invalid target segment".into()),
             (_, Effect::ChoosePartyMember { effects }, Some(i)) => {
-                self.apply_to_context_target(actor, origin, i, 1, effects)?;
+                // 开始回调可能使已提交的队员失去资格，手动选择只认原目标。
+                if self.has_party_choice(actor, Some(i)) {
+                    self.apply_to_context_target(actor, origin, i, 1, effects)?;
+                }
             }
             (_, _, Some(i)) => self.bound_target = Some(i),
             (_, effect, None) => {
@@ -1463,12 +1486,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.bound_target =
                         self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
                 } else {
-                    self.apply_effects(actor, origin, std::slice::from_ref(effect))?;
+                    // 选人节点已在恢复分段时进入，直接执行默认选择。
+                    self.apply_effect_inner(actor, origin, effect)?;
                 }
             }
         }
-        segment.index += 1;
-        self.advance_segments(segment, offset + 1)
+        Ok(())
+    }
+
+    fn has_party_choice(&self, actor: UnitId, selected: Option<UnitId>) -> bool {
+        self.active_targets(actor)
+            .candidates(true)
+            .any(|i| selected.is_none_or(|id| id == i) && self.is_participating_character(i))
     }
 
     fn advance_segments(&mut self, mut segment: Segment, mut from: usize) -> Result<(), String> {
@@ -1501,9 +1530,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     TargetPlan::enemy(target, true)?;
                     can_select_enemy(self)
                 } else {
-                    self.active_targets(actor)
-                        .candidates(true)
-                        .any(|i| self.is_participating_character(i))
+                    self.has_party_choice(actor, None)
                 };
                 if !self.units[actor].alive() {
                     from = offset;

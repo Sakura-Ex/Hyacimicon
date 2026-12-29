@@ -72,13 +72,98 @@ fn opposing_turn_offers_party_choice_without_replaying_the_prefix() {
     close(state(&result, UnitId(2)).energy, 10.);
 }
 
-#[test]
-fn skipped_party_selection_does_not_automate_a_later_choice() {
+fn party_scene() -> Scenario {
     let mut s = scenario(
         vec![unit(UnitId(0), 10.), unit(UnitId(1), 10.)],
         vec![vec![unit(UnitId(2), 200.)]],
     );
     s.max_actions = 1;
+    s
+}
+
+#[test]
+fn party_choice_runs_one_pair_of_hooks_only_after_a_valid_submission() {
+    let hero = UnitId(0);
+    let enemy = UnitId(2);
+    let pick = Effect::ChoosePartyMember {
+        effects: vec![gain(Target::ContextTarget, 5.)],
+    };
+    let mut s = party_scene();
+    s.mechanics.target_scores.insert(enemy, [(hero, 9.)].into());
+    for (point, amount) in [(pick.on_start(), 1.), (pick.on_end(), 10.)] {
+        s.mechanics.register_trigger(Trigger::new(
+            hero,
+            point,
+            vec![gain(Target::SelfUnit, amount)],
+        ));
+    }
+    s.waves[0][0].actions = vec![action("invite", vec![pick])];
+
+    close(state(&simulate(&s, 42).unwrap(), hero).energy, 16.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = opposing_segment(&mut session);
+    session.submit_targeted(id, op.clone(), enemy).unwrap_err();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("missing selection after rejected input")
+    };
+    close(d.observation.units[0].energy, 0.);
+    let mut automatic = session.fork().unwrap();
+    automatic.submit(id, Some(op.clone())).unwrap();
+    session.submit_targeted(id, op, hero).unwrap();
+    for branch in [automatic, session] {
+        close(state(&done(branch), hero).energy, 16.);
+    }
+}
+
+#[test]
+fn party_choice_rechecks_the_selected_member_after_start_callbacks() {
+    let mut s = party_scene();
+    let lock = restrict_turn(
+        &mut s,
+        "hidden",
+        Permission::Target,
+        Target::AllEnemies,
+        None,
+    );
+    let pick = Effect::ChoosePartyMember {
+        // 子效果给施放者回能，能区分跳过子任务与子任务本身找不到目标。
+        effects: vec![gain(Target::SelfUnit, 5.)],
+    };
+    s.mechanics
+        .register_trigger(Trigger::new(UnitId(2), pick.on_start(), vec![lock]));
+    s.waves[0][0].actions = vec![action("invite", vec![pick, gain(Target::SelfUnit, 1.)])];
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = opposing_segment(&mut session);
+    session.submit_targeted(id, op, UnitId(0)).unwrap();
+    close(state(&done(session), UnitId(2)).energy, 1.);
+}
+
+#[test]
+fn segment_hooks_also_cover_configured_and_explicit_enemy_bindings() {
+    let mut s = scored_segments(AutoSegmentTarget::Retain);
+    let hero = UnitId(0);
+    for (point, amount) in [(select().on_start(), 1.), (select().on_end(), 10.)] {
+        s.mechanics.register_trigger(Trigger::new(
+            hero,
+            point,
+            vec![gain(Target::SelfUnit, amount)],
+        ));
+    }
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+    session.submit_targeted(id, op, UnitId(1)).unwrap();
+    let (id, op) = segment(&mut session);
+    let mut explicit = session.fork().unwrap();
+    explicit.submit_targeted(id, op.clone(), UnitId(2)).unwrap();
+    session.submit(id, Some(op)).unwrap();
+    for branch in [explicit, session] {
+        close(state(&done(branch), hero).energy, 11.);
+    }
+}
+
+#[test]
+fn skipped_party_selection_does_not_automate_a_later_choice() {
+    let mut s = party_scene();
     let lock = restrict_turn(
         &mut s,
         "hidden",
