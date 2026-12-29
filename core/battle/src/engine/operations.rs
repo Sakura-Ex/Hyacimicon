@@ -842,7 +842,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.bind_controlled_primary(actor, action)?;
         }
         let can_target = match self.bound_target {
-            Some(target) => self.selectable(executor, target),
+            Some(target) => self.active_targets(executor).attack_target(target),
             None => self.controlled_opening_pending,
         };
         if !can_target && EnemyTargets::analyze(effects, 0).primary {

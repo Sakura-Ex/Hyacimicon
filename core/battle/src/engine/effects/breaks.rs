@@ -233,7 +233,7 @@ impl<F: DamageFormula> State<'_, F> {
             if linked && !self.can_act(actor) {
                 break;
             }
-            if !self.units[recipient].alive() {
+        if !self.can_hit(recipient) {
                 continue;
             }
             let before = self.units[recipient].toughness;

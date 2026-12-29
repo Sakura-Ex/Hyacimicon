@@ -6,7 +6,9 @@ pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
 mod context;
 mod control;
+mod death;
 pub(super) use control::DeathProtection;
+pub(super) use death::DeferredDeaths;
 mod health;
 mod hits;
 mod status;
@@ -262,7 +264,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         amount: f64,
     ) -> Result<(), String> {
         for victim in targets {
-            if self.units[victim].alive() {
+            if self.can_hit(victim) {
                 self.resolve_true_damage(source, victim, action, amount)?;
             }
         }
@@ -301,7 +303,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
         let result = self.for_each_active(actor, targets.enumerate(), |state, (index, target)| {
-            if state.units[target].alive() {
+            if state.can_hit(target) {
                 frame.target_index = index + 1;
                 state.with_target_scope(target, frame, |state| {
                     if let Some(batch) = &mut advance {
@@ -1159,6 +1161,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             JointAttack { ref effects } => self.joint_attack(actor, action, effects)?,
+            DeferDeathSettlement { ref effects } => {
+                self.with_deferred_deaths(actor, action, effects)?
+            }
             AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }

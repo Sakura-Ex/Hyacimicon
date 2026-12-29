@@ -372,22 +372,15 @@ impl<F: DamageFormula> State<'_, F> {
             self.notify_loss(hit.victim, hit.context, action, &hit.broken, hit.zero)?;
             // 损血通知保留受击部位，后续救援和退场统一指向生命池主体。
             hit.context.target = Some(hit.victim);
+            if hit.zero && self.defer_death(hit.victim, hit.context) {
+                hit.zero = false;
+            }
         }
         // 同段已扣至零的目标仍可收到后续直接命中的 Hit，但只判一次濒死。
-        let lethal = || applied.iter().filter(|hit| hit.zero);
-        for hit in lethal() {
-            self.target_context = hit.scope;
-            self.intercept_loss(hit.victim, hit.context, action)?;
-        }
-        for hit in lethal() {
-            self.target_context = hit.scope;
-            self.guard_loss(hit.victim, action)?;
-        }
-        self.finish_guard_window();
-        for hit in lethal() {
-            self.target_context = hit.scope;
-            self.finish_loss(hit.victim, hit.context, action)?;
-        }
-        Ok(())
+        let lethal = applied
+            .iter()
+            .filter(|hit| hit.zero)
+            .map(|hit| (hit.victim, hit.context, hit.scope));
+        self.settle_deaths(action, lethal)
     }
 }

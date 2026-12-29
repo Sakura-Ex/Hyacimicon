@@ -157,7 +157,7 @@ pub(in crate::engine) struct DamageLife {
 impl DamageLife {
     /// 回调结束后，受击者仍在场且两者仍处于命中前的生命时才继续结算。
     pub(in crate::engine) fn is_current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        state.units[self.victim].alive() && self == state.damage_life(self.victim)
+        state.can_hit(self.victim) && self == state.damage_life(self.victim)
     }
 }
 
@@ -399,7 +399,7 @@ impl<F: DamageFormula> State<'_, F> {
                     break;
                 }
                 // An earlier recipient's callbacks can remove a later AoE target.
-                if !self.units[victim].alive() {
+                if !self.can_hit(victim) {
                     continue;
                 }
                 check_nonnegative(factor, "ally_damage_factor must be finite and non-negative")?;

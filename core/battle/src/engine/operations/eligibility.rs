@@ -10,18 +10,26 @@ pub(in crate::engine) struct TargetQuery<'s, 'a, F> {
 }
 
 impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
-    fn in_play(&self, i: UnitId) -> bool {
+    fn in_formation(&self, i: UnitId) -> bool {
         let state = self.state;
         let u = &state.units[i];
-        u.alive()
-            && u.position != Some(BattlePosition::Beyond)
+        u.position != Some(BattlePosition::Beyond)
             && (u.ally == state.units[self.actor].ally
                 || (u.position != Some(BattlePosition::Support)
                     && state.formation_of(i, None) == self.formation))
     }
 
     pub(in crate::engine) fn selectable(&self, i: UnitId) -> bool {
-        self.in_play(i) && !self.state.units[i].modifiers.restricted(Permission::Target)
+        self.state.units[i].alive() && self.allowed(i)
+    }
+
+    fn allowed(&self, i: UnitId) -> bool {
+        self.in_formation(i) && !self.state.units[i].modifiers.restricted(Permission::Target)
+    }
+
+    /// 已确定的攻击落点可保留到死亡结算，新的随机或评分选人仍要求存活。
+    pub(super) fn attack_target(&self, i: UnitId) -> bool {
+        self.state.can_hit(i) && self.allowed(i)
     }
 
     /// 间接效果按声明范围检查存活，其余目标还要通过当前阵列和选中限制。
@@ -57,10 +65,11 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             A::RosterRowIncludingUnselectable(row) => return self.state.roster_on_row(i, row),
             A::Slot { row, slot } => pos == P::Line { row, slot },
             A::Blast | A::ContextBlast | A::AllyBlast(_) | A::ContextAllyBlast => {
-                frame.primary == Some(i) || adjacent(pos, frame.anchor)
+                return (frame.primary == Some(i) || adjacent(pos, frame.anchor))
+                    && self.attack_target(i);
             }
             A::Splash | A::ContextSplash | A::EventSplash | A::Neighbors | A::AbilitySplash => {
-                adjacent(pos, frame.anchor)
+                return adjacent(pos, frame.anchor) && self.attack_target(i);
             }
         };
         included && self.selectable(i)
@@ -325,7 +334,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         i: UnitId,
     ) -> bool {
-        if !self.active_targets(actor).in_play(i) {
+        if !self.can_hit(i) || !self.active_targets(actor).in_formation(i) {
             return false;
         }
         if !self.units[i].modifiers.restricted(Permission::Target) {

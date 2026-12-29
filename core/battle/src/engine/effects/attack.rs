@@ -132,7 +132,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for &victim in victims {
             if self.units[actor].ally != self.units[victim].ally
-                && self.units[victim].alive()
+                && self.can_hit(victim)
                 && !self.attack.announced_targets.contains(&victim)
             {
                 self.attack.announced_targets.push(victim);

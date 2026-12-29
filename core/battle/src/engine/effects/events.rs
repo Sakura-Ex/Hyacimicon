@@ -868,7 +868,7 @@ impl<F: DamageFormula> State<'_, F> {
         let target = self.hp_recipient(target);
         let zero = self.prepare_loss(target, context)?;
         self.notify_loss(target, context, action, broken, zero)?;
-        if zero {
+        if zero && !self.defer_death(target, context) {
             let context = EventContext {
                 target: Some(target),
                 ..context

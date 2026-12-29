@@ -1003,6 +1003,8 @@ pub(super) struct State<'a, F> {
     pub(super) attack: AttackFrame,
     /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
     pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
+    /// 由动作中的明确边界控制，普通攻击沿用逐段死亡判定。
+    pub(super) deferred_deaths: Option<effects::DeferredDeaths>,
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
     pub(super) action_targets: Vec<UnitId>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
@@ -1476,6 +1478,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_serial: 0,
             action_targets: Vec::new(),
             joint_damage: None,
+            deferred_deaths: None,
             attack: AttackFrame {
                 segment_targets: opening.track_segments.then(Vec::new),
                 ..Default::default()

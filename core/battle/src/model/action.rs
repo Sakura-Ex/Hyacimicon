@@ -629,6 +629,12 @@ pub enum Effect {
     /// 联合攻击范围。各攻击保留自己的出手者和事件，伤害事件按目标累计整个范围的伤害。
     /// 同一列表内紧邻的 AttackInstance 和 LinkedAttackInstance 自动形成一组。
     JointAttack { effects: Vec<Effect> },
+    /// 先完成子效果，再按致死顺序结算对方的濒死、救援、转阶段和退场。
+    ///
+    /// 每一击仍立即扣血和通知命中。原目标生命归零后，同范围后续伤害仍可命中，
+    /// 击败归属取实际把生命扣至零的那一击。独立监听和自身耗血保持各自的结算时机。
+    /// 需要跨攻击者累计伤害时，用 [`Self::JointAttack`] 明确声明攻击组。
+    DeferDeathSettlement { effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: UnitId,
@@ -1836,6 +1842,7 @@ impl Effect {
             | WithDynamicScope { effects, .. }
             | AttackSegment { effects }
             | JointAttack { effects }
+            | DeferDeathSettlement { effects }
             | AttackInstance { effects }
             | LinkedAttackInstance { effects, .. }
             | WithAttackTypeAlias { effects, .. }

@@ -300,11 +300,27 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Target::AllAllies | Target::AllEnemies => {
                 let ally = side == (target == Target::AllAllies);
-                return Ok(self.by_formation(self.active_targets(actor).candidates(ally)));
+                let query = self.active_targets(actor);
+                if target == Target::AllEnemies && self.deferred_deaths.is_some() {
+                    return Ok(self.by_formation(
+                        self.field
+                            .side(ally)
+                            .iter()
+                            .copied()
+                            .filter(|&i| query.attack_target(i)),
+                    ));
+                }
+                return Ok(self.by_formation(query.candidates(ally)));
             }
             _ => super::ValueContext::Query(self)
                 .unit_binding(actor, target, Some("effect"))?
-                .filter(|&i| self.units[i].alive()),
+                .filter(|&i| {
+                    if target == Target::ContextTarget {
+                        self.can_hit(i)
+                    } else {
+                        self.units[i].alive()
+                    }
+                }),
         };
         Ok(Targets::from_iter(selected))
     }

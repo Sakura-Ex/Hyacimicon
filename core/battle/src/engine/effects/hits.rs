@@ -38,7 +38,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut victims = self.targets(actor, action, target)?;
         let mut batch = self.damage_batch(victims.as_mut_slice());
         self.for_each_active(actor, victims, |state, victim| {
-            if state.units[victim].alive() {
+            if state.can_hit(victim) {
                 state.stage_dot(
                     &mut batch,
                     victim,
@@ -76,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
             state.before_attack_hits(actor, action, victims.as_mut_slice())?;
             let guard = state.guard_candidate(actor, target, victims.as_mut_slice());
             for victim in victims {
-                if !state.units[victim].alive() {
+                if !state.can_hit(victim) {
                     continue;
                 }
                 let source = state.attack_source(actor);
@@ -158,7 +158,7 @@ impl<F: DamageFormula> State<'_, F> {
             AttackType::Elation,
             |state| {
                 for (index, victim) in victims.enumerate() {
-                    if state.units[victim].alive() {
+                    if state.can_hit(victim) {
                         let frame = state.target_scope(state.bound_target, index + 1);
                         state.with_target_scope(victim, frame, |state| {
                             let base = state.elation_base(source, ratio, points, false)?;
@@ -416,7 +416,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let result = self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
             state.recheck_damage_batch(&mut batch);
-            if state.units[victim].alive() {
+            if state.can_hit(victim) {
                 let mut frame = state.selected_frame(target, primary, index + 1);
                 frame.hit_index = Some(hit_index);
                 state.with_target_scope(victim, frame, |state| run(state, &mut batch))?;
