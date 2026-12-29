@@ -1544,8 +1544,9 @@ impl<'a> ModifierBook<'a> {
         copy.linked_installation = source.installation();
         copy.link = Some(rule);
         copy.healing = source.healing.clone();
-        // 独立副本在每次传递时取得原件当前的变量，此后双方各自写入。
+        // 独立副本保留原件的施加面板，变量从本次传递取得初值，此后双方各自写入。
         if rule.mode == StatusLinkMode::Copy {
+            copy.damage_snapshot.clone_from(&source.damage_snapshot);
             copy.dynamic_values.clone_from(&source.dynamic_values);
         }
         self.install(position, copy).1

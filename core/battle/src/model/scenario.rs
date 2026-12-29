@@ -677,7 +677,8 @@ define_mechanics! {
         /// 按事件目标查找状态的带优先级响应。与主体响应及场景监听共用排序。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub priority_modifier_target_triggers: BTreeMap<String, Vec<(i32, ModifierTrigger)>>,
-        /// 在施加时保存指定元素的来源面板，供该实例触发的攻击力附伤使用。
+        /// 施加时保存指定元素的来源面板，供同属性的攻击力附伤和即时公式持续伤害读取。
+        /// 忆灵独立副本沿用原件保存的面板，传递时的属性变化和后续原件移除均不影响副本。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub modifier_damage_snapshots: BTreeMap<String, Element>,
         /// 由状态施加者承担的伤害比例。

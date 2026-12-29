@@ -78,6 +78,71 @@ fn original_removal_only_withdraws_shared_effect() {
     }
 }
 
+#[test]
+fn copied_status_keeps_the_original_attack_panel_after_removal() {
+    use battle_core::elements::{DamageElement, Element, ElementProfile};
+
+    let fire = Element::Fire;
+    for existing in [false, true] {
+        let (mut s, power) = linked(Copy);
+        let boost = stat_bonus(&mut s, "boost", Property::Bonus(Attribute::Attack), 30.);
+        for id in [UnitId(0), UnitId(1)] {
+            s.mechanics.element_profiles.insert(
+                id,
+                ElementProfile {
+                    damage_bonus: [(fire, 0.)].into(),
+                    resistance: [(fire, 0.)].into(),
+                },
+            );
+        }
+        s.mechanics
+            .modifier_damage_snapshots
+            .insert("power".into(), fire);
+        let element = DamageElement::Fixed { element: fire };
+        let ratio = Expression::Constant { value: 1. };
+        let flat = Expression::Constant { value: 0. };
+        s.mechanics.modifier_triggers.insert(
+            "power".into(),
+            vec![ModifierTrigger {
+                event: BattleEvent::Hit,
+                effects: vec![
+                    Effect::AdditionalDamage {
+                        from_context: false,
+                        scale: Scale::Attack,
+                        ratio: ratio.clone(),
+                        flat: flat.clone(),
+                        element,
+                        attack_type: AttackType::Pursued,
+                        can_crit: false,
+                        counts_as_hit: false,
+                        target: Target::EventTarget,
+                    },
+                    Effect::FormulaDamage {
+                        scale: Scale::Attack,
+                        ratio,
+                        flat,
+                        element,
+                        attack_type: AttackType::Dot,
+                        can_crit: false,
+                        final_formula: FinalFormulaType::Default,
+                        nonlethal: true,
+                        target: Target::EventTarget,
+                    },
+                ],
+            }],
+        );
+        s.allies[0].actions[0].effects = if existing {
+            vec![power, boost, summon(), remove()]
+        } else {
+            vec![summon(), power, boost, remove()]
+        };
+        s.mechanics.memosprites[0].unit.actions[0].effects = vec![damage(1., Target::AllEnemies)];
+        let r = simulate(&s, 42).unwrap();
+        // 施加时攻击 10，移除原件后主人攻击 40。两种同属性回调各沿用施加时的 10 点。
+        close(state(&r, UnitId(1)).hp, 1000. - 1. - 10. - 10.);
+    }
+}
+
 const REGEN: &str = "cw/status/regen";
 
 fn linked_regen(mode: StatusLinkMode, stack_mode: StackMode) -> (Scenario, Effect) {
