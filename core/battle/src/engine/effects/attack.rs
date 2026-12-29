@@ -14,6 +14,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
                 | DynamicDamage { hits: 0, .. }
                 | DynamicElementalDamage { hits: 0, .. }
                 | AttackSegment { .. }
+                | DynamicSplitElationDamage { .. }
                 | SplitElationDamage { .. }
                 | PerformerSequence
                 | DotAttack { .. }
@@ -40,6 +41,7 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::DerivedDamage { .. }
         | Effect::CriticalAdditionalDamage { .. }
         | Effect::ElationAdditionalDamage { .. }
+        | Effect::DynamicElationDamage { .. }
         | Effect::ElationDamageBy { .. }
         | Effect::AdditionalBreakDamage { .. }
         | Effect::AdditionalBreakDamageBy { .. }
