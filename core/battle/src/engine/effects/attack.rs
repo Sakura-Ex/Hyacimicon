@@ -45,6 +45,7 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::AdditionalBreakDamageBy { .. }
         | Effect::Toughness { .. }
         | Effect::DynamicToughness { .. }
+        | Effect::ElementalToughnessOnly { .. }
         | Effect::DynamicElementalToughness { .. }
         | Effect::FixedElementalToughness { .. }
         | Effect::ElementalToughness { .. }

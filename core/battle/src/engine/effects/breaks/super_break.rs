@@ -47,7 +47,7 @@ impl<F: DamageFormula> State<'_, F> {
         let Reduction::Elemental {
             element,
             super_break,
-            profile,
+            profile: Some(profile),
             ..
         } = mode
         else {

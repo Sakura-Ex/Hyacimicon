@@ -1541,8 +1541,25 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
-    /// 按目标计算本段基础削韧量。
+    /// 逐目标计算原始扣韧量，跳过弱点和效率判定。耗尽时保留击破事件。
     DynamicToughness { amount: Expression, target: Target },
+    /// 按属性逐目标削韧。最后一条主韧性耗尽时进入击破并派发击破事件。
+    ///
+    /// 4.8 纯削韧的模拟约定省略命中、伤害、属性异常和超击破，具体适用条件待核。
+    /// 按弱点判定时须登记自然弱点，空列表表示没有自然弱点。需要属性击破伤害时使用
+    /// [`Self::DynamicElementalToughness`]，无属性的原始扣韧使用 [`Self::DynamicToughness`]。
+    ElementalToughnessOnly {
+        /// 逐目标计算的非负基础量，单位与目标韧性相同。
+        amount: Expression,
+        /// 在遍历目标前解析一次。读取单位属性时需提供已绑定的单体和战斗身份。
+        element: DamageElement,
+        /// 未匹配弱点时保留的比例，取 0 到 1，与来源状态取较高值。
+        ignore_weakness: f64,
+        /// `Some` 与来源的弱点击破效率加算，`Some(0.)` 沿用来源效率，`None` 跳过效率。
+        efficiency: Option<f64>,
+        /// 本段的削韧对象，计算基础量时逐个绑定为 [`Target::ContextTarget`]。
+        target: Target,
+    },
     /// 逐目标按当前韧性状态结算指定倍率的击破伤害，削韧由单独的效果决定。
     AdditionalBreakDamage {
         element: Element,
