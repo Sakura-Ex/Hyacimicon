@@ -1,5 +1,6 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use super::*;
+use crate::engine::resources::{ChangeReason, ValueChange};
 use crate::entries::Entries;
 use crate::mechanics::binding::ValueBinding;
 use crate::modifiers::{HealingSnapshot, HealingTrigger};
@@ -74,11 +75,16 @@ impl<F: DamageFormula> State<'_, F> {
         for recipient in targets {
             let recipient = self.hp_recipient(recipient);
             let unit = &self.units[recipient];
-            let hp = (unit.health.max_hp * fraction).min(unit.health.recoverable_hp_cap);
-            if hp < unit.hp {
-                self.pay_hp(actor, action, recipient, unit.hp - hp, hp)?;
-            } else if hp > unit.hp {
-                self.restore_hp(actor, action, recipient, hp)?;
+            let change = ValueChange::assign(
+                unit.hp,
+                unit.health.max_hp * fraction,
+                Some(unit.health.recoverable_hp_cap),
+                ChangeReason::SetHp,
+            );
+            if change.actual < 0. {
+                self.pay_hp(actor, action, recipient, -change.actual, change.after)?;
+            } else if change.actual > 0. {
+                self.restore_hp(actor, action, recipient, change)?;
             }
         }
         Ok(())
@@ -232,22 +238,20 @@ impl<F: DamageFormula> State<'_, F> {
         if requested >= unit.hp && self.protected_allies.contains(&(recipient, None)) {
             minimum_hp = minimum_hp.max(1.);
         }
-        let remaining = (unit.hp - requested).max(minimum_hp).min(unit.hp);
-        let actual = unit.hp - remaining;
-        if actual == 0.0 {
+        let change = ValueChange::hp_cost(unit.hp, requested, minimum_hp);
+        if change.actual == 0.0 {
             return Ok(());
         }
-        unit.hp = remaining;
+        unit.hp = change.after;
         trace!(
             self,
             "hp_consumed",
             actor,
             recipient,
             action.label(),
-            actual
+            -change.actual
         );
-        let change = EventResult::Consumption { requested, actual };
-        let context = EventContext::for_unit(actor, recipient, change);
+        let context = EventContext::for_unit(actor, recipient, EventResult::Consumption { change });
         self.settle_hp_loss(recipient, context, action, &[])
     }
 
@@ -268,8 +272,13 @@ impl<F: DamageFormula> State<'_, F> {
         if !unit.alive() && !unit.pending_zero {
             return Ok(());
         }
-        let hp = requested.min(unit.health.recoverable_hp_cap).max(unit.hp);
-        self.restore_hp(actor, action, recipient, hp)
+        let change = ValueChange::assign(
+            unit.hp,
+            requested,
+            Some(unit.health.recoverable_hp_cap),
+            ChangeReason::Rescue,
+        );
+        self.restore_hp(actor, action, recipient, change)
     }
 
     /// 直接恢复即使未增加生命也要结清濒死状态、同步面板并记录实际增量。
@@ -278,12 +287,9 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         recipient: UnitId,
-        hp: f64,
+        change: ValueChange,
     ) -> Result<(), String> {
-        let unit = &mut self.units[recipient];
-        let was_zero = unit.hp == 0.;
-        let restored = hp - unit.hp;
-        unit.hp = hp;
+        self.units[recipient].hp = change.after;
         self.sync_restored_hp(recipient)?;
         trace!(
             self,
@@ -291,10 +297,10 @@ impl<F: DamageFormula> State<'_, F> {
             actor,
             recipient,
             action.label(),
-            restored
+            change.actual
         );
-        if restored > 0. {
-            self.notify_hp_change(recipient, Some(actor.into()), action, was_zero)?;
+        if change.actual > 0. {
+            self.notify_hp_change(recipient, Some(actor.into()), action, change.before == 0.)?;
         }
         Ok(())
     }
@@ -317,9 +323,14 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err(format!("expected memosprite HP target {id:?}"));
             }
             let unit = &mut state.units[i];
-            let hp = points.min(unit.health.recoverable_hp_cap);
-            if hp != unit.hp {
-                unit.hp = hp;
+            let change = ValueChange::assign(
+                unit.hp,
+                points,
+                Some(unit.health.recoverable_hp_cap),
+                ChangeReason::SetHp,
+            );
+            if change.after != change.before {
+                unit.hp = change.after;
                 state.sync_restored_hp(i)?;
                 state.notify_hp_change(i, Some(actor.into()), action, false)?;
             }
@@ -347,12 +358,14 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err(format!("unexpected HP supply target {id:?}"));
             }
             let unit = &mut state.units[i];
-            let actual = points.min((unit.health.recoverable_hp_cap - unit.hp).max(0.));
-            if actual > 0. {
-                unit.hp += actual;
-                state.sync_restored_hp(i)?;
-                trace!(state, "restore_hp", actor, i, action.label(), actual);
-                state.notify_hp_change(i, Some(actor.into()), action, false)?;
+            let change = ValueChange::replenish(
+                unit.hp,
+                points,
+                unit.health.recoverable_hp_cap,
+                ChangeReason::Supply,
+            );
+            if change.actual > 0. {
+                state.restore_hp(actor, action, i, change)?;
             }
             Ok(())
         })
@@ -634,19 +647,29 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let unit = &mut self.units[recipient];
-        let actual = raw.min((unit.health.recoverable_hp_cap - unit.hp).max(0.0));
-        let was_zero = unit.hp == 0.;
-        unit.hp += actual;
-        if actual > 0. {
+        let change = ValueChange::replenish(
+            unit.hp,
+            raw,
+            unit.health.recoverable_hp_cap,
+            ChangeReason::Healing,
+        );
+        unit.hp = change.after;
+        if change.actual > 0. {
             self.sync_restored_hp(recipient)?;
         }
-        trace!(self, "heal", actor, recipient, action.label(), actual);
-        let change = EventResult::Healing { raw, actual };
-        let context = EventContext::for_unit(actor, recipient, change);
+        trace!(
+            self,
+            "heal",
+            actor,
+            recipient,
+            action.label(),
+            change.actual
+        );
+        let context = EventContext::for_unit(actor, recipient, EventResult::Healing(change));
         let event = BattleEvent::Heal;
         self.dispatch_event(event, context.source, Some(action), None, context)?;
-        if actual > 0. {
-            self.notify_hp_change(recipient, context.source, action, was_zero)?;
+        if change.actual > 0. {
+            self.notify_hp_change(recipient, context.source, action, change.before == 0.)?;
         }
         Ok(())
     }

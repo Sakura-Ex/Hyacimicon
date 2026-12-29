@@ -1,0 +1,367 @@
+//! 结算口径和真实事件的边界回归。
+use super::*;
+
+const LARGE: f64 = 9_007_199_254_740_992.; // 2^53，正向相邻余额相差两点。
+
+#[test]
+fn energy_uses_the_gap_and_preserves_both_endpoints() {
+    let reason = ChangeReason::Energy(FixedEffect);
+    for (requested, expected, actual, overflow) in [
+        (1., LARGE, 0., 0.),
+        (3., LARGE + 4., 4., 0.),
+        (5., LARGE + 4., 4., 1.),
+    ] {
+        let change = ValueChange::delta(LARGE, requested, LARGE + 4., reason);
+        assert_eq!((change.before, change.after), (LARGE, expected));
+        assert_eq!((change.requested, change.actual), (requested, actual));
+        assert_eq!((change.overflow, change.underflow), (overflow, 0.));
+    }
+    let full = ValueChange::delta(f64::MAX, f64::MAX, f64::MAX, reason);
+    assert_eq!(
+        (full.after, full.actual, full.overflow),
+        (f64::MAX, 0., f64::MAX)
+    );
+    let drained = ValueChange::delta(1.25, -3.5, 5., reason);
+    assert_eq!(
+        (
+            drained.after,
+            drained.actual,
+            drained.overflow,
+            drained.underflow
+        ),
+        (0., -1.25, 0., 2.25)
+    );
+}
+
+#[test]
+fn assignment_preserves_the_target_even_when_the_delta_loses_it() {
+    let tiny = f64::from_bits(1);
+    let change = ValueChange::assign(f64::MAX, tiny, None, ChangeReason::Assign);
+    assert_eq!(change.actual, -f64::MAX);
+    assert_eq!(change.after.to_bits(), 1);
+    assert_ne!(change.before + change.actual, change.after);
+    let negative = ValueChange::assign(0., -2., None, ChangeReason::Assign);
+    assert_eq!((negative.after, negative.underflow), (-2., 0.));
+    let restored = ValueChange::assign(1., -2., Some(7.), ChangeReason::Restore);
+    assert_eq!(
+        (restored.after, restored.actual, restored.underflow),
+        (0., -1., 2.)
+    );
+    assert_eq!(restored.reason, ChangeReason::Restore);
+    let zero = ValueChange::assign(1., -0., Some(7.), ChangeReason::Assign);
+    assert!(zero.after.is_sign_negative());
+    let stronger = ValueChange::assign(
+        8.,
+        6.,
+        Some(3.),
+        ChangeReason::Shield(ShieldMode::KeepStronger),
+    );
+    assert_eq!(
+        (
+            stronger.after,
+            stronger.actual,
+            stronger.overflow,
+            stronger.underflow
+        ),
+        (8., 0., 3., 5.)
+    );
+}
+
+#[test]
+fn credited_healing_paid_costs_and_measured_deltas_round_differently() {
+    for reason in [ChangeReason::Healing, ChangeReason::Supply] {
+        let change = ValueChange::replenish(LARGE, 1., LARGE + 4., reason);
+        assert_eq!(
+            (change.after, change.actual, change.overflow),
+            (LARGE, 1., 0.)
+        );
+    }
+    let paid = ValueChange::payment(2. * LARGE, 1.);
+    assert_eq!((paid.after, paid.actual), (2. * LARGE, -1.));
+    let consumed = ValueChange::hp_cost(2. * LARGE, 1., 0.);
+    assert_eq!(
+        (consumed.after, consumed.actual, consumed.underflow),
+        (2. * LARGE, 0., 0.)
+    );
+    let guarded = ValueChange::hp_cost(3., 5., 1.);
+    assert_eq!(
+        (guarded.after, guarded.actual, guarded.underflow),
+        (1., -2., 3.)
+    );
+    let protected = ValueChange::hp_cost(3., 5., 4.);
+    assert_eq!(
+        (protected.after, protected.actual, protected.underflow),
+        (3., 0., 5.)
+    );
+}
+
+#[test]
+fn points_keep_large_integer_requests_and_reject_invalid_payments() {
+    let reason = ChangeReason::SkillPoints(FixedEffect);
+    for invalid in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 0.25] {
+        assert_eq!(
+            ValueChange::points(1, invalid, 5, reason).unwrap_err(),
+            "skill point change must be an integer"
+        );
+    }
+    let gain = ValueChange::points(1, 1000., 255, reason).unwrap();
+    assert_eq!(
+        (gain.before, gain.after, gain.actual, gain.overflow),
+        (1, 255, 254., 746.)
+    );
+    let drain = ValueChange::points(1, -1000., 255, reason).unwrap();
+    assert_eq!((drain.after, drain.actual, drain.underflow), (0, -1., 999.));
+    assert_eq!(
+        ValueChange::point_payment(1, 2).unwrap_err(),
+        "insufficient skill points"
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+mod battle {
+    use super::*;
+    use crate::expression::Expression;
+
+    const OWNER: UnitId = UnitId(0);
+
+    fn duel() -> Scenario {
+        crate::diagnostics::ScenarioFile::from_slice(include_bytes!("../../../examples/duel.json"))
+            .unwrap()
+            .battle
+    }
+
+    fn start(scene: &Scenario) -> State<'_, StandardDamage> {
+        State::new(State::prepare(scene, StandardDamage).unwrap(), 1, false)
+    }
+
+    fn record(key: &str, field: EventValue) -> Effect {
+        Effect::SetDynamicValue {
+            target: Target::SelfUnit,
+            key: key.into(),
+            value: Expression::Event { field },
+        }
+    }
+
+    fn value(state: &State<'_, StandardDamage>, key: &str) -> Option<f64> {
+        state.units[OWNER].dynamic_values.get(&key.into()).copied()
+    }
+
+    #[test]
+    fn zero_cap_converts_only_for_dedicated_resources() {
+        for dedicated in [false, true] {
+            let mut scene = duel();
+            scene.allies[0].max_energy = 0.;
+            if dedicated {
+                let mut ultimate = scene.allies[0].actions[0].clone();
+                ultimate.kind = ActionKind::Ultimate;
+                ultimate.id = "burst".into();
+                scene.allies[0].actions.push(ultimate);
+                scene
+                    .mechanics
+                    .resources
+                    .insert(OWNER, ResourceDefinition::paid(2., 8., 6.));
+            }
+            scene.mechanics.register_trigger(Trigger::new(
+                OWNER,
+                BattleEvent::EnergyChanged,
+                vec![
+                    record("request", EventValue::RequestedEnergy),
+                    record("actual", EventValue::EnergyDelta),
+                    record("overflow", EventValue::EnergyOverflowAmount),
+                ],
+            ));
+            for (event, key) in [
+                (BattleEvent::EnergyGained, "gain_event"),
+                (BattleEvent::EnergySpent, "spent_event"),
+                (BattleEvent::EnergyOverflow, "overflow_event"),
+            ] {
+                scene.mechanics.register_trigger(Trigger::new(
+                    OWNER,
+                    event,
+                    vec![record(key, EventValue::ResourceAmount)],
+                ));
+            }
+            let mut state = start(&scene);
+            let tagged = ResourceOrigin::TaggedFixedEffect(3);
+            for request in [0., -4., 10.] {
+                state
+                    .change_energy(OWNER, OWNER, "change".into(), request, tagged)
+                    .unwrap();
+                assert_eq!(value(&state, "request"), Some(request));
+                assert_eq!(value(&state, "actual"), Some(0.));
+                assert_eq!(
+                    value(&state, "overflow"),
+                    Some(if dedicated { 0. } else { request.max(0.) })
+                );
+                assert_eq!(state.units[OWNER].energy, 0.);
+            }
+            assert_eq!(value(&state, "gain_event"), None);
+            assert_eq!(value(&state, "spent_event"), None);
+            assert_eq!(value(&state, "overflow_event"), (!dedicated).then_some(10.));
+            if let Some(balance) = state.units[OWNER].ultimate_resource {
+                assert_eq!(balance.amount(&state.units[OWNER]), 2.);
+            }
+        }
+    }
+
+    #[test]
+    fn nonfinite_requests_fail_before_writing_or_notifying() {
+        let mut scene = duel();
+        scene.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::EnergyChanged,
+            vec![record("energy", EventValue::RequestedEnergy)],
+        ));
+        let mut state = start(&scene);
+        let initial_points = state.sp;
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let action = "invalid".into();
+            assert_eq!(
+                state
+                    .change_energy(OWNER, OWNER, action, invalid, FixedEffect)
+                    .unwrap_err(),
+                "nonfinite energy change"
+            );
+            assert_eq!(
+                state
+                    .change_points(OWNER, action, invalid, TargetSide::Friendly, FixedEffect)
+                    .unwrap_err(),
+                "skill point change must be an integer"
+            );
+            assert_eq!(state.units[OWNER].energy, 0.);
+            assert_eq!(state.sp, initial_points);
+            assert_eq!(value(&state, "energy"), None);
+        }
+    }
+
+    #[test]
+    fn over_cap_points_keep_payment_effect_and_recovery_rules_separate() {
+        let mut scene = duel();
+        scene.ally_skill_points.initial = 8;
+        scene.allies[0].actions[0].sp_cost = 1;
+        let mut state = start(&scene);
+        let action = &scene.allies[0].actions[0];
+        assert_eq!(state.pay(OWNER, action, CastMode::Normal).unwrap(), 1);
+        assert_eq!(state.sp[0], 7);
+
+        let reserve = ValueKey::from("reserve");
+        let origin = "recover".into();
+        let error = state
+            .recover_skill_points(OWNER, origin, 1, &reserve, 3)
+            .unwrap_err();
+        assert_eq!(error, "skill points exceed maximum");
+        assert_eq!(state.sp[0], 7);
+        state
+            .change_points(OWNER, origin, 0., TargetSide::Friendly, FixedEffect)
+            .unwrap();
+        assert_eq!(state.sp[0], 7);
+        state
+            .change_points(OWNER, origin, -1., TargetSide::Friendly, FixedEffect)
+            .unwrap();
+        assert_eq!(state.sp[0], 5);
+    }
+
+    #[test]
+    fn reserve_uses_the_original_overflow_after_a_nested_spend() {
+        let mut scene = duel();
+        let reserve = ValueKey::from("reserve");
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(OWNER, [(reserve.clone(), 0.)].into());
+        scene.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                OWNER,
+                BattleEvent::SkillPointsGained,
+                vec![
+                    record("gain", EventValue::ResourceAmount),
+                    Effect::SkillPoints {
+                        amount: Expression::Constant { value: -2. },
+                    },
+                ],
+            )
+        });
+        scene.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::SkillPointsRestored,
+            vec![record("restored", EventValue::ResourceAmount)],
+        ));
+        let mut state = start(&scene);
+        let cap = state.sp_max(0);
+        state.sp[0] = cap - 1;
+        state
+            .recover_skill_points(OWNER, "recover".into(), 4, &reserve, 5)
+            .unwrap();
+        assert_eq!(state.sp[0], cap - 2);
+        assert_eq!(value(&state, "gain"), Some(1.));
+        assert_eq!(value(&state, "restored"), Some(4.));
+        assert_eq!(value(&state, "reserve"), Some(3.));
+        state
+            .refill_skill_points(OWNER, "refill".into(), &reserve)
+            .unwrap();
+        assert_eq!(state.sp[0], cap);
+        assert_eq!(value(&state, "restored"), Some(1.));
+        assert_eq!(value(&state, "reserve"), Some(1.));
+    }
+
+    #[test]
+    fn nested_spending_cannot_extend_the_initial_refill_count() {
+        let mut scene = duel();
+        let reserve = ValueKey::from("reserve");
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(OWNER, [(reserve.clone(), 3.)].into());
+        scene.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::SkillPointsGained,
+            vec![Effect::SkillPoints {
+                amount: Expression::Constant { value: -1. },
+            }],
+        ));
+        let mut state = start(&scene);
+        let cap = state.sp_max(0);
+        state.sp[0] = cap - 1;
+        state
+            .refill_skill_points(OWNER, "refill".into(), &reserve)
+            .unwrap();
+        assert_eq!(state.sp[0], cap - 1);
+        assert_eq!(value(&state, "reserve"), Some(2.));
+    }
+
+    #[test]
+    fn tiny_healing_is_credited_even_when_the_balance_rounds_back() {
+        let mut scene = duel();
+        scene.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::Heal,
+            vec![
+                record("raw", EventValue::Healing),
+                record("actual", EventValue::EffectiveHealing),
+                record("excess", EventValue::Overhealing),
+            ],
+        ));
+        let mut state = start(&scene);
+        let unit = &mut state.units[OWNER];
+        unit.hp = LARGE;
+        unit.health.max_hp = LARGE + 4.;
+        unit.health.recoverable_hp_cap = LARGE + 4.;
+        state
+            .apply_effects(
+                OWNER,
+                "heal".into(),
+                &[Effect::Heal {
+                    scale: Scale::Attack,
+                    ratio: 0.,
+                    flat: 1.,
+                    target: Target::SelfUnit,
+                }],
+            )
+            .unwrap();
+        assert_eq!(state.units[OWNER].hp, LARGE);
+        assert_eq!(value(&state, "raw"), Some(1.));
+        assert_eq!(value(&state, "actual"), Some(1.));
+        assert_eq!(value(&state, "excess"), Some(0.));
+    }
+}

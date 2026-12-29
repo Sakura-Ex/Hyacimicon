@@ -13,6 +13,7 @@ pub(super) use scheduler::{Ability, PendingQueue};
 pub(super) use scope::{DamageContext, TargetContext};
 mod status_links;
 use super::modifier_index::ModifierIndex;
+use super::resources::{ChangeReason, ValueChange};
 use super::*;
 use field::FieldIndex;
 use memosprites::HpInheritance;
@@ -271,12 +272,18 @@ pub(super) struct UnitSpec<'a> {
     pub(super) revival: Option<&'a Revival>,
 }
 
-/// 建场时将参演者的动态余额绑定到本人资源编号，其他动态余额绑定持有者槽号。
+/// 同一持有者内的字段地址。绑定参演者计数器后，变量槽和计数器分别寻址。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ValueField {
+    Slot(ValueSlot),
+    Counter(ResourceId),
+}
+
+/// 专属余额独立保存，或直接使用持有者已有的数值字段。
 #[derive(Clone, Copy)]
 pub(super) enum BalanceStorage {
     Direct(f64),
-    Dynamic(ValueSlot),
-    Bound(ResourceId),
+    Field(ValueField),
 }
 
 /// 入场时绑定施放条件。动作权限、表达式和观测均从同一存储位置读取余额。
@@ -290,32 +297,17 @@ pub(super) struct UltimateBalance<'a> {
 }
 
 impl<'a> UltimateBalance<'a> {
-    pub(super) fn dynamic_slot(&self) -> Option<ValueSlot> {
-        match self.storage {
-            BalanceStorage::Direct(_) | BalanceStorage::Bound(_) => None,
-            BalanceStorage::Dynamic(key) => Some(key),
-        }
-    }
-
     pub(super) fn amount(&self, unit: &CombatUnit<'_>) -> f64 {
         match self.storage {
             BalanceStorage::Direct(value) => value,
-            BalanceStorage::Dynamic(slot) => {
-                unit.dynamic_values.read(slot).expect("validated resource")
-            }
-            BalanceStorage::Bound(id) => unit.dynamic_values[id],
+            BalanceStorage::Field(field) => unit
+                .dynamic_values
+                .read_field(field)
+                .expect("validated resource"),
         }
     }
 
     /// 按写入时的提拔与额外容量修饰取最高上限，状态撤回时由角色规则决定余额处理。
-    pub(super) fn clamp(
-        &self,
-        unit: &CombatUnit<'_>,
-        value: f64,
-        promoted: impl FnOnce() -> bool,
-    ) -> f64 {
-        value.clamp(0., self.current_maximum(unit, promoted))
-    }
     pub(super) fn current_maximum(
         &self,
         unit: &CombatUnit<'_>,
@@ -332,13 +324,13 @@ impl<'a> UltimateBalance<'a> {
     }
 
     /// 仅在通过门槛检查后调用一次。无费用的终结技由角色效果决定何时清算。
-    pub(super) fn spend(&mut self) -> Option<f64> {
+    pub(super) fn spend(&mut self) -> Option<ValueChange> {
         let BalanceStorage::Direct(amount) = &mut self.storage else {
             return None;
         };
-        let cost = self.rule.cost?;
-        *amount -= cost;
-        Some(cost)
+        let change = ValueChange::payment(*amount, self.rule.cost?);
+        *amount = change.after;
+        Some(change)
     }
 
     fn in_form(&self, unit: &CombatUnit<'_>) -> bool {
@@ -461,10 +453,15 @@ impl std::ops::IndexMut<UnitId> for Vec<CombatUnit<'_>> {
 }
 
 impl<'a> CombatUnit<'a> {
+    /// 赋值、归还和装配校验按同一字段地址识别专属余额。
+    pub(super) fn field_balance(&self, field: ValueField) -> Option<&UltimateBalance<'a>> {
+        self.ultimate_resource.as_ref().filter(
+            |balance| matches!(balance.storage, BalanceStorage::Field(bound) if bound == field),
+        )
+    }
+
     pub(super) fn slot_balance(&self, slot: ValueSlot) -> Option<&UltimateBalance<'a>> {
-        self.ultimate_resource
-            .as_ref()
-            .filter(|b| b.dynamic_slot() == Some(slot))
+        self.field_balance(ValueField::Slot(slot))
     }
 
     /// 初始布阵和动态入场时，解析终结技形态及额外容量的修饰编号。
@@ -519,7 +516,7 @@ impl<'a> CombatUnit<'a> {
                         .dynamic_key
                         .as_ref()
                         .map_or(BalanceStorage::Direct(rule.initial), |key| {
-                            BalanceStorage::Dynamic(instance.dynamic_values.reserve(key))
+                            BalanceStorage::Field(instance.dynamic_values.writable(key))
                         }),
                     rule,
                     form: mechanics.resource_forms.get(&unit.id),
@@ -646,7 +643,13 @@ impl<'a> CombatUnit<'a> {
     pub(super) fn apply_occupation_cap(&mut self) {
         let cap = self.health.max_hp * (1. - self.occupied_hp);
         self.health.recoverable_hp_cap = self.health.recoverable_hp_cap.min(cap);
-        self.hp = self.hp.min(self.health.recoverable_hp_cap);
+        self.hp = ValueChange::assign(
+            self.hp,
+            self.hp,
+            Some(self.health.recoverable_hp_cap),
+            ChangeReason::Capacity,
+        )
+        .after;
     }
 
     /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
@@ -1582,8 +1585,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !unit.alive() {
                 continue;
             }
-            let amount = (unit.health.max_hp * loss).min(unit.hp);
-            unit.hp -= amount;
+            let change = ValueChange::debit(
+                unit.hp,
+                unit.health.max_hp * loss,
+                ChangeReason::OpeningLoss,
+            );
+            unit.hp = change.after;
+            let amount = -change.actual;
             trace!(self, "opening_hp_loss", index, index, None, amount);
             let context = EventContext {
                 target: Some(index),
@@ -1998,7 +2006,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             entries.push((group, actor, amount));
         }
         self.capacity[side] = cap;
-        self.sp[side] = self.sp[side].min(cap);
+        self.sp[side] = ValueChange::points(self.sp[side], 0., cap, ChangeReason::Capacity)?.after;
         Ok(())
     }
 

@@ -262,6 +262,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
     ) -> Result<u8, String> {
         let (spent, substitute) = self.sp_payment(actor, action, mode);
+        let side = self.side(actor);
+        let points = resources::ValueChange::point_payment(self.sp[side], spent)?;
         let mut exhausted = None;
         if let Some(index) = substitute {
             let book = &mut self.units[actor].modifiers;
@@ -284,22 +286,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 f64::from(action.sp_cost - spent)
             );
         }
-        let side = self.side(actor);
-        self.sp[side] -= spent;
+        self.sp[side] = points.after;
         let unit = &mut self.units[actor];
-        let (_event, _amount) = match (action.kind, &mut unit.ultimate_resource) {
+        let (_event, _change) = match (action.kind, &mut unit.ultimate_resource) {
             (ActionKind::Ultimate, Some(balance)) => {
-                let Some(cost) = balance.spend() else {
+                let Some(change) = balance.spend() else {
                     return Ok(spent);
                 };
-                ("ultimate_resource_cost", cost)
+                ("ultimate_resource_cost", change)
             }
             _ => {
-                unit.energy -= action.energy_cost;
-                ("energy_cost", action.energy_cost)
+                let change = resources::ValueChange::payment(unit.energy, action.energy_cost);
+                unit.energy = change.after;
+                ("energy_cost", change)
             }
         };
-        trace!(self, _event, actor, actor, action.id.as_str(), _amount);
+        trace!(
+            self,
+            _event,
+            actor,
+            actor,
+            action.id.as_str(),
+            -_change.actual
+        );
         // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
         if let Some(key) = exhausted {
             if self.modifier_index.promotion == Some(key) {

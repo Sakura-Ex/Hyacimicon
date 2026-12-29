@@ -1,4 +1,6 @@
+//! 逐层结算授盾和吸收，按实增量通知获盾，破盾保留耗尽前的盾量和来源。
 //! 角色本体在普通回合开始时推进自己的护盾时钟。
+use super::resources::{ChangeReason, ValueChange};
 use super::*;
 use crate::entries::Entries;
 
@@ -57,11 +59,14 @@ impl ShieldBook {
             // 普通盾共用总上限，本层仍可保留原来的余额。
             cap = (cap - total).max(0.0) + before;
         }
-        layer.amount = match mode {
-            ShieldMode::Stack => before + layer.amount.min((cap - before).max(0.0)),
-            ShieldMode::Replace => layer.amount.min(cap),
-            ShieldMode::KeepStronger => layer.amount.min(cap).max(before),
+        let reason = ChangeReason::Shield(mode);
+        let change = match mode {
+            ShieldMode::Stack => ValueChange::replenish(before, layer.amount, cap, reason),
+            ShieldMode::Replace | ShieldMode::KeepStronger => {
+                ValueChange::assign(before, layer.amount, Some(cap), reason)
+            }
         };
+        layer.amount = change.after;
         finite(total - before + layer.amount, "total shield")?;
         if let Some(previous) = old {
             if mode != ShieldMode::Replace && previous.duration() > layer.duration() {
@@ -71,7 +76,7 @@ impl ShieldBook {
         } else if layer.amount > 0.0 {
             self.layers.push(layer);
         }
-        layer.amount = (layer.amount - before).max(0.);
+        layer.amount = change.actual.max(0.);
         Ok(layer)
     }
 
@@ -90,16 +95,17 @@ impl ShieldBook {
             let Some((i, layer)) = layers.min_by_key(|(_, s)| s.duration()) else {
                 break;
             };
-            if layer.amount > remaining {
-                layer.amount -= remaining;
-                remaining = 0.0;
+            let change = ValueChange::debit(layer.amount, remaining, ChangeReason::Absorb);
+            remaining = change.underflow;
+            if change.after > 0. {
+                layer.amount = change.after;
             } else {
-                remaining -= layer.amount;
                 broken.push(self.layers.remove(i));
             }
         }
-        let opening = remaining.min(self.opening);
-        self.opening -= opening;
+        let change = ValueChange::debit(self.opening, remaining, ChangeReason::Absorb);
+        let opening = -change.actual;
+        self.opening = change.after;
         if opening > 0.0 && self.opening == 0.0 {
             broken.push(Layer {
                 source: None,
@@ -305,5 +311,89 @@ impl<F: DamageFormula> State<'_, F> {
             self.shield_event(BattleEvent::ShieldExpired, actor, expired, None)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layer(key: Option<u32>, amount: f64, turns: u16) -> Layer {
+        Layer {
+            source: Some(UnitId(0)),
+            key,
+            amount,
+            turns,
+        }
+    }
+
+    #[test]
+    fn tiny_stack_refreshes_duration_without_reporting_a_rounded_gain() {
+        let mut shields = ShieldBook::default();
+        let large = 9_007_199_254_740_992.;
+        let cap = large + 4.;
+        shields
+            .grant(layer(Some(1), large, 1), cap, ShieldMode::Stack)
+            .unwrap();
+        let gain = shields
+            .grant(layer(Some(1), 1., 3), cap, ShieldMode::Stack)
+            .unwrap();
+        assert_eq!(
+            (shields.total(), gain.amount, shields.layers[0].turns),
+            (large, 0., 3)
+        );
+        let gain = shields
+            .grant(layer(Some(1), 3., 1), cap, ShieldMode::Stack)
+            .unwrap();
+        assert_eq!(
+            (shields.total(), gain.amount, shields.layers[0].turns),
+            (cap, 4., 3)
+        );
+    }
+
+    #[test]
+    fn lowered_caps_distinguish_ordinary_keyed_and_stronger_layers() {
+        let mut shields = ShieldBook {
+            opening: 4.,
+            ..ShieldBook::default()
+        };
+        shields
+            .grant(layer(None, 8., 2), 10., ShieldMode::Stack)
+            .unwrap();
+        assert_eq!(shields.total(), 10.);
+        let gain = shields
+            .grant(layer(None, 9., 1), 5., ShieldMode::Replace)
+            .unwrap();
+        assert_eq!((shields.total(), gain.amount), (10., 0.));
+        shields
+            .grant(layer(Some(1), 8., 2), 8., ShieldMode::Replace)
+            .unwrap();
+        for mode in [ShieldMode::KeepStronger, ShieldMode::Stack] {
+            let gain = shields.grant(layer(Some(1), 6., 1), 3., mode).unwrap();
+            assert_eq!((shields.total(), gain.amount), (18., 0.));
+        }
+        let gain = shields
+            .grant(layer(Some(1), 6., 2), 3., ShieldMode::Replace)
+            .unwrap();
+        assert_eq!((shields.total(), gain.amount), (13., 0.));
+        let (absorbed, broken) = shields.absorb(15.);
+        assert_eq!((absorbed, shields.total()), (13., 0.));
+        let amounts: Vec<_> = broken
+            .iter()
+            .map(|layer| (layer.key, layer.amount))
+            .collect();
+        assert_eq!(amounts, [(None, 6.), (Some(1), 3.), (None, 4.)]);
+    }
+
+    #[test]
+    fn failed_total_check_preserves_the_existing_layers() {
+        let mut shields = ShieldBook::default();
+        shields
+            .grant(layer(Some(1), f64::MAX, 1), f64::MAX, ShieldMode::Replace)
+            .unwrap();
+        let result = shields.grant(layer(Some(2), f64::MAX, 1), f64::MAX, ShieldMode::Replace);
+        assert_eq!(result.err().as_deref(), Some("nonfinite total shield"));
+        assert_eq!(shields.total(), f64::MAX);
+        assert!(!shields.has(UnitId(0), 2));
     }
 }

@@ -234,18 +234,18 @@ pub(super) fn bind<'a>(
         }
         // 计数器绑定成功后，按场景数字键解析一次。后续付款和观测直接使用资源编号。
         if let Some(balance) = &mut unit.ultimate_resource {
-            if let Some(resource) = rules
+            if let Some(key) = rules
                 .resources
                 .get(&id)
                 .and_then(|r| r.dynamic_key.as_ref())
-                .and_then(|key| unit.dynamic_values.resolve(key))
             {
-                balance.storage = state::BalanceStorage::Bound(resource);
+                balance.storage = state::BalanceStorage::Field(unit.dynamic_values.writable(key));
             }
         }
-        let bound = unit.ultimate_resource.map(|b| b.storage);
         for rule in unit.value_rules.iter().filter(|rule| rule.ultimate_balance) {
-            if !matches!(bound, Some(state::BalanceStorage::Bound(resource)) if resource == rule.id)
+            if unit
+                .field_balance(state::ValueField::Counter(rule.id))
+                .is_none()
             {
                 return Err(format!(
                     "invalid dynamic value rule owner {owner}: missing resource {id:?}/{}",

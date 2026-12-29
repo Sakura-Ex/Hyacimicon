@@ -1,8 +1,36 @@
-//! 战斗期间的数值写入和清除。字段用途由实际持有者决定。
-use super::{ResourceId, ValueKey};
+//! 键在持有者内解析为变量槽或计数器，普通写入和变身归还共用限幅与面板更新。
+//! 专属余额直接提交已结算的 [ValueChange]。回调始终读取写入后的值。
+
+use super::{DynamicValues, ResourceId, ValueKey, ValueSlot};
+use crate::engine::resources::{ChangeReason, ValueChange};
+use crate::engine::state::ValueField;
 use crate::engine::*;
+
+impl DynamicValues {
+    /// 装配和运行时写入按同一顺序解析键。未登记的普通字段在本持有者末尾分配。
+    pub(in crate::engine) fn writable(&mut self, key: &ValueKey) -> ValueField {
+        match self.resolve(key) {
+            Some(id) => ValueField::Counter(id),
+            None => ValueField::Slot(self.reserve(key)),
+        }
+    }
+
+    pub(in crate::engine) fn read_field(&self, field: ValueField) -> Option<f64> {
+        match field {
+            ValueField::Slot(slot) => self.read(slot),
+            ValueField::Counter(id) => Some(self[id]),
+        }
+    }
+
+    fn field_key(&self, field: ValueField) -> &ValueKey {
+        match field {
+            ValueField::Slot(slot) => self.slot_key(slot),
+            ValueField::Counter(id) => self.resource_key(id),
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
-    /// 仅在外部字段进入持有者时解析一次。角色的固定槽和终结技付款直接调用 write_slot。
     pub(in crate::engine) fn write_dynamic_value(
         &mut self,
         actor: UnitId,
@@ -10,116 +38,181 @@ impl<F: DamageFormula> State<'_, F> {
         key: &ValueKey,
         amount: f64,
     ) -> Result<(), String> {
-        let values = &mut self.units[recipient].dynamic_values;
-        if let Some(id) = values.resolve(key) {
-            return self.write_resource(actor, recipient, id, amount);
-        }
-        let slot = values.reserve(key);
-        self.write_slot(actor, recipient, slot, amount)
+        let field = self.units[recipient].dynamic_values.writable(key);
+        self.assign_field(actor, recipient, field, amount, ChangeReason::Assign)
     }
 
-    /// 先提交实际值，再按持有者和键通知。空槽首次赋值只建立比较基线。
+    /// 归还变身期间已结算的值，保留限幅、追踪与面板刷新，跳过通知、续时和奖励。
+    pub(in crate::engine) fn restore_dynamic_value(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        key: &ValueKey,
+        amount: f64,
+    ) -> Result<(), String> {
+        let field = self.units[recipient].dynamic_values.writable(key);
+        self.assign_field(actor, recipient, field, amount, ChangeReason::Restore)
+    }
+
     pub(in crate::engine) fn write_slot(
         &mut self,
         actor: UnitId,
         recipient: UnitId,
-        slot: state::ValueSlot,
+        slot: ValueSlot,
         amount: f64,
     ) -> Result<(), String> {
-        let event = BattleEvent::DynamicValueChanged;
-        let before = if self.listeners.observes(event) {
-            self.units[recipient].dynamic_values.read(slot)
-        } else {
-            None
+        self.assign_field(
+            actor,
+            recipient,
+            ValueField::Slot(slot),
+            amount,
+            ChangeReason::Assign,
+        )
+    }
+
+    pub(in crate::engine) fn write_resource(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        id: ResourceId,
+        amount: f64,
+    ) -> Result<(), String> {
+        self.assign_field(
+            actor,
+            recipient,
+            ValueField::Counter(id),
+            amount,
+            ChangeReason::Assign,
+        )
+    }
+
+    /// 只有绑定为终结技余额的字段才按当前上限限幅。空槽首次写入建立比较基线。
+    fn assign_field(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        field: ValueField,
+        amount: f64,
+        reason: ChangeReason,
+    ) -> Result<(), String> {
+        if let ValueField::Slot(slot) = field {
+            if self.timer_owns_slot(recipient, slot) {
+                return Err(format!("use SetTimer to change active timer {slot:?}"));
+            }
+        }
+        let unit = &self.units[recipient];
+        let Some(before) = unit.dynamic_values.read_field(field) else {
+            // 终结技余额和计数器在建场时已有初值，且禁止清除。
+            self.store_field(actor, recipient, field, amount);
+            return Ok(());
         };
-        let after = self.store_checked_slot(actor, recipient, slot, amount)?;
-        if let Some(before) = before.filter(|&old| old != after) {
+        let maximum = unit
+            .field_balance(field)
+            .map(|balance| balance.current_maximum(unit, || self.elation_promoted(recipient)));
+        let change = ValueChange::assign(before, amount, maximum, reason);
+        self.commit_field(actor, recipient, field, change)
+    }
+
+    /// 计时条已取得槽位的独占写权限，直接同步剩余行动值。
+    pub(in crate::engine) fn store_slot(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        slot: ValueSlot,
+        amount: f64,
+    ) {
+        self.store_field(actor, recipient, ValueField::Slot(slot), amount);
+    }
+
+    /// 写入和追踪使用同一字段地址，回调开始前完成。
+    fn store_field(&mut self, _actor: UnitId, recipient: UnitId, field: ValueField, amount: f64) {
+        let values = &mut self.units[recipient].dynamic_values;
+        match field {
+            ValueField::Slot(slot) => values.write(slot, amount),
+            ValueField::Counter(id) => {
+                values.replace(id, amount);
+            }
+        }
+        trace!(
+            self,
+            "dynamic_value",
+            _actor,
+            recipient,
+            self.units[recipient]
+                .dynamic_values
+                .field_key(field)
+                .clone()
+                .as_str(),
+            amount
+        );
+    }
+
+    /// 普通赋值已检查计时条占用，专属余额槽在创建计时条时即被排除。
+    /// 同值写入仍留追踪，归还只刷新有依赖的面板。
+    pub(in crate::engine) fn commit_field(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        field: ValueField,
+        change: ValueChange,
+    ) -> Result<(), String> {
+        self.store_field(actor, recipient, field, change.after);
+        if change.before == change.after {
+            return Ok(());
+        }
+        if let ValueField::Counter(id) = field {
+            return self.apply_counter_rule(recipient, id, change);
+        }
+        let event = BattleEvent::DynamicValueChanged;
+        if change.reason != ChangeReason::Restore && self.listeners.observes(event) {
             // 回调可能立即按行动轴选人，其他单位的速度也可能由本次写入转化而来。
             if !self.speed_targets.is_empty() {
                 self.sync_speeds()?;
             }
-            let key = self.units[recipient].dynamic_values.slot_key(slot).clone();
+            let key = self.units[recipient]
+                .dynamic_values
+                .field_key(field)
+                .clone();
             self.dispatch_unit_change(
                 event,
                 actor,
                 recipient,
                 Some(EffectOrigin::Variable(&key)),
-                EventResult::DynamicValue { before, after },
+                EventResult::DynamicValue(change),
             )?;
         }
         Ok(())
     }
 
-    /// 普通写入和变身归还共用计时条保护和终结技余额限幅，返回实际保存的值。
-    fn store_checked_slot(
+    /// 先刷新面板，再判定续时和获取奖励。嵌套写入各自保留前后值。
+    fn apply_counter_rule(
         &mut self,
-        actor: UnitId,
-        recipient: UnitId,
-        slot: state::ValueSlot,
-        amount: f64,
-    ) -> Result<f64, String> {
-        if self.timer_owns_slot(recipient, slot) {
-            return Err(format!("use SetTimer to change active timer {slot:?}"));
-        }
-        let unit = &self.units[recipient];
-        let amount = unit.slot_balance(slot).map_or(amount, |balance| {
-            balance.clamp(unit, amount, || self.elation_promoted(recipient))
-        });
-        self.store_slot(actor, recipient, slot, amount);
-        Ok(amount)
-    }
-
-    /// 普通写入经校验后到达此处。计时条自身可直接更新已绑定的剩余行动值。
-    pub(in crate::engine) fn store_slot(
-        &mut self,
-        _actor: UnitId,
-        recipient: UnitId,
-        slot: state::ValueSlot,
-        amount: f64,
-    ) {
-        self.units[recipient].dynamic_values.write(slot, amount);
-        #[cfg(feature = "diagnostics")]
-        self.trace_value_write(_actor, recipient, amount, |v| v.slot_key(slot));
-    }
-
-    #[cfg(feature = "diagnostics")]
-    fn trace_value_write(
-        &mut self,
-        actor: UnitId,
-        recipient: UnitId,
-        amount: f64,
-        key: impl FnOnce(&super::DynamicValues) -> &ValueKey,
-    ) {
-        trace!(
-            self,
-            "dynamic_value",
-            actor,
-            recipient,
-            key(&self.units[recipient].dynamic_values).clone().as_str(),
-            amount
-        );
-    }
-
-    /// 付款、角色事件和场景效果共用的写入顺序。仅诊断和奖励动作需要资源名称。
-    pub(in crate::engine) fn write_resource(
-        &mut self,
-        _actor: UnitId,
         recipient: UnitId,
         id: ResourceId,
-        amount: f64,
+        change: ValueChange,
     ) -> Result<(), String> {
-        let (old, amount, Some(rule)) = self.store_resource(_actor, recipient, id, amount) else {
+        let unit = &mut self.units[recipient];
+        let Some(rule) = unit.value_rules.iter().find(|rule| rule.id == id).copied() else {
             return Ok(());
         };
+        if rule.damage_bonus {
+            unit.modifiers.currency_wars_revision += 1;
+        }
+        if change.reason == ChangeReason::Restore {
+            return Ok(());
+        }
         if rule
             .extend_buffs
-            .is_some_and(|trigger| trigger(old, amount))
+            .is_some_and(|trigger| trigger(change.before, change.after))
         {
             self.extend_buffs(recipient);
         }
         let unit = &self.units[recipient];
-        if let Some(on_gain) = rule.on_gain.filter(|_| amount > old && unit.alive()) {
-            let effects = on_gain(unit, old, amount);
+        if let Some(on_gain) = rule
+            .on_gain
+            .filter(|_| change.after > change.before && unit.alive())
+        {
+            let effects = on_gain(unit, change.before, change.after);
             let key = unit.dynamic_values.resource_key(id).clone();
             self.apply_effects(recipient, EffectOrigin::Variable(&key), &effects)?;
         }
@@ -140,51 +233,6 @@ impl<F: DamageFormula> State<'_, F> {
                 *left = left.saturating_add(1);
             }
         }
-    }
-
-    /// 归还变身期间已结算的数值。限幅和刷新面板与正常写入一致，避免重复发放获取奖励。
-    pub(in crate::engine) fn restore_dynamic_value(
-        &mut self,
-        actor: UnitId,
-        recipient: UnitId,
-        key: &ValueKey,
-        amount: f64,
-    ) -> Result<(), String> {
-        if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
-            self.store_resource(actor, recipient, id, amount);
-            return Ok(());
-        }
-        let slot = self.units[recipient].dynamic_values.reserve(key);
-        self.store_checked_slot(actor, recipient, slot, amount)?;
-        Ok(())
-    }
-
-    fn store_resource(
-        &mut self,
-        _actor: UnitId,
-        recipient: UnitId,
-        id: ResourceId,
-        amount: f64,
-    ) -> (f64, f64, Option<DynamicValueRule>) {
-        let unit = &self.units[recipient];
-        let rule = unit.value_rules.iter().find(|rule| rule.id == id).copied();
-        let amount = match unit.ultimate_resource {
-            Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
-                balance.clamp(unit, amount, || self.elation_promoted(recipient))
-            }
-            _ => amount,
-        };
-        let values = &mut self.units[recipient].dynamic_values;
-        let old = values.replace(id, amount);
-        #[cfg(feature = "diagnostics")]
-        self.trace_value_write(_actor, recipient, amount, |v| v.resource_key(id));
-
-        // 奖励可再次写入变量或造成伤害，先让嵌套效果看到本次写入和新面板。
-        let rule = rule.filter(|_| old != amount);
-        if rule.is_some_and(|r| r.damage_bonus) {
-            self.units[recipient].modifiers.currency_wars_revision += 1;
-        }
-        (old, amount, rule)
     }
 
     /// 未赋值的标记可重复清除，已绑定的资源与活动计时条保留原值并返回错误。
@@ -315,6 +363,111 @@ mod value_tests {
             .unwrap();
         state.set_timer(owner, &marker, 100., 5., None).unwrap();
         assert_eq!(state.units[owner].energy, 1.);
+    }
+
+    #[test]
+    fn restored_balances_clamp_once_and_only_new_gains_notify_or_reward() {
+        static RULES: &[DynamicValueRule] = &[DynamicValueRule {
+            id: ResourceId::new(0),
+            ultimate_balance: true,
+            damage_bonus: true,
+            extend_buffs: None,
+            on_gain: Some(|_, before, after| {
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: after - before,
+                }]
+            }),
+        }];
+        let owner = UnitId(0);
+        let key = ValueKey::from("balance");
+        let mut scene = duel();
+        let mut ultimate = scene.allies[0].actions[0].clone();
+        ultimate.kind = ActionKind::Ultimate;
+        ultimate.id = "burst".into();
+        scene.allies[0].actions.push(ultimate);
+        let mut resource = ResourceDefinition::paid(0., 8., 6.);
+        resource.cost = None;
+        resource.dynamic_key = Some(key.clone());
+        scene.mechanics.resources.insert(owner, resource);
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(owner, [(key.clone(), 3.)].into());
+        scene.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::DynamicValueChanged,
+            vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 1.,
+            }],
+        ));
+        for bound in [false, true] {
+            let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+            let unit = &mut state.units[owner];
+            if bound {
+                unit.dynamic_values
+                    .bind(owner, Counters::new(&["balance"]))
+                    .unwrap();
+                unit.ultimate_resource.as_mut().unwrap().storage =
+                    state::BalanceStorage::Field(ValueField::Counter(ResourceId::new(0)));
+                unit.value_rules = RULES;
+            }
+            let revision = unit.modifiers.currency_wars_revision;
+            state
+                .restore_dynamic_value(owner, owner, &key, 20.)
+                .unwrap();
+            assert_eq!(state.value(owner, &key), Some(8.));
+            state.write_dynamic_value(owner, owner, &key, 12.).unwrap();
+            state
+                .restore_dynamic_value(owner, owner, &key, -5.)
+                .unwrap();
+            assert_eq!(state.value(owner, &key), Some(0.));
+            assert_eq!(state.units[owner].energy, 0.);
+            if bound {
+                assert_eq!(
+                    state.units[owner].modifiers.currency_wars_revision,
+                    revision + 2
+                );
+            }
+            state
+                .activate_ultimate(false, owner, owner, "activate".into())
+                .unwrap();
+            assert_eq!(state.value(owner, &key), Some(6.));
+            state
+                .change_ultimate_resource(owner, "charge".into(), Target::SelfUnit, 12.)
+                .unwrap();
+            assert_eq!(state.value(owner, &key), Some(8.));
+            assert_eq!(state.units[owner].energy, if bound { 8. } else { 2. });
+        }
+    }
+
+    #[test]
+    fn restoration_respects_live_timers_and_the_next_write_uses_the_restored_baseline() {
+        let mut scene = duel();
+        let owner = UnitId(0);
+        let key = ValueKey::from("marker");
+        scene.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::DynamicValueChanged,
+            vec![Effect::DynamicEnergy {
+                target: Target::SelfUnit,
+                amount: crate::expression::Expression::Event {
+                    field: EventValue::DynamicValueBefore,
+                },
+            }],
+        ));
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        state.write_dynamic_value(owner, owner, &key, 1.).unwrap();
+        state.restore_dynamic_value(owner, owner, &key, 4.).unwrap();
+        state.write_dynamic_value(owner, owner, &key, 8.).unwrap();
+        assert_eq!(state.units[owner].energy, 4.);
+        state.set_timer(owner, &key, 100., 5., None).unwrap();
+        let error = state
+            .restore_dynamic_value(owner, owner, &key, 7.)
+            .unwrap_err();
+        assert!(error.starts_with("use SetTimer to change active timer"));
+        assert_eq!(state.value(owner, &key), Some(5.));
     }
 
     #[test]

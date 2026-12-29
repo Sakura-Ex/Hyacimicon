@@ -104,10 +104,7 @@ pub(in crate::engine) enum EventResult {
         amount: f64,
         total: f64,
     },
-    DynamicValue {
-        before: f64,
-        after: f64,
-    },
+    DynamicValue(resources::ValueChange),
     Elapsed(f64),
     Shield {
         amount: f64,
@@ -117,13 +114,9 @@ pub(in crate::engine) enum EventResult {
     /// 本次生命变化从零恢复到正值。具体治疗量由治疗事件携带。
     RecoveredFromZero,
     Consumption {
-        requested: f64,
-        actual: f64,
+        change: resources::ValueChange,
     },
-    Healing {
-        raw: f64,
-        actual: f64,
-    },
+    Healing(resources::ValueChange),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -237,9 +230,9 @@ impl EventContext {
             (ModifierStacksBefore | ModifierStacksAfter, _) => {
                 Err("event value requires modifier write".into())
             }
-            (DynamicValueBefore, EventResult::DynamicValue { before, .. }) => Ok(before),
-            (DynamicValueAfter, EventResult::DynamicValue { after, .. }) => Ok(after),
-            (DynamicValueDelta, EventResult::DynamicValue { before, after }) => Ok(after - before),
+            (DynamicValueBefore, EventResult::DynamicValue(change)) => Ok(change.before),
+            (DynamicValueAfter, EventResult::DynamicValue(change)) => Ok(change.after),
+            (DynamicValueDelta, EventResult::DynamicValue(change)) => Ok(change.actual),
             (DynamicValueBefore | DynamicValueAfter | DynamicValueDelta, _) => {
                 Err("event value requires dynamic value change".into())
             }
@@ -251,11 +244,12 @@ impl EventContext {
             (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),
             (ShieldAmount, _) => Err("event value requires shield".into()),
             (HpLoss, EventResult::DirectLoss(loss)) => Ok(loss),
-            (HpLoss | HpConsumed, EventResult::Consumption { actual, .. }) => Ok(actual),
-            (RequestedHpCost, EventResult::Consumption { requested, .. }) => Ok(requested),
-            (Healing, EventResult::Healing { raw, .. }) => Ok(raw),
-            (EffectiveHealing, EventResult::Healing { actual, .. }) => Ok(actual),
-            (Overhealing, EventResult::Healing { raw, actual }) => Ok(raw - actual),
+            // 余额扣减有符号，损血和费用读数按正值报告。
+            (HpLoss | HpConsumed, EventResult::Consumption { change }) => Ok(-change.actual),
+            (RequestedHpCost, EventResult::Consumption { change }) => Ok(-change.requested),
+            (Healing, EventResult::Healing(change)) => Ok(change.requested),
+            (EffectiveHealing, EventResult::Healing(change)) => Ok(change.actual),
+            (Overhealing, EventResult::Healing(change)) => Ok(change.overflow),
             (Damage, EventResult::Damage(d)) => Ok(d.amount),
             (ShieldAbsorbed, EventResult::Damage(d)) => Ok(d.absorbed),
             (HpLoss, EventResult::Damage(d)) => Ok(d.hp_loss),

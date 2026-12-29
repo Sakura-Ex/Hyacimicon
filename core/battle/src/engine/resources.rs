@@ -1,11 +1,17 @@
-//! 行动费用在付款时检查，效果按余额截断。回能溢出单独通知。
+//! 行动费用在付款时检查，效果按余额截断。先写入余额，再按本次结算快照通知。
+//! 普通能量、专属余额和战技点共用 [ValueChange]，各自决定事件、追踪与回调时点。
+mod change;
+#[cfg(test)]
+mod tests;
+pub(super) use change::{ChangeReason, ValueChange};
+
 use super::*;
 use crate::variables::ValueKey;
 use state::{BalanceStorage, UltimateBalance};
 use ResourceOrigin::FixedEffect;
 
 /// 动作自带收益已有动作回放，显式效果单独记录。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ResourceOrigin {
     Action,
     FixedEffect,
@@ -33,14 +39,17 @@ impl EnergyChange {
         }
     }
 
-    fn apply(energy: &mut f64, maximum: f64, requested: f64, tag: Option<u32>) -> Self {
-        let before = *energy;
-        let overflow = (requested - (maximum - before)).max(0.);
-        *energy = (before + requested).clamp(0., maximum);
+    /// 事件只保留监听器能读取的字段。预付动作沿用付款时确认的费用。
+    fn from_change(change: ValueChange) -> Self {
+        let tag = match change.reason {
+            ChangeReason::Energy(ResourceOrigin::TaggedFixedEffect(tag))
+            | ChangeReason::ConversionOnly(ResourceOrigin::TaggedFixedEffect(tag)) => Some(tag),
+            _ => None,
+        };
         Self {
-            requested,
-            actual: *energy - before,
-            overflow,
+            requested: change.requested,
+            actual: change.actual,
+            overflow: change.overflow,
             tag,
         }
     }
@@ -155,30 +164,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
         base: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
-        let (amount, tag) = match origin {
-            FixedEffect => (base, None),
-            ResourceOrigin::TaggedFixedEffect(tag) => (base, Some(tag)),
+        let amount = match origin {
+            FixedEffect | ResourceOrigin::TaggedFixedEffect(_) => base,
             ResourceOrigin::Action | ResourceOrigin::RegularEffect => {
                 let rate = self.total(recipient, Attribute::EnergyRegenRate)?;
                 if rate < 0.0 {
                     return Err("negative regeneration rate".into());
                 }
-                (base * rate, None)
+                base * rate
             }
         };
         finite(amount, "energy change")?;
         let unit = &mut self.units[recipient];
-        if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
-            // 专属资源由监听器按自身规则转换，普通能量没有入账或溢出。
-            let change = EnergyChange {
-                requested: amount,
-                actual: 0.,
-                overflow: 0.,
-                tag,
-            };
-            return self.notify_energy(actor, recipient, action, change);
+        let change = if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
+            ValueChange::conversion_only(unit.energy, amount, origin)
+        } else {
+            ValueChange::delta(
+                unit.energy,
+                amount,
+                unit.spec.max_energy,
+                ChangeReason::Energy(origin),
+            )
+        };
+        let event = EnergyChange::from_change(change);
+        if matches!(change.reason, ChangeReason::ConversionOnly(_)) {
+            return self.notify_energy(actor, recipient, action, event);
         }
-        let change = EnergyChange::apply(&mut unit.energy, unit.spec.max_energy, amount, tag);
+        unit.energy = change.after;
         #[cfg(feature = "diagnostics")]
         if origin != ResourceOrigin::Action {
             trace!(
@@ -190,12 +202,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 change.actual
             );
         }
-        self.notify_energy(actor, recipient, action, change)?;
-        if amount > 0. {
+        self.notify_energy(actor, recipient, action, event)?;
+        if change.requested > 0. {
             self.unit_event(
                 None,
                 super::performers::Energy {
-                    amount,
+                    amount: change.requested,
                     overflow: change.overflow,
                 },
                 Some(recipient),
@@ -214,13 +226,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let unit = &self.units[recipient];
         if let Some(balance) = unit.ultimate_resource {
+            let maximum = balance.current_maximum(unit, || self.elation_promoted(recipient));
             let threshold = if fill {
-                balance.current_maximum(unit, || self.elation_promoted(recipient))
+                maximum
             } else {
                 balance.threshold(unit)
             };
-            if balance.amount(unit) < threshold {
-                self.write_ultimate_resource(actor, recipient, action, balance, threshold)?;
+            let before = balance.amount(unit);
+            if before < threshold {
+                let change =
+                    ValueChange::assign(before, threshold, Some(maximum), ChangeReason::Assign);
+                self.write_ultimate_resource(actor, recipient, action, balance, change)?;
             }
             return Ok(());
         }
@@ -232,35 +248,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 激活和增减共用写入入口。动态余额沿用变量事件，嵌套效果可立即读取新值。
+    /// 三种存储使用相同的余额和上限。槽位及计数器按已算出的结果派发事件或奖励。
     fn write_ultimate_resource(
         &mut self,
         actor: UnitId,
         recipient: UnitId,
         _action: EffectOrigin<'_>,
         mut balance: UltimateBalance<'a>,
-        value: f64,
+        change: ValueChange,
     ) -> Result<(), String> {
-        let unit = &self.units[recipient];
-        let _before = match balance.storage {
-            BalanceStorage::Bound(id) => return self.write_resource(actor, recipient, id, value),
-            BalanceStorage::Dynamic(slot) => {
-                return self.write_slot(actor, recipient, slot, value);
+        match balance.storage {
+            BalanceStorage::Field(field) => self.commit_field(actor, recipient, field, change),
+            BalanceStorage::Direct(_) => {
+                balance.storage = BalanceStorage::Direct(change.after);
+                self.units[recipient].ultimate_resource = Some(balance);
+                trace!(
+                    self,
+                    "ultimate_resource",
+                    actor,
+                    recipient,
+                    _action.label(),
+                    change.actual
+                );
+                Ok(())
             }
-            BalanceStorage::Direct(amount) => amount,
-        };
-        let next = balance.clamp(unit, value, || self.elation_promoted(recipient));
-        balance.storage = BalanceStorage::Direct(next);
-        self.units[recipient].ultimate_resource = Some(balance);
-        trace!(
-            self,
-            "ultimate_resource",
-            actor,
-            recipient,
-            _action.label(),
-            next - _before
-        );
-        Ok(())
+        }
     }
 
     /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。
@@ -282,17 +294,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.spec.rule_id
                 ));
             };
-            let next = balance.amount(unit) + amount;
-            self.write_ultimate_resource(actor, recipient, action, balance, next)?;
+            let maximum = balance.current_maximum(unit, || self.elation_promoted(recipient));
+            let change = ValueChange::delta(
+                balance.amount(unit),
+                amount,
+                maximum,
+                ChangeReason::Ultimate,
+            );
+            self.write_ultimate_resource(actor, recipient, action, balance, change)?;
         }
         Ok(())
-    }
-
-    /// 按本场最终上限计算缺口，拒绝余额超限的场景输入。
-    fn skill_point_gap(&self, side: usize) -> Result<u8, String> {
-        self.sp_max(side)
-            .checked_sub(self.sp[side])
-            .ok_or_else(|| "skill points exceed maximum".into())
     }
 
     /// 读取已登记的战技点储备。储备和共享余额都以整数点计量。
@@ -308,7 +319,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(value as u8)
     }
 
-    /// 用恢复前的缺口计算溢出，避免获得战技点的回调改变本次记录量。
+    /// 储备存入和补回用同一次试算确定缺口，回调可以改变后续余额。
+    fn point_recovery(&self, side: usize, amount: u8) -> Result<ValueChange<u8>, String> {
+        ValueChange::points(
+            self.sp[side],
+            f64::from(amount),
+            self.sp_max(side),
+            ChangeReason::Recovery,
+        )
+    }
+
+    /// 先派发本次恢复，再按原溢出量写入回调结束时的储备。
     pub(super) fn recover_skill_points(
         &mut self,
         actor: UnitId,
@@ -318,18 +339,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         cap: u8,
     ) -> Result<(), String> {
         let side = self.side(actor);
-        let overflow = amount.saturating_sub(self.skill_point_gap(side)?);
-        self.change_points(
-            actor,
-            action,
-            f64::from(amount),
-            TargetSide::Friendly,
-            FixedEffect,
-        )?;
-        if overflow > 0 {
+        let change = self.point_recovery(side, amount)?;
+        self.commit_points(actor, action, side, change)?;
+        if change.overflow > 0. {
             let saved = self.reserved_points(actor, reserve)?;
-            let total = saved.saturating_add(overflow).min(cap);
-            self.write_dynamic_value(actor, actor, reserve, f64::from(total))?;
+            let stored = ValueChange::points(saved, change.overflow, cap, ChangeReason::Reserve)?;
+            self.write_dynamic_value(actor, actor, reserve, f64::from(stored.after))?;
         }
         Ok(())
     }
@@ -342,10 +357,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         reserve: &ValueKey,
     ) -> Result<(), String> {
         let side = self.side(actor);
-        let count = self
-            .reserved_points(actor, reserve)?
-            .min(self.skill_point_gap(side)?);
-        for _ in 0..count {
+        // 先按原储备试算次数。回调消费战技点时，本轮仍只补最初的缺口。
+        let refill = self.point_recovery(side, self.reserved_points(actor, reserve)?)?;
+        for _ in refill.before..refill.after {
             let saved = self.reserved_points(actor, reserve)?;
             if saved == 0 || self.sp[side] >= self.sp_max(side) {
                 break;
@@ -363,40 +377,59 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         points: f64,
         team: TargetSide,
-        _origin: ResourceOrigin,
+        origin: ResourceOrigin,
     ) -> Result<(), String> {
-        if points == 0.0 {
-            return Ok(());
-        }
-        if !points.is_finite() || points.fract() != 0.0 {
-            return Err("skill point change must be an integer".into());
-        }
         let side = match team {
             TargetSide::Friendly => self.side(actor),
             TargetSide::Opposing => self.side(actor) ^ 1,
         };
-        let before = self.sp[side];
-        self.sp[side] = (f64::from(before) + points).clamp(0.0, f64::from(self.sp_max(side))) as u8;
-        let actual = f64::from(self.sp[side]) - f64::from(before);
-        #[cfg(feature = "diagnostics")]
-        if _origin != ResourceOrigin::Action {
-            trace!(self, "skill_points", actor, actor, action.label(), actual);
+        let change = ValueChange::points(
+            self.sp[side],
+            points,
+            self.sp_max(side),
+            ChangeReason::SkillPoints(origin),
+        )?;
+        self.commit_points(actor, action, side, change)
+    }
+
+    /// 先通知实得或实付，再按含溢出的请求量通知恢复。
+    fn commit_points(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        side: usize,
+        change: ValueChange<u8>,
+    ) -> Result<(), String> {
+        if change.requested == 0. {
+            return Ok(());
         }
-        let event = if actual > 0.0 {
+        self.sp[side] = change.after;
+        #[cfg(feature = "diagnostics")]
+        if change.reason != ChangeReason::SkillPoints(ResourceOrigin::Action) {
+            trace!(
+                self,
+                "skill_points",
+                actor,
+                actor,
+                action.label(),
+                change.actual
+            );
+        }
+        let event = if change.actual > 0. {
             BattleEvent::SkillPointsGained
         } else {
             BattleEvent::SkillPointsSpent
         };
-        if actual < 0. && matches!(team, TargetSide::Friendly) {
-            self.record_spent(actor, (-actual) as u32);
+        if change.actual < 0. && side == self.side(actor) {
+            self.record_spent(actor, u32::from(change.before - change.after));
         }
-        self.notify_points(event, actor, action, actual.abs(), side)?;
-        if points > 0. {
+        self.notify_points(event, actor, action, change.actual.abs(), side)?;
+        if change.requested > 0. {
             self.notify_points(
                 BattleEvent::SkillPointsRestored,
                 actor,
                 action,
-                points,
+                change.requested,
                 side,
             )?;
         }
