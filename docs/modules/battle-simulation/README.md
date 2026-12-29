@@ -92,6 +92,8 @@
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
+敌方普攻、战技和终结技主动选人时，`Permission::PrimaryTarget` 会排除受限的敌人。手动指定、自动评分、嘲讽、排队复查和分段选人共用这一限制。扩散仍按完整阵列计算邻位，群攻与随机命中也能波及受限目标。需要禁止这些命中时使用 `Permission::Target`。见[主目标选取测试](../../../core/battle/tests/effects/primary_target.rs)。
+
 `TargetOrder::HighestBuffCountRandom` 从指定范围内选择增益实例最多的一人。独立实例分别计数，同一实例的层数只算一次。同分时使用战斗随机源等概率抽取。配合 `TargetArea::Participants` 可限定为参战角色。见[增益数量选人测试](../../../core/battle/tests/effects/buff_order.rs)。
 
 按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。

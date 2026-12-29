@@ -175,9 +175,9 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(Some(source));
         }
         if mode == AutoSegmentTarget::Retain
-            && self
-                .bound_target
-                .is_some_and(|i| self.is_primary_enemy(actor, i))
+            && self.bound_target.is_some_and(|i| {
+                self.is_primary_enemy(actor, i) && self.can_choose_primary(actor, action, i)
+            })
         {
             return Ok(self.bound_target);
         }
@@ -236,7 +236,8 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(query.candidates(side).filter(move |&i| match forced {
             Some(source) => i == source,
             None if party => self.is_participating_character(i),
-            None => segment || self.primary_rule_matches(actor, id, i),
+            None if segment => self.can_choose_primary(actor, id, i),
+            None => self.primary_rule_matches(actor, id, i),
         }))
     }
 

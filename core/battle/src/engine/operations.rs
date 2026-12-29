@@ -1490,6 +1490,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.action_table(actor).get(segment.action);
         let turn = segment.turn.is_some();
+        let can_select_enemy = |state: &Self| {
+            state
+                .active_targets(actor)
+                .opponents()
+                .any(|i| state.can_choose_primary(actor, segment.action, i))
+        };
         loop {
             let offset = if turn {
                 next_turn_selection(&skill.effects[from..]).map(|n| from + n)
@@ -1507,7 +1513,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.controlled_opening_pending = false;
                 let available = if let Effect::SelectNextEnemy { target } = skill.effects[offset] {
                     target.validate_segment_selector()?;
-                    self.has_selectable_enemy(actor)
+                    can_select_enemy(self)
                 } else {
                     self.candidates(actor, true)
                         .any(|i| self.is_participating_character(i))
@@ -1518,7 +1524,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 available
             } else {
-                self.units[actor].alive() && self.has_selectable_enemy(actor)
+                self.units[actor].alive() && can_select_enemy(self)
             };
             if available {
                 segment.offset = offset;
@@ -1596,7 +1602,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else if active.mode.is_extra_skill()
             && self.selection(actor, id).required_enemy_mark.is_none()
         {
-            self.random_enemy(actor, (&action.id).into(), Target::EnemyRandomUniform)?
+            self.draw_action_enemy(actor, id)?
         } else {
             self.bind_primary(actor, id, None)?
         };

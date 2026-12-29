@@ -99,7 +99,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .allows
                 .is_none_or(|check| check(&action.id, unit))
             && self.companions.allows(actor, &action.id);
-        if selection.required_enemy_mark.is_some() {
+        if selection.required_enemy_mark.is_some()
+            || (selection.targets.primary
+                && !self.targets_allies(actor, id)
+                && action.next_target_segment(0).is_none())
+        {
             return allowed && self.marked_enemy(actor, id).is_some();
         }
         let needs_target = selection.designation.is_some()

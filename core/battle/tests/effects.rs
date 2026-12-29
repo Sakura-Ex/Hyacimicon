@@ -27,6 +27,7 @@ mod lifecycle;
 mod modifier_triggers;
 mod nonlethal;
 mod pending_hits;
+mod primary_target;
 #[cfg(feature = "diagnostics")]
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
