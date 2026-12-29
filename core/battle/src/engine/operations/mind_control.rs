@@ -268,40 +268,45 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let life = self.life_ref(victim);
         let valid_victim =
             |state: &Self| state.is_primary_enemy(owner, victim) && life.is_current(state);
+        let origin = (&action.id).into();
         for effect in &action.effects {
-            match effect {
-                Effect::InstantDot {
-                    element,
-                    ratio,
-                    target: Target::AbilityTarget,
-                } => {
-                    let dot = self.capture_dot(owner, *element, *ratio / f64::from(hits))?;
-                    for _ in 0..hits {
-                        if !valid_victim(self) {
-                            return Ok(());
-                        }
-                        let mut batch = self.damage_batch(&[victim]);
-                        let origin = (&action.id).into();
-                        self.stage_dot(
-                            &mut batch,
-                            victim,
-                            origin,
-                            &dot,
-                            combat::DotTick::Instant {
-                                source: actor,
-                                nonlethal: false,
-                            },
-                        )?;
-                        self.finish_damage_batch(origin, batch)?;
-                    }
-                }
-                _ => {
-                    if !valid_victim(self) {
-                        return Ok(());
-                    }
-                    self.apply_effect(owner, (&action.id).into(), effect)?;
-                }
+            if !valid_victim(self) {
+                break;
             }
+            let Effect::InstantDot {
+                element,
+                ratio,
+                target: Target::AbilityTarget,
+            } = effect
+            else {
+                self.apply_effect(owner, origin, effect)?;
+                continue;
+            };
+            // 控制者执行一个声明任务，受控者逐段命中。开始回调完成后再固定面板。
+            self.script_step(owner, origin, effect, false, |state| {
+                if !valid_victim(state) {
+                    return Ok(());
+                }
+                let dot = state.capture_dot(owner, *element, *ratio / f64::from(hits))?;
+                for _ in 0..hits {
+                    let mut batch = state.damage_batch(&[victim]);
+                    state.stage_dot(
+                        &mut batch,
+                        victim,
+                        origin,
+                        &dot,
+                        combat::DotTick::Instant {
+                            source: actor,
+                            nonlethal: false,
+                        },
+                    )?;
+                    state.finish_damage_batch(origin, batch)?;
+                    if !valid_victim(state) {
+                        break;
+                    }
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }

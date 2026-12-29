@@ -1,4 +1,6 @@
 //! 同一名受控者可在自动模拟和外部交权会话中执行由状态指定的动作。
+mod instant_dot;
+
 use crate::common::*;
 use battle_core::{
     engine::{simulate, BattleSession, BattleStep},
@@ -76,6 +78,29 @@ fn scene() -> Scenario {
     s
 }
 
+/// 只有 1 号能受互妨控制，2 号仍可成为其攻击目标。
+fn mind_control_scene(effects: Vec<Effect>) -> Scenario {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 10.)],
+        vec![vec![unit(UnitId(1), 200.), unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    for (name, kind) in [
+        ("mutual", StatusKind::Control),
+        ("self_harm", StatusKind::Debuff),
+    ] {
+        timed_status(&mut s, name, kind, 1, &[], None, Target::AbilityTarget).unwrap();
+    }
+    s.mechanics.mind_control_resistant.insert(UnitId(2));
+    s.mechanics.mind_control = Some(MindControl {
+        owner: UnitId(0),
+        mutual: "cw/status/mutual".into(),
+        self_harm: "cw/status/self_harm".into(),
+        action: action("charm", effects),
+    });
+    s
+}
+
 #[test]
 fn control_on_a_player_spends_the_holders_turn_but_uses_the_casters_attack() {
     let s = scene();
@@ -118,13 +143,17 @@ fn expired_or_dispelled_control_allows_the_holders_normal_choice() {
     close(state(&r, CASTER).hp, 975.);
 }
 
-#[test]
-fn no_eligible_ally_still_consumes_the_turn_without_self_damage() {
+fn lone_controlled_ally() -> Scenario {
     let mut s = scene();
     s.allies.pop();
     number_enemies(&mut s);
     s.mechanics.triggers[0].owner = UnitId(1).into();
-    let r = simulate(&s, 4).unwrap();
+    s
+}
+
+#[test]
+fn no_eligible_ally_still_consumes_the_turn_without_self_damage() {
+    let r = simulate(&lone_controlled_ally(), 4).unwrap();
     close(state(&r, ACTOR).hp, 900.);
     close(state(&r, ACTOR).energy, 7.);
     close(state(&r, UnitId(1)).hp, 1000.);

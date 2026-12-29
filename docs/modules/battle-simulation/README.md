@@ -462,6 +462,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `Mechanics::control_actions` 以控制状态 ID 登记一项无费用、无收益的普攻。状态由技能按现有命中、抵抗和驱散流程施加。选招前若持有者仍受异阵营存活来源控制，引擎为其随机选择一名其他同阵营目标。受控者占用动作与回合，施加者提供效果上下文，效果中可用 `ActionCaster` 读取受控者。独处时消耗行动并跳过攻击。控制消失后恢复常规选招。多项控制并存时先检查状态实例，再沿用原有主动补控的互妨规则。
 
+固定控制和互妨对 `AbilityTarget` 执行顶层 `InstantDot` 时，提供面板的单位派发一次效果开始和结束。开始响应后固定面板，按受控者的 `mind_control_hits` 分段结算，每段的 `DamageResolved` 来源都是受控者。目标在开始响应或段间换命时，当前节点正常结束，跳过剩余伤害和后续任务。见[受控即时持续伤害测试](../../../core/battle/tests/session/control_actions/instant_dot.rs)。
+
 ## 当前回合的行动距离
 
 `Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。
