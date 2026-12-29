@@ -487,6 +487,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EnemyPlacement::Last => lineup.len(),
             EnemyPlacement::BeforeCaster => rank,
             EnemyPlacement::AfterCaster => (rank + 1).min(lineup.len()),
+            EnemyPlacement::KeepOnEdge => {
+                // 本体离阵时以返回位置为分界。独立阵列没有本体，从队首开始交替补到两端。
+                let (left, right) = if group.is_some() {
+                    (lineup.len().div_ceil(2), lineup.len() / 2)
+                } else {
+                    let after = rank + usize::from(owner.return_slot.is_none());
+                    (rank, lineup.len() - after)
+                };
+                if left <= right {
+                    0
+                } else {
+                    lineup.len()
+                }
+            }
             EnemyPlacement::NearestEnd if rank * 2 + 1 < lineup.len() => 0,
             EnemyPlacement::NearestEnd => lineup.len(),
             EnemyPlacement::NearestAdjacent if rank * 2 + 1 < lineup.len() => rank,

@@ -246,6 +246,9 @@ pub enum EnemyPlacement {
     AfterCaster,
     /// 离召唤者较近的一端，居中时靠后。
     NearestEnd,
+    /// 在召唤者两侧人数较少的一侧排到最外端。两侧相同时先放队首。
+    /// 每次入场重新计算，保留原有单位的相对顺序。
+    KeepOnEdge,
     /// 紧靠召唤者，插到人数较少的一侧。两侧人数相同时插在召唤者后方。
     NearestAdjacent,
     /// 在本次事件中退场敌人的空位补入新单位，保留其余在场者的相对顺序。
@@ -450,6 +453,15 @@ pub enum Effect {
         /// 选取离召唤者较近的一端，居中时靠后。关闭时总在末尾入场。
         nearest_end: bool,
         inherit_hp: bool,
+        delay_ratio: f64,
+    },
+    /// 按当前阵位放置施放者的首个空闲预留单位。适用于多个可互换的同类部下。
+    SummonFirstAvailableEnemy {
+        /// 根据每次召唤时的阵位决定插入点。
+        position: EnemyPlacement,
+        /// 同时继承召唤者的当前生命和上限。
+        inherit_hp: bool,
+        /// 初始行动距离与标准距离之比，须为非负有限数。
         delay_ratio: f64,
     },
     /// 激活同波中属于施放者的指定预留声明。已占用或满员时保留现场，越界时报错。

@@ -288,6 +288,34 @@ fn append_detached_enemy(s: &mut Scenario, id: UnitId) {
     });
 }
 
+#[test]
+fn keep_on_edge_uses_the_detached_lineup_for_subsequent_slot_attacks() {
+    let mut s = scene();
+    append_detached_enemy(&mut s, UnitId(4));
+    append_detached_enemy(&mut s, UnitId(5));
+    for effect in &mut s.mechanics.triggers[0].effects {
+        if let Effect::SummonEnemyAt { position, .. } = effect {
+            *position = EnemyPlacement::KeepOnEdge;
+        }
+    }
+    // 独立阵列依次排成 [3]、[3, 4]、[5, 3, 4]。主阵列的 2 仍在自己的首格。
+    s.allies[1].actions[0].kind = ActionKind::Skill;
+    s.allies[1].actions[0].effects = vec![Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(200., Target::ContextTarget)],
+    }];
+    let r = simulate(&s, 1).unwrap();
+    for (id, hp) in [(2, 1000.), (3, 900.), (4, 900.), (5, 700.)] {
+        close(state(&r, UnitId(id)).hp, hp);
+    }
+}
+
 fn add_detached_taunt(s: &mut Scenario) {
     append_detached_enemy(s, UnitId(4));
     taunt_party(s, UnitId(4));

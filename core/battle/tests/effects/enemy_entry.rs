@@ -250,6 +250,110 @@ fn explicit_reserve_distance_requires_finite_wait_before_entry() {
     }
 }
 
+fn summon_at_edge(delay_ratio: f64) -> Effect {
+    Effect::SummonFirstAvailableEnemy {
+        position: EnemyPlacement::KeepOnEdge,
+        inherit_hp: false,
+        delay_ratio,
+    }
+}
+
+#[test]
+fn repeated_edge_calls_fill_both_ends_in_order_until_full() {
+    let mut owner = unit(UnitId(1), 180.);
+    owner.actions = vec![action(
+        "deploy",
+        [0.25, 0.75, 0.25, 0.75].map(summon_at_edge).into(),
+    )];
+    let mut wave = vec![owner];
+    wave.extend((2..=5).map(|i| unit(UnitId(i), 40.)));
+    let mut s = scenario(vec![unit(UnitId(0), 90.)], vec![wave]);
+    s.mechanics
+        .enemy_reserves
+        .extend((2..=5).map(|i| (UnitId(i), UnitId(1))));
+    s.max_actions = 1;
+
+    for expected in [&[1][..], &[2, 1, 3], &[4, 2, 1, 3], &[4, 2, 1, 3, 5]] {
+        s.mechanics.queue_capacity = Some(expected.len());
+        let r = simulate(&s, 7).unwrap();
+        assert_eq!(r.units.len(), expected.len() + 1);
+        for &id in expected.iter().filter(|&&id| id != 1) {
+            let distance = if id == 2 || id == 4 { 2500. } else { 7500. };
+            close(state(&r, UnitId(id)).remaining_distance, distance);
+        }
+        assert_eq!(
+            r.queue.unwrap().active_slots,
+            expected
+                .iter()
+                .map(|&i| Some(UnitId(i)))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn edge_calls_see_the_live_lineup_and_respect_reserved_slots() {
+    use EnemyPlacement::*;
+    // [1, 2] 先排成 [5, 1, 2]。居中时 4 到队首，下一只应补队尾。
+    let s = mixed_reserves(vec![
+        deploy(1, First),
+        deploy(0, KeepOnEdge),
+        deploy(0, KeepOnEdge),
+        summon_at_edge(0.75),
+    ]);
+    let r = simulate(&s, 7).unwrap();
+    close(state(&r, UnitId(6)).remaining_distance, 7500.);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [4, 5, 1, 2, 6].map(|i| Some(UnitId(i)))
+    );
+
+    // 同样的居中阵位，既有的 NearestEnd 仍先到队尾。
+    let s = mixed_reserves(vec![deploy(1, First), deploy(0, NearestEnd)]);
+    assert_eq!(
+        simulate(&s, 7).unwrap().queue.unwrap().active_slots,
+        [
+            Some(UnitId(5)),
+            Some(UnitId(1)),
+            Some(UnitId(2)),
+            Some(UnitId(4)),
+            None
+        ]
+    );
+}
+
+#[test]
+fn edge_summon_counts_both_sides_of_a_vacant_caster_slot() {
+    let s = mixed_reserves(vec![
+        deploy(0, EnemyPlacement::First),
+        Effect::SetEnemyFormation { present: false },
+        deploy(1, EnemyPlacement::KeepOnEdge),
+    ]);
+    let r = simulate(&s, 7).unwrap();
+    // 1 暂离，返回位置两侧是 4 和 2。新单位 5 补到队首。
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [
+            Some(UnitId(5)),
+            Some(UnitId(4)),
+            Some(UnitId(2)),
+            None,
+            None
+        ]
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn edge_placement_round_trips_in_both_summon_effects() {
+    for summon in [summon_at_edge(0.5), deploy(0, EnemyPlacement::KeepOnEdge)] {
+        let value = serde_json::to_value(summon).unwrap();
+        assert_eq!(value["position"], "keep_on_edge");
+        let decoded: Effect = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+    }
+}
+
 #[test]
 fn adjacent_summons_fill_the_shorter_side_beside_their_owner() {
     use EnemyPlacement::*;

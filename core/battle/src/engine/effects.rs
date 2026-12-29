@@ -874,6 +874,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let mut members = self.targets(actor, action, target)?;
                 self.share_hp(actor, members.as_mut_slice())?;
             }
+            Effect::SummonFirstAvailableEnemy {
+                position,
+                inherit_hp,
+                delay_ratio,
+            } => self.summon_enemy(actor, None, position, inherit_hp, delay_ratio)?,
             Effect::SummonEnemyAt {
                 reserve,
                 position,
