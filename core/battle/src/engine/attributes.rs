@@ -559,6 +559,10 @@ impl<F: DamageFormula> State<'_, F> {
         let bounce = || frame.bounce.ok_or("missing bounce context");
         Ok(match field {
             TargetIndex => frame.target_index as f64,
+            SelectionCount => frame
+                .selection_count
+                .ok_or("missing selection count")?
+                .get() as f64,
             HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,
             BounceIndex => f64::from(bounce()?.index),
             PreviousHits => f64::from(bounce()?.previous_hits),

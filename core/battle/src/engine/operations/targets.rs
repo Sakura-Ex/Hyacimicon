@@ -37,6 +37,11 @@ impl Targets {
         Self::from_iter([target])
     }
 
+    /// 遍历前取得本批的分母。空名单没有可分配的份额。
+    pub(in crate::engine) fn selection_count(&self) -> Option<std::num::NonZeroUsize> {
+        std::num::NonZeroUsize::new(self.ids.as_slice()[self.next..].len())
+    }
+
     pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [UnitId] {
         &mut self.ids.as_mut_slice()[self.next..]
     }
@@ -415,7 +420,12 @@ impl<F: DamageFormula> State<'_, F> {
 pub(in crate::engine) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     match effect {
         Effect::PerformerArea { .. } => Some(Target::AllEnemies),
-        Effect::ElationDamageBy {
+        Effect::DynamicElationDamage {
+            target,
+            additional: false,
+            ..
+        }
+        | Effect::ElationDamageBy {
             target,
             additional: false,
             ..
@@ -460,7 +470,11 @@ pub(super) fn uses_primary_now(effect: &Effect) -> bool {
         ),
         Effect::DotAttack { target, .. } => *target == Target::AbilityTarget,
         // 借用面板的攻击要等到确认面板提供者仍在场后才取主目标。
-        Effect::ElationDamageBy { .. } | Effect::ElementalDamageBy { .. } => false,
+        Effect::DynamicElationDamage {
+            source: Some(_), ..
+        }
+        | Effect::ElationDamageBy { .. }
+        | Effect::ElementalDamageBy { .. } => false,
         _ => direct_attack_target(current) == Some(Target::AbilityTarget),
     }
 }
@@ -497,15 +511,16 @@ impl Aim {
 
 fn offensive_target(effect: &Effect) -> Option<Target> {
     match effect {
-        Effect::SplitElationDamage { .. } | Effect::SplitMomentDamage { .. } => {
-            Some(Target::AllEnemies)
-        }
+        Effect::DynamicSplitElationDamage { .. }
+        | Effect::SplitElationDamage { .. }
+        | Effect::SplitMomentDamage { .. } => Some(Target::AllEnemies),
         Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
         Effect::AdditionalDamage { target, .. }
         | Effect::AdditionalDamageBy { target, .. }
         | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
+        | Effect::DynamicElationDamage { target, .. }
         | Effect::ElationDamageBy { target, .. }
         | Effect::AdditionalBreakDamage { target, .. }
         | Effect::AdditionalBreakDamageBy { target, .. }

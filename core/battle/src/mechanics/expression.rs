@@ -372,6 +372,9 @@ pub enum TargetContextField {
     IsPrimary,
     /// 当前目标在本次选人结果中的序号。
     TargetIndex,
+    /// 本次选定的名单长度，含重复抽取。选人条件中尚无此值。
+    /// 按名单分摊倍率见 [`Expression::split_in_targets`]。
+    SelectionCount,
     /// 当前命中的序号，要求已进入命中步骤。
     HitIndex,
     /// 本轮弹射的段号，从 1 开始。
@@ -469,6 +472,43 @@ impl Expression {
             }
             Self::Floor { value } | Self::Negate { value } => value.validate_hit(),
             _ => Err("unsupported expression in hit bonus".into()),
+        }
+    }
+
+    /// 将总倍率或总点数除以当前选定的目标数。每人使用完整数值时直接传原表达式。
+    ///
+    /// [`WithTargets`](crate::model::Effect::WithTargets) 和
+    /// [`WithFilteredTargets`](crate::model::Effect::WithFilteredTargets) 按筛选、排序和抽取后的
+    /// 名单计数。指定 [`TargetArea::AttackTargets`](crate::model::TargetArea::AttackTargets)
+    /// 可取攻击收尾时仍可选的命中者。[`ForEachAttackTarget`](crate::model::Effect::ForEachAttackTarget)
+    /// 则按取出的原命中名单计数，包含随后跳过的目标。
+    ///
+    /// [`DynamicDamage`](crate::model::Effect::DynamicDamage) 和
+    /// [`DynamicElementalDamage`](crate::model::Effect::DynamicElementalDamage) 每段重新选人，
+    /// [`Target::ContextTarget`] 沿用外层名单。嵌套选人结束后恢复外层分母。
+    ///
+    /// 按模拟约定，空名单跳过逐人求值，中途退场的份额不再分配。分子逐次求值，
+    /// 需要固定总量时先用 [`SetScopedDynamicValue`](crate::model::Effect::SetScopedDynamicValue) 保存。
+    /// 缺少名单时求值报错。累计去重人数另见 [`EventValue::TargetCount`](crate::model::EventValue::TargetCount)。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression, model::{Effect, Target}};
+    /// let total = Expression::Constant { value: 120. };
+    /// let hit = Effect::TrueDamage {
+    ///     amount: total.split_in_targets(),
+    ///     target: Target::ContextTarget,
+    /// };
+    /// let group = Effect::ForEachAttackTarget { effects: vec![hit] };
+    /// assert!(matches!(group, Effect::ForEachAttackTarget { .. }));
+    /// ```
+    pub fn split_in_targets(self) -> Self {
+        Self::Divide {
+            left: Box::new(self),
+            right: Box::new(Self::TargetContext {
+                field: TargetContextField::SelectionCount,
+            }),
         }
     }
 

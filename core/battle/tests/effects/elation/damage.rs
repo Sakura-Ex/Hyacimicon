@@ -287,3 +287,119 @@ fn an_event_source_addition_uses_the_frozen_hit_list_only_once() {
     close(state(&r, ALLY).energy, 3.);
     close(state(&r, HOLDER).energy, 0.);
 }
+
+#[test]
+fn split_in_targets_distinguishes_total_and_per_target_elation() {
+    use battle_core::elements::DamageElement;
+    let element = Element::Fire;
+    let target = Target::AllEnemies;
+    let ratio = Expression::Variable {
+        key: "ratio".into(),
+    };
+    let dynamic = Effect::DynamicElationDamage {
+        source: None,
+        element: DamageElement::Fixed { element },
+        ratio: ratio.clone(),
+        target,
+        additional: false,
+    };
+    for (effect, per_target) in [
+        (
+            Effect::ElationDamage {
+                element,
+                ratio: 2.,
+                target,
+            },
+            200.,
+        ),
+        (dynamic, 200.),
+        (Effect::SplitElationDamage { element, ratio: 2. }, 100.),
+        (Effect::DynamicSplitElationDamage { element, ratio }, 100.),
+    ] {
+        let mut s = two_enemies(false);
+        s.allies[1].actions[0] = action("sweep", vec![effect]);
+        for (event, value) in [
+            (BattleEvent::AttackStart, 2.),
+            (BattleEvent::DamageResolved, 9.),
+        ] {
+            s.mechanics.register_trigger(Trigger::new(
+                ALLY,
+                event,
+                vec![record("ratio", Expression::Constant { value })],
+            ));
+        }
+        s.waves[0][1].stats.vulnerability = 0.5;
+        let r = simulate(&s, 41).unwrap();
+        // 首击回调已改写输入，第二击仍沿用同一段倍率，单独结算易伤。
+        close(state(&r, ALLY).dynamic_values[&"ratio".into()], 9.);
+        close(state(&r, FOE).hp, 1000. - per_target);
+        close(state(&r, UnitId(3)).hp, 1000. - per_target * 1.5);
+    }
+}
+
+#[test]
+fn split_in_targets_skips_empty_elation_and_rejects_negative_totals() {
+    let split = |ratio| Effect::DynamicSplitElationDamage {
+        element: Element::Fire,
+        ratio,
+    };
+    let mut s = two_enemies(false);
+    s.allies[1].actions[0] = action(
+        "sweep",
+        vec![
+            damage(1000., Target::AllEnemies),
+            split(Expression::Variable {
+                key: "unset".into(),
+            }),
+            record("done", Expression::Constant { value: 1. }),
+        ],
+    );
+    let r = simulate(&s, 41).unwrap();
+    close(state(&r, ALLY).dynamic_values[&"done".into()], 1.);
+
+    s.allies[1].actions[0] = action("sweep", vec![split(Expression::Constant { value: -1. })]);
+    let error = simulate(&s, 41).unwrap_err();
+    assert!(error.contains("negative elation ratio"), "{error}");
+}
+
+#[test]
+fn split_in_targets_uses_the_listeners_ratio_and_event_sources_panel() {
+    let mut s = two_enemies(false);
+    s.allies[1].actions[0] = action("sweep", vec![damage(5., Target::AllEnemies)]);
+    let share = Effect::DynamicElationDamage {
+        source: Some(Target::EventSource),
+        element: battle_core::elements::DamageElement::Fixed {
+            element: Element::Fire,
+        },
+        ratio: Expression::Variable {
+            key: "total".into(),
+        }
+        .split_in_targets(),
+        target: Target::ContextTarget,
+        additional: true,
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(ALLY.into()),
+        ..Trigger::new(
+            HOLDER,
+            BattleEvent::AfterAttack,
+            vec![
+                record("total", Expression::Constant { value: 3. }),
+                Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::AttackTargets,
+                        ..TargetSelection::new(TargetSide::Opposing)
+                    },
+                    effects: vec![share],
+                },
+            ],
+        )
+    });
+    let r = simulate(&s, 41).unwrap();
+    // 监听者提供总倍率 3，事件来源提供 100 点基础量，两个落点各追加 150。
+    for id in [FOE, UnitId(3)] {
+        close(state(&r, id).hp, 845.);
+    }
+    close(state(&r, ALLY).energy, 4.);
+    close(state(&r, HOLDER).energy, 0.);
+}

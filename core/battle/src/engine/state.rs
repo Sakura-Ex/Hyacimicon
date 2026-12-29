@@ -250,6 +250,8 @@ pub(super) struct TargetFrame {
     pub(super) include_pending_death: bool,
     pub(super) anchor: Option<BattlePosition>,
     pub(super) target_index: usize,
+    /// 已选定的名单长度。选人条件求值时名单尚未确定。
+    pub(super) selection_count: Option<std::num::NonZeroUsize>,
     pub(super) hit_index: Option<usize>,
     pub(super) bounce: Option<BounceFrame>,
 }

@@ -270,6 +270,8 @@ impl<'a, 'i> References<'a, 'i> {
                 | DynamicHeal { amount: value, .. }
                 | HealBy { amount: value, .. }
                 | PreventDeathHealPoints { amount: value, .. }
+                | DynamicElationDamage { ratio: value, .. }
+                | DynamicSplitElationDamage { ratio: value, .. }
                 | DynamicInstantDot { ratio: value, .. }
                 | ReduceToughnessRatio { ratio: value, .. }
                 | ResetToughness {

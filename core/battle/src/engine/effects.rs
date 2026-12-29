@@ -186,6 +186,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             include_pending_death: false,
             anchor: primary.and_then(|i| self.units[i].position),
             target_index,
+            selection_count: None,
             hit_index: None,
             bounce: None,
         }
@@ -301,6 +302,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut advance = advance::selected_advance(effects)
             .map(|effect| self.advance_batch(effect))
             .transpose()?;
+        frame.selection_count = targets.selection_count();
         let saved = self.attack.guard_candidate;
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
@@ -689,15 +691,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             SplitElationDamage { element, ratio } => {
                 check_nonnegative(ratio, "invalid split elation ratio")?;
-                if self.ensure_attack(actor, action)? {
-                    let count = self
-                        .impact_targets(actor, action, Target::AllEnemies)?
-                        .count();
-                    if count > 0 {
-                        let hit = ElationHit::Attack(ratio / count as f64);
-                        self.elation_hit(actor, action, element, hit, Target::AllEnemies)?;
-                    }
-                }
+                self.split_elation(actor, action, element, |_| Ok(ratio))?;
+            }
+            DynamicSplitElationDamage { element, ref ratio } => {
+                self.split_elation(actor, action, element, |state| {
+                    nonnegative(state.effect_value(actor, action, ratio)?, "elation ratio")
+                })?;
             }
             BoostMomentSpeed { amount } => self.boost_moment_speed(amount)?,
             AdvanceMoment { fraction } => {
@@ -761,32 +760,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 additional,
             } => {
                 check_nonnegative(ratio, "invalid elation ratio")?;
-                let panel = self
-                    .effect_values(actor, action)
-                    .expression_target(actor, source)?;
-                if !self.units[panel].alive() {
-                    return Ok(());
+                if let Some(source) =
+                    self.elation_source(actor, action, Some(source), additional)?
+                {
+                    self.bind_effect_primary(actor, action, target)?;
+                    let hit = ElationHit::by_source(ratio, additional);
+                    self.elation_hit(source, action, element, hit, target)?;
                 }
-                // 隐式攻击在此派发 AttackStart，回调可使已绑定的面板提供者退场。
-                let hit = if additional {
-                    ElationHit::LinkedAdditional(ratio)
-                } else if self.ensure_attack(actor, action)? && self.units[panel].alive() {
-                    ElationHit::Attack(ratio)
-                } else {
-                    return Ok(());
-                };
-                self.bind_effect_primary(actor, action, target)?;
-                let attacker = if additional && source == Target::EventSource {
-                    panel
-                } else {
-                    actor
-                };
-                let source = combat::DamageSource {
-                    actor: attacker,
-                    panel,
-                    binding: combat::LiveBinding::Panel,
-                };
-                self.elation_hit(source, action, element, hit, target)?;
+            }
+            DynamicElationDamage {
+                source,
+                element,
+                ref ratio,
+                target,
+                additional,
+            } => {
+                if let Some(source) = self.elation_source(actor, action, source, additional)? {
+                    let ratio =
+                        nonnegative(self.effect_value(actor, action, ratio)?, "elation ratio")?;
+                    self.bind_effect_primary(actor, action, target)?;
+                    let element = self.resolve_hit_element(actor, source.actor, action, element)?;
+                    let hit = ElationHit::by_source(ratio, additional);
+                    self.elation_hit(source, action, element, hit, target)?;
+                }
             }
             SplitMomentDamage { ratio } => {
                 let (total, ratio) = if let Some(cast) = self.independents.active_elation {

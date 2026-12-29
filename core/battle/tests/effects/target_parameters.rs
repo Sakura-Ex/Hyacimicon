@@ -471,3 +471,97 @@ fn advance_marks_use_the_new_selection_then_return_to_the_outer_target() {
         );
     }
 }
+
+#[test]
+fn split_in_targets_freezes_each_segment_and_reselects_for_the_next() {
+    let mut s = scene(vec![hit(
+        num(6.).split_in_targets(),
+        num(30.).split_in_targets(),
+        2,
+    )]);
+    s.waves[0][0].initial_hp = 20.;
+    let r = simulate(&s, 42).unwrap();
+    // 总基础量为 10 × 6 + 30。首段三人各 30，次段两人各 45。
+    close(state(&r, UnitId(1)).hp, 0.);
+    for id in [UnitId(2), UnitId(3)] {
+        close(state(&r, id).accumulated_hp_loss, 75.);
+    }
+}
+
+#[test]
+fn split_in_targets_distinguishes_recorded_hits_from_selectable_survivors() {
+    let share = Effect::TrueDamage {
+        amount: num(120.).split_in_targets(),
+        target: Target::ContextTarget,
+    };
+    let recorded = Effect::ForEachAttackTarget {
+        effects: vec![share.clone()],
+    };
+    let survivors = Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::AttackTargets,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![share],
+    };
+    for (follow_up, extra) in [(recorded, 60.), (survivors, 120.)] {
+        let mut s = scene(vec![Effect::WithTargets {
+            selection: TargetSelection {
+                count: Some(2),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(30., Target::ContextTarget)],
+        }]);
+        s.waves[0][0].initial_hp = 20.;
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::AfterAttack,
+            vec![follow_up],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).hp, 0.);
+        close(state(&r, UnitId(2)).hp, 970. - extra);
+        close(state(&r, UnitId(3)).hp, 800.);
+    }
+}
+
+#[test]
+fn split_in_targets_keeps_filtered_slots_when_a_nested_effect_removes_one() {
+    let s = scene(vec![Effect::WithFilteredTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        condition: Condition::Compare {
+            left: health(H::Hp),
+            comparison: Comparison::Less,
+            right: num(1000.),
+        },
+        effects: vec![
+            // 内层选中一人并使其退场。回到外层仍按最初入选的两人计算。
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::Slot {
+                        row: BattleRow::Front,
+                        slot: 2,
+                    },
+                    ..TargetSelection::new(TargetSide::Opposing)
+                },
+                effects: vec![Effect::TrueDamage {
+                    amount: num(900.).split_in_targets(),
+                    target: Target::ContextTarget,
+                }],
+            },
+            Effect::DynamicDamage {
+                scale: Scale::Attack,
+                ratio: num(4.).split_in_targets(),
+                flat: num(0.),
+                hits: 1,
+                can_crit: false,
+                target: Target::ContextTarget,
+            },
+        ],
+        empty_effects: vec![],
+    }]);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(1)).hp, 480.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+    close(state(&r, UnitId(3)).hp, 0.);
+}

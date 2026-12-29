@@ -575,6 +575,31 @@ pub enum Effect {
     },
     /// 将一段欢愉伤害的总倍率均分给当前可选敌人。
     SplitElationDamage { element: Element, ratio: f64 },
+    /// 同 [`Self::SplitElationDamage`]，在攻击开始后对非空名单求一次总倍率。
+    /// 按该段选定的全体敌人数量均分，途中退场的份额不再分配。各目标独立结算防御等乘区。
+    DynamicSplitElationDamage {
+        /// 本段的固定元素。
+        element: Element,
+        /// 执行者提供的非负有限总倍率，1 表示 100%。
+        ratio: Expression,
+    },
+    /// 每次执行时读取一次欢愉倍率，每名目标使用同一倍率。直接命中在攻击开始回调后求值。
+    ///
+    /// 全体敌人均分一段总倍率用 [`Self::DynamicSplitElationDamage`]。自选名单时在
+    /// [`Self::WithTargets`] 内对 [`Target::ContextTarget`] 使用 [`Expression::split_in_targets`]。
+    /// 需要共用段号时用 [`Self::AttackSegment`] 包住选人效果。
+    DynamicElationDamage {
+        /// `None` 沿用执行者面板。指定单位时沿用 [`Self::ElationDamageBy`] 的存活检查与归属。
+        source: Option<Target>,
+        /// 每次执行解析一次元素。
+        element: DamageElement,
+        /// 在执行者上下文求值的非负有限倍率，1 表示 100%。
+        ratio: Expression,
+        /// 承受伤害的单位。
+        target: Target,
+        /// 启用时沿用 [`Self::ElationDamageBy`] 的附伤及收尾名单规则。
+        additional: bool,
+    },
     /// 将好活当赏发给执行者自身。
     GainBanger { amount: f64 },
     /// 增加常规时刻行动轴的速度。
@@ -905,7 +930,9 @@ pub enum Effect {
         /// 别名生效期间依次执行的效果。
         effects: Vec<Effect>,
     },
-    /// 按首次命中顺序遍历仍存活的不同目标。队友在 AfterAttack 中读取收尾时的名单。
+    /// 按首次命中顺序遍历不同目标，执行时跳过已退场者。队友在 AfterAttack 中读取收尾时的名单。
+    /// [`Expression::split_in_targets`] 使用遍历前的完整名单长度。要先过滤，使用 [`Self::WithTargets`]
+    /// 和 [`TargetArea::AttackTargets`](crate::model::TargetArea::AttackTargets)。
     ForEachAttackTarget {
         /// 通过 [`Target::ContextTarget`] 读取本次遍历的目标。
         effects: Vec<Effect>,
@@ -935,7 +962,8 @@ pub enum Effect {
         effects: Vec<Effect>,
         empty_effects: Vec<Effect>,
     },
-    /// 固定候选列表，按顺序绑定 ContextTarget 并逐个执行。
+    /// 固定候选列表，按顺序绑定 [`Target::ContextTarget`] 并逐个执行。
+    /// 用 [`Expression::split_in_targets`] 将总倍率或总点数均分给这份名单。
     WithTargets {
         selection: TargetSelection,
         effects: Vec<Effect>,

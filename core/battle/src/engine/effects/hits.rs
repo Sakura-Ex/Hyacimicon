@@ -12,6 +12,16 @@ pub(super) enum ElationHit {
     LinkedAdditional(f64),
 }
 
+impl ElationHit {
+    pub(super) fn by_source(ratio: f64, additional: bool) -> Self {
+        if additional {
+            Self::LinkedAdditional(ratio)
+        } else {
+            Self::Attack(ratio)
+        }
+    }
+}
+
 pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), String> {
     if attack_type == AttackType::Elation {
         return Err("use elation_damage for a moment hit".into());
@@ -98,6 +108,61 @@ impl<F: DamageFormula> State<'_, F> {
             Ok(())
         })?;
         self.end_segment(actor, action, opened)
+    }
+
+    /// 先绑定指定面板，攻击开始回调后复查。隐式来源保留原出手资格。
+    pub(super) fn elation_source(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        source: Option<Target>,
+        additional: bool,
+    ) -> Result<Option<combat::DamageSource>, String> {
+        let source = if let Some(target) = source {
+            let panel = self
+                .effect_values(actor, action)
+                .expression_target(actor, target)?;
+            if !self.units[panel].alive() {
+                return Ok(None);
+            }
+            combat::DamageSource {
+                actor: if additional && target == Target::EventSource {
+                    panel
+                } else {
+                    actor
+                },
+                panel,
+                binding: combat::LiveBinding::Panel,
+            }
+        } else {
+            actor.into()
+        };
+        if !additional && !self.ensure_attack(actor, action)? {
+            return Ok(None);
+        }
+        Ok(source.available(self).then_some(source))
+    }
+
+    /// 全体选人沿用原直接攻击的资格判定。分母与总倍率都在首个落点回调前确定。
+    pub(super) fn split_elation(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        element: Element,
+        total: impl FnOnce(&mut Self) -> Result<f64, String>,
+    ) -> Result<(), String> {
+        if !self.ensure_attack(actor, action)? {
+            return Ok(());
+        }
+        let target = Target::AllEnemies;
+        if let Some(count) = self
+            .impact_targets(actor, action, target)?
+            .selection_count()
+        {
+            let hit = ElationHit::Attack(total(self)? / count.get() as f64);
+            self.elation_hit(actor, action, element, hit, target)?;
+        }
+        Ok(())
     }
 
     /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
@@ -428,6 +493,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut victims = self.impact_targets(actor, action, target)?;
         // 命中前监听可重选后续效果的目标。本段的主目标与受击名单一起固定。
         let primary = self.bound_target;
+        let count = victims.selection_count();
         let saved = self.attack.guard_candidate;
         let mut batch = if DAMAGE {
             self.before_attack_hits(actor, action, victims.as_mut_slice())?;
@@ -441,6 +507,8 @@ impl<F: DamageFormula> State<'_, F> {
             state.recheck_damage_batch(&mut batch);
             if state.can_hit(victim) {
                 let mut frame = state.selected_frame(target, primary, index + 1);
+                // ContextTarget 沿用外层选人的序号与分母。独立选人按本段名单计算。
+                frame.selection_count = frame.selection_count.or(count);
                 frame.hit_index = Some(hit_index);
                 state.with_target_scope(victim, frame, |state| run(state, &mut batch))?;
             }
