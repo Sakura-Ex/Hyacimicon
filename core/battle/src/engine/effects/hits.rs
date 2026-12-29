@@ -321,6 +321,19 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|target| Some((target, fresh == 0)))
     }
 
+    /// 弹射首段和齐射的预选落点保留到死亡结算，仍受禁选限制。
+    /// 插入能力保留禁选主目标的特例不适用于这些落点。
+    pub(super) fn can_hit_bound_enemy(
+        &self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: UnitId,
+    ) -> bool {
+        self.units[target].ally != self.units[actor].ally
+            && !self.units[target].modifiers.restricted(Permission::Target)
+            && self.can_use_bound_target(actor, action, target)
+    }
+
     /// 固定首段检查动作绑定。随机段从当时的可选敌人中抽一次，整段共享落点。
     pub(super) fn bounce(
         &mut self,
@@ -351,7 +364,7 @@ impl<F: DamageFormula> State<'_, F> {
             let selected = match selection {
                 _ if bound && index == 1 => self
                     .bound_target
-                    .filter(|&i| self.is_primary_enemy(actor, i)),
+                    .filter(|&i| self.can_hit_bound_enemy(actor, action, i)),
                 BounceSelection::Random | BounceSelection::BoundFirst => {
                     self.random_enemy(actor, action, rng::TargetDraw::UniformEnemy)?
                 }

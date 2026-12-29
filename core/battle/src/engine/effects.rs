@@ -1490,7 +1490,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.apply_effects(actor, action, opening)?;
                 self.for_each_active(actor, targets.into_iter().enumerate(), |state, (n, i)| {
-                    if state.selectable(actor, i) {
+                    if state.can_hit_bound_enemy(actor, action, i) {
                         state.apply_to_context_target(actor, action, i, n + 1, effects)?;
                     }
                     Ok(())
