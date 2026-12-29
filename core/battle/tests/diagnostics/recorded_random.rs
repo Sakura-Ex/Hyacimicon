@@ -805,6 +805,110 @@ fn critical_draws_distinguish_same_template_victims_in_hit_order() {
 }
 
 #[test]
+fn filtered_targets_bind_controlled_primary_only_when_the_condition_reads_it() {
+    let check = |left, draws: &[UnitId]| {
+        let s = controlled_strike(vec![Effect::WithFilteredTargets {
+            selection: TargetSelection::new(TargetSide::Opposing),
+            condition: Condition::SameUnit {
+                left,
+                right: Target::AbilityTarget,
+            },
+            effects: vec![damage(10., Target::ContextTarget)],
+            empty_effects: vec![],
+        }]);
+        damage_events(&run(&s, controlled_script(draws), 42).unwrap())
+    };
+    assert!(check(Target::OwnedMemosprite, &[]).is_empty());
+    assert_eq!(
+        check(Target::ContextTarget, &[UnitId(2)]),
+        [(UnitId(2), 10., false)]
+    );
+}
+
+#[test]
+fn filtered_targets_replay_draws_only_among_unmarked_candidates() {
+    let mut s = input(vec![]);
+    let mark = common::timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        1,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.allies[0].actions[0].effects = vec![
+        mark,
+        Effect::WithFilteredTargets {
+            selection: TargetSelection {
+                order: TargetOrder::Random,
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            condition: Condition::Not {
+                condition: Box::new(Condition::HasModifier {
+                    id: "cw/status/mark".into(),
+                    target: Target::ContextTarget,
+                }),
+            },
+            effects: vec![damage(10., Target::ContextTarget)],
+            empty_effects: vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 5.,
+            }],
+        },
+    ];
+    let single = run(&s, normal_script(None, vec![]), 42).unwrap();
+    assert_eq!(damage_events(&single), [(UnitId(2), 10., false)]);
+    s.waves[0].push(unit(UnitId(3), 1.));
+    let script = |id| normal_script(None, vec![target("formation", id)]);
+    let report = run(&s, script(UnitId(3)), 42).unwrap();
+    assert_eq!(damage_events(&report), [(UnitId(3), 10., false)]);
+    let error = run(&s, script(UnitId(1)), 42).unwrap_err();
+    assert!(error.contains("outside the current pool"), "{error}");
+
+    s.waves[0].truncate(1);
+    let empty = run(&s, normal_script(None, vec![]), 42).unwrap();
+    assert_eq!(empty["units"][0]["energy"], 5.);
+    assert!(damage_events(&empty).is_empty());
+}
+
+#[test]
+fn filtered_targets_use_the_manual_or_controlled_blast_center_before_filtering() {
+    let effects = vec![Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            area: TargetArea::Blast,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        condition: Condition::Compare {
+            left: Expression::TargetContext {
+                field: battle_core::expression::TargetContextField::Distance,
+            },
+            comparison: Comparison::Equal,
+            right: Expression::Constant { value: 1. },
+        },
+        effects: vec![damage(10., Target::ContextTarget)],
+        empty_effects: vec![],
+    }];
+    let manual = run(
+        &input(effects.clone()),
+        normal_script(Some(UnitId(2)), vec![]),
+        42,
+    )
+    .unwrap();
+    let controlled = run(
+        &controlled_strike(effects),
+        controlled_script(&[UnitId(2)]),
+        42,
+    )
+    .unwrap();
+    for report in [manual, controlled] {
+        assert_eq!(damage_events(&report), [(UnitId(1), 10., false)]);
+    }
+}
+
+#[test]
 fn formation_draw_replays_only_from_the_filtered_pool() {
     let mut battle = input_with_allies(
         vec![Effect::WithTargets {

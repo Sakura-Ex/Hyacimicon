@@ -653,6 +653,60 @@ pub enum Effect {
         selection: TargetSelection,
         effects: Vec<Effect>,
     },
+    /// 先按条件过滤选区，再排序、限人数或随机抽取。无需条件时用 [`Self::WithTargets`]。
+    ///
+    /// 条件中的 [`Target::ContextTarget`] 指当前候选，`TargetIndex` 按选区遍历顺序从 1 起算。
+    /// 名单在首个子效果前固定，执行时重新从 1 编号，跳过已死亡的目标。扩散沿用进入选区时的中心。
+    /// 条件求值失败时恢复外层目标并返回错误。[`TargetOrder::BreakBlast`] 暂不支持条件筛选。
+    ///
+    /// # 示例
+    ///
+    /// 随机为一个友方忆灵回能。场上没有忆灵时，施放者回复 5 点能量。
+    ///
+    /// ```
+    /// use battle_core::{engine::simulate, model::*};
+    /// # let unit = |id: UnitId, speed: f64| Unit {
+    /// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// #     stats: Stats {
+    /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+    /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+    /// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0.,
+    /// #         vulnerability: 0., damage_reduction: 0., independent_multiplier: 1.,
+    /// #         toughness_broken: true, healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// #     },
+    /// #     actions: vec![Action {
+    /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #     }],
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 1,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![unit(UnitId(0), 100.)], waves: vec![vec![unit(UnitId(1), 50.)]],
+    /// # };
+    /// let mut selection = TargetSelection::new(TargetSide::Friendly);
+    /// selection.order = TargetOrder::Random;
+    /// selection.count = Some(1);
+    /// scene.allies[0].actions[0].effects = vec![Effect::WithFilteredTargets {
+    ///     selection,
+    ///     condition: Condition::IsSprite { target: Target::ContextTarget },
+    ///     effects: vec![Effect::Energy { target: Target::ContextTarget, amount: 10. }],
+    ///     empty_effects: vec![Effect::Energy { target: Target::SelfUnit, amount: 5. }],
+    /// }];
+    /// let result = simulate(&scene, 7).unwrap();
+    /// assert_eq!(result.units.iter().find(|u| u.id == UnitId(0)).unwrap().energy, 5.);
+    /// ```
+    WithFilteredTargets {
+        /// 复用选区和抽取规则，随机池仅剩一人时直接选中。
+        selection: TargetSelection,
+        /// 施放者对选区内每个候选求值一次。
+        condition: Condition,
+        /// 逐人绑定选中目标并执行。
+        effects: Vec<Effect>,
+        /// 选中名单为空时，在外层选人上下文中执行一次。
+        empty_effects: Vec<Effect>,
+    },
     /// 按敌方动态值最高者绑定 ContextTarget。终结技顶层 manual 段在执行前独占选敌。
     WithScoredEnemy {
         key: ValueKey,
@@ -1853,7 +1907,12 @@ impl Effect {
             PreselectedVolley {
                 opening, effects, ..
             } => (opening, effects),
-            RetargetAttackRandom {
+            WithFilteredTargets {
+                effects,
+                empty_effects,
+                ..
+            }
+            | RetargetAttackRandom {
                 effects,
                 empty_effects,
             } => (effects, empty_effects),

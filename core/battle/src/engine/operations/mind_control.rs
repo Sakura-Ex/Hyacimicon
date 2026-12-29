@@ -417,6 +417,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     (&action.id).into(),
                     selection,
                     Some(action.kind),
+                    None,
                 )?;
                 (owner, action, targets.next())
             }
