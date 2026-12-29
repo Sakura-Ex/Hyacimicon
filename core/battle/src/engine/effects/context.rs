@@ -431,19 +431,27 @@ pub(in crate::engine) struct EventLimits {
 }
 
 impl EventLimits {
-    pub(super) fn boundary(&mut self, event: BattleEvent, subject: Option<Source>) {
+    /// 开始响应、到期回调及其嵌套事件都使用新额度。没有订阅者时也照常切换。
+    pub(super) fn enter(&mut self, event: BattleEvent, subject: Option<Source>) {
         match event {
-            BattleEvent::ActionStart => {
+            Action::START => {
                 self.action.clear();
                 self.in_action = true;
             }
-            BattleEvent::ActionEnd => self.in_action = false,
             BattleEvent::TurnStart => {
                 self.owner_turn
                     .retain(|(owner, _, _)| Some(*owner) != subject);
                 self.turn.clear();
                 self.in_turn = true;
             }
+            _ => {}
+        }
+    }
+
+    /// 结束响应仍属于当前动作或自然回合，返回后才关闭额度。
+    pub(super) fn leave(&mut self, event: BattleEvent) {
+        match event {
+            Action::END => self.in_action = false,
             BattleEvent::TurnEnd => {
                 self.in_turn = false;
                 self.until_end.clear();

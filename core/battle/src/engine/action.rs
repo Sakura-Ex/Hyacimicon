@@ -12,7 +12,7 @@ use std::{
 use super::operations::ActionProfile;
 use crate::entries::Entries;
 use crate::model::{ActionTargets, EnemyTargets, TargetSide};
-use crate::model::{InputPermission, SkillAudience};
+use crate::model::{InputPermission, Lifecycle, SkillAudience};
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 
@@ -335,7 +335,7 @@ impl<'a> ActionTable<'a> {
                     Some(AutoHeal::CompareAttack { attack, .. }) => score(attack),
                     _ => None,
                 },
-                event_name: events.lookup(id),
+                event_name: events.lookup(a.lifecycle_name()),
                 requirement,
                 skip,
                 ally_status,

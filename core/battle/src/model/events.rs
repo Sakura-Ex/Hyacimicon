@@ -372,7 +372,7 @@ impl BattleEvent {
     pub(crate) const COUNT: usize = Self::CycleEnd as usize + 1;
 
     pub(crate) fn is_effect(self) -> bool {
-        matches!(self, Self::EffectStart | Self::EffectEnd)
+        matches!(self, EffectKind::START | EffectKind::END)
     }
 
     pub(crate) fn guards_callback(self) -> bool {

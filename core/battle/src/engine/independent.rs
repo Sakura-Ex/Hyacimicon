@@ -139,6 +139,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 自带动作名的独立轴没有角色付款和选招，执行成功后才发布结束。
+    /// 阿哈时刻仅共用排期计数，各参演者用自己的角色施放边界。
+    pub(super) fn run_axis_action(
+        &mut self,
+        axis: usize,
+        name: &'a str,
+        apply: impl FnOnce(&mut Self, Source, EffectOrigin<'a>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.begin_independent_action(name)?;
+        let source = Source::Axis(axis);
+        let action = name.into();
+        self.open_action_events(source, action, |_, _| Ok(()))?;
+        apply(self, source, action)?;
+        self.close_action_events(source, action)
+    }
+
     pub(super) fn schedule_event(
         &mut self,
         actor: UnitId,
@@ -183,13 +199,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 let index = *i;
                 let event = &self.rules().scheduled_events[index];
-                let source = Source::Axis(axis);
-                self.begin_independent_action(&event.id)?;
-                let action = (&event.id).into();
-                self.dispatch_source(BattleEvent::ActionStart, source, action)?;
-                self.dispatch_source(BattleEvent::BeforeSkillUse, source, action)?;
-                self.apply_effects(actor, action, &event.effects)?;
-                return self.dispatch_source(BattleEvent::ActionEnd, source, action);
+                return self.run_axis_action(axis, &event.id, |state, _, action| {
+                    state.apply_effects(actor, action, &event.effects)
+                });
             }
             IndependentAction::Moment => return self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),

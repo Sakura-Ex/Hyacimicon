@@ -65,7 +65,7 @@ pub(super) struct Hook<'a> {
     /// 与当前生效的状态响应共同排序，数值较小的先执行。
     pub(super) priority: i32,
     /// 动作名称或计时条键在本场名称表中的编号，省略时不限名称。
-    pub(super) source_name: Option<EventNameId>,
+    source_name: Option<EventNameId>,
     /// 决定运行时如何定位持有者与计数器。
     pub(super) owner: HookOwner,
     /// 同一响应事件的下一条登记。
@@ -100,6 +100,11 @@ impl HookClock {
 }
 
 impl Hook<'_> {
+    /// 快速筛选和实际执行都用建场时绑定的名称编号。
+    pub(super) fn matches_name(&self, name: Option<EventNameId>) -> bool {
+        self.source_name.is_none() || self.source_name == name
+    }
+
     /// 召唤轴只有一个时钟。单位规则的登记值是新实例的初值，次数在选定实例后检查。
     pub(super) fn disabled(&self) -> bool {
         self.clock.remaining == Some(0)
@@ -192,7 +197,7 @@ pub(super) struct Registry<'a, F> {
     ordered: Vec<OrderedWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
     /// 同一持有者的同一条时点响应在自己的子任务中暂时停用。
-    pub(super) active_effect_hooks: Vec<(UnitId, &'a [Effect])>,
+    pub(super) active_callbacks: Vec<(UnitId, &'a [Effect])>,
     pub(super) names: EventNames<'a>,
     /// 建场后各分支共享同一份计时条来源索引。
     pub(super) value_sources: Arc<ValueSources>,
@@ -250,7 +255,7 @@ impl<'a, F> Registry<'a, F> {
             persistent: vec![],
             ordered: vec![],
             hooks: Vec::with_capacity(end),
-            active_effect_hooks: Vec::new(),
+            active_callbacks: Vec::new(),
             names: EventNames::default(),
             value_sources: Default::default(),
             by_event: Arc::new(by_event),
@@ -546,14 +551,10 @@ impl<'a, F> Registry<'a, F> {
         if hooks.has_other_work() {
             return true;
         }
+        let name = self.names.lookup(kind.lifecycle_name());
         let mut next = hooks.first;
         while let Some(hook) = self.hooks.get(next) {
-            if hook
-                .spec
-                .action
-                .as_deref()
-                .is_none_or(|key| key == kind.name())
-            {
+            if hook.matches_name(name) {
                 return true;
             }
             next = hook.next;

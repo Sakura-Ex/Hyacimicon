@@ -2,6 +2,17 @@
 
 本文说明 [battle-core](../../../core/battle/src/engine/effects/events.rs) 的模拟约定。任务和回调的配置背景见[战斗模拟](README.md)所列 4.8.0 快照 `dde48a738`。下列时序由公开合成场景验证，仍待实机核对。
 
+## 哪些操作共用边界
+
+[生命周期声明](../../../core/battle/src/model/events.rs)和[事件派发](../../../core/battle/src/engine/effects/events.rs)使用相同的动作、效果起止标识。`ModifierKey` 的每个订阅方法与实际通知、重入条件共用一条声明。订阅名用于匹配规则，回调内子效果继续使用原动作或变量名。
+
+- [角色施放](../../../core/battle/src/engine/operations.rs)在付款后派发 `ActionStart`，按施放方式报告消耗，再派发 `BeforeSkillUse`。角色施放回调随后运行。收尾时结清攻击、去重目标和动作收益，再处理变身、联动、角色回调和连击，最后派发 `ActionEnd`。
+- [排期事件](../../../core/battle/src/engine/independent.rs)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)以各自的轴为动作主体，省去角色付款和选招。排期事件先消费当前排期，回调可以安排下一次。阿哈时刻共用一次行动预算，各参演者仍有自己的施放时点。
+- [效果节点](../../../core/battle/src/engine/effects.rs)按实际进入的任务派发开始和正常结束，包含同步子任务。一个多段伤害节点只有一对起止。动作和自然回合额度在开始响应前打开，在结束响应后关闭。没有监听时也会开闭额度。
+- [攻击](../../../core/battle/src/engine/effects/attack.rs)分别按段、分组和攻击实例报告结果。受击前读取目标的防护状态，扣盾扣血后才有本击结果。`AfterAttack` 按组结算，`AttackCompleted` 读取整次攻击，`ActionTargetResolved` 按整次施放去重。可控召唤物的攻击和效果以召唤轴为主体，实际来源保留主人。
+
+动作名、效果类别和状态名均按建场时绑定的名称匹配。参见[动作、任务和独立轴回归](../../../core/battle/tests/effects/task_hooks.rs)与[额度测试](../../../core/battle/tests/effects/event_context.rs)。
+
 ## 到期前后能读到什么
 
 一次事件按[同一套时钟规则](../../../core/battle/src/engine/effects/expiry.rs)结算。仅登记了到期、阶段或状态响应的事件也要进入这条路径。
@@ -14,12 +25,14 @@
 全局事件只推进已入场的持有者。单位监听按事件中的实际实例计时，状态按持有者或施加者计时。传统召唤物只在轴有效时推进自己的时钟，主人代为施放时的召唤轴名供筛选使用。已离场的自然回合主体仍结清本人的回合结束寿命。
 
 - `turn_ticks_on_actor` 使指定单位在本人动作结束时额外扣一次好活、持有者的回合开始和结束寿命。施加者寿命、监听和自然回合额度仍等真实事件。
-- 周期伤害、回合治疗和击破周期先执行，实际结算过的实例才消费对应自然计数。`LifetimeStep` 只推进本次写入的实例，周期执行后按序号复查，归零立即移除。
-- [原生延长增益](../../../core/battle/src/engine/state/status_links.rs)和变身补时只调整寿命。前者给适用的原件或独立副本加一，后者补回本次回合结束将扣的增益寿命。两者都同步已接收的共享镜像，跳过施加通知。
+- 周期伤害、回合治疗和击破周期先执行，实际结算过的实例才消费对应自然计数。`LifetimeStep` 只推进本次写入的实例。周期执行后按[实例引用](../../../core/battle/src/engine/state/instance.rs)复查持有者、状态簿、槽位和安装序号，计数归零立即移除。
+- [原生延长增益](../../../core/battle/src/engine/effects/expiry.rs)和变身补时只调整寿命。前者给适用的原件或独立副本加一，后者补回本次回合结束将扣的增益寿命。两者都同步已接收的共享镜像，跳过施加通知。
 - `ExtendDot` 按元素和指定回合数延长，计数溢出报错。持续伤害不参与忆灵链接。
-- `Shared` 按已接收的原件槽位同步寿命。同源原位刷新沿用该时钟，独立叠层还要匹配接收时的实例。免疫拒收的新实例等待下次传递。`Copy` 按独立实例计时。传统召唤轴使用自己的状态簿，轴状态到期保留诊断记录，单位移除通知由单位原件或独立副本产生。
+- [共享镜像](../../../core/battle/src/engine/state/status_links.rs)（`Shared`）按已接收的原件槽位同步寿命。同源原位刷新沿用该时钟，独立叠层还要匹配接收时的实例。免疫拒收的新实例等待下次传递。`Copy` 按独立实例计时。传统召唤轴使用自己的状态簿，轴状态到期保留诊断记录，单位移除通知由单位原件或独立副本产生。
 
-[显式移除](../../../core/battle/src/engine/effects/removal.rs)按目标结算。同源群体保护先撤下整组并固定资格，再逐人回能和通知。替换和转移等新实例与面板写好后才报告旧来源。驱散对每个旧实例先发 `ModifierDispelled`，再发 `ModifierRemoved`。阶段清理、消耗最后一层抵扣各自等同批面板或付款完成后发布移除。
+[显式移除](../../../core/battle/src/engine/effects/removal.rs)按目标结算。同源群体保护先撤下整组并固定资格，再逐人回能和通知。替换和转移等新实例与面板写好后才报告旧来源。驱散对每个旧实例先发 `ModifierDispelled`，再发 `ModifierRemoved`。阶段清理等同批面板更新后发布移除。用完最后一层战技点抵扣时，先结清费用，再发布移除。
+
+[有限次数受击治疗](../../../core/battle/src/engine/effects/health.rs)先扣次数，再用 `Participants` 区分治疗来源和面板提供者。状态治疗读取绑定的快照，按当前受疗属性和可恢复上限结算。`ValueChange` 记录实际回复量。回调结束后，只有原实例仍在且次数为零时才按 `Removal::Consumed` 移除。回调补回的次数和重新施加的新实例继续生效。
 
 可复查[同刻回能和移除测试](../../../core/battle/tests/effects/status_events/removal.rs)、[独立回合通知测试](../../../core/battle/src/engine/performers.rs)和[跨波监听寿命测试](../../../core/battle/tests/effects/event_regressions.rs)。
 
@@ -39,3 +52,20 @@
 一项状态可同时有弱点和负面分类。每项分类只通知一次，未登记分类的状态仍有写入和移除通知。传统召唤轴直接持有的状态沿用自己的寿命和任务分支。链接接收和同步跟随原件的操作，独立副本被换源或移除时单独结算。
 
 参见[同源续期与镜像](../../../core/battle/tests/effects/status_events/application.rs)、[嵌套移除与失败分支](../../../core/battle/tests/effects/task_hooks/modifier.rs)和[写入后推进寿命](../../../core/battle/tests/effects/status_events/lifetime.rs)。
+
+## 回调优先级与调度
+
+事件内按有符号优先级升序，默认值为零。同档先执行主体状态，再执行目标状态，最后执行场景监听。各组保留实例和登记顺序。存在同档主体响应时，目标收集等它们结束，接纳这一档主体刚施加的目标状态。更早档位移除后重施的同名状态要等下一次事件。执行前复查原实例。濒死救援在目标恢复生命后停止。参见[同档响应测试](../../../core/battle/tests/effects/modifier_priority.rs)。
+
+场景监听和状态响应共用回调入口。效果起止、状态写入、判定和驱散会暂时屏蔽同一执行者正在执行的同一条规则。移除允许重施和再次移除。场景监听通过筛选和重入检查后才消耗次数。
+
+[回调上下文](../../../core/battle/src/engine/effects/context.rs)按执行者切换。新事件先隔离外层状态面板和命中标记。场景监听使用本次执行轴，状态响应以施加者出手，读取收集响应时保存的攻击快照。回调正常返回或报错时逐层恢复召唤轴、状态面板、命中标记、外层事件和反应上下文。
+
+以下入口保留各自需要的参数、返回值或提交时机。
+
+| 入口 | 调用约束 |
+| --- | --- |
+| [自然回合](../../../core/battle/src/engine/session/natural.rs) | 先扣盾的回合寿命，再派发回合开始。单位控制与周期效果在 `NormalTurnStartEnd` 前执行。独立倒计时和计时条由行动轴推进 |
+| [原生监听](../../../core/battle/src/engine/listeners.rs)与[角色联动](../../../core/battle/src/engine/runtime.rs) | 护盾吸收前传递尚未扣盾的伤害，死亡清理后按顺序询问复活并在成功时停止。联动读取动作定义，角色回调有各自的参数和参与条件 |
+| [能力附加与卸下](../../../core/battle/src/engine/effects/ability.rs) | 使用该次附加的参数执行任务，卸下后保留本次回调所需的参数 |
+| [持续条件](../../../core/battle/src/engine/session.rs)与[插入效果](../../../core/battle/src/engine/operations/inserts.rs) | 结算边界先执行一条就绪直接效果，处理场上变化后从头复查，再尝试排队。插入效果在开始通知后复查资格，分别报告完成或中止。入队后的执行顺序由调度器决定 |

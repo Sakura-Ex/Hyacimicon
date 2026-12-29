@@ -217,7 +217,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         if !self.attack.is_current(actor, self.event_depth) {
-            return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
+            return self.dispatch_attack_marker(actor.into(), action);
         }
         let Some(attack) = self.attack.snapshot else {
             return Ok(());

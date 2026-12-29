@@ -13,6 +13,17 @@ struct ModifierResponse<'a> {
     snapshot: Option<std::sync::Arc<(Element, Stats)>>,
 }
 
+/// 优先级只决定下一条响应。轮到该响应时再检查实例、重入与剩余次数。
+enum Callback<'a> {
+    Scene {
+        index: usize,
+        owner: UnitId,
+        summon: Option<SummonId>,
+        subject: Option<Source>,
+    },
+    Modifier(ModifierResponse<'a>),
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn source_attack_type(&self, source: Source) -> AttackType {
         match source {
@@ -23,29 +34,80 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .unwrap_or(AttackType::Insert),
         }
     }
-    pub(in crate::engine) fn dispatch_source(
+
+    /// 角色、召唤物技能和独立轴共用施放边界。实际付款已完成，费用通知夹在两个时点之间。
+    pub(in crate::engine) fn open_action_events(
+        &mut self,
+        source: Source,
+        action: EffectOrigin<'_>,
+        notify_payment: impl FnOnce(&mut Self, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (acting, ally) = match source {
+            Source::Unit(actor) => (self.acting_unit(), self.units[actor].ally),
+            Source::Axis(_) => (None, false),
+        };
+        self.companions.before(acting, ally);
+        self.cast_event(Action::START, source, action)?;
+        notify_payment(self, acting.is_some())?;
+        self.cast_event(BattleEvent::BeforeSkillUse, source, action)
+    }
+
+    pub(in crate::engine) fn close_action_events(
+        &mut self,
+        source: Source,
+        action: EffectOrigin<'_>,
+    ) -> Result<(), String> {
+        // 角色施放由带动作定义的 LinkEvent::End 收尾，独立轴直接结束联动计数。
+        if matches!(source, Source::Axis(_)) {
+            self.companions.after_action();
+        }
+        self.cast_event(Action::END, source, action)
+    }
+
+    fn cast_event(
         &mut self,
         event: BattleEvent,
         source: Source,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if matches!(source, Source::Axis(_)) {
-            match event {
-                BattleEvent::ActionStart => self.companions.before(None, false),
-                BattleEvent::ActionEnd => self.companions.after_action(),
-                _ => {}
-            }
-        }
-        self.dispatch_action_event(event, source, action, self.bound_target)
+        // 每个时点重新读取绑定目标。召唤物技能另有具名轴，单位主体仍是主人。
+        let change = match source {
+            Source::Unit(_) => self
+                .casting_summon_axis()
+                .filter(|&axis| self.rules().battle_event_id(&self.axes[axis].id).is_some())
+                .map_or(EventResult::None, |axis| EventResult::SummonSkill { axis }),
+            Source::Axis(_) => EventResult::None,
+        };
+        self.dispatch_action_change(event, source, action, self.bound_target, change)
     }
 
-    /// 动作和插入效果以出手者为事件主体，保留当前选择的目标。
+    /// 整段攻击外的结束标记没有攻击快照，沿用当前绑定目标。
+    pub(in crate::engine) fn dispatch_attack_marker(
+        &mut self,
+        source: Source,
+        action: EffectOrigin<'_>,
+    ) -> Result<(), String> {
+        self.dispatch_action_event(BattleEvent::AfterAttack, source, action, self.bound_target)
+    }
+
+    /// 目标结算和插入效果保留各自的目标，不继承角色施放的召唤物技能别名。
     pub(in crate::engine) fn dispatch_action_event(
         &mut self,
         event: BattleEvent,
         source: Source,
         action: EffectOrigin<'_>,
         target: Option<UnitId>,
+    ) -> Result<(), String> {
+        self.dispatch_action_change(event, source, action, target, EventResult::None)
+    }
+
+    fn dispatch_action_change(
+        &mut self,
+        event: BattleEvent,
+        source: Source,
+        action: EffectOrigin<'_>,
+        target: Option<UnitId>,
+        change: EventResult,
     ) -> Result<(), String> {
         let source = Some(source);
         self.dispatch_event(
@@ -56,7 +118,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EventContext {
                 source,
                 target,
-                change: EventResult::None,
+                change,
             },
         )
     }
@@ -125,18 +187,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             | BattleEvent::SharedPhaseExited
             | BattleEvent::BreakEnded
             | BattleEvent::ToughnessRecovered => subject,
-            BattleEvent::BeforeActionCopy
-            | BattleEvent::ActionStart
-            | BattleEvent::BeforeSkillUse
-            | BattleEvent::ActionEnd => self.bound_target,
+            BattleEvent::BeforeActionCopy => self.bound_target,
             _ => None,
-        };
-        let change = match event {
-            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => self
-                .casting_summon_axis()
-                .filter(|&axis| self.rules().battle_event_id(&self.axes[axis].id).is_some())
-                .map_or(EventResult::None, |axis| EventResult::SummonSkill { axis }),
-            _ => EventResult::None,
         };
         self.dispatch_event(
             event,
@@ -146,7 +198,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EventContext {
                 source,
                 target,
-                change,
+                change: EventResult::None,
             },
         )
     }
@@ -421,18 +473,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
-        if !self.listeners.observes(event) {
-            // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
-            self.limits.boundary(event, subject);
-            return Ok(());
-        }
-        // 有响应或到期任务时才进入嵌套事件。
+        self.limits.enter(event, subject);
+        let result = if self.listeners.observes(event) {
+            self.dispatch_observed(event, subject, action, reaction, context)
+        } else {
+            Ok(())
+        };
+        self.limits.leave(event);
+        result
+    }
+
+    /// 只有声明了响应或时钟的事件才切换上下文。嵌套事件返回或报错时一并恢复。
+    fn dispatch_observed(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<Source>,
+        action: Option<EffectOrigin<'_>>,
+        reaction: Option<Reaction>,
+        context: EventContext,
+    ) -> Result<(), String> {
         self.event_depth += 1;
         let previous = std::mem::replace(&mut self.reaction, reaction);
         let previous_event = std::mem::replace(&mut self.event, context);
-        if matches!(event, BattleEvent::ActionStart | BattleEvent::TurnStart) {
-            self.limits.boundary(event, subject);
-        }
         // 触发命中的标记已保存在事件中。监听器发起的新伤害从无标记开始。
         let previous_tag = self.damage_context.tag.take();
         let previous_snapshot = self.modifier_snapshot.take();
@@ -454,9 +516,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Ok(())
         });
-        if matches!(event, BattleEvent::ActionEnd | BattleEvent::TurnEnd) {
-            self.limits.boundary(event, subject);
-        }
         self.modifier_snapshot = previous_snapshot;
         self.damage_context.tag = previous_tag;
         self.event = previous_event;
@@ -486,6 +545,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if mark.shared() {
                 continue;
             }
+            let instance = state::ModifierRef::capture(holder, None, mark);
             let entry = self.modifier_index[mark.state.id];
             let (defaults, ranked) = if by_target {
                 (entry.target_triggers, entry.priority_target_triggers)
@@ -497,11 +557,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|rule| (0, rule))
                 .chain(ranked.iter().map(|(p, rule)| (*p, rule)))
             {
-                if rule.event == event && include(priority, mark.serial) {
+                if rule.event == event && include(priority, instance.serial()) {
                     pending.push(ModifierResponse {
                         priority,
                         by_target,
-                        instance: state::ModifierRef::capture(holder, None, mark),
+                        instance,
                         source: mark.state.source,
                         effects: &rule.effects,
                         snapshot: mark.damage_snapshot.clone(),
@@ -512,56 +572,74 @@ impl<'a, F: DamageFormula> State<'a, F> {
         pending
     }
 
-    fn handling_callback(&self, event: BattleEvent, owner: UnitId, effects: &[Effect]) -> bool {
-        event.guards_callback()
-            && self
-                .listeners
-                .active_effect_hooks
-                .iter()
-                .any(|&(id, list)| id == owner && std::ptr::eq(list, effects))
-    }
-
-    /// 只屏蔽当前正在执行的这条规则。其他订阅者仍能看到回调新发起的效果。
+    /// 场景和状态响应共用重入保护及上下文恢复。跳过的回调不消耗次数。
     fn run_callback(
         &mut self,
         event: BattleEvent,
-        owner: UnitId,
         action: Option<EffectOrigin<'_>>,
-        effects: &'a [Effect],
+        callback: Callback<'a>,
     ) -> Result<(), String> {
-        if event.guards_callback() {
-            self.listeners.active_effect_hooks.push((owner, effects));
-        }
-        let result = self.apply_effects(
-            owner,
-            action.unwrap_or(EffectOrigin::Action("event")),
-            effects,
-        );
-        if event.guards_callback() {
-            self.listeners.active_effect_hooks.pop();
-        }
-        result
-    }
-
-    fn run_modifier_response(
-        &mut self,
-        response: ModifierResponse<'a>,
-        event: BattleEvent,
-        action: Option<EffectOrigin<'_>>,
-    ) -> Result<(), String> {
-        if self.handling_callback(event, response.source, response.effects) {
-            return Ok(());
-        }
-        let holder = &self.units[response.instance.id().holder];
-        if !(holder.alive()
-            || event == BattleEvent::BeforeIncapacitation && holder.pending_zero_on_field())
-            || !response.instance.is_current(self)
+        let (owner, effects) = match &callback {
+            Callback::Scene { index, owner, .. } => {
+                (*owner, self.listeners.hooks[*index].spec.effects.as_slice())
+            }
+            Callback::Modifier(response) => {
+                let holder = &self.units[response.instance.id().holder];
+                if !(holder.alive()
+                    || event == BattleEvent::BeforeIncapacitation && holder.pending_zero_on_field())
+                    || !response.instance.is_current(self)
+                {
+                    return Ok(());
+                }
+                (response.source, response.effects)
+            }
+        };
+        let guarded = event.guards_callback();
+        if guarded
+            && self
+                .listeners
+                .active_callbacks
+                .iter()
+                .any(|&(id, list)| id == owner && std::ptr::eq(list, effects))
         {
             return Ok(());
         }
-        self.with_source_scope(super::SourceScope::Unit(response.snapshot), |state| {
-            state.run_callback(event, response.source, action, response.effects)
-        })
+        let scope = match callback {
+            Callback::Scene {
+                index,
+                summon,
+                subject: _subject,
+                ..
+            } => {
+                if !self.listeners.hooks[index].consume(owner) {
+                    return Ok(());
+                }
+                #[cfg(feature = "diagnostics")]
+                self.emit(
+                    "trigger",
+                    self.execution_source(owner, summon),
+                    _subject,
+                    action.map(EffectOrigin::label),
+                    TraceData::Value(None),
+                );
+                super::SourceScope::InheritPanel(summon)
+            }
+            Callback::Modifier(response) => super::SourceScope::Unit(response.snapshot),
+        };
+        if guarded {
+            self.listeners.active_callbacks.push((owner, effects));
+        }
+        let result = self.with_source_scope(scope, |state| {
+            state.apply_effects(
+                owner,
+                action.unwrap_or(EffectOrigin::Action("event")),
+                effects,
+            )
+        });
+        if guarded {
+            self.listeners.active_callbacks.pop();
+        }
+        result
     }
 
     fn run_listeners(
@@ -579,7 +657,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let listener_axis = subject_axis.or(self.event.summon_skill_axis());
         // 订阅名仅用于筛选。子效果继续沿用原动作或变量名。
         let source_name = match self.event.change {
-            EventResult::Effect(kind) => self.listeners.names.lookup(kind.name()),
+            EventResult::Effect(kind) => self.listeners.names.lookup(kind.lifecycle_name()),
             EventResult::ModifierWrite { key, .. }
             | EventResult::RejectedModifier(key)
             | EventResult::RemovedModifier(key) => {
@@ -588,7 +666,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             _ => action.and_then(|source| match source {
                 // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
                 EffectOrigin::Action(name) => match self.current_action {
-                    Some(a) if std::ptr::eq(name, a.definition.id.as_str()) => a.event_name,
+                    Some(a) if std::ptr::eq(name, a.definition.lifecycle_name()) => a.event_name,
                     _ => self.listeners.names.lookup(name),
                 },
                 EffectOrigin::Variable(key) => self.listeners.value_sources.get(key).copied(),
@@ -635,13 +713,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .or_else(|| responses.next_if(|r| hook.is_none_or(|t| r.priority <= t.priority)))
             {
                 if response.by_target {
-                    self.run_modifier_response(response, event, action)?;
+                    self.run_callback(event, action, Callback::Modifier(response))?;
                     continue;
                 }
                 let priority = response.priority;
                 let tier_serial =
                     *before_subjects.get_or_insert_with(|| self.target_modifier_cursor());
-                self.run_modifier_response(response, event, action)?;
+                self.run_callback(event, action, Callback::Modifier(response))?;
                 if responses.peek().is_none_or(|r| r.priority != priority) {
                     // 保留事件开始时的实例，并纳入本档主体刚施加的状态。
                     // 更早档位移除重加的实例不能接替旧响应。
@@ -658,7 +736,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let index = next;
             next = t.next;
             if t.disabled()
-                || t.source_name.is_some_and(|id| Some(id) != source_name)
+                || !t.matches_name(source_name)
                 || t.spec.subject.as_ref().is_some_and(|id| match id {
                     EventId::Unit(first) => !subject.is_some_and(|i| self.rule_id(i) == *first),
                     EventId::Axis(name) => {
@@ -723,25 +801,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
-            if self.handling_callback(event, owner, &t.spec.effects) {
-                continue;
-            }
-            let t = &mut self.listeners.hooks[index];
-            if !t.consume(owner) {
-                continue;
-            }
-            let effects = &t.spec.effects;
-            #[cfg(feature = "diagnostics")]
-            self.emit(
-                "trigger",
-                self.execution_source(owner, summon),
-                source,
-                action.map(EffectOrigin::label),
-                TraceData::Value(None),
-            );
-            self.with_source_scope(super::SourceScope::InheritPanel(summon), |state| {
-                state.run_callback(event, owner, action, effects)
-            })?;
+            self.run_callback(
+                event,
+                action,
+                Callback::Scene {
+                    index,
+                    owner,
+                    summon,
+                    subject: source,
+                },
+            )?;
         }
         Ok(())
     }

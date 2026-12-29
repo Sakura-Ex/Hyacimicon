@@ -1799,15 +1799,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.record_resolution(Some(actor), &action.id)?;
             self.actions += 1;
         }
-        let acting_unit = self.acting_unit();
-        // 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
-        self.companions.before(acting_unit, self.units[actor].ally);
-        let origin = Some((&action.id).into());
-        self.dispatch(BattleEvent::ActionStart, Some(actor), origin)?;
-        if !matches!(mode, CastMode::FreeUltimate | CastMode::Copy) {
-            self.notify_payment(actor, action, spent, spent, acting_unit.is_some())?;
-        }
-        self.dispatch(BattleEvent::BeforeSkillUse, Some(actor), origin)?;
+        let origin = action.lifecycle_name().into();
+        self.open_action_events(actor.into(), origin, |state, acting| {
+            if !matches!(mode, CastMode::FreeUltimate | CastMode::Copy) {
+                state.notify_payment(actor, action, spent, spent, acting)?;
+            }
+            Ok(())
+        })?;
         #[cfg(feature = "diagnostics")]
         self.emit(
             "action",
@@ -1826,7 +1824,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &'a Action,
         summon: Option<SummonId>,
     ) -> Result<(), String> {
-        let origin = (&action.id).into();
+        let origin = action.lifecycle_name().into();
         if self.attack.snapshot.is_some() && !self.attack.completed {
             self.finish_attack(actor, origin)?;
         }
@@ -1846,7 +1844,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.character_end(actor, action, summon.is_none())?;
-        self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(origin))?;
+        self.close_action_events(actor.into(), origin)?;
         trace!(
             self,
             "action_end",

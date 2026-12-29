@@ -203,3 +203,67 @@ fn error_does_not_send_a_normal_end_and_unknown_names_fail_on_binding() {
         Some("unknown effect kind unknown")
     );
 }
+
+#[test]
+fn scheduled_axis_shares_action_points_and_keeps_the_effect_actor() {
+    let hero = UnitId(0);
+    let guest = action("guest", vec![energy(1.)]);
+    let mut s = fight(vec![]);
+    s.mechanics.scheduled_events.push(ScheduledEvent {
+        id: guest.id.clone(),
+        speed: 200.,
+        enemy: false,
+        effects: guest.effects.clone(),
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        hero,
+        BattleEvent::BattleStart,
+        vec![Effect::ScheduleEvent {
+            id: guest.id.clone(),
+            delay: Some(0.5),
+        }],
+    ));
+    for (point, digit) in [
+        (guest.on_start(), 1.),
+        (BattleEvent::BeforeSkillUse.into(), 2.),
+        (guest.on_end(), 5.),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(EventId::Axis(guest.id.clone())),
+            ..Trigger::new(
+                hero,
+                point,
+                vec![Effect::Limited {
+                    scope: LimitScope::Action,
+                    key: 1,
+                    max_uses: 3,
+                    effects: vec![append(digit)],
+                }],
+            )
+        });
+    }
+    for (point, digit) in [
+        (guest.effects[0].on_start(), 3.),
+        (EffectKind::Energy.on_end(), 4.),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(hero.into()),
+            ..Trigger::new(hero, point, vec![append(digit)])
+        });
+    }
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, hero).dynamic_values[&"order".into()], 12345.);
+    close(state(&result, hero).energy, 1.);
+}
+
+#[test]
+fn guarded_callback_does_not_spend_uses_on_its_nested_task() {
+    let hero = UnitId(0);
+    let mut s = fight(vec![energy(1.), energy(1.), energy(1.)]);
+    s.mechanics.register_trigger(Trigger {
+        uses: 2,
+        ..Trigger::new(hero, EffectKind::Energy.on_end(), vec![energy(4.)])
+    });
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, hero).energy, 11.);
+}
