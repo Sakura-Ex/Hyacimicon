@@ -72,7 +72,9 @@
 
 ## 执行者、出手者与面板
 
-`Target::SelfUnit` 指当前效果执行者，`Target::ActionCaster` 指发起完整动作的单位。监听器可通过 `EventSource` 和 `EventTarget` 读取事件来源与目标。传统召唤轴出手时，事件来源对应的单位是当前主人。忆灵出手时使用忆灵自身。计时条有持有者，本身没有战斗单位身份。
+`Target::SelfUnit` 指当前效果执行者，`Target::ActionCaster` 指发起完整动作的单位。监听器可通过 `EventSource` 和 `EventTarget` 读取事件来源与目标。
+
+可控召唤物攻击时，`EventSource` 选取出手时的主人。忆灵攻击时选取忆灵自身。[一次性召唤物](../../../core/battle/tests/timeline/traditional_summons/attack_source.rs)的攻击保留独立轴来源，可用轴名匹配事件。此类攻击、计时条和倒计时的来源没有对应的战斗单位。
 
 | 效果 | 基础量或倍率由谁求值 | 面板与事件归属 |
 | --- | --- | --- |
@@ -104,7 +106,7 @@
 | 施加时的普通属性 | `Property::Snapshot` 等在一次施加前按来源求值，所有接收者共用。把 `AddModifier` 放进 `WithTargets` 可逐人重新施加 |
 | 当前面板或当前命中 | `Conversion` 在属性查询时读来源，`HolderConversion` 读持有者。`HitBonus` 在筛选通过后按本击计算 |
 | 技能持续伤害 | 各目标在成功获得状态时分别保存。独立实例各自取值。同源刷新对任务槽和固定基础量的处理见 [`PropertyChange`](../../../core/battle/src/mechanics/modifiers.rs) |
-| 持续治疗和受击治疗 | 保存施加时的基础量和治疗者面板。逐次读取受治疗量加成和生命缺口。回合治疗乘当前层数，受击治疗按实例触发 |
+| 持续治疗和受击治疗 | 保存施加时的基础量和治疗者面板。逐次读取受治疗量加成和生命缺口。回合治疗乘当前层数。[受击治疗](../../../core/battle/tests/timeline/attack_instances.rs)在持有者实际受击的每一组结算，每个有效实例回复一次，同组多段命中合并处理 |
 | 持久变量 | `SetDynamicValue` 按接收者求值。直接传 `Expression::Event` 时，首次写入前读取一次并供整批使用。详见[接收者和字段检查](README.md#接收者和字段检查) |
 
 例如给两名单位同时施加状态，来源变量起初为 7，第一人成功后改为 11，整次施加结束后改为 13。普通属性快照都保存 7，按来源实时转化时都读到 13。若同一状态还用该变量声明 `BaseDamageDot`，两人首次取得的每层基础伤害分别是 7 和 11。见[取值时机回归](../../../core/battle/src/engine/attributes/binding_tests.rs)。

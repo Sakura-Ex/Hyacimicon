@@ -319,6 +319,42 @@ fn manual_finishes_share_counters_but_only_notify_new_recipients() {
 }
 
 #[test]
+fn hit_healing_counts_groups_that_actually_hit_the_holder() {
+    use battle_core::modifiers::Property;
+
+    for (effects, heals) in [
+        (repeated_finishes(), 2.),
+        (
+            vec![Effect::AttackInstance {
+                effects: repeated_finishes(),
+            }],
+            1.,
+        ),
+    ] {
+        let mut s = scene(effects);
+        let heal = timed_status(
+            &mut s,
+            "hit_heal",
+            StatusKind::Buff,
+            3,
+            &[Property::HealingOnHit],
+            None,
+            Target::AllEnemies,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![heal],
+        ));
+        let r = check(s, &[(AttackCompleted, AttackId, &[1])]);
+        // 两次命中之间的空收尾没有受击者。显式攻击实例把两段合为一组。
+        close(state(&r, UnitId(1)).hp, 1000. - 30. + heals);
+        close(state(&r, UnitId(2)).hp, 1000. - 10. + 1.);
+    }
+}
+
+#[test]
 fn energy_listener_damage_stays_out_of_both_enclosing_attacks() {
     let mut s = scene(vec![Effect::AttackInstance {
         effects: vec![
