@@ -177,13 +177,123 @@ fn selected_advance_keeps_each_receiver_and_callback_attacks_enter_once() {
 }
 
 #[test]
-fn error_does_not_send_a_normal_end_and_unknown_names_fail_on_binding() {
-    let id = UnitId(0);
-    let fail = |kind: &str| Effect::PendingTask {
+fn advance_ends_follow_the_last_mark_and_retain_each_selected_position() {
+    use battle_core::expression::TargetContextField;
+    let owner = UnitId(0);
+    for (selected, order) in [(false, 123.), (true, 112233.)] {
+        let mut s = fight(vec![]);
+        if !selected {
+            s.waves[0].truncate(1);
+        }
+        let marker = ModifierKey::new("marker");
+        let _ = war_buff(&mut s, marker.as_ref(), &[]);
+        let pull = Effect::AdvanceWithSummons {
+            target: if selected {
+                Target::ContextTarget
+            } else {
+                Target::AllEnemies
+            },
+            excluded: vec![],
+            after: Some(marker.as_ref().into()),
+        };
+        for (point, digit) in [
+            (pull.on_start(), 1.),
+            (marker.on_add(), 2.),
+            (pull.on_end(), 3.),
+        ] {
+            s.mechanics
+                .register_trigger(Trigger::new(owner, point, vec![append(digit)]));
+        }
+        let node = if selected {
+            s.mechanics.register_trigger(Trigger::new(
+                owner,
+                pull.on_end(),
+                vec![Effect::DynamicEnergy {
+                    amount: Expression::TargetContext {
+                        field: TargetContextField::TargetIndex,
+                    },
+                    target: Target::EventTarget,
+                }],
+            ));
+            Effect::WithTargets {
+                selection: TargetSelection::new(TargetSide::Opposing),
+                effects: vec![pull],
+            }
+        } else {
+            pull
+        };
+        s.allies[0].actions[0].effects = vec![node];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, owner).dynamic_values[&"order".into()], order);
+        if selected {
+            close(state(&r, UnitId(1)).energy, 1.);
+            close(state(&r, UnitId(2)).energy, 2.);
+        }
+    }
+}
+
+#[test]
+fn cancelled_advance_does_not_report_a_hit_on_a_departed_target() {
+    let owner = UnitId(0);
+    let advance = Effect::AdvanceWithSummons {
+        target: Target::ContextTarget,
+        excluded: vec![],
+        after: None,
+    };
+    let mut s = fight(vec![Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        effects: vec![advance.clone()],
+    }]);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            owner,
+            advance.on_start(),
+            vec![damage(2000., Target::EventTarget)],
+        )
+    });
+    s.mechanics
+        .register_trigger(Trigger::new(owner, advance.on_end(), vec![energy(1.)]));
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(1)).hp, 0.);
+    close(state(&r, owner).energy, 1.);
+}
+
+fn fail(kind: &str) -> Effect {
+    Effect::PendingTask {
         source: "example".into(),
         pointer: "/0".into(),
         kind: kind.into(),
+    }
+}
+
+#[test]
+fn failed_batch_does_not_publish_the_pending_ends() {
+    let owner = UnitId(0);
+    let marker = ModifierKey::new("marker");
+    let pull = Effect::AdvanceWithSummons {
+        target: Target::ContextTarget,
+        excluded: vec![],
+        after: Some(marker.as_ref().into()),
     };
+    let mut s = fight(vec![Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        effects: vec![pull.clone()],
+    }]);
+    let _ = war_buff(&mut s, marker.as_ref(), &[]);
+    s.mechanics
+        .register_trigger(Trigger::new(owner, marker.on_add(), vec![fail("mark")]));
+    s.mechanics
+        .register_trigger(Trigger::new(owner, pull.on_end(), vec![fail("end")]));
+    assert_eq!(
+        simulate(&s, 1).unwrap_err(),
+        "pending script task example#/0 (mark)"
+    );
+}
+
+#[test]
+fn error_does_not_send_a_normal_end_and_unknown_names_fail_on_binding() {
+    let id = UnitId(0);
     let mut s = fight(vec![fail("original")]);
     s.mechanics.register_trigger(Trigger::new(
         id,

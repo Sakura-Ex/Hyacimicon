@@ -318,6 +318,35 @@ fn advance_with_after_is_one_batch_for_direct_and_selected_targets() {
 }
 
 #[test]
+fn end_callback_can_delay_a_member_of_the_committed_ready_group() {
+    for preselected in [false, true] {
+        let mut s = team();
+        s.max_actions = 2;
+        let effect = with_summons(if preselected {
+            Target::ContextTarget
+        } else {
+            Target::AllAllies
+        });
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                UnitId(1),
+                effect.on_end(),
+                vec![pull(Target::SelfUnit, -0.25)],
+            )
+        });
+        let advance = if preselected {
+            selected(TargetSelection::new(TargetSide::Friendly), effect)
+        } else {
+            effect
+        };
+        start(&mut s, 0, advance);
+        // 第一个结束回调把最快的 1 号推离就绪组。后续提交不能再把它拉回。
+        check(&s, &[2, 0], [2, 0]);
+    }
+}
+
+#[test]
 fn later_selection_keeps_prior_ties_and_moves_ahead_of_unselected_ready_axes() {
     let mut s = team();
     // 2 号速度更快，1 号后被拉到零。排队时以本批开始前的 0、1、2 为准。

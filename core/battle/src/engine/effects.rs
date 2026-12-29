@@ -33,9 +33,39 @@ mod weakness;
 
 use super::combat::{DamageRoll, DamageSequence, DotTrigger};
 use super::operations::{BounceTargets, TargetPlan, TargetValidity, Targets};
+use super::resolution_batch::ResolutionBatch;
 use super::*;
 use hits::ElationHit;
 pub(super) use participants::Participants;
+
+/// 在进入节点时固定来源和目标。批次内每次执行各有自己的事件身份。
+struct ScriptEvent {
+    identity: AttackIdentity,
+    target: Option<UnitId>,
+    kind: EffectKind,
+}
+
+impl ScriptEvent {
+    fn dispatch<F: DamageFormula>(
+        &self,
+        state: &mut State<'_, F>,
+        action: EffectOrigin<'_>,
+        event: BattleEvent,
+    ) -> Result<(), String> {
+        let context = EventContext {
+            source: Some(self.identity.source),
+            target: self.target,
+            change: EventResult::Effect(self.kind),
+        };
+        state.dispatch_event(
+            event,
+            Some(self.identity.subject),
+            Some(action),
+            None,
+            context,
+        )
+    }
+}
 
 const MAX_REPEATS: u32 = 10_000;
 const ONE_STACK: &crate::expression::Expression =
@@ -317,6 +347,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut advance = advance::selected_advance(effects)
             .map(|effect| self.advance_batch(effect))
             .transpose()?;
+        let mut ends = ResolutionBatch::default();
         let validity = if advance.is_some() {
             TargetValidity::Living
         } else if frame.include_pending_death {
@@ -334,8 +365,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let frame = occurrence.frame;
                 occurrence.apply(state, |state| {
                     if let Some(batch) = &mut advance {
-                        state.script_step(actor, action, &effects[0], false, |s| {
-                            s.advance_recipient(actor, action, target, frame.target_index, batch)
+                        state.with_script_step(actor, action, &effects[0], |s, end| {
+                            // 开始回调可能撤下当前接收者，跳过的命中没有结束通知。
+                            if !s.units[target].alive() {
+                                return Ok(());
+                            }
+                            s.advance_recipient(actor, action, target, frame.target_index, batch)?;
+                            s.finish_effect(false)?;
+                            if let Some(event) = end {
+                                ends.record((occurrence, event));
+                            }
+                            Ok(())
                         })
                     } else {
                         state.apply_effects(actor, action, effects)
@@ -344,9 +384,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Ok(())
         });
-        let result = result.and_then(|()| match advance {
-            Some(batch) => self.finish_advance_batch(actor, action, batch),
-            None => Ok(()),
+        let result = result.and_then(|()| {
+            let Some(batch) = advance else { return Ok(()) };
+            // 先提交全批排期和后置状态。结束回调各自使用原来的选人位置，另起的拉条独立生效。
+            self.finish_advance_batch(actor, action, batch)?;
+            ends.commit(self, |state, pending| {
+                for (occurrence, event) in pending {
+                    occurrence.apply(state, |s| event.dispatch(s, action, Effect::END))?;
+                }
+                Ok(())
+            })
         });
         self.attack.guard_candidate = saved;
         result
@@ -463,33 +510,48 @@ impl<'a, F: DamageFormula> State<'a, F> {
         affects_speed: bool,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        if !self.listeners.observes_any([Effect::START, Effect::END]) {
-            return self.effect_step(affects_speed, apply);
-        }
-        let kind = effect.kind();
-        let AttackIdentity { source, subject } = self.attack_identity(actor);
-        let context = EventContext {
-            source: Some(source),
-            target: self
-                .target_context
-                .target
-                .or(self.event.target)
-                .or(self.bound_target),
-            change: EventResult::Effect(kind),
-        };
-        let notify = |state: &mut Self, event| {
-            if state.listeners.observes_effect(event, kind) {
-                state.dispatch_event(event, Some(subject), Some(action), None, context)?;
+        self.with_script_step(actor, action, effect, |state, end| {
+            apply(state)?;
+            state.finish_effect(affects_speed)?;
+            if let Some(event) = end {
+                event.dispatch(state, action, Effect::END)?;
             }
-            Ok::<(), String>(())
-        };
+            Ok(())
+        })
+    }
+
+    /// 开始响应可以中断连携。进入执行后，调用方在同步工作成功提交时发布结束通知。
+    fn with_script_step(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+        run: impl FnOnce(&mut Self, Option<ScriptEvent>) -> Result<(), String>,
+    ) -> Result<(), String> {
         self.counted_effect(|state| {
-            notify(state, Effect::START)?;
-            if !state.is_linked_actor(actor) || state.can_act(actor) {
-                apply(state)?;
-                state.finish_effect(affects_speed)?;
+            if !state.listeners.observes_any([Effect::START, Effect::END]) {
+                return run(state, None);
             }
-            notify(state, Effect::END)
+            let event = ScriptEvent {
+                identity: state.attack_identity(actor),
+                target: state
+                    .target_context
+                    .target
+                    .or(state.event.target)
+                    .or(state.bound_target),
+                kind: effect.kind(),
+            };
+            if state.listeners.observes_effect(Effect::START, event.kind) {
+                event.dispatch(state, action, Effect::START)?;
+                if state.is_linked_actor(actor) && !state.can_act(actor) {
+                    return Ok(());
+                }
+            }
+            let end = state
+                .listeners
+                .observes_effect(Effect::END, event.kind)
+                .then_some(event);
+            run(state, end)
         })
     }
 

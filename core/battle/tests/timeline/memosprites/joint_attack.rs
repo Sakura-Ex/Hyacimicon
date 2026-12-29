@@ -780,6 +780,27 @@ fn a_partner_only_skill_binds_the_manual_target_but_a_listener_attack_has_no_pri
 }
 
 #[test]
+fn interrupted_partner_does_not_report_a_completed_effect() {
+    let owner = UnitId(0);
+    let sprite = UnitId(2);
+    let hit = damage(9., Target::AllEnemies);
+    let mut s = joint(vec![linked(vec![hit.clone()])]);
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        hit.on_start(),
+        vec![Effect::DismissMemosprite { id: sprite }],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        hit.on_end(),
+        vec![energy(10., Target::SelfUnit)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(1)).hp, 1000.);
+    close(state(&r, owner).energy, 0.);
+}
+
+#[test]
 fn inactive_and_controlled_partners_do_not_steal_a_live_partners_attack() {
     for mode in ["absent", "dismissed", "dead", "blocked", "follow_up"] {
         let mut s = joint(vec![linked(vec![damage(9., Target::AbilityTarget)])]);
