@@ -198,7 +198,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn front_only(&self, actor: UnitId, id: ActionId) -> bool {
         let selection = self.selection(actor, id);
         selection.ally.is_some_and(|rule| rule.front_only)
-            || (selection.friendly
+            || (selection.profile.friendly_primary
                 && self.units[actor].position == Some(BattlePosition::Beyond)
                 && self.memosprite_owner(actor).is_some())
     }

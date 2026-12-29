@@ -14,12 +14,14 @@
 
 例如给同排三名队友回能。指定最右侧为扩散中心，子效果给每人 4 点，再按 `TargetContextField::IsPrimary` 给中心多加 1 点。从左到右实得 0、4、5 点。如果子效果改用 `Target::AbilityTarget`，每次都会指向中心。完整示例见 [`BattleSession::submit_targeted`](../../../core/battle/src/engine/session.rs)。
 
+敌方单位可以选择本阵营成员作为单体或扩散技能的主目标。传统召唤物按主人所属阵营选友，缺省时以可选友方中生命比例最低的单位为中心。
+
 ### 查询范围与施放对象
 
 | 要判断的内容 | 查询方式 |
 | --- | --- |
 | 一份选区声明的范围 | `TargetSelection::pattern()`。只剩一名敌人时群体仍返回 `Some(All)`。设置 `count`、有放回抽取或只取邻位时返回 `None` |
-| 整招的范围 | [`Action::target_pattern()`](../../../core/battle/src/model/action/semantics/targets.rs) 优先合并伤害、削韧等攻击效果的范围，再考虑支援。群攻附带自身回能仍是群体。混合攻击范围、弹射或无法归类时返回 `None` |
+| 整招的范围 | [`Action::target_pattern()`](../../../core/battle/src/model/action/semantics/targets.rs) 优先合并伤害、削韧和对敌施加状态等效果的范围，再考虑支援。群攻附带自身回能仍是群体。混合攻击范围、弹射或无法归类时返回 `None` |
 | 技能主要面向谁 | `Condition::Audience` 检查 [`SkillAudience`](../../../core/battle/src/model/profiles.rs)。友方扩散默认面向一名队友。复合技可在 `BattleProfile::audiences` 按动作名指定 |
 | 当前能点选谁 | 在待提交的决策上查询候选实例号。扩散返回可选中心，邻位在效果执行时确定 |
 

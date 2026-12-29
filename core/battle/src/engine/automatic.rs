@@ -359,13 +359,13 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(rule) = selection.designation {
             return self.designated_primary(actor, rule);
         }
+        let ally = self.units[actor].ally;
         if self.targets_allies(actor, id) {
             return Ok(self
                 .preferred_ally(actor, id)?
-                .or_else(|| self.lowest_hp_among(self.action_candidates(actor, id, true))));
+                .or_else(|| self.lowest_hp_among(self.action_candidates(actor, id, ally))));
         }
         let action = self.action_table(actor).get(id);
-        let ally = self.units[actor].ally;
         if ally {
             let preferred = self.preferred_enemy(actor, id)?;
             if preferred.is_some() || selection.enemy.is_some() {
@@ -393,12 +393,13 @@ impl<F: DamageFormula> State<'_, F> {
         let selection = self.selection(actor, id);
         let needs_energy = selection.ally.is_some_and(|rule| rule.needs_energy);
         let lock = selection.auto_target_lock;
-        self.action_candidates(actor, id, true).filter(move |&i| {
-            // 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
-            let ally = &self.units[i];
-            (!needs_energy || (i != actor && ally.energy < ally.spec.max_energy))
-                && !lock.is_some_and(|key| ally.modifiers.has_source(key, actor))
-        })
+        self.action_candidates(actor, id, self.units[actor].ally)
+            .filter(move |&i| {
+                // 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
+                let ally = &self.units[i];
+                (!needs_energy || (i != actor && ally.energy < ally.spec.max_energy))
+                    && !lock.is_some_and(|key| ally.modifiers.has_source(key, actor))
+            })
     }
 
     fn charge_advance_score(

@@ -35,6 +35,57 @@ fn opening_summon() -> Scenario {
 }
 
 #[test]
+fn summons_without_designation_center_friendly_skills_on_the_lowest_hp_ally() {
+    let owner = UnitId(0);
+    let mut ally = unit(UnitId(1), 1.);
+    ally.initial_hp = 250.;
+    let mut s = scenario(vec![unit(owner, 1.), ally], vec![vec![unit(UnitId(2), 1.)]]);
+    s.max_actions = 1;
+    for pattern in [TargetPattern::Single, TargetPattern::Blast] {
+        let mut cast = action(
+            "aid",
+            vec![
+                Effect::Conditional {
+                    condition: Condition::Audience {
+                        audience: SkillAudience::SingleAlly,
+                    },
+                    then_effects: vec![Effect::Energy {
+                        target: Target::SelfUnit,
+                        amount: 1.,
+                    }],
+                    else_effects: vec![],
+                },
+                pattern.with_effects(
+                    TargetSide::Friendly,
+                    vec![Effect::Energy {
+                        target: Target::ContextTarget,
+                        amount: 4.,
+                    }],
+                ),
+            ],
+        );
+        cast.kind = ActionKind::FollowUp;
+        s.mechanics.traditional_summons = vec![TraditionalSummon {
+            id: "summon".into(),
+            owner,
+            speed: 150.,
+            action: cast,
+        }];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).energy, 4.);
+        close(
+            state(&r, owner).energy,
+            if pattern == TargetPattern::Blast {
+                5.
+            } else {
+                1.
+            },
+        );
+        close(state(&r, UnitId(2)).energy, 0.);
+    }
+}
+
+#[test]
 fn reused_observations_keep_all_summon_names_and_stable_ties() {
     let mut input = opening_summon();
     let summons = &mut input.mechanics.traditional_summons;

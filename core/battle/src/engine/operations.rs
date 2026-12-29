@@ -509,7 +509,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if actions.get(index).kind == ActionKind::Skill
                         && actions.get(index).energy_cost == 0.
                         && self.targets_allies(actor, index)
-                        && self.units[primary].ally
+                        && self.units[primary].ally == self.units[actor].ally
                         && self.action_targets(actor, index).selectable(primary)
                         && self.primary_rule_matches(actor, index, primary) =>
                 {
@@ -1342,7 +1342,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let action = self.action_table(actor).get(id);
         let selection = self.selection(actor, id);
-        let target = if preparation.needs_enemy || selection.friendly {
+        let target = if preparation.needs_enemy || selection.profile.friendly_primary {
             let selected = self.action_targets(actor, id).forced_primary().or(primary);
             self.bind_primary(actor, id, selected)?
         } else {
@@ -1718,6 +1718,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|(owner, _)| *owner == self.rule_id(actor))
         {
             self.designated_primary(actor, rule)?
+        } else if profile.friendly_primary {
+            primary_target.or_else(|| self.lowest_hp_target(actor, self.units[actor].ally))
         } else {
             primary_target
                 .or_else(|| self.companion_target(actor, action))

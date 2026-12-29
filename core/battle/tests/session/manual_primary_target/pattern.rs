@@ -218,6 +218,62 @@ fn default_ally_selection_keeps_an_edge_center_beside_a_gap() {
 }
 
 #[test]
+fn enemy_support_uses_the_casters_side_for_defaults_and_both_manual_edges() {
+    let ids = [UnitId(1), UnitId(2), UnitId(3)];
+    let mut enemies = ids.map(|id| unit(id, 1.));
+    enemies[0].stats.speed = 100.;
+    enemies[2].initial_hp = 250.;
+    let mut s = scenario(vec![unit(UnitId(0), 1.)], vec![Vec::from(enemies)]);
+    s.max_actions = 1;
+    for pattern in [
+        TargetPattern::Single,
+        TargetPattern::Blast,
+        TargetPattern::All,
+    ] {
+        s.waves[0][0].actions = vec![action(
+            "recharge",
+            vec![pattern.with_effects(
+                TargetSide::Friendly,
+                vec![Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 4.,
+                }],
+            )],
+        )];
+        let check = |r: &BattleResult, center| {
+            assert_eq!(state(r, UnitId(0)).energy, 0.);
+            for id in ids {
+                let included = pattern == TargetPattern::All
+                    || id == center
+                    || (pattern == TargetPattern::Blast && id == UnitId(2));
+                assert_eq!(
+                    state(r, id).energy,
+                    if included { 4. } else { 0. },
+                    "{pattern:?} {center:?} {id:?}"
+                );
+            }
+        };
+        check(&battle_core::engine::simulate(&s, 42).unwrap(), UnitId(3));
+        let mut b = BattleSession::new(&s, 42).unwrap();
+        let d = next_turn(&mut b);
+        let op = d.legal[0].clone();
+        let options = b.optional_primary_targets(d.id, &op).unwrap();
+        if pattern == TargetPattern::All {
+            assert!(options.is_empty());
+        } else {
+            assert_eq!(options, ids);
+            for center in [UnitId(1), UnitId(3)] {
+                let mut branch = b.fork().unwrap();
+                branch.submit_targeted(d.id, op.clone(), center).unwrap();
+                check(&finish_without_inserts(branch), center);
+            }
+        }
+        b.submit(d.id, Some(op)).unwrap();
+        check(&finish_without_inserts(b), UnitId(3));
+    }
+}
+
+#[test]
 fn common_patterns_round_trip_through_the_existing_selection_format() {
     for side in [TargetSide::Opposing, TargetSide::Friendly] {
         for pattern in [

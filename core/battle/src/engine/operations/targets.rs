@@ -155,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn targets_allies(&self, actor: UnitId, id: ActionId) -> bool {
-        self.units[actor].ally && self.selection(actor, id).friendly
+        self.selection(actor, id).profile.friendly_primary
     }
 
     /// 已通过操作校验的动作可手动指定的实例，含分段与嘲讽限制。

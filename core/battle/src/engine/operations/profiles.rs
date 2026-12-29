@@ -49,6 +49,8 @@ impl<F: DamageFormula> State<'_, F> {
 pub(in crate::engine) struct ActionProfile {
     identity: u32,
     audience: Audience,
+    /// 选区或旧名单指定的中心阵营。资料覆盖施放对象时保留选人规则。
+    pub(in crate::engine) friendly_primary: bool,
     enhanced_basic: bool,
 }
 
@@ -62,7 +64,8 @@ enum Audience {
 impl ActionProfile {
     /// 受控动作可由多名单位共用。每招只分析一次，单位资料仍可覆盖默认分类。
     fn unbound(action: &Action) -> impl Fn(Option<&BattleProfile>, u32) -> Self + '_ {
-        let inferred = if action.targets_friendly_primary() {
+        let friendly = action.targets_friendly_primary();
+        let inferred = if friendly {
             Audience::Fixed(SkillAudience::SingleAlly)
         } else {
             Audience::infer(&action.effects)
@@ -72,7 +75,7 @@ impl ActionProfile {
                 .and_then(|p| p.audiences.get(&action.id))
                 .copied()
                 .map_or(inferred, Audience::Fixed);
-            Self::new(action, profile, audience, identity)
+            Self::new(action, profile, audience, friendly, identity)
         }
     }
 
@@ -80,20 +83,23 @@ impl ActionProfile {
         action: &Action,
         profile: Option<&BattleProfile>,
         audience: Option<SkillAudience>,
+        friendly: bool,
         identity: u32,
     ) -> Self {
         let audience = audience.map_or_else(|| Audience::infer(&action.effects), Audience::Fixed);
-        Self::new(action, profile, audience, identity)
+        Self::new(action, profile, audience, friendly, identity)
     }
     fn new(
         action: &Action,
         profile: Option<&BattleProfile>,
         audience: Audience,
+        friendly_primary: bool,
         identity: u32,
     ) -> Self {
         Self {
             identity,
             audience,
+            friendly_primary,
             enhanced_basic: action.kind == ActionKind::Basic
                 && profile.is_some_and(|p| p.enhanced_basics.contains(&action.id)),
         }
