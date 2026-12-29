@@ -427,7 +427,12 @@ impl Expression {
                     right.validate_hit()
                 }
                 Condition::ContextTargetHasWeakness { .. } => Ok(()),
-                Condition::Slowed { target }
+                Condition::HasModifierFrom { target, source, .. } => {
+                    check_target(*target)?;
+                    check_target(*source)
+                }
+                Condition::OnBattleSide { target, .. }
+                | Condition::Slowed { target }
                 | Condition::HasDot { target, .. }
                 | Condition::HasModifierGroup { target, .. } => check_target(*target),
                 _ => Err("unsupported condition in hit bonus".into()),

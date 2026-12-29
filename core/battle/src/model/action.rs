@@ -1720,6 +1720,14 @@ pub enum Condition {
     },
     /// 当前能量或战技点事件涉及监听者所在阵营的资源，包括对方引起的变动。
     EventResourceInTeam,
+    /// 检查绑定单位在场景中的固定阵营。单位倒下后仍保留原阵营。
+    /// 没有对应单位或绑定到独立开场事件时，两种阵营都返回假。
+    OnBattleSide {
+        /// 逐击时用 [Target::SelfUnit] 指实际攻击者，[Target::ContextTarget] 指受击者。
+        target: Target,
+        /// 与 [UnitResult::ally] 一致，玩家方填真，敌方填假。
+        ally: bool,
+    },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。
@@ -1901,6 +1909,17 @@ pub enum Condition {
         id: String,
         /// 执行时用于选取接收者的规则。
         target: Target,
+    },
+    /// 检查目标上的非共享状态是否由指定单位施加。零层实例仍算持有。
+    /// 持有者沿用 [Self::HasModifier] 的选区。来源按原单位身份匹配，即使它已经倒下。
+    /// 事件或动作没有对应单位时返回假。来源需要选人或在逐目标作用域外读取当前目标时返回错误。
+    HasModifierFrom {
+        /// 要查找的状态标识。
+        id: String,
+        /// 状态持有者，直接查询所选单位自身。
+        target: Target,
+        /// 已绑定的单个施加者。逐击加成中可用实际攻击者或受击者。
+        source: Target,
     },
     /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
     TriggeredBlockDamage,

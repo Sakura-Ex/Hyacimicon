@@ -211,6 +211,7 @@ impl<'a, 'i> References<'a, 'i> {
             | TeammateAttackHitModifier { id }
             | OwnerHasModifier { id, .. }
             | PhasingEnemyHasModifier { id }
+            | HasModifierFrom { id, .. }
             | HasModifier { id, .. } => self.modifiers.push((id, false)),
             Not { condition } => self.condition(condition),
             All { conditions } | Any { conditions } => {
@@ -374,8 +375,10 @@ impl<'a, 'i> References<'a, 'i> {
                 } => {
                     self.condition(condition);
                     // 缺席队友提供的状态永远无法命中，其专属效果也无需注册。
-                    if !matches!(condition,Condition::HasModifier{id,..} if self.index.resolve(id).is_none())
-                    {
+                    if !matches!(condition,
+                        Condition::HasModifier { id, .. } | Condition::HasModifierFrom { id, .. }
+                            if self.index.resolve(id).is_none()
+                    ) {
                         self.effects(then_effects);
                     }
                     self.effects(else_effects);
