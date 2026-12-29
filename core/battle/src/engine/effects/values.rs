@@ -310,6 +310,11 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 };
                 self.target_has_weakness(Some(target), *element, "context")?
             }
+            HasWeakness {
+                target,
+                element,
+                source,
+            } => self.has_weakness(actor, *target, *element, *source)?,
             // 其余条件依赖普通效果上下文，禁止命中规则隐式读取。
             _ if matches!(self, Self::Hit(..)) => {
                 return Err("unsupported condition in hit bonus".into())
@@ -742,27 +747,5 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .hit_type()
                 .is_some_and(|kind| kind.matches(*attack_type)),
         })
-    }
-}
-
-impl<F: DamageFormula> State<'_, F> {
-    /// 属性削韧和显式弱点条件要求提供自然弱点，覆盖全部弱点时可直接判定。
-    pub(super) fn target_has_weakness(
-        &self,
-        target: Option<UnitId>,
-        element: Element,
-        scope: &str,
-    ) -> Result<bool, String> {
-        let Some(target) = target.filter(|&index| self.units[index].alive()) else {
-            return Ok(false);
-        };
-        if self.weakness_override(target).is_some() {
-            return Ok(true);
-        }
-        let id = self.rule_id(target);
-        let natural = self
-            .natural_weaknesses(target)
-            .ok_or_else(|| format!("missing natural weaknesses for {scope} target {id:?}"))?;
-        Ok(self.matches_weakness(target, element, natural))
     }
 }

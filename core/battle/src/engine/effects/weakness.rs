@@ -1,6 +1,7 @@
-//! 观测和回放的弱点集合。战斗查询仍直接读取当前状态。
+//! 按来源检查实时弱点，维护观测和回放的弱点集合。
 use super::*;
-use crate::weakness::WeaknessState;
+use crate::engine::operations::ValueContext;
+use crate::weakness::{WeaknessElement, WeaknessSource, WeaknessState};
 
 // 每种元素占一位。临时比较保留精确集合，公开观测仍用有序集合。
 fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
@@ -8,7 +9,64 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
     elements.fold(0, |mask, element| mask | (1 << element as u8))
 }
 
+impl<F: DamageFormula> ValueContext<'_, '_, F> {
+    /// 先确认受检单位，再按当前作用域读取元素。命中加成复用本击绑定。
+    pub(super) fn has_weakness(
+        &mut self,
+        actor: UnitId,
+        target: Target,
+        element: WeaknessElement,
+        source: WeaknessSource,
+    ) -> Result<bool, String> {
+        let Some(unit) = self.condition_unit(actor, &target, "weakness")? else {
+            return Ok(false);
+        };
+        let element = match element {
+            WeaknessElement::Fixed(element) => element,
+            WeaknessElement::Unit(provider) => {
+                let provider = self.expression_target(actor, provider)?;
+                self.profile_element(provider)?
+            }
+        };
+        self.weakness_by_source(unit, element, source, "condition")
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
+    /// 属性削韧和原有弱点条件按存活目标的有效弱点判定。
+    pub(super) fn target_has_weakness(
+        &self,
+        target: Option<UnitId>,
+        element: Element,
+        scope: &str,
+    ) -> Result<bool, String> {
+        let Some(target) = target.filter(|&index| self.units[index].alive()) else {
+            return Ok(false);
+        };
+        self.weakness_by_source(target, element, WeaknessSource::Effective, scope)
+    }
+
+    /// 状态覆盖可直接确定有效弱点，天然弱点始终取自入场时绑定的表。
+    fn weakness_by_source(
+        &self,
+        target: UnitId,
+        element: Element,
+        source: WeaknessSource,
+        scope: &str,
+    ) -> Result<bool, String> {
+        if source == WeaknessSource::Effective && self.weakness_override(target).is_some() {
+            return Ok(true);
+        }
+        let natural = self.natural_weaknesses(target).ok_or_else(|| {
+            let id = self.rule_id(target);
+            format!("missing natural weaknesses for {scope} target {id:?}")
+        })?;
+        Ok(match source {
+            WeaknessSource::Natural => natural.contains(&element),
+            WeaknessSource::Effective => self.matches_weakness(target, element, natural),
+        })
+    }
+
     pub(in crate::engine) fn reveal_weakness(&mut self, owner: UnitId, element: Element) {
         if let Some((weakness, visible)) = &mut self.units[owner].secret_weakness {
             if *weakness == element {

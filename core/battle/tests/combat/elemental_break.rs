@@ -803,3 +803,47 @@ fn hit_reads_distinguish_break_dots_from_imprisonment_and_entanglement() {
         close(state(&result, UnitId(1)).hp, 1000. - initial - next);
     }
 }
+
+#[test]
+fn weakness_source_reads_hidden_element_only_after_effective_reduction() {
+    use battle_core::weakness::{WeaknessElement, WeaknessSource};
+
+    let target = Target::AbilityTarget;
+    let check = |element, source, amount| Effect::Conditional {
+        condition: Condition::HasWeakness {
+            target,
+            element: WeaknessElement::Fixed(element),
+            source,
+        },
+        then_effects: vec![Effect::Energy { amount, target }],
+        else_effects: vec![],
+    };
+    for (lock, value, revealed) in [
+        (Property::ToughnessLock, 0., true),
+        (Property::ToughnessLock, 1., false),
+        (Property::TeamToughnessLock, 1., false),
+    ] {
+        let mut s = scene(Fire);
+        s.mechanics.toughness.insert(UnitId(1), 20.);
+        s.allies[0].actions[0].effects = vec![
+            enemy_property(&mut s, lock, value),
+            Effect::SetHiddenWeakness {
+                target,
+                element: Some(Ice),
+            },
+            check(Fire, WeaknessSource::Effective, 1.),
+            check(Ice, WeaknessSource::Effective, 2.),
+            hit(Ice, 0., 0.),
+            check(Ice, WeaknessSource::Effective, 4.),
+            check(Ice, WeaknessSource::Natural, 8.),
+        ];
+        let result = simulate(&s, 7).unwrap();
+        let enemy = state(&result, UnitId(1));
+        close(enemy.energy, if revealed { 5. } else { 1. });
+        close(enemy.toughness, if revealed { 10. } else { 20. });
+        assert_eq!(
+            enemy.weaknesses.as_ref().unwrap().all.contains(&Ice),
+            revealed
+        );
+    }
+}
