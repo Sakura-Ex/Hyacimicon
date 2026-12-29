@@ -5,8 +5,8 @@ use crate::model::performers::{AttackBonus, Context, Counters, Panel, Values};
 use std::collections::BTreeMap;
 
 /// 每个事件保留登记顺序。回调前复制持有者和只读引用，允许效果嵌套派发。
-pub(super) type Actions<'a, E> = Vec<(UnitId, &'a dyn OnAction<E>)>;
-pub(super) type Reactions<'a, E> = Vec<(UnitId, &'static str, &'a dyn OnUnit<E>)>;
+type Actions<'a, E> = Vec<(UnitId, &'a dyn OnAction<E>)>;
+type Reactions<'a, E> = Vec<(UnitId, &'static str, &'a dyn OnUnit<E>)>;
 type Check = fn(&dyn Values) -> bool;
 type Permission = fn(&str, &dyn Values) -> bool;
 type Immunity = fn(StatusKind, &dyn Values) -> bool;
@@ -35,9 +35,9 @@ pub(super) struct Index<'a> {
     pub(super) fields: BTreeMap<Attribute, Vec<FieldBonus<'a>>>,
     pub(super) attacks: Vec<(UnitId, &'a dyn AttackBonus)>,
     personal: BTreeMap<UnitId, PersonalRules<'a>>,
-    pub(super) cast: Actions<'a, Cast>,
-    pub(super) attack_end: Actions<'a, AttackEnd>,
-    pub(super) action_end: Actions<'a, ActionEnd>,
+    cast: Actions<'a, Cast>,
+    attack_end: Actions<'a, AttackEnd>,
+    action_end: Actions<'a, ActionEnd>,
     pending: Vec<(UnitId, &'static str, Check)>,
     pub(super) after: Vec<(UnitId, f64)>,
     pub(super) team_speed: bool,
@@ -45,14 +45,14 @@ pub(super) struct Index<'a> {
     pub(super) multiplier: Vec<(UnitId, f64)>,
     pub(super) extra: Vec<(UnitId, Option<Scope>, f64)>,
     pub(super) weakness: Option<fn(f64) -> f64>,
-    pub(super) unit_cast: Reactions<'a, Cast>,
-    pub(super) punchlines: Reactions<'a, Punchlines>,
-    pub(super) banger: Reactions<'a, Banger>,
-    pub(super) energy: Reactions<'a, Energy>,
+    unit_cast: Reactions<'a, Cast>,
+    punchlines: Reactions<'a, Punchlines>,
+    banger: Reactions<'a, Banger>,
+    energy: Reactions<'a, Energy>,
     pub(super) transfers: Vec<(UnitId, f64, f64)>,
-    pub(super) banger_expired: Reactions<'a, BangerExpired>,
-    pub(super) spent: Reactions<'a, Spent>,
-    pub(super) control: Reactions<'a, Control>,
+    banger_expired: Reactions<'a, BangerExpired>,
+    spent: Reactions<'a, Spent>,
+    control: Reactions<'a, Control>,
     pub(super) resume: Vec<(UnitId, Continuation)>,
 }
 
@@ -69,26 +69,57 @@ impl<'a> Index<'a> {
     }
 }
 
-/// 事件类型固定对应的处理器和来源范围，派发点只传入事件数据。
+// 列表借用到本次取值为止，复制出的处理器引用随场景存活。
+type ActionHandlers<E> = for<'s, 'a> fn(&'s Index<'a>) -> &'s Actions<'a, E>;
+type UnitHandlers<E> = for<'s, 'a> fn(&'s Index<'a>) -> &'s Reactions<'a, E>;
+
+/// 动作事件只通知存活的持有者，施放时进一步限定为本人。
 pub(super) trait ActionSignal: Copy {
+    const HANDLERS: ActionHandlers<Self>;
     const OWNER_ONLY: bool = false;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self>;
 }
 impl ActionSignal for Cast {
+    const HANDLERS: ActionHandlers<Self> = |index| &index.cast;
     const OWNER_ONLY: bool = true;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self> {
-        &index.cast
-    }
 }
 impl ActionSignal for AttackEnd {
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self> {
-        &index.attack_end
-    }
+    const HANDLERS: ActionHandlers<Self> = |index| &index.attack_end;
 }
 impl ActionSignal for ActionEnd {
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self> {
-        &index.action_end
-    }
+    const HANDLERS: ActionHandlers<Self> = |index| &index.action_end;
+}
+
+/// 单位事件默认通知所有存活的持有者。施放和控制允许持有者已退场。
+pub(super) trait UnitSignal: Copy {
+    const HANDLERS: UnitHandlers<Self>;
+    const OWNER_ONLY: bool = false;
+    const LIVING_ONLY: bool = true;
+}
+impl UnitSignal for Cast {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.unit_cast;
+    const OWNER_ONLY: bool = true;
+    const LIVING_ONLY: bool = false;
+}
+impl UnitSignal for Banger {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.banger;
+    const OWNER_ONLY: bool = true;
+}
+impl UnitSignal for Energy {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.energy;
+    const OWNER_ONLY: bool = true;
+}
+impl UnitSignal for BangerExpired {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.banger_expired;
+}
+impl UnitSignal for Punchlines {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.punchlines;
+}
+impl UnitSignal for Spent {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.spent;
+}
+impl UnitSignal for Control {
+    const HANDLERS: UnitHandlers<Self> = |index| &index.control;
+    const LIVING_ONLY: bool = false;
 }
 
 pub(super) fn bind<'a>(
@@ -361,8 +392,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[actor].ally || self.is_opening_event(actor) {
             return Ok(());
         }
-        for i in 0..E::handlers(&self.listeners.performers).len() {
-            let (owner, handler) = E::handlers(&self.listeners.performers)[i];
+        let handlers = E::HANDLERS;
+        for i in 0..handlers(&self.listeners.performers).len() {
+            let (owner, handler) = handlers(&self.listeners.performers)[i];
             if !self.units[owner].alive() || (E::OWNER_ONLY && owner != actor) {
                 continue;
             }

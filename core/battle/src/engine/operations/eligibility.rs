@@ -156,9 +156,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         pending: Option<ActionKind>,
     ) -> TargetQuery<'_, 'a, F> {
-        let current = self.current_action.filter(|a| a.actor == actor);
         let kind = pending
-            .or_else(|| current.map(|a| a.kind))
+            .or_else(|| self.caster_action(actor).map(|a| a.kind))
             .or_else(|| (self.preparing == Some(actor)).then_some(ActionKind::Skill));
         TargetQuery {
             state: self,

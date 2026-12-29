@@ -194,6 +194,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.current_action.map(|a| a.actor)
     }
 
+    /// 只返回该施放者的动作，联合攻击借用面板时仍以原施放者为准。
+    pub(super) fn caster_action(&self, actor: UnitId) -> Option<&ActiveAction<'a>> {
+        self.current_action.as_ref().filter(|a| a.actor == actor)
+    }
+
     /// 传统召唤物借用主人索引派发事件，直到动作结束都要区分实际执行者。
     pub(super) fn acting_unit(&self) -> Option<UnitId> {
         self.current_action
@@ -521,9 +526,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if target != Target::SelfUnit || self.current_summon.is_some() {
                 return Err("extra_skill requires a unit's self_unit request".into());
             }
-            if !self.current_action.is_some_and(|a| {
-                a.actor == actor && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-            }) {
+            if !self
+                .caster_action(actor)
+                .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+            {
                 return Err("extra_skill requires the caster's own basic attack or skill".into());
             }
             if !self.units[actor].alive() {

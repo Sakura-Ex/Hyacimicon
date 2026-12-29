@@ -29,8 +29,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let points = self.banger(owner);
         let id = self.owner_id(actor);
-        let spent =
-            self.action_caster() == Some(actor) && self.current_action.is_some_and(|a| a.spent_sp);
+        let spent = self.caster_action(actor).is_some_and(|a| a.spent_sp);
         let Some(hit) = bonus.additional(id, points, spent, &|| self.elation_promoted(owner))
         else {
             return Ok(());
@@ -41,6 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
             .as_ref()
             .ok_or("missing elation base")?
             .base_damage;
+        let origin = EffectOrigin::from(hit.action);
         // 固定本次命中名单。上次附伤可能击杀目标，下一次抽取前复核存活。
         let mut snapshot: Targets = self.attack.targets.iter().copied().collect();
         let mut targets = snapshot.as_mut_slice();
@@ -75,31 +75,25 @@ impl<F: DamageFormula> State<'_, F> {
                 ),
                 "additional elation damage",
             )?;
+            let apply_hit = |state: &mut Self| {
+                let roll = DamageRoll::Normal { can_crit: true };
+                let sequence = DamageSequence::Additional {
+                    target: Target::ContextTarget,
+                    counts_as_hit: false,
+                };
+                state.with_damage_element(
+                    actor,
+                    origin,
+                    hit.element,
+                    AttackType::Elation,
+                    |state| state.damage_hits(actor, origin, base, roll, sequence),
+                )
+            };
             for (index, &victim) in victims.iter().enumerate() {
-                if !self.units[victim].alive() {
-                    continue;
+                if self.units[victim].alive() {
+                    let frame = self.target_scope(self.bound_target, index + 1);
+                    self.with_target_scope(victim, frame, apply_hit)?;
                 }
-                let frame = self.target_scope(self.bound_target, index + 1);
-                self.with_target_scope(victim, frame, |state| {
-                    state.with_damage_element(
-                        actor,
-                        hit.action.into(),
-                        hit.element,
-                        AttackType::Elation,
-                        |state| {
-                            state.damage_hits(
-                                actor,
-                                hit.action.into(),
-                                base,
-                                DamageRoll::Normal { can_crit: true },
-                                DamageSequence::Additional {
-                                    target: Target::ContextTarget,
-                                    counts_as_hit: false,
-                                },
-                            )
-                        },
-                    )
-                })?;
             }
         }
         Ok(())

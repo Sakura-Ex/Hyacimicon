@@ -1,66 +1,8 @@
 //! 按建场时检查过的队员下标绑定动作。角色只接收本人的变量和当前命中操作。
 use super::*;
-use crate::engine::performers::{
-    Banger, BangerExpired, Cast, Control, Energy, Index, Punchlines, Reactions, Spent,
-};
+use crate::engine::performers::{Control, UnitSignal};
 pub(in crate::engine) use crate::model::performers::SkillAttack;
-use crate::model::performers::{AttackContext, UnitContext, Values};
-use crate::model::performers::{Counters, ResourceId};
-/// 事件来源和存活要求由引擎控制，角色处理器只能操作登记实例。
-pub(in crate::engine) enum Audience {
-    Caster,
-    Living,
-    LivingOwner,
-    All,
-}
-
-/// 处理器与筛选条件随事件类型确定，避免把施放和控制误当成普通存活事件。
-pub(in crate::engine) trait UnitSignal: Copy {
-    const AUDIENCE: Audience;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self>;
-}
-impl UnitSignal for Cast {
-    const AUDIENCE: Audience = Audience::Caster;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.unit_cast
-    }
-}
-impl UnitSignal for Banger {
-    const AUDIENCE: Audience = Audience::LivingOwner;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.banger
-    }
-}
-impl UnitSignal for Energy {
-    const AUDIENCE: Audience = Audience::LivingOwner;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.energy
-    }
-}
-impl UnitSignal for BangerExpired {
-    const AUDIENCE: Audience = Audience::Living;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.banger_expired
-    }
-}
-impl UnitSignal for Punchlines {
-    const AUDIENCE: Audience = Audience::Living;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.punchlines
-    }
-}
-impl UnitSignal for Spent {
-    const AUDIENCE: Audience = Audience::Living;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.spent
-    }
-}
-impl UnitSignal for Control {
-    const AUDIENCE: Audience = Audience::All;
-    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
-        &index.control
-    }
-}
+use crate::model::performers::{AttackContext, Counters, ResourceId, UnitContext, Values};
 
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
@@ -236,16 +178,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: E,
         actor: Option<UnitId>,
     ) -> Result<(), String> {
-        for i in 0..E::handlers(&self.listeners.performers).len() {
-            let (owner, base, handler) = E::handlers(&self.listeners.performers)[i];
+        let handlers = E::HANDLERS;
+        for i in 0..handlers(&self.listeners.performers).len() {
+            let (owner, base, handler) = handlers(&self.listeners.performers)[i];
             let own = actor == Some(owner);
-            let allowed = match E::AUDIENCE {
-                Audience::Caster => own,
-                Audience::Living => self.units[owner].alive(),
-                Audience::LivingOwner => own && self.units[owner].alive(),
-                Audience::All => true,
-            };
-            if !allowed {
+            if (E::OWNER_ONLY && !own) || (E::LIVING_ONLY && !self.units[owner].alive()) {
                 continue;
             }
             let action = action.unwrap_or(base.into());
@@ -311,23 +248,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let Some((slot, next)) = resume(&self.units[i])? else {
                 continue;
             };
-            if !self.can_act(i) {
+            if !self.can_act(i) || !self.has_selectable_enemy(i) {
                 continue;
             }
-            if self
-                .field
-                .side(false)
-                .iter()
-                .any(|&j| self.is_primary_enemy(i, j))
-            {
-                // 续放回合出队后若又发生清场，下一波可用原进度重新申请。
-                if self.request_extra_turn(
-                    i,
-                    InsertActionPriority::Chain,
-                    state::TargetPolicy::ResumeTurn,
-                )? {
-                    self.write_resource(i, i, slot, next)?;
-                }
+            // 续放回合出队后若又发生清场，下一波可用原进度重新申请。
+            if self.request_extra_turn(
+                i,
+                InsertActionPriority::Chain,
+                state::TargetPolicy::ResumeTurn,
+            )? {
+                self.write_resource(i, i, slot, next)?;
             }
         }
         Ok(())

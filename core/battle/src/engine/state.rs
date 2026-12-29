@@ -1759,9 +1759,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn implicit_follow_up(&self, actor: UnitId) -> bool {
         self.damage_context.attack_type.is_none()
             && self.attack.is_current(actor, 0)
-            && self.action_caster() == Some(actor)
             && self
-                .current_action
+                .caster_action(actor)
                 .is_some_and(|a| a.kind == ActionKind::FollowUp)
     }
 
@@ -1772,9 +1771,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 AttackType::Insert
             } else if self.event_depth == 0
                 && self.current_summon.is_none()
-                && self.action_caster() == Some(actor)
                 && self
-                    .current_action
+                    .caster_action(actor)
                     .is_some_and(|a| a.kind == ActionKind::Ultimate)
             {
                 AttackType::Ultimate

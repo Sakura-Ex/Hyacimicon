@@ -175,12 +175,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         self.settle_enemy_phases()?;
-        let extra = progress.extra;
-        if extra.is_none() {
-            self.axes[axis].speed = self.independents.moment_speed;
-        }
         // 额外时刻按指定点数发好活，保留原余额和期间获得的笑点。
-        let consumed = extra.unwrap_or_else(|| self.take_punchlines());
+        let regular = progress.extra.is_none();
+        let consumed = progress.extra.unwrap_or_else(|| {
+            self.axes[axis].speed = self.independents.moment_speed;
+            self.take_punchlines()
+        });
         // 只给实际施放者发放。最后一人结束前，前面参演者仍持有原来的点数。
         for i in 0..self.independents.performers.len() {
             self.gain_banger(self.independents.performers[i], consumed)?;
@@ -193,7 +193,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         // 额外时刻保留奖励标记和原有余额。常规时刻先重置标记，再按本次消耗返还。
-        if let Some(star) = rules.finale.as_ref().filter(|_| extra.is_none()) {
+        if let Some(star) = rules.finale.as_ref().filter(|_| regular) {
             let owner = star.owner;
             let values = &self.units[owner].dynamic_values;
             if let Some(reward) = star
@@ -221,7 +221,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         #[cfg(feature = "diagnostics")]
         self.trace_moment("aha_moment_end", axis, progress.damage);
-        if extra.is_none() {
+        if regular {
             self.reset_independent_axis(axis);
         }
         Ok(())
@@ -370,9 +370,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    fn caster_action(&self, actor: UnitId) -> Option<operations::ActiveAction<'a>> {
-        self.current_action
-            .filter(|_| self.action_caster() == Some(actor))
+    fn active_elation(&self, actor: UnitId) -> Option<&RequestedElation> {
+        self.independents
+            .active_elation
+            .as_ref()
+            .filter(|cast| cast.actor == actor)
     }
 
     /// 额外时刻中只修正施放者欢愉技的直接伤害。
@@ -380,11 +382,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !direct {
             return 1.;
         }
-        if let Some(cast) = self
-            .independents
-            .active_elation
-            .filter(|c| c.actor == actor)
-        {
+        if let Some(cast) = self.active_elation(actor) {
             return cast.multiplier;
         }
         if self.independents.extra_points.is_none()
@@ -578,9 +576,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .extra_points
                 .unwrap_or_else(|| self.punchlines())
         } else if own_moment {
-            self.independents
-                .active_elation
-                .filter(|c| c.actor == actor)
+            self.active_elation(actor)
                 .map_or_else(|| self.elation_rules(actor).fixed_punchlines, |c| c.points)
         } else {
             self.banger(actor)
