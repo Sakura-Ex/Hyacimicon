@@ -1188,6 +1188,13 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 覆盖目标下次普通回合结束时的重排距离。当前距离保持不变。
+    /// 后续 [`Self::AdvanceNext`] 从新距离继续调整。按相对原排期的变化检查提前或延后权限。
+    SetNextTurnDistance {
+        /// 在执行者上下文求值。1 表示标准距离，0 表示立即就绪。负值或距离溢出时报错。
+        ratio: Expression,
+        target: Target,
+    },
     /// 主动攻击造成持续伤害，记录攻击目标，保留持续伤害的事件分类。
     DotAttack {
         element: Element,

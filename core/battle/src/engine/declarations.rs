@@ -242,6 +242,7 @@ impl<'a, 'i> References<'a, 'i> {
                     ..
                 }
                 | SetTimerSpeed { speed: value, .. }
+                | SetNextTurnDistance { ratio: value, .. }
                 | SetLocalVariable { value, .. }
                 | SetDynamicValue { value, .. }
                 | SetModifierDynamicValue { value, .. }

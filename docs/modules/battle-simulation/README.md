@@ -409,6 +409,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。
 
+`Effect::SetNextTurnDistance` 按执行者的表达式设置目标下次重排的距离。1 表示标准距离，0 表示重排后立即就绪。新值覆盖之前累计的调整，后续 `AdvanceNext` 继续累加。引擎按新距离相对已排定距离的变化检查提前和延后权限。本次等待时间保持不变，重排后恢复常规计时。见[重排距离测试](../../../core/battle/tests/session/engine.rs)。
+
 4.8 的 Monster_W3_TV_03_Ability 在 ByIsTurnOwnerEntity 成立时同时调用 ModifyCurrentSkillDelayCost 和 ModifyActionDelay。引擎在回合结束时重建距离，因此本回合只计入一次重排量。[行动轴测试](../../../core/battle/tests/session/engine.rs)覆盖队友施放、群体提前与延后、状态附加。插入和召唤物边界按现有行动轴语义处理，待实测。
 
 ## 韧性恢复

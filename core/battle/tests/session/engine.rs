@@ -232,6 +232,80 @@ fn shield_absorbs_before_hp_and_expires_at_recipient_turn_start() {
 }
 
 #[test]
+fn next_turn_distance_replaces_pending_shifts_and_is_consumed_once() {
+    use battle_core::expression::Expression;
+    let owner = UnitId(0);
+    let target = Target::SelfUnit;
+    for (ratio, second) in [(0., 100.), (0.5, 137.5), (1.25, 212.5)] {
+        let mut s = scenario(vec![unit(owner, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+        s.max_actions = 3;
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [("cost".into(), ratio)].into());
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::BattleStart,
+            vec![
+                Effect::AdvanceNext {
+                    fraction: 0.25,
+                    target,
+                },
+                Effect::SetNextTurnDistance {
+                    ratio: Expression::Variable { key: "cost".into() },
+                    target,
+                },
+                Effect::AdvanceNext {
+                    fraction: 0.125,
+                    target,
+                },
+            ],
+        ));
+        let result = run(s);
+        let times: Vec<_> = actions(&result).into_iter().map(|(_, _, av)| av).collect();
+        assert_eq!(times, [100., second, second + 100.]);
+    }
+}
+
+#[test]
+fn next_turn_distance_checks_the_change_from_the_pending_schedule() {
+    use battle_core::expression::Expression;
+    let owner = UnitId(0);
+    let target = Target::SelfUnit;
+    let mut s = scenario(vec![unit(owner, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 2;
+    let protection = restrict_turn(&mut s, "protected", Permission::ReceiveDelay, target, None);
+    s.allies[0].actions[0].effects = vec![
+        protection,
+        Effect::AdvanceNext {
+            fraction: 0.75,
+            target,
+        },
+        // 新距离小于标准距离，却比已排定的四分之一条更晚。
+        Effect::SetNextTurnDistance {
+            ratio: Expression::Constant { value: 0.5 },
+            target,
+        },
+    ];
+    assert_eq!(actions(&run(s))[1].2, 125.);
+}
+
+#[test]
+fn next_turn_distance_rejects_negative_and_overflowing_distances() {
+    use battle_core::expression::Expression;
+    for (value, reason) in [
+        (-0.1, "negative next turn distance"),
+        (f64::MAX, "nonfinite next turn distance"),
+    ] {
+        let mut s = scenario(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+        s.allies[0].actions[0].effects = vec![Effect::SetNextTurnDistance {
+            ratio: Expression::Constant { value },
+            target: Target::SelfUnit,
+        }];
+        assert_eq!(simulate(&s, 42, false).unwrap_err(), reason);
+    }
+}
+
+#[test]
 fn explicit_next_advance_applies_only_when_turn_finishes() {
     for (fraction, expected_times) in [
         (0.5, vec![100.0, 150.0, 200.0, 250.0]),
