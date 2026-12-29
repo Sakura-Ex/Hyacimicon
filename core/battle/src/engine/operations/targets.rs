@@ -639,7 +639,9 @@ impl EnemyTargets {
                     self.taunt |= segment;
                     Aim::Opposing
                 }
-                Effect::BindNamedTarget { target, .. }
+                Effect::AddAbility { target, .. }
+                | Effect::RemoveAbility { target, .. }
+                | Effect::BindNamedTarget { target, .. }
                 | Effect::RemoveDots { target }
                 | Effect::SetHiddenWeakness { target, .. }
                 | Effect::ExitBreakState { target }

@@ -1,4 +1,5 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
+mod ability;
 mod advance;
 mod attack;
 mod breaks;
@@ -381,6 +382,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
+                | Effect::AddAbility { .. }
+                | Effect::RemoveAbility { .. }
+                | Effect::WithAttachedAbility { .. }
                 | Effect::WithDynamicScope { .. }
         );
         self.effect_step(affects_speed, |state| {
@@ -995,25 +999,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
             }
+            AddAbility {
+                ref id,
+                target,
+                ref variables,
+            } => {
+                self.attach_ability(actor, action, target, id, variables)?;
+            }
+            RemoveAbility { ref id, target } => {
+                self.detach_ability(actor, action, target, id)?;
+            }
+            WithAttachedAbility {
+                ref id,
+                ref effects,
+            } => {
+                self.apply_attached_ability(actor, action, id, effects)?;
+            }
             WithDynamicScope { scope, ref effects } => {
-                self.dynamic_scopes.push(actor, scope);
-                trace!(
-                    self,
-                    &format!("{}_scope_enter", scope.name()),
-                    actor,
-                    actor,
-                    action.label()
-                );
-                let result = self.apply_effects(actor, action, effects);
-                self.dynamic_scopes.pop();
-                trace!(
-                    self,
-                    &format!("{}_scope_exit", scope.name()),
-                    actor,
-                    actor,
-                    action.label()
-                );
-                result?;
+                self.apply_scoped_effects(actor, action, scope, &[], effects)?;
             }
             SetScopedDynamicValue {
                 scope,
