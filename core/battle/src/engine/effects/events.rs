@@ -1211,8 +1211,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let notify = |state: &mut Self, event| {
             state.dispatch_event(event, Some(target.into()), Some(action), None, context)
         };
+        let mut record = self.capture_death_record(target);
         if notify_death {
-            notify(self, BattleEvent::Death)?;
+            self.with_death_record(&mut record, |state| notify(state, BattleEvent::Death))?;
         }
         self.units[target].shields = Default::default();
         self.clear_team_shields(target);
@@ -1228,11 +1229,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             // 部位独自退场后，后续回调中的主体生命变化也不能写回该历史实例。
             self.units[target].hp_owner = None;
             self.queue_reporter_photo(target)?;
-            if !self.units[target].ally {
-                self.defeated_enemies += 1;
-                notify(self, BattleEvent::EnemyDefeated)?;
-            }
-            self.notify_kill(target, context, action)?;
+            self.with_death_record(&mut record, |state| {
+                if !state.units[target].ally {
+                    state.defeated_enemies += 1;
+                    notify(state, BattleEvent::EnemyDefeated)?;
+                }
+                state.notify_kill(target, context, action)
+            })?;
         }
         if self.units[target].ally && !self.units[target].alive() {
             self.retire_after_death(target)?;

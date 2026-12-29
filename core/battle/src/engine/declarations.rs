@@ -194,11 +194,17 @@ impl<'a, 'i> References<'a, 'i> {
                 self.expression(left);
                 self.expression(right);
             }
-            GroupHitOwnedModifier { id, .. } => {
-                self.modifiers.push((id, true));
+            GroupHitOwnedModifier { id, .. } | HadModifierBeforeDeath { id, .. } => {
+                let hit = matches!(c, GroupHitOwnedModifier { .. });
+                self.modifiers.push((id, hit));
                 if let Some(key) = self.index.resolve(id) {
-                    if !self.index.group_marks.contains(&key) {
-                        self.index.group_marks.push(key);
+                    let marks = if hit {
+                        &mut self.index.group_marks
+                    } else {
+                        &mut self.index.death_marks
+                    };
+                    if !marks.contains(&key) {
+                        marks.push(key);
                     }
                 }
             }
@@ -382,6 +388,7 @@ impl<'a, 'i> References<'a, 'i> {
                     // 缺席队友提供的状态永远无法命中，其专属效果也无需注册。
                     if !matches!(condition,
                         Condition::HasModifier { id, .. } | Condition::HasModifierFrom { id, .. }
+                            | Condition::HadModifierBeforeDeath { id, .. }
                             if self.index.resolve(id).is_none()
                     ) {
                         self.effects(then_effects);
