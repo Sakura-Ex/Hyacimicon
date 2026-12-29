@@ -1,5 +1,6 @@
 //! 行动距离与同时就绪的顺序。先选人再拉条和直接群拉使用同一批次。
 use super::*;
+use crate::engine::resolution_batch::{BatchEntries, Duplicate, ResolutionBatch};
 
 /// 同一次拉条中，按归零前的预计等待时间和原有同刻顺序排列。
 #[derive(Clone, Copy)]
@@ -14,15 +15,14 @@ pub(super) struct AdvanceBatch<'e> {
     effect: &'e Effect,
     axes: Vec<ReadyAxis>,
     after: Option<ModifierId>,
-    marks: Vec<(UnitId, state::TargetFrame)>,
+    marks: ResolutionBatch<(UnitId, state::TargetFrame)>,
 }
 
 impl AdvanceBatch<'_> {
     fn record(&mut self, position: Option<ReadyAxis>) {
         if let Some(position) = position {
-            if !self.axes.iter().any(|p| p.axis == position.axis) {
-                self.axes.push(position);
-            }
+            self.axes
+                .record_by(position, Duplicate::KeepFirst, |entry| entry.axis);
         }
     }
 }
@@ -68,11 +68,12 @@ impl<F: DamageFormula> State<'_, F> {
             effect,
             axes: Vec::new(),
             after,
-            marks: Vec::new(),
+            marks: ResolutionBatch::default(),
         })
     }
 
     /// 先登记整批顺序，再逐次施加状态。回调发起的拉条独立排在前面。
+    /// 状态施加失败时停止后续命中，已排好的行动轴和已施加的状态保留。
     pub(super) fn finish_advance_batch(
         &mut self,
         actor: UnitId,
@@ -86,11 +87,16 @@ impl<F: DamageFormula> State<'_, F> {
         }
         self.prioritize_advanced(batch.axes);
         let Some(id) = batch.after else { return Ok(()) };
-        self.for_each_active(actor, batch.marks, |state, (recipient, frame)| {
-            if !state.units[recipient].alive() {
-                return Ok(());
-            }
-            state.with_target_scope(recipient, frame, |state| {
+        batch.marks.commit(self, |state, marks| {
+            state.for_each_active(actor, marks, |state, (recipient, frame)| {
+                // 前一次施加的回调可能使后续接收者退场。
+                if !state.units[recipient].alive() {
+                    return Ok(());
+                }
+                state.target_context = state::TargetContext {
+                    target: Some(recipient),
+                    frame: Some(frame),
+                };
                 state.add_modifier(actor, action, id, ONE_STACK, Target::ContextTarget)
             })
         })?;
@@ -234,7 +240,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let advanced = self.advance_with_summons(actor, recipient, excluded, batch)?;
                 if advanced && batch.after.is_some() {
                     let frame = self.selected_frame(target, self.bound_target, target_index);
-                    batch.marks.push((recipient, frame));
+                    batch.marks.record((recipient, frame));
                 }
             }
             _ => unreachable!("expected an action advance"),
@@ -299,8 +305,11 @@ impl<F: DamageFormula> State<'_, F> {
             includes_owner |= Some(axis) == primary;
             if let Some(first) = leader {
                 // 忆灵可能已被单独选中。联动时改用领队排期，组内按主人、召唤物、忆灵排列。
-                batch.axes.retain(|entry| entry.axis != axis);
-                batch.axes.push(ReadyAxis { axis, ..first });
+                batch.axes.record_by(
+                    ReadyAxis { axis, ..first },
+                    Duplicate::ReplaceAtEnd,
+                    |entry| entry.axis,
+                );
             } else {
                 leader = Some(position);
                 batch.record(Some(position));
@@ -394,5 +403,113 @@ impl<F: DamageFormula> State<'_, F> {
             TraceData::Value(Some(self.axes[axis].remaining)),
         );
         Ok(position)
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+    use crate::{
+        expression::{Expression, TargetContextField},
+        modifiers::{ModifierDefinition, PropertyChange, StackMode},
+    };
+
+    fn scene() -> Scenario {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let mut ally = scene.allies[0].clone();
+        ally.id = UnitId(1);
+        scene.allies.push(ally);
+        scene.waves[0][0].id = UnitId(2);
+        scene
+    }
+
+    fn marked(name: &str) -> Effect {
+        Effect::AdvanceWithSummons {
+            target: Target::AllAllies,
+            excluded: Vec::new(),
+            after: Some(name.into()),
+        }
+    }
+
+    #[test]
+    fn repeated_axes_keep_the_first_wait_and_marks_keep_each_live_draw() {
+        let mut scene = scene();
+        scene.mechanics.modifier_definitions.insert(
+            "mark".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::Independent,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::MaxHpFlat,
+                    value: Expression::TargetContext {
+                        field: TargetContextField::TargetIndex,
+                    },
+                }],
+            },
+        );
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        let (actor, other) = (UnitId(0), UnitId(1));
+        let (later, earlier) = (state.primary(actor), state.primary(other));
+        state.axes[later].remaining = DISTANCE;
+        state.axes[earlier].remaining = DISTANCE / 2.;
+        let effect = marked("mark");
+        let mut batch = state.advance_batch(&effect).unwrap();
+        for (index, recipient) in [(1, actor), (2, other), (3, actor)] {
+            if index == 3 {
+                state.axes[later].remaining = 0.;
+            }
+            state
+                .advance_recipient(actor, "basic".into(), recipient, index, &mut batch)
+                .unwrap();
+        }
+        // 排期在首次登记时固定，施加状态前仍要检查存活。
+        state.units[other].hp = 0.;
+        state.target_context.target = Some(other);
+        state
+            .finish_advance_batch(actor, "basic".into(), batch)
+            .unwrap();
+        assert_eq!(state.ready_group, [earlier, later]);
+        assert_eq!(state.units[actor].health.max_hp, 104.);
+        let marks = &state.units[actor].modifiers.instances;
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0].values.as_slice(), &[(Property::MaxHpFlat, 1.)]);
+        assert_eq!(marks[1].values.as_slice(), &[(Property::MaxHpFlat, 3.)]);
+        assert!(state.units[other].modifiers.instances.is_empty());
+        assert_eq!(state.target_context.target, Some(other));
+    }
+
+    #[test]
+    fn failed_mark_keeps_the_ready_group_and_restores_the_outer_selection() {
+        let scene = scene();
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        let (actor, other) = (UnitId(0), UnitId(1));
+        let mut frame = state.target_scope(Some(actor), 9);
+        frame.selection_count = std::num::NonZeroUsize::new(10);
+        state.target_context = state::TargetContext {
+            target: Some(other),
+            frame: Some(frame),
+        };
+        // 内置击破名称能绑定编号，但没有可用作普通状态的定义。
+        let effect = marked("break/burn");
+        let error = state
+            .advance_targets(actor, "basic".into(), &effect, Target::AllAllies)
+            .unwrap_err();
+        assert_eq!(error, "unknown modifier definition break/burn");
+        assert_eq!(
+            state.ready_group,
+            [state.primary(actor), state.primary(other)]
+        );
+        assert_eq!(state.target_context.target, Some(other));
+        let restored = state.target_context.frame.unwrap();
+        assert_eq!(restored.primary, Some(actor));
+        assert_eq!(
+            (restored.target_index, restored.selection_count),
+            (9, std::num::NonZeroUsize::new(10))
+        );
     }
 }

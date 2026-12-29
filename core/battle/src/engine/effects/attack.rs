@@ -1,5 +1,6 @@
 //! 动作按需建立隐式攻击。显式攻击和监听器产生的伤害分别保存自己的命中名单。
 use super::*;
+use crate::engine::resolution_batch::BatchEntries;
 use state::{AttackBoundary, AttackFrame};
 
 mod performers;
@@ -138,14 +139,12 @@ impl<F: DamageFormula> State<'_, F> {
         for &victim in victims {
             if self.units[actor].ally != self.units[victim].ally
                 && self.can_hit(victim)
-                && !self.attack.announced_targets.contains(&victim)
+                && self.attack.announced_targets.record_once(victim)
             {
-                self.attack.announced_targets.push(victim);
                 if self.listeners.observes(BattleEvent::ActionTargetResolved)
                     && self.acting_unit() == Some(actor)
-                    && !self.action_targets.contains(&victim)
                 {
-                    self.action_targets.push(victim);
+                    self.action_targets.record_once(victim);
                 }
                 self.attack_event(event, actor, action, Some(victim))?;
             }
@@ -455,9 +454,7 @@ impl<F: DamageFormula> State<'_, F> {
             return;
         }
         for id in self.attack.hit_modifiers.drain(..) {
-            if !self.attack.prior_hit_modifiers.contains(&id) {
-                self.attack.prior_hit_modifiers.push(id);
-            }
+            self.attack.prior_hit_modifiers.record_once(id);
         }
     }
 
@@ -496,7 +493,7 @@ impl<F: DamageFormula> State<'_, F> {
             && parent.owner == Some(actor)
         {
             for &target in &self.attack.targets {
-                parent.insert_target(target);
+                parent.targets.record_once(target);
             }
         }
         self.attack = parent;

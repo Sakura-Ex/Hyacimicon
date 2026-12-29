@@ -1,5 +1,6 @@
 //! 分摊段先固定份额，再扣盾扣血，最后统一分派事件和处理退场。
 use super::{DamageOrigin, *};
+use crate::engine::resolution_batch::{BatchEntries, ResolutionBatch};
 use crate::model::UnitId;
 
 pub(super) struct PlannedHit {
@@ -46,10 +47,11 @@ struct AppliedHit {
     scope: state::TargetContext,
 }
 
+/// 有分摊时逐击暂存，首次启用分摊前已经立即结算的命中计入前缀。
 #[derive(Default)]
 pub(in crate::engine) struct DamageBatch {
     shared: bool,
-    hits: Vec<PlannedHit>,
+    hits: ResolutionBatch<PlannedHit>,
     prefix: Option<HitPrefix>,
     #[cfg(feature = "diagnostics")]
     cancelled_events: Vec<u32>,
@@ -194,7 +196,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .filter(|prefix| plan.attack.is_some_and(|a| a.hit_index > prefix.hit_index))
                 .map(|prefix| self.hit_registration(prefix, victim));
         }
-        batch.hits.push(plan);
+        batch.hits.record(plan);
         Ok(())
     }
 
@@ -232,23 +234,26 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 后续目标的回调可能使前一击失效。下一次预览和整段扣血前均可复查待结算名单。
     pub(in crate::engine) fn recheck_damage_batch(&mut self, batch: &mut DamageBatch) {
-        let mut cancelled = false;
-        batch.hits.retain(|plan| {
-            let current = plan.is_current(self);
-            if !current && plan.registration.is_some() {
-                cancelled = true;
+        let survivors = batch.hits.recheck(
+            |plan| plan.is_current(self),
+            |plan| {
+                // 仅原命中登记了预览。单独失效的分摊份额不影响原命中的序号。
+                let Some(_registration) = &plan.registration else {
+                    return false;
+                };
                 #[cfg(feature = "diagnostics")]
-                if let Some(index) = plan.registration.as_ref().and_then(|r| r.target_event) {
+                if let Some(index) = _registration.target_event {
                     batch.cancelled_events.push(index);
                 }
-            }
-            current
-        });
-        if let Some(prefix) = batch.prefix.as_ref().filter(|_| cancelled) {
-            self.reconcile_batch_hits(prefix, &mut batch.hits);
+                true
+            },
+        );
+        if let (Some(prefix), Some(hits)) = (&batch.prefix, survivors) {
+            self.reconcile_batch_hits(prefix, hits);
         }
     }
 
+    /// 复查后先扣完整段伤害，再通知损血和处理退场。失败时停止本批，保留已扣的伤害。
     pub(in crate::engine) fn finish_damage_batch(
         &mut self,
         action: EffectOrigin<'_>,
@@ -269,15 +274,9 @@ impl<F: DamageFormula> State<'_, F> {
                 true
             });
         }
-        if batch.hits.is_empty() {
-            return Ok(());
-        }
-        let scope = self.target_context;
-        let damage = self.damage_context;
-        let result = self.with_hit_boundary(|s| s.apply_planned_hits(action, batch.hits));
-        self.target_context = scope;
-        self.damage_context = damage;
-        result
+        batch.hits.commit(self, |state, hits| {
+            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits))
+        })
     }
 
     /// 撤销已取消的直接命中，保留前段和嵌套结算的累计伤害。每组分摊沿用原命中的序号。
@@ -312,7 +311,7 @@ impl<F: DamageFormula> State<'_, F> {
                 DamageOrigin::Shared { original, .. } => original.victim,
                 _ => plan.life.victim,
             };
-            self.attack.insert_target(original);
+            self.attack.targets.record_once(original);
             snapshot.target_count = self.attack.targets.len();
             if let Some(report) = &mut plan.attack {
                 report.hit_index = snapshot.hit_index + 1;
@@ -330,7 +329,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_planned_hits(
         &mut self,
         action: EffectOrigin<'_>,
-        hits: Vec<PlannedHit>,
+        hits: impl ExactSizeIterator<Item = PlannedHit>,
     ) -> Result<(), String> {
         let mut applied = Vec::with_capacity(hits.len());
         for plan in hits {
@@ -382,5 +381,219 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|hit| hit.zero)
             .map(|hit| (hit.victim, hit.context, hit.scope));
         self.settle_deaths(action, lethal)
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+    use crate::{
+        expression::Expression,
+        modifiers::{ModifierDefinition, StackMode},
+    };
+
+    const ACTOR: UnitId = UnitId(0);
+
+    fn scene() -> Scenario {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        for id in [UnitId(2), UnitId(3)] {
+            let mut enemy = scene.waves[0][0].clone();
+            enemy.id = id;
+            scene.waves[0].push(enemy);
+        }
+        scene.mechanics.modifier_definitions.insert(
+            "share".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceGlobal,
+                max_stacks: 1,
+                lifetime: None,
+                properties: Vec::new(),
+            },
+        );
+        scene.mechanics.damage_shares.insert("share".into(), 0.5);
+        scene
+    }
+
+    fn attack(scene: &Scenario) -> State<'_, StandardDamage> {
+        let mut state = State::new(State::prepare(scene, StandardDamage).unwrap(), 1, true);
+        state.interval_trace = true;
+        state.attack.owner = Some(ACTOR);
+        state.attack.snapshot = Some(state::AttackSnapshot::default());
+        state.attack.segment_targets = Some(Vec::new());
+        state
+    }
+
+    fn share(state: &mut State<'_, StandardDamage>, guard: UnitId) {
+        state
+            .add_modifier(
+                guard,
+                "guard".into(),
+                state.modifier_index.required("share").unwrap(),
+                &Expression::Constant { value: 1. },
+                Target::AllAllies,
+            )
+            .unwrap();
+    }
+
+    fn stage(
+        state: &mut State<'_, StandardDamage>,
+        batch: &mut DamageBatch,
+        victim: UnitId,
+        amount: f64,
+    ) {
+        let credit = state.record_attack_recipient(ACTOR, victim, Target::AbilityTarget);
+        let hit = DamageResult {
+            amount,
+            nonlethal: true,
+            ..Default::default()
+        };
+        let plan = state.plan_hit(ACTOR, victim, hit, DamageOrigin::Attack(credit));
+        state
+            .split_hit(batch, "basic".into(), plan, |_, _, hit| Ok(hit.amount))
+            .unwrap();
+    }
+
+    #[test]
+    fn repeated_rechecks_preserve_the_prefix_and_reopen_a_cancelled_target() {
+        let scene = scene();
+        let mut state = attack(&scene);
+        let (first, second, third) = (UnitId(1), UnitId(2), UnitId(3));
+        state.attack.original_target = Some(first);
+        let mut batch = state.damage_batch(&[first, second, third]);
+        stage(&mut state, &mut batch, first, 2.);
+        // 首击已立即扣血。第二击开始分摊，此后撤销只能影响尚未扣血的部分。
+        share(&mut state, first);
+        for (target, amount) in [
+            (second, 3.),
+            (first, 5.),
+            (third, 7.),
+            (second, 11.),
+            (first, 13.),
+        ] {
+            stage(&mut state, &mut batch, target, amount);
+        }
+        state.units[second].phase += 1;
+        state.recheck_damage_batch(&mut batch);
+        assert_eq!(state.attack.targets, [first, third]);
+        assert_eq!(state.attack.snapshot.unwrap().hit_index, 4);
+        assert_eq!(
+            state.attack.segment_targets.as_deref(),
+            Some(&[(first, 2.), (third, 0.)][..])
+        );
+        // 换阶段后可再次命中。最后一次复查还要撤销第三人的命中和事件。
+        stage(&mut state, &mut batch, second, 17.);
+        state.units[third].phase += 1;
+        state.finish_damage_batch("basic".into(), batch).unwrap();
+        let snapshot = state.attack.snapshot.unwrap();
+        assert_eq!(
+            (
+                snapshot.hit_index,
+                snapshot.target_count,
+                snapshot.damage_total
+            ),
+            (4, 2, 37.)
+        );
+        assert_eq!(state.attack.targets, [first, second]);
+        assert_eq!(
+            state.attack.segment_targets.as_deref(),
+            Some(&[(first, 28.5), (second, 8.5)][..])
+        );
+        assert_eq!(state.attack.group_primary_hit, Some(second));
+        assert!(state.attack.original_hit);
+        let targets: Vec<_> = state
+            .events
+            .iter()
+            .filter(|e| e.kind == "hit_target")
+            .map(|e| e.target.clone())
+            .collect();
+        assert_eq!(
+            targets,
+            [Some(EventId::Unit(first)), Some(EventId::Unit(second))]
+        );
+        let damage: Vec<_> = state
+            .events
+            .iter()
+            .filter(|e| e.kind == "damage")
+            .map(|e| (e.target.clone(), e.amount))
+            .collect();
+        assert_eq!(
+            damage,
+            [
+                (Some(EventId::Unit(first)), Some(2.)),
+                (Some(EventId::Unit(first)), Some(5.)),
+                (Some(EventId::Unit(first)), Some(13.)),
+                (Some(EventId::Unit(first)), Some(8.5)),
+                (Some(EventId::Unit(second)), Some(8.5)),
+            ]
+        );
+        assert!(state
+            .events
+            .iter()
+            .map(|e| e.index)
+            .eq(0..u32::try_from(state.events.len()).unwrap()));
+    }
+
+    #[test]
+    fn a_new_life_cancels_the_guard_share_or_the_whole_hit() {
+        let scene = scene();
+        let (guard, victim) = (UnitId(1), UnitId(2));
+        for (changed, hits, damage) in [(guard, 1, 9.), (victim, 0, 0.)] {
+            let mut state = attack(&scene);
+            share(&mut state, guard);
+            state.attack.original_target = Some(victim);
+            let mut batch = state.damage_batch(&[victim]);
+            stage(&mut state, &mut batch, victim, 18.);
+            state.units[changed].phase += 1;
+            state.finish_damage_batch("basic".into(), batch).unwrap();
+
+            // 护卫失效时原命中仍按已分配的份额扣血。原目标失效时整批为空。
+            assert_eq!(state.units[guard].hp, 150.);
+            assert_eq!(state.units[victim].hp, 150. - damage);
+            let snapshot = state.attack.snapshot.unwrap();
+            assert_eq!(snapshot.hit_index, hits);
+            assert_eq!(snapshot.damage_total, damage);
+            assert_eq!(state.attack.original_hit, changed == guard);
+            assert_eq!(
+                state
+                    .events
+                    .iter()
+                    .filter(|event| event.kind == "hit_target")
+                    .count(),
+                usize::from(changed == guard)
+            );
+        }
+    }
+
+    #[test]
+    fn failed_application_stops_the_batch_and_restores_the_outer_hit() {
+        let scene = scene();
+        let mut state = attack(&scene);
+        let victim = UnitId(1);
+        share(&mut state, victim);
+        let mut batch = state.damage_batch(&[victim]);
+        // 两个有限的单击数值相加溢出。第三击应留在未执行的队尾。
+        state.target_context.target = Some(victim);
+        for amount in [f64::MAX, f64::MAX, 1.] {
+            stage(&mut state, &mut batch, victim, amount);
+        }
+        state.target_context.target = Some(ACTOR);
+        state.damage_context = state::DamageContext::new(Some(Element::Ice), AttackType::Insert);
+        let error = state
+            .finish_damage_batch("basic".into(), batch)
+            .unwrap_err();
+        assert_eq!(error, "nonfinite target attack damage");
+        assert_eq!(state.units[victim].hp, 1.);
+        assert_eq!(
+            state.events.iter().filter(|e| e.kind == "damage").count(),
+            2
+        );
+        assert_eq!(state.target_context.target, Some(ACTOR));
+        assert_eq!(state.damage_context.element, Some(Element::Ice));
+        assert_eq!(state.damage_context.attack_type, Some(AttackType::Insert));
+        assert!(state.hit_tasks.is_empty());
     }
 }

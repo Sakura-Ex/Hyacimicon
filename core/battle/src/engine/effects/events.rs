@@ -1,5 +1,6 @@
 //! 监听器到期、事件分派、复活与回放记录。
 use crate::engine::listeners::HookOwner;
+use crate::engine::resolution_batch::BatchEntries;
 use crate::engine::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1066,10 +1067,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let in_attack = context.attack_snapshot().is_some_and(|hit| {
                     self.attack.snapshot.is_some_and(|frame| frame.id == hit.id)
                 });
-                if !in_attack || !self.attack.hp_loss_targets.contains(&target) {
-                    if in_attack {
-                        self.attack.hp_loss_targets.push(target);
-                    }
+                if !in_attack || self.attack.hp_loss_targets.record_once(target) {
                     notify(self, AllyHpLostOncePerAttack, None)?;
                 }
             }

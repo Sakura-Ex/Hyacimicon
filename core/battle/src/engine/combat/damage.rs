@@ -1,5 +1,6 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use super::{DamagePreview, DamageRoll, DamageSequence, DamageSource};
+use crate::engine::resolution_batch::{BatchEntries, Duplicate};
 use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
@@ -36,9 +37,7 @@ impl HitCredit {
         amount: f64,
     ) {
         for &mark in &self.group_marks {
-            if !state.attack.group_marks.contains(&mark) {
-                state.attack.group_marks.push(mark);
-            }
+            state.attack.group_marks.record_once(mark);
         }
         if let Some(serial) = self.entanglement {
             // 同段回调可能驱散或重挂纠缠，只增加原实例的层数。
@@ -742,14 +741,12 @@ impl<F: DamageFormula> State<'_, F> {
                         credit.group_marks.push((m.state.source, id, true));
                     }
                 }
-                if self.modifier_index[id].definition.is_some()
-                    && !self.attack.hit_modifiers.contains(&id)
-                {
-                    self.attack.hit_modifiers.push(id);
+                if self.modifier_index[id].definition.is_some() {
+                    self.attack.hit_modifiers.record_once(id);
                 }
             }
         }
-        if self.attack.insert_target(victim) {
+        if self.attack.targets.record_once(victim) {
             #[cfg(feature = "diagnostics")]
             if self.interval_trace {
                 trace!(self, "hit_target", actor, victim);
@@ -767,8 +764,8 @@ impl<F: DamageFormula> State<'_, F> {
             attack.target_count = self.attack.targets.len();
         }
         if let Some(segment) = &mut self.attack.segment_targets {
-            if actor != victim && !segment.iter().any(|&(i, _)| i == victim) {
-                segment.push((victim, 0.));
+            if actor != victim {
+                segment.record_by((victim, 0.), Duplicate::KeepFirst, |&(id, _)| id);
             }
         }
         credit
@@ -1178,10 +1175,8 @@ impl<F: DamageFormula> State<'_, F> {
             amount = 0.;
             // 收尾附伤由更深一层的监听器执行，事件携带所属攻击的编号。
             let in_group = self.damage_attack_snapshot(true).is_some();
-            if (matches!(actor, Source::Axis(_)) || in_group && actor.unit() == self.attack.owner)
-                && !self.attack.blocked_targets.contains(&victim)
-            {
-                self.attack.blocked_targets.push(victim);
+            if matches!(actor, Source::Axis(_)) || in_group && actor.unit() == self.attack.owner {
+                self.attack.blocked_targets.record_once(victim);
             }
         }
         if amount > 0. && !self.rules().banger_guards.is_empty() {

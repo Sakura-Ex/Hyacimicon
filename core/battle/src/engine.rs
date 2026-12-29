@@ -92,6 +92,7 @@ mod modifier_index;
 mod observation;
 mod operations;
 mod performers;
+mod resolution_batch;
 mod resources;
 mod result;
 mod rng;

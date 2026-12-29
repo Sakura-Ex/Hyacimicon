@@ -199,14 +199,6 @@ impl AttackFrame {
         self.depth == depth && self.owner == Some(actor)
     }
 
-    pub(super) fn insert_target(&mut self, target: UnitId) -> bool {
-        if self.targets.contains(&target) {
-            return false;
-        }
-        self.targets.push(target);
-        true
-    }
-
     /// 普通动作复用两份名单的容量，嵌套攻击已经在退出时恢复外层。
     pub(super) fn clear_action(&mut self) {
         debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
