@@ -1,4 +1,5 @@
 //! 同段先扣至零的护卫仍可承接指定份额，退场后不再分摊。
+mod deferred;
 use crate::common::*;
 use battle_core::{
     elements::{Element, ElementProfile},
