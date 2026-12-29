@@ -133,6 +133,40 @@ fn only_explicit_removal_cleans_the_opposing_team_after_a_phase_change() {
 }
 
 #[test]
+fn initialization_and_removal_select_for_the_holder_then_return_to_the_caster() {
+    let task = vec![
+        Effect::Energy {
+            target: AbilityTarget,
+            amount: 1.,
+        },
+        Effect::SelectNextEnemy {
+            target: EnemyLowestHp,
+        },
+        Effect::Energy {
+            target: AbilityTarget,
+            amount: 2.,
+        },
+    ];
+    let s = scene(
+        AbilityLifecycle {
+            on_add: task.clone(),
+            on_remove: task,
+        },
+        vec![
+            add(AbilityTarget),
+            damage(5., AbilityTarget),
+            remove(AbilityTarget),
+            damage(10., AbilityTarget),
+        ],
+    );
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, HERO).energy, 4.);
+    close(state(&result, HERO).hp, 1000.);
+    close(state(&result, BOSS).energy, 2.);
+    close(state(&result, BOSS).hp, 985.);
+}
+
+#[test]
 fn initialization_can_remove_itself_and_the_next_add_runs_again() {
     let s = scene(
         AbilityLifecycle {

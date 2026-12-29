@@ -90,6 +90,45 @@ fn basic_skill_and_ultimate_skip_the_restricted_primary_in_manual_and_auto_play(
 }
 
 #[test]
+fn segment_listeners_select_independently_and_next_hits_keep_the_active_target() {
+    let mut s = scene(2);
+    let [hidden, chosen] = [UnitId(1), UnitId(2)];
+    s.waves[0][0].initial_hp = 500.;
+    restrict(&mut s, hidden);
+    let pick = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    s.allies[0].actions = vec![action(
+        "split",
+        vec![pick.clone(), damage(25., Target::AbilityTarget)],
+    )];
+    // 同一执行者在响应里独立评分和重选，允许命中主动选人时被排除的敌人。
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        pick.on_end(),
+        vec![
+            Effect::WithScoredEnemy {
+                key: "score".into(),
+                manual: true,
+                effects: vec![damage(3., Target::ContextTarget)],
+            },
+            pick,
+            damage(2., Target::AbilityTarget),
+        ],
+    ));
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = choice(&mut session, DecisionPoint::NormalTurn);
+    session.submit(id, Some(op)).unwrap();
+    let (id, op) = choice(&mut session, DecisionPoint::SegmentTarget);
+    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [chosen]);
+    session.submit_targeted(id, op, chosen).unwrap();
+    for result in [finish(session), simulate(&s, 42).unwrap()] {
+        close(state(&result, hidden).hp, 495.);
+        close(state(&result, chosen).hp, 975.);
+    }
+}
+
+#[test]
 fn segment_defaults_use_the_same_eligible_enemies_as_manual_selection() {
     for selector in [
         Some(Target::EnemyLowestHp),

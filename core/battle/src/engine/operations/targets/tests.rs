@@ -153,15 +153,53 @@ fn all_preserves_the_controlled_draw_for_the_first_single_or_blast() {
 }
 
 #[test]
+fn a_failed_response_restores_a_pending_opening_and_the_callers_selection() {
+    let scene = scene(1, 2);
+    let mut state = controlled_opening(&scene);
+    let frame = state.target_scope(None, 3);
+    state
+        .with_target_scope(UnitId(2), frame, |state| {
+            let failed = state.apply_response_effects(
+                ACTOR,
+                ACTION,
+                &[
+                    Effect::SelectNextEnemy {
+                        target: Target::EnemyLowestHp,
+                    },
+                    Effect::SelectNextEnemy {
+                        target: Target::AllEnemies,
+                    },
+                ],
+            );
+            assert_eq!(
+                failed.unwrap_err(),
+                "expected a single enemy selector for the next segment"
+            );
+            assert_eq!(state.bound_target, None);
+            assert!(state.controlled_opening.pending());
+            assert_eq!(state.target_context.target, Some(UnitId(2)));
+            assert_eq!(state.target_context.frame.unwrap().target_index, 3);
+            Ok(())
+        })
+        .unwrap();
+    let chosen = state.effect_values(ACTOR, ACTION).ability_target().unwrap();
+    assert!(chosen.is_some());
+    assert_eq!(state.bound_target, chosen);
+    assert!(state.target_context.target.is_none());
+}
+
+#[test]
 fn empty_first_read_consumes_the_opening_even_when_an_enemy_returns() {
     let scene = scene(1, 1);
     let mut state = controlled_opening(&scene);
     let start = state.targets.get_word_pos();
     state.units[1].hp = 0.;
-    assert_eq!(
-        state.effect_values(ACTOR, ACTION).ability_target().unwrap(),
-        None
-    );
+    state
+        .with_target_scope(ACTOR, state.target_scope(None, 1), |state| {
+            assert_eq!(state.effect_values(ACTOR, ACTION).ability_target()?, None);
+            Ok(())
+        })
+        .unwrap();
     state.units[1].hp = 10.;
     assert_eq!(
         state

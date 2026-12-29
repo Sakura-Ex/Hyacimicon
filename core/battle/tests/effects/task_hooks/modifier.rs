@@ -271,6 +271,40 @@ fn global_source_replacement_removes_the_old_instance_and_reports_the_new_source
 }
 
 #[test]
+fn revocation_listeners_share_the_original_primary_but_not_their_reselections() {
+    let mut s = fight(vec![]);
+    s.waves[0][0].initial_hp = 500.;
+    let mark = install(&mut s, StackMode::Independent, Target::AbilityTarget);
+    s.allies[0].actions[0].effects = vec![
+        mark,
+        Effect::RevokeModifier { id: MARK.into() },
+        damage(25., Target::AbilityTarget),
+    ];
+    let gain = |amount| Effect::Energy {
+        target: Target::AbilityTarget,
+        amount,
+    };
+    // 第一个监听器先读动作原目标，再选自己的对手。下一个监听器应看到原绑定。
+    for effects in [
+        vec![
+            gain(1.),
+            Effect::SelectNextEnemy {
+                target: Target::EnemyLowestHp,
+            },
+            gain(2.),
+        ],
+        vec![gain(4.)],
+    ] {
+        s.mechanics
+            .register_trigger(Trigger::new(FOE, MARK.on_remove(), effects));
+    }
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, HERO).energy, 2.);
+    close(state(&result, FOE).energy, 5.);
+    close(state(&result, FOE).hp, 475.);
+}
+
+#[test]
 fn direct_stack_gains_retain_per_instance_snapshots_across_removal() {
     let mut s = fight(vec![]);
     let target = Target::EnemyLowestHp;

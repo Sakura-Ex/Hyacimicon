@@ -680,7 +680,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             if self.units[actor].alive() && self.condition(actor, condition)? {
                 self.record_resolution(Some(actor), id)?;
-                self.apply_effects(actor, id.into(), effects)?;
+                self.apply_response_effects(actor, id.into(), effects)?;
                 return Ok(true);
             }
         }

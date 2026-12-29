@@ -51,15 +51,26 @@ impl TargetContext {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 动作主目标独立于各段的临时选人，分段暂停时保留动作自身的绑定。
+    /// 准备、插入与独立反应临时绑定指定目标，返回时恢复外层动作。
     pub(in crate::engine) fn with_bound_target<T>(
         &mut self,
         target: Option<UnitId>,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let previous = std::mem::replace(&mut self.bound_target, target);
-        let result = run(self);
+        let result = self.with_callback_targets(run);
         self.bound_target = previous;
+        result
+    }
+
+    /// 每条响应都能读取入口的主目标与选人序号。响应自己选敌时，后续监听器仍从入口开始。
+    pub(in crate::engine) fn with_callback_targets<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let opening = std::mem::replace(&mut self.controlled_opening, ControlledOpening::Closed);
+        let result = self.with_target_context(self.target_context, run);
+        self.controlled_opening = opening;
         result
     }
 
@@ -69,11 +80,22 @@ impl<F: DamageFormula> State<'_, F> {
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let previous = std::mem::replace(&mut self.target_context, context);
-        // 后续目标可能来自首读之前固定的名单，嵌套子效果也可能先于外层读取。
-        self.target_context.resolve_opening(self.controlled_opening);
+        let primary = self.bound_target;
+        let opening = self.controlled_opening;
+        self.target_context.resolve_opening(opening);
         let result = run(self);
         self.target_context = previous;
-        self.target_context.resolve_opening(self.controlled_opening);
+        // 子选区的显式重选留在本次入选内。受控首读属于整段，即使随后局部重选也沿用首读结果。
+        match self.controlled_opening {
+            ControlledOpening::Resolved { primary, .. } if opening.pending() && result.is_ok() => {
+                self.bound_target = primary;
+                self.target_context.resolve_opening(self.controlled_opening);
+            }
+            _ => {
+                self.bound_target = primary;
+                self.controlled_opening = opening;
+            }
+        }
         result
     }
 

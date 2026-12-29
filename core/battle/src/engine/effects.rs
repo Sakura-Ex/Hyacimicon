@@ -178,6 +178,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map(|i| self.summons[i.0].axis)
             .or(self.units[recipient].axis)
     }
+    /// 独立响应从触发处读取目标。响应内的重选只供这一组效果使用。
+    pub(in crate::engine) fn apply_response_effects(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        self.with_callback_targets(|state| state.apply_effects(actor, action, effects))
+    }
+
     /// 顺序执行每个子效果，保留单效果入口的计数和递归限制。
     pub(super) fn apply_effects(
         &mut self,

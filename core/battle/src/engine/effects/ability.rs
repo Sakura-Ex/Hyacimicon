@@ -46,7 +46,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 初始化中允许立即撤销自身。任务返回时不再写入，避免复活已解除的能力。
         self.attached_abilities.insert((owner, id), parameters);
         trace!(self, "ability_added", actor, owner, id);
-        self.apply_attached_ability(owner, action, id, &rule.on_add)
+        self.with_callback_targets(|state| {
+            state.apply_attached_ability(owner, action, id, &rule.on_add)
+        })
     }
 
     pub(super) fn detach_ability(
@@ -65,7 +67,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         trace!(self, "ability_removed", actor, owner, id);
-        self.ability_tasks(owner, action, id, &parameters, &rule.on_remove)
+        self.with_callback_targets(|state| {
+            state.ability_tasks(owner, action, id, &parameters, &rule.on_remove)
+        })
     }
 
     pub(super) fn apply_attached_ability(

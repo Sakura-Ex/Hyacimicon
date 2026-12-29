@@ -295,7 +295,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             let effects = on_gain(unit, change.before, change.after);
             let key = unit.dynamic_values.resource_key(id).clone();
-            self.apply_effects(recipient, EffectOrigin::Variable(&key), &effects)?;
+            self.apply_response_effects(recipient, EffectOrigin::Variable(&key), &effects)?;
         }
         Ok(())
     }

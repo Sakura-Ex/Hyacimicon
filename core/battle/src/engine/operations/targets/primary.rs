@@ -190,7 +190,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 攻击预告与效果取目标共用一次绑定。监听器已经选敌时沿用它的选择。
+    /// 攻击预告与效果取目标共用一次绑定。只有当前动作的首读能确定这次选择。
     pub(in crate::engine::operations) fn bind_controlled_primary(
         &mut self,
         actor: UnitId,
@@ -210,17 +210,13 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(());
         };
-        self.controlled_opening = state::ControlledOpening::Closed;
-        if self.bound_target.is_none() {
-            self.bound_target = self.select_primary(caster, id, PrimaryBinding::FirstRead)?;
-        }
-        if let Some(primary) = self.bound_target {
-            self.controlled_opening = state::ControlledOpening::Bound {
-                primary,
-                anchor: self.units[primary].position,
-            };
-            self.target_context.resolve_opening(self.controlled_opening);
-        }
+        let primary = self.select_primary(caster, id, PrimaryBinding::FirstRead)?;
+        self.bound_target = primary;
+        self.controlled_opening = state::ControlledOpening::Resolved {
+            primary,
+            anchor: primary.and_then(|i| self.units[i].position),
+        };
+        self.target_context.resolve_opening(self.controlled_opening);
         Ok(())
     }
 }

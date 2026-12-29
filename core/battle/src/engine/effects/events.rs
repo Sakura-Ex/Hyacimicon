@@ -630,7 +630,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.listeners.active_callbacks.push((owner, effects));
         }
         let result = self.with_source_scope(scope, |state| {
-            state.apply_effects(
+            state.apply_response_effects(
                 owner,
                 action.unwrap_or(EffectOrigin::Action("event")),
                 effects,

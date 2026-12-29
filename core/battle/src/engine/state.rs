@@ -241,8 +241,9 @@ impl AttackFrame {
 pub(super) enum ControlledOpening {
     Closed,
     Pending,
-    Bound {
-        primary: UnitId,
+    /// 首读时没有合法敌人也算已解析，同段后续读取沿用这次结果。
+    Resolved {
+        primary: Option<UnitId>,
         anchor: Option<BattlePosition>,
     },
 }
@@ -254,8 +255,8 @@ impl ControlledOpening {
 
     pub(super) fn resolve(self, frame: &mut TargetFrame) {
         if frame.awaiting_opening && frame.primary.is_none() {
-            if let Self::Bound { primary, anchor } = self {
-                frame.primary = Some(primary);
+            if let Self::Resolved { primary, anchor } = self {
+                frame.primary = primary;
                 frame.anchor = anchor;
             }
         }

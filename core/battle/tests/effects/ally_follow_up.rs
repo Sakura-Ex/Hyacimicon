@@ -972,15 +972,22 @@ mod recorded {
             UnitId(0),
             BattleEvent::BeforeAttackHit,
             Some(UnitId(0)),
-            vec![enemy_segment()],
+            vec![
+                enemy_segment(),
+                Effect::Energy {
+                    target: Target::AbilityTarget,
+                    amount: 3.,
+                },
+            ],
         ));
         for event in [BattleEvent::AfterAttack, BattleEvent::AttackCompleted] {
             s.mechanics.triggers[0].event = event;
-            // 本击和追击落在 A，命中前监听重选的 B 只接收后续能量。
+            // 监听内的 3 点给 B。返回后，本击、追击和动作后续的 5 点都给 A。
             let r = replay_assist(&s, None, &[UnitId(2)], None);
             close(state(&r, UnitId(2)).hp, 890.);
             close(state(&r, UnitId(3)).hp, 500.);
-            close(state(&r, UnitId(3)).energy, 5.);
+            close(state(&r, UnitId(2)).energy, 5.);
+            close(state(&r, UnitId(3)).energy, 3.);
         }
     }
 
