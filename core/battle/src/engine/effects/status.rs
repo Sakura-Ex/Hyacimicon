@@ -198,7 +198,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         entry: &modifier_index::Entry<'_>,
         (recipient, summon): (UnitId, Option<SummonId>),
-        chance: Option<&Chance<Expression>>,
+        chance: Option<(UnitId, &Chance<Expression>)>,
     ) -> Result<bool, String> {
         if let Some(rule) = entry.status {
             let immune = match summon {
@@ -211,8 +211,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let rate = match chance {
-            Some(Chance::Base(value)) => Chance::Base(self.effect_value(actor, action, value)?),
-            Some(Chance::Fixed(value)) => Chance::Fixed(self.effect_value(actor, action, value)?),
+            Some((caster, Chance::Base(value))) => {
+                Chance::Base(self.effect_value(caster, action, value)?)
+            }
+            Some((caster, Chance::Fixed(value))) => {
+                Chance::Fixed(self.effect_value(caster, action, value)?)
+            }
             None => match entry.status.and_then(|rule| rule.chance) {
                 Some(rate) => rate,
                 None => return Ok(true),
@@ -269,7 +273,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 共用一次选人和来源快照，在每名接收者的普通结算完成后执行相应分支。
     pub(super) fn apply_modifier(
         &mut self,
-        actor: UnitId,
+        caster: UnitId,
         action: EffectOrigin<'_>,
         (key, stacks, target): (ModifierId, &Expression, Target),
         options: &ModifierOptions,
@@ -279,6 +283,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let definition = entry
             .definition
             .ok_or_else(|| format!("unknown modifier definition {id}"))?;
+        let actor = if let Some(source) = options.source {
+            let Some(owner) = self.effect_values(caster, action).condition_unit(
+                caster,
+                &source,
+                "modifier source",
+            )?
+            else {
+                return Ok(());
+            };
+            owner
+        } else {
+            caster
+        };
         let spent = |state: &Self| {
             entry.death_guard.is_some() && state.spent_death_guards.contains(&(actor, key))
         };
@@ -286,7 +303,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let amounts = options.amounts(stacks, definition, |value| {
-            self.effect_value(actor, action, value)
+            self.effect_value(caster, action, value)
         })?;
         let tracks_speed = definition.tracks_speed();
         let tracks_hp = definition.tracks_hp();
@@ -364,16 +381,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let track_weakness = self.trace && !entry.weaknesses.is_empty();
         let (mut recipients, includes_roster) = match target {
-            Target::EnemyAuraRecipients => (self.enemy_field(actor, false), false),
+            Target::EnemyAuraRecipients => (self.enemy_field(caster, false), false),
             Target::TeamAuraRecipients => (self.team_aura_recipients(), true),
             Target::ParticipantRoster => (self.participant_ids().collect(), true),
-            _ => (self.state_targets(actor, action, target)?, false),
+            _ => (self.state_targets(caster, action, target)?, false),
         };
         let recipients = recipients.as_mut_slice();
-        let linked = self.is_linked_actor(actor);
+        let linked = self.is_linked_actor(caster);
         for (index, &recipient) in recipients.iter().enumerate() {
             // 前一人的回调可能已经消耗同源的整组免死保护。
-            if (linked && !self.can_act(actor)) || (index > 0 && spent(self)) {
+            if (linked && !self.can_act(caster))
+                || (index > 0
+                    && (spent(self) || (options.source.is_some() && !self.units[actor].alive())))
+            {
                 break;
             }
             // 前一名接收者的回调可能收回后续忆灵。名单光环仍覆盖倒下的参战角色。
@@ -388,7 +408,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.finish_effect(true)?;
                 let frame = state.selected_frame(target, state.bound_target, index + 1);
                 state.with_target_scope(recipient, frame, |s| {
-                    s.apply_effects(actor, action, effects)
+                    s.apply_effects(caster, action, effects)
                 })
             };
             let extend = if definition.stack_mode == StackMode::ExtendBySource {
@@ -406,7 +426,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action,
                         &entry,
                         (recipient, summon),
-                        options.chance.as_ref(),
+                        options.chance.as_ref().map(|rate| (caster, rate)),
                     )
                 };
                 let accepted = if options.chance.is_some() {
@@ -430,7 +450,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )?;
             }
             let initial = self.modifier_inputs(
-                actor,
+                caster,
                 action,
                 recipient,
                 self.selected_frame(target, self.bound_target, index + 1),

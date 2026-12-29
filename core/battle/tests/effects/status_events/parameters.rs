@@ -252,6 +252,7 @@ fn refresh_applies_parameters_only_on_success_and_binds_both_outcomes() {
             variables: vec![("value".into(), number(ticks))],
             on_success: vec![read(Target::SelfUnit)],
             on_failure: vec![read(Target::ContextTarget)],
+            ..Default::default()
         })
     };
     s.allies[0].actions = vec![action(
@@ -263,4 +264,94 @@ fn refresh_applies_parameters_only_on_success_and_binds_both_outcomes() {
     assert_eq!((mark.stacks, mark.remaining_ticks), (4, Some(7)));
     close(state(&result, OWNER).energy, 7.);
     close(state(&result, TARGET).energy, 7.);
+}
+
+#[test]
+fn explicit_source_owns_the_mark_while_the_action_supplies_inputs_and_outcomes() {
+    let (mut s, _) = setup();
+    let variable = |key: &str| Expression::Variable { key: key.into() };
+    let value = ModifierVariable {
+        source: Target::AbilityTarget,
+        holder: Target::ContextTarget,
+        id: ID.into(),
+        key: "input".into(),
+    };
+    let grant = Effect::ApplyModifier {
+        id: ID.into(),
+        stacks: variable("initial"),
+        target: Target::SelfUnit,
+        options: Box::new(ModifierOptions {
+            source: Some(Target::AbilityTarget),
+            chance: Some(Chance::Fixed(variable("chance"))),
+            variables: vec![("input".into(), variable("amount"))],
+            on_success: vec![Effect::DynamicEnergy {
+                target: Target::SelfUnit,
+                amount: value.read(),
+            }],
+            ..Default::default()
+        }),
+    };
+    s.allies[0].actions = vec![action(
+        "share",
+        vec![
+            assign("initial", 1.),
+            assign("chance", 1.),
+            assign("amount", 7.),
+            Effect::AddModifier {
+                id: ID.into(),
+                stacks: number(1.),
+                target: Target::SelfUnit,
+            },
+            grant.clone(),
+            grant,
+        ],
+    )];
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::BuffApplied,
+        vec![Effect::Energy {
+            target: Target::EventSource,
+            amount: 1.,
+        }],
+    ));
+    let result = simulate(&s, 1).unwrap();
+    let owner = state(&result, OWNER);
+    let source = state(&result, TARGET);
+    assert!(source.modifiers.is_empty());
+    assert_eq!(owner.modifiers.len(), 2);
+    for (actor, stacks) in [(OWNER, 1), (TARGET, 2)] {
+        assert!(owner
+            .modifiers
+            .iter()
+            .any(|m| m.id == ID && m.source == EventId::Unit(actor) && m.stacks == stacks));
+    }
+    close(owner.energy, 15.);
+    close(source.energy, 2.);
+}
+
+#[test]
+fn missing_modifier_source_skips_the_whole_application_and_group_sources_error() {
+    let (mut s, _) = setup();
+    let borrowed = |source| {
+        apply(ModifierOptions {
+            source: Some(source),
+            variables: vec![(
+                "unused".into(),
+                Expression::Variable {
+                    key: "unbound".into(),
+                },
+            )],
+            on_success: vec![count(1.)],
+            on_failure: vec![count(2.)],
+            ..Default::default()
+        })
+    };
+    s.allies[0].actions = vec![action("missing", vec![borrowed(Target::OwnedMemosprite)])];
+    let result = simulate(&s, 1).unwrap();
+    assert!(state(&result, TARGET).modifiers.is_empty());
+    close(state(&result, OWNER).energy, 0.);
+    s.allies[0].actions = vec![action("group", vec![borrowed(Target::AllEnemies)])];
+    assert!(simulate(&s, 1)
+        .unwrap_err()
+        .contains("unsupported modifier source"));
 }

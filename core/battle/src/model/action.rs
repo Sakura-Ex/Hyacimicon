@@ -360,6 +360,10 @@ pub enum EnemyPlacement {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
 pub struct ModifierOptions {
+    /// 可另选一名已绑定的存活单位作为施加者，决定命中属性、状态快照、叠层和事件来源。
+    /// 在选人前解析，来源缺席时跳过整次施加。省略时沿用当前执行者。
+    /// 目标、层数、概率表达式、变量初值和后续分支仍以本次效果执行者为准。
+    pub source: Option<Target>,
     /// 实例层数上限，须为正整数。省略时从状态定义读取。
     pub max_stacks: Option<Expression>,
     /// 加层模式重施时的整数增量，范围为 -10 000 至 10 000。省略时按初始层数增加。
