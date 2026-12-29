@@ -110,6 +110,57 @@ fn controlled_split_replays_only_the_draws_used_by_each_segment() {
     assert_eq!(damage_events(&report), [(UnitId(1), 1., false)]);
 }
 
+#[test]
+fn uniform_segment_with_a_single_legal_center_preserves_the_next_hit_draw() {
+    let mut s = input(vec![
+        damage(1., Target::AbilityTarget),
+        Effect::SelectNextEnemy {
+            target: Target::EnemyRandomUniform,
+        },
+        damage(7., Target::AbilityTarget),
+    ]);
+    let hide = common::restrict_turn(
+        &mut s,
+        "hidden",
+        Permission::PrimaryTarget,
+        Target::SelfUnit,
+        None,
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![hide],
+    ));
+    let mut script = normal_script(None, vec![]);
+    script["steps"].as_array_mut().unwrap().push(json!({
+        "point":"segment_target", "choice":{"kind":"action","actor":0,"action":"strike"}
+    }));
+    let report = run(&s, script.clone(), 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [(UnitId(2), 1., false), (UnitId(2), 7., false)]
+    );
+
+    // 普通随机命中仍可选到受限者，使用分段窗口中的第一条记录。
+    s.allies[0].actions[0]
+        .effects
+        .push(damage(3., Target::EnemyRandomUniform));
+    script["random_outcomes"] = json!([draw(
+        Some(2),
+        "strike",
+        json!({"kind":"uniform_enemy", "target":1})
+    )]);
+    let report = run(&s, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            (UnitId(2), 1., false),
+            (UnitId(2), 7., false),
+            (UnitId(1), 3., false),
+        ]
+    );
+}
+
 fn conditional_opening(condition: Condition) -> Effect {
     Effect::Conditional {
         condition,
