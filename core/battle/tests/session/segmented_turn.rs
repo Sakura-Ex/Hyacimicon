@@ -90,13 +90,7 @@ fn party_choice_runs_one_pair_of_hooks_only_after_a_valid_submission() {
     };
     let mut s = party_scene();
     s.mechanics.target_scores.insert(enemy, [(hero, 9.)].into());
-    for (point, amount) in [(pick.on_start(), 1.), (pick.on_end(), 10.)] {
-        s.mechanics.register_trigger(Trigger::new(
-            hero,
-            point,
-            vec![gain(Target::SelfUnit, amount)],
-        ));
-    }
+    observe_selection(&mut s, &pick);
     s.waves[0][0].actions = vec![action("invite", vec![pick])];
 
     close(state(&simulate(&s, 42).unwrap(), hero).energy, 16.);
@@ -138,26 +132,76 @@ fn party_choice_rechecks_the_selected_member_after_start_callbacks() {
     close(state(&done(session), UnitId(2)).energy, 1.);
 }
 
-#[test]
-fn segment_hooks_also_cover_configured_and_explicit_enemy_bindings() {
-    let mut s = scored_segments(AutoSegmentTarget::Retain);
-    let hero = UnitId(0);
-    for (point, amount) in [(select().on_start(), 1.), (select().on_end(), 10.)] {
+fn observe_selection(s: &mut Scenario, selection: &Effect) {
+    for (point, amount) in [(selection.on_start(), 1.), (selection.on_end(), 10.)] {
         s.mechanics.register_trigger(Trigger::new(
-            hero,
+            UnitId(0),
             point,
             vec![gain(Target::SelfUnit, amount)],
         ));
     }
+}
+
+#[test]
+fn naming_the_same_enemy_runs_the_selector_once_with_or_without_a_default() {
+    for configured in [false, true] {
+        let mut s = scored_segments(AutoSegmentTarget::Retain);
+        if !configured {
+            s.mechanics.automatic_actions.clear();
+        }
+        observe_selection(&mut s, &select());
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+        session.submit_targeted(id, op, UnitId(1)).unwrap();
+        let (id, op) = segment(&mut session);
+        for target in [None, Some(UnitId(1)), Some(UnitId(2))] {
+            let mut branch = session.fork().unwrap();
+            if let Some(target) = target {
+                branch.submit_targeted(id, op.clone(), target).unwrap();
+            } else {
+                branch.submit(id, Some(op.clone())).unwrap();
+            }
+            let r = done(branch);
+            close(state(&r, UnitId(0)).energy, 11.);
+            let hp = if target == Some(UnitId(2)) {
+                890.
+            } else {
+                889.
+            };
+            close(state(&r, UnitId(1)).hp, hp);
+        }
+    }
+}
+
+#[test]
+fn resuming_a_scored_ultimate_wraps_its_children_once() {
+    let select = Effect::WithScoredEnemy {
+        key: "score".into(),
+        manual: true,
+        effects: vec![gain(Target::ContextTarget, 5.)],
+    };
+    let mut s = scene(vec![select.clone()]);
+    s.mechanics.triggers.clear();
+    observe_selection(&mut s, &select);
+    s.allies[0].initial_energy = 100.;
+    let action = &mut s.allies[0].actions[0];
+    action.kind = ActionKind::Ultimate;
+    action.energy_cost = 100.;
+    s.allies[0].actions.push(idle());
     let mut session = BattleSession::new(&s, 42).unwrap();
-    let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
-    session.submit_targeted(id, op, UnitId(1)).unwrap();
+    let (id, op) = choice_at(&mut session, DecisionPoint::Insert);
+    session.submit(id, Some(op)).unwrap();
     let (id, op) = segment(&mut session);
     let mut explicit = session.fork().unwrap();
     explicit.submit_targeted(id, op.clone(), UnitId(2)).unwrap();
     session.submit(id, Some(op)).unwrap();
     for branch in [explicit, session] {
-        close(state(&done(branch), hero).energy, 11.);
+        let r = done(branch);
+        close(state(&r, UnitId(0)).energy, 11.);
+        close(
+            state(&r, UnitId(1)).energy + state(&r, UnitId(2)).energy,
+            5.,
+        );
     }
 }
 
@@ -174,6 +218,8 @@ fn skipped_party_selection_does_not_automate_a_later_choice() {
     let pick = Effect::ChoosePartyMember {
         effects: vec![gain(Target::ContextTarget, 15.)],
     };
+    // 首个选人点无人可选，只有恢复后实际执行的一段报告起止。
+    observe_selection(&mut s, &pick);
     s.waves[0][0].actions = vec![action(
         "invite",
         vec![
@@ -212,8 +258,8 @@ fn check_resumed_choice(mut session: BattleSession<'_>) {
     for (i, mut branch) in [session.fork().unwrap(), session].into_iter().enumerate() {
         branch.submit_targeted(id, op.clone(), UnitId(i)).unwrap();
         let r = done(branch);
-        close(state(&r, UnitId(i)).energy, 15.);
-        close(state(&r, UnitId(1 - i)).energy, 0.);
+        close(state(&r, UnitId(0)).energy, if i == 0 { 26. } else { 11. });
+        close(state(&r, UnitId(1)).energy, if i == 1 { 15. } else { 0. });
         close(state(&r, UnitId(2)).energy, 7.);
     }
 }
@@ -563,13 +609,14 @@ fn replay_lists_enemies_for_a_segment_without_a_damage_target() {
         ScenarioFile,
     };
     use serde_json::json;
-    let s = scene(vec![
+    let mut s = scene(vec![
         damage(10., Target::AllEnemies),
         select(),
         gain(Target::AbilityTarget, 3.),
     ]);
+    observe_selection(&mut s, &select());
     let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
-    for target in [None, Some(UnitId(2))] {
+    for target in [None, Some(UnitId(1)), Some(UnitId(2))] {
         let mut choice = json!({"kind":"action","actor":0,"action":"split"});
         if let Some(name) = target {
             choice["target"] = json!(name);
@@ -580,6 +627,7 @@ fn replay_lists_enemies_for_a_segment_without_a_damage_target() {
         ]}))
         .unwrap();
         let report = replay(&file, 42, &script).unwrap();
+        close(state(report.battle_result(), UnitId(0)).energy, 11.);
         let steps = serde_json::to_value(&report).unwrap();
         assert_eq!(
             steps["steps"][1]["legal"][0]["primary_targets"],
