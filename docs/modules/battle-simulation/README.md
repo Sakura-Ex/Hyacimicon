@@ -277,6 +277,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 按本次状态施加结果执行效果
 
+用 `ModifierOptions` 在施加时覆盖层数上限（`max_stacks`）、重施增量（`stack_increment`）和持续计数（`duration_ticks`）。它们和初始层数一起在选人前求值一次。每名接收者的命中判定独立，失败时保留原实例。加层模式下，增量可为零，负值要求有既存实例且扣减后仍有层数。后续加层和重排沿用实例上限。计数为正整数，计时事件沿用定义。同源续期仍按原规则加一。见[参数与判定组合测试](../../../core/battle/tests/effects/status_events/parameters.rs)。
+
 当本次施加单独提供概率时，使用 `ModifierOptions::chance`。按每名接收者的上下文计算 `Chance::Fixed` 或 `Chance::Base`，替换定义中的概率。免疫检查优先，基础概率继续计入效果命中、效果抵抗和控制抵抗。每个接收者至多判定一次。省略时保留定义中的规则。
 
 在 `ModifierOptions::variables` 中按顺序放入键和表达式。判定成功后，在每名接收者的 `ContextTarget` 中对所有初值求值，再将它们一起写入实例。施加事件和成功分支都能读取初值。刷新同一实例时，仅覆盖本次指定的键。失败分支不读取初值。空键、重复键和向独立召唤轴写入实例变量会报错。见[状态初值测试](../../../core/battle/tests/effects/status_events/inputs.rs)。

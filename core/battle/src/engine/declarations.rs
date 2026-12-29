@@ -282,6 +282,16 @@ impl<'a, 'i> References<'a, 'i> {
                     {
                         self.expression(rate);
                     }
+                    for value in [
+                        &options.max_stacks,
+                        &options.stack_increment,
+                        &options.duration_ticks,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        self.expression(value);
+                    }
                     for (_, value) in &options.variables {
                         self.expression(value);
                     }

@@ -332,6 +332,8 @@ pub enum EnemyPlacement {
 ///
 /// 面板、计时和层数的长期规则由 [`crate::modifiers::ModifierDefinition`] 提供。
 /// 同一状态从不同技能施加时，可以选择不同的初值、刷新参数和后续任务。
+/// 初始层数、上限、增量和计时在选人前求值一次。需要逐目标计算时，先在外层绑定目标。
+/// [`crate::modifiers::StackMode::ExtendBySource`] 续期时沿用原层数与上限，剩余计数加一。
 /// 不传参数也不关心结果时，用 [`Effect::AddModifier`]。
 ///
 /// ```
@@ -355,6 +357,13 @@ pub enum EnemyPlacement {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
 pub struct ModifierOptions {
+    /// 实例层数上限，须为正整数。省略时从状态定义读取。
+    pub max_stacks: Option<Expression>,
+    /// 加层模式重施时的整数增量，范围为 -10 000 至 10 000。省略时按初始层数增加。
+    /// 零表示保留层数并按本次上限截断。负值要求目标已有匹配实例且扣减后仍有层数。
+    pub stack_increment: Option<Expression>,
+    /// 限时状态的初始或刷新计数，须为正整数。计时事件和扣减对象沿用定义。
+    pub duration_ticks: Option<Expression>,
     /// 本次固定概率或基础概率，免疫检查通过后逐个接收者求值一次。
     /// 省略时沿用状态定义。显式提供时替换原概率，仍由原有命中与抵抗逻辑判定。
     pub chance: Option<Chance<Expression>>,
@@ -450,7 +459,8 @@ pub enum Effect {
     /// 将本人施加在退场目标上的状态转移给单个存活目标。
     TransferModifier { id: String, target: Target },
     /// 按敌人强度、当前生命降序重排本人施加的层数。退场时将事件目标
-    /// 的层数按同一优先级依次填入其余持有者，超过上限的部分继续转移。
+    /// 的层数按同一优先级依次填入其余持有者，超过实例上限的部分继续转移。
+    /// 普通重排若超出目标的实例上限，在改动层数前报错。
     RedistributeModifier { id: String, from_exit: bool },
     /// 濒死时先清除可驱散负面，再按自身生命上限治疗自己。
     PreventDeathHeal { fraction: f64 },

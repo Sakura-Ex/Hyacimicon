@@ -705,12 +705,31 @@ pub struct ModifierState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ModifierId(pub(crate) usize);
 
+/// 一次施加的实际层数、上限、增量和寿命。选定实例后使用对应的叠层规则。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ModifierAmounts {
+    pub(crate) stacks: u32,
+    pub(crate) max_stacks: Option<u32>,
+    pub(crate) stack_increment: Option<i32>,
+    pub(crate) duration_ticks: Option<u32>,
+}
+impl From<u32> for ModifierAmounts {
+    fn from(stacks: u32) -> Self {
+        Self {
+            stacks,
+            ..Default::default()
+        }
+    }
+}
+
 /// 活动状态持有修饰器编号和施加者的实例身份。
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveModifier {
     pub(crate) id: ModifierId,
     pub(crate) source: UnitId,
     pub(crate) stacks: u32,
+    /// 施加时确定的层数上限，供后续加层、状态转移和链接副本使用。
+    pub(crate) max_stacks: u32,
     pub(crate) remaining_ticks: Option<u32>,
 }
 
@@ -820,7 +839,7 @@ impl<'a> ModifierInstance<'a> {
             .state
             .stacks
             .saturating_add(amount)
-            .min(self.definition.max_stacks);
+            .min(self.state.max_stacks);
     }
 
     pub(crate) fn positive(&self, property: Property) -> bool {
@@ -1214,28 +1233,57 @@ impl<'a> ModifierBook<'a> {
             .position(|m| matches(m) && (mode.global() || m.state.source == source))
     }
 
+    fn local_position(&self, mode: StackMode, source: UnitId, id: ModifierId) -> Option<usize> {
+        self.refresh_position(mode, source, |m| m.state.id == id && m.link.is_none())
+    }
+
+    /// 负增量必须对应已有实例，并为该实例保留至少一层。清除由显式移除效果处理。
+    pub(crate) fn check_stack_decrease(
+        &self,
+        id: ModifierId,
+        source: UnitId,
+        mode: StackMode,
+        decrease: u32,
+    ) -> Result<(), String> {
+        if self
+            .local_position(mode, source, id)
+            .is_none_or(|i| self.instances[i].state.stacks <= decrease)
+        {
+            return Err("modifier stack decrease requires an existing positive remainder".into());
+        }
+        Ok(())
+    }
+
     /// 返回写入的实例和被跨来源全局替换的旧状态。调用方在绑定快照、同步面板后通知监听器。
     pub fn apply(
         &mut self,
         id: ModifierId,
         source: UnitId,
-        stacks: u32,
+        amounts: impl Into<ModifierAmounts>,
         definition: &'a ModifierDefinition,
         values: ModifierValues,
         dot: Option<DotSnapshot>,
     ) -> (&mut ModifierInstance<'a>, Option<RemovedModifier>) {
         let mode = definition.stack_mode;
-        let position =
-            self.refresh_position(mode, source, |m| m.state.id == id && m.link.is_none());
+        let position = self.local_position(mode, source, id);
         let prior = position.map(|i| &self.instances[i]);
+        let amounts = amounts.into();
+        let max_stacks = amounts.max_stacks.unwrap_or(definition.max_stacks);
         let state = ActiveModifier {
             id,
             source,
             stacks: prior
                 .filter(|_| mode.accumulates())
-                .map_or(stacks, |m| m.state.stacks.saturating_add(stacks))
-                .min(definition.max_stacks),
-            remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
+                .map_or(amounts.stacks, |m| match amounts.stack_increment {
+                    Some(delta) => m.state.stacks.saturating_add_signed(delta),
+                    None => m.state.stacks.saturating_add(amounts.stacks),
+                })
+                .min(max_stacks),
+            max_stacks,
+            remaining_ticks: definition
+                .lifetime
+                .as_ref()
+                .map(|l| amounts.duration_ticks.unwrap_or(l.ticks)),
         };
         let mut instance = ModifierInstance::new(state, definition, values);
         if let Some(snapshot) = dot {
@@ -1440,12 +1488,17 @@ impl<'a> ModifierBook<'a> {
             .find(|m| m.link.is_none() && m.definition.stack_mode == StackMode::ReplaceGroup(group))
     }
 
-    /// 读取指定来源首个非共享实例的层数。无实例与已有零层实例分别处理。
-    pub(crate) fn stacks_from(&self, id: ModifierId, source: UnitId) -> Option<u32> {
+    /// 读取指定来源首个非共享实例的层数和计时状态。
+    pub(crate) fn active_from(&self, id: ModifierId, source: UnitId) -> Option<ActiveModifier> {
         self.instances
             .iter()
             .find(|m| m.matches_unshared(id, Some(source)))
-            .map(|m| m.state.stacks)
+            .map(|m| m.state)
+    }
+
+    /// 读取指定来源首个非共享实例的层数。无实例与已有零层实例分别处理。
+    pub(crate) fn stacks_from(&self, id: ModifierId, source: UnitId) -> Option<u32> {
+        self.active_from(id, source).map(|m| m.stacks)
     }
 
     pub(crate) fn has_source(&self, id: ModifierId, source: UnitId) -> bool {
