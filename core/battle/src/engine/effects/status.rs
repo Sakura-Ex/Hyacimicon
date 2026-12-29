@@ -74,6 +74,8 @@ impl ModifierOptions {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Removal {
     BySource(ModifierId, Option<UnitId>),
+    /// 本次治疗耗尽一份独立状态，按常规移除通知。
+    Consumed(state::ModifierRef),
     Dispelled(state::ModifierRef),
     DispelledGroup(ModifierId),
     /// 单次施加后的寿命归零，立即同步共享实例、上限和移除回调。
@@ -1148,6 +1150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 // 本地替换和到期在原件上登记，驱散登记时已排除共享镜像。
                 Removal::Local(reference)
                 | Removal::Expired(reference)
+                | Removal::Consumed(reference)
                 | Removal::Dispelled(reference) => {
                     reference.remove_from(self, recipient, summon, record)
                 }

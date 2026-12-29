@@ -1,4 +1,5 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
+use super::status::Removal;
 use super::*;
 use crate::engine::resources::{ChangeReason, ValueChange};
 use crate::entries::Entries;
@@ -519,7 +520,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.resolve_active_healing(recipient, false)
     }
 
-    /// 整次攻击结束后按来源依次治疗。最后一次治疗及其回调结束后才移除状态。
+    /// 整次攻击结束后按实例顺序治疗。最后一次治疗及其回调结束后才移除该实例。
     pub(super) fn resolve_hit_healing(&mut self, recipient: UnitId) -> Result<(), String> {
         self.resolve_active_healing(recipient, true)
     }
@@ -535,41 +536,48 @@ impl<F: DamageFormula> State<'_, F> {
                 Hit | LimitedHit { .. } if on_hit => {}
                 _ => continue,
             }
-            marks.push((m.state.source, m.state.id));
+            marks.push(state::ModifierRef::capture(recipient, None, m));
         }
-        for &(actor, id) in &marks {
+        for &reference in &marks {
             let unit = &mut self.units[recipient];
             if !unit.alive() {
                 break;
             }
-            // 前一跳的治疗事件可能已经移除或刷新同一目标的下一项持续治疗。
-            // 受击治疗取同源首项，回合治疗还要跳过本轮未标记的新实例。
-            let current = unit.modifiers.instances.iter_mut().find(|m| {
-                m.is_from(id, actor)
-                    && (on_hit || matches!(m.healing_trigger(), Some(Turn { ticked: true })))
-            });
-            let Some(m) = current else { continue };
+            // 同源独立实例各有一份快照。移除后重施会换序号，同序号刷新则要复查计时标记。
+            let Some(m) = reference.get_mut(self) else {
+                continue;
+            };
             let Some(heal) = &mut m.healing else { continue };
-            let mut snapshot = heal.snapshot;
-            if !on_hit {
-                snapshot = snapshot.stacked(m.state.stacks);
-            } else if let LimitedHit { remaining, .. } = &mut heal.trigger {
-                let Some(left) = remaining.checked_sub(1) else {
-                    continue;
-                };
-                *remaining = left;
-            }
-            let action = self.modifier_index[id].name.into();
+            let (snapshot, last_hit) = match &mut heal.trigger {
+                Turn { ticked: true } => (heal.snapshot.stacked(m.state.stacks), false),
+                Turn { ticked: false } => continue,
+                Hit => (heal.snapshot, false),
+                LimitedHit { remaining, .. } => {
+                    // 回调可以嵌套受击。先扣次，让内层跳过已经耗尽但尚未移除的实例。
+                    let Some(left) = remaining.checked_sub(1) else {
+                        continue;
+                    };
+                    *remaining = left;
+                    (heal.snapshot, left == 0)
+                }
+            };
+            let actor = m.state.source;
+            let key = m.state.id;
+            let action = self.modifier_index[key].name.into();
             self.apply_healing(actor, action, recipient, &ValueBinding::Fixed(snapshot))?;
-            // 回调可能刷新或重施同源状态，移除前按当前剩余次数判断。
-            if on_hit
-                && self.units[recipient].modifiers.instances.iter().any(|m| {
-                    m.is_from(id, actor)
+            // 回调可以在原序号上补回次数。只移除本次耗尽且回调后仍耗尽的实例。
+            if last_hit
+                && reference.get(self).is_some_and(|m| {
+                    !m.shared()
                         && matches!(m.healing_trigger(), Some(LimitedHit { remaining: 0, .. }))
                 })
             {
-                let targets = Targets::one(recipient);
-                self.remove_modifier_from_targets(actor, id, Some(actor), None, targets)?;
+                self.remove_instances(
+                    actor,
+                    Removal::Consumed(reference),
+                    None,
+                    Targets::one(recipient),
+                )?;
             }
         }
         Ok(())

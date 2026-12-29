@@ -481,3 +481,172 @@ fn one_input_is_captured_per_batch_per_target_or_read_live() -> Result<(), Strin
     assert_eq!(state.units[UnitId(2)].hp, 139.);
     Ok(())
 }
+
+const SINGLE_HIT_HEAL: Property = Property::LimitedHealingOnHit {
+    hits: 1,
+    full_hp_energy: 5,
+};
+
+/// 同一来源在开场连续施加两次同名状态，首次回合或受击时均从 60 生命开始治疗。
+fn healing_scene(property: Property, mode: StackMode) -> Scenario {
+    let mut scene = scene();
+    scene.allies[0].initial_hp = 60.;
+    if property != Property::PeriodicHealing {
+        scene.allies[0].initial_hp = 70.;
+        scene.waves[0][0].stats.speed = 120.;
+        scene.waves[0][0].stats.attack = 10.;
+    }
+    let set = |amount| Effect::SetDynamicValue {
+        key: "base".into(),
+        value: constant(amount),
+        target: Target::SelfUnit,
+    };
+    define(
+        &mut scene,
+        "regen",
+        vec![PropertyChange {
+            property,
+            value: Expression::Variable { key: "base".into() },
+        }],
+    );
+    scene
+        .mechanics
+        .modifier_definitions
+        .get_mut("regen")
+        .unwrap()
+        .stack_mode = mode;
+    scene.mechanics.register_trigger(Trigger::new(
+        SOURCE,
+        BattleEvent::BattleStart,
+        vec![
+            set(10.),
+            apply("regen", Target::SelfUnit),
+            set(30.),
+            apply("regen", Target::SelfUnit),
+        ],
+    ));
+    scene
+}
+
+fn regen_events(result: &BattleResult) -> Vec<(&str, Option<f64>)> {
+    result
+        .events
+        .iter()
+        .filter(|e| {
+            e.action.as_deref() == Some("regen")
+                && matches!(e.kind.as_str(), "heal" | "modifier_removed")
+        })
+        .map(|e| (e.kind.as_str(), e.amount))
+        .collect()
+}
+
+#[test]
+fn independent_turn_heals_use_each_snapshot_once() -> Result<(), String> {
+    let scene = healing_scene(Property::PeriodicHealing, StackMode::Independent);
+    let result = crate::diagnostics::simulate(&scene, 1, true)?;
+    assert_eq!(
+        regen_events(&result),
+        [("heal", Some(10.)), ("heal", Some(30.))]
+    );
+    let holder = result.units.iter().find(|u| u.id == SOURCE).unwrap();
+    assert_eq!(holder.hp, 100.);
+    assert_eq!(holder.modifiers.len(), 2);
+    assert!(holder
+        .modifiers
+        .iter()
+        .all(|m| m.remaining_ticks == Some(2)));
+    Ok(())
+}
+
+#[test]
+fn independent_hit_heals_consume_and_remove_each_instance_after_its_own_heal() -> Result<(), String>
+{
+    let scene = healing_scene(SINGLE_HIT_HEAL, StackMode::Independent);
+    let result = crate::diagnostics::simulate(&scene, 1, true)?;
+    assert_eq!(
+        regen_events(&result),
+        [
+            ("heal", Some(10.)),
+            ("modifier_removed", None),
+            ("heal", Some(30.)),
+            ("modifier_removed", None),
+        ]
+    );
+    let holder = result.units.iter().find(|u| u.id == SOURCE).unwrap();
+    assert_eq!(holder.hp, 100.);
+    assert_eq!(holder.energy, 5.); // 第一份移除时只有 70 生命，第二份才满足回能条件。
+    assert!(holder.modifiers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn independent_hit_heal_reinstalled_by_a_callback_waits_for_the_next_attack() -> Result<(), String>
+{
+    let mut scene = healing_scene(SINGLE_HIT_HEAL, StackMode::Independent);
+    scene.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            SOURCE,
+            BattleEvent::Heal,
+            vec![
+                Effect::RemoveModifier {
+                    id: "regen".into(),
+                    from_any_source: false,
+                    target: Target::SelfUnit,
+                },
+                apply("regen", Target::SelfUnit),
+            ],
+        )
+    });
+    let result = crate::diagnostics::simulate(&scene, 1, true)?;
+    assert_eq!(
+        regen_events(&result),
+        [
+            ("heal", Some(10.)),
+            ("modifier_removed", None),
+            ("modifier_removed", None),
+        ]
+    );
+    let holder = result.units.iter().find(|u| u.id == SOURCE).unwrap();
+    assert_eq!(holder.hp, 70.);
+    assert_eq!(holder.modifiers.len(), 1);
+
+    // 让敌人再次出手，检查新实例确实保留一次独立的 30 点治疗。
+    scene.max_actions = 3;
+    scene.allies[0].actions[0].effects = vec![Effect::SetDynamicValue {
+        key: "base".into(),
+        value: constant(50.),
+        target: Target::SelfUnit,
+    }];
+    let next = crate::diagnostics::simulate(&scene, 1, true)?;
+    assert_eq!(
+        regen_events(&next),
+        [
+            ("heal", Some(10.)),
+            ("modifier_removed", None),
+            ("modifier_removed", None),
+            ("heal", Some(30.)),
+            ("modifier_removed", None),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn last_hit_heal_keeps_charges_restored_by_a_same_serial_refresh() -> Result<(), String> {
+    let mut scene = healing_scene(SINGLE_HIT_HEAL, StackMode::AddBySource);
+    scene.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            SOURCE,
+            BattleEvent::Heal,
+            vec![apply("regen", Target::SelfUnit)],
+        )
+    });
+    let result = crate::diagnostics::simulate(&scene, 1, true)?;
+    assert_eq!(regen_events(&result), [("heal", Some(30.))]);
+    let holder = result.units.iter().find(|u| u.id == SOURCE).unwrap();
+    assert_eq!(holder.hp, 90.);
+    assert_eq!(holder.modifiers.len(), 1);
+    Ok(())
+}
