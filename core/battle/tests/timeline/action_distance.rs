@@ -92,6 +92,90 @@ fn only_actual_delay_consumes_a_mark_and_permissions_apply_by_direction() {
 }
 
 #[test]
+fn a_delay_removes_old_instances_together_and_keeps_the_reapplied_mark() {
+    use battle_core::modifiers::StackMode;
+    let mark = ModifierKey::new("cw/status/mark");
+    for movement in [
+        distance(1.25),
+        Effect::Advance {
+            target: Target::SelfUnit,
+            fraction: -0.25,
+        },
+    ] {
+        let mut s = scene();
+        let apply = timed_status(
+            &mut s,
+            "mark",
+            StatusKind::Buff,
+            3,
+            &[Property::RemoveOnDelay],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.mechanics
+            .modifier_definitions
+            .get_mut(mark.as_ref())
+            .unwrap()
+            .stack_mode = StackMode::Independent;
+        begin(&mut s, vec![apply.clone(), apply.clone(), movement]);
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(HERO, mark.on_remove(), vec![apply])
+        });
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            mark.on_remove(),
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(r.elapsed_av, 125.);
+        let holder = state(&r, HERO);
+        assert_eq!(holder.modifiers.len(), 1);
+        close(holder.energy, 2.);
+    }
+}
+
+#[test]
+fn delay_checks_each_independent_instances_own_value() {
+    use battle_core::modifiers::StackMode;
+    let mut s = scene();
+    let apply = timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Buff,
+        3,
+        &[Property::RemoveOnDelay],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    let definition = s
+        .mechanics
+        .modifier_definitions
+        .get_mut("cw/status/mark")
+        .unwrap();
+    definition.stack_mode = StackMode::Independent;
+    definition.properties[0].value = Expression::Variable {
+        key: "remove".into(),
+    };
+    let set = |value| Effect::SetDynamicValue {
+        key: "remove".into(),
+        target: Target::SelfUnit,
+        value: Expression::Constant { value },
+    };
+    begin(
+        &mut s,
+        vec![set(0.), apply.clone(), set(1.), apply, distance(1.25)],
+    );
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, HERO).modifiers.len(), 1);
+}
+
+#[test]
 fn current_turn_keeps_its_next_shift() {
     let mut s = scene();
     s.max_actions = 2;

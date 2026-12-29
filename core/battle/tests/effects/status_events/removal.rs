@@ -285,6 +285,99 @@ fn replacing_global_healing_refunds_each_displaced_source_and_keeps_reapplicatio
     assert_eq!(holder.modifiers[0].source, hero.into());
 }
 
+fn refund_on_delay(s: &mut Scenario, name: &str) -> Effect {
+    timed_status(
+        s,
+        name,
+        StatusKind::Buff,
+        3,
+        &[
+            Property::RemoveOnDelay,
+            Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 5,
+            },
+        ],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap()
+}
+
+#[test]
+fn delay_on_application_reads_the_new_hp_cap_with_or_without_replacement() {
+    let hero = UnitId(0);
+    for replace in [false, true] {
+        let mut s = scene();
+        let mut effects = vec![refund_on_delay(&mut s, "regen")];
+        if replace {
+            effects.push(grouped(&mut s, "prior", Target::SelfUnit));
+        }
+        effects.push(
+            timed_status(
+                &mut s,
+                "slow",
+                StatusKind::Debuff,
+                3,
+                &[Property::MaxHpFlat, Property::DelayOnApplication],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap(),
+        );
+        s.mechanics
+            .modifier_definitions
+            .get_mut("cw/status/slow")
+            .unwrap()
+            .stack_mode = StackMode::ReplaceGroup(7);
+        s.mechanics
+            .register_trigger(Trigger::new(hero, BattleEvent::BattleStart, effects));
+
+        let result = simulate(&s, 1).unwrap();
+        let holder = state(&result, hero);
+        assert_eq!(holder.modifiers.len(), 1);
+        close(holder.hp, 1000.);
+        close(holder.max_hp, 1001.);
+        close(holder.energy, 0.);
+    }
+}
+
+#[test]
+fn one_delay_freezes_refunds_across_different_marks_before_callbacks() {
+    let hero = UnitId(0);
+    let mut s = scene();
+    let first = refund_on_delay(&mut s, "first");
+    let second = refund_on_delay(&mut s, "second");
+    s.mechanics.register_trigger(Trigger::new(
+        hero,
+        BattleEvent::BattleStart,
+        vec![
+            first,
+            second,
+            Effect::Advance {
+                target: Target::SelfUnit,
+                fraction: -0.25,
+            },
+        ],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            hero,
+            BattleEvent::EnergyGained,
+            vec![Effect::SetHpFraction {
+                fraction: 0.5,
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    let result = simulate(&s, 1).unwrap();
+    let holder = state(&result, hero);
+    assert!(holder.modifiers.is_empty());
+    close(holder.hp, 500.);
+    close(holder.energy, 10.);
+}
+
 #[test]
 fn filling_a_fractional_hp_gap_qualifies_for_the_removal_refund() {
     let mut s = scene();

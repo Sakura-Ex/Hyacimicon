@@ -339,22 +339,7 @@ impl<F: DamageFormula> State<'_, F> {
         if delayed {
             self.ready_group.retain(|&i| i != axis);
             if let AxisKind::Normal(unit) = self.axes[axis].kind {
-                let remove: Vec<_> = self.units[unit]
-                    .modifiers
-                    .instances
-                    .iter()
-                    .filter(|m| m.positive(Property::RemoveOnDelay))
-                    .map(|m| (m.state.id, m.state.source))
-                    .collect();
-                for (key, source) in remove {
-                    self.remove_modifier_from_targets(
-                        actor,
-                        key,
-                        Some(source),
-                        None,
-                        Targets::one(unit),
-                    )?;
-                }
+                self.remove_instances(actor, status::Removal::OnDelay, None, Targets::one(unit))?;
             }
         }
         Ok(())

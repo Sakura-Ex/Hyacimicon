@@ -82,6 +82,8 @@ pub(super) enum Removal {
     /// 单次施加后的寿命归零，立即同步共享实例、上限和移除回调。
     Expired(state::ModifierRef),
     Protection(ModifierId),
+    /// 当前位移一次性撤下实际响应延后的各个实例。
+    OnDelay,
     Dots,
     /// 替换和转移只摘下本地实例。调用方装好新件后一起更新链接、上限和回调。
     Local(state::ModifierRef),
@@ -563,9 +565,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let _count = instance.state.stacks;
             let write =
                 StatusWrite::capture(recipient, summon, instance, installed.before, applied_kind);
-            // 延后可能移除其他状态并触发回调，先让同组替换的原件和镜像一起生效。
-            if let Some(old) = displaced.filter(|_| summon.is_none()) {
-                self.sync_replacement(write.reference, key, Some(old), None)?;
+            // 位移可触发其他状态的回能和移除。先让原件、镜像和生命上限一起生效。
+            if summon.is_none() {
+                if let Some(old) = displaced {
+                    self.sync_replacement(write.reference, key, Some(old), None)?;
+                } else {
+                    if self.has_status_links() {
+                        self.transfer_status_links(write.reference, key, None)?;
+                    }
+                    if tracks_hp {
+                        self.refresh_modified_hp(recipient)?;
+                    }
+                }
             }
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
@@ -577,14 +588,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         self.is_turn_axis(axis),
                         summon,
                     )?;
-                }
-            }
-            if displaced.is_none() {
-                if self.has_status_links() && summon.is_none() {
-                    self.transfer_status_links(write.reference, key, None)?;
-                }
-                if tracks_hp {
-                    self.refresh_modified_hp(recipient)?;
                 }
             }
             #[cfg(feature = "diagnostics")]

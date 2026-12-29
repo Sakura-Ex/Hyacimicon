@@ -198,6 +198,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.effect_modifiers(recipient, summon)
                         .remove(key, Some(actor), record)
                 }
+                Removal::OnDelay => self
+                    .effect_modifiers(recipient, summon)
+                    .remove_on_delay(record),
                 Removal::Dots => self.effect_modifiers(recipient, summon).remove_dots(record),
             };
             if removed == 0 {

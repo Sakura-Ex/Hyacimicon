@@ -1705,6 +1705,17 @@ impl<'a> ModifierBook<'a> {
         (1, m.definition.tracks_hp())
     }
 
+    /// 一次位移只摘除当时响应延后的本地状态及独立副本。回调在整批摘除后执行。
+    pub(crate) fn remove_on_delay(
+        &mut self,
+        on_removed: impl FnMut(&ModifierInstance<'a>),
+    ) -> (usize, bool) {
+        self.remove_matching(
+            |m| !m.shared() && m.positive(Property::RemoveOnDelay),
+            on_removed,
+        )
+    }
+
     /// 与全属性引爆共用实际周期伤害判定。清除整批实例后再由调用方通知。
     pub(crate) fn remove_dots(
         &mut self,
