@@ -104,9 +104,7 @@ impl<F: DamageFormula> State<'_, F> {
             ToughnessReset::Set(v) | ToughnessReset::Add(v) => {
                 let current = unit.toughness;
                 let amount = self.effect_value(actor, action, v)?;
-                if !amount.is_finite() || amount < 0. {
-                    return Err("invalid toughness reset amount".into());
-                }
+                check_nonnegative(amount, "invalid toughness reset amount")?;
                 if matches!(value, ToughnessReset::Add(_)) {
                     amount + current
                 } else {

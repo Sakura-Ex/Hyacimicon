@@ -820,7 +820,7 @@ impl<'a> ModifierInstance<'a> {
             .min(self.definition.max_stacks);
     }
 
-    fn positive(&self, property: Property) -> bool {
+    pub(crate) fn positive(&self, property: Property) -> bool {
         self.values.iter().any(|&(p, v)| p == property && v > 0.)
     }
 

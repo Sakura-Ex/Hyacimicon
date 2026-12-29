@@ -47,8 +47,6 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 保留已走距离。跨单位实时转化可能依赖另一名角色的状态。
     pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
-        let valid_speed =
-            |speed: f64| speed.is_finite() && speed > 0. && (DISTANCE / speed).is_finite();
         for summon in &mut self.summons {
             if summon.speed_links.is_empty() {
                 continue;
@@ -72,7 +70,7 @@ impl<F: DamageFormula> State<'_, F> {
                 true
             });
             let speed = summon.base_speed * (1. + bonus);
-            if !valid_speed(speed) {
+            if !state::has_finite_wait(DISTANCE, speed) {
                 return Err(format!("invalid modified speed for summon {:?}", axis.id));
             }
             axis.speed = speed;
@@ -101,7 +99,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
-            if !valid_speed(speed) {
+            if !state::has_finite_wait(DISTANCE, speed) {
                 return Err(format!(
                     "invalid modified speed for {:?}",
                     unit.spec.rule_id
@@ -733,14 +731,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
-            if !instance.touches(stat) {
-                continue;
-            }
-            if INHERITING
-                && instance
-                    .values
-                    .iter()
-                    .any(|&(p, v)| p == Property::ExcludeFromInheritance && v > 0.)
+            if !instance.touches(stat)
+                || INHERITING && instance.positive(Property::ExcludeFromInheritance)
             {
                 continue;
             }

@@ -3,13 +3,6 @@ use super::*;
 use crate::entries::Entries;
 use crate::modifiers::{HealingSnapshot, HealingTrigger};
 
-fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
-    if finite(value, name)? < 0.0 {
-        return Err(format!("negative {name}"));
-    }
-    Ok(value)
-}
-
 impl<F: DamageFormula> State<'_, F> {
     /// 派发损血或从零恢复后的防护检查。前序回调可能再次扣血，按派发时的存活状态筛选目标。
     pub(super) fn notify_hp_guard(

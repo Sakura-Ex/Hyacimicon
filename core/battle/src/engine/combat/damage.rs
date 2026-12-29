@@ -402,9 +402,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if !self.units[victim].alive() {
                     continue;
                 }
-                if !factor.is_finite() || factor < 0.0 {
-                    return Err("ally_damage_factor must be finite and non-negative".into());
-                }
+                check_nonnegative(factor, "ally_damage_factor must be finite and non-negative")?;
                 if !additional && !self.before_attack_damage(actor, victim, action, guard, batch)? {
                     continue;
                 }

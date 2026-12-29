@@ -214,9 +214,10 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
         mode: Reduction,
     ) -> Result<(), String> {
-        if !amount.is_finite() || amount < 0. {
-            return Err("toughness reduction must be finite and non-negative".into());
-        }
+        check_nonnegative(
+            amount,
+            "toughness reduction must be finite and non-negative",
+        )?;
         let profile = match mode {
             Reduction::Raw | Reduction::Forced { .. } => None,
             Reduction::Imaginary(p) => Some((Element::Imaginary, p)),
@@ -451,9 +452,10 @@ impl<F: DamageFormula> State<'_, F> {
             .target
             .ok_or("missing break damage target")?;
         let ratio = self.effect_value(actor, action, ratio)?;
-        if !ratio.is_finite() || ratio < 0. {
-            return Err("additional break damage ratio must be finite and non-negative".into());
-        }
+        check_nonnegative(
+            ratio,
+            "additional break damage ratio must be finite and non-negative",
+        )?;
         if ratio == 0. {
             return Ok(());
         }

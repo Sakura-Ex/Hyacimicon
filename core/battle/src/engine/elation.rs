@@ -243,9 +243,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         amount: f64,
         retention: Option<f64>,
     ) -> Result<(), String> {
-        if !amount.is_finite() || amount < 0. {
-            return Err("invalid punchline gain".into());
-        }
+        check_nonnegative(amount, "invalid punchline gain")?;
         if amount == 0. {
             return Ok(());
         }

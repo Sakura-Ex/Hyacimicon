@@ -39,7 +39,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err(format!("invalid or duplicate starskiff ID: {id:?}"));
         }
         let speed = config.stats.speed;
-        if !speed.is_finite() || speed <= 0.0 || !(DISTANCE / speed).is_finite() {
+        if !state::has_finite_wait(DISTANCE, speed) {
             return Err("starskiff needs positive speed and finite waiting AV".into());
         }
         for (name, value) in [

@@ -273,24 +273,21 @@ impl<F: DamageFormula> State<'_, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<Option<ReadyAxis>, String> {
-        let mut position = None;
-        if fraction < 0.
-            && self.units[self.axes[axis].unit().index()]
-                .modifiers
-                .restricted(Permission::ReceiveDelay)
+        let bar = &self.axes[axis];
+        let unit = bar.unit();
+        if (bar.dormant && bar.speed == 0.)
+            || (fraction < 0.
+                && self.units[unit]
+                    .modifiers
+                    .restricted(Permission::ReceiveDelay))
+            || (fraction > 0. && !self.allows_advance(_actor, Some(unit)))
         {
             return Ok(None);
         }
-        if fraction > 0. && !self.allows_advance(_actor, Some(self.axes[axis].unit())) {
-            return Ok(None);
-        }
-        if self.axes[axis].dormant && self.axes[axis].speed == 0. {
-            return Ok(None);
-        }
+        let mut position = None;
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;
         } else if !self.is_turn_axis(axis) {
-            let bar = &self.axes[axis];
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
             let delayed = distance > bar.remaining;
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
@@ -307,11 +304,7 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .instances
                         .iter()
-                        .filter(|m| {
-                            m.values
-                                .iter()
-                                .any(|&(p, v)| p == Property::RemoveOnDelay && v > 0.)
-                        })
+                        .filter(|m| m.positive(Property::RemoveOnDelay))
                         .map(|m| (m.state.id, m.state.source))
                         .collect();
                     for (key, source) in remove {

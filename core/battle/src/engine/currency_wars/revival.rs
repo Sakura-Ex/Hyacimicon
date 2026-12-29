@@ -7,10 +7,7 @@ pub(in crate::engine) struct RevivalCountdown {
 }
 
 fn validate_penalty(amount: f64) -> Result<(), String> {
-    if !amount.is_finite() || amount < 0. {
-        return Err("revival AV penalty must be finite and non-negative".into());
-    }
-    Ok(())
+    check_nonnegative(amount, "revival AV penalty must be finite and non-negative")
 }
 
 impl<F: DamageFormula> State<'_, F> {

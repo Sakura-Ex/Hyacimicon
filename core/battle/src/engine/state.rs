@@ -36,7 +36,7 @@ fn enemy_position(slot: usize) -> BattlePosition {
     }
 }
 
-fn has_finite_wait(distance: f64, speed: f64) -> bool {
+pub(super) fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
 }
 
@@ -1794,11 +1794,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .find_map(|&(source, from, to)| (source == actor && from == original).then_some(to))
             .or_else(|| {
                 (original == AttackType::Ultimate
-                    && self.units[actor].modifiers.instances.iter().any(|m| {
-                        m.values
-                            .iter()
-                            .any(|&(p, v)| p == Property::UltimateAsFollowUp && v > 0.)
-                    }))
+                    && self.units[actor]
+                        .modifiers
+                        .instances
+                        .iter()
+                        .any(|m| m.positive(Property::UltimateAsFollowUp)))
                 .then_some(AttackType::Insert)
             })
     }

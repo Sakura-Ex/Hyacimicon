@@ -518,10 +518,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.transfer_modifier(actor, action, id, target)?;
             }
             TrueDamage { ref amount, .. } | EventSourceTrueDamage { ref amount } => {
-                let amount = finite(self.effect_value(actor, action, amount)?, "true damage")?;
-                if amount < 0. {
-                    return Err("negative true damage".into());
-                }
+                let amount = nonnegative(self.effect_value(actor, action, amount)?, "true damage")?;
                 if amount > 0. {
                     let (source, target) = if let TrueDamage { target, .. } = effect {
                         (self.attack_source(actor), *target)
@@ -966,10 +963,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 else {
                     return Ok(());
                 };
-                let base = finite(self.effect_value(actor, action, amount)?, "derived damage")?;
-                if base < 0. {
-                    return Err("negative derived damage".into());
-                }
+                let base =
+                    nonnegative(self.effect_value(actor, action, amount)?, "derived damage")?;
                 if base == 0. {
                     return Ok(());
                 }
@@ -2174,18 +2169,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
 }
 
 /// 检查效果声明中的非负数值，沿用各效果的错误信息。
-fn check_nonnegative(value: f64, error: &str) -> Result<(), String> {
-    if !value.is_finite() || value < 0. {
-        return Err(error.into());
+pub(super) fn check_nonnegative(value: f64, error: &str) -> Result<(), String> {
+    (value.is_finite() && value >= 0.)
+        .then_some(())
+        .ok_or_else(|| error.into())
+}
+
+fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
+    if finite(value, name)? < 0.0 {
+        return Err(format!("negative {name}"));
     }
-    Ok(())
+    Ok(value)
 }
 
 /// 返回有限计算结果，遇到 NaN 或无穷值时附带字段名报错。
 pub(super) fn finite(value: f64, name: &str) -> Result<f64, String> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(format!("nonfinite {name}"))
-    }
+    value
+        .is_finite()
+        .then_some(value)
+        .ok_or_else(|| format!("nonfinite {name}"))
 }

@@ -114,9 +114,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         let actor = &self.state.units[self.actor];
         actor.modifiers.instances.iter().rev().filter_map(move |m| {
             let source = m.state.source;
-            (m.values
-                .iter()
-                .any(|&(p, v)| p == Property::ForcedTaunt && v > 0.)
+            (m.positive(Property::ForcedTaunt)
                 && self.state.units[source].ally != actor.ally
                 && self.selectable(source)
                 && !self.state.units[source]

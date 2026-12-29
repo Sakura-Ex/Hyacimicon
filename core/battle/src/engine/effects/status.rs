@@ -336,9 +336,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     None => {
                         let value = self.effect_value(actor, action, &change.value)?;
                         if matches!(change.property, Property::BaseDamageDot(_)) {
-                            if !value.is_finite() || value < 0. {
-                                return Err("invalid base DOT damage".into());
-                            }
+                            check_nonnegative(value, "invalid base DOT damage")?;
                             DotSnapshot {
                                 source: actor,
                                 element,
