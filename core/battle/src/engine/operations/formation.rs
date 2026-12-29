@@ -40,7 +40,7 @@ impl Candidate {
     }
 }
 
-impl<F: DamageFormula> State<'_, F> {
+impl<'a, F: DamageFormula> State<'a, F> {
     /// 自动同分时先比较所在排，友方按格号降序、敌方按格号升序，同格保留入场顺序。
     pub(in crate::engine) fn auto_target_order(
         &self,
@@ -145,8 +145,9 @@ impl<F: DamageFormula> State<'_, F> {
                 _ => self.bound_target,
             };
             let frame = self.target_scope(center, 1);
+            let candidates = self.area_candidates(caster, q, &frame, None)?;
             if self
-                .ordered_group(caster, *q, &frame, None)?
+                .ordered_group(*q, &frame, candidates)?
                 .any(|i| i == recipient)
             {
                 return Ok(true);
@@ -223,16 +224,17 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         q: TargetSelection,
     ) -> Result<(Targets, state::TargetFrame), String> {
-        self.select_group_for(actor, action, q, None)
+        self.select_group_for(actor, action, q, None, None)
     }
 
     /// 施放前按候选动作类别判断对方阵列，效果结算时沿用当前动作。
-    pub(super) fn select_group_for(
+    pub(in crate::engine) fn select_group_for(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         q: TargetSelection,
         pending: Option<ActionKind>,
+        condition: Option<&Condition>,
     ) -> Result<(Targets, state::TargetFrame), String> {
         use TargetArea as A;
         use TargetOrder as O;
@@ -287,6 +289,9 @@ impl<F: DamageFormula> State<'_, F> {
             prefer_lowest_hp,
         } = q.order
         {
+            if condition.is_some() {
+                return Err("filtered selection does not support BreakBlast".into());
+            }
             let scoring = BlastScoring {
                 element,
                 single: SingleAttackScoring::Toughness,
@@ -307,15 +312,40 @@ impl<F: DamageFormula> State<'_, F> {
                 | O::StrongestRandom
                 | O::HighestBuffCountRandom
         );
-        if !ranked && !matches!(q.order, O::Random | O::WeightedScore) {
-            return Ok((self.ordered_group(actor, q, &frame, pending)?, frame));
-        }
-        let all = TargetSelection {
-            count: None,
-            order: O::Formation,
-            ..q
+        let draw = ranked || matches!(q.order, O::Random | O::WeightedScore);
+        let order = if draw {
+            TargetSelection {
+                count: None,
+                order: O::Formation,
+                ..q
+            }
+        } else {
+            q
         };
-        let mut pool = self.ordered_group(actor, all, &frame, pending)?;
+        let mut pool = if let Some(condition) = condition {
+            // 条件可能首次绑定受控普攻的主目标。先结束对阵列的借用，再逐个进入候选上下文。
+            let candidates: Entries<_, INLINE_CANDIDATES> =
+                self.area_candidates(actor, &q, &frame, pending)?.collect();
+            let mut kept = Entries::<_, INLINE_CANDIDATES>::Empty;
+            for (index, &(id, pos)) in candidates.iter().enumerate() {
+                let candidate = state::TargetFrame {
+                    target_index: index + 1,
+                    ..frame
+                };
+                if self.with_target_scope(id, candidate, |s| {
+                    s.effect_values(actor, action).condition(actor, condition)
+                })? {
+                    kept.push((id, pos));
+                }
+            }
+            self.ordered_group(order, &frame, kept.iter().copied())?
+        } else {
+            let candidates = self.area_candidates(actor, &q, &frame, pending)?;
+            self.ordered_group(order, &frame, candidates)?
+        };
+        if !draw {
+            return Ok((pool, frame));
+        }
         let ids = pool.as_mut_slice();
         let ids = if ranked {
             let scores = self.rules().target_scores.get(&self.rule_id(actor));
@@ -455,13 +485,14 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((strength * weakness + area + intact) * priority * lock)
     }
 
-    fn ordered_group(
-        &self,
+    /// 保留选区的原始遍历顺序，统一处理阵列、站位和可选资格。
+    fn area_candidates<'s>(
+        &'s self,
         actor: UnitId,
-        q: TargetSelection,
-        frame: &state::TargetFrame,
+        q: &'s TargetSelection,
+        frame: &'s state::TargetFrame,
         pending: Option<ActionKind>,
-    ) -> Result<Targets, String> {
+    ) -> Result<impl Iterator<Item = (UnitId, BattlePosition)> + use<'s, 'a, F>, String> {
         use TargetArea as A;
         let indices = match &q.area {
             A::Ally(i) | A::AllyIncludingUnselectable(i) => std::slice::from_ref(i),
@@ -475,27 +506,48 @@ impl<F: DamageFormula> State<'_, F> {
         let query = self.target_query(actor, pending);
         let center = frame.primary;
         let ally_blast = matches!(q.area, A::AllyBlast(_) | A::ContextAllyBlast);
-        if ally_blast && !center.is_some_and(|i| query.selectable(i)) {
-            return Ok(Targets::from_iter([]));
-        }
-        let centered = ally_blast || matches!(q.area, A::Blast | A::ContextBlast);
+        let indices = if ally_blast && !center.is_some_and(|i| query.selectable(i)) {
+            &[]
+        } else {
+            indices
+        };
+        Ok(indices.iter().copied().filter_map(move |i| {
+            let pos = self.units[i].position?;
+            (!(q.exclude_self && i == actor) && query.in_area(i, pos, q.area, frame))
+                .then_some((i, pos))
+        }))
+    }
+
+    /// 排序和截断只查看已通过选区与条件筛选的候选。
+    fn ordered_group(
+        &self,
+        q: TargetSelection,
+        frame: &state::TargetFrame,
+        candidates: impl Iterator<Item = (UnitId, BattlePosition)>,
+    ) -> Result<Targets, String> {
+        use TargetArea as A;
+        let center = frame.primary;
+        let centered = matches!(
+            q.area,
+            A::AllyBlast(_) | A::ContextAllyBlast | A::Blast | A::ContextBlast
+        );
         let direct = matches!(q.area, A::Slot { .. });
         // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
         let limit = q.count.map_or(usize::MAX, usize::from);
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
         let mut pool = Entries::<Candidate, INLINE_CANDIDATES>::Empty;
-        let bounded =
-            limit == 1 || (indices.len() > INLINE_CANDIDATES && limit <= INLINE_CANDIDATES);
-        // 遍历顺序和可选条件共用，按所需名额选择收集方式。
-        for &i in indices {
-            let u = &self.units[i];
-            let Some(pos) = u.position else { continue };
-            if (q.exclude_self && i == actor) || !query.in_area(i, pos, q.area, frame) {
-                continue;
-            }
+        let bounded = limit == 1
+            || (limit <= INLINE_CANDIDATES
+                && candidates
+                    .size_hint()
+                    .1
+                    .is_some_and(|n| n > INLINE_CANDIDATES));
+        for (i, pos) in candidates {
             // NextAction 只读取一次普通行动轴的预计等待，无排期者跳过。
             let candidate = if q.order == TargetOrder::NextAction {
-                let Some(axis) = u.axis else { continue };
+                let Some(axis) = self.units[i].axis else {
+                    continue;
+                };
                 let Some(key) = self.axis_wait(axis) else {
                     continue;
                 };

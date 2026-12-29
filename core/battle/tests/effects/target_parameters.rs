@@ -316,6 +316,107 @@ fn nested_aoe_numbers_its_own_targets_then_restores_the_outer_slot() {
 }
 
 #[test]
+fn filtered_targets_use_candidate_order_then_number_the_sorted_selection() {
+    let s = scene(vec![Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            order: TargetOrder::HighestHp,
+            count: Some(2),
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        condition: Condition::Compare {
+            left: context(C::TargetIndex),
+            comparison: Comparison::NotEqual,
+            right: num(2.),
+        },
+        effects: vec![Effect::DynamicEnergy {
+            amount: context(C::TargetIndex),
+            target: Target::ContextTarget,
+        }],
+        empty_effects: vec![],
+    }]);
+    let r = simulate(&s, 42).unwrap();
+    // 先排除第二人，再按生命降序取两人，依次选中第三人、第一人。
+    close(state(&r, UnitId(1)).energy, 2.);
+    close(state(&r, UnitId(2)).energy, 0.);
+    close(state(&r, UnitId(3)).energy, 1.);
+}
+
+#[test]
+fn filtered_targets_keep_the_center_and_restore_outer_target_on_both_paths() {
+    let energy = |amount| Effect::DynamicEnergy {
+        amount,
+        target: Target::ContextTarget,
+    };
+    let s = scene(vec![Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        effects: vec![
+            Effect::WithFilteredTargets {
+                selection: TargetSelection {
+                    area: TargetArea::ContextSplash,
+                    ..TargetSelection::new(TargetSide::Opposing)
+                },
+                condition: Condition::Compare {
+                    left: health(H::Hp),
+                    comparison: Comparison::Greater,
+                    right: num(900.),
+                },
+                effects: vec![energy(add(context(C::Distance), context(C::TargetIndex)))],
+                empty_effects: vec![energy(times(context(C::TargetIndex), 10.))],
+            },
+            energy(context(C::TargetIndex)),
+        ],
+    }]);
+    let r = simulate(&s, 42).unwrap();
+    // 两端各选中间一次。中间的两个邻人均被排除，空集分支按外层序号只回能一次。
+    close(state(&r, UnitId(1)).energy, 1.);
+    close(state(&r, UnitId(2)).energy, 2. + 20. + 2. + 2.);
+    close(state(&r, UnitId(3)).energy, 3.);
+}
+
+#[test]
+fn filtered_targets_report_invalid_conditions_and_unsupported_scoring() {
+    let check = |condition, order, reason: &str| {
+        let s = scene(vec![Effect::WithFilteredTargets {
+            selection: TargetSelection {
+                order,
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            condition,
+            effects: vec![],
+            empty_effects: vec![],
+        }]);
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    };
+    check(
+        Condition::Compare {
+            left: context(C::HitIndex),
+            comparison: Comparison::Greater,
+            right: num(0.),
+        },
+        TargetOrder::Formation,
+        "missing hit index",
+    );
+    check(
+        Condition::GroupHitOwnedModifier {
+            id: "missing_mark".into(),
+            follow_up: false,
+        },
+        TargetOrder::Formation,
+        "missing_mark",
+    );
+    check(
+        Condition::HasSelectableEnemy,
+        TargetOrder::BreakBlast {
+            element: Element::Fire,
+            prefer_lowest_hp: false,
+        },
+        "does not support BreakBlast",
+    );
+}
+
+#[test]
 fn advance_marks_use_the_new_selection_then_return_to_the_outer_target() {
     use battle_core::modifiers::{Property, PropertyChange};
     let advance = Effect::AdvanceWithSummons {

@@ -126,7 +126,9 @@ impl Audience {
                 return Self::Fixed(SkillAudience::Opponent);
             }
             // 团队支援覆盖自身效果，后续若有直接攻击仍以攻击为准。
-            if let Effect::WithTargets { selection, .. } = effect {
+            if let Effect::WithTargets { selection, .. }
+            | Effect::WithFilteredTargets { selection, .. } = effect
+            {
                 team |= selection.side == TargetSide::Friendly
                     && selection.count.is_none()
                     && matches!(

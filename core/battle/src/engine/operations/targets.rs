@@ -421,7 +421,7 @@ pub(super) fn uses_primary_now(effect: &Effect) -> bool {
     let Some(current) = current else { return false };
     // 预告、选区中心和弹射起点直接读取绑定。其他效果按执行顺序在首次取值时选敌。
     match current {
-        Effect::WithTargets { selection, .. } => {
+        Effect::WithTargets { selection, .. } | Effect::WithFilteredTargets { selection, .. } => {
             selection.side != TargetSide::Friendly
                 && matches!(selection.area, TargetArea::Blast | TargetArea::Splash)
         }
@@ -546,15 +546,24 @@ impl EnemyTargets {
                     self.area |= yes.area || no.area;
                     continue;
                 }
-                Effect::WithTargets { selection, .. } if selection.side == TargetSide::Friendly => {
-                    Aim::Other
+                Effect::WithTargets { selection, effects }
+                | Effect::WithFilteredTargets {
+                    selection, effects, ..
+                } => {
+                    self.primary |= uses_primary_now(effect);
+                    let aim = match (selection.side, selection.area, selection.count) {
+                        (TargetSide::Friendly, ..) => Aim::Other,
+                        (_, TargetArea::All, None) => Aim::AllEnemies,
+                        _ => Aim::Opposing,
+                    };
+                    visit(self, effects, aim);
+                    if let Effect::WithFilteredTargets { empty_effects, .. } = effect {
+                        // 空集分支沿用外层的 ContextTarget。
+                        visit(self, empty_effects, context);
+                    }
+                    continue;
                 }
-                Effect::WithTargets { selection, .. }
-                    if selection.area == TargetArea::All && selection.count.is_none() =>
-                {
-                    Aim::AllEnemies
-                }
-                Effect::WithTargets { .. } | Effect::DynamicBounce { .. } => {
+                Effect::DynamicBounce { .. } => {
                     self.primary |= uses_primary_now(effect);
                     Aim::Opposing
                 }

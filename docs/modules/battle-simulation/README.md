@@ -116,6 +116,10 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 
 按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
 
+`Effect::WithFilteredTargets` 先按 `TargetSelection` 确定选区，在每位候选的 `ContextTarget` 下判断 `Condition`，再对通过者排序、限人数或抽取。条件中的 `TargetIndex` 按选区遍历顺序从 1 起算。名单在执行子效果前固定，`effects` 按选中顺序重新从 1 编号，扩散距离仍从原中心计算。名单为空时，`empty_effects` 在外层目标和序号下执行一次。随机池只有一人时直接选中。无条件选人沿用 `WithTargets`，`BreakBlast` 中心评分暂不接受条件过滤。
+
+4.8.0 数据快照 `dde48a738` 中的 `Retarget` 配置可同时指定条件、随机、人数和失败分支。上述序号与空集上下文是模拟接口约定，见[选区回归](../../../core/battle/tests/effects/target_parameters.rs)和[随机回放](../../../core/battle/tests/diagnostics/recorded_random.rs)。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

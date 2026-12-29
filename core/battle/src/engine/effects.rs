@@ -1232,6 +1232,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (targets, frame) = self.select_group(actor, action, selection)?;
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
+            WithFilteredTargets {
+                selection,
+                ref condition,
+                ref effects,
+                ref empty_effects,
+            } => {
+                let (mut targets, frame) =
+                    self.select_group_for(actor, action, selection, None, Some(condition))?;
+                if targets.as_mut_slice().is_empty() {
+                    self.apply_effects(actor, action, empty_effects)?;
+                } else {
+                    self.apply_selected_targets(actor, action, targets, frame, effects)?;
+                }
+            }
             ChoosePartyMember { ref effects } => {
                 let side = if self.units[actor].ally {
                     TargetSide::Friendly

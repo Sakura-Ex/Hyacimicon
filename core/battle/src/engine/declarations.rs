@@ -334,7 +334,13 @@ impl<'a, 'i> References<'a, 'i> {
                     self.effects(effects);
                     self.local.truncate(before);
                 }
-                Conditional {
+                WithFilteredTargets {
+                    condition,
+                    effects: then_effects,
+                    empty_effects: else_effects,
+                    ..
+                }
+                | Conditional {
                     condition,
                     then_effects,
                     else_effects,
