@@ -157,6 +157,25 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 按绑定实例查询，保留死亡回调和实际释放阵位之间的区别。
+    pub(in crate::engine) fn unit_life_state(&self, id: UnitId) -> Option<UnitLifeState> {
+        let unit = &self.units[id];
+        unit.entry?;
+        if unit.position.is_none() {
+            return Some(UnitLifeState::Departed);
+        }
+        if unit.absent {
+            return None;
+        }
+        Some(if unit.alive() {
+            UnitLifeState::Alive
+        } else if self.pending_target_on_field(id) {
+            UnitLifeState::PendingDeath
+        } else {
+            UnitLifeState::Down
+        })
+    }
+
     /// 共生部位保留自己的阵位和状态，待死亡标记由生命池持有者维护。
     pub(in crate::engine) fn pending_target_on_field(&self, id: UnitId) -> bool {
         let unit = &self.units[id];

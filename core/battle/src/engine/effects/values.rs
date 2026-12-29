@@ -312,6 +312,11 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             IsSprite { target } => self
                 .condition_unit(actor, target, "sprite")?
                 .is_some_and(|i| self.memosprite_owner(i).is_some()),
+            TargetLife { target, state } => {
+                self.condition_binding(actor, target, "target life")?
+                    .and_then(|id| self.unit_life_state(id))
+                    == Some(*state)
+            }
             SameUnit { left, right } => {
                 let a = self.condition_unit(actor, left, "left unit")?;
                 a.is_some() && a == self.condition_unit(actor, right, "right unit")?

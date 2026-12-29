@@ -34,6 +34,22 @@ impl fmt::Display for UnitId {
     }
 }
 
+/// [`Condition::TargetLife`] 在求值时读取的单个实例状态。多种可接受状态可用 [`Condition::Any`] 组合。
+/// 各状态反映模拟中的当前结算步骤，复活或转阶段后同一实例可以重新存活。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum UnitLifeState {
+    /// 在场且存活，包含不可选和无法行动的单位。
+    Alive,
+    /// 生命归零，仍在场等待死亡判定。共生部位跟随生命池主体。
+    PendingDeath,
+    /// 生命归零且已离开待判定窗口，仍保留场上位置。包括死亡回调和等待转阶段期间。
+    Down,
+    /// 入场后已释放位置，如召回的忆灵。原位置被复用时仍指原实例。
+    Departed,
+}
+
 /// Effective values, already composed by the caller. No account data is guessed.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
