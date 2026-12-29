@@ -256,6 +256,10 @@ pub enum EventValue {
     /// 普通能量结算中应用恢复效率后、余额截断前的有符号点数。支付和扣减为负。
     /// 可在 [BattleEvent::EnergyChanged]、实际收支和溢出回调中读取。
     RequestedEnergy,
+    /// 本次普通能量结算实际改变的点数。扣减为负数，未能入账时为零。
+    EnergyDelta,
+    /// 本次普通能量增加超过上限的点数。扣减、支付与专属资源转换返回零。
+    EnergyOverflowAmount,
     /// 本次笑点增加后的总量，嵌套结算保留外层快照。
     PunchlineTotal,
     /// [BattleEvent::DynamicValueChanged] 写入前的值。

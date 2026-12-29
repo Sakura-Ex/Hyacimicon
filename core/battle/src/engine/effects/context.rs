@@ -163,6 +163,13 @@ impl EventContext {
         live: Option<&state::AttackSnapshot>,
     ) -> Result<f64, String> {
         use EventValue::*;
+        let energy = || match self.change {
+            EventResult::Resource {
+                energy: Some(change),
+                ..
+            } => Ok(change),
+            _ => Err("requested energy requires an energy event"),
+        };
         match (field, self.change) {
             (AttackId, _) => Ok(self.attack()?.id as f64),
             (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
@@ -194,14 +201,9 @@ impl EventContext {
             (DynamicValueBefore | DynamicValueAfter | DynamicValueDelta, _) => {
                 Err("event value requires dynamic value change".into())
             }
-            (
-                RequestedEnergy,
-                EventResult::Resource {
-                    energy: Some(change),
-                    ..
-                },
-            ) => Ok(change.requested),
-            (RequestedEnergy, _) => Err("requested energy requires an energy event".into()),
+            (RequestedEnergy, _) => Ok(energy()?.requested),
+            (EnergyDelta, _) => Ok(energy()?.actual),
+            (EnergyOverflowAmount, _) => Ok(energy()?.overflow),
             (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),
             (ElapsedAv, _) => Err("event value requires time advance".into()),
             (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),

@@ -1090,3 +1090,36 @@ fn draining_the_other_side_cannot_pay_for_a_roster_spend_condition() {
         close(state(&r, UnitId(0)).energy, energy);
     }
 }
+
+#[test]
+fn energy_change_distinguishes_requests_actual_deltas_and_upper_overflow() {
+    for (initial, requested, delta, overflow) in [
+        (90., 25., 10., 15.),
+        (100., 8., 0., 8.),
+        (5., -25., -5., 0.),
+        (0., -1., 0., 0.),
+        (4., 0., 0., 0.),
+    ] {
+        let mut s = scene(vec![Effect::TaggedEnergy {
+            amount: num(requested),
+            target: Target::SelfUnit,
+            tag: 3,
+        }]);
+        s.allies[0].initial_energy = initial;
+        s.mechanics.triggers.push(hook(
+            UnitId(1),
+            BattleEvent::EnergyChanged,
+            vec![
+                record("requested", EventValue::RequestedEnergy),
+                record("delta", EventValue::EnergyDelta),
+                record("overflow", EventValue::EnergyOverflowAmount),
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        let values = &state(&r, UnitId(1)).dynamic_values;
+        close(values[&"requested".into()], requested);
+        close(values[&"delta".into()], delta);
+        close(values[&"overflow".into()], overflow);
+        close(state(&r, UnitId(0)).energy, initial + delta);
+    }
+}

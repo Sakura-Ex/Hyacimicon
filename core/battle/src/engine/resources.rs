@@ -17,8 +17,8 @@ pub(super) enum ResourceOrigin {
 #[derive(Clone, Copy)]
 pub(super) struct EnergyChange {
     pub(super) requested: f64,
-    actual: f64,
-    overflow: f64,
+    pub(super) actual: f64,
+    pub(super) overflow: f64,
     pub(super) tag: Option<u32>,
 }
 
