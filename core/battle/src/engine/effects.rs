@@ -26,6 +26,7 @@ mod events;
 mod expiry;
 mod notifications;
 mod removal;
+pub(super) use removal::StatusBatch;
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;
 mod values;

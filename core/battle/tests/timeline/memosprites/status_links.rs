@@ -224,6 +224,84 @@ fn replacing_a_copy_notifies_its_old_source_and_refunds_the_full_holder_once() {
 }
 
 #[test]
+fn delay_withdraws_shared_limits_together_and_preserves_copies() {
+    for mode in [Shared, Copy] {
+        for reverse in [false, true] {
+            let mut s = scene();
+            let mut buffs = vec![];
+            for (id, delta) in [("up", 50.), ("down", -50.)] {
+                buffs.push(stat_bonus(&mut s, id, Property::MaxHpFlat, delta));
+                s.mechanics
+                    .modifier_definitions
+                    .get_mut(id)
+                    .unwrap()
+                    .properties
+                    .push(PropertyChange {
+                        property: Property::RemoveOnDelay,
+                        value: Expression::Constant { value: 1. },
+                    });
+                s.mechanics
+                    .memosprite_status_links
+                    .push(MemospriteStatusLink {
+                        modifier: id.into(),
+                        ..link(OwnerToSprite, mode)
+                    });
+            }
+            if reverse {
+                buffs.reverse();
+            }
+            let mut effects = vec![summon()];
+            effects.extend(buffs);
+            // 先补满，排除负上限先施加时已经发生的截断。
+            effects.push(Effect::SetHpFraction {
+                fraction: 1.,
+                target: Target::AllAllies,
+            });
+            s.allies[0].actions[0].effects = effects;
+            s.mechanics.memosprites[0].unit.actions[0].effects = vec![Effect::Advance {
+                target: Target::MemospriteOwner,
+                fraction: -0.1,
+            }];
+            let r = simulate(&s, 42).unwrap();
+            let owner = state(&r, UnitId(0));
+            let sprite = state(&r, UnitId(2));
+            assert!(owner.modifiers.is_empty());
+            assert_eq!(sprite.modifiers.len(), if mode == Shared { 0 } else { 2 });
+            assert_eq!((owner.hp, owner.max_hp), (1000., 1000.));
+            assert_eq!((sprite.hp, sprite.max_hp), (100., 100.));
+        }
+    }
+}
+
+#[test]
+fn original_and_copy_fix_their_refunds_before_the_first_copy_callback() {
+    let (owner, sprite) = (UnitId(0), UnitId(2));
+    for (hp, fraction, refund) in [(1000., 0.5, 7.), (500., 1., 0.)] {
+        let (mut s, _) = linked_regen(Copy, StackMode::ReplaceGlobal);
+        s.allies[0].initial_hp = hp;
+        // 最低生命比例平局时敌人选中主人，独立副本先通知换源。
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(sprite.into()),
+            ..Trigger::new(
+                owner,
+                BattleEvent::ModifierRemoved,
+                vec![Effect::SetHpFraction {
+                    fraction,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        let u = state(&r, owner);
+        assert_eq!(u.modifiers[0].source, UnitId(1).into());
+        close(u.hp, 1000. * fraction);
+        // 已有的副本移除监听另给旧来源一点能量。
+        close(u.energy, refund + 1.);
+        close(state(&r, sprite).energy, 7.);
+    }
+}
+
+#[test]
 fn group_replacement_limits_both_holders_and_refunds_at_the_final_hp_cap() {
     let (owner, enemy, sprite) = (UnitId(0), UnitId(1), UnitId(2));
     for (bonus, hp, max_hp, energy) in [

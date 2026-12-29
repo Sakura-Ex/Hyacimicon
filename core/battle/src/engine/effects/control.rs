@@ -127,24 +127,24 @@ impl<F: DamageFormula> State<'_, F> {
             .collect()
     }
 
-    pub(in crate::engine) fn block_incoming_status(
+    pub(super) fn block_incoming_status(
         &mut self,
         actor: UnitId,
         recipient: UnitId,
         kind: StatusKind,
-    ) -> Result<bool, String> {
-        Ok(self
-            .block_status_before_resist(actor, recipient, kind, |_| Ok(()))?
-            .blocked())
+    ) -> Result<StatusCheck, String> {
+        self.check_status(actor, recipient, kind, |s, guard, holders| {
+            s.remove_protection(guard.source, guard.id, holders, &mut StatusBatch::default())
+        })
     }
 
-    /// 只有即将消耗免控保护时才调用 before_removal。链接可在保护回能前结清已拒收的镜像。
-    pub(in crate::engine) fn block_status_before_resist(
+    /// 只有消耗免控保护时才调用 consume。镜像接收可将整组保护并入当前写入。
+    pub(in crate::engine) fn check_status(
         &mut self,
         actor: UnitId,
         recipient: UnitId,
         kind: StatusKind,
-        before_removal: impl FnOnce(&mut Self) -> Result<(), String>,
+        consume: impl FnOnce(&mut Self, ActiveModifier, Targets) -> Result<(), String>,
     ) -> Result<StatusCheck, String> {
         if kind == StatusKind::Control && self.resisted_controls.contains(&(actor, recipient)) {
             return Ok(StatusCheck::Resisted);
@@ -170,9 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.resisted_controls
                 .extend(group.iter().map(|&i| (actor, i)));
         }
-        // 链接按本次行动已登记的抵抗结清整组持有者，再开始移除和回能。
-        before_removal(self)?;
-        self.remove_protection(guard.source, guard.id, holders)?;
+        consume(self, guard, holders)?;
         Ok(StatusCheck::Resisted)
     }
 
@@ -206,7 +204,12 @@ impl<F: DamageFormula> State<'_, F> {
                 .current_action
                 .is_none()
                 .then(|| std::mem::take(&mut self.protected_allies));
-            let result = self.remove_protection(guard.source, guard.id, holders);
+            let result = self.remove_protection(
+                guard.source,
+                guard.id,
+                holders,
+                &mut StatusBatch::default(),
+            );
             if let Some(guards) = segment {
                 self.protected_allies = guards;
             }

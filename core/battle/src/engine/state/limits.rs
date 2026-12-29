@@ -138,8 +138,4 @@ impl<F: DamageFormula> State<'_, F> {
         }
         Ok(())
     }
-
-    pub(in crate::engine) fn refresh_modified_hp(&mut self, actor: UnitId) -> Result<(), String> {
-        self.sync_modified_limits(vec![actor])
-    }
 }

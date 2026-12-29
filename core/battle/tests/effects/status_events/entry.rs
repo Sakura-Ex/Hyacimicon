@@ -443,6 +443,66 @@ fn group_guard_refund_sees_the_new_owner_cap_and_preserves_the_next_mirror() {
 }
 
 #[test]
+fn guard_and_rejected_mirror_lose_offsetting_limits_together() {
+    for (before, after, refund) in [(1., 0.5, 5.), (0.5, 1., 0.)] {
+        let mut s = grouped_control_scene();
+        // 忆灵的共享控制加一，保护减一。拒收时两者同时撤下，仍为满血。
+        s.mechanics
+            .modifier_definitions
+            .get_mut(GUARD)
+            .unwrap()
+            .properties
+            .push(battle_core::modifiers::PropertyChange {
+                property: Property::MaxHpFlat,
+                value: Expression::Constant { value: -1. },
+            });
+        s.mechanics
+            .modifier_definitions
+            .get_mut(CONTROL)
+            .unwrap()
+            .properties
+            .push(battle_core::modifiers::PropertyChange {
+                property: Property::LimitedHealingOnHit {
+                    hits: 1,
+                    full_hp_energy: 5,
+                },
+                value: Expression::Constant { value: 1. },
+            });
+        // 补满忆灵，最低生命比例平局时敌人选中主人。保护回能的回调再改变主人生命。
+        s.mechanics.triggers[0].effects.push(Effect::SetHpFraction {
+            fraction: 1.,
+            target: Target::AllAllies,
+        });
+        s.mechanics.triggers[0].effects.push(Effect::SetHpFraction {
+            fraction: before,
+            target: Target::SelfUnit,
+        });
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(SPRITE.into()),
+            uses: 1,
+            ..Trigger::new(
+                OWNER,
+                BattleEvent::EnergyGained,
+                vec![Effect::SetHpFraction {
+                    fraction: after,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        let sprite = state(&r, SPRITE);
+        assert_eq!(
+            (sprite.hp, sprite.max_hp, sprite.energy),
+            (1000., 1000., 7.)
+        );
+        let owner = state(&r, OWNER);
+        assert_eq!(owner.modifiers[0].source, ENEMY.into());
+        close(owner.hp, 1001. * after);
+        close(owner.energy, refund);
+    }
+}
+
+#[test]
 fn rejected_group_mirror_updates_hp_before_the_guard_refund_and_recast() {
     let mut s = grouped_control_scene();
     s.mechanics.register_trigger(Trigger {

@@ -1,6 +1,6 @@
 //! 忆灵状态传递按入场实例绑定，原状态由原持有者维护。
 use super::*;
-use crate::engine::resolution_batch::BatchEntries;
+use crate::engine::{effects::StatusBatch, resolution_batch::BatchEntries};
 use crate::{
     entries::Entries,
     modifiers::{ModifierDefinition, StackGain},
@@ -41,14 +41,12 @@ impl<'a> ActiveLink<'a> {
         self,
         state: &mut State<'a, F>,
         applied: Option<ModifierRef>,
-        mut deferred_hp: Option<&mut Entries<UnitId>>,
+        batch: &mut StatusBatch,
         remaining: &[Self],
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
         let rule = state.modifier_index[self.key].status;
-        let mut changed = false;
-        let mut displaced = None;
         // 免控回调可能撤销、重施或刷新后续原件。固定实例，轮到时再读快照。
         let pending: Entries<_> = match applied {
             Some(reference) => Entries::One(reference),
@@ -72,87 +70,36 @@ impl<'a> ActiveLink<'a> {
                 continue;
             };
             if let Some(rule) = rule {
-                let start = state.pending_mirrors.len();
-                let outcome = state.block_status_before_resist(
+                let outcome = state.check_status(
                     instance.state.source,
                     target,
                     rule.kind,
-                    |s| {
-                        if let Some(hp) = deferred_hp.as_deref_mut() {
-                            // 回调也能改变主人的上限。尚未判定的镜像在整个回调期间延后截断。
-                            for link in remaining {
-                                let next = link.endpoints().1;
-                                if !hp.as_slice().contains(&next) {
-                                    if !link.definition.tracks_hp() {
-                                        continue;
-                                    }
-                                    hp.push(next);
-                                }
-                                s.pending_mirrors.push((reference, next));
-                            }
-                            s.sync_replacement_limits(hp.as_slice())?;
-                        }
-                        Ok(())
+                    |s, guard, holders| {
+                        s.with_pending_mirrors(reference, remaining, batch, |s, batch| {
+                            s.remove_protection(guard.source, guard.id, holders, batch)
+                        })
                     },
-                );
-                state.pending_mirrors.truncate(start);
-                if outcome?.blocked() {
-                    if self.withdraw_stale_mirror(&mut state.units) {
-                        changed = true;
-                        if state.modifier_index.promotion == Some(self.key) {
-                            state.sync_banger_caps();
-                        }
-                    }
+                )?;
+                if outcome.blocked() {
                     continue;
                 }
             }
-            // 只有 ReplaceGlobal 会换掉独立副本，每条链接至多有一个这样的原件。
-            displaced = state.units[target].modifiers.receive(self.rule, &instance);
-            changed = true;
-        }
-        if !changed {
-            return Ok(false);
-        }
-        if self.definition.tracks_speed() && state.units[self.sprite].position.is_some() {
-            state.prepare_speed(target, self.definition.uses_base_speed())?;
-        }
-        if self.definition.tracks_hp() {
+            let displaced = state.units[target].modifiers.receive(self.rule, &instance);
+            if self.definition.tracks_speed() {
+                state.prepare_speed(target, self.definition.uses_base_speed())?;
+            }
+            if self.definition.tracks_hp() {
+                batch.hp.record_once(target);
+            }
             if displaced.is_some() {
-                // 回能按换源后的上限判定，主人与继承其生命的忆灵都已写入新状态。
-                state.sync_modified_limits(vec![self.owner, self.sprite])?;
-            } else if let Some(hp) = deferred_hp {
-                if !hp.as_slice().contains(&target) {
-                    hp.push(target);
-                }
-            } else if applied.is_some() {
-                // 入场时由 bind_status_links 在接收完全部状态后统一更新。
-                state.refresh_modified_hp(target)?;
+                // 独立副本换源会独立回能，首个回调前同时确定原件的资格。
+                state.with_pending_mirrors(reference, remaining, batch, |s, batch| {
+                    s.sync_status_batch(batch)?;
+                    s.finish_replacement(target, displaced)
+                })?;
             }
         }
-        state.finish_replacement(target, displaced)?;
-        Ok(true)
-    }
-
-    /// 免控回调可能重施或重召。按当前原件核对旧链接，拒收同源刷新时保留已接收的层数。
-    fn withdraw_stale_mirror(self, units: &mut [CombatUnit<'a>]) -> bool {
-        if self.rule.mode != StatusLinkMode::Shared
-            || !self.definition.stack_mode.global()
-            || units[self.sprite].position.is_none()
-        {
-            return false;
-        }
-        let (original, recipient) = self.books(units);
-        let source = original
-            .instances
-            .iter()
-            .find(|m| m.link.is_none() && m.state.id == self.key)
-            .map(|m| m.state.source);
-        // 全局状态在每条链接上至多有一个镜像，来源被替换后原镜像随之失效。
-        let stale = recipient.instances.iter().any(|m| {
-            m.link.is_some_and(|link| std::ptr::eq(link, self.rule))
-                && Some(m.state.source) != source
-        });
-        stale && recipient.sync_shared(self.rule, None, &[])
+        Ok(())
     }
 
     /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。
@@ -169,6 +116,31 @@ impl<'a> ActiveLink<'a> {
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn has_status_links(&self) -> bool {
         !self.status_links.is_empty()
+    }
+
+    /// 免控和独立副本换源都可能重入。后续链接尚未判定接收，保留其批前生命。
+    fn with_pending_mirrors(
+        &mut self,
+        reference: ModifierRef,
+        remaining: &[ActiveLink<'a>],
+        batch: &mut StatusBatch,
+        settle: impl FnOnce(&mut Self, &mut StatusBatch) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let start = self.pending_mirrors.len();
+        for link in remaining {
+            let next = link.endpoints().1;
+            if batch.hp.contains(&next)
+                || link.definition.tracks_hp()
+                || link.definition.tracks_speed()
+            {
+                self.pending_mirrors.push((reference, next));
+            }
+        }
+        let result = settle(self, batch);
+        for (_, next) in self.pending_mirrors.drain(start..) {
+            batch.hp.record_once(next);
+        }
+        result
     }
 
     /// 同源免控一经登记，整组接收者就已拒收。重入换掉原件时，旧投射也随之失效。
@@ -218,7 +190,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let m = self.rules();
         let id = self.rule_id(sprite);
-        let mut hp = false;
+        let mut batch = StatusBatch::default();
         for rule in m
             .memosprite_status_links
             .iter()
@@ -237,23 +209,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if rule.direction != StatusLinkDirection::OwnerToSprite {
                 continue;
             }
-            let changed = link.transfer(self, None, None, &[])?;
-            hp |= changed && definition.tracks_hp();
+            link.transfer(self, None, &mut batch, &[])?;
             if self.units[sprite].position.is_none() {
                 break;
             }
         }
         // 退场会撤销共享状态，先前接收的复制状态仍影响历史实例的生命上限。
-        if hp {
-            self.refresh_modified_hp(sprite)?;
-        }
-        Ok(())
+        self.sync_status_batch(&mut batch)
     }
 
     pub(super) fn unbind_status_links(&mut self, sprite: UnitId) -> Result<(), String> {
-        let mut refresh = None;
-        let mut speed = false;
-        let mut promotion = false;
+        let mut batch = StatusBatch::default();
         self.status_links.retain(|link| {
             if link.sprite != sprite {
                 return true;
@@ -264,25 +230,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .modifiers
                     .sync_shared(link.rule, None, &[])
                 && target != sprite
+                && link.definition.tracks_hp()
             {
-                if link.definition.tracks_hp() {
-                    refresh = Some(target);
-                }
-                speed |= link.definition.tracks_speed();
-                promotion |= self.modifier_index.promotion == Some(link.key);
+                batch.hp.record_once(target);
             }
             false
         });
-        if promotion {
-            self.sync_banger_caps();
-        }
-        if let Some(owner) = refresh {
-            self.refresh_modified_hp(owner)?;
-        }
-        if speed {
-            self.sync_speeds()?;
-        }
-        Ok(())
+        self.sync_status_batch(&mut batch)
     }
 
     /// 施加或转移成功时，按原持有者的实例号传递状态。
@@ -290,7 +244,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         reference: ModifierRef,
         id: ModifierId,
-        mut deferred_hp: Option<&mut Entries<UnitId>>,
+        batch: &mut StatusBatch,
     ) -> Result<(), String> {
         let holder = reference.id().holder;
         // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
@@ -302,30 +256,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .collect();
         for (index, &link) in links.iter().enumerate() {
             let remaining = &links.as_slice()[index + 1..];
-            link.transfer(self, Some(reference), deferred_hp.as_deref_mut(), remaining)?;
+            link.transfer(self, Some(reference), batch, remaining)?;
         }
         Ok(())
     }
 
-    /// 共享实例跟随原件移除和计时。直接加层时传入各原件的实际增量。
-    pub(in crate::engine) fn sync_shared_links(
-        &mut self,
-        holder: UnitId,
-        id: ModifierId,
-        gains: &[StackGain],
-    ) -> Result<(), String> {
-        let mut hp = Entries::Empty;
-        self.update_shared_links(holder, id, gains, &mut hp);
-        self.sync_modified_limits(hp.as_slice().to_vec())
-    }
-
-    /// 同组替换或转移时先更新镜像，等新链接生效后再统一截断生命。
+    /// 共享实例跟随原件移除和计时。收集受影响的持有者，等本批完成后一起刷新。
+    /// 直接加层时传入各原件的实际增量。
     pub(in crate::engine) fn update_shared_links(
         &mut self,
         holder: UnitId,
         id: ModifierId,
         gains: &[StackGain],
-        hp: &mut Entries<UnitId>,
+        hp: &mut Vec<UnitId>,
     ) {
         for &link in &self.status_links {
             if link.key == id
@@ -333,10 +276,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && self.units[link.sprite].position.is_some()
                 && link.sync_and_check_hp(&mut self.units, gains)
             {
-                let target = link.endpoints().1;
-                if !hp.as_slice().contains(&target) {
-                    hp.push(target);
-                }
+                hp.record_once(link.endpoints().1);
             }
         }
     }

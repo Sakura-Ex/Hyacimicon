@@ -1,6 +1,6 @@
 //! 状态写入形成快照后再发布。回调能换源、撤下原件或重施同名状态。
 use super::{control::StatusCheck, *};
-use crate::modifiers::{ActiveModifier, ModifierInstance, StackGain};
+use crate::modifiers::{ActiveModifier, ModifierDefinition, ModifierInstance, StackGain};
 
 /// 安装和续期共享分类通知。只有实际施加控制或转移控制时才调用原生控制逻辑。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,6 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let event = moment.event();
         if self.listeners.observes(event) {
-            self.sync_speeds()?;
             self.dispatch_event(
                 event,
                 context.target.map(Source::Unit),
@@ -91,7 +90,6 @@ impl<F: DamageFormula> State<'_, F> {
                 && !self.modifier_index[state.id].weaknesses.is_empty()
                 && self.listeners.observes(BattleEvent::WeaknessApplied)
             {
-                self.sync_speeds()?;
                 self.dispatch_unit_change(
                     BattleEvent::WeaknessApplied,
                     state.source,
@@ -139,10 +137,6 @@ impl<F: DamageFormula> State<'_, F> {
             StatusKind::Buff => BattleEvent::BuffApplied,
             StatusKind::Debuff | StatusKind::Control => BattleEvent::DebuffApplied,
         };
-        // 回调可能立即按行动轴选人。无响应时仍保留分类事件的峰值采样和有序名单更新。
-        if self.listeners.observes(event) {
-            self.sync_speeds()?;
-        }
         let change = EventResult::AppliedModifier {
             key,
             defense_down: kind != StatusKind::Buff && defense_down,
@@ -162,8 +156,15 @@ impl<F: DamageFormula> State<'_, F> {
         if gains.is_empty() {
             return Ok(());
         }
-        self.sync_shared_links(recipient, key, gains)?;
-        self.refresh_modified_hp(recipient)?;
+        let mut batch = StatusBatch::default();
+        if self.modifier_index[key]
+            .definition
+            .is_some_and(ModifierDefinition::tracks_hp)
+        {
+            batch.hp.push(recipient);
+        }
+        self.update_shared_links(recipient, key, gains, &mut batch.hp);
+        self.sync_status_batch(&mut batch)?;
         for gain in gains {
             let context = EventContext::modifier_write(
                 recipient,

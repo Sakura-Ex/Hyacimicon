@@ -674,7 +674,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;
         }
-        let block = self.block_status_before_resist(actor, victim, kind, |_| Ok(()))?;
+        let block = self.block_incoming_status(actor, victim, kind)?;
         if block.blocked() {
             trace!(self, "effect_immune", actor, victim, id);
         }

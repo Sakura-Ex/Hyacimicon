@@ -4,7 +4,7 @@ use super::notifications::{StatusWrite, WriteKind};
 use super::*;
 use crate::variables::ValueKey;
 use crate::{
-    entries::Entries,
+    engine::resolution_batch::BatchEntries,
     expression::Expression,
     mechanics::binding::{CapturePoint, ValueBinding},
     modifiers::{
@@ -168,7 +168,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     StatusCheck::Immune
                 }
                 Some(_) => StatusCheck::Passed,
-                None => self.block_status_before_resist(actor, recipient, rule.kind, |_| Ok(()))?,
+                None => self.block_incoming_status(actor, recipient, rule.kind)?,
             };
             if result.blocked() {
                 trace!(self, "effect_immune", actor, recipient, entry.name);
@@ -567,20 +567,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let _count = instance.state.stacks;
             let write =
                 StatusWrite::capture(recipient, summon, instance, installed.before, applied_kind);
-            // 位移可触发其他状态的回能和移除。先让原件、镜像和生命上限一起生效。
-            if summon.is_none() {
-                if let Some(old) = displaced {
-                    self.sync_replacement(write.reference, key, Some(old), None)?;
-                } else {
-                    if self.has_status_links() {
-                        self.transfer_status_links(write.reference, key, None)?;
-                    }
-                    if tracks_hp {
-                        self.refresh_modified_hp(recipient)?;
-                    }
-                }
-            }
-            let pending = self.prepare_replacement(recipient, displaced.or(installed.displaced))?;
+            let pending = self.sync_status_write(
+                write.reference,
+                key,
+                displaced.or(installed.displaced),
+                None,
+            )?;
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
                     self.shift_axis(
@@ -738,7 +730,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let kind = self.modifier_index[key].status.map(|rule| rule.kind);
         if let Some(kind) = kind {
-            if self.block_incoming_status(actor, to, kind)? {
+            if self.block_incoming_status(actor, to, kind)?.blocked() {
                 return Ok(());
             }
         }
@@ -756,10 +748,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let stacks = instance.state.stacks;
         let (installed, _) = self.units[to].modifiers.install(None, instance);
         let write = StatusWrite::capture(to, None, installed, None, kind);
-        self.sync_replacement(write.reference, key, displaced, Some(from))?;
+        let pending = self.sync_status_write(write.reference, key, displaced, Some(from))?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(actor, to, None, key, Some(stacks));
-        self.finish_replacement(to, displaced)?;
+        self.settle_replacement(pending, None)?;
         self.notify_modifier_removed(from, key, actor)?;
         self.publish_write(action, write, WriteKind::Transfer, None)
     }
@@ -851,17 +843,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some(displaced))
     }
 
-    /// 先撤下失效的镜像，再传递新件。原持有者可能通过反向链接重新获得同一项加成。
-    /// 待更新名单属于本次写入，嵌套回调按各自写入后的状态结算。
-    fn sync_replacement(
+    /// 转移、同组互斥和全局换源都先撤下失效的镜像，再传递新件。
+    /// 原持有者可能通过反向链接重新获得同一项加成。
+    fn sync_status_write(
         &mut self,
         reference: state::ModifierRef,
         key: ModifierId,
         displaced: Option<RemovedModifier>,
         from: Option<UnitId>,
-    ) -> Result<(), String> {
+    ) -> Result<StatusBatch, String> {
         let recipient = reference.id().holder;
-        let mut hp = Entries::Empty;
+        if reference.id().summon.is_some() {
+            return Ok(StatusBatch::default());
+        }
+        let mut batch = StatusBatch::replacing(recipient, displaced);
         let old = from
             .map(|holder| (holder, key))
             .into_iter()
@@ -871,33 +866,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .definition
                 .is_some_and(ModifierDefinition::tracks_hp)
             {
-                hp.push(holder);
+                batch.hp.record_once(holder);
             }
-            self.update_shared_links(holder, id, &[], &mut hp);
+            self.update_shared_links(holder, id, &[], &mut batch.hp);
         }
-        if self.modifier_index[key]
-            .definition
-            .is_some_and(ModifierDefinition::tracks_hp)
-            && !hp.as_slice().contains(&recipient)
-        {
-            hp.push(recipient);
+        if let Some(definition) = self.modifier_index[key].definition {
+            if definition.tracks_hp() {
+                batch.hp.record_once(recipient);
+            }
+            // 全局叠层可沿用槽位并换源，拒收新来源的镜像也要先撤下旧来源。
+            if definition.stack_mode == StackMode::AddGlobal {
+                self.update_shared_links(recipient, key, &[], &mut batch.hp);
+            }
         }
         if self.has_status_links() {
-            self.transfer_status_links(reference, key, Some(&mut hp))?;
+            self.transfer_status_links(reference, key, &mut batch)?;
         }
-        self.sync_replacement_limits(hp.as_slice())
-    }
-
-    /// 保护回调前结清原件和已确定接收结果的镜像。传递结束时再结清剩余持有者。
-    pub(in crate::engine) fn sync_replacement_limits(
-        &mut self,
-        hp: &[UnitId],
-    ) -> Result<(), String> {
-        // 压轴施放者是初始阵容成员。反向投射只有一个目标，后续待判定的目标只能是忆灵。
-        if self.modifier_index.promotion.is_some() {
-            self.sync_banger_caps();
-        }
-        self.sync_modified_limits(hp.to_vec())
+        self.sync_status_batch(&mut batch)?;
+        Ok(batch)
     }
 
     #[cfg(feature = "diagnostics")]

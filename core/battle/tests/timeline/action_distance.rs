@@ -92,6 +92,56 @@ fn only_actual_delay_consumes_a_mark_and_permissions_apply_by_direction() {
 }
 
 #[test]
+fn delay_drops_speed_bonuses_before_scheduling_even_without_listeners() {
+    use battle_core::mechanics::attributes::Attribute;
+
+    for movement in [
+        distance(1.5),
+        Effect::Advance {
+            target: Target::SelfUnit,
+            fraction: -0.5,
+        },
+    ] {
+        for observe in [false, true] {
+            let mut s = scene();
+            let haste = timed_status(
+                &mut s,
+                "haste",
+                StatusKind::Buff,
+                3,
+                &[Property::RemoveOnDelay, Property::Bonus(Attribute::Speed)],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            let def = s
+                .mechanics
+                .modifier_definitions
+                .get_mut("cw/status/haste")
+                .unwrap();
+            def.properties[1].value = Expression::Constant { value: 100. };
+            begin(&mut s, vec![haste, movement.clone()]);
+            if observe {
+                s.mechanics.register_trigger(Trigger::new(
+                    HERO,
+                    BattleEvent::ModifierRemoved,
+                    vec![Effect::Energy {
+                        amount: 1.,
+                        target: Target::AllEnemies,
+                    }],
+                ));
+            }
+            let r = simulate(&s, 42).unwrap();
+            let hero = state(&r, HERO);
+            assert!(hero.modifiers.is_empty());
+            close(state(&r, UnitId(1)).energy, if observe { 1. } else { 0. });
+            // 剩余 15000 距离按撤销加速后的 100 速度走完。
+            assert_eq!((hero.speed, r.elapsed_av), (100., 150.));
+        }
+    }
+}
+
+#[test]
 fn a_delay_removes_old_instances_together_and_keeps_the_reapplied_mark() {
     use battle_core::modifiers::StackMode;
     let mark = ModifierKey::new("cw/status/mark");

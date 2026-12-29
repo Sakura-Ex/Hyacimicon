@@ -306,6 +306,86 @@ fn cyclic_speed_and_health_thresholds_report_the_dependency() {
     );
 }
 
+#[test]
+fn delay_uses_the_same_final_health_as_simultaneous_expiry() {
+    let hero = UnitId(0);
+    for reverse in [false, true] {
+        for observe in [false, true] {
+            let mut s = setup();
+            s.allies[0].stats.speed = 200.;
+            let slow = apply(&mut s, "slow", Property::Bonus(Speed), num(-100.));
+            let hp = bonus_with_refund(&mut s, Target::SelfUnit);
+            for id in ["slow", "hp"] {
+                s.mechanics
+                    .modifier_definitions
+                    .get_mut(id)
+                    .unwrap()
+                    .properties
+                    .push(PropertyChange {
+                        property: Property::RemoveOnDelay,
+                        value: num(1.),
+                    });
+            }
+            let mut effects = vec![slow, hp];
+            if reverse {
+                effects.reverse();
+            }
+            effects.extend([
+                speed_threshold(&mut s, Target::SelfUnit),
+                fill(),
+                Effect::SetActionDistance {
+                    target: Target::SelfUnit,
+                    fraction: num(1.5),
+                },
+            ]);
+            s.mechanics
+                .register_trigger(Trigger::new(hero, BattleEvent::BattleStart, effects));
+            if observe {
+                s.mechanics.register_trigger(Trigger::new(
+                    hero,
+                    BattleEvent::ModifierRemoved,
+                    vec![Effect::Energy {
+                        target: Target::AllEnemies,
+                        amount: 1.,
+                    }],
+                ));
+            }
+            let r = simulate(&s, 1).unwrap();
+            close(state(&r, UnitId(1)).energy, if observe { 2. } else { 0. });
+            let u = state(&r, hero);
+            assert_eq!(
+                (u.speed, u.max_hp, u.hp, u.energy),
+                (200., 1500., 1500., 5.)
+            );
+            close(r.elapsed_av, 75.);
+        }
+    }
+}
+
+#[test]
+fn group_replacement_uses_the_new_speed_before_capping_the_recipient() {
+    let mut s = setup();
+    s.allies[0].stats.speed = 200.;
+    let slow = apply(&mut s, "slow", Property::Bonus(Speed), num(-100.));
+    let old = bonus_with_refund(&mut s, Target::SelfUnit);
+    let new = apply(&mut s, "new", Property::Bonus(Speed), num(100.));
+    for id in ["hp", "new"] {
+        s.mechanics
+            .modifier_definitions
+            .get_mut(id)
+            .unwrap()
+            .stack_mode = StackMode::ReplaceGroup(1);
+    }
+    let fast = speed_threshold(&mut s, Target::SelfUnit);
+    s.allies[0].actions = vec![action("switch", vec![slow, fast, old, fill(), new])];
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, UnitId(0));
+    assert_eq!(
+        (u.speed, u.max_hp, u.hp, u.energy),
+        (200., 1500., 1500., 5.)
+    );
+}
+
 fn capped_health() -> Scenario {
     let mut s = setup();
     s.allies[0].initial_hp = 1000.0;
