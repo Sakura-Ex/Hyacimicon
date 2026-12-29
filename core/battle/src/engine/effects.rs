@@ -799,7 +799,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     EnemyPlacement::Last
                 };
-                self.summon_enemy(actor, None, position, inherit_hp, delay_ratio)?;
+                let inherit = EnemyInheritance {
+                    hp: inherit_hp,
+                    ..Default::default()
+                };
+                self.summon_enemy(actor, None, position, inherit, delay_ratio)?;
             }
             ShareHp { target } => {
                 let mut members = self.targets(actor, action, target)?;
@@ -809,14 +813,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 position,
                 inherit_hp,
                 delay_ratio,
-            } => self.summon_enemy(actor, None, position, inherit_hp, delay_ratio)?,
+            } => {
+                let inherit = EnemyInheritance {
+                    hp: inherit_hp,
+                    ..Default::default()
+                };
+                self.summon_enemy(actor, None, position, inherit, delay_ratio)?;
+            }
             SummonEnemyAt {
                 reserve,
                 position,
                 inherit_hp,
                 delay_ratio,
             } => {
-                self.summon_enemy(actor, Some(reserve), position, inherit_hp, delay_ratio)?;
+                let inherit = EnemyInheritance {
+                    hp: inherit_hp,
+                    ..Default::default()
+                };
+                self.summon_enemy(actor, Some(reserve), position, inherit, delay_ratio)?;
+            }
+            SummonEnemyWith {
+                reserve,
+                position,
+                inherit,
+                delay_ratio,
+                ref on_created,
+            } => {
+                if let Some(child) =
+                    self.summon_enemy(actor, reserve, position, inherit, delay_ratio)?
+                {
+                    self.apply_to_context_target(actor, action, child, 1, on_created)?;
+                }
             }
             SummonMemosprite { id } => self.summon_memosprite(actor, id, None)?,
             SummonMemospriteAtHp { id, fraction } => {

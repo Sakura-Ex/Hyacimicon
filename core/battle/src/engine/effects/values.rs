@@ -190,6 +190,17 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 let a = self.condition_unit(actor, left, "left unit")?;
                 a.is_some() && a == self.condition_unit(actor, right, "right unit")?
             }
+            EnemySummonedBy { summon, summoner } => {
+                let Some(owner) = self.condition_unit(actor, summoner, "enemy summoner")? else {
+                    return Ok(false);
+                };
+                // 建场时已校验召唤者是同波普通敌人，重召只改变部下的运行时编号。
+                self.condition_unit(actor, summon, "summoned enemy")?
+                    .is_some_and(|child| {
+                        self.rules().enemy_reserves.get(&self.rule_id(child))
+                            == Some(&self.rule_id(owner))
+                    })
+            }
             IsCharacter { target } => self
                 .condition_unit(actor, target, "character")?
                 .is_some_and(|i| self.is_participating_character(i)),

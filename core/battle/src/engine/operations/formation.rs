@@ -778,7 +778,6 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
                 .iter()
                 .flat_map(|b| &b.conditions)
                 .any(|c| matches!(c, AutoTargetCheck::Neighbors(_)));
-        let weaknesses = &state.rules().natural_weaknesses;
         // 权重全零时仍要逐个中心计算独立加分。
         self.best_center(forced, preferred, prefer_lowest_hp, |ids, i, lowest| {
             let unit = &state.units[i];
@@ -789,9 +788,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
             };
             let rank = state.enemy_rank(i);
             // 计算生命、强度和弱点击破的基础分，完整分值由 best_blast 汇总。
-            let natural = weaknesses
-                .get(&unit.spec.rule_id)
-                .map_or(&[][..], Vec::as_slice);
+            let natural = state.natural_weaknesses(i).unwrap_or_default();
             let matches = state.matches_weakness(i, element, natural);
             let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
             // 单攻权重只缩放生命曲线，强度和弱点种类加分由各自的公式决定。

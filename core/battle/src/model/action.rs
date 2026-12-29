@@ -291,6 +291,18 @@ pub enum EnemyTargetSelection {
     RandomUniform,
 }
 
+/// 敌方增援入场时从召唤者读取的项目。默认使用预留单位自己的配置。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
+pub struct EnemyInheritance {
+    /// 同时复制当前生命和生命上限。共享生命的部位按主体生命池同步。
+    pub hp: bool,
+    /// 用召唤者的自然弱点替换本次入场的自然弱点。召唤者须有明确的弱点表，允许为空。
+    /// 临时植入、隐藏弱点、全弱点状态和元素抗性仍由各单位独立维护。
+    pub natural_weaknesses: bool,
+}
+
 /// 召唤单位相对当前在场队列的插入点。每次入场后重排，下一项读取更新后的阵位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -575,6 +587,21 @@ pub enum Effect {
         inherit_hp: bool,
         /// 初始行动距离与标准距离之比，须为非负有限数。
         delay_ratio: f64,
+    },
+    /// 召唤敌人并按顺序对本次新实例执行创建效果。满员或预留位被占用时跳过整个节点。
+    /// 完成继承、布阵和 [`BattleEvent::EnemyEntered`] 后，[`Target::ContextTarget`] 指向新实例，
+    /// [`Target::SelfUnit`] 仍指向召唤者。子效果结束后恢复外层目标。
+    SummonEnemyWith {
+        /// 指定 [`Self::SummonEnemyAt`] 的零基预留编号，或用 `None` 选择首个空闲声明。
+        reserve: Option<usize>,
+        /// 相对当前队列的插入点。
+        position: EnemyPlacement,
+        /// 在入场事件前确定本次继承的项目。
+        inherit: EnemyInheritance,
+        /// 初始行动距离与标准距离之比，须为非负有限数。
+        delay_ratio: f64,
+        /// 每次召唤成功执行一次，空列表适用于仅需要继承的情形。
+        on_created: Vec<Effect>,
     },
     /// 主人召唤指定忆灵。该忆灵仍在场时保留当前实例的状态。
     SummonMemosprite { id: UnitId },
@@ -1596,6 +1623,14 @@ pub enum Condition {
     IsSprite { target: Target },
     /// 对比当前事件来源与绑定目标。独立轴没有单位实例时返回假。
     SameUnit { left: Target, right: Target },
+    /// 两个绑定的存活单位具有 [`Mechanics::enemy_reserves`] 登记的直接召唤关系。
+    /// 重召实例沿用原声明。可配合 [`Effect::WithFilteredTargets`] 逐个筛选部下。
+    EnemySummonedBy {
+        /// 被召唤的敌人。
+        summon: Target,
+        /// 直接召唤者。
+        summoner: Target,
+    },
     /// 目标是已登记的阵容角色。
     IsCharacter { target: Target },
     /// 匹配规则角色编号。
@@ -2035,6 +2070,10 @@ impl Effect {
         use Effect::*;
         let (first, second): (&[Self], &[Self]) = match self {
             WithTargets { effects, .. }
+            | SummonEnemyWith {
+                on_created: effects,
+                ..
+            }
             | ChoosePartyMember { effects }
             | DynamicChance { effects, .. }
             | Chance { effects, .. }

@@ -611,7 +611,9 @@ impl EnemyTargets {
                     }
                     continue;
                 }
-                Effect::ForEachAttackTarget { .. } | Effect::ChoosePartyMember { .. } => Aim::Other,
+                Effect::ForEachAttackTarget { .. }
+                | Effect::ChoosePartyMember { .. }
+                | Effect::SummonEnemyWith { .. } => Aim::Other,
                 Effect::RetargetAttackRandom {
                     effects,
                     empty_effects,

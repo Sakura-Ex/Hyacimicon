@@ -400,11 +400,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         requested: Option<usize>,
         position: EnemyPlacement,
-        inherit: bool,
+        inherit: EnemyInheritance,
         delay: f64,
-    ) -> Result<(), String> {
+    ) -> Result<Option<UnitId>, String> {
         let Some(spec) = self.enemy_reserve(actor, usize::MAX, requested)? else {
-            return Ok(());
+            return Ok(None);
         };
         let distance = DISTANCE * delay;
         if !distance.is_finite() || delay < 0. {
@@ -469,9 +469,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or("missing initial enemy reserve actions")?;
         let mut unit =
             CombatUnit::with_actions(spec, false, enemy_position(slot), rules, actions.clone());
+        if inherit.natural_weaknesses {
+            if self.natural_weaknesses(actor).is_none() {
+                return Err(format!("missing natural weaknesses for summoner {actor}"));
+            }
+            unit.natural_weakness_source = owner.natural_weakness_source;
+        }
         if rules.shared_hp_reserves.contains(&spec.id) {
             unit.hp_owner = Some(self.hp_recipient(actor));
-        } else if inherit {
+        } else if inherit.hp {
             unit.hp_basis = owner.health.max_hp;
             unit.health.initial_max_hp = owner.health.max_hp;
             unit.hp = owner.hp;
@@ -488,7 +494,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.place_enemies(group, lineup);
         #[cfg(feature = "diagnostics")]
         self.record_enemy_entry(id);
-        self.dispatch(BattleEvent::EnemyEntered, Some(id), None)
+        self.dispatch(BattleEvent::EnemyEntered, Some(id), None)?;
+        Ok(Some(id))
     }
     /// 后续波次和队列补位沿用建场时为该敌人分配的实例。
     pub(in crate::engine) fn spawn_enemy(
