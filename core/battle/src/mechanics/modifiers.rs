@@ -1070,10 +1070,19 @@ pub(crate) struct ActiveHealing {
     pub trigger: HealingTrigger,
 }
 
+/// 回合开始时登记待结算的治疗。刷新会清除登记，只有轮到的实例才扣减寿命。
+#[derive(Clone, Copy, Default)]
+pub(crate) enum TurnHealingPhase {
+    #[default]
+    Idle,
+    Pending,
+    Resolved,
+}
+
 /// 受击次数独立于剩余回合。自然回合开始后新挂的持续治疗从下回合才开始扣减寿命。
 #[derive(Clone, Copy)]
 pub(crate) enum HealingTrigger {
-    Turn { ticked: bool },
+    Turn { phase: TurnHealingPhase },
     Hit,
     LimitedHit { remaining: u8, full_hp_energy: u8 },
 }
@@ -1769,7 +1778,9 @@ impl<'a> ModifierBook<'a> {
                     && m.healing
                         .as_mut()
                         .is_none_or(|heal| match &mut heal.trigger {
-                            HealingTrigger::Turn { ticked } => std::mem::take(ticked),
+                            HealingTrigger::Turn { phase } => {
+                                matches!(std::mem::take(phase), TurnHealingPhase::Resolved)
+                            }
                             HealingTrigger::Hit | HealingTrigger::LimitedHit { .. } => true,
                         })
                     && m.step_lifetime()

@@ -13,6 +13,9 @@ pub(in crate::engine) enum DotTick {
         nonlethal: bool,
     },
     Periodic {
+        reference: state::DotRef,
+        applied: Option<state::ModifierRef>,
+        natural: bool,
         stacks: u32,
         multiplier: f64,
         burn: bool,
@@ -278,6 +281,7 @@ impl<F: DamageFormula> State<'_, F> {
                 stacks,
                 multiplier,
                 burn,
+                ..
             } => (f64::from(stacks), multiplier, burn),
             _ => {
                 let preview = if matches!(tick, DotTick::Attack(_)) {
@@ -338,6 +342,21 @@ impl<F: DamageFormula> State<'_, F> {
             || interrupted(self)
         {
             return Ok(());
+        }
+        // 最后的命中预览仍可撤销原件。确认后再登记自然扣次，命中回调中新挂的实例不继承。
+        if let DotTick::Periodic {
+            reference,
+            applied,
+            natural,
+            ..
+        } = tick
+        {
+            let Some((active, ..)) = reference.active_dot(self, applied) else {
+                return Ok(());
+            };
+            if natural {
+                active.ticked = true;
+            }
         }
         self.with_damage_context(
             state::DamageContext::new(Some(dot.element), AttackType::Dot),
@@ -465,11 +484,11 @@ impl<F: DamageFormula> State<'_, F> {
             let Some((dot, stacks, burn)) = reference.active_dot(self, applied) else {
                 continue;
             };
-            if natural {
-                dot.ticked = true;
-            }
             let dot = dot.snapshot.clone();
             let tick = DotTick::Periodic {
+                reference,
+                applied,
+                natural,
                 stacks,
                 multiplier: ratio,
                 burn,

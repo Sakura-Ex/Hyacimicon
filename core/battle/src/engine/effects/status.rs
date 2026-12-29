@@ -365,7 +365,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if !definition.has_periodic_lifetime() {
                         return Err(format!("invalid periodic healing definition {id}"));
                     }
-                    HealingTrigger::Turn { ticked: false }
+                    HealingTrigger::Turn {
+                        phase: Default::default(),
+                    }
                 }
                 Property::HealingOnHit => HealingTrigger::Hit,
                 Property::LimitedHealingOnHit { hits: 0, .. } => {

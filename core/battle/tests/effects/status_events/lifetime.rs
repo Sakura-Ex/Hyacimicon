@@ -193,6 +193,7 @@ fn replacing_the_original_in_a_callback_preserves_the_new_damage_and_clock() {
         BattleEvent::BuffApplied,
         BattleEvent::BeforeDotDamage,
         BattleEvent::BeforeDamage,
+        BattleEvent::BeforeDotHit,
         BattleEvent::DamageResolved,
     ] {
         let (mut s, first) = setup(
@@ -265,6 +266,76 @@ fn periodic_healing_uses_only_the_new_stacks_and_leaves_hit_healing_idle() {
         assert_eq!(holder.modifiers.len(), 1);
         assert_eq!(holder.modifiers[0].remaining_ticks, Some(3));
     }
+}
+
+#[test]
+fn interrupted_turn_heals_charge_only_the_executed_instance() {
+    for revive in [false, true] {
+        let (mut s, _) = setup(StackMode::Independent, &[Property::PeriodicHealing]);
+        s.allies[0].initial_hp = 500.;
+        s.allies[0].revival = revive.then_some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let regen = |stacks| Effect::AddModifier {
+            id: ID.into(),
+            target: Target::SelfUnit,
+            stacks: number(stacks),
+        };
+        s.mechanics.register_trigger(Trigger::new(
+            SOURCE,
+            BattleEvent::BattleStart,
+            vec![regen(1.), regen(2.)],
+        ));
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(SOURCE, BattleEvent::Heal, vec![Effect::ForceDefeatSelf])
+        });
+        let result = simulate(&s, 1).unwrap();
+        let holder = state(&result, SOURCE);
+        // 首跳的回调中断了旧生命的队列。立即复活也要等下个自然回合才轮到第二项。
+        close(holder.hp, if revive { 500. } else { 0. });
+        let ticks: Vec<_> = holder.modifiers.iter().map(|m| m.remaining_ticks).collect();
+        assert_eq!(ticks, [Some(2), Some(3)]);
+    }
+}
+
+#[test]
+fn refreshing_a_pending_heal_on_the_same_installation_waits_for_next_turn() {
+    let (mut s, regen) = setup(StackMode::AddBySource, &[Property::PeriodicHealing]);
+    s.waves[0][0].stats.speed = 90.;
+    s.waves[0][0].initial_hp = 500.;
+    s.max_actions = 2;
+    let first = timed_status(
+        &mut s,
+        "first",
+        StatusKind::Buff,
+        3,
+        &[Property::PeriodicHealing],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/first")
+        .unwrap()
+        .lifetime
+        .as_mut()
+        .unwrap()
+        .event = BattleEvent::NormalTurnStartEnd;
+    s.allies[0].actions[0].effects = vec![first, regen.clone()];
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(SOURCE, BattleEvent::Heal, vec![regen])
+    });
+    let result = simulate(&s, 1).unwrap();
+    let holder = state(&result, HOLDER);
+    close(holder.hp, 501.);
+    assert_eq!(holder.modifiers[0].remaining_ticks, Some(2));
+    assert_eq!(holder.modifiers[1].stacks, 2);
+    assert_eq!(holder.modifiers[1].remaining_ticks, Some(3));
 }
 
 #[test]

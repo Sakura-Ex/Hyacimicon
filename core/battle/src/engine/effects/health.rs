@@ -540,31 +540,36 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn resolve_active_healing(&mut self, recipient: UnitId, on_hit: bool) -> Result<(), String> {
+        use crate::modifiers::TurnHealingPhase;
         use HealingTrigger::{Hit, LimitedHit, Turn};
 
+        let life = self.damage_life(recipient);
         let mut marks: Entries<_> = Entries::Empty;
         for m in &mut self.units[recipient].modifiers.instances {
             let Some(heal) = &mut m.healing else { continue };
             match &mut heal.trigger {
-                Turn { ticked } if !on_hit => *ticked = true,
+                Turn { phase } if !on_hit => *phase = TurnHealingPhase::Pending,
                 Hit | LimitedHit { .. } if on_hit => {}
                 _ => continue,
             }
             marks.push(state::ModifierRef::capture(recipient, None, m));
         }
         for &reference in &marks {
-            let unit = &mut self.units[recipient];
-            if !unit.alive() {
+            if !self.units[recipient].alive() || !life.same_life(self) {
                 break;
             }
-            // 同源独立实例各有一份快照。移除后重施会换序号，同序号刷新则要复查计时标记。
+            // 同源独立实例各有一份快照。重挂会换序号，同序号刷新会取消本轮登记。
             let Some(m) = reference.get_mut(self) else {
                 continue;
             };
             let Some(heal) = &mut m.healing else { continue };
             let (snapshot, last_hit) = match &mut heal.trigger {
-                Turn { ticked: true } => (heal.snapshot.stacked(m.state.stacks), false),
-                Turn { ticked: false } => continue,
+                Turn { phase } if matches!(phase, TurnHealingPhase::Pending) => {
+                    // 治疗回调可能刷新或替换本实例，先在原件上确认本次结算。
+                    *phase = TurnHealingPhase::Resolved;
+                    (heal.snapshot.stacked(m.state.stacks), false)
+                }
+                Turn { .. } => continue,
                 Hit => (heal.snapshot, false),
                 LimitedHit { remaining, .. } => {
                     // 回调可以嵌套受击。先扣次，让内层跳过已经耗尽但尚未移除的实例。

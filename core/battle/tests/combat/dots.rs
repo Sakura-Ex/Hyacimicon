@@ -770,6 +770,80 @@ fn independent_base_dots_keep_each_amount_through_detonation_and_expire() {
     assert!(state(&r, UnitId(3)).modifiers.is_empty());
 }
 
+fn first_natural_burn(from_break: bool) -> Scenario {
+    let mut s = break_scene(Fire);
+    // 只施加一种灼烧，去掉主动引爆。首次自然回合分别在 100 和击破推迟后的 125。
+    let effects = &mut s.allies[0].actions[0].effects;
+    *effects = vec![effects.remove(usize::from(from_break))];
+    s.max_av = 130.;
+    s
+}
+
+#[test]
+fn natural_burn_consumes_a_tick_only_after_the_last_damage_preview() {
+    for (from_break, id) in [(false, "fire"), (true, "break/burn")] {
+        for (event, expected) in [
+            (BattleEvent::BeforeDamage, 2),
+            (BattleEvent::BeforeDotHit, 2),
+            (BattleEvent::DamageResolved, 1),
+        ] {
+            let mut s = first_natural_burn(from_break);
+            s.waves[0][0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+            s.mechanics.register_trigger(Trigger {
+                action: Some(id.into()),
+                uses: 1,
+                ..Trigger::new(
+                    UnitId(0),
+                    event,
+                    vec![Effect::TrueDamage {
+                        target: Target::EventTarget,
+                        amount: Expression::Constant { value: 1500. },
+                    }],
+                )
+            });
+            let result = simulate(&s, 1).unwrap();
+            let victim = state(&result, UnitId(1));
+            close(victim.hp, 500.);
+            assert_eq!(
+                victim.modifiers[0].remaining_ticks,
+                Some(expected),
+                "{id} {event:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn replacing_burn_in_the_last_preview_cancels_the_old_hit() {
+    for from_break in [false, true] {
+        let mut s = first_natural_burn(from_break);
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                UnitId(0),
+                BattleEvent::BeforeDotHit,
+                vec![
+                    Effect::RemoveDots {
+                        target: Target::EventTarget,
+                    },
+                    apply("fire"),
+                ],
+            )
+        });
+        let result = simulate(&s, 1).unwrap();
+        let victim = state(&result, UnitId(1));
+        // 击破时已经结算 200 点初始伤害，新挂的技能灼烧保留全部寿命。
+        close(victim.hp, if from_break { 800. } else { 1000. });
+        assert_eq!(victim.modifiers.len(), 1);
+        assert_eq!(victim.modifiers[0].id, "fire");
+        assert_eq!(victim.modifiers[0].remaining_ticks, Some(2));
+    }
+}
+
 #[test]
 fn before_dot_revive_cancels_the_pending_hit() {
     let mut s = scene();

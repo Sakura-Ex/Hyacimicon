@@ -788,15 +788,16 @@ impl<F: DamageFormula> State<'_, F> {
                 stacks = updated.stacks;
                 tick = current;
             }
-            if detonation.is_none() {
-                tick.ticked = true;
-            }
             let element = tick.element;
-            let per_stack = tick.per_stack;
-            let base_break_effect = tick.base_break_effect;
             if element == Element::Imaginary {
+                // 禁锢没有伤害命中，轮到该实例就完成本次自然结算。
+                if detonation.is_none() {
+                    tick.ticked = true;
+                }
                 continue;
             }
+            let per_stack = tick.per_stack;
+            let base_break_effect = tick.base_break_effect;
             let id = self.modifier_index[key].name;
             let recheck =
                 element.supports_dot() && self.listeners.observes(BattleEvent::BeforeDamage);
@@ -826,6 +827,13 @@ impl<F: DamageFormula> State<'_, F> {
                 && !self.before_dot_hit(actor.into(), victim, id.into(), None)?
             {
                 break;
+            }
+            // 两个命中前回调都可能更换实例。引爆保留原有的自然计时标记。
+            let Some((_, tick)) = active_tick(self, reference) else {
+                continue;
+            };
+            if detonation.is_none() {
+                tick.ticked = true;
             }
             self.reveal_weakness(victim, element);
             let origin = if element.supports_dot() {
