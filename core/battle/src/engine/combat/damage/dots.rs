@@ -15,6 +15,13 @@ pub(in crate::engine) enum DotTick {
     },
 }
 
+/// 自然回合结算、按属性引爆和随机引爆互斥。仅随机引爆需要抽取来源。
+pub(in crate::engine) enum DotTrigger<'a> {
+    TurnStart,
+    Detonate(f64, Option<Element>),
+    Random(UnitId, EffectOrigin<'a>, u32),
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
     pub(super) fn team_dot_bonus(&self, actor: UnitId) -> Result<f64, String> {
@@ -252,25 +259,6 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
-    pub(in crate::engine) fn detonate_random(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        victim: UnitId,
-        count: u32,
-    ) -> Result<(), String> {
-        self.resolve_dot_selection(victim, Some((1., None)), Some((actor, action, count)))
-    }
-
-    pub(in crate::engine) fn resolve_dots(
-        &mut self,
-        victim: UnitId,
-        detonation: Option<(f64, Option<Element>)>,
-    ) -> Result<(), String> {
-        self.resolve_dot_selection(victim, detonation, None)
-    }
-
     /// 将状态持有者设为事件目标，分派结束后恢复外层攻击的目标上下文。
     pub(in crate::engine) fn before_periodic_damage(
         &mut self,
@@ -292,14 +280,18 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    fn resolve_dot_selection(
+    /// 在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
+    pub(in crate::engine) fn resolve_dots(
         &mut self,
         victim: UnitId,
-        detonation: Option<(f64, Option<Element>)>,
-        sample: Option<(UnitId, EffectOrigin<'_>, u32)>,
+        trigger: DotTrigger<'_>,
     ) -> Result<(), String> {
         let life = self.damage_life(victim);
-        let (ratio, filter) = detonation.unwrap_or((1., None));
+        let natural = matches!(trigger, DotTrigger::TurnStart);
+        let (ratio, filter) = match trigger {
+            DotTrigger::Detonate(ratio, element) => (ratio, element),
+            _ => (1., None),
+        };
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
         for m in &self.units[victim].modifiers.instances {
@@ -308,12 +300,12 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if let Some(dot) = &m.dot {
                 scheduled.push((m.state.id, dot.serial));
-            } else if let (Some(_), Some(tick)) = (detonation, &m.break_tick) {
+            } else if let (false, Some(tick)) = (natural, &m.break_tick) {
                 breaks.push(tick.serial);
             }
         }
         // 先确定子集，再沿用技能、击破的结算顺序。全部入选时保留随机流。
-        if let Some((actor, action, count)) = sample {
+        if let DotTrigger::Random(actor, action, count) = trigger {
             let total = scheduled.len() + breaks.len();
             if count == 0 {
                 return Ok(());
@@ -337,7 +329,7 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(());
             }
             for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
-                if event == BattleEvent::BeforeDotDamage && detonation.is_some() {
+                if event == BattleEvent::BeforeDotDamage && !natural {
                     continue;
                 }
                 let modifiers = &self.units[victim].modifiers;
@@ -370,7 +362,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let dot = dot.clone();
             let instance = &mut self.units[victim].modifiers.instances[position];
-            if detonation.is_none() {
+            if natural {
                 if let Some(dot) = &mut instance.dot {
                     dot.ticked = true;
                 }

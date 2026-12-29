@@ -150,7 +150,7 @@ impl<F: DamageFormula> State<'_, F> {
             });
         }
         if let Some(slot) = remaining_slot {
-            self.store_timer(owner, slot, remaining_av);
+            self.store_slot(owner, owner, slot, remaining_av);
         }
         Ok(())
     }

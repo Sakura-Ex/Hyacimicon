@@ -4,7 +4,7 @@ mod formula;
 mod toughness;
 
 use super::{AttackType, FinalFormulaType, Target};
-pub(super) use damage::{DamageBatch, DamageLife, DamageOrigin, DotTick};
+pub(super) use damage::{DamageBatch, DamageLife, DamageOrigin, DotTick, DotTrigger};
 
 /// 主动持续伤害和普通攻击预览下一击，附伤、周期结算和击破保留当前序号。
 #[derive(Clone, Copy)]

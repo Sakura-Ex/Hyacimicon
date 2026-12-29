@@ -40,7 +40,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.state.control_turn_start(actor)?;
             if self.state.listeners.observes(end) {
                 self.state.tick_healing(actor)?;
-                self.state.resolve_dots(actor, None)?;
+                self.state
+                    .resolve_dots(actor, combat::DotTrigger::TurnStart)?;
                 frozen = self.state.tick_breaks(actor)?;
             }
         }

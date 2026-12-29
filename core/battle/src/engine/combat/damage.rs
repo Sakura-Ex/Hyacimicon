@@ -5,7 +5,7 @@ use crate::model::AttackShareRecipient;
 mod dots;
 mod hit;
 mod segment;
-pub(in crate::engine) use dots::DotTick;
+pub(in crate::engine) use dots::{DotTick, DotTrigger};
 pub(in crate::engine) use segment::DamageBatch;
 
 impl AttackType {

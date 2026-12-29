@@ -90,13 +90,7 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(());
             }
             state.with_target_scope(recipient, frame, |state| {
-                state.add_modifier(
-                    actor,
-                    action,
-                    id,
-                    &crate::expression::Expression::Constant { value: 1. },
-                    Target::ContextTarget,
-                )
+                state.add_modifier(actor, action, id, ONE_STACK, Target::ContextTarget)
             })
         })?;
         // after 直接写入状态。没有状态监听器时也要在下一次选人前更新排期。

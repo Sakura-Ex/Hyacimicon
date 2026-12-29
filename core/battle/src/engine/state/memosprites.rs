@@ -340,16 +340,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|owner| self.units[*owner].alive())
     }
 
-    pub(in crate::engine) fn summon_memosprite(
-        &mut self,
-        owner: UnitId,
-        id: UnitId,
-    ) -> Result<(), String> {
-        self.summon_memosprite_at_hp(owner, id, None)
-    }
-
     /// 先继承生命上限，再应用召唤时的生命比例，避免入场引发额外的耗血或治疗。
-    pub(in crate::engine) fn summon_memosprite_at_hp(
+    pub(in crate::engine) fn summon_memosprite(
         &mut self,
         owner: UnitId,
         id: UnitId,

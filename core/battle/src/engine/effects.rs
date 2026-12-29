@@ -18,10 +18,13 @@ mod values;
 mod weakness;
 pub(super) use events::Source;
 
-use super::combat::{DamageRoll, DamageSequence};
+use super::combat::{DamageRoll, DamageSequence, DotTrigger};
 use super::operations::Targets;
 use super::*;
 use hits::ElationHit;
+
+const ONE_STACK: &crate::expression::Expression =
+    &crate::expression::Expression::Constant { value: 1. };
 
 impl<'a, F: DamageFormula> State<'a, F> {
     fn deploy_single_use_summon(
@@ -398,7 +401,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 owner,
                 state.modifier_index[key].name.into(),
                 key,
-                &crate::expression::Expression::Constant { value: 1. },
+                ONE_STACK,
                 target,
             )
         })
@@ -635,13 +638,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     self.banger(actor)
                 };
-                self.elation_hit(
-                    actor,
-                    action,
-                    element,
-                    ElationHit::Additional { ratio, points },
-                    target,
-                )?;
+                let hit = ElationHit::Additional { ratio, points };
+                self.elation_hit(actor, action, element, hit, target)?;
             }
             SplitElationDamage { element, ratio } => {
                 check_nonnegative(ratio, "invalid split elation ratio")?;
@@ -795,33 +793,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 self.summon_enemy(actor, Some(reserve), position, inherit_hp, delay_ratio)?;
             }
-            SummonMemosprite { ref id } => self.summon_memosprite(actor, *id)?,
-            SummonMemospriteAtHp { ref id, fraction } => {
-                self.summon_memosprite_at_hp(actor, *id, Some(fraction))?;
+            SummonMemosprite { id } => self.summon_memosprite(actor, id, None)?,
+            SummonMemospriteAtHp { id, fraction } => {
+                self.summon_memosprite(actor, id, Some(fraction))?
             }
-            DismissMemosprite { ref id } => self.dismiss_memosprite(actor, *id)?,
+            DismissMemosprite { id } => self.dismiss_memosprite(actor, id)?,
             RandomInteger { ref key, min, max } => {
                 let value = f64::from(self.draw_effect_integer(actor, action, min, max)?);
-                self.set_dynamic_value(
-                    actor,
-                    action,
-                    key,
-                    &crate::expression::Expression::Constant { value },
-                    Target::SelfUnit,
-                )?;
+                let roll = crate::expression::Expression::Constant { value };
+                self.set_dynamic_value(actor, action, key, &roll, Target::SelfUnit)?;
             }
             DynamicChance {
                 ref probability,
                 ref effects,
             } => {
                 let rate = self.effect_value(actor, action, probability)?.clamp(0., 1.);
-                if self.check_chance(
-                    actor,
-                    action,
-                    actor,
-                    crate::model::Chance::Fixed(rate),
-                    false,
-                )? {
+                let chance = crate::model::Chance::Fixed(rate);
+                if self.check_chance(actor, action, actor, chance, false)? {
                     self.apply_effects(actor, action, effects)?;
                 }
             }
@@ -937,16 +925,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 check_nonnegative(crit_damage, "invalid critical additional damage")?;
                 self.with_damage_element(actor, action, element, AttackType::Pursued, |state| {
                     let base = finite(state.scale(actor, Scale::Attack)? * ratio, "base damage")?;
-                    state.damage_hits(
-                        actor,
-                        action,
-                        base,
-                        DamageRoll::Critical(crit_damage),
-                        DamageSequence::Additional {
-                            target: Target::ContextTarget,
-                            counts_as_hit: false,
-                        },
-                    )
+                    let roll = DamageRoll::Critical(crit_damage);
+                    let hit = DamageSequence::Additional {
+                        target: Target::ContextTarget,
+                        counts_as_hit: false,
+                    };
+                    state.damage_hits(actor, action, base, roll, hit)
                 })?;
             }
             DerivedDamage {
@@ -1027,16 +1011,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             };
                             finite(value * ratio + flat, "base damage")?
                         };
-                        state.damage_hits(
-                            actor,
-                            action,
-                            base,
-                            DamageRoll::Normal { can_crit },
-                            DamageSequence::Additional {
-                                target,
-                                counts_as_hit,
-                            },
-                        )
+                        let roll = DamageRoll::Normal { can_crit };
+                        let hit = DamageSequence::Additional {
+                            target,
+                            counts_as_hit,
+                        };
+                        state.damage_hits(actor, action, base, roll, hit)
                     })
                 })?;
             }
@@ -1046,20 +1026,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 if self.ensure_attack(actor, action)? {
+                    let attack = DamageSequence::Attack(target, 1);
                     self.with_damage_element(
                         actor,
                         action,
                         element,
                         AttackType::Pursued,
-                        |state| {
-                            state.damage_hits(
-                                actor,
-                                action,
-                                amount,
-                                DamageRoll::Base,
-                                DamageSequence::Attack(target, 1),
-                            )
-                        },
+                        |state| state.damage_hits(actor, action, amount, DamageRoll::Base, attack),
                     )?;
                 }
             }
@@ -1083,9 +1056,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 ..
             } => {
-                let formula = match effect {
-                    FormulaDamage { final_formula, .. } => *final_formula,
-                    _ => FinalFormulaType::Default,
+                let (formula, nonlethal) = match *effect {
+                    FormulaDamage {
+                        final_formula,
+                        nonlethal,
+                        ..
+                    } => (final_formula, nonlethal),
+                    _ => (FinalFormulaType::Default, false),
                 };
                 hits::validate_elemental_attack(attack_type)?;
                 if !self.ensure_attack(actor, action)? {
@@ -1096,19 +1073,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .damage_coefficients(actor, ratio, flat)?;
                 let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
                 let element = self.resolve_hit_element(actor, actor, action, element)?;
+                let roll = DamageRoll::formula(formula, can_crit);
+                let sequence = if nonlethal {
+                    DamageSequence::Nonlethal(target)
+                } else {
+                    DamageSequence::Attack(target, 1)
+                };
                 self.with_damage_element(actor, action, element, attack_type, |state| {
-                    state.damage_hits(
-                        actor,
-                        action,
-                        base,
-                        DamageRoll::formula(formula, can_crit),
-                        match effect {
-                            FormulaDamage {
-                                nonlethal: true, ..
-                            } => DamageSequence::Nonlethal(target),
-                            _ => DamageSequence::Attack(target, 1),
-                        },
-                    )
+                    state.damage_hits(actor, action, base, roll, sequence)
                 })?;
             }
             DynamicDamage {
@@ -1335,13 +1307,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref id,
                 ref stacks,
                 target,
-            } => self.add_modifier(
-                actor,
-                action,
-                self.modifier_index.required(id)?,
-                stacks,
-                target,
-            )?,
+            } => {
+                let key = self.modifier_index.required(id)?;
+                self.add_modifier(actor, action, key, stacks, target)?;
+            }
             AddModifierStacks {
                 ref id,
                 amount,
@@ -1483,13 +1452,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
-                self.damage_hits(
-                    actor,
-                    action,
-                    base,
-                    DamageRoll::Normal { can_crit },
-                    DamageSequence::Attack(target, hits),
-                )?;
+                let roll = DamageRoll::Normal { can_crit };
+                let sequence = DamageSequence::Attack(target, hits);
+                self.damage_hits(actor, action, base, roll, sequence)?;
             }
             ResetHpLoss { target } => {
                 for recipient in self.targets(actor, action, target)? {
@@ -1784,7 +1749,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             DetonateRandom { count, target } => {
                 self.for_each_effect_target(actor, action, target, |state, victim| {
-                    state.detonate_random(actor, action, victim, count)
+                    state.resolve_dots(victim, DotTrigger::Random(actor, action, count))
                 })?;
             }
             Detonate {
@@ -1795,7 +1760,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 check_nonnegative(ratio, "invalid detonation ratio")?;
                 if ratio > 0. {
                     self.for_each_effect_target(actor, action, target, |state, victim| {
-                        state.resolve_dots(victim, Some((ratio, element)))
+                        state.resolve_dots(victim, DotTrigger::Detonate(ratio, element))
                     })?;
                 }
             }
@@ -1855,13 +1820,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 ignore_lock,
             } => {
-                self.reduce_toughness(
-                    actor,
-                    action,
-                    0.,
-                    target,
-                    Reduction::Forced { ignore_lock },
-                )?;
+                let mode = Reduction::Forced { ignore_lock };
+                self.reduce_toughness(actor, action, 0., target, mode)?;
             }
             AdditionalBreakDamage {
                 element,
@@ -1956,13 +1916,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     amount,
                     "imaginary toughness damage must be finite and non-negative",
                 )?;
-                self.reduce_toughness(
-                    actor,
-                    action,
-                    amount,
-                    target,
-                    Reduction::Imaginary(break_damage),
-                )?;
+                let mode = Reduction::Imaginary(break_damage);
+                self.reduce_toughness(actor, action, amount, target, mode)?;
             }
             PrepareSkill { .. } => {
                 return Err("prepare_skill must be the first effect of a turn skill".into());

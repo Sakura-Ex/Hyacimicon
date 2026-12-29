@@ -52,7 +52,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         Ok(self.targets(actor, id.into(), target)?.next())
     }
     fn summon(&mut self, owner: UnitId, id: UnitId) -> Result<(), String> {
-        self.summon_memosprite(owner, id)
+        self.summon_memosprite(owner, id, None)
     }
     fn advance(&mut self, i: UnitId) {
         if !self.accepts_advance(i) {

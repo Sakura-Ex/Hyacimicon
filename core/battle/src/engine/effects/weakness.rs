@@ -76,13 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
             .flatten()
             .find(|&(upper, _)| draw <= upper)
             .ok_or("missing implant selection")?;
-        self.add_modifier(
-            actor,
-            action,
-            key,
-            &crate::expression::Expression::Constant { value: 1. },
-            target,
-        )
+        self.add_modifier(actor, action, key, ONE_STACK, target)
     }
 
     /// 合并给定的自然弱点、实时植入与全属性覆盖。选敌可传空切片，削韧先校验必需输入。

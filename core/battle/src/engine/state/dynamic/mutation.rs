@@ -38,7 +38,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 普通写入经校验后到达此处。计时条自身可直接更新已绑定的剩余行动值。
-    fn store_slot(
+    pub(in crate::engine) fn store_slot(
         &mut self,
         _actor: UnitId,
         recipient: UnitId,
@@ -175,16 +175,6 @@ impl<F: DamageFormula> State<'_, F> {
         }
         self.units[owner].dynamic_values.clear_slot(slot);
         Ok(())
-    }
-
-    /// 供计时条创建和重设使用，调用前已检查绑定资源与余额占用。
-    pub(in crate::engine) fn store_timer(
-        &mut self,
-        owner: UnitId,
-        slot: state::ValueSlot,
-        remaining: f64,
-    ) {
-        self.store_slot(owner, owner, slot, remaining);
     }
 }
 
