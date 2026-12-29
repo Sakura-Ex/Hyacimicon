@@ -26,8 +26,7 @@ impl From<UnitId> for Source {
 struct ModifierResponse<'a> {
     priority: i32,
     by_target: bool,
-    holder: UnitId,
-    serial: u64,
+    instance: state::ModifierRef,
     source: UnitId,
     effects: &'a [Effect],
     snapshot: Option<std::sync::Arc<(Element, Stats)>>,
@@ -503,18 +502,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         result
     }
 
-    /// 同一持有者的新实例序号递增。原位替换保留位置，须按序号判断施加时点。
-    fn latest_target_modifier_serial(&self) -> u64 {
-        let Some(target) = self.event.target else {
-            return 0;
-        };
-        self.units[target]
-            .modifiers
-            .instances
-            .iter()
-            .map(|mark| mark.serial)
-            .max()
-            .unwrap_or(0)
+    /// 比较事件和档位开始时的序号，区分之前已安装的状态与本档新施加的状态。
+    fn target_modifier_cursor(&self) -> u64 {
+        self.event
+            .target
+            .map_or(0, |id| self.units[id].modifiers.serial_cursor())
     }
 
     /// 按持有者的实例和规则登记顺序，收集指定优先级的响应。
@@ -546,8 +538,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     pending.push(ModifierResponse {
                         priority,
                         by_target,
-                        holder,
-                        serial: mark.serial,
+                        instance: state::ModifierRef::capture(holder, None, mark),
                         source: mark.state.source,
                         effects: &rule.effects,
                         snapshot: mark.damage_snapshot.clone(),
@@ -598,14 +589,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.handling_callback(event, response.source, response.effects) {
             return Ok(());
         }
-        let holder = &self.units[response.holder];
+        let holder = &self.units[response.instance.id().holder];
         if !(holder.alive()
             || event == BattleEvent::BeforeIncapacitation && holder.pending_zero_on_field())
-            || !holder
-                .modifiers
-                .instances
-                .iter()
-                .any(|m| m.serial == response.serial)
+            || !response.instance.is_current(self)
         {
             return Ok(());
         }
@@ -794,7 +781,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if entry.reacts_modifiers {
             pending = self.modifier_responses(event, subject, false, |_, _| true);
             if !pending.is_empty() {
-                event_serial = self.latest_target_modifier_serial();
+                event_serial = self.target_modifier_cursor();
             }
             // 有主体响应的档位留到主体执行完再收集目标，其他档位现在固定实例。
             let targets = self.modifier_responses(event, self.event.target, true, |priority, _| {
@@ -825,7 +812,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 let priority = response.priority;
                 let tier_serial =
-                    *before_subjects.get_or_insert_with(|| self.latest_target_modifier_serial());
+                    *before_subjects.get_or_insert_with(|| self.target_modifier_cursor());
                 self.run_modifier_response(response, event, action)?;
                 if responses.peek().is_none_or(|r| r.priority != priority) {
                     // 保留事件开始时的实例，并纳入本档主体刚施加的状态。

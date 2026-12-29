@@ -74,14 +74,14 @@ impl ModifierOptions {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Removal {
     BySource(ModifierId, Option<UnitId>),
-    Dispelled(u64),
+    Dispelled(state::ModifierRef),
     DispelledGroup(ModifierId),
     /// 单次施加后的寿命归零，立即同步共享实例、上限和移除回调。
-    Expired(u64),
+    Expired(state::ModifierRef),
     Protection(ModifierId),
     Dots,
     /// 替换和转移只摘下本地实例。调用方装好新件后一起更新链接、上限和回调。
-    LocalSerial(u64),
+    Local(state::ModifierRef),
 }
 
 pub(super) enum Applied {
@@ -190,17 +190,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
     pub(super) fn modifier_summon(&self, target: Target) -> Option<SummonId> {
         self.self_summon(target).filter(|_| self.event_depth > 0)
-    }
-
-    pub(super) fn effect_modifiers(
-        &mut self,
-        recipient: UnitId,
-        summon: Option<SummonId>,
-    ) -> &mut ModifierBook<'a> {
-        match summon {
-            Some(i) => &mut self.summons[i.0].modifiers,
-            None => &mut self.units[recipient].modifiers,
-        }
     }
 
     /// 在选人前捕获整批共用的每层贡献。其他绑定由对应的读取步骤处理。
@@ -328,25 +317,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(result)
     }
 
-    /// 施加通知和周期效果都可能撤销原件。每次重新借用状态簿时按安装序号复查。
+    /// 施加通知和周期效果都可能撤销原件。每次重新借用状态时复查同一引用。
     fn step_applied_lifetime(
         &mut self,
-        recipient: UnitId,
-        summon: Option<SummonId>,
-        serial: u64,
+        applied: state::ModifierRef,
         step: LifetimeStep,
     ) -> Result<(), String> {
+        let recipient = applied.id().holder;
+        let summon = applied.id().summon;
         if step == LifetimeStep::ResolvePeriodic
             && summon.is_none()
             && self.units[recipient].alive()
         {
             self.finish_effect(true)?;
-            let Some(m) = self.units[recipient]
-                .modifiers
-                .instances
-                .iter()
-                .find(|m| m.serial == serial)
-            else {
+            let Some(m) = applied.get(self) else {
                 return Ok(());
             };
             let has_dot = m.dot.is_some();
@@ -364,11 +348,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             if has_dot {
-                self.resolve_dots(recipient, DotTrigger::LifetimeStep(serial))?;
+                self.resolve_dots(recipient, DotTrigger::LifetimeStep(applied))?;
             }
         }
-        let book = self.effect_modifiers(recipient, summon);
-        let Some(m) = book.instances.iter_mut().find(|m| m.serial == serial) else {
+        let Some(m) = applied.get_mut(self) else {
             return Ok(());
         };
         let key = m.state.id;
@@ -376,7 +359,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if m.step_lifetime() {
             self.remove_instances(
                 source,
-                Removal::Expired(serial),
+                Removal::Expired(applied),
                 summon,
                 Targets::one(recipient),
             )?;
@@ -524,9 +507,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     s.apply_effects(caster, action, effects)
                 })
             };
-            let succeed = |state: &mut Self, serial, context| {
+            let succeed = |state: &mut Self, instance, context| {
                 if let Some(step) = options.lifetime_step {
-                    state.step_applied_lifetime(recipient, summon, serial, step)?;
+                    state.step_applied_lifetime(instance, step)?;
                 }
                 if summon.is_none() {
                     state.modifier_event(BattleEvent::ModifierSucceeded, Some(action), context)?;
@@ -605,7 +588,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
                 *ticks = ticks.saturating_add(1);
                 existing.dynamic_values.extend(initial);
-                let serial = existing.serial;
+                let reference = state::ModifierRef::capture(recipient, summon, existing);
                 let context = EventContext::modifier_write(
                     recipient,
                     existing.state,
@@ -620,7 +603,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if applied_kind == Some(StatusKind::Buff) {
                     self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
                 }
-                succeed(self, serial, context)?;
+                succeed(self, reference, context)?;
                 continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
@@ -693,12 +676,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             instance.dynamic_values.extend(initial);
             instance.damage_snapshot = damage_snapshot;
             instance.healing = healing.map(Box::new);
-            let serial = instance.serial;
+            let reference = state::ModifierRef::capture(recipient, summon, instance);
             let _count = instance.state.stacks;
             let context = EventContext::modifier_write(recipient, instance.state, previous);
             // 延后可能移除其他状态并触发回调，先让同组替换的原件和镜像一起生效。
             if let Some(old) = displaced.filter(|_| summon.is_none()) {
-                self.sync_replacement(recipient, key, serial, Some(old), None)?;
+                self.sync_replacement(reference, key, Some(old), None)?;
             }
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
@@ -714,7 +697,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if displaced.is_none() {
                 if self.has_status_links() && summon.is_none() {
-                    self.transfer_status_links(recipient, key, serial, None)?;
+                    self.transfer_status_links(reference, key, None)?;
                 }
                 if tracks_hp {
                     self.refresh_modified_hp(recipient)?;
@@ -746,7 +729,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.control_applied(actor, recipient, action)?;
                 }
             }
-            succeed(self, serial, context)?;
+            succeed(self, reference, context)?;
         }
         Ok(())
     }
@@ -889,7 +872,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.remove_instances(
             actor,
-            Removal::LocalSerial(instance.serial),
+            Removal::Local(state::ModifierRef::capture(from, None, &instance)),
             None,
             Targets::one(from),
         )?;
@@ -897,8 +880,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
         let context = EventContext::modifier_write(to, instance.state, None);
-        let (serial, _) = self.units[to].modifiers.install(None, instance);
-        self.sync_replacement(to, key, serial, displaced, Some(from))?;
+        let (installed, _) = self.units[to].modifiers.install(None, instance);
+        let reference = state::ModifierRef::capture(to, None, installed);
+        self.sync_replacement(reference, key, displaced, Some(from))?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(actor, to, None, key, Some(stacks));
         self.finish_replacement(to, None, displaced)?;
@@ -986,11 +970,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if old.is_from(key, actor) {
             return Ok(None);
         }
-        let serial = old.serial;
+        let previous = state::ModifierRef::capture(recipient, summon, old);
         let displaced = RemovedModifier::of(old);
         self.remove_instances(
             actor,
-            Removal::LocalSerial(serial),
+            Removal::Local(previous),
             summon,
             Targets::one(recipient),
         )?;
@@ -1001,12 +985,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 待更新名单属于本次写入，嵌套回调按各自写入后的状态结算。
     fn sync_replacement(
         &mut self,
-        recipient: UnitId,
+        reference: state::ModifierRef,
         key: ModifierId,
-        serial: u64,
         displaced: Option<RemovedModifier>,
         from: Option<UnitId>,
     ) -> Result<(), String> {
+        let recipient = reference.id().holder;
         let mut hp = Entries::Empty;
         let old = from
             .map(|holder| (holder, key))
@@ -1029,7 +1013,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             hp.push(recipient);
         }
         if self.has_status_links() {
-            self.transfer_status_links(recipient, key, serial, Some(&mut hp))?;
+            self.transfer_status_links(reference, key, Some(&mut hp))?;
         }
         self.sync_replacement_limits(hp.as_slice())
     }
@@ -1133,7 +1117,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<usize, String> {
         let mut total = 0;
         // 互斥替换和转移由 sync_replacement 在新实例安装后处理链接和上限。
-        let deferred = matches!(removal, Removal::LocalSerial(_));
+        let deferred = matches!(removal, Removal::Local(_));
         let grouped = matches!(removal, Removal::Protection(_));
         let mut pending = Vec::new();
         let update_unit = !deferred && summon.is_none();
@@ -1160,16 +1144,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     changes.push(old);
                 }
             };
-            let book = self.effect_modifiers(recipient, summon);
             let (removed, tracks_hp) = match removal {
-                Removal::LocalSerial(serial) | Removal::Expired(serial) => {
-                    book.remove_local(serial, record)
+                // 本地替换和到期在原件上登记，驱散登记时已排除共享镜像。
+                Removal::Local(reference)
+                | Removal::Expired(reference)
+                | Removal::Dispelled(reference) => {
+                    reference.remove_from(self, recipient, summon, record)
                 }
-                Removal::Dispelled(serial) => book.remove_dispelled(serial, record),
-                Removal::DispelledGroup(key) => book.remove(key, None, record),
-                Removal::BySource(key, source) => book.remove(key, source, record),
-                Removal::Protection(key) => book.remove(key, Some(actor), record),
-                Removal::Dots => book.remove_dots(record),
+                Removal::DispelledGroup(key) => self
+                    .effect_modifiers(recipient, summon)
+                    .remove(key, None, record),
+                Removal::BySource(key, source) => self
+                    .effect_modifiers(recipient, summon)
+                    .remove(key, source, record),
+                Removal::Protection(key) => {
+                    self.effect_modifiers(recipient, summon)
+                        .remove(key, Some(actor), record)
+                }
+                Removal::Dots => self.effect_modifiers(recipient, summon).remove_dots(record),
             };
             if removed == 0 {
                 continue;

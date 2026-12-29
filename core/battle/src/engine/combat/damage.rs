@@ -23,7 +23,7 @@ impl AttackType {
 /// 命中名单可供同段预览，纠缠和联动在确认原命中有效后才生效。
 #[derive(Default)]
 pub(in crate::engine) struct HitCredit {
-    entanglement: Option<u64>,
+    entanglement: Option<state::BreakRef>,
     companion: Option<usize>,
     /// 普通与追击可以同时成立。保留本击看见的施加者和类别，等原命中结算后再去重。
     group_marks: Vec<(UnitId, ModifierId, bool)>,
@@ -39,16 +39,12 @@ impl HitCredit {
         for &mark in &self.group_marks {
             state.attack.group_marks.record_once(mark);
         }
-        if let Some(serial) = self.entanglement {
-            // 同段回调可能驱散或重挂纠缠，只增加原实例的层数。
-            let statuses = &mut state.units[victim].modifiers.instances;
-            if let Some(status) = statuses.iter_mut().find(|m| {
-                m.break_tick
-                    .as_ref()
-                    .is_some_and(|tick| tick.serial == serial)
-            }) {
-                status.add_stacks(1);
-            }
+        // 同段回调可能驱散或重挂纠缠，只增加原击破实例的层数。
+        if let Some(status) = self
+            .entanglement
+            .and_then(|reference| reference.get_mut(state))
+        {
+            status.add_stacks(1);
         }
         if let Some(index) = self.companion {
             state.companions.record(index, victim, amount);
@@ -148,31 +144,29 @@ impl state::CombatUnit<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) struct DamageLife {
     pub(in crate::engine) victim: UnitId,
-    target: (u32, u8),
-    pool: UnitId,
-    pool_life: (u32, u8),
+    target: state::LifeVersion,
+    pool: state::LifeRef,
 }
 
 impl DamageLife {
-    /// 回调结束后，受击者仍在场且两者仍处于命中前的生命时才继续结算。
+    /// 复查受击者和当前生命池主体的身份与版本。延后任务和分摊可各自判断执行资格。
+    pub(in crate::engine) fn same_life<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self == state.damage_life(self.victim)
+    }
+
+    /// 普通命中还要求受击者此刻可命中，包括原伤害范围内允许继续命中的归零者。
     pub(in crate::engine) fn is_current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        state.can_hit(self.victim) && self == state.damage_life(self.victim)
+        state.can_hit(self.victim) && self.same_life(state)
     }
 }
 
 impl<F: DamageFormula> State<'_, F> {
     /// 同时记录生命池主体。新旧主体的阶段和剩余复活次数可能恰好相同。
     pub(in crate::engine) fn damage_life(&self, victim: UnitId) -> DamageLife {
-        let life = |id: UnitId| {
-            let unit = &self.units[id];
-            (unit.phase, unit.revivals_left)
-        };
-        let pool = self.hp_recipient(victim);
         DamageLife {
             victim,
-            target: life(victim),
-            pool,
-            pool_life: life(pool),
+            target: self.life_ref(victim).version(),
+            pool: self.life_ref(self.hp_recipient(victim)),
         }
     }
 
@@ -755,9 +749,12 @@ impl<F: DamageFormula> State<'_, F> {
                 .modifiers
                 .instances
                 .iter()
-                .filter_map(|status| status.break_tick.as_deref())
-                .find(|tick| tick.element == Element::Quantum && tick.action != self.actions)
-                .map(|tick| tick.serial);
+                .find(|m| {
+                    m.break_tick.as_ref().is_some_and(|tick| {
+                        tick.element == Element::Quantum && tick.action != self.actions
+                    })
+                })
+                .and_then(|m| state::BreakRef::on_unit(victim, m));
         }
         if let Some(attack) = &mut self.attack.snapshot {
             attack.hit_index += 1;

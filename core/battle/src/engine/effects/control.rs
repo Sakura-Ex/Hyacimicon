@@ -326,10 +326,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<usize, String> {
         let mut selected: Entries<_> = Entries::Empty;
         let summon = self.modifier_summon(target);
-        let book = match summon {
-            Some(i) => &self.summons[i.0].modifiers,
-            None => &self.units[recipient].modifiers,
-        };
+        let book = self.modifier_book(recipient, summon);
         match order {
             DispelOrder::Latest {
                 category,
@@ -349,10 +346,14 @@ impl<F: DamageFormula> State<'_, F> {
                     .iter()
                     .filter(|m| self.matches_dispel(recipient, m, category, any_of, options));
                 // 原位替换会分配新序号，叠层则沿用旧序号。存储位置无法表示新旧。
-                let mut serials: Entries<_, 4> = matches.map(|m| m.serial).collect();
-                serials.as_mut_slice().sort_unstable_by(|a, b| b.cmp(a));
-                for &serial in serials.iter().take(limit) {
-                    selected.push(Removal::Dispelled(serial));
+                let mut candidates: Entries<_, 4> = matches
+                    .map(|m| state::ModifierRef::capture(recipient, summon, m))
+                    .collect();
+                candidates
+                    .as_mut_slice()
+                    .sort_unstable_by_key(|r| std::cmp::Reverse(r.serial()));
+                for &reference in candidates.iter().take(limit) {
+                    selected.push(Removal::Dispelled(reference));
                 }
             }
             DispelOrder::Oldest { kind, count } => {

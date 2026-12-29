@@ -265,10 +265,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .get(&self.rule_id(actor))
             .copied()
             .unwrap_or(1);
-        let lives = self.units[victim].revivals_left;
-        let valid_victim = |state: &Self| {
-            state.is_primary_enemy(owner, victim) && state.units[victim].revivals_left == lives
-        };
+        let life = self.life_ref(victim);
+        let valid_victim =
+            |state: &Self| state.is_primary_enemy(owner, victim) && life.is_current(state);
         for effect in &action.effects {
             match effect {
                 Effect::InstantDot {

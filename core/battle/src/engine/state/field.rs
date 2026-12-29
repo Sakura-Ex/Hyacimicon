@@ -599,7 +599,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .or_else(|| rules.toughness.get(&id).copied())
                 {
                     unit.toughness_bars = if maximum > 0. {
-                        resets.push((index, unit.toughness_broken, unit.phase, unit.revivals_left));
+                        resets.push((unit.life_ref(index), unit.toughness_broken));
                         toughness_bars(rules, id)
                     } else {
                         0
@@ -625,10 +625,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             for (owner, key, source) in removals {
                 self.notify_modifier_removed(owner, key, source)?;
             }
-            for (id, ended, phase, lives) in resets {
+            for (life, ended) in resets {
+                let id = life.id();
                 let current = |s: &Self| {
-                    let u = &s.units[id];
-                    u.alive() && u.phase == phase && u.revivals_left == lives && !u.toughness_broken
+                    let unit = &s.units[id];
+                    life.is_current(s) && unit.alive() && !unit.toughness_broken
                 };
                 if ended && current(self) {
                     self.dispatch(BattleEvent::BreakEnded, Some(id), None)?;

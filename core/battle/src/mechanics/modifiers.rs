@@ -745,7 +745,7 @@ impl RemovedModifier {
 /// 单次直接加层中，原持有者的一个实例在上限内实际增加的层数。
 #[derive(Clone, Copy)]
 pub(crate) struct StackGain {
-    serial: u64,
+    installation: BookInstallation,
     pub(crate) state: ActiveModifier,
     pub(crate) amount: u32,
 }
@@ -753,13 +753,26 @@ pub(crate) struct StackGain {
 /// 常见的单属性快照随实例保存，多属性快照按原声明顺序扩展。
 pub(crate) type ModifierValues = Entries<(Property, f64)>;
 
+/// 状态簿中首次占用该位置的安装序号。前项移除会改变数组下标，槽号保持不变。
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ModifierSlot(u64);
+
+/// 共享链接已指定原状态簿。先按槽号定位原件，再按安装序号区分同槽的不同施加。
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct BookInstallation {
+    slot: ModifierSlot,
+    serial: u64,
+}
+
 /// 状态定义与施加或刷新时求值的属性快照。
 #[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
+    /// 由所在状态簿的 install 分配。转移和复制时改用接收方的槽号。
+    pub(crate) slot: ModifierSlot,
     /// 持有者内的安装序号，避免嵌套事件移除后重加的同名状态接收旧事件。
     pub(crate) serial: u64,
-    /// 接收时的原件序号，用于同步加层和区分同源独立实例的寿命。
-    linked_serial: u64,
+    /// 成功接收时的原件，用于同步加层和区分同源独立实例的寿命。
+    linked_installation: BookInstallation,
     /// 所属对象的当前运行状态。
     pub state: ActiveModifier,
     /// 独立区分本地状态和不同传递规则的同名状态。
@@ -789,8 +802,9 @@ impl<'a> ModifierInstance<'a> {
         values: ModifierValues,
     ) -> Self {
         Self {
+            slot: ModifierSlot(0),
             serial: 0,
-            linked_serial: 0,
+            linked_installation: BookInstallation::default(),
             link: None,
             state,
             definition,
@@ -811,6 +825,13 @@ impl<'a> ModifierInstance<'a> {
 
     fn matches_unshared(&self, id: ModifierId, source: Option<UnitId>) -> bool {
         self.state.id == id && !self.shared() && source.is_none_or(|s| self.state.source == s)
+    }
+
+    fn installation(&self) -> BookInstallation {
+        BookInstallation {
+            slot: self.slot,
+            serial: self.serial,
+        }
     }
 
     fn linked_by(&self, rule: &MemospriteStatusLink) -> bool {
@@ -865,6 +886,20 @@ impl<'a> ModifierInstance<'a> {
         }
         let element = self.break_tick.as_ref()?.element;
         element.supports_dot().then_some(element)
+    }
+
+    /// 独立倍率的持续伤害每次按一层结算，其余按原实例的当前层数结算。
+    pub(crate) fn dot_stacks(&self) -> u32 {
+        if self
+            .definition
+            .properties
+            .iter()
+            .any(|p| matches!(p.property, Property::UnscaledDot(_)))
+        {
+            1
+        } else {
+            self.state.stacks
+        }
     }
 
     /// 判断实例能否被指定类型的状态查询或引爆选中。
@@ -1231,6 +1266,16 @@ impl<'a> ModifierBook<'a> {
         }
     }
 
+    /// 事件开始时记下已发出的最大序号。嵌套回调新增的实例必定位于这条界线之后。
+    pub(crate) fn serial_cursor(&self) -> u64 {
+        self.next_serial
+    }
+
+    /// 追加时槽号严格递增，替换沿用旧槽，移除保持顺序。安装序号本身可能乱序。
+    pub(crate) fn slot_position(&self, slot: ModifierSlot) -> Option<usize> {
+        self.instances.binary_search_by_key(&slot, |m| m.slot).ok()
+    }
+
     pub(crate) fn next_serial(&mut self) -> u64 {
         self.next_serial += 1;
         self.next_serial
@@ -1327,17 +1372,15 @@ impl<'a> ModifierBook<'a> {
                 snapshot,
             }));
         }
-        let index = position.unwrap_or(self.instances.len());
-        let (_, displaced) = self.install(position, instance);
-        (&mut self.instances[index], displaced)
+        self.install(position, instance)
     }
 
-    /// 原位安装时保留顺序，返回新序号及需要按旧来源结算的独立实例。
+    /// 原位安装保留槽号，返回实际写入的实例及需要按旧来源结算的独立实例。
     pub(crate) fn install(
         &mut self,
         position: Option<usize>,
         mut instance: ModifierInstance<'a>,
-    ) -> (u64, Option<RemovedModifier>) {
+    ) -> (&mut ModifierInstance<'a>, Option<RemovedModifier>) {
         // 共享镜像随原件结算，全局叠层换源仍按加层处理。
         let mode = instance.definition.stack_mode;
         let prior = position.map(|i| &self.instances[i]);
@@ -1382,16 +1425,19 @@ impl<'a> ModifierBook<'a> {
         self.touched |= instance.attributes;
         self.groups |= instance.groups;
         self.currency_wars_revision += u64::from(instance.tracks(PropertyGroup::CurrencyWars));
-        let serial = instance.serial;
+        let index = position.unwrap_or(self.instances.len());
         if let Some(i) = position {
-            if self.instances[i].serial == serial && instance.link.is_none() {
-                instance.dynamic_values = std::mem::take(&mut self.instances[i].dynamic_values);
+            let old = &mut self.instances[i];
+            instance.slot = old.slot;
+            if old.serial == instance.serial && instance.link.is_none() {
+                instance.dynamic_values = std::mem::take(&mut old.dynamic_values);
             }
-            self.instances[i] = instance;
+            *old = instance;
         } else {
+            instance.slot = ModifierSlot(instance.serial);
             self.instances.push(instance);
         }
-        (serial, displaced)
+        (&mut self.instances[index], displaced)
     }
 
     /// 接收原件的层数和剩余时间，返回换源时被替换的独立副本。
@@ -1406,7 +1452,7 @@ impl<'a> ModifierBook<'a> {
             });
         let mut copy =
             ModifierInstance::new(source.state, source.definition, source.values.clone());
-        copy.linked_serial = source.serial;
+        copy.linked_installation = source.installation();
         copy.link = Some(rule);
         copy.healing = source.healing.clone();
         // 独立副本在每次传递时取得原件当前的变量，此后双方各自写入。
@@ -1433,7 +1479,7 @@ impl<'a> ModifierBook<'a> {
             mark.add_stacks(amount);
             if old != mark.state.stacks {
                 gains.push(StackGain {
-                    serial: mark.serial,
+                    installation: mark.installation(),
                     state: mark.state,
                     amount: mark.state.stacks - old,
                 });
@@ -1455,20 +1501,23 @@ impl<'a> ModifierBook<'a> {
             if !m.linked_by(rule) {
                 return true;
             }
+            let linked = m.linked_installation;
             let original = source.and_then(|book| {
-                book.instances.iter().find(|other| {
-                    other.link.is_none()
-                        && other.is_from(m.state.id, m.state.source)
-                        && (m.definition.stack_mode != StackMode::Independent
-                            || other.serial == m.linked_serial)
-                })
+                let other = &book.instances[book.slot_position(linked.slot)?];
+                // 同源原位刷新继续同步时钟，独立实例仅跟随当初接收的那次安装。
+                (other.is_from(m.state.id, m.state.source)
+                    && (m.definition.stack_mode != StackMode::Independent
+                        || other.installation() == linked))
+                    .then_some(other)
             });
             if let Some(original) = original {
                 m.state.remaining_ticks = original.state.remaining_ticks;
-                let Some(gain) = gains.iter().find(|gain| gain.serial == m.linked_serial) else {
+                // add_existing_stacks 沿槽号递增的顺序记录增量，拒收的刷新不能带来新层数。
+                let Ok(index) = gains.binary_search_by_key(&linked, |gain| gain.installation)
+                else {
                     return true;
                 };
-                m.add_stacks(gain.amount);
+                m.add_stacks(gains[index].amount);
             }
             changed = true;
             m.invalidate_stats(&mut self.speed_dirty, &mut self.currency_wars_revision);
@@ -1484,31 +1533,6 @@ impl<'a> ModifierBook<'a> {
             .filter(|instance| instance.state.id == id)
             .filter_map(|instance| instance.dot.as_deref().map(|dot| &dot.snapshot))
             .find(|snapshot| snapshot.source == source)
-    }
-
-    /// 按阶段开始时记录的序号查找仍存续的实例，返回位置、结算层数和快照。
-    pub fn active_dot(
-        &self,
-        serial: u64,
-        applied: Option<u64>,
-    ) -> Option<(usize, u32, &DotSnapshot)> {
-        self.instances
-            .iter()
-            .enumerate()
-            .find_map(|(index, instance)| {
-                // 同源替换可沿用伤害序号，施加时的即时结算还须匹配原安装序号。
-                if applied.is_some_and(|id| id != instance.serial) {
-                    return None;
-                }
-                let dot = instance.dot.as_deref().filter(|dot| dot.serial == serial)?;
-                let fixed = instance
-                    .definition
-                    .properties
-                    .iter()
-                    .any(|p| matches!(p.property, Property::UnscaledDot(_)));
-                let stacks = if fixed { 1 } else { instance.state.stacks };
-                Some((index, stacks, &dot.snapshot))
-            })
     }
 
     /// 统一按来源读取生效的实例。属性、弱点和负面状态计数包含链接贡献。
@@ -1563,22 +1587,16 @@ impl<'a> ModifierBook<'a> {
         self.remove_matching(|m| m.matches_unshared(id, source), on_removed)
     }
 
-    /// 互斥替换只撤销选中的本地实例，保留同名同源的链接副本。
-    pub(crate) fn remove_local(
+    /// 调用方在同一次借用中选定本地实例或可驱散副本。保留其余实例的响应顺序。
+    pub(crate) fn remove_at(
         &mut self,
-        serial: u64,
-        on_removed: impl FnMut(&ModifierInstance<'a>),
+        index: usize,
+        on_removed: impl FnOnce(&ModifierInstance<'a>),
     ) -> (usize, bool) {
-        self.remove_matching(|m| m.link.is_none() && m.serial == serial, on_removed)
-    }
-
-    /// 复制所得的实例可以独立驱散，共享镜像交由原件同步。
-    pub(crate) fn remove_dispelled(
-        &mut self,
-        serial: u64,
-        on_removed: impl FnMut(&ModifierInstance<'a>),
-    ) -> (usize, bool) {
-        self.remove_matching(|m| !m.shared() && m.serial == serial, on_removed)
+        let m = self.instances.remove(index);
+        on_removed(&m);
+        m.invalidate_stats(&mut self.speed_dirty, &mut self.currency_wars_revision);
+        (1, m.definition.tracks_hp())
     }
 
     /// 与全属性引爆共用实际周期伤害判定。清除整批实例后再由调用方通知。

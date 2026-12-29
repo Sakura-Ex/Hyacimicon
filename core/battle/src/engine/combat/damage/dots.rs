@@ -2,7 +2,7 @@
 use super::{hit::HitRuleInput, DamageBatch, DamageOrigin, DamagePreview};
 use crate::engine::*;
 use crate::mechanics::binding::CapturePoint;
-use crate::modifiers::{DotBase, DotBinding, DotFormula, DotSnapshot};
+use crate::modifiers::{ActiveDot, DotBase, DotBinding, DotFormula, DotSnapshot};
 
 /// 来源面板保存在快照中。受控攻击可把实际命中归给另一个单位。
 #[derive(Clone, Copy)]
@@ -22,10 +22,27 @@ pub(in crate::engine) enum DotTick {
 /// 选择本次要结算的持续伤害。仅随机引爆需要抽取来源。
 pub(in crate::engine) enum DotTrigger<'a> {
     TurnStart,
-    /// 按持有者内的安装序号结算本次施加，由施加方扣次，保留自然回合的计时标记。
-    LifetimeStep(u64),
+    /// 即时结算另需匹配本次安装，由施加方扣次，保留自然回合的计时标记。
+    LifetimeStep(state::ModifierRef),
     Detonate(f64, Option<Element>),
     Random(UnitId, EffectOrigin<'a>, u32),
+}
+
+impl state::DotRef {
+    /// 同源重写可延续伤害快照。施加时的即时结算还须属于原先那次安装。
+    fn active_dot<'s, F>(
+        self,
+        state: &'s mut State<'_, F>,
+        applied: Option<state::ModifierRef>,
+    ) -> Option<(&'s mut ActiveDot, u32, bool)> {
+        let m = self.get_mut(state)?;
+        if applied.is_some_and(|r| r != state::ModifierRef::capture(self.id().holder, None, m)) {
+            return None;
+        }
+        let stacks = m.dot_stacks();
+        let burn = m.matches_dot(Element::Fire);
+        Some((m.dot.as_deref_mut()?, stacks, burn))
+    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -371,23 +388,29 @@ impl<F: DamageFormula> State<'_, F> {
         let natural = matches!(trigger, DotTrigger::TurnStart);
         let (ratio, filter, applied) = match trigger {
             DotTrigger::Detonate(ratio, element) => (ratio, element, None),
-            DotTrigger::LifetimeStep(serial) => (1., None, Some(serial)),
+            DotTrigger::LifetimeStep(reference) => (1., None, Some(reference)),
             _ => (1., None, None),
         };
         let periodic = natural || applied.is_some();
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
-        for m in &self.units[victim].modifiers.instances {
-            if applied.is_some_and(|id| id != m.serial) {
-                continue;
+        let candidates = match applied {
+            Some(reference) => {
+                let Some(m) = reference.get(self) else {
+                    return Ok(());
+                };
+                std::slice::from_ref(m)
             }
+            None => self.units[victim].modifiers.instances.as_slice(),
+        };
+        for m in candidates {
             if !filter.map_or_else(|| m.dot_element().is_some(), |e| m.matches_dot(e)) {
                 continue;
             }
-            if let Some(dot) = &m.dot {
-                scheduled.push((m.state.id, dot.serial));
-            } else if let (false, Some(tick)) = (periodic, &m.break_tick) {
-                breaks.push(tick.serial);
+            if let Some(dot) = state::DotRef::on_unit(victim, m) {
+                scheduled.push((m.state.id, dot));
+            } else if !periodic {
+                breaks.extend(state::BreakRef::on_unit(victim, m));
             }
         }
         // 先确定子集，再沿用技能、击破的结算顺序。全部入选时保留随机流。
@@ -409,7 +432,7 @@ impl<F: DamageFormula> State<'_, F> {
                 breaks.retain(|_| flags.next() == Some(true));
             }
         }
-        for (key, serial) in scheduled {
+        for (key, reference) in scheduled {
             let id = self.modifier_index[key].name;
             if !life.is_current(self) {
                 return Ok(());
@@ -418,46 +441,38 @@ impl<F: DamageFormula> State<'_, F> {
                 if event == BattleEvent::BeforeDotDamage && !periodic {
                     continue;
                 }
-                let modifiers = &self.units[victim].modifiers;
-                let Some((position, _, dot)) = modifiers.active_dot(serial, applied) else {
+                let Some((dot, _, burn)) = reference.active_dot(self, applied) else {
                     break;
                 };
-                if event == BattleEvent::BeforeBurnDamage
-                    && !modifiers.instances[position].matches_dot(Element::Fire)
-                {
+                if event == BattleEvent::BeforeBurnDamage && !burn {
                     break;
                 }
-                let source = dot.source;
+                let source = dot.snapshot.source;
                 self.before_periodic_damage(event, source, victim, key)?;
                 if !life.is_current(self) {
                     return Ok(());
                 }
             }
-            let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial, applied) else {
+            let Some((dot, _, _)) = reference.active_dot(self, applied) else {
                 continue;
             };
-            let source = dot.source;
+            let source = dot.snapshot.source;
             let mut batch = self.damage_batch(&[victim]);
             if !self.before_damage_roll(source, victim, id.into(), DamagePreview::Periodic)? {
                 return Ok(());
             }
-            // 回调可给同一实例叠层或换成新实例。只结算原序号，按最新层数计算。
-            let Some((position, stacks, dot)) =
-                self.units[victim].modifiers.active_dot(serial, applied)
-            else {
+            // 回调可给同一实例叠层或换成新实例，按原快照的最新层数结算。
+            let Some((dot, stacks, burn)) = reference.active_dot(self, applied) else {
                 continue;
             };
-            let dot = dot.clone();
-            let instance = &mut self.units[victim].modifiers.instances[position];
             if natural {
-                if let Some(dot) = &mut instance.dot {
-                    dot.ticked = true;
-                }
+                dot.ticked = true;
             }
+            let dot = dot.snapshot.clone();
             let tick = DotTick::Periodic {
                 stacks,
                 multiplier: ratio,
-                burn: instance.matches_dot(Element::Fire),
+                burn,
             };
             self.stage_dot(&mut batch, victim, id.into(), &dot, tick)?;
             self.finish_damage_batch(id.into(), batch)?;

@@ -270,8 +270,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if marker.state.stacks == 0 {
                 // 建场时已排除属性、弱点和状态链接。独立叠层只消费选中的实例。
                 exhausted = Some(marker.state.id);
-                let serial = marker.serial;
-                book.remove_local(serial, |_| {});
+                book.remove_at(index, |_| {});
             }
             trace!(
                 self,

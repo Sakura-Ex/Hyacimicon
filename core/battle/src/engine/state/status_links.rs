@@ -39,7 +39,7 @@ impl<'a> ActiveLink<'a> {
     fn transfer<F: DamageFormula>(
         self,
         state: &mut State<'a, F>,
-        serial: Option<u64>,
+        applied: Option<ModifierRef>,
         mut deferred_hp: Option<&mut Entries<UnitId>>,
         remaining: &[Self],
     ) -> Result<bool, String> {
@@ -48,26 +48,24 @@ impl<'a> ActiveLink<'a> {
         let rule = state.modifier_index[self.key].status;
         let mut changed = false;
         let mut displaced = None;
-        // 免控消耗保护时，回调可能撤销、重施或刷新后续原件。固定序号，轮到时再读快照。
-        let pending: Entries<_> = match serial {
-            Some(id) => Entries::One(id),
+        // 免控回调可能撤销、重施或刷新后续原件。固定实例，轮到时再读快照。
+        let pending: Entries<_> = match applied {
+            Some(reference) => Entries::One(reference),
             None => state.units[from]
                 .modifiers
                 .instances
                 .iter()
                 .filter(|m| m.link.is_none() && m.state.id == self.key)
-                .map(|m| m.serial)
+                .map(|m| ModifierRef::capture(from, None, m))
                 .collect(),
         };
-        for &serial in &pending {
+        for &reference in &pending {
             if state.units[self.sprite].position.is_none() {
                 break;
             }
-            let Some(instance) = state.units[from]
-                .modifiers
-                .instances
-                .iter()
-                .find(|m| m.serial == serial && m.link.is_none() && m.state.id == self.key)
+            let Some(instance) = reference
+                .get(state)
+                .filter(|m| m.link.is_none() && m.state.id == self.key)
                 .cloned()
             else {
                 continue;
@@ -89,7 +87,7 @@ impl<'a> ActiveLink<'a> {
                                     }
                                     hp.push(next);
                                 }
-                                s.pending_mirrors.push((from, serial, next));
+                                s.pending_mirrors.push((reference, next));
                             }
                             s.sync_replacement_limits(hp.as_slice())?;
                         }
@@ -126,7 +124,7 @@ impl<'a> ActiveLink<'a> {
                 if !hp.as_slice().contains(&target) {
                     hp.push(target);
                 }
-            } else if serial.is_some() {
+            } else if applied.is_some() {
                 // 入场时由 bind_status_links 在接收完全部状态后统一更新。
                 state.refresh_expired_hp(target)?;
             }
@@ -175,12 +173,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 同源免控一经登记，整组接收者就已拒收。重入换掉原件时，旧投射也随之失效。
     pub(super) fn awaiting_mirror(&self, target: UnitId) -> bool {
-        self.pending_mirrors.iter().any(|&(holder, serial, next)| {
+        self.pending_mirrors.iter().any(|&(reference, next)| {
             next == target
-                && self.units[holder].modifiers.instances.iter().any(|m| {
-                    m.serial == serial
-                        && !self.resisted_controls.contains(&(m.state.source, target))
-                })
+                && reference
+                    .get(self)
+                    .is_some_and(|m| !self.resisted_controls.contains(&(m.state.source, target)))
         })
     }
 
@@ -291,11 +288,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 施加或转移成功时，按原持有者的实例号传递状态。
     pub(in crate::engine) fn transfer_status_links(
         &mut self,
-        holder: UnitId,
+        reference: ModifierRef,
         id: ModifierId,
-        serial: u64,
         mut deferred_hp: Option<&mut Entries<UnitId>>,
     ) -> Result<(), String> {
+        let holder = reference.id().holder;
         // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
         let links: Entries<_> = self
             .status_links
@@ -305,7 +302,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .collect();
         for (index, &link) in links.iter().enumerate() {
             let remaining = &links.as_slice()[index + 1..];
-            link.transfer(self, Some(serial), deferred_hp.as_deref_mut(), remaining)?;
+            link.transfer(self, Some(reference), deferred_hp.as_deref_mut(), remaining)?;
         }
         Ok(())
     }

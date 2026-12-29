@@ -750,7 +750,7 @@ impl<F: DamageFormula> State<'_, F> {
             .modifiers
             .instances
             .iter()
-            .filter_map(|m| m.break_tick.as_ref().map(|tick| tick.serial))
+            .filter_map(|m| state::BreakRef::on_unit(victim, m))
             .collect();
         self.resolve_break_ticks(victim, scheduled, None)
     }
@@ -758,27 +758,24 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn resolve_break_ticks(
         &mut self,
         victim: UnitId,
-        scheduled: Vec<u64>,
+        scheduled: Vec<state::BreakRef>,
         detonation: Option<f64>,
     ) -> Result<bool, String> {
-        fn active_tick<'a>(
-            book: &'a mut ModifierBook<'_>,
-            serial: u64,
-        ) -> Option<(ActiveModifier, &'a mut BreakTick)> {
-            book.instances.iter_mut().find_map(|m| {
-                let tick = m.break_tick.as_deref_mut().filter(|t| t.serial == serial)?;
-                Some((m.state, tick))
-            })
+        fn active_tick<'s, F>(
+            state: &'s mut State<'_, F>,
+            reference: state::BreakRef,
+        ) -> Option<(ActiveModifier, &'s mut BreakTick)> {
+            let m = reference.get_mut(state)?;
+            Some((m.state, m.break_tick.as_deref_mut()?))
         }
 
         let mut frozen = false;
         let life = self.damage_life(victim);
-        for serial in scheduled {
+        for reference in scheduled {
             if !life.is_current(self) {
                 break;
             }
-            let unit = &mut self.units[victim];
-            let Some((status, mut tick)) = active_tick(&mut unit.modifiers, serial) else {
+            let Some((status, mut tick)) = active_tick(self, reference) else {
                 continue;
             };
             let ActiveModifier {
@@ -792,8 +789,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if !life.is_current(self) {
                     break;
                 }
-                let unit = &mut self.units[victim];
-                let Some((updated, current)) = active_tick(&mut unit.modifiers, serial) else {
+                let Some((updated, current)) = active_tick(self, reference) else {
                     continue;
                 };
                 stacks = updated.stacks;
@@ -816,11 +812,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
             // 击破持续伤害与技能持续伤害一样，在命中前回调后读取原实例的层数。
             if recheck {
-                let Some((updated, _)) = active_tick(&mut self.units[victim].modifiers, serial)
-                else {
+                let Some(m) = reference.get(self) else {
                     continue;
                 };
-                stacks = updated.stacks;
+                stacks = m.state.stacks;
             }
             let base = per_stack * f64::from(stacks) * detonation.unwrap_or(1.);
             let amount = self.break_amount(
