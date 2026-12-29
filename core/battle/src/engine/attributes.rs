@@ -457,6 +457,34 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                     .and_then(|id| self.units[recipient].modifiers.stacks_from(id, owner))
                     .map_or(0., f64::from)
             }
+            ModifierAggregate {
+                target,
+                ref id,
+                source,
+                operation,
+            } => {
+                use crate::expression::ModifierAggregation::*;
+                let holder = self.expression_target(owner, target)?;
+                let source = source
+                    .map(|s| self.expression_target(owner, s))
+                    .transpose()?;
+                let book = &self.units[holder].modifiers;
+                let instances = self
+                    .modifier_index
+                    .resolve(id)
+                    .into_iter()
+                    .flat_map(|kind| book.matching_states(kind, source));
+                match operation {
+                    SumStacks => instances.map(|m| f64::from(m.stacks)).sum(),
+                    MaxStackLimit => instances
+                        .map(|m| m.max_stacks)
+                        .max()
+                        .map(f64::from)
+                        .ok_or_else(|| {
+                            format!("missing modifier {id} for stack limit on {holder}")
+                        })?,
+                }
+            }
             TargetMaxUltimateResource { target } | TargetUltimateResource { target } => {
                 let id = self.expression_target(owner, target)?;
                 let unit = &self.units[id];

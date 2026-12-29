@@ -382,6 +382,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     ..
                 }
                 | Effect::SetModifierDynamicValue { .. }
+                | Effect::SetModifierDynamicValueIfDefined { .. }
                 | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
@@ -1795,6 +1796,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .dynamic_values
                     .insert(variable.key.clone(), amount);
             }
+            SetModifierDynamicValueIfDefined {
+                ref variable,
+                ref value,
+            } => self.set_defined_modifier_value(actor, action, variable, value)?,
             SetDynamicValue {
                 ref key,
                 ref value,

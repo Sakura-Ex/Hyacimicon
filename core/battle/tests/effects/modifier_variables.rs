@@ -188,3 +188,185 @@ fn replacement_requires_a_fresh_value_for_a_valid_key() {
         );
     }
 }
+
+#[test]
+fn update_only_skips_missing_keys_but_accepts_zero_on_the_selected_instance() {
+    let mut s = scene(StackMode::AddBySource);
+    let holder = UnitId(1);
+    let counter = count(ContextTarget);
+    s.mechanics
+        .dynamic_values
+        .insert(HERO, [("step".into(), 3.)].into());
+    s.mechanics
+        .dynamic_values
+        .insert(holder, [(counter.key.clone(), 9.)].into());
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(
+            holder,
+            "count",
+            vec![gain(Constant { value: 1. })],
+        ));
+    s.allies[0].actions[0].effects = vec![Effect::WithEnemyTargets {
+        selection: EnemyTargetSelection::All,
+        effects: vec![
+            mark(ContextTarget),
+            // 缺键时连右侧的严格读取也跳过，单位同名变量不参与判断。
+            counter.set_if_defined(counter.read()),
+            gain(counter.read_or(7.)),
+            counter.set(Constant { value: 0. }),
+            counter.set_if_defined(Expression::Add {
+                left: counter.read().into(),
+                right: Expression::Variable { key: "step".into() }.into(),
+            }),
+            gain(counter.read()),
+            counter.set_if_defined(Constant { value: 2. }),
+            gain(counter.read()),
+        ],
+    }];
+    let result = simulate(&s, 3).unwrap();
+    close(state(&result, HERO).energy, 12.);
+    close(state(&result, holder).dynamic_values[&counter.key], 9.);
+    close(state(&result, holder).energy, 0.);
+}
+
+#[test]
+fn a_change_listener_can_copy_the_new_total_into_another_instance_key() {
+    let mut s = scene(StackMode::AddBySource);
+    let counter = count(SelfUnit);
+    let mirror = ModifierVariable {
+        key: "copy".into(),
+        ..counter.clone()
+    };
+    let add = counter.set(Expression::Add {
+        left: counter.read_or(0.).into(),
+        right: Constant { value: 2. }.into(),
+    });
+    let copy = |value| Effect::SetDynamicValue {
+        target: SelfUnit,
+        key: mirror.key.clone(),
+        value,
+    };
+    let current = Expression::Variable {
+        key: mirror.key.clone(),
+    };
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(
+            HERO,
+            "copy",
+            vec![mirror.set(current)],
+        ));
+    s.allies[0].actions[0].effects = vec![
+        mark(SelfUnit),
+        copy(Constant { value: 0. }),
+        add.clone(),
+        copy(counter.read()),
+        gain(mirror.read()),
+        add,
+        copy(counter.read()),
+        gain(mirror.read()),
+        counter.set_if_defined(Expression::Maximum {
+            left: counter.read().into(),
+            right: Constant { value: 3. }.into(),
+        }),
+        gain(counter.read()),
+    ];
+    let result = simulate(&s, 3).unwrap();
+    close(state(&result, HERO).energy, 10.);
+    close(state(&result, HERO).dynamic_values[&mirror.key], 4.);
+}
+
+#[test]
+fn modifier_aggregation_uses_live_instances_and_their_individual_limits() {
+    use battle_core::expression::ModifierAggregation::{MaxStackLimit, SumStacks};
+
+    let mut s = scene(StackMode::Independent);
+    let apply = |source, stacks, limit| Effect::ApplyModifier {
+        id: "mark".into(),
+        target: ContextTarget,
+        stacks: Constant { value: stacks },
+        options: Box::new(ModifierOptions {
+            source: Some(source),
+            max_stacks: Some(Constant { value: limit }),
+            ..Default::default()
+        }),
+    };
+    let read = |operation, source| Expression::ModifierAggregate {
+        target: ContextTarget,
+        id: "mark".into(),
+        source,
+        operation,
+    };
+    let save = |key: &str, value| Effect::SetDynamicValue {
+        target: SelfUnit,
+        key: key.into(),
+        value,
+    };
+    let sum = read(SumStacks, None);
+    let limit = read(MaxStackLimit, None);
+    s.allies[0].actions[0].effects = vec![Effect::WithEnemyTargets {
+        selection: EnemyTargetSelection::All,
+        effects: vec![
+            save("empty", sum.clone()),
+            apply(SelfUnit, 2., 5.),
+            apply(SelfUnit, 6., 4.),
+            save("limit", limit.clone()),
+            apply(ContextTarget, 1., 9.),
+            save(
+                "scaled",
+                Expression::Multiply {
+                    left: sum.into(),
+                    right: Expression::Variable {
+                        key: "limit".into(),
+                    }
+                    .into(),
+                },
+            ),
+            save("limit", limit),
+            save("own", read(SumStacks, Some(SelfUnit))),
+            save(
+                "first",
+                Expression::ModifierStacks {
+                    id: "mark".into(),
+                    target: ContextTarget,
+                },
+            ),
+        ],
+    }];
+    let result = simulate(&s, 3).unwrap();
+    let values = &state(&result, HERO).dynamic_values;
+    for (key, expected) in [
+        ("empty", 0.),
+        ("scaled", 35.),
+        ("limit", 9.),
+        ("own", 6.),
+        ("first", 2.),
+    ] {
+        close(values[&key.into()], expected);
+    }
+}
+
+#[test]
+fn missing_stack_limit_and_ambiguous_update_are_errors() {
+    use battle_core::expression::ModifierAggregation::MaxStackLimit;
+
+    let mut s = scene(StackMode::Independent);
+    s.allies[0].actions[0].effects = vec![gain(Expression::ModifierAggregate {
+        id: "mark".into(),
+        target: SelfUnit,
+        source: None,
+        operation: MaxStackLimit,
+    })];
+    assert_eq!(
+        simulate(&s, 3).unwrap_err(),
+        "missing modifier mark for stack limit on 0"
+    );
+    for (copies, reason) in [(0, "missing"), (2, "ambiguous")] {
+        let mut effects = vec![mark(SelfUnit); copies];
+        effects.push(count(SelfUnit).set_if_defined(Constant { value: 1. }));
+        s.allies[0].actions[0].effects = effects;
+        assert_eq!(
+            simulate(&s, 3).unwrap_err(),
+            format!("{reason} modifier mark from 0 on 0")
+        );
+    }
+}

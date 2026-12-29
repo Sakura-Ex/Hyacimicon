@@ -1520,12 +1520,21 @@ impl<'a> ModifierBook<'a> {
             .find(|m| m.link.is_none() && m.definition.stack_mode == StackMode::ReplaceGroup(group))
     }
 
-    /// 读取指定来源首个非共享实例的层数和计时状态。
-    pub(crate) fn active_from(&self, id: ModifierId, source: UnitId) -> Option<ActiveModifier> {
+    /// 按状态表顺序读取同名非共享实例。指定来源时仍保留该来源的全部独立实例。
+    pub(crate) fn matching_states(
+        &self,
+        id: ModifierId,
+        source: Option<UnitId>,
+    ) -> impl Iterator<Item = ActiveModifier> + '_ {
         self.instances
             .iter()
-            .find(|m| m.matches_unshared(id, Some(source)))
+            .filter(move |m| m.matches_unshared(id, source))
             .map(|m| m.state)
+    }
+
+    /// 读取指定来源首个非共享实例的层数和计时状态。
+    pub(crate) fn active_from(&self, id: ModifierId, source: UnitId) -> Option<ActiveModifier> {
+        self.matching_states(id, Some(source)).next()
     }
 
     /// 读取指定来源首个非共享实例的层数。无实例与已有零层实例分别处理。

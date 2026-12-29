@@ -140,6 +140,19 @@ pub enum Expression {
         /// 承受状态的绑定单位。
         target: Target,
     },
+    /// 对一个持有者身上的同名非共享实例做聚合。每次求值都读取当前实例。
+    /// 倍率用 [`Self::Multiply`] 在聚合后计算，再将结果写到调用方选定的变量。
+    /// 只取求值者施加的首个实例层数时用 [`Self::ModifierStacks`]。
+    ModifierAggregate {
+        /// 承受状态的单个绑定单位。
+        target: Target,
+        /// 状态标识。
+        id: String,
+        /// `Some` 限定单个已绑定的施加者，`None` 汇总所有来源。
+        source: Option<Target>,
+        /// 要读取的实例字段和聚合方式。
+        operation: ModifierAggregation,
+    },
     /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
     LuckyHitRate,
     /// 读取求值方当前的在场单位数，跳过独立战斗事件。
@@ -266,6 +279,11 @@ pub enum Expression {
         right: Box<Self>,
     },
     /// 取两侧数值的较小值。
+    ///
+    /// 限幅累加时先用 [`Self::Add`] 计算旧值加增量。有下限时用 [`Self::Maximum`]
+    /// 取和与下限的较大值。有上限时再用本节点取当前结果与上限的较小值。
+    /// 每次在原作用域中求值并写回一次，持久变量的监听器只观察最终变化。
+    /// 装配时应核对下限不高于上限。若执行时两者交叉，按此顺序计算会得到上限。
     Minimum {
         /// 先求值的候选项。
         left: Box<Self>,
@@ -289,6 +307,17 @@ pub enum Expression {
         /// 要写入、计算或应用的数值。
         value: Box<Self>,
     },
+}
+
+/// [`Expression::ModifierAggregate`] 的聚合方式。同源的独立实例逐个参与计算。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ModifierAggregation {
+    /// 求实际层数之和。空集合的和为零。
+    SumStacks,
+    /// 取各实例当前层数上限的最大值，包含施加时覆盖的上限。空集合没有最大值，求值报错。
+    MaxStackLimit,
 }
 
 /// 命中加成专用数据。布尔量成立时取 1，否则取 0。

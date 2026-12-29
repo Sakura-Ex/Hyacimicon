@@ -57,6 +57,28 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 先检查实例键，避免缺键时求值引入无关的目标绑定或读取错误。
+    pub(super) fn set_defined_modifier_value(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        variable: &ModifierVariable,
+        value: &Expression,
+    ) -> Result<(), String> {
+        let mut context = self.effect_values(actor, action);
+        let (holder, index) = context.modifier_position(actor, variable)?;
+        if context.units[holder].modifiers.instances[index]
+            .dynamic_values
+            .contains_key(&variable.key)
+        {
+            let amount = context.evaluate(actor, value)?;
+            self.units[holder].modifiers.instances[index]
+                .dynamic_values
+                .insert(variable.key.clone(), amount);
+        }
+        Ok(())
+    }
+
     /// 读取自身状态和写入变量时，同段归零的施救者仍可检查和扣除救援次数。
     fn can_access_inactive_self(&self, actor: UnitId) -> bool {
         self.pending_responder(actor) || self.keeps_self_state(actor)
