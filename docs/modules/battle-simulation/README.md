@@ -384,6 +384,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - 状态默认由原施加者执行。需要另指定治疗者时，使用 `Effect::HealBy` 选择提供治疗加成和触发治疗事件的单位。效果仍在原执行者的上下文计算基础量和选择受疗者。
 - 我方、敌人和独立轴提供的笑点共用余额。正增量触发全局事件 `PunchlinesGained`，通过 `ResourceAmount` 和 `PunchlineTotal` 读取本次增量和增加后的总量。单位提供时 `EventSource` 指向提供者。开场发放和时刻返还没有单位来源。无阿哈时刻轴也能获得笑点。`SpendPunchlines` 按当前余额扣除整点，将实际扣除量写入执行者指定变量，保留不足一点的余额。扣除不触发获得事件。`GainDynamicPunchlines` 读取表达式并复用笑点获得流程。
 - [优先级表](../../../core/battle/src/model/priority.rs)区分事件、插入行动和插入能力。持续条件在结算边界复查，纯效果用 `Action::insert_effects` 登记。追击通过独立动作执行。敌人战吼在救援队友之后、阶段切换之前执行。纯效果可用 `InsertAbilityRule.condition` 在出队和开始通知后复查资格，失败时分派 `InsertEffectsAbort`。持续监听还会在申请前检查该条件。
+- 单位的插入动作出队后若因控制、施放条件、目标或费用失效，在施放前派发一次 `InsertActionAbort`。监听可按执行者和预选动作名清理准备状态，`EventTarget` 沿用原先绑定的主目标。未选招的额外回合没有动作名。已改为保存状态或重放替代回合、撤销排队、换波清队列以及模拟取消均独立处理。见[插入动作中止测试](../../../core/battle/tests/effects/insert_abort.rs)。
 
 在逐目标作用域内，使用 `Condition::CanAct` 查询指定单位的行动权限，用 `HasStatusKind` 查询控制等状态，用 `ToughnessBroken` 查询击破。三者读取同一已绑定的存活目标。仅禁止追击时仍可行动，控制状态包含共享状态、不可驱散控制和击破控制。
 - `SuspendEnemyActions` 暂停敌方行动，`SuspendCycleCountdown` 暂停轮次。通过 `mechanics.currency_wars_revival` 安装复活倒计时，个人正罚时要求场景已安装倒计时。
@@ -402,6 +403,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - [助战](../../../core/battle/tests/session/assist.rs)先由登记者付费，再给交出行动的队员回能。回能监听能改变剩余资源，施放时用已支付的数额派发一次费用事件。每一段的控制权和回合类型跟随交出行动的队员。助战可按技能配置绑定友方主目标，最后一段结束后再结算返还行动。
 - 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误。这项检查也覆盖同一次施放内的分段操作和反复切换的普攻强化档位。连续策略和分步会话在[切换档位](../../../core/battle/tests/session/enhancement.rs)后都能响应取消。下一档普攻必须可以在当前回合直接选择，才能使用强化。自动策略跳过某一档时，手动选招仍可进入该档。充能必须消耗剩余次数，释放必须减少蓄力值且不能增加剩余次数。整次施放计一个动作，见[蓄力与释放测试](../../../core/battle/tests/session/charge_sequence.rs)。
 - 同一事件先比较优先级，同级按登记顺序执行。监听引发的事件当场结算，然后继续外层事件。状态的快照在施加时读取指定属性区。替换旧状态时，新值的表达式能读到旧状态，刷新时需要排除自身的效果应先移除旧状态。
+- `Mechanics::register_trigger_at` 按有符号整数升序登记场景监听。状态以持有者为事件主体时用 `priority_modifier_triggers`，以事件目标为持有者时用 `priority_modifier_target_triggers`。两者按状态名保存 `(优先级, ModifierTrigger)`。默认优先级为零。同档依次响应主体状态、目标状态和场景监听，各组保持实例及登记顺序。状态被移除后，本次事件中的剩余响应失效。濒死救援允许待判定的持有者响应，生命恢复后停止后续救援。见[状态回调优先级测试](../../../core/battle/tests/effects/modifier_priority.rs)。
 - 复活、保命、治疗和直接恢复生命会刷新依赖存活或当前生命的速度。行动轴保留已走距离，剩余距离按新速度计算。参见[属性回归](../../../core/battle/tests/effects/attributes.rs)。
 - 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。同一实例重复声明余额会报错。
 - 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
@@ -450,6 +452,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 `Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。
 
 `Effect::SetNextTurnDistance` 按执行者的表达式设置目标下次重排的距离。1 表示标准距离，0 表示重排后立即就绪。新值覆盖之前累计的调整，后续 `AdvanceNext` 继续累加。引擎按新距离相对已排定距离的变化检查提前和延后权限。本次等待时间保持不变，重排后恢复常规计时。见[重排距离测试](../../../core/battle/tests/session/engine.rs)。
+
+`Effect::SetActionDistance` 按表达式结果直接设置自然行动轴的剩余距离。比例 1 表示完整一轮，超过 1 可保留多轮等待，0 使用立即就绪的批次顺序。引擎比较写入前后的距离，分别检查提前和延后权限。距离增加时才触发延后移除。正在执行的自然回合与下次重排量保持原状。见[行动距离测试](../../../core/battle/tests/timeline/action_distance.rs)。
 
 4.8 的 Monster_W3_TV_03_Ability 在 ByIsTurnOwnerEntity 成立时同时调用 ModifyCurrentSkillDelayCost 和 ModifyActionDelay。引擎在回合结束时重建距离，因此本回合只计入一次重排量。[行动轴测试](../../../core/battle/tests/session/engine.rs)覆盖队友施放、群体提前与延后、状态附加。插入和召唤物边界按现有行动轴语义处理，待实测。
 

@@ -22,8 +22,10 @@ mod extra_skill;
 mod feedback_regressions;
 mod final_formula;
 mod healer;
+mod insert_abort;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
+mod modifier_priority;
 mod modifier_triggers;
 mod modifier_variables;
 mod named_targets;

@@ -101,12 +101,7 @@ impl<'a, 'i> References<'a, 'i> {
         {
             refs.effects(&t.effects);
         }
-        for listener in m
-            .modifier_triggers
-            .values()
-            .chain(m.modifier_target_triggers.values())
-            .flatten()
-        {
+        for (_, listener) in m.modifier_listeners() {
             refs.effects(&listener.effects);
         }
         for rule in m.insert_abilities.values().flat_map(|rules| rules.values()) {
@@ -247,6 +242,9 @@ impl<'a, 'i> References<'a, 'i> {
                 }
                 | SetTimerSpeed { speed: value, .. }
                 | SetNextTurnDistance { ratio: value, .. }
+                | SetActionDistance {
+                    fraction: value, ..
+                }
                 | SetLocalVariable { value, .. }
                 | SetDynamicValue { value, .. }
                 | SetModifierDynamicValue { value, .. }

@@ -1928,6 +1928,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.change_points(actor, action, points, side, FixedEffect)?;
             }
             MakeTargetReady { target }
+            | SetActionDistance { target, .. }
             | Advance { target, .. }
             | AdvanceNext { target, .. }
             | SetNextTurnDistance { target, .. }

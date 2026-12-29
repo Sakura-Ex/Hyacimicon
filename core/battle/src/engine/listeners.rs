@@ -55,6 +55,8 @@ pub(super) enum HookOwner {
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
+    /// 与当前生效的状态响应共同排序，数值较小的先执行。
+    pub(super) priority: i32,
     /// 动作名称或计时条键在本场名称表中的编号，省略时不限名称。
     pub(super) source_name: Option<EventNameId>,
     /// 决定运行时如何定位持有者与计数器。
@@ -135,7 +137,7 @@ type TickFn<F> = fn(&mut State<'_, F>, IndependentId, UnitId) -> Result<(), Stri
 /// 配置监听按拥有者匹配运行实例。独立单位在创建时以自身 ID 登记所需阶段。
 pub(super) enum Subscription<'a, F> {
     /// 将场景声明同时接入响应链和可选的到期链。
-    Trigger(&'a Trigger, Option<EventNameId>),
+    Trigger(&'a Trigger, Option<EventNameId>, i32),
     /// 标记需要推进状态寿命的事件，重复登记沿用同一标记。
     ModifierClock(BattleEvent),
     /// 护盾吸收前依次传递同一份伤害读数。
@@ -346,7 +348,7 @@ impl<'a, F> Registry<'a, F> {
         }
         // 倒序插入链首，保持同级登记顺序。名称到数字键的转换集中在建场阶段。
         let mut sources = ValueSources::default();
-        for t in mechanics.triggers_by_priority().rev() {
+        for (priority, t) in mechanics.ordered_triggers().rev() {
             for reference in std::iter::once(&t.owner).chain(&t.subject) {
                 match reference {
                     EventId::Unit(id) if id.index() < units.len() => {}
@@ -372,7 +374,7 @@ impl<'a, F> Registry<'a, F> {
                 sources.insert(ValueKey::from(name), id);
                 id
             });
-            registry.register(Subscription::Trigger(t, source_name));
+            registry.register(Subscription::Trigger(t, source_name, priority));
         }
 
         for rule in mechanics.shared_phases.values() {
@@ -395,20 +397,22 @@ impl<'a, F> Registry<'a, F> {
                 return Err(format!("unknown snapshot modifier {id}"));
             }
         }
-        for (id, rules) in mechanics
+        for id in mechanics
             .modifier_triggers
-            .iter()
-            .chain(&mechanics.modifier_target_triggers)
+            .keys()
+            .chain(mechanics.modifier_target_triggers.keys())
+            .chain(mechanics.priority_modifier_triggers.keys())
+            .chain(mechanics.priority_modifier_target_triggers.keys())
         {
             if !mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown trigger modifier {id}"));
             }
-            for rule in rules {
-                if rule.event.is_global() {
-                    return Err(format!("modifier {id} requires a unit event"));
-                }
-                Arc::make_mut(&mut registry.by_event)[rule.event as usize].reacts_modifiers = true;
+        }
+        for (id, rule) in mechanics.modifier_listeners() {
+            if rule.event.is_global() {
+                return Err(format!("modifier {id} requires a unit event"));
             }
+            Arc::make_mut(&mut registry.by_event)[rule.event as usize].reacts_modifiers = true;
         }
         registry.value_sources = Arc::new(sources);
         Ok(registry)
@@ -425,7 +429,7 @@ impl<'a, F> Registry<'a, F> {
             Subscription::Damage(id, f) => self.damage.push((id, f)),
             Subscription::AfterDeath(id, f) => self.after_death.push((id, f)),
             Subscription::TurnClock(id, f) => self.turn_clock.push((id, f)),
-            Subscription::Trigger(t, source_name) => {
+            Subscription::Trigger(t, source_name, priority) => {
                 let index = self.hooks.len();
                 let events = Arc::make_mut(&mut self.by_event);
                 let next = std::mem::replace(&mut events[t.event as usize].first, index);
@@ -434,6 +438,7 @@ impl<'a, F> Registry<'a, F> {
                 });
                 self.hooks.push(Hook {
                     spec: t,
+                    priority,
                     source_name,
                     owner: match t.owner {
                         EventId::Unit(id) => HookOwner::Unit(id),

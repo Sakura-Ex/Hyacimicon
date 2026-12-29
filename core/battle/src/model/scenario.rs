@@ -620,6 +620,12 @@ define_mechanics! {
         /// 按事件实际目标查找状态，适用于命中等以攻击者为主体的事件。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub modifier_target_triggers: BTreeMap<String, Vec<ModifierTrigger>>,
+        /// 按状态 ID 登记持有者的带优先级响应。每项包含有符号优先级和监听规则。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub priority_modifier_triggers: BTreeMap<String, Vec<(i32, ModifierTrigger)>>,
+        /// 按事件目标查找状态的带优先级响应。与主体响应及场景监听共用排序。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub priority_modifier_target_triggers: BTreeMap<String, Vec<(i32, ModifierTrigger)>>,
         /// 在施加时保存指定元素的来源面板，供该实例触发的攻击力附伤使用。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub modifier_damage_snapshots: BTreeMap<String, Element>,
