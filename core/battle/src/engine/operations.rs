@@ -32,12 +32,14 @@ pub(super) enum CastMode {
     ExtraSkill {
         copy_can_repeat: bool,
     },
+    /// 助战作为额外战技时，在标记回调前结清能量，保留额外战技身份。
+    PrepaidExtraSkill,
     Copy,
 }
 
 impl CastMode {
     pub(super) fn is_extra_skill(self) -> bool {
-        matches!(self, Self::ExtraSkill { .. })
+        matches!(self, Self::ExtraSkill { .. } | Self::PrepaidExtraSkill)
     }
 
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
@@ -46,6 +48,7 @@ impl CastMode {
             | Self::FreeUltimate
             | Self::Copy
             | Self::ExtraSkill { .. }
+            | Self::PrepaidExtraSkill
             | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
@@ -249,6 +252,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &Action,
         mode: CastMode,
     ) -> Result<u8, String> {
+        self.pay_with_markers(actor, action, mode, |_| Ok(()))
+    }
+
+    /// 校验共享点数和能量后一次扣清。标记和次数在首次通知前写入，实付事件留到动作开始。
+    pub(super) fn pay_with_markers(
+        &mut self,
+        actor: UnitId,
+        action: &Action,
+        mode: CastMode,
+        markers: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<u8, String> {
+        if action.energy_cost > self.units[actor].energy {
+            return Err("insufficient energy".into());
+        }
         let (spent, substitute) = self.sp_payment(actor, action, mode);
         let side = self.side(actor);
         let points = resources::ValueChange::point_payment(self.sp[side], spent)?;
@@ -276,27 +293,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.sp[side] = points.after;
         let unit = &mut self.units[actor];
-        let (_event, _change) = match (action.kind, &mut unit.ultimate_resource) {
-            (ActionKind::Ultimate, Some(balance)) => {
-                let Some(change) = balance.spend() else {
-                    return Ok(spent);
-                };
-                ("ultimate_resource_cost", change)
-            }
+        let debit = match (action.kind, &mut unit.ultimate_resource) {
+            (ActionKind::Ultimate, Some(balance)) => balance
+                .spend()
+                .map(|change| ("ultimate_resource_cost", change)),
             _ => {
                 let change = resources::ValueChange::payment(unit.energy, action.energy_cost);
                 unit.energy = change.after;
-                ("energy_cost", change)
+                Some(("energy_cost", change))
             }
         };
-        trace!(
-            self,
-            _event,
-            actor,
-            actor,
-            action.id.as_str(),
-            -_change.actual
-        );
+        markers(self)?;
+        if let Some((_event, _change)) = debit {
+            trace!(
+                self,
+                _event,
+                actor,
+                actor,
+                action.id.as_str(),
+                -_change.actual
+            );
+        }
         // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
         if let Some(key) = exhausted {
             if self.modifier_index.promotion == Some(key) {
@@ -1238,15 +1255,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: UnitId,
         index: ActionId,
-        mode: CastMode,
+        mut mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<CastStart, String> {
-        if mode.is_extra_skill() {
+        let skill = self.action_table(actor).get(index);
+        if matches!(mode, CastMode::ExtraSkill { .. }) {
             if let Some(rule) = self.assist_rule(actor, index) {
-                self.mark_assist(actor, actor, rule)?;
+                self.pay_assist(actor, actor, skill, rule, mode)?;
+                mode = CastMode::PrepaidExtraSkill;
             }
         }
-        let skill = self.action_table(actor).get(index);
         self.begin_elation_borrow(actor, mode, skill.kind)?;
         let result =
             self.try_execute_action(actor, skill, CastSource::Slot(index), mode, primary_target);
@@ -1818,7 +1836,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.attack.owner = Some(actor);
         let spent = match mode {
             CastMode::Prepaid(points) | CastMode::ExtraTurn(Some(points)) => points,
-            CastMode::FreeUltimate | CastMode::Copy | CastMode::Controlled(_) => 0,
+            CastMode::FreeUltimate
+            | CastMode::Copy
+            | CastMode::Controlled(_)
+            | CastMode::PrepaidExtraSkill => 0,
             _ => self.pay(actor, action, mode)?,
         };
         if let Some(active) = &mut self.current_action {

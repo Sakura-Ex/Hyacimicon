@@ -260,6 +260,50 @@ mod battle {
     }
 
     #[test]
+    fn rejected_assists_preserve_balances_charges_and_markers() {
+        let rule = AssistSkill {
+            action: "assist".into(),
+            charges: "charges".into(),
+            self_use: "self".into(),
+            partner_index: "partner".into(),
+            flag_turns: "flag".into(),
+            ..Default::default()
+        };
+        for (points, energy, locked) in [(0, 10., false), (1, 9., false), (1, 10., true)] {
+            let mut scene = duel();
+            scene.ally_skill_points.initial = points;
+            scene.allies[0].initial_energy = energy;
+            let mut action = scene.allies[0].actions[0].clone();
+            action.id = rule.action.clone();
+            action.kind = ActionKind::Skill;
+            action.sp_cost = 1;
+            action.energy_cost = 10.;
+            scene.allies[0].actions.push(action.clone());
+            scene.mechanics.assist_skills.insert(OWNER, rule.clone());
+            scene.mechanics.dynamic_values.insert(
+                OWNER,
+                [(rule.self_use.clone(), 0.), (rule.charges.clone(), 1.)].into(),
+            );
+            let mut state = start(&scene);
+            if locked {
+                state
+                    .set_timer(OWNER, &rule.charges, 100., 1., None)
+                    .unwrap();
+            }
+            assert!(state
+                .pay_assist(OWNER, OWNER, &action, &rule, CastMode::Normal)
+                .is_err());
+            assert_eq!((state.sp[0], state.units[OWNER].energy), (points, energy));
+            assert_eq!(value(&state, "charges"), Some(1.));
+            assert_eq!(value(&state, "self"), Some(0.));
+            assert_eq!(
+                state.units[OWNER].dynamic_values.slot(&rule.partner_index),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn over_cap_points_keep_payment_effect_and_recovery_rules_separate() {
         let mut scene = duel();
         scene.ally_skill_points.initial = 8;

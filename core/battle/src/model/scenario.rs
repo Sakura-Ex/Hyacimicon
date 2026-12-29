@@ -163,6 +163,7 @@ pub struct ChargeSequence {
 }
 
 /// 由队员支付资源，为一名前台角色抵挡一次致命伤害。费用按扣血前余额判定。
+/// 使用标记和资源余额一起写入，依次发布标记和余额变更，最后执行 [Self::after_payment]。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -212,6 +213,8 @@ pub struct ComboSequence {
 }
 
 /// 回合所有者交出本次行动，登记者以自身属性施放指定战技。
+/// 登记者先结清费用并写入全部标记，再依次通知本人标记、搭档下标和次数的变化。
+/// 交权者回能后，动作开始时按已支付的费用派发战技点和能量事件。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

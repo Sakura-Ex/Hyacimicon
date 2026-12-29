@@ -4,6 +4,69 @@ use BattleRow::{Back, Front};
 use Expression::{Constant, Variable};
 
 #[test]
+fn front_guard_keeps_nested_credit_and_the_original_payment_snapshot() {
+    let owner = UnitId(1);
+    let mut s = lethal_case(1000.);
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: Front,
+            slot: 0,
+        },
+        BattlePosition::Line { row: Back, slot: 0 },
+    ];
+    s.mechanics
+        .dynamic_values
+        .insert(owner, [("meter".into(), 10.), ("used".into(), 0.)].into());
+    let save = |key: &str, value| Effect::SetDynamicValue {
+        key: key.into(),
+        value,
+        target: Target::SelfUnit,
+    };
+    let meter = || Variable {
+        key: "meter".into(),
+    };
+    s.mechanics.front_lethal_guards.insert(
+        owner,
+        FrontLethalGuard {
+            resource: "meter".into(),
+            used: "used".into(),
+            cost: 4.,
+            after_payment: vec![save("final", meter())],
+        },
+    );
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(
+            owner,
+            "used",
+            vec![
+                save("charged", meter()),
+                save(
+                    "meter",
+                    Expression::Add {
+                        left: meter().into(),
+                        right: Constant { value: 3. }.into(),
+                    },
+                ),
+            ],
+        ));
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(
+            owner,
+            "meter",
+            vec![
+                record("before", EventValue::DynamicValueBefore),
+                record("after", EventValue::DynamicValueAfter),
+            ],
+        ));
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, UnitId(0)).hp, 1.);
+    let v = &state(&r, owner).dynamic_values;
+    assert_eq!((v[&"used".into()], v[&"charged".into()]), (1., 6.));
+    assert_eq!((v[&"before".into()], v[&"after".into()]), (10., 6.));
+    assert_eq!((v[&"meter".into()], v[&"final".into()]), (9., 9.));
+}
+
+#[test]
 fn point_floor_respects_current_hp_and_recoverable_cap() {
     for (amount, expected) in [(1., 50.), (123.5, 123.5), (1000., 810.)] {
         let mut s = lethal_case(950.);

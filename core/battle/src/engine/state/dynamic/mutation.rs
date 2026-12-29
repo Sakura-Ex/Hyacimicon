@@ -5,6 +5,7 @@ use super::{DynamicValues, ResourceId, ValueKey, ValueSlot};
 use crate::engine::resources::{ChangeReason, ValueChange};
 use crate::engine::state::ValueField;
 use crate::engine::*;
+use crate::entries::Entries;
 
 impl DynamicValues {
     /// 装配和运行时写入按同一顺序解析键。未登记的普通字段在本持有者末尾分配。
@@ -30,7 +31,67 @@ impl DynamicValues {
     }
 }
 
+/// 同笔费用的标记、次数和余额。所有字段校验成功后才能开始扣费。
+#[must_use]
+pub(in crate::engine) struct PaymentFields<'k> {
+    actor: UnitId,
+    recipient: UnitId,
+    writes: Entries<(&'k ValueKey, f64), 3>,
+}
+
+impl PaymentFields<'_> {
+    /// 先保存整笔付款，再按声明顺序发布原快照。回调写入的新余额由回调保留。
+    pub(in crate::engine) fn commit<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+    ) -> Result<(), String> {
+        let mut changes = Entries::<_, 3>::default();
+        for &(key, amount) in &self.writes {
+            let field = state.units[self.recipient].dynamic_values.writable(key);
+            let change =
+                state.field_assignment(self.recipient, field, amount, ChangeReason::Assign);
+            state.store_field(self.actor, self.recipient, field, change.after);
+            changes.push((field, change));
+        }
+        for &(field, change) in &changes {
+            state.notify_field(self.actor, self.recipient, field, change)?;
+        }
+        Ok(())
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
+    /// 付款前只检查键与计时条，等费用检查通过后再为新标记分配槽位。
+    pub(in crate::engine) fn prepare_payment_fields<'k>(
+        &self,
+        actor: UnitId,
+        recipient: UnitId,
+        values: impl IntoIterator<Item = (&'k ValueKey, f64)>,
+    ) -> Result<PaymentFields<'k>, String> {
+        let mut writes = Entries::default();
+        for (key, amount) in values {
+            if writes.iter().any(|&(saved, _)| saved == key) {
+                return Err(format!("duplicate payment field {key:?}"));
+            }
+            if let Some(slot) = self.units[recipient].dynamic_values.slot(key) {
+                self.check_variable_slot(recipient, slot)?;
+            }
+            writes.push((key, amount));
+        }
+        Ok(PaymentFields {
+            actor,
+            recipient,
+            writes,
+        })
+    }
+
+    fn check_variable_slot(&self, recipient: UnitId, slot: ValueSlot) -> Result<(), String> {
+        if self.timer_owns_slot(recipient, slot) {
+            return Err(format!("use SetTimer to change active timer {slot:?}"));
+        }
+        Ok(())
+    }
+
     pub(in crate::engine) fn write_dynamic_value(
         &mut self,
         actor: UnitId,
@@ -96,21 +157,26 @@ impl<F: DamageFormula> State<'_, F> {
         reason: ChangeReason,
     ) -> Result<(), String> {
         if let ValueField::Slot(slot) = field {
-            if self.timer_owns_slot(recipient, slot) {
-                return Err(format!("use SetTimer to change active timer {slot:?}"));
-            }
+            self.check_variable_slot(recipient, slot)?;
         }
+        let change = self.field_assignment(recipient, field, amount, reason);
+        self.commit_field(actor, recipient, field, change)
+    }
+
+    fn field_assignment(
+        &self,
+        recipient: UnitId,
+        field: ValueField,
+        amount: f64,
+        reason: ChangeReason,
+    ) -> ValueChange {
         let unit = &self.units[recipient];
-        let Some(before) = unit.dynamic_values.read_field(field) else {
-            // 终结技余额和计数器在建场时已有初值，且禁止清除。
-            self.store_field(actor, recipient, field, amount);
-            return Ok(());
-        };
+        // 空槽首次写入建立基线。专属余额和计数器在建场时已有初值。
+        let before = unit.dynamic_values.read_field(field).unwrap_or(amount);
         let maximum = unit
             .field_balance(field)
             .map(|balance| balance.current_maximum(unit, || self.elation_promoted(recipient)));
-        let change = ValueChange::assign(before, amount, maximum, reason);
-        self.commit_field(actor, recipient, field, change)
+        ValueChange::assign(before, amount, maximum, reason)
     }
 
     /// 计时条已取得槽位的独占写权限，直接同步剩余行动值。
@@ -126,11 +192,19 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 写入和追踪使用同一字段地址，回调开始前完成。
     fn store_field(&mut self, _actor: UnitId, recipient: UnitId, field: ValueField, amount: f64) {
-        let values = &mut self.units[recipient].dynamic_values;
+        let unit = &mut self.units[recipient];
         match field {
-            ValueField::Slot(slot) => values.write(slot, amount),
+            ValueField::Slot(slot) => unit.dynamic_values.write(slot, amount),
             ValueField::Counter(id) => {
-                values.replace(id, amount);
+                let before = unit.dynamic_values.replace(id, amount);
+                if before != amount
+                    && unit
+                        .value_rules
+                        .iter()
+                        .any(|r| r.id == id && r.damage_bonus)
+                {
+                    unit.modifiers.currency_wars_revision += 1;
+                }
             }
         }
         trace!(
@@ -157,6 +231,16 @@ impl<F: DamageFormula> State<'_, F> {
         change: ValueChange,
     ) -> Result<(), String> {
         self.store_field(actor, recipient, field, change.after);
+        self.notify_field(actor, recipient, field, change)
+    }
+
+    fn notify_field(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        field: ValueField,
+        change: ValueChange,
+    ) -> Result<(), String> {
         if change.before == change.after {
             return Ok(());
         }
@@ -184,20 +268,17 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 先刷新面板，再判定续时和获取奖励。嵌套写入各自保留前后值。
+    /// 面板已随写入刷新。续时和奖励读取这笔变更的快照。
     fn apply_counter_rule(
         &mut self,
         recipient: UnitId,
         id: ResourceId,
         change: ValueChange,
     ) -> Result<(), String> {
-        let unit = &mut self.units[recipient];
+        let unit = &self.units[recipient];
         let Some(rule) = unit.value_rules.iter().find(|rule| rule.id == id).copied() else {
             return Ok(());
         };
-        if rule.damage_bonus {
-            unit.modifiers.currency_wars_revision += 1;
-        }
         if change.reason == ChangeReason::Restore {
             return Ok(());
         }

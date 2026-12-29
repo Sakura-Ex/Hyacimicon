@@ -79,6 +79,161 @@ fn an_assist_reserves_its_cost_before_the_users_energy_listeners() {
     }
 }
 
+fn write(key: &str, value: Expression) -> Effect {
+    Effect::SetDynamicValue {
+        key: key.into(),
+        value,
+        target: Target::SelfUnit,
+    }
+}
+
+#[test]
+fn assist_listeners_observe_the_whole_payment_in_marker_order() {
+    use Expression::{Constant, Event, TargetEnergy, Variable};
+    let owner = UnitId(1);
+    let mut s = assist_scene();
+    s.allies[1].initial_energy = 10.;
+    s.allies[1].actions[1].energy_cost = 10.;
+    s.mechanics.dynamic_values.insert(
+        owner,
+        [
+            ("self".into(), 1.),
+            ("partner".into(), 0.),
+            ("charges".into(), 1.),
+        ]
+        .into(),
+    );
+    // 每个步骤读取上一步保存的变量，同时核对通知顺序和第一步看到的余额。
+    let copy = |to: &str, from: &str| write(to, Variable { key: from.into() });
+    let energy = TargetEnergy {
+        target: Target::SelfUnit,
+    };
+    s.mechanics.triggers = vec![
+        Trigger::on_dynamic_value_change(
+            owner,
+            "self",
+            vec![
+                copy("remaining", "charges"),
+                copy("index", "partner"),
+                write("energy", energy),
+                Effect::SkillPoints {
+                    amount: Constant { value: -1. },
+                },
+            ],
+        ),
+        Trigger::on_dynamic_value_change(owner, "partner", vec![copy("matched", "index")]),
+        Trigger::on_dynamic_value_change(
+            owner,
+            "charges",
+            vec![
+                copy("ready", "matched"),
+                write(
+                    "spent",
+                    Event {
+                        field: EventValue::DynamicValueDelta,
+                    },
+                ),
+                Effect::Energy {
+                    amount: -10.,
+                    target: Target::SelfUnit,
+                },
+            ],
+        ),
+        Trigger::new(
+            owner,
+            BattleEvent::SkillPointsSpent,
+            vec![copy("points", "ready")],
+        ),
+        Trigger::new(
+            owner,
+            BattleEvent::EnergySpent,
+            vec![
+                copy("paid", "points"),
+                write(
+                    "cost",
+                    Event {
+                        field: EventValue::EnergyDelta,
+                    },
+                ),
+            ],
+        ),
+    ];
+    let r = simulate(&s, 42).unwrap();
+    #[cfg(feature = "diagnostics")]
+    {
+        let trace = battle_core::diagnostics::simulate(&s, 42, true)
+            .unwrap()
+            .events;
+        let payment: Vec<_> = trace
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "assist" | "energy_cost"))
+            .map(|e| (e.kind.as_str(), e.amount))
+            .collect();
+        assert_eq!(payment, [("assist", None), ("energy_cost", Some(10.))]);
+    }
+    let caster = state(&r, owner);
+    assert_eq!((r.ally_skill_points, caster.energy), (0, 0.));
+    let v = &caster.dynamic_values;
+    assert_eq!((v[&"remaining".into()], v[&"energy".into()]), (0., 0.));
+    assert_eq!(
+        (v[&"spent".into()], v[&"paid".into()], v[&"cost".into()]),
+        (-1., 1., -10.)
+    );
+    assert_eq!(state(&r, UnitId(2)).hp, 990.);
+}
+
+#[test]
+fn extra_assist_pays_energy_once_and_preserves_its_charge_and_identity() {
+    let owner = UnitId(1);
+    let mut s = assist_scene();
+    s.max_actions = 2;
+    s.ally_skill_points.initial = 0;
+    let caster = &mut s.allies[1];
+    caster.stats.speed = 200.;
+    caster.initial_energy = 10.;
+    caster.actions[0] = action(
+        "call",
+        vec![Effect::Request {
+            kind: RequestKind::ExtraSkill,
+            action: Some("assist".into()),
+            target: Target::SelfUnit,
+        }],
+    );
+    caster.actions[1].energy_cost = 10.;
+    caster.actions[1].effects.push(Effect::Conditional {
+        condition: Condition::ExtraSkill,
+        then_effects: vec![write("extra", Expression::Constant { value: 1. })],
+        else_effects: vec![],
+    });
+    s.mechanics
+        .dynamic_values
+        .get_mut(&owner)
+        .unwrap()
+        .insert("self".into(), 0.);
+    s.mechanics.triggers = vec![Trigger::on_dynamic_value_change(
+        owner,
+        "self",
+        vec![
+            write(
+                "balance",
+                Expression::TargetEnergy {
+                    target: Target::SelfUnit,
+                },
+            ),
+            Effect::Energy {
+                amount: -10.,
+                target: Target::SelfUnit,
+            },
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    let caster = state(&r, owner);
+    let v = &caster.dynamic_values;
+    assert_eq!((caster.energy, v[&"balance".into()]), (0., 0.));
+    assert_eq!((v[&"charges".into()], v[&"extra".into()]), (1., 1.));
+    assert_eq!(state(&r, UnitId(2)).hp, 990.);
+}
+
 fn segmented_assist() -> Scenario {
     let mut s = assist_scene();
     s.waves[0].push(unit(UnitId(3), 1.));

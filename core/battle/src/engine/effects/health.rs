@@ -165,8 +165,12 @@ impl<F: DamageFormula> State<'_, F> {
             if used != 0. || balance < rule.cost {
                 continue;
             }
-            self.write_dynamic_value(id, id, &rule.used, 1.)?;
-            self.write_dynamic_value(id, id, &rule.resource, balance - rule.cost)?;
+            self.prepare_payment_fields(
+                id,
+                id,
+                [(&rule.used, 1.), (&rule.resource, balance - rule.cost)],
+            )?
+            .commit(self)?;
             self.apply_effects(id, action, &rule.after_payment)?;
             return Ok(true);
         }
