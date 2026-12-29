@@ -48,6 +48,8 @@
 
 ## 选区与重复入选
 
+`Condition::SkillTargetsSelf` 在施放前检查已绑定的友方主目标和直接辅助选区。按分数选一人时，所有并列第一的单位都能通过检查。加权抽取有正权重时只保留正权重单位，全部为零时保留全部候选。预告沿用当前状态，效果执行时重新选人并按需抽取。
+
 用 `TargetPattern::selection` 生成可调整的选区，或用 `TargetSelection::new` 从一侧全体开始配置。`WithTargets` 直接排序和抽取。需要按条件筛选或指定无人入选的处理方式时，用 `WithFilteredTargets`。
 
 1. 先确定阵营、中心和候选。过滤条件中的 `ContextTarget` 是当前候选，`TargetIndex` 按候选遍历顺序从 1 开始，此时还没有 `SelectionCount`。

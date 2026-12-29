@@ -153,6 +153,147 @@ fn shared_shield_targets_the_team_and_counts_each_shielded_character_once() {
 }
 
 #[test]
+fn skill_preview_uses_the_areas_eligibility_and_self_exclusion() {
+    let caster = UnitId(0);
+    let other = UnitId(1);
+    let mut s = scenario(
+        vec![unit(caster, 100.), unit(other, 1.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    let hide =
+        crate::common::restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new(other, BattleEvent::BattleStart, vec![hide]));
+    for id in [caster, other] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(caster.into()),
+            ..Trigger::new(
+                id,
+                BattleEvent::BeforeSkillUse,
+                vec![check(Condition::SkillTargetsSelf, 20.)],
+            )
+        });
+    }
+    for (area, expected) in [
+        (TargetArea::Ally(caster), 0.),
+        (TargetArea::Ally(other), 0.),
+        (TargetArea::AllyIncludingUnselectable(other), 24.),
+    ] {
+        s.allies[0].actions = vec![action(
+            "aid",
+            vec![Effect::WithTargets {
+                selection: TargetSelection {
+                    area,
+                    exclude_self: true,
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 4.,
+                }],
+            }],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, caster).energy, 0., "{area:?}");
+        assert_eq!(state(&r, other).energy, expected, "{area:?}");
+    }
+}
+
+#[test]
+fn skill_preview_includes_possible_recipients_and_leaves_draws_for_the_effects() {
+    use TargetOrder::*;
+    let caster = UnitId(0);
+    let ids = [caster, UnitId(1), UnitId(2)];
+    for (order, buffs, scores, possible) in [
+        (HighestBuffCountRandom, 1, None, [false, true, false]),
+        (HighestBuffCountRandom, 2, None, [false, true, true]),
+        (StrongestRandom, 0, None, [false, true, true]),
+        (LowestShield, 0, None, [true, false, false]),
+        (HighestScore, 0, None, [true, false, false]),
+        (HighestScore, 0, Some([1., 2., 2.]), [false, true, true]),
+        (WeightedScore, 0, Some([0., 1., 2.]), [false, true, true]),
+        (WeightedScore, 0, Some([0.; 3]), [true; 3]),
+        (Random, 0, None, [true; 3]),
+    ] {
+        let mut heroes = ids.map(|id| unit(id, 1.));
+        heroes[0].stats.speed = 100.;
+        heroes[0].initial_hp = 500.;
+        heroes[0].actions = vec![Action {
+            kind: ActionKind::Skill,
+            ..action(
+                "aid",
+                vec![
+                    Effect::WithTargets {
+                        selection: TargetSelection {
+                            order,
+                            count: Some(1),
+                            ..TargetSelection::new(TargetSide::Friendly)
+                        },
+                        effects: vec![Effect::Energy {
+                            target: Target::ContextTarget,
+                            amount: 4.,
+                        }],
+                    },
+                    crate::common::damage(3., Target::EnemyRandomUniform),
+                ],
+            )
+        }];
+        let mut s = scenario(
+            Vec::from(heroes),
+            vec![vec![unit(UnitId(3), 1.), unit(UnitId(4), 1.)]],
+        );
+        s.max_actions = 1;
+        if let Some(scores) = scores {
+            s.mechanics
+                .target_scores
+                .insert(caster, ids.into_iter().zip(scores).collect());
+        }
+        for &id in ids.iter().skip(1).take(buffs) {
+            let bonus = crate::common::timed_status(
+                &mut s,
+                &format!("buff_{id}"),
+                StatusKind::Buff,
+                2,
+                &[],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            s.mechanics
+                .register_trigger(Trigger::new(id, BattleEvent::BattleStart, vec![bonus]));
+        }
+        let baseline = s.clone();
+        for id in ids {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(caster.into()),
+                ..Trigger::new(
+                    id,
+                    BattleEvent::BeforeSkillUse,
+                    vec![check(Condition::SkillTargetsSelf, 20.)],
+                )
+            });
+        }
+        for seed in [0, 1, 42, 49] {
+            let without = simulate(&baseline, seed).unwrap();
+            let with = simulate(&s, seed).unwrap();
+            for (id, eligible) in ids.into_iter().zip(possible) {
+                let received = state(&without, id).energy;
+                assert!(eligible || received == 0., "{order:?} {id:?}");
+                assert_eq!(
+                    state(&with, id).energy,
+                    received + if eligible { 20. } else { 0. },
+                    "{order:?} {id:?} seed={seed}"
+                );
+            }
+            for enemy in [UnitId(3), UnitId(4)] {
+                assert_eq!(state(&with, enemy).hp, state(&without, enemy).hp);
+            }
+        }
+    }
+}
+
+#[test]
 fn identity_and_audience_queries_distinguish_friend_from_enemy_and_self() {
     let (a, b) = (UnitId(0), UnitId(1));
     let mut s = scenario(

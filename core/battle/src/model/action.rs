@@ -2089,7 +2089,8 @@ pub enum Condition {
     HasSummon { target: Target },
     /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
     NoReadyEnemy,
-    /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
+    /// 监听者是已绑定的友方主目标，或在直接辅助选区中有机会入选。
+    /// 施放前按当前阵列和分数判断，保留并列及随机候选，实际执行效果时才抽取。
     SkillTargetsSelf,
     /// 敌方行动暂停时成立。轮次是否暂停由 [Self::CycleCountdownSuspended] 判断。
     EnemyTimelineSuspended,

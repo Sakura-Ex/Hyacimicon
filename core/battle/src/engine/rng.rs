@@ -20,6 +20,12 @@ pub(super) enum TargetDraw {
     ReporterDeathTarget,
 }
 
+/// 计分后的可选实例。总权重为零时保留全部候选，改用等概率抽取。
+pub(super) struct ScorePool<'p> {
+    pub(super) candidates: &'p [UnitId],
+    total: f64,
+}
+
 /// 用种子和用途域派生一条独立 ChaCha8 随机流。
 pub(super) fn stream(seed: u64, domain: &[u8]) -> ChaCha8Rng {
     let mut hash = Sha256::new();
@@ -207,46 +213,57 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    /// 按阵位顺序累加正权重，全零时从完整候选池等概率抽取。
-    pub(super) fn draw_by_score(
-        &mut self,
+    fn target_weight(&self, actor: UnitId, target: UnitId) -> f64 {
+        self.rules()
+            .target_scores
+            .get(&self.rule_id(actor))
+            .and_then(|row| row.get(&self.rule_id(target)))
+            .copied()
+            .unwrap_or(0.)
+    }
+
+    /// 按阵位顺序累加正权重，评分读取规则编号，保留实例编号供预告和严格回放使用。
+    pub(super) fn score_pool<'p>(
+        &self,
         actor: UnitId,
-        action: EffectOrigin<'_>,
-        ids: &mut [UnitId],
-    ) -> Result<UnitId, String> {
-        // 评分按场景登记的实例查询，抽取结果和严格记录保留当前出场实例。
-        let rule_id = |id: UnitId| self.units[id].spec.rule_id;
-        let scores = self.rules().target_scores.get(&rule_id(actor));
-        let score = |i| {
-            scores
-                .and_then(|row| row.get(&rule_id(i)))
-                .copied()
-                .unwrap_or(0.)
-        };
+        ids: &'p mut [UnitId],
+    ) -> Result<ScorePool<'p>, String> {
         let mut total = 0.;
         let mut count = 0;
         for pos in 0..ids.len() {
             let i = ids[pos];
-            let w = score(i);
+            let w = self.target_weight(actor, i);
             if w > 0. {
                 total = finite(total + w, "target weight sum")?;
                 ids[count] = i;
                 count += 1;
             }
         }
-        if count == 1 || ids.len() == 1 {
-            return Ok(ids[0]);
+        Ok(ScorePool {
+            candidates: if count == 0 { ids } else { &ids[..count] },
+            total,
+        })
+    }
+
+    pub(super) fn draw_by_score(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        pool: ScorePool<'_>,
+    ) -> Result<UnitId, String> {
+        let ScorePool { candidates, total } = pool;
+        if let [only] = candidates {
+            return Ok(*only);
         }
-        if count == 0 {
-            return self.draw_target(actor, action, ids, TargetDraw::Formation);
+        if total == 0. {
+            return self.draw_target(actor, action, candidates, TargetDraw::Formation);
         }
-        let candidates = &ids[..count];
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = &mut self.recorded_random {
             return recorded.target(actor, action, candidates, TargetDraw::Formation);
         }
         let sample = uniform(&mut self.targets) * total;
-        weighted_target(candidates, sample, |i| Ok(score(i)))
+        weighted_target(candidates, sample, |i| Ok(self.target_weight(actor, i)))
     }
 
     /// 按严格记录或固定种子从当前候选实例中选出目标。

@@ -498,7 +498,11 @@ impl<F: DamageFormula> State<'_, F> {
             if ids.is_empty() {
                 return Ok(None);
             }
-            Some((self.draw_by_score(actor, (&action.id).into(), ids)?, bonus))
+            let scores = self.score_pool(actor, ids)?;
+            Some((
+                self.draw_by_score(actor, (&action.id).into(), scores)?,
+                bonus,
+            ))
         } else {
             None
         };

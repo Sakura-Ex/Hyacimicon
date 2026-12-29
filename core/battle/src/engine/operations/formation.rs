@@ -8,6 +8,23 @@ pub(super) use area::GroupPlan;
 use targets::TargetOccurrence;
 const INLINE_CANDIDATES: usize = 8;
 
+/// 排序与筛选已经完成。施放前只查看候选，实际结算才抽取落点。
+enum GroupPool<'p> {
+    Fixed(&'p [UnitId]),
+    Uniform(&'p mut [UnitId]),
+    Weighted(rng::ScorePool<'p>),
+}
+
+impl GroupPool<'_> {
+    fn contains(&self, id: UnitId) -> bool {
+        match self {
+            Self::Fixed(ids) => ids.contains(&id),
+            Self::Uniform(ids) => ids.contains(&id),
+            Self::Weighted(pool) => pool.candidates.contains(&id),
+        }
+    }
+}
+
 /// 扩散评分与实际命中共用格距判定。空格或不可选单位不使两端靠拢。
 pub(super) fn adjacent(pos: BattlePosition, anchor: Option<BattlePosition>) -> bool {
     matches!(
@@ -147,7 +164,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.is_participating_character(i) && self.units[i].alive() && self.units[i].on_row(row)
     }
 
-    /// 施放前只读取已经绑定或可确定的目标，避免预先抽取随机目标。
+    /// 施放前按当前阵列和分数排除无法入选的单位。并列或随机候选都保留到实际抽取。
     pub(in crate::engine) fn skill_targets_ally(&self, recipient: UnitId) -> Result<bool, String> {
         let Some(active) = self.current_action else {
             return Ok(false);
@@ -165,15 +182,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(true);
         }
-        if !self.selectable(caster, recipient) {
-            return Ok(false);
-        }
-        if self.bound_target == Some(recipient) {
+        let selectable = self.selectable(caster, recipient);
+        if selectable && self.bound_target == Some(recipient) {
             return Ok(true);
         }
         // 清除旧契约等全队清理操作不参与本次技能选人。
         for node in active.definition.effects.iter().map(Effect::semantics) {
-            if node.support_target() == Some(Target::AllAllies) {
+            if selectable && node.support_target() == Some(Target::AllAllies) {
                 return Ok(true);
             }
             let EffectSemantics::Selection {
@@ -185,14 +200,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             };
             if q.side != TargetSide::Friendly
-                || matches!(
-                    q.order,
-                    TargetOrder::Random
-                        | TargetOrder::HighestScore
-                        | TargetOrder::HighestFrontPowerScore
-                        | TargetOrder::WeightedScore
-                        | TargetOrder::LowestShield
-                )
+                || q.area == TargetArea::ContextAllyBlast
                 || !effects
                     .iter()
                     .any(|e| e.semantics().support_target() == Some(Target::ContextTarget))
@@ -200,23 +208,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             q.validate()?;
-            match q.area {
-                TargetArea::Ally(i) | TargetArea::AllyIncludingUnselectable(i) => {
-                    if i == recipient {
-                        return Ok(true);
-                    }
-                    continue;
-                }
-                // 施放前不能预判内层选人。实际展开时由外层 ContextTarget 定位。
-                TargetArea::ContextAllyBlast => continue,
-                _ => {}
-            }
             let plan = GroupPlan::new(*q, None, None);
             let area = self.resolve_area(caster, (&active.definition.id).into(), &plan)?;
             let candidates = self.area_candidates(caster, &plan, &area)?;
+            let mut pool = self.ordered_group(*q, &area, candidates)?;
             if self
-                .ordered_group(*q, &area, candidates)?
-                .any(|i| i == recipient)
+                .group_pool(caster, q.order, pool.as_mut_slice())?
+                .contains(recipient)
             {
                 return Ok(true);
             }
@@ -355,25 +353,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .best_blast(scoring, None, None, false)?;
             return Ok((Targets::from_iter(best.map(|(i, _)| i)), area.frame));
         }
-        // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
-        let ranked = matches!(
-            q.order,
-            O::HighestScore
-                | O::HighestFrontPowerScore
-                | O::LowestShield
-                | O::StrongestRandom
-                | O::HighestBuffCountRandom
-        );
-        let draw = ranked || matches!(q.order, O::Random | O::WeightedScore);
-        let order = if draw {
-            TargetSelection {
-                count: None,
-                order: O::Formation,
-                ..q
-            }
-        } else {
-            q
-        };
         let mut pool = if let Some(condition) = condition {
             // 条件可能首次绑定受控普攻的主目标。先结束对阵列的借用，再逐个进入候选上下文。
             let candidates: Entries<_, INLINE_CANDIDATES> =
@@ -388,59 +367,71 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             self.controlled_opening.resolve(&mut area.frame);
-            self.ordered_group(order, &area, kept.iter().copied())?
+            self.ordered_group(q, &area, kept.iter().copied())?
         } else {
             let candidates = self.area_candidates(actor, &plan, &area)?;
-            self.ordered_group(order, &area, candidates)?
+            self.ordered_group(q, &area, candidates)?
         };
-        if !draw {
-            return Ok((pool, area.frame));
+        let selected = match self.group_pool(actor, q.order, pool.as_mut_slice())? {
+            GroupPool::Fixed(_) => pool,
+            GroupPool::Uniform(ids) => self.draw_group(actor, action, q, ids)?,
+            GroupPool::Weighted(scores) => Targets::one(self.draw_by_score(actor, action, scores)?),
+        };
+        Ok((selected, area.frame))
+    }
+
+    /// 在固定的候选顺序上保留所有可能被选中的实例。没有登记分数时沿用首人。
+    fn group_pool<'p>(
+        &self,
+        actor: UnitId,
+        order: TargetOrder,
+        ids: &'p mut [UnitId],
+    ) -> Result<GroupPool<'p>, String> {
+        use TargetOrder as O;
+        if ids.is_empty() || !order.may_draw() {
+            return Ok(GroupPool::Fixed(ids));
         }
-        let ids = pool.as_mut_slice();
-        let ids = if ranked {
-            let scores = self.rules().target_scores.get(&self.rule_id(actor));
-            let mut best = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-            let mut tied = 0;
-            for pos in 0..ids.len() {
-                let i = ids[pos];
-                let unit = &self.units[i];
-                let score = match q.order {
-                    O::StrongestRandom => (self.enemy_rank(i) as f64, unit.hp),
-                    O::HighestBuffCountRandom => (self.buff_count(i, usize::MAX) as f64, 0.),
-                    O::LowestShield => {
-                        let shield = self.shield_total(unit);
-                        (-shield, if shield == 0. { -unit.hp } else { 0. })
-                    }
-                    _ => {
-                        let Some(&score) = scores.and_then(|s| s.get(&unit.spec.rule_id)) else {
-                            continue;
-                        };
-                        if q.order == O::HighestFrontPowerScore {
-                            let factor =
-                                self.ally_score_factor(i, Some(AllyScoreAttribute::FrontPower))?;
-                            (finite(score * factor, "front power target score")?, 0.)
-                        } else {
-                            (score, 0.)
-                        }
-                    }
-                };
-                if score > best {
-                    best = score;
-                    tied = 0;
+        match order {
+            O::Random => return Ok(GroupPool::Uniform(ids)),
+            O::WeightedScore => return self.score_pool(actor, ids).map(GroupPool::Weighted),
+            _ => {}
+        }
+        let scores = self.rules().target_scores.get(&self.rule_id(actor));
+        let mut best = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut tied = 0;
+        for pos in 0..ids.len() {
+            let i = ids[pos];
+            let unit = &self.units[i];
+            let score = match order {
+                O::StrongestRandom => (self.enemy_rank(i) as f64, unit.hp),
+                O::HighestBuffCountRandom => (self.buff_count(i, usize::MAX) as f64, 0.),
+                O::LowestShield => {
+                    let shield = self.shield_total(unit);
+                    (-shield, if shield == 0. { -unit.hp } else { 0. })
                 }
-                if score == best {
-                    ids[tied] = i;
-                    tied += 1;
+                _ => {
+                    let Some(&score) = scores.and_then(|s| s.get(&unit.spec.rule_id)) else {
+                        continue;
+                    };
+                    if order == O::HighestFrontPowerScore {
+                        let factor =
+                            self.ally_score_factor(i, Some(AllyScoreAttribute::FrontPower))?;
+                        (finite(score * factor, "front power target score")?, 0.)
+                    } else {
+                        (score, 0.)
+                    }
                 }
+            };
+            if score > best {
+                best = score;
+                tied = 0;
             }
-            if tied == 0 {
-                return Ok((Targets::from_iter(ids.first().copied()), area.frame));
+            if score == best {
+                ids[tied] = i;
+                tied += 1;
             }
-            &mut ids[..tied]
-        } else {
-            ids
-        };
-        Ok((self.draw_group(actor, action, q, ids)?, area.frame))
+        }
+        Ok(GroupPool::Uniform(&mut ids[..tied.max(1)]))
     }
 
     pub(in crate::engine) fn buff_count(&self, i: UnitId, limit: usize) -> usize {
@@ -543,7 +534,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         candidates: impl Iterator<Item = (UnitId, BattlePosition)>,
     ) -> Result<Targets, String> {
         // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
-        let limit = q.count.map_or(usize::MAX, usize::from);
+        let limit = if q.order.may_draw() {
+            usize::MAX
+        } else {
+            q.count.map_or(usize::MAX, usize::from)
+        };
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
         let mut pool = Entries::<Candidate, INLINE_CANDIDATES>::Empty;
         let bounded = limit == 1
@@ -643,12 +638,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         ids: &mut [UnitId],
     ) -> Result<Targets, String> {
         let mut len = ids.len();
-        if len == 0 {
-            return Ok(Targets::from_iter([]));
-        }
-        if q.order == TargetOrder::WeightedScore {
-            return Ok(Targets::one(self.draw_by_score(actor, action, ids)?));
-        }
         let count = q.count.map_or(len, usize::from);
         let draws = if q.repeat { count } else { count.min(len) };
         (0..draws)

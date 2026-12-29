@@ -375,6 +375,22 @@ pub enum TargetOrder {
     WeightedScore,
 }
 
+impl TargetOrder {
+    /// 需要保留全部候选直至评分或抽取的顺序。并列者共享实际抽取的机会。
+    pub(crate) fn may_draw(self) -> bool {
+        matches!(
+            self,
+            Self::Random
+                | Self::HighestScore
+                | Self::HighestFrontPowerScore
+                | Self::WeightedScore
+                | Self::LowestShield
+                | Self::StrongestRandom
+                | Self::HighestBuffCountRandom
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -532,15 +548,7 @@ impl TargetSelection {
             || (self.order == TargetOrder::HighestFrontPowerScore && !friendly)
             || (matches!(self.order, TargetOrder::BreakBlast { .. })
                 && (friendly || self.area != TargetArea::All || self.count != Some(1)))
-            || (matches!(
-                self.order,
-                TargetOrder::HighestScore
-                    | TargetOrder::HighestFrontPowerScore
-                    | TargetOrder::WeightedScore
-                    | TargetOrder::LowestShield
-                    | TargetOrder::StrongestRandom
-                    | TargetOrder::HighestBuffCountRandom
-            ) && self.count != Some(1))
+            || (self.order.may_draw() && self.order != TargetOrder::Random && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly
                 && matches!(
