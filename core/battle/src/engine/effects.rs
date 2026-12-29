@@ -539,6 +539,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             PreventDeathHealBeforeDispel { fraction } => {
                 self.prevent_death_heal(action, fraction, true)?
             }
+            PreventDeathHealPoints {
+                ref amount,
+                dispel_after,
+            } => self.prevent_death_heal_points(actor, action, amount, dispel_after)?,
             RedistributeModifier { ref id, from_exit } => {
                 self.redistribute_modifier(actor, action, id, from_exit)?;
             }

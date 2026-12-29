@@ -468,6 +468,14 @@ pub enum Effect {
     PreventDeathByHealer { ratio: f64, flat: f64 },
     /// 濒死时先按自身生命上限治疗自己，再清除可驱散负面。治疗读取驱散前的受疗修正。
     PreventDeathHealBeforeDispel { fraction: f64 },
+    /// 在 [`BattleEvent::BeforeIncapacitation`] 中由执行者治疗本次归零的单位。
+    /// 已获救的目标跳过本次效果。在其他窗口使用会报错。
+    PreventDeathHealPoints {
+        /// 在执行者上下文求值的非负基础点数，随后应用治疗和受疗加成。
+        amount: Expression,
+        /// 治疗结算后是否清除受疗者的可驱散负面状态。
+        dispel_after: bool,
+    },
     /// 按施放者表达式结算已确定数值的追加真实伤害。
     TrueDamage { amount: Expression, target: Target },
     /// 按结算前当前生命值造成真实伤害。
