@@ -153,6 +153,65 @@ impl Target {
     }
 }
 
+/// 指向一个状态实例的具名变量。每次读写都按当前绑定的来源和持有者查找。
+///
+/// 只匹配持有者身上的非共享实例。找不到实例或同源同名实例有多个时返回错误。
+/// 同一实例加层、续期时保留变量，替换或移除后重施从空值开始。
+///
+/// 例如，先施加 `mark`，再用以下效果把它的计数加一。首次读取用零作为初值。
+///
+/// ```
+/// use battle_core::{expression::Expression, model::{Effect, ModifierVariable, Target}};
+/// let count = ModifierVariable {
+///     id: "mark".into(), key: "count".into(),
+///     source: Target::SelfUnit, holder: Target::AbilityTarget,
+/// };
+/// let increment = count.set(Expression::Add {
+///     left: Box::new(count.read_or(0.)),
+///     right: Box::new(Expression::Constant { value: 1. }),
+/// });
+/// assert!(matches!(increment, Effect::SetModifierDynamicValue { variable, .. } if variable == count));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ModifierVariable {
+    /// 施加状态的绑定单位。
+    pub source: Target,
+    /// 持有状态的绑定单位。
+    pub holder: Target,
+    /// 状态名称，与 [`Effect::AddModifier`] 一致。
+    pub id: String,
+    /// 实例内的非空变量键，与单位变量分开存储。
+    pub key: ValueKey,
+}
+
+impl ModifierVariable {
+    /// 读取当前值，尚未写入时返回错误。
+    pub fn read(&self) -> Expression {
+        Expression::ModifierDynamicValue {
+            variable: Box::new(self.clone()),
+            default: None,
+        }
+    }
+
+    /// 仅当已定位的实例缺少该键时使用默认值。已有零值照常返回。
+    pub fn read_or(&self, default: f64) -> Expression {
+        Expression::ModifierDynamicValue {
+            variable: Box::new(self.clone()),
+            default: Some(default),
+        }
+    }
+
+    /// 在效果执行者的上下文中计算新值，成功后写入该实例。
+    pub fn set(&self, value: Expression) -> Effect {
+        Effect::SetModifierDynamicValue {
+            variable: self.clone(),
+            value,
+        }
+    }
+}
+
 /// 指定目标角色需要调整的行动条。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -837,6 +896,14 @@ pub enum Effect {
         /// 执行者装配时分配的局部编号。
         id: crate::variables::VariableId,
         /// 写入前计算的数值，可读取该槽位的旧值。
+        value: Expression,
+    },
+    /// 给唯一匹配的状态实例赋值。用 [`ModifierVariable::read`] 在表达式内读取旧值。
+    /// 求值或定位失败时保留旧值。
+    SetModifierDynamicValue {
+        /// 来源和持有者均相对效果执行者解析。
+        variable: ModifierVariable,
+        /// 在执行者的上下文中求值一次。
         value: Expression,
     },
     /// 按接收者的变量环境计算并按共享键写入持久变量。

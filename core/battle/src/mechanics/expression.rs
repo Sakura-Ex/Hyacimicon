@@ -126,6 +126,13 @@ pub enum Expression {
         /// 提供普通能量上限的绑定单位。
         target: Target,
     },
+    /// 按来源、持有者和状态名读取唯一非共享实例的变量。
+    ModifierDynamicValue {
+        /// 来源和持有者均相对当前求值单位解析。
+        variable: Box<crate::model::ModifierVariable>,
+        /// 仅在实例存在且键尚未写入时使用。`None` 表示缺值时报错。
+        default: Option<f64>,
+    },
     /// 读取求值单位施加的首个匹配的非共享状态层数，缺失时取零。
     ModifierStacks {
         /// 状态标识。
