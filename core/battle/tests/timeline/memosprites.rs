@@ -569,6 +569,32 @@ fn guard_spends_five_times_only_the_part_below_one_hp() {
 }
 
 #[test]
+fn a_positive_hp_cost_floor_prevents_guard_payment_even_at_large_balances() {
+    let hp = 2.0_f64.powi(54);
+    for (floor, expected_guard) in [(1., 100.), (0., 95.)] {
+        let mut s = scene();
+        s.max_actions = 1;
+        s.mechanics.memosprite_lethal_guards.insert(UnitId(2), 5.);
+        s.allies[0].stats.max_hp = hp;
+        s.allies[0].initial_hp = hp;
+        s.allies[0].actions = vec![action(
+            "spend",
+            vec![
+                summon(),
+                Effect::ConsumeHp {
+                    cost: HpCost::Current { ratio: 1. },
+                    minimum_hp: floor,
+                    target: Target::SelfUnit,
+                },
+            ],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, UnitId(0)).hp, 1.);
+        assert_eq!(state(&r, UnitId(2)).hp, expected_guard);
+    }
+}
+
+#[test]
 fn unweighted_beyond_aid_chooses_only_front_allies_and_breaks_ties_by_entry() {
     for (row, hp, recipient) in [
         (BattleRow::Back, 100., 0),

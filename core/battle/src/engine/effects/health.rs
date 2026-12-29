@@ -193,7 +193,13 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|&i| i != recipient)
             .find_map(|i| {
                 let ratio = guards.get(&self.rule_id(i))?;
-                Some((i, (requested - (unit.hp - 1.).max(0.)) * ratio))
+                // 致死时先算超出整条生命的点数，再加上保留的一点。
+                let covered = if unit.hp <= 1. {
+                    requested
+                } else {
+                    requested - unit.hp + 1.
+                };
+                Some((i, covered * ratio))
             })
     }
 
@@ -217,7 +223,11 @@ impl<F: DamageFormula> State<'_, F> {
         minimum_hp: f64,
     ) -> Result<(), String> {
         let recipient = self.hp_recipient(recipient);
-        let guard = self.lethal_guard(recipient, requested);
+        let guard = if minimum_hp > 0. {
+            None
+        } else {
+            self.lethal_guard(recipient, requested)
+        };
         let floor = guard.map_or(minimum_hp, |_| minimum_hp.max(1.));
         self.apply_hp_cost(actor, action, recipient, requested, floor)?;
         if let Some((i, amount)) = guard.filter(|&(i, _)| self.units[i].alive()) {

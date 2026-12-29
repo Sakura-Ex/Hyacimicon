@@ -106,6 +106,39 @@ fn nonlethal_hit_absorbs_shield_before_capping_hp_loss_and_keeps_full_damage() {
     }
 }
 
+#[test]
+fn only_a_lethal_hit_spends_the_guard_when_one_hp_is_below_the_rounding_step() {
+    let hp = 2.0_f64.powi(54);
+    for (nonlethal, balance, used) in [(true, 10., 0.), (false, 6., 1.)] {
+        let mut s = scene(vec![hit(1., false)]);
+        s.allies[0].initial_hp = hp;
+        s.allies[0].stats.max_hp = hp;
+        s.mechanics.ally_positions = vec![BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        }];
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][0].actions = vec![action("hit", vec![hit(hp, nonlethal)])];
+        s.mechanics
+            .dynamic_values
+            .insert(SOURCE, [("meter".into(), 10.), ("used".into(), 0.)].into());
+        s.mechanics.front_lethal_guards.insert(
+            SOURCE,
+            FrontLethalGuard {
+                resource: "meter".into(),
+                used: "used".into(),
+                cost: 4.,
+                after_payment: vec![],
+            },
+        );
+        let r = simulate(&s, 42).unwrap();
+        let owner = state(&r, SOURCE);
+        assert_eq!(owner.hp, 1.);
+        assert_eq!(owner.dynamic_values[&"meter".into()], balance);
+        assert_eq!(owner.dynamic_values[&"used".into()], used);
+    }
+}
+
 fn record_lethal_hit() -> Effect {
     Effect::Conditional {
         condition: Condition::EventFlag {

@@ -1,6 +1,7 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use super::{DamagePreview, DamageRoll, DamageSequence, DamageSource};
 use crate::engine::resolution_batch::{BatchEntries, Duplicate};
+use crate::engine::resources::{ChangeReason, ValueChange};
 use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
@@ -1183,15 +1184,15 @@ impl<F: DamageFormula> State<'_, F> {
             .damage_hp_floor(unit.health.max_hp)
             .max(f64::from(hit.nonlethal))
             .min(unit.hp);
-        let incoming = if floor > 0. {
-            incoming.min(unit.hp - floor)
+        // 先判定是否可能归零。大额生命减去一点保底后，浮点结果可能与原值相同。
+        let lethal = floor == 0. && incoming >= unit.hp && unit.alive();
+        let guard = if lethal {
+            self.lethal_guard(pool, incoming)
         } else {
-            incoming
+            None
         };
-        let guard = self.lethal_guard(pool, incoming);
         let protected = guard.is_some()
-            || (incoming >= unit.hp
-                && unit.alive()
+            || (lethal
                 && (self.protected_allies.contains(&(pool, None))
                     || self.pay_front_guard(pool, action)?));
         let target = &mut self.units[pool];
@@ -1201,9 +1202,9 @@ impl<F: DamageFormula> State<'_, F> {
             target.hp = before.min(1.);
             before - target.hp
         } else {
-            let loss = incoming.min(target.hp);
-            target.hp = (target.hp - loss).max(floor);
-            loss
+            let loss = ValueChange::debit_to(target.hp, incoming, floor, ChangeReason::Damage);
+            target.hp = loss.after;
+            -loss.actual
         };
         // 同段余下的分摊份额不会再次触发致命伤害。
         let died = hp_loss > 0. && target.hp == 0.0;

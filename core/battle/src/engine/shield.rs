@@ -93,6 +93,7 @@ impl ShieldBook {
 
     /// 共享盾和个人盾依次向同一份破盾名单追加，保留实际扣减顺序。
     fn absorb_into(&mut self, amount: f64, broken: &mut Vec<Layer>) -> f64 {
+        let mut absorbed = 0.;
         let mut remaining = amount;
         while remaining > 0.0 {
             let layers = self.layers.iter_mut().enumerate();
@@ -100,6 +101,8 @@ impl ShieldBook {
                 break;
             };
             let change = ValueChange::debit(layer.amount, remaining, ChangeReason::Absorb);
+            // 大额伤害扣去小盾时，余量可能舍入回原值。按各层实扣量记账。
+            absorbed -= change.actual;
             remaining = change.underflow;
             if change.after > 0. {
                 layer.amount = change.after;
@@ -118,7 +121,11 @@ impl ShieldBook {
                 turns: 0,
             });
         }
-        (amount - remaining + opening).min(amount)
+        if change.underflow == 0. {
+            amount
+        } else {
+            (absorbed + opening).min(amount)
+        }
     }
 
     fn tick(&mut self) -> Entries<Layer> {

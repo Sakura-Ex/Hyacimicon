@@ -26,6 +26,7 @@ pub(in crate::engine) enum ChangeReason {
     SetHp,
     Rescue,
     HpCost,
+    Damage,
     OpeningLoss,
     Shield(ShieldMode),
     Absorb,
@@ -137,29 +138,37 @@ impl ValueChange {
         change
     }
 
-    /// 按可支付量保底。设置生命比例时，扣费恰好等于当前生命到目标值的距离。
+    /// 主动耗血按实际余额差派发事件。
     pub(in crate::engine) fn hp_cost(before: f64, cost: f64, minimum: f64) -> Self {
+        Self::debit_to(before, cost, minimum, ChangeReason::HpCost)
+    }
+
+    /// 扣盾和开场损血最多扣至零。
+    pub(in crate::engine) fn debit(before: f64, cost: f64, reason: ChangeReason) -> Self {
+        Self::debit_to(before, cost, 0., reason)
+    }
+
+    /// 足额扣款直接落在保底值上。伤害和盾层按可支付量记账，余量可交给下一层。
+    pub(in crate::engine) fn debit_to(
+        before: f64,
+        cost: f64,
+        minimum: f64,
+        reason: ChangeReason,
+    ) -> Self {
         let floor = minimum.min(before);
         let available = before - floor;
+        let paid = cost.min(available);
         let after = if cost >= available {
             floor
         } else {
             before - cost
         };
-        Self {
-            underflow: (cost - available).max(0.),
-            ..Self::measured(before, -cost, after, ChangeReason::HpCost)
+        let mut change = Self::measured(before, -cost, after, reason);
+        change.underflow = cost - paid;
+        if reason != ChangeReason::HpCost {
+            change.actual = -paid;
         }
-    }
-
-    /// 盾层与开场损血先按可支付余额确定实扣量，余量可交给下一层。
-    pub(in crate::engine) fn debit(before: f64, cost: f64, reason: ChangeReason) -> Self {
-        let paid = cost.min(before);
-        Self {
-            actual: -paid,
-            underflow: cost - paid,
-            ..Self::measured(before, -cost, before - paid, reason)
-        }
+        change
     }
 
     /// 动作已经通过支付检查。直接扣除费用，保留回调应收到的完整点数。

@@ -160,6 +160,52 @@ fn team(key: u32, value: f64) -> Effect {
 }
 
 #[test]
+fn overkill_preserves_the_sum_paid_by_team_and_personal_layers() {
+    let (attacker, enemy) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(attacker, 100.)], vec![vec![unit(enemy, 1.)]]);
+    s.max_actions = 1;
+    s.waves[0][0].initial_hp = 100.;
+    s.allies[0].actions = vec![action(
+        "hit",
+        vec![Effect::TrueDamage {
+            amount: Expression::Constant {
+                value: 2.0_f64.powi(54),
+            },
+            target: Target::AllEnemies,
+        }],
+    )];
+    s.mechanics.triggers = vec![
+        hook(
+            enemy,
+            BattleEvent::BattleStart,
+            vec![team(1, 1.), shield(2, 1., 2, ShieldMode::Stack)],
+        ),
+        hook(
+            attacker,
+            BattleEvent::ShieldBroken,
+            vec![record("broken", EventValue::ShieldAmount), reward(1.)],
+        ),
+        hook(
+            attacker,
+            BattleEvent::DamageResolved,
+            vec![
+                record("absorbed", EventValue::ShieldAbsorbed),
+                record("effective", EventValue::EffectiveDamage),
+            ],
+        ),
+    ];
+    let r = simulate(&s, 42).unwrap();
+    let target = state(&r, enemy);
+    assert_eq!((target.shield, target.hp), (0., 0.));
+    let source = state(&r, attacker);
+    assert_eq!(source.energy, 2.);
+    let v = &source.dynamic_values;
+    assert_eq!(v[&"broken".into()], 1.);
+    assert_eq!(v[&"absorbed".into()], 2.);
+    assert_eq!(v[&"effective".into()], 102.);
+}
+
+#[test]
 fn shared_balance_precedes_personal_shields_and_the_other_team_is_independent() {
     let mut s = scenario(
         vec![unit(UnitId(0), 10.), unit(UnitId(1), 1.)],
