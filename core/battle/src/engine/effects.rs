@@ -437,29 +437,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.sync_attribute_peaks()
     }
 
-    /// 损血归零到判定无法战斗之间，本人仍可记录本次损失和状态。
+    /// 变身暂离的本人仍保留状态。归零后到判定无法战斗前，也能记录自身损失。
+    fn keeps_self_state(&self, actor: UnitId) -> bool {
+        self.units[actor].pending_zero && self.event.target == Some(actor)
+            || self.away_during_form(actor)
+    }
+
     fn state_targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
-        if target == Target::SelfUnit
-            && self.units[actor].pending_zero
-            && self.event.target == Some(actor)
-        {
-            return Ok(Targets::one(actor));
-        }
-        self.targets_with_away_self(actor, action, target)
-    }
-
-    fn targets_with_away_self(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        target: Target,
-    ) -> Result<Targets, String> {
-        if target == Target::SelfUnit && self.away_during_form(actor) {
+        if target == Target::SelfUnit && self.keeps_self_state(actor) {
             return Ok(Targets::one(actor));
         }
         self.targets(actor, action, target)

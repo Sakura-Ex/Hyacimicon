@@ -22,7 +22,8 @@ impl<F: DamageFormula> State<'_, F> {
             }
             // 清理标记时仍能访问刚耗尽一条生命、尚未结算下一阶段的同一敌人。
             Target::EnemyField => self.enemy_field(actor, true),
-            _ => self.variable_targets(actor, action, target)?,
+            Target::SelfUnit if self.can_access_inactive_self(actor) => Targets::one(actor),
+            _ => self.targets(actor, action, target)?,
         };
         while let Some(recipient) = targets.next() {
             let amount = self
@@ -48,25 +49,17 @@ impl<F: DamageFormula> State<'_, F> {
         id: VariableId,
         value: &Expression,
     ) -> Result<(), String> {
-        for owner in self.variable_targets(actor, action, Target::SelfUnit)? {
-            let amount = self.effect_values(actor, action).evaluate(owner, value)?;
-            let slot = self.units[owner].dynamic_values.local_slot(id)?;
-            self.write_slot(actor, owner, slot, amount)?;
+        if self.units[actor].alive() || self.can_access_inactive_self(actor) {
+            let amount = self.effect_values(actor, action).evaluate(actor, value)?;
+            let slot = self.units[actor].dynamic_values.local_slot(id)?;
+            self.write_slot(actor, actor, slot, amount)?;
         }
         Ok(())
     }
 
-    /// 解析变量的写入对象。保命者在同段暂时归零时仍可扣除自己的救援次数。
-    fn variable_targets(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        target: Target,
-    ) -> Result<Targets, String> {
-        if target == Target::SelfUnit && self.pending_responder(actor) {
-            return Ok(Targets::one(actor));
-        }
-        self.state_targets(actor, action, target)
+    /// 读取自身状态和写入变量时，同段归零的施救者仍可检查和扣除救援次数。
+    fn can_access_inactive_self(&self, actor: UnitId) -> bool {
+        self.pending_responder(actor) || self.keeps_self_state(actor)
     }
 
     /// 查询和逐击加成只使用已绑定的主目标。
@@ -103,12 +96,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         if let Self::Hit(_, hit) = *self {
             return Ok(matches(self, &self.units[hit.unit(*target)?]));
         }
-        // 同段分摊的施救者可以在本人获救前查询待消费的状态。
-        if *target == Target::SelfUnit
-            && (self.pending_responder(actor)
-                || self.away_during_form(actor)
-                || self.units[actor].pending_zero && self.event.target == Some(actor))
-        {
+        if *target == Target::SelfUnit && self.can_access_inactive_self(actor) {
             return Ok(matches(self, &self.units[actor]));
         }
         let ally = self.units[actor].ally;

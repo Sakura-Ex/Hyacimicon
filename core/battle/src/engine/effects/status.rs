@@ -459,28 +459,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err(format!("expected a permanent stacking mark: {id}"));
         }
         let enemies = self.targets(actor, action, Target::AllEnemies)?;
-        let stacks = |i: UnitId| self.units[i].modifiers.stacks_from(key, actor);
-        let mut holders: Vec<_> = enemies
-            .filter_map(|i| stacks(i).map(|count| (i, count)))
-            .collect();
+        let holder = |i: UnitId| {
+            self.units[i]
+                .modifiers
+                .stacks_from(key, actor)
+                .map(|n| (i, n))
+        };
+        let mut holders: Vec<_> = enemies.filter_map(holder).collect();
         holders.sort_by(|&(a, _), &(b, _)| {
             self.enemy_rank(b)
                 .cmp(&self.enemy_rank(a))
                 .then_with(|| self.units[b].hp.total_cmp(&self.units[a].hp))
         });
-        let remove = |state: &mut Self, holder| {
-            state.remove_modifier_from_targets(
-                actor,
-                key,
-                Some(actor),
-                None,
-                Targets::from_iter(holder),
-            )
+        let remove = |state: &mut Self, i| {
+            state.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::one(i))
         };
         let mut counts: Vec<_> = holders.iter().map(|&(_, count)| count).collect();
         if from_exit {
-            let exiting = self.event.target;
-            let Some(mut remaining) = exiting.and_then(stacks) else {
+            let Some((exiting, mut remaining)) = self.event.target.and_then(holder) else {
                 return Ok(());
             };
             for count in &mut counts {
@@ -497,7 +493,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
-                remove(state, Some(i))?;
+                remove(state, i)?;
                 let stacks = Expression::Constant {
                     value: f64::from(count),
                 };
@@ -609,25 +605,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let event_target = self.event.target;
-        let recipients =
-            match target {
-                Target::EnemyAuraRecipients => self.enemy_field(actor, true),
-                Target::SelfUnit if self.pending_responder(actor) => Targets::one(actor),
-                // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
-                Target::EventTarget
-                    if event_target.is_some_and(|i| self.pending_phases.contains(&i)) =>
-                {
-                    Targets::from_iter(event_target)
-                }
-                Target::DefeatedSelf => Targets::from_iter(event_target.filter(|&i| {
+        let recipients = match target {
+            Target::EnemyAuraRecipients => self.enemy_field(actor, true),
+            Target::SelfUnit if self.pending_responder(actor) || self.away_during_form(actor) => {
+                Targets::one(actor)
+            }
+            // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
+            Target::EventTarget
+                if event_target.is_some_and(|i| self.pending_phases.contains(&i)) =>
+            {
+                Targets::from_iter(event_target)
+            }
+            Target::DefeatedSelf => {
+                Targets::from_iter(event_target.filter(|&i| {
                     i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero
-                })),
-                Target::ParticipantRoster => self.participant_ids().collect(),
-                Target::AllAllies if key.is_some_and(|k| self.clears_roster(actor, k)) => {
-                    self.participant_ids().collect()
-                }
-                _ => self.targets_with_away_self(actor, action, target)?,
-            };
+                }))
+            }
+            Target::ParticipantRoster => self.participant_ids().collect(),
+            Target::AllAllies if key.is_some_and(|k| self.clears_roster(actor, k)) => {
+                self.participant_ids().collect()
+            }
+            _ => self.targets(actor, action, target)?,
+        };
         let Some(key) = key else {
             return Ok(());
         };
