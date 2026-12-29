@@ -732,6 +732,8 @@ pub enum Effect {
     ///
     /// 条件中的 [`Target::ContextTarget`] 指当前候选，`TargetIndex` 按选区遍历顺序从 1 起算。
     /// 名单在首个子效果前固定，执行时重新从 1 编号，跳过已死亡的目标。扩散沿用进入选区时的中心。
+    /// 全体和命中名单可用 [`crate::model::TargetArea::AllIncludingPendingDeath`] 和
+    /// [`crate::model::TargetArea::AttackTargetsIncludingPendingDeath`] 显式纳入待判定者。
     /// 条件求值失败时恢复外层目标并返回错误。[`TargetOrder::BreakBlast`] 暂不支持条件筛选。
     ///
     /// # 示例

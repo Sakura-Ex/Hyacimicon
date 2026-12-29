@@ -133,7 +133,9 @@ impl Audience {
                     && selection.count.is_none()
                     && matches!(
                         selection.area,
-                        TargetArea::All | TargetArea::AllIncludingUnselectable
+                        TargetArea::All
+                            | TargetArea::AllIncludingUnselectable
+                            | TargetArea::AllIncludingPendingDeath { .. }
                     );
             } else {
                 match support_target(effect) {

@@ -246,6 +246,8 @@ pub(super) struct TargetFrame {
     pub(super) primary: Option<UnitId>,
     /// 当前选人以动作主目标为中心。遍历全体或随机选人即使落在同一单位也不继承。
     pub(super) from_primary: bool,
+    /// 本次选区允许遍历仍在场的濒死单位，不改变伤害判定。
+    pub(super) include_pending_death: bool,
     pub(super) anchor: Option<BattlePosition>,
     pub(super) target_index: usize,
     pub(super) hit_index: Option<usize>,

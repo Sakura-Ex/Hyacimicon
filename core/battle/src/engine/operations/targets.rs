@@ -553,7 +553,14 @@ impl EnemyTargets {
                     self.primary |= uses_primary_now(effect);
                     let aim = match (selection.side, selection.area, selection.count) {
                         (TargetSide::Friendly, ..) => Aim::Other,
-                        (_, TargetArea::All, None) => Aim::AllEnemies,
+                        (
+                            _,
+                            TargetArea::All
+                            | TargetArea::AllIncludingPendingDeath {
+                                include_unselectable: false,
+                            },
+                            None,
+                        ) => Aim::AllEnemies,
                         _ => Aim::Opposing,
                     };
                     visit(self, effects, aim);

@@ -185,6 +185,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         TargetArea::Blast
                             | TargetArea::Splash
                             | TargetArea::All
+                            | TargetArea::AllIncludingPendingDeath {
+                                include_unselectable: false
+                            }
                             | TargetArea::Row(_)
                             | TargetArea::Slot { .. }
                     )
@@ -246,7 +249,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 选人和子效果的 IsPrimary、Distance 共用一次定位。中心退场时仍按落点原格扩散。
         let opposing = |&i: &UnitId| self.units[i].ally != self.units[actor].ally;
-        let frame = match q.area {
+        let mut frame = match q.area {
             A::EventSplash => self.target_scope(self.event.target.filter(opposing), 1),
             A::ContextBlast | A::ContextSplash => {
                 let center = self
@@ -284,6 +287,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             A::AbilitySplash => self.target_scope(self.bound_target.filter(|i| !opposing(i)), 1),
             _ => self.target_scope(self.bound_target, 1),
         };
+        frame.include_pending_death = q.area.includes_pending_death();
         if let O::BreakBlast {
             element,
             prefer_lowest_hp,
@@ -496,7 +500,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         use TargetArea as A;
         let indices = match &q.area {
             A::Ally(i) | A::AllyIncludingUnselectable(i) => std::slice::from_ref(i),
-            A::AttackTargets => self
+            A::AttackTargets | A::AttackTargetsIncludingPendingDeath => self
                 .finished_attack_recipients(actor)
                 .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
             _ => self
