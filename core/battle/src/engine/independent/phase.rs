@@ -71,21 +71,25 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn members(&self, i: usize, r: &SharedPhase) -> Vec<UnitId> {
+    fn members(&self, i: usize, rule: &SharedPhase) -> impl Iterator<Item = UnitId> + '_ {
         let name = &self.independents.phases[i].name;
         let members = &self.rules().phase_members;
         self.field
-            .side(!r.enemy)
+            .side(!rule.enemy)
             .iter()
             .copied()
-            .filter(|u| {
-                let unit = &self.units[*u];
+            .filter(move |&u| {
+                let unit = &self.units[u];
                 unit.alive()
                     && members
                         .get(&unit.spec.rule_id)
                         .is_some_and(|v| v.contains(name))
             })
-            .collect()
+    }
+
+    fn has_active_member(&self, i: usize, mut members: impl Iterator<Item = UnitId>) -> bool {
+        let mark = self.independents.phases[i].active_mark;
+        members.any(|u| self.units[u].modifiers.contains(mark))
     }
 
     /// 阶段保存的是总进度。累加型状态只补足差额，复活后残留的旧进度按当前阶段重置。
@@ -153,7 +157,7 @@ impl<F: DamageFormula> State<'_, F> {
             if self.units[u].ally == rule.enemy {
                 continue;
             }
-            let members = self.members(i, rule);
+            let members: Vec<_> = self.members(i, rule).collect();
             if members.is_empty() {
                 self.pending.cancel_phase(i);
                 self.set_phase(i, false);
@@ -162,7 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let revision = phase.revision;
             let is_current = |state: &Self| state.independents.phases[i].revision == revision;
-            let (active, progress, mark) = (phase.active, phase.progress, phase.active_mark);
+            let (active, progress) = (phase.active, phase.progress);
             if matches!(event, BattleEvent::EnemyEntered | BattleEvent::Revive) {
                 // 部位随主体恢复在场状态。整组同步后再通知，复活事件本身仍只结算一次。
                 self.sync_phase_members(i, &members, Some((u, event)))?;
@@ -179,11 +183,7 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     self.notify_member(i, u, false)?;
                 }
-                if is_current(self)
-                    && !members
-                        .iter()
-                        .any(|m| self.units[*m].modifiers.contains(mark))
-                {
+                if is_current(self) && !self.has_active_member(i, members.into_iter()) {
                     self.pending.queue_phase(i, rule.priority)?;
                 }
             } else if event == rule.gain {
@@ -345,12 +345,11 @@ impl<F: DamageFormula> State<'_, F> {
     /// 保留已派发的退出通知，让新波次第一次计数生效。
     pub(in crate::engine) fn discard_phase_request(&mut self, i: usize) {
         let phase = &self.independents.phases[i];
-        if phase.active
-            && !self
-                .members(i, &self.rules().shared_phases[&phase.name])
-                .iter()
-                .any(|m| self.units[*m].modifiers.contains(phase.active_mark))
-        {
+        if !phase.active {
+            return;
+        }
+        let members = self.members(i, &self.rules().shared_phases[&phase.name]);
+        if !self.has_active_member(i, members) {
             self.set_phase(i, false);
         }
     }
@@ -359,8 +358,8 @@ impl<F: DamageFormula> State<'_, F> {
         self.apply_phase(i, !self.independents.phases[i].active)
     }
     fn apply_phase(&mut self, i: usize, active: bool) -> Result<(), String> {
-        let phase = &self.independents.phases[i];
-        let members = self.members(i, &self.rules().shared_phases[&phase.name]);
+        let rule = &self.rules().shared_phases[&self.independents.phases[i].name];
+        let members: Vec<_> = self.members(i, rule).collect();
         self.set_phase(i, active && !members.is_empty());
         self.sync_phase_members(i, &members, None)
     }

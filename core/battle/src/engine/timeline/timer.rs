@@ -167,7 +167,7 @@ impl<F: DamageFormula> State<'_, F> {
             if axis.dormant {
                 continue;
             }
-            if !axis.active(&self.units) || (axis.is_enemy(&self.units) && locked) {
+            if !axis.can_advance(&self.units, locked) {
                 timer.deadline = self.timeline.now + axis.remaining;
                 continue;
             }
@@ -190,10 +190,7 @@ impl<F: DamageFormula> State<'_, F> {
         for slot in 0..self.timers.len() {
             let timer = &self.timers[slot];
             let axis = &mut self.axes[timer.axis];
-            if axis.remaining != 0.
-                || !axis.active(&self.units)
-                || (axis.is_enemy(&self.units) && locked)
-            {
+            if axis.remaining != 0. || !axis.can_advance(&self.units, locked) {
                 continue;
             }
             let owner = axis.timer_owner();

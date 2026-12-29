@@ -92,6 +92,9 @@ impl Ability {
             Self::Phase(_) => None,
         }
     }
+    fn is_phase(&self, index: usize) -> bool {
+        matches!(self, Self::Phase(i) if *i == index)
+    }
     fn effect(&self) -> bool {
         self.unit()
             .is_none_or(|p| p.kind == RequestKind::InsertEffects)
@@ -100,6 +103,12 @@ impl Ability {
 impl Pending {
     fn is_ultimate(&self) -> bool {
         matches!(self.kind, RequestKind::Ultimate | RequestKind::FreeUltimate)
+    }
+    fn is_unit_action(&self, actor: UnitId, action: ActionId, kind: RequestKind) -> bool {
+        self.actor == actor
+            && self.summon.is_none()
+            && self.action == Some(action)
+            && self.kind == kind
     }
 }
 
@@ -113,19 +122,14 @@ impl PendingQueue {
         queue.insert(at, (priority, request));
     }
     pub(in crate::engine) fn cancel_phase(&mut self, index: usize) {
-        self.abilities
-            .retain(|(_, p)| !matches!(p,Ability::Phase(i) if *i==index));
+        self.abilities.retain(|(_, p)| !p.is_phase(index));
     }
     pub(in crate::engine) fn queue_phase(
         &mut self,
         index: usize,
         priority: InsertAbilityPriority,
     ) -> Result<(), String> {
-        if self
-            .abilities
-            .iter()
-            .any(|(_, p)| matches!(p,Ability::Phase(i) if *i==index))
-        {
+        if self.abilities.iter().any(|(_, p)| p.is_phase(index)) {
             return Ok(());
         }
         if self.len() >= Self::LIMIT {
@@ -168,9 +172,7 @@ impl PendingQueue {
         action: ActionId,
         kind: RequestKind,
     ) {
-        self.retain_units(|p| {
-            p.actor != actor || p.summon.is_some() || p.action != Some(action) || p.kind != kind
-        });
+        self.retain_units(|p| !p.is_unit_action(actor, action, kind));
     }
 
     pub(in crate::engine) fn revoke_elation_bonus(
@@ -204,17 +206,19 @@ impl PendingQueue {
         });
     }
 
-    /// 重放排队至出队期间占用同一个连播名额，额外回合替代项也算在内。
-    pub(in crate::engine) fn has_pending_replay(&self, actor: UnitId) -> bool {
+    fn has_turn(&self, actor: UnitId, matches: impl Fn(&Pending) -> bool) -> bool {
         self.turns
             .iter()
-            .any(|(_, p)| p.actor == actor && p.target_policy == TargetPolicy::ReplayUltimate)
+            .any(|(_, p)| p.actor == actor && matches(p))
+    }
+
+    /// 重放排队至出队期间占用同一个连播名额，额外回合替代项也算在内。
+    pub(in crate::engine) fn has_pending_replay(&self, actor: UnitId) -> bool {
+        self.has_turn(actor, |p| p.target_policy == TargetPolicy::ReplayUltimate)
     }
 
     pub(in crate::engine) fn has_ultimate(&self, actor: UnitId) -> bool {
-        self.turns
-            .iter()
-            .any(|(_, p)| p.actor == actor && p.kind == RequestKind::Ultimate)
+        self.has_turn(actor, |p| p.kind == RequestKind::Ultimate)
     }
 
     fn unit_abilities(&self) -> impl Iterator<Item = &Pending> {
@@ -227,12 +231,8 @@ impl PendingQueue {
         actor: UnitId,
         action: ActionId,
     ) -> impl Iterator<Item = &Pending> {
-        self.unit_abilities().filter(move |p| {
-            p.kind == RequestKind::FollowUp
-                && p.actor == actor
-                && p.summon.is_none()
-                && p.action == Some(action)
-        })
+        self.unit_abilities()
+            .filter(move |p| p.is_unit_action(actor, action, RequestKind::FollowUp))
     }
 
     pub(in crate::engine) fn has_follow_up(&self, actor: UnitId, action: ActionId) -> bool {
@@ -241,8 +241,8 @@ impl PendingQueue {
 
     /// 持续监听的预选回合按招式去重，其他来源的额外回合仍可独立排队。
     pub(in crate::engine) fn has_extra_skill_turn(&self, actor: UnitId, action: ActionId) -> bool {
-        self.turns.iter().any(|(_, p)| {
-            p.kind == RequestKind::ExtraTurn && p.actor == actor && p.action == Some(action)
+        self.has_turn(actor, |p| {
+            p.kind == RequestKind::ExtraTurn && p.action == Some(action)
         })
     }
 
@@ -250,10 +250,7 @@ impl PendingQueue {
         use TargetPolicy::{AllyCounter, Counter, ResumeSummon, ResumeTurn};
         let same_action = |p: &Pending| p.actor == request.actor && p.action == request.action;
         match request.target_policy {
-            ResumeTurn => self
-                .turns
-                .iter()
-                .any(|(_, p)| p.actor == request.actor && p.target_policy == ResumeTurn),
+            ResumeTurn => self.has_turn(request.actor, |p| p.target_policy == ResumeTurn),
             ResumeSummon => self
                 .unit_abilities()
                 .any(|p| p.summon == request.summon && p.target_policy == ResumeSummon),
@@ -268,10 +265,9 @@ impl PendingQueue {
                         _ => false,
                     }
             }),
-            _ if request.kind == RequestKind::FreeUltimate => self
-                .turns
-                .iter()
-                .any(|(_, p)| p.kind == request.kind && same_action(p)),
+            _ if request.kind == RequestKind::FreeUltimate => self.has_turn(request.actor, |p| {
+                p.kind == request.kind && p.action == request.action
+            }),
             _ => request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor),
         }
     }

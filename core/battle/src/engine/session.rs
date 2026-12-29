@@ -1231,6 +1231,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.finish_or_defer_inserted_turn(actor);
     }
 
+    /// 失去行动资格或用完行动额度时，撤掉最内层续选，额外回合仍需收尾。
+    fn discard_continuation(&mut self) -> bool {
+        match self.state.continuations.pop() {
+            Some((DecisionPoint::ExtraTurn, actor, ..)) => self.close_extra_turn(actor),
+            Some(_) => {}
+            None => return false,
+        }
+        true
+    }
+
     /// 插入窗口放弃后继续处理队列，回合无招可用时直接收尾。
     fn skip_window(&mut self, point: DecisionPoint, actor: Option<UnitId>) {
         match actor {
@@ -1246,14 +1256,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
     fn decide_or_pause(
         &mut self,
-        point: DecisionPoint,
-        actor: Option<UnitId>,
+        mut point: DecisionPoint,
+        mut actor: Option<UnitId>,
         automatic: bool,
     ) -> Result<(), String> {
         self.selecting_unit = actor;
         if point == DecisionPoint::NormalTurn {
             self.assist_turn = false;
         }
+        let mut auto_select = automatic;
         if let Some(i) = actor {
             // 自然回合开始、插入后恢复和额外回合出队时都已检查行动权限。
             debug_assert!(self.state.can_act(i));
@@ -1273,17 +1284,18 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 self.skip_window(point, actor);
                 return Ok(());
             }
+            auto_select |= self.state.is_automatic_actor(i) || modifiers.automatic_turn();
         }
-        let automatic_turn = actor.is_some_and(|i| {
-            self.state.is_automatic_actor(i) || self.state.units[i].modifiers.automatic_turn()
-        });
-        let (point, actor) = if automatic || automatic_turn {
+        if auto_select {
             if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
                 return self.execute_choice(point, choice, None, automatic);
             }
-            if automatic || point != DecisionPoint::NormalTurn || !self.has_unanswered_insert(false)
+            if !automatic && point == DecisionPoint::NormalTurn && self.has_unanswered_insert(false)
             {
-                // 全部回合招式被策略跳过时，先给就绪的终结技一次机会。
+                // 切到全队插入窗口，保留 selecting_unit，插入回点后仍可继续原回合选招。
+                point = DecisionPoint::Insert;
+                actor = None;
+            } else {
                 if actor.is_some_and(|i| {
                     !self.state.transformed(i) && self.state.turn_actions(i, point).next().is_some()
                 }) {
@@ -1292,12 +1304,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 self.skip_window(point, actor);
                 return Ok(());
             }
-            // 自动队员没有可用回合动作时，终结技仍按全队的控制权分配。
-            // 保留 selecting_unit，插入回点后可以回来选招，放弃时结束当前回合。
-            (DecisionPoint::Insert, None)
-        } else {
-            (point, actor)
-        };
+        }
         match self.state.prepare_manual_operations(
             point,
             actor,
@@ -1431,6 +1438,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn has_unanswered_insert(&self, automatic: bool) -> bool {
         self.state
             .has_insert_choice(automatic, &self.declined_inserts)
+    }
+
+    /// 倒计时归零时，先处理就绪请求和未回答的插入，再结束回合。
+    fn has_pending_insert(&self, automatic: bool) -> bool {
+        self.state.has_ready_request() || self.has_unanswered_insert(automatic)
     }
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
@@ -1623,12 +1635,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let expired = self.state.cycle_av() == 0.;
         let closing = self.state.closing_extra_turn.is_some();
         let can_start = self.state.can_start_action();
-        if closing
-            && (!can_start
-                || (expired
-                    && !self.state.has_ready_request()
-                    && !self.has_unanswered_insert(automatic)))
-        {
+        if closing && (!can_start || (expired && !self.has_pending_insert(automatic))) {
             return self.advance_after_insert(window, cancel, automatic);
         }
 
@@ -1677,10 +1684,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     return self.execute_request(request, automatic, cancel);
                 }
             }
-            if let Some((point, actor, ..)) = self.state.continuations.pop() {
-                if point == DecisionPoint::ExtraTurn {
-                    self.close_extra_turn(actor);
-                }
+            if self.discard_continuation() {
                 return Ok(());
             }
             if let Some(form) = self.state.form.as_mut().filter(|f| f.selecting) {
@@ -1708,10 +1712,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
         if expired && !continuing && !skip_insert {
             if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
-                let insert_first = closing
-                    || self.state.has_ready_request()
-                    || self.has_unanswered_insert(automatic);
-                if !insert_first {
+                if !closing && !self.has_pending_insert(automatic) {
                     return self.end_normal_turn(axis);
                 }
             }
@@ -1765,10 +1766,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Some((point, actor, tier, assist)) = self.state.continuations.last().copied() {
             self.assist_turn = assist;
             if !self.state.can_act(actor) {
-                self.state.continuations.pop();
-                if point == DecisionPoint::ExtraTurn {
-                    self.close_extra_turn(actor);
-                }
+                self.discard_continuation();
                 return Ok(());
             }
             if point == DecisionPoint::NormalTurn {

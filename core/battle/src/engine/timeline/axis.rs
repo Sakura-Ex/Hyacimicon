@@ -89,6 +89,10 @@ impl Axis {
                 if units[id].modifiers.restricted(Permission::NaturalTurn))
     }
 
+    pub(super) fn can_advance(&self, units: &[state::CombatUnit<'_>], enemy_locked: bool) -> bool {
+        (!enemy_locked || !self.is_enemy(units)) && self.active(units)
+    }
+
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {
         self.owner().is_none_or(|id| units[id].alive())
     }
@@ -228,10 +232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let clamp_ties = (unit_first && delta == cycle) || enemy_locked || cycle_locked;
         for &i in self.field.axes() {
             let axis = &mut self.axes[i];
-            if (cycle_locked && i == COUNTDOWN)
-                || (enemy_locked && axis.is_enemy(&self.units))
-                || !axis.active(&self.units)
-            {
+            if (cycle_locked && i == COUNTDOWN) || !axis.can_advance(&self.units, enemy_locked) {
                 continue;
             }
             axis.remaining = if clamp_ties && axis.remaining / axis.speed <= delta {
