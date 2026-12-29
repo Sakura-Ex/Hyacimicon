@@ -629,6 +629,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         Effect::AddModifier {
                             target: Target::AllAllies | Target::TeamAuraRecipients,
                             ..
+                        } | Effect::ApplyModifier {
+                            target: Target::AllAllies | Target::TeamAuraRecipients,
+                            ..
                         }
                     )
                 }))

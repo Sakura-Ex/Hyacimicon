@@ -10,6 +10,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::Shield { target, .. }
         | Effect::LayeredShield { target, .. }
         | Effect::AddModifier { target, .. }
+        | Effect::ApplyModifier { target, .. }
         | Effect::Dispel { target, .. }
         | Effect::DispelLatest { target, .. }
         | Effect::Energy { target, .. }

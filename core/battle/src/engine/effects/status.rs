@@ -5,10 +5,61 @@ use crate::{
     entries::Entries,
     expression::Expression,
     modifiers::{
-        ActiveHealing, DotBase, DotSnapshot, HealingTrigger, ModifierDefinition, ModifierInstance,
-        ModifierValues, RemovedModifier, StackMode,
+        ActiveHealing, DotBase, DotSnapshot, HealingTrigger, ModifierAmounts, ModifierDefinition,
+        ModifierInstance, ModifierValues, RemovedModifier, StackMode,
     },
 };
+
+impl ModifierAmounts<&Expression> {
+    fn evaluate(
+        self,
+        definition: &ModifierDefinition,
+        mut value: impl FnMut(&Expression) -> Result<f64, String>,
+    ) -> Result<ModifierAmounts<u32, i32>, String> {
+        let count = value(self.stacks)?;
+        if !(1.0..=10_000.0).contains(&count) || count.fract() != 0.0 {
+            return Err("modifier stacks must be an integer in 1..10000".into());
+        }
+        if self.stack_increment.is_some() && !definition.stack_mode.accumulates() {
+            return Err("modifier stack increment requires an accumulating stack mode".into());
+        }
+        if self.duration_ticks.is_some() && definition.lifetime.is_none() {
+            return Err("modifier duration requires a lifetime event".into());
+        }
+        let positive = |n: f64, name: &str| {
+            if !(1.0..=f64::from(u32::MAX)).contains(&n) || n.fract() != 0.0 {
+                return Err(format!("modifier {name} must be a positive u32 integer"));
+            }
+            Ok(n as u32)
+        };
+        let max_stacks = self
+            .max_stacks
+            .map(|e| positive(value(e)?, "stack cap"))
+            .transpose()?;
+        let stack_increment = self
+            .stack_increment
+            .map(|e| {
+                let n = value(e)?;
+                if !(-10_000.0..=10_000.0).contains(&n) || n.fract() != 0.0 {
+                    return Err(String::from(
+                        "modifier stack increment must be an integer in -10000..10000",
+                    ));
+                }
+                Ok(n as i32)
+            })
+            .transpose()?;
+        let duration_ticks = self
+            .duration_ticks
+            .map(|e| positive(value(e)?, "duration"))
+            .transpose()?;
+        Ok(ModifierAmounts {
+            stacks: count as u32,
+            max_stacks,
+            stack_increment,
+            duration_ticks,
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Removal {
@@ -165,12 +216,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(in crate::engine) fn add_modifier(
+    pub(in crate::engine) fn add_modifier<'b>(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         key: ModifierId,
-        stacks: &Expression,
+        amounts: impl Into<ModifierAmounts<&'b Expression>>,
         target: Target,
     ) -> Result<(), String> {
         let entry = self.modifier_index[key];
@@ -181,10 +232,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.spent_death_guards.contains(&(actor, key)) {
             return Ok(());
         }
-        let count = self.effect_value(actor, action, stacks)?;
-        if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
-            return Err("modifier stacks must be an integer in 1..10000".into());
-        }
+        let amounts = amounts
+            .into()
+            .evaluate(definition, |value| self.effect_value(actor, action, value))?;
         let tracks_speed = definition.tracks_speed();
         let tracks_hp = definition.tracks_hp();
         let summon = self.modifier_summon(target);
@@ -299,6 +349,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !self.can_apply_modifier(actor, action, &entry, recipient, summon)? {
                 continue;
             }
+            if let Some(delta) = amounts.stack_increment.filter(|&n| n < 0) {
+                self.effect_modifiers(recipient, summon)
+                    .check_stack_decrease(
+                        key,
+                        actor,
+                        definition.stack_mode,
+                        delta.unsigned_abs(),
+                    )?;
+            }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
                 std::mem::take(&mut values)
@@ -372,7 +431,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (instance, global) = self.effect_modifiers(recipient, summon).apply(
                 key,
                 actor,
-                count as u32,
+                amounts,
                 definition,
                 contributions,
                 snapshot,
@@ -462,8 +521,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let holder = |i: UnitId| {
             self.units[i]
                 .modifiers
-                .stacks_from(key, actor)
-                .map(|n| (i, n))
+                .active_from(key, actor)
+                .map(|mark| (i, mark))
         };
         let mut holders: Vec<_> = enemies.filter_map(holder).collect();
         holders.sort_by(|&(a, _), &(b, _)| {
@@ -474,22 +533,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let remove = |state: &mut Self, i| {
             state.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::one(i))
         };
-        let mut counts: Vec<_> = holders.iter().map(|&(_, count)| count).collect();
+        let mut counts: Vec<_> = holders.iter().map(|(_, mark)| mark.stacks).collect();
         if from_exit {
-            let Some((exiting, mut remaining)) = self.event.target.and_then(holder) else {
+            let Some((exiting, mark)) = self.event.target.and_then(holder) else {
                 return Ok(());
             };
-            for count in &mut counts {
-                let give = remaining.min(definition.max_stacks - *count);
+            let mut remaining = mark.stacks;
+            for ((_, recipient), count) in holders.iter().zip(&mut counts) {
+                let give = remaining.min(recipient.max_stacks - *count);
                 remaining -= give;
                 *count += give;
             }
             remove(self, exiting)?;
         } else {
             counts.sort_unstable_by(|a, b| b.cmp(a));
+            if holders
+                .iter()
+                .zip(&counts)
+                .any(|((_, mark), &count)| count > mark.max_stacks)
+            {
+                return Err(format!("redistributed stacks exceed instance cap for {id}"));
+            }
         }
         for ((i, old), count) in holders.into_iter().zip(counts) {
-            if old == count {
+            if old.stacks == count {
                 continue;
             }
             self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
@@ -497,7 +564,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let stacks = Expression::Constant {
                     value: f64::from(count),
                 };
-                state.add_modifier(actor, action, key, &stacks, Target::ContextTarget)
+                let cap = Expression::Constant {
+                    value: f64::from(old.max_stacks),
+                };
+                let amounts = ModifierAmounts {
+                    max_stacks: Some(&cap),
+                    ..ModifierAmounts::from(&stacks)
+                };
+                state.add_modifier(actor, action, key, amounts, Target::ContextTarget)
             })?;
         }
         Ok(())

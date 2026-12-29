@@ -189,6 +189,12 @@ pub(super) fn bind<'a>(
                             id,
                             stacks: crate::expression::Expression::Constant { value },
                             target: Target::AllAllies,
+                        }
+                        | Effect::ApplyModifier {
+                            id,
+                            stacks: crate::expression::Expression::Constant { value },
+                            target: Target::AllAllies,
+                            ..
                         } if *value == 1. && rules.modifier_definitions.contains_key(id) => {}
                         _ => return Err(format!("invalid performer team modifier for {id:?}")),
                     }

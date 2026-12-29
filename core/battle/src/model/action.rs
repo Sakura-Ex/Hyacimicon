@@ -153,6 +153,39 @@ impl Target {
     }
 }
 
+/// [`Effect::ApplyModifier`] 在选取目标前按施加者求值一次，所有接收者共用结果。
+///
+/// 需要逐目标计算时，在已绑定目标的子效果中使用 [`Target::ContextTarget`]。
+/// 省略所有选项时采用 [`Effect::AddModifier`] 的施加规则。
+/// 同源续期模式 [`crate::modifiers::StackMode::ExtendBySource`] 在首施时采用上限和计数，
+/// 再次施加保留实例的层数和上限，剩余计数加一。
+///
+/// ```
+/// use battle_core::{expression::Expression, model::{Effect, ModifierOptions, Target}};
+/// let apply = Effect::ApplyModifier {
+///     id: "charge".into(),
+///     target: Target::SelfUnit,
+///     stacks: Expression::Constant { value: 1. },
+///     options: Box::new(ModifierOptions {
+///         max_stacks: Some(Expression::Variable { key: "cap".into() }),
+///         stack_increment: Some(Expression::Constant { value: 2. }),
+///         ..Default::default()
+///     }),
+/// };
+/// ```
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ModifierOptions {
+    /// 实例层数上限，须为正整数。省略时从状态定义读取。
+    pub max_stacks: Option<Expression>,
+    /// 加层模式重施时的整数增量，范围为 -10 000 至 10 000。省略时按初始层数增加。
+    /// 零表示保留层数并按本次上限截断。负值要求目标已有匹配实例且扣减后仍有层数。
+    pub stack_increment: Option<Expression>,
+    /// 限时状态的初始或刷新计数，须为正整数。计时事件和扣减对象沿用定义。
+    pub duration_ticks: Option<Expression>,
+}
+
 /// 指向一个状态实例的具名变量。每次读写都按当前绑定的来源和持有者查找。
 ///
 /// 只匹配持有者身上的非共享实例。找不到实例或同源同名实例有多个时返回错误。
@@ -399,7 +432,8 @@ pub enum Effect {
     /// 将本人施加在退场目标上的状态转移给单个存活目标。
     TransferModifier { id: String, target: Target },
     /// 按敌人强度、当前生命降序重排本人施加的层数。退场时将事件目标
-    /// 的层数按同一优先级依次填入其余持有者，超过上限的部分继续转移。
+    /// 的层数按同一优先级依次填入其余持有者，超过实例上限的部分继续转移。
+    /// 普通重排若超出目标的实例上限，在改动层数前报错。
     RedistributeModifier { id: String, from_exit: bool },
     /// 濒死时先清除可驱散负面，再按自身生命上限治疗自己。
     PreventDeathHeal { fraction: f64 },
@@ -854,6 +888,18 @@ pub enum Effect {
         stacks: Expression,
         /// 执行时用于选取接收者的规则。
         target: Target,
+    },
+    /// 按施加时的表达式计算层数和持续计数。表达式和模式在选取目标前校验。
+    /// 扣层条件逐个接收者检查，失败时先前目标的状态可能已经改变。
+    ApplyModifier {
+        /// 状态定义的标识，与 [`Self::AddModifier`] 一致。
+        id: String,
+        /// 执行时选取接收者的规则。
+        target: Target,
+        /// 新实例的层数，取 1 至 10 000 的整数。
+        stacks: Expression,
+        /// 本次施加的层数和计时选项。
+        options: Box<ModifierOptions>,
     },
     /// 给已有的本地状态逐实例加层，保留原来源、快照和寿命。找不到时跳过。
     AddModifierStacks {

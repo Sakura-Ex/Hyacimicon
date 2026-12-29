@@ -352,6 +352,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let affects_speed = matches!(
             effect,
             Effect::AddModifier { .. }
+                | Effect::ApplyModifier { .. }
                 | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
@@ -1363,6 +1364,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 let key = self.modifier_index.required(id)?;
                 self.add_modifier(actor, action, key, stacks, target)?;
+            }
+            ApplyModifier {
+                ref id,
+                ref stacks,
+                ref options,
+                target,
+            } => {
+                let key = self.modifier_index.required(id)?;
+                let amounts = crate::modifiers::ModifierAmounts {
+                    stacks,
+                    max_stacks: options.max_stacks.as_ref(),
+                    stack_increment: options.stack_increment.as_ref(),
+                    duration_ticks: options.duration_ticks.as_ref(),
+                };
+                self.add_modifier(actor, action, key, amounts, target)?;
             }
             AddModifierStacks {
                 ref id,

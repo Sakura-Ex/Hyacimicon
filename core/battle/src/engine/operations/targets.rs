@@ -473,6 +473,7 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         }
         Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
         Effect::AddModifier { target, .. }
+        | Effect::ApplyModifier { target, .. }
         | Effect::AdditionalDamage { target, .. }
         | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }

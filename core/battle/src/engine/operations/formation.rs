@@ -85,6 +85,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Effect::AddModifier {
                     target: Target::TeamAuraRecipients,
                     ..
+                } | Effect::ApplyModifier {
+                    target: Target::TeamAuraRecipients,
+                    ..
                 }
             )
         }) && self.team_aura_recipients().any(|i| i == recipient)

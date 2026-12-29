@@ -327,3 +327,44 @@ fn controlled_segments_stay_automatic_after_dispel() {
     close(state(&r, CASTER).hp + state(&r, UnitId(3)).hp, 1978.);
     close(state(&r, ACTOR).energy, 22.);
 }
+
+#[test]
+fn modifier_parameters_read_the_controlled_basics_bound_opponent() {
+    use battle_core::expression::Expression;
+    let mut s = own_basic_scene();
+    timed_status(
+        &mut s,
+        "tag",
+        StatusKind::Debuff,
+        1,
+        &[],
+        None,
+        Target::AbilityTarget,
+    )
+    .unwrap();
+    s.waves[0][0].initial_energy = 3.;
+    s.waves[0][1].initial_energy = 5.;
+    s.allies[0].actions[2].effects = vec![Effect::ApplyModifier {
+        id: "cw/status/tag".into(),
+        stacks: Constant { value: 1. },
+        target: Target::AbilityTarget,
+        options: Box::new(ModifierOptions {
+            duration_ticks: Some(Expression::TargetEnergy {
+                target: Target::AbilityTarget,
+            }),
+            ..Default::default()
+        }),
+    }];
+    let result = simulate(&s, 1).unwrap();
+    let tags: Vec<_> = [CASTER, UnitId(3)]
+        .into_iter()
+        .flat_map(|id| {
+            state(&result, id)
+                .modifiers
+                .iter()
+                .filter(|m| m.id == "cw/status/tag")
+                .map(move |m| (id, m.remaining_ticks))
+        })
+        .collect();
+    assert!(tags == [(CASTER, Some(3))] || tags == [(UnitId(3), Some(5))]);
+}
