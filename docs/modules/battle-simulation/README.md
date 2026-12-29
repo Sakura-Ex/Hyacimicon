@@ -309,7 +309,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 在命中回调内登记 `Effect::AtHitEnd { root, effects }`。设 `root: false` 等当前命中结算，设 `root: true` 等最外层命中结算。一次分摊共用一个边界，同一边界按登记顺序执行。整次受击通知已经离开命中时，直接执行子效果。没有受击通知或命中上下文时会报错。
 
-事件读数、临时变量和目标上下文随任务保留。常驻变量和单位面板取执行时的值。来源或事件目标复活、换阶段或更换生命池后丢弃旧任务。见[嵌套命中测试](../../../core/battle/tests/effects/damage_resolved/after_hit.rs)。
+事件读数、临时变量和目标上下文随任务保留。常驻变量和单位面板取执行时的值。每项任务执行前复查执行者、事件来源和事件目标。执行者要存活，三者都须沿用登记时的生命和共享生命池。三者中任意一方复活、换阶段或换池时，跳过这项任务。见[嵌套命中测试](../../../core/battle/tests/effects/damage_resolved/after_hit.rs)。
 
 以上接口以 4.8.0（dde48a738）配置中的任务和回调为依据。通知先后、抵抗归类和换阶段处理采用合成用例验证的模拟约定，仍待游戏内核对。
 

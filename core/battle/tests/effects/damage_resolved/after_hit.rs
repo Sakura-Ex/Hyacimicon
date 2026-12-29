@@ -184,3 +184,103 @@ fn end_of_attack_reactions_can_run_but_unrelated_actions_report_missing_hit() {
         .unwrap_err()
         .contains("hit end requires a damage callback"));
 }
+
+/// 攻击来源、受击者和监听者是三个单位。只有来源换了一条命。
+#[test]
+fn source_revival_cancels_a_third_partys_deferred_damage() {
+    for revive in [false, true] {
+        let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+        s.allies.push(unit(UnitId(1), 1.));
+        s.waves[0][0] = unit(UnitId(2), 1.);
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let mut effects = vec![later(
+            true,
+            vec![Effect::TrueDamage {
+                target: Target::EventTarget,
+                amount: Expression::Event {
+                    field: EventValue::Damage,
+                },
+            }],
+        )];
+        if revive {
+            effects.push(Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: 1. },
+                minimum_hp: 0.,
+                target: Target::EventSource,
+            });
+        }
+        s.mechanics.register_trigger(Trigger {
+            owner: UnitId(1).into(),
+            uses: 1,
+            ..listen(BattleEvent::Hit, effects)
+        });
+        let result = simulate(&s, 6).unwrap();
+        close(
+            state(&result, UnitId(0)).hp,
+            if revive { 500. } else { 1000. },
+        );
+        close(
+            state(&result, UnitId(2)).hp,
+            if revive { 990. } else { 980. },
+        );
+    }
+}
+
+#[test]
+fn each_pending_task_rechecks_its_own_participants_after_the_previous_task() {
+    for root in [false, true] {
+        for (loss, revived) in [
+            (Target::EventSource, UnitId(0)),
+            (Target::SelfUnit, UnitId(1)),
+            (Target::AllyLowestHp, UnitId(2)),
+            (Target::EventTarget, UnitId(3)),
+        ] {
+            let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+            s.allies.extend([unit(UnitId(1), 1.), unit(UnitId(2), 1.)]);
+            number_enemies(&mut s);
+            // 2 是旁观者。只有它的复活不影响命中的来源、执行者和目标。
+            s.allies[2].initial_hp = 250.;
+            let unit = s
+                .allies
+                .iter_mut()
+                .chain(s.waves[0].iter_mut())
+                .find(|u| u.id == revived)
+                .unwrap();
+            unit.revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+            s.mechanics.register_trigger(Trigger {
+                owner: UnitId(1).into(),
+                uses: 1,
+                ..listen(
+                    BattleEvent::Hit,
+                    vec![
+                        later(
+                            root,
+                            vec![Effect::ConsumeHp {
+                                cost: HpCost::Max { ratio: 1. },
+                                minimum_hp: 0.,
+                                target: loss,
+                            }],
+                        ),
+                        later(root, vec![record("last", EventValue::Damage)]),
+                    ],
+                )
+            });
+            let result = simulate(&s, 6).unwrap();
+            close(state(&result, revived).hp, 500.);
+            let values = &state(&result, UnitId(1)).dynamic_values;
+            assert_eq!(
+                values.get(&"last".into()).copied(),
+                (revived == UnitId(2)).then_some(10.),
+                "{loss:?} root={root}"
+            );
+        }
+    }
+}

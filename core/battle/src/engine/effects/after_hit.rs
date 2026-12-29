@@ -10,7 +10,9 @@ enum Origin {
 // 登记时固定事件读数、临时变量和选人上下文。常驻变量、面板和状态按执行时读取。
 #[derive(Clone)]
 pub(in crate::engine) struct HitTask {
-    actor: combat::DamageLife,
+    // 旁观者可为其他单位的命中登记任务，执行者与事件来源分别绑定。
+    executor: combat::DamageLife,
+    source: Option<combat::DamageLife>,
     target: Option<combat::DamageLife>,
     origin: Origin,
     effects: Vec<Effect>,
@@ -48,13 +50,12 @@ impl HitTask {
     }
 
     fn execute<F: DamageFormula>(mut self, state: &mut State<'_, F>) -> Result<(), String> {
-        let actor = self.actor.victim;
-        // 换血条、复活、切换共享生命池后，旧命中的附伤不能落在新生命上。
+        let actor = self.executor.victim;
+        // 收尾任务可以读取已归零的受击者。只要求执行者存活，其余参与者核对生命和共享池。
         if !state.units[actor].alive()
-            || self.actor != state.damage_life(actor)
-            || self
-                .target
-                .is_some_and(|t| t != state.damage_life(t.victim))
+            || !self.executor.same_life(state)
+            || self.source.is_some_and(|source| !source.same_life(state))
+            || self.target.is_some_and(|target| !target.same_life(state))
             || self
                 .current_summon
                 .is_some_and(|id| !state.axes[state.summons[id.0].axis].active(&state.units))
@@ -112,7 +113,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let index = if root { 0 } else { self.hit_tasks.len() - 1 };
         let task = HitTask {
-            actor: self.damage_life(actor),
+            executor: self.damage_life(actor),
+            source: self
+                .event
+                .source
+                .and_then(|source| source.combatant(self))
+                .map(|unit| self.damage_life(unit)),
             target: self.event.target.map(|id| self.damage_life(id)),
             origin: match action {
                 EffectOrigin::Action(id) => Origin::Action(id.into()),
