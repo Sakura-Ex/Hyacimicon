@@ -453,3 +453,162 @@ fn dispel_rechecks_the_next_target_after_removal_listeners() {
     close(state(&r, UnitId(2)).hp, 0.);
     close(removed(&r, UnitId(0)), 1.);
 }
+
+#[test]
+fn dispel_checks_holder_and_instance_source_before_the_limit() {
+    let mut s = scene();
+    s.waves[0].push(unit(UnitId(2), 1.));
+    s.waves[0][1].initial_hp = 200.;
+    let target = Target::AllEnemies;
+    let mark = timed_status(&mut s, "mark", StatusKind::Control, 2, &[], None, target).unwrap();
+    s.mechanics
+        .status_rules
+        .get_mut("cw/status/mark")
+        .unwrap()
+        .dispellable = false;
+    let guard = timed_status(
+        &mut s,
+        "guard",
+        StatusKind::Buff,
+        2,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    // 两名持有者都给自己补一份同名状态。同阵营实例的安装序号更大。
+    let local = Effect::WithEnemyTargets {
+        selection: EnemyTargetSelection::All,
+        effects: vec![Effect::ApplyModifier {
+            id: "cw/status/mark".into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::ContextTarget,
+            options: Box::new(ModifierOptions {
+                source: Some(Target::ContextTarget),
+                ..Default::default()
+            }),
+        }],
+    };
+    for (include_protected, source_side, kept_source) in [
+        (false, Some(TargetSide::Opposing), None),
+        (true, Some(TargetSide::Opposing), Some(UnitId(1))),
+        (true, Some(TargetSide::Friendly), Some(UnitId(0))),
+        (true, None, Some(UnitId(0))),
+    ] {
+        let clean = Effect::DispelWith {
+            category: DispelCategory::Status(StatusKind::Debuff),
+            any_of: vec![DispelFilter::Control],
+            target,
+            limit: Some(Expression::Constant { value: 1. }),
+            count_key: Some("removed".into()),
+            options: Box::new(DispelOptions {
+                include_protected,
+                source_side,
+                unless_holder_has: vec!["cw/status/guard".into()],
+                ..Default::default()
+            }),
+        };
+        s.allies[0].actions = vec![action(
+            "clean",
+            vec![mark.clone(), local.clone(), guard.clone(), clean],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let marks = &state(&r, UnitId(1)).modifiers;
+        if let Some(source) = kept_source {
+            assert_eq!(marks.len(), 1);
+            assert_eq!(marks[0].source, source.into());
+            close(removed(&r, UnitId(0)), 1.);
+        } else {
+            assert_eq!(marks.len(), 2);
+            close(removed(&r, UnitId(0)), 0.);
+        }
+        assert_eq!(state(&r, UnitId(2)).modifiers.len(), 3);
+    }
+}
+
+#[test]
+fn silent_dispel_keeps_removal_events_and_writes_the_count_after_callbacks() {
+    let mut s = scene();
+    let actor = UnitId(0);
+    let key = ValueKey::from("removed");
+    s.mechanics
+        .dynamic_values
+        .insert(actor, [(key.clone(), 7.)].into());
+    let credit = Effect::DynamicEnergy {
+        amount: Expression::Variable { key: key.clone() },
+        target: Target::SelfUnit,
+    };
+    s.mechanics.register_trigger(Trigger::new(
+        actor,
+        BattleEvent::ModifierRemoved,
+        vec![credit.clone()],
+    ));
+    let plain = war_buff(&mut s, "plain", &[]);
+    let allowed = war_buff(&mut s, "allowed", &[]);
+    let protected = war_buff(&mut s, "protected", &[]);
+    s.mechanics.other_status_dispellable =
+        [("allowed".into(), true), ("protected".into(), false)].into();
+    for (include_protected, silent, mute_all_visual_effects, expected, retained) in [
+        (false, Some(true), None, 1., &["plain", "protected"][..]),
+        (true, None, Some(true), 2., &["plain"][..]),
+        (true, Some(true), Some(true), 2., &["plain"][..]),
+    ] {
+        let clean = Effect::DispelWith {
+            category: DispelCategory::Other,
+            any_of: vec![],
+            target: Target::SelfUnit,
+            limit: None,
+            count_key: Some(key.clone()),
+            options: Box::new(DispelOptions {
+                include_protected,
+                silent,
+                mute_all_visual_effects,
+                ..Default::default()
+            }),
+        };
+        s.allies[0].actions = vec![action(
+            "clean",
+            vec![
+                plain.clone(),
+                allowed.clone(),
+                protected.clone(),
+                clean,
+                credit.clone(),
+            ],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        // 各移除监听读旧值 7，最后一项效果读本次总数。
+        close(removed(&r, actor), expected);
+        close(state(&r, actor).energy, 7. * expected + expected);
+        let kept: Vec<_> = state(&r, actor)
+            .modifiers
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(kept, retained);
+    }
+}
+
+#[test]
+fn dispel_rejects_undefined_and_conflicting_other_statuses() {
+    let mut s = scene();
+    s.mechanics
+        .other_status_dispellable
+        .insert("cw/status/mark".into(), true);
+    assert!(simulate(&s, 1)
+        .unwrap_err()
+        .contains("unknown other status cw/status/mark"));
+    timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Buff,
+        2,
+        &[],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    assert!(simulate(&s, 1)
+        .unwrap_err()
+        .contains("conflicting dispel categories for cw/status/mark"));
+}

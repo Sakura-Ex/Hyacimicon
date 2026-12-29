@@ -377,6 +377,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     count_key: Some(_),
                     ..
                 }
+                | Effect::DispelWith {
+                    count_key: Some(_),
+                    ..
+                }
                 | Effect::SetModifierDynamicValue { .. }
                 | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
@@ -933,17 +937,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         actor,
                         recipient,
                         target,
-                        kind,
-                        control::DispelOrder::Oldest(count),
+                        control::DispelOrder::Oldest { kind, count },
                     )?;
                 }
             }
-            DispelLatest { kind, target } | DispelMatching { kind, target, .. } => {
-                let (limit, any_of, include_defeated, count_key) = match effect {
+            DispelLatest { target, .. }
+            | DispelMatching { target, .. }
+            | DispelWith { target, .. } => {
+                let (limit, any_of, count_key) = match effect {
                     DispelMatching {
                         limit,
                         any_of,
-                        include_defeated,
+                        count_key,
+                        ..
+                    }
+                    | DispelWith {
+                        limit,
+                        any_of,
                         count_key,
                         ..
                     } => {
@@ -952,21 +962,41 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             .map(|e| self.bounded_count(actor, action, e, "dispel"))
                             .transpose()?
                             .map_or(usize::MAX, |n| n as usize);
-                        (
-                            limit,
-                            any_of.as_slice(),
-                            *include_defeated,
-                            count_key.as_ref(),
-                        )
+                        (limit, any_of.as_slice(), count_key.as_ref())
                     }
-                    _ => (1, &[][..], false, None),
+                    _ => (1, &[][..], None),
                 };
                 let mut removed = 0;
                 if limit > 0 {
-                    let order = control::DispelOrder::Latest { limit, any_of };
-                    for recipient in self.dispel_targets(actor, action, target, include_defeated)? {
-                        if include_defeated || self.units[recipient].alive() {
-                            removed += self.dispel(actor, recipient, target, kind, order)?;
+                    let mut defaults = DispelOptions::default();
+                    let (category, options) = match *effect {
+                        DispelWith {
+                            category,
+                            ref options,
+                            ..
+                        } => (category, options.as_ref()),
+                        DispelMatching {
+                            kind,
+                            include_defeated,
+                            ..
+                        } => {
+                            defaults.include_defeated = include_defeated;
+                            (DispelCategory::Status(kind), &defaults)
+                        }
+                        DispelLatest { kind, .. } => (DispelCategory::Status(kind), &defaults),
+                        _ => unreachable!("instance dispel matched above"),
+                    };
+                    let order = control::DispelOrder::Latest {
+                        category,
+                        limit,
+                        any_of,
+                        options,
+                    };
+                    for recipient in
+                        self.dispel_targets(actor, action, target, options.include_defeated)?
+                    {
+                        if options.include_defeated || self.units[recipient].alive() {
+                            removed += self.dispel(actor, recipient, target, order)?;
                         }
                     }
                 }

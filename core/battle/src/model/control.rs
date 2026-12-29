@@ -73,7 +73,42 @@ impl StatusKind {
     }
 }
 
-/// [`super::Effect::DispelMatching`] 对单个可驱散实例检查的附加条件。
+/// [`super::Effect::DispelWith`] 的候选类别。调用方按已确认的规则显式选择。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum DispelCategory {
+    /// 使用状态规则和击破类别。负面效果包含控制。
+    Status(StatusKind),
+    /// 仅匹配 [`super::Mechanics::other_status_dispellable`] 登记的修饰器。
+    Other,
+}
+
+/// [`super::Effect::DispelWith`] 在每个目标上固定候选时采用的规则。
+///
+/// 先检查持有者，再对每个非共享实例检查类别、驱散保护、来源和附加条件。
+/// 默认沿用 [`super::Effect::DispelMatching`] 的保护和选人规则。
+/// 静音与视觉选项保留声明值，`None` 表示未指定。两者对游戏内通知的影响待核实，
+/// 模拟中照常结算链接、返能、移除事件及计数。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
+pub struct DispelOptions {
+    /// 允许清理生命归零的已绑定单体，群体或随机选择器会报错。
+    pub include_defeated: bool,
+    /// 允许移除类别匹配但标为不可驱散的实例。共享镜像仍随原件更新。
+    pub include_protected: bool,
+    /// 以持有者为基准，逐实例检查施加者的阵营。省略时接受所有来源，指定时排除独立开场事件。
+    pub source_side: Option<super::TargetSide>,
+    /// 持有者带有任一指定修饰器时跳过该目标。检查范围包含共享镜像，未登记的名称视为未持有。
+    pub unless_holder_has: Vec<String>,
+    /// 保留本次驱散的静音请求。
+    pub silent: Option<bool>,
+    /// 是否请求隐藏本次驱散的全部视觉效果。
+    pub mute_all_visual_effects: Option<bool>,
+}
+
+/// [`super::Effect::DispelMatching`] 与 [`super::Effect::DispelWith`] 对单个实例检查的附加条件。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]

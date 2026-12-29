@@ -12,10 +12,15 @@ pub(in crate::engine) struct DeathProtection {
 
 #[derive(Clone, Copy)]
 pub(super) enum DispelOrder<'a> {
-    Oldest(Option<u16>),
+    Oldest {
+        kind: StatusKind,
+        count: Option<u16>,
+    },
     Latest {
+        category: DispelCategory,
         limit: usize,
         any_of: &'a [DispelFilter],
+        options: &'a DispelOptions,
     },
 }
 
@@ -257,12 +262,49 @@ impl<F: DamageFormula> State<'_, F> {
         self.targets(actor, action, target)
     }
 
+    /// 按候选自身的来源与类别筛选。持有者条件由调用方在固定本批序号前检查一次。
+    fn matches_dispel(
+        &self,
+        recipient: UnitId,
+        m: &ModifierInstance<'_>,
+        category: DispelCategory,
+        any_of: &[DispelFilter],
+        options: &DispelOptions,
+    ) -> bool {
+        if m.shared() {
+            return false;
+        }
+        if let Some(side) = options.source_side {
+            let source = m.state.source;
+            let friendly = self.units[source].ally == self.units[recipient].ally;
+            if self.is_opening_event(source) || friendly != (side == TargetSide::Friendly) {
+                return false;
+            }
+        }
+        let eligible = match category {
+            DispelCategory::Status(kind) => {
+                matches_status(m, kind, &self.modifier_index, !options.include_protected)
+            }
+            DispelCategory::Other => self.modifier_index[m.state.id]
+                .other_dispellable
+                .is_some_and(|allowed| allowed || options.include_protected),
+        };
+        eligible
+            && (any_of.is_empty()
+                || any_of.iter().any(|flag| match *flag {
+                    DispelFilter::Control => {
+                        matches_status(m, StatusKind::Control, &self.modifier_index, false)
+                    }
+                    DispelFilter::Restricts(permission) => m.restricts(permission),
+                    DispelFilter::WeaknessBreak => m.break_tick.is_some(),
+                }))
+    }
+
     pub(super) fn dispel(
         &mut self,
         actor: UnitId,
         recipient: UnitId,
         target: Target,
-        kind: StatusKind,
         order: DispelOrder<'_>,
     ) -> Result<usize, String> {
         let mut selected: Entries<_> = Entries::Empty;
@@ -271,22 +313,24 @@ impl<F: DamageFormula> State<'_, F> {
             Some(i) => &self.summons[i.0].modifiers,
             None => &self.units[recipient].modifiers,
         };
-        let eligible = book
-            .instances
-            .iter()
-            .filter(|m| dispellable(m, kind, &self.modifier_index));
         match order {
-            DispelOrder::Latest { limit, any_of } => {
-                let matches = eligible.filter(|m| {
-                    any_of.is_empty()
-                        || any_of.iter().any(|flag| match *flag {
-                            DispelFilter::Control => {
-                                matches_status(m, StatusKind::Control, &self.modifier_index, false)
-                            }
-                            DispelFilter::Restricts(permission) => m.restricts(permission),
-                            DispelFilter::WeaknessBreak => m.break_tick.is_some(),
-                        })
-                });
+            DispelOrder::Latest {
+                category,
+                limit,
+                any_of,
+                options,
+            } => {
+                if options.unless_holder_has.iter().any(|id| {
+                    self.modifier_index
+                        .resolve(id)
+                        .is_some_and(|key| book.contains(key))
+                }) {
+                    return Ok(0);
+                }
+                let matches = book
+                    .instances
+                    .iter()
+                    .filter(|m| self.matches_dispel(recipient, m, category, any_of, options));
                 // 原位替换会分配新序号，叠层则沿用旧序号。存储位置无法表示新旧。
                 let mut serials: Entries<_, 4> = matches.map(|m| m.serial).collect();
                 serials.as_mut_slice().sort_unstable_by(|a, b| b.cmp(a));
@@ -294,8 +338,12 @@ impl<F: DamageFormula> State<'_, F> {
                     selected.push(Removal::Dispelled(serial));
                 }
             }
-            DispelOrder::Oldest(count) => {
-                for m in eligible {
+            DispelOrder::Oldest { kind, count } => {
+                for m in book
+                    .instances
+                    .iter()
+                    .filter(|m| dispellable(m, kind, &self.modifier_index))
+                {
                     let key = Removal::BySource(m.state.id, None);
                     if selected.as_slice().contains(&key) {
                         continue;
