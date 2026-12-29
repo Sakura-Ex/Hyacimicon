@@ -1,5 +1,7 @@
 //! 入场模板只在组装和召唤时查找，行动与选人走普通单位路径。
 use super::*;
+use crate::mechanics::binding::CapturePoint;
+use crate::modifiers::InheritanceSource;
 
 /// 建场时已按声明顺序校验编号，所有忆灵在预留表中连续排列。
 pub(super) fn template(m: &Mechanics, id: UnitId) -> Option<(usize, &Memosprite)> {
@@ -397,15 +399,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let Some(stat) = rule.stat.attribute() else {
                     continue;
                 };
-                let value = match rule.mode {
-                    InheritanceMode::Snapshot => InheritedValue::Snapshot(
-                        self.inheritance_snapshot(owner, stat, rule.ratio)?,
-                    ),
-                    InheritanceMode::Dynamic => InheritedValue::Dynamic {
-                        owner,
-                        ratio: rule.ratio,
-                    },
+                let source = InheritanceSource {
+                    owner,
+                    ratio: rule.ratio,
                 };
+                let mut value = match rule.mode {
+                    InheritanceMode::Snapshot => {
+                        InheritedValue::Snapshot(CapturePoint::Summon, source)
+                    }
+                    InheritanceMode::Dynamic => InheritedValue::Live(source),
+                };
+                value.capture(CapturePoint::Summon, |source| {
+                    self.inheritance_snapshot(source, stat)
+                })?;
                 values.push((stat, value));
             }
             unit.modifiers.set_inheritance(values);

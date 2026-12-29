@@ -3,6 +3,7 @@ use super::*;
 use crate::engine::combat::{BreakPhase, DamageOrigin, DamagePreview};
 mod super_break;
 use crate::engine::state::{BreakPart, ExoToughness};
+use crate::mechanics::binding::{CapturePoint, ValueBinding};
 use crate::modifiers::{
     ActiveModifier, BreakTick, Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit,
 };
@@ -70,6 +71,25 @@ impl BreakDamage {
             ));
         }
         Ok(())
+    }
+}
+
+/// 同一面板的两种读取时机。每个目标独立绑定，普通击破逐条韧性重读，超击破在段首捕获。
+struct BreakValues {
+    element: Element,
+    profile: BreakDamage,
+    initial: ValueBinding<UnitId>,
+    conversion: ValueBinding<UnitId>,
+}
+
+impl BreakValues {
+    fn new(element: Element, profile: BreakDamage, panel: UnitId) -> Self {
+        Self {
+            element,
+            profile,
+            initial: ValueBinding::Live(panel),
+            conversion: ValueBinding::Snapshot(CapturePoint::ToughnessSegment, panel),
+        }
     }
 }
 
@@ -257,10 +277,21 @@ impl<F: DamageFormula> State<'_, F> {
                 })?
             };
             // 转化取本段可削韧量。锁韧与剩余韧性只限制实际扣除量，击破当段也仅转化一次。
-            let conversion = if broken || before > 0. {
-                self.super_break_snapshot(actor, recipient, reduction, mode, broken)?
-            } else {
-                None
+            let mut values = profile.map(|(element, p)| BreakValues::new(element, p, actor));
+            let conversion = match (&mut values, mode) {
+                (Some(values), Reduction::Elemental { super_break, .. })
+                    if broken || before > 0. =>
+                {
+                    self.super_break_snapshot(
+                        actor,
+                        recipient,
+                        reduction,
+                        values,
+                        super_break,
+                        broken,
+                    )?
+                }
+                _ => None,
             };
             let locked = !matches!(mode, Reduction::Forced { ignore_lock: true })
                 && self.units[recipient].toughness_locked()?;
@@ -367,7 +398,8 @@ impl<F: DamageFormula> State<'_, F> {
                         }
                     }
                 }
-                let damage = if let Some((element, p)) = profile {
+                let damage = if let Some(values) = &values {
+                    let element = values.element;
                     let id = self.rule_id(recipient);
                     let max = maximum.ok_or_else(|| {
                         format!(
@@ -385,7 +417,7 @@ impl<F: DamageFormula> State<'_, F> {
                     if !valid || !same_break(self, expected_exo) {
                         break;
                     }
-                    let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
+                    let snapshot = self.break_snapshot(recipient, max, values)?;
                     let amount = self.break_amount(
                         actor,
                         recipient,
@@ -393,7 +425,7 @@ impl<F: DamageFormula> State<'_, F> {
                         BreakPart {
                             element,
                             base: snapshot.immediate,
-                            base_break_effect: p.break_effect,
+                            base_break_effect: snapshot.base_break_effect,
                         },
                         BreakPhase::Initial,
                     )?;
@@ -477,7 +509,8 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
-        let snapshot = self.break_snapshot(source.panel, victim, element, max, profile)?;
+        let values = BreakValues::new(element, profile, source.panel);
+        let snapshot = self.break_snapshot(victim, max, &values)?;
         let amount = self.break_amount(
             source,
             victim,
@@ -485,7 +518,7 @@ impl<F: DamageFormula> State<'_, F> {
             BreakPart {
                 element,
                 base: finite(snapshot.immediate * ratio, "additional break damage")?,
-                base_break_effect: profile.break_effect,
+                base_break_effect: snapshot.base_break_effect,
             },
             BreakPhase::Additional,
         )?;
@@ -542,16 +575,16 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    /// 合并养成面板与实时击破特攻，供击破和超击破共用。
-    fn break_effect(&self, actor: UnitId, p: BreakDamage) -> Result<f64, String> {
+    /// 击破与超击破共用同一倍率公式，原始击破特攻另外保留给逐击条件。
+    fn break_multiplier(&self, panel: UnitId, p: BreakDamage) -> Result<f64, String> {
         let effect = finite(
-            p.break_effect + self.total(actor, Attribute::BreakEffect)?,
+            p.break_effect + self.total(panel, Attribute::BreakEffect)?,
             "break effect",
         )?;
         if effect < 0. {
             return Err("negative break effect".into());
         }
-        Ok(effect)
+        Ok(1. + effect)
     }
 
     /// 校验当前韧性与已配置的上限。需要上限的调用方负责报告缺失的目标。
@@ -586,15 +619,16 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn break_snapshot(
         &self,
-        actor: UnitId,
         victim: UnitId,
-        element: Element,
         max: f64,
-        p: BreakDamage,
+        values: &BreakValues,
     ) -> Result<Snapshot, String> {
         use Element::*;
-        let effect = self.break_effect(actor, p)?;
-        let multiplier = 1. + effect;
+        let element = values.element;
+        let p = values.profile;
+        let multiplier = values
+            .initial
+            .read(|panel| self.break_multiplier(panel, p))?;
         let level = p.level_multiplier;
         let base = level * (2. + max / p.stance_unit) / 4.;
         let unit = &self.units[victim];

@@ -1,7 +1,8 @@
 //! 技能持续伤害和提前结算共用来源快照及目标实时面板。
 use super::{hit::HitRuleInput, DamageBatch, DamageOrigin, DamagePreview};
 use crate::engine::*;
-use crate::modifiers::{DotBase, DotSnapshot};
+use crate::mechanics::binding::CapturePoint;
+use crate::modifiers::{DotBase, DotBinding, DotFormula, DotSnapshot};
 
 /// 来源面板保存在快照中。受控攻击可把实际命中归给另一个单位。
 #[derive(Clone, Copy)]
@@ -40,11 +41,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 只快照来源侧。两种裂伤上限分别在逐层和合计后生效。
-    pub(in crate::engine) fn dot_base(
+    fn dot_base(
         element: Element,
         source: &Stats,
         ratio: f64,
-        property: Property,
+        formula: DotFormula,
     ) -> Result<DotBase, String> {
         let per_stack = |amount| {
             let amount = finite(amount, "base DOT damage per stack")?;
@@ -53,10 +54,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Ok(amount)
         };
-        if matches!(property, Property::FormulaDot(_)) {
-            return per_stack(ratio).map(DotBase::Fixed);
-        }
-        if !ratio.is_finite() || ratio < 0. {
+        if !matches!(formula, DotFormula::PerStack) && (!ratio.is_finite() || ratio < 0.) {
             return Err(if element == Element::Fire {
                 "Burn ratio must be non-negative"
             } else {
@@ -64,25 +62,21 @@ impl<F: DamageFormula> State<'_, F> {
             }
             .into());
         }
-        if property == Property::MaxHpBleed {
-            return Ok(DotBase::MaxHp(ratio));
-        }
-        if let Property::TotalCappedBleed { source_hp_percent } = property {
-            return Ok(DotBase::TotalCapped {
+        Ok(match formula {
+            DotFormula::Attack => DotBase::Fixed(per_stack(source.attack * ratio)?),
+            DotFormula::PerStack => DotBase::Fixed(per_stack(ratio)?),
+            DotFormula::TargetHp => DotBase::MaxHp(ratio),
+            DotFormula::CapPerStack { max_hp_percent } => DotBase::Capped {
+                fraction: f64::from(max_hp_percent) / 100.,
+                cap: per_stack(source.attack * ratio)?,
+            },
+            DotFormula::CapTotal { source_hp_percent } => DotBase::TotalCapped {
                 fraction: ratio,
                 cap: finite(
                     source.max_hp * (f64::from(source_hp_percent) / 100.),
                     "total bleed cap",
                 )?,
-            });
-        }
-        let base_per_stack = per_stack(source.attack * ratio)?;
-        Ok(match property {
-            Property::CappedBleed { max_hp_percent } => DotBase::Capped {
-                fraction: f64::from(max_hp_percent) / 100.,
-                cap: base_per_stack,
             },
-            _ => DotBase::Fixed(base_per_stack),
         })
     }
 
@@ -92,22 +86,65 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         ratio: f64,
     ) -> Result<DotSnapshot, String> {
-        self.capture_status_dot(actor, element, ratio, Property::Dot(element))
+        self.capture_status_dot(actor, element, ratio, DotFormula::Attack)
     }
 
-    pub(in crate::engine) fn capture_status_dot(
+    /// 成功安装时按目标独立捕获倍率。刷新只重算声明允许更新的部分，沿用旧来源面板。
+    pub(in crate::engine) fn bind_status_dot(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        binding: DotBinding<'_>,
+        prior: Option<DotSnapshot>,
+    ) -> Result<DotSnapshot, String> {
+        let DotBinding {
+            element,
+            formula,
+            mut amount,
+        } = binding;
+        let mut evaluate = |expr| self.effect_value(actor, action, expr);
+        if prior.is_none() {
+            amount.capture(CapturePoint::DotFirstInstall, &mut evaluate)?;
+        }
+        let refreshed = amount.capture(CapturePoint::DotInstall, &mut evaluate)?;
+        if let Some(mut snapshot) = prior {
+            if let Some(ratio) = refreshed {
+                let (attacker, formula) = snapshot
+                    .attacker
+                    .as_ref()
+                    .zip(formula)
+                    .ok_or("missing DOT panel on refresh")?;
+                snapshot.base = Self::dot_base(element, attacker, ratio, formula)?;
+            }
+            return Ok(snapshot);
+        }
+        let value = amount.read(evaluate)?;
+        if let Some(formula) = formula {
+            self.capture_status_dot(actor, element, value, formula)
+        } else {
+            check_nonnegative(value, "invalid base DOT damage")?;
+            Ok(DotSnapshot {
+                source: actor,
+                element,
+                base: DotBase::Fixed(value),
+                attacker: None,
+            })
+        }
+    }
+
+    fn capture_status_dot(
         &self,
         actor: UnitId,
         element: Element,
         ratio: f64,
-        property: Property,
+        formula: DotFormula,
     ) -> Result<DotSnapshot, String> {
         element.validate_dot()?;
         let mut attacker = self.snapshot_attack(actor, element)?;
-        if matches!(property, Property::TotalCappedBleed { .. }) {
+        if matches!(formula, DotFormula::CapTotal { .. }) {
             attacker.max_hp = self.scale(actor, Scale::MaxHp)?;
         }
-        let base = Self::dot_base(element, &attacker, ratio, property)?;
+        let base = Self::dot_base(element, &attacker, ratio, formula)?;
         self.dot_snapshot(actor, element, attacker, base)
     }
 
@@ -129,7 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
             _ => self.scale(actor, scale)?,
         };
         let amount = value * ratio + flat;
-        let base = Self::dot_base(element, &attacker, amount, Property::FormulaDot(element))?;
+        let base = Self::dot_base(element, &attacker, amount, DotFormula::PerStack)?;
         self.dot_snapshot(actor, element, attacker, base)
     }
 

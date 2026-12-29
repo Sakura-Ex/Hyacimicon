@@ -41,18 +41,10 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         victim: UnitId,
         reduction: f64,
-        mode: Reduction,
+        values: &mut BreakValues,
+        super_break: Option<f64>,
         broken: bool,
     ) -> Result<Option<SuperBreakSnapshot>, String> {
-        let Reduction::Elemental {
-            element,
-            super_break,
-            profile: Some(profile),
-            ..
-        } = mode
-        else {
-            return Ok(None);
-        };
         let modifiers = &self.units[actor].modifiers;
         let early = Property::SuperBreakBeforeBreak;
         if reduction == 0.
@@ -72,12 +64,17 @@ impl<F: DamageFormula> State<'_, F> {
         if !immediate && !grouped {
             return Ok(None);
         }
-        let effect = self.break_effect(actor, profile)?;
+        let profile = values.profile;
+        let multiplier = values
+            .conversion
+            .read_at(CapturePoint::ToughnessSegment, |panel| {
+                self.break_multiplier(panel, profile)
+            })?;
         let bonus = self.total(actor, Attribute::SuperBreakBonus)?;
         let base = finite(
             profile.level_multiplier
                 * (reduction / profile.stance_unit)
-                * (1. + effect)
+                * multiplier
                 * (1. + bonus).max(0.),
             "super break base",
         )?;
@@ -88,7 +85,7 @@ impl<F: DamageFormula> State<'_, F> {
         )?;
         Ok(Some(SuperBreakSnapshot {
             part: BreakPart {
-                element,
+                element: values.element,
                 base,
                 base_break_effect: profile.break_effect,
             },

@@ -687,10 +687,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn remove_memosprite(&mut self, actor: UnitId) -> Result<(), String> {
         // 退场实例仍会出现在观测和终局结果中，固定此刻来自主人的减伤。
         let stat = Attribute::DamageReduction;
-        if let Some(InheritedValue::Dynamic { owner, ratio }) =
-            self.units[actor].modifiers.inherited(stat)
-        {
-            let value = self.inheritance_snapshot(*owner, stat, *ratio)?;
+        if let Some(InheritedValue::Live(source)) = self.units[actor].modifiers.inherited(stat) {
+            let value = self.inheritance_snapshot(*source, stat)?;
             self.units[actor].modifiers.freeze_inheritance(stat, value);
         }
         self.units[actor].hp = 0.;

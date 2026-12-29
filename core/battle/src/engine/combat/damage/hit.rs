@@ -1,6 +1,6 @@
 //! 逐目标计算命中属性。持续伤害保留施加时的攻击面板，击破只取无视防御。
 use crate::engine::*;
-use crate::modifiers::{HitFilter, HitStat};
+use crate::modifiers::{HitFilter, HitStat, PropertyBinding};
 
 #[derive(Default)]
 pub(super) struct HitBonuses {
@@ -118,7 +118,12 @@ impl<F: DamageFormula> State<'_, F> {
         let attack = matches!(input.kind, HitKind::Attack(_));
         for instance in &modifiers.instances {
             for change in &instance.definition.properties {
-                let Property::HitBonus { filter, stat } = change.property else {
+                let PropertyBinding::Hit {
+                    filter,
+                    stat,
+                    value,
+                } = change.binding()
+                else {
                     continue;
                 };
                 if !attack && stat != HitStat::DefenseIgnore {
@@ -157,9 +162,9 @@ impl<F: DamageFormula> State<'_, F> {
                     stacks,
                     base_break_effect: input.base_break_effect,
                 };
-                let value = operations::ValueContext::Hit(self, hit)
-                    .evaluate(source.actor, &change.value)?
-                    * f64::from(stacks);
+                let value = value.read(|expr| {
+                    operations::ValueContext::Hit(self, hit).evaluate(source.actor, expr)
+                })? * f64::from(stacks);
                 match stat {
                     HitStat::DefenseIgnore => result.defense_ignore += value,
                     HitStat::Damage => result.damage += value,

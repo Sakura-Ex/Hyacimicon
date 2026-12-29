@@ -1,9 +1,13 @@
-//! 战斗属性沿当前生效的状态读取。只在匹配的动态贡献上追溯来源。
+//! 属性查询使用实例已保存的贡献，实时绑定沿同一条依赖链追溯施加者或持有者。
 use super::operations::ValueContext;
 use super::*;
 use crate::expression::{
     Expression, FieldValue, TargetContextField, TargetHealthField, VariableRef,
 };
+use crate::modifiers::{InheritanceSource, PropertyBinding};
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod binding_tests;
 
 struct Path<'a> {
     key: (UnitId, Attribute, Read),
@@ -152,27 +156,27 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 倍率只传递相对中性值的变化量，避免重复累加 1。
-    fn inheritance_source(
+    fn inherited_amount(
         &self,
-        owner: UnitId,
+        source: InheritanceSource,
         stat: Attribute,
         path: Option<&Path<'_>>,
     ) -> Result<f64, String> {
-        let value = self.attribute::<true>(owner, stat, Read::Total, path)?;
-        Ok(match stat {
+        let value = self.attribute::<true>(source.owner, stat, Read::Total, path)?;
+        let amount = match stat {
             Attribute::EnergyRegenRate | Attribute::IndependentMultiplier => value - 1.0,
             _ => value,
-        })
+        };
+        Ok(amount * source.ratio)
     }
 
     pub(super) fn inheritance_snapshot(
         &self,
-        owner: UnitId,
+        source: InheritanceSource,
         stat: Attribute,
-        ratio: f64,
     ) -> Result<f64, String> {
         finite(
-            self.inheritance_source(owner, stat, None)? * ratio,
+            self.inherited_amount(source, stat, None)?,
             "memosprite inheritance",
         )
     }
@@ -802,9 +806,8 @@ impl<F: DamageFormula> State<'_, F> {
         let query = |stat, read| self.attribute::<INHERITING>(actor, stat, read, Some(path));
         // 继承计入忆灵基本区。主人按总值读取，共用转化路径以检测反向依赖。
         let mut delta = match unit.modifiers.inherited(stat) {
-            Some(InheritedValue::Snapshot(value)) => *value,
-            Some(InheritedValue::Dynamic { owner, ratio }) => {
-                self.inheritance_source(*owner, stat, Some(path))? * ratio
+            Some(binding) => {
+                binding.read(|source| self.inherited_amount(source, stat, Some(path)))?
             }
             None => 0.0,
         };
@@ -817,7 +820,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let stacks = f64::from(instance.state.stacks);
             for &(property, value) in &instance.values {
-                if property.attribute() != Some(stat)
+                if property.contribution_attribute() != Some(stat)
                     || matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
                     continue;
@@ -862,24 +865,26 @@ impl<F: DamageFormula> State<'_, F> {
                     _ => value * stacks,
                 };
             }
-            // 只有实时转化不进入施加时的快照列表。
+            // 普通贡献已全部进入数值表时，跳过对声明的第二轮遍历。
             if instance.values.as_slice().len() == instance.definition.properties.len() {
                 continue;
             }
             for change in &instance.definition.properties {
-                let evaluator = match change.property {
-                    Property::Conversion { target, layer }
-                        if stat == target && layer.included(read) =>
-                    {
-                        instance.state.source
-                    }
-                    Property::HolderConversion(target) if stat == target && read == Read::Total => {
-                        actor
-                    }
-                    _ => continue,
+                let PropertyBinding::Conversion {
+                    target,
+                    layer,
+                    evaluator,
+                    value,
+                } = change.binding()
+                else {
+                    continue;
                 };
-                delta += ValueContext::Query(self).formula(evaluator, &change.value, Some(path))?
-                    * stacks;
+                if stat == target && layer.included(read) {
+                    let owner = evaluator.unit(instance.state.source, actor);
+                    delta += value
+                        .read(|expr| ValueContext::Query(self).formula(owner, expr, Some(path)))?
+                        * stacks;
+                }
             }
         }
         if stat == Attribute::Defense {

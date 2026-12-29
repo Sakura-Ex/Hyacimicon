@@ -3,12 +3,12 @@ use super::control::StatusCheck;
 use super::*;
 use crate::variables::ValueKey;
 use crate::{
-    dynamic_scope::DynamicScope,
     entries::Entries,
     expression::Expression,
+    mechanics::binding::{CapturePoint, ValueBinding},
     modifiers::{
-        ActiveHealing, DotBase, DotSnapshot, HealingTrigger, ModifierAmounts, ModifierDefinition,
-        ModifierInstance, ModifierValues, RemovedModifier, StackMode,
+        ActiveHealing, HealingTrigger, ModifierAmounts, ModifierDefinition, ModifierInstance,
+        ModifierValues, PropertyBinding, RemovedModifier, StackMode,
     },
 };
 use std::collections::BTreeMap;
@@ -203,7 +203,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// 实时转化在读取属性时求值，持续伤害在目标首次获得该来源的实例时取快照。
+    /// 在选人前捕获整批共用的每层贡献。其他绑定由对应的读取步骤处理。
     fn modifier_values(
         &mut self,
         actor: UnitId,
@@ -213,17 +213,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<ModifierValues, String> {
         let mut values = ModifierValues::Empty;
         for change in &definition.properties {
-            let property = change.property;
-            if matches!(
+            let PropertyBinding::Contribution {
                 property,
-                Property::HitBonus { .. }
-                    | Property::Conversion { .. }
-                    | Property::HolderConversion(_)
-            ) || property.periodic_element().is_some()
-            {
+                mut value,
+            } = change.binding()
+            else {
                 continue;
-            }
-            let value = self.effect_value(actor, action, &change.value)?;
+            };
+            let value = value.read_at(CapturePoint::ModifierApplication, |expr| {
+                self.effect_value(actor, action, expr)
+            })?;
             let ratio = match property {
                 Property::Restrict(_) | Property::Immunity(_) if value != 1.0 => {
                     return Err(format!("permission and immunity markers require 1 in {id}"));
@@ -361,7 +360,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     m.state.source,
                     action,
                     recipient,
-                    heal.snapshot.stacked(m.state.stacks),
+                    &ValueBinding::Fixed(heal.snapshot.stacked(m.state.stacks)),
                 )?;
             }
             if has_dot {
@@ -487,19 +486,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("summon axis cannot resolve periodic damage".into());
         }
-        // 同源刷新仅重算任务变量提供的倍率，来源面板沿用首次快照。
-        let refresh_ratio = dot.is_some_and(|(_, change)| {
-            matches!(
-                change.value,
-                Expression::ScopedVariable {
-                    scope: DynamicScope::TaskTemplate,
-                    ..
-                }
-            )
-        });
         let applied_kind = match summon {
             Some(_) => None,
-            None => kind.or(dot.map(|_| StatusKind::Debuff)),
+            None => kind.or(dot.as_ref().map(|_| StatusKind::Debuff)),
         };
         #[cfg(feature = "diagnostics")]
         let track_weakness = self.trace && !entry.weaknesses.is_empty();
@@ -646,7 +635,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.prepare_speed(recipient, definition.uses_base_speed())?;
             }
-            let snapshot = if let Some((element, change)) = dot {
+            let snapshot = if let Some(binding) = &dot {
                 let prior = if definition.stack_mode == StackMode::Independent {
                     None
                 } else {
@@ -654,31 +643,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .dot_snapshot(key, actor)
                         .cloned()
                 };
-                Some(match prior {
-                    Some(mut snapshot) => {
-                        if let Some(attacker) = snapshot.attacker.as_ref().filter(|_| refresh_ratio)
-                        {
-                            let ratio = self.effect_value(actor, action, &change.value)?;
-                            snapshot.base =
-                                Self::dot_base(element, attacker, ratio, change.property)?;
-                        }
-                        snapshot
-                    }
-                    None => {
-                        let value = self.effect_value(actor, action, &change.value)?;
-                        if matches!(change.property, Property::BaseDamageDot(_)) {
-                            check_nonnegative(value, "invalid base DOT damage")?;
-                            DotSnapshot {
-                                source: actor,
-                                element,
-                                base: DotBase::Fixed(value),
-                                attacker: None,
-                            }
-                        } else {
-                            self.capture_status_dot(actor, element, value, change.property)?
-                        }
-                    }
-                })
+                Some(self.bind_status_dot(actor, action, binding.clone(), prior)?)
             } else {
                 None
             };

@@ -1,6 +1,7 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use super::*;
 use crate::entries::Entries;
+use crate::mechanics::binding::ValueBinding;
 use crate::modifiers::{HealingSnapshot, HealingTrigger};
 
 impl<F: DamageFormula> State<'_, F> {
@@ -366,10 +367,9 @@ impl<F: DamageFormula> State<'_, F> {
         base: f64,
     ) -> Result<(), String> {
         // 选人前校验一次基础量，逐人读取前一轮回调结束后的治疗属性。
-        nonnegative(base, "base healing")?;
+        let healing = ValueBinding::Live(nonnegative(base, "base healing")?);
         self.for_each_effect_target(actor, action, target, |state, recipient| {
-            let snapshot = state.healing_snapshot(healer, base)?;
-            state.apply_healing(healer, action, recipient, snapshot)
+            state.apply_healing(healer, action, recipient, &healing)
         })
     }
 
@@ -460,7 +460,7 @@ impl<F: DamageFormula> State<'_, F> {
         dispel_after: bool,
     ) -> Result<(), String> {
         let snapshot = self.capture_healing(healer, base)?;
-        self.apply_healing(healer, action, recipient, snapshot)?;
+        self.apply_healing(healer, action, recipient, &ValueBinding::Fixed(snapshot))?;
         if dispel_after {
             self.dispel_on_revival(recipient)?;
         }
@@ -547,7 +547,7 @@ impl<F: DamageFormula> State<'_, F> {
                 *remaining = left;
             }
             let action = self.modifier_index[id].name.into();
-            self.apply_healing(actor, action, recipient, snapshot)?;
+            self.apply_healing(actor, action, recipient, &ValueBinding::Fixed(snapshot))?;
             // 回调可能刷新或重施同源状态，移除前按当前剩余次数判断。
             if on_hit
                 && self.units[recipient].modifiers.instances.iter().any(|m| {
@@ -587,14 +587,16 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 直接治疗和持续治疗共用锁血、溢出、有效治疗与事件通知。
+    /// 直接治疗逐目标读取治疗者面板。持续治疗和已捕获的救援使用当时的面板。
+    /// 先求来源值，再检查接收限制；受疗属性和缺血比例始终按本次接收者计算。
     pub(super) fn apply_healing(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         recipient: UnitId,
-        snapshot: HealingSnapshot,
+        healing: &ValueBinding<f64, HealingSnapshot>,
     ) -> Result<(), String> {
+        let snapshot = healing.read(|base| self.healing_snapshot(actor, base))?;
         if self.supply_only(recipient) {
             return Ok(());
         }

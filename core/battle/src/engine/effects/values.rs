@@ -2,6 +2,7 @@
 use crate::engine::operations::{Targets, ValueContext};
 use crate::engine::*;
 use crate::expression::Expression;
+use crate::mechanics::binding::{CapturePoint, ValueBinding};
 use crate::variables::VariableId;
 
 impl<F: DamageFormula> State<'_, F> {
@@ -47,7 +48,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<(), String> {
         let event_target = self.event.target;
-        let mut targets = match target {
+        let targets = match target {
             // 退场回调仍可清理已死亡实例上的变量。
             Target::EventTarget if event_target.is_some_and(|i| !self.units[i].alive()) => {
                 Targets::from_iter(event_target)
@@ -57,18 +58,12 @@ impl<F: DamageFormula> State<'_, F> {
             Target::SelfUnit if self.can_access_inactive_self(actor) => Targets::one(actor),
             _ => self.targets(actor, action, target)?,
         };
-        while let Some(recipient) = targets.next() {
-            let amount = self
-                .effect_values(actor, action)
-                .evaluate(recipient, value)?;
+        let mut binding = ValueBinding::assignment(value);
+        for recipient in targets {
+            let amount = binding.read_at(CapturePoint::VariableWrite, |expr| {
+                self.effect_values(actor, action).evaluate(recipient, expr)
+            })?;
             self.write_dynamic_value(actor, recipient, key, amount)?;
-            if matches!(
-                value,
-                Expression::Constant { .. } | Expression::Event { .. }
-            ) {
-                return targets
-                    .try_for_each(|other| self.write_dynamic_value(actor, other, key, amount));
-            }
         }
         Ok(())
     }

@@ -68,6 +68,8 @@
 //! assert_eq!(enemy.hp, 1000.0 - 175.0 - 100.0);
 //! ```
 
+mod binding;
+pub(crate) use binding::{DotBinding, DotFormula, PropertyBinding};
 mod groups;
 pub use groups::ModifierGroups;
 
@@ -75,7 +77,10 @@ use crate::{
     elements::Element,
     entries::Entries,
     expression::Expression,
-    mechanics::attributes::{Attribute, Layer},
+    mechanics::{
+        attributes::{Attribute, Layer},
+        binding::ValueBinding,
+    },
     model::{
         BattleEvent, EventId, MemospriteStatusLink, Permission, Stats, StatusLinkMode, UnitId,
     },
@@ -473,8 +478,9 @@ pub enum CurrencyWarsProperty {
 pub struct PropertyChange {
     /// 当前贡献修改的属性。
     pub property: Property,
-    /// 普通贡献在施加或刷新时按来源求值，实时转化在读取时按来源求值。
-    /// 技能持续伤害沿用同 ID、同来源仍在生效的首次伤害快照，移除后再施加才重新取值。
+    /// 普通贡献在施加或刷新时按来源求值，实时转化按声明读取来源或持有者。
+    /// 持续伤害沿用同源实例的首次快照。需要来源面板时，直接传入的任务槽在刷新时
+    /// 重新提供倍率或逐层基础值，面板保持不变。独立实例各自捕获。
     pub value: Expression,
 }
 
@@ -566,26 +572,10 @@ impl Property {
         matches!(self, Self::MaxHpRatioAboveSpeed { threshold } if speed > f64::from(threshold))
     }
 
-    /// 技能持续伤害单独取快照，跳过普通属性贡献计算。
-    pub(crate) fn periodic_element(self) -> Option<Element> {
+    /// 实例每层固定贡献对应的属性。实时转化通过声明的绑定单独索引。
+    pub(crate) fn contribution_attribute(self) -> Option<Attribute> {
         match self {
-            Self::Dot(element)
-            | Self::UnscaledDot(element)
-            | Self::FormulaDot(element)
-            | Self::BaseDamageDot(element) => Some(element),
-            Self::MaxHpBleed | Self::CappedBleed { .. } | Self::TotalCappedBleed { .. } => {
-                Some(Element::Physical)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn attribute(self) -> Option<Attribute> {
-        match self {
-            Self::Bonus(target)
-            | Self::HolderConversion(target)
-            | Self::Conversion { target, .. }
-            | Self::Snapshot { target, .. } => Some(target),
+            Self::Bonus(target) | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
             Self::TauntRatio => Some(Attribute::Taunt),
             Self::DefenseAddedRatio | Self::ZeroDefense => Some(Attribute::Defense),
@@ -636,16 +626,16 @@ impl ModifierDefinition {
         })
     }
 
-    pub(crate) fn dot_spec(&self, id: &str) -> Result<Option<(Element, &PropertyChange)>, String> {
+    pub(crate) fn dot_spec(&self, id: &str) -> Result<Option<DotBinding<'_>>, String> {
         let mut dot = None;
         for change in &self.properties {
-            let Some(element) = change.property.periodic_element() else {
+            let PropertyBinding::Dot(binding) = change.binding() else {
                 continue;
             };
-            if !matches!(change.property, Property::BaseDamageDot(_)) {
-                element.validate_dot()?;
+            if binding.formula.is_some() {
+                binding.element.validate_dot()?;
             }
-            if dot.replace((element, change)).is_some() {
+            if dot.replace(binding).is_some() {
                 return Err(format!("multiple periodic damage definitions in {id}"));
             }
         }
@@ -676,7 +666,7 @@ impl ModifierDefinition {
     pub(crate) fn tracks_speed(&self) -> bool {
         use CurrencyWarsProperty::{BackStrengthPerTenSpeed, FrontStrengthPerTenSpeed};
         self.properties.iter().any(|p| {
-            p.property.attribute() == Some(Attribute::Speed)
+            p.binding().attribute() == Some(Attribute::Speed)
                 || matches!(
                     p.property,
                     Property::MaxHpRatioAboveSpeed { .. }
@@ -1009,12 +999,15 @@ pub(crate) struct DotSnapshot {
     pub attacker: Option<Stats>,
 }
 
-/// 继承跟随入场实例，独立于可移除的属性状态。
-#[derive(Clone)]
-pub(crate) enum InheritedValue {
-    Snapshot(f64),
-    Dynamic { owner: UnitId, ratio: f64 },
+/// 忆灵实时继承时使用的主人实例与继承比例。
+#[derive(Clone, Copy)]
+pub(crate) struct InheritanceSource {
+    pub(crate) owner: UnitId,
+    pub(crate) ratio: f64,
 }
+
+/// 继承跟随入场实例，独立于可移除的属性状态。
+pub(crate) type InheritedValue = ValueBinding<InheritanceSource>;
 
 /// 同一次遍历分开收集逐段倍率和攻击组倍率，逐段来源保留实例顺序。
 #[derive(Default)]
@@ -1211,7 +1204,7 @@ impl<'a> ModifierBook<'a> {
             self.inherited_mask |= 1 << *stat as u8;
             if *stat == Attribute::Speed {
                 self.speed_dirty = true;
-                self.live_speed = matches!(value, InheritedValue::Dynamic { .. });
+                self.live_speed = matches!(value, InheritedValue::Live(_));
             }
         }
         self.touched |= self.inherited_mask;
@@ -1234,7 +1227,7 @@ impl<'a> ModifierBook<'a> {
 
     pub(crate) fn freeze_inheritance(&mut self, stat: Attribute, value: f64) {
         if let Some(index) = self.inherited_index(stat) {
-            self.inherited[index] = InheritedValue::Snapshot(value);
+            self.inherited[index] = InheritedValue::Fixed(value);
         }
     }
 
@@ -1371,17 +1364,18 @@ impl<'a> ModifierBook<'a> {
         for change in &instance.definition.properties {
             let property = change.property;
             self.tracks_timeline |= property.restricts(Permission::NaturalTurn);
-            match property {
-                Property::HitBonus { .. } => self.tracks_hit_bonus = true,
-                Property::EquipmentDamageBonus { .. } => self.tracks_equipment_damage = true,
-                Property::Conversion {
+            self.tracks_equipment_damage |=
+                matches!(property, Property::EquipmentDamageBonus { .. });
+            let binding = change.binding();
+            match binding {
+                PropertyBinding::Hit { .. } => self.tracks_hit_bonus = true,
+                PropertyBinding::Conversion {
                     target: Attribute::Speed,
                     ..
-                }
-                | Property::HolderConversion(Attribute::Speed) => self.live_speed = true,
+                } => self.live_speed = true,
                 _ => {}
             }
-            if let Some(stat) = property.attribute() {
+            if let Some(stat) = binding.attribute() {
                 instance.attributes |= 1 << stat as u8;
             }
         }
