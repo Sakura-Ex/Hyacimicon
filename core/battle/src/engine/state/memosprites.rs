@@ -55,13 +55,20 @@ impl InheritedStat {
 }
 
 impl HpInheritance {
-    pub(super) fn refresh(&self, units: &mut [CombatUnit<'_>]) -> Result<(), String> {
+    /// 按本轮主人的上限计算继承值，返回忆灵能否采用本轮上限。
+    pub(super) fn refresh(
+        &self,
+        units: &mut [CombatUnit<'_>],
+        before: f64,
+    ) -> Result<bool, String> {
         let base =
             units[self.sprite].spec.stats.max_hp + units[self.owner].health.max_hp * self.ratio;
         units[self.sprite].hp_basis = base;
-        units[self.sprite].refresh_hp_limits()?;
+        if !units[self.sprite].try_refresh_hp_limits(before)? {
+            return Ok(false);
+        }
         self.sync_ratio(units);
-        Ok(())
+        Ok(true)
     }
 
     fn sync_ratio(&self, units: &mut [CombatUnit<'_>]) {

@@ -54,8 +54,13 @@ impl<F: DamageFormula> State<'_, F> {
         self.sync_modified_limits(Vec::new())
     }
 
-    /// 保留已走距离。先写完所有轴，速度门槛的影响随整批生命上限一起结算。
-    pub(super) fn update_speeds(&mut self, hp: &mut Vec<UnitId>) -> Result<(), String> {
+    /// 保留已走距离，收集待校验的轴。返回是否跨过会改变生命上限的速度门槛。
+    pub(super) fn update_speeds(
+        &mut self,
+        hp: &mut Vec<UnitId>,
+        changed_axes: &mut Vec<usize>,
+    ) -> Result<bool, String> {
+        let mut crossed = false;
         for summon in &mut self.summons {
             if summon.speed_links.is_empty() {
                 continue;
@@ -107,16 +112,29 @@ impl<F: DamageFormula> State<'_, F> {
                 self.units[actor].modifiers.speed_dirty = false;
                 continue;
             }
-            self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
-            if !state::has_finite_wait(DISTANCE, speed) {
-                return Err(format!(
-                    "invalid modified speed for {:?}",
-                    unit.spec.rule_id
-                ));
+            if self.axes[axis].speed != speed {
+                self.axes[axis].speed = speed;
+                changed_axes.record_once(axis);
             }
-            self.axes[axis].speed = speed;
             if self.units[actor].modifiers.update_speed_steps(speed) {
                 hp.record_once(actor);
+                crossed = true;
+            }
+        }
+        Ok(crossed)
+    }
+
+    /// 同批的生命上限变化可能继续改变实时速度。排期只使用最终速度。
+    pub(super) fn validate_speeds(&self, changed_axes: &[usize]) -> Result<(), String> {
+        for &index in changed_axes {
+            let axis = &self.axes[index];
+            let actor = axis.unit();
+            self.check_enemy_spawn_axis(actor, axis.remaining, axis.speed)?;
+            if !state::has_finite_wait(DISTANCE, axis.speed) {
+                return Err(format!(
+                    "invalid modified speed for {:?}",
+                    self.units[actor].spec.rule_id
+                ));
             }
         }
         Ok(())

@@ -230,56 +230,100 @@ fn team_health_conversion_uses_the_unconverted_sum_once_before_the_multiplier() 
     assert_eq!((u.max_hp, u.hp), (1950., 1850.));
 }
 
-#[test]
-fn source_and_recipient_expire_before_a_live_speed_conversion_caps_health() {
-    for reverse in [false, true] {
-        let mut s = setup();
-        s.allies[0].stats.speed = 200.;
-        s.waves[0][0].stats.speed = 100.;
-        let penalty = apply(&mut s, "penalty", Property::MaxHpFlat, num(-500.));
-        let target = Target::AllEnemies;
-        let buff = bonus_with_refund(&mut s, target);
-        let speed = apply_to(
+fn live_speed_expiry(
+    reverse: bool,
+    hp_offset: f64,
+    speed_offset: f64,
+    temporary_speed: f64,
+) -> Scenario {
+    let mut s = setup();
+    s.allies[0].stats.speed = 200.;
+    s.waves[0][0].stats.speed = 100.;
+    let target = Target::AllEnemies;
+    let penalty = apply(&mut s, "penalty", Property::MaxHpFlat, num(-500.));
+    let buff = bonus_with_refund(&mut s, target);
+    if temporary_speed != 0. {
+        s.mechanics
+            .modifier_definitions
+            .get_mut("hp")
+            .unwrap()
+            .properties
+            .push(PropertyChange {
+                property: Property::Bonus(Speed),
+                value: num(temporary_speed),
+            });
+    }
+    let clock = Lifetime {
+        event: BattleEvent::ActionEnd,
+        unit: TickUnit::Source,
+        ticks: 1,
+    };
+    for id in ["penalty", "hp"] {
+        s.mechanics
+            .modifier_definitions
+            .get_mut(id)
+            .unwrap()
+            .lifetime = Some(clock.clone());
+    }
+    let mut effects = vec![penalty, buff];
+    if reverse {
+        effects.reverse();
+    }
+    effects.extend([
+        apply_to(
             &mut s,
             "speed",
             Property::conversion(Speed),
             times(E::MaxHp, 0.1),
             target,
-        );
-        let fast = speed_threshold(&mut s, target);
-        for id in ["penalty", "hp"] {
-            s.mechanics
-                .modifier_definitions
-                .get_mut(id)
-                .unwrap()
-                .lifetime = Some(Lifetime {
-                event: BattleEvent::ActionEnd,
-                unit: TickUnit::Source,
-                ticks: 1,
-            });
+        ),
+        speed_threshold(&mut s, target),
+    ]);
+    for (id, property, offset) in [
+        ("hp_offset", Property::MaxHpFlat, hp_offset),
+        ("speed_offset", Property::Bonus(Speed), speed_offset),
+    ] {
+        if offset != 0. {
+            effects.push(apply_to(&mut s, id, property, num(offset), target));
         }
-        let mut effects = vec![penalty, buff];
-        if reverse {
-            effects.reverse();
-        }
-        effects.extend([
-            speed,
-            fast,
-            Effect::SetHpFraction {
-                target: Target::AllEnemies,
-                fraction: 1.,
-            },
-        ]);
-        s.allies[0].actions = vec![action("expire", effects)];
-        let r = simulate(&s, 1).unwrap();
-        let u = state(&r, UnitId(1));
-        // 来源上限从 500 回到 1000，持有者速度从 150 升到 200。
-        close(state(&r, UnitId(0)).max_hp, 1000.);
-        assert_eq!(
-            (u.speed, u.max_hp, u.hp, u.energy),
-            (200., 1500., 1500., 5.)
-        );
     }
+    effects.push(Effect::SetHpFraction {
+        target,
+        fraction: 1.,
+    });
+    s.allies[0].actions = vec![action("expire", effects)];
+    s
+}
+
+#[test]
+fn source_and_recipient_expire_before_a_live_speed_conversion_caps_health() {
+    // 来源上限从 500 回到 1000，持有者的实时速度加成从 50 升到 100。
+    // 后两组分别需要这次加成补齐速度、跨过生命门槛，才能消除临时的零值。
+    for (hp_offset, speed_offset, temporary_speed, speed, hp) in [
+        (0., 0., 0., 200., 1500.),
+        (0., -150., 50., 50., 1000.),
+        (-1000., 0., 0., 200., 500.),
+    ] {
+        for reverse in [false, true] {
+            let s = live_speed_expiry(reverse, hp_offset, speed_offset, temporary_speed);
+            let r = simulate(&s, 1).unwrap();
+            let u = state(&r, UnitId(1));
+            close(state(&r, UnitId(0)).max_hp, 1000.);
+            assert_eq!((u.speed, u.max_hp, u.hp, u.energy), (speed, hp, hp, 5.));
+        }
+    }
+}
+
+#[test]
+fn live_speed_expiry_rejects_zero_final_speed_or_health_limit() {
+    let slow = live_speed_expiry(false, 0., -200., 100.);
+    let error = simulate(&slow, 1).unwrap_err();
+    assert!(error.contains("requires positive speed"), "{error}");
+
+    // 速度恰为 150，未超过门槛。失去 500 点临时上限后，最终上限为零。
+    let frail = live_speed_expiry(false, -1000., -50., 0.);
+    let error = simulate(&frail, 1).unwrap_err();
+    assert!(error.contains("nonpositive modified max HP"), "{error}");
 }
 
 #[test]
