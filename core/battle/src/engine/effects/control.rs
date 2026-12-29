@@ -41,6 +41,19 @@ fn matches_status(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum StatusCheck {
+    Passed,
+    Resisted,
+    Failed,
+}
+
+impl StatusCheck {
+    pub(in crate::engine) fn blocked(self) -> bool {
+        self != Self::Passed
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 同时复查行动权限和能力自身的条件。
     pub(in crate::engine) fn insert_effect_ready(
@@ -114,7 +127,9 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         kind: StatusKind,
     ) -> Result<bool, String> {
-        self.block_status_before_resist(actor, recipient, kind, |_| Ok(()))
+        Ok(self
+            .block_status_before_resist(actor, recipient, kind, |_| Ok(()))?
+            .blocked())
     }
 
     /// 只有即将消耗免控保护时才调用 before_removal。链接可在保护回能前结清已拒收的镜像。
@@ -124,23 +139,24 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         kind: StatusKind,
         before_removal: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<bool, String> {
-        if (kind == StatusKind::Control && self.resisted_controls.contains(&(actor, recipient)))
-            || self.block_status(recipient, kind)
-        {
-            return Ok(true);
+    ) -> Result<StatusCheck, String> {
+        if kind == StatusKind::Control && self.resisted_controls.contains(&(actor, recipient)) {
+            return Ok(StatusCheck::Resisted);
+        }
+        if self.block_status(recipient, kind) {
+            return Ok(StatusCheck::Failed);
         }
         if kind != StatusKind::Control
             || self.rules().control_resists.is_empty()
             || self.units[actor].ally == self.units[recipient].ally
         {
-            return Ok(false);
+            return Ok(StatusCheck::Passed);
         }
         let Some(guard) = self
             .protection_candidates(recipient)
             .find(|m| self.modifier_index[m.id].control_resist)
         else {
-            return Ok(false);
+            return Ok(StatusCheck::Passed);
         };
         let mut holders = self.protection_holders(guard);
         if self.current_action.is_some() {
@@ -151,7 +167,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 链接按本次行动已登记的抵抗结清整组持有者，再开始移除和回能。
         before_removal(self)?;
         self.remove_protection(guard.source, guard.id, holders)?;
-        Ok(true)
+        Ok(StatusCheck::Resisted)
     }
 
     pub(super) fn shared_death_guard(

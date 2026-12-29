@@ -200,3 +200,103 @@ fn success_selects_by_new_speed_without_requiring_a_failure_only_primary() {
     close(state(&r, UnitId(1)).energy, 5.);
     close(state(&r, UnitId(2)).energy, 0.);
 }
+
+fn with_resist(chance: Chance<Expression>) -> Effect {
+    let target = Target::ContextTarget;
+    let flag = "resisted";
+    let options = ModifierOptions {
+        chance: Some(chance),
+        on_success: vec![Effect::Energy { target, amount: 3. }],
+        on_failure: vec![Effect::DynamicEnergy {
+            target,
+            amount: Expression::TargetVariable {
+                target,
+                key: flag.into(),
+                default: 1.,
+            },
+        }],
+        on_resisted: vec![Effect::SetDynamicValue {
+            target,
+            key: flag.into(),
+            value: Expression::Constant { value: 7. },
+        }],
+        ..Default::default()
+    };
+    Effect::ApplyModifier {
+        id: MARK.into(),
+        stacks: Expression::Constant { value: 1. },
+        target: Target::AllEnemies,
+        options: Box::new(options),
+    }
+}
+
+#[test]
+fn resistance_precedes_failure_without_leaking_to_immunity_or_fixed_misses() {
+    let base = || Chance::Base(Expression::Constant { value: 1. });
+    for (property, chance, first, second) in [
+        (Property::EffectRes, base(), 7., 3.),
+        (Property::Immunity(StatusKind::Buff), base(), 1., 3.),
+        (
+            Property::EffectRes,
+            Chance::Fixed(Expression::Constant { value: 0. }),
+            1.,
+            1.,
+        ),
+    ] {
+        let (mut s, _) = marked_scene();
+        s.waves[0][0].initial_hp = 500.;
+        let block = timed_status(
+            &mut s,
+            "block",
+            StatusKind::Debuff,
+            2,
+            &[property],
+            None,
+            Target::EnemyLowestHp,
+        )
+        .unwrap();
+        s.allies[0].actions = vec![action("try", vec![block, with_resist(chance)])];
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(1)).energy, first);
+        close(state(&r, UnitId(2)).energy, second);
+    }
+}
+
+#[test]
+fn first_and_remaining_holders_of_group_protection_run_resistance_once_each() {
+    let mut s = scene();
+    s.waves[0].push(unit(UnitId(2), 1.));
+    let target = Target::AllEnemies;
+    let guard = timed_status(&mut s, "guard", StatusKind::Buff, 2, &[], None, target).unwrap();
+    s.mechanics.control_resists.insert("cw/status/guard".into());
+    timed_status(&mut s, "mark", StatusKind::Control, 2, &[], None, target).unwrap();
+    let control = with_resist(Chance::Fixed(Expression::Constant { value: 1. }));
+    s.allies[0].actions = vec![action("try", vec![guard, control])];
+    let r = simulate(&s, 1).unwrap();
+    for id in [UnitId(1), UnitId(2)] {
+        let u = state(&r, id);
+        close(u.energy, 7.);
+        assert!(u.modifiers.is_empty());
+    }
+}
+
+#[test]
+fn resistance_branch_is_validated_even_for_certain_success() {
+    let (mut s, _) = marked_scene();
+    let mut mark = apply(Target::SelfUnit, vec![], vec![]);
+    let Effect::ApplyModifier { options, .. } = &mut mark else {
+        panic!("expected modifier")
+    };
+    options.on_resisted.push(Effect::AddModifier {
+        id: "missing".into(),
+        stacks: Expression::Constant { value: 1. },
+        target: Target::ContextTarget,
+    });
+    s.allies[0].actions = vec![action("validate", vec![mark])];
+    assert_eq!(
+        battle_core::engine::BattleSession::new(&s, 1)
+            .err()
+            .as_deref(),
+        Some("unknown modifier definition missing")
+    );
+}

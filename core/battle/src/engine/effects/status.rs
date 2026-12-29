@@ -1,4 +1,5 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
+use super::control::StatusCheck;
 use super::*;
 use crate::variables::ValueKey;
 use crate::{
@@ -192,22 +193,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(values)
     }
 
-    fn can_apply_modifier(
+    fn check_modifier(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         entry: &modifier_index::Entry<'_>,
         (recipient, summon): (UnitId, Option<SummonId>),
         chance: Option<(UnitId, &Chance<Expression>)>,
-    ) -> Result<bool, String> {
+    ) -> Result<StatusCheck, String> {
         if let Some(rule) = entry.status {
-            let immune = match summon {
-                Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
-                None => self.block_incoming_status(actor, recipient, rule.kind)?,
+            let result = match summon {
+                Some(_) if self.effect_modifiers(recipient, summon).immune(rule.kind) => {
+                    StatusCheck::Failed
+                }
+                Some(_) => StatusCheck::Passed,
+                None => self.block_status_before_resist(actor, recipient, rule.kind, |_| Ok(()))?,
             };
-            if immune {
+            if result.blocked() {
                 trace!(self, "effect_immune", actor, recipient, entry.name);
-                return Ok(false);
+                return Ok(result);
             }
         }
         let rate = match chance {
@@ -219,14 +223,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             None => match entry.status.and_then(|rule| rule.chance) {
                 Some(rate) => rate,
-                None => return Ok(true),
+                None => return Ok(StatusCheck::Passed),
             },
         };
         rate.validate()?;
         let control = entry
             .status
             .is_some_and(|rule| rule.kind == StatusKind::Control);
-        self.check_chance(actor, action, recipient, rate, control)
+        Ok(
+            if self.check_chance(actor, action, recipient, rate, control)? {
+                StatusCheck::Passed
+            } else if matches!(rate, Chance::Base(_)) {
+                StatusCheck::Resisted
+            } else {
+                StatusCheck::Failed
+            },
+        )
     }
 
     pub(in crate::engine) fn add_modifier(
@@ -422,7 +434,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             };
             if extend.is_none() {
                 let check = |state: &mut Self| {
-                    state.can_apply_modifier(
+                    state.check_modifier(
                         actor,
                         action,
                         &entry,
@@ -430,13 +442,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         options.chance.as_ref().map(|rate| (caster, rate)),
                     )
                 };
-                let accepted = if options.chance.is_some() {
+                let result = if options.chance.is_some() {
                     let frame = self.selected_frame(target, self.bound_target, index + 1);
                     self.with_target_scope(recipient, frame, check)?
                 } else {
                     check(self)?
                 };
-                if !accepted {
+                if result.blocked() {
+                    if result == StatusCheck::Resisted {
+                        run(self, &options.on_resisted)?;
+                    }
                     run(self, &options.on_failure)?;
                     continue;
                 }

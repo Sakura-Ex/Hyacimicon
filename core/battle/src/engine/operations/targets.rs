@@ -574,6 +574,17 @@ impl EnemyTargets {
                     ..
                 } => Some((then_effects, context, else_effects)),
                 Effect::ApplyModifier { options, .. } => {
+                    if !options.on_resisted.is_empty() {
+                        if preparing {
+                            visit(self, &options.on_resisted, context);
+                        } else {
+                            // 抵抗是失败的子集。仅这个分支用到主目标时，等实际进入再选。
+                            let mut resisted = Self::default();
+                            visit(&mut resisted, &options.on_resisted, context);
+                            self.cast |= resisted.cast;
+                            self.area |= resisted.area;
+                        }
+                    }
                     Some((&options.on_success, context, &options.on_failure))
                 }
                 Effect::WithNamedTarget {

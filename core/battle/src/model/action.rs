@@ -379,6 +379,9 @@ pub struct ModifierOptions {
     pub variables: Vec<(ValueKey, Expression)>,
     /// 写入、刷新或同源续期，并处理完状态监听后执行。
     pub on_success: Vec<Effect>,
+    /// 基础概率判定未命中或触发成组免控保护时，先对当前接收者执行，再执行 `on_failure`。
+    /// 固定概率未命中和直接免疫仅执行失败分支。两条分支共用本次判定结果。
+    pub on_resisted: Vec<Effect>,
     /// 免疫、抵抗或概率判定失败时执行。旧状态继续保留。
     pub on_failure: Vec<Effect>,
 }
@@ -2253,6 +2256,7 @@ impl Effect {
 
     pub(crate) fn nested_effects(&self) -> impl Iterator<Item = &[Self]> {
         use Effect::*;
+        let mut resisted: &[Self] = &[];
         let (first, second): (&[Self], &[Self]) = match self {
             WithTargets { effects, .. }
             | SummonEnemyWith {
@@ -2300,7 +2304,10 @@ impl Effect {
                 effects,
                 empty_effects,
             } => (effects, empty_effects),
-            ApplyModifier { options, .. } => (&options.on_success, &options.on_failure),
+            ApplyModifier { options, .. } => {
+                resisted = &options.on_resisted;
+                (&options.on_success, &options.on_failure)
+            }
             Conditional {
                 then_effects,
                 else_effects,
@@ -2308,7 +2315,9 @@ impl Effect {
             } => (then_effects, else_effects),
             _ => (&[], &[]),
         };
-        [first, second].into_iter().filter(|list| !list.is_empty())
+        [first, resisted, second]
+            .into_iter()
+            .filter(|list| !list.is_empty())
     }
 
     /// 构造以执行者本人为主目标的纯效果请求。

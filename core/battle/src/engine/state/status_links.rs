@@ -74,7 +74,7 @@ impl<'a> ActiveLink<'a> {
             };
             if let Some(rule) = rule {
                 let start = state.pending_mirrors.len();
-                let blocked = state.block_status_before_resist(
+                let outcome = state.block_status_before_resist(
                     instance.state.source,
                     target,
                     rule.kind,
@@ -97,7 +97,7 @@ impl<'a> ActiveLink<'a> {
                     },
                 );
                 state.pending_mirrors.truncate(start);
-                if blocked? {
+                if outcome?.blocked() {
                     if self.withdraw_stale_mirror(&mut state.units) {
                         changed = true;
                         if state.modifier_index.promotion == Some(self.key) {
