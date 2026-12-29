@@ -1,5 +1,6 @@
 //! 内置自动战斗。选招只读战况，执行时按需从目标随机流抽选加分者。
 //! 角色用场景配置提供偏好。外部策略可以独立选择任何合法操作。
+use super::operations::TurnChoice;
 use super::*;
 use crate::entries::Entries;
 use crate::model::ChargeAdvance;
@@ -59,7 +60,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 交权动作排在本人的招式之前。本人招式按当前窗口过滤一次，保留当档可用的普攻。
         let mut available = Vec::with_capacity(selections.len());
         for op in candidates.filter(|op| self.automatic_candidate(Some(actor), op)) {
-            if op.actor == actor && table.choices.assist != Some(op.action) {
+            if self.turn_choice(Some(actor), op) != TurnChoice::Assist {
                 available.push(op.action);
             } else if self.passes_precheck(&op, &[]) {
                 return Some(op);
@@ -139,11 +140,13 @@ impl<F: DamageFormula> State<'_, F> {
                 .any(|i| self.units[i].on_row(*row) && self.hp_ratio(i) <= *limit),
             _ => true,
         };
+        let allowed = match self.turn_choice(user, *op) {
+            TurnChoice::Cancel => false,
+            TurnChoice::Assist => self.auto_assist(user, actor, id),
+            TurnChoice::Enhance | TurnChoice::Cast => true,
+        };
         needs_healing
-            && self
-                .basic_enhancement(actor)
-                .is_none_or(|[_, cancel]| id != cancel)
-            && self.auto_assist(user, actor, id)
+            && allowed
             && selection.skip.is_none_or(|(key, threshold)| {
                 threshold.is_some_and(|limit| sp >= limit) || !unit.modifiers.contains(key)
             })

@@ -1,7 +1,7 @@
 //! 助战的实付资源在登记者和选招者之间只结算一次。
 use crate::common::*;
 use battle_core::{
-    decision::DecisionPoint,
+    decision::{DecisionPoint, Operation},
     engine::{simulate, BattleSession, BattleStep},
     expression::Expression,
     model::*,
@@ -232,6 +232,43 @@ fn extra_assist_pays_energy_once_and_preserves_its_charge_and_identity() {
     assert_eq!((caster.energy, v[&"balance".into()]), (0., 0.));
     assert_eq!((v[&"charges".into()], v[&"extra".into()]), (1., 1.));
     assert_eq!(state(&r, UnitId(2)).hp, 990.);
+}
+
+#[test]
+fn a_request_only_skill_cannot_be_selected_through_an_assist() {
+    let mut s = assist_scene();
+    s.mechanics
+        .request_only_actions
+        .insert(UnitId(1), ["assist".into()].into());
+    // 分别让队友和登记者先行动。两人都只能主动选择等待。
+    for (speed, actor) in [(1., 0), (200., 1)] {
+        s.allies[1].stats.speed = speed;
+        let mut session = BattleSession::new_player(&s, 42).unwrap();
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected a turn choice")
+        };
+        assert_eq!(d.legal, [Operation { actor, action: 0 }]);
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!(result.ally_skill_points, 1);
+        close(
+            state(&result, UnitId(1)).dynamic_values[&"charges".into()],
+            1.,
+        );
+    }
+
+    // 明确请求该技能仍可执行。
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![Effect::Request {
+            kind: RequestKind::ExtraSkill,
+            action: Some("assist".into()),
+            target: Target::SelfUnit,
+        }],
+    ));
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, UnitId(2)).hp, 990.);
+    assert_eq!(result.ally_skill_points, 1);
 }
 
 fn segmented_assist() -> Scenario {

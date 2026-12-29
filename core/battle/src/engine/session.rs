@@ -6,7 +6,7 @@ mod requests;
 
 use super::*;
 use observation::DecisionBuffers;
-use operations::ManualWindow;
+use operations::{ManualWindow, NoPrimary, TurnChoice};
 use result::BattleSummary;
 use state::NaturalTurn;
 use std::sync::Arc;
@@ -911,6 +911,19 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
     }
 
+    /// 共用动作槽上的友方选人规则属于助战，切换普攻档位时没有施放目标。
+    fn choice_targets(
+        &self,
+        op: BoundOperation,
+    ) -> Result<impl Iterator<Item = UnitId> + '_, NoPrimary> {
+        if self.state.segment.is_none()
+            && self.state.turn_choice(self.selecting_unit, op).is_control()
+        {
+            return Err(NoPrimary::Unbound);
+        }
+        self.state.primary_candidates(op.actor, op.action)
+    }
+
     fn legal_primary_targets(
         &self,
         decision_id: u64,
@@ -919,12 +932,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<Vec<UnitId>, String> {
         self.phase
             .checked_options(decision_id, &self.buffers, Some(choice))?;
-        let actor = self.state.runtime_actor_index(choice.actor);
         if self.state.choosing_sequence() {
             return Ok(Vec::new());
         }
-        let action = ActionId(choice.action);
-        let targets = match self.state.primary_candidates(actor, action) {
+        let targets = match self.choice_targets(self.state.bound_operation(choice.clone())) {
             Ok(it) => it,
             Err(_) if optional => return Ok(Vec::new()),
             Err(reason) => return Err(reason.into()),
@@ -949,14 +960,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if self.state.choosing_sequence() {
                 return Err("sequence choices do not accept a primary target".into());
             }
-            let BoundOperation { actor, action } = choice.ok_or("target requires an operation")?;
-            let mut targets = self.state.primary_candidates(actor, action)?;
+            let op = choice.ok_or("target requires an operation")?;
+            let mut targets = self.choice_targets(op)?;
             let Some(selected) = targets.find(|&id| self.state.public_ids.unit(id) == target)
             else {
                 let side = if self.state.choosing_party_member() {
                     "party member"
                 } else if point != DecisionPoint::SegmentTarget
-                    && self.state.targets_allies(actor, action)
+                    && self.state.targets_allies(op.actor, op.action)
                 {
                     "ally"
                 } else {
@@ -1176,13 +1187,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary(InsertWindow::Open);
             return self.register_or_resume();
         }
-        if let Some([next, _]) = self
-            .state
-            .basic_enhancement(op.actor)
-            .filter(|r| r.contains(&op.action))
-        {
+        let choice = self.state.turn_choice(self.selecting_unit, op);
+        if choice.is_control() {
             let tier = self.turn_tier_mut(point);
-            *tier = if op.action == next { *tier + 1 } else { 0 };
+            *tier = if choice == TurnChoice::Enhance {
+                *tier + 1
+            } else {
+                0
+            };
             self.phase = Phase::Selecting(point, op.actor);
             return Ok(());
         }

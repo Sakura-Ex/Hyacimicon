@@ -265,7 +265,8 @@ pub struct Transformation {
     pub remaining_resource: ValueKey,
 }
 
-/// 按普攻的战技点费用逐档选择。两个操作仅用于选招，不能作为技能执行。
+/// 本人按普攻的战技点费用逐档选择。强化和取消都保留当前回合与资源。
+/// 与 [AssistSkill] 共用动作时，队友交出行动仍按助战结算。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -756,7 +757,7 @@ define_mechanics! {
         /// 按阵营筛选，遇到友方中心时为空。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub ally_target_actions: BTreeMap<UnitId, BTreeSet<String>>,
-        /// Basic and Skill actions reserved for explicit requests.
+        /// 保留给显式请求的普攻和战技。本人选招和队友助战都跳过这些动作。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub request_only_actions: BTreeMap<UnitId, BTreeSet<String>>,
         /// 允许手动选择所有可选友方，自动操作按施放者与招式读取偏好。

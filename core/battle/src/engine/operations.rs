@@ -9,7 +9,7 @@ pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
 pub(super) use targets::{
-    BounceTargets, PrimaryBinding, QueuedTarget, TargetPlan, TargetValidity, Targets,
+    BounceTargets, NoPrimary, PrimaryBinding, QueuedTarget, TargetPlan, TargetValidity, Targets,
 };
 mod values;
 pub(super) use values::{HitValues, ValueContext};
@@ -150,6 +150,21 @@ pub(super) enum ManualWindow {
     Await,
     Forced(BoundOperation),
     Pass,
+}
+
+/// 同一动作槽可供本人切档、队友发起助战。列候选和提交时都按选招者解释。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TurnChoice {
+    Cast,
+    Assist,
+    Enhance,
+    Cancel,
+}
+
+impl TurnChoice {
+    pub(super) fn is_control(self) -> bool {
+        matches!(self, Self::Enhance | Self::Cancel)
+    }
 }
 
 impl Pending {
@@ -947,6 +962,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.action_table(actor).choices.enhancement
     }
 
+    pub(super) fn turn_choice(&self, user: Option<UnitId>, op: BoundOperation) -> TurnChoice {
+        let choices = &self.action_table(op.actor).choices;
+        match choices.enhancement.filter(|_| user == Some(op.actor)) {
+            Some([next, _]) if op.action == next => TurnChoice::Enhance,
+            Some([_, cancel]) if op.action == cancel => TurnChoice::Cancel,
+            _ if choices.assist == Some(op.action) => TurnChoice::Assist,
+            _ => TurnChoice::Cast,
+        }
+    }
+
     fn turn_tier(&self, point: DecisionPoint) -> u8 {
         if point == DecisionPoint::ExtraTurn {
             self.extra_tier
@@ -960,9 +985,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
     ) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
         let actions = self.action_table(actor);
-        actions.entries().filter(move |(id, _)| {
-            !actions.choices.selections[id.0].request_only && actions.choices.assist != Some(*id)
-        })
+        actions
+            .entries()
+            .filter(move |(id, _)| !actions.choices.selections[id.0].request_only)
     }
 
     pub(super) fn turn_actions(
@@ -996,23 +1021,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let own = self
             .selectable_actions(actor)
             .filter_map(move |(action, a)| {
-                let legal = match rule {
-                    Some([enhance, _]) if action == enhance => can_enhance(),
-                    Some([_, cancel]) if action == cancel => tier > 0,
-                    Some(_) if a.kind == ActionKind::Basic && a.sp_cost != tier => false,
-                    _ => {
-                        a.kind.is_turn_action() && self.affordable(actor, action, CastMode::Normal)
+                let op = BoundOperation { actor, action };
+                let legal = match self.turn_choice(Some(actor), op) {
+                    TurnChoice::Enhance => can_enhance(),
+                    TurnChoice::Cancel => tier > 0,
+                    TurnChoice::Assist => false,
+                    TurnChoice::Cast => {
+                        a.kind.is_turn_action()
+                            && (rule.is_none() || a.kind != ActionKind::Basic || a.sp_cost == tier)
+                            && self.affordable(actor, action, CastMode::Normal)
                     }
                 };
-                legal.then_some(BoundOperation { actor, action })
+                legal.then_some(op)
             });
-        // 本人助战可能同时是强化按钮。自动选招要确认升档后有可用普攻，
-        // 手动交权仍按助战规则列出候选，队友的同编号动作沿用各自的技能表。
-        let assist = self.assist_operations(actor, tier).filter(move |op| {
-            !automatic
-                || op.actor != actor
-                || rule.is_none_or(|[enhance, _]| op.action != enhance)
-                || can_enhance()
+        let assist = self.assist_operations(actor, tier).filter(move |&op| {
+            self.turn_choice(Some(actor), op) == TurnChoice::Assist
+                && !self.selection(op.actor, op.action).request_only
         });
         assist.chain(own)
     }
