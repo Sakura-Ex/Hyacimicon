@@ -284,9 +284,13 @@ impl<F: DamageFormula> State<'_, F> {
             state::DamageContext::new(Some(dot.element), AttackType::Dot),
             |state| {
                 // 分组标记按本次持续伤害的类别和别名登记，随后随原命中一起确认。
-                let credit = tick
+                let origin = tick
                     .attack_target
-                    .map(|target| state.record_attack_recipient(source, victim, target));
+                    .map_or(super::DamageOrigin::Direct, |target| {
+                        super::DamageOrigin::Attack(
+                            state.record_attack_recipient(source, victim, target),
+                        )
+                    });
                 state.split_hit::<false>(
                     batch,
                     source,
@@ -295,7 +299,7 @@ impl<F: DamageFormula> State<'_, F> {
                     &mut hit,
                     |state, target, _| Ok(calculate(state, target)?.amount),
                 )?;
-                state.direct_hit(batch, source.into(), victim, id, hit, credit)
+                state.stage_hit(batch, source.into(), victim, id, hit, origin)
             },
         )
     }

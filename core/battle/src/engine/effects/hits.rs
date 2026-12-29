@@ -140,7 +140,7 @@ impl<F: DamageFormula> State<'_, F> {
             if linked && !self.can_act(actor) {
                 break;
             }
-            let credit = (!ADDITIONAL).then(|| self.record_attack_recipient(actor, victim, target));
+            let origin = self.attack_origin::<ADDITIONAL>(actor, victim, target, false);
             let amount = self.base_at_hit(actor, base)?;
             if amount < 0. {
                 return Err("invalid formula damage".into());
@@ -154,11 +154,7 @@ impl<F: DamageFormula> State<'_, F> {
                 &mut hit,
                 |state, target, _| compute(state, target, amount),
             )?;
-            if ADDITIONAL {
-                self.derived_hit(&mut batch, actor, victim, action, hit)?;
-            } else {
-                self.direct_hit(&mut batch, actor.into(), victim, action, hit, credit)?;
-            }
+            self.stage_hit(&mut batch, actor.into(), victim, action, hit, origin)?;
         }
         self.finish_damage_batch(action, batch)?;
         self.end_segment(actor, action, segment)

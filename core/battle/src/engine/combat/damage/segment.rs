@@ -103,46 +103,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn direct_hit(
-        &mut self,
-        batch: &mut DamageBatch,
-        actor: Source,
-        victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        hit: DamageResult,
-        credit: Option<HitCredit>,
-    ) -> Result<(), String> {
-        self.stage_hit(
-            batch,
-            actor,
-            victim,
-            action,
-            hit,
-            DamageOrigin::Direct(credit),
-        )
-    }
-
-    pub(in crate::engine) fn derived_hit(
-        &mut self,
-        batch: &mut DamageBatch,
-        actor: UnitId,
-        victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        hit: DamageResult,
-    ) -> Result<(), String> {
-        self.stage_hit(
-            batch,
-            actor.into(),
-            victim,
-            action,
-            hit,
-            DamageOrigin::Additional {
-                counts_as_hit: false,
-            },
-        )
-    }
-
-    pub(super) fn stage_hit(
+    pub(in crate::engine) fn stage_hit(
         &mut self,
         batch: &mut DamageBatch,
         actor: Source,
@@ -172,7 +133,7 @@ impl<F: DamageFormula> State<'_, F> {
             .prefix
             .as_ref()
             .filter(|prefix| {
-                matches!(origin, DamageOrigin::Direct(Some(_)))
+                matches!(origin, DamageOrigin::Attack(_))
                     && attack.is_some_and(|a| a.hit_index > prefix.hit_index)
             })
             .map(|prefix| self.hit_registration(prefix, victim));

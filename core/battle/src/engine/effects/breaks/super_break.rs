@@ -218,18 +218,6 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
             amount = finite(amount + damage, "total super break damage")?;
         }
-        let (report, broken) = self.apply_damage(
-            HitKind::SuperBreak,
-            actor.into(),
-            victim,
-            action,
-            DamageResult::plain(amount),
-        )?;
-        let context = EventContext {
-            source: Some(actor.into()),
-            target: Some(victim),
-            change: EventResult::Damage(report),
-        };
-        self.settle_hp_loss(victim, context, action, &broken)
+        self.settle_break_damage(actor, victim, action, HitKind::SuperBreak, amount)
     }
 }

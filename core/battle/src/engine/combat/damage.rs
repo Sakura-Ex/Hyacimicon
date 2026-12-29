@@ -122,9 +122,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 }
 
-enum DamageOrigin {
-    /// 主动攻击携带待确认的命中登记，独立伤害与周期结算沿用直接扣血流程。
-    Direct(Option<HitCredit>),
+pub(in crate::engine) enum DamageOrigin {
+    /// 主动攻击在实际扣血时确认命中登记。
+    Attack(HitCredit),
+    /// 独立伤害与周期结算直接扣血。
+    Direct,
     Additional {
         counts_as_hit: bool,
     },
@@ -476,8 +478,8 @@ impl<F: DamageFormula> State<'_, F> {
                 if LINKED && !self.can_act(actor) {
                     break;
                 }
-                let mut credit =
-                    (!ADDITIONAL).then(|| self.record_attack_recipient(actor, victim, target));
+                let mut origin =
+                    self.attack_origin::<ADDITIONAL>(actor, victim, target, counts_as_hit);
                 let snapshot = self
                     .modifier_snapshot
                     .as_deref()
@@ -617,7 +619,10 @@ impl<F: DamageFormula> State<'_, F> {
                         .source_delta(Property::HitBaseFromSource, actor)
                 };
                 let received_follow_up = insert || self.implicit_follow_up(actor);
-                let recipient_input = |state: &Self, target: UnitId| -> Result<_, String> {
+                let recipient_context = |state: &Self,
+                                         target: UnitId,
+                                         crit_rate|
+                 -> Result<_, String> {
                     let (mut input, retention) = state.hit_input(
                         Some(source),
                         target,
@@ -636,20 +641,21 @@ impl<F: DamageFormula> State<'_, F> {
                     if ultimate {
                         input.vulnerability += recipient.delta(Property::UltimateVulnerability)?;
                     }
-                    Ok((input, retention))
+                    Ok(HitContext {
+                        source,
+                        victim: target,
+                        action,
+                        kind: HitKind::Attack(attack_type),
+                        direct_action,
+                        input,
+                        retention,
+                        factor,
+                        crit_rate,
+                    })
                 };
-                let (input, retention) = recipient_input(self, victim)?;
-                let mut result = self.calculate_damage(HitContext {
-                    source,
-                    victim,
-                    action,
-                    kind: HitKind::Attack(attack_type),
-                    direct_action,
-                    input,
-                    retention,
-                    factor,
-                    crit_rate: can_crit.then_some(attacker.crit_rate),
-                })?;
+                let primary =
+                    recipient_context(self, victim, can_crit.then_some(attacker.crit_rate))?;
+                let mut result = self.calculate_damage(primary)?;
                 self.split_hit::<ADDITIONAL>(
                     batch,
                     actor,
@@ -657,42 +663,21 @@ impl<F: DamageFormula> State<'_, F> {
                     action,
                     &mut result,
                     |state, target, hit| {
-                        let (input, retention) = recipient_input(state, target)?;
+                        let mut shared = recipient_context(state, target, None)?;
                         // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
                         let crit = if hit.critical {
-                            1. + input.crit_damage
+                            1. + shared.input.crit_damage
                         } else {
                             1.
                         };
-                        let shared = state.calculate_damage(HitContext {
-                            source,
-                            victim: target,
-                            action,
-                            kind: HitKind::Attack(attack_type),
-                            direct_action,
-                            input,
-                            retention,
-                            factor: factor * crit * hit.lucky_multiplier.unwrap_or(1.),
-                            crit_rate: None,
-                        })?;
-                        Ok(shared.amount)
+                        shared.factor = factor * crit * hit.lucky_multiplier.unwrap_or(1.);
+                        Ok(state.calculate_damage(shared)?.amount)
                     },
                 )?;
-                if let Some(original) = &mut credit {
-                    original.companion = record;
+                if let DamageOrigin::Attack(credit) = &mut origin {
+                    credit.companion = record;
                 }
-                self.stage_hit(
-                    batch,
-                    actor.into(),
-                    victim,
-                    action,
-                    result,
-                    if ADDITIONAL {
-                        DamageOrigin::Additional { counts_as_hit }
-                    } else {
-                        DamageOrigin::Direct(credit)
-                    },
-                )?;
+                self.stage_hit(batch, actor.into(), victim, action, result, origin)?;
             }
             self.finish_damage_batch(action, local)?;
             self.end_segment(actor, action, segment)?;
@@ -881,6 +866,20 @@ impl<F: DamageFormula> State<'_, F> {
                 change: EventResult::Attack(attack),
             },
         )
+    }
+
+    pub(in crate::engine) fn attack_origin<const ADDITIONAL: bool>(
+        &mut self,
+        actor: UnitId,
+        victim: UnitId,
+        target: Target,
+        counts_as_hit: bool,
+    ) -> DamageOrigin {
+        if ADDITIONAL {
+            DamageOrigin::Additional { counts_as_hit }
+        } else {
+            DamageOrigin::Attack(self.record_attack_recipient(actor, victim, target))
+        }
     }
 
     pub(in crate::engine) fn record_attack_recipient(
@@ -1133,7 +1132,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
     ) -> Result<f64, String> {
-        self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct(None))
+        self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
     }
 
     /// 真实伤害使用已确定的数值，嵌套命中不继承外层元素。
@@ -1224,7 +1223,7 @@ impl<F: DamageFormula> State<'_, F> {
                 && self.attack.owner.map(Source::Unit) == Some(actor)
                 && matches!(
                     origin,
-                    DamageOrigin::Direct(Some(_))
+                    DamageOrigin::Attack(_)
                         | DamageOrigin::Additional {
                             counts_as_hit: true
                         }
@@ -1233,7 +1232,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.reveal_weakness(victim, element);
             }
         }
-        if let DamageOrigin::Direct(Some(credit)) = &origin {
+        if let DamageOrigin::Attack(credit) = &origin {
             credit.confirm(self, victim, hit.amount);
         }
         let additional = matches!(
@@ -1253,7 +1252,7 @@ impl<F: DamageFormula> State<'_, F> {
             additional,
         )?;
         match origin {
-            DamageOrigin::Direct(_) => {}
+            DamageOrigin::Attack(_) | DamageOrigin::Direct => {}
             DamageOrigin::Shared { .. } => {
                 report.shared = true;
                 report.counts_as_hit = false;
