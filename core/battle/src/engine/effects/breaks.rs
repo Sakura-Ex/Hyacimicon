@@ -24,7 +24,8 @@ pub(super) enum Reduction {
         efficiency: Option<f64>,
         ignore_weakness: f64,
         super_break: Option<f64>,
-        profile: BreakDamage,
+        /// 纯削韧仍按属性判定和公开弱点，省略击破伤害及转化。
+        profile: Option<BreakDamage>,
     },
 }
 
@@ -35,7 +36,7 @@ impl Reduction {
         ignore_weakness: f64,
         efficiency: Option<f64>,
         super_break: Option<f64>,
-        profile: BreakDamage,
+        profile: Option<BreakDamage>,
     ) -> Result<Self, String> {
         if !(0.0..=1.0).contains(&ignore_weakness)
             || efficiency.is_some_and(|v| !v.is_finite())
@@ -218,13 +219,14 @@ impl<F: DamageFormula> State<'_, F> {
             amount,
             "toughness reduction must be finite and non-negative",
         )?;
-        let profile = match mode {
-            Reduction::Raw | Reduction::Forced { .. } => None,
-            Reduction::Imaginary(p) => Some((Element::Imaginary, p)),
+        let (element, damage) = match mode {
+            Reduction::Raw | Reduction::Forced { .. } => (None, None),
+            Reduction::Imaginary(p) => (Some(Element::Imaginary), Some(p)),
             Reduction::Elemental {
                 element, profile, ..
-            } => Some((element, profile)),
+            } => (Some(element), profile),
         };
+        let profile = element.zip(damage);
         if let Some((element, p)) = profile {
             p.validate(element.name())?;
         }
@@ -237,7 +239,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let before = self.units[recipient].toughness;
-            let maximum = if let Some((element, _)) = profile {
+            let maximum = if let Some(element) = element {
                 self.checked_gauge(recipient, before, element.name())?
             } else {
                 None
@@ -250,7 +252,7 @@ impl<F: DamageFormula> State<'_, F> {
             let reduction = if forced {
                 before
             } else {
-                self.with_hit_weakness(recipient, profile.map(|(element, _)| element), |state| {
+                self.with_hit_weakness(recipient, element, |state| {
                     state.effective_reduction(actor, recipient, amount, mode, broken)
                 })?
             };
@@ -290,7 +292,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.units[actor].ally != unit.ally
                     && self.attack.is_current(actor, self.event_depth);
                 let record_loss = |state: &mut Self| -> Result<(), String> {
-                    if let Some((element, _)) = profile {
+                    if let Some(element) = element {
                         state.reveal_weakness(recipient, element);
                     }
                     if count_loss {

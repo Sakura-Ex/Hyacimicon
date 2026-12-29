@@ -511,6 +511,7 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         | Effect::AdditionalBreakDamageBy { target, .. }
         | Effect::Toughness { target, .. }
         | Effect::DynamicToughness { target, .. }
+        | Effect::ElementalToughnessOnly { target, .. }
         | Effect::DynamicElementalToughness {
             hits: 1.., target, ..
         }

@@ -2263,25 +2263,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             DynamicToughness { ref amount, target }
+            | ElementalToughnessOnly {
+                ref amount, target, ..
+            }
             | FixedElementalToughness {
                 ref amount, target, ..
             } => {
-                let (source, mode) = if let FixedElementalToughness {
-                    source,
-                    element,
-                    ignore_weakness,
-                    break_damage,
-                    ..
-                } = *effect
-                {
-                    let source = self
-                        .effect_values(actor, action)
-                        .expression_target(actor, source)?;
-                    let mode =
-                        Reduction::elemental(element, ignore_weakness, None, None, break_damage)?;
-                    (source, mode)
-                } else {
-                    (actor, Reduction::Raw)
+                let (source, mode) = match *effect {
+                    ElementalToughnessOnly {
+                        element,
+                        ignore_weakness,
+                        efficiency,
+                        ..
+                    } => {
+                        let element = self.resolve_hit_element(actor, actor, action, element)?;
+                        let mode =
+                            Reduction::elemental(element, ignore_weakness, efficiency, None, None)?;
+                        (actor, mode)
+                    }
+                    FixedElementalToughness {
+                        source,
+                        element,
+                        ignore_weakness,
+                        break_damage,
+                        ..
+                    } => {
+                        let source = self
+                            .effect_values(actor, action)
+                            .expression_target(actor, source)?;
+                        let mode = Reduction::elemental(
+                            element,
+                            ignore_weakness,
+                            None,
+                            None,
+                            Some(break_damage),
+                        )?;
+                        (source, mode)
+                    }
+                    _ => (actor, Reduction::Raw),
                 };
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
                     let amount = state
@@ -2305,7 +2324,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     ignore_weakness,
                     Some(efficiency),
                     super_break,
-                    break_damage,
+                    Some(break_damage),
                 )?;
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
                     state.hit_targets::<false>(actor, action, target, hit, |state, _| {
@@ -2332,7 +2351,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     ignore_weakness,
                     Some(efficiency),
                     super_break,
-                    break_damage,
+                    Some(break_damage),
                 )?;
                 self.reduce_toughness(actor, action, amount, target, mode)?;
             }

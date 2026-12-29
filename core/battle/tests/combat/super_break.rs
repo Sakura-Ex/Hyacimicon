@@ -678,3 +678,206 @@ fn grouped_super_break_keeps_one_hp_loss_across_different_panel_values() {
         );
     }
 }
+
+#[test]
+fn stance_only_checks_weakness_per_target_and_breaks_without_damage_or_hits() {
+    use battle_core::elements::DamageElement;
+    let mut s = scene();
+    s.mechanics
+        .battle_profiles
+        .insert(UnitId(0), BattleProfile::new(1, None, Element::Ice));
+    s.waves[0].clear();
+    for (id, gauge, weaknesses) in [
+        (UnitId(1), 8., vec![Element::Ice]),
+        (UnitId(2), 12., vec![]),
+        (UnitId(3), 16., vec![Element::Fire]),
+    ] {
+        let mut enemy = unit(id, 100.);
+        enemy.stats.toughness_broken = false;
+        s.waves[0].push(enemy);
+        s.mechanics.toughness.insert(id, gauge);
+        s.mechanics.max_toughness.insert(id, 20.);
+        s.mechanics.natural_weaknesses.insert(id, weaknesses);
+    }
+    let grant = buff(
+        &mut s,
+        "grant",
+        &[
+            (Property::SuperBreakBeforeBreak, 1.),
+            (Property::SuperBreak, 1.),
+            (Property::BreakEfficiency, 1.),
+        ],
+    );
+    for (event, amount) in [
+        (BattleEvent::BeforeBreak, 1.),
+        (BattleEvent::Break, 2.),
+        (BattleEvent::AttackStart, 10.),
+        (BattleEvent::Hit, 10.),
+        (BattleEvent::BeforeDamage, 10.),
+        (BattleEvent::DamageResolved, 10.),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        ));
+    }
+    let amount = Expression::TargetToughness {
+        target: Target::ContextTarget,
+        ratio: false,
+    };
+    // 在外层绑定属性提供者，内层逐敌人读取韧性。
+    let by_element = |ignore_weakness| Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Friendly),
+        effects: vec![Effect::ElementalToughnessOnly {
+            amount: amount.clone(),
+            element: DamageElement::Unit {
+                target: Target::ContextTarget,
+            },
+            ignore_weakness,
+            efficiency: None,
+            target: Target::AllEnemies,
+        }],
+    };
+    let raw = Effect::DynamicToughness {
+        amount: amount.clone(),
+        target: Target::AllEnemies,
+    };
+    for (effect, remaining, energy) in [
+        (by_element(0.), [0., 12., 16.], 3.),
+        (by_element(0.25), [0., 9., 12.], 3.),
+        (raw, [0., 0., 0.], 9.),
+    ] {
+        s.allies[0].actions[0].effects = vec![grant.clone(), effect];
+        let r = simulate(&s, 4).unwrap();
+        close(state(&r, UnitId(0)).energy, energy);
+        for (enemy, left) in s.waves[0].iter().zip(remaining) {
+            let enemy = state(&r, enemy.id);
+            close(enemy.toughness, left);
+            assert_eq!(enemy.toughness_broken, left == 0.);
+            close(enemy.hp, 1000.);
+        }
+    }
+    s.mechanics.natural_weaknesses.remove(&UnitId(2));
+    s.allies[0].actions[0].effects = vec![by_element(0.)];
+    let error = simulate(&s, 4).unwrap_err();
+    assert!(
+        error.contains("missing natural weaknesses for toughness target"),
+        "{error}"
+    );
+}
+
+#[test]
+fn stance_only_reveals_hidden_weakness_on_actual_loss_and_respects_lock() {
+    use battle_core::elements::DamageElement;
+    for locked in [false, true] {
+        let mut s = scene();
+        s.waves[0][0].stats.toughness_broken = false;
+        s.mechanics.toughness.insert(UnitId(1), 10.);
+        let mut effects = vec![
+            Effect::SetHiddenWeakness {
+                target: Target::AllEnemies,
+                element: Some(Element::Wind),
+            },
+            buff(&mut s, "efficiency", &[(Property::BreakEfficiency, 0.5)]),
+        ];
+        if locked {
+            effects.push(
+                timed_status(
+                    &mut s,
+                    "lock",
+                    StatusKind::Buff,
+                    2,
+                    &[Property::ToughnessLock],
+                    None,
+                    Target::AllEnemies,
+                )
+                .unwrap(),
+            );
+        }
+        effects.push(Effect::ElementalToughnessOnly {
+            amount: Expression::Constant { value: 3. },
+            element: DamageElement::Fixed {
+                element: Element::Wind,
+            },
+            ignore_weakness: 0.,
+            efficiency: Some(0.5),
+            target: Target::AllEnemies,
+        });
+        s.allies[0].actions[0].effects = vec![Effect::AttackInstance { effects }];
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::AttackCompleted,
+            vec![Effect::DynamicEnergy {
+                target: Target::SelfUnit,
+                amount: Expression::Event {
+                    field: EventValue::ToughnessLoss,
+                },
+            }],
+        ));
+        let r = simulate(&s, 4).unwrap();
+        let enemy = state(&r, UnitId(1));
+        let loss = if locked { 0. } else { 6. };
+        close(enemy.toughness, 10. - loss);
+        close(state(&r, UnitId(0)).energy, loss);
+        assert_eq!(
+            enemy
+                .weaknesses
+                .as_ref()
+                .unwrap()
+                .all
+                .contains(&Element::Wind),
+            !locked
+        );
+    }
+}
+
+#[test]
+fn stance_break_ratio_and_dynamic_reduction_are_independent() {
+    use battle_core::expression::TargetContextField;
+    let mut s = scene();
+    s.waves[0].push(unit(UnitId(2), 100.));
+    for enemy in &mut s.waves[0] {
+        enemy.stats.toughness_broken = false;
+        s.mechanics.toughness.insert(enemy.id, 10.);
+        s.mechanics.max_toughness.insert(enemy.id, 20.);
+    }
+    s.mechanics.natural_weaknesses.insert(UnitId(2), vec![]);
+    let break_damage = BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    };
+    s.allies[0].actions[0].effects = vec![
+        Effect::AdditionalBreakDamage {
+            element: Element::Imaginary,
+            ratio: Expression::TargetContext {
+                field: TargetContextField::TargetIndex,
+            },
+            break_damage,
+            target: Target::AllEnemies,
+        },
+        Effect::DynamicElementalToughness {
+            amount: Expression::TargetToughness {
+                target: Target::ContextTarget,
+                ratio: false,
+            },
+            hits: 1,
+            element: Element::Imaginary,
+            ignore_weakness: 0.,
+            efficiency: 0.,
+            super_break: None,
+            break_damage,
+            target: Target::AllEnemies,
+        },
+    ];
+    let r = simulate(&s, 4).unwrap();
+    // 额外虚数击破按未破韧的 0.9 倍分别扣 45 和 90。仅首位另受 50 点初次击破。
+    close(state(&r, UnitId(1)).hp, 905.);
+    close(state(&r, UnitId(1)).toughness, 0.);
+    close(state(&r, UnitId(2)).hp, 910.);
+    close(state(&r, UnitId(2)).toughness, 10.);
+}

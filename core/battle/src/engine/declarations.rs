@@ -290,6 +290,7 @@ impl<'a, 'i> References<'a, 'i> {
                     ..
                 }
                 | DynamicToughness { amount: value, .. }
+                | ElementalToughnessOnly { amount: value, .. }
                 | AdditionalBreakDamage { ratio: value, .. }
                 | AdditionalBreakDamageBy { ratio: value, .. }
                 | DynamicElementalToughness { amount: value, .. }
