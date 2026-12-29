@@ -2,6 +2,24 @@
 
 [`battle-core`](../../../core/battle/src/lib.rs) 接收明确的参战单位、波次、动作、效果和战斗参数。调用方提供随机种子。战斗返回胜负、停止原因、耗时和单位状态，节点收益与跨场资源由调用方处理。
 
+## 按任务查接口
+
+先看 [battle-core 能力索引](../../../core/battle/src/lib.rs)。在仓库根目录执行以下命令，浏览器会打开带类型、方法和示例链接的索引。生成的首页位于 `target/doc/battle_core/index.html`。
+
+```powershell
+cargo doc --locked --no-deps --lib -p battle-core --all-features --open
+```
+
+| 要解决的问题 | 推荐起点 |
+| --- | --- |
+| 第一次跑战斗，想看输入和输出 | [运行示例](#运行示例)中的单挑场景 |
+| 用自己的策略选招，比较不同操作 | [自动战斗与外部策略](#自动战斗与外部策略)和[分步示例](../../../core/battle/examples/step_battle.rs) |
+| 找到某个效果的写法 | 在 Rustdoc 搜索 `Effect`，按变体查参数。再看[动作和修饰器](#动作和修饰器)与[逐命中条件](#逐命中条件) |
+| 核对行动顺序或伤害 | [调度与场景输入](#调度与场景输入)、[最终伤害公式](#最终伤害公式) |
+| 复现一场失败 | 在 Rustdoc 首页查看批次复现示例。手动回放需保存[完整决策脚本](../../../core/battle/examples/team-waves-operations.json)，包括敌方选招和空插入窗口的跳过记录 |
+
+默认功能提供单场、分步和批量接口。上述命令也启用了 `diagnostics`，可查 JSON 加载、事件跟踪和回放接口。
+
 ## 规则与执行
 
 [场景模型](../../../core/battle/src/model.rs)定义动作、监听器和联动接口。建场时通过 `Bindings` 读取规则，独立引擎使用[空规则集](../../../core/battle/src/empty.rs)。[战斗会话](../../../core/battle/src/engine/session.rs)按分支复制联动状态。
