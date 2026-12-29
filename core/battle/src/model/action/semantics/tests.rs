@@ -379,6 +379,41 @@ fn fixed_ally_and_team_support_do_not_override_an_enemy_center() {
     assert!(ActionTargets::analyze(&action.effects).enemy.primary);
     assert_eq!(action.target_pattern(), Some(TargetPattern::Blast));
 }
+
+#[test]
+fn opposing_modifiers_keep_their_range_beside_support_but_mix_with_other_enemy_ranges() {
+    let mark = |target| Effect::AddModifier {
+        id: "mark".into(),
+        stacks: Expression::Constant { value: 1. },
+        target,
+    };
+    for shape in [
+        TargetPattern::Single,
+        TargetPattern::Blast,
+        TargetPattern::All,
+    ] {
+        let enemy = shape.with_effects(TargetSide::Opposing, vec![mark(Target::ContextTarget)]);
+        let support = energy(Target::SelfUnit);
+        assert_eq!(pattern(vec![enemy.clone(), support.clone()]), Some(shape));
+        assert_eq!(pattern(vec![support, enemy.clone()]), Some(shape));
+        let declared = analyze(&enemy).enemy;
+        assert!(declared.cast);
+        assert!(!declared.area);
+        assert_eq!(declared.primary, shape != TargetPattern::All);
+        if shape != TargetPattern::All {
+            assert_eq!(pattern(vec![enemy, hit(Target::AllEnemies)]), None);
+        }
+    }
+    assert_eq!(
+        pattern(vec![mark(Target::AllEnemies), energy(Target::SelfUnit)]),
+        Some(TargetPattern::All)
+    );
+    assert_eq!(
+        pattern(vec![mark(Target::SelfUnit), energy(Target::AllAllies)]),
+        None
+    );
+}
+
 #[test]
 fn bounce_volley_random_draws_and_unbounded_group_are_distinct() {
     let bounce = Effect::DynamicBounce {

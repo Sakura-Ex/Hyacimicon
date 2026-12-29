@@ -274,6 +274,47 @@ fn enemy_support_uses_the_casters_side_for_defaults_and_both_manual_edges() {
 }
 
 #[test]
+fn an_opposing_debuff_and_caster_energy_share_the_declared_blast_at_an_edge() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![(1..=3).map(|i| unit(UnitId(i), 1.)).collect()],
+    );
+    s.max_actions = 1;
+    let mark = common::timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::ContextTarget,
+    )
+    .unwrap();
+    let cast = action(
+        "mark",
+        vec![
+            TargetPattern::Blast.with_effects(TargetSide::Opposing, vec![mark]),
+            Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 5.,
+            },
+        ],
+    );
+    assert_eq!(cast.target_pattern(), Some(TargetPattern::Blast));
+    s.allies[0].actions = vec![cast];
+    let mut b = BattleSession::new_player(&s, 42).unwrap();
+    let d = next_turn(&mut b);
+    b.submit_targeted(d.id, d.legal[0].clone(), UnitId(3))
+        .unwrap();
+    let r = finish_without_inserts(b);
+    assert_eq!(state(&r, UnitId(0)).energy, 5.);
+    assert_eq!(
+        [1, 2, 3].map(|i| state(&r, UnitId(i)).modifiers.len()),
+        [0, 1, 1]
+    );
+}
+
+#[test]
 fn common_patterns_round_trip_through_the_existing_selection_format() {
     for side in [TargetSide::Opposing, TargetSide::Friendly] {
         for pattern in [

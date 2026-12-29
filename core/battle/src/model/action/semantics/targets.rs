@@ -33,7 +33,7 @@ impl<T: PartialEq> Declared<T> {
     }
 }
 
-/// 绑定时写入动作槽的敌方资格与友方主目标声明。攻击范围优先于附带的回能、状态等支援。
+/// 动作槽缓存的选人资格与声明范围。对敌伤害、状态和其他对敌效果优先于附带支援。
 #[derive(Default)]
 pub(crate) struct ActionTargets {
     pub enemy: EnemyTargets,
@@ -69,13 +69,14 @@ impl Action {
 
     /// 从效果声明推断整招的单体、扩散或群体范围，供技能说明和分类使用。
     ///
-    /// 优先合并伤害、削韧等攻击效果的范围，缺少攻击范围时再看支援效果。
+    /// 先合并伤害、削韧、施加减益等对敌效果的范围，缺少对敌范围时再看支援效果。
+    /// 例如，扩散施加减益并为自身回能时返回扩散。
     /// 查询会遍历条件分支，跳过次数为常量零的重复体。场上人数和实际命中次数均不影响结果。
-    /// 弹射、混合攻击范围和缺少范围时返回 `None`。依赖筛选结果的攻击也返回 `None`，
-    /// 例如在 [`Effect::WithFilteredTargets`] 中攻击 [`Target::ContextTarget`]。
+    /// 对敌效果混合多个范围、弹射、预选齐射或缺少范围时返回 `None`。
+    /// 依赖筛选结果的攻击也返回 `None`，例如在 [`Effect::WithFilteredTargets`] 中攻击 [`Target::ContextTarget`]。
     ///
-    /// 查看单个选区用 [`TargetSelection::pattern`]。要确定本次能否点名，
-    /// 请查询 [`crate::engine::BattleSession::legal_primary_targets`]。
+    /// 选区范围见 [`TargetSelection::pattern`]，施放对象见 [`crate::model::SkillAudience`]。
+    /// 要确定本次能否点名，请查询 [`crate::engine::BattleSession::legal_primary_targets`]。
     ///
     /// ```
     /// use battle_core::model::{Action, Effect, Target, TargetPattern};
@@ -220,6 +221,14 @@ impl ActionTargets {
         self.attack.merge(binding.range);
     }
 
+    /// 目标阵营决定范围的优先级，选人权限和攻击事件仍由具体效果决定。
+    fn effect_range(&mut self, binding: Binding) {
+        match binding.aim {
+            Aim::Other => self.support.merge(binding.range),
+            Aim::Primary | Aim::Opposing | Aim::AllEnemies => self.attack.merge(binding.range),
+        }
+    }
+
     /// 普通攻击仅在所有分支都需要时预先选敌。选友入口在施放时确定，须覆盖任一可能的友方中心。
     fn alternatives(&mut self, yes: Self, no: Self, preparing: bool) {
         let required = |a: bool, b: bool| if preparing { a || b } else { a && b };
@@ -262,13 +271,13 @@ impl ActionTargets {
                 }
                 Node::SplitAttack => self.offensive(Binding::ALL_ENEMIES),
                 Node::Support(target) | Node::Advance(target) => {
-                    self.support.merge(context.resolve(target).range)
+                    self.effect_range(context.resolve(target))
                 }
                 Node::Modifier(target, options) => {
                     let binding = context.resolve(target);
                     self.require_primary(binding.aim);
                     self.enemy.cast |= binding.aim != Aim::Other;
-                    self.support.merge(binding.range);
+                    self.effect_range(binding);
                     if let Some(options) = options {
                         // 抵抗是失败的子集，只有准备技会在执行前取抵抗分支独有的目标。
                         if !options.on_resisted.is_empty() {
@@ -288,7 +297,7 @@ impl ActionTargets {
                 Node::Targeted(target, effects) => {
                     let binding = context.resolve(target);
                     self.require_primary(binding.aim);
-                    self.support.merge(binding.range);
+                    self.effect_range(binding);
                     visit(self, effects, binding);
                 }
                 Node::Conditional(yes, no) => {
@@ -314,7 +323,7 @@ impl ActionTargets {
                             self.enemy.taunt |= binding.aim == Aim::Primary;
                         }
                     }
-                    self.support.merge(binding.range);
+                    self.effect_range(binding);
                     visit(self, effects, binding);
                     if let Some(empty) = empty {
                         // 空集分支没有重绑，沿用外层目标。
