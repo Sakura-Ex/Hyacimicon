@@ -1306,7 +1306,7 @@ impl<'a> ModifierBook<'a> {
         self.currency_wars_revision += u64::from(instance.tracks(PropertyGroup::CurrencyWars));
         let serial = instance.serial;
         if let Some(i) = position {
-            if self.instances[i].serial == serial {
+            if self.instances[i].serial == serial && instance.link.is_none() {
                 instance.dynamic_values = std::mem::take(&mut self.instances[i].dynamic_values);
             }
             self.instances[i] = instance;
@@ -1331,6 +1331,10 @@ impl<'a> ModifierBook<'a> {
         copy.linked_serial = source.serial;
         copy.link = Some(rule);
         copy.healing = source.healing.clone();
+        // 独立副本在每次传递时取得原件当前的变量，此后双方各自写入。
+        if rule.mode == StatusLinkMode::Copy {
+            copy.dynamic_values.clone_from(&source.dynamic_values);
+        }
         self.install(position, copy).1
     }
 
@@ -1845,6 +1849,38 @@ mod tests {
         book.update_speed_steps(99.);
         assert_eq!(book.delta(Property::MaxHpRatio)?, 0.);
         Ok(())
+    }
+
+    #[test]
+    fn copied_status_takes_an_independent_snapshot_on_each_delivery() {
+        let definition = definition(Property::InsertCritDamage);
+        let rule = MemospriteStatusLink {
+            memosprite: UnitId(2),
+            modifier: "power".into(),
+            direction: crate::model::StatusLinkDirection::OwnerToSprite,
+            mode: StatusLinkMode::Copy,
+        };
+        let mut from = ModifierBook::default();
+        let mut to = ModifierBook::default();
+        let (source, _) = from.apply(
+            ModifierId(0),
+            UnitId(0),
+            1,
+            &definition,
+            ModifierValues::Empty,
+            None,
+        );
+        let key = crate::variables::ValueKey::from("charge");
+        source.dynamic_values.insert(key.clone(), 2.);
+        to.receive(&rule, source);
+        assert_eq!(to.instances[0].dynamic_values[&key], 2.);
+        to.instances[0].dynamic_values.insert(key.clone(), 7.);
+        assert_eq!(source.dynamic_values[&key], 2.);
+        source.dynamic_values.insert(key.clone(), 3.);
+        assert_eq!(to.instances[0].dynamic_values[&key], 7.);
+        to.receive(&rule, source);
+        assert_eq!(to.instances.len(), 1);
+        assert_eq!(to.instances[0].dynamic_values[&key], 3.);
     }
 
     #[test]

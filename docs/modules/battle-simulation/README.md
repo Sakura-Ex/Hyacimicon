@@ -159,9 +159,9 @@ let effect = fields.stacks.set(fields.limit.read());
 
 `set(expr)` 在效果执行者的上下文中求值，`read()` 读取当前值。可以用 `dst.set(src.read())` 复制，或把 `read_or(0.)` 和增量组成 `Expression::Add` 再写回。未赋值时 `read()` 报错，`read_or` 使用给定初值，已有的零值照常返回。单位同名变量独立存储。
 
-同源累加、满层刷新和续期沿用实例序号，保留原值。`ReplaceBySource` 等替换、换源和移除后重施会创建新实例，变量从空值开始。`TransferModifier` 随快照转移变量，忆灵的 `Copy` 副本独立存值。战斗分叉后各自修改。
+同源累加、满层刷新和续期沿用实例序号，保留原值。`ReplaceBySource` 等替换、换源和移除后重施会创建新实例，变量从空值开始。`TransferModifier` 随快照转移变量，忆灵的 `Copy` 副本在每次传递时取得当前值，之后双方各自写入。战斗分叉后各自修改。
 
-以上按 TurnBasedGameData 4.8.0（`dde48a738`）中的 `SetModifierDynamicValue` 和 `SetDynamicValueByCopying` 设计，见[合成测试](../../../core/battle/tests/effects/modifier_variables.rs)。初始化可在施加成功后显式赋值。施加回调内的初值、刷新和多实例选择规则仍待实测。
+以上按 TurnBasedGameData 4.8.0（`dde48a738`）中的 `SetModifierDynamicValue` 和 `SetDynamicValueByCopying` 设计，见[合成测试](../../../core/battle/tests/effects/modifier_variables.rs)。施加时可用下文的 `ModifierOptions::variables` 提供初值。刷新时机和多实例选择规则仍待实测。
 
 ### 接收者和字段检查
 
@@ -271,7 +271,11 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 按本次状态施加结果执行效果
 
-[`Effect::AddModifierWithOutcome`](../../../core/battle/src/model/action.rs) 沿用 `AddModifier` 的选人、快照和判定顺序。每名接收者至多判定一次概率。写入、刷新或同源续期成功后，先结清状态事件，再执行 `on_success`。免疫、免控保护或概率判定失败时执行 `on_failure`，即使目标仍持有旧状态。子效果用 `ContextTarget` 读取接收者，执行完再处理下一人。已失效的目标和已消耗的免死保护跳过两条分支。
+当本次施加单独提供概率时，使用 `ModifierOptions::chance`。按每名接收者的上下文计算 `Chance::Fixed` 或 `Chance::Base`，替换定义中的概率。免疫检查优先，基础概率继续计入效果命中、效果抵抗和控制抵抗。每个接收者至多判定一次。省略时保留定义中的规则。
+
+在 `ModifierOptions::variables` 中按顺序放入键和表达式。判定成功后，在每名接收者的 `ContextTarget` 中对所有初值求值，再将它们一起写入实例。施加事件和成功分支都能读取初值。刷新同一实例时，仅覆盖本次指定的键。失败分支不读取初值。空键、重复键和向独立召唤轴写入实例变量会报错。见[状态初值测试](../../../core/battle/tests/effects/status_events/inputs.rs)。
+
+[`Effect::ApplyModifier`](../../../core/battle/src/model/action.rs) 沿用 `AddModifier` 的选人、快照和判定顺序。每名接收者至多判定一次概率。写入、刷新或同源续期成功后，先结清状态事件，再执行 `on_success`。免疫、免控保护或概率判定失败时执行 `on_failure`，即使目标仍持有旧状态。子效果用 `ContextTarget` 读取接收者，执行完再处理下一人。已失效的目标和已消耗的免死保护跳过两条分支。
 
 以上是依据 4.8.0（dde48a738）状态施加回调配置制定的接口约定，见[状态回归](../../../core/battle/tests/effects/status_events/outcome.rs)和[随机回放](../../../core/battle/tests/diagnostics/recorded_random.rs)。抵抗回调和失败回调同时出现时的执行顺序仍待实测。
 

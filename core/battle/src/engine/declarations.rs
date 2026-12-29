@@ -236,7 +236,6 @@ impl<'a, 'i> References<'a, 'i> {
                 | PreselectedVolley { count: value, .. }
                 | DynamicBounce { hits: value, .. }
                 | AddModifier { stacks: value, .. }
-                | AddModifierWithOutcome { stacks: value, .. }
                 | Repeat { count: value, .. }
                 | SetTimer {
                     remaining_av: value,
@@ -273,6 +272,20 @@ impl<'a, 'i> References<'a, 'i> {
                     cost: HpCost::Amount { value },
                     ..
                 } => self.expression(value),
+                ApplyModifier {
+                    stacks, options, ..
+                } => {
+                    self.expression(stacks);
+                    use crate::model::Chance as Probability;
+                    if let Some(Probability::Fixed(rate) | Probability::Base(rate)) =
+                        &options.chance
+                    {
+                        self.expression(rate);
+                    }
+                    for (_, value) in &options.variables {
+                        self.expression(value);
+                    }
+                }
                 FormulaDamage { ratio, flat, .. }
                 | ElementalDamage { ratio, flat, .. }
                 | AdditionalDamage { ratio, flat, .. }
@@ -304,7 +317,7 @@ impl<'a, 'i> References<'a, 'i> {
                         .push((modifiers, *missing_weight, *attached_weight));
                 }
                 AddModifier { id, .. }
-                | AddModifierWithOutcome { id, .. }
+                | ApplyModifier { id, .. }
                 | RequestExtraTurnOrSave { modifier: id, .. }
                 | RedistributeModifier { id, .. }
                 | AdvanceWithSummons {

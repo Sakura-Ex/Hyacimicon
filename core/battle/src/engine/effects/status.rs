@@ -1,5 +1,6 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::*;
+use crate::variables::ValueKey;
 use crate::{
     dynamic_scope::DynamicScope,
     entries::Entries,
@@ -9,6 +10,7 @@ use crate::{
         ModifierValues, RemovedModifier, StackMode,
     },
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Removal {
@@ -139,30 +141,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         entry: &modifier_index::Entry<'_>,
-        recipient: UnitId,
-        summon: Option<SummonId>,
+        (recipient, summon): (UnitId, Option<SummonId>),
+        chance: Option<&Chance<Expression>>,
     ) -> Result<bool, String> {
-        let Some(rule) = entry.status else {
-            return Ok(true);
-        };
-        let immune = match summon {
-            Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
-            None => self.block_incoming_status(actor, recipient, rule.kind)?,
-        };
-        if immune {
-            trace!(self, "effect_immune", actor, recipient, entry.name);
-            return Ok(false);
+        if let Some(rule) = entry.status {
+            let immune = match summon {
+                Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
+                None => self.block_incoming_status(actor, recipient, rule.kind)?,
+            };
+            if immune {
+                trace!(self, "effect_immune", actor, recipient, entry.name);
+                return Ok(false);
+            }
         }
-        match rule.chance {
-            Some(chance) => self.check_chance(
-                actor,
-                action,
-                recipient,
-                chance,
-                rule.kind == StatusKind::Control,
-            ),
-            None => Ok(true),
-        }
+        let rate = match chance {
+            Some(Chance::Base(value)) => Chance::Base(self.effect_value(actor, action, value)?),
+            Some(Chance::Fixed(value)) => Chance::Fixed(self.effect_value(actor, action, value)?),
+            None => match entry.status.and_then(|rule| rule.chance) {
+                Some(rate) => rate,
+                None => return Ok(true),
+            },
+        };
+        rate.validate()?;
+        let control = entry
+            .status
+            .is_some_and(|rule| rule.kind == StatusKind::Control);
+        self.check_chance(actor, action, recipient, rate, control)
     }
 
     pub(in crate::engine) fn add_modifier(
@@ -173,17 +177,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
         stacks: &Expression,
         target: Target,
     ) -> Result<(), String> {
-        self.add_modifier_with_outcome(actor, action, (key, stacks, target), &[], &[])
+        self.apply_modifier(
+            actor,
+            action,
+            (key, stacks, target),
+            &ModifierOptions::default(),
+        )
+    }
+
+    /// 只在成功施加时读取实例变量。先求完本次所有表达式，再整体写入。
+    fn modifier_inputs(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        recipient: UnitId,
+        frame: state::TargetFrame,
+        inputs: &[(ValueKey, Expression)],
+    ) -> Result<BTreeMap<ValueKey, f64>, String> {
+        let mut result = BTreeMap::new();
+        if !inputs.is_empty() {
+            self.with_target_scope(recipient, frame, |state| {
+                let mut values = state.effect_values(actor, action);
+                for (key, expr) in inputs {
+                    if key.is_empty() || result.contains_key(key) {
+                        return Err(format!("empty or duplicate modifier variable key: {key}"));
+                    }
+                    result.insert(key.clone(), values.evaluate(actor, expr)?);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(result)
     }
 
     /// 共用一次选人和来源快照，在每名接收者的普通结算完成后执行相应分支。
-    pub(super) fn add_modifier_with_outcome(
+    pub(super) fn apply_modifier(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         (key, stacks, target): (ModifierId, &Expression, Target),
-        on_success: &[Effect],
-        on_failure: &[Effect],
+        options: &ModifierOptions,
     ) -> Result<(), String> {
         let entry = self.modifier_index[key];
         let id = entry.name;
@@ -203,6 +236,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let tracks_speed = definition.tracks_speed();
         let tracks_hp = definition.tracks_hp();
         let summon = self.modifier_summon(target);
+        if summon.is_some() && !options.variables.is_empty() {
+            return Err("summon axis cannot own modifier variables".into());
+        }
         if tracks_hp && summon.is_some() {
             return Err("summon axis cannot own HP limits".into());
         }
@@ -300,31 +336,58 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     s.apply_effects(actor, action, effects)
                 })
             };
-            if definition.stack_mode == StackMode::ExtendBySource {
-                let book = self.effect_modifiers(recipient, summon);
-                if let Some(existing) = book
+            let extend = if definition.stack_mode == StackMode::ExtendBySource {
+                self.effect_modifiers(recipient, summon)
                     .instances
-                    .iter_mut()
-                    .find(|m| m.is_from(key, actor) && m.link.is_none())
-                {
-                    let ticks = existing
-                        .state
-                        .remaining_ticks
-                        .as_mut()
-                        .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
-                    *ticks = ticks.saturating_add(1);
-                    if applied_kind == Some(StatusKind::Buff) {
-                        if self.has_status_links() {
-                            self.sync_shared_links(recipient, key, &[])?;
-                        }
-                        self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
-                    }
-                    run(self, on_success)?;
+                    .iter()
+                    .position(|m| m.is_from(key, actor) && m.link.is_none())
+            } else {
+                None
+            };
+            if extend.is_none() {
+                let check = |state: &mut Self| {
+                    state.can_apply_modifier(
+                        actor,
+                        action,
+                        &entry,
+                        (recipient, summon),
+                        options.chance.as_ref(),
+                    )
+                };
+                let accepted = if options.chance.is_some() {
+                    let frame = self.selected_frame(target, self.bound_target, index + 1);
+                    self.with_target_scope(recipient, frame, check)?
+                } else {
+                    check(self)?
+                };
+                if !accepted {
+                    run(self, &options.on_failure)?;
                     continue;
                 }
             }
-            if !self.can_apply_modifier(actor, action, &entry, recipient, summon)? {
-                run(self, on_failure)?;
+            let initial = self.modifier_inputs(
+                actor,
+                action,
+                recipient,
+                self.selected_frame(target, self.bound_target, index + 1),
+                &options.variables,
+            )?;
+            if let Some(position) = extend {
+                let existing = &mut self.effect_modifiers(recipient, summon).instances[position];
+                let ticks = existing
+                    .state
+                    .remaining_ticks
+                    .as_mut()
+                    .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
+                *ticks = ticks.saturating_add(1);
+                existing.dynamic_values.extend(initial);
+                if applied_kind == Some(StatusKind::Buff) {
+                    if self.has_status_links() {
+                        self.sync_shared_links(recipient, key, &[])?;
+                    }
+                    self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
+                }
+                run(self, &options.on_success)?;
                 continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
@@ -412,6 +475,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Applied::Debuff(key, instance.defense_down())
                 }
             });
+            instance.dynamic_values.extend(initial);
             instance.damage_snapshot = damage_snapshot;
             instance.healing = healing.map(Box::new);
             let serial = instance.serial;
@@ -463,7 +527,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.control_applied(actor, recipient, action)?;
                 }
             }
-            run(self, on_success)?;
+            run(self, &options.on_success)?;
         }
         Ok(())
     }

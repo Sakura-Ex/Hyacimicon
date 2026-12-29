@@ -352,7 +352,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let affects_speed = matches!(
             effect,
             Effect::AddModifier { .. }
-                | Effect::AddModifierWithOutcome { .. }
+                | Effect::ApplyModifier { .. }
                 | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
@@ -1370,21 +1370,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let key = self.modifier_index.required(id)?;
                 self.add_modifier(actor, action, key, stacks, target)?;
             }
-            AddModifierWithOutcome {
+            ApplyModifier {
                 ref id,
                 ref stacks,
                 target,
-                ref on_success,
-                ref on_failure,
+                ref options,
             } => {
                 let key = self.modifier_index.required(id)?;
-                self.add_modifier_with_outcome(
-                    actor,
-                    action,
-                    (key, stacks, target),
-                    on_success,
-                    on_failure,
-                )?;
+                self.apply_modifier(actor, action, (key, stacks, target), options)?;
             }
             AddModifierStacks {
                 ref id,

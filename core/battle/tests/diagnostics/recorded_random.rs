@@ -546,19 +546,22 @@ fn modifier_outcome_skips_immune_roll_and_reports_failed_refresh_on_selected_ene
     )
     .unwrap();
     let target = Target::ContextTarget;
-    let mark = |recipient| Effect::AddModifierWithOutcome {
+    let mark = |recipient| Effect::ApplyModifier {
         id: "cw/status/mark".into(),
         stacks: Expression::Constant { value: 1. },
         target: recipient,
-        on_success: vec![damage(10., target)],
-        on_failure: vec![Effect::Conditional {
-            condition: Condition::HasModifier {
-                id: "cw/status/mark".into(),
-                target,
-            },
-            then_effects: vec![damage(20., target)],
-            else_effects: vec![damage(1., target)],
-        }],
+        options: Box::new(battle_core::model::ModifierOptions {
+            on_success: vec![damage(10., target)],
+            on_failure: vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: "cw/status/mark".into(),
+                    target,
+                },
+                then_effects: vec![damage(20., target)],
+                else_effects: vec![damage(1., target)],
+            }],
+            ..Default::default()
+        }),
     };
     s.allies[0].actions[0].effects = vec![mark(Target::AllEnemies), mark(Target::AbilityTarget)];
     let roll = |success: bool| {

@@ -76,11 +76,11 @@ impl StatusKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
-pub enum Chance {
+pub enum Chance<T = f64> {
     /// 固定概率，范围 0 至 1。
-    Fixed(f64),
+    Fixed(T),
     /// 基础概率可超过 100%，按效果命中和抵抗调整。
-    Base(f64),
+    Base(T),
 }
 
 impl Chance {

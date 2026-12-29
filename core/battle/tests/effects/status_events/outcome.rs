@@ -5,12 +5,15 @@ use battle_core::expression::{Expression, TargetContextField};
 const MARK: &str = "cw/status/mark";
 
 fn apply(target: Target, on_success: Vec<Effect>, on_failure: Vec<Effect>) -> Effect {
-    Effect::AddModifierWithOutcome {
+    Effect::ApplyModifier {
         id: MARK.into(),
         stacks: Expression::Constant { value: 1. },
         target,
-        on_success,
-        on_failure,
+        options: Box::new(battle_core::model::ModifierOptions {
+            on_success,
+            on_failure,
+            ..Default::default()
+        }),
     }
 }
 

@@ -524,7 +524,7 @@ impl EnemyTargets {
                             Effect::AdditionalDamage { .. } | Effect::DerivedDamage { .. }
                         ));
                 // 施加本身先确定选敌范围。两条结果分支都以接收者为 ContextTarget。
-                if !matches!(effect, Effect::AddModifierWithOutcome { .. }) {
+                if !matches!(effect, Effect::ApplyModifier { .. }) {
                     continue;
                 }
                 aim
@@ -534,28 +534,30 @@ impl EnemyTargets {
             let visit = |targets: &mut Self, child: &[Effect], aim| {
                 targets.visit(child, aim, depth + 1, preparing);
             };
-            let nested = match effect {
+            let branches = match effect {
                 Effect::Conditional {
                     then_effects,
                     else_effects,
                     ..
+                } if !preparing => Some((then_effects, else_effects)),
+                Effect::ApplyModifier { options, .. } if !preparing => {
+                    Some((&options.on_success, &options.on_failure))
                 }
-                | Effect::AddModifierWithOutcome {
-                    on_success: then_effects,
-                    on_failure: else_effects,
-                    ..
-                } if !preparing => {
-                    // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
-                    let mut yes = Self::default();
-                    let mut no = Self::default();
-                    visit(&mut yes, then_effects, context);
-                    visit(&mut no, else_effects, context);
-                    self.primary |= yes.primary && no.primary;
-                    self.taunt |= yes.taunt && no.taunt;
-                    self.cast |= yes.cast || no.cast;
-                    self.area |= yes.area || no.area;
-                    continue;
-                }
+                _ => None,
+            };
+            if let Some((then_effects, else_effects)) = branches {
+                // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
+                let mut yes = Self::default();
+                let mut no = Self::default();
+                visit(&mut yes, then_effects, context);
+                visit(&mut no, else_effects, context);
+                self.primary |= yes.primary && no.primary;
+                self.taunt |= yes.taunt && no.taunt;
+                self.cast |= yes.cast || no.cast;
+                self.area |= yes.area || no.area;
+                continue;
+            }
+            let nested = match effect {
                 Effect::WithTargets { selection, effects }
                 | Effect::WithFilteredTargets {
                     selection, effects, ..
