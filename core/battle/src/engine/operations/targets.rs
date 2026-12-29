@@ -164,38 +164,52 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Result<impl Iterator<Item = UnitId> + '_, NoPrimary> {
-        let segment = self
-            .segment
-            .is_some_and(|s| s.actor == actor && s.action == id);
         let table = self.action_table(actor);
         let action = table.get(id);
-        // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
-        let party = segment && self.choosing_party_member();
-        let friendly = !segment && self.targets_allies(actor, id);
-        if !segment {
+        let segment = self
+            .segment
+            .filter(|s| s.actor == actor && s.action == id)
+            .map(|s| &action.effects[s.offset]);
+        if segment.is_none() {
             if action.next_target_segment(0).is_some() {
                 return Err(NoPrimary::AfterLaunch);
             }
-            if !friendly && table.combo(id).is_none() && !self.selection(actor, id).targets.primary
+            if !self.targets_allies(actor, id)
+                && table.combo(id).is_none()
+                && !self.selection(actor, id).targets.primary
             {
                 return Err(NoPrimary::Unbound);
             }
         }
+        Ok(self.window_candidates(actor, id, segment))
+    }
+
+    /// 展示候选、跳过空窗口和开始回调后的复查，均按本次选人节点确定阵营和权限。
+    pub(super) fn window_candidates(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+        segment: Option<&Effect>,
+    ) -> impl Iterator<Item = UnitId> + '_ {
         let query = self.action_targets(actor, id);
-        let forced = if party {
-            None
+        let party = matches!(segment, Some(Effect::ChoosePartyMember { .. }));
+        let segment = segment.is_some();
+        let (side, forced) = if party {
+            (true, None)
         } else if segment {
-            query.active_taunt_source()
+            (!self.units[actor].ally, query.active_taunt_source())
         } else {
-            query.forced_primary()
+            (
+                self.targets_allies(actor, id) == self.units[actor].ally,
+                query.forced_primary(),
+            )
         };
-        let side = party || friendly == self.units[actor].ally;
-        Ok(query.candidates(side).filter(move |&i| match forced {
+        query.candidates(side).filter(move |&i| match forced {
             Some(source) => i == source,
             None if party => self.is_participating_character(i),
             None if segment => self.can_choose_primary(actor, id, i),
             None => self.primary_rule_matches(actor, id, i),
-        }))
+        })
     }
 
     pub(in crate::engine) fn hp_ratio(&self, i: UnitId) -> f64 {

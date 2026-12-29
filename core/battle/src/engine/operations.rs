@@ -1498,70 +1498,48 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Option<UnitId>,
     ) -> Result<(), String> {
         let actor = segment.actor;
-        let offset = segment.offset;
         let action = segment.action;
+        let effect = &skill.effects[segment.offset];
         let origin = (&skill.id).into();
-        // 点名通过校验后，开始响应仍可能使目标退场或不可选。
-        // 后续主目标在读取时复查，直接选人的子任务要在进入前复查。
         if let Some(i) = target {
-            let available = match skill.effects[offset] {
-                Effect::ChoosePartyMember { .. } => self.has_party_choice(actor, Some(i)),
-                Effect::WithScoredEnemy { .. } => self.is_primary_enemy(actor, i),
-                _ => true,
-            };
-            if !available {
-                return Ok(());
-            }
-        }
-        match (segment.turn, &skill.effects[offset], target) {
-            (None, Effect::WithScoredEnemy { key, effects, .. }, target) => {
-                let selected = match target {
-                    Some(i) => Some(i),
-                    None => self.scored_enemy(actor, origin, key, true)?,
-                };
-                if let Some(i) = selected {
-                    self.apply_to_context_target(actor, origin, i, 1, effects)?;
+            // 开始响应能改变禁选、阵列或嘲讽。失效的点名不转交给其他候选。
+            let valid = self
+                .window_candidates(actor, action, Some(effect))
+                .any(|id| id == i);
+            match effect {
+                Effect::SelectNextEnemy { .. } => {
+                    // 离开上段后，即使旧目标仍可选，也不能把本段交还给它。
+                    self.bound_target = valid.then_some(i);
                 }
-            }
-            (None, ..) => return Err("invalid target segment".into()),
-            (_, Effect::ChoosePartyMember { effects }, Some(i)) => {
-                self.apply_to_context_target(actor, origin, i, 1, effects)?;
-            }
-            (_, _, Some(i)) => self.bound_target = Some(i),
-            (_, effect, None) => {
-                let mode = self
-                    .selection(actor, action)
-                    .automatic
-                    .and_then(|r| r.segment_target);
-                if let (Effect::SelectNextEnemy { .. }, Some(mode)) = (effect, mode) {
-                    self.bound_target =
-                        self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
-                } else {
-                    // 选人节点已在恢复分段时进入，直接执行默认选择。
-                    self.apply_effect_inner(actor, origin, effect)?;
+                Effect::ChoosePartyMember { effects } | Effect::WithScoredEnemy { effects, .. } => {
+                    if valid {
+                        self.apply_to_context_target(actor, origin, i, 1, effects)?;
+                    }
                 }
+                _ => return Err("invalid target segment".into()),
             }
+            return Ok(());
         }
-        Ok(())
-    }
 
-    fn has_party_choice(&self, actor: UnitId, selected: Option<UnitId>) -> bool {
-        self.active_targets(actor)
-            .candidates(true)
-            .any(|i| selected.is_none_or(|id| id == i) && self.is_participating_character(i))
+        let mode = self
+            .selection(actor, action)
+            .automatic
+            .and_then(|r| r.segment_target);
+        if let (Effect::SelectNextEnemy { .. }, Some(mode)) = (effect, mode) {
+            self.bound_target =
+                self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
+            Ok(())
+        } else {
+            // 已进入选人节点。沿用普通效果的选友、评分或随机选择，避免再次派发起止。
+            self.apply_effect_inner(actor, origin, effect)
+        }
     }
 
     fn advance_segments(&mut self, mut segment: Segment, mut from: usize) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.action_table(actor).get(segment.action);
         let turn = segment.turn.is_some();
-        let can_select_enemy = |state: &Self| {
-            state
-                .active_targets(actor)
-                .enemy_candidates(true)
-                .next()
-                .is_some()
-        };
+
         loop {
             let offset = if turn {
                 next_turn_selection(&skill.effects[from..]).map(|n| from + n)
@@ -1574,30 +1552,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let Some(offset) = offset else { break };
             let (prefix, following) = skill.effects[from..].split_at(offset - from);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
-            let available = if turn {
+            let effect = &skill.effects[offset];
+            if turn {
                 // 选人点即使因无人可选而跳过，也已离开受控首段。
                 self.controlled_opening = state::ControlledOpening::Closed;
-                let available = if let Effect::SelectNextEnemy { target } = skill.effects[offset] {
+                if let Effect::SelectNextEnemy { target } = *effect {
                     TargetPlan::enemy(target, true)?;
-                    can_select_enemy(self)
-                } else {
-                    self.has_party_choice(actor, None)
-                };
+                }
                 if !self.units[actor].alive() {
                     from = offset;
                     break;
                 }
-                available
-            } else {
-                self.units[actor].alive() && can_select_enemy(self)
-            };
-            if available {
+            }
+            if self.units[actor].alive()
+                && self
+                    .window_candidates(actor, segment.action, Some(effect))
+                    .next()
+                    .is_some()
+            {
                 segment.offset = offset;
                 self.segment = Some(segment);
                 return Ok(());
             }
             // 只跳过当前选择。后续效果可能解除禁选或让其他目标入场。
-            if turn && matches!(skill.effects[offset], Effect::SelectNextEnemy { .. }) {
+            if matches!(effect, Effect::SelectNextEnemy { .. }) {
                 self.bound_target = None;
             }
             // 无人可选时跳过该段，仍执行后续清理和动作结束事件。
