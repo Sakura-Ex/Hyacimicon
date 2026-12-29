@@ -214,6 +214,22 @@ pub enum BattleEvent {
     BeforeFirstHit,
     /// 每组攻击首次命中各敌对目标前分派。AttackFinish 后再次命中同一目标会重新分派。
     BeforeGroupHit,
+    /// 本次成功安装一个新状态。独立实例各触发一次，同一来源刷新已有状态时改用刷新事件。
+    ModifierAdded,
+    /// 重施已有状态或续期成功。满层重施仍会刷新。
+    ModifierRefreshed,
+    /// 已有实例的层数实际增加。直接加层和叠层重施按各实例分别通知。
+    ModifierStacked,
+    /// 每次施加成功后通知，包括刷新和续期。即时寿命结算完毕后仍报告本次成功。
+    ModifierSucceeded,
+    /// 接收者直接免疫该状态。在失败事件前通知。
+    ModifierImmune,
+    /// 基础概率未命中或触发成组免控保护。在失败事件前通知。
+    ModifierResisted,
+    /// 免疫、抵抗或固定概率判定未命中。未选到接收者时没有施加结果。
+    ModifierFailed,
+    /// 状态被驱散。每个实际撤下的实例在移除事件前通知一次。
+    ModifierDispelled,
     /// 单位的状态实例被移除或到期。主体和目标是原持有者，来源是原施加者。
     /// 同一实例刷新或增加层数不触发。同组替换和转移完成后再通知。
     ModifierRemoved,
@@ -270,6 +286,10 @@ pub enum EventValue {
     EnergyOverflowAmount,
     /// 本次笑点增加后的总量，嵌套结算保留外层快照。
     PunchlineTotal,
+    /// 状态新增、刷新、叠层或成功事件中，本次写入前的层数。新实例为零。
+    ModifierStacksBefore,
+    /// 本次写入且按上限截断后的层数，保留通知前的快照。
+    ModifierStacksAfter,
     /// [BattleEvent::DynamicValueChanged] 写入前的值。
     DynamicValueBefore,
     /// 本次动态变量写入经限幅后保存的值。
@@ -353,6 +373,21 @@ impl BattleEvent {
 
     pub(crate) fn is_effect(self) -> bool {
         matches!(self, Self::EffectStart | Self::EffectEnd)
+    }
+
+    pub(crate) fn guards_callback(self) -> bool {
+        self.is_effect()
+            || matches!(
+                self,
+                Self::ModifierAdded
+                    | Self::ModifierRefreshed
+                    | Self::ModifierStacked
+                    | Self::ModifierSucceeded
+                    | Self::ModifierImmune
+                    | Self::ModifierResisted
+                    | Self::ModifierFailed
+                    | Self::ModifierDispelled
+            )
     }
 
     pub(crate) fn is_recipient_reaction(self) -> bool {
@@ -500,6 +535,7 @@ pub struct Trigger {
     pub subject: Option<EventId>,
     /// 来源筛选条件。普通动作填动作 ID，计时条到期和变量变化填装配时的键名，省略则不限。
     /// 效果开始和结束时按 [EffectKind::name] 匹配，建议通过 [Lifecycle] 生成。
+    /// [ModifierKey::on_add] 等状态事件按修饰器标识匹配，省略时接受所有同类通知。
     pub action: Option<String>,
     /// 剩余可触发次数。零表示不限次数。
     pub uses: u32,
@@ -519,10 +555,50 @@ pub struct TriggerPoint {
     name: Option<String>,
 }
 
+impl TriggerPoint {
+    fn named(event: BattleEvent, name: &str) -> Self {
+        Self {
+            event,
+            name: Some(name.into()),
+        }
+    }
+}
+
 impl From<BattleEvent> for TriggerPoint {
     fn from(event: BattleEvent) -> Self {
         Self { event, name: None }
     }
+}
+
+macro_rules! modifier_point {
+    ($name:ident, $event:ident) => {
+        #[doc = concat!("订阅当前状态的 [BattleEvent::", stringify!($event), "]。")]
+        pub fn $name(self) -> TriggerPoint {
+            TriggerPoint::named(BattleEvent::$event, self.name())
+        }
+    };
+}
+
+/// 按状态标识订阅实例变化。主体和 [Target::EventTarget] 是接收者，
+/// [Target::EventSource] 是状态施加者。触发次数作用于匹配标识的通知。
+///
+/// ```
+/// use battle_core::model::*;
+/// let mark = ModifierKey::new("mark");
+/// let added = Trigger::new(UnitId(0), mark.on_add(), vec![]);
+/// assert_eq!(added.event, BattleEvent::ModifierAdded);
+/// assert_eq!(added.action.as_deref(), Some("mark"));
+/// ```
+impl ModifierKey {
+    modifier_point!(on_add, ModifierAdded);
+    modifier_point!(on_refresh, ModifierRefreshed);
+    modifier_point!(on_stack, ModifierStacked);
+    modifier_point!(on_success, ModifierSucceeded);
+    modifier_point!(on_immune, ModifierImmune);
+    modifier_point!(on_resisted, ModifierResisted);
+    modifier_point!(on_failure, ModifierFailed);
+    modifier_point!(on_dispel, ModifierDispelled);
+    modifier_point!(on_remove, ModifierRemoved);
 }
 
 /// 订阅动作或效果的开始和正常结束。用 [Trigger::subject] 进一步限制执行者。
@@ -553,18 +629,12 @@ pub trait Lifecycle {
 
     /// 在执行本次动作或效果前响应。
     fn on_start(&self) -> TriggerPoint {
-        TriggerPoint {
-            event: Self::START,
-            name: Some(self.lifecycle_name().into()),
-        }
+        TriggerPoint::named(Self::START, self.lifecycle_name())
     }
 
     /// 在本次动作或效果的同步子任务全部完成后响应。
     fn on_end(&self) -> TriggerPoint {
-        TriggerPoint {
-            event: Self::END,
-            name: Some(self.lifecycle_name().into()),
-        }
+        TriggerPoint::named(Self::END, self.lifecycle_name())
     }
 }
 

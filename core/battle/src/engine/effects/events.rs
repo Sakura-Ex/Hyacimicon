@@ -557,8 +557,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         pending
     }
 
-    fn responding_to_effect(&self, event: BattleEvent, owner: UnitId, effects: &[Effect]) -> bool {
-        event.is_effect()
+    fn handling_callback(&self, event: BattleEvent, owner: UnitId, effects: &[Effect]) -> bool {
+        event.guards_callback()
             && self
                 .listeners
                 .active_effect_hooks
@@ -574,7 +574,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: Option<EffectOrigin<'_>>,
         effects: &'a [Effect],
     ) -> Result<(), String> {
-        if event.is_effect() {
+        if event.guards_callback() {
             self.listeners.active_effect_hooks.push((owner, effects));
         }
         let result = self.apply_effects(
@@ -582,7 +582,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action.unwrap_or(EffectOrigin::Action("event")),
             effects,
         );
-        if event.is_effect() {
+        if event.guards_callback() {
             self.listeners.active_effect_hooks.pop();
         }
         result
@@ -594,7 +594,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: BattleEvent,
         action: Option<EffectOrigin<'_>>,
     ) -> Result<(), String> {
-        if self.responding_to_effect(event, response.source, response.effects) {
+        if self.handling_callback(event, response.source, response.effects) {
             return Ok(());
         }
         let holder = &self.units[response.holder];
@@ -630,18 +630,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         // 主人的单位计时仍按原主体推进，具名监听另可精确限定这次施放的召唤轴。
         let listener_axis = subject_axis.or(self.event.summon_skill_axis());
-        let source_name = if let EventResult::Effect(kind) = self.event.change {
-            // 类型仅用于匹配本次订阅。回调沿用原始动作或变量键。
-            self.listeners.names.lookup(kind.name())
-        } else {
-            action.and_then(|source| match source {
+        // 订阅名仅用于筛选。子效果继续沿用原动作或变量名。
+        let source_name = match self.event.change {
+            EventResult::Effect(kind) => self.listeners.names.lookup(kind.name()),
+            EventResult::ModifierWrite { key, .. }
+            | EventResult::RejectedModifier(key)
+            | EventResult::RemovedModifier(key) => {
+                self.listeners.names.lookup(self.modifier_index[key].name)
+            }
+            _ => action.and_then(|source| match source {
                 // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
                 EffectOrigin::Action(name) => match self.current_action {
                     Some(a) if std::ptr::eq(name, a.definition.id.as_str()) => a.event_name,
                     _ => self.listeners.names.lookup(name),
                 },
                 EffectOrigin::Variable(key) => self.listeners.value_sources.get(key).copied(),
-            })
+            }),
         };
         let entry = self.listeners.by_event[event as usize];
         let recipient_event = event.is_recipient_reaction();
@@ -903,7 +907,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
-            if self.responding_to_effect(event, owner, &t.spec.effects) {
+            if self.handling_callback(event, owner, &t.spec.effects) {
                 continue;
             }
             let t = &mut self.listeners.hooks[index];

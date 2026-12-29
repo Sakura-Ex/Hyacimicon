@@ -756,7 +756,8 @@ impl RemovedModifier {
 #[derive(Clone, Copy)]
 pub(crate) struct StackGain {
     serial: u64,
-    amount: u32,
+    pub(crate) state: ActiveModifier,
+    pub(crate) amount: u32,
 }
 
 /// 常见的单属性快照随实例保存，多属性快照按原声明顺序扩展。
@@ -1261,6 +1262,17 @@ impl<'a> ModifierBook<'a> {
         self.refresh_position(mode, source, |m| m.state.id == id && m.link.is_none())
     }
 
+    /// 按本次写入的匹配规则记录旧层数。跨来源全局替换会先撤掉旧状态。
+    pub(crate) fn prior_stacks(
+        &self,
+        mode: StackMode,
+        source: UnitId,
+        id: ModifierId,
+    ) -> Option<u32> {
+        let old = self.instances.get(self.local_position(mode, source, id)?)?;
+        (mode != StackMode::ReplaceGlobal || old.state.source == source).then_some(old.state.stacks)
+    }
+
     /// 负增量必须对应已有实例，并为该实例保留至少一层。清除由显式移除效果处理。
     pub(crate) fn check_stack_decrease(
         &self,
@@ -1428,6 +1440,7 @@ impl<'a> ModifierBook<'a> {
             if old != mark.state.stacks {
                 gains.push(StackGain {
                     serial: mark.serial,
+                    state: mark.state,
                     amount: mark.state.stacks - old,
                 });
                 mark.invalidate_stats(&mut self.speed_dirty, &mut self.currency_wars_revision);

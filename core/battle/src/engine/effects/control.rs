@@ -50,6 +50,7 @@ fn matches_status(
 pub(in crate::engine) enum StatusCheck {
     Passed,
     Resisted,
+    Immune,
     Failed,
 }
 
@@ -149,7 +150,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(StatusCheck::Resisted);
         }
         if self.block_status(recipient, kind) {
-            return Ok(StatusCheck::Failed);
+            return Ok(StatusCheck::Immune);
         }
         if kind != StatusKind::Control
             || self.rules().control_resists.is_empty()
@@ -360,7 +361,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .iter()
                     .filter(|m| dispellable(m, kind, &self.modifier_index))
                 {
-                    let key = Removal::BySource(m.state.id, None);
+                    let key = Removal::DispelledGroup(m.state.id);
                     if selected.as_slice().contains(&key) {
                         continue;
                     }

@@ -1663,6 +1663,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if !gains.as_slice().is_empty() && summon.is_none() {
                             state.sync_shared_links(recipient, key, gains.as_slice())?;
                             state.refresh_modified_hp(recipient)?;
+                            if state.listeners.observes(BattleEvent::ModifierStacked) {
+                                for gain in &gains {
+                                    let context = EventContext::modifier_write(
+                                        recipient,
+                                        gain.state,
+                                        Some(gain.state.stacks - gain.amount),
+                                    );
+                                    state.modifier_event(
+                                        BattleEvent::ModifierStacked,
+                                        Some(action),
+                                        context,
+                                    )?;
+                                }
+                            }
                             if state.modifier_index[key]
                                 .status
                                 .is_some_and(|r| r.kind == StatusKind::Buff)

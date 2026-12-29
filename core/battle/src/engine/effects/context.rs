@@ -88,6 +88,12 @@ pub(in crate::engine) enum EventResult {
         key: ModifierId,
         defense_down: bool,
     },
+    ModifierWrite {
+        key: ModifierId,
+        before: Option<u32>,
+        after: u32,
+    },
+    RejectedModifier(ModifierId),
     RemovedModifier(ModifierId),
     Resource {
         amount: f64,
@@ -134,6 +140,22 @@ impl EventContext {
             EventResult::SummonSkill { axis } => Some(axis),
             _ => None,
         }
+    }
+
+    pub(super) fn modifier_write(
+        target: UnitId,
+        mark: crate::modifiers::ActiveModifier,
+        before: Option<u32>,
+    ) -> Self {
+        Self::for_unit(
+            mark.source,
+            target,
+            EventResult::ModifierWrite {
+                key: mark.id,
+                before,
+                after: mark.stacks,
+            },
+        )
     }
 
     pub(in crate::engine) fn for_unit(
@@ -208,6 +230,13 @@ impl EventContext {
             (PunchlineTotal, EventResult::Punchlines { total, .. }) => Ok(total),
             (PunchlineTotal, _) => Err("event value requires punchline gain".into()),
             (ResourceAmount, _) => Err("event value requires resource change".into()),
+            (ModifierStacksBefore, EventResult::ModifierWrite { before, .. }) => {
+                Ok(f64::from(before.unwrap_or(0)))
+            }
+            (ModifierStacksAfter, EventResult::ModifierWrite { after, .. }) => Ok(f64::from(after)),
+            (ModifierStacksBefore | ModifierStacksAfter, _) => {
+                Err("event value requires modifier write".into())
+            }
             (DynamicValueBefore, EventResult::DynamicValue { before, .. }) => Ok(before),
             (DynamicValueAfter, EventResult::DynamicValue { after, .. }) => Ok(after),
             (DynamicValueDelta, EventResult::DynamicValue { before, after }) => Ok(after - before),

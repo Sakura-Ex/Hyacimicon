@@ -719,11 +719,11 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                         d.stack_mode == crate::modifiers::StackMode::ReplaceGroup(*group))
             ),
             AppliedModifier { id } => matches!(
-                self.event.change, EventResult::AppliedModifier { key, .. }
+                self.event.change, EventResult::AppliedModifier { key, .. } | EventResult::ModifierWrite { key, .. }
                     if self.modifier_index[key].name == id.as_str()
             ),
             AppliedModifierGroup { group } => matches!(
-                self.event.change, EventResult::AppliedModifier { key, .. }
+                self.event.change, EventResult::AppliedModifier { key, .. } | EventResult::ModifierWrite { key, .. }
                     if self.modifier_index[key].definition.is_some_and(|d|
                         d.stack_mode == crate::modifiers::StackMode::ReplaceGroup(*group))
             ),

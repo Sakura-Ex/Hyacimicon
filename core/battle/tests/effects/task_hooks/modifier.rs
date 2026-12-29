@@ -1,0 +1,226 @@
+use super::*;
+use battle_core::modifiers::{Property, StackMode};
+
+const HERO: UnitId = UnitId(0);
+const FOE: UnitId = UnitId(1);
+const MARK: ModifierKey = ModifierKey::new("cw/status/mark");
+
+fn install(s: &mut Scenario, mode: StackMode, target: Target) -> Effect {
+    let mark = timed_status(s, "mark", StatusKind::Debuff, 3, &[], None, target).unwrap();
+    let def = s
+        .mechanics
+        .modifier_definitions
+        .get_mut(MARK.as_ref())
+        .unwrap();
+    def.stack_mode = mode;
+    def.max_stacks = 2;
+    mark
+}
+
+fn observe(s: &mut Scenario, hooks: impl IntoIterator<Item = (TriggerPoint, f64)>) {
+    for (point, digit) in hooks {
+        s.mechanics
+            .register_trigger(Trigger::new(HERO, point, vec![append(digit)]));
+    }
+}
+
+fn expect_order(s: &mut Scenario, expected: f64) -> BattleResult {
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::ActionEnd,
+        vec![Effect::Conditional {
+            condition: Condition::Compare {
+                left: number(),
+                comparison: Comparison::Equal,
+                right: Constant { value: expected },
+            },
+            then_effects: vec![energy(1.)],
+            else_effects: vec![],
+        }],
+    ));
+    let r = simulate(s, 19).unwrap();
+    close(state(&r, HERO).energy, 1.);
+    r
+}
+
+fn read_layers(field: EventValue) -> Effect {
+    Effect::DynamicEnergy {
+        target: Target::EventTarget,
+        amount: Expression::Event { field },
+    }
+}
+
+#[test]
+fn refresh_at_cap_and_both_dispel_orders_emit_the_actual_changes() {
+    let target = Target::EnemyLowestHp;
+    for dispel in [
+        Effect::Dispel {
+            kind: StatusKind::Debuff,
+            count: None,
+            target,
+        },
+        Effect::DispelLatest {
+            kind: StatusKind::Debuff,
+            target,
+        },
+    ] {
+        let mut s = fight(vec![]);
+        s.waves[0][0].initial_hp = 500.;
+        let other =
+            timed_status(&mut s, "other", StatusKind::Debuff, 2, &[], None, target).unwrap();
+        let mark = install(&mut s, StackMode::AddBySource, target);
+        s.allies[0].actions[0].effects = vec![other, mark.clone(), mark.clone(), mark, dispel];
+        observe(
+            &mut s,
+            [
+                (MARK.on_add(), 1.),
+                (MARK.on_success(), 2.),
+                (MARK.on_refresh(), 3.),
+                (MARK.on_stack(), 4.),
+                (MARK.on_dispel(), 5.),
+                (MARK.on_remove(), 6.),
+            ],
+        );
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            MARK.on_success(),
+            vec![
+                read_layers(EventValue::ModifierStacksBefore),
+                read_layers(EventValue::ModifierStacksAfter),
+            ],
+        ));
+        let r = expect_order(&mut s, 123423256.);
+        close(state(&r, FOE).energy, 8.);
+    }
+}
+
+#[test]
+fn fixed_miss_resistance_and_immunity_run_only_their_own_reason_before_failure() {
+    for (property, chance, expected) in [
+        (
+            Property::EffectRes,
+            Chance::Fixed(Constant { value: 0. }),
+            456.,
+        ),
+        (
+            Property::EffectRes,
+            Chance::Base(Constant { value: 1. }),
+            23456.,
+        ),
+        (
+            Property::Immunity(StatusKind::Debuff),
+            Chance::Base(Constant { value: 1. }),
+            1456.,
+        ),
+    ] {
+        let mut s = fight(vec![]);
+        let target = Target::SelfUnit;
+        let guard = timed_status(
+            &mut s,
+            "guard",
+            StatusKind::Buff,
+            2,
+            &[property],
+            None,
+            target,
+        )
+        .unwrap();
+        install(&mut s, StackMode::ReplaceBySource, target);
+        let mark = Effect::ApplyModifier {
+            id: MARK.into(),
+            target,
+            stacks: Constant { value: 1. },
+            options: Box::new(ModifierOptions {
+                chance: Some(chance),
+                on_resisted: vec![append(3.)],
+                on_failure: vec![append(5.)],
+                ..Default::default()
+            }),
+        };
+        observe(
+            &mut s,
+            [
+                (MARK.on_immune(), 1.),
+                (MARK.on_resisted(), 2.),
+                (MARK.on_failure(), 4.),
+                (mark.on_end(), 6.),
+                (MARK.on_add(), 9.),
+                (MARK.on_success(), 9.),
+            ],
+        );
+        s.allies[0].actions[0].effects = vec![guard, mark];
+        expect_order(&mut s, expected);
+    }
+}
+
+#[test]
+fn global_source_replacement_removes_the_old_instance_and_reports_the_new_source() {
+    let mut s = fight(vec![]);
+    s.waves[0][0].initial_hp = 500.;
+    let mark = install(&mut s, StackMode::ReplaceGlobal, Target::EnemyLowestHp);
+    let first = Effect::AddModifier {
+        id: MARK.into(),
+        stacks: Constant { value: 1. },
+        target: Target::SelfUnit,
+    };
+    s.mechanics
+        .register_trigger(Trigger::new(FOE, BattleEvent::BattleStart, vec![first]));
+    observe(
+        &mut s,
+        [
+            (MARK.on_add(), 1.),
+            (MARK.on_remove(), 2.),
+            (MARK.on_refresh(), 9.),
+        ],
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        MARK.on_remove(),
+        vec![Effect::Energy {
+            amount: 5.,
+            target: Target::EventSource,
+        }],
+    ));
+    s.allies[0].actions[0].effects = vec![mark];
+    let r = expect_order(&mut s, 121.);
+    close(state(&r, FOE).energy, 5.);
+    assert_eq!(state(&r, FOE).modifiers[0].source, EventId::Unit(HERO));
+}
+
+#[test]
+fn direct_stack_gains_retain_per_instance_snapshots_across_removal() {
+    let mut s = fight(vec![]);
+    let target = Target::EnemyLowestHp;
+    s.waves[0][0].initial_hp = 500.;
+    let mark = install(&mut s, StackMode::Independent, target);
+    let grow = Effect::AddModifierStacks {
+        id: MARK.into(),
+        amount: 10,
+        target,
+        from_any_source: true,
+    };
+    s.allies[0].actions[0].effects = vec![mark.clone(), mark, grow];
+    observe(
+        &mut s,
+        [
+            (MARK.on_add(), 1.),
+            (MARK.on_stack(), 2.),
+            (MARK.on_refresh(), 9.),
+        ],
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        MARK.on_stack(),
+        vec![
+            Effect::RemoveModifier {
+                id: MARK.into(),
+                target: Target::EventTarget,
+                from_any_source: true,
+            },
+            read_layers(EventValue::ModifierStacksAfter),
+        ],
+    ));
+    let r = expect_order(&mut s, 1122.);
+    close(state(&r, FOE).energy, 4.);
+    assert!(state(&r, FOE).modifiers.is_empty());
+}

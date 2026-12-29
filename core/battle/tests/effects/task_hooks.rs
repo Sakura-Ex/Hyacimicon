@@ -1,4 +1,5 @@
 //! 脚本时点按任务执行，动作、选人和每次命中的粒度彼此独立。
+mod modifier;
 use crate::common::*;
 use battle_core::{
     engine::{simulate, BattleSession},
