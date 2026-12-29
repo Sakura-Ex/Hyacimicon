@@ -497,7 +497,9 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 状态用 `Property::Restrict(Permission::ReceiveCritical)` 使持有者免受暴击。每次命中按受击前响应后的状态判断。依赖攻击者身份的规则可在 `BeforeBeingAttacked` 施加，在 `AfterBeingAttacked` 移除。同次群攻的其他目标正常判定。免暴将该次暴击率固定为零，保留货币战争的幸运一击判定。
 
-将 `Effect::FormulaDamage` 的 `nonlethal` 设为 `true` 时，本次命中及其分摊伤害先扣盾，再为各自的生命池至少保留 1 点生命。原有生命不足 1 点时保持原值。伤害事件保留结算量，生命损失按实际扣除量计算。回调触发的另一击与同一招的下一段各自判断能否致死。见[非致命命中测试](../../../core/battle/tests/effects/nonlethal.rs)。
+在 Rust 中构造 `Effect::FormulaDamage` 时，常规命中填写 `nonlethal: false`。诊断 JSON 省略该字段时按 `false` 处理。
+
+将 `nonlethal` 设为 `true` 时，本次命中及其分摊伤害先扣盾，再为各自的生命池至少保留 1 点生命。原有生命不足 1 点时保持原值。伤害事件保留结算量，生命损失按实际扣除量计算。回调触发的另一击与同一招的下一段各自判断能否致死。见[非致命命中测试](../../../core/battle/tests/effects/nonlethal.rs)。
 
 默认公式下，`AttackType::Dot` 与 `can_crit: false` 组合按即时持续伤害结算。状态回调优先读取施加者同元素的攻击快照，倍率表达式在回调时求值。显式指定的元素独立于弱点击破的周期伤害类型，量子持续伤害与纠缠可以同时存在。见[公式持续伤害测试](../../../core/battle/tests/combat/dots/formula.rs)。
 

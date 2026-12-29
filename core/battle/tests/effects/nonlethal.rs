@@ -54,6 +54,19 @@ fn scene(effects: Vec<Effect>) -> Scenario {
     s
 }
 
+#[cfg(feature = "diagnostics")]
+#[test]
+fn formula_damage_without_a_nonlethal_flag_can_kill() {
+    let capped = serde_json::to_value(hit(200., true)).unwrap();
+    let mut ordinary = capped.clone();
+    ordinary.as_object_mut().unwrap().remove("nonlethal");
+    for (encoded, survives) in [(ordinary, false), (capped, true)] {
+        let effect = serde_json::from_value(encoded).unwrap();
+        let result = simulate(&scene(vec![effect]), 42).unwrap();
+        assert_eq!(state(&result, TARGET).alive, survives);
+    }
+}
+
 #[test]
 fn nonlethal_hit_absorbs_shield_before_capping_hp_loss_and_keeps_full_damage() {
     for (amount, loss) in [(120., 80.), (200., 99.)] {

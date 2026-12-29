@@ -874,7 +874,8 @@ pub enum Effect {
     /// `AttackType::Dot` 配合默认公式且关闭暴击时，按即时持续伤害结算。
     /// 可指定任意元素，状态回调优先使用同元素的施加者快照。
     FormulaDamage {
-        /// 本次命中扣盾后保留至少 1 点生命。分摊份额沿用这一限制，独立回调命中自行决定。
+        /// 设为 `true` 时，扣盾后最多将生命降到 1 点。原生命低于 1 点时保持原值。
+        /// 分摊份额沿用这一限制，独立回调命中自行决定。常规命中传 `false`，诊断 JSON 可省略。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         nonlethal: bool,
         /// 计算基础量时读取的来源属性。
