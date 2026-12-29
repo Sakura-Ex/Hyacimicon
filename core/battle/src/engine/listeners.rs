@@ -349,26 +349,47 @@ impl<'a, F> Registry<'a, F> {
                 running: false,
             });
         }
+        // 编号和监听引用同一批具名实例。开场事件虽无自然轴，也有公开的轴名。
+        let summons = || mechanics.traditional_summons.iter().map(|s| s.id.as_str());
+        let independent = || {
+            mechanics
+                .scheduled_events
+                .iter()
+                .map(|e| e.id.as_str())
+                .chain(
+                    mechanics
+                        .opening_battle_event
+                        .as_ref()
+                        .map(|e| e.id.as_str()),
+                )
+                .chain(mechanics.starskiff.as_ref().map(|s| s.id.as_str()))
+                .chain(mechanics.aha_moment.as_ref().map(|_| MOMENT_AXIS))
+        };
+        for name in mechanics.battle_event_ids.keys() {
+            let matches = summons()
+                .chain(independent())
+                .filter(|&id| id == name)
+                .count();
+            if name.trim().is_empty()
+                || name == "$countdown"
+                || mechanics
+                    .shared_phases
+                    .get(name)
+                    .is_some_and(|p| p.speed.is_some())
+                || matches != 1
+            {
+                return Err(format!("unknown or ambiguous battle event axis {name:?}"));
+            }
+        }
         // 倒序插入链首，保持同级登记顺序。名称到数字键的转换集中在建场阶段。
         let mut sources = ValueSources::default();
         for (priority, t) in mechanics.ordered_triggers().rev() {
             for reference in std::iter::once(&t.owner).chain(&t.subject) {
                 match reference {
                     EventId::Unit(id) if id.index() < units.len() => {}
+                    EventId::Axis(name) if summons().any(|id| id == name) => {}
                     EventId::Axis(name)
-                        if mechanics
-                            .traditional_summons
-                            .iter()
-                            .any(|summon| &summon.id == name) => {}
-                    EventId::Axis(name)
-                        if reference != &t.owner
-                            && (mechanics.starskiff.as_ref().is_some_and(|s| &s.id == name)
-                                || mechanics
-                                    .opening_battle_event
-                                    .as_ref()
-                                    .is_some_and(|e| &e.id == name)
-                                || mechanics.scheduled_events.iter().any(|e| &e.id == name)
-                                || (mechanics.aha_moment.is_some() && name == MOMENT_AXIS)) => {}
+                        if reference != &t.owner && independent().any(|id| id == name) => {}
                     _ => return Err(format!("unknown trigger participant {reference:?}")),
                 }
             }

@@ -1,5 +1,7 @@
 use crate::common::*;
 use battle_core::{engine::simulate, model::*};
+mod battle_event_id;
+
 fn scene() -> Scenario {
     scenario(
         vec![unit(UnitId(0), 100.)],

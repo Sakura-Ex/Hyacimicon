@@ -201,6 +201,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.current_action.map(|a| a.actor)
     }
 
+    /// 技能监听保留主人作为单位来源，按施放时的动作查询实际召唤轴。
+    pub(super) fn casting_summon_axis(&self) -> Option<usize> {
+        let summon = self.current_action?.source.summon()?;
+        Some(self.summons[summon.0].axis)
+    }
+
     /// 只返回该施放者的动作，联合攻击借用面板时仍以原施放者为准。
     pub(super) fn caster_action(&self, actor: UnitId) -> Option<&ActiveAction<'a>> {
         self.current_action.as_ref().filter(|a| a.actor == actor)

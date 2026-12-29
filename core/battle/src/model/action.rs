@@ -1952,6 +1952,18 @@ pub enum Condition {
     IsCharacter { target: Target },
     /// 匹配规则角色编号。
     CharacterIs { target: Target, character: u32 },
+    /// 将目标战斗事件的配置编号与当前执行者上下文中的表达式精确比较。
+    ///
+    /// [`BattleEvent::BeforeSkillUse`] 和 [`BattleEvent::ActionEnd`] 用 [`Target::EventSource`]
+    /// 查询实际施放的具名事件，含传统召唤物、独立排期和开场事件。按实例限制另用
+    /// [`Trigger::subject`]。普通单位、无来源或未登记编号时返回假，跳过表达式。
+    /// 有编号时透传求值错误，有限小数按原值比较。
+    BattleEventId {
+        /// 单体绑定。召唤轴自身用 [`Target::SelfUnit`]，完整动作的施放者用 [`Target::ActionCaster`]。
+        target: Target,
+        /// 固定编号使用 [`Expression::Constant`]，变量等表达式每次检查时重新求值。
+        id: Expression,
+    },
     /// 匹配绑定单位当前战斗身份的命途。未登记命途时不匹配。
     PathIs { target: Target, path: BattlePath },
     /// 阵容中存在另一名同命途队员。

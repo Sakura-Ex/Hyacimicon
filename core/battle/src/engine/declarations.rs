@@ -198,6 +198,7 @@ impl<'a, 'i> References<'a, 'i> {
     fn condition(&mut self, c: &'a Condition) {
         use Condition::*;
         match c {
+            BattleEventId { id, .. } => self.expression(id),
             CanFundFollowUp { available, .. } => self.expression(available),
             Compare { left, right, .. } => {
                 self.expression(left);

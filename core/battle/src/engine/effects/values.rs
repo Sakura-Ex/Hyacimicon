@@ -156,6 +156,37 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         Ok(unit)
     }
 
+    /// 按已绑定身份查编号。排期事件在通知前已消费本次排期，仍保有原轴。
+    fn target_battle_event_id(
+        &mut self,
+        actor: UnitId,
+        target: Target,
+    ) -> Result<Option<u32>, String> {
+        let source = match target {
+            Target::EventSource => self
+                .event
+                .summon_skill_axis()
+                .map(Source::Axis)
+                .or(self.event.source),
+            Target::ActionCaster => self
+                .casting_summon_axis()
+                .map(Source::Axis)
+                .or_else(|| self.action_caster().map(Source::Unit)),
+            _ => self
+                .condition_binding(actor, &target, "battle event id")?
+                .map(|unit| {
+                    self.effect_axis(unit, target)
+                        .map_or(Source::Unit(unit), Source::Axis)
+                }),
+        };
+        Ok(match source {
+            Some(Source::Axis(i)) => self.rules().battle_event_id(&self.axes[i].id),
+            // 开场事件的执行槽由现有公开身份映射还原成具名实例。
+            Some(Source::Unit(unit)) => self.rules().battle_event_id(&self.public_ids.source(unit)),
+            None => None,
+        })
+    }
+
     /// 仅显式选区允许读取仍在场的濒死候选。攻击者、面板来源和普通目标仍须存活。
     fn status_visible(&self, target: Target, unit: UnitId) -> bool {
         self.units[unit].alive()
@@ -300,6 +331,12 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .condition_unit(actor, target, "character id")?
                 .and_then(|i| self.profile(i))
                 .is_some_and(|p| p.character == *character),
+            BattleEventId { target, id } => {
+                let Some(actual) = self.target_battle_event_id(actor, *target)? else {
+                    return Ok(false);
+                };
+                Comparison::Equal.test(f64::from(actual), self.evaluate(actor, id)?)
+            }
             PathIs { target, path } => self
                 .condition_unit(actor, target, "path")?
                 .and_then(|i| self.profile(i))

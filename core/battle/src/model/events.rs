@@ -413,7 +413,7 @@ pub enum RequestKind {
 pub enum EventId {
     /// 本次战斗中的单位实例。
     Unit(UnitId),
-    /// 传统召唤物或独立轴。
+    /// 传统召唤物、独立轴或开场事件的实例名。配置编号见 [`Mechanics::battle_event_id`]。
     Axis(String),
     /// 单位名下的计时条。
     Timer {
@@ -425,6 +425,32 @@ pub enum EventId {
 impl From<UnitId> for EventId {
     fn from(owner: UnitId) -> Self {
         Self::Unit(owner)
+    }
+}
+
+impl Mechanics {
+    /// 从已绑定的事件实例或行动条身份读取场景登记的配置编号。
+    ///
+    /// 查询与排期、显示和存活状态无关。普通单位、计时条和未登记的轴返回 `None`。
+    /// 已绑定列表候选时，可将返回的编号作为 [`Condition::Compare`] 左侧常量，
+    /// 右侧使用执行时求值的目标编号。候选范围和顺序由调用方确定。
+    /// 判断本次施放用 [`Condition::BattleEventId`]，限定同号实例用 [`Trigger::subject`]。
+    ///
+    /// ```
+    /// use battle_core::model::{EventId, Mechanics, ScheduledEvent, UnitId};
+    /// let mut rules = Mechanics::default();
+    /// rules.scheduled_events.push(ScheduledEvent {
+    ///     id: "relay".into(), speed: 120., enemy: false, effects: vec![],
+    /// });
+    /// rules.battle_event_ids.insert("relay".into(), 81);
+    /// assert_eq!(rules.battle_event_id(&EventId::Axis("relay".into())), Some(81));
+    /// assert_eq!(rules.battle_event_id(&EventId::Unit(UnitId(81))), None);
+    /// ```
+    pub fn battle_event_id(&self, instance: &EventId) -> Option<u32> {
+        let EventId::Axis(name) = instance else {
+            return None;
+        };
+        self.battle_event_ids.get(name).copied()
     }
 }
 
@@ -469,6 +495,8 @@ pub struct Trigger {
     /// 监听或寿命计时匹配的规则事件。
     pub event: BattleEvent,
     /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
+    /// 登记了 [`Mechanics::battle_event_ids`] 的传统召唤物在动作开始、施放前和动作结束时
+    /// 也可按轴名监听。按主人监听与原有计时规则保持不变。
     pub subject: Option<EventId>,
     /// 来源筛选条件。普通动作填动作 ID，计时条到期和变量变化填装配时的键名，省略则不限。
     /// 效果开始和结束时按 [EffectKind::name] 匹配，建议通过 [Lifecycle] 生成。
