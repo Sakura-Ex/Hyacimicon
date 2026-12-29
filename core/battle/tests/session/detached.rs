@@ -807,3 +807,32 @@ fn preparation_and_copies_recheck_the_skill_formation_on_each_cast() {
         close(state(r, UnitId(2)).hp, 993.);
     }
 }
+
+#[test]
+fn team_position_counts_main_and_detached_lines_separately() {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.allies[0].actions[0].effects = vec![Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            area: TargetArea::AllIncludingUnselectable,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        condition: Condition::AtTeamPosition {
+            target: Target::ContextTarget,
+            ally: false,
+            row: BattleRow::Front,
+            position: TeamPosition::Middle {
+                even: EvenMiddle::Neither,
+            },
+        },
+        effects: vec![Effect::Energy {
+            target: Target::ContextTarget,
+            amount: 9.,
+        }],
+        empty_effects: vec![],
+    }];
+    let r = simulate(&s, 1).unwrap();
+    for id in [UnitId(2), UnitId(3)] {
+        close(state(&r, id).energy, 9.);
+    }
+}

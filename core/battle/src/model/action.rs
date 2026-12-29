@@ -1833,6 +1833,19 @@ pub enum Condition {
         /// 与 [UnitResult::ally] 一致，玩家方填真，敌方填假。
         ally: bool,
     },
+    /// 按当前阵列检查绑定的存活实例。独立敌方阵列分别计数，换位后重新读取。
+    /// 缺席、生命归零、后援和界外均不匹配。重召后旧绑定仍指向原实例。
+    /// 普通查询沿用已有绑定。传入群体目标或在逐目标范围外读取 [Target::ContextTarget] 时返回错误。
+    AtTeamPosition {
+        /// 单体绑定。筛选候选用 [Target::ContextTarget]，逐击绑定同 [Self::OnBattleSide]。
+        target: Target,
+        /// 场景固定阵营，玩家方填真，敌方填假，独立开场事件不属于任一侧。
+        ally: bool,
+        /// 仅在这排内比较，敌方阵列使用 [BattleRow::Front]。
+        row: BattleRow,
+        /// 按实际格或有序位置匹配。
+        position: TeamPosition,
+    },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。

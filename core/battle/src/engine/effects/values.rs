@@ -174,6 +174,14 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             OnBattleSide { target, ally } => self
                 .condition_binding(actor, target, "battle side")?
                 .is_some_and(|i| !self.is_opening_event(i) && self.units[i].ally == *ally),
+            AtTeamPosition {
+                target,
+                ally,
+                row,
+                position,
+            } => self
+                .condition_unit(actor, target, "team position")?
+                .is_some_and(|i| self.at_team_position(i, *ally, *row, *position)),
             HasModifierFrom { id, target, source } => {
                 let source = self.condition_binding(actor, source, "modifier source")?;
                 let lookup = self.modifier_index.resolve(id).zip(source);

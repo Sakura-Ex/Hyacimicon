@@ -709,3 +709,51 @@ fn creation_callback_resolves_the_new_life_of_a_reused_reserve() {
     assert!(!state(&result, UnitId(2)).alive);
     close(state(&result, UnitId(3)).energy, 23.);
 }
+
+#[test]
+fn team_position_checks_the_new_instance_in_a_vacated_slot() {
+    let mut s = reserve_scene();
+    s.mechanics.enemy_phases.clear();
+    s.max_actions = 2;
+    let slot = |target| Condition::AtTeamPosition {
+        target,
+        ally: false,
+        row: BattleRow::Front,
+        position: TeamPosition::Slot(1),
+    };
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(2).into()),
+        ..Trigger::new(
+            UnitId(1),
+            BattleEvent::EnemyDefeated,
+            vec![Effect::SummonEnemyWith {
+                reserve: Some(0),
+                position: EnemyPlacement::Vacated,
+                inherit: EnemyInheritance::default(),
+                delay_ratio: 1.,
+                on_created: vec![Effect::Conditional {
+                    condition: Condition::All {
+                        conditions: vec![
+                            Condition::OnBattleSide {
+                                target: Target::EventTarget,
+                                ally: false,
+                            },
+                            Condition::Not {
+                                condition: Box::new(slot(Target::EventTarget)),
+                            },
+                            slot(Target::ContextTarget),
+                        ],
+                    },
+                    then_effects: vec![Effect::Energy {
+                        target: Target::ContextTarget,
+                        amount: 23.,
+                    }],
+                    else_effects: vec![],
+                }],
+            }],
+        )
+    });
+    let result = simulate(&s, 7).unwrap();
+    assert!(!state(&result, UnitId(2)).alive);
+    close(state(&result, UnitId(3)).energy, 23.);
+}
