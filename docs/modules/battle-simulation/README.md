@@ -161,6 +161,16 @@ let effect = fields.stacks.set(fields.limit.read());
 
 `Battle::clear` 用于消费普通标记，调用方用 `?` 传递错误。重复清除同一标记成功，清除后读取可使用缺省值。清除终结技余额、参演者绑定资源或活动纯计时条会返回错误并保留原值。需要取消计时条时，用 `SetTimer` 将余量设为零。
 
+### 监听持久变量变化
+
+用 `Trigger::on_dynamic_value_change(owner, key, effects)` 让持有者响应指定键的变化。要让其他单位响应，用 `BattleEvent::DynamicValueChanged`，将 `Trigger.subject` 设为持有者、`action` 设为完整键名。`EventSource` 是写入者，`EventTarget` 是持有者。
+
+`SetDynamicValue`、`SetLocalVariable` 和同槽的终结技余额在限幅后比较。初值或空槽首次赋值建立基线，此后值改变才派发。清除、临时帧、计时条同步和变身归还跳过通知。绑定到 `ResourceId` 的计数器沿用专用的 `on_gain` 等规则。
+
+在 `Expression::Event` 中用 `DynamicValueBefore`、`DynamicValueAfter` 和 `DynamicValueDelta` 读取旧值、新值和新值减旧值。嵌套回调结束后恢复外层快照。用 `Condition::Compare` 和 `All` 明确端点，例如 `[a, b)` 写作 `x >= a 且 x < b`。旧值在区间外且新值在区间内为进入，反向为退出。
+
+以上为对照 4.8.0 脚本 `OnDynamicValueChange` 制定的接口约定，已用[合成用例](../../../core/battle/tests/effects/event_context/resources.rs)验证。游戏中的初次赋值和区间端点行为待实测。
+
 ## 运行示例
 
 测量建场、整场、策略、分支和批量评估的开销，见[性能基准](performance.md)。

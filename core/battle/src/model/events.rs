@@ -170,6 +170,9 @@ pub enum BattleEvent {
     AhaMomentEnd,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
+    /// 单位持久变量已有数值且实际写入值改变。主体和目标为持有者，来源为写入者。
+    /// 用 [Trigger::on_dynamic_value_change] 按持有者和键监听。
+    DynamicValueChanged,
     /// 关联计时条自然到期，主体为持有者。用 [Trigger::on_timer] 指定要监听的键。
     TimerExpired,
     /// 实际主动耗血后，事件主体为付出生命的单位。
@@ -243,6 +246,12 @@ pub enum EventValue {
     ResourceAmount,
     /// 本次笑点增加后的总量，嵌套结算保留外层快照。
     PunchlineTotal,
+    /// [BattleEvent::DynamicValueChanged] 写入前的值。
+    DynamicValueBefore,
+    /// 本次动态变量写入经限幅后保存的值。
+    DynamicValueAfter,
+    /// 本次动态变量写入的实际变化量，等于写入后减写入前，减少时为负。
+    DynamicValueDelta,
     /// 本次经过的行动值。
     ElapsedAv,
     /// 实际扣血，含伤害、耗血和开场直接扣血。
@@ -416,8 +425,8 @@ pub struct ModifierTrigger {
 /// 单位或传统召唤物在匹配事件上执行效果的监听规则。
 ///
 /// `owner` 决定谁执行效果，`subject` 筛选事件主体，`action` 筛选动作。
-/// 监听 [BattleEvent::TimerExpired] 时，主体为持有计时条的单位。建场时把 `action`
-/// 声明的键名绑定到 [数字键](crate::variables::ValueKey)，到期时按键筛选。
+/// 监听 [BattleEvent::TimerExpired] 或 [BattleEvent::DynamicValueChanged] 时，主体为持有者。
+/// 建场时把 `action` 声明的键名绑定到 [数字键](crate::variables::ValueKey)，按键筛选。
 /// 单位监听按场上实例计次。补位、换波或重召的新实例单独计次。传统召唤物按轴位
 /// 保存自己的监听寿命，主人和召唤物可以分别响应同一事件。
 ///
@@ -430,7 +439,7 @@ pub struct Trigger {
     pub event: BattleEvent,
     /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
     pub subject: Option<EventId>,
-    /// 场景中的来源筛选条件。普通动作填动作 ID，计时条到期填装配时的键名，省略则不限。
+    /// 来源筛选条件。普通动作填动作 ID，计时条到期和变量变化填装配时的键名，省略则不限。
     pub action: Option<String>,
     /// 剩余可触发次数。零表示不限次数。
     pub uses: u32,
@@ -666,6 +675,37 @@ impl Mechanics {
 }
 
 impl Trigger {
+    /// 让持有者响应本人指定持久变量的变化。其他单位代写时，[Target::EventSource] 指向写入者。
+    ///
+    /// [Effect::SetDynamicValue]、[Effect::SetLocalVariable] 和同槽的终结技余额共用通知。
+    /// 初值和空槽首次赋值建立比较基线。参演者绑定资源、计时条同步、变身归还和临时变量跳过通知。
+    /// 回调可用 [EventValue::DynamicValueBefore] 和 [EventValue::DynamicValueAfter] 比较区间，
+    /// 嵌套写入返回后仍读取外层快照。回调报错时已写入的值保留。
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression, model::*};
+    /// let owner = UnitId(0);
+    /// let save_delta = Effect::SetDynamicValue {
+    ///     key: "last_change".into(),
+    ///     target: Target::SelfUnit,
+    ///     value: Expression::Event { field: EventValue::DynamicValueDelta },
+    /// };
+    /// let rule = Trigger::on_dynamic_value_change(owner, "charge", vec![save_delta]);
+    /// assert_eq!(rule.subject, Some(owner.into()));
+    /// assert_eq!(rule.action.as_deref(), Some("charge"));
+    /// ```
+    pub fn on_dynamic_value_change(
+        owner: UnitId,
+        key: impl Into<String>,
+        effects: Vec<Effect>,
+    ) -> Self {
+        Self {
+            subject: Some(owner.into()),
+            action: Some(key.into()),
+            ..Self::new(owner, BattleEvent::DynamicValueChanged, effects)
+        }
+    }
+
     /// 响应指定实例名下该键的自然到期。取消与重设均不产生到期事件。
     ///
     /// 装配时用同一个名称创建 [Effect::SetTimer] 的键和这里的筛选条件。
