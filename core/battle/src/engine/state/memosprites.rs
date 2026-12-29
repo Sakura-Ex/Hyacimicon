@@ -391,10 +391,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn retire_memosprite(&mut self, actor: UnitId, owner_id: UnitId) -> Result<(), String> {
         self.remove_memosprite(actor)?;
-        // 退场回调按解绑后的属性结算，共享状态撤销，复制状态保留。
-        if !self.status_links.is_empty() {
-            self.unbind_status_links(actor)?;
-        }
+        // 退场回调读取解绑后的属性和仍保留的独立副本。
         Links::dispatch(self, LinkEvent::Exit(actor))?;
         self.dispatch_memosprite(BattleEvent::MemospriteExit, actor, owner_id)
     }

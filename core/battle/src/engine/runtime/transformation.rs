@@ -288,7 +288,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let form = self.form.take().ok_or("missing transformation")?;
         self.transfer_controlled_summons(entity, owner);
-        self.remove_ally(entity);
+        self.remove_ally(entity)?;
         self.units[entity].absent = true;
         for &i in &form.away {
             self.units[i].absent = false;

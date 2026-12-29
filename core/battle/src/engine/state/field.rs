@@ -683,23 +683,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.units[actor].modifiers.freeze_inheritance(stat, value);
         }
         self.units[actor].hp = 0.;
-        self.remove_ally(actor);
+        self.remove_ally(actor)?;
         trace!(self, "memosprite_exit", actor, None);
         Ok(())
     }
 
-    pub(in crate::engine) fn remove_ally(&mut self, actor: UnitId) {
+    pub(in crate::engine) fn remove_ally(&mut self, actor: UnitId) -> Result<(), String> {
         self.clear_team_shields(actor);
         let unit = &mut self.units[actor];
         unit.position = None;
         self.field.members.retain(|&i| i != actor);
         self.field.ally_count -= 1;
-        self.speed_targets.retain(|&i| i != actor);
         self.hp_inheritance.retain(|link| link.sprite != actor);
         self.pending.remove_actor(actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
         self.ready_group.retain(|&i| Some(i) != unit.axis);
+        // 先离场，等失效镜像对历史面板的影响结清后，再停止跟踪该实例的速度。
+        if unit.form_owner.is_none() && self.has_status_links() {
+            self.unbind_status_links(actor)?;
+        }
+        self.speed_targets.retain(|&i| i != actor);
+        Ok(())
     }
 
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。

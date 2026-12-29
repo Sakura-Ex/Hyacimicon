@@ -445,34 +445,39 @@ fn opposite_directions_keep_local_instances_and_do_not_relay() {
 }
 
 #[test]
-fn recall_and_reentry_rebuild_shared_health_and_speed() {
-    let (mut s, power) = linked(Shared);
-    let definition = s.mechanics.modifier_definitions.get_mut("power").unwrap();
-    for (property, value) in [
-        (Property::MaxHpFlat, 200.),
-        (Property::Bonus(Attribute::Speed), 25.),
-    ] {
-        definition.properties.push(PropertyChange {
-            property,
-            value: Expression::Constant { value },
-        });
+fn recall_only_withdraws_shared_health_and_speed_from_the_retired_instance() {
+    for (mode, speed, max_hp, marks) in [(Shared, 200., 100., 0), (Copy, 225., 300., 1)] {
+        let (mut s, power) = linked(mode);
+        let definition = s.mechanics.modifier_definitions.get_mut("power").unwrap();
+        for (property, value) in [
+            (Property::MaxHpFlat, 200.),
+            (Property::Bonus(Attribute::Speed), 25.),
+        ] {
+            definition.properties.push(PropertyChange {
+                property,
+                value: Expression::Constant { value },
+            });
+        }
+        s.allies[0].actions[0].effects = vec![
+            power.clone(),
+            summon(),
+            Effect::DismissMemosprite { id: UnitId(2) },
+            power,
+            summon(),
+        ];
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        let old = &r.units[2];
+        assert!(!old.alive);
+        assert_eq!(old.modifiers.len(), marks);
+        assert_eq!((old.speed, old.max_hp, old.hp), (speed, max_hp, 0.));
+        let fresh = &r.units[3];
+        close(fresh.speed, 250.);
+        close(fresh.max_hp, 500.);
+        close(fresh.hp, 100.);
+        assert_eq!(fresh.modifiers.len(), 1);
+        assert_eq!(fresh.modifiers[0].stacks, 2);
     }
-    s.allies[0].actions[0].effects = vec![
-        power.clone(),
-        summon(),
-        Effect::DismissMemosprite { id: UnitId(2) },
-        power,
-        summon(),
-    ];
-    s.max_actions = 1;
-    let r = simulate(&s, 42).unwrap();
-    assert!(r.units[2].modifiers.is_empty());
-    let fresh = &r.units[3];
-    close(fresh.speed, 250.);
-    close(fresh.max_hp, 500.);
-    close(fresh.hp, 100.);
-    assert_eq!(fresh.modifiers.len(), 1);
-    assert_eq!(fresh.modifiers[0].stacks, 2);
 }
 
 #[test]

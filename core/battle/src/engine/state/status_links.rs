@@ -138,7 +138,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let result = settle(self, batch);
         for (_, next) in self.pending_mirrors.drain(start..) {
-            batch.hp.record_once(next);
+            if self.units[next].position.is_some() {
+                batch.hp.record_once(next);
+            }
         }
         result
     }
@@ -147,6 +149,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn awaiting_mirror(&self, target: UnitId) -> bool {
         self.pending_mirrors.iter().any(|&(reference, next)| {
             next == target
+                && self.units[target].position.is_some()
                 && reference
                     .get(self)
                     .is_some_and(|m| !self.resisted_controls.contains(&(m.state.source, target)))
@@ -220,6 +223,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn unbind_status_links(&mut self, sprite: UnitId) -> Result<(), String> {
         let mut batch = StatusBatch::default();
+        // 外层换源可能已撤下旧件，回调收回忆灵后不再等待新镜像。
+        if self.pending_mirrors.iter().any(|&(_, next)| next == sprite) {
+            batch.hp.push(sprite);
+        }
         self.status_links.retain(|link| {
             if link.sprite != sprite {
                 return true;
@@ -229,7 +236,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && self.units[target]
                     .modifiers
                     .sync_shared(link.rule, None, &[])
-                && target != sprite
                 && link.definition.tracks_hp()
             {
                 batch.hp.record_once(target);
