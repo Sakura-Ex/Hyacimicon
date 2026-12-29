@@ -338,8 +338,7 @@ impl FinaleRules {
         if let Some(d) = &self.designation {
             if d.action.is_empty()
                 || !unique_action(&owner.actions, &d.action)
-                    .is_some_and(|a| a.kind == ActionKind::Skill)
-                || !m.targets_ally(owner.id, &d.action)
+                    .is_some_and(|a| a.kind == ActionKind::Skill && m.targets_ally(owner.id, a))
                 || d.status.is_empty()
                 || !m.modifier_definitions.contains_key(&d.status)
                 || d.weights.values().any(|w| !w.is_finite())

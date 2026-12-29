@@ -594,10 +594,12 @@ impl Mechanics {
         }
     }
 
-    pub(super) fn targets_ally(&self, owner: UnitId, id: &str) -> bool {
+    /// 旧场景可显式登记选友动作。带友方主目标的选区沿用同一套权重与互斥规则。
+    pub(super) fn targets_ally(&self, owner: UnitId, action: &Action) -> bool {
         self.ally_target_actions
             .get(&owner)
-            .is_some_and(|keys| keys.contains(id))
+            .is_some_and(|keys| keys.contains(&action.id))
+            || action.targets_friendly_primary()
     }
 
     /// 选敌与选友动作均须唯一归属于一名队员或忆灵。
@@ -628,7 +630,7 @@ impl Mechanics {
                 .self_target_actions
                 .get(&owner)
                 .is_some_and(|ids| ids.contains(id))
-            || self.targets_ally(owner, id)
+            || self.targets_ally(owner, action)
         {
             return Err(invalid());
         }
@@ -647,8 +649,8 @@ impl Mechanics {
             };
             for id in ids {
                 if id.trim().is_empty()
-                    || !basic_or_skill(actions, id)
-                    || self.targets_ally(owner, id)
+                    || !unique_action(actions, id)
+                        .is_some_and(|a| a.kind.is_turn_action() && !self.targets_ally(owner, a))
                 {
                     return Err(format!("invalid self target action {owner:?}/{id:?}"));
                 }
@@ -739,6 +741,7 @@ impl Mechanics {
                 }
             }
         }
+        let selectable = |a: &Action| !matches!(a.kind, ActionKind::FollowUp | ActionKind::Elation);
         for (owner, ids) in &self.ally_target_actions {
             let unit = resolve(*owner)?;
             for id in ids {
@@ -746,18 +749,20 @@ impl Mechanics {
                 let action = actions
                     .next()
                     .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
-                if actions.next().is_some()
-                    || matches!(action.kind, ActionKind::FollowUp | ActionKind::Elation)
-                {
+                if actions.next().is_some() || !selectable(action) {
                     return Err(format!(
                         "expected a unique selectable ally target action {owner:?}/{id:?}"
                     ));
                 }
             }
         }
+        let selectable_ally = |owner, id: &str| -> Result<bool, String> {
+            Ok(unique_action(&resolve(owner)?.actions, id)
+                .is_some_and(|a| selectable(a) && self.targets_ally(owner, a)))
+        };
         for (owner, actions) in &self.ally_preferences {
             for (id, p) in actions {
-                if !self.targets_ally(*owner, id)
+                if !selectable_ally(*owner, id)?
                     || p.random_bonus
                         .is_some_and(|bonus| !bonus.is_finite() || p.promoted.is_some())
                     || p.weights
@@ -773,7 +778,7 @@ impl Mechanics {
         }
         for (owner, actions) in &self.ally_target_weights {
             for (id, weights) in actions {
-                if !self.targets_ally(*owner, id) || weights.values().any(|w| !w.is_finite()) {
+                if !selectable_ally(*owner, id)? || weights.values().any(|w| !w.is_finite()) {
                     return Err(format!("invalid ally target weights {owner:?}/{id:?}"));
                 }
             }
@@ -792,8 +797,7 @@ impl Mechanics {
         let validate_blast = |owner: UnitId, id: &str| -> Result<(), String> {
             let unit = resolve(owner)?;
             if id.is_empty()
-                || unique_action(&unit.actions, id).is_none()
-                || self.targets_ally(owner, id)
+                || unique_action(&unit.actions, id).is_none_or(|a| self.targets_ally(owner, a))
             {
                 return Err(format!("invalid break blast action {owner:?}/{id:?}"));
             }

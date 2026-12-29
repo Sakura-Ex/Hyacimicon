@@ -30,16 +30,7 @@ impl AdvanceBatch<'_> {
 /// 复合效果按原顺序逐个施放。一次选人仅执行一项拉条时，合并整份名单。
 pub(super) fn selected_advance(effects: &[Effect]) -> Option<&Effect> {
     let [effect] = effects else { return None };
-    let target = match effect {
-        Effect::MakeTargetReady { target }
-        | Effect::SetActionDistance { target, .. }
-        | Effect::Advance { target, .. }
-        | Effect::AdvanceByTurn { target, .. }
-        | Effect::AdvanceAxes { target, .. }
-        | Effect::AdvanceWithSummons { target, .. } => *target,
-        _ => return None,
-    };
-    (target == Target::ContextTarget).then_some(effect)
+    (effect.semantics().batch_advance_target() == Some(Target::ContextTarget)).then_some(effect)
 }
 
 impl<F: DamageFormula> State<'_, F> {

@@ -1,5 +1,7 @@
 //! Exercise explicit targets at the live session and replay entry points.
 
+mod pattern;
+
 use crate::common;
 
 use battle_core::{

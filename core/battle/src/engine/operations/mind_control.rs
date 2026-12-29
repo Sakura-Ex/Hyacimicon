@@ -356,9 +356,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
-        if effect.is_turn_selection() && self.action_caster() == Some(actor) {
+        let node = effect.semantics();
+        if matches!(node, EffectSemantics::TurnSelection(_)) && self.action_caster() == Some(actor)
+        {
             self.controlled_opening_pending = false;
-        } else if targets::uses_primary_now(effect) {
+        } else if node.uses_primary_now() {
             self.bind_controlled_primary(actor, action)?;
         }
         Ok(())

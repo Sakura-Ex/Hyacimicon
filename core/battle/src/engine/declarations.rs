@@ -424,7 +424,7 @@ impl<'a, 'i> References<'a, 'i> {
                     self.effects(else_effects);
                 }
                 _ => {
-                    for nested in e.nested_effects() {
+                    for nested in e.semantics().children() {
                         self.effects(nested);
                     }
                 }

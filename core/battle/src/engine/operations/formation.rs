@@ -159,12 +159,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(false);
         }
         // 全队光环按施加状态时的名单判定，包含暂时不可选的队员。
-        if active
-            .definition
-            .effects
-            .iter()
-            .any(|effect| effect.added_modifier_target() == Some(Target::TeamAuraRecipients))
-            && self.team_aura_recipients().any(|i| i == recipient)
+        if active.definition.effects.iter().any(|effect| {
+            effect.semantics().added_modifier_target() == Some(Target::TeamAuraRecipients)
+        }) && self.team_aura_recipients().any(|i| i == recipient)
         {
             return Ok(true);
         }
@@ -175,15 +172,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(true);
         }
         // 清除旧契约等全队清理操作不参与本次技能选人。
-        use super::profiles::support_target;
-        for effect in &active.definition.effects {
-            if support_target(effect) == Some(Target::AllAllies) {
+        for node in active.definition.effects.iter().map(Effect::semantics) {
+            if node.support_target() == Some(Target::AllAllies) {
                 return Ok(true);
             }
-            let Effect::WithTargets {
+            let EffectSemantics::Selection {
                 selection: q,
                 effects,
-            } = effect
+                empty: None,
+            } = node
             else {
                 continue;
             };
@@ -198,7 +195,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )
                 || !effects
                     .iter()
-                    .any(|e| support_target(e) == Some(Target::ContextTarget))
+                    .any(|e| e.semantics().support_target() == Some(Target::ContextTarget))
             {
                 continue;
             }
@@ -244,12 +241,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }) else {
             return Ok(());
         };
-        for effect in effects {
+        for node in effects.iter().map(Effect::semantics) {
             // 之后的主目标尚未提交，后续段实际命中时再通知。
-            if effect.is_turn_selection() {
+            if matches!(node, EffectSemantics::TurnSelection(_)) {
                 break;
             }
-            let mut victims = if let Effect::WithTargets { selection, effects } = effect {
+            let mut victims = if let EffectSemantics::Selection {
+                selection,
+                effects,
+                empty: None,
+            } = node
+            {
                 if selection.side != TargetSide::Opposing
                     || (selection.area == TargetArea::Primary && self.bound_target.is_none())
                     || !matches!(
@@ -265,21 +267,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             | TargetArea::Slot { .. }
                     )
                     || selection.order != TargetOrder::Formation
-                    || !effects
-                        .iter()
-                        .any(|e| targets::direct_attack_target(e) == Some(Target::ContextTarget))
+                    || !effects.iter().any(|e| {
+                        e.semantics().direct_attack_target() == Some(Target::ContextTarget)
+                    })
                 {
                     continue;
                 }
                 self.select_group(actor, action, *selection)?.0
             } else if matches!(
-                effect,
-                Effect::DynamicBounce { .. } | Effect::PreselectedVolley { .. }
+                node,
+                EffectSemantics::Bounce(..) | EffectSemantics::Volley { .. }
             ) {
                 // 弹射和齐射按可选范围预告，段数求值和落点抽取留给实际执行。
                 self.targets(actor, action, Target::AllEnemies)?
             } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
-                targets::direct_attack_target(effect)
+                node.direct_attack_target()
             {
                 // 预告只读取已绑定的主目标。分支内选敌后由实际命中通知。
                 if target == Target::AbilityTarget && self.bound_target.is_none() {

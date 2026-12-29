@@ -24,6 +24,9 @@ use crate::expression::Expression;
 use crate::variables::ValueKey;
 use crate::weakness::{WeaknessElement, WeaknessSource};
 
+mod semantics;
+pub(crate) use semantics::{ActionTargets, EffectSemantics, EnemyTargets};
+
 /// 仅在对应盾层有效时提供。控制抵抗按持盾者的自然回合计时。
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -2519,88 +2522,12 @@ impl Action {
         }
         self.effects[from..]
             .iter()
-            .position(|e| matches!(e, Effect::WithScoredEnemy { manual: true, .. }))
+            .position(Effect::is_manual_segment)
             .map(|offset| from + offset)
     }
 }
 
 impl Effect {
-    /// 施加状态的接收者也用于判定技能指向和选敌范围。
-    pub(crate) fn added_modifier_target(&self) -> Option<Target> {
-        match self {
-            Self::AddModifier { target, .. } | Self::ApplyModifier { target, .. } => Some(*target),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn nested_effects(&self) -> impl Iterator<Item = &[Self]> {
-        use Effect::*;
-        let mut resisted: &[Self] = &[];
-        let (first, second): (&[Self], &[Self]) = match self {
-            WithTargets { effects, .. }
-            | SummonEnemyWith {
-                on_created: effects,
-                ..
-            }
-            | ChoosePartyMember { effects }
-            | DynamicChance { effects, .. }
-            | Chance { effects, .. }
-            | Limited { effects, .. }
-            | WithAttachedAbility { effects, .. }
-            | WithDynamicScope { effects, .. }
-            | AttackSegment { effects }
-            | JointAttack { effects }
-            | DeferDeathSettlement { effects }
-            | AtHitEnd { effects, .. }
-            | AttackInstance { effects }
-            | LinkedAttackInstance { effects, .. }
-            | WithDamageTag { effects, .. }
-            | WithAttackTypeAlias { effects, .. }
-            | ForEachAttackTarget { effects }
-            | WithScoredEnemy { effects, .. }
-            | WithEnemyTargets { effects, .. }
-            | DynamicBounce { effects, .. }
-            | RepeatWhile { effects, .. }
-            | Repeat { effects, .. }
-            | RequestCounterOnAllyAttacked {
-                on_queued: effects, ..
-            }
-            | RequestFrontCounterOnAllyAttacked {
-                on_queued: effects, ..
-            } => (effects, &[]),
-            PreselectedVolley {
-                opening, effects, ..
-            } => (opening, effects),
-            WithFilteredTargets {
-                effects,
-                empty_effects,
-                ..
-            }
-            | WithNamedTarget {
-                effects,
-                empty_effects,
-                ..
-            }
-            | RetargetAttackRandom {
-                effects,
-                empty_effects,
-            } => (effects, empty_effects),
-            ApplyModifier { options, .. } => {
-                resisted = &options.on_resisted;
-                (&options.on_success, &options.on_failure)
-            }
-            Conditional {
-                then_effects,
-                else_effects,
-                ..
-            } => (then_effects, else_effects),
-            _ => (&[], &[]),
-        };
-        [first, resisted, second]
-            .into_iter()
-            .filter(|list| !list.is_empty())
-    }
-
     /// 构造以执行者本人为主目标的纯效果请求。
     ///
     /// `action` 填写本人动作表中 [`Action::insert_effects`] 创建的能力标识。

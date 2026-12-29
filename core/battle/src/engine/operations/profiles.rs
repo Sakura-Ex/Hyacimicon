@@ -1,38 +1,6 @@
 //! 身份与施放对象在场景内解析，不依赖角色目录。
 use super::*;
 
-pub(super) fn support_target(effect: &Effect) -> Option<Target> {
-    match effect {
-        Effect::TeamShield { .. } => Some(Target::AllAllies),
-        Effect::Heal { target, .. }
-        | Effect::DynamicHeal { target, .. }
-        | Effect::HealBy { target, .. }
-        | Effect::Shield { target, .. }
-        | Effect::LayeredShield { target, .. }
-        | Effect::Dispel { target, .. }
-        | Effect::DispelLatest { target, .. }
-        | Effect::DispelMatching { target, .. }
-        | Effect::DispelWith { target, .. }
-        | Effect::Energy { target, .. }
-        | Effect::DynamicEnergy { target, .. }
-        | Effect::TaggedEnergy { target, .. }
-        | Effect::RegenerateEnergy { target, .. }
-        | Effect::UltimateResource { target, .. }
-        | Effect::ActivateUltimate { target }
-        | Effect::FillUltimate { target }
-        | Effect::Speed { target, .. }
-        | Effect::MakeTargetReady { target }
-        | Effect::SetActionDistance { target, .. }
-        | Effect::Advance { target, .. }
-        | Effect::AdvanceAxes { target, .. }
-        | Effect::AdvanceWithSummons { target, .. }
-        | Effect::AdvanceByTurn { target, .. }
-        | Effect::SetNextTurnDistance { target, .. }
-        | Effect::AdvanceNext { target, .. } => Some(*target),
-        _ => effect.added_modifier_target(),
-    }
-}
-
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn profile(&self, unit: UnitId) -> Option<&BattleProfile> {
         let all = &self.rules().battle_profiles;
@@ -92,9 +60,20 @@ enum Audience {
 }
 
 impl ActionProfile {
-    fn unbound(action: &Action, profile: Option<&BattleProfile>, identity: u32) -> Self {
-        let audience = profile.and_then(|p| p.audiences.get(&action.id)).copied();
-        Self::bind(action, profile, audience, identity)
+    /// 受控动作可由多名单位共用。每招只分析一次，单位资料仍可覆盖默认分类。
+    fn unbound(action: &Action) -> impl Fn(Option<&BattleProfile>, u32) -> Self + '_ {
+        let inferred = if action.targets_friendly_primary() {
+            Audience::Fixed(SkillAudience::SingleAlly)
+        } else {
+            Audience::infer(&action.effects)
+        };
+        move |profile, identity| {
+            let audience = profile
+                .and_then(|p| p.audiences.get(&action.id))
+                .copied()
+                .map_or(inferred, Audience::Fixed);
+            Self::new(action, profile, audience, identity)
+        }
     }
 
     pub(in crate::engine) fn bind(
@@ -104,6 +83,14 @@ impl ActionProfile {
         identity: u32,
     ) -> Self {
         let audience = audience.map_or_else(|| Audience::infer(&action.effects), Audience::Fixed);
+        Self::new(action, profile, audience, identity)
+    }
+    fn new(
+        action: &Action,
+        profile: Option<&BattleProfile>,
+        audience: Audience,
+        identity: u32,
+    ) -> Self {
         Self {
             identity,
             audience,
@@ -117,32 +104,27 @@ impl Audience {
     fn infer(effects: &[Effect]) -> Self {
         let mut team = false;
         let mut fallback = SkillAudience::Opponent;
-        for effect in effects {
-            if targets::direct_attack_target(effect).is_some()
+        for node in effects.iter().map(Effect::semantics) {
+            if node.direct_attack_target().is_some()
                 || matches!(
-                    effect,
-                    Effect::AttackInstance { .. }
-                        | Effect::AttackSegment { .. }
-                        | Effect::DynamicBounce { .. }
-                        | Effect::PreselectedVolley { .. }
+                    node,
+                    EffectSemantics::Instance(_)
+                        | EffectSemantics::Segment(_)
+                        | EffectSemantics::Bounce(..)
+                        | EffectSemantics::Volley { .. }
                 )
             {
                 return Self::Fixed(SkillAudience::Opponent);
             }
             // 团队支援覆盖自身效果，后续若有直接攻击仍以攻击为准。
-            if let Effect::WithTargets { selection, .. }
-            | Effect::WithFilteredTargets { selection, .. } = effect
-            {
-                team |= selection.side == TargetSide::Friendly
-                    && selection.count.is_none()
-                    && matches!(
-                        selection.area,
-                        TargetArea::All
-                            | TargetArea::AllIncludingUnselectable
-                            | TargetArea::AllIncludingPendingDeath { .. }
-                    );
+            if let EffectSemantics::Selection { selection, .. } = node {
+                match (selection.side, selection.pattern()) {
+                    (TargetSide::Opposing, Some(_)) => return Self::Fixed(SkillAudience::Opponent),
+                    (TargetSide::Friendly, Some(TargetPattern::All)) => team = true,
+                    _ => {}
+                }
             } else {
-                match support_target(effect) {
+                match node.support_target() {
                     Some(
                         Target::AllAllies | Target::TeamAuraRecipients | Target::ParticipantRoster,
                     ) => team = true,
@@ -185,11 +167,12 @@ impl ActionProfiles {
             .values()
             .chain(rules.mind_control.iter().map(|c| &c.action))
         {
+            let bind = ActionProfile::unbound(action);
             let profiles = units
                 .iter()
                 .map(|unit| {
                     let profile = rules.battle_profiles.get(&unit.spec.rule_id);
-                    ActionProfile::unbound(action, profile, ids.next().unwrap())
+                    bind(profile, ids.next().unwrap())
                 })
                 .collect();
             result
@@ -201,15 +184,13 @@ impl ActionProfiles {
             let owner = summon.owner;
             let action = &summon.action;
             let identity = ids.next().unwrap();
-            let original =
-                ActionProfile::unbound(action, rules.battle_profiles.get(&owner), identity);
+            let bind = ActionProfile::unbound(action);
+            let original = bind(rules.battle_profiles.get(&owner), identity);
             let transformed = rules
                 .transformations
                 .get(&owner)
                 .and_then(|form| rules.battle_profiles.get(&form.entity_id))
-                .map_or(original, |profile| {
-                    ActionProfile::unbound(action, Some(profile), identity)
-                });
+                .map_or(original, |profile| bind(Some(profile), identity));
             result.summons.push(SummonProfile {
                 owner,
                 original,
@@ -247,5 +228,83 @@ impl<F: DamageFormula> State<'_, F> {
                 (profiles[unit.spec.rule_id.index()], *name)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn selection(side: TargetSide, pattern: TargetPattern) -> Effect {
+        Effect::WithTargets {
+            selection: pattern.selection(side),
+            effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::ContextTarget,
+            }],
+        }
+    }
+    #[test]
+    fn friendly_primary_and_blast_use_the_selected_ally_as_audience() {
+        for pattern in [TargetPattern::Single, TargetPattern::Blast] {
+            let action = Action::insert_effects(
+                "friend",
+                vec![Effect::Conditional {
+                    condition: Condition::HasLivingEnemy,
+                    then_effects: vec![selection(TargetSide::Friendly, pattern)],
+                    else_effects: vec![],
+                }],
+            );
+            assert!(matches!(
+                ActionProfile::unbound(&action)(None, 1).audience,
+                Audience::Fixed(SkillAudience::SingleAlly)
+            ));
+        }
+        assert!(matches!(
+            Audience::infer(&[selection(TargetSide::Friendly, TargetPattern::All)]),
+            Audience::Fixed(SkillAudience::Team)
+        ));
+    }
+    #[test]
+    fn an_opposing_selection_keeps_its_audience_with_team_support() {
+        for pattern in [
+            TargetPattern::Single,
+            TargetPattern::Blast,
+            TargetPattern::All,
+        ] {
+            let effects = [
+                selection(TargetSide::Friendly, TargetPattern::All),
+                pattern.with_effects(
+                    TargetSide::Opposing,
+                    vec![Effect::FixedDamage {
+                        target: Target::ContextTarget,
+                    }],
+                ),
+            ];
+            assert!(matches!(
+                Audience::infer(&effects),
+                Audience::Fixed(SkillAudience::Opponent)
+            ));
+        }
+    }
+    #[test]
+    fn team_support_outweighs_self_but_a_direct_attack_takes_precedence() {
+        let mut effects = vec![
+            Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            },
+            selection(TargetSide::Friendly, TargetPattern::All),
+        ];
+        assert!(matches!(
+            Audience::infer(&effects),
+            Audience::Fixed(SkillAudience::Team)
+        ));
+        effects.push(Effect::FixedDamage {
+            target: Target::AllEnemies,
+        });
+        assert!(matches!(
+            Audience::infer(&effects),
+            Audience::Fixed(SkillAudience::Opponent)
+        ));
     }
 }

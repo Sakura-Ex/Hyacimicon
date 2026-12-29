@@ -9,8 +9,7 @@ pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
 pub(super) use targets::{
-    direct_attack_target, BounceTargets, EnemyTargets, PrimaryBinding, QueuedTarget, TargetPlan,
-    TargetValidity, Targets,
+    BounceTargets, PrimaryBinding, QueuedTarget, TargetPlan, TargetValidity, Targets,
 };
 mod values;
 pub(super) use values::{HitValues, ValueContext};
@@ -166,27 +165,6 @@ impl Pending {
             primary_target,
             target_policy: TargetPolicy::Normal,
         }
-    }
-}
-
-impl Effect {
-    pub(super) fn is_turn_selection(&self) -> bool {
-        matches!(
-            self,
-            Self::SelectNextEnemy { .. } | Self::ChoosePartyMember { .. }
-        )
-    }
-}
-
-impl Action {
-    /// 强制标记只约束施放时绑定的敌方主目标。分段重选由各自的窗口处理。
-    pub(crate) fn binds_enemy_at_cast(&self) -> bool {
-        self.kind.is_active()
-            && !self.effects.iter().any(|effect| {
-                effect.is_turn_selection()
-                    || matches!(effect, Effect::WithScoredEnemy { manual: true, .. })
-            })
-            && EnemyTargets::analyze(&self.effects, 0).primary
     }
 }
 
@@ -650,7 +628,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || !(self.selection(actor, index).targets.area
                 || skill.effects.iter().any(|effect| {
                     matches!(
-                        effect.added_modifier_target(),
+                        effect.semantics().added_modifier_target(),
                         Some(Target::AllAllies | Target::TeamAuraRecipients)
                     )
                 }))
@@ -859,7 +837,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(None);
         };
         // 搭档能出手后才为确定的首击选敌。条件和概率分支留到执行时绑定。
-        if self.controlled_opening_pending && effects.first().is_some_and(targets::uses_primary_now)
+        if self.controlled_opening_pending
+            && effects
+                .first()
+                .is_some_and(|e| e.semantics().uses_primary_now())
         {
             self.bind_controlled_primary(actor, action)?;
         }
@@ -867,7 +848,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(target) => self.active_targets(executor).attack_target(target),
             None => self.controlled_opening_pending,
         };
-        if !can_target && EnemyTargets::analyze(effects, 0).primary {
+        if !can_target && ActionTargets::analyze(effects).enemy.primary {
             return Ok(None);
         }
         Ok(Some(executor))

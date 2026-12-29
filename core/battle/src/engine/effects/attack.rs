@@ -5,63 +5,6 @@ use state::{AttackBoundary, AttackFrame};
 
 mod performers;
 
-pub(super) fn starts_attack(effect: &Effect) -> bool {
-    use Effect::*;
-    // 零段也建立攻击帧，但没有可预告的落点。
-    operations::direct_attack_target(effect).is_some()
-        || matches!(
-            effect,
-            Damage { hits: 0, .. }
-                | DynamicDamage { hits: 0, .. }
-                | DynamicElementalDamage { hits: 0, .. }
-                | AttackSegment { .. }
-                | DynamicSplitElationDamage { .. }
-                | SplitElationDamage { .. }
-                | PerformerSequence
-                | DotAttack { .. }
-                | DynamicBounce { .. }
-                | PreselectedVolley { .. }
-        )
-}
-
-// 独立攻击使用自己的帧。附伤、击破和削韧仍可能增加当前帧累计伤害。
-fn can_extend_attack(effect: &Effect) -> bool {
-    extends_frame(effect, 0)
-}
-
-fn extends_frame(effect: &Effect, depth: usize) -> bool {
-    // 超出执行深度时交由效果执行器报错，避免在无效子树前提前派发完成事件。
-    if depth >= 64 || starts_attack(effect) {
-        return true;
-    }
-    let nested = |effects: &[Effect]| effects.iter().any(|e| extends_frame(e, depth + 1));
-    match effect {
-        Effect::AttackFinish
-        | Effect::AdditionalDamage { .. }
-        | Effect::AdditionalDamageBy { .. }
-        | Effect::DerivedDamage { .. }
-        | Effect::CriticalAdditionalDamage { .. }
-        | Effect::ElationAdditionalDamage { .. }
-        | Effect::DynamicElationDamage { .. }
-        | Effect::ElationDamageBy { .. }
-        | Effect::AdditionalBreakDamage { .. }
-        | Effect::AdditionalBreakDamageBy { .. }
-        | Effect::Toughness { .. }
-        | Effect::DynamicToughness { .. }
-        | Effect::ElementalToughnessOnly { .. }
-        | Effect::DynamicElementalToughness { .. }
-        | Effect::FixedElementalToughness { .. }
-        | Effect::ElementalToughness { .. }
-        | Effect::ImaginaryToughness { .. }
-        // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。
-        | Effect::WithScoredEnemy { .. } => true,
-        Effect::AttackInstance { .. }
-        | Effect::LinkedAttackInstance { .. }
-        | Effect::JointAttack { .. } => false,
-        _ => effect.nested_effects().any(nested),
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
@@ -339,9 +282,9 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let end = effects
             .iter()
-            .rposition(can_extend_attack)
+            .rposition(Effect::can_extend_attack)
             .map_or(0, |i| i + 1);
-        if !following.is_empty() && (end == 0 || following.iter().any(can_extend_attack)) {
+        if !following.is_empty() && (end == 0 || following.iter().any(Effect::can_extend_attack)) {
             return self.apply_effects(actor, action, effects);
         }
         let (body, tail) = effects.split_at(end);

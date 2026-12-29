@@ -218,7 +218,7 @@ impl Mechanics {
                     self.validate_skill_prechecks(unit, action, rule)?;
                 }
                 if rule.minimum_score.is_some() || rule.score_attribute.is_some() {
-                    let friendly = self.targets_ally(owner, id);
+                    let friendly = self.targets_ally(owner, action);
                     let weighted = action_rule(owner, id, &self.ally_target_weights).is_some()
                         || action_rule(owner, id, &self.ally_preferences).is_some();
                     if !friendly || !weighted {

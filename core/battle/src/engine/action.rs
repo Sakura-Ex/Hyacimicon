@@ -9,8 +9,9 @@ use std::{
     sync::Arc,
 };
 
-use super::operations::{ActionProfile, EnemyTargets};
+use super::operations::ActionProfile;
 use crate::entries::Entries;
+use crate::model::{ActionTargets, EnemyTargets, TargetSide};
 use crate::model::{InputPermission, SkillAudience};
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
@@ -253,9 +254,13 @@ impl<'a> ActionTable<'a> {
                 .or_else(|| action_rule(owner, id, &m.enemy_target_modifiers))
                 .and_then(|name| modifiers.resolve(name));
             let heal = action_rule(owner, id, &m.auto_healing);
-            let friendly = listed(&m.ally_target_actions);
+            let declared = ActionTargets::analyze(&a.effects);
+            let center = declared
+                .primary_side()
+                .map_err(|reason| format!("{reason} {owner:?}/{id}"))?;
+            let friendly = center == Some(TargetSide::Friendly) || listed(&m.ally_target_actions);
             let request_only = listed(&m.request_only_actions);
-            let mut targets = EnemyTargets::analyze(&a.effects, 0);
+            let mut targets = declared.enemy;
             let preparation = match a.effects.first() {
                 Some(Effect::PrepareSkill {
                     max_uses_per_turn,

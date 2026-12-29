@@ -710,6 +710,21 @@ MaxStance 通过 `Property::MaxToughnessFlat` 修改单条韧性上限。提高�
 
 [三敌联动用例](../../../core/battle/tests/session/fork/enemy_chain.rs)在第三名敌人出手前分叉。两名前台目标都持有四层裂伤和异梦。两条路线都先按来源生命上限截断，再以 125% 引爆并清除裂伤，每人损失 125,000 生命。保留全部异梦时，第二名敌人的攻击力为 13。先解除一人的异梦时，移除裂伤的监听器立即读到 11.5。
 
+### 单体、扩散和群体
+
+用 `TargetPattern` 声明选区，`TargetSide` 决定作用于友方还是对方。通常直接用 `BattleSession::submit` 提交动作，引擎按动作已有的选人规则确定主目标。启用 `diagnostics` 时，可用 `optional_primary_targets` 查看候选，需要点名时用 `submit_targeted` 指定其中一个。群体动作可以直接提交。
+
+| 范围 | 执行时选取的单位 |
+| --- | --- |
+| `Single` | 技能主目标 |
+| `Blast` | 主目标和同排左右相邻格中的合法单位。允许指定最左或最右的单位，边界外和空格不补人 |
+| `All` | 指定侧的全部普通候选。只剩一人时仍是群体 |
+
+`TargetPattern::with_effects` 构造 `Effect::WithTargets`，子效果用 `Target::ContextTarget` 访问本次选中的单位。扩散可用 `TargetContextField::IsPrimary` 区分中心和邻位。需要过滤或排序时，用 `TargetPattern::selection` 构造 `TargetSelection` 后再配置。用 `TargetSelection::pattern` 查询选区范围，或用 `Action::target_pattern` 查询整招范围。动作优先按对敌效果分类，混合范围和弹射等动作返回 `None`。显式选友名单仍可绑定友方，敌方选区会跳过不属于本侧的中心。
+
+例如，给四名友方从左到右编号 0 到 3。以 0 为中心扩散时，0 和 1 各执行一次子效果。改用 2 为中心，1、2、3 各执行一次。测试见[常用选区](../../../core/battle/tests/session/manual_primary_target/pattern.rs)。
+
+
 ### 主目标与副阵列
 
 施放前按待执行的动作类别确定对方阵列。手动列举、自动选人、强制普攻和排队战技重选共用存活、阵位、可选性和来源标记检查。自动评分分别读取候选普攻和战技能攻击的阵列，受控者的固定普攻也按动作类别重定向。强制嘲讽只在该动作可到达的阵列中生效。

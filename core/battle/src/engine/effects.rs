@@ -498,7 +498,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.effect_depth == 0 {
             self.effect_steps = 0;
         }
-        if self.effect_depth >= 64 || self.effect_steps >= 100_000 {
+        if self.effect_depth >= Effect::MAX_DEPTH || self.effect_steps >= 100_000 {
             return Err("runtime effect budget exceeded".into());
         }
         self.effect_depth += 1;
@@ -587,7 +587,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
-        if !self.attack.is_current(actor, self.event_depth) && attack::starts_attack(effect) {
+        if !self.attack.is_current(actor, self.event_depth) && effect.semantics().starts_attack() {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
         }
         use crate::model::Effect::*;
