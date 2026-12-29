@@ -472,6 +472,10 @@ impl<'a, F> Registry<'a, F> {
     pub(super) fn observes(&self, event: BattleEvent) -> bool {
         self.by_event[event as usize].active()
     }
+
+    pub(super) fn observes_any<const N: usize>(&self, events: [BattleEvent; N]) -> bool {
+        events.into_iter().any(|event| self.observes(event))
+    }
 }
 
 impl<F> State<'_, F> {

@@ -20,40 +20,49 @@ impl Hash for Declaration<'_> {
 }
 
 pub(super) struct References<'a, 'i> {
-    index: &'i modifier_index::ModifierIndex<'a>,
-    pub target_attack_damage: bool,
-    pub group_marks: Vec<ModifierId>,
+    index: &'i mut modifier_index::ModifierIndex<'a>,
     local: Vec<&'a str>,
-    pub modifiers: Vec<(&'a str, bool)>,
-    pub implants: Vec<(&'a [String], u32, u32)>,
+    modifiers: Vec<(&'a str, bool)>,
+    implants: Vec<(&'a [String], u32, u32)>,
 }
+
 impl<'a, 'i> References<'a, 'i> {
-    pub fn collect(
+    /// 同一次遍历收集需要的状态特性与声明，检查完动作引用后再统一绑定。
+    pub fn bind(
         s: &'a Scenario,
-        index: &'i modifier_index::ModifierIndex<'a>,
-    ) -> Result<Self, String> {
+        index: &'i mut modifier_index::ModifierIndex<'a>,
+    ) -> Result<(), String> {
         let mut refs = Self {
             index,
-            target_attack_damage: false,
             modifiers: vec![],
             implants: vec![],
-            group_marks: vec![],
             local: vec![],
         };
         let m = &s.mechanics;
         for definition in m.modifier_definitions.values() {
             for change in &definition.properties {
-                if let crate::modifiers::Property::HitBonus { filter, stat } = change.property {
-                    use crate::modifiers::{HitFilter, HitStat};
-                    if matches!(filter, HitFilter::Break | HitFilter::SuperBreak)
-                        && stat != HitStat::DefenseIgnore
-                    {
-                        return Err("break hits only support defense ignore".into());
+                match change.property {
+                    Property::HealingOnHit | Property::LimitedHealingOnHit { .. } => {
+                        refs.index.has_hit_healing = true
                     }
-                    change.value.validate_hit()?;
-                } else {
-                    refs.expression(&change.value);
+                    Property::TeamMaxHpConversion => refs.index.has_team_hp_conversion = true,
+                    Property::SkillOrUltimateCritRateAgainstSlowed
+                    | Property::SkillOrUltimateCritDamageAgainstSlowed => {
+                        refs.index.has_slow_crit = true
+                    }
+                    Property::HitBonus { filter, stat } => {
+                        use crate::modifiers::{HitFilter, HitStat};
+                        if matches!(filter, HitFilter::Break | HitFilter::SuperBreak)
+                            && stat != HitStat::DefenseIgnore
+                        {
+                            return Err("break hits only support defense ignore".into());
+                        }
+                        change.value.validate_hit()?;
+                        continue;
+                    }
+                    _ => {}
                 }
+                refs.expression(&change.value);
             }
         }
         for u in s.allies.iter().chain(s.waves.iter().flatten()) {
@@ -144,7 +153,7 @@ impl<'a, 'i> References<'a, 'i> {
         if let Some(r) = m.finale.as_ref().and_then(|f| f.reward.as_ref()) {
             refs.effects(&r.effects);
         }
-        Ok(refs)
+        refs.index.bind(&refs.modifiers, &refs.implants)
     }
 
     fn actions(&mut self, actions: &'a [Action]) -> Result<(), String> {
@@ -164,7 +173,7 @@ impl<'a, 'i> References<'a, 'i> {
         match e {
             Event {
                 field: EventValue::TargetAttackDamage,
-            } => self.target_attack_damage = true,
+            } => self.index.target_attack_damage = true,
             ModifierStacks { id, .. } => self.modifiers.push((id, false)),
             Add { left, right }
             | Subtract { left, right }
@@ -192,8 +201,8 @@ impl<'a, 'i> References<'a, 'i> {
             GroupHitOwnedModifier { id, .. } => {
                 self.modifiers.push((id, true));
                 if let Some(key) = self.index.resolve(id) {
-                    if !self.group_marks.contains(&key) {
-                        self.group_marks.push(key);
+                    if !self.index.group_marks.contains(&key) {
+                        self.index.group_marks.push(key);
                     }
                 }
             }

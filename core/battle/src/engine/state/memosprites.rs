@@ -95,7 +95,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return link.refresh(&mut self.units);
         }
         self.refresh_shared_limits(actor)?;
-        if self.has_team_hp_conversion {
+        if self.modifier_index.has_team_hp_conversion {
             return self.sync_inherited_hp();
         }
         for link in &self.hp_inheritance {
@@ -141,7 +141,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn sync_inherited_hp(&mut self) -> Result<(), String> {
-        if self.has_team_hp_conversion {
+        if self.modifier_index.has_team_hp_conversion {
             self.sync_team_hp()?;
         }
         for link in &self.hp_inheritance {

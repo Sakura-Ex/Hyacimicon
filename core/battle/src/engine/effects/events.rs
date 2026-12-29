@@ -279,10 +279,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 本人受击响应和旁观者共用同一份逐目标名单。
     pub(in crate::engine) fn observes_received_attack(&self) -> bool {
-        self.has_hit_healing
-            || [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
-                .into_iter()
-                .any(|event| self.listeners.observes(event))
+        use BattleEvent::{AfterBeingAttacked, UnitAttacked};
+        self.modifier_index.has_hit_healing
+            || self
+                .listeners
+                .observes_any([AfterBeingAttacked, UnitAttacked])
     }
 
     pub(in crate::engine) fn dispatch_received_attack(
@@ -312,7 +313,7 @@ impl<F: DamageFormula> State<'_, F> {
             },
             context,
         )?;
-        if self.has_hit_healing && self.units[recipient].alive() {
+        if self.modifier_index.has_hit_healing && self.units[recipient].alive() {
             self.resolve_hit_healing(recipient)?;
         }
         // 同阵营的直接命中触发持有者响应，旁观者的敌对攻击通知保持原范围。
@@ -1179,7 +1180,7 @@ impl<F: DamageFormula> State<'_, F> {
         if hostile {
             self.dispatch_event(BattleEvent::Kill, Some(source), Some(action), None, context)?;
         }
-        if self.has_death_rattle {
+        if self.listeners.observes(BattleEvent::DeathRattle) {
             self.dispatch_reaction(
                 BattleEvent::DeathRattle,
                 target,

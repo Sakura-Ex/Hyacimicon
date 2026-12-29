@@ -897,10 +897,6 @@ pub(super) struct Opening<'a, F> {
     phase_actions: Option<PhaseActions<'a>>,
     listeners: listeners::Registry<'a, F>,
     modifier_index: ModifierIndex<'a>,
-    tracked_group_marks: Vec<ModifierId>,
-    has_hit_healing: bool,
-    has_slow_crit: bool,
-    has_team_hp_conversion: bool,
     track_segments: bool,
 }
 
@@ -943,9 +939,6 @@ pub(super) struct State<'a, F> {
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
     pub(super) death_rattles: VecDeque<PendingDeathRattle>,
-    /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
-    pub(super) has_hit_healing: bool,
-    pub(super) has_slow_crit: bool,
     /// 可能从角色、护盾或场地取得加成的属性。实际值随战况读取。
     pub(super) bonus_mask: u32,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
@@ -984,10 +977,7 @@ pub(super) struct State<'a, F> {
     pub(super) attribute_peaks: Vec<(UnitId, Attribute, f64)>,
     pub(super) speed_targets: Vec<UnitId>,
     /// 场上动态继承主人生命上限的忆灵。
-    has_team_hp_conversion: bool,
     hp_inheritance: Vec<HpInheritance>,
-    /// 建场时收集需要在命中瞬间记录的修饰器，供攻击结束时查询。
-    pub(super) tracked_group_marks: Vec<ModifierId>,
     /// 同一场战斗及其所有分支共享状态名称和关联规则。
     pub(super) modifier_index: ModifierIndex<'a>,
     status_links: Vec<status_links::ActiveLink<'a>>,
@@ -1060,10 +1050,6 @@ pub(super) struct State<'a, F> {
 
     /// Active aliases scoped to a runtime source, in order of entry.
     pub(super) attack_type_aliases: Vec<(UnitId, AttackType, AttackType)>,
-    /// Whether the assembled rules use the natural turn's opening-phase end.
-    pub(super) has_normal_turn_start_end: bool,
-    /// Whether assembled rules subscribe to the permanent-death event.
-    pub(super) has_death_rattle: bool,
     /// 能力与任务模板临时变量帧栈。
     pub(super) dynamic_scopes: crate::dynamic_scope::ScopeFrames,
 }
@@ -1330,14 +1316,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
-        let super::declarations::References {
-            target_attack_damage,
-            modifiers,
-            implants,
-            group_marks,
-            ..
-        } = super::declarations::References::collect(s, &modifier_index)?;
-        modifier_index.bind(&modifiers, &implants)?;
+        super::declarations::References::bind(s, &mut modifier_index)?;
         let mut action_ids = 1u32..;
         let mut bind_actions = |id, table: &mut ActionTable<'a>| {
             table.bind(
@@ -1379,30 +1358,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             phase_actions.insert((id, 1), units[id].spec.actions.clone());
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget(), initial_count)?;
-        let mut has_hit_healing = false;
-        let mut has_team_hp_conversion = false;
-        let mut has_slow_crit = false;
-        for change in rules
-            .modifier_definitions
-            .values()
-            .flat_map(|d| &d.properties)
-        {
-            match change.property {
-                Property::HealingOnHit | Property::LimitedHealingOnHit { .. } => {
-                    has_hit_healing = true
-                }
-                Property::TeamMaxHpConversion => has_team_hp_conversion = true,
-                Property::SkillOrUltimateCritRateAgainstSlowed
-                | Property::SkillOrUltimateCritDamageAgainstSlowed => has_slow_crit = true,
-                _ => {}
-            }
-        }
         let action_profiles = Arc::new(operations::ActionProfiles::bind(
             &units,
             rules,
             &listeners.names,
             action_ids,
         ));
+        use BattleEvent::*;
         Ok(Opening {
             action_profiles,
             input: s,
@@ -1418,23 +1380,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             element_profiles,
             form_actions,
             phase_actions: (!phase_actions.is_empty()).then(|| Arc::new(phase_actions)),
+            track_segments: modifier_index.has_hit_healing
+                || modifier_index.target_attack_damage
+                || listeners.observes_any([
+                    BeforeGroupHit,
+                    AfterBeingAttacked,
+                    UnitAttacked,
+                    AfterFrontCharacterAttacked,
+                    AfterFrontTargetAttacked,
+                ]),
             modifier_index,
-            tracked_group_marks: group_marks,
-            track_segments: has_hit_healing
-                || target_attack_damage
-                || [
-                    BattleEvent::BeforeGroupHit,
-                    BattleEvent::AfterBeingAttacked,
-                    BattleEvent::UnitAttacked,
-                    BattleEvent::AfterFrontCharacterAttacked,
-                    BattleEvent::AfterFrontTargetAttacked,
-                ]
-                .into_iter()
-                .any(|event| listeners.observes(event)),
             listeners,
-            has_team_hp_conversion,
-            has_hit_healing,
-            has_slow_crit,
         })
     }
 
@@ -1460,8 +1416,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Self {
             bonus_mask,
             builtin_keys: crate::variables::BuiltinKeys::shared(),
-            has_hit_healing: opening.has_hit_healing,
-            has_slow_crit: opening.has_slow_crit,
             input: s,
             element_profiles: opening.element_profiles,
             #[cfg(feature = "diagnostics")]
@@ -1505,9 +1459,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             effect_depth: 0,
             attribute_peaks: Vec::new(),
             speed_targets: Vec::new(),
-            has_team_hp_conversion: opening.has_team_hp_conversion,
             hp_inheritance: Vec::new(),
-            tracked_group_marks: opening.tracked_group_marks,
             modifier_index: opening.modifier_index,
             status_links: Vec::new(),
             pending_mirrors: Vec::new(),
@@ -1562,8 +1514,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             modifier_snapshot: None,
 
             attack_type_aliases: Vec::new(),
-            has_normal_turn_start_end: listeners.observes(BattleEvent::NormalTurnStartEnd),
-            has_death_rattle: listeners.observes(BattleEvent::DeathRattle),
             listeners,
             dynamic_scopes: Default::default(),
         }

@@ -32,6 +32,13 @@ pub(super) struct ModifierIndex<'a> {
     pub(super) promotion: Option<ModifierId>,
     pub(super) designation: Option<ModifierId>,
     pub(super) emanator: Option<ModifierId>,
+    /// 即使没有角色监听器，受击治疗也需要记录整次攻击的受击者。
+    pub has_hit_healing: bool,
+    pub has_team_hp_conversion: bool,
+    pub has_slow_crit: bool,
+    pub target_attack_damage: bool,
+    /// 命中瞬间记录的修饰器，供攻击结束时查询。
+    pub group_marks: Vec<ModifierId>,
     breaks: [ModifierId; 7],
     bound: Arc<HashMap<Declaration<'a>, Option<ModifierId>>>,
     entries: Arc<[Entry<'a>]>,
@@ -71,6 +78,11 @@ impl<'a> ModifierIndex<'a> {
         let lookup = |name: &str| Self::lookup(&entries, name);
         let star = rules.finale.as_ref();
         Self {
+            has_hit_healing: false,
+            has_team_hp_conversion: false,
+            has_slow_crit: false,
+            target_attack_damage: false,
+            group_marks: Vec::new(),
             bound: Arc::default(),
             implants: Arc::default(),
             promotion: star

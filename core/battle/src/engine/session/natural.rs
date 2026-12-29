@@ -34,19 +34,19 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.state.opening_turn = Some(actor);
         }
         self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;
+        let end = BattleEvent::NormalTurnStartEnd;
         let mut frozen = false;
         if summon.is_none() {
             self.state.control_turn_start(actor)?;
-            if self.state.has_normal_turn_start_end {
+            if self.state.listeners.observes(end) {
                 self.state.tick_healing(actor)?;
                 self.state.resolve_dots(actor, None)?;
                 frozen = self.state.tick_breaks(actor)?;
             }
         }
         self.state.opening_turn = None;
-        if self.state.has_normal_turn_start_end {
-            self.state
-                .dispatch_turn(BattleEvent::NormalTurnStartEnd, axis)?;
+        if self.state.listeners.observes(end) {
+            self.state.dispatch_turn(end, axis)?;
         }
 
         if !self.settle_turn_start(actor, cancel)? || frozen || !self.state.can_act(actor) {

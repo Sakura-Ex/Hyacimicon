@@ -694,7 +694,6 @@ impl<F: DamageFormula> State<'_, F> {
             ticked: false,
             serial,
         }));
-        self.has_normal_turn_start_end = true;
         self.listeners
             .register(listeners::Subscription::ModifierClock(
                 BattleEvent::NormalTurnStartEnd,

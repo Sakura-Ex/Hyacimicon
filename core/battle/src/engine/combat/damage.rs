@@ -499,7 +499,7 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     None
                 };
-                if self.has_slow_crit
+                if self.modifier_index.has_slow_crit
                     && can_crit
                     && matches!(
                         direct_action,
@@ -791,8 +791,9 @@ impl<F: DamageFormula> State<'_, F> {
             self.attack.group_primary_hit = Some(victim);
             self.attack.original_hit |= self.attack.original_target == Some(victim);
         }
-        if (self.listeners.observes(BattleEvent::AfterAttack)
-            || self.listeners.observes(BattleEvent::AttackCompleted))
+        if self
+            .listeners
+            .observes_any([BattleEvent::AfterAttack, BattleEvent::AttackCompleted])
             && self.attack.finished_len.is_none()
             && self.units[actor].ally
             && !self.is_opening_event(actor)
@@ -800,7 +801,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             for m in &self.units[victim].modifiers.instances {
                 let id = m.state.id;
-                if self.tracked_group_marks.contains(&id) {
+                if self.modifier_index.group_marks.contains(&id) {
                     let kind = self.classify_hit(actor.into(), self.hit_attack_type(actor));
                     let follow_up = kind.is_follow_up();
                     let regular = kind.matches(AttackType::Ultimate)
