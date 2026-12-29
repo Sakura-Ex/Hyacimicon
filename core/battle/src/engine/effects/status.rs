@@ -459,14 +459,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err(format!("expected a permanent stacking mark: {id}"));
         }
         let enemies = self.targets(actor, action, Target::AllEnemies)?;
-        let stacks = |i: UnitId| {
-            self.units[i]
-                .modifiers
-                .instances
-                .iter()
-                .find(|m| m.matches_unshared(key, Some(actor)))
-                .map(|m| m.state.stacks)
-        };
+        let stacks = |i: UnitId| self.units[i].modifiers.stacks_from(key, actor);
         let mut holders: Vec<_> = enemies
             .filter_map(|i| stacks(i).map(|count| (i, count)))
             .collect();
@@ -476,7 +469,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .then_with(|| self.units[b].hp.total_cmp(&self.units[a].hp))
         });
         let remove = |state: &mut Self, holder| {
-            state.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::One(holder))
+            state.remove_modifier_from_targets(
+                actor,
+                key,
+                Some(actor),
+                None,
+                Targets::from_iter(holder),
+            )
         };
         let mut counts: Vec<_> = holders.iter().map(|&(_, count)| count).collect();
         if from_exit {
@@ -499,15 +498,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
                 remove(state, Some(i))?;
-                state.add_modifier(
-                    actor,
-                    action,
-                    key,
-                    &Expression::Constant {
-                        value: f64::from(count),
-                    },
-                    Target::ContextTarget,
-                )
+                let stacks = Expression::Constant {
+                    value: f64::from(count),
+                };
+                state.add_modifier(actor, action, key, &stacks, Target::ContextTarget)
             })?;
         }
         Ok(())
@@ -569,7 +563,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             Removal::LocalSerial(instance.serial),
             None,
-            Targets::One(Some(from)),
+            Targets::one(from),
         )?;
         let displaced = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
         #[cfg(feature = "diagnostics")]
@@ -618,14 +612,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let recipients =
             match target {
                 Target::EnemyAuraRecipients => self.enemy_field(actor, true),
-                Target::SelfUnit if self.pending_responder(actor) => Targets::One(Some(actor)),
+                Target::SelfUnit if self.pending_responder(actor) => Targets::one(actor),
                 // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
                 Target::EventTarget
                     if event_target.is_some_and(|i| self.pending_phases.contains(&i)) =>
                 {
-                    Targets::One(event_target)
+                    Targets::from_iter(event_target)
                 }
-                Target::DefeatedSelf => Targets::One(event_target.filter(|&i| {
+                Target::DefeatedSelf => Targets::from_iter(event_target.filter(|&i| {
                     i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero
                 })),
                 Target::ParticipantRoster => self.participant_ids().collect(),
@@ -665,7 +659,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             Removal::LocalSerial(serial),
             summon,
-            Targets::One(Some(recipient)),
+            Targets::one(recipient),
         )?;
         Ok(Some(displaced))
     }
@@ -790,7 +784,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn remove_dots(&mut self, actor: UnitId, recipient: UnitId) -> Result<(), String> {
-        self.remove_instances(actor, Removal::Dots, None, Targets::One(Some(recipient)))
+        self.remove_instances(actor, Removal::Dots, None, Targets::one(recipient))
     }
 
     /// 先清除整组保护，再按持有者顺序结算回能和移除通知，保留回调重施的新实例。

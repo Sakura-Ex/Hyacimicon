@@ -18,7 +18,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut targets = match target {
             // 退场回调仍可清理已死亡实例上的变量。
             Target::EventTarget if event_target.is_some_and(|i| !self.units[i].alive()) => {
-                Targets::One(event_target)
+                Targets::from_iter(event_target)
             }
             // 清理标记时仍能访问刚耗尽一条生命、尚未结算下一阶段的同一敌人。
             Target::EnemyField => self.enemy_field(actor, true),
@@ -64,7 +64,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<Targets, String> {
         if target == Target::SelfUnit && self.pending_responder(actor) {
-            return Ok(Targets::One(Some(actor)));
+            return Ok(Targets::one(actor));
         }
         self.state_targets(actor, action, target)
     }

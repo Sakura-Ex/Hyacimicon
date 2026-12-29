@@ -170,7 +170,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     key,
                     Some(owner),
                     None,
-                    Targets::One(Some(holder)),
+                    Targets::one(holder),
                 )?;
             }
         }

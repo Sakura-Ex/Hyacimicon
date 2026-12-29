@@ -270,7 +270,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         for &(id, source) in &selected {
-            let targets = Targets::One(Some(recipient));
+            let targets = Targets::one(recipient);
             self.remove_modifier_from_targets(actor, id, source, summon, targets)?;
         }
         self.sync_speeds()

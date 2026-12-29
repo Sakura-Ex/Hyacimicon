@@ -522,7 +522,7 @@ impl<F: DamageFormula> State<'_, F> {
                         && matches!(m.healing_trigger(), Some(LimitedHit { remaining: 0, .. }))
                 })
             {
-                let targets = Targets::One(Some(recipient));
+                let targets = Targets::one(recipient);
                 self.remove_modifier_from_targets(actor, id, Some(actor), None, targets)?;
             }
         }

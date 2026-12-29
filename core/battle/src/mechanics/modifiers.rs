@@ -795,7 +795,7 @@ impl<'a> ModifierInstance<'a> {
         self.state.id == id && self.state.source == source
     }
 
-    pub(crate) fn matches_unshared(&self, id: ModifierId, source: Option<UnitId>) -> bool {
+    fn matches_unshared(&self, id: ModifierId, source: Option<UnitId>) -> bool {
         self.state.id == id && !self.shared() && source.is_none_or(|s| self.state.source == s)
     }
 
@@ -1430,10 +1430,16 @@ impl<'a> ModifierBook<'a> {
             .find(|m| m.link.is_none() && m.definition.stack_mode == StackMode::ReplaceGroup(group))
     }
 
-    pub(crate) fn has_source(&self, id: ModifierId, source: UnitId) -> bool {
+    /// 读取指定来源首个非共享实例的层数。无实例与已有零层实例分别处理。
+    pub(crate) fn stacks_from(&self, id: ModifierId, source: UnitId) -> Option<u32> {
         self.instances
             .iter()
-            .any(|m| m.matches_unshared(id, Some(source)))
+            .find(|m| m.matches_unshared(id, Some(source)))
+            .map(|m| m.state.stacks)
+    }
+
+    pub(crate) fn has_source(&self, id: ModifierId, source: UnitId) -> bool {
+        self.stacks_from(id, source).is_some()
     }
 
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。

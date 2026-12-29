@@ -435,15 +435,10 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
             }
             ModifierStacks { target, ref id } => {
                 let recipient = self.expression_target(owner, target)?;
-                let unit = &self.units[recipient];
-                let Some(id) = self.modifier_index.resolve(id) else {
-                    return Ok(0.);
-                };
-                unit.modifiers
-                    .instances
-                    .iter()
-                    .find(|m| m.matches_unshared(id, Some(owner)))
-                    .map_or(0., |m| f64::from(m.state.stacks))
+                self.modifier_index
+                    .resolve(id)
+                    .and_then(|id| self.units[recipient].modifiers.stacks_from(id, owner))
+                    .map_or(0., f64::from)
             }
             TargetMaxUltimateResource { target } | TargetUltimateResource { target } => {
                 let id = self.expression_target(owner, target)?;

@@ -307,7 +307,7 @@ impl<F: DamageFormula> State<'_, F> {
                             key,
                             Some(source),
                             None,
-                            Targets::One(Some(unit)),
+                            Targets::one(unit),
                         )?;
                     }
                 }

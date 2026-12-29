@@ -18,17 +18,14 @@ impl From<NoPrimary> for String {
 }
 
 /// 效果执行前固定名单和顺序。单目标直接取出，前后台各四人时在栈上迭代。
-pub(in crate::engine) enum Targets {
-    One(Option<UnitId>),
-    Group {
-        ids: Entries<UnitId, 8>,
-        next: usize,
-    },
+pub(in crate::engine) struct Targets {
+    ids: Entries<UnitId, 8>,
+    next: usize,
 }
 
 impl FromIterator<UnitId> for Targets {
     fn from_iter<I: IntoIterator<Item = UnitId>>(values: I) -> Self {
-        Self::Group {
+        Self {
             ids: values.into_iter().collect(),
             next: 0,
         }
@@ -36,11 +33,12 @@ impl FromIterator<UnitId> for Targets {
 }
 
 impl Targets {
+    pub(in crate::engine) fn one(target: UnitId) -> Self {
+        Self::from_iter([target])
+    }
+
     pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [UnitId] {
-        match self {
-            Self::One(index) => index.as_mut_slice(),
-            Self::Group { ids, next } => &mut ids.as_mut_slice()[*next..],
-        }
+        &mut self.ids.as_mut_slice()[self.next..]
     }
 }
 
@@ -49,14 +47,9 @@ impl Iterator for Targets {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::One(index) => index.take(),
-            Self::Group { ids, next } => {
-                let id = *ids.as_slice().get(*next)?;
-                *next += 1;
-                Some(id)
-            }
-        }
+        let id = *self.ids.as_slice().get(self.next)?;
+        self.next += 1;
+        Some(id)
     }
 }
 
@@ -313,7 +306,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .unit_binding(actor, target, Some("effect"))?
                 .filter(|&i| self.units[i].alive()),
         };
-        Ok(Targets::One(selected))
+        Ok(Targets::from_iter(selected))
     }
 
     pub(super) fn by_formation(&self, candidates: impl Iterator<Item = UnitId>) -> Targets {

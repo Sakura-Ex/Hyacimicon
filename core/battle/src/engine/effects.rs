@@ -444,7 +444,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.units[actor].pending_zero
             && self.event.target == Some(actor)
         {
-            return Ok(Targets::One(Some(actor)));
+            return Ok(Targets::one(actor));
         }
         self.targets_with_away_self(actor, action, target)
     }
@@ -456,7 +456,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<Targets, String> {
         if target == Target::SelfUnit && self.away_during_form(actor) {
-            return Ok(Targets::One(Some(actor)));
+            return Ok(Targets::one(actor));
         }
         self.targets(actor, action, target)
     }
@@ -821,7 +821,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 chance.validate()?;
                 let pending = self.pending_chance_target(actor, target);
                 let recipients = match pending {
-                    Some(i) => Targets::One(Some(i)),
+                    Some(i) => Targets::one(i),
                     None => self.targets(actor, action, target)?,
                 };
                 self.for_each_active(
@@ -1776,7 +1776,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 ) && matches!(self.reaction, Some(Reaction::DeathRattle { recipient, .. }) if recipient == actor)
                 {
-                    Targets::One(Some(actor))
+                    Targets::one(actor)
                 } else {
                     self.state_targets(actor, action, target)?
                 };

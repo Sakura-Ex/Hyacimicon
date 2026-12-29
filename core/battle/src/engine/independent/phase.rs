@@ -112,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             let revision = self.independents.phases[i].revision;
             self.effect_step(true, |state| {
-                state.remove_modifier_from_targets(u, key, source, None, Targets::One(Some(u)))
+                state.remove_modifier_from_targets(u, key, source, None, Targets::one(u))
             })?;
             // 独立叠层等模式先移除再写入。移除回调可能切换阶段或清空进度。
             let phase = &self.independents.phases[i];

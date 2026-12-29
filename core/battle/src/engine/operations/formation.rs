@@ -296,7 +296,7 @@ impl<F: DamageFormula> State<'_, F> {
             let best = self
                 .target_query(actor, pending)
                 .best_blast(scoring, None, None, false)?;
-            return Ok((Targets::One(best.map(|(i, _)| i)), frame));
+            return Ok((Targets::from_iter(best.map(|(i, _)| i)), frame));
         }
         // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
         let ranked = matches!(
@@ -354,7 +354,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             if tied == 0 {
-                return Ok((Targets::One(ids.first().copied()), frame));
+                return Ok((Targets::from_iter(ids.first().copied()), frame));
             }
             &mut ids[..tied]
         } else {
@@ -482,7 +482,7 @@ impl<F: DamageFormula> State<'_, F> {
         let center = frame.primary;
         let ally_blast = matches!(q.area, A::AllyBlast(_) | A::ContextAllyBlast);
         if ally_blast && !center.is_some_and(|i| query.selectable(i)) {
-            return Ok(Targets::One(None));
+            return Ok(Targets::from_iter([]));
         }
         let centered = ally_blast || matches!(q.area, A::Blast | A::ContextBlast);
         let direct = matches!(q.area, A::Slot { .. });
@@ -542,7 +542,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let pool = pool.as_mut_slice();
         if pool.len() <= 1 {
-            return Ok(Targets::One(pool.first().map(|c| c.id)));
+            return Ok(Targets::from_iter(pool.first().map(|c| c.id)));
         }
         let n = limit.min(pool.len());
         if !bounded {
@@ -588,10 +588,10 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Targets, String> {
         let mut len = ids.len();
         if len == 0 {
-            return Ok(Targets::One(None));
+            return Ok(Targets::from_iter([]));
         }
         if q.order == TargetOrder::WeightedScore {
-            return Ok(Targets::One(Some(self.draw_by_score(actor, action, ids)?)));
+            return Ok(Targets::one(self.draw_by_score(actor, action, ids)?));
         }
         let count = q.count.map_or(len, usize::from);
         let draws = if q.repeat { count } else { count.min(len) };
@@ -674,11 +674,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
         self.best_center(forced, None, rule.prefer_lowest_hp, |ids, i, lowest| {
             let unit = &state.units[i];
             let neighbors = state.neighbor_count(ids, i);
-            let stacks = unit
-                .modifiers
-                .instances_from(Some(actor))
-                .find(|m| m.state.id == key && !m.shared())
-                .map_or(0., |m| f64::from(m.state.stacks));
+            let stacks = unit.modifiers.stacks_from(key, actor).map_or(0., f64::from);
             let mut strength = rule.strength[state.enemy_rank(i)];
             if stacks == 0. {
                 strength *= f64::from(unmarked.unwrap_or(100)) / 100.;
