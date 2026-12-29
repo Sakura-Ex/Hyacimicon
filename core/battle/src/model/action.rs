@@ -206,9 +206,22 @@ impl ModifierVariable {
         }
     }
 
-    /// 在效果执行者的上下文中计算新值，成功后写入该实例。
+    /// 在效果执行者的上下文中求值一次，在唯一匹配的实例中定义或覆盖该键。
+    /// 首次累加直接写入增量时，用 `read_or(0.)` 与增量组成 [`Expression::Add`]。
+    /// 仅更新已有键时用 [`Self::set_if_defined`]。实例变量和单位同名变量各自存储。
     pub fn set(&self, value: Expression) -> Effect {
         Effect::SetModifierDynamicValue {
+            variable: self.clone(),
+            value,
+        }
+    }
+
+    /// 先定位唯一实例。键存在时在执行者上下文中求值一次并覆盖，已有零值也参与更新。
+    ///
+    /// 缺键时跳过求值和写入。空键、实例缺失或不唯一、表达式求值失败均返回错误，保留原值。
+    /// 允许首次定义时用 [`Self::set`]。两种写入都不触发单位持久变量的变化通知。
+    pub fn set_if_defined(&self, value: Expression) -> Effect {
+        Effect::SetModifierDynamicValueIfDefined {
             variable: self.clone(),
             value,
         }
@@ -1176,9 +1189,16 @@ pub enum Effect {
         /// 在执行者的上下文中求值一次。
         value: Expression,
     },
+    /// 按 [`ModifierVariable::set_if_defined`] 更新唯一匹配实例中已有的键。
+    SetModifierDynamicValueIfDefined {
+        /// 来源和持有者均相对效果执行者解析。
+        variable: ModifierVariable,
+        /// 仅当键存在时在执行者的上下文中求值。
+        value: Expression,
+    },
     /// 按接收者的变量环境计算并按共享键写入持久变量。
     SetDynamicValue {
-        /// 单位或临时作用域中的变量键。
+        /// 接收者的持久变量键。
         key: ValueKey,
         /// 要写入、计算或应用的数值。
         value: Expression,

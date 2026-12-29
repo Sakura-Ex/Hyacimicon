@@ -169,7 +169,9 @@ impl<'a, 'i> References<'a, 'i> {
             Event {
                 field: EventValue::TargetAttackDamage,
             } => self.index.target_attack_damage = true,
-            ModifierStacks { id, .. } => self.modifiers.push((id, false)),
+            ModifierStacks { id, .. } | ModifierAggregate { id, .. } => {
+                self.modifiers.push((id, false))
+            }
             ModifierDynamicValue { variable, .. } => self.modifiers.push((&variable.id, false)),
             Add { left, right }
             | Subtract { left, right }
@@ -248,6 +250,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | SetLocalVariable { value, .. }
                 | SetDynamicValue { value, .. }
                 | SetModifierDynamicValue { value, .. }
+                | SetModifierDynamicValueIfDefined { value, .. }
                 | RegenerateEnergy { amount: value, .. }
                 | UltimateResource { amount: value, .. }
                 | SkillPoints { amount: value, .. }
@@ -341,7 +344,8 @@ impl<'a, 'i> References<'a, 'i> {
                 | AdvanceWithSummons {
                     after: Some(id), ..
                 } => self.modifiers.push((id, true)),
-                SetModifierDynamicValue { variable, .. } => {
+                SetModifierDynamicValue { variable, .. }
+                | SetModifierDynamicValueIfDefined { variable, .. } => {
                     self.modifiers.push((&variable.id, false))
                 }
                 AddModifierStacks { id, .. }

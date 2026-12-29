@@ -105,3 +105,113 @@ fn pursuit_floor_and_weakness_weight_clamp_keep_boundary_behavior() {
         close(expr.evaluate(&|_| None).unwrap(), expected);
     }
 }
+
+#[test]
+fn bounded_add_rereads_dynamic_limits_and_notifies_only_on_final_changes() {
+    let owner = UnitId(0);
+    let read = |key: &str| Expression::Variable { key: key.into() };
+    let write = |key: &str, value| Effect::SetDynamicValue {
+        key: key.into(),
+        value,
+        target: Target::SelfUnit,
+    };
+    let sum = Expression::Add {
+        left: read("balance").into(),
+        right: read("step").into(),
+    };
+    let bounded = write(
+        "balance",
+        Expression::Minimum {
+            left: Expression::Maximum {
+                left: sum.into(),
+                right: read("floor").into(),
+            }
+            .into(),
+            right: read("ceiling").into(),
+        },
+    );
+    let mut s = scenario(vec![unit(owner, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(
+            owner,
+            "balance",
+            vec![
+                Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 1.,
+                },
+                write(
+                    "delta",
+                    Expression::Event {
+                        field: EventValue::DynamicValueDelta,
+                    },
+                ),
+            ],
+        ));
+    s.allies[0].actions[0].effects = vec![
+        write("balance", number(0.)),
+        write("step", number(8.)),
+        write("floor", number(-4.)),
+        write("ceiling", number(5.)),
+        bounded.clone(),
+        bounded.clone(),
+        write("first", read("balance")),
+        write("floor", number(0.)),
+        write("step", number(-9.)),
+        bounded.clone(),
+        write("second", read("balance")),
+        write("ceiling", number(2.)),
+        write("step", number(3.)),
+        bounded,
+    ];
+    let result = simulate(&s, 7, false).unwrap();
+    let unit = state(&result, owner);
+    close(unit.energy, 3.);
+    for (key, expected) in [
+        ("first", 5.),
+        ("second", 0.),
+        ("balance", 2.),
+        ("delta", 2.),
+    ] {
+        close(unit.dynamic_values[&key.into()], expected);
+    }
+}
+
+#[test]
+fn one_sided_bounds_use_the_current_frame_and_require_the_declared_limit() {
+    use battle_core::{dynamic_scope::DynamicScope::Ability, variables::VariableId};
+    let id = VariableId::new(0);
+    let sum = Expression::Add {
+        left: Expression::ScopedVariable { scope: Ability, id }.into(),
+        right: number(-4.).into(),
+    };
+    let upper = Expression::Minimum {
+        left: sum.clone().into(),
+        right: number(0.).into(),
+    };
+    let lower = Expression::Maximum {
+        left: sum.into(),
+        right: Expression::Variable {
+            key: "floor".into(),
+        }
+        .into(),
+    };
+    let frame = |value| move |scope, slot| (scope == Ability && slot == id).then_some(value);
+    close(
+        upper.evaluate_with_scopes(&|_| None, &frame(1.)).unwrap(),
+        -3.,
+    );
+    close(
+        lower
+            .evaluate_with_scopes(&|_| Some(0.), &frame(6.))
+            .unwrap(),
+        2.,
+    );
+    assert_eq!(
+        lower
+            .evaluate_with_scopes(&|_| None, &frame(1.))
+            .unwrap_err(),
+        "unresolved dynamic key floor"
+    );
+}
