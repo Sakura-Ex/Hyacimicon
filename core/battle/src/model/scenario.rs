@@ -376,6 +376,45 @@ pub struct EnemyPhase {
     pub clear_modifiers: bool,
 }
 
+/// 在脚本指定的挂载、解除时点执行的任务。按名称登记在 [`Mechanics::ability_lifecycles`]。
+///
+/// 对照 TurnBasedGameData 4.8.0（`dde48a738`）的 `OnAdd`、`OnRemove`、
+/// `OwnerEntityAddAbility` 和 `OwnerEntityRemoveAbility`，采用以下模拟约定。
+/// [`Effect::AddAbility`] 先登记再初始化，[`Effect::RemoveAbility`] 先撤销再清理。
+/// 同一运行实例同名能力至多一份。任务可同步移除自身或重新挂载，外层返回时保留内层结果。
+/// 初始化、清理和 [`Effect::WithAttachedAbility`] 的非空任务共用 16 层同步嵌套上限。
+/// 这是模拟器的栈保护。超出上限时返回错误，顺序执行的任务各自释放额度。
+/// 重召取得新实例号，分叉复制当时的挂载和参数。施放、状态移除和原位换阶段沿用当前记录。
+/// 自动挂载与撤销时点、重复添加的替换规则仍待核实，由装配方在已确认的位置显式调用。
+///
+/// 两组任务都以持有者为 [`Target::SelfUnit`]，沿用调用处的事件、选人上下文和动作来源。
+/// 挂载和解除要求名称已登记、持有者能解析为单个实例，否则执行到该任务时报错。
+/// 每次进入都用挂载参数初始化独立的 [`crate::dynamic_scope::DynamicScope::Ability`] 帧。
+/// 跨次修改请写入持久变量。子任务失败时保留已经发生的变化，修正场景后重新模拟。
+///
+/// ```
+/// use battle_core::model::{AbilityLifecycle, Action, Effect, Mechanics, Target};
+/// let mut rules = Mechanics::default();
+/// let target = Target::SelfUnit;
+/// rules.ability_lifecycles.insert("relay".into(), AbilityLifecycle {
+///     on_add: vec![Effect::Energy { target, amount: 2. }],
+///     on_remove: vec![Effect::Energy { target, amount: 1. }],
+/// });
+/// let add = Effect::AddAbility { target, id: "relay".into(), variables: vec![] };
+/// let remove = Effect::RemoveAbility { target, id: "relay".into() };
+/// let pulse = Action::insert_effects("pulse", vec![add.clone(), add, remove]);
+/// assert_eq!(pulse.effects.len(), 3); // 两次挂载请求，初始化与清理各执行一次。
+/// ```
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
+pub struct AbilityLifecycle {
+    /// 从未挂载变为已挂载时，按顺序执行一次。
+    pub on_add: Vec<Effect>,
+    /// 从已挂载变为未挂载时，按顺序执行一次。
+    pub on_remove: Vec<Effect>,
+}
+
 type GainEffects = fn(&dyn Values, f64, f64) -> Vec<Effect>;
 
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
@@ -603,6 +642,10 @@ define_mechanics! {
         pub modifier_weaknesses: BTreeMap<String, Vec<Element>>,
         /// 按单位 ID 关联的七元素面板。
         pub element_profiles: BTreeMap<UnitId, ElementProfile>,
+        /// 按场景内非空名称登记能力任务。同名异义的来源须分配不同名称。
+        /// 登记后由 [`Effect::AddAbility`] 选择实际持有者，初始均未挂载。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub ability_lifecycles: BTreeMap<String, AbilityLifecycle>,
         /// 本场共用的属性状态规则，按状态 ID 关联。
         pub modifier_definitions: BTreeMap<String, crate::modifiers::ModifierDefinition>,
         /// 按状态 ID 选择免疫、命中与驱散规则。

@@ -1005,6 +1005,11 @@ pub(super) struct State<'a, F> {
     pub(super) controlled_opening_pending: bool,
     /// 名字指向入场实例编号。预留单位重召时会取得新的编号。
     pub(super) named_targets: BTreeMap<crate::variables::ValueKey, UnitId>,
+    /// 按运行实例和场景声明名保存挂载时的参数。重召使用新实例号。
+    pub(super) attached_abilities:
+        BTreeMap<(UnitId, &'a str), Vec<(crate::variables::VariableId, f64)>>,
+    /// 正在同步执行的能力任务层数。按名引用形成的环独立计数。
+    pub(super) ability_depth: u8,
     pub(super) target_context: TargetContext,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
@@ -1492,6 +1497,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             bound_target: None,
             controlled_opening_pending: false,
             named_targets: BTreeMap::new(),
+            attached_abilities: BTreeMap::new(),
+            ability_depth: 0,
             target_context: Default::default(),
             attack_serial: 0,
             action_targets: Vec::new(),

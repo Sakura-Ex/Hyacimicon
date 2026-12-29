@@ -74,6 +74,13 @@ impl<'a, 'i> References<'a, 'i> {
         for event in &m.scheduled_events {
             refs.effects(&event.effects);
         }
+        for (id, ability) in &m.ability_lifecycles {
+            if id.trim().is_empty() {
+                return Err("empty ability lifecycle name".into());
+            }
+            refs.effects(&ability.on_add);
+            refs.effects(&ability.on_remove);
+        }
         for action in m.control_actions.values() {
             refs.effects(&action.effects);
         }
@@ -290,6 +297,11 @@ impl<'a, 'i> References<'a, 'i> {
                     cost: HpCost::Amount { value },
                     ..
                 } => self.expression(value),
+                AddAbility { variables, .. } => {
+                    for (_, value) in variables {
+                        self.expression(value);
+                    }
+                }
                 ApplyModifier {
                     stacks, options, ..
                 } => {

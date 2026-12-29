@@ -785,6 +785,37 @@ pub enum Effect {
         duration_av: f64,
     },
 
+    /// 给单个已绑定的单位挂载 [`AbilityLifecycle`]。首次挂载时以调用者身份依次求值，
+    /// 保存参数并执行初始化。重复挂载保留原参数，跳过求值和初始化。
+    AddAbility {
+        /// [`Mechanics::ability_lifecycles`] 中的名称。
+        id: String,
+        /// 明确的持有者，例如自身、事件目标或逐人选中的当前目标。
+        target: Target,
+        /// 能力帧的初始槽值。每个槽号只能指定一次，未提供的槽保持未赋值。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Vec::is_empty")
+        )]
+        variables: Vec<(crate::variables::VariableId, Expression)>,
+    },
+    /// 解除单个已绑定单位的能力并执行 [`AbilityLifecycle::on_remove`]。
+    /// 可以清理退场事件指向的原实例。已解除时跳过。
+    RemoveAbility {
+        /// 与挂载时相同的能力名称。
+        id: String,
+        /// 要解除能力的持有者。
+        target: Target,
+    },
+    /// 执行者仍挂载此能力时，用挂载参数建立独立能力帧并执行子任务。
+    /// 适用于另行触发的动作和回调，每次进入按当前挂载检查一次。
+    /// 本次调用需要覆盖挂载参数时，在子任务开头用 [`Self::SetScopedDynamicValue`] 写入。
+    WithAttachedAbility {
+        /// 要读取的能力名称。
+        id: String,
+        /// 沿用本次调用的目标和事件，退出时释放临时帧。
+        effects: Vec<Effect>,
+    },
     /// 为本次调用建立独立的临时变量帧，正常返回或报错时均移除该帧。
     WithDynamicScope {
         /// 临时变量所属调用范围。
@@ -2139,6 +2170,14 @@ pub enum Condition {
     HasOwnDot { target: Target },
     /// 当前施放的是所属单位登记的助战技。
     AssistSkill,
+    /// 单个绑定实例是否仍挂载指定能力。可用于插入请求的执行前复查。
+    /// 未挂载或事件缺少该单位时返回假。
+    HasAbility {
+        /// 挂载时使用的能力名称。
+        id: String,
+        /// 查询持有者的运行实例。
+        target: Target,
+    },
     /// 检查目标是否持有指定状态。选取全体敌人时，任一可选敌人持有即成立。
     HasModifier {
         /// 所属对象的稳定标识。
@@ -2410,6 +2449,7 @@ impl Effect {
             | DynamicChance { effects, .. }
             | Chance { effects, .. }
             | Limited { effects, .. }
+            | WithAttachedAbility { effects, .. }
             | WithDynamicScope { effects, .. }
             | AttackSegment { effects }
             | JointAttack { effects }

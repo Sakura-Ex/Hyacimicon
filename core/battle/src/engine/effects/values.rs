@@ -5,6 +5,38 @@ use crate::expression::Expression;
 use crate::variables::VariableId;
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 先遮蔽外层同名槽，再装入已经求值的参数。报错时也要恢复外层帧。
+    pub(super) fn apply_scoped_effects(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        scope: crate::dynamic_scope::DynamicScope,
+        variables: &[(VariableId, f64)],
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        self.dynamic_scopes.push(actor, scope);
+        trace!(
+            self,
+            &format!("{}_scope_enter", scope.name()),
+            actor,
+            actor,
+            action.label()
+        );
+        let result = variables
+            .iter()
+            .try_for_each(|&(id, value)| self.dynamic_scopes.set(actor, scope, id, value))
+            .and_then(|()| self.apply_effects(actor, action, effects));
+        self.dynamic_scopes.pop();
+        trace!(
+            self,
+            &format!("{}_scope_exit", scope.name()),
+            actor,
+            actor,
+            action.label()
+        );
+        result
+    }
+
     /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
     pub(super) fn set_dynamic_value(
         &mut self,
@@ -196,6 +228,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             OnBattleSide { target, ally } => self
                 .condition_binding(actor, target, "battle side")?
                 .is_some_and(|i| !self.is_opening_event(i) && self.units[i].ally == *ally),
+            HasAbility { id, target } => self
+                .condition_binding(actor, target, "ability owner")?
+                .is_some_and(|owner| self.attached_abilities.contains_key(&(owner, id.as_str()))),
             HasModifierFrom { id, target, source } => {
                 let source = self.condition_binding(actor, source, "modifier source")?;
                 let lookup = self.modifier_index.resolve(id).zip(source);
