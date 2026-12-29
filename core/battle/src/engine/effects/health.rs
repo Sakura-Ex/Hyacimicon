@@ -368,7 +368,32 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// 按救援者实时面板治疗濒死目标。直接定位归零实例，使其能在恢复可选前接受治疗。
+    /// 直接定位本次归零实例。同段承伤且仍在场的救援者也可施救。
+    fn rescue_recipient(&self, actor: UnitId) -> Result<Option<UnitId>, String> {
+        let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
+            return Err("rescue requires before_incapacitation".into());
+        };
+        let available =
+            actor == recipient || self.units[actor].alive() || self.pending_responder(actor);
+        Ok((self.units[recipient].pending_zero && available).then_some(recipient))
+    }
+
+    /// 先读取当前治疗和受疗属性。需要驱散时，等治疗回调结束再清除负面。
+    pub(super) fn prevent_death_heal_points(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        amount: &crate::expression::Expression,
+        dispel_after: bool,
+    ) -> Result<(), String> {
+        let Some(recipient) = self.rescue_recipient(actor)? else {
+            return Ok(());
+        };
+        let base = self.effect_value(actor, action, amount)?;
+        self.apply_rescue_heal(actor, action, recipient, base, dispel_after)
+    }
+
+    /// 按救援者实时面板治疗濒死目标。
     pub(super) fn prevent_death_by_healer(
         &mut self,
         actor: UnitId,
@@ -376,25 +401,14 @@ impl<F: DamageFormula> State<'_, F> {
         ratio: f64,
         flat: f64,
     ) -> Result<(), String> {
-        let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
-            return Err("rescue requires before_incapacitation".into());
-        };
-        let can_rescue = |state: &Self| {
-            state.units[recipient].pending_zero
-                // 同一段分摊中暂时归零的防护者仍能施救。离场或已结算死亡会失去资格。
-                && (actor == recipient
-                    || state.units[actor].alive()
-                    || state.pending_responder(actor))
-        };
-        if !can_rescue(self) {
+        let Some(recipient) = self.rescue_recipient(actor)? else {
             return Ok(());
-        }
+        };
         self.dispel_on_revival(recipient)?;
         // 驱散回调可能已救起目标，或让本次出手的忆灵退场。
-        if can_rescue(self) {
+        if self.rescue_recipient(actor)? == Some(recipient) {
             let base = self.scale(actor, Scale::MaxHp)? * ratio + flat;
-            let snapshot = self.capture_healing(actor, base)?;
-            self.apply_healing(actor, action, recipient, snapshot)?;
+            self.apply_rescue_heal(actor, action, recipient, base, false)?;
         }
         Ok(())
     }
@@ -429,9 +443,20 @@ impl<F: DamageFormula> State<'_, F> {
             self.dispel_on_revival(recipient)?;
         }
         let base = self.units[recipient].health.max_hp * fraction;
-        let snapshot = self.capture_healing(recipient, base)?;
-        self.apply_healing(recipient, action, recipient, snapshot)?;
-        if heal_first {
+        self.apply_rescue_heal(recipient, action, recipient, base, heal_first)
+    }
+
+    fn apply_rescue_heal(
+        &mut self,
+        healer: UnitId,
+        action: EffectOrigin<'_>,
+        recipient: UnitId,
+        base: f64,
+        dispel_after: bool,
+    ) -> Result<(), String> {
+        let snapshot = self.capture_healing(healer, base)?;
+        self.apply_healing(healer, action, recipient, snapshot)?;
+        if dispel_after {
             self.dispel_on_revival(recipient)?;
         }
         Ok(())

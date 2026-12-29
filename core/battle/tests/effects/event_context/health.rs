@@ -566,3 +566,97 @@ fn guard_and_change_distinguish_recovery_from_ordinary_healing() {
         close(state(&result, observer).energy, 40.);
     }
 }
+
+#[test]
+fn point_rescue_binds_the_healer_and_patient_before_optional_dispel() {
+    use battle_core::{mechanics::attributes::Attribute, modifiers::Property};
+    let patient = UnitId(0);
+    let ally = UnitId(1);
+    for (healer, dispel_after, expected) in [(patient, true, 160.), (ally, false, 180.)] {
+        let mut s = scene(vec![spend(
+            HpCost::Current { ratio: 1. },
+            0.,
+            Target::SelfUnit,
+        )]);
+        s.allies[0].initial_hp = 80.;
+        s.allies[1].stats.healing_bonus = 0.25;
+        // 合成负面让受疗加成增加 100%，用治疗量区分驱散顺序。
+        let wound = timed_status(
+            &mut s,
+            "wound",
+            StatusKind::Debuff,
+            3,
+            &[Property::Bonus(Attribute::IncomingHealingBonus)],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let save = Effect::PreventDeathHealPoints {
+            amount: if dispel_after {
+                Expression::Constant { value: 80. }
+            } else {
+                Expression::Event {
+                    field: EventValue::HpLoss,
+                }
+            },
+            dispel_after,
+        };
+        s.mechanics.triggers = vec![
+            hook(patient, BattleEvent::BattleStart, vec![wound]),
+            hook(
+                healer,
+                BattleEvent::BeforeIncapacitation,
+                vec![save.clone(), save],
+            ),
+            Trigger {
+                subject: Some(healer.into()),
+                ..hook(
+                    ally,
+                    BattleEvent::Heal,
+                    vec![
+                        reward(1.),
+                        record("actual", EventValue::EffectiveHealing),
+                        Effect::Energy {
+                            amount: 2.,
+                            target: Target::EventTarget,
+                        },
+                    ],
+                )
+            },
+            hook(ally, BattleEvent::ModifierRemoved, vec![reward(10.)]),
+        ];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, patient).hp, expected);
+        close(state(&r, patient).energy, 2.);
+        close(state(&r, ally).dynamic_values[&"actual".into()], expected);
+        close(state(&r, ally).energy, if dispel_after { 11. } else { 1. });
+    }
+}
+
+#[test]
+fn point_rescue_rejects_ordinary_actions_and_negative_healing() {
+    let save = |value| Effect::PreventDeathHealPoints {
+        amount: Expression::Constant { value },
+        dispel_after: false,
+    };
+    let error = simulate(&scene(vec![save(20.)]), 42).unwrap_err();
+    assert!(
+        error.contains("rescue requires before_incapacitation"),
+        "{error}"
+    );
+    let mut s = scene(vec![spend(
+        HpCost::Current { ratio: 1. },
+        0.,
+        Target::SelfUnit,
+    )]);
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::BeforeIncapacitation,
+        vec![save(-1.)],
+    ));
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(
+        error.contains("negative") && error.contains("base healing"),
+        "{error}"
+    );
+}

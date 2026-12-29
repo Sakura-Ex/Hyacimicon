@@ -90,6 +90,8 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 
 按 4.8 的模拟约定，主人生命归零、等待救援时，忆灵仍按声明判定主人归属。普通选人要求主人存活。`PreventDeathByHealer` 在驱散前后核对救援者和目标，已退场的忆灵不能继续救援。见[治疗来源、救援及溢出测试](../../../core/battle/tests/effects/event_context/health.rs)。救援归属已用合成场景验证，游戏内表现待实测。
 
+在 `BeforeIncapacitation` 回调中，`PreventDeathHealPoints` 按执行者的表达式计算基础点数，直接治疗本次归零的单位。治疗加成和 `Heal` 事件归执行者。`dispel_after` 开启时，治疗结算后清除可驱散负面，关闭时保留状态。同一回调内的后续救援会跳过已获救的目标。
+
 `Permission::ReceiveHealing` 受限时，统一治疗结算跳过本次回复、溢出转换和治疗事件。直接接收者和共享生命的实际持有者都要允许治疗。移除限制后，仍在生效的持续治疗从下一跳正常结算。
 
 状态名由装配者分配。需要在同一目标上跨来源互相覆盖时，将不同定义设为相同的 `StackMode::ReplaceGroup` 组号。免疫与概率检查成功后才移除旧实例，此后可通过 `Condition::HasModifierGroup` 检查该目标。同组替换和转移先写入新实例并同步共享镜像，再按最终上限截断各持有者的生命和好活，随后结算旧实例的满血回能和移除通知。回能监听器再次施加同组状态时，最后成功写入的本地实例生效。转移也遵守组互斥，接收者免疫时保留双方原状态，成功时沿用转入实例的层数、属性快照和剩余寿命。
