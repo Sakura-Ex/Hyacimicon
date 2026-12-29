@@ -42,6 +42,14 @@ pub(in crate::engine) struct TargetContext {
     pub(in crate::engine) frame: Option<TargetFrame>,
 }
 
+impl TargetContext {
+    pub(in crate::engine) fn resolve_opening(&mut self, opening: ControlledOpening) {
+        if let Some(frame) = &mut self.frame {
+            opening.resolve(frame);
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 动作主目标独立于各段的临时选人，分段暂停时保留动作自身的绑定。
     pub(in crate::engine) fn with_bound_target<T>(
@@ -61,8 +69,11 @@ impl<F: DamageFormula> State<'_, F> {
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let previous = std::mem::replace(&mut self.target_context, context);
+        // 后续目标可能来自首读之前固定的名单，嵌套子效果也可能先于外层读取。
+        self.target_context.resolve_opening(self.controlled_opening);
         let result = run(self);
         self.target_context = previous;
+        self.target_context.resolve_opening(self.controlled_opening);
         result
     }
 

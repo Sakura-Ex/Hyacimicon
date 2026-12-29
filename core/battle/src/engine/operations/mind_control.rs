@@ -343,9 +343,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.marked_enemy(actor, id).is_none() {
             return Ok(());
         }
-        self.controlled_opening_pending = true;
+        self.controlled_opening = state::ControlledOpening::Pending;
         let result = self.act_turn(actor, id, mode, None);
-        self.controlled_opening_pending = false;
+        self.controlled_opening = state::ControlledOpening::Closed;
         result
     }
 
@@ -359,7 +359,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let node = effect.semantics();
         if matches!(node, EffectSemantics::TurnSelection(_)) && self.action_caster() == Some(actor)
         {
-            self.controlled_opening_pending = false;
+            self.controlled_opening = state::ControlledOpening::Closed;
         } else if node.uses_primary_now() {
             self.bind_controlled_primary(actor, action)?;
         }

@@ -196,7 +196,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if !self.controlled_opening_pending || self.event_depth != 0 {
+        if !self.controlled_opening.pending() || self.event_depth != 0 {
             return Ok(());
         }
         // 联动分支首次读取主目标时，选敌仍使用原施放者的动作槽与嘲讽。
@@ -210,18 +210,16 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(());
         };
-        self.controlled_opening_pending = false;
+        self.controlled_opening = state::ControlledOpening::Closed;
         if self.bound_target.is_none() {
             self.bound_target = self.select_primary(caster, id, PrimaryBinding::FirstRead)?;
-            // 同一条件或表达式的后续项可以立即读取主目标。显式扩散中心沿用原格。
-            if let (Some(primary), Some(frame)) =
-                (self.bound_target, &mut self.target_context.frame)
-            {
-                if frame.primary.is_none() {
-                    frame.primary = Some(primary);
-                    frame.anchor = self.units[primary].position;
-                }
-            }
+        }
+        if let Some(primary) = self.bound_target {
+            self.controlled_opening = state::ControlledOpening::Bound {
+                primary,
+                anchor: self.units[primary].position,
+            };
+            self.target_context.resolve_opening(self.controlled_opening);
         }
         Ok(())
     }

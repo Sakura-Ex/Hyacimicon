@@ -194,6 +194,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> state::TargetFrame {
         state::TargetFrame {
             primary,
+            awaiting_opening: primary.is_none()
+                && self.controlled_opening.pending()
+                && self.event_depth == 0,
             from_primary: false,
             include_pending_death: false,
             anchor: primary.and_then(|i| self.units[i].position),
@@ -406,7 +409,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::WithAttachedAbility { .. }
                 | Effect::WithDynamicScope { .. }
         );
-        if self.controlled_opening_pending && self.event_depth == 0 {
+        if self.controlled_opening.pending() && self.event_depth == 0 {
             self.bind_controlled_opening(actor, action, effect)?;
         }
         self.script_step(actor, action, effect, affects_speed, |state| {

@@ -95,6 +95,58 @@ fn filter_and_children_measure_distance_from_the_first_draw() {
 }
 
 #[test]
+fn a_childs_first_read_binds_every_occurrence_and_its_enclosing_scope() {
+    let selection = TargetSelection::new(TargetSide::Opposing);
+    let read = Effect::Conditional {
+        condition: Condition::SameUnit {
+            left: Target::ContextTarget,
+            right: Target::AbilityTarget,
+        },
+        then_effects: vec![Effect::Energy {
+            target: Target::ContextTarget,
+            amount: 10.,
+        }],
+        else_effects: vec![],
+    };
+    let primary = Effect::DynamicEnergy {
+        target: Target::ContextTarget,
+        amount: Expression::TargetContext {
+            field: TargetContextField::IsPrimary,
+        },
+    };
+    let distance = Effect::DynamicEnergy {
+        target: Target::ContextTarget,
+        amount: Expression::TargetContext {
+            field: TargetContextField::Distance,
+        },
+    };
+    // 内层仅遍历施放者，在外层读取距离时仍须沿用内层触发的首次选敌。
+    let nested = Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Friendly),
+        effects: vec![read.clone()],
+    };
+    for effect in [
+        Effect::WithFilteredTargets {
+            selection,
+            condition: Condition::HasLivingEnemy,
+            effects: vec![read.clone(), primary.clone(), distance.clone()],
+            empty_effects: vec![],
+        },
+        Effect::WithTargets {
+            selection,
+            effects: vec![nested, distance, read, primary],
+        },
+    ] {
+        let s = controlled_strike(vec![effect]);
+        for (center, neighbor) in [(1, 2), (2, 1)] {
+            let report = run(&s, controlled_script(&[UnitId(center)]), 1).unwrap();
+            assert_eq!(report["units"][center]["energy"], 11.);
+            assert_eq!(report["units"][neighbor]["energy"], 1.);
+        }
+    }
+}
+
+#[test]
 fn health_expression_reads_the_taunt_before_damage() {
     let mut s = controlled_strike(vec![
         energy_from_hp(Target::AbilityTarget),

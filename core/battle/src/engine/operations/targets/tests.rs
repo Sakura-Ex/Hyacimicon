@@ -36,7 +36,7 @@ fn battle(scene: &Scenario) -> State<'_, StandardDamage> {
 
 fn controlled_opening(scene: &Scenario) -> State<'_, StandardDamage> {
     let mut state = battle(scene);
-    state.controlled_opening_pending = true;
+    state.controlled_opening = state::ControlledOpening::Pending;
     assert!(state
         .begin_action(
             ACTOR,

@@ -139,7 +139,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'s>,
     ) -> ValueContext<'s, 'a, F> {
-        if self.controlled_opening_pending && self.event_depth == 0 {
+        if self.controlled_opening.pending() && self.event_depth == 0 {
             ValueContext::Opening(self, actor, action)
         } else {
             ValueContext::Query(self)

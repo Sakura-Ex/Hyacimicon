@@ -382,17 +382,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             for (index, &(id, pos)) in candidates.iter().enumerate() {
                 let candidate = TargetOccurrence::at(id, area.frame, index + 1);
                 if candidate.apply(self, |s| {
-                    let keep = s.effect_values(actor, action).condition(actor, condition)?;
-                    // 首次绑定可能发生在落选者身上。退出候选上下文前为后续候选和子效果保留中心。
-                    if let Some(current) = s.target_context.frame {
-                        area.frame.primary = current.primary;
-                        area.frame.anchor = current.anchor;
-                    }
-                    Ok(keep)
+                    s.effect_values(actor, action).condition(actor, condition)
                 })? {
                     kept.push((id, pos));
                 }
             }
+            self.controlled_opening.resolve(&mut area.frame);
             self.ordered_group(order, &area, kept.iter().copied())?
         } else {
             let candidates = self.area_candidates(actor, &plan, &area)?;

@@ -236,10 +236,38 @@ impl AttackFrame {
     }
 }
 
+/// 受控普攻首次选敌时固定落点。此前创建的选人上下文共用该次选择和原格。
+#[derive(Clone, Copy)]
+pub(super) enum ControlledOpening {
+    Closed,
+    Pending,
+    Bound {
+        primary: UnitId,
+        anchor: Option<BattlePosition>,
+    },
+}
+
+impl ControlledOpening {
+    pub(super) fn pending(self) -> bool {
+        matches!(self, Self::Pending)
+    }
+
+    pub(super) fn resolve(self, frame: &mut TargetFrame) {
+        if frame.awaiting_opening && frame.primary.is_none() {
+            if let Self::Bound { primary, anchor } = self {
+                frame.primary = Some(primary);
+                frame.anchor = anchor;
+            }
+        }
+    }
+}
+
 /// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
 #[derive(Clone, Copy)]
 pub(super) struct TargetFrame {
     pub(super) primary: Option<UnitId>,
+    /// 只补全首读前尚未指定中心的帧，保留其他选区和回调自己的中心。
+    pub(super) awaiting_opening: bool,
     /// 当前选人以动作主目标为中心。遍历全体或随机选人即使落在同一单位也不继承。
     pub(super) from_primary: bool,
     /// 本次选区允许遍历仍在场的濒死单位，不改变伤害判定。
@@ -1001,8 +1029,8 @@ pub(super) struct State<'a, F> {
     pub(super) segment: Option<operations::Segment>,
     /// Action 入口绑定的技能目标。
     pub(super) bound_target: Option<UnitId>,
-    /// 受控普攻尚未使用主目标，也未到达选人点。
-    pub(super) controlled_opening_pending: bool,
+    /// 受控普攻的首段选人状态，离开首段后关闭。
+    pub(super) controlled_opening: ControlledOpening,
     /// 名字指向入场实例编号。预留单位重召时会取得新的编号。
     pub(super) named_targets: BTreeMap<crate::variables::ValueKey, UnitId>,
     /// 按运行实例和场景声明名保存挂载时的参数。重召使用新实例号。
@@ -1497,7 +1525,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             exhausted: false,
             segment: None,
             bound_target: None,
-            controlled_opening_pending: false,
+            controlled_opening: ControlledOpening::Closed,
             named_targets: BTreeMap::new(),
             attached_abilities: BTreeMap::new(),
             ability_depth: 0,

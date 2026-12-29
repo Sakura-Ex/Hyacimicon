@@ -804,7 +804,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(None);
         };
         // 搭档能出手后才为确定的首击选敌。条件和概率分支留到执行时绑定。
-        if self.controlled_opening_pending
+        if self.controlled_opening.pending()
             && effects
                 .first()
                 .is_some_and(|e| e.semantics().uses_primary_now())
@@ -813,7 +813,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let can_target = match self.bound_target {
             Some(target) => self.active_targets(executor).attack_target(target),
-            None => self.controlled_opening_pending,
+            None => self.controlled_opening.pending(),
         };
         if !can_target && ActionTargets::analyze(effects).enemy.primary {
             return Ok(None);
@@ -1496,7 +1496,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
             let available = if turn {
                 // 选人点即使因无人可选而跳过，也已离开受控首段。
-                self.controlled_opening_pending = false;
+                self.controlled_opening = state::ControlledOpening::Closed;
                 let available = if let Effect::SelectNextEnemy { target } = skill.effects[offset] {
                     TargetPlan::enemy(target, true)?;
                     can_select_enemy(self)
@@ -1648,7 +1648,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
         let defer_primary = mode == CastMode::UntargetedDeathRattle
-            || self.controlled_opening_pending
+            || self.controlled_opening.pending()
             || action.next_target_segment(0).is_some()
             || slot.is_some_and(|id| table.charge_sequence(id).is_some());
         let primary_target = if defer_primary {
