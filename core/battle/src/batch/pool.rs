@@ -1,6 +1,7 @@
 //! 常驻线程处理独立的战斗槽位，调用方持有会话和补位队列。
 use std::{
     cell::Cell,
+    iter::from_fn,
     panic::{self, AssertUnwindSafe},
     sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
@@ -46,10 +47,8 @@ impl BattlePool {
                     .name(format!("battle-{index}"))
                     .spawn(move || {
                         IN_WORKER.set(true);
-                        loop {
-                            // 离开接收锁后再运行任务，避免等待其他槽位。
-                            let job = queue.lock().unwrap().recv();
-                            let Ok(job) = job else { break };
+                        // 离开接收锁后再运行任务，避免等待其他槽位。
+                        for job in from_fn(|| queue.lock().unwrap().recv().ok()) {
                             job();
                         }
                     })
@@ -75,30 +74,23 @@ impl BattlePool {
         let pending = Arc::new(Mutex::new(items.into_iter().enumerate()));
         let step = Arc::new(step);
         let (tx, rx) = mpsc::channel();
+        let sender = self.sender.as_ref().unwrap();
         for _ in 0..self.workers.len().min(count) {
             let pending = pending.clone();
             let step = step.clone();
             let tx = tx.clone();
-            self.sender
-                .as_ref()
-                .unwrap()
-                .send(Box::new(move || {
-                    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                        let mut output = Vec::new();
-                        loop {
-                            let next = pending.lock().unwrap().next();
-                            let Some((i, item)) = next else { break };
-                            output.push((i, step(item)));
-                        }
-                        output
-                    }));
-                    let _ = tx.send(result);
-                }))
-                .expect("battle workers stopped");
+            let job = move || {
+                let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                    from_fn(|| pending.lock().unwrap().next())
+                        .map(|(i, item)| (i, step(item)))
+                        .collect::<Vec<_>>()
+                }));
+                let _ = tx.send(result);
+            };
+            sender.send(Box::new(job)).expect("battle workers stopped");
         }
         drop(tx);
-        let mut ordered = Vec::with_capacity(count);
-        ordered.resize_with(count, || None);
+        let mut ordered: Vec<_> = (0..count).map(|_| None).collect();
         let mut failure = None;
         for result in rx {
             match result {

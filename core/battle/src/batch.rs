@@ -1,6 +1,8 @@
 //! 按场次独立派生随机种子的串行与并行评估，胜负频率只统计完成场次。
 mod parallel;
 mod pool;
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::seed_decimal;
 use crate::engine::PreparedBattle;
 use crate::model::{Outcome, Scenario, Termination};
 pub use parallel::run_batch_parallel;
@@ -23,10 +25,7 @@ pub struct BatchRequest {
     /// 本批次请求运行的场数。
     pub trials: u32,
     /// A decimal string on the JSON wire, preserving all 64 bits in JS clients.
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(with = "crate::diagnostics::seed_decimal")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(with = "seed_decimal"))]
     pub seed: u64,
 }
 
@@ -40,18 +39,14 @@ pub struct WilsonInterval {
     pub upper: f64,
 }
 
-#[derive(Clone, Debug)]
-#[cfg_attr(feature = "diagnostics", derive(Serialize))]
 #[cfg(feature = "diagnostics")]
+#[derive(Clone, Debug, Serialize)]
 /// 仅供诊断记录和按种子重放使用的逐场摘要。
 pub struct TrialSummary {
     /// Zero-based index, preserved when replaying a single trial.
     pub index: u32,
     /// JSON uses a decimal string; Rust callers retain the u64 API.
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(serialize_with = "crate::diagnostics::seed_decimal::serialize")
-    )]
+    #[serde(with = "seed_decimal")]
     pub seed: u64,
     /// 战斗胜负或未完成状态。
     pub outcome: Outcome,
@@ -73,10 +68,7 @@ pub struct TrialSummary {
 #[cfg_attr(feature = "diagnostics", derive(Serialize))]
 /// 按完成样本汇总的胜负频率及停止情况。
 pub struct BatchResult {
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(serialize_with = "crate::diagnostics::seed_decimal::serialize")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(with = "seed_decimal"))]
     /// 本批次派生各场种子的起点。
     pub master_seed: u64,
     /// Requested trials; total = started + unstarted.
@@ -161,31 +153,7 @@ pub fn run_batch(
     request: &BatchRequest,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<BatchResult, String> {
-    validate_trials(request)?;
-    let mut output = BatchResult::empty(request);
-    let mut prepared = None;
-    for index in 0..request.trials {
-        if cancel() {
-            output.cancellation_requested = true;
-            break;
-        }
-        let scene = match &prepared {
-            Some(scene) => scene,
-            None => prepared.insert(prepare(input, request.seed)?),
-        };
-        output.run_trial(scene, index, cancel)?;
-        if output.cancellation_requested {
-            break;
-        }
-    }
-    output.finish()
-}
-
-fn validate_trials(request: &BatchRequest) -> Result<(), String> {
-    if request.trials == 0 || request.trials > MAX_TRIALS {
-        return Err(format!("trials must be 1..{MAX_TRIALS}"));
-    }
-    Ok(())
+    BatchResult::new(request)?.run_serial(input, cancel)
 }
 
 fn prepare(input: &Scenario, master_seed: u64) -> Result<PreparedBattle<'_>, String> {
@@ -196,8 +164,11 @@ fn prepare(input: &Scenario, master_seed: u64) -> Result<PreparedBattle<'_>, Str
 }
 
 impl BatchResult {
-    fn empty(request: &BatchRequest) -> Self {
-        Self {
+    fn new(request: &BatchRequest) -> Result<Self, String> {
+        if !(1..=MAX_TRIALS).contains(&request.trials) {
+            return Err(format!("trials must be 1..{MAX_TRIALS}"));
+        }
+        Ok(Self {
             master_seed: request.seed,
             total: request.trials,
             started: 0,
@@ -217,7 +188,30 @@ impl BatchResult {
             loss_rate_ci95: None,
             #[cfg(feature = "diagnostics")]
             ledger: Vec::new(),
+        })
+    }
+
+    fn run_serial(
+        mut self,
+        input: &Scenario,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<Self, String> {
+        if !self.poll_cancel(cancel) {
+            let scene = prepare(input, self.master_seed)?;
+            loop {
+                self.run_trial(&scene, self.started, cancel)?;
+                if self.started == self.total || self.poll_cancel(cancel) {
+                    break;
+                }
+            }
         }
+        self.finish()
+    }
+
+    /// 场次之间和场内共用取消状态，首次收到请求后停止调用回调。
+    fn poll_cancel(&mut self, cancel: &mut impl FnMut() -> bool) -> bool {
+        self.cancellation_requested = self.cancellation_requested || cancel();
+        self.cancellation_requested
     }
 
     fn run_trial(
@@ -227,15 +221,9 @@ impl BatchResult {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let seed = derive_trial_seed(self.master_seed, u64::from(index));
-        let mut sticky_cancel = || {
-            if !self.cancellation_requested {
-                self.cancellation_requested = cancel();
-            }
-            self.cancellation_requested
-        };
         let result = scene
             .start(seed)
-            .and_then(|session| session.run_trial(&mut sticky_cancel))
+            .and_then(|session| session.run_trial(&mut || self.poll_cancel(cancel)))
             .map_err(|error| format!("trial {index}, seed {seed}: {error}"))?;
         if matches!(
             result.termination,
@@ -254,7 +242,6 @@ impl BatchResult {
         }
         if result.termination == Termination::Cancelled {
             self.cancelled += 1;
-            self.cancellation_requested = true;
         }
         self.started += 1;
         #[cfg(feature = "diagnostics")]

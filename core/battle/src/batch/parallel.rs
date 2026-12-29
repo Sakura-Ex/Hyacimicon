@@ -1,11 +1,11 @@
 //! 共享只读布阵，各线程独立推进并累计整数计数，最后统一计算胜负频率。
-use super::{prepare, run_batch, validate_trials, BatchRequest, BatchResult, Scenario};
+use super::{prepare, BatchRequest, BatchResult, Scenario};
 use std::{
     sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     thread,
 };
 
-/// 在多个线程上评估同一个场景。短批次可直接用 [`run_batch`]。
+/// 在多个线程上评估同一个场景。短批次可直接用 [`super::run_batch`]。
 ///
 /// `workers` 是包含调用线程在内的并行上限。实际线程数还受请求场数和
 /// [`thread::available_parallelism`] 限制。只有一个线程可用时沿用串行入口。
@@ -44,20 +44,19 @@ pub fn run_batch_parallel(
     workers: usize,
     cancel: &(impl Fn() -> bool + Sync),
 ) -> Result<BatchResult, String> {
-    validate_trials(request)?;
+    let mut batch = BatchResult::new(request)?;
     if workers == 0 {
         return Err("workers must be positive".into());
     }
     let workers = workers
         .min(request.trials as usize)
         .min(thread::available_parallelism().map_or(1, |n| n.get()));
+    let mut poll = cancel;
     if workers == 1 {
-        return run_batch(input, request, &mut || cancel());
+        return batch.run_serial(input, &mut poll);
     }
-    let mut output = BatchResult::empty(request);
-    if cancel() {
-        output.cancellation_requested = true;
-        return output.finish();
+    if batch.poll_cancel(&mut poll) {
+        return batch.finish();
     }
     let prepared = prepare(input, request.seed)?;
     // 领取和停止都只修改 next。将它放到末尾后，再领取时只能拿到越界编号。
@@ -65,21 +64,20 @@ pub fn run_batch_parallel(
     let next = AtomicU32::new(0);
     let cancelled = AtomicBool::new(false);
     let stop = || next.store(request.trials, Relaxed);
-    let poll = || {
-        if cancelled.load(Relaxed) {
-            return true;
-        }
-        if cancel() {
-            stop();
-            cancelled.store(true, Relaxed);
-            return true;
-        }
-        false
-    };
-
     let work = || {
-        let mut local = BatchResult::empty(request);
-        let mut check_cancel = poll;
+        let mut local = batch.clone();
+        // 引擎只在回调返回 true 时取消场次。先停止派发，再通知运行中的场次。
+        let mut check_cancel = || {
+            if cancelled.load(Relaxed) {
+                return true;
+            }
+            let requested = cancel();
+            if requested {
+                stop();
+                cancelled.store(true, Relaxed);
+            }
+            requested
+        };
         while next.load(Relaxed) < request.trials && !check_cancel() {
             let index = next.fetch_add(1, Relaxed);
             if index >= request.trials {
@@ -89,11 +87,6 @@ pub fn run_batch_parallel(
             if let Err(error) = local.run_trial(&prepared, index, &mut check_cancel) {
                 stop();
                 return Err((index, error));
-            }
-            if local.cancellation_requested {
-                stop();
-                cancelled.store(true, Relaxed);
-                break;
             }
         }
         Ok(local)
@@ -113,22 +106,17 @@ pub fn run_batch_parallel(
                 })?;
             handles.push(worker);
         }
-        let mut first_error = None;
-        let mut merge = |result| match result {
-            Ok(local) => output.merge(local),
-            Err((index, error)) => {
-                if first_error.as_ref().is_none_or(|(i, _)| index < *i) {
-                    first_error = Some((index, error));
-                }
-            }
-        };
-        merge(work());
+        // 场次编号唯一。等待全部线程返回，按编号保留最早的错误。
+        let mut result = work();
         for handle in handles {
-            merge(handle.join().map_err(|_| "battle worker panicked")?);
+            let local = handle.join().map_err(|_| "battle worker panicked")?;
+            result = match (result, local) {
+                (Ok(total), Ok(local)) => Ok(total.merge(local)),
+                (Err(a), Err(b)) => Err(a.min(b)),
+                (Err(error), _) | (_, Err(error)) => Err(error),
+            };
         }
-        if let Some((_, error)) = first_error {
-            return Err(error);
-        }
+        let mut output = result.map_err(|(_, error)| error)?;
         output.cancellation_requested = cancelled.load(Relaxed);
         #[cfg(feature = "diagnostics")]
         output.ledger.sort_unstable_by_key(|trial| trial.index);
@@ -137,7 +125,7 @@ pub fn run_batch_parallel(
 }
 
 impl BatchResult {
-    fn merge(&mut self, local: Self) {
+    fn merge(mut self, local: Self) -> Self {
         self.started += local.started;
         self.wins += local.wins;
         self.losses += local.losses;
@@ -146,5 +134,6 @@ impl BatchResult {
         self.cancelled += local.cancelled;
         #[cfg(feature = "diagnostics")]
         self.ledger.extend(local.ledger);
+        self
     }
 }
