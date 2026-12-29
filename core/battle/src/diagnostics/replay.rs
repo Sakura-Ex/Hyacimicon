@@ -207,10 +207,8 @@ pub fn replay<'a>(
         BattleSession::with_recorded_random(&file.battle, seed, script.random_outcomes.clone())
             .map_err(opening_error)?;
     let mut next = advance(&mut session).map_err(opening_error)?;
-    if let Some(expected) = &script.expect_opening {
-        verify_boundary(&session, next.as_ref(), expected)
-            .map_err(|error| format!("opening state: {error}"))?;
-    }
+    verify_boundary(&session, next.as_ref(), script.expect_opening.as_ref())
+        .map_err(|error| format!("opening state: {error}"))?;
     let mut steps = Vec::new();
     for (index, entry) in script.steps.iter().enumerate() {
         let decision = next.ok_or_else(|| format!("battle finished before script step {index}"))?;
@@ -234,10 +232,8 @@ pub fn replay<'a>(
         for check in &entry.expect {
             check.verify(&trace[event_start..]).map_err(step_error)?;
         }
-        if let Some(expected) = &entry.expect_after {
-            verify_boundary(&session, next.as_ref(), expected)
-                .map_err(|error| format!("{context}, state after: {error}"))?;
-        }
+        verify_boundary(&session, next.as_ref(), entry.expect_after.as_ref())
+            .map_err(|error| format!("{context}, state after: {error}"))?;
         steps.push(ReplayStep {
             decision_id: decision.id,
             point: decision.point,
@@ -276,8 +272,11 @@ pub fn replay<'a>(
 fn verify_boundary(
     session: &BattleSession<'_>,
     next: Option<&Decision>,
-    expected: &StateExpectation,
+    expected: Option<&StateExpectation>,
 ) -> Result<(), String> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
     let step = match next {
         Some(decision) => BattleStep::Decision(decision),
         None => BattleStep::Finished(

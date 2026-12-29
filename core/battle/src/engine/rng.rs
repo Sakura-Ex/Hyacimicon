@@ -34,6 +34,25 @@ fn uniform(rng: &mut ChaCha8Rng) -> f64 {
     ((rng.next_u64() >> 11) as f64) * (1.0 / 9_007_199_254_740_992.0)
 }
 
+/// 按候选顺序定位抽样值，浮点累加刚好落在上界时沿用最后一名候选。
+fn weighted_target(
+    candidates: &[UnitId],
+    mut sample: f64,
+    mut weight: impl FnMut(UnitId) -> Result<f64, String>,
+) -> Result<UnitId, String> {
+    for &id in candidates {
+        let weight = weight(id)?;
+        if sample < weight {
+            return Ok(id);
+        }
+        sample -= weight;
+    }
+    candidates
+        .last()
+        .copied()
+        .ok_or_else(|| "target selection unexpectedly empty".into())
+}
+
 /// 单次计算仅借用所需的随机源与严格回放游标。
 pub(super) struct HitRng<'r> {
     pub(super) criticals: &'r mut ChaCha8Rng,
@@ -226,14 +245,8 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(recorded) = &mut self.recorded_random {
             return recorded.target(actor, action, candidates, TargetDraw::Formation);
         }
-        let mut sample = uniform(&mut self.targets) * total;
-        for &i in candidates {
-            sample -= score(i);
-            if sample < 0. {
-                return Ok(i);
-            }
-        }
-        Ok(ids[count - 1])
+        let sample = uniform(&mut self.targets) * total;
+        weighted_target(candidates, sample, |i| Ok(score(i)))
     }
 
     /// 按严格记录或固定种子从当前候选实例中选出目标。
@@ -246,45 +259,32 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<UnitId, String> {
         if draw == TargetDraw::TauntEnemy {
             let mut total = 0.0;
+            // 严格回放只收集正权重候选。遇到负权重就丢弃候选池，仍先检查完属性和总和。
             #[cfg(feature = "diagnostics")]
-            let mut eligible = Vec::new();
-            #[cfg(feature = "diagnostics")]
-            let mut negative = false;
+            let mut eligible = self.recorded_random.as_ref().map(|_| Vec::new());
             for &i in candidates {
                 let weight = self.total(i, Attribute::Taunt)?;
                 total = finite(total + weight, "taunt sum")?;
                 #[cfg(feature = "diagnostics")]
-                if self.recorded_random.is_some() {
-                    negative |= weight < 0.0;
-                    if weight > 0.0 {
-                        eligible.push(i);
+                if let Some(pool) = &mut eligible {
+                    if weight < 0.0 {
+                        eligible = None;
+                    } else if weight > 0.0 {
+                        pool.push(i);
                     }
                 }
             }
             #[cfg(feature = "diagnostics")]
             if let Some(recorded) = &mut self.recorded_random {
-                // 先核对全部属性和总和，再报告严格回放中的非法权重。
-                if negative || (total <= 0.0 && !candidates.is_empty()) {
-                    return Err(
-                        "recorded taunt draw requires nonnegative weights and a positive total"
-                            .into(),
-                    );
-                }
+                let eligible = eligible
+                    .filter(|_| total > 0.0 || candidates.is_empty())
+                    .ok_or(
+                        "recorded taunt draw requires nonnegative weights and a positive total",
+                    )?;
                 return recorded.target(_actor, _action, &eligible, draw);
             }
-            let mut sample = uniform(&mut self.targets) * total;
-            for &i in candidates {
-                let weight = self.total(i, Attribute::Taunt)?;
-                if sample < weight {
-                    return Ok(i);
-                }
-                sample -= weight;
-            }
-            // 浮点累加刚好落在上界时沿用最后一名候选。
-            return candidates
-                .last()
-                .copied()
-                .ok_or_else(|| "target selection unexpectedly empty".into());
+            let sample = uniform(&mut self.targets) * total;
+            return weighted_target(candidates, sample, |i| self.total(i, Attribute::Taunt));
         }
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = &mut self.recorded_random {
