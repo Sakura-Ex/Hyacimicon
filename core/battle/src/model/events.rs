@@ -398,7 +398,8 @@ impl From<UnitId> for EventId {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 状态持有者是事件主体时，以该状态的原施加者身份执行效果。
-/// 仅响应存活单位自身的事件。事件来源和目标保持原语义。
+/// 响应存活持有者的事件。濒死救援时，生命已归零的持有者也可响应，成功救援后停止。
+/// 事件来源和目标保持原语义。通过 [Mechanics::priority_modifier_triggers] 指定优先级。
 ///
 /// ```
 /// use battle_core::model::{BattleEvent, Effect, ModifierTrigger, Target};
@@ -598,11 +599,35 @@ impl Mechanics {
     /// assert_eq!(owners, [battle_core::model::UnitId(1), battle_core::model::UnitId(0), battle_core::model::UnitId(2)].map(battle_core::model::EventId::Unit));
     /// ```
     pub fn triggers_by_priority(&self) -> impl DoubleEndedIterator<Item = &Trigger> {
-        self.priority_triggers
+        self.ordered_triggers().map(|(_, trigger)| trigger)
+    }
+
+    /// 建场保留排序键，便于运行时按优先级穿插存活状态实例的响应。
+    pub(crate) fn ordered_triggers(&self) -> impl DoubleEndedIterator<Item = (i32, &Trigger)> {
+        let groups = &self.priority_triggers;
+        groups
             .range(..0)
-            .flat_map(|(_, v)| v)
-            .chain(&self.triggers)
-            .chain(self.priority_triggers.range(0..).flat_map(|(_, v)| v))
+            .flat_map(|(&priority, rules)| rules.iter().map(move |rule| (priority, rule)))
+            .chain(self.triggers.iter().map(|trigger| (0, trigger)))
+            .chain(
+                groups
+                    .range(0..)
+                    .flat_map(|(&priority, rules)| rules.iter().map(move |rule| (priority, rule))),
+            )
+    }
+
+    /// 汇总所有状态响应，供声明检查和事件索引使用。
+    pub(crate) fn modifier_listeners(&self) -> impl Iterator<Item = (&String, &ModifierTrigger)> {
+        self.modifier_triggers
+            .iter()
+            .chain(&self.modifier_target_triggers)
+            .flat_map(|(id, rules)| rules.iter().map(move |rule| (id, rule)))
+            .chain(
+                self.priority_modifier_triggers
+                    .iter()
+                    .chain(&self.priority_modifier_target_triggers)
+                    .flat_map(|(id, rules)| rules.iter().map(move |(_, rule)| (id, rule))),
+            )
     }
 
     /// 为执行者的纯效果、追击或战技设置能力优先级，返回可继续配置的规则。

@@ -20,7 +20,18 @@ impl From<UnitId> for Source {
         Self::Unit(i)
     }
 }
-impl<F: DamageFormula> State<'_, F> {
+
+/// 事件开始响应时固定实例身份、效果和施加时的面板。嵌套回调可刷新或移除原实例。
+struct ModifierResponse<'a> {
+    priority: i32,
+    holder: UnitId,
+    serial: u64,
+    source: UnitId,
+    effects: &'a [Effect],
+    snapshot: Option<std::sync::Arc<(Element, Stats)>>,
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn source_attack_type(&self, source: Source) -> AttackType {
         match source {
             Source::Unit(i) => self.hit_attack_type(i),
@@ -480,56 +491,76 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 在计时清理后固定响应名单，嵌套结算可能驱散、替换或新增状态。
-    fn run_modifier_triggers(
-        &mut self,
-        holder: UnitId,
+    /// 计时清理后固定本次响应。同档先主体后目标，各自沿用实例和规则的登记顺序。
+    fn modifier_responses(
+        &self,
         event: BattleEvent,
-        action: Option<EffectOrigin<'_>>,
-        by_target: bool,
-    ) -> Result<(), String> {
+        subject: Option<UnitId>,
+    ) -> Vec<ModifierResponse<'a>> {
         let mut pending = Vec::new();
-        for mark in &self.units[holder].modifiers.instances {
-            if mark.shared() {
-                continue;
-            }
-            let entry = self.modifier_index[mark.state.id];
-            for rule in if by_target {
-                entry.target_triggers
-            } else {
-                entry.triggers
-            } {
-                if rule.event == event {
-                    pending.push((
-                        mark.serial,
-                        mark.state.source,
-                        &rule.effects,
-                        mark.damage_snapshot.clone(),
-                    ));
+        for (holder, by_target) in [(subject, false), (self.event.target, true)] {
+            let Some(holder) = holder else { continue };
+            for mark in &self.units[holder].modifiers.instances {
+                if mark.shared() {
+                    continue;
+                }
+                let entry = self.modifier_index[mark.state.id];
+                let (defaults, ranked) = if by_target {
+                    (entry.target_triggers, entry.priority_target_triggers)
+                } else {
+                    (entry.triggers, entry.priority_triggers)
+                };
+                for (priority, rule) in defaults
+                    .iter()
+                    .map(|rule| (0, rule))
+                    .chain(ranked.iter().map(|(p, rule)| (*p, rule)))
+                {
+                    if rule.event == event {
+                        pending.push(ModifierResponse {
+                            priority,
+                            holder,
+                            serial: mark.serial,
+                            source: mark.state.source,
+                            effects: &rule.effects,
+                            snapshot: mark.damage_snapshot.clone(),
+                        });
+                    }
                 }
             }
         }
-        for (serial, source, effects, snapshot) in pending {
-            let unit = &self.units[holder];
-            if !unit.alive() {
-                break;
-            }
-            if !unit.modifiers.instances.iter().any(|m| m.serial == serial) {
-                continue;
-            }
-            let summon = self.current_summon.take();
-            let old = std::mem::replace(&mut self.modifier_snapshot, snapshot);
-            let result = self.apply_effects(
-                source,
-                action.unwrap_or(EffectOrigin::Action("event")),
-                effects,
-            );
-            self.modifier_snapshot = old;
-            self.current_summon = summon;
-            result?;
-        }
-        Ok(())
+        pending.sort_by_key(|response| response.priority);
+        pending
     }
+
+    fn run_modifier_response(
+        &mut self,
+        response: ModifierResponse<'a>,
+        event: BattleEvent,
+        action: Option<EffectOrigin<'_>>,
+    ) -> Result<(), String> {
+        let holder = &self.units[response.holder];
+        if !(holder.alive()
+            || event == BattleEvent::BeforeIncapacitation && holder.pending_zero_on_field())
+            || !holder
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| m.serial == response.serial)
+        {
+            return Ok(());
+        }
+        let summon = self.current_summon.take();
+        let old = std::mem::replace(&mut self.modifier_snapshot, response.snapshot);
+        let result = self.apply_effects(
+            response.source,
+            action.unwrap_or(EffectOrigin::Action("event")),
+            response.effects,
+        );
+        self.modifier_snapshot = old;
+        self.current_summon = summon;
+        result
+    }
+
     fn run_listeners(
         &mut self,
         event: BattleEvent,
@@ -691,17 +722,29 @@ impl<F: DamageFormula> State<'_, F> {
         if entry.reacts_phases {
             self.phase_event(event, subject)?;
         }
-        if entry.reacts_modifiers {
-            if let Some(holder) = subject {
-                self.run_modifier_triggers(holder, event, action, false)?;
-            }
-            if let Some(holder) = self.event.target {
-                self.run_modifier_triggers(holder, event, action, true)?;
-            }
+        let mut responses = if entry.reacts_modifiers {
+            self.modifier_responses(event, subject)
+        } else {
+            Vec::new()
         }
-        // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
+        .into_iter()
+        .peekable();
+        // 场景监听已在建场时排序。仅合并本次事件的两条有序序列，同档状态响应在先。
         let mut next = entry.first;
-        while let Some(t) = self.listeners.hooks.get(next) {
+        loop {
+            if event == BattleEvent::BeforeIncapacitation
+                && subject.is_some_and(|i| !self.units[i].pending_zero)
+            {
+                return Ok(());
+            }
+            let hook = self.listeners.hooks.get(next);
+            if let Some(response) =
+                responses.next_if(|r| hook.is_none_or(|t| r.priority <= t.priority))
+            {
+                self.run_modifier_response(response, event, action)?;
+                continue;
+            }
+            let Some(t) = hook else { break };
             let index = next;
             next = t.next;
             if t.clock.remaining == Some(0)
@@ -753,11 +796,6 @@ impl<F: DamageFormula> State<'_, F> {
             let listener = &self.units[owner];
             if listener.absent {
                 continue;
-            }
-            if event == BattleEvent::BeforeIncapacitation
-                && subject.is_some_and(|i| !self.units[i].pending_zero)
-            {
-                return Ok(());
             }
             if !listener.alive() {
                 let can_respond = match event {

@@ -21,6 +21,8 @@ pub(super) struct Entry<'a> {
     pub control_resist: bool,
     pub triggers: &'a [ModifierTrigger],
     pub target_triggers: &'a [ModifierTrigger],
+    pub priority_triggers: &'a [(i32, ModifierTrigger)],
+    pub priority_target_triggers: &'a [(i32, ModifierTrigger)],
     pub snapshot_element: Option<Element>,
 }
 
@@ -72,6 +74,14 @@ impl<'a> ModifierIndex<'a> {
                     .map_or(&[], Vec::as_slice),
                 snapshot_element: rules.modifier_damage_snapshots.get(name).copied(),
                 triggers: rules.modifier_triggers.get(name).map_or(&[], Vec::as_slice),
+                priority_triggers: rules
+                    .priority_modifier_triggers
+                    .get(name)
+                    .map_or(&[], Vec::as_slice),
+                priority_target_triggers: rules
+                    .priority_modifier_target_triggers
+                    .get(name)
+                    .map_or(&[], Vec::as_slice),
             });
         }
         entries.sort_unstable_by_key(|entry| entry.name);
