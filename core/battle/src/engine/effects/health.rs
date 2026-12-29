@@ -446,6 +446,7 @@ impl<F: DamageFormula> State<'_, F> {
             StatusKind::Debuff,
             super::control::DispelOrder::Oldest(None),
         )
+        .map(|_| ())
     }
 
     /// 保存来源生命换算后的基础量及治疗属性。刷新时使用新面板。

@@ -564,6 +564,21 @@ pub enum Effect {
     },
     /// 解除最新可驱散状态，保留其他来源的同名状态。
     DispelLatest { kind: StatusKind, target: Target },
+    /// 每个目标从最新可驱散实例开始移除。选中时固定该目标的实例序号，回调新施加的状态保留。
+    DispelMatching {
+        /// 先按类别筛选。负面效果包含控制。
+        kind: StatusKind,
+        /// 空列表接受全部候选，否则满足任一条件即可。同一实例最多计一次。
+        any_of: Vec<DispelFilter>,
+        /// 选人一次，各目标独立应用上限。
+        target: Target,
+        /// 允许已绑定的单个目标在生命归零后接受驱散。用于群体或随机选人时报错。
+        include_defeated: bool,
+        /// 在执行者环境求值一次，接受 0 到 10 000 的整数。省略时移除全部匹配实例。
+        limit: Option<Expression>,
+        /// 全部移除回调结束后，将实际移除的实例总数写入执行者变量。无移除时写零。
+        count_key: Option<ValueKey>,
+    },
     /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
     Limited {
         scope: LimitScope,

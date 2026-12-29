@@ -10,9 +10,10 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy)]
-enum Removal {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Removal {
     BySource(ModifierId, Option<UnitId>),
+    Dispelled(u64),
     Protection(ModifierId),
     Dots,
     /// 替换和转移只摘下本地实例。调用方装好新件后一起更新链接、上限和回调。
@@ -780,10 +781,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         recipients: Targets,
     ) -> Result<(), String> {
         self.remove_instances(actor, Removal::BySource(key, source), summon, recipients)
+            .map(|_| ())
     }
 
     pub(super) fn remove_dots(&mut self, actor: UnitId, recipient: UnitId) -> Result<(), String> {
         self.remove_instances(actor, Removal::Dots, None, Targets::one(recipient))
+            .map(|_| ())
     }
 
     /// 先清除整组保护，再按持有者顺序结算回能和移除通知，保留回调重施的新实例。
@@ -794,15 +797,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         holders: Targets,
     ) -> Result<(), String> {
         self.remove_instances(source, Removal::Protection(key), None, holders)
+            .map(|_| ())
     }
 
-    fn remove_instances(
+    /// 返回本次直接撤下的实例数。嵌套移除、镜像同步和回调重施各自结算。
+    pub(super) fn remove_instances(
         &mut self,
         actor: UnitId,
         removal: Removal,
         summon: Option<SummonId>,
         recipients: Targets,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
+        let mut total = 0;
         // 互斥替换和转移由 sync_replacement 在新实例安装后处理链接和上限。
         let deferred = matches!(removal, Removal::LocalSerial(_));
         let grouped = matches!(removal, Removal::Protection(_));
@@ -830,6 +836,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let book = self.effect_modifiers(recipient, summon);
             let (removed, tracks_hp) = match removal {
                 Removal::LocalSerial(serial) => book.remove_local(serial, record),
+                Removal::Dispelled(serial) => book.remove_dispelled(serial, record),
                 Removal::BySource(key, source) => book.remove(key, source, record),
                 Removal::Protection(key) => book.remove(key, Some(actor), record),
                 Removal::Dots => book.remove_dots(record),
@@ -837,6 +844,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if removed == 0 {
                 continue;
             }
+            total += removed;
             if links {
                 for group in changes.as_slice().chunk_by(|a, b| a.key == b.key) {
                     self.sync_shared_links(recipient, group[0].key, &[])?;
@@ -895,7 +903,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
-        Ok(())
+        Ok(total)
     }
 
     #[cfg(feature = "diagnostics")]

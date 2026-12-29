@@ -1,4 +1,5 @@
 //! 状态判定、免疫与可驱散状态选择。
+use super::status::Removal;
 use super::*;
 use crate::entries::Entries;
 use crate::modifiers::{ActiveModifier, ModifierInstance};
@@ -10,9 +11,12 @@ pub(in crate::engine) struct DeathProtection {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum DispelOrder {
+pub(super) enum DispelOrder<'a> {
     Oldest(Option<u16>),
-    Latest,
+    Latest {
+        limit: usize,
+        any_of: &'a [DispelFilter],
+    },
 }
 
 pub(super) fn dispellable(
@@ -232,33 +236,64 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(success)
     }
 
+    /// 保留单体绑定的身份。活着的目标仍须通过常规选人检查。
+    pub(super) fn dispel_targets(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+        include_defeated: bool,
+    ) -> Result<Targets, String> {
+        if include_defeated {
+            let bound = self.effect_values(actor, action).unit_binding(
+                actor,
+                target,
+                Some("dispel including defeated units"),
+            )?;
+            if let Some(unit) = bound.filter(|&i| !self.units[i].alive()) {
+                return Ok(Targets::one(unit));
+            }
+        }
+        self.targets(actor, action, target)
+    }
+
     pub(super) fn dispel(
         &mut self,
         actor: UnitId,
         recipient: UnitId,
         target: Target,
         kind: StatusKind,
-        order: DispelOrder,
-    ) -> Result<(), String> {
+        order: DispelOrder<'_>,
+    ) -> Result<usize, String> {
         let mut selected: Entries<_> = Entries::Empty;
         let summon = self.modifier_summon(target);
         let book = match summon {
             Some(i) => &self.summons[i.0].modifiers,
             None => &self.units[recipient].modifiers,
         };
-        let mut eligible = book
+        let eligible = book
             .instances
             .iter()
             .filter(|m| dispellable(m, kind, &self.modifier_index));
         match order {
-            DispelOrder::Latest => {
-                if let Some(m) = eligible.next_back() {
-                    selected.push((m.state.id, Some(m.state.source)));
+            DispelOrder::Latest { limit, any_of } => {
+                let matches = eligible.rev().filter(|m| {
+                    any_of.is_empty()
+                        || any_of.iter().any(|flag| match *flag {
+                            DispelFilter::Control => {
+                                matches_status(m, StatusKind::Control, &self.modifier_index, false)
+                            }
+                            DispelFilter::Restricts(permission) => m.restricts(permission),
+                            DispelFilter::WeaknessBreak => m.break_tick.is_some(),
+                        })
+                });
+                for m in matches.take(limit) {
+                    selected.push(Removal::Dispelled(m.serial));
                 }
             }
             DispelOrder::Oldest(count) => {
                 for m in eligible {
-                    let key = (m.state.id, None);
+                    let key = Removal::BySource(m.state.id, None);
                     if selected.as_slice().contains(&key) {
                         continue;
                     }
@@ -269,10 +304,11 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
-        for &(id, source) in &selected {
-            let targets = Targets::one(recipient);
-            self.remove_modifier_from_targets(actor, id, source, summon, targets)?;
+        let mut removed = 0;
+        for &removal in &selected {
+            removed += self.remove_instances(actor, removal, summon, Targets::one(recipient))?;
         }
-        self.sync_speeds()
+        self.sync_speeds()?;
+        Ok(removed)
     }
 }
