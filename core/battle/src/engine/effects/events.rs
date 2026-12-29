@@ -21,9 +21,10 @@ impl From<UnitId> for Source {
     }
 }
 
-/// 事件开始响应时固定实例身份、效果和施加时的面板。嵌套回调可刷新或移除原实例。
+/// 收集响应时固定实例身份、效果和施加时的面板。嵌套回调可刷新或移除原实例。
 struct ModifierResponse<'a> {
     priority: i32,
+    by_target: bool,
     holder: UnitId,
     serial: u64,
     source: UnitId,
@@ -494,44 +495,58 @@ impl<'a, F: DamageFormula> State<'a, F> {
         result
     }
 
-    /// 计时清理后固定本次响应。同档先主体后目标，各自沿用实例和规则的登记顺序。
+    /// 同一持有者的新实例序号递增。原位替换保留位置，须按序号判断施加时点。
+    fn latest_target_modifier_serial(&self) -> u64 {
+        let Some(target) = self.event.target else {
+            return 0;
+        };
+        self.units[target]
+            .modifiers
+            .instances
+            .iter()
+            .map(|mark| mark.serial)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// 按持有者的实例和规则登记顺序，收集指定优先级的响应。
     fn modifier_responses(
         &self,
         event: BattleEvent,
-        subject: Option<UnitId>,
+        holder: Option<UnitId>,
+        by_target: bool,
+        include: impl Fn(i32, u64) -> bool,
     ) -> Vec<ModifierResponse<'a>> {
         let mut pending = Vec::new();
-        for (holder, by_target) in [(subject, false), (self.event.target, true)] {
-            let Some(holder) = holder else { continue };
-            for mark in &self.units[holder].modifiers.instances {
-                if mark.shared() {
-                    continue;
-                }
-                let entry = self.modifier_index[mark.state.id];
-                let (defaults, ranked) = if by_target {
-                    (entry.target_triggers, entry.priority_target_triggers)
-                } else {
-                    (entry.triggers, entry.priority_triggers)
-                };
-                for (priority, rule) in defaults
-                    .iter()
-                    .map(|rule| (0, rule))
-                    .chain(ranked.iter().map(|(p, rule)| (*p, rule)))
-                {
-                    if rule.event == event {
-                        pending.push(ModifierResponse {
-                            priority,
-                            holder,
-                            serial: mark.serial,
-                            source: mark.state.source,
-                            effects: &rule.effects,
-                            snapshot: mark.damage_snapshot.clone(),
-                        });
-                    }
+        let Some(holder) = holder else { return pending };
+        for mark in &self.units[holder].modifiers.instances {
+            if mark.shared() {
+                continue;
+            }
+            let entry = self.modifier_index[mark.state.id];
+            let (defaults, ranked) = if by_target {
+                (entry.target_triggers, entry.priority_target_triggers)
+            } else {
+                (entry.triggers, entry.priority_triggers)
+            };
+            for (priority, rule) in defaults
+                .iter()
+                .map(|rule| (0, rule))
+                .chain(ranked.iter().map(|(p, rule)| (*p, rule)))
+            {
+                if rule.event == event && include(priority, mark.serial) {
+                    pending.push(ModifierResponse {
+                        priority,
+                        by_target,
+                        holder,
+                        serial: mark.serial,
+                        source: mark.state.source,
+                        effects: &rule.effects,
+                        snapshot: mark.damage_snapshot.clone(),
+                    });
                 }
             }
         }
-        pending.sort_by_key(|response| response.priority);
         pending
     }
 
@@ -725,14 +740,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if entry.reacts_phases {
             self.phase_event(event, subject)?;
         }
-        let mut responses = if entry.reacts_modifiers {
-            self.modifier_responses(event, subject)
-        } else {
-            Vec::new()
+        let mut pending = Vec::new();
+        let mut event_serial = 0;
+        if entry.reacts_modifiers {
+            pending = self.modifier_responses(event, subject, false, |_, _| true);
+            if !pending.is_empty() {
+                event_serial = self.latest_target_modifier_serial();
+            }
+            // 有主体响应的档位留到主体执行完再收集目标，其他档位现在固定实例。
+            let targets = self.modifier_responses(event, self.event.target, true, |priority, _| {
+                !pending.iter().any(|r| r.priority == priority)
+            });
+            pending.extend(targets);
+            pending.sort_by_key(|response| response.priority);
         }
-        .into_iter()
-        .peekable();
-        // 场景监听已在建场时排序。仅合并本次事件的两条有序序列，同档状态响应在先。
+        let mut responses = pending.into_iter().peekable();
+        let mut same_tier = Vec::new().into_iter();
+        let mut before_subjects = None;
+        // 场景监听已在建场时排序。同档依次执行主体状态、目标状态和场景监听。
         let mut next = entry.first;
         loop {
             if event == BattleEvent::BeforeIncapacitation
@@ -741,10 +766,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
             let hook = self.listeners.hooks.get(next);
-            if let Some(response) =
-                responses.next_if(|r| hook.is_none_or(|t| r.priority <= t.priority))
+            if let Some(response) = same_tier
+                .next()
+                .or_else(|| responses.next_if(|r| hook.is_none_or(|t| r.priority <= t.priority)))
             {
+                if response.by_target {
+                    self.run_modifier_response(response, event, action)?;
+                    continue;
+                }
+                let priority = response.priority;
+                let tier_serial =
+                    *before_subjects.get_or_insert_with(|| self.latest_target_modifier_serial());
                 self.run_modifier_response(response, event, action)?;
+                if responses.peek().is_none_or(|r| r.priority != priority) {
+                    // 保留事件开始时的实例，并纳入本档主体刚施加的状态。
+                    // 更早档位移除重加的实例不能接替旧响应。
+                    same_tier = self
+                        .modifier_responses(event, self.event.target, true, |p, serial| {
+                            p == priority && (serial <= event_serial || serial > tier_serial)
+                        })
+                        .into_iter();
+                    before_subjects = None;
+                }
                 continue;
             }
             let Some(t) = hook else { break };

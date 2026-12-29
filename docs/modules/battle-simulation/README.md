@@ -405,7 +405,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - [助战](../../../core/battle/tests/session/assist.rs)先由登记者付费，再给交出行动的队员回能。回能监听能改变剩余资源，施放时用已支付的数额派发一次费用事件。每一段的控制权和回合类型跟随交出行动的队员。助战可按技能配置绑定友方主目标，最后一段结束后再结算返还行动。
 - 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误。这项检查也覆盖同一次施放内的分段操作和反复切换的普攻强化档位。连续策略和分步会话在[切换档位](../../../core/battle/tests/session/enhancement.rs)后都能响应取消。下一档普攻必须可以在当前回合直接选择，才能使用强化。自动策略跳过某一档时，手动选招仍可进入该档。充能必须消耗剩余次数，释放必须减少蓄力值且不能增加剩余次数。整次施放计一个动作，见[蓄力与释放测试](../../../core/battle/tests/session/charge_sequence.rs)。
 - 同一事件先比较优先级，同级按登记顺序执行。监听引发的事件当场结算，然后继续外层事件。状态的快照在施加时读取指定属性区。替换旧状态时，新值的表达式能读到旧状态，刷新时需要排除自身的效果应先移除旧状态。
-- `Mechanics::register_trigger_at` 按有符号整数升序登记场景监听。状态以持有者为事件主体时用 `priority_modifier_triggers`，以事件目标为持有者时用 `priority_modifier_target_triggers`。两者按状态名保存 `(优先级, ModifierTrigger)`。默认优先级为零。同档依次响应主体状态、目标状态和场景监听，各组保持实例及登记顺序。状态被移除后，本次事件中的剩余响应失效。濒死救援允许待判定的持有者响应，生命恢复后停止后续救援。见[状态回调优先级测试](../../../core/battle/tests/effects/modifier_priority.rs)。
+- `Mechanics::register_trigger_at` 按有符号整数升序登记场景监听。状态以持有者为事件主体时用 `priority_modifier_triggers`，以事件目标为持有者时用 `priority_modifier_target_triggers`。两者按状态名保存 `(优先级, ModifierTrigger)`。默认优先级为零。同档依次响应主体状态、目标状态和场景监听，各组保持实例及登记顺序。主体状态全部响应后，再收集同档的目标状态响应。例如主体在 `Hit` 中给目标施加的状态可通过同档 `modifier_target_triggers` 响应这次命中。移除状态会使旧实例的剩余响应失效。更早优先级的监听重加的状态从下次事件开始响应。濒死救援允许待判定的持有者响应，生命恢复后停止后续救援。见[状态回调优先级测试](../../../core/battle/tests/effects/modifier_priority.rs)。
 - 复活、保命、治疗和直接恢复生命会刷新依赖存活或当前生命的速度。行动轴保留已走距离，剩余距离按新速度计算。参见[属性回归](../../../core/battle/tests/effects/attributes.rs)。
 - 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。同一实例重复声明余额会报错。
 - 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
