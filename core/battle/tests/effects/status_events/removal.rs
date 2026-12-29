@@ -286,6 +286,49 @@ fn replacing_global_healing_refunds_each_displaced_source_and_keeps_reapplicatio
 }
 
 #[test]
+fn filling_a_fractional_hp_gap_qualifies_for_the_removal_refund() {
+    let mut s = scene();
+    let target = Target::SelfUnit;
+    let regen = timed_status(
+        &mut s,
+        "regen",
+        StatusKind::Buff,
+        1,
+        &[Property::LimitedHealingOnHit {
+            hits: 1,
+            full_hp_energy: 5,
+        }],
+        None,
+        target,
+    )
+    .unwrap();
+    let hero = &mut s.allies[0];
+    hero.stats.max_hp = 100.8;
+    hero.initial_hp = 16.1;
+    hero.actions = vec![action(
+        "restore",
+        vec![
+            regen,
+            Effect::Heal {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 100.,
+                target,
+            },
+            Effect::RemoveModifier {
+                id: "cw/status/regen".into(),
+                from_any_source: false,
+                target,
+            },
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    let hero = state(&r, UnitId(0));
+    assert!(hero.modifiers.is_empty());
+    assert_eq!((hero.hp, hero.energy), (100.8, 5.));
+}
+
+#[test]
 fn simultaneous_removals_use_the_same_hp_for_each_refund() {
     let hero = UnitId(0);
     let refunds = [false, true].map(|expire| {

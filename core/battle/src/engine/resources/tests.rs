@@ -68,6 +68,31 @@ fn assignment_preserves_the_target_even_when_the_delta_loses_it() {
 }
 
 #[test]
+fn only_a_complete_gap_reaches_the_requested_endpoint() {
+    let (before, cap) = (16.1_f64, 100.8_f64);
+    let gap = cap - before;
+    let short = f64::from_bits(gap.to_bits() - 1);
+    for reason in [ChangeReason::Energy(FixedEffect), ChangeReason::Ultimate] {
+        let filled = ValueChange::delta(before, gap, cap, reason);
+        assert_eq!(
+            (filled.after, filled.actual, filled.overflow),
+            (cap, gap, 0.)
+        );
+        assert!(ValueChange::delta(before, short, cap, reason).after < cap);
+    }
+    for reason in [ChangeReason::Healing, ChangeReason::Supply] {
+        let filled = ValueChange::replenish(before, 100., cap, reason);
+        assert_eq!(
+            (filled.after, filled.actual, filled.overflow),
+            (cap, gap, 100. - gap)
+        );
+        assert!(ValueChange::replenish(before, short, cap, reason).after < cap);
+    }
+    let floor = ValueChange::hp_cost(104., 104. - 10.4, 10.4);
+    assert_eq!((floor.after, floor.underflow), (10.4, 0.));
+}
+
+#[test]
 fn credited_healing_paid_costs_and_measured_deltas_round_differently() {
     for reason in [ChangeReason::Healing, ChangeReason::Supply] {
         let change = ValueChange::replenish(LARGE, 1., LARGE + 4., reason);

@@ -275,7 +275,8 @@ pub enum EventValue {
     ShieldAbsorbed,
     /// 本层增加、击破时吸收或到期时移除的盾量。
     ShieldAmount,
-    /// 本次笑点、能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
+    /// 本次笑点、能量或战技点实际收支的绝对值。[BattleEvent::EnergyOverflow] 取溢出量，
+    /// [BattleEvent::SkillPointsRestored] 取含溢出的恢复请求量。
     ResourceAmount,
     /// 普通能量结算中应用恢复效率后、余额截断前的有符号点数。支付和扣减为负。
     /// 可在 [BattleEvent::EnergyChanged]、实际收支和溢出回调中读取。

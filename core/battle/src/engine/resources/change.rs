@@ -1,8 +1,7 @@
 //! 一次结算保留写入前后的原值。事件、追踪和后续奖励读取同一笔结果。
 //!
-//! 增减按有符号点数请求，赋值按目标余额请求。先按缺口计算的治疗、按完整费用
-//! 支付的动作和先写余额再量差的回能各自保留原来的浮点运算顺序。
-//! 建场、表达式与各资源入口校验原始输入。有限数相加超过浮点范围时，仍按上限结算。
+//! 增减按有符号点数请求，赋值按目标余额请求。达到缺口时直接采用已知的端点，
+//! 避免由差值反算余额。小额治疗按实收量、动作按完整费用、普通回能按余额差记账。
 
 use super::{ResourceOrigin, ShieldMode};
 
@@ -62,16 +61,21 @@ impl ValueChange {
         }
     }
 
-    /// 先加再截断。按原始缺口计算溢出，避免累加舍入或中间和超过 f64 上限。
+    /// 按原始缺口计算溢出。补满时即使相加会舍入或溢出，仍精确写入上限。
     pub(in crate::engine) fn delta(
         before: f64,
         requested: f64,
         maximum: f64,
         reason: ChangeReason,
     ) -> Self {
-        let after = (before + requested).clamp(0., maximum);
+        let gap = maximum - before;
+        let after = if requested > 0. && requested >= gap {
+            maximum
+        } else {
+            (before + requested).clamp(0., maximum)
+        };
         Self {
-            overflow: (requested - (maximum - before)).max(0.),
+            overflow: (requested - gap).max(0.),
             underflow: (-requested - before).max(0.),
             ..Self::measured(before, requested, after, reason)
         }
@@ -118,28 +122,32 @@ impl ValueChange {
         }
     }
 
-    /// 先取缺口再累加。小额治疗和补给即使未改变浮点余额也计入实收，叠盾按余额差通知。
+    /// 上限回落时允许原盾层保留旧值。治疗与补给按缺口计入实收，叠盾按余额差通知。
     pub(in crate::engine) fn replenish(
         before: f64,
         requested: f64,
         maximum: f64,
         reason: ChangeReason,
     ) -> Self {
-        let accepted = requested.min((maximum - before).max(0.));
-        let after = before + accepted;
-        let mut change = Self::measured(before, requested, after, reason);
-        change.overflow = requested - accepted;
+        let maximum = maximum.max(before);
+        let mut change = Self::delta(before, requested, maximum, reason);
         if matches!(reason, ChangeReason::Healing | ChangeReason::Supply) {
-            change.actual = accepted;
+            change.actual = requested.min(maximum - before);
         }
         change
     }
 
-    /// 主动耗血先扣再保底。保留值高于现有生命时，最多保留当前值。
+    /// 按可支付量保底。设置生命比例时，扣费恰好等于当前生命到目标值的距离。
     pub(in crate::engine) fn hp_cost(before: f64, cost: f64, minimum: f64) -> Self {
-        let after = (before - cost).max(minimum).min(before);
+        let floor = minimum.min(before);
+        let available = before - floor;
+        let after = if cost >= available {
+            floor
+        } else {
+            before - cost
+        };
         Self {
-            underflow: (cost - (before - minimum).max(0.)).max(0.),
+            underflow: (cost - available).max(0.),
             ..Self::measured(before, -cost, after, ChangeReason::HpCost)
         }
     }

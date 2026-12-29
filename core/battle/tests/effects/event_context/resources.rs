@@ -1,4 +1,4 @@
-//! 资源事件按实际支付或恢复的数量触发。
+//! 能量和战技点按事件区分请求、实际收支和溢出。
 use super::{hook, record, reward};
 use crate::common::*;
 use battle_core::{
@@ -204,6 +204,55 @@ fn invalid_energy_is_rejected_before_the_first_action_even_for_later_waves() {
         s.allies[0].initial_energy = 0.0;
         s.allies[0].max_energy = invalid;
         assert!(BattleSession::new(&s, 42).is_err());
+    }
+}
+
+#[test]
+fn filling_ordinary_energy_unlocks_an_ultimate_at_the_exact_cap() {
+    use battle_core::engine::BattleStep;
+
+    let target = Target::SelfUnit;
+    for fill in [
+        Effect::ActivateUltimate { target },
+        Effect::FillUltimate { target },
+    ] {
+        let mut s = scene(vec![fill]);
+        let hero = &mut s.allies[0];
+        hero.initial_energy = 16.1;
+        hero.max_energy = 100.8;
+        hero.actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: hero.max_energy,
+            ..action("burst", vec![damage(1., Target::AllEnemies)])
+        });
+        s.mechanics.register_trigger(hook(
+            UnitId(0),
+            BattleEvent::EnergyChanged,
+            vec![
+                record("request", EventValue::RequestedEnergy),
+                record("delta", EventValue::EnergyDelta),
+                record("overflow", EventValue::EnergyOverflowAmount),
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        let hero = state(&r, UnitId(0));
+        assert_eq!(hero.energy, 100.8);
+        assert_eq!(hero.dynamic_values[&"request".into()], 100.8 - 16.1);
+        assert_eq!(hero.dynamic_values[&"delta".into()], 100.8 - 16.1);
+        assert_eq!(hero.dynamic_values[&"overflow".into()], 0.);
+
+        s.max_actions = 2;
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let mut offered = false;
+        while let BattleStep::Decision(d) = session.advance().unwrap() {
+            if d.legal.iter().any(|op| op.actor == 0 && op.action == 1) {
+                offered = true;
+                break;
+            }
+            let (id, choice) = (d.id, d.legal.first().cloned());
+            session.submit(id, choice).unwrap();
+        }
+        assert!(offered);
     }
 }
 

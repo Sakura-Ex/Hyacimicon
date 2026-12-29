@@ -56,8 +56,12 @@ impl ShieldBook {
             .find(|s| s.source == layer.source && s.key == layer.key);
         let before = old.as_ref().map_or(0., |s| s.amount);
         if layer.key.is_none() {
-            // 普通盾共用总上限，本层仍可保留原来的余额。
-            cap = (cap - total).max(0.0) + before;
+            // 普通盾共享总上限。扣掉其他层，避免从缺口反算本层上限。
+            cap = if cap > total {
+                cap - (total - before)
+            } else {
+                before
+            };
         }
         let reason = ChangeReason::Shield(mode);
         let change = match mode {
@@ -324,6 +328,23 @@ mod tests {
             key,
             amount,
             turns,
+        }
+    }
+
+    #[test]
+    fn stacking_reaches_the_layer_cap_without_rebuilding_it_from_the_gap() {
+        for key in [None, Some(1)] {
+            for before in [16.1, 16.4] {
+                let mut shields = ShieldBook::default();
+                shields
+                    .grant(layer(key, before, 1), 100.8, ShieldMode::Stack)
+                    .unwrap();
+                let gain = shields
+                    .grant(layer(key, 100., 2), 100.8, ShieldMode::Stack)
+                    .unwrap();
+                assert_eq!(shields.total(), 100.8);
+                assert_eq!(gain.amount, 100.8 - before);
+            }
         }
     }
 

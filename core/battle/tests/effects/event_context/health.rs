@@ -157,6 +157,81 @@ fn zero_allowed_consumption_can_restore_or_enter_incapacitation() {
 }
 
 #[test]
+fn setting_front_hp_from_either_direction_meets_the_same_threshold() {
+    let target = Target::SelfUnit;
+    for before in [1., 104.] {
+        let mut s = scene(vec![
+            Effect::SetHpFraction {
+                fraction: 0.1,
+                target,
+            },
+            Effect::Conditional {
+                condition: Condition::FrontHpAtMost { fraction: 0.1 },
+                then_effects: vec![reward(5.)],
+                else_effects: vec![],
+            },
+        ]);
+        s.mechanics.ally_positions = vec![
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            BattlePosition::Line {
+                row: BattleRow::Back,
+                slot: 0,
+            },
+        ];
+        s.allies[0].stats.max_hp = 104.;
+        s.allies[0].initial_hp = before;
+        s.mechanics.register_trigger(hook(
+            UnitId(0),
+            BattleEvent::HpConsumed,
+            vec![record("spent", EventValue::HpConsumed)],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        let hero = state(&r, UnitId(0));
+        assert_eq!((hero.hp, hero.energy), (10.4, 5.));
+        assert_eq!(
+            hero.dynamic_values.get(&"spent".into()).copied(),
+            (before > 10.4).then_some(before - 10.4)
+        );
+    }
+}
+
+#[test]
+fn healing_keeps_a_finite_balance_and_reports_the_original_gap() {
+    for (before, cap, amount) in [
+        (16.4, 100.8, 100.),
+        (3. * 2.0_f64.powi(970), f64::MAX, f64::MAX),
+    ] {
+        let mut s = scene(vec![heal(amount, Target::SelfUnit)]);
+        s.allies[0].initial_hp = before;
+        s.allies[0].stats.max_hp = cap;
+        s.mechanics.register_trigger(hook(
+            UnitId(0),
+            BattleEvent::Heal,
+            vec![
+                record("effective", EventValue::EffectiveHealing),
+                record("overflow", EventValue::Overhealing),
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        let hero = state(&r, UnitId(0));
+        assert_eq!(hero.hp, cap);
+        assert_eq!(hero.dynamic_values[&"effective".into()], cap - before);
+        assert_eq!(
+            hero.dynamic_values[&"overflow".into()],
+            amount - (cap - before)
+        );
+        #[cfg(feature = "diagnostics")]
+        assert_eq!(
+            serde_json::to_value(hero).unwrap()["hp"].as_f64(),
+            Some(cap)
+        );
+    }
+}
+
+#[test]
 fn healing_reports_per_recipient_values_including_full_hp() {
     let mut s = scene(vec![heal(100.0, Target::AllAllies)]);
     s.allies[0].stats.healing_bonus = 0.2;
