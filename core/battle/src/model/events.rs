@@ -620,6 +620,8 @@ modifier_points! {
 /// [Action] 按动作标识匹配。[EffectKind] 和 [Effect] 都按变体匹配，
 /// 例如一条三段 [Effect::Damage] 执行一次，三段各自通知 [BattleEvent::Hit]。
 /// 已进入的条件、循环等外层任务要等子任务执行完再结束。没有进入的分支没有时点。
+/// [Effect::DynamicEnergy] 和 [Effect::Energy] 各自派发本变体的起止。
+/// 要观察两种效果引起的能量变化，订阅 [BattleEvent::EnergyChanged]。
 ///
 /// ```
 /// use battle_core::model::*;

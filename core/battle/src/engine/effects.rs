@@ -1844,7 +1844,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             DynamicEnergy { ref amount, target } => {
                 let amount = self.effect_value(actor, action, amount)?;
-                self.apply_effect(actor, action, &Energy { amount, target })?;
+                self.energy_targets(actor, action, target, amount, FixedEffect)?;
             }
             Damage {
                 scale,

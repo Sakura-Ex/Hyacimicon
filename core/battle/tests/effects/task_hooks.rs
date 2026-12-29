@@ -101,6 +101,31 @@ fn action_and_task_hooks_follow_execution_order_without_counting_skipped_branche
 }
 
 #[test]
+fn fixed_energy_changes_notify_only_the_declared_effect_kind() {
+    let owner = UnitId(0);
+    let dynamic = Effect::DynamicEnergy {
+        amount: Constant { value: 2. },
+        target: Target::SelfUnit,
+    };
+    let mut s = fight(vec![dynamic, energy(3.)]);
+    for (point, digit) in [
+        (EffectKind::DynamicEnergy.on_start(), 1.),
+        (BattleEvent::EnergyChanged.into(), 2.),
+        (EffectKind::DynamicEnergy.on_end(), 3.),
+        (EffectKind::Energy.on_start(), 4.),
+        (EffectKind::Energy.on_end(), 5.),
+    ] {
+        s.mechanics
+            .register_trigger(Trigger::new(owner, point, vec![append(digit)]));
+    }
+    let result = simulate(&s, 1).unwrap();
+    let hero = state(&result, owner);
+    close(hero.energy, 5.);
+    // 每次余额变化都发生在相应声明的开始和结束之间。
+    close(hero.dynamic_values[&"order".into()], 123425.);
+}
+
+#[test]
 fn reentrant_response_is_guarded_and_preserves_the_action_name() {
     let owner = UnitId(0);
     let mut s = fight(vec![energy(1.), energy(1.), energy(1.)]);

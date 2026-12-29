@@ -132,20 +132,12 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         break_damage: BreakDamage,
         target: Target,
     ) -> Result<(), String> {
-        // 同一击内直接削韧。效果列表会在联动角色每个效果前重新检查行动权限。
-        self.state.apply_effect(
-            self.owner,
-            self.action,
-            &Effect::ElementalToughness {
-                amount,
-                element,
-                ignore_weakness: 0.,
-                efficiency: 0.,
-                super_break: None,
-                break_damage,
-                target,
-            },
-        )
+        // 命中内削韧保留结算预算和面板同步。显式子任务由 UnitContext::effects 派发起止。
+        self.state.effect_step(false, |state| {
+            check_nonnegative(amount, "invalid elemental toughness parameters")?;
+            let mode = Reduction::elemental(element, 0., Some(0.), None, Some(break_damage))?;
+            state.reduce_toughness(self.owner, self.action, amount, target, mode)
+        })
     }
     fn true_damage_highest_hp(&mut self, amount: f64) -> Result<(), String> {
         let i = self.owner;

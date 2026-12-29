@@ -458,6 +458,74 @@ impl<'a, F: DamageFormula> State<'a, F> {
 #[cfg(all(test, feature = "diagnostics"))]
 mod tests {
     use super::*;
+    use crate::model::performers::{AttackContext, SkillAttack};
+
+    struct ToughnessAttack;
+
+    impl SpecialAttack for ToughnessAttack {
+        fn attack(
+            &self,
+            ctx: &mut dyn AttackContext,
+            _: Option<&str>,
+            _: SkillAttack,
+        ) -> Result<(), String> {
+            let break_damage = BreakDamage {
+                level_multiplier: 1.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            };
+            let target = Target::AllEnemies;
+            ctx.toughness(Element::Fire, 2., break_damage, target)?;
+            ctx.effects(&[Effect::ElementalToughness {
+                amount: 3.,
+                element: Element::Fire,
+                ignore_weakness: 0.,
+                efficiency: 0.,
+                super_break: None,
+                break_damage,
+                target,
+            }])
+        }
+    }
+
+    #[test]
+    fn only_explicit_toughness_effects_emit_hooks_during_a_performer_hit() {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let (owner, enemy) = (UnitId(0), UnitId(1));
+        scene.waves[0][0].stats.toughness_broken = false;
+        scene.mechanics.toughness.insert(enemy, 10.);
+        scene.mechanics.max_toughness.insert(enemy, 10.);
+        scene
+            .mechanics
+            .natural_weaknesses
+            .insert(enemy, vec![Element::Fire]);
+        for (point, amount) in [
+            (EffectKind::ElementalToughness.on_start(), 1.),
+            (EffectKind::ElementalToughness.on_end(), 10.),
+        ] {
+            scene.mechanics.register_trigger(Trigger::new(
+                owner,
+                point,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            ));
+        }
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        let mut index = Index::default();
+        index.personal.entry(owner).or_default().special = Some(&ToughnessAttack);
+        state.listeners.performers = std::sync::Arc::new(index);
+        state
+            .apply_effect(owner, "basic".into(), &Effect::PerformerSequence)
+            .unwrap();
+        assert_eq!(state.units[enemy].toughness, 5.);
+        assert_eq!(state.units[owner].energy, 11.);
+    }
 
     struct RewardExpiry;
 
