@@ -62,24 +62,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(in crate::engine) fn finish_replacement(
+    /// 新面板生效后立即确定被替换实例的资格。新状态附带的位移可以重入移除流程。
+    pub(super) fn prepare_replacement(
         &mut self,
         recipient: UnitId,
-        summon: Option<SummonId>,
         displaced: Option<RemovedModifier>,
-    ) -> Result<(), String> {
-        let Some(old) = displaced else { return Ok(()) };
+    ) -> Result<Option<Removals>, String> {
+        let Some(old) = displaced else {
+            return Ok(None);
+        };
         let mut group = Removals {
             recipient,
             changes: Entries::One(old),
             refund: false,
         };
         self.prepare_refunds(std::slice::from_mut(&mut group))?;
+        Ok(Some(group))
+    }
+
+    pub(super) fn settle_replacement(
+        &mut self,
+        pending: Option<Removals>,
+        summon: Option<SummonId>,
+    ) -> Result<(), String> {
+        let Some(group) = pending else { return Ok(()) };
         self.refund_removals(&group)?;
         if summon.is_none() {
             self.publish_removals(&group, false)?;
         }
         Ok(())
+    }
+
+    pub(in crate::engine) fn finish_replacement(
+        &mut self,
+        recipient: UnitId,
+        displaced: Option<RemovedModifier>,
+    ) -> Result<(), String> {
+        let pending = self.prepare_replacement(recipient, displaced)?;
+        self.settle_replacement(pending, None)
     }
 
     pub(super) fn publish_removals(

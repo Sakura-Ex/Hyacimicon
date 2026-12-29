@@ -580,6 +580,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
+            let pending = self.prepare_replacement(recipient, displaced.or(installed.displaced))?;
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
                     self.shift_axis(
@@ -602,7 +603,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
-            self.finish_replacement(recipient, summon, displaced.or(installed.displaced))?;
+            self.settle_replacement(pending, summon)?;
             succeed(self, write, WriteKind::Apply)?;
         }
         Ok(())
@@ -758,7 +759,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.sync_replacement(write.reference, key, displaced, Some(from))?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(actor, to, None, key, Some(stacks));
-        self.finish_replacement(to, None, displaced)?;
+        self.finish_replacement(to, displaced)?;
         self.notify_modifier_removed(from, key, actor)?;
         self.publish_write(action, write, WriteKind::Transfer, None)
     }

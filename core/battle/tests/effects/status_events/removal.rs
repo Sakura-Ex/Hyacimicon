@@ -343,6 +343,90 @@ fn delay_on_application_reads_the_new_hp_cap_with_or_without_replacement() {
 }
 
 #[test]
+fn replacement_freezes_the_old_refund_before_delay_callbacks() {
+    let hero = UnitId(0);
+    for (initial, fraction, refund) in [(1000., 0.5, 5.), (500., 1., 0.)] {
+        let mut s = scene();
+        s.allies[0].initial_hp = initial;
+        let old = timed_status(
+            &mut s,
+            "old",
+            StatusKind::Buff,
+            3,
+            &[Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 5,
+            }],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let mark = timed_status(
+            &mut s,
+            "mark",
+            StatusKind::Buff,
+            3,
+            &[Property::RemoveOnDelay],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let new = timed_status(
+            &mut s,
+            "new",
+            StatusKind::Debuff,
+            3,
+            &[Property::DelayOnApplication],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        for id in ["cw/status/old", "cw/status/new"] {
+            s.mechanics
+                .modifier_definitions
+                .get_mut(id)
+                .unwrap()
+                .stack_mode = StackMode::ReplaceGroup(7);
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            hero,
+            BattleEvent::BattleStart,
+            vec![old, mark, new],
+        ));
+        let control = simulate(&s, 1).unwrap();
+        close(state(&control, hero).energy, refund);
+        // 延后撤销另一项标记时，新件已经生效。此时的扣血或补血只影响以后的移除。
+        s.mechanics.register_trigger(Trigger::new(
+            hero,
+            BattleEvent::ModifierRemoved,
+            vec![Effect::Conditional {
+                condition: Condition::RemovedModifier {
+                    id: "cw/status/mark".into(),
+                },
+                then_effects: vec![Effect::Conditional {
+                    condition: Condition::HasModifier {
+                        id: "cw/status/new".into(),
+                        target: Target::SelfUnit,
+                    },
+                    then_effects: vec![Effect::SetHpFraction {
+                        fraction,
+                        target: Target::SelfUnit,
+                    }],
+                    else_effects: vec![],
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        let holder = state(&r, hero);
+        assert_eq!(holder.modifiers.len(), 1);
+        assert_eq!(holder.modifiers[0].id, "cw/status/new");
+        close(holder.hp, 1000. * fraction);
+        close(holder.energy, refund);
+    }
+}
+
+#[test]
 fn one_delay_freezes_refunds_across_different_marks_before_callbacks() {
     let hero = UnitId(0);
     let mut s = scene();

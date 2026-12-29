@@ -733,7 +733,7 @@ impl<F: DamageFormula> State<'_, F> {
             trace!(self, "modifier_removed", actor, victim, id);
         }
         trace!(self, "break_status", actor, victim, id, f64::from(_stacks));
-        self.finish_replacement(victim, None, installed.displaced)?;
+        self.finish_replacement(victim, installed.displaced)?;
         self.publish_write(action, write, WriteKind::Break, None)
     }
 

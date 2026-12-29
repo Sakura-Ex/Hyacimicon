@@ -130,7 +130,7 @@ impl<'a> ActiveLink<'a> {
                 state.refresh_expired_hp(target)?;
             }
         }
-        state.finish_replacement(target, None, displaced)?;
+        state.finish_replacement(target, displaced)?;
         Ok(true)
     }
 
