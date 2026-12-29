@@ -102,6 +102,17 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         Ok(unit)
     }
 
+    /// 仅显式选区允许读取仍在场的濒死候选。攻击者、面板来源和普通目标仍须存活。
+    fn status_visible(&self, target: Target, unit: UnitId) -> bool {
+        self.units[unit].alive()
+            || (target == Target::ContextTarget
+                && self
+                    .target_context
+                    .frame
+                    .is_some_and(|frame| frame.include_pending_death)
+                && self.units[unit].pending_zero_on_field())
+    }
+
     fn any_status_target(
         &mut self,
         actor: UnitId,
@@ -126,7 +137,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             }
             _ => self.unit_binding(actor, *target, None)?.is_some_and(|i| {
                 let unit = &self.units[i];
-                unit.alive() && self.field.members().contains(&i) && matches(self, unit)
+                self.status_visible(*target, i)
+                    && self.field.members().contains(&i)
+                    && matches(self, unit)
             }),
         })
     }
@@ -498,8 +511,8 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .condition_unit(actor, target, "can_act")?
                 .is_some_and(|i| self.can_act(i)),
             HasStatusKind { target, kind } => self
-                .condition_unit(actor, target, "has_status_kind")?
-                .is_some_and(|i| self.has_status_kind(i, *kind)),
+                .condition_binding(actor, target, "has_status_kind")?
+                .is_some_and(|i| self.status_visible(*target, i) && self.has_status_kind(i, *kind)),
             IncomingFollowUp => match self.event.change {
                 EventResult::PendingDamage { .. } | EventResult::Damage(_) => self
                     .event

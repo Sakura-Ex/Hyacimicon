@@ -410,3 +410,61 @@ fn pending_death_attack_list_requires_an_opposing_after_attack_selection() {
         assert!(error.contains(reason), "{error}");
     }
 }
+
+#[test]
+fn pending_death_filters_read_the_victims_existing_mark_by_source() {
+    let sprite = UnitId(3);
+    let mut s = deferred(
+        sprite,
+        vec![damage(10., Target::AbilityTarget)],
+        vec![damage(4., Target::EnemyLowestHp)],
+    );
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0].push(unit(UnitId(2), 1.));
+    let mark = crate::common::timed_status(
+        &mut s,
+        "watch",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AbilityTarget,
+    )
+    .unwrap();
+    s.allies[0].actions[0].effects.insert(0, mark);
+    let target = Target::ContextTarget;
+    let filter = Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            area: TargetArea::AttackTargetsIncludingPendingDeath,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        condition: Condition::HasModifierFrom {
+            target,
+            id: "cw/status/watch".into(),
+            source: Target::SelfUnit,
+        },
+        effects: vec![
+            Effect::Conditional {
+                condition: Condition::HasStatusKind {
+                    target,
+                    kind: StatusKind::Debuff,
+                },
+                then_effects: vec![count("observed", Target::SelfUnit)],
+                else_effects: vec![],
+            },
+            damage(8., target),
+        ],
+        empty_effects: vec![],
+    };
+    let mut listener = hook(OWNER, BattleEvent::AfterAttack, Some(OWNER), vec![filter]);
+    listener.uses = 1;
+    s.mechanics.triggers.push(listener);
+    let r = simulate(&s, 42).unwrap();
+    let owner = state(&r, OWNER);
+    assert_eq!(owner.dynamic_values.get(&"observed".into()), Some(&1.));
+    close(
+        state(&r, UnitId(1)).dynamic_values[&"owner_hits".into()],
+        1.,
+    );
+    assert_credit(owner, 1., 1.);
+}
