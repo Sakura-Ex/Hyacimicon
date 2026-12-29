@@ -45,14 +45,22 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         use TargetArea as A;
         let unit = &self.state.units[i];
         let friendly = unit.ally == self.state.units[self.actor].ally;
+        let present =
+            || unit.alive() || (area.includes_pending_death() && unit.pending_zero_on_field());
         let included = match area {
-            A::All => true,
+            A::All
+            | A::AllIncludingPendingDeath {
+                include_unselectable: false,
+            } => true,
             A::Participants => self.state.is_participating_character(i),
             // 间接全体可越过暂时的选中限制，后援仍只接受友方全体效果。
-            A::AllIncludingUnselectable => {
-                return unit.alive() && pos != P::Beyond && (pos != P::Support || friendly);
+            A::AllIncludingUnselectable
+            | A::AllIncludingPendingDeath {
+                include_unselectable: true,
+            } => {
+                return present() && pos != P::Beyond && (pos != P::Support || friendly);
             }
-            A::AttackTargets => !friendly,
+            A::AttackTargets | A::AttackTargetsIncludingPendingDeath => !friendly,
             A::Ally(index) => unit.ally && i == index,
             A::AllyIncludingUnselectable(index) => {
                 return unit.alive() && unit.ally && i == index && pos != P::Beyond;
@@ -72,7 +80,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
                 return adjacent(pos, frame.anchor) && self.attack_target(i);
             }
         };
-        included && self.selectable(i)
+        included && present() && self.allowed(i)
     }
 
     pub(in crate::engine) fn candidates(self, ally: bool) -> impl Iterator<Item = UnitId> + 's {

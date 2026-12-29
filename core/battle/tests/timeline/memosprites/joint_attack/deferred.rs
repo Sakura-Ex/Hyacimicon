@@ -222,3 +222,191 @@ fn new_selection_ignores_the_retained_zero_hp_target() {
     close(state(&result, UnitId(2)).hp, 994.);
     assert_credit(state(&result, OWNER), 1., 1.);
 }
+
+/// 选取生命刚归零的场上单位，用空集分支区分重新选人和原目标追击。
+fn select_zero_hp(area: TargetArea, effects: Vec<Effect>, empty_effects: Vec<Effect>) -> Effect {
+    Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            area,
+            order: TargetOrder::Random,
+            count: Some(1),
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        condition: Condition::Compare {
+            left: Expression::TargetHealth {
+                target: Target::ContextTarget,
+                field: TargetHealthField::Hp,
+            },
+            comparison: Comparison::Equal,
+            right: Expression::Constant { value: 0. },
+        },
+        effects,
+        empty_effects,
+    }
+}
+
+#[test]
+fn pending_death_selection_is_explicit_and_ends_with_settlement() {
+    let sprite = UnitId(3);
+    let area = TargetArea::AllIncludingPendingDeath {
+        include_unselectable: false,
+    };
+    let hit = damage(6., Target::ContextTarget);
+    let mut s = deferred(
+        sprite,
+        vec![damage(10., Target::AbilityTarget)],
+        vec![
+            select_zero_hp(
+                TargetArea::All,
+                vec![hit.clone()],
+                vec![count("empty", Target::SelfUnit)],
+            ),
+            select_zero_hp(area, vec![hit], vec![]),
+        ],
+    );
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0].push(unit(UnitId(2), 1.));
+    s.allies[0].actions[0].effects.push(select_zero_hp(
+        area,
+        vec![],
+        vec![count("settled", Target::SelfUnit)],
+    ));
+
+    let r = simulate(&s, 42).unwrap();
+    let victim = state(&r, UnitId(1));
+    close(victim.dynamic_values[&"sprite_hits".into()], 1.);
+    close(victim.accumulated_hp_loss, 5.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+    close(state(&r, sprite).dynamic_values[&"empty".into()], 1.);
+    close(state(&r, OWNER).dynamic_values[&"settled".into()], 1.);
+    assert_credit(state(&r, OWNER), 1., 1.);
+    assert_credit(state(&r, sprite), 0., 0.);
+}
+
+#[test]
+fn after_attack_can_inspect_pending_recipients_without_inheriting_damage_permission() {
+    let sprite = UnitId(3);
+    let mut s = deferred(
+        sprite,
+        vec![damage(10., Target::AbilityTarget)],
+        vec![damage(4., Target::EnemyLowestHp)],
+    );
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0].push(unit(UnitId(2), 1.));
+    let mut listener = hook(
+        OWNER,
+        BattleEvent::AfterAttack,
+        Some(OWNER),
+        vec![
+            select_zero_hp(
+                TargetArea::AttackTargets,
+                vec![],
+                vec![count("empty", Target::SelfUnit)],
+            ),
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::AttackTargetsIncludingPendingDeath,
+                    ..TargetSelection::new(TargetSide::Opposing)
+                },
+                effects: vec![
+                    count("seen", Target::SelfUnit),
+                    Effect::SetDynamicValue {
+                        key: "observed_loss".into(),
+                        target: Target::SelfUnit,
+                        value: Expression::TargetHealth {
+                            target: Target::ContextTarget,
+                            field: TargetHealthField::AccumulatedHpLoss,
+                        },
+                    },
+                    damage(8., Target::ContextTarget),
+                ],
+            },
+        ],
+    );
+    listener.uses = 1;
+    s.mechanics.triggers.push(listener);
+
+    let r = simulate(&s, 42).unwrap();
+    let owner = state(&r, OWNER);
+    close(owner.dynamic_values[&"empty".into()], 1.);
+    close(owner.dynamic_values[&"seen".into()], 1.);
+    close(owner.dynamic_values[&"observed_loss".into()], 5.);
+    close(
+        state(&r, UnitId(1)).dynamic_values[&"owner_hits".into()],
+        1.,
+    );
+    close(state(&r, UnitId(2)).hp, 996.);
+    assert_credit(owner, 1., 1.);
+}
+
+#[test]
+fn pending_death_and_target_restrictions_are_independent() {
+    let sprite = UnitId(4);
+    let tally = |key: &str, area| Effect::WithTargets {
+        selection: TargetSelection {
+            area,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![count(key, Target::SelfUnit)],
+    };
+    let mut s = deferred(
+        sprite,
+        vec![damage(10., Target::AbilityTarget)],
+        vec![
+            tally("living", TargetArea::All),
+            tally("all_living", TargetArea::AllIncludingUnselectable),
+            tally(
+                "visible",
+                TargetArea::AllIncludingPendingDeath {
+                    include_unselectable: false,
+                },
+            ),
+            tally(
+                "all_present",
+                TargetArea::AllIncludingPendingDeath {
+                    include_unselectable: true,
+                },
+            ),
+        ],
+    );
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0].extend([unit(UnitId(2), 1.), unit(UnitId(3), 1.)]);
+    let lock = restrict_turn(&mut s, "lock", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .triggers
+        .push(hook(UnitId(2), BattleEvent::BattleStart, None, vec![lock]));
+
+    let r = simulate(&s, 42).unwrap();
+    let counts = &state(&r, sprite).dynamic_values;
+    // 一人等待结算，一人被禁选，另一人可正常选中。
+    for (key, n) in [
+        ("living", 1.),
+        ("all_living", 2.),
+        ("visible", 2.),
+        ("all_present", 3.),
+    ] {
+        close(counts[&key.into()], n);
+    }
+    assert_credit(state(&r, OWNER), 1., 1.);
+}
+
+#[test]
+fn pending_death_attack_list_requires_an_opposing_after_attack_selection() {
+    for (side, reason) in [
+        (TargetSide::Friendly, "invalid target selection"),
+        (
+            TargetSide::Opposing,
+            "attack_targets requires a direct after_attack",
+        ),
+    ] {
+        let s = joint(vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::AttackTargetsIncludingPendingDeath,
+                ..TargetSelection::new(side)
+            },
+            effects: vec![count("seen", Target::SelfUnit)],
+        }]);
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}

@@ -137,6 +137,12 @@ pub enum TargetArea {
     All,
     /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
     AllIncludingUnselectable,
+    /// 在全体选区中纳入仍在场且等待死亡判定的单位。临时不可选者由调用方另行指定。
+    /// 选中后可读取目标状态，继续造成伤害仍遵循 [`crate::model::Effect::DeferDeathSettlement`] 的范围。
+    AllIncludingPendingDeath {
+        /// 同 [`Self::AllIncludingUnselectable`]，保留阵营、后援和界外限制。
+        include_unselectable: bool,
+    },
     /// 指定前排或后排。与只选原始队员的 [`Self::RosterRow`] 区分。
     Row(BattleRow),
     /// 间接效果覆盖我方指定排的存活单位，含该排忆灵与暂时不可选者。
@@ -169,6 +175,8 @@ pub enum TargetArea {
     AbilitySplash,
     /// 本人或队友的直接 AfterAttack 回调中，本次攻击实际命中的可选敌人。
     AttackTargets,
+    /// 同 [`Self::AttackTargets`]，并保留命中名单内仍在场且等待死亡判定的单位。
+    AttackTargetsIncludingPendingDeath,
     /// 敌方主目标及左右各一格。
     Blast,
     /// 仅敌方主目标左右各一格。
@@ -179,6 +187,16 @@ pub enum TargetArea {
     ContextSplash,
     /// 事件目标左右相邻的敌人，中心归零时仍按其原格定位。
     EventSplash,
+}
+
+impl TargetArea {
+    /// 选区预判与执行共用的濒死可见性。施加效果时仍按效果自身的资格判定。
+    pub(crate) fn includes_pending_death(self) -> bool {
+        matches!(
+            self,
+            Self::AllIncludingPendingDeath { .. } | Self::AttackTargetsIncludingPendingDeath
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +330,7 @@ impl TargetSelection {
                 && matches!(
                     self.area,
                     TargetArea::AttackTargets
+                        | TargetArea::AttackTargetsIncludingPendingDeath
                         | TargetArea::Blast
                         | TargetArea::Splash
                         | TargetArea::ContextBlast
