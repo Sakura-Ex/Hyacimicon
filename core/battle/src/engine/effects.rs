@@ -1564,8 +1564,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             SelectNextEnemy { target } => {
-                target.validate_segment_selector()?;
-                self.bound_target = self.targets(actor, action, target)?.next();
+                self.bound_target = TargetPlan::enemy(target, true)?.first(self, actor, action)?;
             }
             RetargetAttackRandom {
                 ref effects,

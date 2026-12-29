@@ -1478,8 +1478,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let can_select_enemy = |state: &Self| {
             state
                 .active_targets(actor)
-                .opponents()
-                .any(|i| state.can_choose_primary(actor, segment.action, i))
+                .enemy_candidates(true)
+                .next()
+                .is_some()
         };
         loop {
             let offset = if turn {
@@ -1497,7 +1498,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 // 选人点即使因无人可选而跳过，也已离开受控首段。
                 self.controlled_opening_pending = false;
                 let available = if let Effect::SelectNextEnemy { target } = skill.effects[offset] {
-                    target.validate_segment_selector()?;
+                    TargetPlan::enemy(target, true)?;
                     can_select_enemy(self)
                 } else {
                     self.active_targets(actor)

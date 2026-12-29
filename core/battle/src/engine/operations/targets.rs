@@ -117,7 +117,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut best = None;
         let mut tied = Vec::new();
-        for i in query.opponents() {
+        for i in query.enemy_candidates(manual) {
             let u = &self.units[i];
             let score = (
                 u.dynamic_values.get(key).copied().unwrap_or_default(),

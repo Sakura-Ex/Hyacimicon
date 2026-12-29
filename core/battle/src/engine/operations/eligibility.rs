@@ -47,6 +47,21 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         self.candidates(side)
     }
 
+    /// 分段选敌沿用当前动作的主目标权限。独立评分和普通命中仍可波及受限者。
+    pub(super) fn enemy_candidates(self, segment: bool) -> impl Iterator<Item = UnitId> + 's {
+        let state = self.state;
+        let actor = self.actor;
+        let slot = if segment && state.event_depth == 0 {
+            state
+                .caster_action(actor)
+                .and_then(|active| active.source.slot())
+        } else {
+            None
+        };
+        self.opponents()
+            .filter(move |&i| slot.is_none_or(|id| state.can_choose_primary(actor, id, i)))
+    }
+
     /// 扩散评分只读取有阵位的敌人，按与全体效果相同的顺序裁决同分。
     pub(super) fn opposing_formation(self) -> Targets {
         let state = self.state;

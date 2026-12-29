@@ -90,6 +90,62 @@ fn basic_skill_and_ultimate_skip_the_restricted_primary_in_manual_and_auto_play(
 }
 
 #[test]
+fn segment_defaults_use_the_same_eligible_enemies_as_manual_selection() {
+    for selector in [
+        Some(Target::EnemyLowestHp),
+        Some(Target::EnemyRandomUniform),
+        Some(Target::EnemyRandomTaunt),
+        None,
+    ] {
+        let mut s = scene(2);
+        let [locked, open] = [UnitId(1), UnitId(2)];
+        s.waves[0][0].initial_hp = 500.;
+        restrict(&mut s, locked);
+        let hero = &mut s.allies[0];
+        let point = if let Some(target) = selector {
+            hero.actions = vec![action(
+                "split",
+                vec![
+                    Effect::SelectNextEnemy { target },
+                    damage(10., Target::AbilityTarget),
+                ],
+            )];
+            DecisionPoint::NormalTurn
+        } else {
+            hero.initial_energy = 100.;
+            hero.actions = vec![
+                Action {
+                    kind: ActionKind::Ultimate,
+                    energy_cost: 100.,
+                    ..action(
+                        "finish",
+                        vec![Effect::WithScoredEnemy {
+                            key: "score".into(),
+                            manual: true,
+                            effects: vec![damage(10., Target::ContextTarget)],
+                        }],
+                    )
+                },
+                idle(),
+            ];
+            DecisionPoint::Insert
+        };
+
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice(&mut session, point);
+        session.submit(id, Some(op)).unwrap();
+        let (id, op) = choice(&mut session, DecisionPoint::SegmentTarget);
+        assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [open]);
+        assert!(session.submit_targeted(id, op.clone(), locked).is_err());
+        session.submit(id, Some(op)).unwrap();
+        for result in [finish(session), simulate(&s, 42).unwrap()] {
+            close(state(&result, locked).hp, 500.);
+            close(state(&result, open).hp, 990.);
+        }
+    }
+}
+
+#[test]
 fn restricted_neighbor_takes_splash_and_can_be_selected_after_removal() {
     let mut s = scene(3);
     let [left, middle, right] = [UnitId(1), UnitId(2), UnitId(3)];

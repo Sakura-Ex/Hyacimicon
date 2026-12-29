@@ -17,13 +17,32 @@ pub(in crate::engine) enum TargetPlan<'q> {
 
 /// 抽取前的候选范围。按入场顺序选人，只有组选择会先按阵位排序。
 pub(in crate::engine) enum Pick<'q> {
-    Lowest(TargetSide),
-    Enemy(rng::TargetDraw),
+    LowestAlly,
+    Enemy {
+        selector: EnemySelector,
+        segment: bool,
+    },
     Random(rng::TargetDraw),
     FromList(&'q [UnitId], rng::TargetDraw),
 }
 
+pub(in crate::engine) enum EnemySelector {
+    LowestHp,
+    Draw(rng::TargetDraw),
+}
+
 impl<'q> TargetPlan<'q> {
+    /// 声明和实际执行共用选择器解析。只有分段选敌需要检查主目标权限。
+    pub(in crate::engine) fn enemy(target: Target, segment: bool) -> Result<Self, String> {
+        let selector = match target {
+            Target::EnemyLowestHp => EnemySelector::LowestHp,
+            Target::EnemyRandomUniform => EnemySelector::Draw(rng::TargetDraw::UniformEnemy),
+            Target::EnemyRandomTaunt => EnemySelector::Draw(rng::TargetDraw::TauntEnemy),
+            _ => return Err("expected a single enemy selector for the next segment".into()),
+        };
+        Ok(Self::Pick(Pick::Enemy { selector, segment }))
+    }
+
     pub(in crate::engine) fn effect(
         target: Target,
         validity: TargetValidity,
@@ -43,10 +62,10 @@ impl<'q> TargetPlan<'q> {
                 };
                 Self::Group(GroupPlan::all(side, validity))
             }
-            AllyLowestHp => Self::Pick(Pick::Lowest(TargetSide::Friendly)),
-            EnemyLowestHp => Self::Pick(Pick::Lowest(TargetSide::Opposing)),
-            EnemyRandomUniform => Self::Pick(Pick::Enemy(rng::TargetDraw::UniformEnemy)),
-            EnemyRandomTaunt => Self::Pick(Pick::Enemy(rng::TargetDraw::TauntEnemy)),
+            AllyLowestHp => Self::Pick(Pick::LowestAlly),
+            EnemyLowestHp | EnemyRandomUniform | EnemyRandomTaunt => {
+                return Self::enemy(target, false)
+            }
             AbilityTarget
             | AbilityTargetMemosprite
             | ContextTarget
@@ -107,18 +126,25 @@ impl Pick<'_> {
         action: EffectOrigin<'_>,
     ) -> Result<Option<UnitId>, String> {
         let query = state.active_targets(actor);
-        if matches!(self, Self::Lowest(TargetSide::Opposing) | Self::Enemy(_)) {
-            if let Some(source) = query.active_taunt_source() {
-                return Ok(Some(source));
-            }
-        }
         let opponents: Targets;
         let (ids, draw) = match self {
-            Self::Lowest(side) => {
-                let ally = state.units[actor].ally == (side == TargetSide::Friendly);
-                return Ok(state.lowest_hp_among(query.candidates(ally)));
+            Self::LowestAlly => {
+                return Ok(state.lowest_hp_among(query.candidates(state.units[actor].ally)));
             }
-            Self::Enemy(draw) | Self::Random(draw) => {
+            Self::Enemy { selector, segment } => {
+                if let Some(source) = query.active_taunt_source() {
+                    return Ok(Some(source));
+                }
+                let candidates = query.enemy_candidates(segment);
+                match selector {
+                    EnemySelector::LowestHp => return Ok(state.lowest_hp_among(candidates)),
+                    EnemySelector::Draw(draw) => {
+                        opponents = candidates.collect();
+                        (opponents.as_slice(), draw)
+                    }
+                }
+            }
+            Self::Random(draw) => {
                 opponents = query.opponents().collect();
                 (opponents.as_slice(), draw)
             }

@@ -155,15 +155,6 @@ pub enum Target {
     SelfUnit,
 }
 
-impl Target {
-    pub(crate) fn validate_segment_selector(self) -> Result<(), String> {
-        match self {
-            Self::EnemyLowestHp | Self::EnemyRandomUniform | Self::EnemyRandomTaunt => Ok(()),
-            _ => Err("expected a single enemy selector for the next segment".into()),
-        }
-    }
-}
-
 /// 指向一个状态实例的具名变量。每次读写都按当前绑定的来源和持有者查找。
 ///
 /// 只匹配持有者身上的非共享实例。找不到实例或同源同名实例有多个时返回错误。
