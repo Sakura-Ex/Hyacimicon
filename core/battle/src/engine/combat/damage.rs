@@ -243,6 +243,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         let change = EventResult::PendingDamage {
+            tag: self.damage_context.tag,
             snapshot,
             kind: kind.map(|k| self.classify_hit(actor.into(), k)),
             additional,
@@ -972,6 +973,7 @@ impl<F: DamageFormula> State<'_, F> {
         let life = self.damage_life(victim);
         // 技能持续伤害保留原类别及别名，击破持续伤害沿用击破分类。
         let change = EventResult::PendingDamage {
+            tag: self.damage_context.tag,
             snapshot: None,
             kind: kind.map(|k| self.classify_hit(source, k)),
             additional: false,
@@ -1244,6 +1246,7 @@ impl<F: DamageFormula> State<'_, F> {
         let (target_total, joint) = self.record_damage_totals(actor, victim, kind, amount)?;
         self.mark_reporter_hit(actor, victim, action)?;
         let report = DamageReport {
+            tag: self.damage_context.tag,
             target_total,
             joint,
             attack: self.damage_attack_snapshot(additional),

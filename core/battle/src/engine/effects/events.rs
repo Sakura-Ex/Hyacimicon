@@ -449,6 +449,8 @@ impl<F: DamageFormula> State<'_, F> {
         if matches!(event, BattleEvent::ActionStart | BattleEvent::TurnStart) {
             self.limits.boundary(event, subject);
         }
+        // 触发命中的标记已保存在事件中。监听器发起的新伤害从无标记开始。
+        let previous_tag = self.damage_context.tag.take();
         let previous_snapshot = self.modifier_snapshot.take();
         let result = self
             .run_listeners(event, subject, action, tick_turn)
@@ -474,6 +476,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event, subject);
         }
         self.modifier_snapshot = previous_snapshot;
+        self.damage_context.tag = previous_tag;
         self.event = previous_event;
         self.reaction = previous;
         self.event_depth -= 1;

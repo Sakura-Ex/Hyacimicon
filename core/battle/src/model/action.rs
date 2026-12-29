@@ -742,6 +742,10 @@ pub enum Effect {
         memosprite: UnitId,
         effects: Vec<Effect>,
     },
+    /// 为子效果产生的伤害记录标记，供 [Condition::DamageTag] 精确匹配。
+    /// 同一场景内由装配方给同一名称分配相同编号。嵌套范围优先使用内层标记。
+    /// 监听器触发的新伤害独立声明标记，回到外层后继续使用原值。
+    WithDamageTag { tag: u32, effects: Vec<Effect> },
     /// 在子效果内为来源的指定命中类别添加一个别名。
     WithAttackTypeAlias {
         /// 原技能声明的命中类别。
@@ -1810,6 +1814,9 @@ pub enum Condition {
     },
     /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
     TriggeredBlockDamage,
+    /// 当前事件关联的待结算或已结算伤害带有 [Effect::WithDamageTag] 指定的编号。
+    /// 事件没有伤害记录或伤害没有标记时返回 false。
+    DamageTag { tag: u32 },
     /// 检查当前事件所关联的命中类别。
     HitAttackType {
         /// 本次命中类别。
@@ -2030,6 +2037,7 @@ impl Effect {
             | DeferDeathSettlement { effects }
             | AttackInstance { effects }
             | LinkedAttackInstance { effects, .. }
+            | WithDamageTag { effects, .. }
             | WithAttackTypeAlias { effects, .. }
             | ForEachAttackTarget { effects }
             | WithScoredEnemy { effects, .. }

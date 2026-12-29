@@ -45,6 +45,7 @@ impl<F: DamageFormula> State<'_, F> {
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct DamageReport {
+    pub tag: Option<u32>,
     pub attack: Option<state::AttackSnapshot>,
     pub amount: f64,
     pub target_total: f64,
@@ -72,6 +73,7 @@ pub(in crate::engine) enum EventResult {
     Attack(state::AttackSnapshot),
     Received(Option<state::AttackSnapshot>, f64),
     PendingDamage {
+        tag: Option<u32>,
         snapshot: Option<state::AttackSnapshot>,
         kind: Option<HitType>,
         additional: bool,
@@ -203,6 +205,13 @@ impl EventContext {
             (Healing | EffectiveHealing | Overhealing, _) => {
                 Err("event value requires healing".into())
             }
+        }
+    }
+
+    pub(in crate::engine) fn damage_tag(&self) -> Option<u32> {
+        match self.change {
+            EventResult::PendingDamage { tag, .. } => tag,
+            _ => self.damage().and_then(|d| d.tag),
         }
     }
 

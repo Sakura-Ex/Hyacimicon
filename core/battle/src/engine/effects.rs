@@ -1257,6 +1257,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.attack_scope(partner, action, attack::Scope::Linked(effects))?;
                 }
             }
+            WithDamageTag { tag, ref effects } => {
+                let previous = self.damage_context.tag.replace(tag);
+                let result = self.apply_effects(actor, action, effects);
+                self.damage_context.tag = previous;
+                result?;
+            }
             WithAttackTypeAlias {
                 original,
                 regarded_as,
