@@ -129,12 +129,10 @@ fn buff_instances_count_separate_sources_but_ignore_stacks_and_debuffs() {
     let result = simulate(&s, 7).unwrap();
     assert_eq!(buff_instances(&s, &result, UnitId(0)), 7);
     assert_eq!(buff_instances(&s, &result, UnitId(1)), 6);
-    assert!(
-        state(&result, UnitId(1))
-            .modifiers
-            .iter()
-            .any(|m| m.stacks == 8)
-    );
+    assert!(state(&result, UnitId(1))
+        .modifiers
+        .iter()
+        .any(|m| m.stacks == 8));
     assert_eq!(selected(&result), UnitId(0));
 }
 

@@ -12,8 +12,8 @@ fn replay_joint(
     rolls: &[serde_json::Value],
 ) -> BattleResult {
     use battle_core::diagnostics::{
-        ScenarioFile,
         replay::{replay, ReplayScript},
+        ScenarioFile,
     };
     let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
     let script: ReplayScript = serde_json::from_value(json!({
