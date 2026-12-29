@@ -538,6 +538,7 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 Target::AbilityTargetMemosprite => "missing ability target's living memosprite",
                 Target::OwnedMemosprite => "missing living memosprite",
                 Target::MemospriteOwner => "missing living memosprite owner",
+                Target::EnemySummoner => "missing living enemy summoner",
                 Target::EventSource => "missing event source unit",
                 Target::EventTarget => "missing event target",
                 Target::ActionCaster => "missing action caster",

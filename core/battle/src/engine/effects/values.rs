@@ -232,12 +232,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 let Some(owner) = self.condition_unit(actor, summoner, "enemy summoner")? else {
                     return Ok(false);
                 };
-                // 建场时已校验召唤者是同波普通敌人，重召只改变部下的运行时编号。
                 self.condition_unit(actor, summon, "summoned enemy")?
-                    .is_some_and(|child| {
-                        self.rules().enemy_reserves.get(&self.rule_id(child))
-                            == Some(&self.rule_id(owner))
-                    })
+                    .and_then(|child| self.enemy_summoner(child))
+                    == Some(owner)
             }
             IsCharacter { target } => self
                 .condition_unit(actor, target, "character")?
@@ -583,6 +580,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .enemy_reserve(actor, *capacity, Some(*reserve))?
                 .is_some(),
             ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            ActionName { name } => self
+                .current_action
+                .is_some_and(|a| a.definition.id == *name),
             CopiedAction => self.current_action.is_some_and(|a| a.is_copy()),
             ExtraSkill => self.current_action.is_some_and(|a| a.mode.is_extra_skill()),
             HasShield { target, key } => self.any_status_target(actor, target, |state, unit| {

@@ -302,6 +302,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         u.alive() || u.pending_zero || u.revivals_left > 0 || self.pending_phases.contains(&id)
     }
 
+    /// 同波召唤者由建场时校验过的预留表指定。按规则编号解析，运行时实例号可能已经变化。
+    pub(in crate::engine) fn enemy_summoner(&self, child: UnitId) -> Option<UnitId> {
+        let owner = *self.rules().enemy_reserves.get(&self.rule_id(child))?;
+        self.living_side(false).find(|&i| self.rule_id(i) == owner)
+    }
+
     pub(in crate::engine) fn enemy_reserve(
         &self,
         actor: UnitId,

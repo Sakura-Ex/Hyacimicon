@@ -108,6 +108,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .ability_target()?
                 .and_then(|i| self.owned_memosprite(i)),
             Target::MemospriteOwner => self.memosprite_owner(owner),
+            Target::EnemySummoner => self.enemy_summoner(owner),
             Target::ActionCaster => self.action_caster(),
             Target::AbilityTarget => self.ability_target()?,
             Target::ContextTarget => self.target_context.target,

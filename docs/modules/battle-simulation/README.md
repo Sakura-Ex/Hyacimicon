@@ -534,6 +534,10 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `EnemyEntered` 监听结束后执行 `on_created`，用 `Target::ContextTarget` 指向新实例，`Target::SelfUnit` 指向召唤者。预留位被占用或队列已满时跳过回调。筛选在场部下时，使用 `WithFilteredTargets` 和 `Condition::EnemySummonedBy { summoner: Target::SelfUnit, summon: Target::ContextTarget }`。重召仍按同一预留声明判断归属。见[继承、回调和关系测试](../../../core/battle/tests/effects/enemy_entry.rs)。
 
+4.8.0 的部件技能可在施放时借用召唤者面板。用 `Target::EnemySummoner` 取本波仍存活的直接召唤者。将它传给 `ElementalDamageBy.panel` 时，面板取自召唤者，倍率变量、命中和伤害归属仍跟随部件。召唤者已倒下时跳过这一击。附伤和额外击破可用 `AdditionalDamageBy`、`AdditionalBreakDamageBy` 分别指定出手者和面板。
+
+在复合条件内用 `Condition::ActionName` 匹配正在施放的完整动作。只想监听特定技能事件时用 `Trigger::action`。单段伤害的名字由场景分配编号，用 `WithDamageTag` 包住伤害，回调中用 `Condition::DamageTag` 识别本击。回调另发的伤害默认不继承该标记。见[面板和技能名测试](../../../core/battle/tests/effects/damage_resolved/sources.rs)与[命中标记测试](../../../core/battle/tests/effects/damage_resolved/tags.rs)。
+
 ## 独立事件与状态选招
 
 `Mechanics::scheduled_events` 声明事件速度、阵营和效果。`ScheduleEvent` 按标准行动距离排期，同名事件复用一个轴位。到点消耗一次行动，发出独立来源的施放事件，在排期者上下文中执行效果。开场扣血回调可以排期。触发器用 `EventId::Axis` 和独立事件名匹配施放者。开场战斗事件与独立事件、传统召唤或已登记的计时轴重名时，建场返回错误。开始执行时消耗当前排期，保留动作和回调写入的新排期。未重排时回到待命状态，失去排期者时跳过。用 `delay: None` 取消。独立事件不占参战位置。

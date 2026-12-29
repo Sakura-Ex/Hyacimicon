@@ -217,3 +217,82 @@ fn extra_break_uses_the_lenders_bonus_and_keeps_toughness_separate() {
     close(state(&r, CASTER).energy, 1.);
     close(state(&r, PARTNER).energy, 0.);
 }
+
+#[test]
+fn a_reserve_borrows_its_summoners_stats_only_while_the_owner_lives() {
+    for keep_owner in [true, false] {
+        let mut hero = unit(CASTER, 100.);
+        if !keep_owner {
+            hero.actions = vec![action(
+                "interrupt",
+                vec![damage(10., Target::EnemyLowestHp)],
+            )];
+        }
+        let mut owner = unit(PARTNER, 150.);
+        owner.initial_hp = 5.;
+        owner.stats.attack = 37.;
+        owner.actions = vec![action(
+            "call",
+            vec![Effect::SummonEnemy {
+                nearest_end: false,
+                inherit_hp: false,
+                delay_ratio: 0.5,
+            }],
+        )];
+        let mut child = unit(FOE, 100.);
+        child.actions = vec![action(
+            "echo",
+            vec![
+                Effect::ElementalDamageBy {
+                    panel: Target::EnemySummoner,
+                    scale: Scale::Attack,
+                    ratio: Expression::Constant { value: 1. },
+                    flat: Expression::Constant { value: 0. },
+                    element: WIND,
+                    attack_type: AttackType::Direct,
+                    can_crit: false,
+                    target: Target::AllEnemies,
+                },
+                Effect::Energy {
+                    target: Target::EnemySummoner,
+                    amount: 3.,
+                },
+            ],
+        )];
+        let mut s = scenario(vec![hero], vec![vec![owner, child]]);
+        s.max_actions = 3;
+        s.mechanics.enemy_reserves.insert(FOE, PARTNER);
+        install_profiles(&mut s);
+        let on_echo = |effect| Effect::Conditional {
+            condition: Condition::ActionName {
+                name: "echo".into(),
+            },
+            then_effects: vec![effect],
+            else_effects: vec![],
+        };
+        s.mechanics.triggers.push(Trigger::new(
+            CASTER,
+            BattleEvent::DamageResolved,
+            vec![on_echo(Effect::Energy {
+                amount: 1.,
+                target: Target::EventSource,
+            })],
+        ));
+        for event in [BattleEvent::BattleStart, BattleEvent::ActionEnd] {
+            s.mechanics
+                .triggers
+                .push(Trigger::new(CASTER, event, vec![on_echo(reward(2.))]));
+        }
+        let result = simulate(&s, 7).unwrap();
+        close(
+            state(&result, CASTER).hp,
+            if keep_owner { 963. } else { 1000. },
+        );
+        close(state(&result, CASTER).energy, 2.);
+        close(
+            state(&result, PARTNER).energy,
+            if keep_owner { 3. } else { 0. },
+        );
+        close(state(&result, FOE).energy, if keep_owner { 1. } else { 0. });
+    }
+}

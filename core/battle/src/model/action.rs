@@ -106,6 +106,9 @@ pub enum Target {
     AbilityTargetMemosprite,
     /// 当前忆灵所属的存活初始队员。
     MemospriteOwner,
+    /// 当前敌方预留单位在本波的存活召唤者。取直接召唤者，与共享生命或是否继承弱点无关。
+    /// 普通敌人、我方单位和已失去召唤者的部下没有对应目标。
+    EnemySummoner,
     /// 事件的实际来源。可控召唤物攻击时取本次出手的主人，忆灵攻击时取忆灵自身。
     /// 来源缺失或已倒下时，普通效果选不到目标。
     EventSource,
@@ -2042,6 +2045,12 @@ pub enum Condition {
     ActionKind {
         /// 要匹配的完整动作类别。
         kind: ActionKind,
+    },
+    /// 匹配当前完整动作的 [Action::id]。可与目标及状态条件组合。
+    /// 取施放时绑定的动作定义。没有正在执行的动作时返回假。
+    ActionName {
+        /// 精确匹配的动作名。
+        name: String,
     },
     /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
     ExtraSkill,
