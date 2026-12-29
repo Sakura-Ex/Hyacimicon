@@ -10,10 +10,12 @@ pub(super) struct ReadyAxis {
     rank: usize,
 }
 
-/// 行动轴按第一次提前前的排期去重。状态按命中次数保留每次选人的上下文。
+/// 行动轴按批次开始时的排期去重。状态按命中次数保留每次选人的上下文。
 pub(super) struct AdvanceBatch<'e> {
     effect: &'e Effect,
     axes: Vec<ReadyAxis>,
+    // 设距可先延后再归零，首次写入还可能改变其他轴的同刻名次。
+    distance_order: Vec<ReadyAxis>,
     after: Option<ModifierId>,
     marks: ResolutionBatch<(UnitId, state::TargetFrame)>,
 }
@@ -41,23 +43,40 @@ impl<F: DamageFormula> State<'_, F> {
         effect: &Effect,
         target: Target,
     ) -> Result<(), String> {
-        let mut batch = self.advance_batch(effect)?;
-        for (index, recipient) in self.targets(actor, action, target)?.enumerate() {
+        let mut recipients = self.targets(actor, action, target)?;
+        let mut batch = self.advance_batch(effect, recipients.as_mut_slice())?;
+        for (index, recipient) in recipients.enumerate() {
             self.advance_recipient(actor, action, recipient, index + 1, &mut batch)?;
         }
         self.finish_advance_batch(actor, action, batch)
     }
 
-    pub(super) fn advance_batch<'e>(&self, effect: &'e Effect) -> Result<AdvanceBatch<'e>, String> {
+    pub(super) fn advance_batch<'e>(
+        &self,
+        effect: &'e Effect,
+        recipients: &[UnitId],
+    ) -> Result<AdvanceBatch<'e>, String> {
         let after = match effect {
             Effect::AdvanceWithSummons {
                 after: Some(name), ..
             } => Some(self.modifier_index.required(name)?),
             _ => None,
         };
+        let mut distance_order = Vec::new();
+        if matches!(effect, Effect::SetActionDistance { .. }) {
+            for &id in recipients {
+                if let Some(position) = self.units[id]
+                    .axis
+                    .and_then(|axis| self.ready_position(axis))
+                {
+                    distance_order.record_by(position, Duplicate::KeepFirst, |p| p.axis);
+                }
+            }
+        }
         Ok(AdvanceBatch {
             effect,
             axes: Vec::new(),
+            distance_order,
             after,
             marks: ResolutionBatch::default(),
         })
@@ -174,7 +193,12 @@ impl<F: DamageFormula> State<'_, F> {
                         return Ok(());
                     }
                     if distance == 0. {
-                        batch.record(self.ready_position(axis));
+                        let prior = batch
+                            .distance_order
+                            .iter()
+                            .find(|p| p.axis == axis)
+                            .copied();
+                        batch.record(prior.or_else(|| self.ready_position(axis)));
                     }
                     self.set_remaining_distance(actor, axis, distance)?;
                     trace!(
@@ -434,7 +458,9 @@ mod tests {
         state.axes[later].remaining = DISTANCE;
         state.axes[earlier].remaining = DISTANCE / 2.;
         let effect = marked("mark");
-        let mut batch = state.advance_batch(&effect).unwrap();
+        let mut batch = state
+            .advance_batch(&effect, &[actor, other, actor])
+            .unwrap();
         for (index, recipient) in [(1, actor), (2, other), (3, actor)] {
             if index == 3 {
                 state.axes[later].remaining = 0.;

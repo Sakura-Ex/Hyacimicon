@@ -633,7 +633,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 行动条显示和选人依据 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。显示策略、同刻排序和群体拉条的批次顺序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
 
-直接群拉按一批处理。`WithTargets` 或 `WithFilteredTargets` 选人后，若唯一的子效果是对 `ContextTarget` 拉条，整份名单也按一批处理。选区内有多项子效果时，逐人按声明顺序执行。每条到零的行动轴只登记一次，按本批开始前的预计等待时间排列。同刻先沿用已有就绪组顺序，其余按行动轴登记顺序。放回抽样时每次命中都调整距离，未到零的轴按新的等待时间排序。后一次独立拉条到零的轴整批移到队首。见[群体拉条回归](../../../core/battle/tests/timeline/advance_order.rs)。
+直接群拉按一批处理。`WithTargets` 或 `WithFilteredTargets` 选人后，若唯一的子效果是对 `ContextTarget` 拉条，整份名单也按一批处理。选区内有多项子效果时，逐人按声明顺序执行。每条到零的行动轴只登记一次，按本批开始前的预计等待时间排列。同刻先沿用已有就绪组顺序，其余按行动轴登记顺序。放回抽样时每次命中都调整距离。`SetActionDistance` 先设为非零距离、后归零时，仍用批次开始前的排期。整批结束时仍有距离的轴按新的等待时间排序。后一次独立拉条到零的轴整批移到队首。见[群体拉条回归](../../../core/battle/tests/timeline/advance_order.rs)。
 
 `AdvanceMoment` 正比例提前后，若阿哈时刻的剩余距离为零，就把它移到队首。已就绪的时刻再次提前也按这个顺序处理。零比例保留原顺序，仍有剩余距离时按新等待时间排期。时刻结束后，下一次自然同刻恢复登记顺序。见[阿哈时刻拉条回归](../../../core/battle/tests/timeline/advance_order/moment.rs)。
 

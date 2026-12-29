@@ -355,7 +355,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         let mut advance = advance::selected_advance(effects)
-            .map(|effect| self.advance_batch(effect))
+            .map(|effect| self.advance_batch(effect, targets.as_mut_slice()))
             .transpose()?;
         let mut ends = ResolutionBatch::default();
         let validity = if advance.is_some() {

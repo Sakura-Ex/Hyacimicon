@@ -100,9 +100,13 @@ fn check_axes<const N: usize>(
     session.into_result().unwrap()
 }
 
-fn full_advances(target: Target) -> [Effect; 5] {
+fn full_advances(target: Target) -> [Effect; 6] {
     [
         pull(target, 1.),
+        Effect::SetActionDistance {
+            target,
+            fraction: battle_core::expression::Expression::Constant { value: 0. },
+        },
         Effect::AdvanceByTurn {
             target,
             fraction: 1.,
@@ -388,6 +392,96 @@ fn repeated_partial_advances_use_the_wait_before_the_first_draw() {
     start(&mut s, 1, pull(Target::SelfUnit, 0.5));
     start(&mut s, 0, draw(3, pull(Target::ContextTarget, 0.75)));
     check_seed(&s, 3, &[1, 0], [1, 0]);
+}
+
+fn set_one_nonzero_distance(index: u16, fraction: f64, filtered: bool) -> Effect {
+    use battle_core::expression::{Expression as E, TargetContextField, TargetHealthField};
+    let selection = TargetSelection {
+        order: TargetOrder::Random,
+        repeat: true,
+        count: Some(3),
+        ..TargetSelection::new(TargetSide::Friendly)
+    };
+    let effect = Effect::SetActionDistance {
+        fraction: E::Multiply {
+            left: E::Constant { value: fraction }.into(),
+            right: E::Test {
+                left: E::TargetContext {
+                    field: TargetContextField::TargetIndex,
+                }
+                .into(),
+                comparison: Comparison::Equal,
+                right: E::Constant {
+                    value: f64::from(index),
+                }
+                .into(),
+            }
+            .into(),
+        },
+        target: Target::ContextTarget,
+    };
+    if filtered {
+        Effect::WithFilteredTargets {
+            selection,
+            condition: Condition::Compare {
+                left: E::TargetHealth {
+                    target: Target::ContextTarget,
+                    field: TargetHealthField::Hp,
+                },
+                comparison: Comparison::Greater,
+                right: E::Constant { value: 0. },
+            },
+            effects: vec![effect],
+            empty_effects: vec![],
+        }
+    } else {
+        selected(selection, effect)
+    }
+}
+
+#[test]
+fn repeated_absolute_distance_orders_ready_axes_by_their_original_wait() {
+    // 种子 3 的顺序为 1、0、0。中间一次设距让 0 号和 1 号交换排期。
+    for filtered in [false, true] {
+        for (speed, distance, order) in [
+            (50., 0.125, [1, 0]), // 200 AV 缩短到 25 AV，再归零
+            (400., 3., [0, 1]),   // 25 AV 延后到 75 AV，再归零
+        ] {
+            let mut s = pair();
+            s.allies[0].stats.speed = speed;
+            start(&mut s, 0, set_one_nonzero_distance(2, distance, filtered));
+            check_seed(&s, 3, &order, order);
+        }
+        // 同一条轴先归零又延后，最终保留新的等待距离。
+        let mut s = pair();
+        start(&mut s, 0, set_one_nonzero_distance(3, 0.75, filtered));
+        check_seed(&s, 3, &[1], [1, 1]);
+    }
+}
+
+#[test]
+fn selected_distance_uses_the_order_before_start_callbacks() {
+    use battle_core::expression::Expression;
+    let mut s = pair();
+    let distance = Effect::SetActionDistance {
+        fraction: Expression::Constant { value: 0. },
+        target: Target::ContextTarget,
+    };
+    // 第一次执行设距前把 0 号从 200 AV 拉到 10 AV，本批仍按 1、0 的原排期归零。
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            distance.on_start(),
+            vec![pull(Target::SelfUnit, 0.95)],
+        )
+    });
+    start(
+        &mut s,
+        0,
+        selected(TargetSelection::new(TargetSide::Friendly), distance),
+    );
+    check(&s, &[1, 0], [1, 0]);
 }
 
 #[test]
