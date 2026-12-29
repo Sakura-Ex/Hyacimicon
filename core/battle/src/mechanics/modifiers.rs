@@ -938,6 +938,18 @@ impl<'a> ModifierInstance<'a> {
             .is_some_and(|rule| rule.mode == StatusLinkMode::Shared)
     }
 
+    /// 同源续期和原生补时都加一。共享镜像等原件同步，独立副本有自己的时钟。
+    pub(crate) fn extend_lifetime(&mut self) -> bool {
+        if self.shared() {
+            return false;
+        }
+        let Some(left) = &mut self.state.remaining_ticks else {
+            return false;
+        };
+        *left = left.saturating_add(1);
+        true
+    }
+
     /// 消耗一次计数，返回是否需要立刻移除。调用方决定本次是否符合计时条件。
     pub(crate) fn step_lifetime(&mut self) -> bool {
         let Some(left) = &mut self.state.remaining_ticks else {
@@ -1490,6 +1502,30 @@ impl<'a> ModifierBook<'a> {
         gains
     }
 
+    /// 同源原位刷新继续同步原槽位的时钟，独立实例仅跟随当初接收的那次安装。
+    fn copy_lifetime(&self, mirror: &mut ModifierInstance<'_>) -> bool {
+        let linked = mirror.linked_installation;
+        let Some(index) = self.slot_position(linked.slot) else {
+            return false;
+        };
+        let original = &self.instances[index];
+        if !original.is_from(mirror.state.id, mirror.state.source)
+            || (mirror.definition.stack_mode == StackMode::Independent
+                && original.installation() != linked)
+        {
+            return false;
+        }
+        mirror.state.remaining_ticks = original.state.remaining_ticks;
+        true
+    }
+
+    /// 纯计时不接收新实例，也不提前撤下尚在替换或移除流程中的镜像。
+    pub(crate) fn sync_lifetimes(&mut self, rule: &MemospriteStatusLink, source: &Self) {
+        for mirror in self.instances.iter_mut().filter(|m| m.linked_by(rule)) {
+            source.copy_lifetime(mirror);
+        }
+    }
+
     /// 共享状态随原件计时和撤销。按已接收的实例号同步实际增量，保留抵抗刷新造成的层数差。
     pub(crate) fn sync_shared(
         &mut self,
@@ -1502,17 +1538,9 @@ impl<'a> ModifierBook<'a> {
             if !m.linked_by(rule) {
                 return true;
             }
-            let linked = m.linked_installation;
-            let original = source.and_then(|book| {
-                let other = &book.instances[book.slot_position(linked.slot)?];
-                // 同源原位刷新继续同步时钟，独立实例仅跟随当初接收的那次安装。
-                (other.is_from(m.state.id, m.state.source)
-                    && (m.definition.stack_mode != StackMode::Independent
-                        || other.installation() == linked))
-                    .then_some(other)
-            });
-            if let Some(original) = original {
-                m.state.remaining_ticks = original.state.remaining_ticks;
+            let present = source.is_some_and(|book| book.copy_lifetime(m));
+            if present {
+                let linked = m.linked_installation;
                 // add_existing_stacks 沿槽号递增的顺序记录增量，拒收的刷新不能带来新层数。
                 let Ok(index) = gains.binary_search_by_key(&linked, |gain| gain.installation)
                 else {
@@ -1522,7 +1550,7 @@ impl<'a> ModifierBook<'a> {
             }
             changed = true;
             m.invalidate_stats(&mut self.speed_dirty, &mut self.currency_wars_revision);
-            original.is_some()
+            present
         });
         changed
     }

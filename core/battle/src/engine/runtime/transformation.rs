@@ -127,27 +127,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .and_then(|forms| forms.get(&owner.spec.rule_id))
             .cloned()
             .ok_or("missing transformation action binding")?;
-        let inherited = |m: &crate::modifiers::ModifierInstance<'_>| {
-            m.dot.is_none()
-                && m.break_tick.is_none()
-                && self.modifier_index[m.state.id]
-                    .status
-                    .is_none_or(|s| s.kind == StatusKind::Buff)
-        };
         if let Some(turn) = self.turn {
             let axis = turn.axis();
             let current = self.axes[axis].unit();
             if self.units[current].ally {
                 if self.axes[axis].summon().is_none() {
                     // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
-                    for m in &mut self.units[current].modifiers.instances {
-                        if !m.ticks_on(BattleEvent::TurnEnd, Some(current), true) || !inherited(m) {
-                            continue;
-                        }
-                        if let Some(left) = &mut m.state.remaining_ticks {
-                            *left = left.saturating_add(1);
-                        }
-                    }
+                    self.extend_buff_clocks(current, Some(BattleEvent::TurnEnd));
                 }
                 self.turn = Some(state::NaturalTurn::Resolving(axis));
             }
@@ -172,7 +158,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         unit.dynamic_values
             .inherit_form(&owner.dynamic_values, rule);
         unit.modifiers = owner.modifiers.clone();
-        unit.modifiers.instances.retain(inherited);
+        unit.modifiers
+            .instances
+            .retain(|m| self.modifier_index.inheritable_buff(m));
         unit.unmodified_speed = owner.unmodified_speed;
         unit.refresh_hp_limits()?;
         let away: Vec<_> = self.living_allies().collect();

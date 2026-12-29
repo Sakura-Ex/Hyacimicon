@@ -51,6 +51,15 @@ pub(super) struct ModifierIndex<'a> {
 }
 
 impl<'a> ModifierIndex<'a> {
+    /// 变身继承和原生增益补时都保留未分类的普通状态，排除持续伤害和击破。
+    pub(super) fn inheritable_buff(&self, m: &crate::modifiers::ModifierInstance<'_>) -> bool {
+        m.dot.is_none()
+            && m.break_tick.is_none()
+            && self[m.state.id]
+                .status
+                .is_none_or(|s| s.kind == StatusKind::Buff)
+    }
+
     /// 合并动态注册的配置与七种击破状态。场景校验已排除同名冲突。
     pub fn new(rules: &'a Mechanics) -> Self {
         let mut entries = Vec::with_capacity(rules.modifier_definitions.len() + Element::ALL.len());

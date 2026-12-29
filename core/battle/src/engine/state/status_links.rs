@@ -345,6 +345,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    /// 主动调整寿命时只复制计数。自然到期和显式移除另需撤销镜像、刷新上限。
+    pub(in crate::engine) fn sync_changed_lifetimes(
+        &mut self,
+        holder: UnitId,
+        key: Option<ModifierId>,
+    ) {
+        for &link in &self.status_links {
+            if link.rule.mode == StatusLinkMode::Shared
+                && link.endpoints().0 == holder
+                && key.is_none_or(|id| id == link.key)
+                && self.units[link.sprite].position.is_some()
+            {
+                let (original, recipient) = link.books(&mut self.units);
+                recipient.sync_lifetimes(link.rule, original);
+            }
+        }
+    }
+
     pub(in crate::engine) fn sync_status_clocks(
         &mut self,
         event: BattleEvent,
@@ -362,4 +380,107 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
     }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+#[test]
+fn native_buff_extension_follows_the_original_clock_only() -> Result<(), String> {
+    use crate::modifiers::{Lifetime, StackMode, TickUnit};
+
+    let owner = UnitId(0);
+    let sprite = UnitId(2);
+    for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let position = |slot| BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        };
+        scene.mechanics.ally_positions = vec![position(0)];
+        scene.mechanics.memosprites.push(Memosprite {
+            owner,
+            unit: Unit {
+                id: sprite,
+                ..scene.allies[0].clone()
+            },
+            position: position(1),
+            dismiss_on_owner_death: true,
+            currency_wars: None,
+        });
+        scene.mechanics.modifier_definitions.insert(
+            "mark".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::Independent,
+                max_stacks: 1,
+                lifetime: Some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 2,
+                }),
+                properties: vec![],
+            },
+        );
+        scene
+            .mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: sprite,
+                modifier: "mark".into(),
+                direction: StatusLinkDirection::OwnerToSprite,
+                mode,
+            });
+        let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
+        state.summon_memosprite(owner, sprite, None)?;
+        let sprite = state.owned_memosprite(owner).unwrap();
+        let key = state.modifier_index.known("mark");
+        state.apply_bound_modifier(owner, key, Target::SelfUnit)?;
+        let ticks = |s: &State<'_, StandardDamage>, id: UnitId| {
+            s.units[id].modifiers.instances[0].state.remaining_ticks
+        };
+        state.extend_buffs(owner);
+        assert_eq!(ticks(&state, owner), Some(3));
+        assert_eq!(
+            ticks(&state, sprite),
+            Some(if mode == StatusLinkMode::Shared { 3 } else { 2 })
+        );
+        state.extend_buffs(sprite);
+        assert_eq!(ticks(&state, sprite), Some(3));
+        state.extend_buff_clocks(owner, Some(BattleEvent::TurnStart));
+        assert_eq!(ticks(&state, owner), Some(3));
+        state.extend_buff_clocks(owner, Some(BattleEvent::TurnEnd));
+        assert_eq!(ticks(&state, owner), Some(4));
+        assert_eq!(
+            ticks(&state, sprite),
+            Some(if mode == StatusLinkMode::Shared { 4 } else { 3 })
+        );
+        state.dispatch(BattleEvent::TurnEnd, Some(owner), None)?;
+        assert_eq!(ticks(&state, owner), Some(3));
+        assert_eq!(ticks(&state, sprite), Some(3));
+
+        // 同源同名的另一份独立状态沿用自己的槽位。较短的一份先到期。
+        state.apply_bound_modifier(owner, key, Target::SelfUnit)?;
+        state.extend_buffs(owner);
+        let clocks = |s: &State<'_, StandardDamage>| {
+            s.units[sprite]
+                .modifiers
+                .instances
+                .iter()
+                .map(|m| m.state.remaining_ticks.unwrap())
+                .collect::<Vec<_>>()
+        };
+        match mode {
+            StatusLinkMode::Shared => {
+                assert_eq!(clocks(&state), [4, 3]);
+                for _ in 0..3 {
+                    state.dispatch(BattleEvent::TurnEnd, Some(owner), None)?;
+                }
+                assert_eq!(clocks(&state), [1]);
+            }
+            StatusLinkMode::Copy => assert_eq!(clocks(&state), [3, 2]),
+        }
+    }
+    Ok(())
 }

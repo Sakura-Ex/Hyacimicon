@@ -13,6 +13,26 @@ struct Expirations {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn extend_buffs(&mut self, holder: UnitId) {
+        self.extend_buff_clocks(holder, None);
+    }
+
+    /// 原生奖励延长全部适用增益。变身只补偿本回合将扣除的那一次，均不发布施加事件。
+    pub(in crate::engine) fn extend_buff_clocks(
+        &mut self,
+        holder: UnitId,
+        tick: Option<BattleEvent>,
+    ) {
+        for m in &mut self.units[holder].modifiers.instances {
+            if self.modifier_index.inheritable_buff(m)
+                && tick.is_none_or(|event| m.ticks_on(event, Some(holder), true))
+            {
+                m.extend_lifetime();
+            }
+        }
+        self.sync_changed_lifetimes(holder, None);
+    }
+
     pub(super) fn settle_event_clocks(
         &mut self,
         event: BattleEvent,

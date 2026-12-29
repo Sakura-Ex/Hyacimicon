@@ -287,8 +287,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 summon,
                 Targets::one(recipient),
             )?;
-        } else if summon.is_none() && self.has_status_links() {
-            self.sync_shared_links(recipient, key, &[])?;
+        } else if summon.is_none() {
+            self.sync_changed_lifetimes(recipient, Some(key));
         }
         Ok(())
     }
@@ -485,12 +485,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             )?;
             if let Some(position) = extend {
                 let existing = &mut self.effect_modifiers(recipient, summon).instances[position];
-                let ticks = existing
-                    .state
-                    .remaining_ticks
-                    .as_mut()
-                    .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
-                *ticks = ticks.saturating_add(1);
+                if !existing.extend_lifetime() {
+                    return Err(format!("cannot extend permanent modifier {id}"));
+                }
                 existing.dynamic_values.extend(initial);
                 let write = StatusWrite::capture(
                     recipient,
@@ -500,8 +497,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     applied_kind,
                 );
                 // 续期只更新已接收的共享镜像。独立副本保留自己的寿命和变量。
-                if summon.is_none() && self.has_status_links() {
-                    self.sync_shared_links(recipient, key, &[])?;
+                if summon.is_none() {
+                    self.sync_changed_lifetimes(recipient, Some(key));
                 }
                 succeed(self, write, WriteKind::Extend)?;
                 continue;

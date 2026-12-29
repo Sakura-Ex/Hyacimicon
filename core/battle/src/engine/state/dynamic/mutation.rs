@@ -219,22 +219,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    pub(in crate::engine) fn extend_buffs(&mut self, i: UnitId) {
-        for m in &mut self.units[i].modifiers.instances {
-            if m.dot.is_some()
-                || m.break_tick.is_some()
-                || self.modifier_index[m.state.id]
-                    .status
-                    .is_some_and(|s| s.kind != StatusKind::Buff)
-            {
-                continue;
-            }
-            if let Some(left) = &mut m.state.remaining_ticks {
-                *left = left.saturating_add(1);
-            }
-        }
-    }
-
     /// 未赋值的标记可重复清除，已绑定的资源与活动计时条保留原值并返回错误。
     pub(in crate::engine) fn clear_dynamic_value(
         &mut self,
