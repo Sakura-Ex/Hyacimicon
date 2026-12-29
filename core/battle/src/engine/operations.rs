@@ -1035,7 +1035,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 legal.then_some(BoundOperation { actor, action })
             });
-        self.assist_operations(actor, tier).chain(own)
+        // 本人助战可能同时是强化按钮。自动选招要确认升档后有可用普攻，
+        // 手动交权仍按助战规则列出候选，队友的同编号动作沿用各自的技能表。
+        let assist = self.assist_operations(actor, tier).filter(move |op| {
+            !automatic
+                || op.actor != actor
+                || rule.is_none_or(|[enhance, _]| op.action != enhance)
+                || can_enhance()
+        });
+        assist.chain(own)
     }
 
     /// 内部绑定操作转为公开操作位置。
