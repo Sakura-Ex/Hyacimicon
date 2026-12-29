@@ -828,6 +828,44 @@ fn elapsed_recharge_ignores_revival_penalty_and_boundary_rechecks() {
 }
 
 #[test]
+fn reserve_refill_debits_before_requesting_each_skill_point() {
+    let owner = UnitId(0);
+    for (on_debit, remaining) in [(true, 0.), (false, 1.)] {
+        let mut s = scene(vec![]);
+        // 首次行动后继续到回合结束，在下一次行动前停止。
+        s.max_actions = 2;
+        s.max_av = 150.;
+        s.ally_skill_points.initial = 4;
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [("bank".into(), 1.)].into());
+        s.mechanics.register_trigger(hook(
+            owner,
+            BattleEvent::TurnEnd,
+            vec![Effect::RefillSkillPoints {
+                reserve: "bank".into(),
+            }],
+        ));
+        let credit = vec![Effect::RecoverSkillPoints {
+            amount: 1,
+            reserve: "bank".into(),
+            cap: 5,
+        }];
+        // 扣储备时仍有一个空位。等到实得通知时，额外恢复的点数才会存入储备。
+        let mut trigger = if on_debit {
+            Trigger::on_dynamic_value_change(owner, "bank", credit)
+        } else {
+            hook(owner, BattleEvent::SkillPointsGained, credit)
+        };
+        trigger.uses = 1;
+        s.mechanics.register_trigger(trigger);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 5);
+        close(state(&r, owner).dynamic_values[&"bank".into()], remaining);
+    }
+}
+
+#[test]
 fn fractional_skill_points_are_invalid() {
     assert!(simulate(&scene(vec![points(0.5)]), 42)
         .unwrap_err()

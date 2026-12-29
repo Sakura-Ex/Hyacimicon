@@ -139,6 +139,10 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 `Condition::PathIs` 按绑定单位当前的战斗身份匹配指定命途。统计选区内符合条件的角色时，在 `WithFilteredTargets` 中组合 `ContextTargetIsCharacter` 和 `PathIs`，按需用 `AllIncludingUnselectable` 包含暂时不可选的队员。不限人数、按阵位遍历时，将每位入选者的 `TargetIndex` 写入临时槽，空集写零。遍历结束后读取一次即可取得人数。见[命途筛选测试](../../../core/battle/tests/profiles.rs)。
 
+恢复战技点时，`RecoverSkillPoints` 按本次恢复前的缺口计算溢出量，先通知恢复，再把溢出量存入指定变量。`RefillSkillPoints` 按开始时的缺口和储备确定本轮最多补回的点数。每点先扣储备，处理变量回调，再按最新余额恢复 1 点。每次补回前重新检查缺口和储备。
+
+例如队伍有 4/5 点战技点和 1 点储备。若扣储备的回调先恢复 1 点，队伍已满，本次补回的 1 点计入恢复请求量，储备剩 0。若在 `SkillPointsGained` 时用 `RecoverSkillPoints` 额外恢复 1 点，溢出会存回储备，最终储备为 1。见[战技点储备回归](../../../core/battle/tests/effects/event_context/resources.rs)。
+
 `Effect::SkillPoints` 修改执行者一侧的战技点，`Effect::TeamSkillPoints` 可用 `TargetSide::Opposing` 修改对方余额。事件保留执行者为主体和来源。监听器用 `EventResourceInTeam` 判断变动的能量或战技点是否属于本方，用 `EventSourceInTeam` 判断执行者阵营。参战角色的回合消费只计入角色自己从本方余额实际支付的点数。见[资源事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
 
 | 结算 | 读取方式 |
