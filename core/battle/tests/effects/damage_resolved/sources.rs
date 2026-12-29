@@ -219,6 +219,64 @@ fn extra_break_uses_the_lenders_bonus_and_keeps_toughness_separate() {
 }
 
 #[test]
+fn assigned_breaks_isolate_and_restore_the_summons_defense_ignore() {
+    let mut s = pair(vec![]);
+    s.allies[0].stats.level = 80;
+    s.waves[0][0].stats.defense = 1000.;
+    s.mechanics.max_toughness.insert(FOE, 10.);
+    s.mechanics.toughness.insert(FOE, 10.);
+    let bonus = timed_status(
+        &mut s,
+        "summon",
+        StatusKind::Buff,
+        2,
+        &[Property::SummonDefenseIgnore],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(CASTER, BattleEvent::BattleStart, vec![bonus]));
+    let break_damage = BreakDamage {
+        level_multiplier: 40.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    };
+    let assigned = Effect::AdditionalBreakDamageBy {
+        attacker: Target::ContextTarget,
+        panel: Target::SelfUnit,
+        element: Element::Fire,
+        ratio: Expression::Constant { value: 1. },
+        break_damage,
+        target: Target::AllEnemies,
+    };
+    let inherited = Effect::AdditionalBreakDamage {
+        element: Element::Fire,
+        ratio: Expression::Constant { value: 1. },
+        break_damage,
+        target: Target::AllEnemies,
+    };
+    let delegated = partner(vec![
+        addition(Target::ContextTarget, Target::SelfUnit),
+        assigned,
+    ]);
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "summon".into(),
+        owner: CASTER,
+        speed: 200.,
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..action("strike_together", vec![delegated, inherited])
+        },
+    });
+    let r = simulate(&s, 4).unwrap();
+    // 队友借主人面板，普通附伤与击破各按一半结算。召唤物接续的击破无视全部防御。
+    close(state(&r, FOE).hp, 1000. - (10. + 60.) * 0.5 - 60.);
+    close(state(&r, PARTNER).energy, 2.);
+    close(state(&r, CASTER).energy, 1.);
+}
+
+#[test]
 fn a_reserve_borrows_its_summoners_stats_only_while_the_owner_lives() {
     for keep_owner in [true, false] {
         let mut hero = unit(CASTER, 100.);

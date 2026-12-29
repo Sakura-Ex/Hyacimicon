@@ -288,6 +288,103 @@ fn an_event_source_addition_uses_the_frozen_hit_list_only_once() {
     close(state(&r, HOLDER).energy, 0.);
 }
 
+fn designate_attacker(s: &mut Scenario) {
+    promotion(s);
+    let skill = "designate";
+    s.allies[1].actions.push(Action {
+        kind: ActionKind::Skill,
+        sp_cost: 1,
+        ..action(skill, vec![])
+    });
+    s.mechanics
+        .ally_target_actions
+        .insert(ALLY, [skill.into()].into());
+    let mark = war_buff(s, "designated", &[]);
+    s.mechanics
+        .register_trigger(Trigger::new(ALLY, BattleEvent::BattleStart, vec![mark]));
+    s.mechanics.finale.as_mut().unwrap().designation = Some(DesignationRules {
+        action: skill.into(),
+        status: "designated".into(),
+        refresh_sp: 0,
+        weights: Default::default(),
+        elements: [(ALLY, Element::Fire)].into(),
+        attack_alias: AttackType::Direct,
+        elation: 0.,
+        crit_damage: 0.,
+    });
+}
+
+#[test]
+fn independent_elation_sources_ignore_the_status_casters_snapshot() {
+    let dynamic = Effect::DynamicElationDamage {
+        source: Some(Target::EventSource),
+        element: battle_core::elements::DamageElement::Fixed {
+            element: Element::Fire,
+        },
+        ratio: Expression::Constant { value: 1. },
+        target: Target::AllEnemies,
+        additional: true,
+    };
+    for hit in [
+        borrowed(Target::EventSource, true),
+        dynamic,
+        Effect::EmanatorDamage { ratio: 1. },
+    ] {
+        let mut s = two_enemies(false);
+        let addition = if matches!(hit, Effect::EmanatorDamage { .. }) {
+            // 指定的令使也参加压轴，开场获得 20 点好活当赏。
+            designate_attacker(&mut s);
+            100. * (1. + 5. * 20. / 260.)
+        } else {
+            100.
+        };
+        s.allies[1].actions[0] = action("sweep", vec![damage(5., Target::AllEnemies)]);
+        s.allies[0].stats.resistance_penetration = 0.5;
+        s.mechanics
+            .element_profiles
+            .insert(HOLDER, s.mechanics.element_profiles[&ALLY].clone());
+        // 显式借用的欢愉面板允许缺省该元素的普通增伤。
+        if matches!(hit, Effect::DynamicElationDamage { .. }) {
+            s.mechanics
+                .element_profiles
+                .get_mut(&ALLY)
+                .unwrap()
+                .damage_bonus
+                .clear();
+        }
+        let mark = timed_status(
+            &mut s,
+            "add",
+            StatusKind::Buff,
+            1,
+            &[],
+            None,
+            Target::AllAllies,
+        )
+        .unwrap();
+        s.mechanics
+            .register_trigger(Trigger::new(HOLDER, BattleEvent::BattleStart, vec![mark]));
+        let id = "cw/status/add";
+        s.mechanics
+            .modifier_damage_snapshots
+            .insert(id.into(), Element::Fire);
+        s.mechanics.modifier_triggers.insert(
+            id.into(),
+            vec![ModifierTrigger {
+                event: BattleEvent::AfterAttack,
+                effects: vec![hit],
+            }],
+        );
+        let r = simulate(&s, 41).unwrap();
+        // 两个落点均取出手者的面板，状态施加者的穿透和暴击留在外层。
+        for target in [FOE, UnitId(3)] {
+            close(state(&r, target).hp, 1000. - 5. - addition);
+        }
+        close(state(&r, ALLY).energy, 4.);
+        close(state(&r, HOLDER).energy, 0.);
+    }
+}
+
 #[test]
 fn split_in_targets_distinguishes_total_and_per_target_elation() {
     use battle_core::elements::DamageElement;

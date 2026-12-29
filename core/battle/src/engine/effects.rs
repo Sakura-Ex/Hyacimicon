@@ -865,6 +865,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         ratio,
                         points: self.elation_points(source),
                     };
+                    let source = Participants::delegated(actor, source);
                     let result = self.elation_hit(source, action, element, hit, Target::AllEnemies);
                     self.attack_type_aliases.pop();
                     result?;
@@ -1216,7 +1217,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 self.bind_effect_primary(source.caster, action, target)?;
-                self.with_source_scope(source.additional_scope(self.current_summon), |state| {
+                self.with_damage_source(source, |state| {
                     let element = state.profile_element(source.actor)?;
                     let sequence = DamageSequence::Additional {
                         target,
@@ -1264,16 +1265,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .effect_values(source.caster, action)
                     .damage_coefficients(source.variables(), ratio, flat)?;
                 self.bind_effect_primary(source.caster, action, target)?;
-                let scope = source.additional_scope(self.current_summon);
-                let external = matches!(scope, SourceScope::Unit(_));
-                self.with_source_scope(scope, |state| {
+                self.with_damage_source(source, |state| {
                     let element = state.resolve_hit_element(source, action, element)?;
                     state.with_damage_element(source.actor, action, element, attack_type, |state| {
                         let base = {
                             let value = match state.modifier_snapshot.as_deref() {
                                 Some((e, stats))
-                                    if !external
-                                        && matches!(scale, Scale::Attack)
+                                    if matches!(scale, Scale::Attack)
                                         && Some(*e) == state.damage_context.element =>
                                 {
                                     stats.attack
@@ -2248,7 +2246,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
                     let ratio = state.effect_value(actor, action, ratio)?;
-                    state.additional_break_damage(source, action, element, ratio, break_damage)
+                    state.with_damage_source(source, |state| {
+                        state.additional_break_damage(source, action, element, ratio, break_damage)
+                    })
                 })?;
             }
             DynamicToughness { ref amount, target }

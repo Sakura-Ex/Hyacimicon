@@ -459,7 +459,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let element = self.damage_context.element;
                 let mut attacker = match self.modifier_snapshot.as_deref() {
                     // 欢愉伤害按本击元素取穿透，借用者可缺省该元素的普通增伤。
-                    _ if panel != actor && attack_type == AttackType::Elation => {
+                    _ if source.has_explicit_panel() && attack_type == AttackType::Elation => {
                         self.attack_panel(panel, element)?
                     }
                     _ if panel != actor => self.attack_stats(panel, element)?,

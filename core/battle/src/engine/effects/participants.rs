@@ -39,7 +39,7 @@ impl From<UnitId> for Participants {
 }
 
 impl Participants {
-    fn delegated(caster: UnitId, actor: UnitId) -> Self {
+    pub(super) fn delegated(caster: UnitId, actor: UnitId) -> Self {
         Self {
             caster,
             actor,
@@ -64,12 +64,9 @@ impl Participants {
         }
     }
 
-    /// 显式换源按声明隔离，即使绑定结果等于施放者也要切换。
-    pub(super) fn additional_scope(self, summon: Option<SummonId>) -> SourceScope {
-        match self.binding {
-            Binding::Inherited | Binding::Panel => SourceScope::InheritPanel(summon),
-            Binding::Assigned | Binding::Context | Binding::Delegated => SourceScope::Unit(None),
-        }
+    /// 显式借用的面板按本击读取。出手者也绑定到该单位时，仍保留借用语义。
+    pub(in crate::engine) fn has_explicit_panel(self) -> bool {
+        matches!(self.binding, Binding::Panel | Binding::Assigned)
     }
 }
 
@@ -101,6 +98,19 @@ impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 显式换源隔离外层召唤轴和状态面板，即使出手者恰好等于施放者。
+    pub(super) fn with_damage_source<T>(
+        &mut self,
+        source: Participants,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let scope = match source.binding {
+            Binding::Inherited | Binding::Panel => SourceScope::InheritPanel(self.current_summon),
+            Binding::Assigned | Binding::Context | Binding::Delegated => SourceScope::Unit(None),
+        };
+        self.with_source_scope(scope, run)
+    }
+
     /// 两个显式选择器依次相对同一施放者读取。可缺席的来源返回空，
     /// 要求已有绑定的表达式保留缺失错误。普通效果沿用当前执行者。
     pub(super) fn bind_participants(
@@ -130,16 +140,16 @@ impl<F: DamageFormula> State<'_, F> {
                 ..
             } => {
                 let panel = values.expression_target(caster, source)?;
-                let actor = if additional && source == Target::EventSource {
-                    panel
+                let (actor, binding) = if additional && source == Target::EventSource {
+                    (panel, Binding::Assigned)
                 } else {
-                    caster
+                    (caster, Binding::Panel)
                 };
                 Participants {
                     caster,
                     actor,
                     panel,
-                    binding: Binding::Panel,
+                    binding,
                 }
             }
             AdditionalDamage {

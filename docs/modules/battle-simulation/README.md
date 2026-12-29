@@ -109,7 +109,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 `Effect::ElationDamageBy` 用已绑定的单位提供欢愉度、点数、暴击和装备面板。显式和隐式攻击都会在 `AttackStart` 回调后检查提供者。提供者已退场时跳过本击，命中数和伤害奖励保持不变。逐击加成的定义、层数和属性取自面板持有者，`SelfUnit`、`MarkedByAttacker` 和 `WeaknessByAttacker` 按实际攻击者判断。命中登记、随机流和伤害事件随攻击者。目标在命中预览中复活或换阶段时，旧生命的命中取消。各分摊接收者分别结算防御、减伤与易伤。
 
-附加伤害使用 `Target::EventSource` 提供面板时，实际出手者也是事件来源。攻击收尾时，目标为 `AllEnemies` 的附伤按本次已命中的敌人名单逐人结算，重复命中同一人只追加一次。整份名单共用一个分摊批次，首位护卫受到致命伤时仍承担同段后续份额。见[借用面板与收尾测试](../../../core/battle/tests/effects/elation/damage.rs)。
+附加伤害使用 `Target::EventSource` 提供面板时，实际出手者也是事件来源。固定和动态倍率均使用来源本次的面板，监听状态保存的穿透、暴击等属性留给原施加者。攻击收尾时，目标为 `AllEnemies` 的附伤按本次已命中的敌人名单逐人结算，重复命中同一人只追加一次。整份名单共用一个分摊批次，首位护卫受到致命伤时仍承担同段后续份额。见[借用面板与收尾测试](../../../core/battle/tests/effects/elation/damage.rs)。
 
 ### 来源与状态分组
 

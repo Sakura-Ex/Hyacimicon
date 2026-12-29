@@ -143,6 +143,19 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<(), String> {
         let source = source.into();
+        self.with_damage_source(source, |state| {
+            state.resolve_elation_hit(source, action, element, hit, target)
+        })
+    }
+
+    fn resolve_elation_hit(
+        &mut self,
+        source: Participants,
+        action: EffectOrigin<'_>,
+        element: Element,
+        hit: ElationHit,
+        target: Target,
+    ) -> Result<(), String> {
         let direct = matches!(hit, ElationHit::Attack(_));
         let (ratio, points) = match hit {
             ElationHit::Attack(ratio) | ElationHit::LinkedAdditional(ratio) => {
