@@ -45,6 +45,12 @@ impl<'a> From<&'a String> for EffectOrigin<'a> {
 
 // 编译时排除回放及其参数构造，正式执行保留同一套规则分派。
 macro_rules! trace {
+    ($state:expr, $kind:expr, $actor:expr, $target:expr $(,)?) => {
+        trace!($state, $kind, $actor, $target, None, None);
+    };
+    ($state:expr, $kind:expr, $actor:expr, $target:expr, $action:expr $(,)?) => {
+        trace!($state, $kind, $actor, $target, $action, None);
+    };
     ($state:expr, $kind:expr, $actor:expr, $target:expr, $action:expr, $amount:expr $(,)?) => {
         #[cfg(feature = "diagnostics")]
         if $state.trace {

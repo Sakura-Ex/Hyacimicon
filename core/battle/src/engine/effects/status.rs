@@ -154,7 +154,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None => self.block_incoming_status(actor, recipient, rule.kind)?,
         };
         if immune {
-            trace!(self, "effect_immune", actor, recipient, entry.name, None);
+            trace!(self, "effect_immune", actor, recipient, entry.name);
             return Ok(false);
         }
         match rule.chance {

@@ -57,8 +57,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "insert_effect_start",
                 actor,
                 primary,
-                skill.id.as_str(),
-                None
+                skill.id.as_str()
             );
             if state.listeners.observes(start) {
                 state.pending.starting_target = primary;
@@ -93,8 +92,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
             actor,
             primary,
-            skill.id.as_str(),
-            None
+            skill.id.as_str()
         );
         if self.listeners.observes(event) {
             self.dispatch_action_event(event, actor.into(), (&skill.id).into(), primary)?;

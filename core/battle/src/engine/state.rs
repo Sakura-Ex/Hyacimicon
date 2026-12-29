@@ -1635,7 +1635,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.axes[axis].dormant {
                 continue;
             }
-            trace!(self, "summon_spawn", TraceAxis(axis), owner, None, None);
+            trace!(self, "summon_spawn", TraceAxis(axis), owner);
         }
         Ok(())
     }
@@ -1812,7 +1812,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in 0..self.summons.len() {
             let axis = self.summons[i].axis;
             if self.axes[axis].unit() == owner && !self.axes[axis].dormant {
-                trace!(self, "summon_despawn", TraceAxis(axis), owner, None, None);
+                trace!(self, "summon_despawn", TraceAxis(axis), owner);
             }
         }
         self.pending.remove_summons(owner);

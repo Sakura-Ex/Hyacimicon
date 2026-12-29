@@ -408,7 +408,7 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.toughness_broken = true;
                 }
                 committed = true;
-                trace!(self, "break", actor, recipient, action.label(), None);
+                trace!(self, "break", actor, recipient, action.label());
                 notify_break(self, BattleEvent::Break)?;
                 // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
                 if let Some((amount, snapshot)) = damage.filter(|_| life.is_current(self)) {
@@ -637,7 +637,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.shift_axis(actor, action, i, -0.25, false, None)?;
         }
         if self.block_incoming_status(actor, victim, kind)? {
-            trace!(self, "effect_immune", actor, victim, id, None);
+            trace!(self, "effect_immune", actor, victim, id);
             return Ok(());
         }
         if !self.check_chance(
@@ -683,7 +683,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         #[cfg(feature = "diagnostics")]
         if displaced.is_some() {
-            trace!(self, "modifier_removed", actor, victim, id, None);
+            trace!(self, "modifier_removed", actor, victim, id);
         }
         trace!(self, "break_status", actor, victim, id, f64::from(_stacks));
         self.finish_replacement(victim, None, displaced)?;

@@ -248,8 +248,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self,
                 "enemy_timeline_suspension_end",
                 TraceAxis(COUNTDOWN),
-                None,
-                None,
                 None
             );
         }

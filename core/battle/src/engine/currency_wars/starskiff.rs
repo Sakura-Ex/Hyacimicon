@@ -124,12 +124,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         axis: usize,
     ) -> Result<(), String> {
         let source = Source::Axis(axis);
-        trace!(self, "starskiff_turn", source, None, None, None);
+        trace!(self, "starskiff_turn", source, None);
         self.record_resolution(None, ACTION)?;
         self.actions += 1;
         self.dispatch_source(BattleEvent::ActionStart, source, ACTION.into())?;
         self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION.into())?;
-        trace!(self, "action", source, None, ACTION, None);
+        trace!(self, "action", source, None, ACTION);
         let (event, config) = self.starskiff(id)?;
         let total = event.damage_total;
         let split = if config.trait_level >= 2 {
@@ -145,7 +145,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ACTION,
             total
         );
-        trace!(self, "damage_element_fire", source, None, ACTION, None);
+        trace!(self, "damage_element_fire", source, None, ACTION);
         let fire = Some(Element::Fire);
         let attacker =
             Self::element_stats(config.stats.clone(), Some(&config.element_profile), fire)?;
@@ -192,7 +192,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.starskiff(id)?.0.damage_total = 0.0;
         trace!(self, "starskiff_damage_reset", source, None, ACTION, 0.0);
         self.dispatch_source(BattleEvent::ActionEnd, source, ACTION.into())?;
-        trace!(self, "action_end", source, None, ACTION, None);
+        trace!(self, "action_end", source, None, ACTION);
         Ok(())
     }
 }

@@ -443,7 +443,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.units[actor].modifiers.speed_dirty {
             self.sync_speeds()?;
         }
-        trace!(self, "memosprite_enter", actor, owner, None, None);
+        trace!(self, "memosprite_enter", actor, owner);
         self.dispatch_memosprite(BattleEvent::MemospriteEnter, actor, owner)
     }
 

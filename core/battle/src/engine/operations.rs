@@ -297,8 +297,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "modifier_removed",
                 actor,
                 actor,
-                self.modifier_index[key].name,
-                None
+                self.modifier_index[key].name
             );
             self.notify_modifier_removed(actor, key, actor)?;
         }
@@ -947,8 +946,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "death_rattle_target_invalid",
                 owner,
                 source,
-                requested_action,
-                None
+                requested_action
             );
             return Ok(());
         }
@@ -960,14 +958,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         self.check_pending_capacity()?;
-        trace!(
-            self,
-            "death_rattle_queued",
-            owner,
-            source,
-            requested_action,
-            None
-        );
+        trace!(self, "death_rattle_queued", owner, source, requested_action);
         self.death_rattles.push_back(PendingDeathRattle {
             owner,
             action,
@@ -1851,8 +1842,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             "action_end",
             self.trace_actor(actor, summon),
             None,
-            action.id.as_str(),
-            None
+            action.id.as_str()
         );
         self.bound_target = None;
         self.resisted_controls.clear();

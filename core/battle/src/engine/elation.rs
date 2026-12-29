@@ -96,13 +96,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     #[cfg(feature = "diagnostics")]
     fn trace_moment(&mut self, kind: &str, axis: usize, amount: f64) {
-        self.emit(
-            kind,
-            Source::Axis(axis),
-            None,
-            None,
-            TraceData::Value(Some(amount)),
-        );
+        trace!(self, kind, Source::Axis(axis), None, None, amount);
     }
 
     pub(in crate::engine) fn act_moment(&mut self, axis: usize) -> Result<(), String> {
@@ -277,13 +271,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|s| Source::Unit(s.owner))
                 .or_else(|| self.moment_axis().map(Source::Axis));
             if let Some(source) = source {
-                self.emit(
-                    "punchlines",
-                    source,
-                    None,
-                    Some(action.label()),
-                    TraceData::Value(Some(total)),
-                );
+                trace!(self, "punchlines", source, None, action.label(), total);
             }
         }
         if let Some(config) = star {

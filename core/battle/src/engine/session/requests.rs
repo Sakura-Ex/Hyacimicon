@@ -104,7 +104,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if selected.is_some() {
             // 作废时记录未付款的余额。
             self.record_insert_start(actor, RequestKind::ExtraTurn, true);
-            trace!(self.state, "request_invalid", actor, None, None, None);
+            trace!(self.state, "request_invalid", actor, None);
         }
         self.close_extra_turn(actor);
         Ok(false)
@@ -138,7 +138,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         }
         if !can_execute {
-            trace!(self.state, "request_invalid", actor, None, None, None);
+            trace!(self.state, "request_invalid", actor, None);
             return Ok(());
         }
 
@@ -173,8 +173,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     "request_invalid",
                     actor,
                     None,
-                    skill.id.as_str(),
-                    None
+                    skill.id.as_str()
                 );
                 return Ok(());
             }
@@ -225,14 +224,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         );
         let marked = selection.required_enemy_mark.is_some();
         if !reselect && primary.is_some_and(|i| !self.state.queued_target_valid(actor, action, i)) {
-            trace!(
-                self.state,
-                "request_target_invalid",
-                actor,
-                primary,
-                None,
-                None
-            );
+            trace!(self.state, "request_target_invalid", actor, primary);
             return Ok(());
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
@@ -244,7 +236,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             if replay {
                 return self.state.request_replay_turn(actor);
             }
-            trace!(self.state, "request_invalid", actor, None, None, None);
+            trace!(self.state, "request_invalid", actor, None);
             return Ok(());
         }
         // 先核对执行资格，作废的请求不推进随机流。
@@ -266,8 +258,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     "request_target_invalid",
                     actor,
                     request.primary_target,
-                    skill.id.as_str(),
-                    None
+                    skill.id.as_str()
                 );
                 return Ok(());
             }
@@ -340,7 +331,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     }
 
     pub(super) fn end_inserted_turn(&mut self, _actor: UnitId) {
-        trace!(self.state, "extra_turn_end", _actor, None, None, None);
+        trace!(self.state, "extra_turn_end", _actor, None);
         self.phase = Phase::Boundary(InsertWindow::Open);
     }
 
@@ -370,8 +361,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 },
                 owner,
                 source,
-                action_id.as_str(),
-                None
+                action_id.as_str()
             );
             if invalid {
                 continue;

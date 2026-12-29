@@ -746,7 +746,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.insert_target(victim) {
             #[cfg(feature = "diagnostics")]
             if self.interval_trace {
-                trace!(self, "hit_target", actor, victim, None, None);
+                trace!(self, "hit_target", actor, victim);
             }
             credit.entanglement = self.units[victim]
                 .modifiers

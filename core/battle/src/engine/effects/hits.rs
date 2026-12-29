@@ -272,8 +272,7 @@ impl<F: DamageFormula> State<'_, F> {
             &format!("damage_element_{}", element.name()),
             _actor,
             self.target_context.target,
-            _action.label(),
-            None
+            _action.label()
         );
         self.with_damage_context(state::DamageContext::new(Some(element), attack_type), run)
     }

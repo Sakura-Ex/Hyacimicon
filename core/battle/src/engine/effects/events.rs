@@ -271,8 +271,7 @@ impl<F: DamageFormula> State<'_, F> {
             "before_being_attacked",
             attacker,
             recipient,
-            action.label(),
-            None
+            action.label()
         );
         dispatch(self, event, recipient.into())
     }
@@ -298,8 +297,7 @@ impl<F: DamageFormula> State<'_, F> {
             "after_being_attacked",
             attacker,
             recipient,
-            action.label(),
-            None
+            action.label()
         );
         let context = self.attack_event_context(attacker, Some(recipient));
         self.dispatch_reaction(
@@ -1120,7 +1118,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.occupation.is_some_and(|rule| rule.owner == target) {
             self.occupation = None;
         }
-        trace!(self, "death", target, target, action.label(), None);
+        trace!(self, "death", target, target, action.label());
         self.cancel_inserts_on_death(target);
         if self.units[target].ally && self.rules().aha_moment.is_some() {
             self.revoke_elation_bonus(target, None);

@@ -51,14 +51,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mark =
             self.reporter_target(reporter, action, actor.unit(), TargetDraw::ReporterMark)?;
         self.units[reporter].reporter_killer = mark;
-        trace!(
-            self,
-            "reporter_killer_mark",
-            reporter,
-            mark,
-            action.label(),
-            None
-        );
+        trace!(self, "reporter_killer_mark", reporter, mark, action.label());
         Ok(())
     }
 
@@ -112,8 +105,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "reporter_death_target_fallback",
                 reporter,
                 target,
-                action.label(),
-                None
+                action.label()
             );
         }
         Ok(target)

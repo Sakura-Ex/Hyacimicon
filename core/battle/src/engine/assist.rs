@@ -110,7 +110,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ok_or("missing assist charges")?;
             self.write_dynamic_value(user, owner, &rule.charges, charges - 1.)?;
         }
-        trace!(self, "assist", user, owner, rule.action.as_str(), None);
+        trace!(self, "assist", user, owner, rule.action.as_str());
         // 交权者回能可触发扣费或消耗替代资源的监听。沿用确认助战时的费用和付款记录。
         let paid = self.pay(owner, action, CastMode::Normal)?;
         if user != owner && rule.user_energy != 0. {

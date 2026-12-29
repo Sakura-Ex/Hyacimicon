@@ -105,7 +105,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.axes[axis].next_shift = 0.;
         if active {
             self.axes[axis].dormant = false;
-            trace!(self, "summon_spawn", TraceAxis(axis), owner, None, None);
+            trace!(self, "summon_spawn", TraceAxis(axis), owner);
         } else {
             self.dismiss_summon(index, owner);
         }
@@ -119,7 +119,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.axes[axis].dormant = true;
         self.axes[axis].speed = summon.base_speed;
         self.ready_group.retain(|&i| i != axis);
-        trace!(self, "summon_despawn", TraceAxis(axis), _owner, None, None);
+        trace!(self, "summon_despawn", TraceAxis(axis), _owner);
     }
 
     fn self_summon(&self, target: Target) -> Option<SummonId> {
@@ -885,8 +885,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     &format!("{}_scope_enter", scope.name()),
                     actor,
                     actor,
-                    action.label(),
-                    None
+                    action.label()
                 );
                 let result = self.apply_effects(actor, action, effects);
                 self.dynamic_scopes.pop();
@@ -895,8 +894,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     &format!("{}_scope_exit", scope.name()),
                     actor,
                     actor,
-                    action.label(),
-                    None
+                    action.label()
                 );
                 result?;
             }

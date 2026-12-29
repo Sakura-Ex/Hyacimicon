@@ -197,7 +197,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             lethal: false,
             selecting: false,
         });
-        trace!(self, "form_enter", entity, actor, action, None);
+        trace!(self, "form_enter", entity, actor, action);
         self.apply_effects(entity, action.into(), &rule.enter_effects)
     }
 
@@ -310,7 +310,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.listeners.observes(BattleEvent::FormExit) {
             self.dispatch(BattleEvent::FormExit, Some(owner), Some(finisher.into()))?;
         }
-        trace!(self, "form_exit", entity, owner, finisher.as_str(), None);
+        trace!(self, "form_exit", entity, owner, finisher.as_str());
         self.apply_effects(owner, finisher.into(), &rule.end_effects)
     }
 }

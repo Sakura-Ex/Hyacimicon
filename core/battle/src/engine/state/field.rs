@@ -516,7 +516,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     #[cfg(feature = "diagnostics")]
     pub(in crate::engine) fn record_enemy_entry(&mut self, id: UnitId) {
         if self.interval_trace {
-            trace!(self, "enemy_enter", id, None, None, None);
+            trace!(self, "enemy_enter", id, None);
         }
     }
 
@@ -687,7 +687,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.units[actor].hp = 0.;
         self.remove_ally(actor);
-        trace!(self, "memosprite_exit", actor, None, None, None);
+        trace!(self, "memosprite_exit", actor, None);
         Ok(())
     }
 
