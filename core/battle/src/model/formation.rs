@@ -117,6 +117,66 @@ pub enum BattlePosition {
     Beyond,
 }
 
+/// 按槽号确定一排的两端。调用方根据观察方向绑定左右，两侧共用同一套坐标。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum FormationEnd {
+    /// 从小槽号向大槽号数。
+    LowSlot,
+    /// 从大槽号向小槽号数。
+    HighSlot,
+}
+
+/// 偶数人时，调用方指定中间两人中谁满足 [TeamPosition::Middle]。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EvenMiddle {
+    /// 只承认奇数人时的唯一中位。
+    Neither,
+    /// 两人都符合。
+    Both,
+    /// 取靠近指定端的一人。
+    Near(FormationEnd),
+}
+
+/// [Condition::AtTeamPosition] 在指定排内检查的阵位。
+///
+/// 实际槽和相邻关系保留空格。有序位置按 [TargetOrder::Formation] 的顺序数存活实例，
+/// 包含暂时不可选者，同槽按入场先后排序。候选筛选和数量限制不改变整排的次序。
+///
+/// 绑定 4.8.0 阵位条件时，先确定目标、阵营、排和观察方向。已知绝对格用 [Self::Slot]，
+/// 已知从哪端数第几人用 [Self::FromEnd]。左右半排与中位可在 [Condition::All] 中相交。
+/// 例如从小槽号端起算，第二人对应 `FromEnd { end: FormationEnd::LowSlot, offset: 1 }`。
+/// 取反时用 [Condition::Not] 包住完整的阵位条件。省略类型、方向和中位的游戏语义仍待核实。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum TeamPosition {
+    /// 与 [TargetArea::Slot] 相同的零基槽号。
+    Slot(usize),
+    /// 距指定端的有序位置。端点本身偏移为零，第二、三人偏移为一、二。
+    FromEnd {
+        /// 起算端。
+        end: FormationEnd,
+        /// 排在目标之前的人数，超出本排时无人匹配。
+        offset: usize,
+    },
+    /// 靠近指定端的一半，奇数人时排除正中一人。
+    Half(FormationEnd),
+    /// 奇数人取正中一人，偶数人按指定规则判断。
+    Middle {
+        /// 两个中位的取舍。
+        even: EvenMiddle,
+    },
+    /// 两边相邻的实际格都有人。可与半排组合，筛选靠某端且两侧有邻居的单位。
+    Flanked,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]

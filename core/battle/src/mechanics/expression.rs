@@ -471,6 +471,7 @@ impl Expression {
                     check_target(*source)
                 }
                 Condition::OnBattleSide { target, .. }
+                | Condition::AtTeamPosition { target, .. }
                 | Condition::Slowed { target }
                 | Condition::HasDot { target, .. }
                 | Condition::HasModifierGroup { target, .. } => check_target(*target),

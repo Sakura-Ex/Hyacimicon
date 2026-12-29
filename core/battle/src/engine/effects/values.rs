@@ -262,6 +262,14 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             HasAbility { id, target } => self
                 .condition_binding(actor, target, "ability owner")?
                 .is_some_and(|owner| self.attached_abilities.contains_key(&(owner, id.as_str()))),
+            AtTeamPosition {
+                target,
+                ally,
+                row,
+                position,
+            } => self
+                .condition_unit(actor, target, "team position")?
+                .is_some_and(|i| self.at_team_position(i, *ally, *row, *position)),
             HasModifierFrom { id, target, source } => {
                 let source = self.condition_binding(actor, source, "modifier source")?;
                 let lookup = self.modifier_index.resolve(id).zip(source);

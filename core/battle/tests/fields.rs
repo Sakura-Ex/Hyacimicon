@@ -542,3 +542,5 @@ fn battle_side_keeps_the_player_side_fixed_when_the_enemy_acts() {
     let result = simulate(&s, 1).unwrap();
     close(state(&result, UnitId(0)).hp, 980.);
 }
+
+mod team_position;

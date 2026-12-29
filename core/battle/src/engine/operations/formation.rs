@@ -41,6 +41,81 @@ impl Candidate {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 以已绑定的存活实例为中心。阵位与选中权限独立，副阵列按预留声明分组。
+    pub(in crate::engine) fn at_team_position(
+        &self,
+        i: UnitId,
+        ally: bool,
+        row: BattleRow,
+        position: TeamPosition,
+    ) -> bool {
+        let unit = &self.units[i];
+        let Some(center @ BattlePosition::Line { row: actual, slot }) = unit.position else {
+            return false;
+        };
+        if unit.ally != ally || actual != row || self.is_opening_event(i) {
+            return false;
+        }
+
+        // 统计目标前后的人数，同格按既有阵位排序裁决。实际槽查询无需遍历队伍。
+        let counts = || {
+            let group = self.reserve_formation(unit.spec.rule_id);
+            let key = formation_key(center, self.observed_actor_index(i));
+            let (mut low, mut high) = (0usize, 0usize);
+            for other in self.living_side(ally).filter(|&id| id != i) {
+                let u = &self.units[other];
+                let Some(pos @ BattlePosition::Line { row: other_row, .. }) = u.position else {
+                    continue;
+                };
+                if other_row != row || (!ally && self.reserve_formation(u.spec.rule_id) != group) {
+                    continue;
+                }
+                // 两侧夹击按格距检查，隔着空格的单位仍计入名次。
+                if position == TeamPosition::Flanked && !adjacent(pos, Some(center)) {
+                    continue;
+                }
+                if formation_key(pos, self.observed_actor_index(other)) < key {
+                    low += 1;
+                } else {
+                    high += 1;
+                }
+            }
+            (low, high)
+        };
+        use FormationEnd::{HighSlot, LowSlot};
+        match position {
+            TeamPosition::Slot(expected) => slot == expected,
+            TeamPosition::FromEnd { end, offset } => match end {
+                LowSlot => counts().0 == offset,
+                HighSlot => counts().1 == offset,
+            },
+            TeamPosition::Half(end) => {
+                let (low, high) = counts();
+                match end {
+                    LowSlot => low < high,
+                    HighSlot => high < low,
+                }
+            }
+            TeamPosition::Middle { even } => {
+                let (low, high) = counts();
+                match low.abs_diff(high) {
+                    0 => true,
+                    1 => match even {
+                        EvenMiddle::Neither => false,
+                        EvenMiddle::Both => true,
+                        EvenMiddle::Near(LowSlot) => low < high,
+                        EvenMiddle::Near(HighSlot) => high < low,
+                    },
+                    _ => false,
+                }
+            }
+            TeamPosition::Flanked => {
+                let (low, high) = counts();
+                low > 0 && high > 0
+            }
+        }
+    }
+
     /// 自动同分时先比较所在排，友方按格号降序、敌方按格号升序，同格保留入场顺序。
     pub(in crate::engine) fn auto_target_order(
         &self,
