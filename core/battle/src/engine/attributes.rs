@@ -246,14 +246,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
-    pub(super) fn living_side(&self, ally: bool) -> impl Iterator<Item = UnitId> + '_ {
-        self.field
-            .side(ally)
-            .iter()
-            .copied()
-            .filter(|i| self.units[*i].alive())
-    }
-
     fn field_value(&self, owner: UnitId, field: FieldValue) -> Result<f64, String> {
         use FieldValue::*;
         let id = self.owner_id(owner);

@@ -74,17 +74,11 @@ impl<F: DamageFormula> State<'_, F> {
     fn members(&self, i: usize, rule: &SharedPhase) -> impl Iterator<Item = UnitId> + '_ {
         let name = &self.independents.phases[i].name;
         let members = &self.rules().phase_members;
-        self.field
-            .side(!rule.enemy)
-            .iter()
-            .copied()
-            .filter(move |&u| {
-                let unit = &self.units[u];
-                unit.alive()
-                    && members
-                        .get(&unit.spec.rule_id)
-                        .is_some_and(|v| v.contains(name))
-            })
+        self.living_side(!rule.enemy).filter(move |&u| {
+            members
+                .get(&self.rule_id(u))
+                .is_some_and(|v| v.contains(name))
+        })
     }
 
     fn has_active_member(&self, i: usize, mut members: impl Iterator<Item = UnitId>) -> bool {

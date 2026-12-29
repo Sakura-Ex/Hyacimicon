@@ -130,10 +130,12 @@ impl<F: DamageFormula> State<'_, F> {
 
         let needs_healing = match selection.heal {
             Some(AutoHeal::AtMost(limit)) => self
-                .candidates(actor, unit.ally)
+                .active_targets(actor)
+                .candidates(unit.ally)
                 .any(|i| self.hp_ratio(i) <= *limit),
             Some(AutoHeal::AtMostOnRow { row, limit }) => self
-                .candidates(actor, unit.ally)
+                .active_targets(actor)
+                .candidates(unit.ally)
                 .any(|i| self.units[i].on_row(*row) && self.hp_ratio(i) <= *limit),
             _ => true,
         };

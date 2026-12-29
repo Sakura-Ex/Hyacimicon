@@ -117,7 +117,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             // 存活队友和敌方光环接收者即使暂时不可选，状态也仍然有效。
             Target::AllAllies => self.living_side(ally).any(test),
             Target::EnemyAuraRecipients => self.living_side(!ally).any(test),
-            Target::AllEnemies => self.candidates(actor, !ally).any(test),
+            Target::AllEnemies => self.active_targets(actor).opponents().any(test),
             Target::ContextTarget if self.target_context.target.is_none() => {
                 return Err("context target modifier check used outside a target scope".into());
             }

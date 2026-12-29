@@ -182,7 +182,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let replay = policy == TargetPolicy::ReplayUltimate;
         if replay {
             primary = primary.filter(|&i| {
-                self.state.selectable_for_action(actor, action, i)
+                self.state.action_targets(actor, action).selectable(i)
                     && self.state.primary_rule_matches(actor, action, i)
             });
         }

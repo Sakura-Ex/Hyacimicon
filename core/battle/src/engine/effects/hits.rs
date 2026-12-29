@@ -285,8 +285,7 @@ impl<F: DamageFormula> State<'_, F> {
         seen: impl Fn(UnitId) -> bool,
     ) -> Result<Option<(UnitId, bool)>, String> {
         // 随机抽取沿用入场顺序，群体效果的阵位排序不改变同一随机种子的落点。
-        let mut candidates: operations::Targets =
-            self.candidates(actor, !self.units[actor].ally).collect();
+        let mut candidates: Targets = self.active_targets(actor).opponents().collect();
         let pool = candidates.as_mut_slice();
         if pool.is_empty() {
             return Ok(None);
@@ -336,7 +335,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .bound_target
                     .filter(|&i| self.is_primary_enemy(actor, i)),
                 BounceSelection::Random | BounceSelection::BoundFirst => {
-                    self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+                    self.random_enemy(actor, action, rng::TargetDraw::UniformEnemy)?
                 }
                 BounceSelection::RandomCycle => {
                     let Some((target, reset)) =

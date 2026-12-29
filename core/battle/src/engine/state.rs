@@ -1729,21 +1729,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .is_some_and(|index| self.input.is_participant(index))
     }
 
+    pub(super) fn participant_ids(&self) -> impl Iterator<Item = UnitId> + '_ {
+        self.input.participants().map(|(_, unit)| unit.id)
+    }
+
     /// 原阵容中仍在场且存活的参战队员。
     pub(super) fn living_participants(&self) -> impl Iterator<Item = UnitId> + '_ {
-        self.input
-            .participants()
-            .map(|(_, ally)| ally.id)
-            .filter(|&id| self.units[id].alive())
+        self.participant_ids().filter(|&id| self.units[id].alive())
+    }
+
+    pub(super) fn living_side(&self, ally: bool) -> impl Iterator<Item = UnitId> + '_ {
+        self.field
+            .side(ally)
+            .iter()
+            .copied()
+            .filter(|i| self.units[*i].alive())
     }
 
     /// 当前存活的友方，包含入场的忆灵和临时实体。
     pub(super) fn living_allies(&self) -> impl Iterator<Item = UnitId> + '_ {
-        self.field
-            .side(true)
-            .iter()
-            .copied()
-            .filter(|&i| self.units[i].alive())
+        self.living_side(true)
     }
 
     /// 临时实体可维持战斗，忆灵不能单独维持战斗。

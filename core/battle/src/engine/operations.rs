@@ -500,7 +500,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         && actions.get(index).energy_cost == 0.
                         && self.targets_allies(actor, index)
                         && self.units[primary].ally
-                        && self.selectable_for_action(actor, index, primary)
+                        && self.action_targets(actor, index).selectable(primary)
                         && self.primary_rule_matches(actor, index, primary) =>
                 {
                     (index, Some(primary))
@@ -1510,7 +1510,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     target.validate_segment_selector()?;
                     can_select_enemy(self)
                 } else {
-                    self.candidates(actor, true)
+                    self.active_targets(actor)
+                        .candidates(true)
                         .any(|i| self.is_participating_character(i))
                 };
                 if !self.units[actor].alive() {

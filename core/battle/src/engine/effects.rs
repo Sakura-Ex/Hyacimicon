@@ -1232,7 +1232,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 let mut targets = Vec::with_capacity(count as usize);
                 for _ in 0..count as u8 {
-                    let Some(i) = self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+                    let Some(i) =
+                        self.random_enemy(actor, action, rng::TargetDraw::UniformEnemy)?
                     else {
                         break;
                     };

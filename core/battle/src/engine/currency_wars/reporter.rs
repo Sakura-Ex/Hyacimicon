@@ -90,14 +90,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(target) = preferred.filter(|&i| self.is_primary_enemy(reporter, i)) {
             return Ok(Some(target));
         }
-        let candidates: Vec<_> = self
-            .candidates(reporter, !self.units[reporter].ally)
-            .collect();
-        let target = if candidates.is_empty() {
-            None
-        } else {
-            Some(self.draw_target(reporter, action, &candidates, draw)?)
-        };
+        let target = self.random_enemy(reporter, action, draw)?;
         #[cfg(feature = "diagnostics")]
         if draw == TargetDraw::ReporterDeathTarget {
             trace!(

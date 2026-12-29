@@ -145,12 +145,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn enemies_present(&self) -> bool {
         let queued = self.rules().queue_capacity.is_some()
             && self.field.queue_next < self.input.regular_wave(0).len();
-        queued
-            || self
-                .field
-                .side(false)
-                .iter()
-                .any(|&i| self.units[i].alive())
+        queued || self.living_side(false).next().is_some()
     }
 
     pub(in crate::engine) fn queue_result(&self) -> Option<QueueResult> {

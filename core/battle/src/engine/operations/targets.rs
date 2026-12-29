@@ -204,21 +204,13 @@ impl<F: DamageFormula> State<'_, F> {
         }))
     }
 
-    pub(in crate::engine) fn candidates(
-        &self,
-        actor: UnitId,
-        ally: bool,
-    ) -> impl Iterator<Item = UnitId> + '_ {
-        self.active_targets(actor).candidates(ally)
-    }
-
     pub(in crate::engine) fn hp_ratio(&self, i: UnitId) -> f64 {
         let unit = &self.units[i];
         unit.hp / unit.health.max_hp
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
-        self.lowest_hp_among(self.candidates(actor, ally))
+        self.lowest_hp_among(self.active_targets(actor).candidates(ally))
     }
 
     /// 从已筛选的候选中选择生命比例最低者，平局保留迭代顺序。
@@ -303,12 +295,19 @@ impl<F: DamageFormula> State<'_, F> {
                     None if target == Target::EnemyLowestHp => {
                         self.lowest_hp_among(query.opponents())
                     }
-                    None => self.draw_enemy(actor, action, query.opponents().collect(), target)?,
+                    None => {
+                        let draw = if target == Target::EnemyRandomUniform {
+                            rng::TargetDraw::UniformEnemy
+                        } else {
+                            rng::TargetDraw::TauntEnemy
+                        };
+                        self.draw_enemy(actor, action, query.opponents().collect(), draw)?
+                    }
                 }
             }
             Target::AllAllies | Target::AllEnemies => {
                 let ally = side == (target == Target::AllAllies);
-                return Ok(self.by_formation(self.candidates(actor, ally)));
+                return Ok(self.by_formation(self.active_targets(actor).candidates(ally)));
             }
             _ => super::ValueContext::Query(self)
                 .unit_binding(actor, target, Some("effect"))?
@@ -347,17 +346,22 @@ impl<F: DamageFormula> State<'_, F> {
         let pool = self
             .action_candidates(actor, id, !self.units[actor].ally)
             .collect();
-        self.draw_enemy(actor, (&action.id).into(), pool, Target::EnemyRandomUniform)
+        self.draw_enemy(
+            actor,
+            (&action.id).into(),
+            pool,
+            rng::TargetDraw::UniformEnemy,
+        )
     }
 
     pub(in crate::engine) fn random_enemy(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        target: Target,
+        draw: rng::TargetDraw,
     ) -> Result<Option<UnitId>, String> {
         let pool = self.active_targets(actor).opponents().collect();
-        self.draw_enemy(actor, action, pool, target)
+        self.draw_enemy(actor, action, pool, draw)
     }
 
     fn draw_enemy(
@@ -365,17 +369,12 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         mut pool: Targets,
-        target: Target,
+        draw: rng::TargetDraw,
     ) -> Result<Option<UnitId>, String> {
         let candidates = pool.as_mut_slice();
         if candidates.is_empty() {
             return Ok(None);
         }
-        let draw = if target == Target::EnemyRandomUniform {
-            rng::TargetDraw::UniformEnemy
-        } else {
-            rng::TargetDraw::TauntEnemy
-        };
         self.draw_target(actor, action, candidates, draw).map(Some)
     }
 }

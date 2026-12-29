@@ -20,7 +20,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
                     && state.formation_of(i, None) == self.formation))
     }
 
-    pub(super) fn selectable(&self, i: UnitId) -> bool {
+    pub(in crate::engine) fn selectable(&self, i: UnitId) -> bool {
         self.in_play(i) && !self.state.units[i].modifiers.restricted(Permission::Target)
     }
 
@@ -66,7 +66,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         included && self.selectable(i)
     }
 
-    pub(super) fn candidates(self, ally: bool) -> impl Iterator<Item = UnitId> + 's {
+    pub(in crate::engine) fn candidates(self, ally: bool) -> impl Iterator<Item = UnitId> + 's {
         self.state
             .field
             .side(ally)
@@ -139,7 +139,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn active_targets(&self, actor: UnitId) -> TargetQuery<'_, 'a, F> {
+    pub(in crate::engine) fn active_targets(&self, actor: UnitId) -> TargetQuery<'_, 'a, F> {
         self.target_query(actor, None)
     }
 
@@ -175,15 +175,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.active_targets(actor).selectable(i)
     }
 
-    pub(in crate::engine) fn selectable_for_action(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-        i: UnitId,
-    ) -> bool {
-        self.action_targets(actor, id).selectable(i)
-    }
-
     /// 受控普攻、标记选敌与排队请求在完整动作开始前就需要知道目的阵列。
     pub(in crate::engine) fn action_candidates(
         &self,
@@ -213,7 +204,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> bool {
         let selection = self.selection(actor, id);
         let eligible = if selection.required_enemy_mark.is_some() {
-            self.selectable_for_action(actor, id, target)
+            self.action_targets(actor, id).selectable(target)
         } else {
             // 普通绑定沿用原目标。明确要求另一名队员或前排时才复查当前可选性。
             !(selection.requires_teammate() || self.front_only(actor, id))
@@ -285,7 +276,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ActionId,
         target: UnitId,
     ) -> bool {
-        self.selectable_for_action(actor, id, target)
+        self.action_targets(actor, id).selectable(target)
             && if self.selection(actor, id).required_enemy_mark.is_some() {
                 self.primary_rule_matches(actor, id, target)
             } else {
