@@ -238,6 +238,9 @@ impl<'a, 'i> References<'a, 'i> {
                 | DynamicBounce { hits: value, .. }
                 | AddModifier { stacks: value, .. }
                 | Repeat { count: value, .. }
+                | DispelMatching {
+                    limit: Some(value), ..
+                }
                 | SetTimer {
                     remaining_av: value,
                     ..

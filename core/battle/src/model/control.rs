@@ -73,6 +73,19 @@ impl StatusKind {
     }
 }
 
+/// [`super::Effect::DispelMatching`] 对单个可驱散实例检查的附加条件。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum DispelFilter {
+    /// 控制类状态，包含被归为控制的击破效果。
+    Control,
+    /// 实例当前提供的正值限制。暂停行动轴也禁止行动。
+    Restricts(Permission),
+    /// 由弱点击破施加的状态。移除状态后保留韧性和已发生的行动推迟。
+    WeaknessBreak,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]

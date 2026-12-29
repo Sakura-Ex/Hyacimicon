@@ -498,16 +498,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         (selected == recipient && self.units[recipient].pending_zero).then_some(recipient)
     }
 
-    /// 固定循环和条件循环都在入口读取一次上限。
-    fn repeat_count(
+    /// 循环和按实例驱散都在入口读取一次上限。
+    fn bounded_count(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         count: &crate::expression::Expression,
+        operation: &str,
     ) -> Result<u32, String> {
         let count = self.effect_value(actor, action, count)?;
         if !(0.0..=f64::from(MAX_REPEATS)).contains(&count) || count.fract() != 0.0 {
-            return Err("repeat count must be an integer in 0..10000".into());
+            return Err(format!("{operation} count must be an integer in 0..10000"));
         }
         Ok(count as u32)
     }
@@ -907,16 +908,56 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     },
                 )?;
             }
-            Dispel { kind, target, .. } | DispelLatest { kind, target } => {
-                let order = match effect {
-                    Dispel { count: Some(0), .. } => {
-                        return Err("dispel requires a positive count".into());
-                    }
-                    Dispel { count, .. } => control::DispelOrder::Oldest(*count),
-                    _ => control::DispelOrder::Latest,
-                };
+            Dispel {
+                kind,
+                target,
+                count,
+            } => {
+                if count == Some(0) {
+                    return Err("dispel requires a positive count".into());
+                }
                 for recipient in self.targets(actor, action, target)? {
-                    self.dispel(actor, recipient, target, kind, order)?;
+                    self.dispel(
+                        actor,
+                        recipient,
+                        target,
+                        kind,
+                        control::DispelOrder::Oldest(count),
+                    )?;
+                }
+            }
+            DispelLatest { kind, target } | DispelMatching { kind, target, .. } => {
+                let (limit, any_of, include_defeated, count_key) = match effect {
+                    DispelMatching {
+                        limit,
+                        any_of,
+                        include_defeated,
+                        count_key,
+                        ..
+                    } => {
+                        let limit = limit
+                            .as_ref()
+                            .map(|e| self.bounded_count(actor, action, e, "dispel"))
+                            .transpose()?
+                            .map_or(usize::MAX, |n| n as usize);
+                        (
+                            limit,
+                            any_of.as_slice(),
+                            *include_defeated,
+                            count_key.as_ref(),
+                        )
+                    }
+                    _ => (1, &[][..], false, None),
+                };
+                let mut removed = 0;
+                if limit > 0 {
+                    let order = control::DispelOrder::Latest { limit, any_of };
+                    for recipient in self.dispel_targets(actor, action, target, include_defeated)? {
+                        removed += self.dispel(actor, recipient, target, kind, order)?;
+                    }
+                }
+                if let Some(key) = count_key {
+                    self.write_dynamic_value(actor, actor, key, removed as f64)?;
                 }
             }
             SuspendCycleCountdown { duration_av } => {
@@ -1541,7 +1582,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref count,
                 ref effects,
             } => {
-                let count = self.repeat_count(actor, action, count)?;
+                let count = self.bounded_count(actor, action, count, "repeat")?;
                 self.for_each_active(actor, 0..count, |state, _| {
                     state.apply_effects(actor, action, effects)
                 })?;
@@ -1553,7 +1594,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 let limit = max_count
                     .as_ref()
-                    .map(|expr| self.repeat_count(actor, action, expr))
+                    .map(|expr| self.bounded_count(actor, action, expr, "repeat"))
                     .transpose()?;
                 let linked = self.is_linked_actor(actor);
                 let mut completed = 0;

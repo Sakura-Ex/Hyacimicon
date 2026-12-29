@@ -1,0 +1,368 @@
+//! 按实例筛选、移除回调和执行者的驱散计数。
+use super::*;
+use battle_core::{elements::Element, expression::Expression, variables::ValueKey};
+
+fn matching(target: Target) -> Effect {
+    Effect::DispelMatching {
+        kind: StatusKind::Debuff,
+        target,
+        any_of: vec![],
+        limit: None,
+        include_defeated: false,
+        count_key: Some("removed".into()),
+    }
+}
+
+fn removed(result: &BattleResult, actor: UnitId) -> f64 {
+    state(result, actor).dynamic_values[&ValueKey::from("removed")]
+}
+
+#[test]
+fn dispel_filters_instances_before_limiting_and_keeps_unrelated_statuses() {
+    let mut s = scene();
+    let mut effects = Vec::new();
+    for (id, kind, properties) in [
+        ("control", StatusKind::Control, vec![]),
+        (
+            "lock",
+            StatusKind::Debuff,
+            vec![Property::Restrict(Permission::Timeline)],
+        ),
+        (
+            "both",
+            StatusKind::Control,
+            vec![Property::Restrict(Permission::Action)],
+        ),
+        ("protected", StatusKind::Control, vec![]),
+        (
+            "other",
+            StatusKind::Debuff,
+            vec![Property::Restrict(Permission::FollowUp)],
+        ),
+        (
+            "benefit",
+            StatusKind::Buff,
+            vec![Property::Restrict(Permission::Action)],
+        ),
+    ] {
+        effects.push(
+            timed_status(&mut s, id, kind, 2, &properties, None, Target::AllEnemies).unwrap(),
+        );
+    }
+    s.mechanics
+        .status_rules
+        .get_mut("cw/status/protected")
+        .unwrap()
+        .dispellable = false;
+    effects.push(Effect::DispelMatching {
+        kind: StatusKind::Debuff,
+        any_of: vec![
+            DispelFilter::Control,
+            DispelFilter::Restricts(Permission::Action),
+        ],
+        target: Target::AllEnemies,
+        include_defeated: false,
+        limit: Some(Expression::Constant { value: 3. }),
+        count_key: Some("removed".into()),
+    });
+    s.allies[0].actions = vec![action("clean", effects)];
+    let r = simulate(&s, 1).unwrap();
+    close(removed(&r, UnitId(0)), 3.);
+    let kept: Vec<_> = state(&r, UnitId(1))
+        .modifiers
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "cw/status/protected",
+            "cw/status/other",
+            "cw/status/benefit"
+        ]
+    );
+}
+
+#[test]
+fn dispel_latest_keeps_older_independent_instances_from_the_same_source() {
+    let mut s = scene();
+    let apply = timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/mark")
+        .unwrap()
+        .stack_mode = StackMode::Independent;
+    s.allies[0].actions = vec![action(
+        "clean",
+        vec![
+            apply.clone(),
+            apply,
+            Effect::DispelLatest {
+                kind: StatusKind::Debuff,
+                target: Target::AllEnemies,
+            },
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    assert_eq!(state(&r, UnitId(1)).modifiers.len(), 1);
+}
+
+#[test]
+fn dispel_counts_each_target_once_per_instance_and_overwrites_a_previous_result_with_zero() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.)],
+        vec![vec![unit(UnitId(1), 1.), unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    let mark = timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    let last = timed_status(
+        &mut s,
+        "last",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    let key = ValueKey::from("removed");
+    let read = Expression::Variable { key: key.clone() };
+    let credit = Effect::DynamicEnergy {
+        amount: read.clone(),
+        target: Target::SelfUnit,
+    };
+    let clean = Effect::DispelMatching {
+        kind: StatusKind::Debuff,
+        target: Target::AllEnemies,
+        any_of: vec![],
+        limit: Some(read),
+        include_defeated: false,
+        count_key: Some(key.clone()),
+    };
+    s.mechanics
+        .dynamic_values
+        .insert(UnitId(0), [(key, 1.)].into());
+    s.allies[0].actions = vec![action(
+        "clean",
+        vec![
+            mark,
+            last,
+            clean.clone(),
+            credit.clone(),
+            clean.clone(),
+            credit,
+            clean,
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, UnitId(0)).energy, 3.);
+    close(removed(&r, UnitId(0)), 0.);
+    for i in [1, 2] {
+        assert!(state(&r, UnitId(i)).modifiers.is_empty());
+    }
+}
+
+#[test]
+fn dispel_skips_a_replaced_candidate_and_counts_only_its_own_removals() {
+    let mut s = scene();
+    let first = timed_status(
+        &mut s,
+        "first",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    let last = timed_status(
+        &mut s,
+        "last",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("cw/status/last")
+        .unwrap()
+        .stack_mode = StackMode::ReplaceGroup(7);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::ModifierRemoved,
+        vec![
+            Effect::Energy {
+                amount: 1.,
+                target: Target::EventSource,
+            },
+            Effect::Energy {
+                amount: 2.,
+                target: Target::EventTarget,
+            },
+            Effect::Conditional {
+                condition: Condition::RemovedModifierGroup { group: 7 },
+                then_effects: vec![
+                    Effect::RemoveModifier {
+                        id: "cw/status/first".into(),
+                        from_any_source: true,
+                        target: Target::EventTarget,
+                    },
+                    first.clone(),
+                ],
+                else_effects: vec![],
+            },
+        ],
+    ));
+    s.allies[0].actions = vec![action(
+        "clean",
+        vec![first, last, matching(Target::AllEnemies)],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    close(removed(&r, UnitId(0)), 1.);
+    close(state(&r, UnitId(0)).energy, 2.);
+    let enemy = state(&r, UnitId(1));
+    close(enemy.energy, 4.);
+    assert_eq!(enemy.modifiers.len(), 1);
+    assert_eq!(enemy.modifiers[0].id, "cw/status/first");
+}
+
+#[test]
+fn dispel_break_filter_preserves_the_broken_gauge_and_ordinary_debuff() {
+    let mut s = scene();
+    let enemy = UnitId(1);
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics
+        .natural_weaknesses
+        .insert(enemy, vec![Element::Fire]);
+    s.mechanics.toughness.insert(enemy, 10.);
+    s.mechanics.max_toughness.insert(enemy, 20.);
+    let ordinary = timed_status(
+        &mut s,
+        "slow",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.allies[0].actions = vec![action(
+        "break",
+        vec![
+            Effect::ElementalToughness {
+                amount: 10.,
+                element: Element::Fire,
+                ignore_weakness: 0.,
+                efficiency: 0.,
+                super_break: None,
+                break_damage: BreakDamage {
+                    level_multiplier: 100.,
+                    stance_unit: 10.,
+                    break_effect: 0.,
+                },
+                target: Target::AllEnemies,
+            },
+            ordinary,
+            Effect::DispelMatching {
+                kind: StatusKind::Debuff,
+                target: Target::AllEnemies,
+                any_of: vec![DispelFilter::WeaknessBreak],
+                limit: None,
+                include_defeated: false,
+                count_key: Some("removed".into()),
+            },
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    close(removed(&r, UnitId(0)), 1.);
+    let target = state(&r, enemy);
+    assert!(target.toughness_broken);
+    assert_eq!(target.modifiers.len(), 1);
+    assert_eq!(target.modifiers[0].id, "cw/status/slow");
+}
+
+#[test]
+fn dispel_can_use_the_defeated_holders_binding_in_a_death_callback() {
+    for include_defeated in [false, true] {
+        let mut s = scene();
+        let mark = timed_status(
+            &mut s,
+            "mark",
+            StatusKind::Debuff,
+            2,
+            &[],
+            None,
+            Target::AllEnemies,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(1),
+            BattleEvent::Death,
+            vec![Effect::DispelMatching {
+                kind: StatusKind::Debuff,
+                target: Target::SelfUnit,
+                any_of: vec![],
+                limit: None,
+                include_defeated,
+                count_key: Some("removed".into()),
+            }],
+        ));
+        s.allies[0].actions = vec![action(
+            "strike",
+            vec![mark, damage(1500., Target::AllEnemies)],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        close(
+            removed(&r, UnitId(1)),
+            if include_defeated { 1. } else { 0. },
+        );
+    }
+}
+
+#[test]
+fn dispel_rejects_fractional_limits_and_unbound_defeated_groups() {
+    for (include_defeated, value, reason) in [
+        (false, 1.5, "dispel count must be an integer in 0..10000"),
+        (
+            true,
+            1.,
+            "unsupported dispel including defeated units target AllEnemies",
+        ),
+    ] {
+        let mut s = scene();
+        s.allies[0].actions = vec![action(
+            "invalid",
+            vec![Effect::DispelMatching {
+                kind: StatusKind::Debuff,
+                target: Target::AllEnemies,
+                any_of: vec![],
+                limit: Some(Expression::Constant { value }),
+                include_defeated,
+                count_key: None,
+            }],
+        )];
+        let error = simulate(&s, 1).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}

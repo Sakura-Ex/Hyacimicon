@@ -11,6 +11,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::LayeredShield { target, .. }
         | Effect::Dispel { target, .. }
         | Effect::DispelLatest { target, .. }
+        | Effect::DispelMatching { target, .. }
         | Effect::Energy { target, .. }
         | Effect::DynamicEnergy { target, .. }
         | Effect::TaggedEnergy { target, .. }

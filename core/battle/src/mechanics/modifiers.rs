@@ -846,6 +846,12 @@ impl<'a> ModifierInstance<'a> {
         self.values.iter().any(|&(p, v)| p == property && v > 0.)
     }
 
+    pub(crate) fn restricts(&self, permission: Permission) -> bool {
+        self.values
+            .iter()
+            .any(|&(p, v)| v > 0. && p.restricts(permission))
+    }
+
     pub(crate) fn defense_down(&self) -> bool {
         self.positive(Property::DefenseReductionTaken)
     }
@@ -1522,6 +1528,15 @@ impl<'a> ModifierBook<'a> {
         on_removed: impl FnMut(&ModifierInstance<'a>),
     ) -> (usize, bool) {
         self.remove_matching(|m| m.link.is_none() && m.serial == serial, on_removed)
+    }
+
+    /// 复制所得的实例可以独立驱散，共享镜像交由原件同步。
+    pub(crate) fn remove_dispelled(
+        &mut self,
+        serial: u64,
+        on_removed: impl FnMut(&ModifierInstance<'a>),
+    ) -> (usize, bool) {
+        self.remove_matching(|m| !m.shared() && m.serial == serial, on_removed)
     }
 
     /// 与全属性引爆共用实际周期伤害判定。清除整批实例后再由调用方通知。
