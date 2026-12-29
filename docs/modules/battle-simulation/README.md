@@ -369,6 +369,8 @@ let effect = fields.stacks.set(fields.limit.read());
 
 单独施放 `Effect::TeamShield` 时，技能范围为全队。`ShieldedCharacters` 计入受队伍盾保护的存活角色，同时持有个人盾的角色只计一次。`Effect::TeamShield` 把护盾量加成应用一次，同侧当前及后续入场的单位共用这一份容量。相同来源和编号再次授盾时覆盖余额。不同来源或编号的盾层按授予顺序扣减。伤害先扣队伍盾，再按原顺序扣个人盾，溢出部分扣受击者生命。施加者死亡或永久离场时清除其共享盾。共享生命的部位同步主体的当前生命和生命上限，主体死亡时一并清除部位授予的队伍盾。
 
+每层按上一层留下的伤害继续抵扣。穿透护盾的余量用于扣血，`ShieldAbsorbed` 累计各层实扣量，全部挡下时记录整笔伤害。全额吸收的命中保留破盾通知，跳过损血通知。见[护盾结算测试](../../../core/battle/tests/effects/event_context/shields.rs)。
+
 盾量净增加时才派发 `ShieldGained`，`ShieldAmount` 取增加量。队伍盾以施加者为主体派发一次。`ShieldBroken` 的主体为耗尽这一层的受击者，来源保留授盾者。个人面板和 `TargetHealthField::Shield` 显示个人盾与当前共享余额之和，统计全队容量时共享余额计一次。
 
 `Property::BlockDamageExcludeDot` 使持有者在分摊和扣盾前抵挡普通伤害、真实伤害和直接击破伤害。技能及击破持续伤害的自然结算和引爆均可穿透。锁定韧性时同时配置 `Property::ToughnessLock`。

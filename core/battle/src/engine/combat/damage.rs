@@ -1175,8 +1175,11 @@ impl<F: DamageFormula> State<'_, F> {
         if amount > 0. && !self.rules().banger_guards.is_empty() {
             amount = self.apply_banger_guards(victim, action, amount)?;
         }
-        let (absorbed, broken) = self.absorb_shields(victim, amount);
-        let incoming = amount - absorbed;
+        let shield::Absorption {
+            absorbed,
+            remaining: incoming,
+            broken,
+        } = self.absorb_shields(victim, amount);
         let pool = self.hp_recipient(victim);
         let unit = &self.units[pool];
         let floor = unit

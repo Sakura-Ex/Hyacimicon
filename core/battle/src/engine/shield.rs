@@ -27,6 +27,43 @@ pub(super) struct ShieldBook {
     control_cooldowns: Vec<(UnitId, u32, u16)>,
 }
 
+/// 同一击依次经过队伍盾、个人盾和开场盾。每层实扣和剩余伤害分别记账。
+pub(super) struct Absorption {
+    pub(super) absorbed: f64,
+    pub(super) remaining: f64,
+    pub(super) broken: Vec<Layer>,
+}
+
+impl Absorption {
+    fn resolve<'a>(amount: f64, books: impl IntoIterator<Item = &'a mut ShieldBook>) -> Self {
+        let mut hit = Self {
+            absorbed: 0.,
+            remaining: amount,
+            broken: Vec::new(),
+        };
+        for book in books {
+            if hit.remaining == 0. {
+                break;
+            }
+            book.absorb_into(&mut hit);
+        }
+        // 全吸收时直接报告原伤害。大额伤害扣去小盾时，余量可能舍入回原值。
+        hit.absorbed = if hit.remaining == 0. {
+            amount
+        } else {
+            hit.absorbed.min(amount)
+        };
+        hit
+    }
+
+    fn debit(&mut self, balance: f64) -> ValueChange {
+        let change = ValueChange::debit(balance, self.remaining, ChangeReason::Absorb);
+        self.absorbed -= change.actual;
+        self.remaining = change.underflow;
+        change
+    }
+}
+
 impl ShieldBook {
     pub fn total(&self) -> f64 {
         self.layers.iter().fold(self.opening, |n, s| n + s.amount)
@@ -85,46 +122,30 @@ impl ShieldBook {
     }
 
     /// 有时限的盾优先，同期限按首次施加顺序，最后扣开场盾。
-    pub fn absorb(&mut self, amount: f64) -> (f64, Vec<Layer>) {
-        let mut broken = Vec::new();
-        let absorbed = self.absorb_into(amount, &mut broken);
-        (absorbed, broken)
-    }
-
-    /// 共享盾和个人盾依次向同一份破盾名单追加，保留实际扣减顺序。
-    fn absorb_into(&mut self, amount: f64, broken: &mut Vec<Layer>) -> f64 {
-        let mut absorbed = 0.;
-        let mut remaining = amount;
-        while remaining > 0.0 {
+    fn absorb_into(&mut self, hit: &mut Absorption) {
+        while hit.remaining > 0. {
             let layers = self.layers.iter_mut().enumerate();
             let Some((i, layer)) = layers.min_by_key(|(_, s)| s.duration()) else {
                 break;
             };
-            let change = ValueChange::debit(layer.amount, remaining, ChangeReason::Absorb);
-            // 大额伤害扣去小盾时，余量可能舍入回原值。按各层实扣量记账。
-            absorbed -= change.actual;
-            remaining = change.underflow;
+            let change = hit.debit(layer.amount);
             if change.after > 0. {
                 layer.amount = change.after;
             } else {
-                broken.push(self.layers.remove(i));
+                hit.broken.push(self.layers.remove(i));
             }
         }
-        let change = ValueChange::debit(self.opening, remaining, ChangeReason::Absorb);
-        let opening = -change.actual;
-        self.opening = change.after;
-        if opening > 0.0 && self.opening == 0.0 {
-            broken.push(Layer {
-                source: None,
-                key: None,
-                amount: opening,
-                turns: 0,
-            });
-        }
-        if change.underflow == 0. {
-            amount
-        } else {
-            (absorbed + opening).min(amount)
+        if self.opening > 0. && hit.remaining > 0. {
+            let change = hit.debit(self.opening);
+            self.opening = change.after;
+            if self.opening == 0. {
+                hit.broken.push(Layer {
+                    source: None,
+                    key: None,
+                    amount: -change.actual,
+                    turns: 0,
+                });
+            }
         }
     }
 
@@ -165,18 +186,10 @@ impl<F: DamageFormula> State<'_, F> {
         });
     }
 
-    pub(super) fn absorb_shields(&mut self, recipient: UnitId, amount: f64) -> (f64, Vec<Layer>) {
+    pub(super) fn absorb_shields(&mut self, recipient: UnitId, amount: f64) -> Absorption {
         let unit = &mut self.units[recipient];
         let team = &mut self.team_shields[usize::from(unit.ally)];
-        if team.layers.is_empty() {
-            return unit.shields.absorb(amount);
-        }
-        let (shared, mut broken) = team.absorb(amount);
-        if shared >= amount {
-            return (amount, broken);
-        }
-        let own = unit.shields.absorb_into(amount - shared, &mut broken);
-        ((own + shared).min(amount), broken)
+        Absorption::resolve(amount, [team, &mut unit.shields])
     }
 
     pub(super) fn grant_team_shield(
@@ -404,13 +417,36 @@ mod tests {
             .grant(layer(Some(1), 6., 2), 3., ShieldMode::Replace)
             .unwrap();
         assert_eq!((shields.total(), gain.amount), (13., 0.));
-        let (absorbed, broken) = shields.absorb(15.);
-        assert_eq!((absorbed, shields.total()), (13., 0.));
-        let amounts: Vec<_> = broken
+        let hit = Absorption::resolve(15., [&mut shields]);
+        assert_eq!(
+            (hit.absorbed, hit.remaining, shields.total()),
+            (13., 2., 0.)
+        );
+        let amounts: Vec<_> = hit
+            .broken
             .iter()
             .map(|layer| (layer.key, layer.amount))
             .collect();
         assert_eq!(amounts, [(None, 6.), (Some(1), 3.), (None, 4.)]);
+    }
+
+    #[test]
+    fn each_layer_receives_the_preceding_remainder_including_opening_shield() {
+        let mut team = ShieldBook::default();
+        let mut personal = ShieldBook {
+            opening: 100.,
+            ..Default::default()
+        };
+        team.grant(layer(Some(1), 16.1, 0), 100., ShieldMode::Stack)
+            .unwrap();
+        personal
+            .grant(layer(Some(2), 10., 2), 100., ShieldMode::Stack)
+            .unwrap();
+        let hit = Absorption::resolve(100.8, [&mut team, &mut personal]);
+        assert_eq!((hit.absorbed, hit.remaining), (100.8, 0.));
+        assert_eq!(personal.opening, 100. - (100.8 - 16.1 - 10.));
+        let broken: Vec<_> = hit.broken.iter().map(|s| (s.key, s.amount)).collect();
+        assert_eq!(broken, [(Some(1), 16.1), (Some(2), 10.)]);
     }
 
     #[test]

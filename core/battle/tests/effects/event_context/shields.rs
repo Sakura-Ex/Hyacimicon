@@ -159,6 +159,64 @@ fn team(key: u32, value: f64) -> Effect {
     }
 }
 
+fn hit_across_shield_books(amount: f64, shared: f64, personal: f64) -> BattleResult {
+    let (attacker, enemy) = (UnitId(0), UnitId(1));
+    let mut s = scenario(vec![unit(attacker, 100.)], vec![vec![unit(enemy, 1.)]]);
+    s.max_actions = 1;
+    s.waves[0][0].initial_hp = 0.5;
+    s.allies[0].actions = vec![action(
+        "hit",
+        vec![Effect::TrueDamage {
+            amount: Expression::Constant { value: amount },
+            target: Target::AllEnemies,
+        }],
+    )];
+    s.mechanics.triggers = vec![
+        hook(
+            enemy,
+            BattleEvent::BattleStart,
+            vec![team(1, shared), shield(2, personal, 2, ShieldMode::Stack)],
+        ),
+        hook(enemy, BattleEvent::HpLost, vec![reward(10.)]),
+        hook(
+            attacker,
+            BattleEvent::DamageResolved,
+            vec![
+                record("absorbed", EventValue::ShieldAbsorbed),
+                record("loss", EventValue::HpLoss),
+            ],
+        ),
+    ];
+    simulate(&s, 42).unwrap()
+}
+
+#[test]
+fn full_absorption_across_shared_and_personal_layers_skips_hp_loss() {
+    // 16.1 加上余量会舍入到略小于 100.8 的值。个人盾足够覆盖整份余量。
+    let r = hit_across_shield_books(100.8, 16.1, 100.);
+    let target = state(&r, UnitId(1));
+    close(target.shield, 15.3);
+    assert_eq!((target.hp, target.energy), (0.5, 0.));
+    let values = &state(&r, UnitId(0)).dynamic_values;
+    assert_eq!(values[&"absorbed".into()], 100.8);
+    assert_eq!(values[&"loss".into()], 0.);
+}
+
+#[test]
+fn a_real_remainder_reaches_hp_even_if_total_absorption_rounds_up() {
+    // 两层实扣量之和舍入到 1，逐层扣减后仍有可表示的余量。
+    let gap = 2.0_f64.powi(-54);
+    let r = hit_across_shield_books(1., 0.5, 0.5 - gap);
+    let target = state(&r, UnitId(1));
+    assert_eq!(
+        (target.shield, target.hp, target.energy),
+        (0., 0.5 - gap, 10.)
+    );
+    let values = &state(&r, UnitId(0)).dynamic_values;
+    assert_eq!(values[&"absorbed".into()], 1.);
+    assert_eq!(values[&"loss".into()], gap);
+}
+
 #[test]
 fn overkill_preserves_the_sum_paid_by_team_and_personal_layers() {
     let (attacker, enemy) = (UnitId(0), UnitId(1));
