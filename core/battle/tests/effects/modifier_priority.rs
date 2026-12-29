@@ -92,6 +92,53 @@ fn subject_target_and_scene_callbacks_share_order_and_finish_nested_events() {
 }
 
 #[test]
+fn mark_applied_by_the_subject_responds_to_the_same_hit_on_the_target() {
+    let mut s = encounter();
+    war_buff(&mut s, "reply", &[]);
+    s.mechanics.modifier_triggers.insert(
+        "mark".into(),
+        vec![ModifierTrigger {
+            event: BattleEvent::Hit,
+            effects: vec![Effect::AddModifier {
+                id: "reply".into(),
+                target: Target::EventTarget,
+                stacks: Expression::Constant { value: 1. },
+            }],
+        }],
+    );
+    s.mechanics.modifier_target_triggers.insert(
+        "reply".into(),
+        vec![ModifierTrigger {
+            event: BattleEvent::Hit,
+            effects: vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 7.,
+            }],
+        }],
+    );
+    let r = simulate(&s, 1).unwrap();
+    assert!(state(&r, TARGET).modifiers.iter().any(|m| m.id == "reply"));
+    close(state(&r, ACTOR).energy, 7.);
+}
+
+#[test]
+fn an_earlier_scene_replacement_cannot_inherit_a_deferred_target_response() {
+    let mut s = encounter();
+    let m = &mut s.mechanics;
+    m.modifier_definitions.get_mut("mark").unwrap().stack_mode =
+        battle_core::modifiers::StackMode::ReplaceGlobal;
+    m.modifier_triggers.insert("mark".into(), vec![hit(1.)]);
+    m.modifier_target_triggers
+        .insert("mark".into(), vec![hit(2.)]);
+    m.register_trigger_at(
+        -1,
+        Trigger::new(ACTOR, BattleEvent::Hit, vec![add_to_target()]),
+    );
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, ACTOR).dynamic_values[&"order".into()], 1.);
+}
+
+#[test]
 fn removing_and_reapplying_a_mark_skips_the_old_response() {
     let mut s = encounter();
     s.mechanics
