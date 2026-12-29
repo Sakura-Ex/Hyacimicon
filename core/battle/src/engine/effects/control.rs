@@ -277,7 +277,7 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|m| dispellable(m, kind, &self.modifier_index));
         match order {
             DispelOrder::Latest { limit, any_of } => {
-                let matches = eligible.rev().filter(|m| {
+                let matches = eligible.filter(|m| {
                     any_of.is_empty()
                         || any_of.iter().any(|flag| match *flag {
                             DispelFilter::Control => {
@@ -287,8 +287,11 @@ impl<F: DamageFormula> State<'_, F> {
                             DispelFilter::WeaknessBreak => m.break_tick.is_some(),
                         })
                 });
-                for m in matches.take(limit) {
-                    selected.push(Removal::Dispelled(m.serial));
+                // 原位替换会分配新序号，叠层则沿用旧序号。存储位置无法表示新旧。
+                let mut serials: Entries<_, 4> = matches.map(|m| m.serial).collect();
+                serials.as_mut_slice().sort_unstable_by(|a, b| b.cmp(a));
+                for &serial in serials.iter().take(limit) {
+                    selected.push(Removal::Dispelled(serial));
                 }
             }
             DispelOrder::Oldest(count) => {

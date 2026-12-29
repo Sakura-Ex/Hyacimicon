@@ -366,3 +366,32 @@ fn dispel_rejects_fractional_limits_and_unbound_defeated_groups() {
         assert!(error.contains(reason), "{error}");
     }
 }
+
+#[test]
+fn latest_uses_instance_age_after_replacement_or_stack_gain() {
+    for (mode, kept) in [
+        (StackMode::ReplaceBySource, "cw/status/b"),
+        (StackMode::AddBySource, "cw/status/a"),
+    ] {
+        let mut s = scene();
+        let target = Target::AllEnemies;
+        let kind = StatusKind::Debuff;
+        let a = timed_status(&mut s, "a", kind, 3, &[], None, target).unwrap();
+        let b = timed_status(&mut s, "b", kind, 3, &[], None, target).unwrap();
+        let def = s
+            .mechanics
+            .modifier_definitions
+            .get_mut("cw/status/a")
+            .unwrap();
+        def.stack_mode = mode;
+        def.max_stacks = 2;
+        s.allies[0].actions = vec![action(
+            "clean",
+            vec![a.clone(), b, a, Effect::DispelLatest { kind, target }],
+        )];
+        let result = simulate(&s, 1).unwrap();
+        let marks = &state(&result, UnitId(1)).modifiers;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].id, kept);
+    }
+}
