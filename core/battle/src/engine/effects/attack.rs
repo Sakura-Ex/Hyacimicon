@@ -5,29 +5,21 @@ use state::{AttackBoundary, AttackFrame};
 mod performers;
 
 pub(super) fn starts_attack(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::Damage { .. }
-            | Effect::AttackSegment { .. }
-            | Effect::FixedDamage { .. }
-            | Effect::MaxHpTrueDamage { .. }
-            | Effect::ElationDamage { .. }
-            | Effect::ElationDamageBy {
-                additional: false,
-                ..
-            }
-            | Effect::SplitElationDamage { .. }
-            | Effect::PerformerSequence
-            | Effect::PerformerArea { .. }
-            | Effect::DynamicDamage { .. }
-            | Effect::ElementalDamage { .. }
-            | Effect::FormulaDamage { .. }
-            | Effect::TraitDamage { .. }
-            | Effect::DotAttack { .. }
-            | Effect::DynamicElementalDamage { .. }
-            | Effect::DynamicBounce { .. }
-            | Effect::PreselectedVolley { .. }
-    )
+    use Effect::*;
+    // 零段也建立攻击帧，但没有可预告的落点。
+    operations::direct_attack_target(effect).is_some()
+        || matches!(
+            effect,
+            Damage { hits: 0, .. }
+                | DynamicDamage { hits: 0, .. }
+                | DynamicElementalDamage { hits: 0, .. }
+                | AttackSegment { .. }
+                | SplitElationDamage { .. }
+                | PerformerSequence
+                | DotAttack { .. }
+                | DynamicBounce { .. }
+                | PreselectedVolley { .. }
+        )
 }
 
 // 独立攻击使用自己的帧。附伤、击破和削韧仍可能增加当前帧累计伤害。

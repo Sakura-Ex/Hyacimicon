@@ -335,16 +335,11 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Result<Option<UnitId>, String> {
-        let action = self.action_table(actor).get(id);
+        let action = self.action_table(actor).get(id).id.as_str();
         let pool = self
             .action_candidates(actor, id, !self.units[actor].ally)
             .collect();
-        self.draw_enemy(
-            actor,
-            (&action.id).into(),
-            pool,
-            rng::TargetDraw::UniformEnemy,
-        )
+        self.draw_enemy(actor, action.into(), pool, rng::TargetDraw::UniformEnemy)
     }
 
     pub(in crate::engine) fn random_enemy(
@@ -373,7 +368,7 @@ impl<F: DamageFormula> State<'_, F> {
 }
 
 /// 选招与攻击预告共用能直接确定落点的攻击类型。
-pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
+pub(in crate::engine) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     match effect {
         Effect::PerformerArea { .. } => Some(Target::AllEnemies),
         Effect::ElationDamageBy {
@@ -398,11 +393,6 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
         | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
         _ => None,
     }
-}
-
-/// 联动按效果片段检查主目标，完整动作从绑定槽读取。
-pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
-    EnemyTargets::analyze(effects, depth).primary
 }
 
 /// 受控首击只检查正在执行的节点。子效果通过条件和概率检查后各自进入执行器。

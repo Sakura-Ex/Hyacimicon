@@ -218,7 +218,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or_else(|| "attack target list does not belong to callback owner".into())
     }
 
-    fn finished_attack_hit_enemy(&self, actor: UnitId) -> bool {
+    pub(super) fn finished_attack_hit_enemy(&self, actor: UnitId) -> bool {
         self.finished_attack_recipients(actor)
             .is_some_and(|targets| {
                 targets
@@ -2040,19 +2040,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 inherit_primary: false,
             } => self.request_unique_follow_up(actor, id)?,
-            RequestUniqueFollowUp {
-                action: ref id,
-                inherit_primary: true,
-            }
+            RequestUniqueFollowUp { action: ref id, .. }
+            | RequestReactiveFollowUp { action: ref id, .. }
             | RequestFollowUpOnOwnAttack { action: ref id }
             | RequestFollowUpOnAllyAttack { action: ref id } => {
-                let own = matches!(effect, RequestFollowUpOnOwnAttack { .. });
-                if own == (self.attack.owner == Some(actor))
-                    && self.finished_attack_hit_enemy(actor)
-                {
-                    let inherit_primary = matches!(effect, RequestUniqueFollowUp { .. });
-                    self.request_follow_up_on_ally_attack(actor, id, inherit_primary)?;
-                }
+                self.request_targeted_follow_up(actor, id, effect)?
             }
             RequestCounterOnAllyAttacked {
                 action: ref id,
@@ -2073,10 +2065,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.apply_effects(actor, action, on_queued)?;
                 }
             }
-            RequestReactiveFollowUp {
-                action: ref id,
-                prefer_source,
-            } => self.request_reactive_follow_up(actor, id, prefer_source)?,
             RequestCounter { action: ref id } => {
                 let attacker =
                     match self.reaction {

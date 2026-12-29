@@ -8,7 +8,7 @@ mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
 mod targets;
-pub(super) use targets::{EnemyTargets, Targets};
+pub(super) use targets::{direct_attack_target, EnemyTargets, Targets};
 mod values;
 pub(super) use values::{HitValues, ValueContext};
 
@@ -175,7 +175,7 @@ impl Action {
                 effect.is_turn_selection()
                     || matches!(effect, Effect::WithScoredEnemy { manual: true, .. })
             })
-            && targets::has_bound_enemy_hit(&self.effects, 0)
+            && EnemyTargets::analyze(&self.effects, 0).primary
     }
 }
 
@@ -654,37 +654,55 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_follow_up(actor, index)
     }
 
-    /// 分组继承本组最后命中的主目标，完整攻击继承已命中的起始主目标。
-    /// 群攻、纯随机攻击和监听器内的独立攻击没有可继承的主目标。
-    pub(super) fn request_follow_up_on_ally_attack(
+    /// 攻击追击继承实际命中的主目标，响应追击按配置优先攻击事件来源。
+    /// 唯一追击在排队期间去重。目标有效性与随机补选留到执行前检查。
+    pub(super) fn request_targeted_follow_up(
         &mut self,
         actor: UnitId,
         id: &str,
-        unique: bool,
+        trigger: &Effect,
     ) -> Result<(), String> {
-        if self.current_summon.is_some() {
-            return Err("traditional summons cannot request a unit's follow-up".into());
-        }
-        let index = self.unique_enemy_action(
-            actor,
-            id,
-            ActionKind::FollowUp,
-            "request_follow_up_on_ally_attack",
-        )?;
+        use Effect::*;
+        let (label, unique) = match trigger {
+            RequestReactiveFollowUp { .. } => ("request_reactive_follow_up", true),
+            _ => {
+                let own = matches!(trigger, RequestFollowUpOnOwnAttack { .. });
+                if own != (self.attack.owner == Some(actor))
+                    || !self.finished_attack_hit_enemy(actor)
+                {
+                    return Ok(());
+                }
+                if self.current_summon.is_some() {
+                    return Err("traditional summons cannot request a unit's follow-up".into());
+                }
+                (
+                    "request_follow_up_on_ally_attack",
+                    matches!(trigger, RequestUniqueFollowUp { .. }),
+                )
+            }
+        };
+        let index = self.unique_enemy_action(actor, id, ActionKind::FollowUp, label)?;
         if unique && self.pending.has_follow_up(actor, index) {
             return Ok(());
         }
-        // 追击只继承实际命中的主目标。队友可能执行子动作，外层技能不一定声明选敌。
-        let primary_target = self.attack.hit_primary().filter(|&i| {
-            self.attack.depth == 0
-                && self.units[i].ally != self.units[actor].ally
-                && self.current_action.is_some_and(|active| {
-                    self.attack.owner == Some(active.actor) || self.attack.linked
-                })
-        });
+        let primary = match trigger {
+            RequestReactiveFollowUp { prefer_source, .. } => self
+                .event
+                .source
+                .and_then(Source::unit)
+                .filter(|_| *prefer_source),
+            // 分组继承最后命中的主目标，完整攻击继承已命中的起始主目标。
+            _ => self.attack.hit_primary().filter(|&i| {
+                self.attack.depth == 0
+                    && self.units[i].ally != self.units[actor].ally
+                    && self.current_action.is_some_and(|active| {
+                        self.attack.owner == Some(active.actor) || self.attack.linked
+                    })
+            }),
+        };
         self.enqueue(Pending {
             target_policy: TargetPolicy::EnemyOrRandom,
-            ..Pending::for_action(actor, RequestKind::FollowUp, index, primary_target)
+            ..Pending::for_action(actor, RequestKind::FollowUp, index, primary)
         })
     }
 
@@ -729,33 +747,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
             None,
         )
-    }
-
-    /// 同一动作等待期间合并重复请求。目标有效性和随机抽取留到执行资格检查之后。
-    pub(super) fn request_reactive_follow_up(
-        &mut self,
-        actor: UnitId,
-        id: &str,
-        prefer_source: bool,
-    ) -> Result<(), String> {
-        let index = self.unique_enemy_action(
-            actor,
-            id,
-            ActionKind::FollowUp,
-            "request_reactive_follow_up",
-        )?;
-        if self.pending.has_follow_up(actor, index) {
-            return Ok(());
-        }
-        let source = self
-            .event
-            .source
-            .and_then(Source::unit)
-            .filter(|_| prefer_source);
-        self.enqueue(Pending {
-            target_policy: TargetPolicy::EnemyOrRandom,
-            ..Pending::for_action(actor, RequestKind::FollowUp, index, source)
-        })
     }
 
     fn unique_enemy_action(
@@ -854,7 +845,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(target) => self.selectable(executor, target),
             None => self.controlled_opening_pending,
         };
-        if !can_target && targets::has_bound_enemy_hit(effects, 0) {
+        if !can_target && EnemyTargets::analyze(effects, 0).primary {
             return Ok(None);
         }
         Ok(Some(executor))
