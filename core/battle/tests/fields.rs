@@ -540,3 +540,51 @@ fn battle_side_keeps_the_player_side_fixed_when_the_enemy_acts() {
     let result = simulate(&s, 1).unwrap();
     close(state(&result, UnitId(0)).hp, 980.);
 }
+
+#[test]
+fn weakness_source_uses_the_hit_pair_and_preserves_errors_under_not() {
+    use battle_core::{
+        elements::Element,
+        weakness::{WeaknessElement, WeaknessSource},
+    };
+
+    let bonus = |target, provider| X::When {
+        condition: Box::new(Condition::Not {
+            condition: Box::new(Condition::HasWeakness {
+                target,
+                element: WeaknessElement::Unit(provider),
+                source: WeaknessSource::Natural,
+            }),
+        }),
+        value: Box::new(constant(0.5)),
+    };
+    // 攻击者只有雷弱点。按每个受击者的属性重读，第二个目标的火属性触发加成。
+    let mut s = hit_scene(bonus(Target::SelfUnit, Target::ContextTarget));
+    s.mechanics.battle_profiles = [
+        (UnitId(1), BattleProfile::new(42, None, Element::Thunder)),
+        (UnitId(2), BattleProfile::new(43, None, Element::Fire)),
+    ]
+    .into();
+    s.mechanics
+        .natural_weaknesses
+        .insert(UnitId(0), vec![Element::Thunder]);
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, UnitId(1)).hp, 800.);
+    close(state(&result, UnitId(2)).hp, 100.);
+
+    s.mechanics.natural_weaknesses.remove(&UnitId(0));
+    assert_eq!(
+        simulate(&s, 7).unwrap_err(),
+        "missing natural weaknesses for condition target UnitId(0)"
+    );
+    for (target, provider, invalid) in [
+        (Target::AbilityTarget, Target::SelfUnit, "AbilityTarget"),
+        (Target::ContextTarget, Target::EventSource, "EventSource"),
+    ] {
+        let error = simulate(&hit_scene(bonus(target, provider)), 7).unwrap_err();
+        assert!(
+            error.contains(&format!("unsupported hit target {invalid}")),
+            "{error}"
+        );
+    }
+}

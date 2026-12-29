@@ -42,7 +42,8 @@ use crate::{
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
     /// 命中加成中先判断条件，成立才计算每层数值，否则取零。
-    /// 支持 All、Any、Not、Compare、Slowed、HasDot、HasModifierGroup 和 ContextTargetHasWeakness。
+    /// 支持 All、Any、Not、Compare、Slowed、HasDot、HasModifierGroup、HasModifierFrom、
+    /// OnBattleSide、ContextTargetHasWeakness 和 HasWeakness。
     /// SelfUnit 指攻击者，ContextTarget 指本击目标。
     When {
         /// 条件中的比较沿用本击的数值读取范围。
@@ -427,6 +428,15 @@ impl Expression {
                     right.validate_hit()
                 }
                 Condition::ContextTargetHasWeakness { .. } => Ok(()),
+                Condition::HasWeakness {
+                    target, element, ..
+                } => {
+                    check_target(*target)?;
+                    if let crate::weakness::WeaknessElement::Unit(provider) = element {
+                        check_target(*provider)?;
+                    }
+                    Ok(())
+                }
                 Condition::HasModifierFrom { target, source, .. } => {
                     check_target(*target)?;
                     check_target(*source)

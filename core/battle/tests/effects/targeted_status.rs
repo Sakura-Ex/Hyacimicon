@@ -98,3 +98,63 @@ fn duplicate_implant_elements_fail_at_setup() {
     s.allies[0].actions = vec![action("attach", vec![implant(&["ice", "ice"])])];
     assert!(BattleSession::new(&s, 1).is_err());
 }
+
+#[test]
+fn weakness_source_distinguishes_natural_implanted_and_missing_per_target() {
+    use battle_core::weakness::{WeaknessElement, WeaknessSource};
+
+    let target = Target::ContextTarget;
+    let has = |source| Condition::HasWeakness {
+        target,
+        element: WeaknessElement::Fixed(Element::Wind),
+        source,
+    };
+    let grant = |amount| Effect::Energy { amount, target };
+    // 先检查有效弱点，再反查天然弱点。即使同属性植入重叠，天然弱点仍然成立。
+    let classify = Effect::WithEnemyTargets {
+        selection: EnemyTargetSelection::All,
+        effects: vec![Effect::Conditional {
+            condition: has(WeaknessSource::Effective),
+            then_effects: vec![Effect::Conditional {
+                condition: Condition::Not {
+                    condition: Box::new(has(WeaknessSource::Natural)),
+                },
+                then_effects: vec![grant(10.)],
+                else_effects: vec![grant(1.)],
+            }],
+            else_effects: vec![grant(20.)],
+        }],
+    };
+    let mut s = scene();
+    s.mechanics.natural_weaknesses = [(FIRST, vec![Element::Wind]), (SECOND, vec![])].into();
+    war_buff(&mut s, "gust", &[]);
+    s.mechanics
+        .modifier_weaknesses
+        .insert("gust".into(), vec![Element::Wind]);
+    s.allies[0].actions = vec![action(
+        "probe",
+        vec![
+            Effect::AddModifier {
+                id: "gust".into(),
+                stacks: Expression::Constant { value: 1. },
+                target: Target::AllEnemies,
+            },
+            classify.clone(),
+        ],
+    )];
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, FIRST).energy, 1.);
+    close(state(&result, SECOND).energy, 10.);
+
+    s.allies[0].actions[0].effects.extend([
+        Effect::RemoveModifier {
+            id: "gust".into(),
+            from_any_source: false,
+            target: Target::AllEnemies,
+        },
+        classify,
+    ]);
+    let result = simulate(&s, 7).unwrap();
+    close(state(&result, FIRST).energy, 2.);
+    close(state(&result, SECOND).energy, 30.);
+}

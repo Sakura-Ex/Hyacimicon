@@ -22,6 +22,7 @@ use super::*;
 use crate::elements::{DamageElement, Element};
 use crate::expression::Expression;
 use crate::variables::ValueKey;
+use crate::weakness::{WeaknessElement, WeaknessSource};
 
 /// 仅在对应盾层有效时提供。控制抵抗按持盾者的自然回合计时。
 #[derive(Clone, Copy, Debug, Default)]
@@ -1983,6 +1984,17 @@ pub enum Condition {
     ContextTargetHasWeakness {
         /// 判断时目标须具备的弱点属性。
         element: Element,
+    },
+    /// 按来源检查绑定单体的弱点。用 [`Self::Not`] 对整个判断取反，读取错误会向上传递。
+    /// 目标已倒下或未绑定时返回假。缺少逐目标作用域或传入群体选择器时报错。
+    /// 逐击加成中的两个单位均限于攻击者和本击受击者。
+    HasWeakness {
+        /// 要检查的单位。筛选候选人时使用 [`Target::ContextTarget`]。
+        target: Target,
+        /// 固定元素或提供战斗属性的单位。
+        element: WeaknessElement,
+        /// 选择天然弱点或当前有效弱点。
+        source: WeaknessSource,
     },
     /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
     ToughnessBroken { target: Target },
