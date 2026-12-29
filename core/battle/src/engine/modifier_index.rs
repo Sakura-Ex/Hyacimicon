@@ -41,6 +41,8 @@ pub(super) struct ModifierIndex<'a> {
     pub target_attack_damage: bool,
     /// 命中瞬间记录的修饰器，供攻击结束时查询。
     pub group_marks: Vec<ModifierId>,
+    /// 死亡回调需要查询的状态。空表时跳过记录。
+    pub death_marks: Vec<ModifierId>,
     breaks: [ModifierId; 7],
     bound: Arc<HashMap<Declaration<'a>, Option<ModifierId>>>,
     entries: Arc<[Entry<'a>]>,
@@ -93,6 +95,7 @@ impl<'a> ModifierIndex<'a> {
             has_slow_crit: false,
             target_attack_damage: false,
             group_marks: Vec::new(),
+            death_marks: Vec::new(),
             bound: Arc::default(),
             implants: Arc::default(),
             promotion: star

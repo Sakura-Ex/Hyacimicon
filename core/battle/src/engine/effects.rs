@@ -8,7 +8,7 @@ mod context;
 mod control;
 mod death;
 pub(super) use control::DeathProtection;
-pub(super) use death::DeferredDeaths;
+pub(super) use death::{DeathRecord, DeferredDeaths};
 mod health;
 mod hits;
 mod status;

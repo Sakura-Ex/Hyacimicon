@@ -86,7 +86,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
     }
 
     /// 来源身份可以在单位倒下后继续用于匹配。逐击时只读本次命中的两个单位。
-    fn condition_binding(
+    pub(super) fn condition_binding(
         &mut self,
         actor: UnitId,
         target: &Target,
@@ -568,6 +568,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 self.any_status_target(actor, target, |_, unit| {
                     key.is_some_and(|id| unit.modifiers.contains(id))
                 })?
+            }
+            HadModifierBeforeDeath { id, target, source } => {
+                self.had_modifier_before_death(actor, id, target, source.as_ref())?
             }
             HasOwnDot { target } => {
                 let id = self.expression_target(actor, *target)?;

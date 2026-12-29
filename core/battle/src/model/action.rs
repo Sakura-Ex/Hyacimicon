@@ -2055,6 +2055,21 @@ pub enum Condition {
         /// 已绑定的单个施加者。逐击加成中可用实际攻击者或受击者。
         source: Target,
     },
+    /// 查询本次死亡的单位在 [`BattleEvent::Death`] 派发前持有的状态，含零层实例。
+    ///
+    /// 4.8 模拟约定在救援和转阶段判定之后、死亡事件计时和监听之前记录。
+    /// 本次 Death、EnemyDefeated、Kill 和 DeathRattle 的直接回调共用记录。
+    /// 其他事件、复活和排队执行的亡语动作中返回假。嵌套死亡结束后恢复外层记录。
+    /// 要同时接受实时状态，用 [`Self::Any`] 组合 [`Self::HasModifier`] 或 [`Self::HasModifierFrom`]。
+    HadModifierBeforeDeath {
+        /// 要查找的状态标识。未登记的状态返回假。
+        id: String,
+        /// 绑定到本次死亡实例的单体，通常为 [`Target::EventTarget`]。
+        target: Target,
+        /// `None` 匹配任意来源，含共享镜像。`Some` 按施加者实例匹配非共享状态。
+        /// 绑定缺失时返回假，选人规则或缺少作用域的 [`Target::ContextTarget`] 返回错误。
+        source: Option<Target>,
+    },
     /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
     TriggeredBlockDamage,
     /// 当前事件关联的待结算或已结算伤害带有 [Effect::WithDamageTag] 指定的编号。

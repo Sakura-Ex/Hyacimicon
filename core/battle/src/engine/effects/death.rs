@@ -1,5 +1,15 @@
-//! 显式延后退场时，伤害照常结算。归零时记录致死命中的来源和选人上下文，恢复生命时撤销记录。
+//! 延后死亡时保留致死命中。确认死亡后，按声明记录本次回调可查的状态。
 use super::*;
+use crate::engine::operations::ValueContext;
+use crate::entries::Entries;
+
+/// 与事件的伤害和来源并存。共享镜像仅参与不限来源的查询。
+#[derive(Clone)]
+pub(in crate::engine) struct DeathRecord {
+    depth: u32,
+    target: UnitId,
+    marks: Entries<(ModifierId, Option<UnitId>)>,
+}
 
 type LethalHit = (UnitId, EventContext, state::TargetContext);
 
@@ -12,6 +22,70 @@ pub(in crate::engine) struct DeferredDeaths {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 在死亡事件可能移除状态之前，按实例保存匹配所需的编号。
+    pub(super) fn capture_death_record(&self, target: UnitId) -> Option<DeathRecord> {
+        let wanted = &self.modifier_index.death_marks;
+        if wanted.is_empty() {
+            return None;
+        }
+        let marks = self.units[target]
+            .modifiers
+            .instances
+            .iter()
+            .filter(|m| wanted.contains(&m.state.id))
+            .map(|m| (m.state.id, (!m.shared()).then_some(m.state.source)))
+            .collect();
+        Some(DeathRecord {
+            depth: self.event_depth + 1,
+            target,
+            marks,
+        })
+    }
+
+    /// 同一单位的移除等嵌套事件也可能以死者为目标，须同时核对派发深度。
+    pub(super) fn had_modifier_before_death(
+        &self,
+        actor: UnitId,
+        id: &str,
+        target: &Target,
+        source: Option<&Target>,
+    ) -> Result<bool, String> {
+        let Some(record) = &self.death_record else {
+            return Ok(false);
+        };
+        if record.depth != self.event_depth || self.event.target != Some(record.target) {
+            return Ok(false);
+        }
+        let Some(id) = self.modifier_index.resolve(id) else {
+            return Ok(false);
+        };
+        let mut bindings = ValueContext::Query(self);
+        if bindings.condition_binding(actor, target, "death record")? != Some(record.target) {
+            return Ok(false);
+        }
+        Ok(match source {
+            None => record.marks.iter().any(|&(key, _)| key == id),
+            Some(source) => bindings
+                .condition_binding(actor, source, "modifier source")?
+                .is_some_and(|unit| record.marks.as_slice().contains(&(id, Some(unit)))),
+        })
+    }
+
+    /// 仅在派发死亡及最终退场通知时借用记录，复活和其他退场清理各自沿用原上下文。
+    pub(super) fn with_death_record(
+        &mut self,
+        record: &mut Option<DeathRecord>,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if record.is_none() {
+            return run(self);
+        }
+        std::mem::swap(&mut self.death_record, record);
+        let result = run(self);
+        std::mem::swap(&mut self.death_record, record);
+        result
+    }
+
     /// 同层嵌套沿用最外层边界。监听器新开的范围独立结算。
     pub(super) fn with_deferred_deaths(
         &mut self,
